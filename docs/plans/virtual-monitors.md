@@ -672,8 +672,15 @@ same windows and with an explicit tolerance.
      `[[screens]]` (free rectangles and per-monitor options), the DRM-only
      checks (the cursor plane forwarded to the Head, a KMS mode change
      re-deriving the monitors, gamma and night light, VRR and tearing policy),
-     the cost gate for a split display, and the native FreeBSD run of the
-     fixtures and the suite on the HyprBSD VM.
+     and the cost gate for a split display.
+   * **FreeBSD 15.1 (HyprBSD VM, virgl GLES2), 2026-11-27:** native Debug and
+     ReleaseSafe builds; `zig build test` passes except
+     `files.ops_tests` "copy_file_range strategy" (Files, untouched by this
+     branch: a FreeBSD difference on master); `test-virtual-output` and the
+     projection fixtures pass; `tests/virtual_monitors.py` passes 3/3 headless
+     (grim and screencopy included; `wlr-randr` is not installed there, so
+     its check is skipped). Run with `CPATH=/usr/local/include
+     LIBRARY_PATH=/usr/local/lib` so the test clients compile.
    * **2d done 2026-11-27, differently from the design above** (and it covers
      2b). The view capture source and the screencopy port are not needed:
      wlroots' output capture source and screencopy both copy the buffer an
