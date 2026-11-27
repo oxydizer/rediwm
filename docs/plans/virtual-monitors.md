@@ -658,6 +658,22 @@ same windows and with an explicit tolerance.
      under 640×480 logical is refused). `[[outputs]] split` is parsed and
      checked at load. `[[screens]]` (free rectangles and per-monitor
      options) comes once split displays work end to end.
+   * **2e done 2026-11-27.** wlr-output-management publishes Heads: a split
+     display is one head with its connector name, its modes and the position
+     of the display (its first monitor's less that monitor's offset). A
+     change applies through the first monitor (`applyAndPersist` acts on the
+     Head and converts positions). Gamma control and output power bound on a
+     proxy act on its Head (since 1a). Checked nested on the live desktop
+     (WL-1 split 50:50): two monitors, each with its wallpaper and taskbar,
+     per-monitor captures at their size, commits on the host's frame clock
+     with none failed or missed. The suite also checks `wlr-randr` lists only
+     the display. FreeBSD cross-build passes.
+   * **Stage 2 status:** done headless and nested on Linux. Open:
+     `[[screens]]` (free rectangles and per-monitor options), the DRM-only
+     checks (the cursor plane forwarded to the Head, a KMS mode change
+     re-deriving the monitors, gamma and night light, VRR and tearing policy),
+     the cost gate for a split display, and the native FreeBSD run of the
+     fixtures and the suite on the HyprBSD VM.
    * **2d done 2026-11-27, differently from the design above** (and it covers
      2b). The view capture source and the screencopy port are not needed:
      wlroots' output capture source and screencopy both copy the buffer an

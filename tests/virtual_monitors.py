@@ -67,6 +67,15 @@ def run():
                     assert o["bottom_exclusion"] > 0, o
                 print("PASS: a split display shows two monitors, to IPC and to clients, each with a taskbar")
 
+                # Output management lists the physical display, not its monitors.
+                if shutil.which("wlr-randr"):
+                    listed = subprocess.run(["wlr-randr", "--json"], env=env, capture_output=True, text=True, timeout=10)
+                    assert listed.returncode == 0, listed.stderr
+                    heads = json.loads(listed.stdout)
+                    assert [h["name"] for h in heads] == ["HEADLESS-1"], heads
+                    assert (heads[0]["position"]["x"], heads[0]["position"]["y"]) == (0, 0), heads[0]
+                    print("PASS: wlr-output-management lists the display, not its monitors")
+
                 def launch(name, colour):
                     live = tmp / (name + ".live")
                     live.write_text(f"{colour:08x} 0 0\n")
