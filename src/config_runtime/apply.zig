@@ -44,6 +44,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (old.ipc.automation != new.ipc.automation) log.warn("[ipc] automation = {} takes effect after restart", .{new.ipc.automation});
     if (old.polkit.enable != new.polkit.enable or !std.mem.eql(u8, old.polkit.helper_socket, new.polkit.helper_socket)) server.configurePolkit(new.polkit);
     if (!outputsLayoutEql(old.outputs, new.outputs)) {
+        // Splits and merges first: they replace the monitors configured below.
+        var heads = server.heads.iterator(.forward);
+        while (heads.next()) |head| head.rebuildSplit();
         var output_it = server.outputs.iterator(.forward);
         while (output_it.next()) |output| output.applyConfig();
         @import("../Output.zig").syncLayout(server);

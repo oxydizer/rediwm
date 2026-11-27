@@ -81,8 +81,9 @@ titlebar tabs, `protocol/rediwm-titlebar-tabs-v1.xml`), `Popup.zig`,
 `scroll_motion.zig` (swipes, two-finger and drag-edge scrolling of a strip),
 `window_tabs.zig`,
 `fifo.zig` (wp_fifo_v1 barriers, `docs/plans/fifo.md`),
-`virtual_output.c` (proxy `wlr_output`s for split displays,
-`docs/plans/virtual-monitors.md`).
+`virtual_output.c`/`.zig` (proxy `wlr_output`s for split displays,
+`docs/plans/virtual-monitors.md`), `head/split.zig` (a Head's monitors: build,
+split and merge, following the Head), `config/output_split.zig` (the split model).
 
 **Rendering** (read [rendering details](rendering.md) first): own scene nodes
 `node.zig`/`node.c`, client surfaces `node_surface.c` (+ `node_subsurface_tree.c`,

@@ -32,7 +32,10 @@ server: *Server,
 head: *Head,
 /// Head.outputs
 head_link: wl.list.Link = undefined,
+/// The Head's own, or a proxy when the display is split.
 wlr_output: *wlr.Output,
+/// Where this monitor starts in its Head's buffer (transformed device pixels).
+device_origin: [2]i32 = .{ 0, 0 },
 wallpaper: ?*sn.Buffer = null,
 taskbar: ?*Taskbar = null,
 dock: @import("Dock.zig") = .{},
@@ -53,6 +56,27 @@ link: wl.list.Link = undefined,
 workspace_id: u8 = 0,
 /// Local workspace to resume if the borrowed workspace on screen goes home.
 borrowed_from_workspace: u8 = 0,
+
+/// One monitor of a split display, shown through a proxy output.
+pub fn isProxy(self: *const Output) bool {
+    return self.wlr_output != self.head.wlr_output;
+}
+
+/// Moves a split display's monitor within its buffer.
+pub fn setDeviceOrigin(output: *Output, origin: [2]i32) void {
+    if (std.meta.eql(output.device_origin, origin)) return;
+    output.device_origin = origin;
+    if (output.server.scene_outputs.get(output.wlr_output)) |view| view.setDeviceOrigin(origin[0], origin[1]);
+    if (output.isProxy()) @import("virtual_output.zig").setOrigin(output.wlr_output, origin[0], origin[1]);
+}
+
+/// The monitor's rectangle in its Head's buffer: all of it unless split. A
+/// capture of the monitor reads only this.
+pub fn deviceRect(output: *Output) wlr.Box {
+    var box: wlr.Box = .{ .x = 0, .y = 0, .width = output.head.wlr_output.width, .height = output.head.wlr_output.height };
+    if (output.isProxy()) if (output.server.scene_outputs.get(output.wlr_output)) |view| view.deviceRect(&box);
+    return box;
+}
 
 pub fn isLogicallyEnabled(self: *const Output) bool {
     return !self.head.user_disabled;
@@ -132,9 +156,10 @@ pub const restoreReconnectedWindows = output_layout.restoreReconnectedWindows;
 
 pub const Placement = struct { output: *Output, x: i32, y: i32 };
 
-/// A monitor on `head`, shown through `wlr_output` (the Head's own, unsplit).
+/// A monitor on `head`, shown through `wlr_output` (the Head's own, unsplit,
+/// or a proxy starting at `origin` in its buffer).
 // The wlr.Output should be destroyed by the caller on failure to trigger cleanup.
-pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output) !void {
+pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output, origin: [2]i32) !void {
     const output = try gpa.create(Output);
     errdefer gpa.destroy(output); // the Head listens last, so this cannot double-free with its destroy
 
@@ -142,6 +167,7 @@ pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output) !void {
         .server = server,
         .head = head,
         .wlr_output = wlr_output,
+        .device_origin = origin,
         .lock_view = try @import("session/lock.zig").View.create(server.lock_tree),
     };
 
@@ -159,7 +185,9 @@ pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output) !void {
         const at = auto_place.savedPosition(server, wlr_output) orelse auto_place.provisionalPosition(server);
         break :blk try server.output_layout.add(wlr_output, at[0], at[1]);
     };
-    _ = try server.scene_outputs.createOutput(head.scene_target, wlr_output, layout_output);
+    const view = try server.scene_outputs.createOutput(head.scene_target, wlr_output, layout_output);
+    view.setDeviceOrigin(origin[0], origin[1]);
+    if (output.isProxy()) @import("virtual_output.zig").setOrigin(wlr_output, origin[0], origin[1]);
 
     server.output_layout.getBox(wlr_output, &output.cached_box);
 
@@ -179,7 +207,7 @@ pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output) !void {
     // half-built Output, and the caller's wlr_output.destroy() will not
     // double-free us.
     wlr_output.data = output;
-    head.listen(output);
+    head.adopt(output);
     server.outputs.append(output);
     auto_place.arrange(server);
     server.output_layout.getBox(wlr_output, &output.cached_box);

@@ -56,7 +56,9 @@ pub fn wanted(head: *Head) bool {
     const server = head.server;
     return policy.wanted(.{
         .mode = mode(head),
-        .game = game.onHead(head) != null,
+        // A game on one monitor of a split display would pace them all: only
+        // `always` turns adaptive sync on there.
+        .game = !head.isSplit() and game.onHead(head) != null,
         .blocked = server.greeter_mode or head.power_off or !head.wlr_output.enabled,
     });
 }

@@ -215,6 +215,8 @@ fn destroyRenderer(server: *Server) void {
     server.input.new_input.link.remove();
     server.input.new_input.link.init();
     server.backend.destroy();
+    // Every Head destroyed its proxies with it.
+    if (server.virtual_backend) |backend| backend.destroy();
     server.input.deinit();
     server.world.deinit();
     server.nodes.destroy();

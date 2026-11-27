@@ -17,6 +17,14 @@ URI-list source, checks the fullscreen cursor and inspects the player’s idle i
 Use `WLR_RENDER_DRM_DEVICE` to select each GPU on a hybrid system.
 `python3 tests/video.py` runs the silent subset with the installed player.
 
+`python3 tests/virtual_monitors.py` splits one headless output 50:50 and checks
+the output list (IPC, and a client sees the monitors, never the panel), a taskbar
+per monitor, fullscreen filling one monitor, per-monitor captures with none of
+the neighbour's pixels, and merging and splitting again at runtime.
+`zig build test-virtual-output` tests the proxy outputs themselves against
+wlroots, and `projection_test_split.c` the shared mapping, damage, collection
+and blur clamp of two views on one buffer.
+
 `python3 tests/fifo.py` checks commit-timing-v1 deadlines against presentation
 feedback, ordered timed and untimed commits, timer destruction, and synchronized
 subsurfaces. The video integration suite also compares the player's requested and

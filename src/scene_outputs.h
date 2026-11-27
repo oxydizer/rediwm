@@ -148,6 +148,8 @@ void rediwm_scene_output_damage_whole(struct rediwm_scene_output *);
 void rediwm_scene_output_hold_glass(struct rediwm_scene_output *, bool);
 // Moves the view within its target's buffer (see `device_x`) and repaints it.
 void rediwm_scene_output_set_device_origin(struct rediwm_scene_output *, int x, int y);
+// The view's rectangle in its target's buffer, now (for captures of one monitor).
+void rediwm_scene_output_device_rect(const struct rediwm_scene_output *, struct wlr_box *);
 // The geometry of a view for the output pass and damage, given its target's
 // buffer size, scale and transform (current, or what a commit will set).
 void rediwm_scene_output_view(const struct rediwm_scene_output *, int width, int height, float scale,

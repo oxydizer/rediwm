@@ -17,6 +17,7 @@ const head_frame = @import("head/frame.zig");
 const head_late = @import("head/late.zig");
 const head_tearing = @import("head/tearing.zig");
 const head_vrr = @import("head/vrr.zig");
+const head_split = @import("head/split.zig");
 
 const Head = @This();
 
@@ -86,8 +87,11 @@ server: *Server,
 wlr_output: *wlr.Output,
 /// What the output pass draws into: the buffer's damage, scan-out, timelines.
 scene_target: *@import("scene_outputs.zig").SceneTarget = undefined,
-/// The monitors this display shows (`Output.head_link`).
+/// The monitors this display shows (`Output.head_link`), in reading order.
 outputs: wl.list.Head(Output, .head_link) = undefined,
+/// How the display is split (`head/split.zig`); one monitor unless configured.
+split: @import("config").output_split.Split = @import("config").output_split.whole(),
+listening: bool = false,
 /// server.heads
 link: wl.list.Link = undefined,
 greeter_commit_seq: ?u32 = null,
@@ -205,19 +209,26 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
     head.scene_target = try server.scene_outputs.createTarget(wlr_output);
     errdefer head.scene_target.destroy();
 
-    try Output.create(server, head, wlr_output);
+    try head_split.build(head);
 }
 
-/// Called by `Output.create` where the display starts taking events: after
-/// everything that can fail, before the first configuration commit.
-pub fn listen(head: *Head, output: *Output) void {
+/// Called by `Output.create` where a monitor joins: after everything that can
+/// fail, before its first configuration commit. The display starts taking
+/// events with its first monitor.
+pub fn adopt(head: *Head, output: *Output) void {
     head.outputs.append(output);
+    if (head.listening) return;
+    head.listening = true;
     head.server.heads.append(head);
     head.wlr_output.events.frame.add(&head.frame);
     head.wlr_output.events.present.add(&head.present);
     head.wlr_output.events.request_state.add(&head.request_state);
     head.wlr_output.events.destroy.add(&head.destroy);
 }
+
+pub const isSplit = head_split.isSplit;
+pub const syncSplit = head_split.sync;
+pub const rebuildSplit = head_split.rebuild;
 
 pub fn isBuiltinPanel(head: *const Head) bool {
     return Output.isBuiltinPanel(std.mem.span(head.wlr_output.name));
@@ -228,7 +239,7 @@ fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     head.server.world.overview.cancel(&head.server.world);
     head_tearing.deinit(head);
     head_vrr.deinit(head);
-    while (head.outputs.first()) |output| output.destroy();
+    while (head.outputs.first()) |output| head_split.destroyOutput(head, output);
     head.scene_target.destroy();
     head.color.replaceTransform(null);
     if (head.vblank_timer) |timer| timer.remove();
@@ -263,6 +274,7 @@ pub fn setIdleBlanked(head: *Head, requested: bool) bool {
         }
         state.setEnabled(false);
         const ok = head.wlr_output.commitState(&state);
+        if (ok) head_split.sync(head);
         if (!ok) {
             head.idle_blanked = false;
             log.err("setIdleBlanked: disabling commit failed for {s}", .{head.wlr_output.name});

@@ -272,6 +272,10 @@ static struct virtual_group *group_get(struct wlr_output *head, struct wlr_backe
 static void proxy_handle_needs_frame(struct wl_listener *listener, void *data) {
   (void)data;
   struct virtual_output *p = wl_container_of(listener, p, needs_frame);
+  // wlroots signals only when the latch was clear, and only a commit clears
+  // it. The Head may skip a redundant commit, so no mirrored commit follows:
+  // clear it here, or every later request on this monitor would be lost.
+  p->output.needs_frame = false;
   if (p->group) wlr_output_schedule_frame(p->group->head);
 }
 

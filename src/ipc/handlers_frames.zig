@@ -105,6 +105,10 @@ pub fn handleFrameAction(
                 return .{ .err = "CaptureFailed: missing frame buffer" };
             const texture = wlr.Texture.fromBuffer(server.renderer, buffer) orelse return .{ .err = "CaptureFailed: texture creation failed" };
             defer texture.destroy();
+            // The display's buffer: read only this monitor's part of it.
+            const rect = target_out.deviceRect();
+            if (p.x < 0 or p.y < 0 or p.x + @as(i32, @intCast(p.width)) > rect.width or p.y + @as(i32, @intCast(p.height)) > rect.height)
+                return .{ .err = "InvalidRequest: sample outside the output" };
 
             // GLES always supports RGBA/UNSIGNED_BYTE readback. Keep the IPC
             // packing and allocation four bytes per pixel on 10-bit outputs too.
@@ -117,7 +121,7 @@ pub fn handleFrameAction(
                 .stride = @intCast(p.width * @sizeOf(u32)),
                 .dst_x = 0,
                 .dst_y = 0,
-                .src_box = .{ .x = p.x, .y = p.y, .width = @intCast(p.width), .height = @intCast(p.height) },
+                .src_box = .{ .x = rect.x + p.x, .y = rect.y + p.y, .width = @intCast(p.width), .height = @intCast(p.height) },
             });
             if (!ok) return .{ .err = "ReadPixelsFailed" };
             // The reply is packed 0xAARRGGBB whatever the renderer prefers to read

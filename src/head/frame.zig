@@ -403,6 +403,7 @@ pub fn setDisplayMode(head: *Head, mode: @import("../output_modes.zig").Choice) 
     mode.setState(&state);
     if (!head.wlr_output.testState(&state) or !head.wlr_output.commitState(&state)) return false;
     late.reset(head);
+    head.syncSplit();
     syncLayout(head.server);
     @import("gamma.zig").refresh(head);
     if (head.server.idle) |im| im.recheckInhibitors();

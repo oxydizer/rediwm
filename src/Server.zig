@@ -154,6 +154,8 @@ greeter_mode: bool = false,
 outputs: wl.list.Head(Output, .link) = undefined,
 /// Physical displays (`Head.zig`); each shows one or more of `outputs`.
 heads: wl.list.Head(@import("Head.zig"), .link) = undefined,
+/// Owner of the proxy outputs of split displays, made on the first split.
+virtual_backend: ?*wlr.Backend = null,
 /// Where outputs without a saved position go (`output/auto_place.zig`).
 auto_order: @import("output/auto_place.zig").Order = .{},
 layer_surfaces: wl.list.Head(@import("LayerSurface.zig"), .link) = undefined,

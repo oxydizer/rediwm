@@ -413,6 +413,8 @@ pub const Manager = struct {
         };
         errdefer mgr.allocator.free(pixels);
 
+        // The display's buffer: read only this monitor's part of it.
+        const rect = job.output.deviceRect();
         var read_opts = wlr.Texture.ReadPixelsOptions{
             .data = pixels.ptr,
             .format = DRM_FORMAT_ARGB8888,
@@ -420,8 +422,8 @@ pub const Manager = struct {
             .dst_x = 0,
             .dst_y = 0,
             .src_box = .{
-                .x = @intCast(dev_x),
-                .y = @intCast(dev_y),
+                .x = rect.x + @as(i32, @intCast(dev_x)),
+                .y = rect.y + @as(i32, @intCast(dev_y)),
                 .width = @intCast(dev_w),
                 .height = @intCast(dev_h),
             },

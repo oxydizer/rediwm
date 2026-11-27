@@ -259,6 +259,13 @@ void rediwm_scene_output_view(const struct rediwm_scene_output *out, int width, 
   wlr_box_intersection(&v->clip, &v->clip, &(struct wlr_box){0, 0, width, height});
 }
 
+void rediwm_scene_output_device_rect(const struct rediwm_scene_output *out, struct wlr_box *box) {
+  const struct wlr_output *output = out->target->output;
+  struct output_view v;
+  rediwm_scene_output_view(out, output->width, output->height, output->scale, output->transform, &v);
+  *box = v.clip;
+}
+
 // The view's rectangle of the target, for damage that covers all of it.
 static void damage_view_whole(struct rediwm_scene_output *out) {
   struct rediwm_scene_target *target = out->target;

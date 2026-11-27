@@ -68,16 +68,44 @@ const Connected = struct {
     }
 };
 
+/// What moves as one: an output, or a split display with all its monitors,
+/// which keep their offsets from the display's position. A split display is
+/// ordered and saved under its own name.
+const Unit = struct {
+    key: *wlr.Output,
+    dx: i32 = 0,
+    dy: i32 = 0,
+};
+
+fn unitOf(out: *wlr.Output) Unit {
+    const output = Output.fromWlr(out) orelse return .{ .key = out };
+    if (!output.isProxy()) return .{ .key = out };
+    const scale = output.head.wlr_output.scale;
+    return .{
+        .key = output.head.wlr_output,
+        .dx = @intFromFloat(@round(@as(f64, @floatFromInt(output.device_origin[0])) / scale)),
+        .dy = @intFromFloat(@round(@as(f64, @floatFromInt(output.device_origin[1])) / scale)),
+    };
+}
+
+/// Where a split display's monitor sits from the display's own position
+/// (logical pixels); 0, 0 for any other output.
+pub fn offsetOf(output: *Output) [2]i32 {
+    const unit = unitOf(output.wlr_output);
+    return .{ unit.dx, unit.dy };
+}
+
 /// Gives `out` its place in the session's order; call before it joins the layout.
 pub fn note(server: *Server, out: *wlr.Output) void {
-    server.auto_order.note(std.mem.span(out.name), Connected{ .server = server });
+    server.auto_order.note(std.mem.span(unitOf(out).key.name), Connected{ .server = server });
 }
 
 /// The position `out`'s saved configuration pins, if any.
 pub fn savedPosition(server: *Server, out: *wlr.Output) ?[2]i32 {
-    const config = Output.configured(server, out) orelse return null;
+    const unit = unitOf(out);
+    const config = Output.configured(server, unit.key) orelse return null;
     if (config.x == null and config.y == null) return null;
-    return .{ config.x orelse 0, config.y orelse 0 };
+    return .{ (config.x orelse 0) +| unit.dx, (config.y orelse 0) +| unit.dy };
 }
 
 /// Where a new output waits until `arrange` gives it its place: right of
@@ -110,47 +138,57 @@ const max_outputs = 32;
 /// session's order. An unplugged output leaves no gap; a disabled or blanked
 /// one keeps its place, as in wlroots.
 pub fn arrange(server: *Server) void {
-    const Entry = wlr.OutputLayout.Output;
-    var autos: [max_outputs]*Entry = undefined;
+    var autos: [max_outputs]*wlr.Output = undefined;
     var count: usize = 0;
     var right: ?i32 = null;
     var top: i32 = 0;
     var it = server.output_layout.outputs.iterator(.forward);
     while (it.next()) |entry| {
+        const unit = unitOf(entry.output);
         if (savedPosition(server, entry.output) == null) {
-            if (count < autos.len) {
-                autos[count] = entry;
+            const seen = for (autos[0..count]) |key| {
+                if (key == unit.key) break true;
+            } else false;
+            if (!seen and count < autos.len) {
+                autos[count] = unit.key;
                 count += 1;
             }
             continue;
         }
-        const edge = entry.x +| width(entry.output);
+        const edge = (entry.x -| unit.dx) +| width(unit.key);
         if (right == null or edge > right.?) {
             right = edge;
-            top = entry.y;
+            top = entry.y -| unit.dy;
         }
     }
     const ByOrder = struct {
-        fn lessThan(order: *const Order, a: *Entry, b: *Entry) bool {
+        fn lessThan(order: *const Order, a: *wlr.Output, b: *wlr.Output) bool {
             const max = std.math.maxInt(usize);
-            return (order.rank(std.mem.span(a.output.name)) orelse max) < (order.rank(std.mem.span(b.output.name)) orelse max);
+            return (order.rank(std.mem.span(a.name)) orelse max) < (order.rank(std.mem.span(b.name)) orelse max);
         }
     };
     // Stable: names the order can't hold keep their layout order, last.
-    std.sort.insertion(*Entry, autos[0..count], &server.auto_order, ByOrder.lessThan);
+    std.sort.insertion(*wlr.Output, autos[0..count], &server.auto_order, ByOrder.lessThan);
     var x = right orelse 0;
-    for (autos[0..count]) |entry| {
-        defer x +|= width(entry.output);
-        if (entry.x == x and entry.y == top) continue;
-        // Already in the layout, so this only moves it.
-        _ = server.output_layout.add(entry.output, x, top) catch |err| {
-            log.warn("output {s}: could not move to {d},{d}: {}", .{ entry.output.name, x, top, err });
-            continue;
-        };
-        // A blanked output's box is not refreshed until it wakes.
-        if (Output.fromWlr(entry.output)) |output| {
-            output.cached_box.x = x;
-            output.cached_box.y = top;
+    for (autos[0..count]) |key| {
+        defer x +|= width(key);
+        // Every member of the unit (the output itself, or a split display's monitors).
+        var members = server.output_layout.outputs.iterator(.forward);
+        while (members.next()) |entry| {
+            const unit = unitOf(entry.output);
+            if (unit.key != key) continue;
+            const at = [2]i32{ x +| unit.dx, top +| unit.dy };
+            if (entry.x == at[0] and entry.y == at[1]) continue;
+            // Already in the layout, so this only moves it.
+            _ = server.output_layout.add(entry.output, at[0], at[1]) catch |err| {
+                log.warn("output {s}: could not move to {d},{d}: {}", .{ entry.output.name, at[0], at[1], err });
+                continue;
+            };
+            // A blanked output's box is not refreshed until it wakes.
+            if (Output.fromWlr(entry.output)) |output| {
+                output.cached_box.x = at[0];
+                output.cached_box.y = at[1];
+            }
         }
     }
 }

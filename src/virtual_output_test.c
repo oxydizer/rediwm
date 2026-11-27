@@ -242,6 +242,11 @@ int main(void) {
   assert(!head->output.needs_frame);
   wlr_output_schedule_frame(a);
   assert(head_needs_frame == 1 && head->output.needs_frame);
+  // The Head may skip a redundant commit (no mirrored commit follows): later
+  // requests on the proxy must still reach it.
+  head->output.needs_frame = false;
+  wlr_output_schedule_frame(a);
+  assert(head_needs_frame == 2 && head->output.needs_frame);
   wl_list_remove(&needs_frame.link);
 
   // The cursor plane follows the proxy that holds the hotspot.

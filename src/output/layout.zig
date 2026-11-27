@@ -46,10 +46,12 @@ pub fn usableBox(output: *Output) wlr.Box {
 
 /// Apply and persist one output patch, shared by IPC and Settings. Mode and scale
 /// are tested/committed together; a failed publication restores the previous state.
+/// A split display's monitor changes the display: its mode, scale and enabled
+/// state, and its position (the monitor's, less its offset in the display).
 pub fn applyAndPersist(output: *Output, requested: @import("config").output_config.Patch) !void {
     try requested.validate();
     if (output.head.idle_blanked and (requested.enabled == null or requested.enabled == false)) return error.OutputUnavailable;
-    const out = output.wlr_output;
+    const out = output.head.wlr_output;
     const server = output.server;
     var patch = requested;
     if (patch.scale) |scale| patch.scale = @round(scale * 120) / 120;
@@ -102,10 +104,13 @@ pub fn applyAndPersist(output: *Output, requested: @import("config").output_conf
     }
     // Pin the other axis to its current position when leaving automatic placement.
     if (patch.x != null or patch.y != null) {
+        const offset = auto_place.offsetOf(output);
         var box: wlr.Box = undefined;
-        server.output_layout.getBox(out, &box);
-        patch.x = patch.x orelse saved.x orelse box.x;
-        patch.y = patch.y orelse saved.y orelse box.y;
+        server.output_layout.getBox(output.wlr_output, &box);
+        if (patch.x) |x| patch.x = x - offset[0];
+        if (patch.y) |y| patch.y = y - offset[1];
+        patch.x = patch.x orelse saved.x orelse box.x - offset[0];
+        patch.y = patch.y orelse saved.y orelse box.y - offset[1];
     }
     const transform_changed = patch.transform != null and wlTransform(patch.transform.?) != out.transform;
     if (transform_changed) state.setTransform(wlTransform(patch.transform.?));
@@ -218,8 +223,9 @@ pub fn refreshConfiguration(output: *Output) void {
 }
 
 /// Apply a density change without changing a nested/headless output's logical size.
+/// A split display's monitors follow its scale (`Head.syncSplit`).
 pub fn setDisplayScale(output: *Output, scale: f32) bool {
-    const out = output.wlr_output;
+    const out = output.head.wlr_output;
     if (!std.math.isFinite(scale) or scale <= 0 or scale > 16) return false;
     if (scale == out.scale) return true;
     var state = wlr.Output.State.init();
@@ -238,9 +244,11 @@ pub fn setDisplayScale(output: *Output, scale: f32) bool {
 }
 
 /// Apply saved mode, scale and placement. Defer modesets until an output wakes.
+/// Everything but the placement is the display's (`out`), shared by the
+/// monitors of a split one, which follow it.
 pub fn applyConfig(output: *Output) void {
     output.head.commit_refresh = .{};
-    const out = output.wlr_output;
+    const out = output.head.wlr_output;
     const saved = configured(output.server, out);
     const want_enabled = (if (saved) |config| config.enabled else true) and !lidHides(output);
     if (!want_enabled) {
@@ -254,6 +262,7 @@ pub fn applyConfig(output: *Output) void {
                 log.warn("output {s}: saved disabled state rejected", .{out.name});
             }
         }
+        output.head.syncSplit();
         syncLayout(output.server);
         return;
     }
@@ -308,9 +317,10 @@ pub fn applyConfig(output: *Output) void {
         log.err("output {s}: cannot apply scale {d}", .{ out.name, scale });
         return;
     }
+    output.head.syncSplit();
     if (output.head.idle_blanked or output.head.user_disabled) return;
-    if (auto_place.savedPosition(output.server, out)) |at| {
-        _ = output.server.output_layout.add(out, at[0], at[1]) catch {};
+    if (auto_place.savedPosition(output.server, output.wlr_output)) |at| {
+        _ = output.server.output_layout.add(output.wlr_output, at[0], at[1]) catch {};
     }
     auto_place.arrange(output.server);
     restoreReconnectedWindows(output);

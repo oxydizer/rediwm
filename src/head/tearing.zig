@@ -26,8 +26,9 @@ pub const State = struct {
 /// forbids it. Refusals by the driver do not change this (`allowed` does).
 pub fn wanted(head: *Head) bool {
     const server = head.server;
+    // A torn flip would tear every monitor of a split display, not only the game's.
     if (!server.config.compositor.allow_tearing or server.locker != null or server.polkit_dialog != null or
-        server.greeter_mode or head.power_off or !head.wlr_output.enabled) return false;
+        server.greeter_mode or head.power_off or !head.wlr_output.enabled or head.isSplit()) return false;
     const top = game.onHead(head) orelse return false;
     return extra_protocols.rediwm_protocols_tearing(server.extra_protocols, top.surface());
 }

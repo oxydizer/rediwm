@@ -33,6 +33,12 @@ pub const SceneOutput = opaque {
     extern fn rediwm_scene_output_damage_whole(output: *SceneOutput) void;
     /// Repaints all of the output and asks for a frame.
     pub const damageWhole = rediwm_scene_output_damage_whole;
+    extern fn rediwm_scene_output_set_device_origin(output: *SceneOutput, x: c_int, y: c_int) void;
+    /// Where a split display's monitor starts in its buffer (transformed device pixels).
+    pub const setDeviceOrigin = rediwm_scene_output_set_device_origin;
+    extern fn rediwm_scene_output_device_rect(output: *const SceneOutput, box: *wlr.Box) void;
+    /// The monitor's rectangle in its display's buffer.
+    pub const deviceRect = rediwm_scene_output_device_rect;
 };
 
 pub const SceneOutputs = opaque {

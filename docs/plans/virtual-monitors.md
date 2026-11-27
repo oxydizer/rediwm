@@ -658,6 +658,26 @@ same windows and with an explicit tolerance.
      under 640×480 logical is refused). `[[outputs]] split` is parsed and
      checked at load. `[[screens]]` (free rectangles and per-monitor
      options) comes once split displays work end to end.
+   * **2c done 2026-11-27** (headless; nested and DRM next). `head/split.zig`:
+     `build` makes the monitors when the Head is created (one Output on the
+     Head's own `wlr_output`, or a proxy and an Output per placed box, named
+     `DP-1.1`, …). A split that cannot be placed stays one monitor with a
+     warning, and the greeter never splits. `rebuild` splits or merges when a
+     reload changes `split` (before the outputs are re-applied). `sync`
+     makes the proxies follow the Head's mode, scale, transform and enabled
+     state, and their device origins follow the boxes; it runs from
+     `applyConfig`, idle blanking and mode changes. `applyConfig` and
+     `applyAndPersist` act on the Head's `wlr_output` for everything physical.
+     `auto_place` moves a split Head as one unit (ordered and saved under the
+     Head's name, members at their offsets). Tearing is off on a split Head,
+     and VRR follows only `always` there. IPC screenshots and `sample_pixels`
+     read only the monitor's device rect. Found by the suite: a proxy's
+     `needs_frame` latch stayed set after a skipped (redundant) Head commit,
+     losing later frame requests. `virtual_output.c` now clears it on every
+     forward. `tests/virtual_monitors.py`: the output list to IPC and to a
+     client (no panel), a taskbar per monitor, fullscreen filling one monitor,
+     per-monitor captures with no neighbour pixels, merge and split at
+     runtime.
    * **2b done 2026-11-27.** `rediwm_scene_target_build_state` builds a
      target's frame, every view on it, in one pass. Each view's entries are
      collected (one walk each) and its effects decided before the buffer is
