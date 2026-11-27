@@ -9,6 +9,7 @@ own monitor's pixels, and merging and splitting again at runtime.
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -16,6 +17,7 @@ from PIL import Image
 
 from desktop_zoom import build_client, wait_for
 from ipc_client import IPCClient, spawn_compositor, stop_process
+import wlr_protocols
 import xdg_output
 
 GREEN = 0xFF00C000
@@ -44,6 +46,8 @@ def run():
         tmp = Path(directory)
         xdg_output.build_client(tmp)
         (tmp / "client").rename(tmp / "xdg-client")  # xdg_output's client
+        (tmp / "wlrp").mkdir()
+        wlr_protocols.compile_fixture(tmp / "wlrp")  # its screencopy client
         build_client(tmp)
         config_path = tmp / "rediwm-config.toml"
         compositor, log = spawn_compositor(tmp, outputs="1", config_content=SPLIT,
@@ -120,6 +124,34 @@ def run():
                     sample = ipc.sample_pixels(320, 360, output=name)["pixels"][0]
                     assert near(((sample >> 16) & 255, (sample >> 8) & 255, sample & 255), own), hex(sample)
                 print("PASS: each monitor's capture holds only its own pixels")
+
+                # The same through the protocols: grim (ext-image-copy-capture
+                # output sources) per monitor and over the whole desktop, and
+                # wlr-screencopy of one monitor.
+                if shutil.which("grim"):
+                    def grim(*args):
+                        path = tmp / "grim.png"
+                        path.unlink(missing_ok=True)
+                        done = subprocess.run(["grim", *args, str(path)], env=env, capture_output=True, text=True, timeout=20)
+                        assert done.returncode == 0, ("grim", args, done.stdout, done.stderr)
+                        return Image.open(path).convert("RGB")
+
+                    for name, own, other in (("HEADLESS-1.1", MAGENTA, GREEN), ("HEADLESS-1.2", GREEN, MAGENTA)):
+                        image = grim("-o", name)
+                        assert image.size == (640, 720), image.size
+                        counts = image.getcolors(640 * 720)
+                        assert not any(near(rgb, other) for _, rgb in counts), (name, counts[:4])
+                        above = image.crop((0, 0, 640, 720 - bars[name]))
+                        assert all(near(rgb, own) for _, rgb in above.getcolors(640 * 720)), name
+                    whole = grim()
+                    assert whole.size == (1280, 720), whole.size
+                    assert near(whole.getpixel((320, 100)), MAGENTA) and near(whole.getpixel((960, 100)), GREEN)
+                    print("PASS: grim captures each monitor alone, and the desktop whole")
+                copy = subprocess.run([str(tmp / "wlrp" / "fixture"), "screencopy"], env=env, capture_output=True,
+                                      text=True, timeout=20)
+                ready = next((line for line in copy.stdout.splitlines() if line.startswith("ready")), None)
+                assert ready and ready.split()[1:3] == ["640", "720"], copy.stdout + copy.stderr
+                print("PASS: wlr-screencopy copies one monitor at its size")
 
                 # Merging at runtime: one monitor again, windows kept.
                 config_path.write_text(WHOLE)

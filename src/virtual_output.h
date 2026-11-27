@@ -8,9 +8,12 @@
 //   nothing is allocated. Later configuration goes through
 //   `rediwm_virtual_output_configure`, which keeps wlroots from attaching a
 //   modeset buffer.
-// * Commits that carry a buffer, timelines, adaptive sync or gamma fail: nobody
-//   can attach the Head's frame to a proxy, which would hand the whole panel to
-//   capture.
+// * Commits that carry a buffer, timelines, adaptive sync or a colour transform
+//   fail: nobody can attach the Head's frame to a proxy, which would hand the
+//   whole panel to capture. The one exception is the proxy's own copy of its
+//   rectangle of each Head frame, committed while something captures it
+//   (wlroots' output capture source and screencopy then capture exactly this
+//   monitor).
 // * Every Head commit is mirrored by an empty proxy commit, and every Head
 //   present event by a proxy present event carrying the proxy's own commit
 //   sequence, so presentation feedback and frame timing behave as on the Head.

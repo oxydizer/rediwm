@@ -105,6 +105,9 @@ pub fn commitIsRedundant(head: *Head) bool {
         head.hdr.policy.pending != null) return false;
     const wlr_output = head.wlr_output;
     if (!wlr_output.enabled or wlr_output.attach_render_locks > 0) return false;
+    // A capture of one monitor of a split display reads this frame too.
+    var outputs = head.outputs.iterator(.forward);
+    while (outputs.next()) |output| if (output.isProxy() and output.wlr_output.attach_render_locks > 0) return false;
     if (head.scene_target.hasPendingDamage()) return false;
     return std.meta.eql(CursorState.of(wlr_output), head.committed_cursor);
 }
@@ -307,7 +310,12 @@ pub fn runFrame(head: *Head) void {
         }
         var committed = true;
         if (should_commit) {
-            if (server.capture_mgr) |cm| cm.guardScreencopy(head.wlr_output);
+            if (server.capture_mgr) |cm| {
+                cm.guardScreencopy(head.wlr_output);
+                // Each monitor of a split display is copied from this frame.
+                outputs = head.outputs.iterator(.forward);
+                while (outputs.next()) |output| if (output.isProxy()) cm.guardScreencopy(output.wlr_output);
+            }
             head.scene_target.setTearingBuffers(tearing.buffersWanted(head));
             const built_ok = server.buildOutputState(head.scene_target, &state);
             timing.markBuilt();

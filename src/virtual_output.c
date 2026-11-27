@@ -8,10 +8,14 @@
 #include <string.h>
 #include <wlr/backend/interface.h>
 #include <wlr/interfaces/wlr_output.h>
+#include <wlr/render/swapchain.h>
+#include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/addon.h>
+#include <wlr/util/box.h>
 #include <wlr/util/log.h>
+#include <wlr/util/transform.h>
 
 // Head commits whose present event has not arrived yet. Presents come in
 // commit order, and a Head has at most a couple in flight.
@@ -32,6 +36,8 @@ struct virtual_output {
     bool used;
   } presents[PRESENT_MAP_LEN];
   size_t present_next;
+  // Set only while virtual_output.c commits its own crop of the view.
+  bool accept_buffer;
   struct wl_listener needs_frame;
 };
 
@@ -155,7 +161,9 @@ static const struct wlr_output_cursor_size *output_get_cursor_sizes(struct wlr_o
 
 static bool output_test(struct wlr_output *output, const struct wlr_output_state *state) {
   (void)output;
-  const uint32_t refused = WLR_OUTPUT_STATE_BUFFER | WLR_OUTPUT_STATE_RENDER_FORMAT | WLR_OUTPUT_STATE_WAIT_TIMELINE |
+  // A buffer may be tested (wlroots tests a swapchain before a capture source
+  // offers its formats), but only committed by the crop below.
+  const uint32_t refused = WLR_OUTPUT_STATE_RENDER_FORMAT | WLR_OUTPUT_STATE_WAIT_TIMELINE |
                            WLR_OUTPUT_STATE_SIGNAL_TIMELINE | WLR_OUTPUT_STATE_COLOR_TRANSFORM;
   if (state->committed & refused) return false;
   if ((state->committed & WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED) && state->adaptive_sync_enabled) return false;
@@ -166,7 +174,10 @@ static bool output_test(struct wlr_output *output, const struct wlr_output_state
 }
 
 static bool output_commit(struct wlr_output *output, const struct wlr_output_state *state) {
-  // wlroots applies the state itself; there is nothing to present.
+  // A buffer only from the crop below, never from anyone else: committing the
+  // Head's frame would hand the whole panel to capture. wlroots applies the
+  // rest itself; there is nothing to present.
+  if ((state->committed & WLR_OUTPUT_STATE_BUFFER) && !proxy_from(output)->accept_buffer) return false;
   return output_test(output, state);
 }
 
@@ -186,18 +197,84 @@ void rediwm_virtual_output_set_origin(struct wlr_output *proxy, int origin_x, in
   p->origin_y = origin_y;
 }
 
+// Capture: a proxy that something captures (wlroots' output capture source and
+// screencopy hold an attach-render lock on it) commits, with each Head frame, a
+// copy of its own rectangle of that frame and nothing else. Both read the
+// buffer an output commits, so they capture exactly this monitor, with their
+// own shm/dmabuf, damage and cursor handling. The copy uses the renderer that
+// drew the Head's frame, which orders it after that frame.
+
+// The proxy's rectangle in the Head's buffer (before the Head's transform).
+static struct wlr_box view_rect(struct virtual_output *p) {
+  struct wlr_output *head = p->group->head;
+  int head_width, head_height, width, height;
+  wlr_output_transformed_resolution(head, &head_width, &head_height);
+  wlr_output_transformed_resolution(&p->output, &width, &height);
+  const struct wlr_box rect = {p->origin_x, p->origin_y, width, height};
+  struct wlr_box box;
+  wlr_box_transform(&box, &rect, wlr_output_transform_invert(head->transform), head_width, head_height);
+  return box;
+}
+
+static struct wlr_buffer *crop(struct virtual_output *p, struct wlr_buffer *source, struct wlr_box rect) {
+  struct wlr_output *output = &p->output;
+  if (!output->renderer || !output->allocator) return NULL;
+  if (!wlr_output_configure_primary_swapchain(output, NULL, &output->swapchain)) return NULL;
+  struct wlr_buffer *buffer = wlr_swapchain_acquire(output->swapchain);
+  if (!buffer) return NULL;
+  struct wlr_texture *texture = wlr_texture_from_buffer(output->renderer, source);
+  struct wlr_render_pass *pass = texture ? wlr_renderer_begin_buffer_pass(output->renderer, buffer, NULL) : NULL;
+  bool ok = false;
+  if (pass) {
+    wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+        .texture = texture,
+        .src_box = {rect.x, rect.y, rect.width, rect.height},
+        .dst_box = {0, 0, buffer->width, buffer->height},
+        .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+    });
+    ok = wlr_render_pass_submit(pass);
+  }
+  if (texture) wlr_texture_destroy(texture);
+  if (!ok) {
+    wlr_buffer_unlock(buffer);
+    return NULL;
+  }
+  return buffer;
+}
+
 // Timing: every Head commit and present event is repeated on each proxy.
 
 static void group_handle_head_commit(struct wl_listener *listener, void *data) {
-  (void)data;
   struct virtual_group *group = wl_container_of(listener, group, head_commit);
+  const struct wlr_output_state *head_state = ((struct wlr_output_event_commit *)data)->state;
   struct virtual_output *p;
   wl_list_for_each(p, &group->proxies, link) {
     if (!p->output.enabled) continue;
-    struct wlr_output_state empty;
-    wlr_output_state_init(&empty);
-    bool ok = wlr_output_commit_state(&p->output, &empty);
-    wlr_output_state_finish(&empty);
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    struct wlr_buffer *copy = NULL;
+    if ((head_state->committed & WLR_OUTPUT_STATE_BUFFER) && p->output.attach_render_locks > 0) {
+      const struct wlr_box rect = view_rect(p);
+      copy = crop(p, head_state->buffer, rect);
+      if (copy) {
+        wlr_output_state_set_buffer(&state, copy);
+        pixman_region32_t damage;
+        pixman_region32_init(&damage);
+        if (head_state->committed & WLR_OUTPUT_STATE_DAMAGE) {
+          pixman_region32_intersect_rect(&damage, &head_state->damage, rect.x, rect.y, rect.width, rect.height);
+          pixman_region32_translate(&damage, -rect.x, -rect.y);
+        } else {
+          pixman_region32_union_rect(&damage, &damage, 0, 0, rect.width, rect.height);
+        }
+        wlr_output_state_set_damage(&state, &damage);
+        pixman_region32_fini(&damage);
+      }
+    }
+    p->accept_buffer = copy != NULL;
+    bool ok = wlr_output_commit_state(&p->output, &state);
+    p->accept_buffer = false;
+    wlr_output_state_finish(&state);
+    if (copy) wlr_buffer_unlock(copy);
     if (!ok) continue;
     p->presents[p->present_next].head_seq = group->head->commit_seq;
     p->presents[p->present_next].proxy_seq = p->output.commit_seq;

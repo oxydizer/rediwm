@@ -658,6 +658,28 @@ same windows and with an explicit tolerance.
      under 640×480 logical is refused). `[[outputs]] split` is parsed and
      checked at load. `[[screens]]` (free rectangles and per-monitor
      options) comes once split displays work end to end.
+   * **2d done 2026-11-27, differently from the design above** (and it covers
+     2b). The view capture source and the screencopy port are not needed:
+     wlroots' output capture source and screencopy both copy the buffer an
+     output *commits*. So while something captures a proxy (wlroots holds an
+     attach-render lock on it), `virtual_output.c` copies the proxy's
+     rectangle of each Head frame into a buffer from the proxy's own
+     swapchain, with the renderer that drew the frame. It then commits that
+     buffer on the proxy, with the Head's damage cut to the rectangle and
+     translated. wlroots captures exactly that monitor, through either
+     protocol, with its own shm and dmabuf handling, damage and cursor.
+     Proxies accept buffers in a *test* (wlroots tests a swapchain before a
+     capture source offers formats) but commit only their own crop. The
+     privacy property is the one the design asked for: the panel never leaves
+     the compositor through a proxy. The cost is one blit per frame per
+     captured monitor, and a swapchain allocated on first capture. A capture
+     on a proxy keeps the Head from skipping its commit as redundant, and
+     `guardScreencopy` (lock or authentication refusal, the indicator) also
+     runs for proxy frames. Limitation: on a split HDR display a monitor's
+     capture is the raw PQ crop, not an SDR encode (`capture_sdr.c` finds no
+     target for a proxy and falls back to wlroots' copy). The suite now also
+     runs grim per monitor and over the whole desktop, and wlr-screencopy of
+     one monitor.
    * **2c done 2026-11-27** (headless; nested and DRM next). `head/split.zig`:
      `build` makes the monitors when the Head is created (one Output on the
      Head's own `wlr_output`, or a proxy and an Output per placed box, named

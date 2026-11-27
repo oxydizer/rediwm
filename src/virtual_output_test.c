@@ -126,6 +126,73 @@ static struct wlr_buffer *mem_create(void) {
   return &mem->base;
 }
 
+// A panel-sized frame: red on the left half, green on the right.
+struct panel_buffer {
+  struct wlr_buffer base;
+  uint32_t *data;
+};
+
+static void panel_destroy(struct wlr_buffer *buffer) {
+  struct panel_buffer *panel = wl_container_of(buffer, (struct panel_buffer *)NULL, base);
+  free(panel->data);
+  free(panel);
+}
+
+static bool panel_begin(struct wlr_buffer *buffer, uint32_t flags, void **data, uint32_t *format, size_t *stride) {
+  (void)flags;
+  struct panel_buffer *panel = wl_container_of(buffer, (struct panel_buffer *)NULL, base);
+  *data = panel->data;
+  *format = ARGB8888;
+  *stride = (size_t)buffer->width * 4;
+  return true;
+}
+
+static const struct wlr_buffer_impl panel_impl = {
+    .destroy = panel_destroy,
+    .begin_data_ptr_access = panel_begin,
+    .end_data_ptr_access = mem_end,
+};
+
+static struct wlr_buffer *panel_create(int width, int height) {
+  struct panel_buffer *panel = calloc(1, sizeof(*panel));
+  assert(panel);
+  panel->data = malloc((size_t)width * height * 4);
+  assert(panel->data);
+  for (int y = 0; y < height; y++)
+    for (int x = 0; x < width; x++) panel->data[y * width + x] = x < width / 2 ? 0xffff0000 : 0xff00ff00;
+  wlr_buffer_init(&panel->base, &panel_impl, width, height);
+  return &panel->base;
+}
+
+// What a proxy committed: whether a buffer, its size and two of its pixels.
+static struct {
+  int commits, buffers, width, height;
+  uint32_t first, last;
+} seen[2];
+
+static uint32_t pixel_at(struct wlr_buffer *buffer, int x, int y) {
+  void *data;
+  uint32_t format;
+  size_t stride;
+  assert(wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride));
+  const uint32_t value = ((uint32_t *)((char *)data + (size_t)y * stride))[x] & 0x00ffffff;
+  wlr_buffer_end_data_ptr_access(buffer);
+  return value;
+}
+
+static void note_commit(int i, struct wlr_output_event_commit *event) {
+  seen[i].commits++;
+  if (!(event->state->committed & WLR_OUTPUT_STATE_BUFFER)) return;
+  struct wlr_buffer *buffer = event->state->buffer;
+  seen[i].buffers++;
+  seen[i].width = buffer->width;
+  seen[i].height = buffer->height;
+  seen[i].first = pixel_at(buffer, 0, 0);
+  seen[i].last = pixel_at(buffer, buffer->width - 1, buffer->height - 1);
+}
+static void on_commit_a(struct wl_listener *l, void *data) { (void)l; note_commit(0, data); }
+static void on_commit_b(struct wl_listener *l, void *data) { (void)l; note_commit(1, data); }
+
 static struct wlr_output_event_present last_present;
 static int presents;
 static void on_present(struct wl_listener *listener, void *data) {
@@ -208,27 +275,28 @@ int main(void) {
   assert(presents == 1);
   wl_list_remove(&present.link);
 
-  // Buffers are refused, so the Head's frame cannot be attached to a proxy.
+  // Buffers can be tested but not committed, so nobody can show the Head's
+  // frame (or anything else) through a proxy.
   struct wlr_buffer *buffer = mem_create();
   struct wlr_output_state with_buffer;
   wlr_output_state_init(&with_buffer);
   wlr_output_state_set_buffer(&with_buffer, buffer);
-  assert(!wlr_output_test_state(a, &with_buffer));
   assert(!wlr_output_commit_state(a, &with_buffer));
   wlr_output_state_finish(&with_buffer);
 
-  // A mode change through wlroots alone would allocate a modeset buffer (and be
-  // refused, and wlroots logs the failed swapchain); configure changes the mode
-  // without allocating.
+  // configure changes the mode without allocating anything.
   struct wlr_output_state mode;
   wlr_output_state_init(&mode);
   wlr_output_state_set_custom_mode(&mode, 1280, 720, 60000);
-  assert(!wlr_output_commit_state(a, &mode));
   assert(rediwm_virtual_output_configure(a, &mode));
   assert(a->width == 1280 && a->height == 720 && a->swapchain == NULL && a->renderer == renderer);
   wlr_output_state_set_custom_mode(&mode, 960, 1080, 60000);
   wlr_output_state_set_scale(&mode, 1.5f);
-  assert(rediwm_virtual_output_configure(a, &mode) && a->width == 960 && a->scale == 1.5f);
+  assert(rediwm_virtual_output_configure(a, &mode) && a->width == 960 && a->scale == 1.5f && a->swapchain == NULL);
+  // Through wlroots alone, a mode change attaches a modeset buffer, and the
+  // commit is refused (nobody but the proxy commits a buffer on it).
+  wlr_output_state_set_custom_mode(&mode, 1280, 720, 60000);
+  assert(!wlr_output_commit_state(a, &mode) && a->width == 960);
   wlr_output_state_finish(&mode);
   wlr_output_state_init(&mode);
   wlr_output_state_set_scale(&mode, 1);
@@ -248,6 +316,34 @@ int main(void) {
   wlr_output_schedule_frame(a);
   assert(head_needs_frame == 2 && head->output.needs_frame);
   wl_list_remove(&needs_frame.link);
+
+  // Capture: the proxy something captures commits a copy of its own half of
+  // each Head frame and nothing more; the other proxy gets no buffer.
+  struct wl_listener commit_a = {.notify = on_commit_a}, commit_b = {.notify = on_commit_b};
+  wl_signal_add(&a->events.commit, &commit_a);
+  wl_signal_add(&b->events.commit, &commit_b);
+  wlr_output_lock_attach_render(b, true);
+  struct wlr_buffer *panel = panel_create(1920, 1080);
+  struct wlr_output_state frame;
+  wlr_output_state_init(&frame);
+  wlr_output_state_set_buffer(&frame, panel);
+  assert(wlr_output_commit_state(&head->output, &frame));
+  assert(seen[0].commits == 1 && seen[0].buffers == 0);
+  assert(seen[1].commits == 1 && seen[1].buffers == 1 && seen[1].width == 960 && seen[1].height == 1080);
+  assert(seen[1].first == 0x00ff00 && seen[1].last == 0x00ff00);
+  // Nobody captures: back to empty commits.
+  wlr_output_lock_attach_render(b, false);
+  assert(wlr_output_commit_state(&head->output, &frame));
+  assert(seen[1].commits == 2 && seen[1].buffers == 1);
+  // The left half, while captured, is red.
+  wlr_output_lock_attach_render(a, true);
+  assert(wlr_output_commit_state(&head->output, &frame));
+  assert(seen[0].buffers == 1 && seen[0].first == 0xff0000 && seen[0].last == 0xff0000);
+  wlr_output_lock_attach_render(a, false);
+  wlr_output_state_finish(&frame);
+  wlr_buffer_drop(panel);
+  wl_list_remove(&commit_a.link);
+  wl_list_remove(&commit_b.link);
 
   // The cursor plane follows the proxy that holds the hotspot.
   struct wlr_output_cursor *cursor_a = wlr_output_cursor_create(a);
