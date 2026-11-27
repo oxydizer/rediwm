@@ -334,6 +334,9 @@ pub const OutputConfig = struct {
     night_light: bool = true,
     gamma: f32 = 1.0,
     scroll_direction: @import("output_config.zig").ScrollDirection = .auto,
+    /// Monitors this display is split into (`output_split.zig`): "60:40",
+    /// "33:34:33", "50:50/50:50". Empty: one monitor.
+    split: []const u8 = "",
 };
 
 pub const PolkitConfig = struct {

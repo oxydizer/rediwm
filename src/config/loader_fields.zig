@@ -213,6 +213,7 @@ pub const output_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(OutputConfi
     .night_light = .boolean,
     .gamma = .{ .float = .{ .min = 0.5, .max = 2.0 } },
     .scroll_direction = .enumeration,
+    .split = .string,
 };
 
 /// Describes the values `rule` accepts, for "<field> must be ..." errors.

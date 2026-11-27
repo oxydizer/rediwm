@@ -651,6 +651,13 @@ same windows and with an explicit tolerance.
    2a config model, 2b multi-view pass, 2c Zig integration (proxies, split
    and merge), 2d capture, 2e output management, gamma, power and the
    nested suite.
+   * **2a done 2026-11-27.** `config/output_split.zig`: `parse` (`split`
+     strings), `parseRect` (`rect`), `validate` (inside, no overlap, at most
+     8), `place` (device boxes of the transformed panel; inner edges snap to
+     `step(scale)` device pixels, which are whole logical pixels, and a monitor
+     under 640×480 logical is refused). `[[outputs]] split` is parsed and
+     checked at load. `[[screens]]` (free rectangles and per-monitor
+     options) comes once split displays work end to end.
    * **2b done 2026-11-27.** `rediwm_scene_target_build_state` builds a
      target's frame, every view on it, in one pass. Each view's entries are
      collected (one walk each) and its effects decided before the buffer is

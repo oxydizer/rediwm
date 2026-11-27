@@ -407,6 +407,10 @@ pub fn flushArrayTables(
     if (section == .outputs and have_current_output.*) {
         if ((current_output.width == null) != (current_output.height == null) or
             (current_output.refresh_mhz != null and current_output.width == null)) return error.InvalidConfig;
+        _ = @import("output_split.zig").parse(current_output.split) catch |err| {
+            fail(path, line_no, "outputs split \"{s}\" is invalid ({s}): use percentages per row, like \"60:40\" or \"50:50/50:50\", at most {d} monitors", .{ current_output.split, @errorName(err), @import("output_split.zig").max_monitors });
+            return error.InvalidConfig;
+        };
         outputs_list.append(cfg.arena.allocator(), current_output.*) catch return error.OutOfMemory;
         current_output.* = .{};
         have_current_output.* = false;

@@ -60,6 +60,7 @@ test "outputs fields parse through the rule table" {
         \\hdr = "on"
         \\sdr_white = 250.5
         \\scroll_direction = "vertical"
+        \\split = "60:40"
         \\
         \\[[outputs]]
         \\name = "DP-2"
@@ -85,13 +86,15 @@ test "outputs fields parse through the rule table" {
     try std.testing.expectEqual(@as(f32, 203), cfg.outputs[1].sdr_white);
     try std.testing.expectEqual(.vertical, o.scroll_direction);
     try std.testing.expectEqual(.auto, cfg.outputs[1].scroll_direction);
+    try std.testing.expectEqualStrings("60:40", o.split);
+    try std.testing.expectEqualStrings("", cfg.outputs[1].split);
 
     inline for (.{
         "width = 0",        "height = -1",        "refresh_mhz = 1.5", "x = 1.5",
         "scale = 0.9",      "scale = 3.1",        "scale = \"nan\"",   "scale = auto",
         "transform = 45",   "transform = \"45\"", "enabled = 1",       "name = DP-1",
         "unknown_key = 1",  "hdr = true",         "hdr = \"auto\"",    "sdr_white = 79",
-        "sdr_white = 1001", "scroll_direction = \"diagonal\"",
+        "sdr_white = 1001", "scroll_direction = \"diagonal\"", "split = \"60:30\"", "split = 50",
     }) |line| {
         try std.testing.expectError(error.InvalidConfig, parse(a, "[[outputs]]\n" ++ line ++ "\n", "err"));
     }
