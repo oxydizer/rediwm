@@ -165,12 +165,12 @@ fn setVeil(self: *Reveal, output: *Output, alpha: f32) void {
     const scene_output = server.scene_outputs.get(output.wlr_output) orelse return;
     // A presented black/fading frame is not an operational greeter.
     if (alpha != 0) {
-        output.greeter_unveiled = false;
-        output.greeter_presented = false;
-        output.greeter_commit_seq = null;
+        output.head.greeter_unveiled = false;
+        output.head.greeter_presented = false;
+        output.head.greeter_commit_seq = null;
     }
     if (server.output_renderer.setVeil(scene_output, alpha)) {
-        output.greeter_unveiled = alpha == 0;
+        output.head.greeter_unveiled = alpha == 0;
     } else {
         std.log.scoped(.reveal).warn("could not veil {s}", .{output.wlr_output.name});
     }

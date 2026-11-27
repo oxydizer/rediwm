@@ -1,6 +1,6 @@
 const wlr = @import("wlroots");
 const stats = @import("ipc/stats.zig");
-const late_render = @import("output/late_render.zig");
+const late_render = @import("head/late_render.zig");
 const Sample = extern struct { ns: u64, generation: u64 };
 
 pub const Timer = opaque {

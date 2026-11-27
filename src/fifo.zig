@@ -5,7 +5,7 @@
 //! A held update stays in the surface's cached-state queue
 //! (`wlr_surface_lock_pending`), so wlroots keeps every later commit behind
 //! it in order. A barrier is cleared by a *latch* of the output that paces
-//! the surface (`Output.latch_seq`: a non-tearing buffer commit, or the
+//! the surface (`Head.latch_seq`: a non-tearing buffer commit, or the
 //! `vblank_timer` refresh after a skipped commit), never by frame callbacks,
 //! which late render sends before it renders. Two fallbacks keep clients
 //! going: a hidden surface (no pacing output: covered, minimized, another
@@ -190,7 +190,7 @@ pub const Manager = struct {
         gpa.destroy(self);
     }
 
-    /// `output` latched (`Output.latch_seq` is now `latch`): clear the
+    /// `output` latched (`Head.latch_seq` is now `latch`): clear the
     /// barriers of the surfaces it paces that were applied before it.
     pub fn latched(self: *Manager, output: *wlr.Output, latch: u64, content_current: bool) void {
         var any = false;
@@ -379,13 +379,13 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), surface: *wlr.Surface) voi
     fifo.armed_latch = if (output) |o| latchOf(o) else 0;
     // An update that changed nothing builds no frame; this either finds
     // one coming or arms the skipped-commit vblank, which latches.
-    if (output) |o| Output.frameCallbacksWanted(o);
+    if (output) |o| @import("Head.zig").frameCallbacksWanted(o);
     if (fifo.barriers.waitingOnArmed()) fifo.manager.rearm();
 }
 
 fn latchOf(output: *wlr.Output) u64 {
     const owner: *Output = @ptrCast(@alignCast(output.data orelse return 0));
-    return owner.latch_seq;
+    return owner.head.latch_seq;
 }
 
 /// Unlocks the held updates whose barrier has cleared, oldest first. An

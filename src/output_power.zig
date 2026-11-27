@@ -1,6 +1,6 @@
 //! wlr-output-power-management-v1: wlopm and swayidle's `output off`. A
 //! client's `off` darkens the output through the idle-blank path and holds it
-//! there (`Output.power_off`): idle wake and inhibitors leave it dark until a
+//! there (`Head.power_off`): idle wake and inhibitors leave it dark until a
 //! client turns it back on. The one exception is input while no output is
 //! lit (`wakeIfAllDark`), since nothing on screen could turn them back on.
 //! wlroots sends `mode` from each output commit, so idle blanking reports
@@ -44,12 +44,12 @@ pub const Manager = struct {
 
 fn setOn(output: *Output, on: bool) void {
     if (on) {
-        output.power_off = false;
-        _ = output.setIdleBlanked(false);
+        output.head.power_off = false;
+        _ = output.head.setIdleBlanked(false);
     } else {
         // A disabled output or failed commit leaves nothing to hold dark.
-        output.power_off = output.setIdleBlanked(true);
-        if (!output.power_off) return;
+        output.head.power_off = output.head.setIdleBlanked(true);
+        if (!output.head.power_off) return;
     }
     log.info("{s}: turned {s} by client", .{ output.wlr_output.name, if (on) "on" else "off" });
 }
@@ -61,11 +61,11 @@ pub fn wakeIfAllDark(server: *Server) void {
     var it = server.outputs.iterator(.forward);
     while (it.next()) |output| {
         if (output.wlr_output.enabled) return;
-        any_off = any_off or output.power_off;
+        any_off = any_off or output.head.power_off;
     }
     if (!any_off) return;
     it = server.outputs.iterator(.forward);
     while (it.next()) |output| {
-        if (output.power_off) setOn(output, true);
+        if (output.head.power_off) setOn(output, true);
     }
 }

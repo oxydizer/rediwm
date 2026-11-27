@@ -80,7 +80,7 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     const nodes = sn.Scene.create() catch return error.SceneCreateFailed;
     errdefer nodes.destroy();
     nodes.outputs = scene_outputs;
-    nodes.frame_callbacks = Output.frameCallbacksWanted;
+    nodes.frame_callbacks = @import("../Head.zig").frameCallbacksWanted;
     const background_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const desktop_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const world_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
@@ -226,6 +226,7 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     }
     errdefer glass.Engine.destroy(server.glass_engine);
     server.outputs.init();
+    server.heads.init();
     server.layer_surfaces.init();
     try server.world.init(server, world_tree);
     errdefer server.world.deinit();
@@ -427,7 +428,7 @@ fn initProtocols(server: *Server) CompositorError!void {
             mgr.events.commit.add(&server.security_context_commit);
         }
     }
-    if (!greeter) @import("../output/gamma.zig").init(server) catch return error.ExtraProtocolsCreateFailed;
+    if (!greeter) @import("../head/gamma.zig").init(server) catch return error.ExtraProtocolsCreateFailed;
     errdefer if (!greeter) server.set_gamma.link.remove();
     _ = Xwayland.create(server);
 

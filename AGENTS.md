@@ -31,7 +31,7 @@ the one for the directory you work in: `src/files`, `src/editor`,
 Large types are spread over sibling files by concern. A TitleCase host keeps
 its methods in a lowercase directory: `Toplevel.zig` (`toplevel/`),
 `Input.zig` (`input/`), `Taskbar.zig` (`taskbar/`), `Server.zig` (`server/`),
-`Output.zig` (`output/`), `World.zig` (`world/`), `Dock.zig` (`dock/`),
+`Output.zig` (`output/`), `Head.zig` (`head/`), `World.zig` (`world/`), `Dock.zig` (`dock/`),
 `Keyboard.zig` (`keyboard/`). Other hosts keep them beside them under a
 prefix: `files/app.zig`, `pdf/app.zig`, `desktop/app.zig`, `images/app.zig`,
 `editor/app.zig` (`app_*.zig`); `files/Client.zig` and the `Client` in
@@ -102,11 +102,17 @@ panel painting. The key rules:
   and emit feedback/`output_sample` on source buffers. GLES may release
   `wlr_scene_buffer.buffer` after upload: persist raster sizes and treat a
   buffer, texture or single-pixel colour as content.
-* **Commit through `Output.commitFrameState`** and build output state through
+* **A display is a `Head`, a monitor an `Output`.** The Head owns the backend's
+  `wlr_output` and everything physical: frames, commits, presentation, late
+  render, fifo latching, tearing, VRR, HDR, colour, blanking and lock commits.
+  The `Output` (`output.head`) owns panels, workspace and layout. Each Head shows
+  one Output today; split displays will give it several
+  ([virtual monitors](docs/plans/virtual-monitors.md)).
+* **Commit through `Head.commitFrameState`** and build output state through
   `Server.buildOutputState`, including capture. Register new commit reasons
   in `commitIsRedundant`; skipped callbacks wait for `vblank_timer`.
 * **Late rendering is opt-in** (`[compositor] late_render`; glue in
-  `output/late.zig`, model in `late_render.zig`). Off, nothing in the frame path
+  `head/late.zig`, model in `late_render.zig`). Off, nothing in the frame path
   changes. On, a frame event that finds work and a trusted presentation
   timeline (vsync + hardware clock, a stream of frames, no VRR/tearing) is
   deferred: frame callbacks go out *then* so clients answer inside the wait,
@@ -249,7 +255,7 @@ panel painting. The key rules:
   locked. Screencopy policy is `guardScreencopy`; foreign-toplevel sync sits
   beside every `onWindowChanged`/`onWindowMoved`; output management goes
   through `Output.applyAndPersist`; only a client `on` clears
-  `Output.power_off`.
+  `Head.power_off`.
 * **Explicit sync:** the pass emits `output_sample` on the source buffer, which
   carries the wait points; other GPU reads use `ReadFence`, CPU reads check
   `AcquireWait.ready`.

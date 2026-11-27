@@ -19,55 +19,19 @@ const output_layout = @import("output/layout.zig");
 const output_panels = @import("output/panels.zig");
 const output_wallpaper = @import("output/wallpaper.zig");
 const output_frame = @import("output/frame.zig");
-const output_late = @import("output/late.zig");
-const output_tearing = @import("output/tearing.zig");
-const output_vrr = @import("output/vrr.zig");
 const auto_place = @import("output/auto_place.zig");
-
-pub const wlr_color_transform_init_lut_3x1d = wlr.color.transformInitLut3x1d;
-pub const wlr_color_transform_unref = wlr.color.transformUnref;
-
-pub const ColorKey = struct {
-    temperature: u16,
-    gamma_milli: u16,
-    gamma_size: usize,
-};
-
-pub const ColorStatus = enum {
-    neutral,
-    pending,
-    applied,
-    unsupported,
-    rejected,
-    disabled,
-};
-
-pub const OutputColor = struct {
-    external: ?*wlr.gamma_control.Control = null,
-    transform: ?*wlr.ColorTransform = null,
-    key: ?ColorKey = null,
-    pending: bool = false,
-    status: ColorStatus = .neutral,
-    consecutive_failures: u8 = 0,
-    logged_unsupported: bool = false,
-    logged_rejected: bool = false,
-
-    /// Takes ownership of the replacement transform.
-    pub fn replaceTransform(self: *OutputColor, transform: ?*wlr.ColorTransform) void {
-        if (self.transform) |old| wlr_color_transform_unref(old);
-        self.transform = transform;
-    }
-};
+pub const Head = @import("Head.zig");
 
 const Output = @This();
 
 const log = std.log.scoped(.output);
 
 lock_view: @import("session/lock.zig").View,
-greeter_commit_seq: ?u32 = null,
-greeter_presented: bool = false,
-greeter_unveiled: bool = true,
 server: *Server,
+/// The display this monitor is on; it presents the frames.
+head: *Head,
+/// Head.outputs
+head_link: wl.list.Link = undefined,
 wlr_output: *wlr.Output,
 wallpaper: ?*sn.Buffer = null,
 taskbar: ?*Taskbar = null,
@@ -80,81 +44,22 @@ calendar: ?*@import("calendar.zig").Calendar = null,
 battery_popup: ?*@import("battery_popup.zig").Popup = null,
 wifi_popup: ?*@import("network/popup.zig").Popup = null,
 power_menu: ?*PowerMenu = null,
-color: OutputColor = .{},
-frame_seq: u64 = 0,
-// Match a scene buffer, excluding the backend's initial empty modeset.
-startup_commit_seq: ?u32 = null,
-startup_committing: bool = false,
-startup_presented: bool = false,
-animation_budget: anim.FrameBudget = .{},
-idle_blanked: bool = false,
-lid_blanked: bool = false,
-/// Turned off by a wlr-output-power-management client (`output_power.zig`):
-/// held `idle_blanked` until a client turns it back on.
-power_off: bool = false,
-user_disabled: bool = false,
 cached_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 /// Set while mapped layer surfaces reserve part of the shell's work area.
 layer_work_area: ?wlr.Box = null,
-/// Paces frames whose output commit was skipped (see `commitIsRedundant`):
-/// no page flip is pending then, so this timer stands in for the vblank.
-vblank_timer: ?*wl.EventSource = null,
-vblank_armed: bool = false,
-vblank_target_ns: u64 = 0,
-vblank_scene_serial: u64 = 0,
-/// A frame event arrived while `vblank_timer` was armed; replay it then.
-frame_wanted: bool = false,
-/// Last known vblank: a page-flip frame event or a fired `vblank_timer`.
-last_vblank_ns: u64 = 0,
-flip_pending: bool = false,
-/// Latching deadlines passed: a non-tearing buffer commit, or a `vblank_timer`
-/// refresh after a skipped commit. fifo-v1 barriers clear on these, never on
-/// frame callbacks (late render sends those before it renders).
-latch_seq: u64 = 0,
-commit_refresh: @import("commit_refresh.zig") = .{},
-/// Keep a predicted fixed-refresh frame synchronous until its content is due.
-timed_vsync_until: u64 = 0,
-/// Late rendering (`output/late.zig`): the decision model, the timer that
-/// starts a deferred frame, whether one is waiting (frame events are ignored
-/// meanwhile), the plan `runFrame` takes when it runs, and whether the last
-/// frame asked for another (an animation) so the next is worth deferring.
-late: @import("output/late_render.zig").State = .{},
-late_timer: ?*wl.EventSource = null,
-late_armed: bool = false,
-late_plan: ?@import("output/late_render.zig").Plan = null,
-late_animating: bool = false,
-/// Decides, once this dispatch's commits are handled, whether client frame
-/// callbacks need a frame (`frameCallbacksWanted`).
-callback_idle: ?*wl.EventSource = null,
-callback_frame_seq: u64 = 0,
-/// Asynchronous page flips for a game window (`output/tearing.zig`).
-tearing: output_tearing.State = .{},
-/// Adaptive sync for the `[[outputs]] adaptive_sync` mode (`output/vrr.zig`).
-vrr: output_vrr.State = .{},
-/// The HDR10 signal for `[[outputs]] hdr` (`output/hdr.zig`).
-hdr: @import("output/hdr.zig").State = .{},
-/// An ext-session-lock client waits for this output to commit a locked frame.
-lock_commit_pending: bool = false,
-/// Hardware cursor state as of the last commit. Atomic DRM applies cursor
-/// moves only with a commit, so a change here must not be skipped.
-committed_cursor: CursorState = .{},
 /// server.outputs
 link: wl.list.Link = undefined,
 
-frame: wl.Listener(*wlr.Output) = .init(handleFrame),
-present: wl.Listener(*wlr.Output.event.Present) = .init(handlePresent),
-request_state: wl.Listener(*wlr.Output.event.RequestState) = .init(handleRequestState),
 workspace_id: u8 = 0,
 /// Local workspace to resume if the borrowed workspace on screen goes home.
 borrowed_from_workspace: u8 = 0,
-destroy: wl.Listener(*wlr.Output) = .init(handleDestroy),
 
 pub fn isLogicallyEnabled(self: *const Output) bool {
-    return !self.user_disabled;
+    return !self.head.user_disabled;
 }
 
 pub fn isAvailable(self: *const Output) bool {
-    return self.isLogicallyEnabled() and !self.idle_blanked and self.wlr_output.enabled;
+    return self.isLogicallyEnabled() and !self.head.idle_blanked and self.head.wlr_output.enabled;
 }
 
 /// A laptop's own panel, by DRM connector type.
@@ -188,16 +93,16 @@ pub fn applyLid(server: *Server) void {
     while (it.next()) |output| {
         if (!isBuiltinPanel(std.mem.span(output.wlr_output.name))) continue;
         const lid_blank = server.power_policy.enabled() and server.input.lid.closed and server.power_policy.lidAction() != .ignore and !otherDisplayOn(server);
-        const blank_changed = output.lid_blanked != lid_blank;
-        output.lid_blanked = lid_blank;
-        const layout_changed = lidHides(output) != output.user_disabled;
+        const blank_changed = output.head.lid_blanked != lid_blank;
+        output.head.lid_blanked = lid_blank;
+        const layout_changed = lidHides(output) != output.head.user_disabled;
         if (layout_changed) {
             output.applyConfig();
             changed = true;
         }
         if (blank_changed or layout_changed) {
             const idle_blank = if (server.idle) |idle| idle.isBlanked() else false;
-            _ = output.setIdleBlanked(idle_blank or output.power_off);
+            _ = output.head.setIdleBlanked(idle_blank or output.head.power_off);
         }
     }
     if (changed) syncLayout(server);
@@ -227,58 +132,20 @@ pub const restoreReconnectedWindows = output_layout.restoreReconnectedWindows;
 
 pub const Placement = struct { output: *Output, x: i32, y: i32 };
 
+/// A monitor on `head`, shown through `wlr_output` (the Head's own, unsplit).
 // The wlr.Output should be destroyed by the caller on failure to trigger cleanup.
-/// The kernel DRM driver of a DRM output when it is a hypervisor's virtual GPU.
-fn virtualGpuDriver(wlr_output: *wlr.Output) ?[]const u8 {
-    if (!wlr_output.isDrm()) return null;
-    const fd = wlr_output.backend.getDrmFd();
-    if (fd < 0) return null;
-    // struct drm_version; only the name is asked for.
-    const Version = extern struct {
-        major: c_int = 0,
-        minor: c_int = 0,
-        patch: c_int = 0,
-        name_len: usize,
-        name: [*]u8,
-        date_len: usize = 0,
-        date: ?[*]u8 = null,
-        desc_len: usize = 0,
-        desc: ?[*]u8 = null,
-    };
-    // The request number below is Linux's ioctl encoding; the virtual-GPU drivers listed are Linux's too.
-    if (comptime @import("builtin").os.tag != .linux) return null;
-    const DRM_IOCTL_VERSION = std.os.linux.IOCTL.IOWR('d', 0x00, Version);
-    var name: [32]u8 = undefined;
-    var version: Version = .{ .name_len = name.len, .name = &name };
-    if (std.os.linux.errno(std.os.linux.ioctl(fd, DRM_IOCTL_VERSION, @intFromPtr(&version))) != .SUCCESS) return null;
-    const driver = name[0..@min(version.name_len, name.len)];
-    for ([_][]const u8{ "vmwgfx", "vboxvideo", "virtio_gpu", "qxl", "bochs-drm", "cirrus", "cirrus-qemu", "hyperv_drm" }) |known| {
-        if (std.mem.eql(u8, driver, known)) return known;
-    }
-    return null;
-}
-
-pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
+pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output) !void {
     const output = try gpa.create(Output);
-    errdefer gpa.destroy(output); // listeners are attached last, so this cannot double-free with handleDestroy
+    errdefer gpa.destroy(output); // the Head listens last, so this cannot double-free with its destroy
 
     output.* = .{
         .server = server,
+        .head = head,
         .wlr_output = wlr_output,
         .lock_view = try @import("session/lock.zig").View.create(server.lock_tree),
     };
 
     errdefer output.lock_view.tree.node.destroy();
-    if (virtualGpuDriver(wlr_output)) |driver| {
-        // These drivers' cursor planes are often invisible in the guest
-        // (VMware, VirtualBox): draw the cursor in the frame instead.
-        wlr_output.lockSoftwareCursors(true);
-        log.info("{s}: software cursor ({s} virtual GPU)", .{ wlr_output.name, driver });
-    }
-    output.vblank_timer = server.wl_server.getEventLoop().addTimer(*Output, handleVblank, output) catch null;
-    errdefer if (output.vblank_timer) |timer| timer.remove();
-    output.late_timer = server.wl_server.getEventLoop().addTimer(*Output, lateFire, output) catch null;
-    errdefer if (output.late_timer) |timer| timer.remove();
 
     // A returning output takes its old place among the automatic ones; the
     // windows of outputs that move aside for it go along (once it is placed).
@@ -308,14 +175,11 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
         break :blk null;
     };
 
-    // Listeners last so a failure above cannot fire handleDestroy on a
+    // The Head listens last so a failure above cannot fire its destroy on a
     // half-built Output, and the caller's wlr_output.destroy() will not
     // double-free us.
     wlr_output.data = output;
-    wlr_output.events.frame.add(&output.frame);
-    wlr_output.events.present.add(&output.present);
-    wlr_output.events.request_state.add(&output.request_state);
-    wlr_output.events.destroy.add(&output.destroy);
+    head.listen(output);
     server.outputs.append(output);
     auto_place.arrange(server);
     server.output_layout.getBox(wlr_output, &output.cached_box);
@@ -334,7 +198,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
     syncLayout(server);
     // A display plugged into a closed laptop takes over from its panel.
     applyLid(server);
-    output.server.night_light.retargetOutput(output);
+    output.server.night_light.retargetOutput(head);
 
     if (server.idle) |im| im.recheckInhibitors();
 
@@ -371,7 +235,7 @@ pub fn atLayout(server: *Server, lx: f64, ly: f64) ?*Output {
 /// short bar leaves the strip beside it whole). The dock sits in this box and
 /// the taskbar's popups open against it: neither is placed around the dock.
 pub fn dockAreaBox(output: *Output) wlr.Box {
-    var box: wlr.Box = if (output.idle_blanked) output.cached_box else blk: {
+    var box: wlr.Box = if (output.head.idle_blanked) output.cached_box else blk: {
         var b: wlr.Box = undefined;
         output.server.output_layout.getBox(output.wlr_output, &b);
         break :blk b;
@@ -396,59 +260,6 @@ pub fn taskbarPopupY(output: *Output, height: i32, gap: i32) i32 {
         box.y + gap
     else
         @max(box.y, box.y + box.height - height - gap);
-}
-
-pub fn setIdleBlanked(output: *Output, requested: bool) bool {
-    const blanked = requested or output.lid_blanked;
-    if (output.user_disabled) return false;
-    if (output.idle_blanked == blanked) return true;
-    output.commit_refresh = .{};
-    output.idle_blanked = blanked;
-    var state = wlr.Output.State.init();
-    defer state.finish();
-    if (blanked) {
-        if (output.lock_commit_pending) {
-            // A dark output shows nothing to hide from a lock client.
-            output.lock_commit_pending = false;
-            if (output.server.locker) |lock| lock.outputCovered();
-        }
-        if (output.server.switcher.output == output) output.server.switcher.cancel();
-        output.osd.hide();
-        state.setEnabled(false);
-        const ok = output.wlr_output.commitState(&state);
-        if (!ok) {
-            output.idle_blanked = false;
-            log.err("setIdleBlanked: disabling commit failed for {s}", .{output.wlr_output.name});
-        } else if (output.server.capture_mgr) |cm| {
-            // A disabled output stops getting frame commits, so any capture
-            // session on it would otherwise hang waiting for a frame that
-            // never completes (docs/screen-sharing.md's failure contract:
-            // "Output idle blanking -> Initially close affected monitor
-            // streams").
-            cm.stopForOutput(output.wlr_output, @import("capture/manager.zig").failure_output_idle);
-        }
-        return ok;
-    } else {
-        state.setEnabled(true);
-        state.setScale(output.wlr_output.scale);
-        // Wake the mode that was in use, including backend-requested modes.
-        if (output.wlr_output.current_mode) |mode| {
-            state.setMode(mode);
-        } else {
-            state.setCustomMode(output.wlr_output.width, output.wlr_output.height, output.wlr_output.refresh);
-        }
-        const ok = output.wlr_output.commitState(&state);
-        if (ok) {
-            output.applyConfig();
-            syncLayout(output.server);
-            @import("output/gamma.zig").refresh(output);
-            output.wlr_output.scheduleFrame();
-        } else {
-            output.idle_blanked = true;
-            log.err("setIdleBlanked: enabling commit failed for {s}", .{output.wlr_output.name});
-        }
-        return ok;
-    }
 }
 
 // output/panels.zig
@@ -486,57 +297,22 @@ pub const replaceWallpaper = output_wallpaper.replaceWallpaper;
 pub const syncWallpaper = output_wallpaper.syncWallpaper;
 
 // output/frame.zig
-pub const commitFrameState = output_frame.commitFrameState;
-pub const commitIsRedundant = output_frame.commitIsRedundant;
-pub const refreshPeriodNs = output_frame.refreshPeriodNs;
-pub const deferFrameDone = output_frame.deferFrameDone;
-pub const handleVblank = output_frame.handleVblank;
-pub const frameCallbacksWanted = output_frame.frameCallbacksWanted;
-pub const sendFrameDone = output_frame.sendFrameDone;
-pub const handleFrame = output_frame.handleFrame;
-pub const runFrame = output_frame.runFrame;
-pub const setDisplayMode = output_frame.setDisplayMode;
-pub const handleRequestState = output_frame.handleRequestState;
-pub const handlePresent = output_frame.handlePresent;
-pub const startupVisible = output_frame.startupVisible;
+pub const flushFrame = output_frame.flush;
+pub const tickBar = output_frame.tickBar;
+pub const tickPanels = output_frame.tickPanels;
+pub const tickEffects = output_frame.tickEffects;
+pub const tickOverlays = output_frame.tickOverlays;
+pub const syncLock = output_frame.syncLock;
 
-// output/late.zig
-pub const lateFire = output_late.fire;
+pub const CursorState = Head.CursorState;
+pub const OutputColor = Head.OutputColor;
+pub const ColorKey = Head.ColorKey;
+pub const ColorStatus = Head.ColorStatus;
+pub const wlr_color_transform_init_lut_3x1d = Head.wlr_color_transform_init_lut_3x1d;
+pub const wlr_color_transform_unref = Head.wlr_color_transform_unref;
 
-// output/tearing.zig
-pub const tearingAllowed = output_tearing.allowed;
-pub const queueTearing = output_tearing.queue;
-
-pub const CursorState = struct {
-    cursor: ?*wlr.OutputCursor = null,
-    buffer: ?*wlr.Buffer = null,
-    x: f64 = 0,
-    y: f64 = 0,
-    hotspot_x: i32 = 0,
-    hotspot_y: i32 = 0,
-    enabled: bool = false,
-    visible: bool = false,
-
-    pub fn of(wlr_output: *wlr.Output) CursorState {
-        const hw = wlr_output.hardware_cursor orelse return .{ .buffer = wlr_output.cursor_front_buffer };
-        return .{
-            .cursor = hw,
-            .buffer = wlr_output.cursor_front_buffer,
-            .x = hw.x,
-            .y = hw.y,
-            .hotspot_x = hw.hotspot_x,
-            .hotspot_y = hw.hotspot_y,
-            .enabled = hw.enabled,
-            .visible = hw.visible,
-        };
-    }
-};
-
-pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
-    const output: *Output = @fieldParentPtr("destroy", listener);
-    output.server.world.overview.cancel(&output.server.world);
-    output_tearing.deinit(output);
-    output_vrr.deinit(output);
+/// Takes the monitor away, from its Head's destroy.
+pub fn destroy(output: *Output) void {
     if (output.server.screenshot_selector.output == output) output.server.screenshot_selector.cancel();
     if (output.server.screenshot_mgr) |mgr| mgr.cancelForOutput(output);
     const server = output.server;
@@ -577,7 +353,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     while (tops.next()) |toplevel| {
         if (toplevel.wlr_foreign) |handle| handle.forgetOutput(output.wlr_output);
     }
-    output.lock_commit_pending = false;
+    output.head.lock_commit_pending = false;
     if (server.locker) |lock| {
         if (lock.client) |client| client.forgetOutput(output);
         lock.outputCovered();
@@ -614,15 +390,8 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     };
     if (output.start_menu) |sm| sm.destroy();
     if (output.power_menu) |pm| pm.destroy();
-    output.color.replaceTransform(null);
-    if (output.vblank_timer) |timer| timer.remove();
-    if (output.late_timer) |timer| timer.remove();
-    if (output.callback_idle) |idle| idle.remove();
     output.link.remove();
-    output.frame.link.remove();
-    output.present.link.remove();
-    output.request_state.link.remove();
-    output.destroy.link.remove();
+    output.head_link.remove();
 
     // The destroy signal runs before wlroots tears down the layout addon, so
     // outputAt() can still return this wlr_output. Clear userdata first so
@@ -654,7 +423,7 @@ pub fn recomputeWorldBounds(server: *Server) void {
     var it = server.outputs.iterator(.forward);
     while (it.next()) |output| {
         if (!output.isLogicallyEnabled()) continue;
-        const box = if (output.idle_blanked) output.cached_box else blk: {
+        const box = if (output.head.idle_blanked) output.cached_box else blk: {
             var b: wlr.Box = undefined;
             server.output_layout.getBox(output.wlr_output, &b);
             break :blk b;

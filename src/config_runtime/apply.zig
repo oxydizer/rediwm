@@ -48,10 +48,10 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         while (output_it.next()) |output| output.applyConfig();
         @import("../Output.zig").syncLayout(server);
     }
-    // Adaptive sync is decided per frame (output/vrr.zig); a frame applies it.
+    // Adaptive sync is decided per frame (head/vrr.zig); a frame applies it.
     if (!loader.outputsAdaptiveSyncEql(old.outputs, new.outputs)) server.scheduleFrames();
-    // Linear blending switches at once (output/hdr.zig), not with the next damage.
-    if (!loader.outputsHdrEql(old.outputs, new.outputs)) @import("../output/hdr.zig").syncAll(server);
+    // Linear blending switches at once (head/hdr.zig), not with the next damage.
+    if (!loader.outputsHdrEql(old.outputs, new.outputs)) @import("../head/hdr.zig").syncAll(server);
     if (!outputsColorEql(old.outputs, new.outputs) or !nightLightEql(old.night_light, new.night_light)) {
         server.night_light.reconfigure(new.night_light);
     }

@@ -206,7 +206,7 @@ fn acceptsInput(node: *sn.Buffer, x: *f64, y: *f64) callconv(.c) bool {
 
 pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     const server = output.server;
-    if (!server.config.compositor.dock_enabled or server.greeter_mode or !output.isAvailable() or output.idle_blanked) {
+    if (!server.config.compositor.dock_enabled or server.greeter_mode or !output.isAvailable() or output.head.idle_blanked) {
         if (self.tree != null) self.deinit();
         return false;
     }

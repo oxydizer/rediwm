@@ -1,4 +1,4 @@
-//! Adaptive sync (VRR) on an `Output`: the `[[outputs]] adaptive_sync` mode
+//! Adaptive sync (VRR) on a `Head`: the `[[outputs]] adaptive_sync` mode
 //! applied through `vrr_policy.zig`, decided before each frame and carried by
 //! that frame's commit, never a separate one.
 //!
@@ -13,7 +13,8 @@ const std = @import("std");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const Output = @import("../Output.zig");
-const game = @import("game.zig");
+const Head = @import("../Head.zig");
+const game = @import("../output/game.zig");
 const policy = @import("vrr_policy.zig");
 const stats = @import("../ipc/stats.zig");
 const log = std.log.scoped(.output);
@@ -38,59 +39,59 @@ pub const State = struct {
 };
 
 /// The configured mode for this output.
-pub fn mode(output: *Output) Mode {
-    return if (Output.configured(output.server, output.wlr_output)) |config| config.adaptive_sync else .auto;
+pub fn mode(head: *Head) Mode {
+    return if (Output.configured(head.server, head.wlr_output)) |config| config.adaptive_sync else .auto;
 }
 
-pub fn supported(output: *Output) bool {
-    return output.wlr_output.adaptive_sync_supported;
+pub fn supported(head: *Head) bool {
+    return head.wlr_output.adaptive_sync_supported;
 }
 
-pub fn active(output: *Output) bool {
-    return output.wlr_output.adaptive_sync_status == .enabled;
+pub fn active(head: *Head) bool {
+    return head.wlr_output.adaptive_sync_status == .enabled;
 }
 
 /// What the setting asks for now, whether or not the display can.
-pub fn wanted(output: *Output) bool {
-    const server = output.server;
+pub fn wanted(head: *Head) bool {
+    const server = head.server;
     return policy.wanted(.{
-        .mode = mode(output),
-        .game = game.window(output) != null,
-        .blocked = server.greeter_mode or output.power_off or !output.wlr_output.enabled,
+        .mode = mode(head),
+        .game = game.onHead(head) != null,
+        .blocked = server.greeter_mode or head.power_off or !head.wlr_output.enabled,
     });
 }
 
 /// Before a frame: decides whether its commit changes adaptive sync, and
 /// returns true if so (the frame must then commit).
-pub fn prepare(output: *Output) bool {
-    const state = &output.vrr;
-    const wlr_output = output.wlr_output;
+pub fn prepare(head: *Head) bool {
+    const state = &head.vrr;
+    const wlr_output = head.wlr_output;
     const key: ModeKey = .{ .width = wlr_output.width, .height = wlr_output.height, .refresh = wlr_output.refresh };
-    const configured = mode(output);
+    const configured = mode(head);
     if (!std.meta.eql(key, state.key) or configured != state.mode) {
         state.* = .{ .timer = state.timer, .key = key, .mode = configured };
     }
     state.pending = null;
     if (state.refused or (configured == .auto and state.needs_modeset)) return false;
-    const want = wanted(output) and (supported(output) or active(output));
+    const want = wanted(head) and (supported(head) or active(head));
     const now = stats.nowNs();
-    if (want and !active(output) and now < output.timed_vsync_until) {
+    if (want and !active(head) and now < head.timed_vsync_until) {
         // The current frame was prepared against a fixed vblank. A content
         // hint in the very commit we released may have just requested VRR.
-        arm(output, output.timed_vsync_until);
+        arm(head, head.timed_vsync_until);
         return false;
     }
-    const step = state.debounce.step(want, active(output), now);
-    if (step.wake_ns) |due| arm(output, due);
+    const step = state.debounce.step(want, active(head), now);
+    if (step.wake_ns) |due| arm(head, due);
     state.pending = step.apply;
     return state.pending != null;
 }
 
 /// Puts the decided change on the frame state, if the driver takes it.
-pub fn apply(output: *Output, state: *wlr.Output.State) void {
-    const enable = output.vrr.pending orelse return;
-    output.vrr.pending = null;
-    const wlr_output = output.wlr_output;
+pub fn apply(head: *Head, state: *wlr.Output.State) void {
+    const enable = head.vrr.pending orelse return;
+    head.vrr.pending = null;
+    const wlr_output = head.wlr_output;
     var copy = state.*;
     copy.setAdaptiveSyncEnabled(enable);
     if (wlr_output.testState(&copy)) {
@@ -98,9 +99,9 @@ pub fn apply(output: *Output, state: *wlr.Output.State) void {
         return;
     }
     const name = wlr_output.name;
-    if (output.vrr.mode == .auto) {
-        output.vrr.needs_modeset = true;
-        log.info("output '{s}': adaptive sync cannot be switched without a modeset; Automatic leaves it {s}", .{ name, if (active(output)) "on" else "off" });
+    if (head.vrr.mode == .auto) {
+        head.vrr.needs_modeset = true;
+        log.info("output '{s}': adaptive sync cannot be switched without a modeset; Automatic leaves it {s}", .{ name, if (active(head)) "on" else "off" });
         return;
     }
     // An explicit choice may cost a modeset: commit the current mode with it.
@@ -114,27 +115,27 @@ pub fn apply(output: *Output, state: *wlr.Output.State) void {
         }
     }
     // Stop for this mode either way: each retry costs two test commits.
-    output.vrr.refused = true;
+    head.vrr.refused = true;
     log.warn("output '{s}': the driver refused to turn adaptive sync {s} in this mode", .{ name, if (enable) "on" else "off" });
 }
 
 /// A frame state was committed.
-pub fn committed(output: *Output, state: *const wlr.Output.State) void {
+pub fn committed(head: *Head, state: *const wlr.Output.State) void {
     if (!state.committed.adaptive_sync_enabled) return;
-    output.commit_refresh = .{};
-    if (state.adaptive_sync_enabled and !active(output)) {
-        output.vrr.refused = true;
-        log.warn("output '{s}': adaptive sync was requested but stays off in this mode", .{output.wlr_output.name});
+    head.commit_refresh = .{};
+    if (state.adaptive_sync_enabled and !active(head)) {
+        head.vrr.refused = true;
+        log.warn("output '{s}': adaptive sync was requested but stays off in this mode", .{head.wlr_output.name});
         return;
     }
-    log.debug("output '{s}': adaptive sync {s}", .{ output.wlr_output.name, if (active(output)) "on" else "off" });
+    log.debug("output '{s}': adaptive sync {s}", .{ head.wlr_output.name, if (active(head)) "on" else "off" });
 }
 
 /// Wakes the output when a delayed change falls due (no frames may come).
-fn arm(output: *Output, due_ns: u64) void {
-    const timer = output.vrr.timer orelse blk: {
-        const source = output.server.wl_server.getEventLoop().addTimer(*Output, onTimer, output) catch return;
-        output.vrr.timer = source;
+fn arm(head: *Head, due_ns: u64) void {
+    const timer = head.vrr.timer orelse blk: {
+        const source = head.server.wl_server.getEventLoop().addTimer(*Head, onTimer, head) catch return;
+        head.vrr.timer = source;
         break :blk source;
     };
     const now = stats.nowNs();
@@ -142,12 +143,12 @@ fn arm(output: *Output, due_ns: u64) void {
     timer.timerUpdate(delay_ms) catch {};
 }
 
-fn onTimer(output: *Output) c_int {
-    output.wlr_output.scheduleFrame();
+fn onTimer(head: *Head) c_int {
+    head.wlr_output.scheduleFrame();
     return 0;
 }
 
-pub fn deinit(output: *Output) void {
-    if (output.vrr.timer) |source| source.remove();
-    output.vrr.timer = null;
+pub fn deinit(head: *Head) void {
+    if (head.vrr.timer) |source| source.remove();
+    head.vrr.timer = null;
 }

@@ -275,7 +275,7 @@ pub const CompositorConfig = struct {
     border_radius: u32 = 10,
     allow_tearing: bool = false,
     /// Start frames as late as the display allows instead of right after
-    /// each vblank (`output/late_render.zig`).
+    /// each vblank (`head/late_render.zig`).
     late_render: bool = false,
     /// The least safety time (ms) late rendering keeps before a vblank.
     late_render_margin_ms: f32 = 2.0,

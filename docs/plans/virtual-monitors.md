@@ -609,6 +609,24 @@ same windows and with an explicit tolerance.
    mechanical). Move the frame path to `head/` and split `rediwm_scene_output`.
    Run every frame, lock, reconnect, late-render, VRR/HDR and capture suite,
    plus the cost gate, all at parity. This stage is worth landing on its own.
+   * **1a (Zig) done 2026-11-27.** `Head.zig` owns the backend's `wlr_output`
+     listeners and every physical field (frames, vblank stand-in, late render,
+     fifo latch, commit refresh, tearing, VRR, HDR, colour, blanking, lock
+     commit, startup/greeter tracking, committed cursor). `head/` holds
+     `frame`, `late`, `tearing`, `vrr`, `hdr`, `gamma`, `frame_trace` and their
+     policies. `Server.heads` lists Heads; `Head.outputs` lists the monitors
+     each shows (one each, for now). `runFrame` is the Head's. Each of its
+     Outputs advances its own part (`output/frame.zig`: `tickBar`,
+     `tickPanels`, `tickEffects`, `tickOverlays`, `syncLock`) around the one
+     world sync and commit, in the order the single-output frame had.
+     NightLight, commit timing and the gamma, idle, power and lid paths work in
+     Heads. `user_disabled` moved too: a display is enabled as a whole.
+   * **1b (C) next:** split `rediwm_scene_output` into target and view.
+   * Left for Stage 2, where a Head first has several Outputs: per-view glass
+     holding and scene outputs (`runFrame` still takes the Head's single scene
+     output); `commit_timing`'s pacing output, which is a proxy for a surface
+     on a virtual monitor; and Outputs keeping `wlr_output.data`, so
+     `Output.fromWlr` on a split Head's own `wlr_output` finds nothing.
 2. **Proxy outputs, equal scale** (large).
    * The rectangle model with `split`/`rect` config.
    * `virtual_output.c`, the multi-view build and damage routing.

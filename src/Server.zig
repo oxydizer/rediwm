@@ -111,7 +111,7 @@ gpu_timer_used_ns: u64 = 0,
 /// Late rendering needs the GPU's elapsed times too: it keeps the timer alive
 /// while it schedules (`keepGpuTimer`) and reads this ring of recent samples.
 gpu_timer_sched_ns: u64 = 0,
-gpu_recent: @import("output/late_render.zig").PeakRing(32) = .{},
+gpu_recent: @import("head/late_render.zig").PeakRing(32) = .{},
 allocator: *wlr.Allocator,
 /// What each output keeps besides the output itself (scene_outputs.h).
 scene_outputs: *scene_outputs_mod.SceneOutputs,
@@ -152,6 +152,8 @@ locker: ?*@import("session/lock.zig").Lock = null,
 /// `rediwm --greeter`: rediwm-dm's greeter, locked for its whole life.
 greeter_mode: bool = false,
 outputs: wl.list.Head(Output, .link) = undefined,
+/// Physical displays (`Head.zig`); each shows one or more of `outputs`.
+heads: wl.list.Head(@import("Head.zig"), .link) = undefined,
 /// Where outputs without a saved position go (`output/auto_place.zig`).
 auto_order: @import("output/auto_place.zig").Order = .{},
 layer_surfaces: wl.list.Head(@import("LayerSurface.zig"), .link) = undefined,
@@ -253,7 +255,7 @@ foreign_toplevels: ?*wlr.ForeignToplevelManagerV1 = null,
 /// wlr-output-management; not advertised by the greeter.
 output_management: ?*@import("output_management.zig").Manager = null,
 /// wlr-output-power-management; not advertised by the greeter.
-set_gamma: wl.Listener(*@import("output/gamma.zig").Event) = .init(@import("output/gamma.zig").changed),
+set_gamma: wl.Listener(*@import("head/gamma.zig").Event) = .init(@import("head/gamma.zig").changed),
 output_power: ?*@import("output_power.zig").Manager = null,
 /// ext-session-lock; the greeter is itself a lock and never advertises it.
 session_lock: ?*@import("session/client_lock.zig").Manager = null,

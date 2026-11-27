@@ -24,7 +24,7 @@ pub fn getNightLight(server: *Server, allocator: std.mem.Allocator) !protocol.Re
             }
         }
         const gamma_size = output.wlr_output.getGammaSize();
-        const status: protocol.NightLightOutputStatus = if (output.color.external != null) .external else switch (output.color.status) {
+        const status: protocol.NightLightOutputStatus = if (output.head.color.external != null) .external else switch (output.head.color.status) {
             .neutral => .neutral,
             .pending => .pending,
             .applied => .applied,
@@ -37,7 +37,7 @@ pub fn getNightLight(server: *Server, allocator: std.mem.Allocator) !protocol.Re
             .gamma_size = gamma_size,
             .night_light = nl_enabled,
             .gamma = gamma,
-            .temperature = server.night_light.outputTemperature(output),
+            .temperature = server.night_light.outputTemperature(output.head),
             .status = status,
         });
     }

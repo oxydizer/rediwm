@@ -356,7 +356,7 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
         struct rediwm_projection *projection, struct rediwm_scene_output *out, struct wlr_output_state *state) {
     if ((state->committed & WLR_OUTPUT_STATE_ENABLED) && !state->enabled) return true;
     struct wlr_output *output = out->output;
-    // KMS colour state is applied later by Output.commitFrameState, for either presenter.
+    // KMS colour state is applied later by Head.commitFrameState, for either presenter.
     struct output_view v = {.width = output->width, .height = output->height,
         .scale = state->committed & WLR_OUTPUT_STATE_SCALE ? state->scale : output->scale,
         .transform = state->committed & WLR_OUTPUT_STATE_TRANSFORM ? state->transform : output->transform,

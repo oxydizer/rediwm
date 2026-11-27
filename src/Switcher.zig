@@ -161,7 +161,7 @@ pub fn stepWindow(self: *Self, reverse: bool) void {
 fn open(self: *Self, server: *Server) !void {
     server.input.window_menu.close();
     const output = server.getDefaultOutput() orelse return;
-    if (!output.isLogicallyEnabled() or output.idle_blanked) return;
+    if (!output.isLogicallyEnabled() or output.head.idle_blanked) return;
     const box = output.usableBox();
     if (box.width < 260 or box.height < height) return;
     self.output = output;
@@ -291,7 +291,7 @@ pub fn tick(self: *Self, output: *Output, now: i64) bool {
     if (!self.active() or self.output != output) return false;
     const box = output.usableBox();
     const expected_width = if (self.circle.enabled) circular.layout.diameter(box.width, box.height) else @min(1500, box.width - 32);
-    if (output.server.locker != null or !output.isLogicallyEnabled() or output.idle_blanked or self.scale != output.wlr_output.scale or self.width != expected_width or box.height < height or self.style != output.server.config.compositor.switcher_style) {
+    if (output.server.locker != null or !output.isLogicallyEnabled() or output.head.idle_blanked or self.scale != output.wlr_output.scale or self.width != expected_width or box.height < height or self.style != output.server.config.compositor.switcher_style) {
         self.close(output.server);
         return false;
     }

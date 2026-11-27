@@ -6,8 +6,8 @@ const wl = @import("wayland").server.wl;
 const wp = @import("wayland").server.wp;
 const wlr = @import("wlroots");
 const Server = @import("Server.zig");
-const Output = @import("Output.zig");
-const vrr = @import("output/vrr.zig");
+const Head = @import("Head.zig");
+const vrr = @import("head/vrr.zig");
 const nowNs = @import("ipc/stats.zig").nowNs;
 const gpa = @import("main.zig").gpa;
 const Manager = @This();
@@ -189,10 +189,10 @@ fn clientCommit(listener: *wl.Listener(void)) void {
 
 /// Unlocking changes the scene for all outputs. Use early preparation only
 /// when the surface has one possible scanout, with a fixed, synchronous flip.
-fn fixedOutput(self: *Manager) ?*Output {
-    var single: ?*Output = null;
-    var outputs = self.server.outputs.iterator(.forward);
-    while (outputs.next()) |out| {
+fn fixedHead(self: *Manager) ?*Head {
+    var single: ?*Head = null;
+    var heads = self.server.heads.iterator(.forward);
+    while (heads.next()) |out| {
         if (!out.wlr_output.enabled or out.power_off) continue;
         if (single != null) return null;
         single = out;
@@ -203,8 +203,8 @@ fn fixedOutput(self: *Manager) ?*Output {
     return out;
 }
 
-fn wakeAt(state: *Track, output: ?*Output, now: u64, target: u64) u64 {
-    const out = output orelse return target;
+fn wakeAt(state: *Track, head: ?*Head, now: u64, target: u64) u64 {
+    const out = head orelse return target;
     if (state.exact_only) return target;
     if (rediwm_surface_frame_pacing_output(state.surface.?) != out.wlr_output) return target;
     return out.commit_refresh.wakeAt(now, target);
@@ -214,15 +214,15 @@ fn rearm(self: *Manager) void {
     var earliest: ?u64 = null;
     if (self.waiting.first() != null) {
         const now = nowNs();
-        const output = self.fixedOutput();
+        const head = self.fixedHead();
         var it = self.waiting.iterator(.forward);
         while (it.next()) |state| {
             var wake = state.holds.front().?.target;
             if (!state.frame_requested and now < wake) {
-                const prepare = wakeAt(state, output, now, wake);
+                const prepare = wakeAt(state, head, now, wake);
                 if (prepare <= now) {
                     state.frame_requested = true;
-                    output.?.wlr_output.scheduleFrame();
+                    head.?.wlr_output.scheduleFrame();
                 } else wake = prepare;
             }
             earliest = @min(earliest orelse wake, wake);
@@ -240,13 +240,13 @@ fn rearm(self: *Manager) void {
     };
 }
 
-fn release(self: *Manager, now: u64, output: ?*Output) void {
+fn release(self: *Manager, now: u64, head: ?*Head) void {
     var it = self.waiting.iterator(.forward);
     while (it.next()) |state| {
         while (state.holds.front()) |held| {
-            if (wakeAt(state, output, now, held.target) > now) break;
+            if (wakeAt(state, head, now, held.target) > now) break;
             if (held.target > now) {
-                const out = output.?;
+                const out = head.?;
                 out.timed_vsync_until = @max(out.timed_vsync_until, held.target);
             }
             _ = state.holds.popFront();
@@ -261,8 +261,8 @@ fn release(self: *Manager, now: u64, output: ?*Output) void {
     self.rearm();
 }
 
-pub fn beforeFrame(self: *Manager, output: *Output, now: u64) void {
-    if (self.waiting.first() != null and self.fixedOutput() == output) self.release(now, output);
+pub fn beforeFrame(self: *Manager, head: *Head, now: u64) void {
+    if (self.waiting.first() != null and self.fixedHead() == head) self.release(now, head);
 }
 
 fn onAlarm(self: *Manager) c_int {

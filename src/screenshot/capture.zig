@@ -331,7 +331,7 @@ pub const Manager = struct {
         defer state.finish();
 
         if (is_isolated) mgr.server.world.syncPresentation();
-        const buffer = @import("../output/hdr.zig").captureBuffer(job.output, scene_output, &state, false) orelse {
+        const buffer = @import("../head/hdr.zig").captureBuffer(job.output.head, scene_output, &state, false) orelse {
             if (is_isolated) {
                 for (disabled_nodes.items) |node| node.setEnabled(true);
                 mgr.server.world.syncPresentation();
@@ -444,7 +444,7 @@ pub const Manager = struct {
             var state_normal = wlr.Output.State.init();
             defer state_normal.finish();
             if (mgr.server.buildOutputState(scene_output, &state_normal)) {
-                if (!job.output.commitFrameState(&state_normal)) {
+                if (!job.output.head.commitFrameState(&state_normal)) {
                     log.err("processPendingJob: scene commit failed for {s}", .{job.output_name});
                 }
             } else {
@@ -454,7 +454,7 @@ pub const Manager = struct {
             mgr.server.sendFrameDone(scene_output, &now);
         } else {
             // Commit frame state to keep output pipeline in sync
-            _ = job.output.commitFrameState(&state);
+            _ = job.output.head.commitFrameState(&state);
         }
 
         // Optionally draw cursor
@@ -488,7 +488,7 @@ pub const Manager = struct {
             .height = dev_h,
             .output_name = job.output_name,
             .capture_mode = job.capture_mode,
-            .frame_seq = job.output.frame_seq,
+            .frame_seq = job.output.head.frame_seq,
             .path = job.path,
             .pixels = pixels,
             .crop_applied = crop_applied,

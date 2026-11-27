@@ -10,7 +10,7 @@ phase: u64 = 0,
 period: u64 = 0,
 
 pub fn presented(self: *Refresh, event: *const wlr.Output.event.Present) void {
-    const flags = @import("output/late_render.zig").usable_flags;
+    const flags = @import("head/late_render.zig").usable_flags;
     if (!event.presented or event.flags & flags != flags or event.refresh < 2 * ms or
         event.refresh > 100 * ms or event.when.sec < 0)
     {

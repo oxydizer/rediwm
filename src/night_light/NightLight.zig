@@ -4,6 +4,7 @@ const wlr = @import("wlroots");
 
 const Server = @import("../Server.zig");
 const Output = @import("../Output.zig");
+const Head = @import("../Head.zig");
 const loader = @import("config").loader;
 const NightLightConfig = loader.NightLightConfig;
 const color = @import("color.zig");
@@ -158,16 +159,16 @@ pub const NightLight = struct {
 
     pub fn retargetAll(self: *NightLight) void {
         const server = self.server orelse return;
-        var it = server.outputs.iterator(.forward);
-        while (it.next()) |output| {
-            self.retargetOutput(output);
+        var it = server.heads.iterator(.forward);
+        while (it.next()) |head| {
+            self.retargetOutput(head);
         }
     }
 
-    pub fn outputTemperature(self: *NightLight, output: *Output) u16 {
+    pub fn outputTemperature(self: *NightLight, head: *Head) u16 {
         const server = self.server orelse return 6500;
         if (!self.config.enabled) return 6500;
-        const name = std.mem.span(output.wlr_output.name);
+        const name = std.mem.span(head.wlr_output.name);
         for (server.config.outputs) |out_cfg| {
             if (std.mem.eql(u8, out_cfg.name, name)) {
                 if (!out_cfg.night_light) return 6500;
@@ -195,15 +196,15 @@ pub const NightLight = struct {
         };
     }
 
-    pub fn retargetOutput(self: *NightLight, output: *Output) void {
+    pub fn retargetOutput(self: *NightLight, head: *Head) void {
         const server = self.server orelse return;
-        if (output.color.external != null) return;
-        if (output.user_disabled) {
-            output.color.status = .disabled;
+        if (head.color.external != null) return;
+        if (head.user_disabled) {
+            head.color.status = .disabled;
             return;
         }
 
-        const name = std.mem.span(output.wlr_output.name);
+        const name = std.mem.span(head.wlr_output.name);
         var nl_enabled = true;
         var gamma: f32 = 1.0;
         for (server.config.outputs) |out_cfg| {
@@ -214,18 +215,18 @@ pub const NightLight = struct {
             }
         }
 
-        // On an HDR signal night light is part of the encode (output/hdr.zig):
+        // On an HDR signal night light is part of the encode (head/hdr.zig):
         // the gamma table, which would act on PQ, stays neutral.
-        const hdr = @import("../output/hdr.zig");
-        const hdr_signal = hdr.signal(output);
+        const hdr = @import("../head/hdr.zig");
+        const hdr_signal = hdr.signal(head);
         if (hdr_signal) {
-            hdr.sync(output);
+            hdr.sync(head);
             gamma = 1.0;
         }
         const target_temp: u16 = if (self.config.enabled and nl_enabled and !hdr_signal) self.current_temperature else 6500;
         const is_neutral = (target_temp == 6500 and gamma == 1.0);
 
-        const gamma_size = output.wlr_output.getGammaSize();
+        const gamma_size = head.wlr_output.getGammaSize();
         const target_key: Output.ColorKey = .{
             .temperature = @intCast(((target_temp + 5) / 10) * 10),
             .gamma_milli = @intFromFloat(@round(gamma * 1000.0)),
@@ -233,43 +234,43 @@ pub const NightLight = struct {
         };
 
         if (is_neutral) {
-            if (output.color.transform == null and (output.color.status == .neutral or output.color.status == .unsupported)) {
+            if (head.color.transform == null and (head.color.status == .neutral or head.color.status == .unsupported)) {
                 // Already neutral and no transform attached.
-                output.color.status = .neutral;
-                output.color.key = target_key;
+                head.color.status = .neutral;
+                head.color.key = target_key;
                 return;
             }
             if (gamma_size < 2) {
-                output.color.replaceTransform(null);
-                output.color.status = .neutral;
-                output.color.pending = false;
-                output.color.key = target_key;
+                head.color.replaceTransform(null);
+                head.color.status = .neutral;
+                head.color.pending = false;
+                head.color.key = target_key;
                 return;
             }
             // Transitioning to neutral with gamma_size >= 2! Commit NULL transform to restore default.
-            output.color.replaceTransform(null);
-            output.color.key = target_key;
-            output.color.pending = true;
-            output.color.consecutive_failures = 0;
-            output.wlr_output.scheduleFrame();
+            head.color.replaceTransform(null);
+            head.color.key = target_key;
+            head.color.pending = true;
+            head.color.consecutive_failures = 0;
+            head.wlr_output.scheduleFrame();
             return;
         }
 
         // Non-neutral target: check hardware gamma LUT support
         if (gamma_size < 2) {
-            if (output.color.status != .unsupported) {
-                output.color.status = .unsupported;
-                if (!output.color.logged_unsupported) {
-                    output.color.logged_unsupported = true;
-                    log.warn("{s}: hardware gamma LUT unsupported (gamma size {})", .{ output.wlr_output.name, gamma_size });
+            if (head.color.status != .unsupported) {
+                head.color.status = .unsupported;
+                if (!head.color.logged_unsupported) {
+                    head.color.logged_unsupported = true;
+                    log.warn("{s}: hardware gamma LUT unsupported (gamma size {})", .{ head.wlr_output.name, gamma_size });
                 }
             }
             return;
         }
 
         // Non-neutral target:
-        if (output.color.key) |k| {
-            if (std.meta.eql(k, target_key) and output.color.status != .pending) {
+        if (head.color.key) |k| {
+            if (std.meta.eql(k, target_key) and head.color.status != .pending) {
                 // Dedupe: target unchanged!
                 return;
             }
@@ -289,15 +290,15 @@ pub const NightLight = struct {
 
         const new_transform = Output.wlr_color_transform_init_lut_3x1d(gamma_size, r.ptr, g.ptr, b.ptr);
         if (new_transform == null) {
-            log.err("failed to create color transform for output '{s}'", .{output.wlr_output.name});
+            log.err("failed to create color transform for output '{s}'", .{head.wlr_output.name});
             return;
         }
 
-        output.color.replaceTransform(new_transform);
-        output.color.key = target_key;
-        output.color.pending = true;
-        output.color.status = .pending;
-        output.color.consecutive_failures = 0;
-        output.wlr_output.scheduleFrame();
+        head.color.replaceTransform(new_transform);
+        head.color.key = target_key;
+        head.color.pending = true;
+        head.color.status = .pending;
+        head.color.consecutive_failures = 0;
+        head.wlr_output.scheduleFrame();
     }
 };

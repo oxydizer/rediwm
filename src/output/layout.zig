@@ -48,7 +48,7 @@ pub fn usableBox(output: *Output) wlr.Box {
 /// are tested/committed together; a failed publication restores the previous state.
 pub fn applyAndPersist(output: *Output, requested: @import("config").output_config.Patch) !void {
     try requested.validate();
-    if (output.idle_blanked and (requested.enabled == null or requested.enabled == false)) return error.OutputUnavailable;
+    if (output.head.idle_blanked and (requested.enabled == null or requested.enabled == false)) return error.OutputUnavailable;
     const out = output.wlr_output;
     const server = output.server;
     var patch = requested;
@@ -212,7 +212,7 @@ pub fn refreshConfiguration(output: *Output) void {
     output.server.input.refreshOutputScales();
     if (output.taskbar) |bar| bar.notifyToplevelsChanged();
     syncLayout(output.server);
-    @import("gamma.zig").refresh(output);
+    @import("../head/gamma.zig").refresh(output.head);
     if (output.server.idle) |im| im.recheckInhibitors();
     output.wlr_output.scheduleFrame();
 }
@@ -239,18 +239,18 @@ pub fn setDisplayScale(output: *Output, scale: f32) bool {
 
 /// Apply saved mode, scale and placement. Defer modesets until an output wakes.
 pub fn applyConfig(output: *Output) void {
-    output.commit_refresh = .{};
+    output.head.commit_refresh = .{};
     const out = output.wlr_output;
     const saved = configured(output.server, out);
     const want_enabled = (if (saved) |config| config.enabled else true) and !lidHides(output);
     if (!want_enabled) {
-        if (!output.user_disabled) evacuateWindows(output);
+        if (!output.head.user_disabled) evacuateWindows(output);
         if (out.enabled) {
             var disable = wlr.Output.State.init();
             defer disable.finish();
             disable.setEnabled(false);
             if (!out.commitState(&disable)) {
-                output.user_disabled = false;
+                output.head.user_disabled = false;
                 log.warn("output {s}: saved disabled state rejected", .{out.name});
             }
         }
@@ -258,13 +258,13 @@ pub fn applyConfig(output: *Output) void {
         return;
     }
 
-    if (output.idle_blanked) {
-        output.user_disabled = false;
+    if (output.head.idle_blanked) {
+        output.head.user_disabled = false;
         return;
     }
 
-    const was_disabled = output.user_disabled or !out.enabled;
-    output.user_disabled = false;
+    const was_disabled = output.head.user_disabled or !out.enabled;
+    output.head.user_disabled = false;
     if (was_disabled and !out.enabled) {
         var enable = wlr.Output.State.init();
         defer enable.finish();
@@ -273,13 +273,13 @@ pub fn applyConfig(output: *Output) void {
         enable.setScale(configuredScale(output.server, out));
         enable.setTransform(wlTransform(configuredTransform(output.server, out)));
         if (!out.testState(&enable) or !out.commitState(&enable)) {
-            output.user_disabled = true;
+            output.head.user_disabled = true;
             log.warn("output {s}: saved enabled state rejected", .{out.name});
             syncLayout(output.server);
             return;
         }
     }
-    if (!output.idle_blanked and !output.user_disabled) {
+    if (!output.head.idle_blanked and !output.head.user_disabled) {
         if (configuredMode(output.server, out)) |mode| {
             const transform_changed = out.transform != wlTransform(configuredTransform(output.server, out));
             if (out.width != mode.width or out.height != mode.height or out.refresh != mode.refresh or transform_changed) {
@@ -290,7 +290,7 @@ pub fn applyConfig(output: *Output) void {
                 if (!out.testState(&mode_state) or !out.commitState(&mode_state)) {
                     log.warn("output {s}: saved display mode rejected", .{out.name});
                 } else {
-                    @import("gamma.zig").refresh(output);
+                    @import("../head/gamma.zig").refresh(output.head);
                     out.scheduleFrame();
                 }
             }
@@ -308,7 +308,7 @@ pub fn applyConfig(output: *Output) void {
         log.err("output {s}: cannot apply scale {d}", .{ out.name, scale });
         return;
     }
-    if (output.idle_blanked or output.user_disabled) return;
+    if (output.head.idle_blanked or output.head.user_disabled) return;
     if (auto_place.savedPosition(output.server, out)) |at| {
         _ = output.server.output_layout.add(out, at[0], at[1]) catch {};
     }
@@ -323,7 +323,7 @@ pub fn syncLayout(server: *Server) void {
     server.screenshot_selector.cancel();
     var it = server.outputs.iterator(.forward);
     while (it.next()) |output| {
-        if (output.idle_blanked or output.user_disabled) {
+        if (output.head.idle_blanked or output.head.user_disabled) {
             output.dock.deinit();
             if (output.server.switcher.output == output) output.server.switcher.cancel();
             output.osd.hide();
@@ -350,7 +350,7 @@ pub fn evacuateWindows(output: *Output) void {
     const server = output.server;
     // Tiled mode migrates whole workspaces once the output layout settles.
     if (server.world.workspaces.active) {
-        output.user_disabled = true;
+        output.head.user_disabled = true;
         return;
     }
     const Displaced = struct {
@@ -370,7 +370,7 @@ pub fn evacuateWindows(output: *Output) void {
             break;
         };
     }
-    output.user_disabled = true;
+    output.head.user_disabled = true;
     if (server.effectivePrimaryOutput()) |target| {
         for (displaced.items) |entry| {
             if (entry.toplevel.isMaximized()) {

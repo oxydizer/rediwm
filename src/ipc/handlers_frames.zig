@@ -102,7 +102,7 @@ pub fn handleFrameAction(
             const scene_output = server.scene_outputs.get(target_out.wlr_output) orelse return .{ .err = "NoSceneOutput" };
             var state = wlr.Output.State.init();
             defer state.finish();
-            const buffer = @import("../output/hdr.zig").captureBuffer(target_out, scene_output, &state, p.raw) orelse
+            const buffer = @import("../head/hdr.zig").captureBuffer(target_out.head, scene_output, &state, p.raw) orelse
                 return .{ .err = "CaptureFailed: missing frame buffer" };
             const texture = wlr.Texture.fromBuffer(server.renderer, buffer) orelse return .{ .err = "CaptureFailed: texture creation failed" };
             defer texture.destroy();

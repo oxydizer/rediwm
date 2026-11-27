@@ -19,7 +19,7 @@ const Server = @import("../Server.zig");
 const protocol = @import("../ipc/protocol.zig");
 const gpa = @import("../main.zig").gpa;
 const WindowCaptureSource = @import("window_source.zig").WindowCaptureSource;
-const hdr = @import("../output/hdr.zig");
+const hdr = @import("../head/hdr.zig");
 const CaptureSdr = @import("sdr.zig").CaptureSdr;
 
 const log = std.log.scoped(.capture);
@@ -264,7 +264,7 @@ pub const Manager = struct {
             copying = true;
             // An HDR output's committed buffer holds PQ: copy its SDR encode.
             if (mgr.sdr) |sdr| if (@import("../Output.zig").fromWlr(output)) |o| {
-                sdr.takeScreencopy(frame, hdr.linearWanted(o) or hdr.active(o));
+                sdr.takeScreencopy(frame, hdr.linearWanted(o.head) or hdr.active(o.head));
             };
         }
         if (!copying) return;

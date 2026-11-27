@@ -65,7 +65,8 @@ seam for other operating systems.
 | `Server.zig` | `server/` | startup and teardown, outputs, frames, wakeups, wallpaper |
 | `World.zig` | `world/` | window list, focus, the camera, zoom, pan and pinch; `overview.zig` owns the temporary spread, `overview_cards.zig` its live presentation, `overview_layout.zig` its grid |
 | `Toplevel.zig` | `toplevel/` | a window; `xdg.zig`, `xwayland_surface.zig` adapt the protocols |
-| `Output.zig` | `output/` | one monitor: frames, layout, modes, panels, wallpaper |
+| `Head.zig` | `head/` | one physical display: frames, commits, presentation, late render, tearing, VRR, HDR, gamma |
+| `Output.zig` | `output/` | one monitor on a Head: layout, modes, panels, wallpaper, its part of a frame |
 | `Input.zig` | `input/` | seat, pointer, gestures, drags (`input/AGENTS.md`) |
 | `Keyboard.zig` | `keyboard/` | `process.zig`: the key pipeline (lock, switcher, panels, bindings, clients); `shell.zig`: keys for compositor panels |
 | `Taskbar.zig` | `taskbar/` | the taskbar; value types in `taskbar/types.zig` |

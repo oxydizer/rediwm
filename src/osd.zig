@@ -79,7 +79,7 @@ fn paintState(self: *Osd, output: *Output, state: State) !void {
 }
 
 fn present(self: *Osd, output: *Output, state: State, restart: bool) !void {
-    if (!output.isLogicallyEnabled() or output.idle_blanked) {
+    if (!output.isLogicallyEnabled() or output.head.idle_blanked) {
         self.hide();
         return;
     }
@@ -299,7 +299,8 @@ test "OSD is noninteractive, stays above lock covers, rescales and releases its 
     mode.setEnabled(true);
     try std.testing.expect(output.commitState(&mode));
     _ = try layout.add(output, -1280, 100);
-    var out = Output{ .server = &server, .wlr_output = output, .lock_view = undefined };
+    var head = Output.Head{ .server = &server, .wlr_output = output };
+    var out = Output{ .server = &server, .head = &head, .wlr_output = output, .lock_view = undefined };
     defer out.osd.deinit();
     try out.osd.present(&out, .{ .kind = .volume, .level = 0.7 }, true);
     const node = out.osd.node.?;
@@ -354,7 +355,8 @@ test "OSD sound and brightness glides smoothly between levels" {
     mode.setEnabled(true);
     try std.testing.expect(output.commitState(&mode));
     _ = try layout.add(output, 0, 0);
-    var out = Output{ .server = &server, .wlr_output = output, .lock_view = undefined };
+    var head = Output.Head{ .server = &server, .wlr_output = output };
+    var out = Output{ .server = &server, .head = &head, .wlr_output = output, .lock_view = undefined };
     defer out.osd.deinit();
 
     anim.setNowMs(1000);

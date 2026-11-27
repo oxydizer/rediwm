@@ -112,7 +112,7 @@ void rediwm_scene_output_set_tearing_buffers(struct rediwm_scene_output *, bool)
 // Whether the current swapchain was made for asynchronous flips.
 bool rediwm_scene_output_async_swapchain(const struct rediwm_scene_output *);
 
-// Frame timing trace (-Dframe-trace, src/output/frame_trace.zig): when content last asked
+// Frame timing trace (-Dframe-trace, src/head/frame_trace.zig): when content last asked
 // this output for a frame. A no-op in every other build.
 #ifdef REDIWM_FRAME_TRACE
 void rediwm_trace_damage(struct wlr_output *);

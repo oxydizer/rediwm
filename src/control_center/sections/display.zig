@@ -14,8 +14,8 @@ const panel = @import("../panel.zig");
 const setting_save = @import("config").setting_save;
 const output_transform = @import("config").output_transform;
 const Output = @import("../../Output.zig");
-const vrr = @import("../../output/vrr.zig");
-const hdr = @import("../../output/hdr.zig");
+const vrr = @import("../../head/vrr.zig");
+const hdr = @import("../../head/hdr.zig");
 const scroll_tiling = @import("../../scroll_tiling.zig");
 const ScrollDirection = @import("config").output_config.ScrollDirection;
 const display_arrangement = @import("display_arrangement.zig");
@@ -243,7 +243,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, wlr_output: *wlr.Output) v
     }
     out.shown_row_count = shown;
     buildHdr(out, vrr_output);
-    const vrr_note = if (vrr_output) |output| output.vrr.needs_modeset and vrr.mode(output) == .auto else false;
+    const vrr_note = if (vrr_output) |output| output.head.vrr.needs_modeset and vrr.mode(output.head) == .auto else false;
     const pal = panel.palette();
     out.top_children = .{
         .{ .kind = .{ .text = .{ .content = i18n.tr("DISPLAY"), .font_size = 12, .weight = 700, .color = pal.dim } } },
@@ -397,8 +397,8 @@ pub fn pendingTransform(out: *Section) ?output_transform.Transform {
 
 fn buildAdaptiveSync(out: *Section, output: *Output) void {
     // An unsupported display keeps the text row, unless it is on anyway.
-    if (!vrr.supported(output) and !vrr.active(output)) return;
-    out.initial_adaptive_sync = @intFromEnum(vrr.mode(output));
+    if (!vrr.supported(output.head) and !vrr.active(output.head)) return;
+    out.initial_adaptive_sync = @intFromEnum(vrr.mode(output.head));
     out.row_children[row_adaptive_sync][1] = .{ .name = "adaptive_sync", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&adaptive_sync_labels),
         .selected = out.initial_adaptive_sync,
@@ -448,15 +448,15 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     out.hdr_row_count = 1;
     const output = maybe_output orelse return;
     // An unsupported display keeps the text row, unless HDR is on anyway.
-    if (!hdr.supported(output) and !hdr.active(output)) return;
-    const mode = hdr.mode(output);
+    if (!hdr.supported(output.head) and !hdr.active(output.head)) return;
+    const mode = hdr.mode(output.head);
     out.initial_hdr = @intFromEnum(mode);
     out.hdr_row_children[1] = .{ .name = "hdr", .kind = .{ .select = .{
         .labels = panel.translatedLabels(&hdr_labels),
         .selected = out.initial_hdr,
     } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
     if (mode == .on) {
-        out.initial_sdr_white = nearestSdrWhite(hdr.sdrWhite(output));
+        out.initial_sdr_white = nearestSdrWhite(hdr.sdrWhite(output.head));
         out.sdr_white_row_children = .{ labelWidget(i18n.tr("SDR brightness")), .{ .name = "sdr_white", .kind = .{ .select = .{
             .labels = &sdr_white_labels,
             .selected = out.initial_sdr_white,
@@ -466,7 +466,7 @@ fn buildHdr(out: *Section, maybe_output: ?*Output) void {
     }
     // Report driver refusal, or explain the remaining experimental status.
     out.hdr_rows[out.hdr_row_count] = .{ .kind = .{ .text = .{
-        .content = if (mode == .on and hdr.refused(output))
+        .content = if (mode == .on and hdr.refused(output.head))
             i18n.tr("This display or its driver did not accept HDR in this mode, so it stays SDR.")
         else
             i18n.tr("HDR is experimental."),

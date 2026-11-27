@@ -45,11 +45,11 @@ fn defaultOutput(server: *Server) ?*wlr.Output {
     // Sleeping outputs still host layers. Closing a new layer just because
     // every screen is dark makes clients such as notification daemons retry.
     if (server.preferredPrimaryOutput()) |output| {
-        if (output.idle_blanked) return output.wlr_output;
+        if (output.head.idle_blanked) return output.wlr_output;
     }
     var outputs = server.outputs.iterator(.forward);
     while (outputs.next()) |output| {
-        if (output.isLogicallyEnabled() and output.idle_blanked) return output.wlr_output;
+        if (output.isLogicallyEnabled() and output.head.idle_blanked) return output.wlr_output;
     }
     return null;
 }
@@ -67,7 +67,7 @@ pub fn arrangeOutput(output: *Output) bool {
     const server = output.server;
     if (server.shutting_down or (server.layer_surfaces.empty() and output.layer_work_area == null)) return false;
     var full = output.cached_box;
-    if (!output.idle_blanked) server.output_layout.getBox(output.wlr_output, &full);
+    if (!output.head.idle_blanked) server.output_layout.getBox(output.wlr_output, &full);
     const base = output.shellUsableBox();
     var usable = base;
     const Layer = @import("wayland").server.zwlr.LayerShellV1.Layer;

@@ -245,7 +245,8 @@ test "lock covers new outputs and follows layout and mode changes without UI" {
         try std.testing.expect(output.commitState(&state));
         const x: i32 = if (i == 0) -1280 else 0;
         _ = try output_layout.add(output, x, 100);
-        var out = Output{ .server = &server, .wlr_output = output, .lock_view = try View.create(server.lock_tree) };
+        var head = Output.Head{ .server = &server, .wlr_output = output };
+        var out = Output{ .server = &server, .head = &head, .wlr_output = output, .lock_view = try View.create(server.lock_tree) };
         out.lock_view.cover(&out);
         try std.testing.expect(out.lock_view.tree.node.enabled);
         try std.testing.expectEqual(x, out.lock_view.tree.node.x);

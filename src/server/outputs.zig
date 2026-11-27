@@ -86,7 +86,7 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
 
     log.info("output {s}: {d}x{d}@{d:.2} Hz, {d}x{d} mm, scale {d}", .{ wlr_output.name, wlr_output.width, wlr_output.height, @as(f64, @floatFromInt(wlr_output.refresh)) / 1000, wlr_output.phys_width, wlr_output.phys_height, wlr_output.scale });
 
-    Output.create(server, wlr_output) catch |err| {
+    @import("../Head.zig").create(server, wlr_output) catch |err| {
         log.err("newOutput: could not create output {s}: {}", .{ wlr_output.name, err });
         wlr_output.destroy();
         return;

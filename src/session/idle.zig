@@ -265,7 +265,7 @@ pub const IdleManager = struct {
         if (self.server) |server| {
             var it = server.outputs.iterator(.forward);
             while (it.next()) |output| {
-                _ = output.setIdleBlanked(true);
+                _ = output.head.setIdleBlanked(true);
             }
         }
         log.info("displays blanked by idle policy", .{});
@@ -283,7 +283,7 @@ pub const IdleManager = struct {
             if (self.server) |server| {
                 var it = server.outputs.iterator(.forward);
                 while (it.next()) |output| {
-                    if (!output.power_off) _ = output.setIdleBlanked(false);
+                    if (!output.head.power_off) _ = output.head.setIdleBlanked(false);
                 }
             }
             log.info("displays restored from idle", .{});
