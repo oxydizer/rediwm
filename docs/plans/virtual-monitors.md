@@ -1,7 +1,8 @@
 # Plan: virtual monitors (split displays)
 
 Research draft, 2026-11-27. The decisions below were taken the same day.
-Implementation has not started. Linux and FreeBSD 15.1
+Stage 0 is done (findings below); work continues on branch
+`feat/virtual-monitors`. Linux and FreeBSD 15.1
 ([FreeBSD plan](freebsd.md)) are both targets; see FreeBSD below.
 
 ## Goal
@@ -131,25 +132,39 @@ Head) and a **view** (layout position, `serial`, the `index` bit,
 ### Proxy outputs
 
 A small custom backend implementation (`wlr_output_impl` from
-`wlr/interfaces/wlr_output.h`, which wlroots 0.20 installs) lives in a new
-`src/virtual_output.c`:
+`wlr/interfaces/wlr_output.h`, which wlroots 0.20 installs) lives in
+`src/virtual_output.c` (fixture `virtual_output_test.c`, `zig build
+test-virtual-output`):
 
+* A proxy is born enabled: `wlr_output_init` applies an initial state (custom
+  mode, scale, the Head's transform), so no commit and no buffer is needed.
+  `wlr_output_init_render` is still called, because `wlr_output_cursor` asserts a
+  renderer. Later enable or mode changes go through
+  `rediwm_virtual_output_configure`, which hides the renderer for that commit;
+  otherwise wlroots attaches an empty buffer from a new swapchain
+  (`output_ensure_buffer`).
 * `commit` accepts enable, scale, transform, custom mode and empty states,
-  and **rejects buffers**. `test` agrees. A proxy has no swapchain and never
-  allocates. Rejecting buffers also stops anyone attaching the Head's frame to
-  a proxy, which would leak the panel to capture (see Screen sharing).
+  and **rejects buffers**, render formats, timelines, colour transforms, image
+  descriptions and adaptive sync. `test` agrees. A proxy has no swapchain and
+  never allocates. Rejecting buffers also stops anyone attaching the Head's
+  frame to a proxy, which would leak the panel to capture (see Screen sharing).
 * `needs_frame` on a proxy (from `scheduleFrame()` anywhere) schedules its
-  Head.
-* `set_cursor` and `move_cursor` forward to a `wlr_output_cursor` the Head
-  owns (see Input).
+  Head. After its first mirrored commit a proxy's `frame_pending` stays set,
+  so it never sends frame events of its own.
+* `set_cursor` and `move_cursor` forward straight to the Head's
+  `wlr_output_impl` (see Input). A Head without a cursor plane gives its
+  proxies no cursor hooks, so wlroots draws software cursors on them.
 * Name `DP-1.1`, `DP-1.2`, …, not `DP-1-1`, which DRM gives MST connectors.
   The description is the Head's plus "(1 of 2)". Make, model and serial are
   copied. The physical size in mm is in proportion to the rectangle, so apps
   that compute DPI get it right. The mode is the rectangle's pixel size at the
   Head's refresh.
-* The owner backend for `wlr_output_init` is a headless backend created for the
-  purpose and never given outputs (to verify in Stage 0; the Head's own
-  backend would wrongly answer DRM questions).
+* The owner backend is a minimal private `wlr_backend` (no DRM fd, no
+  timelines, every buffer capability). The headless backend would claim
+  `features.timeline`, and the Head's own backend would answer DRM questions
+  for the proxy. Proxies therefore report false to `wlr_output_is_drm` and
+  friends: anything physical (`isDrm`, the scan-out device in dmabuf feedback,
+  `virtualGpuDriver`, VRR and HDR capability) must ask the Head.
 
 ### Timing: one clock per Head
 
@@ -161,10 +176,12 @@ presentation timing comes from the Head; a proxy only repeats it.
   `deferFrameDone` and `frameCallbacksWanted` paths as today. A proxy emits
   no frame events by itself, and idle stays free of wakeups.
 * **Commits:** after each Head commit, every proxy gets an empty commit, so it
-  has a commit sequence for that frame. As far as we know, wlroots'
-  presentation feedback waits for a commit on its output and then a present
-  event carrying that commit's sequence number (confirm against the wlroots
-  0.20 source in Stage 0).
+  has a commit sequence for that frame. wlroots' presentation feedback takes
+  the sequence of the first commit of any kind on its output and then waits
+  for a present event carrying it (`types/wlr_presentation_time.c`); a buffer
+  is not required. `virtual_output.c` does the mirroring itself, from the
+  Head's `commit` and `present` signals, with a small map from Head to proxy
+  sequence numbers.
 * **Present:** the Head's present event is copied to each proxy with
   `wlr_output_send_present`, with the proxy's own commit sequence and the
   Head's timestamp, refresh, MSC and flags. The `vblank_timer` stand-in for
@@ -344,9 +361,15 @@ What stays physical:
 
 The cursor moves in layout space over the proxies, as now. The Head keeps the
 hardware cursor plane: the proxy's `set_cursor`/`move_cursor` forward to the
-Head's cursor, and only the proxy holding the hotspot drives it. That way,
-near an edge, the two monitors do not fight over one plane. The Head's
-`committed_cursor` logic is unchanged.
+Head's backend implementation, and only the proxy holding the hotspot drives
+it. Each proxy remembers its last image; the proxy that a move finds the hotspot
+in takes the plane and sends its image. Positions are offset by the view's
+origin in the Head's transformed space, which is what DRM's `move_cursor`
+expects. A cursor image straddling an inner edge is one plane on the panel, so
+it is drawn whole. The Head, having left the layout, has no `wlr_output_cursor`
+of its own. The DRM backend applies the plane on the Head's next commit, so a
+forward also marks the Head as needing a frame. The Head's `committed_cursor`
+logic is unchanged.
 
 ### Geometry
 
@@ -555,26 +578,33 @@ same windows and with an explicit tolerance.
 
 ## Stages
 
-0. **Spike** (small). In a nested session, split the window in two with a
-   throwaway proxy, and confirm:
-   * a proxy enables without a buffer (wlroots skips allocation when `test`
-     passes with an empty state);
-   * presentation feedback arrives with mirrored commits and present events;
-   * clients render at the proxy's scale (foot, GTK4, Qt6, Chromium,
-     Xwayland);
-   * the forwarded hardware cursor works;
-   * `wayland-info` shows two outputs and no panel;
-   * wlroots' screencopy on a proxy produces nothing rather than the panel;
-   * the Head's global can be created again after it leaves the main layout,
-     and survives later layout changes;
-   * whether one output can sit in two `wlr_output_layout`s (for the Heads'
-     xdg-output).
+0. **Spike** (small). **Done 2026-11-27**: `src/virtual_output.c`, checked by
+   `src/virtual_output_test.c` against the installed wlroots 0.20.2 and the
+   wlroots source:
+   * A proxy enables without a buffer (born enabled from its initial state;
+     `configure` for later changes). No 1×1 swapchain is needed.
+   * Mirrored commits and present events carry the proxy's own sequence, and
+     present events reach it once and only for mirrored commits. That is
+     what presentation feedback matches on.
+   * Commits with a buffer are refused, and wlroots' screencopy and output
+     capture source act only on buffer commits. Capturing a proxy therefore
+     produces nothing rather than the panel.
+   * Frame requests on a proxy reach the Head.
+   * The cursor plane is handed between proxies at an inner edge, an image
+     straddling the edge stays on one plane, and a Head without a plane gives
+     software cursors.
+   * The Head's global can be created again after it leaves the main layout,
+     and survives later layout changes. One output can sit in two
+     `wlr_output_layout`s (one addon per layout). However, leaving *either*
+     layout withdraws the shared global, so the capture side must create it
+     again after the main layout drops the Head.
+   * A Head destroyed before its proxies leaves them inert.
 
-   Repeat it on the HyprBSD VM, nested in Hyprland: the proxy enables, the
-   output list is right, and foot and Xwayland follow the proxy's scale.
-
-   If enabling needs a buffer, give proxies a 1×1 swapchain that never
-   presents.
+   Moved to Stage 2's nested suite, since they need the Head to draw views:
+   clients at the proxy's scale (foot, GTK4, Qt6, Chromium, Xwayland), and
+   `wayland-info` listing the monitors and no panel. The real cursor plane
+   needs DRM. The fixture still has to be run natively on the HyprBSD VM; the
+   FreeBSD cross-build passes.
 1. **Head/Output and target/view split, no behaviour change** (large, mostly
    mechanical). Move the frame path to `head/` and split `rediwm_scene_output`.
    Run every frame, lock, reconnect, late-render, VRR/HDR and capture suite,

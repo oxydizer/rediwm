@@ -490,6 +490,18 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     test_step.dependOn(&run_node_tests.step);
     b.step("test-node", "Test the compositor's own scene nodes").dependOn(&run_node_tests.step);
 
+    const virtual_output_tests = b.addExecutable(.{
+        .name = "virtual-output-tests",
+        .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
+    });
+    virtual_output_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/virtual_output_test.c", "src/virtual_output.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    inline for (.{ "wlroots-0.20", "wayland-server", "pixman-1" }) |lib| {
+        virtual_output_tests.root_module.linkSystemLibrary(lib, .{});
+    }
+    const run_virtual_output_tests = b.addRunArtifact(virtual_output_tests);
+    test_step.dependOn(&run_virtual_output_tests.step);
+    b.step("test-virtual-output", "Test proxy outputs for virtual monitors").dependOn(&run_virtual_output_tests.step);
+
     const switcher_preview_tests = b.addExecutable(.{
         .name = "switcher-preview-tests",
         .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
