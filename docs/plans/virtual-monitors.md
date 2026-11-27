@@ -633,6 +633,15 @@ same windows and with an explicit tolerance.
      `build_state` still takes the one view and reaches the target through it.
      Looping over several views, and the device origin applied before the
      output transform, belong to Stage 2, where they can be tested.
+   * **Stage 1 gate passed 2026-11-27** (ReleaseSafe, headless GLES2, interleaved
+     master/branch/branch/master sessions of `tests/scene_baseline.py`). The 16
+     golden captures match master exactly. Pooled branch/master ratios:
+     instructions/s −2.0 %, CPU +3.1 %, anonymous RSS −0.5 %, `cpu_frame`
+     p50 +0.3 %, `scene_commit_cpu` −0.7 %. All are inside the same-binary
+     run-to-run spread, which reached ±5 % for CPU and ±10–24 % for the frame
+     timers; GPU time varied by ±30–50 % between runs of one binary. The frame,
+     lock, reconnect, late-render, HDR, capture, screenshot, greeter and
+     switcher suites pass as on master.
    * Left for Stage 2, where a Head first has several Outputs: per-view glass
      holding and scene outputs (`runFrame` still takes the Head's single scene
      output); `commit_timing`'s pacing output, which is a proxy for a surface
