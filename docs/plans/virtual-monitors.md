@@ -621,7 +621,18 @@ same windows and with an explicit tolerance.
      world sync and commit, in the order the single-output frame had.
      NightLight, commit timing and the gamma, idle, power and lid paths work in
      Heads. `user_disabled` moved too: a display is enabled as a whole.
-   * **1b (C) next:** split `rediwm_scene_output` into target and view.
+   * **1b (C) done 2026-11-27.** `rediwm_scene_target` (one per Head,
+     `Head.scene_target`, an addon on the Head's `wlr_output`) holds the damage
+     ring, the damage not yet committed, the colour serial, scan-out and
+     asynchronous-flip state and the timelines, and listens to the Head's
+     commit, damage and frame requests. `rediwm_scene_output` is the view (one
+     per Output): layout position, serial, mask index, projection damage and
+     glass hold, plus its `target`. Views damage their target; destroying a
+     target destroys its views. The frame loop asks the target whether a frame
+     is needed, whether damage is pending and which buffers to use.
+     `build_state` still takes the one view and reaches the target through it.
+     Looping over several views, and the device origin applied before the
+     output transform, belong to Stage 2, where they can be tested.
    * Left for Stage 2, where a Head first has several Outputs: per-view glass
      holding and scene outputs (`runFrame` still takes the Head's single scene
      output); `commit_timing`'s pacing output, which is a proxy for a surface

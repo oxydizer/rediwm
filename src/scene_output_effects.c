@@ -84,7 +84,7 @@ bool scene_output_decide_effects(struct rediwm_output_renderer *r, struct output
         pixman_region32_union_rect(&a.explained, &a.explained, 0, 0, v->width, v->height);
     pixman_region32_t unexplained;
     pixman_region32_init(&unexplained);
-    pixman_region32_subtract(&unexplained, &out->pending_commit_damage, &a.explained);
+    pixman_region32_subtract(&unexplained, &out->target->pending_commit_damage, &a.explained);
     struct effect_cache *c;
     wl_list_for_each(c, &os->caches, link) c->seen = false;
     out->glass_deferred = false;

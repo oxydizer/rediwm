@@ -159,7 +159,7 @@ pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output) !void {
         const at = auto_place.savedPosition(server, wlr_output) orelse auto_place.provisionalPosition(server);
         break :blk try server.output_layout.add(wlr_output, at[0], at[1]);
     };
-    _ = try server.scene_outputs.createOutput(wlr_output, layout_output);
+    _ = try server.scene_outputs.createOutput(head.scene_target, wlr_output, layout_output);
 
     server.output_layout.getBox(wlr_output, &output.cached_box);
 

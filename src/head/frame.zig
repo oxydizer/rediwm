@@ -6,7 +6,6 @@ const Output = @import("../Output.zig");
 const Head = @import("../Head.zig");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
-const SceneOutput = @import("../scene_outputs.zig").SceneOutput;
 const Taskbar = @import("../Taskbar.zig");
 const anim = @import("ui").anim;
 const glass = @import("../glass.zig");
@@ -88,7 +87,7 @@ pub fn commitFrameState(head: *Head, state: *wlr.Output.State) bool {
         }
     }
     if (!success and state.committed.buffer) {
-        if (head.server.scene_outputs.get(head.wlr_output)) |scene_output| scene_output.damageWhole();
+        head.scene_target.damageWhole();
     }
     return success;
 }
@@ -101,12 +100,12 @@ pub fn commitFrameState(head: *Head, state: *wlr.Output.State) bool {
 /// desktop with one such client. Anything else that raises `needs_frame`
 /// without scene damage is checked here: hardware cursor moves, output
 /// capture (which holds an attach-render lock) and gamma changes.
-pub fn commitIsRedundant(head: *Head, scene_output: *SceneOutput) bool {
+pub fn commitIsRedundant(head: *Head) bool {
     if (head.vblank_timer == null or head.color.pending or head.vrr.pending != null or
         head.hdr.policy.pending != null) return false;
     const wlr_output = head.wlr_output;
     if (!wlr_output.enabled or wlr_output.attach_render_locks > 0) return false;
-    if (scene_output.hasPendingDamage()) return false;
+    if (head.scene_target.hasPendingDamage()) return false;
     return std.meta.eql(CursorState.of(wlr_output), head.committed_cursor);
 }
 
@@ -157,10 +156,9 @@ fn callbacksIdle(head: *Head) void {
     const wlr_output = head.wlr_output;
     // A frame since the request sent them; a scheduled one or the timer will.
     if (head.frame_seq != head.callback_frame_seq or head.vblank_armed or wlr_output.needs_frame) return;
-    const scene_output = head.server.scene_outputs.get(wlr_output) orelse return wlr_output.scheduleFrame();
     // A frame waiter (IPC) counts on client frames reaching the output.
     const waiting = if (head.server.ipc) |ipc| ipc.wait_mgr.waitsForFrame() else false;
-    if (wlr_output.frame_pending or waiting or !commitIsRedundant(head, scene_output)) return wlr_output.scheduleFrame();
+    if (wlr_output.frame_pending or waiting or !commitIsRedundant(head)) return wlr_output.scheduleFrame();
     stats.global_stats.output_skipped_commits +%= 1;
     deferFrameDone(head);
 }
@@ -177,9 +175,7 @@ pub fn handleVblank(head: *Head) c_int {
     // A timed surface can acquire new pixels during a skipped frame's wait.
     // That synthetic refresh only repeated the old picture: the new FIFO
     // barrier must wait for a frame that can actually sample those pixels.
-    const scene = head.server.scene_outputs.get(head.wlr_output);
-    latched(head, head.server.nodes.serial == head.vblank_scene_serial and
-        (scene == null or !scene.?.hasPendingDamage()));
+    latched(head, head.server.nodes.serial == head.vblank_scene_serial and !head.scene_target.hasPendingDamage());
     sendFrameDone(head);
     if (head.frame_wanted) {
         head.frame_wanted = false;
@@ -300,8 +296,8 @@ pub fn runFrame(head: *Head) void {
         // Before the build: a switch of the HDR signal changes the render
         // format, and the frame is encoded for it.
         const hdr_change = hdr.prepare(head, &state);
-        var should_commit = scene_output.needsFrame() or head.color.pending or vrr_change or hdr_change;
-        if (should_commit and commitIsRedundant(head, scene_output)) {
+        var should_commit = head.scene_target.needsFrame() or head.color.pending or vrr_change or hdr_change;
+        if (should_commit and commitIsRedundant(head)) {
             // `needs_frame` is a latch only a commit clears; while set,
             // later cursor moves or capture requests could not schedule.
             head.wlr_output.needs_frame = false;
@@ -312,7 +308,7 @@ pub fn runFrame(head: *Head) void {
         var committed = true;
         if (should_commit) {
             if (server.capture_mgr) |cm| cm.guardScreencopy(head.wlr_output);
-            scene_output.setTearingBuffers(tearing.buffersWanted(head));
+            head.scene_target.setTearingBuffers(tearing.buffersWanted(head));
             const built_ok = server.buildOutputState(scene_output, &state);
             timing.markBuilt();
             if (built_ok) {

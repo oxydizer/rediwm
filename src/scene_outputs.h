@@ -1,12 +1,18 @@
 // What the compositor keeps per output besides the output itself (stage 7c of
-// scene-graph work): where it sits in the layout, the damage the
-// backend has not yet taken, the damage ring for its buffer swapchain, and the
-// explicit-sync timelines. It replaces wlr_scene_output, wlr_scene_output_layout and
+// scene-graph work). It replaces wlr_scene_output, wlr_scene_output_layout and
 // the parts of wlr_scene that registered outputs (wlroots 0.20, MIT licensed; the
 // handlers follow types/wlr_scene.c and types/scene/output_layout.c).
 //
+// Two halves (docs/plans/virtual-monitors.md):
+// * a **target** per physical display (a Head): the buffer the pass draws into,
+//   its damage ring, the damage the backend has not yet taken, scan-out and
+//   asynchronous-flip state and the explicit-sync timelines;
+// * a **view** per monitor shown on it (an Output; `rediwm_scene_output`): where
+//   it sits in the layout, its bit in the projection's masks, and its glass hold.
+// An unsplit display has one view on its own wlr_output, like its target.
+//
 // The output pass (scene_output.c) draws from the projection and asks this for
-// the damage to repaint; the frame loop asks `needs_frame`.
+// the damage to repaint; the frame loop asks the target `needs_frame`.
 #pragma once
 #include <pixman.h>
 #include <stdbool.h>
@@ -23,26 +29,16 @@ struct wlr_color_manager_v1;
 struct wlr_drm_syncobj_timeline;
 struct rediwm_scene_outputs;
 
-struct rediwm_scene_output {
-  struct wlr_output *output;
-  struct wl_list link; // rediwm_scene_outputs.outputs, by index
+struct rediwm_scene_target {
+  struct wlr_output *output; // the display's own
+  struct wl_list link; // rediwm_scene_outputs.targets
   struct rediwm_scene_outputs *outputs;
+  struct wl_list views; // rediwm_scene_output.target_link
   struct wlr_addon addon;
   struct wlr_damage_ring damage_ring;
-  int x, y; // in the layout
-  // Stable across position changes and unique even if a disconnected output's slot is reused.
-  uint64_t serial;
-  pixman_region32_t projection_damage; // scoped layout damage until the end of a sync
-  uint64_t color_serial; // incremented after a committed image description change
-  int index; // below 64: a bit in the projection's masks
-  struct {
-    struct wl_signal destroy;
-  } events;
   // What was damaged and not yet committed with a buffer.
   pixman_region32_t pending_commit_damage;
-  // A strip or camera pan holds every blur on this output. Any postponed
-  // refresh needs a final build even if geometry settled on the last frame.
-  bool hold_glass, glass_deferred;
+  uint64_t color_serial; // incremented after a committed image description change
   bool prev_scanout;
   // Tearing (scene_output_async.c): a game wants asynchronous flips, so the
   // swapchain should use only modifiers the primary plane flips asynchronously.
@@ -52,12 +48,34 @@ struct rediwm_scene_output {
   // Explicit sync: the pass signals `in` when it has drawn, the scanout signals `out`.
   struct wlr_drm_syncobj_timeline *in_timeline, *out_timeline;
   uint64_t in_point, out_point;
+  struct wl_listener output_commit, output_damage, output_needs_frame;
+};
+
+struct rediwm_scene_output {
+  struct wlr_output *output; // the monitor's
+  struct rediwm_scene_target *target; // the display that draws it
+  struct wl_list target_link; // rediwm_scene_target.views
+  struct wl_list link; // rediwm_scene_outputs.outputs, by index
+  struct rediwm_scene_outputs *outputs;
+  struct wlr_addon addon;
+  int x, y; // in the layout
+  // Stable across position changes and unique even if a disconnected output's slot is reused.
+  uint64_t serial;
+  pixman_region32_t projection_damage; // scoped layout damage until the end of a sync
+  int index; // below 64: a bit in the projection's masks
+  struct {
+    struct wl_signal destroy;
+  } events;
+  // A strip or camera pan holds every blur on this output. Any postponed
+  // refresh needs a final build even if geometry settled on the last frame.
+  bool hold_glass, glass_deferred;
   struct wlr_output_layout_output *layout_output; // NULL once the layout dropped it
-  struct wl_listener layout_output_destroy, output_commit, output_damage, output_needs_frame;
+  struct wl_listener layout_output_destroy;
 };
 
 struct rediwm_scene_outputs {
   struct wl_list outputs; // rediwm_scene_output.link
+  struct wl_list targets; // rediwm_scene_target.link
   // Scanning a client buffer out directly; WLR_SCENE_DISABLE_DIRECT_SCANOUT turns it off.
   bool direct_scanout;
   uint64_t next_serial;
@@ -90,27 +108,37 @@ struct rediwm_scene_outputs *rediwm_scene_outputs_create(struct wlr_output_layou
 void rediwm_scene_outputs_destroy(struct rediwm_scene_outputs *);
 void rediwm_scene_outputs_set_color_manager(struct rediwm_scene_outputs *, struct wlr_color_manager_v1 *);
 
-// NULL on allocation failure. `layout_output` gives the position and keeps it current.
+// The target of a display. NULL on allocation failure (or failed timelines).
+struct rediwm_scene_target *rediwm_scene_target_create(struct rediwm_scene_outputs *, struct wlr_output *);
+// Destroys the views on it first.
+void rediwm_scene_target_destroy(struct rediwm_scene_target *);
+// Damage in the target's device pixels (a frame is requested if any is on the buffer).
+void rediwm_scene_target_damage(struct rediwm_scene_target *, const pixman_region32_t *);
+void rediwm_scene_target_damage_whole(struct rediwm_scene_target *);
+// Whether anything asks for a frame: the output itself, or damage not yet committed.
+bool rediwm_scene_target_needs_frame(const struct rediwm_scene_target *);
+bool rediwm_scene_target_has_pending_damage(const struct rediwm_scene_target *);
+// Whether the last built frame scanned a client buffer out directly.
+bool rediwm_scene_target_direct_scanout(const struct rediwm_scene_target *);
+// Whether the next frames should be drawn into buffers the display can flip
+// asynchronously (a game on this output asks to tear).
+void rediwm_scene_target_set_tearing_buffers(struct rediwm_scene_target *, bool);
+// Whether the current swapchain was made for asynchronous flips.
+bool rediwm_scene_target_async_swapchain(const struct rediwm_scene_target *);
+
+// A view of `output` drawn into `target`. NULL on allocation failure.
+// `layout_output` gives the position and keeps it current.
 struct rediwm_scene_output *rediwm_scene_output_create(struct rediwm_scene_outputs *,
+                                                       struct rediwm_scene_target *,
                                                        struct wlr_output *,
                                                        struct wlr_output_layout_output *layout_output);
 void rediwm_scene_output_destroy(struct rediwm_scene_output *);
 struct rediwm_scene_output *rediwm_scene_outputs_get(struct rediwm_scene_outputs *, struct wlr_output *);
 
-// Damage in the output's device pixels (a frame is requested if any is on the buffer).
+// Damage in the view's device pixels, onto its target.
 void rediwm_scene_output_damage(struct rediwm_scene_output *, const pixman_region32_t *);
 void rediwm_scene_output_damage_whole(struct rediwm_scene_output *);
-// Whether anything asks for a frame: the output itself, or damage not yet committed.
-bool rediwm_scene_output_needs_frame(const struct rediwm_scene_output *);
-bool rediwm_scene_output_has_pending_damage(const struct rediwm_scene_output *);
 void rediwm_scene_output_hold_glass(struct rediwm_scene_output *, bool);
-// Whether the last built frame scanned a client buffer out directly.
-bool rediwm_scene_output_direct_scanout(const struct rediwm_scene_output *);
-// Whether the next frames should be drawn into buffers the display can flip
-// asynchronously (a game on this output asks to tear).
-void rediwm_scene_output_set_tearing_buffers(struct rediwm_scene_output *, bool);
-// Whether the current swapchain was made for asynchronous flips.
-bool rediwm_scene_output_async_swapchain(const struct rediwm_scene_output *);
 
 // Frame timing trace (-Dframe-trace, src/head/frame_trace.zig): when content last asked
 // this output for a frame. A no-op in every other build.

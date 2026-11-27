@@ -33,9 +33,8 @@ pub fn tryDefer(head: *Head) bool {
     const wlr_output = head.wlr_output;
     if (!wlr_output.enabled or head.power_off or wlr_output.adaptive_sync_status == .enabled or head.tearingAllowed()) return false;
     const server = head.server;
-    const scene_output = server.scene_outputs.get(wlr_output) orelse return false;
     // Only a frame that will change something is worth waiting for.
-    if (!head.late_animating and head.commitIsRedundant(scene_output)) return false;
+    if (!head.late_animating and head.commitIsRedundant()) return false;
 
     const now = stats.nowNs();
     server.keepGpuTimer(now);

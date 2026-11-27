@@ -196,8 +196,8 @@ static void sample(struct entry *e, struct rediwm_scene_output *out, bool scanou
     struct rediwm_buffer *b = rediwm_buffer_from_node(e->transport);
     struct rediwm_output_sample_event event = {
         .output = out, .direct_scanout = scanout,
-        .release_timeline = scanout ? out->out_timeline : out->in_timeline,
-        .release_point = scanout ? out->out_point : out->in_point,
+        .release_timeline = scanout ? out->target->out_timeline : out->target->in_timeline,
+        .release_point = scanout ? out->target->out_point : out->target->in_point,
     };
     wl_signal_emit_mutable(&b->events.output_sample, &event);
 }
@@ -238,8 +238,8 @@ static bool try_scanout(struct entry *e, struct rediwm_scene_output *out,
     pending.buffer_dst_box = dst;
     if (b->wait_timeline)
         wlr_output_state_set_wait_timeline(&pending, b->wait_timeline, b->wait_point);
-    if (out->out_timeline)
-        wlr_output_state_set_signal_timeline(&pending, out->out_timeline, ++out->out_point);
+    if (out->target->out_timeline)
+        wlr_output_state_set_signal_timeline(&pending, out->target->out_timeline, ++out->target->out_point);
     bool ok = wlr_output_test_state(out->output, &pending) && wlr_output_state_copy(state, &pending);
     wlr_output_state_finish(&pending);
     if (ok) sample(e, out, true);
@@ -399,12 +399,12 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     }
     if (pixman_region32_not_empty(&changed)) {
         pixman_region32_intersect_rect(&changed, &changed, 0, 0, v.width, v.height);
-        wlr_damage_ring_add(&out->damage_ring, &changed);
-        pixman_region32_union(&out->pending_commit_damage,
-            &out->pending_commit_damage, &changed);
+        wlr_damage_ring_add(&out->target->damage_ring, &changed);
+        pixman_region32_union(&out->target->pending_commit_damage,
+            &out->target->pending_commit_damage, &changed);
     }
     pixman_region32_fini(&changed);
-    wlr_output_state_set_damage(state, &out->pending_commit_damage);
+    wlr_output_state_set_damage(state, &out->target->pending_commit_damage);
     // A night-light matrix runs in the PQ encode. A matching PQ surface
     // still needs composition while that adjustment is active.
     static const float neutral[9] = {0};
@@ -413,8 +413,8 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     bool scanout = len == 1 && veil == 0 && !adjusted && try_scanout(&entries[0], out, state, &v);
     // Scan-out bypasses the FP16 image, which then misses what changed.
     if (scanout && veiled) veiled->linear_valid = false;
-    if (out->prev_scanout != scanout) {
-        out->prev_scanout = scanout;
+    if (out->target->prev_scanout != scanout) {
+        out->target->prev_scanout = scanout;
         wlr_log(WLR_DEBUG, "Direct scan-out %s", scanout ? "enabled" : "disabled");
     }
     bool ok = scanout, linear = false;
@@ -425,8 +425,8 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     if (!buffer) goto done;
     linear = veiled && veiled->linear_wanted && linear_ready(r, veiled, buffer);
     if (veiled && veiled->encode.pq && !linear) goto done;
-    const struct wlr_buffer_pass_options pass_options = {.signal_timeline = out->in_timeline,
-        .signal_point = ++out->in_point};
+    const struct wlr_buffer_pass_options pass_options = {.signal_timeline = out->target->in_timeline,
+        .signal_point = ++out->target->in_point};
     struct wlr_render_pass *pass = linear ? rediwm_scene_pass_begin_linear(r->pass, buffer, &pass_options, veiled->linear) :
         rediwm_scene_pass_begin(r->pass, buffer, &pass_options);
     if (!pass) goto done;
@@ -439,12 +439,12 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     pixman_region32_init(&damage);
     pixman_region32_init(&background);
     pixman_region32_init(&draw);
-    wlr_damage_ring_rotate_buffer(&out->damage_ring, buffer, &damage);
+    wlr_damage_ring_rotate_buffer(&out->target->damage_ring, buffer, &damage);
     pixman_region32_intersect_rect(&damage, &damage, 0, 0, v.width, v.height);
     if (linear) update_capture_state(veiled, entries, len);
     if (!linear) pixman_region32_copy(&draw, &damage);
     else if (veiled->linear_valid) {
-        pixman_region32_intersect_rect(&draw, &out->pending_commit_damage, 0, 0, v.width, v.height);
+        pixman_region32_intersect_rect(&draw, &out->target->pending_commit_damage, 0, 0, v.width, v.height);
     } else pixman_region32_init_rect(&draw, 0, 0, v.width, v.height);
     device_region(&covered, &v, false);
     pixman_region32_subtract(&background, &draw, &covered);
@@ -476,9 +476,9 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     pixman_region32_fini(&draw);
     if (ok) {
         wlr_output_state_set_buffer(state, buffer);
-        if (out->in_timeline) {
-            wlr_output_state_set_wait_timeline(state, out->in_timeline, out->in_point);
-            wlr_output_state_set_signal_timeline(state, out->out_timeline, ++out->out_point);
+        if (out->target->in_timeline) {
+            wlr_output_state_set_wait_timeline(state, out->target->in_timeline, out->target->in_point);
+            wlr_output_state_set_signal_timeline(state, out->target->out_timeline, ++out->target->out_point);
         }
     }
 done:

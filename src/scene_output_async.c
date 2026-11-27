@@ -170,24 +170,24 @@ static enum async_result use_async_swapchain(struct wlr_output *output, const st
 }
 
 bool scene_output_configure_swapchain(struct rediwm_scene_output *out, const struct wlr_output_state *state) {
-    struct wlr_output *output = out->output;
-    const bool want = out->tearing_buffers && !out->async_unavailable;
-    if (out->async_swapchain && !want) {
+    struct wlr_output *output = out->target->output;
+    const bool want = out->target->tearing_buffers && !out->target->async_unavailable;
+    if (out->target->async_swapchain && !want) {
         // wlroots keeps any swapchain of the right size and format: drop it so
         // the default modifiers (and their compression) come back.
         wlr_swapchain_destroy(output->swapchain);
         output->swapchain = NULL;
-        out->async_swapchain = false;
+        out->target->async_swapchain = false;
         wlr_log(WLR_DEBUG, "Output '%s': tearing buffers released", output->name);
     }
     struct wlr_swapchain *before = output->swapchain;
     if (!wlr_output_configure_primary_swapchain(output, state, &output->swapchain)) return false;
-    if (output->swapchain != before) out->async_swapchain = false;
-    if (want && !out->async_swapchain) {
+    if (output->swapchain != before) out->target->async_swapchain = false;
+    if (want && !out->target->async_swapchain) {
         switch (use_async_swapchain(output, state)) {
         case ASYNC_REPLACED:
-        case ASYNC_ALREADY: out->async_swapchain = true; break;
-        case ASYNC_FAILED: out->async_unavailable = true; break;
+        case ASYNC_ALREADY: out->target->async_swapchain = true; break;
+        case ASYNC_FAILED: out->target->async_unavailable = true; break;
         }
     }
     return true;

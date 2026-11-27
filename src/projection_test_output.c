@@ -32,7 +32,9 @@ static void test_home_output(struct rediwm_scene_outputs *scene, struct wlr_back
   wlr_output_state_finish(&state);
   struct wlr_output_layout_output *lo = wlr_output_layout_add(scene->layout, peer, -320, 0);
   assert(lo);
-  struct rediwm_scene_output *west = rediwm_scene_output_create(scene, peer, lo);
+  struct rediwm_scene_target *west_target = rediwm_scene_target_create(scene, peer);
+  assert(west_target);
+  struct rediwm_scene_output *west = rediwm_scene_output_create(scene, west_target, peer, lo);
   assert(west);
 
   struct rig rig = rig_create(scene);
@@ -65,7 +67,7 @@ static void test_home_output(struct rediwm_scene_outputs *scene, struct wlr_back
   struct leaf *l = leaf_of(p, &node->node);
   assert(l && l->feedback);
   assert(damaged(west, 300, 50));
-  assert(!pixman_region32_not_empty(&east->pending_commit_damage));
+  assert(!pixman_region32_not_empty(&east->target->pending_commit_damage));
 
   struct rediwm_hit hit;
   assert(pick(p, -.25, 50, NULL, NULL) == &node->node);
@@ -81,7 +83,7 @@ static void test_home_output(struct rediwm_scene_outputs *scene, struct wlr_back
   uint64_t cursor = rediwm_projection_damage_cursor(p);
   commit_damage(l, 0, 0, 200, 120);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(damaged(west, 300, 50) && !pixman_region32_not_empty(&east->pending_commit_damage));
+  assert(damaged(west, 300, 50) && !pixman_region32_not_empty(&east->target->pending_commit_damage));
   struct events_seen events = events_since(p, &cursor, NULL);
   assert(events.count == 1 && events.last[0].home_output == west->serial);
   // Even when the whole popup fits on the adjacent output it receives no
@@ -90,7 +92,7 @@ static void test_home_output(struct rediwm_scene_outputs *scene, struct wlr_back
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
   expect_collected(p, west, &under->node);
   expect_collected(p, east, &under->node);
-  assert(!pixman_region32_not_empty(&east->pending_commit_damage));
+  assert(!pixman_region32_not_empty(&east->target->pending_commit_damage));
   assert(update_size == 0 && !update_primary && pick(p, 45, 50, NULL, NULL) == &under->node);
   rediwm_node_set_position(&frame->node, -50, 40);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
@@ -116,7 +118,7 @@ static void test_home_output(struct rediwm_scene_outputs *scene, struct wlr_back
   clear_damage(east);
   commit_damage(l, 70, 0, 25, 25);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(damaged(east, 25, 50) && !pixman_region32_not_empty(&west->pending_commit_damage));
+  assert(damaged(east, 25, 50) && !pixman_region32_not_empty(&west->target->pending_commit_damage));
   struct wlr_output *first = wlr_output_layout_output_at(scene->layout, 25, 50);
   assert(first == east->output || first == peer);
   assert(rediwm_projection_set_tree_output(&frame->node, first == peer ? east : west));
@@ -148,7 +150,7 @@ static void test_home_output(struct rediwm_scene_outputs *scene, struct wlr_back
   const int index = west->index;
   const uint64_t serial = west->serial;
   rediwm_scene_output_destroy(west);
-  west = rediwm_scene_output_create(scene, peer, lo);
+  west = rediwm_scene_output_create(scene, west_target, peer, lo);
   assert(west && west->index == index && west->serial != serial);
   expect_collected(p, west, &under->node);
   assert(update_size == 0 && !update_primary);

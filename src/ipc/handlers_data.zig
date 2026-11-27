@@ -216,7 +216,7 @@ pub fn makeOutputData(server: *Server, output: *Output) protocol.OutputData {
         .hdr_linear = output_hdr.linear(output.head),
         .hdr_refused = output_hdr.refused(output.head),
         .sdr_white = output_hdr.sdrWhite(output.head),
-        .direct_scanout = if (server.scene_outputs.get(output.wlr_output)) |scene_output| scene_output.directScanout() else false,
+        .direct_scanout = output.head.scene_target.directScanout(),
     };
 }
 

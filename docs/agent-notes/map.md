@@ -89,8 +89,9 @@ titlebar tabs, `protocol/rediwm-titlebar-tabs-v1.xml`), `Popup.zig`,
 `node_xdg_shell.c`); `projection.zig`/`.c` (geometry and damage; parts
 `projection_props`, `_resolve`, `_present`, `_pass`, `_pick.c`);
 `scene_output.zig`/`.c` (+ `_collect`, `_effects`, `_draw.c`), `scene_pass.c`
-(+ `_draw`, `_backdrop.c`), `scene_damage.c`, `scene_outputs.zig`/`.c` (the
-output pass); `glass.zig`/`.c`; `chrome.zig`
+(+ `_draw`, `_backdrop.c`), `scene_damage.c` (the output pass),
+`scene_outputs.zig`/`.c` (a target per Head: buffer damage, scan-out,
+timelines; a view per Output: layout position, mask bit, glass hold); `glass.zig`/`.c`; `chrome.zig`
 (+ `chrome_paint.zig`, `chrome_tabs.zig`) for window frames; `panel_buffer`,
 `panel_paint` and `panel_present.zig` for compositor-drawn panels;
 `camera.zig`, `geometry.zig`, `color.zig`. Optional movement ribbons use

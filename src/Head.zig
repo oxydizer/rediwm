@@ -84,6 +84,8 @@ pub const CursorState = struct {
 
 server: *Server,
 wlr_output: *wlr.Output,
+/// What the output pass draws into: the buffer's damage, scan-out, timelines.
+scene_target: *@import("scene_outputs.zig").SceneTarget = undefined,
 /// The monitors this display shows (`Output.head_link`).
 outputs: wl.list.Head(Output, .head_link) = undefined,
 /// server.heads
@@ -200,6 +202,8 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
     errdefer if (head.vblank_timer) |timer| timer.remove();
     head.late_timer = server.wl_server.getEventLoop().addTimer(*Head, lateFire, head) catch null;
     errdefer if (head.late_timer) |timer| timer.remove();
+    head.scene_target = try server.scene_outputs.createTarget(wlr_output);
+    errdefer head.scene_target.destroy();
 
     try Output.create(server, head, wlr_output);
 }
@@ -225,6 +229,7 @@ fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     head_tearing.deinit(head);
     head_vrr.deinit(head);
     while (head.outputs.first()) |output| output.destroy();
+    head.scene_target.destroy();
     head.color.replaceTransform(null);
     if (head.vblank_timer) |timer| timer.remove();
     if (head.late_timer) |timer| timer.remove();

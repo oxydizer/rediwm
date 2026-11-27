@@ -45,12 +45,12 @@ void rediwm_projection_feedback_begin(struct rediwm_projection *p) {
     if (p->shown_output[i].known &&
         (p->shown_output[i].serial != out->serial ||
          p->shown_output[i].scale != out->output->scale ||
-         p->shown_output[i].color_serial != out->color_serial ||
+         p->shown_output[i].color_serial != out->target->color_serial ||
          p->shown_output[i].transform != out->output->transform ||
          p->shown_output[i].subpixel != out->output->subpixel))
       p->forced |= 1ull << i;
     p->shown_output[i].serial = out->serial;
-    p->shown_output[i].color_serial = out->color_serial;
+    p->shown_output[i].color_serial = out->target->color_serial;
     p->shown_output[i].scale = out->output->scale;
     p->shown_output[i].transform = out->output->transform;
     p->shown_output[i].subpixel = out->output->subpixel;

@@ -82,7 +82,7 @@ static void test_sector_buffer_damage(struct rediwm_projection *p, struct rediwm
   pixman_region32_clear(&damage);
   rediwm_projection_damage_buffer(p, &body->node, &damage);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
   assert(events_since(p, &cursor, NULL).count == 0); // Empty updates remain idle.
 
   // Output damage is still cut to what was visible; the attribution event stays
@@ -122,7 +122,7 @@ static void test_sector_projection(struct rediwm_scene_outputs *scene, struct re
   assert(rediwm_projection_set_tree_clip(&frame->node, &spec));
   assert(!props_changed);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
 
   const struct rediwm_sector bad[] = {
       {.radii = {-1, 50}, .axis = {0, -1}, .half_angle = {sqrt(.5), sqrt(.5)}},
@@ -166,7 +166,7 @@ static void test_sector_projection(struct rediwm_scene_outputs *scene, struct re
   assert(rediwm_projection_set_tree_clip(&frame->node, &spec));
   assert(!props_changed);
   rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-  assert(!pixman_region32_not_empty(&out->damage_ring.current));
+  assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
   test_sector_buffer_damage(p, out, body);
   spec.sector_texture_height = 120;
   assert(rediwm_projection_set_tree_clip(&frame->node, &spec));

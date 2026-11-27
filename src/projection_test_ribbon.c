@@ -15,7 +15,7 @@ static void test_ribbon_output(struct rediwm_scene_outputs *scene, struct rediwm
     assert(!rediwm_projection_node_at(p, 110, 110, &hit));
     clear_damage(out);
     rediwm_projection_sync(p, 1, 0, 0, 0, 0);
-    assert(!pixman_region32_not_empty(&out->damage_ring.current));
+    assert(!pixman_region32_not_empty(&out->target->damage_ring.current));
     // A fading ribbon has no backing buffer, but still changes its own pixels.
     uint64_t cursor = rediwm_projection_damage_cursor(p);
     mesh.color[3] = .5f;

@@ -29,9 +29,9 @@ void rediwm_scene_damage_layout(struct rediwm_scene_output *out, const pixman_re
     if (pixman_region32_not_empty(&device)) {
         output_view_region(&device, &v, true);
         pixman_region32_intersect_rect(&device, &device, 0, 0, v.width, v.height);
-        wlr_damage_ring_add(&out->damage_ring, &device);
-        pixman_region32_union(&out->pending_commit_damage,
-            &out->pending_commit_damage, &device);
+        wlr_damage_ring_add(&out->target->damage_ring, &device);
+        pixman_region32_union(&out->target->pending_commit_damage,
+            &out->target->pending_commit_damage, &device);
         rediwm_trace_damage(output);
         wlr_output_schedule_frame(output);
     }

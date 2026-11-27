@@ -1,4 +1,4 @@
-// Per-output state: see scene_outputs.h.
+// Per-output state, targets and views: see scene_outputs.h.
 #define WLR_USE_UNSTABLE
 #define WLR_PRIVATE private
 #include "scene_outputs.h"
@@ -50,8 +50,10 @@ uint64_t rediwm_trace_take_damage(struct wlr_output *output, uint64_t *last_ns) 
 }
 #endif
 
-void rediwm_scene_output_damage(struct rediwm_scene_output *out, const pixman_region32_t *damage) {
-  struct wlr_output *output = out->output;
+// Targets: the display's buffer and the damage it has not yet shown.
+
+void rediwm_scene_target_damage(struct rediwm_scene_target *target, const pixman_region32_t *damage) {
+  struct wlr_output *output = target->output;
 
   pixman_region32_t clipped;
   pixman_region32_init(&clipped);
@@ -60,50 +62,49 @@ void rediwm_scene_output_damage(struct rediwm_scene_output *out, const pixman_re
   if (!pixman_region32_empty(&clipped)) {
     rediwm_trace_damage(output);
     wlr_output_schedule_frame(output);
-    wlr_damage_ring_add(&out->damage_ring, &clipped);
-    pixman_region32_union(&out->pending_commit_damage, &out->pending_commit_damage, &clipped);
+    wlr_damage_ring_add(&target->damage_ring, &clipped);
+    pixman_region32_union(&target->pending_commit_damage, &target->pending_commit_damage, &clipped);
   }
 
   pixman_region32_fini(&clipped);
 }
 
-void rediwm_scene_output_damage_whole(struct rediwm_scene_output *out) {
-  wlr_damage_ring_add_whole(&out->damage_ring);
-  pixman_region32_union_rect(&out->pending_commit_damage, &out->pending_commit_damage, 0, 0,
-                             out->output->width, out->output->height);
-  rediwm_trace_damage(out->output);
-  wlr_output_schedule_frame(out->output);
+void rediwm_scene_target_damage_whole(struct rediwm_scene_target *target) {
+  wlr_damage_ring_add_whole(&target->damage_ring);
+  pixman_region32_union_rect(&target->pending_commit_damage, &target->pending_commit_damage, 0, 0,
+                             target->output->width, target->output->height);
+  rediwm_trace_damage(target->output);
+  wlr_output_schedule_frame(target->output);
 }
 
-bool rediwm_scene_output_needs_frame(const struct rediwm_scene_output *out) {
-  return out->output->needs_frame || rediwm_scene_output_has_pending_damage(out);
+bool rediwm_scene_target_needs_frame(const struct rediwm_scene_target *target) {
+  return target->output->needs_frame || rediwm_scene_target_has_pending_damage(target);
 }
 
-bool rediwm_scene_output_has_pending_damage(const struct rediwm_scene_output *out) {
-  return (!out->hold_glass && out->glass_deferred) ||
-         !pixman_region32_empty((pixman_region32_t *)&out->pending_commit_damage);
+bool rediwm_scene_target_has_pending_damage(const struct rediwm_scene_target *target) {
+  const struct rediwm_scene_output *out;
+  wl_list_for_each(out, &target->views, target_link) {
+    if (!out->hold_glass && out->glass_deferred) return true;
+  }
+  return !pixman_region32_empty((pixman_region32_t *)&target->pending_commit_damage);
 }
 
-void rediwm_scene_output_hold_glass(struct rediwm_scene_output *out, bool held) {
-  out->hold_glass = held;
+bool rediwm_scene_target_direct_scanout(const struct rediwm_scene_target *target) {
+  return target->prev_scanout;
 }
 
-bool rediwm_scene_output_direct_scanout(const struct rediwm_scene_output *out) {
-  return out->prev_scanout;
+void rediwm_scene_target_set_tearing_buffers(struct rediwm_scene_target *target, bool wanted) {
+  if (target->tearing_buffers == wanted) return;
+  target->tearing_buffers = wanted;
+  if (!wanted) target->async_unavailable = false;
 }
 
-void rediwm_scene_output_set_tearing_buffers(struct rediwm_scene_output *out, bool wanted) {
-  if (out->tearing_buffers == wanted) return;
-  out->tearing_buffers = wanted;
-  if (!wanted) out->async_unavailable = false;
-}
-
-bool rediwm_scene_output_async_swapchain(const struct rediwm_scene_output *out) {
-  return out->async_swapchain;
+bool rediwm_scene_target_async_swapchain(const struct rediwm_scene_target *target) {
+  return target->async_swapchain;
 }
 
 static void output_commit(struct wl_listener *listener, void *data) {
-  struct rediwm_scene_output *out = wl_container_of(listener, out, output_commit);
+  struct rediwm_scene_target *target = wl_container_of(listener, target, output_commit);
   struct wlr_output_event_commit *event = data;
   const struct wlr_output_state *state = event->state;
 
@@ -111,25 +112,25 @@ static void output_commit(struct wl_listener *listener, void *data) {
   // acknowledged by the backend so we don't need to keep track of it anymore.
   if (state->committed & WLR_OUTPUT_STATE_BUFFER) {
     if (state->committed & WLR_OUTPUT_STATE_DAMAGE) {
-      pixman_region32_subtract(&out->pending_commit_damage, &out->pending_commit_damage, &state->damage);
+      pixman_region32_subtract(&target->pending_commit_damage, &target->pending_commit_damage, &state->damage);
     } else {
-      pixman_region32_fini(&out->pending_commit_damage);
-      pixman_region32_init(&out->pending_commit_damage);
+      pixman_region32_fini(&target->pending_commit_damage);
+      pixman_region32_init(&target->pending_commit_damage);
     }
   }
 
-  if (state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION) out->color_serial++;
+  if (state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION) target->color_serial++;
 
   // A new mode, or the output coming on, changes what every pixel shows. (Which surfaces
   // are on it is the projection's to work out each frame.)
   if (state->committed & (WLR_OUTPUT_STATE_TRANSFORM | WLR_OUTPUT_STATE_SCALE |
                           WLR_OUTPUT_STATE_IMAGE_DESCRIPTION | WLR_OUTPUT_STATE_SUBPIXEL | WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_ENABLED))
-    rediwm_scene_output_damage_whole(out);
+    rediwm_scene_target_damage_whole(target);
 }
 
 static void output_damage(struct wl_listener *listener, void *data) {
-  struct rediwm_scene_output *out = wl_container_of(listener, out, output_damage);
-  struct wlr_output *output = out->output;
+  struct rediwm_scene_target *target = wl_container_of(listener, target, output_damage);
+  struct wlr_output *output = target->output;
   struct wlr_output_event_damage *event = data;
 
   int width, height;
@@ -139,15 +140,98 @@ static void output_damage(struct wl_listener *listener, void *data) {
   pixman_region32_init(&damage);
   pixman_region32_copy(&damage, event->damage);
   wlr_region_transform(&damage, &damage, wlr_output_transform_invert(output->transform), width, height);
-  rediwm_scene_output_damage(out, &damage);
+  rediwm_scene_target_damage(target, &damage);
   pixman_region32_fini(&damage);
 }
 
 static void output_needs_frame(struct wl_listener *listener, void *data) {
   (void)data;
-  struct rediwm_scene_output *out = wl_container_of(listener, out, output_needs_frame);
-  rediwm_trace_damage(out->output);
-  wlr_output_schedule_frame(out->output);
+  struct rediwm_scene_target *target = wl_container_of(listener, target, output_needs_frame);
+  rediwm_trace_damage(target->output);
+  wlr_output_schedule_frame(target->output);
+}
+
+static void target_addon_destroyed(struct wlr_addon *addon) {
+  struct rediwm_scene_target *target = wl_container_of(addon, target, addon);
+  rediwm_scene_target_destroy(target);
+}
+
+static const struct wlr_addon_interface target_addon_impl = {
+    .name = "rediwm_scene_target",
+    .destroy = target_addon_destroyed,
+};
+
+struct rediwm_scene_target *rediwm_scene_target_create(struct rediwm_scene_outputs *outputs,
+                                                       struct wlr_output *output) {
+  struct rediwm_scene_target *target = calloc(1, sizeof(*target));
+  if (!target) return NULL;
+
+  target->output = output;
+  target->outputs = outputs;
+  wl_list_init(&target->views);
+
+  int drm_fd = wlr_backend_get_drm_fd(output->backend);
+  if (drm_fd >= 0 && output->backend->features.timeline && output->renderer != NULL &&
+      output->renderer->features.timeline) {
+    target->in_timeline = wlr_drm_syncobj_timeline_create(drm_fd);
+    target->out_timeline = wlr_drm_syncobj_timeline_create(drm_fd);
+    if (target->in_timeline == NULL || target->out_timeline == NULL) {
+      wlr_drm_syncobj_timeline_unref(target->in_timeline);
+      wlr_drm_syncobj_timeline_unref(target->out_timeline);
+      free(target);
+      return NULL;
+    }
+  }
+
+  wlr_damage_ring_init(&target->damage_ring);
+  pixman_region32_init(&target->pending_commit_damage);
+  wl_list_insert(&outputs->targets, &target->link);
+  wlr_addon_init(&target->addon, &output->addons, outputs, &target_addon_impl);
+
+  target->output_commit.notify = output_commit;
+  wl_signal_add(&output->events.commit, &target->output_commit);
+  target->output_damage.notify = output_damage;
+  wl_signal_add(&output->events.damage, &target->output_damage);
+  target->output_needs_frame.notify = output_needs_frame;
+  wl_signal_add(&output->events.needs_frame, &target->output_needs_frame);
+  return target;
+}
+
+void rediwm_scene_target_destroy(struct rediwm_scene_target *target) {
+  if (!target) return;
+  struct rediwm_scene_output *out, *tmp;
+  wl_list_for_each_safe(out, tmp, &target->views, target_link) rediwm_scene_output_destroy(out);
+
+  wlr_addon_finish(&target->addon);
+  wlr_damage_ring_finish(&target->damage_ring);
+  pixman_region32_fini(&target->pending_commit_damage);
+  wl_list_remove(&target->link);
+  wl_list_remove(&target->output_commit.link);
+  wl_list_remove(&target->output_damage.link);
+  wl_list_remove(&target->output_needs_frame.link);
+  if (target->in_timeline != NULL) {
+    wlr_drm_syncobj_timeline_signal(target->in_timeline, UINT64_MAX);
+    wlr_drm_syncobj_timeline_unref(target->in_timeline);
+  }
+  if (target->out_timeline != NULL) {
+    wlr_drm_syncobj_timeline_signal(target->out_timeline, UINT64_MAX);
+    wlr_drm_syncobj_timeline_unref(target->out_timeline);
+  }
+  free(target);
+}
+
+// Views: a monitor's place in the layout, drawn into its target.
+
+void rediwm_scene_output_damage(struct rediwm_scene_output *out, const pixman_region32_t *damage) {
+  rediwm_scene_target_damage(out->target, damage);
+}
+
+void rediwm_scene_output_damage_whole(struct rediwm_scene_output *out) {
+  rediwm_scene_target_damage_whole(out->target);
+}
+
+void rediwm_scene_output_hold_glass(struct rediwm_scene_output *out, bool held) {
+  out->hold_glass = held;
 }
 
 static void layout_output_destroyed(struct wl_listener *listener, void *data) {
@@ -201,6 +285,7 @@ struct rediwm_scene_outputs *rediwm_scene_outputs_create(struct wlr_output_layou
   struct rediwm_scene_outputs *outputs = calloc(1, sizeof(*outputs));
   if (!outputs) return NULL;
   wl_list_init(&outputs->outputs);
+  wl_list_init(&outputs->targets);
   outputs->direct_scanout = !env_enabled("WLR_SCENE_DISABLE_DIRECT_SCANOUT");
   wl_list_init(&outputs->color_manager_destroy.link);
   outputs->layout = layout;
@@ -213,8 +298,9 @@ struct rediwm_scene_outputs *rediwm_scene_outputs_create(struct wlr_output_layou
 
 void rediwm_scene_outputs_destroy(struct rediwm_scene_outputs *outputs) {
   if (!outputs) return;
-  struct rediwm_scene_output *out, *tmp;
-  wl_list_for_each_safe(out, tmp, &outputs->outputs, link) rediwm_scene_output_destroy(out);
+  struct rediwm_scene_target *target, *tmp;
+  wl_list_for_each_safe(target, tmp, &outputs->targets, link) rediwm_scene_target_destroy(target);
+  assert(wl_list_empty(&outputs->outputs));
   if (outputs->layout) {
     wl_list_remove(&outputs->layout_change.link);
     wl_list_remove(&outputs->layout_destroy.link);
@@ -245,6 +331,7 @@ static const struct wlr_addon_interface output_addon_impl = {
 };
 
 struct rediwm_scene_output *rediwm_scene_output_create(struct rediwm_scene_outputs *outputs,
+                                                       struct rediwm_scene_target *target,
                                                        struct wlr_output *output,
                                                        struct wlr_output_layout_output *layout_output) {
   struct rediwm_scene_output *out = calloc(1, sizeof(*out));
@@ -252,8 +339,7 @@ struct rediwm_scene_output *rediwm_scene_output_create(struct rediwm_scene_outpu
 
   out->output = output;
   out->outputs = outputs;
-  wlr_damage_ring_init(&out->damage_ring);
-  pixman_region32_init(&out->pending_commit_damage);
+  out->target = target;
 
   // The lowest free index, with the list kept in index order.
   int prev_index = -1;
@@ -265,35 +351,14 @@ struct rediwm_scene_output *rediwm_scene_output_create(struct rediwm_scene_outpu
     prev_link = &current->link;
   }
 
-  int drm_fd = wlr_backend_get_drm_fd(output->backend);
-  if (drm_fd >= 0 && output->backend->features.timeline && output->renderer != NULL &&
-      output->renderer->features.timeline) {
-    out->in_timeline = wlr_drm_syncobj_timeline_create(drm_fd);
-    out->out_timeline = wlr_drm_syncobj_timeline_create(drm_fd);
-    if (out->in_timeline == NULL || out->out_timeline == NULL) {
-      wlr_drm_syncobj_timeline_unref(out->in_timeline);
-      wlr_drm_syncobj_timeline_unref(out->out_timeline);
-      wlr_damage_ring_finish(&out->damage_ring);
-      pixman_region32_fini(&out->pending_commit_damage);
-      free(out);
-      return NULL;
-    }
-  }
-
   out->serial = ++outputs->next_serial;
   pixman_region32_init(&out->projection_damage);
   out->index = prev_index + 1;
   assert(out->index < 64);
   wl_list_insert(prev_link, &out->link);
+  wl_list_insert(target->views.prev, &out->target_link);
   wlr_addon_init(&out->addon, &output->addons, outputs, &output_addon_impl);
   wl_signal_init(&out->events.destroy);
-
-  out->output_commit.notify = output_commit;
-  wl_signal_add(&output->events.commit, &out->output_commit);
-  out->output_damage.notify = output_damage;
-  wl_signal_add(&output->events.damage, &out->output_damage);
-  out->output_needs_frame.notify = output_needs_frame;
-  wl_signal_add(&output->events.needs_frame, &out->output_needs_frame);
 
   wl_list_init(&out->layout_output_destroy.link);
   if (layout_output) {
@@ -312,22 +377,10 @@ void rediwm_scene_output_destroy(struct rediwm_scene_output *out) {
   wl_signal_emit_mutable(&out->events.destroy, NULL);
 
   wlr_addon_finish(&out->addon);
-  wlr_damage_ring_finish(&out->damage_ring);
-  pixman_region32_fini(&out->pending_commit_damage);
   pixman_region32_fini(&out->projection_damage);
   wl_list_remove(&out->link);
-  wl_list_remove(&out->output_commit.link);
-  wl_list_remove(&out->output_damage.link);
-  wl_list_remove(&out->output_needs_frame.link);
+  wl_list_remove(&out->target_link);
   wl_list_remove(&out->layout_output_destroy.link);
-  if (out->in_timeline != NULL) {
-    wlr_drm_syncobj_timeline_signal(out->in_timeline, UINT64_MAX);
-    wlr_drm_syncobj_timeline_unref(out->in_timeline);
-  }
-  if (out->out_timeline != NULL) {
-    wlr_drm_syncobj_timeline_signal(out->out_timeline, UINT64_MAX);
-    wlr_drm_syncobj_timeline_unref(out->out_timeline);
-  }
   free(out);
 }
 
