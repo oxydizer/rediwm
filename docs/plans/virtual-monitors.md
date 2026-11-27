@@ -647,7 +647,29 @@ same windows and with an explicit tolerance.
      output); `commit_timing`'s pacing output, which is a proxy for a surface
      on a virtual monitor; and Outputs keeping `wlr_output.data`, so
      `Output.fromWlr` on a split Head's own `wlr_output` finds nothing.
-2. **Proxy outputs, equal scale** (large).
+2. **Proxy outputs, equal scale** (large). Sub-stages, each its own commit:
+   2a config model, 2b multi-view pass, 2c Zig integration (proxies, split
+   and merge), 2d capture, 2e output management, gamma, power and the
+   nested suite.
+   * **2b done 2026-11-27.** `rediwm_scene_target_build_state` builds a
+     target's frame, every view on it, in one pass. Each view's entries are
+     collected (one walk each) and its effects decided before the buffer is
+     taken. They are kept in a per-view scratch array swapped into
+     `r->entries` while worked on. Each view is drawn into its device rect,
+     and black fills what no view covers. `output_view.logical` is the
+     *buffer's* anchor (the layout point at its top-left corner), shared by
+     all views at equal scale, so every existing layout-to-device mapping is
+     unchanged. `area` and `clip` are the view's layout box and device rect.
+     A view's `device_x/y` is its origin in the target's transformed space;
+     splits must snap edges to whole logical pixels for the anchor to be
+     exact. Blur reads clamp to the view (`effect_region`, only when the view
+     is part of its buffer, so unsplit blurs are unchanged). A proxy's
+     software cursors are drawn at its offset, cut to its view, and its
+     damage is moved onto the target. Scan-out needs one view over the whole
+     buffer. The veil, linear image, encode and SDR copies are per target;
+     glass caches per view. The damage audit covers unsplit outputs only.
+     Fixture: `projection_test_split.c`. Unsplit goldens match master
+     exactly.
    * The rectangle model with `split`/`rect` config.
    * `virtual_output.c`, the multi-view build and damage routing.
    * Head-driven timing: frames, mirrored commits and present events.

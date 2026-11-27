@@ -1,5 +1,5 @@
 const wlr = @import("wlroots");
-const SceneOutput = @import("scene_outputs.zig").SceneOutput;
+const SceneTarget = @import("scene_outputs.zig").SceneTarget;
 const Projection = @import("projection.zig").Projection;
 
 extern var rediwm_scene_output_reblurs: u64;
@@ -33,19 +33,19 @@ pub const Renderer = opaque {
     pub const enableBackdrops = rediwm_output_renderer_enable_backdrops;
     extern fn rediwm_output_renderer_destroy(renderer: ?*Renderer) void;
     pub const destroy = rediwm_output_renderer_destroy;
-    extern fn rediwm_scene_output_build_state(renderer: *Renderer, projection: *Projection, output: *SceneOutput, state: *wlr.Output.State) bool;
-    pub const buildState = rediwm_scene_output_build_state;
+    extern fn rediwm_scene_target_build_state(renderer: *Renderer, projection: *Projection, target: *SceneTarget, state: *wlr.Output.State) bool;
+    pub const buildState = rediwm_scene_target_build_state;
     extern fn rediwm_output_begin_pass(renderer: *Renderer, buffer: *wlr.Buffer, options: ?*const wlr.Renderer.BufferPassOptions) ?*wlr.RenderPass;
     pub const beginPass = rediwm_output_begin_pass;
-    extern fn rediwm_scene_output_set_veil(renderer: *Renderer, output: *SceneOutput, alpha: f32) bool;
-    pub const setVeil = rediwm_scene_output_set_veil;
-    extern fn rediwm_scene_output_set_linear(renderer: *Renderer, output: *SceneOutput, on: bool) bool;
-    pub const setLinear = rediwm_scene_output_set_linear;
-    extern fn rediwm_scene_output_linear(renderer: *Renderer, output: *SceneOutput) bool;
-    pub const linear = rediwm_scene_output_linear;
-    extern fn rediwm_scene_output_sdr_copy(renderer: *Renderer, output: *SceneOutput) ?*wlr.Buffer;
+    extern fn rediwm_scene_target_set_veil(renderer: *Renderer, target: *SceneTarget, alpha: f32) bool;
+    pub const setVeil = rediwm_scene_target_set_veil;
+    extern fn rediwm_scene_target_set_linear(renderer: *Renderer, target: *SceneTarget, on: bool) bool;
+    pub const setLinear = rediwm_scene_target_set_linear;
+    extern fn rediwm_scene_target_linear(renderer: *Renderer, target: *SceneTarget) bool;
+    pub const linear = rediwm_scene_target_linear;
+    extern fn rediwm_scene_target_sdr_copy(renderer: *Renderer, target: *SceneTarget) ?*wlr.Buffer;
     /// The last frame of a linear output as sRGB, for captures (null otherwise).
-    pub const sdrCopy = rediwm_scene_output_sdr_copy;
-    extern fn rediwm_scene_output_set_encode(renderer: *Renderer, output: *SceneOutput, encode: *const Encode) bool;
-    pub const setEncode = rediwm_scene_output_set_encode;
+    pub const sdrCopy = rediwm_scene_target_sdr_copy;
+    extern fn rediwm_scene_target_set_encode(renderer: *Renderer, target: *SceneTarget, encode: *const Encode) bool;
+    pub const setEncode = rediwm_scene_target_set_encode;
 };

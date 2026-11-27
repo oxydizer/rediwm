@@ -49,8 +49,8 @@ static bool rgb10(uint32_t format) {
 }
 static struct wlr_buffer *sdr_for(struct wlr_output *output, bool deep) {
     if (!instance) return NULL;
-    struct rediwm_scene_output *out = rediwm_scene_outputs_get(instance->outputs, output);
-    return out ? rediwm_scene_output_sdr_for_shm(instance->renderer, out, deep) : NULL;
+    struct rediwm_scene_target *target = rediwm_scene_targets_get(instance->outputs, output);
+    return target ? rediwm_scene_target_sdr_for_shm(instance->renderer, target, deep) : NULL;
 }
 static struct wrapped *find(struct wlr_ext_image_capture_source_v1 *source) {
     if (!instance) return NULL;

@@ -101,9 +101,12 @@ struct entry {
     struct effect_cache *cache;
     bool reblur;
 };
+#define MAX_VIEWS 8 // monitors per display (docs/plans/virtual-monitors.md)
 struct rediwm_output_renderer {
     struct rediwm_scene_renderer *pass;
     struct wl_array entries; // reusable scratch; no retained resource references
+    // Each view's entries while a split display's frame is built (scratch too).
+    struct wl_array view_entries[MAX_VIEWS];
     struct wl_list outputs;  // output_state
     struct rediwm_projection *projection; // of the frame being built
     bool has_backdrops;
@@ -126,6 +129,17 @@ static inline struct wlr_box device_box(struct wlr_box box, const struct output_
 }
 static inline void device_region(pixman_region32_t *region, const struct output_view *v, bool expand) {
     output_view_region(region, v, expand);
+}
+// A view smaller than its buffer: one monitor of a split display.
+static inline bool view_is_part(const struct output_view *v) {
+    return v->clip.x != 0 || v->clip.y != 0 || v->clip.width != v->width || v->clip.height != v->height;
+}
+// What a blur reads, in device pixels: its padded box, kept inside the view on
+// a split display so a monitor's glass never shows its neighbour.
+static inline struct wlr_box effect_region(const struct entry *e, const struct output_view *v) {
+    struct wlr_box region = device_box(e->padded, v);
+    if (view_is_part(v) && !wlr_box_intersection(&region, &region, &v->clip)) region = (struct wlr_box){0};
+    return region;
 }
 // Shared between the parts (scene_output_*.c).
 void scene_output_render_ribbon(struct entry *, struct wlr_render_pass *,

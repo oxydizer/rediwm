@@ -120,7 +120,7 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
         bool backdrop) {
     struct effect_cache *c = e->cache;
     if (!c) return;
-    struct wlr_renderer *renderer = out->output->renderer;
+    struct wlr_renderer *renderer = out->target->output->renderer;
     if (e->reblur && !backdrop && !pixman_region32_not_empty((pixman_region32_t *)clip)) {
         // Hidden here (kept only for another effect's blur): re-take it when shown.
         c->valid = false;
@@ -129,7 +129,7 @@ static void render_effect(struct entry *e, struct wlr_render_pass *pass, const s
     if (e->reblur && !backdrop) {
         // Draw what lies below the effect, bottom up, into a quarter-size image of
         // the region the blur reads, and blur that (stage 5f): no full-size copy.
-        c->region = device_box(e->padded, v);
+        c->region = effect_region(e, v);
         c->sigma = e->sigma * v->scale;
         // A quarter of the logical size, as glass.c blurred: the same pixels at any
         // scale (a quarter of the device size cost 2.25 times more at 1.5).
@@ -339,7 +339,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
             if (!shaped) wlr_render_pass_add_rect(pass, &rect);
             else if (pixman_region32_not_empty(&clip)) rediwm_scene_pass_add_rect_shaped(pass, &rect, &shape);
         } else {
-            struct wlr_texture *texture = buffer_texture(b, out->output->renderer);
+            struct wlr_texture *texture = buffer_texture(b, out->target->output->renderer);
             if (!texture) { ok = false; goto done; }
             struct wlr_render_texture_options t = {
                 .texture = texture, .dst_box = dst, .src_box = c->src_box,

@@ -185,13 +185,19 @@ pub fn handleVblank(head: *Head) c_int {
 }
 
 pub fn sendFrameDone(head: *Head) void {
-    if (head.server.scene_outputs.get(head.wlr_output)) |scene_output| {
-        var now = timestamp();
-        head.server.sendFrameDone(scene_output, &now);
-    }
+    sendViewsFrameDone(head);
     var preview_time = timestamp();
     var outputs = head.outputs.iterator(.forward);
     while (outputs.next()) |output| head.server.switcher.frameDone(output, &preview_time);
+}
+
+/// Frame callbacks for the surfaces each monitor of the display shows.
+fn sendViewsFrameDone(head: *Head) void {
+    var now = timestamp();
+    var outputs = head.outputs.iterator(.forward);
+    while (outputs.next()) |output| {
+        if (head.server.scene_outputs.get(output.wlr_output)) |scene_output| head.server.sendFrameDone(scene_output, &now);
+    }
 }
 
 pub fn handleFrame(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
@@ -251,12 +257,6 @@ pub fn runFrame(head: *Head) void {
         const longest: u64 = @intCast(anim.observeLongestMs());
         if (longest > stats.global_stats.anim_longest_ms) stats.global_stats.anim_longest_ms = longest;
     }
-    const scene_output = server.scene_outputs.get(head.wlr_output) orelse {
-        // Safer than `.?`: a missing scene output is a setup failure, not a
-        // reason to abort the compositor on every refresh.
-        log.err("handleFrame: no scene output for {s}", .{head.wlr_output.name});
-        return;
-    };
     outputs = head.outputs.iterator(.forward);
     while (outputs.next()) |output| animating = output.tickEffects(now_ms) or animating;
     const projection_started = if (observing) stats.nowNs() else 0;
@@ -274,10 +274,10 @@ pub fn runFrame(head: *Head) void {
     outputs = head.outputs.iterator(.forward);
     while (outputs.next()) |output| animating = output.syncLock(now_ms) or animating;
     glass.Engine.hold(server.glass_engine, server.input.heldGlass());
-    var holding_glass = false;
     outputs = head.outputs.iterator(.forward);
-    while (outputs.next()) |output| holding_glass = holding_glass or server.world.holdingGlass(output);
-    scene_output.holdGlass(holding_glass);
+    while (outputs.next()) |output| {
+        if (server.scene_outputs.get(output.wlr_output)) |view| view.holdGlass(server.world.holdingGlass(output));
+    }
     var captured = false;
     if (server.screenshot_mgr) |sm| {
         outputs = head.outputs.iterator(.forward);
@@ -309,7 +309,7 @@ pub fn runFrame(head: *Head) void {
         if (should_commit) {
             if (server.capture_mgr) |cm| cm.guardScreencopy(head.wlr_output);
             head.scene_target.setTearingBuffers(tearing.buffersWanted(head));
-            const built_ok = server.buildOutputState(scene_output, &state);
+            const built_ok = server.buildOutputState(head.scene_target, &state);
             timing.markBuilt();
             if (built_ok) {
                 if (@import("../startup.zig").marks.first_visible_ns == 0) {
@@ -353,10 +353,7 @@ pub fn runFrame(head: *Head) void {
             if (head.startup_presented) head.startupVisible();
         }
         // A deferred frame's callbacks went out when it was deferred.
-        if (!deferred and late_plan == null) {
-            var now = timestamp();
-            server.sendFrameDone(scene_output, &now);
-        }
+        if (!deferred and late_plan == null) sendViewsFrameDone(head);
     }
     if (deferred) {
         deferFrameDone(head);

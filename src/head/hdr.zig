@@ -11,7 +11,7 @@ const wlr = @import("wlroots");
 const Output = @import("../Output.zig");
 const Head = @import("../Head.zig");
 const Server = @import("../Server.zig");
-const SceneOutput = @import("../scene_outputs.zig").SceneOutput;
+const SceneTarget = @import("../scene_outputs.zig").SceneTarget;
 const Encode = @import("../scene_output.zig").Encode;
 const output_config = @import("config").output_config;
 const policy = @import("hdr_policy.zig");
@@ -196,9 +196,8 @@ pub fn committed(head: *Head, state: *const wlr.Output.State, success: bool) voi
 /// Each call is cheap; a change repaints the output.
 pub fn sync(head: *Head) void {
     const server = head.server;
-    const scene_output = server.scene_outputs.get(head.wlr_output) orelse return;
-    _ = server.output_renderer.setLinear(scene_output, linearWanted(head));
-    _ = server.output_renderer.setEncode(scene_output, &encodeFor(head));
+    _ = server.output_renderer.setLinear(head.scene_target, linearWanted(head));
+    _ = server.output_renderer.setEncode(head.scene_target, &encodeFor(head));
 }
 
 fn encodeFor(head: *Head) Encode {
@@ -209,12 +208,12 @@ fn encodeFor(head: *Head) Encode {
     return .{ .pq = true, .sdr_white = sdrWhiteSent(head), .adjust = night_color.hdrAdjust(head.server.night_light.outputTemperature(head)) };
 }
 
-/// Hands the output pass what `sync` would for the output `scene_output`
-/// draws, before each build (frames and captures alike).
-pub fn syncLinear(server: *Server, scene_output: *SceneOutput) void {
+/// Hands the output pass what `sync` would for the display `target` belongs
+/// to, before each build (frames and captures alike).
+pub fn syncLinear(server: *Server, target: *SceneTarget) void {
     var it = server.heads.iterator(.forward);
     while (it.next()) |head| {
-        if (server.scene_outputs.get(head.wlr_output) != scene_output) continue;
+        if (head.scene_target != target) continue;
         sync(head);
         return;
     }
@@ -240,13 +239,13 @@ pub fn buildFailed(head: *Head) void {
 
 /// Capture from an output-sized composited image. A fullscreen HDR client's
 /// scanout buffer can have a crop and has no retained SDR encode of its frame.
-pub fn captureBuffer(head: *Head, scene_output: *SceneOutput, state: *wlr.Output.State, raw: bool) ?*wlr.Buffer {
+pub fn captureBuffer(head: *Head, state: *wlr.Output.State, raw: bool) ?*wlr.Buffer {
     const pq = active(head);
     if (pq) head.wlr_output.lockAttachRender(true);
     defer if (pq) head.wlr_output.lockAttachRender(false);
-    if (!head.server.buildOutputState(scene_output, state)) return null;
+    if (!head.server.buildOutputState(head.scene_target, state)) return null;
     if (!raw) {
-        if (head.server.output_renderer.sdrCopy(scene_output)) |buffer| return buffer;
+        if (head.server.output_renderer.sdrCopy(head.scene_target)) |buffer| return buffer;
         if (pq) return null;
     }
     return state.buffer;
@@ -254,8 +253,7 @@ pub fn captureBuffer(head: *Head, scene_output: *SceneOutput, state: *wlr.Output
 
 /// The last frame built for this output blended in linear light.
 pub fn linear(head: *Head) bool {
-    const scene_output = head.server.scene_outputs.get(head.wlr_output) orelse return false;
-    return head.server.output_renderer.linear(scene_output);
+    return head.server.output_renderer.linear(head.scene_target);
 }
 
 /// The connector's EDID from sysfs (`card*-NAME/edid`, the connected one), once.

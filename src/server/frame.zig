@@ -8,9 +8,9 @@ const scene_outputs_mod = @import("../scene_outputs.zig");
 
 /// All output builds, including capture between frames, use the owned pass and
 /// the same swapchain/damage history. Commits stay on Output.
-pub fn buildOutputState(server: *Server, output: *scene_outputs_mod.SceneOutput, state: *wlr.Output.State) bool {
-    @import("../head/hdr.zig").syncLinear(server, output);
-    return server.output_renderer.buildState(server.world.projection, output, state);
+pub fn buildOutputState(server: *Server, target: *scene_outputs_mod.SceneTarget, state: *wlr.Output.State) bool {
+    @import("../head/hdr.zig").syncLinear(server, target);
+    return server.output_renderer.buildState(server.world.projection, target, state);
 }
 
 /// Frame callbacks for the surfaces the output shows, from the graph.

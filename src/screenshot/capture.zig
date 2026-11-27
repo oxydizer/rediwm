@@ -331,7 +331,7 @@ pub const Manager = struct {
         defer state.finish();
 
         if (is_isolated) mgr.server.world.syncPresentation();
-        const buffer = @import("../head/hdr.zig").captureBuffer(job.output.head, scene_output, &state, false) orelse {
+        const buffer = @import("../head/hdr.zig").captureBuffer(job.output.head, &state, false) orelse {
             if (is_isolated) {
                 for (disabled_nodes.items) |node| node.setEnabled(true);
                 mgr.server.world.syncPresentation();
@@ -443,7 +443,7 @@ pub const Manager = struct {
             // Render full normal scene cleanly
             var state_normal = wlr.Output.State.init();
             defer state_normal.finish();
-            if (mgr.server.buildOutputState(scene_output, &state_normal)) {
+            if (mgr.server.buildOutputState(job.output.head.scene_target, &state_normal)) {
                 if (!job.output.head.commitFrameState(&state_normal)) {
                     log.err("processPendingJob: scene commit failed for {s}", .{job.output_name});
                 }

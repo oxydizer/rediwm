@@ -6,8 +6,9 @@ static void expect_collected(struct rediwm_projection *p, struct rediwm_scene_ou
                              struct rediwm_node *shown) {
   struct rediwm_output_renderer renderer = {.projection = p};
   wl_array_init(&renderer.entries);
-  struct output_view view = {.logical = {.x = out->x, .y = out->y}, .scale = out->output->scale};
-  wlr_output_effective_resolution(out->output, &view.logical.width, &view.logical.height);
+  struct output_view view;
+  rediwm_scene_output_view(out, out->target->output->width, out->target->output->height,
+                           out->target->output->scale, out->target->output->transform, &view);
   pixman_region32_t covered;
   pixman_region32_init(&covered);
   assert(scene_output_collect_frame(&renderer, out, &view, &covered));

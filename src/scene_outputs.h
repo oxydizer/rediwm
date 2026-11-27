@@ -21,6 +21,7 @@
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_damage_ring.h>
 #include <wlr/util/addon.h>
+#include "scene_view.h"
 
 struct wlr_output;
 struct wlr_output_layout;
@@ -59,6 +60,9 @@ struct rediwm_scene_output {
   struct rediwm_scene_outputs *outputs;
   struct wlr_addon addon;
   int x, y; // in the layout
+  // Where the view starts in its target's buffer, in device pixels after the
+  // target's transform (layout orientation). 0, 0 unsplit.
+  int device_x, device_y;
   // Stable across position changes and unique even if a disconnected output's slot is reused.
   uint64_t serial;
   pixman_region32_t projection_damage; // scoped layout damage until the end of a sync
@@ -70,7 +74,9 @@ struct rediwm_scene_output {
   // refresh needs a final build even if geometry settled on the last frame.
   bool hold_glass, glass_deferred;
   struct wlr_output_layout_output *layout_output; // NULL once the layout dropped it
-  struct wl_listener layout_output_destroy;
+  // A proxy's own damage (its software cursor), moved onto the target. Unset
+  // when the view shows the target's own output.
+  struct wl_listener layout_output_destroy, output_damage;
 };
 
 struct rediwm_scene_outputs {
@@ -110,6 +116,7 @@ void rediwm_scene_outputs_set_color_manager(struct rediwm_scene_outputs *, struc
 
 // The target of a display. NULL on allocation failure (or failed timelines).
 struct rediwm_scene_target *rediwm_scene_target_create(struct rediwm_scene_outputs *, struct wlr_output *);
+struct rediwm_scene_target *rediwm_scene_targets_get(struct rediwm_scene_outputs *, struct wlr_output *);
 // Destroys the views on it first.
 void rediwm_scene_target_destroy(struct rediwm_scene_target *);
 // Damage in the target's device pixels (a frame is requested if any is on the buffer).
@@ -139,6 +146,12 @@ struct rediwm_scene_output *rediwm_scene_outputs_get(struct rediwm_scene_outputs
 void rediwm_scene_output_damage(struct rediwm_scene_output *, const pixman_region32_t *);
 void rediwm_scene_output_damage_whole(struct rediwm_scene_output *);
 void rediwm_scene_output_hold_glass(struct rediwm_scene_output *, bool);
+// Moves the view within its target's buffer (see `device_x`) and repaints it.
+void rediwm_scene_output_set_device_origin(struct rediwm_scene_output *, int x, int y);
+// The geometry of a view for the output pass and damage, given its target's
+// buffer size, scale and transform (current, or what a commit will set).
+void rediwm_scene_output_view(const struct rediwm_scene_output *, int width, int height, float scale,
+                              enum wl_output_transform transform, struct output_view *);
 
 // Frame timing trace (-Dframe-trace, src/head/frame_trace.zig): when content last asked
 // this output for a frame. A no-op in every other build.

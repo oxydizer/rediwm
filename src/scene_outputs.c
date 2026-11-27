@@ -3,6 +3,7 @@
 #define WLR_PRIVATE private
 #include "scene_outputs.h"
 #include <assert.h>
+#include <math.h>
 #include <stdlib.h>
 #include <time.h>
 #include <wlr/backend.h>
@@ -222,16 +223,83 @@ void rediwm_scene_target_destroy(struct rediwm_scene_target *target) {
 
 // Views: a monitor's place in the layout, drawn into its target.
 
+static void damage_view_whole(struct rediwm_scene_output *out);
+
 void rediwm_scene_output_damage(struct rediwm_scene_output *out, const pixman_region32_t *damage) {
   rediwm_scene_target_damage(out->target, damage);
 }
 
 void rediwm_scene_output_damage_whole(struct rediwm_scene_output *out) {
-  rediwm_scene_target_damage_whole(out->target);
+  damage_view_whole(out);
 }
 
 void rediwm_scene_output_hold_glass(struct rediwm_scene_output *out, bool held) {
   out->hold_glass = held;
+}
+
+void rediwm_scene_output_view(const struct rediwm_scene_output *out, int width, int height, float scale,
+                              enum wl_output_transform transform, struct output_view *v) {
+  *v = (struct output_view){.width = width, .height = height, .scale = scale, .transform = transform};
+  v->trans_width = width;
+  v->trans_height = height;
+  wlr_output_transform_coords(transform, &v->trans_width, &v->trans_height);
+  int view_width = v->trans_width, view_height = v->trans_height;
+  if (out->output != out->target->output) wlr_output_transformed_resolution(out->output, &view_width, &view_height);
+  // Splits snap their edges to whole logical pixels, so every view of a
+  // target finds the same layout point at the buffer's corner.
+  v->logical = (struct wlr_box){.x = out->x - (int)lround(out->device_x / scale),
+                                .y = out->y - (int)lround(out->device_y / scale)};
+  v->logical.width = v->trans_width / v->scale;
+  v->logical.height = v->trans_height / v->scale;
+  v->area = (struct wlr_box){.x = out->x, .y = out->y};
+  v->area.width = view_width / v->scale;
+  v->area.height = view_height / v->scale;
+  const struct wlr_box rect = {out->device_x, out->device_y, view_width, view_height};
+  wlr_box_transform(&v->clip, &rect, wlr_output_transform_invert(transform), v->trans_width, v->trans_height);
+  wlr_box_intersection(&v->clip, &v->clip, &(struct wlr_box){0, 0, width, height});
+}
+
+// The view's rectangle of the target, for damage that covers all of it.
+static void damage_view_whole(struct rediwm_scene_output *out) {
+  struct rediwm_scene_target *target = out->target;
+  if (out->output == target->output) {
+    rediwm_scene_target_damage_whole(target);
+    return;
+  }
+  struct wlr_output *output = target->output;
+  struct output_view v;
+  rediwm_scene_output_view(out, output->width, output->height, output->scale, output->transform, &v);
+  pixman_region32_t region;
+  pixman_region32_init_rect(&region, v.clip.x, v.clip.y, v.clip.width, v.clip.height);
+  rediwm_scene_target_damage(target, &region);
+  pixman_region32_fini(&region);
+}
+
+void rediwm_scene_output_set_device_origin(struct rediwm_scene_output *out, int x, int y) {
+  if (out->device_x == x && out->device_y == y) return;
+  damage_view_whole(out);
+  out->device_x = x;
+  out->device_y = y;
+  damage_view_whole(out);
+}
+
+// A proxy's damage (its software cursor) is in its layout-oriented pixels, as
+// wlroots reports any output's: moved to its place in the target, then into the
+// target's buffer.
+static void view_output_damage(struct wl_listener *listener, void *data) {
+  struct rediwm_scene_output *out = wl_container_of(listener, out, output_damage);
+  struct wlr_output_event_damage *event = data;
+  struct wlr_output *target_output = out->target->output;
+  int target_width, target_height;
+  wlr_output_transformed_resolution(target_output, &target_width, &target_height);
+  pixman_region32_t damage;
+  pixman_region32_init(&damage);
+  pixman_region32_copy(&damage, event->damage);
+  pixman_region32_translate(&damage, out->device_x, out->device_y);
+  wlr_region_transform(&damage, &damage, wlr_output_transform_invert(target_output->transform), target_width,
+                       target_height);
+  rediwm_scene_target_damage(out->target, &damage);
+  pixman_region32_fini(&damage);
 }
 
 static void layout_output_destroyed(struct wl_listener *listener, void *data) {
@@ -360,6 +428,11 @@ struct rediwm_scene_output *rediwm_scene_output_create(struct rediwm_scene_outpu
   wlr_addon_init(&out->addon, &output->addons, outputs, &output_addon_impl);
   wl_signal_init(&out->events.destroy);
 
+  wl_list_init(&out->output_damage.link);
+  if (output != target->output) {
+    out->output_damage.notify = view_output_damage;
+    wl_signal_add(&output->events.damage, &out->output_damage);
+  }
   wl_list_init(&out->layout_output_destroy.link);
   if (layout_output) {
     out->layout_output = layout_output;
@@ -381,7 +454,16 @@ void rediwm_scene_output_destroy(struct rediwm_scene_output *out) {
   wl_list_remove(&out->link);
   wl_list_remove(&out->target_link);
   wl_list_remove(&out->layout_output_destroy.link);
+  wl_list_remove(&out->output_damage.link);
   free(out);
+}
+
+struct rediwm_scene_target *rediwm_scene_targets_get(struct rediwm_scene_outputs *outputs,
+                                                     struct wlr_output *output) {
+  struct wlr_addon *addon = wlr_addon_find(&output->addons, outputs, &target_addon_impl);
+  if (!addon) return NULL;
+  struct rediwm_scene_target *target = wl_container_of(addon, target, addon);
+  return target;
 }
 
 struct rediwm_scene_output *rediwm_scene_outputs_get(struct rediwm_scene_outputs *outputs,
