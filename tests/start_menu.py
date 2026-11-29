@@ -340,9 +340,32 @@ def run_super_tap():
 
                 assert_cancelled("hold", hold)
 
+                # Pointer movement over the taskbar must cancel even though
+                # this location inhibits starting a camera pan.
+                client.move_cursor(640, 700)
+                assert_cancelled(
+                    "pointer movement over taskbar",
+                    lambda: client.move_cursor(650, 700),
+                )
+
+                # A modal power menu retains keyboard ownership.
+                client.action("open_power_menu")
+                wait_for(
+                    lambda: client.get_shell_state()["power_menu"] is not None,
+                    "power menu did not open",
+                )
+                tap_super(125)
+                time.sleep(0.1)
+                assert menu_state() == "closed", "Super opened Start over the power menu"
+                assert client.get_shell_state()["power_menu"] is not None, (
+                    "Super unexpectedly dismissed the power menu"
+                )
+                client.action("close_panel", {"panel": "power_menu"})
+
                 print(
                     "PASS: left/right Super tap, toggle, chord, "
-                    "mouse, scroll, pinch, swipe and hold cancellation"
+                    "mouse, taskbar motion, scroll, pinch, swipe, hold "
+                    "and modal ownership"
                 )
         except Exception:
             print((tmp / "compositor.log").read_text())

@@ -575,6 +575,11 @@ fn canToggleStart(keyboard: *Keyboard) bool {
     const input = &server.input;
     if (server.locker != null or server.polkit_dialog != null or input.shortcuts_inhibit.inhibiting()) return false;
     if (server.world.overview.active() or server.switcher.active() or server.screenshot_selector.output != null) return false;
+    // Shell surfaces with their own keyboard routing retain ownership.
+    // Start itself is deliberately excluded: Super must still toggle it.
+    if (input.window_menu.node != null or input.open_power_menu != null or
+        input.open_calendar != null or input.open_battery != null or
+        input.open_wifi != null or input.open_transfers != null) return false;
     if (input.cursor_mode != .passthrough or input.active_buttons != 0 or input.seat.drag != null or input.dock_drag.active()) return false;
     if (input.open_control_center) |cc| {
         if (cc.hasKeyboardFocus() and cc.page == .shortcuts and cc.shortcuts.editing != null and input.open_start_menu == null) return false;
