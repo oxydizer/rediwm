@@ -90,6 +90,7 @@ nav_hover: ui.hover_glide.Glide = .{},
 background: panel_paint.Background = .{},
 /// Fires `idle_release_ms` after the last paint (`releaseIdlePixels`).
 idle_timer: ?*wl.EventSource = null,
+shortcut_autosave_timer: ?*wl.EventSource = null,
 /// Content size; x/y stay 0 (see `screenBox`).
 panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
 
@@ -108,6 +109,7 @@ retired_configs: std.ArrayList(@import("config").loader.Config) = .empty,
 pointer_down: bool = false,
 /// The window is activated; keys arrive only with `hasKeyboardFocus`.
 focused: bool = false,
+paste_target: ?*Widget = null,
 root: Widget = undefined,
 root_children: [2]Widget = undefined,
 body_children: [2]Widget = undefined,
@@ -230,6 +232,7 @@ fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*Contr
     cc.node_data = .{ .role = .{ .control_center = cc } };
     scene_data.SceneData.attach(&cc.node_data, &buffer_node.node);
     cc.idle_timer = server.wl_server.getEventLoop().addTimer(*ControlCenter, idleTimer, cc) catch null;
+    cc.shortcut_autosave_timer = server.wl_server.getEventLoop().addTimer(*ControlCenter, shortcutAutosaveTimer, cc) catch null;
 
     server.input.open_control_center = cc;
     if (!welcome) {
@@ -243,10 +246,16 @@ fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*Contr
 
 /// Closes the window: the content goes now, the frame animates out.
 pub fn close(cc: *ControlCenter) void {
+    // Keep the editor alive when a draft could not be persisted. The user
+    // must be able to correct the command or retry the failed write.
+    if (!cc.shortcuts.autosaveInline(cc)) return;
     cc.destroy();
 }
 
 pub fn destroy(cc: *ControlCenter) void {
+    if (cc.shortcut_autosave_timer) |timer| timer.remove();
+    cc.shortcut_autosave_timer = null;
+    cc.cancelPaste();
     if (cc.idle_timer) |timer| timer.remove();
     cc.idle_timer = null;
     // Dispatcher holds raw pointers into this tree. Drop them before the
@@ -270,7 +279,7 @@ pub fn destroy(cc: *ControlCenter) void {
     if (cc.page == .bluetooth) if (cc.server.bluetooth) |m| m.closed();
     cc.bluetooth.deinit();
     users_section.deinit(cc);
-    cc.shortcuts.arena.deinit();
+    cc.shortcuts.deinit();
     cc.desktop.arena.deinit();
     cc.power_settings.arena.deinit();
     cc.region.deinit();
@@ -294,12 +303,19 @@ pub fn destroy(cc: *ControlCenter) void {
     gpa.destroy(cc);
 }
 
+fn shortcutAutosaveTimer(cc: *ControlCenter) c_int {
+    _ = cc.shortcuts.autosaveInline(cc);
+    return 0;
+}
+
 /// The window was activated or deactivated (`Toplevel.setActivated`).
 pub fn setActivated(cc: *ControlCenter, activated: bool) void {
     if (cc.focused == activated) return;
     cc.focused = activated;
     if (!activated) {
-        cc.shortcuts.cancel();
+        _ = cc.shortcuts.autosaveInline(cc);
+        cc.cancelPaste();
+        cc.shortcuts.cancelRecording();
         cc.requestWidgetRepaint();
     }
 }
@@ -391,6 +407,9 @@ pub const selectDisplayOutput = cc_keys.selectDisplayOutput;
 pub const selectedDisplayOutput = cc_keys.selectedDisplayOutput;
 pub const showingPage = cc_keys.showingPage;
 pub const focusSearch = cc_keys.focusSearch;
+pub const focusedTextField = cc_keys.focusedTextField;
+pub const pasteText = cc_keys.pasteText;
+pub const cancelPaste = cc_keys.cancelPaste;
 pub const selectKey = cc_keys.selectKey;
 
 const cc_relayout = @import("relayout.zig");
