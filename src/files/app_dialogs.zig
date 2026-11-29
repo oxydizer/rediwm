@@ -487,8 +487,11 @@ pub fn handleDialogKey(self: *App, sym: u32, utf8: []const u8) void {
         return;
     }
     if (dlg.kind == .open_with) {
-        const action = self.dialog.?.applications.?.key(sym, self.shift, self.w, self.h);
-        self.openWithAction(action);
+        const picker = &self.dialog.?.applications.?;
+        if (picker.searchKey(sym, self.shift, self.w, self.h)) |action|
+            self.openWithAction(action)
+        else
+            self.editKey(&picker.search_edit, sym, utf8);
         return;
     }
     if (dlg.kind == .trash_confirm) {

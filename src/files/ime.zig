@@ -178,6 +178,7 @@ pub const Ime = struct {
         const insert = self.has_commit or self.before > 0 or self.after > 0 or
             (self.has_preedit and self.preedit_text.items.len > 0 and edit.cursor != edit.anchor);
         if (insert) {
+            const revision = edit.text_revision;
             edit.insert(app.allocator, self.commit_text.items) catch {
                 app.preedit.clearRetainingCapacity();
                 app.preedit_editor = null;
@@ -185,6 +186,7 @@ pub const Ime = struct {
                 return;
             };
             app.edit_revision += 1;
+            if (app.dialog) |*dlg| if (dlg.applications) |*picker| picker.queryChanged(revision);
             self.method_change = true;
             if (app.focus == .filename) app.overwrite_pending = false;
             if (app.dialog == null and app.focus == .search) app.rebuildView();

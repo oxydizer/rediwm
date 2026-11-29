@@ -375,7 +375,8 @@ pub fn textArea(rect: header.Rect, search: bool, compact: bool) header.Rect {
 
 /// The active editor's text area, for pointer hit testing.
 pub fn editorTextArea(self: *App) header.Rect {
-    return textArea(self.editorRect(), self.dialog == null and self.focus == .search, if (self.activeEditor()) |edit| isHeaderEditor(self, edit) else false);
+    const search = if (self.dialog) |dlg| dlg.kind == .open_with else self.focus == .search;
+    return textArea(self.editorRect(), search, if (self.activeEditor()) |edit| isHeaderEditor(self, edit) else false);
 }
 
 pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
@@ -389,7 +390,7 @@ pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
     if (self.text_dragging) return "text";
     if (self.menu != null or self.selection_band != null or self.drag_origin != null or self.scroll_drag.active or self.sidebar_scroll_drag.active or self.horizontal_drag.active) return "default";
     if (self.dialog != null) {
-        return if (self.activeEditor() != null and self.editorRect().contains(x, y)) "text" else "default";
+        return if ((self.dialog.?.kind == .open_with or self.activeEditor() != null) and self.editorRect().contains(x, y)) "text" else "default";
     }
     if (self.column_resize != null or self.columnBoundary(x, y) != null) return "col-resize";
     if (self.overSidebarDivider(x, y)) return "col-resize";
@@ -469,6 +470,7 @@ pub fn renderRenameCard(self: *App, cr: *c.cairo_t, card: RenameCard) void {
 
 pub fn editorRect(self: *App) header.Rect {
     if (self.renameCard()) |card| return card.field;
+    if (self.dialog) |*dlg| if (dlg.applications) |*picker| return picker.searchRect(self.w, self.h);
     if (self.dialog != null) {
         const dw: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
         return .{ .x = (@as(f64, @floatFromInt(self.w)) - dw) / 2 + 16, .y = (@as(f64, @floatFromInt(self.h)) - 130) / 2 + 42, .w = dw - 32, .h = 30 };
@@ -564,7 +566,7 @@ pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect
         c.cairo_fill(cr);
     }
     const hint: ?[]const u8 = if (search)
-        tr("Search this folder")
+        if (self.dialog != null and self.dialog.?.kind == .open_with) tr("Search applications…") else tr("Search this folder")
     else if (self.dialog != null and self.dialog.?.kind == .torrent_source and edit == &self.dialog.?.edit)
         tr("Paste a magnet link")
     else
@@ -662,7 +664,9 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
         return;
     }
     if (dlg.kind == .open_with) {
-        self.dialog.?.applications.?.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, self.theme_cfg, self.io);
+        const picker = &self.dialog.?.applications.?;
+        picker.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, self.theme_cfg, self.io);
+        self.renderEditor(cr, &picker.search_edit, picker.searchRect(self.w, self.h), picker.focus == .search, true);
         return;
     }
     if (dlg.kind == .trash_confirm) {

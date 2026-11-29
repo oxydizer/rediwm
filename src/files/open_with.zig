@@ -11,17 +11,21 @@ const chrome = @import("ui").window_chrome;
 const frame = @import("ui").widgets.dialog;
 const button = @import("ui").widgets.button;
 const checkbox = @import("ui").widgets.checkbox;
+const fold = @import("ui").fold;
+const Editor = @import("editor.zig").Editor;
+const HeaderRect = @import("header.zig").Rect;
 const icons = @import("../icon_cache.zig");
 const icon_theme = @import("../icon_theme.zig");
 const Rect = ui.Rect;
 const AppEntry = @import("../start_menu/applications.zig").AppEntry;
 
 pub const Action = enum { none, cancel, open };
-const Focus = enum { list, more, remember, cancel, open };
+const Focus = enum { search, list, more, remember, cancel, open };
 const row_height: f32 = 34;
 
 pub const Geometry = struct {
     box: Rect,
+    search: Rect,
     list: Rect,
     more: Rect,
     remember: Rect,
@@ -41,21 +45,30 @@ pub const Geometry = struct {
         const header: f32 = @floatFromInt((chrome.Metrics{}).titlebarHeight());
         const height: f32 = @min(@min(500, header + @as(f32, if (shortcut) 140 else 236) + @as(f32, @floatFromInt(@max(1, count))) * row_height), @as(f32, @floatFromInt(h)) - 16);
         const compact = height < header + 290;
-        const list_y = header + @as(f32, if (compact) 34 else 64);
-        const rows: usize = @intFromFloat(@max(1, @floor((height - @as(f32, if (shortcut) 70 else if (compact) 112 else 172) - list_y) / row_height)));
-        const more_y = height - @as(f32, if (compact) 100 else 140);
-        const small: f32 = if (compact) 26 else 30;
-        const button_y = height - @as(f32, if (compact) 42 else 58);
-        const button_h: f32 = if (compact) 32 else 34;
+        // Keep one complete row at Files' minimum height with a tall themed titlebar.
+        const tight = !shortcut and height < header + 178;
+        const more_y = height - @as(f32, if (tight) 71 else if (compact) 100 else 140);
+        const divider = more_y - @as(f32, if (tight) 3 else if (compact) (if (shortcut) 8 else 4) else 18);
+        const search_y = header + @as(f32, if (tight) 4 else if (compact) 6 else 32);
+        const list_y = if (shortcut)
+            header + @as(f32, if (compact) 34 else 64)
+        else
+            search_y + @as(f32, if (tight) 28 else if (compact and search_y + 60 + row_height > divider) 34 else 60);
+        const list_bottom = if (shortcut) height - 70 else divider;
+        const rows: usize = @intFromFloat(@max(1, @floor((list_bottom - list_y) / row_height)));
+        const small: f32 = if (tight) 20 else if (compact) 26 else 30;
+        const button_y = height - @as(f32, if (tight) 28 else if (compact) 42 else 58);
+        const button_h: f32 = if (tight) 24 else if (compact) 32 else 34;
         return .{
             .box = .{ .x = (@as(f32, @floatFromInt(w)) - width) / 2, .y = (@as(f32, @floatFromInt(h)) - height) / 2, .w = width, .h = height },
+            .search = .{ .x = 16, .y = search_y, .w = width - 32, .h = if (tight) 24 else 28 },
             .list = .{ .x = 16, .y = list_y, .w = width - 32, .h = @as(f32, @floatFromInt(rows)) * row_height },
             .more = .{ .x = 16, .y = more_y, .w = width - 32, .h = small },
-            .remember = .{ .x = 16, .y = height - @as(f32, if (compact) 72 else 102), .w = width - 32, .h = small },
+            .remember = .{ .x = 16, .y = height - @as(f32, if (tight) 50 else if (compact) 72 else 102), .w = width - 32, .h = small },
             .cancel = .{ .x = width - @as(f32, if (shortcut) 228 else 188), .y = button_y, .w = 80, .h = button_h },
             .open = .{ .x = width - @as(f32, if (shortcut) 140 else 100), .y = button_y, .w = if (shortcut) 124 else 84, .h = button_h },
             .close = frame.closeBox(width),
-            .divider = more_y - @as(f32, if (compact) 8 else 18),
+            .divider = divider,
             .rows = rows,
         };
     }
@@ -67,6 +80,7 @@ pub const State = struct {
     /// Borrowed from the desktop worker, whose catalogue outlives the picker.
     shortcut_catalog: ?[]const AppEntry = null,
     query: []const u8 = "",
+    search_edit: Editor = .{},
     selected: usize = 0,
     offset: usize = 0,
     all: bool = false,
@@ -76,7 +90,7 @@ pub const State = struct {
 
     fn baseGeometry(self: *const State, w: i32, h: i32) Geometry {
         // Filtering keeps the card still while the user types.
-        const layout_count = if (self.shortcut_catalog) |catalog| catalog.len else self.count();
+        const layout_count = if (self.shortcut_catalog) |catalog| catalog.len else self.available();
         return Geometry.initMode(w, h, layout_count, self.shortcut_catalog != null);
     }
 
@@ -92,7 +106,7 @@ pub const State = struct {
         const catalog = self.shortcut_catalog orelse return null;
         var n: usize = 0;
         for (catalog) |entry| {
-            if (!@import("ui").fold.contains(entry.name, self.query, .{ .turkish = i18n.isTurkish() })) continue;
+            if (!fold.contains(entry.name, self.query, .{ .turkish = i18n.isTurkish() })) continue;
             if (n == index) return entry;
             n += 1;
         }
@@ -113,6 +127,11 @@ pub const State = struct {
         return g;
     }
 
+    pub fn searchRect(self: *const State, w: i32, h: i32) HeaderRect {
+        const g = self.geometry(w, h);
+        return .{ .x = g.box.x + g.search.x, .y = g.box.y + g.search.y, .w = g.search.w, .h = g.search.h };
+    }
+
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
         return self.placement.button(self.baseGeometry(w, h).box, w, h, x, y, pressed);
     }
@@ -123,22 +142,59 @@ pub const State = struct {
 
     pub fn init(a: std.mem.Allocator, paths: []const []const u8) !State {
         const apps = try associations.Applications.init(a, paths);
-        return .{ .apps = apps, .all = apps.recommended == 0 };
+        return .{ .apps = apps, .all = apps.recommended == 0, .focus = .search };
     }
 
     pub fn deinit(self: *State) void {
+        self.search_edit.deinit(self.apps.arena.child_allocator);
         self.apps.deinit();
     }
 
+    pub fn queryChanged(self: *State, previous_revision: usize) void {
+        if (previous_revision == self.search_edit.text_revision) return;
+        self.selected = 0;
+        self.offset = 0;
+        self.message = "";
+    }
+
+    fn available(self: *const State) usize {
+        return if (self.all) self.apps.entries.items.len else self.apps.recommended;
+    }
+
+    fn appMatches(entry: associations.Applications.Entry, query: []const u8, options: fold.Options) bool {
+        return fold.contains(entry.name, query, options) or fold.contains(entry.id, query, options);
+    }
+
+    fn appIndex(self: *const State, index: usize) ?usize {
+        const entries = self.apps.entries.items[0..self.available()];
+        const query = self.search_edit.text.items;
+        if (query.len == 0) return if (index < entries.len) index else null;
+        const options: fold.Options = .{ .turkish = i18n.isTurkish() };
+        var remaining = index;
+        for (entries, 0..) |entry, i| {
+            if (!appMatches(entry, query, options)) continue;
+            if (remaining == 0) return i;
+            remaining -= 1;
+        }
+        return null;
+    }
+
     fn count(self: *const State) usize {
+        const options: fold.Options = .{ .turkish = i18n.isTurkish() };
         if (self.shortcut_catalog) |catalog| {
             var n: usize = 0;
             for (catalog) |entry| {
-                if (@import("ui").fold.contains(entry.name, self.query, .{ .turkish = i18n.isTurkish() })) n += 1;
+                if (fold.contains(entry.name, self.query, options)) n += 1;
             }
             return n;
         }
-        return if (self.all) self.apps.entries.items.len else self.apps.recommended;
+        const query = self.search_edit.text.items;
+        if (query.len == 0) return self.available();
+        var n: usize = 0;
+        for (self.apps.entries.items[0..self.available()]) |entry| {
+            if (appMatches(entry, query, options)) n += 1;
+        }
+        return n;
     }
 
     fn reveal(self: *State, rows: usize) void {
@@ -150,17 +206,38 @@ pub const State = struct {
     fn more(self: *State, rows: usize) void {
         self.message = "";
         self.all = !self.all;
-        self.selected = if (self.all and self.apps.recommended < self.apps.entries.items.len) self.apps.recommended else 0;
+        self.selected = if (self.search_edit.text.items.len == 0 and self.all and self.apps.recommended < self.apps.entries.items.len) self.apps.recommended else 0;
         self.offset = 0;
         self.focus = .list;
         self.reveal(rows);
+    }
+
+    /// Null lets Files send the key through its regular text editor.
+    pub fn searchKey(self: *State, sym: u32, shift: bool, w: i32, h: i32) ?Action {
+        if (sym == c.XKB_KEY_Escape and self.search_edit.text.items.len > 0) {
+            const revision = self.search_edit.text_revision;
+            self.search_edit.set(self.apps.arena.child_allocator, "") catch unreachable;
+            self.queryChanged(revision);
+            self.focus = .search;
+            return .none;
+        }
+        if (self.focus != .search) return self.key(sym, shift, w, h);
+        return switch (sym) {
+            c.XKB_KEY_Up, c.XKB_KEY_Down => blk: {
+                self.focus = .list;
+                self.reveal(self.geometry(w, h).rows);
+                break :blk .none;
+            },
+            c.XKB_KEY_Escape, c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab, c.XKB_KEY_Page_Up, c.XKB_KEY_Page_Down, c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => self.key(sym, shift, w, h),
+            else => null,
+        };
     }
 
     pub fn key(self: *State, sym: u32, shift: bool, w: i32, h: i32) Action {
         const rows = self.geometry(w, h).rows;
         if (sym == c.XKB_KEY_Escape) return .cancel;
         if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
-            const focuses: []const Focus = if (self.shortcut_catalog != null) &.{ .list, .cancel, .open } else &.{ .list, .more, .remember, .cancel, .open };
+            const focuses: []const Focus = if (self.shortcut_catalog != null) &.{ .list, .cancel, .open } else &.{ .search, .list, .more, .remember, .cancel, .open };
             const index = std.mem.indexOfScalar(Focus, focuses, self.focus) orelse 0;
             self.focus = focuses[(index + (if (shift or sym == c.XKB_KEY_ISO_Left_Tab) focuses.len - 1 else @as(usize, 1))) % focuses.len];
         } else if (sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down or sym == c.XKB_KEY_Home or sym == c.XKB_KEY_End or sym == c.XKB_KEY_Page_Up or sym == c.XKB_KEY_Page_Down) {
@@ -174,7 +251,7 @@ pub const State = struct {
             self.reveal(rows);
         } else if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter or sym == c.XKB_KEY_space) {
             switch (self.focus) {
-                .list, .open => if (self.count() > 0) return .open,
+                .search, .list, .open => if (self.count() > 0) return .open,
                 .cancel => return .cancel,
                 .more => self.more(rows),
                 .remember => if (self.apps.same_type and self.count() > 0) {
@@ -226,8 +303,8 @@ pub const State = struct {
 
     pub fn open(self: *State) bool {
         if (self.shortcut_catalog != null) return false;
-        if (self.selected >= self.count()) return false;
-        self.apps.launch(self.selected, self.remember) catch |err| {
+        const index = self.appIndex(self.selected) orelse return false;
+        self.apps.launch(index, self.remember) catch |err| {
             self.message = if (err == error.DefaultFailed) tr("Opened, but could not save the default app") else tr("Could not open with this app. Choose another.");
             return err == error.DefaultFailed;
         };
@@ -244,7 +321,8 @@ pub const State = struct {
 
     fn drawImpl(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, backdrop: bool) void {
         const g = self.geometry(w, h);
-        self.offset = @min(self.offset, self.count() -| g.rows);
+        const result_count = self.count();
+        self.offset = @min(self.offset, result_count -| g.rows);
         if (backdrop) {
             ui.setSource(cr, frame.backdropColor());
             c.cairo_paint(cr);
@@ -262,11 +340,17 @@ pub const State = struct {
         frame.paintWindowTitle(r, layer.local(), if (self.shortcut_catalog != null) tr("Add Application Shortcut") else tr("Open With"), .grid, null);
         var buffer: [256]u8 = undefined;
         const subtitle = if (self.message.len > 0) self.message else if (self.shortcut_catalog != null) (if (self.query.len > 0) i18n.fmt(&buffer, tr("Search: {query}"), .{ .query = self.query }) catch self.query else tr("Choose an application to add to the desktop")) else if (self.apps.paths.len == 1) std.fs.path.basename(self.apps.paths[0]) else i18n.fmt(&buffer, i18n.trn("{count} selected file", "{count} selected files", self.apps.paths.len), .{ .count = self.apps.paths.len }) catch tr("Selected files");
-        if (g.list.y - @as(f32, @floatFromInt((chrome.Metrics{}).titlebarHeight())) > 50) r.drawText(16, g.list.y - 50, g.box.w - 32, 20, .{ .content = subtitle, .font_size = ui.textSize(), .color = palette.fg });
-        r.drawText(16, g.list.y - 26, g.box.w - 32, 20, .{ .content = if (self.all) tr("All Applications") else tr("Recommended Apps"), .font_size = ui.headingSize(), .weight = 600, .color = palette.fg });
+        const header: f32 = @floatFromInt((chrome.Metrics{}).titlebarHeight());
+        const shortcut_mode = self.shortcut_catalog != null;
+        if (shortcut_mode and g.list.y - header > 50 or !shortcut_mode and g.search.y - header > 24) {
+            const y = if (shortcut_mode) g.list.y - 50 else header + 8;
+            r.drawText(16, y, g.box.w - 32, 20, .{ .content = subtitle, .font_size = ui.textSize(), .color = palette.fg });
+        }
+        if (shortcut_mode or g.list.y - g.search.y >= 60)
+            r.drawText(16, g.list.y - 26, g.box.w - 32, 20, .{ .content = if (self.all) tr("All Applications") else tr("Recommended Apps"), .font_size = ui.headingSize(), .weight = 600, .color = palette.fg });
         const hovered = self.hit(w, h, mx, my);
-        if (self.count() == 0) r.drawText(24, g.list.y, g.list.w - 16, row_height, .{ .content = tr("No applications available"), .font_size = ui.textSize(), .color = palette.fg });
-        const end = @min(self.count(), self.offset + g.rows);
+        if (result_count == 0) r.drawText(24, g.list.y, g.list.w - 16, row_height, .{ .content = if (self.search_edit.text.items.len > 0) tr("No matching applications") else tr("No applications available"), .font_size = ui.textSize(), .color = palette.fg });
+        const end = @min(result_count, self.offset + g.rows);
         for (self.offset..end) |i| {
             var shortcut_icons: [1][]const u8 = undefined;
             const entry: struct { name: []const u8, icons: []const []const u8, is_default: bool } = if (self.shortcut_catalog != null) blk: {
@@ -274,7 +358,7 @@ pub const State = struct {
                 if (app.icon) |name| shortcut_icons[0] = name;
                 break :blk .{ .name = app.name, .icons = if (app.icon != null) &shortcut_icons else &.{}, .is_default = false };
             } else blk: {
-                const app = self.apps.entries.items[i];
+                const app = self.apps.entries.items[self.appIndex(i) orelse continue];
                 break :blk .{ .name = app.name, .icons = app.icons, .is_default = app.is_default };
             };
             const y = g.list.y + @as(f32, @floatFromInt(i - self.offset)) * row_height;
@@ -294,7 +378,7 @@ pub const State = struct {
             r.drawText(52, y, g.list.w - 44, row_height - 2, .{ .content = label, .font_size = ui.textSize(), .color = palette.fg });
         }
         const strip = scrollbar.gutter(theme.global.scrollbar_width);
-        if (scrollbar.Geometry.compute(.vertical, .{ .x = g.box.w - strip, .y = g.list.y, .w = strip, .h = g.list.h }, @floatFromInt(g.rows), @floatFromInt(self.count()), @floatFromInt(self.offset))) |bar|
+        if (scrollbar.Geometry.compute(.vertical, .{ .x = g.box.w - strip, .y = g.list.y, .w = strip, .h = g.list.h }, @floatFromInt(g.rows), @floatFromInt(result_count), @floatFromInt(self.offset))) |bar|
             scrollbar.paint(r, scrollbar.look(bar, .{}, theme.global.scrollbar_width, palette));
         if (self.shortcut_catalog == null) {
             r.fillRect(16, g.divider, g.box.w - 32, 1, .{ .color = theme.global.app_divider });
@@ -304,14 +388,58 @@ pub const State = struct {
                 i18n.fmt(&buffer, tr("Always use this app for {value} files"), .{ .value = extension }) catch tr("Always use this app for this file type")
             else
                 tr("Always use this app for this file type");
-            checkbox.paint(r, g.remember, remember_label, .{ .checked = self.remember, .focused = self.focus == .remember, .disabled = !self.apps.same_type or self.count() == 0 });
+            checkbox.paint(r, g.remember, remember_label, .{ .checked = self.remember, .focused = self.focus == .remember, .disabled = !self.apps.same_type or result_count == 0 });
         }
         button.paint(r, g.cancel, .{ .size = .sm, .label = tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hovered == 2) .hover else .idle });
-        button.paint(r, g.open, .{ .size = .sm, .label = if (self.shortcut_catalog != null) tr("Add Shortcut") else tr("Open"), .variant = .primary }, .{ .focused = self.focus == .open, .pointer = if (self.count() == 0) .disabled else if (hovered == 3) .hover else .idle });
+        button.paint(r, g.open, .{ .size = .sm, .label = if (self.shortcut_catalog != null) tr("Add Shortcut") else tr("Open"), .variant = .primary }, .{ .focused = self.focus == .open, .pointer = if (result_count == 0) .disabled else if (hovered == 3) .hover else .idle });
         button.paint(r, g.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .pointer = if (hovered == 1) .hover else .idle });
     }
 };
 
 fn contains(rect: Rect, x: f32, y: f32) bool {
     return x >= rect.x and y >= rect.y and x < rect.x + rect.w and y < rect.y + rect.h;
+}
+
+test "Open With search filters the current mode and resets the selected row and scroll" {
+    const a = std.testing.allocator;
+    const dummy: *anyopaque = @ptrFromInt(1);
+    var entries = [_]associations.Applications.Entry{
+        .{ .app = dummy, .name = "Default", .icons = &.{}, .is_default = true },
+        .{ .app = dummy, .name = "Text Éditor", .icons = &.{}, .is_default = false },
+        .{ .app = dummy, .name = "Viewer", .icons = &.{}, .is_default = false },
+        .{ .app = dummy, .name = "Alternate Éditor", .id = "org.example.alt.desktop", .icons = &.{}, .is_default = false },
+    };
+    var picker: State = .{ .apps = .{ .arena = std.heap.ArenaAllocator.init(a), .recommended = 3 }, .focus = .search };
+    defer picker.deinit();
+    picker.apps.entries = .fromOwnedSlice(&entries);
+    defer picker.apps.entries = .empty;
+
+    const compact = picker.geometry(360, 240);
+    try std.testing.expect(compact.search.y + compact.search.h < compact.list.y);
+    try std.testing.expect(compact.list.y + compact.list.h <= compact.divider);
+    try std.testing.expectEqual(@as(?Action, .none), picker.searchKey(c.XKB_KEY_Down, false, 360, 240));
+    try std.testing.expectEqual(@as(usize, 0), picker.selected);
+    _ = picker.searchKey(c.XKB_KEY_End, false, 360, 240);
+    try std.testing.expectEqual(@as(usize, 2), picker.selected);
+    try std.testing.expect(picker.offset > 0);
+
+    const revision = picker.search_edit.text_revision;
+    try picker.search_edit.insert(a, "éDIT");
+    picker.queryChanged(revision);
+    try std.testing.expectEqual(@as(usize, 0), picker.selected);
+    try std.testing.expectEqual(@as(usize, 0), picker.offset);
+    try std.testing.expectEqual(compact.box, picker.geometry(360, 240).box);
+    try std.testing.expectEqual(@as(usize, 1), picker.count());
+    try std.testing.expectEqual(@as(?usize, 1), picker.appIndex(0));
+    picker.more(compact.rows);
+    try std.testing.expectEqual(@as(usize, 2), picker.count());
+    try std.testing.expectEqual(@as(?usize, 3), picker.appIndex(1));
+    try picker.search_edit.set(a, "EXAMPLE.ALT");
+    try std.testing.expectEqual(@as(?usize, 3), picker.appIndex(0));
+    picker.more(compact.rows);
+    try std.testing.expectEqual(@as(usize, 0), picker.count());
+    try std.testing.expectEqual(@as(?Action, .none), picker.searchKey(c.XKB_KEY_Return, false, 360, 240));
+    try std.testing.expectEqual(@as(?Action, .none), picker.searchKey(c.XKB_KEY_Escape, false, 360, 240));
+    try std.testing.expectEqual(@as(usize, 3), picker.count());
+    try std.testing.expectEqual(@as(?Action, .cancel), picker.searchKey(c.XKB_KEY_Escape, false, 360, 240));
 }
