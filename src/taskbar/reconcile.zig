@@ -101,6 +101,30 @@ fn chipOrderLessThan(order: []const u64, a: *Toplevel, b: *Toplevel) bool {
     return a_index < b_index;
 }
 
+const StripOrder = struct {
+    strip: *const @import("../scroll_layout.zig").Strip,
+    chips: []const u64,
+};
+
+// Strip members follow their columns and cells. Floating chips follow their saved order.
+fn stripOrderLessThan(order: StripOrder, a: *Toplevel, b: *Toplevel) bool {
+    const tiling = @import("../auto_tiling.zig");
+    const b_at = order.strip.locate(tiling.key(b));
+    if (order.strip.locate(tiling.key(a))) |a_at| {
+        const b_loc = b_at orelse return true;
+        return if (a_at.column == b_loc.column) a_at.cell < b_loc.cell else a_at.column < b_loc.column;
+    }
+    if (b_at != null) return false;
+
+    // A window may lack a saved position if reserving chip order failed.
+    const a_index = chipOrderIndex(order.chips, a.id) orelse std.math.maxInt(usize);
+    const b_index = chipOrderIndex(order.chips, b.id) orelse std.math.maxInt(usize);
+    if (a_index != b_index) return a_index < b_index;
+    if (taskbarOrderLessThan({}, a, b)) return true;
+    if (taskbarOrderLessThan({}, b, a)) return false;
+    return a.id < b.id;
+}
+
 // Returns whether any chip needs a frame: a new raster, a FLIP, or removal.
 pub fn reconcile(bar: *Taskbar, now_ms: i64) bool {
     var changed = false;
@@ -147,6 +171,17 @@ pub fn reconcile(bar: *Taskbar, now_ms: i64) bool {
                 bar.chip_order.appendAssumeCapacity(toplevel.id);
             }
         }
+    }
+    const strip = if (Output.fromWlr(bar.wlr_output)) |out|
+        if (@import("../scroll_tiling.zig").scrolling(bar.server, out.workspace_id))
+            &bar.server.world.workspaces.tiler.strips[out.workspace_id - 1]
+        else
+            null
+    else
+        null;
+    if (strip) |s| {
+        std.mem.sort(*Toplevel, visible.items, StripOrder{ .strip = s, .chips = bar.chip_order.items }, stripOrderLessThan);
+    } else if (custom_order_ready) {
         std.mem.sort(*Toplevel, visible.items, bar.chip_order.items, chipOrderLessThan);
     }
 

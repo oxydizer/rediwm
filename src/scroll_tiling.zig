@@ -205,6 +205,46 @@ fn showColumn(server: *Server, id: u8, key: scroll.Key) bool {
     return changed;
 }
 
+/// Apply the taskbar's order to the strip slots represented by its chips.
+/// Keep the column widths and stack weights attached to their slots.
+pub fn reorderFromTaskbar(server: *Server, id: u8, order: []const u64) void {
+    if (!scrolling(server, id)) return;
+    const manager = &server.world.workspaces.tiler;
+    if (manager.applying) return;
+
+    const strip = &manager.strips[id - 1];
+    var members: std.ArrayList(scroll.Member) = .empty;
+    defer members.deinit(gpa);
+    for (order) |window_id| {
+        const top = server.findToplevelById(window_id) orelse continue;
+        if (top.workspace_id != id) continue;
+        const member = strip.getMember(tiling.key(top)) orelse continue;
+        members.append(gpa, member) catch return;
+    }
+    if (members.items.len < 2) return;
+
+    var next: usize = 0;
+    var changed = false;
+    for (strip.columns.items) |*column| {
+        for (column.cells.items) |*cell| {
+            const represented = for (members.items) |member| {
+                if (std.meta.eql(cell.member.key, member.key)) break true;
+            } else false;
+            if (!represented) continue;
+            const member = members.items[next];
+            next += 1;
+            if (!std.meta.eql(cell.member.key, member.key)) {
+                cell.member = member;
+                changed = true;
+            }
+        }
+    }
+    if (!changed) return;
+    @import("scroll_layout_geometry.zig").expelOverflow(strip, gpa, .strip_order) catch |err|
+        std.log.warn("taskbar reorder overflow: {s}", .{@errorName(err)});
+    manager.schedule(server);
+}
+
 /// Focus scrolls the strip to show `top`'s column.
 pub fn reveal(top: *Top) void {
     const member = memberOf(top) orelse return;

@@ -256,7 +256,7 @@ pub const Strip = struct {
         }
         strip.fullscreen_box = options.fullscreen_box;
         strip.arrange(viewport, requested_gap, options.direction);
-        try strip.expelOverflow(allocator);
+        try strip.expelOverflow(allocator, .admission);
     }
 
     const expelOverflow = scroll_layout_geometry.expelOverflow;
@@ -680,7 +680,7 @@ pub const Strip = struct {
     /// longer fit across their column into columns of their own.
     pub fn rearrange(strip: *Strip, allocator: Allocator) !void {
         strip.arrange(strip.viewport, @intCast(strip.gap), strip.direction);
-        try strip.expelOverflow(allocator);
+        try strip.expelOverflow(allocator, .admission);
     }
 
     /// Whether any of the column holding `key` shows in the viewport.
