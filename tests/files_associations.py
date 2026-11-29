@@ -166,7 +166,8 @@ def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-files-associations-") as directory:
         tmp = Path(directory)
         open_with_only = "--open-with-only" in sys.argv
-        if not open_with_only:
+        unknown_type_only = "--unknown-type-only" in sys.argv
+        if not (open_with_only or unknown_type_only):
             portable, appimage, appimage_marker, appimage_icon = appimage_fixture(tmp)
         data, config, home = tmp / "data", tmp / "config", tmp / "home"
         apps = data / "applications"
@@ -219,6 +220,10 @@ def run():
             'x-scheme-handler/file=thunar.desktop;\nx-scheme-handler/rediwm-existing-test=existing-link.desktop;\n')
         for name in ("a model #.scad", "b.specific", "c.override", "d.noicon"):
             (home / name).write_text('cube([1, 2, 3]);\n')
+        if unknown_type_only:
+            (home / "towatch").write_text(
+                "https://www.youtube.com/watch?v=example\n"
+            )
         env = dict(os.environ, HOME=str(home), XDG_DATA_HOME=str(data), XDG_DATA_DIRS=str(data),
                    XDG_CONFIG_HOME=str(config), XDG_CONFIG_DIRS=str(config), XDG_STATE_HOME=str(tmp / "state"),
                    XDG_CURRENT_DESKTOP="RediWM", BROWSER="/usr/bin/false", REDIWM_ICON_THEME="hicolor",
@@ -254,6 +259,22 @@ def run():
                     for pressed in (True, False):
                         ipc.action('pointer_button', {"button": button, "pressed": pressed})
 
+                if unknown_type_only:
+                    towatch = home / "towatch"
+                    marker.unlink(missing_ok=True)
+                    click(504, 218)
+                    click(504, 218)
+                    time.sleep(.2)
+                    key(103)  # Up: Existing link handler -> celluloid.
+                    key(103)  # Up: celluloid -> Alternate Editor.
+                    key(28)   # Open Alternate Editor.
+                    wait_for(
+                        lambda: marker.exists(),
+                        "unknown-type Open With did not launch Alternate Editor",
+                    )
+                    assert marker.read_text() == "alternate\n" + str(towatch)
+                    print("PASS: unknown-type double-click opens Alternate Editor")
+                    return
                 if not open_with_only and "--appimage-only" in sys.argv:
                     check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimage_icon, apps, data, config, env)
                     print("PASS: AppImage context action, metadata, defaults, idempotence, browser callback and catalogue launch")
@@ -509,6 +530,22 @@ def run():
                 click(738, 286)
                 wait_for(marker.exists, "double-click ignored the video MIME default")
                 assert marker.read_text() == 'celluloid\n' + str(video)
+
+                # Files without a recognized MIME association should offer
+                # Open With instead of reporting that they could not open.
+                # "towatch" deliberately has no extension and no default app.
+                towatch = home / 'towatch'
+                towatch.write_text('https://www.youtube.com/watch?v=example\n')
+                key(63)  # Refresh the directory listing.
+                time.sleep(.4)
+                marker.unlink(missing_ok=True)
+                click(738, 286)
+                click(738, 286)
+                time.sleep(.2)
+                key(28)  # Alternate Editor is first in the unfiltered app list.
+                wait_for(marker.exists,
+                         "unknown-type double-click did not open the Open With picker")
+                assert marker.read_text() == 'alternate\n' + str(towatch), marker.read_text()
 
                 # A directory's second action remains Cut, not Open With.
                 folder = home / '0-folder'
