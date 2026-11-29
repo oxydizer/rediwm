@@ -10,11 +10,6 @@ const StartMenu = @import("../start_menu/panel.zig").StartMenu;
 const ui = @import("ui");
 const ui_compose = @import("ui").compose;
 const Keyboard = @import("../Keyboard.zig");
-const log = std.log.scoped(.keyboard);
-
-fn isDeletionKey(sym: xkb.Keysym) bool {
-    return sym == xkb.Keysym.BackSpace or sym == xkb.Keysym.Delete;
-}
 
 /// Compositor-drawn UI that takes keys straight from `processKey`.
 pub const ShellTarget = union(enum) {
@@ -183,40 +178,25 @@ pub fn offerControlCenterText(keyboard: *Keyboard, event_keycode: u32) bool {
 /// are commands, not typing), and the target accepts the key where its focus
 /// is now.
 pub fn shellKeyRepeats(keyboard: *Keyboard, event_keycode: u32, target: ShellTarget) bool {
-    const rate = keyboard.server.config.input.key_repeat_rate;
+    if (keyboard.server.config.input.key_repeat_rate <= 0) return false;
     const wlr_keyboard = keyboard.device.toKeyboard();
+    const keymap = wlr_keyboard.keymap orelse return false;
     const xkb_state = wlr_keyboard.xkb_state orelse return false;
     const keycode = event_keycode + 8;
-    const sym = xkb_state.keyGetOneSym(keycode);
-    const deletion = isDeletionKey(sym);
-    const keymap = wlr_keyboard.keymap orelse {
-        if (deletion) log.debug("shell repeat: no keymap", .{});
-        return false;
-    };
-    const xkb_repeats = keymap.keyRepeats(keycode) != 0;
-    if (deletion) log.debug(
-        "shell repeat eligibility: code={d} sym={x} rate={d} xkb={}",
-        .{ event_keycode, @backingInt(sym), rate, xkb_repeats },
-    );
-    if (rate <= 0 or !xkb_repeats) return false;
+    if (keymap.keyRepeats(keycode) == 0) return false;
     const mods = wlr_keyboard.getModifiers();
-    if (mods.ctrl or mods.alt or mods.logo) {
-        if (deletion) log.debug("shell repeat rejected: modifiers", .{});
-        return false;
-    }
+    if (mods.ctrl or mods.alt or mods.logo) return false;
+    const sym = xkb_state.keyGetOneSym(keycode);
     // A dead key types nothing, and the key that completes a sequence types
     // its letter once, not a stream of the bare letter.
-    if (keyboard.compose.willConsume(@backingInt(sym))) {
-        if (deletion) log.debug("shell repeat rejected: compose", .{});
-        return false;
-    }
+    if (keyboard.compose.willConsume(@backingInt(sym))) return false;
     // Lock and polkit keys are secrets: scrub the scratch either way.
     var buf: [64]u8 = @splat(0);
     defer @import("../session/lock.zig").clearKeyScratch(&buf);
     const n = xkb_state.keyGetUtf8(keycode, &buf);
     const utf8 = if (n > 0 and n < buf.len) buf[0..@intCast(n)] else "";
     const server = keyboard.server;
-    const accepted = switch (target) {
+    return switch (target) {
         .polkit => if (server.polkit_dialog) |dialog| dialog.keyRepeats(sym, utf8) else false,
         .lock => if (server.locker) |lock| lock.keyRepeats(sym, utf8) else false,
         .control_center => |cc| blk: {
@@ -227,11 +207,6 @@ pub fn shellKeyRepeats(keyboard: *Keyboard, event_keycode: u32, target: ShellTar
         .wifi => |popup| popup.keyRepeats(sym, utf8),
         .desktop => if (server.desktop) |desktop| desktop.keyRepeats(@backingInt(sym), utf8) else false,
     };
-    if (deletion) log.debug(
-        "shell repeat target: {s} accepted={}",
-        .{ @tagName(target), accepted },
-    );
-    return accepted;
 }
 
 /// One press of `event_keycode` into `target`, read through the keyboard's
@@ -262,35 +237,7 @@ pub fn deliverShell(keyboard: *Keyboard, target: ShellTarget, event_keycode: u32
                 break;
             }
             if (controlCenterKey(sym, mods, utf8)) |key| {
-                if (key == .paste) {
-                    cc.pasteText();
-                } else if (key == .backspace or key == .delete) {
-                    if (cc.focusedTextField()) |field| {
-                        if (field.kind == .text_input) {
-                            log.debug(
-                                "control center edit before: key={s} len={d} cursor={d}",
-                                .{ @tagName(key), field.kind.text_input.value.len, field.kind.text_input.cursor_pos },
-                            );
-                        } else {
-                            log.debug("control center edit: focused field is not text_input", .{});
-                        }
-                    } else {
-                        log.debug("control center edit: no focused text field", .{});
-                    }
-
-                    const handled = cc.selectKey(key, mods.shift);
-
-                    if (cc.focusedTextField()) |field| {
-                        if (field.kind == .text_input) {
-                            log.debug(
-                                "control center edit after: key={s} handled={} len={d} cursor={d}",
-                                .{ @tagName(key), handled, field.kind.text_input.value.len, field.kind.text_input.cursor_pos },
-                            );
-                        }
-                    }
-                } else {
-                    _ = cc.selectKey(key, mods.shift);
-                }
+                if (key == .paste) cc.pasteText() else _ = cc.selectKey(key, mods.shift);
             }
         },
         .wifi => |popup| if (syms.len > 0) popup.key(syms[0], utf8, mods),
@@ -320,29 +267,11 @@ pub fn deliverStartMenu(keyboard: *Keyboard, sm: *StartMenu, event_keycode: u32,
 pub fn armShellRepeat(keyboard: *Keyboard, event_keycode: u32, target: ShellTarget) void {
     // The press may have closed or replaced the target (Return launching
     // from the start menu); only a target still taking keys repeats.
-    const current = keyboard.currentShellTarget() orelse {
-        log.debug("shell repeat arm rejected: no current target", .{});
-        return;
-    };
-    if (!current.eql(target)) {
-        log.debug("shell repeat arm rejected: target changed", .{});
-        return;
-    }
-    if (keyboard.shell_timer == null) {
-        keyboard.shell_timer = keyboard.server.wl_server.getEventLoop().addTimer(*Keyboard, repeatShell, keyboard) catch |err| {
-            log.err("shell repeat timer creation failed: {s}", .{@errorName(err)});
-            return;
-        };
-    }
+    const current = keyboard.currentShellTarget() orelse return;
+    if (!current.eql(target)) return;
+    if (keyboard.shell_timer == null) keyboard.shell_timer = keyboard.server.wl_server.getEventLoop().addTimer(*Keyboard, repeatShell, keyboard) catch return;
     keyboard.shell_repeat = .{ .code = event_keycode, .target = target };
-    keyboard.shell_timer.?.timerUpdate(@intCast(@max(1, keyboard.server.config.input.key_repeat_delay))) catch |err| {
-        log.err("shell repeat timer arm failed: {s}", .{@errorName(err)});
-        keyboard.stopShellRepeat();
-        return;
-    };
-    log.debug("shell repeat armed: code={d} delay={d}", .{
-        event_keycode, keyboard.server.config.input.key_repeat_delay,
-    });
+    keyboard.shell_timer.?.timerUpdate(@intCast(@max(1, keyboard.server.config.input.key_repeat_delay))) catch keyboard.stopShellRepeat();
 }
 
 /// Called as a menu or control center is freed: a repeat compares target
@@ -380,27 +309,18 @@ pub fn noteShellKey(keyboard: *Keyboard, event_keycode: u32, state: wl.Keyboard.
 
 pub fn repeatShell(keyboard: *Keyboard) c_int {
     const held = keyboard.shell_repeat orelse return 0;
-    const kb = keyboard.device.toKeyboard();
-    const sym = if (kb.xkb_state) |state| state.keyGetOneSym(held.code + 8) else xkb.Keysym.NoSymbol;
-    const deletion = isDeletionKey(sym);
-    if (deletion) log.debug("shell repeat timer fired: code={d}", .{held.code});
     // Whatever took the keyboard since the press (a dialog, the lock, a
     // client) or moved the target's focus off a repeating field ends it.
     const current = keyboard.currentShellTarget();
     if (current == null or !current.?.eql(held.target) or !keyboard.shellKeyRepeats(held.code, held.target)) {
-        if (deletion) log.debug("shell repeat stopped: target or eligibility changed", .{});
         keyboard.stopShellRepeat();
         return 0;
     }
     keyboard.deliverShell(held.target, held.code);
-    if (deletion) log.debug("shell repeat delivered: code={d}", .{held.code});
     // The key may have ended the repeat (a lock engaging cancels it).
     if (keyboard.shell_repeat == null) return 0;
     const rate = keyboard.server.config.input.key_repeat_rate;
-    keyboard.shell_timer.?.timerUpdate(@intCast(@max(1, @divTrunc(1000, @max(1, rate))))) catch |err| {
-        log.err("shell repeat rearm failed: {s}", .{@errorName(err)});
-        keyboard.stopShellRepeat();
-    };
+    keyboard.shell_timer.?.timerUpdate(@intCast(@max(1, @divTrunc(1000, @max(1, rate))))) catch keyboard.stopShellRepeat();
     return 0;
 }
 
