@@ -386,20 +386,19 @@ static void remove_isolated_storage(Transfer const &t,
 
 static void trash_storage(Transfer const &t,
                           fs::path const &storage) {
+  auto root = fs::path(g_get_user_data_dir()) / "Trash";
+  for (auto const &path : {root, root / "files", root / "info"}) {
+    if (mkdir(path.c_str(), 0700) && errno != EEXIST)
+      throw std::runtime_error("Cannot create Trash directory");
+
+    struct stat st {};
+    if (lstat(path.c_str(), &st) || !S_ISDIR(st.st_mode) ||
+        st.st_uid != getuid() || (st.st_mode & 077))
+      throw std::runtime_error("Unsafe Trash directory");
+  }
+
   verify_storage_identity(t, storage);
   protect_torrent_source(t, storage);
-
-  GFile *file = g_file_new_for_path(storage.c_str());
-  GError *error = nullptr;
-  bool ok = g_file_trash(file, nullptr, &error);
-  g_object_unref(file);
-
-  if (!ok) {
-    std::string message = error ? error->message : "Unknown error";
-    if (error)
-      g_error_free(error);
-    throw std::runtime_error("Cannot trash torrent storage: " + message);
-  }
 }
 
 static bool manifest_boolean(GKeyFile *key, char const *name) {
@@ -446,13 +445,24 @@ static fs::path validate_deletion_manifest(Transfer const &t,
   (void)manifest_boolean(key, "cleanup_authorized");
   if (manifest_boolean(key, "storage_isolated") &&
       (!manifest_boolean(key, "cleanup_authorized") ||
-       t.pending || t.deletion_mode != DeletionMode::permanent))
+       t.pending ||
+       (t.deletion_mode != DeletionMode::permanent &&
+        t.deletion_mode != DeletionMode::trash)))
     throw std::runtime_error("Invalid torrent isolation state");
   if (manifest_boolean(key, "cleanup_completed") &&
       !manifest_boolean(key, "cleanup_authorized"))
     throw std::runtime_error("Invalid torrent cleanup completion");
 
-  return deletion_root(t, get("storage_root"));
+  auto storage = deletion_root(t, get("storage_root"));
+  auto trash_root = fs::path(g_get_user_data_dir()) / "Trash";
+  auto trash_name = "rediwm-" + t.id;
+  if (get("trash_files") != (trash_root / "files").string() ||
+      get("trash_info") != (trash_root / "info").string() ||
+      get("trash_name") != trash_name ||
+      get("trash_original") != storage.string())
+    throw std::runtime_error("Invalid torrent Trash destination");
+
+  return storage;
 }
 
 void authorize_deletion_cleanup(Transfer &t) {
@@ -530,6 +540,19 @@ void persist_deletion_manifest(Transfer &t) {
   g_key_file_set_boolean(key, "deletion", "pending", t.pending);
   g_key_file_set_boolean(key, "deletion", "published", t.published);
   g_key_file_set_string(key, "deletion", "storage_root", storage.c_str());
+  auto trash_root = fs::path(g_get_user_data_dir()) / "Trash";
+  auto trash_name = "rediwm-" + t.id;
+  auto trash_files = trash_root / "files";
+  auto trash_info = trash_root / "info";
+  auto trash_original = fs::path(storage);
+  g_key_file_set_string(key, "deletion", "trash_files",
+                        trash_files.c_str());
+  g_key_file_set_string(key, "deletion", "trash_info",
+                        trash_info.c_str());
+  g_key_file_set_string(key, "deletion", "trash_name",
+                        trash_name.c_str());
+  g_key_file_set_string(key, "deletion", "trash_original",
+                        trash_original.c_str());
   g_key_file_set_uint64(key, "deletion", "storage_device",
                         static_cast<guint64>(root_stat.st_dev));
   g_key_file_set_uint64(key, "deletion", "storage_inode",
@@ -647,9 +670,22 @@ void execute_deletion_cleanup(Transfer const &t) {
 
   if (!t.pending && !manifest_boolean(key.get(), "cleanup_completed")) {
     switch (t.deletion_mode) {
-    case DeletionMode::trash:
-      trash_storage(t, storage);
+    case DeletionMode::trash: {
+      auto isolated = cleanup_path(t, storage);
+      if (!manifest_boolean(key.get(), "storage_isolated")) {
+        isolate_deletion_root(t, storage);
+        g_key_file_set_boolean(key.get(), "deletion",
+                               "storage_isolated", true);
+        gsize isolated_size = 0;
+        char *isolated_data =
+            g_key_file_to_data(key.get(), &isolated_size, nullptr);
+        std::unique_ptr<char, decltype(&g_free)> isolated_bytes(
+            isolated_data, g_free);
+        atomic_write(path, std::string(isolated_bytes.get(), isolated_size));
+      }
+      trash_storage(t, isolated);
       break;
+    }
     case DeletionMode::permanent:
       if (!manifest_boolean(key.get(), "storage_isolated")) {
         isolate_deletion_root(t, storage);
