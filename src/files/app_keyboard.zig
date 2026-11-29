@@ -358,7 +358,7 @@ pub fn handleLocationKey(self: *App, sym: u32, utf8: []const u8) void {
 pub fn activeEditor(self: *App) ?*Editor {
     if (self.dialog) |*dlg| return switch (dlg.kind) {
         .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .bookmark_label, .torrent_source, .torrent_destination => &dlg.edit,
-        .open_with => if (dlg.applications.?.focus == .search) &dlg.applications.?.search_edit else null,
+        .open_with => if (dlg.applications.?.focus == .search and self.h >= open_with.minimumContentHeight()) &dlg.applications.?.search_edit else null,
         else => null,
     };
     return switch (self.focus) {

@@ -666,7 +666,8 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
     if (dlg.kind == .open_with) {
         const picker = &self.dialog.?.applications.?;
         picker.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, self.theme_cfg, self.io);
-        self.renderEditor(cr, &picker.search_edit, picker.searchRect(self.w, self.h), picker.focus == .search, true);
+        const search = picker.searchRect(self.w, self.h);
+        if (search.h > 0) self.renderEditor(cr, &picker.search_edit, search, picker.focus == .search, true);
         return;
     }
     if (dlg.kind == .trash_confirm) {

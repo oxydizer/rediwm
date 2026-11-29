@@ -22,6 +22,16 @@ const AppEntry = @import("../start_menu/applications.zig").AppEntry;
 pub const Action = enum { none, cancel, open };
 const Focus = enum { search, list, more, remember, cancel, open };
 const row_height: f32 = 34;
+const vertical_margin: f32 = 16;
+const compact_list_top: f32 = 36;
+const compact_divider_inset: f32 = 95;
+
+/// Files requests at least its usual 240 px of content. Tall titlebar
+/// themes may also need room for the compact search, one row and footer.
+pub fn minimumContentHeight() i32 {
+    return @max(240, (chrome.Metrics{}).titlebarHeight() +
+        @as(i32, @intFromFloat(vertical_margin + compact_list_top + row_height + compact_divider_inset)));
+}
 
 pub const Geometry = struct {
     box: Rect,
@@ -43,34 +53,53 @@ pub const Geometry = struct {
     fn initMode(w: i32, h: i32, count: usize, shortcut: bool) Geometry {
         const width: f32 = @min(480, @as(f32, @floatFromInt(w)) - 24);
         const header: f32 = @floatFromInt((chrome.Metrics{}).titlebarHeight());
-        const height: f32 = @min(@min(500, header + @as(f32, if (shortcut) 140 else 236) + @as(f32, @floatFromInt(@max(1, count))) * row_height), @as(f32, @floatFromInt(h)) - 16);
+        const height: f32 = @min(@min(500, header + @as(f32, if (shortcut) 140 else 236) + @as(f32, @floatFromInt(@max(1, count))) * row_height), @as(f32, @floatFromInt(h)) - vertical_margin);
+        const box: Rect = .{ .x = (@as(f32, @floatFromInt(w)) - width) / 2, .y = (@as(f32, @floatFromInt(h)) - height) / 2, .w = @max(0, width), .h = @max(0, height) };
+        if (!shortcut and h < minimumContentHeight()) return tooShort(box);
+
         const compact = height < header + 290;
-        // Keep one complete row at Files' minimum height with a tall themed titlebar.
-        const tight = !shortcut and height < header + 178;
-        const more_y = height - @as(f32, if (tight) 71 else if (compact) 100 else 140);
+        // First drop the heading, then reclaim footer gaps if a full row still
+        // cannot fit below the search field. Keep all compact hit heights.
+        const tight = !shortcut and compact and height - 104 < header + 6 + 34 + row_height;
+        const more_y = height - @as(f32, if (tight) compact_divider_inset - 3 else if (compact) 100 else 140);
         const divider = more_y - @as(f32, if (tight) 3 else if (compact) (if (shortcut) 8 else 4) else 18);
         const search_y = header + @as(f32, if (tight) 4 else if (compact) 6 else 32);
         const list_y = if (shortcut)
             header + @as(f32, if (compact) 34 else 64)
+        else if (tight)
+            header + compact_list_top
         else
-            search_y + @as(f32, if (tight) 28 else if (compact and search_y + 60 + row_height > divider) 34 else 60);
+            search_y + @as(f32, if (compact and search_y + 60 + row_height > divider) 34 else 60);
         const list_bottom = if (shortcut) height - 70 else divider;
-        const rows: usize = @intFromFloat(@max(1, @floor((list_bottom - list_y) / row_height)));
-        const small: f32 = if (tight) 20 else if (compact) 26 else 30;
-        const button_y = height - @as(f32, if (tight) 28 else if (compact) 42 else 58);
-        const button_h: f32 = if (tight) 24 else if (compact) 32 else 34;
+        const list_height = @max(0, list_bottom - list_y);
+        const rows: usize = @intFromFloat(@max(if (shortcut) @as(f32, 1) else 0, @floor(list_height / row_height)));
+        const small: f32 = if (compact) 26 else 30;
+        const button_y = height - @as(f32, if (tight) 36 else if (compact) 42 else 58);
+        const button_h: f32 = if (compact) 32 else 34;
         return .{
-            .box = .{ .x = (@as(f32, @floatFromInt(w)) - width) / 2, .y = (@as(f32, @floatFromInt(h)) - height) / 2, .w = width, .h = height },
-            .search = .{ .x = 16, .y = search_y, .w = width - 32, .h = if (tight) 24 else 28 },
+            .box = box,
+            .search = .{ .x = 16, .y = search_y, .w = width - 32, .h = 28 },
             .list = .{ .x = 16, .y = list_y, .w = width - 32, .h = @as(f32, @floatFromInt(rows)) * row_height },
             .more = .{ .x = 16, .y = more_y, .w = width - 32, .h = small },
-            .remember = .{ .x = 16, .y = height - @as(f32, if (tight) 50 else if (compact) 72 else 102), .w = width - 32, .h = small },
+            .remember = .{ .x = 16, .y = height - @as(f32, if (tight) 64 else if (compact) 72 else 102), .w = width - 32, .h = small },
             .cancel = .{ .x = width - @as(f32, if (shortcut) 228 else 188), .y = button_y, .w = 80, .h = button_h },
             .open = .{ .x = width - @as(f32, if (shortcut) 140 else 100), .y = button_y, .w = if (shortcut) 124 else 84, .h = button_h },
             .close = frame.closeBox(width),
             .divider = divider,
             .rows = rows,
         };
+    }
+
+    fn tooShort(available: Rect) Geometry {
+        var box = available;
+        box.h = @min(box.h, 84);
+        box.y += (available.h - box.h) / 2;
+        const hidden: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 };
+        const cancel: Rect = if (box.h >= 40 and box.w >= 96)
+            .{ .x = box.w - 88, .y = box.h - 36, .w = 80, .h = 32 }
+        else
+            hidden;
+        return .{ .box = box, .search = hidden, .list = hidden, .more = hidden, .remember = hidden, .cancel = cancel, .open = hidden, .close = hidden, .divider = 0, .rows = 0 };
     }
 };
 
@@ -133,10 +162,18 @@ pub const State = struct {
     }
 
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
+        if (self.shortcut_catalog == null and h < minimumContentHeight()) {
+            self.placement.grab = null;
+            return false;
+        }
         return self.placement.button(self.baseGeometry(w, h).box, w, h, x, y, pressed);
     }
 
     pub fn motion(self: *State, w: i32, h: i32, x: f64, y: f64) bool {
+        if (self.shortcut_catalog == null and h < minimumContentHeight()) {
+            self.placement.grab = null;
+            return false;
+        }
         return self.placement.motion(self.baseGeometry(w, h).box, w, h, x, y);
     }
 
@@ -214,6 +251,7 @@ pub const State = struct {
 
     /// Null lets Files send the key through its regular text editor.
     pub fn searchKey(self: *State, sym: u32, shift: bool, w: i32, h: i32) ?Action {
+        if (h < minimumContentHeight()) return self.key(sym, shift, w, h);
         if (sym == c.XKB_KEY_Escape and self.search_edit.text.items.len > 0) {
             const revision = self.search_edit.text_revision;
             self.search_edit.set(self.apps.arena.child_allocator, "") catch unreachable;
@@ -236,6 +274,10 @@ pub const State = struct {
     pub fn key(self: *State, sym: u32, shift: bool, w: i32, h: i32) Action {
         const rows = self.geometry(w, h).rows;
         if (sym == c.XKB_KEY_Escape) return .cancel;
+        if (rows == 0) return switch (sym) {
+            c.XKB_KEY_Return, c.XKB_KEY_KP_Enter, c.XKB_KEY_space => .cancel,
+            else => .none,
+        };
         if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
             const focuses: []const Focus = if (self.shortcut_catalog != null) &.{ .list, .cancel, .open } else &.{ .search, .list, .more, .remember, .cancel, .open };
             const index = std.mem.indexOfScalar(Focus, focuses, self.focus) orelse 0;
@@ -272,8 +314,10 @@ pub const State = struct {
         if (self.shortcut_catalog == null and contains(g.more, px, py)) return 4;
         if (self.shortcut_catalog == null and contains(g.remember, px, py)) return 5;
         if (contains(g.list, px, py)) {
-            const row = @as(usize, @intFromFloat((py - g.list.y) / row_height)) + self.offset;
-            if (row < self.count()) return 10 + row;
+            const result_count = self.count();
+            const offset = if (self.shortcut_catalog == null) @min(self.offset, result_count -| g.rows) else self.offset;
+            const row = @as(usize, @intFromFloat((py - g.list.y) / row_height)) + offset;
+            if (row < result_count) return 10 + row;
         }
         return 0;
     }
@@ -298,6 +342,7 @@ pub const State = struct {
 
     pub fn wheel(self: *State, delta: f64, w: i32, h: i32) void {
         const rows = self.geometry(w, h).rows;
+        if (rows == 0) return;
         if (delta > 0) self.offset = @min(self.offset + 1, self.count() -| rows) else if (delta < 0) self.offset -|= 1;
     }
 
@@ -321,8 +366,6 @@ pub const State = struct {
 
     fn drawImpl(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, backdrop: bool) void {
         const g = self.geometry(w, h);
-        const result_count = self.count();
-        self.offset = @min(self.offset, result_count -| g.rows);
         if (backdrop) {
             ui.setSource(cr, frame.backdropColor());
             c.cairo_paint(cr);
@@ -336,6 +379,16 @@ pub const State = struct {
         palette.font_size = ui.textSize();
         palette.button_font_size = ui.textSize();
         r.palette = palette;
+        if (g.rows == 0) {
+            frame.paintFrameWithBackground(r, layer.local(), theme.global.app_toolbar);
+            if (g.box.h >= 64)
+                r.drawText(16, 4, g.box.w - 32, 24, .{ .content = tr("Enlarge the window to choose an app"), .font_size = ui.textSize(), .color = palette.fg });
+            if (g.cancel.h > 0)
+                button.paint(r, g.cancel, .{ .size = .sm, .label = tr("Cancel") }, .{ .focused = true, .pointer = if (self.hit(w, h, mx, my) == 2) .hover else .idle });
+            return;
+        }
+        const result_count = self.count();
+        self.offset = @min(self.offset, result_count -| g.rows);
         frame.paintWindowFrame(r, layer.local(), theme.global.app_toolbar);
         frame.paintWindowTitle(r, layer.local(), if (self.shortcut_catalog != null) tr("Add Application Shortcut") else tr("Open With"), .grid, null);
         var buffer: [256]u8 = undefined;
@@ -398,6 +451,10 @@ pub const State = struct {
 
 fn contains(rect: Rect, x: f32, y: f32) bool {
     return x >= rect.x and y >= rect.y and x < rect.x + rect.w and y < rect.y + rect.h;
+}
+
+test {
+    _ = @import("open_with_geometry_tests.zig");
 }
 
 test "Open With search filters the current mode and resets the selected row and scroll" {
