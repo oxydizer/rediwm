@@ -65,7 +65,7 @@ def run():
                     if beside is None:
                         widget = candidates[0]
                     else:
-                        y = next(w["box"]["y"] for w in tree if w["label"] == beside)
+                        y = next(w["box"]["y"] for w in tree if beside in (w["label"], w["name"]))
                         widget = min(candidates, key=lambda w: abs(w["box"]["y"] - y))
                     box = widget["box"]
                     panel = ipc.get_shell_state()["control_center"]["box"]
@@ -75,6 +75,10 @@ def run():
 
                 def has(label):
                     return any(w["label"] == label for w in widgets())
+
+                def clear_slot(label):
+                    click(label)
+                    click("Clear shortcut")
 
                 def chord(key):
                     ipc.key(125, True)
@@ -90,6 +94,22 @@ def run():
 
                 def commands():
                     return tomllib.loads(config_path.read_text()).get("shortcut_commands", {})
+
+                def wait_until(predicate, description):
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        if predicate():
+                            return
+                        time.sleep(.05)
+                    raise AssertionError(description)
+
+                def replace_command(value, *, focused=False):
+                    if not focused:
+                        click("shortcut_command")
+                    ipc.key(29, True)
+                    ipc.key_press("a")
+                    ipc.key(29, False)
+                    ipc.type_text(value)
 
                 def mode_bindings():
                     bindings = tomllib.loads(config_path.read_text())["keybinds"]
@@ -233,14 +253,14 @@ def run():
                 click("Window Management")
                 assert has("Close Window")
                 close_y = next(w["box"]["y"] for w in widgets() if w["label"] == "Close Window")
-                click("Add shortcut", beside="Super+q")
+                click("shortcut_alternate", beside="Super+q")
                 chord("F12")
                 click("Save shortcut")
                 assert has("Super+q") and has("Super+F12")
-                click("Unassign shortcut", beside="Super+q")
+                clear_slot("Super+q")
                 assert has("Super+F12")
                 assert next(w["box"]["y"] for w in widgets() if w["label"] == "Close Window") == close_y
-                click("Unassign shortcut", beside="Super+F12")
+                clear_slot("Super+F12")
                 assert has("Close Window") and has("Not assigned")
                 click("shortcut_search")
                 ipc.type_text("close")
@@ -252,10 +272,10 @@ def run():
                 assert '"Super+F12"' not in saved
                 if not workspace_mode:
                     find_shortcut("layout: home")
-                    click("Unassign shortcut", beside="Super+F1")
-                    click("Unassign shortcut", beside="Super+Ctrl+F1")
+                    clear_slot("Super+F1")
+                    clear_slot("Super+Ctrl+F1")
                     assert has("Save layout: home") and has("Restore layout: home")
-                    assert sum(w["label"] == "Not assigned" for w in widgets()) == 2
+                    assert sum(w["label"] == "Not assigned" for w in widgets()) == 4
                     assert "save_layout home" not in mode_bindings().values()
                     assert "restore_layout home" not in mode_bindings().values()
                     click("Clear shortcut search")
@@ -272,12 +292,12 @@ def run():
                 if not workspace_mode:
                     find_shortcut("layout: home")
                     assert has("Save layout: home") and has("Restore layout: home")
-                    assert sum(w["label"] == "Not assigned" for w in widgets()) == 2
+                    assert sum(w["label"] == "Not assigned" for w in widgets()) == 4
                     for label, key, action in (
                         ("Save layout: home", "F1", "save_layout home"),
                         ("Restore layout: home", "F4", "restore_layout home"),
                     ):
-                        click("Not assigned", beside=label)
+                        click("shortcut_primary", beside=label)
                         chord(key)
                         time.sleep(.15)
                         assert has(f"Super+{key}"), label
@@ -308,11 +328,11 @@ def run():
                 assert has(close_chord)
                 assert not has("Super+F12")
                 assert custom in (tmp / "rediwm-config.toml").read_text()
-                click("Add shortcut", beside="Super+f")
+                click("shortcut_alternate", beside="Super+f")
                 chord("F12")
                 time.sleep(.15)
                 click("Save shortcut")
-                click("Unassign shortcut", beside=close_chord)
+                clear_slot(close_chord)
                 click("Super+f")
                 chord(close_key)
                 time.sleep(.15)
@@ -332,25 +352,23 @@ def run():
                 find_shortcut("printf hello")
                 click("Add Custom Command")
                 before_command = config_path.read_text()
-                click("Save command")
-                assert has("Enter an executable and check the command’s quoting and expansions.")
+                time.sleep(2.2)
                 assert config_path.read_text() == before_command
-                click("shortcut_command")
-                ipc.type_text(managed)
                 blocked = tmp / "rediwm-config.toml.shortcuts.tmp"
                 blocked.write_text("occupied")
-                click("Save command")
-                assert has("Could not save. Check the configuration file and try again.")
+                replace_command(managed, focused=True)
+                wait_until(lambda: has("Could not save command"), "command write failure not reported")
                 assert config_path.read_text() == before_command
                 blocked.unlink()
-                click("Save command")
+                replace_command(managed + " ", focused=True)
+                replace_command(managed, focused=True)
+                wait_until(lambda: list(commands().values()) == [managed], "command autosave failed")
                 assert list(commands().values()) == [managed]
                 command_id = next(iter(commands()))
                 action = f"custom_command {command_id}"
 
                 find_shortcut("python3")
-                assert has(managed)
-                click("Not assigned", beside=managed)
+                click("shortcut_primary", beside="shortcut_command")
                 chord("f")
                 time.sleep(.15)
                 assert has("Shortcut already in use. Try another.")
@@ -362,7 +380,7 @@ def run():
                 expect_command_output("quoted value|two words|;")
 
                 find_shortcut("Close Window")
-                click("Unassign shortcut", beside=close_chord)
+                clear_slot(close_chord)
                 find_shortcut("python3")
                 click("Super+F12")
                 chord(close_key)
@@ -383,21 +401,17 @@ def run():
                 assert mode_bindings()[close_chord] == "close_window"
                 assert mode_bindings()["Super+F12"] == action
 
-                click("Edit command", beside=managed)
-                click("shortcut_command")
-                ipc.key(29, True)
-                ipc.key_press("a")
-                ipc.key(29, False)
-                ipc.type_text(shell_command)
-                click("Save command")
+                replace_command(shell_command)
+                wait_until(lambda: commands() == {command_id: shell_command}, "edited command autosave failed")
                 assert commands() == {command_id: shell_command}
                 assert mode_bindings()["Super+F12"] == action
                 chord("F12")
                 expect_command_output("shell result")
 
                 find_shortcut("shell result")
-                click("Unassign shortcut", beside="Super+F12")
-                assert has(shell_command) and has("Not assigned")
+                clear_slot("Super+F12")
+                assert any(w["name"] == "shortcut_command" for w in widgets())
+                assert has("Not assigned")
                 assert action not in mode_bindings().values()
                 saved = config_path.read_text()
             stop_process(process)
@@ -409,18 +423,17 @@ def run():
                 click("shortcuts")
                 find_shortcut("shell result")
                 assert commands() == {command_id: shell_command}
-                assert has(shell_command) and has("Not assigned")
-                click("Not assigned", beside=shell_command)
+                assert any(w["name"] == "shortcut_command" for w in widgets())
+                assert has("Not assigned")
+                click("shortcut_primary", beside="shortcut_command")
                 chord("F12")
                 time.sleep(.15)
                 click("Save shortcut")
                 assert mode_bindings()["Super+F12"] == action
-                click("Edit command", beside=shell_command)
-                click("Delete command…")
-                click("Delete command and its shortcuts")
+                click("delete_command")
                 assert not commands()
                 assert action not in mode_bindings().values()
-                assert not has(shell_command)
+                assert not any(w["name"] == "shortcut_command" for w in widgets())
                 assert custom in config_path.read_text()
             print("PASS: shortcut recording, reset, and custom command lifecycle")
         finally:
@@ -482,24 +495,24 @@ def run_reload_callbacks():
                 ipc.open_control_center()
                 time.sleep(.3)
                 click("shortcuts")
-                for case, before, after, should_unassign in (
-                    ("reordered", close + full, full + close, True),
-                    ("inserted", close + full, extra + close + full, True),
-                    ("removed", extra + close + full, close + full, True),
-                    ("disappeared", close + full, full, False),
-                    ("reassigned", close + full, close.replace("close_window", "toggle_maximize") + full, False),
+                for case, before, after in (
+                    ("reordered", close + full, full + close),
+                    ("inserted", close + full, extra + close + full),
+                    ("removed", extra + close + full, close + full),
+                    ("disappeared", close + full, full),
+                    ("reassigned", close + full, close.replace("close_window", "toggle_maximize") + full),
                 ):
                     reload(config(before))
                     updated = config(after)
-                    reload_while_held("Unassign shortcut", updated, "Super+q")
-                    if not should_unassign:
+                    click("Super+q")
+                    reload_while_held("Clear shortcut", updated)
+                    if case in ("disappeared", "reassigned"):
                         assert path.read_text() == updated, case
                         continue
                     expected = tomllib.loads(updated)["keybinds"]
                     actual = tomllib.loads(path.read_text())["keybinds"]
                     if workspace_mode:
                         expected, actual = expected["workspace"], actual["workspace"]
-                        # Workspaces inherits Super+q for the terminal.
                         expected["Super+q"] = "noop"
                     else:
                         expected.pop("Super+q")
@@ -522,24 +535,18 @@ def run_reload_callbacks():
                 for new_command in (changed, ""):
                     reload(config(close + full + managed) + command)
                     updated = config(close + full + managed) + new_command
-                    reload_while_held("Unassign shortcut", updated, "Alt+F12")
+                    click("Alt+F12")
+                    reload_while_held("Clear shortcut", updated)
                     assert path.read_text() == updated
 
                 reload(config(close + full + managed) + command)
                 updated = config(close + full + managed) + changed
-                reload_while_held("Edit command", updated)
-                assert not any(w["name"] == "shortcut_command" for w in widgets())
+                reload_while_held("delete_command", updated)
                 assert path.read_text() == updated
 
                 reload(config(close + full + managed) + command)
-                click("Edit command")
-                reload_while_held("Save command", updated)
-                assert path.read_text() == updated
-                click("Cancel")
-                click("Edit command")
-                click("Delete command…")
                 updated = config(close + full + managed)
-                reload_while_held("Delete command and its shortcuts", updated)
+                reload_while_held("delete_command", updated)
                 assert path.read_text() == updated
         finally:
             stop_process(process)
@@ -617,7 +624,7 @@ def run_text_shortcut_priority():
                 click("Clear shortcut search")
                 ipc.type_text("original-marker")
                 time.sleep(.15)
-                click("Edit command")
+                click("shortcut_command")
                 modified_key(29, "a")
                 ipc.key_press("z")
                 time.sleep(.15)
@@ -627,16 +634,16 @@ def run_text_shortcut_priority():
                 length("shortcut_command", 0)
                 modified_key(29, "v")
                 length("shortcut_command", 1)
-                click("Save command")
+                click("shortcut_search")
                 assert tomllib.loads(path.read_text())["shortcut_commands"]["demo"] == "z"
 
                 click("Clear shortcut search")
                 ipc.type_text("Alt+F12")
                 time.sleep(.15)
-                click("Edit command")
+                click("shortcut_command")
                 ipc.key_down_up(1)
                 time.sleep(.15)
-                assert not any(w["name"] == "shortcut_command" for w in widgets())
+                assert any(w["name"] == "shortcut_command" for w in widgets())
                 click("Clear shortcut search")
                 click("Super+q")
                 modified_key(125, "z")
