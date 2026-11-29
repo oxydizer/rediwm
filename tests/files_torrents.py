@@ -104,6 +104,7 @@ def run():
         env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), XDG_STATE_HOME=str(tmp/'state'),
                    XDG_DATA_HOME=str(tmp/'data'), HOME=str(tmp), LD_PRELOAD=str(shim))
         env['REDIWM_TORRENT_TEST_DELETE'] = '1'
+        env['REDIWM_TORRENT_TEST_CRASH_AFTER_TRASH_MOVE'] = '1'
         binary = Path(os.environ.get('REDIWM_TEST_BIN_DIR', ROOT/'zig-out/bin'))/'rediwm-transfers'
         log = open(tmp/'helper.log', 'w+')
         helper = None
@@ -507,10 +508,32 @@ def run():
                 if (tmp/'data/Trash/files').exists() else set()
             client.error = ''
             client.send(op='delete_trash', id=trash_id)
+            def trash_crash_or_error():
+                client.read()
+                if client.error:
+                    raise AssertionError(
+                        f'Trash deletion failed before crash: {client.error}')
+                return helper.poll() is not None
+
+            wait(trash_crash_or_error,
+                 'helper crashes after Trash move', 30)
+            assert helper.returncode == 86, helper.returncode
+            client.close()
+
+            # The isolated directory has moved, but cleanup completion
+            # and registration removal have not yet been persisted.
+            assert not trash_storage.exists()
+            assert len(set((tmp/'data/Trash/files').iterdir()) -
+                          trash_before) == 1
+            assert (state/f'{trash_id}.delete').exists()
+            assert (state/f'{trash_id}.ini').exists()
+
+            helper = launch()
+            client = Client(runtime)
             client.until(
                 lambda r: not r and
                 not (state/f'{trash_id}.ini').exists(),
-                'trash deletion completed', 30)
+                'interrupted Trash deletion recovered', 30)
 
             trash_after = set((tmp/'data/Trash/files').iterdir())
             trashed = trash_after - trash_before
@@ -527,6 +550,7 @@ def run():
             assert not trash_storage.exists()
             assert not (state/f'{trash_id}.resume').exists()
             assert not (state/f'{trash_id}.delete').exists()
+            assert (state/f'{trash_id}.trash-crash-injected').exists()
             assert trash_sibling.read_bytes() == b'keep sibling'
             assert torrent_path.exists()
             assert not client.error, client.error

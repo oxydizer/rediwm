@@ -461,7 +461,6 @@ static void trash_storage(Transfer const &t,
       protect_torrent_source(t, storage);
     }
 
-    struct stat files_stat {};
     if (fstat(files, &files_stat) ||
         files_stat.st_dev != identity.st_dev)
       throw std::runtime_error(
@@ -553,6 +552,22 @@ static void trash_storage(Transfer const &t,
         throw std::runtime_error("Cannot move torrent into Trash");
       if (fsync(parent) || fsync(files))
         throw std::runtime_error("Cannot sync Trash move");
+
+      if (getenv("REDIWM_TORRENT_TEST_DELETE") &&
+          getenv("REDIWM_TORRENT_TEST_CRASH_AFTER_TRASH_MOVE")) {
+        auto marker = state_dir + "/" + t.id +
+                      ".trash-crash-injected";
+        int fd = open(marker.c_str(),
+                      O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC |
+                          O_NOFOLLOW, 0600);
+        if (fd >= 0) {
+          fsync(fd);
+          close(fd);
+          _exit(86);
+        }
+        if (errno != EEXIST)
+          throw std::runtime_error("Cannot create Trash crash marker");
+      }
     }
   } catch (...) {
     close(trash);
@@ -1247,7 +1262,8 @@ void restore() {
             }
             if (manifest_boolean(deletion.get(), "cleanup_authorized") &&
                 (t.pending ||
-                 t.deletion_mode == DeletionMode::permanent)) {
+                 t.deletion_mode == DeletionMode::permanent ||
+                 t.deletion_mode == DeletionMode::trash)) {
               t.deletion_phase = DeletionPhase::ready;
               t.error.clear();
             }
