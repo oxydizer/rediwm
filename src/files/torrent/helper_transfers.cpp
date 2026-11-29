@@ -84,6 +84,8 @@ void persist(Transfer &t) {
   g_key_file_set_integer(key, "transfer", "limit", t.limit);
   g_key_file_set_integer(key, "transfer", "deletion_mode",
                          static_cast<int>(t.deletion_mode));
+  g_key_file_set_boolean(key, "transfer", "deletion_probe",
+                         t.deletion_probe);
   gsize n;
   char *data = g_key_file_to_data(key, &n, nullptr);
   try {
@@ -1239,6 +1241,8 @@ void restore() {
       t.limit = g_key_file_get_integer(key, "transfer", "limit", nullptr);
       auto deletion_mode =
           g_key_file_get_integer(key, "transfer", "deletion_mode", nullptr);
+      t.deletion_probe =
+          g_key_file_get_boolean(key, "transfer", "deletion_probe", nullptr);
       g_key_file_unref(key);
       // Never attach an interrupted deletion to a new engine. A durable
       // ownership manifest proves that the torrent was paused, flushed and
@@ -1250,31 +1254,35 @@ void restore() {
           t.deletion_mode = DeletionMode::permanent;
         t.deletion_phase = DeletionPhase::failed;
         t.cached.flags |= lt::torrent_flags::paused;
-        t.error = "Torrent deletion interrupted; cleanup status unknown";
+        t.error = t.deletion_probe
+                      ? "Test-only deletion probe interrupted; payload preserved"
+                      : "Torrent deletion interrupted; cleanup status unknown";
 
-        try {
-          auto manifest = state_dir + "/" + t.id + ".delete";
-          std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> deletion(
-              g_key_file_new(), g_key_file_unref);
+        if (!t.deletion_probe) {
+          try {
+            auto manifest = state_dir + "/" + t.id + ".delete";
+            std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> deletion(
+                g_key_file_new(), g_key_file_unref);
 
-          if (g_key_file_load_from_file(deletion.get(), manifest.c_str(),
-                                        G_KEY_FILE_NONE, nullptr)) {
-            validate_deletion_manifest(t, deletion.get());
-            if (manifest_boolean(deletion.get(), "cleanup_completed")) {
-              finish_deletion_registration(t);
-              transfers.erase(id);
-              continue;
-            } else {
-              // Authorization is deliberately repeated by maintain() after
-              // restore. authorize_deletion_cleanup() rechecks storage
-              // identity and source protection before persisting it.
-              t.deletion_phase = DeletionPhase::ready;
-              t.error.clear();
+            if (g_key_file_load_from_file(deletion.get(), manifest.c_str(),
+                                          G_KEY_FILE_NONE, nullptr)) {
+              validate_deletion_manifest(t, deletion.get());
+              if (manifest_boolean(deletion.get(), "cleanup_completed")) {
+                finish_deletion_registration(t);
+                transfers.erase(id);
+                continue;
+              } else {
+                // Authorization is deliberately repeated by maintain() after
+                // restore. authorize_deletion_cleanup() rechecks storage
+                // identity and source protection before persisting it.
+                t.deletion_phase = DeletionPhase::ready;
+                t.error.clear();
+              }
             }
+          } catch (std::exception const &e) {
+            t.error = std::string("Torrent deletion recovery failed: ") +
+                      e.what();
           }
-        } catch (std::exception const &e) {
-          t.error = std::string("Torrent deletion recovery failed: ") +
-                    e.what();
         }
 
         transfers.insert_or_assign(id, std::move(t));
