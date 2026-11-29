@@ -385,9 +385,12 @@ static void remove_isolated_storage(Transfer const &t,
 }
 
 static void trash_storage(Transfer const &t,
-                          fs::path const &storage) {
+                          fs::path const &storage,
+                          fs::path const &original) {
   auto root = fs::path(g_get_user_data_dir()) / "Trash";
-  for (auto const &path : {root, root / "files", root / "info"}) {
+  auto files_path = root / "files";
+  auto info_path = root / "info";
+  for (auto const &path : {root, files_path, info_path}) {
     if (mkdir(path.c_str(), 0700) && errno != EEXIST)
       throw std::runtime_error("Cannot create Trash directory");
 
@@ -397,8 +400,172 @@ static void trash_storage(Transfer const &t,
       throw std::runtime_error("Unsafe Trash directory");
   }
 
-  verify_storage_identity(t, storage);
-  protect_torrent_source(t, storage);
+  if (!original.is_absolute())
+    throw std::runtime_error("Invalid original Trash path");
+
+  auto name = "rediwm-" + t.id;
+  auto info_name = name + ".trashinfo";
+  auto source_name = storage.filename().string();
+  int parent = open_deletion_root(storage.parent_path());
+  int files = open_deletion_root(files_path);
+  int info = open_deletion_root(info_path);
+  int trash = open_deletion_root(root);
+
+  try {
+    struct stat files_stat {}, info_stat {}, trash_stat {};
+    if (fstat(files, &files_stat) || fstat(info, &info_stat) ||
+        fstat(trash, &trash_stat))
+      throw std::runtime_error("Cannot verify Trash directory identities");
+
+    if (!S_ISDIR(files_stat.st_mode) ||
+        !S_ISDIR(info_stat.st_mode) ||
+        !S_ISDIR(trash_stat.st_mode) ||
+        files_stat.st_uid != getuid() ||
+        info_stat.st_uid != getuid() ||
+        trash_stat.st_uid != getuid() ||
+        (files_stat.st_mode & 077) ||
+        (info_stat.st_mode & 077) ||
+        (trash_stat.st_mode & 077) ||
+        files_stat.st_dev != info_stat.st_dev ||
+        files_stat.st_dev != trash_stat.st_dev)
+      throw std::runtime_error("Unsafe Trash directory identities");
+
+    struct stat source {};
+    bool source_exists =
+        fstatat(parent, source_name.c_str(), &source,
+                AT_SYMLINK_NOFOLLOW) == 0;
+    int source_error = errno;
+    if (!source_exists && source_error != ENOENT)
+      throw std::runtime_error("Cannot inspect isolated Trash source");
+
+    struct stat target {};
+    bool target_exists =
+        fstatat(files, name.c_str(), &target, AT_SYMLINK_NOFOLLOW) == 0;
+    int target_error = errno;
+    if (!target_exists && target_error != ENOENT)
+      throw std::runtime_error("Cannot inspect Trash destination");
+
+    if (source_exists && target_exists)
+      throw std::runtime_error(
+          "Both isolated source and Trash destination exist");
+
+    struct stat identity = source_exists ? source : target;
+    if ((!source_exists && !target_exists) ||
+        !S_ISDIR(identity.st_mode) || identity.st_uid != getuid() ||
+        static_cast<uint64_t>(identity.st_dev) != t.storage_device ||
+        static_cast<uint64_t>(identity.st_ino) != t.storage_inode)
+      throw std::runtime_error("Trash directory identity changed");
+
+    if (source_exists) {
+      verify_storage_identity(t, storage);
+      protect_torrent_source(t, storage);
+    }
+
+    struct stat files_stat {};
+    if (fstat(files, &files_stat) ||
+        files_stat.st_dev != identity.st_dev)
+      throw std::runtime_error(
+          "Trash is on another filesystem; refusing unsafe move");
+
+    auto encoded = g_uri_escape_string(original.c_str(), "/", TRUE);
+    if (!encoded)
+      throw std::runtime_error("Cannot encode original Trash path");
+    std::unique_ptr<char, decltype(&g_free)> escaped(encoded, g_free);
+
+    auto path_line = "Path=" + std::string(escaped.get()) + "\n";
+    int existing = openat(info, info_name.c_str(),
+                          O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (existing >= 0) {
+      struct stat st {};
+      if (fstat(existing, &st) || !S_ISREG(st.st_mode) ||
+          st.st_uid != getuid() || st.st_size > 4096) {
+        close(existing);
+        throw std::runtime_error("Unsafe existing Trash metadata");
+      }
+      std::string contents(static_cast<size_t>(st.st_size), '\0');
+      size_t offset = 0;
+      while (offset < contents.size()) {
+        auto n = read(existing, contents.data() + offset,
+                      contents.size() - offset);
+        if (n <= 0) {
+          close(existing);
+          throw std::runtime_error("Cannot read Trash metadata");
+        }
+        offset += static_cast<size_t>(n);
+      }
+      close(existing);
+      if (contents.find(path_line) == std::string::npos)
+        throw std::runtime_error("Trash metadata belongs to another path");
+    } else {
+      if (errno != ENOENT)
+        throw std::runtime_error("Cannot inspect Trash metadata");
+
+      GDateTime *now = g_date_time_new_now_local();
+      char *date = g_date_time_format(now, "%Y-%m-%dT%H:%M:%S");
+      g_date_time_unref(now);
+      if (!date)
+        throw std::runtime_error("Cannot create Trash deletion date");
+      std::unique_ptr<char, decltype(&g_free)> deletion_date(date, g_free);
+
+      std::string metadata = "[Trash Info]\n" + path_line +
+                             "DeletionDate=" + deletion_date.get() + "\n";
+      auto temporary =
+          "." + info_name + ".tmp-" + std::to_string(getpid());
+      int fd = openat(info, temporary.c_str(),
+                      O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC |
+                          O_NOFOLLOW, 0600);
+      if (fd < 0)
+        throw std::runtime_error("Cannot create Trash metadata");
+
+      size_t offset = 0;
+      while (offset < metadata.size()) {
+        auto n = write(fd, metadata.data() + offset,
+                       metadata.size() - offset);
+        if (n <= 0) {
+          close(fd);
+          unlinkat(info, temporary.c_str(), 0);
+          throw std::runtime_error("Cannot write Trash metadata");
+        }
+        offset += static_cast<size_t>(n);
+      }
+      bool synced = fsync(fd) == 0;
+      close(fd);
+      if (!synced ||
+          syscall(SYS_renameat2, info, temporary.c_str(),
+                  info, info_name.c_str(), RENAME_NOREPLACE)) {
+        unlinkat(info, temporary.c_str(), 0);
+        throw std::runtime_error("Cannot publish Trash metadata");
+      }
+      if (fsync(info))
+        throw std::runtime_error("Cannot sync Trash metadata");
+    }
+
+    if (source_exists) {
+      struct stat current {};
+      if (fstatat(parent, source_name.c_str(), &current,
+                  AT_SYMLINK_NOFOLLOW) ||
+          current.st_dev != identity.st_dev ||
+          current.st_ino != identity.st_ino)
+        throw std::runtime_error("Isolated Trash source was replaced");
+
+      if (syscall(SYS_renameat2, parent, source_name.c_str(),
+                  files, name.c_str(), RENAME_NOREPLACE))
+        throw std::runtime_error("Cannot move torrent into Trash");
+      if (fsync(parent) || fsync(files))
+        throw std::runtime_error("Cannot sync Trash move");
+    }
+  } catch (...) {
+    close(trash);
+    close(info);
+    close(files);
+    close(parent);
+    throw;
+  }
+
+  close(trash);
+  close(info);
+  close(files);
+  close(parent);
 }
 
 static bool manifest_boolean(GKeyFile *key, char const *name) {
@@ -683,7 +850,7 @@ void execute_deletion_cleanup(Transfer const &t) {
             isolated_data, g_free);
         atomic_write(path, std::string(isolated_bytes.get(), isolated_size));
       }
-      trash_storage(t, isolated);
+      trash_storage(t, isolated, storage);
       break;
     }
     case DeletionMode::permanent:
