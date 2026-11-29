@@ -91,6 +91,62 @@ void persist(Transfer &t) {
   g_key_file_unref(key);
 }
 
+static fs::path normalized_directory(fs::path path) {
+  path = path.lexically_normal();
+  while (path != path.root_path() && path.filename().empty())
+    path = path.parent_path();
+  return path;
+}
+
+static fs::path deletion_root(Transfer const &t) {
+  if ((t.id.size() != 40 && t.id.size() != 64) ||
+      t.id.find_first_not_of("0123456789abcdef") != std::string::npos)
+    throw std::runtime_error("Invalid torrent identity");
+
+  auto destination = normalized_directory(t.destination);
+  if (!destination.is_absolute())
+    throw std::runtime_error("Invalid torrent destination");
+
+  auto expected = destination / ".rediwm-partials" / t.id;
+  if (t.published) {
+    expected = normalized_directory(t.publication);
+    if (!expected.is_absolute() ||
+        expected.parent_path() != destination ||
+        expected.extension() != ".download")
+      throw std::runtime_error("Invalid torrent publication directory");
+  }
+
+  auto storage = normalized_directory(t.handle.status().save_path);
+  if (!storage.is_absolute() || storage == destination ||
+      storage != expected)
+    throw std::runtime_error("Torrent storage is outside its deletion boundary");
+
+  return storage;
+}
+
+static int open_deletion_root(fs::path const &path) {
+  if (!path.is_absolute() || path == path.root_path())
+    throw std::runtime_error("Invalid deletion root");
+
+  int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0)
+    throw std::runtime_error("Cannot open filesystem root");
+
+  for (auto const &part : path.relative_path()) {
+    if (part.empty() || part == "." || part == "..") {
+      close(fd);
+      throw std::runtime_error("Invalid deletion path component");
+    }
+    int next = openat(fd, part.c_str(),
+                      O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    close(fd);
+    if (next < 0)
+      throw std::runtime_error("Cannot safely open torrent storage");
+    fd = next;
+  }
+  return fd;
+}
+
 void persist_deletion_manifest(Transfer &t) {
   if (!t.handle.is_valid())
     throw std::runtime_error("Cannot manifest a detached torrent");
@@ -101,12 +157,13 @@ void persist_deletion_manifest(Transfer &t) {
   if (!t.pending)
     validate(*info);
 
-  auto storage = t.handle.status().save_path;
-  if (storage.empty() || storage.front() != '/')
-    throw std::runtime_error("Invalid torrent storage root");
+  auto storage = deletion_root(t).string();
 
   struct stat root_stat {};
-  if (lstat(storage.c_str(), &root_stat) || !S_ISDIR(root_stat.st_mode) ||
+  int root_fd = open_deletion_root(storage);
+  bool stat_ok = fstat(root_fd, &root_stat) == 0;
+  close(root_fd);
+  if (!stat_ok || !S_ISDIR(root_stat.st_mode) ||
       root_stat.st_uid != getuid())
     throw std::runtime_error("Unsafe torrent storage root");
 
