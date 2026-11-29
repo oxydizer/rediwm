@@ -16,9 +16,10 @@ import tempfile
 from PIL import Image
 
 from desktop_zoom import build_client, wait_for
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 import wlr_protocols
 import xdg_output
+import output_scale
 
 GREEN = 0xFF00C000
 MAGENTA = 0xFFC000C0
@@ -174,6 +175,7 @@ def run():
                 print("PASS: wlr-screencopy copies one monitor at its size")
 
                 # Merging at runtime: one monitor again, windows kept.
+                ipc.open_control_center()
                 config_path.write_text(WHOLE)
                 ipc.reload_config()
                 wait_for(lambda: boxes(ipc) == [("HEADLESS-1", 0, 0, 1280, 720)] or None, "merged")
@@ -210,5 +212,134 @@ def run():
             log.close()
 
 
+def run_mixed():
+    with tempfile.TemporaryDirectory(prefix="rediwm-mixed-monitor-") as directory:
+        tmp = Path(directory)
+        xdg_output.build_client(tmp)
+        (tmp / "client").rename(tmp / "xdg-client")
+        output_scale.build_client(tmp)
+        build_client(tmp)
+        config = SPLIT + """x = 0
+y = 0
+
+[[screens]]
+output = "HEADLESS-1"
+index = 1
+scale = 1
+
+[[screens]]
+output = "HEADLESS-1"
+index = 2
+scale = 1.25
+"""
+        compositor, log = spawn_compositor(tmp, scale="1.5", outputs="2", config_content=config,
+                                           env_extra={"XDG_CACHE_HOME": str(tmp / "cache")})
+        clients = []
+        try:
+            socket_path = wait_for(lambda: next(tmp.glob("rediwm-*.sock"), None), "IPC unavailable")
+            display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
+            env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
+            with IPCClient(socket_path) as ipc:
+                name_left, name_right = "HEADLESS-1.1", "HEADLESS-1.2"
+                expected = [(name_left, 0, 0, 960, 1080), (name_right, 960, 0, 768, 864),
+                            ("HEADLESS-2", 1728, 0, 1280, 720)]
+                wait_for(lambda: len(ipc.get_outputs()) == 3, "mixed outputs missing")
+                assert boxes(ipc) == expected, boxes(ipc)
+                assert client_outputs(tmp, env) == expected
+                try:
+                    ipc.action("set_output_config", {"output": name_right, "transform": "90"})
+                except IPCError as err:
+                    assert str(err) == "RejectedMode", err
+                else:
+                    raise AssertionError("rotation would make the split too small")
+                assert boxes(ipc) == expected
+
+                def launch(binary, app_id, *args, **extra_env):
+                    path = tmp / f"{app_id}.log"
+                    with path.open("w") as log_file:
+                        child = subprocess.Popen([str(tmp / binary), *args], env={**env, **extra_env},
+                                                 stdin=subprocess.PIPE, stdout=log_file, stderr=log_file)
+                    clients.append(child)
+                    wid = wait_for(lambda: next((w["id"] for w in ipc.get_windows() if w["app_id"] == app_id), None),
+                                   f"{app_id} did not map")
+                    return child, wid, path
+
+                scale_client, wid, scale_log = launch("scale-client", "rediwm-scale-test")
+
+                def density(ticks, width, height):
+                    expected_draw = f"draw {ticks} {width} {height}"
+                    return wait_for(lambda: [l for l in scale_log.read_text().splitlines() if l.startswith("draw ")][-1:]
+                                   == [expected_draw], f"client did not draw at {ticks}/120")
+
+                ipc.action("move_window_to", {"id": wid, "x": 50, "y": 50})
+                density(120, 400, 260)
+                ipc.action("move_window_to", {"id": wid, "x": 760, "y": 50})
+                density(150, 500, 325)
+                ipc.action("move_window_to", {"id": wid, "x": 1050, "y": 50})
+                density(150, 500, 325)
+                cfg_path = tmp / "rediwm-config.toml"
+                cfg_path.write_text(config.replace("scale = 1.25", "scale = 1.4"))
+                ipc.reload_config()
+                density(168, 560, 364)
+                assert boxes(ipc) == [(name_left, 0, 0, 961, 1080), (name_right, 961, 0, 685, 771),
+                                      ("HEADLESS-2", 1646, 0, 1280, 720)]
+                cfg_path.write_text(config)
+                ipc.reload_config()
+                density(150, 500, 325)
+                assert boxes(ipc) == expected
+                stop_process(scale_client)
+                print("PASS: split monitors advertise independent scales and update a mapped client on move and reload")
+
+                monitors = ((name_left, 30, "left", MAGENTA), (name_right, 1000, "right", GREEN))
+                pointer_logs = []
+                for name, x, app_id, colour in monitors:
+                    live = tmp / f"{app_id}.live"
+                    live.write_text(f"{colour:08x} 0 0\n")
+                    child, wid, pointer_log = launch("client", app_id, "--app-id", app_id,
+                                                    REDIWM_TEST_LIVE_FILE=str(live), REDIWM_TEST_NO_CHILD="1",
+                                                    REDIWM_TEST_COMMANDS="1")
+                    ipc.action("move_window_to", {"id": wid, "x": x, "y": 50})
+                    child.stdin.write(b"fullscreen\n")
+                    child.stdin.flush()
+                    wait_for(lambda: ipc.get_window_debug(wid)["fullscreen"], f"{name} fullscreen")
+                    ipc.wait_for("window_geometry_settled", window_id=wid)
+                    pointer_logs.append(pointer_log)
+                    path = tmp / f"{app_id}.png"
+                    ipc.screenshot(path=str(path), output=name)
+                    with Image.open(path) as image:
+                        assert image.size == (960, 1080), image.size
+                        rgb = image.convert("RGB")
+                        for point in ((10, 20), (480, 950), (959, 500)):
+                            assert near(rgb.getpixel(point), colour), (name, point, rgb.getpixel(point))
+                print("PASS: both monitors paint their physical crops at their own scale")
+
+                def check_enter(path, start, x, y):
+                    def entered():
+                        for line in path.read_text()[start:].splitlines():
+                            if line.startswith("enter main "):
+                                _, _, got_x, got_y = line.split()
+                                return float(got_x), float(got_y)
+                    actual = wait_for(entered, f"no pointer enter at {(x, y)}")
+                    assert abs(actual[0] - x) < 1 and abs(actual[1] - y) < 1, (actual, (x, y))
+
+                # Row 920 is below the right monitor's logical bottom. A
+                # horizontal motion still crosses the physical seam there.
+                ipc.move_cursor(940, 920, output=name_left)
+                start = len(pointer_logs[1].read_text())
+                ipc.move_cursor_relative(40, 0)
+                check_enter(pointer_logs[1], start, 16, 736)
+                start = len(pointer_logs[0].read_text())
+                ipc.move_cursor_relative(-32, 0)
+                check_enter(pointer_logs[0], start, 940, 920)
+                print("PASS: relative pointer motion preserves the panel row in both directions")
+        finally:
+            for child in clients:
+                if child.poll() is None:
+                    stop_process(child)
+            stop_process(compositor)
+            log.close()
+
+
 if __name__ == "__main__":
     run()
+    run_mixed()

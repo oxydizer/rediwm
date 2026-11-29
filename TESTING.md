@@ -21,7 +21,9 @@ Use `WLR_RENDER_DRM_DEVICE` to select each GPU on a hybrid system.
 the output list (IPC, and a client sees the monitors, never the panel), a taskbar
 per monitor, fullscreen filling one monitor, per-monitor captures with none of
 the neighbour's pixels, and merging and switching between percentage splits
-and custom rectangles at runtime.
+and custom rectangles at runtime. The mixed-scale case also checks logical
+placement beside another display, client scale changes on move and reload,
+native pixel crops, and pointer motion across the seam in both directions.
 `zig build test-virtual-output` tests the proxy outputs themselves against
 wlroots, and `projection_test_split.c` the shared mapping, damage, collection
 and blur clamp of two views on one buffer.

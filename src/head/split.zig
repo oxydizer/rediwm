@@ -1,14 +1,16 @@
 //! Splitting a display into monitors (docs/plans/virtual-monitors.md). A split
 //! Head shows each monitor through a proxy output (`virtual_output.c`) and
 //! leaves the layout itself; an unsplit one shows one Output on its own
-//! `wlr_output`. Splits are equal-scale: every monitor has the Head's scale and
-//! transform, and starts at a whole logical pixel (`output_split.place`).
+//! `wlr_output`. A monitor inherits the Head's transform and can override its
+//! scale. The physical rectangles and logical layout are placed together.
 
 const std = @import("std");
 const wlr = @import("wlroots");
 const Head = @import("../Head.zig");
 const Output = @import("../Output.zig");
 const output_split = @import("config").output_split;
+const placement = output_split.placement;
+const auto_place = @import("../output/auto_place.zig");
 const virtual_output = @import("../virtual_output.zig");
 const log = std.log.scoped(.output);
 
@@ -25,6 +27,24 @@ pub fn isSplit(head: *const Head) bool {
     return head.split.count > 1;
 }
 
+/// Check proposed physical geometry before it can invalidate active views.
+pub fn acceptsState(head: *const Head, state: *const wlr.Output.State) bool {
+    if (!isSplit(head) or !(state.committed.mode or state.committed.scale or state.committed.transform)) return true;
+    const out = head.wlr_output;
+    var size = [2]i32{ out.width, out.height };
+    if (state.committed.mode) {
+        size = if (state.mode_type == .fixed)
+            .{ state.mode.?.width, state.mode.?.height }
+        else
+            .{ state.custom_mode.width, state.custom_mode.height };
+    }
+    const transform = if (state.committed.transform) state.transform else out.transform;
+    if (@backingInt(transform) & 1 != 0) std.mem.swap(i32, &size[0], &size[1]);
+    const scale = if (state.committed.scale) state.scale else out.scale;
+    _ = placement.place(&head.split, size[0], size[1], scale) catch return false;
+    return true;
+}
+
 fn transformedSize(out: *wlr.Output) [2]i32 {
     var width: c_int = 0;
     var height: c_int = 0;
@@ -33,12 +53,12 @@ fn transformedSize(out: *wlr.Output) [2]i32 {
 }
 
 /// The monitors' device boxes, or null when the display stays whole.
-fn place(head: *Head, split: *const output_split.Split, buffer: *[output_split.max_monitors]output_split.Box) ?[]const output_split.Box {
+fn place(head: *Head, split: *const output_split.Split) ?placement.Placement {
     if (split.count <= 1) return null;
     const size = transformedSize(head.wlr_output);
-    return output_split.place(split, size[0], size[1], head.wlr_output.scale, buffer) catch |err| {
-        log.warn("{s}: cannot split {d}x{d} at scale {d} into {d} monitors ({s}); it stays one monitor", .{
-            head.wlr_output.name, size[0], size[1], head.wlr_output.scale, split.count, @errorName(err),
+    return placement.place(split, size[0], size[1], head.wlr_output.scale) catch |err| {
+        log.warn("{s}: cannot place {d} monitors on {d}x{d} with the configured scales ({s})", .{
+            head.wlr_output.name, split.count, size[0], size[1], @errorName(err),
         });
         return null;
     };
@@ -60,31 +80,39 @@ fn backend(head: *Head) !*wlr.Backend {
 /// Creates the display's monitors as the configuration asks. Never fails once
 /// a monitor exists: a monitor that cannot be made is left out.
 pub fn build(head: *Head) !void {
-    var split = wanted(head);
-    var buffer: [output_split.max_monitors]output_split.Box = undefined;
-    const boxes = place(head, &split, &buffer) orelse {
-        head.split = output_split.whole();
-        return Output.create(head.server, head, head.wlr_output, .{ 0, 0 });
-    };
+    const split = wanted(head);
+    const placed = place(head, &split) orelse return buildWhole(head);
+    return buildPlacement(head, split, &placed);
+}
+
+fn buildPlacement(head: *Head, split: output_split.Split, placed: *const placement.Placement) !void {
     const owner = try backend(head);
+    head.split_width = placed.width;
+    head.mixed_scales = placed.mixed;
     var made: usize = 0;
-    for (boxes, 0..) |box, i| {
-        createMonitor(head, owner, box, i, boxes.len) catch |err| {
-            log.err("{s}: could not create monitor {d}: {}", .{ head.wlr_output.name, i + 1, err });
+    for (placed.slice()) |monitor| {
+        createMonitor(head, owner, monitor, placed.count) catch |err| {
+            log.err("{s}: could not create monitor {d}: {}", .{ head.wlr_output.name, monitor.index + 1, err });
             continue;
         };
         made += 1;
     }
-    if (made == 0) {
-        head.split = output_split.whole();
-        return Output.create(head.server, head, head.wlr_output, .{ 0, 0 });
-    }
+    if (made == 0) return buildWhole(head);
     head.split = split;
     log.info("{s}: split into {d} monitors", .{ head.wlr_output.name, made });
 }
 
-fn createMonitor(head: *Head, owner: *wlr.Backend, box: output_split.Box, index: usize, count: usize) !void {
+fn buildWhole(head: *Head) !void {
+    head.split = output_split.whole();
+    head.split_width = null;
+    head.mixed_scales = false;
+    return Output.create(head.server, head, head.wlr_output, null);
+}
+
+fn createMonitor(head: *Head, owner: *wlr.Backend, monitor: placement.Monitor, count: usize) !void {
     var name: [64]u8 = undefined;
+    const box = monitor.device;
+    const index = monitor.index;
     const mode = modeSize(head.wlr_output.transform, box);
     const proxy = try virtual_output.create(owner, head.wlr_output, .{
         .name = try std.fmt.bufPrintSentinel(&name, "{s}.{d}", .{ head.wlr_output.name, index + 1 }, 0),
@@ -92,11 +120,11 @@ fn createMonitor(head: *Head, owner: *wlr.Backend, box: output_split.Box, index:
         .count = @intCast(count),
         .width = mode[0],
         .height = mode[1],
-        .scale = head.wlr_output.scale,
+        .scale = monitor.scale,
         .origin_x = box.x,
         .origin_y = box.y,
     }, head.server.allocator, head.server.renderer);
-    Output.create(head.server, head, proxy, .{ box.x, box.y }) catch |err| {
+    Output.create(head.server, head, proxy, monitor) catch |err| {
         proxy.destroy();
         return err;
     };
@@ -113,34 +141,73 @@ pub fn destroyOutput(head: *Head, output: *Output) void {
 pub fn rebuild(head: *Head) void {
     const split = wanted(head);
     if (split.eql(&head.split)) return;
+    const placed = if (split.count > 1) place(head, &split) orelse return else null;
+    if (split.rectsEql(&head.split)) {
+        head.split = split;
+        if (placed) |geometry| syncPlacement(head, &geometry);
+        return;
+    }
     log.info("{s}: {d} monitor(s) now, was {d}", .{ head.wlr_output.name, split.count, head.split.count });
     while (head.outputs.first()) |output| destroyOutput(head, output);
-    build(head) catch |err| log.err("{s}: could not rebuild its monitors: {}", .{ head.wlr_output.name, err });
+    head.split = output_split.whole();
+    const built = if (placed) |geometry| buildPlacement(head, split, &geometry) else buildWhole(head);
+    built catch |err| log.err("{s}: could not rebuild its monitors: {}", .{ head.wlr_output.name, err });
 }
 
 /// After the Head's mode, scale, transform or enabled state changed: the
 /// monitors follow, at their boxes for the new size.
 pub fn sync(head: *Head) void {
     if (!isSplit(head)) return;
-    var buffer: [output_split.max_monitors]output_split.Box = undefined;
-    const boxes = place(head, &head.split, &buffer) orelse return;
+    const placed = place(head, &head.split) orelse return;
+    syncPlacement(head, &placed);
+}
+
+fn syncPlacement(head: *Head, placed: *const placement.Placement) void {
     const out = head.wlr_output;
-    var i: usize = 0;
+    const server = head.server;
+    var carry: ?auto_place.Carry = null;
+    defer if (carry) |*windows| windows.deinit();
     var outputs = head.outputs.iterator(.forward);
-    while (outputs.next()) |output| : (i += 1) {
-        if (i == boxes.len) break;
-        const box = boxes[i];
+    while (outputs.next()) |output| {
+        const monitor = placed.monitors[output.monitor_index];
+        const box = monitor.device;
         const proxy = output.wlr_output;
         const mode = modeSize(out.transform, box);
         var state = wlr.Output.State.init();
         defer state.finish();
         if (proxy.enabled != out.enabled) state.setEnabled(out.enabled);
         if (proxy.width != mode[0] or proxy.height != mode[1] or proxy.refresh != out.refresh) state.setCustomMode(mode[0], mode[1], out.refresh);
-        if (proxy.scale != out.scale) state.setScale(out.scale);
+        if (proxy.scale != monitor.scale) state.setScale(monitor.scale);
         if (proxy.transform != out.transform) state.setTransform(out.transform);
-        if (state.committed.enabled or state.committed.mode or state.committed.scale or state.committed.transform) {
-            if (!virtual_output.configure(proxy, &state)) log.warn("{s}: could not follow {s}", .{ proxy.name, out.name });
+        const origin = [2]i32{ box.x, box.y };
+        const offset = [2]i32{ monitor.layout.x, monitor.layout.y };
+        const geometry_changed = state.committed.mode or state.committed.scale or state.committed.transform or
+            !std.meta.eql(output.device_origin, origin) or !std.meta.eql(output.layout_offset, offset);
+        if (geometry_changed and carry == null) {
+            carry = auto_place.Carry.begin(server);
+            head.scene_target.damageWhole();
         }
-        output.setDeviceOrigin(.{ box.x, box.y });
+        if (state.committed.scale) @import("../input/cursor.zig").loadOutputScale(&server.input, monitor.scale);
+        if (state.committed.enabled or state.committed.mode or state.committed.scale or state.committed.transform) {
+            if (!virtual_output.configure(proxy, &state)) {
+                log.warn("{s}: could not follow {s}", .{ proxy.name, out.name });
+                continue;
+            }
+        }
+        output.layout_offset = offset;
+        output.setDeviceOrigin(origin);
+    }
+    head.split_width = placed.width;
+    head.mixed_scales = placed.mixed;
+    if (carry) |*windows| {
+        outputs = head.outputs.iterator(.forward);
+        while (outputs.next()) |output| {
+            if (auto_place.savedPosition(server, output.wlr_output)) |at| {
+                _ = server.output_layout.add(output.wlr_output, at[0], at[1]) catch {};
+            }
+        }
+        auto_place.arrange(server);
+        windows.finish(server);
+        if (server.xwayland) |xwayland| xwayland.refreshScale();
     }
 }

@@ -9,15 +9,21 @@ const std = @import("std");
 
 /// Monitors per display, and the room the output pass keeps for views.
 pub const max_monitors = 8;
+pub const placement = @import("output_split_placement.zig");
 /// The smallest monitor a split may make, in logical pixels.
 pub const min_width = 640;
 pub const min_height = 480;
+
+test {
+    _ = placement;
+}
 
 /// A rectangle in panel fractions (0 to 1).
 pub const Rect = struct { x: f64, y: f64, width: f64, height: f64 };
 
 pub const Split = struct {
     rects: [max_monitors]Rect = undefined,
+    scales: [max_monitors]?f32 = @splat(null),
     count: usize = 0,
 
     pub fn slice(self: *const Split) []const Rect {
@@ -25,6 +31,10 @@ pub const Split = struct {
     }
 
     pub fn eql(self: *const Split, other: *const Split) bool {
+        return self.rectsEql(other) and std.mem.eql(?f32, self.scales[0..self.count], other.scales[0..other.count]);
+    }
+
+    pub fn rectsEql(self: *const Split, other: *const Split) bool {
         if (self.count != other.count) return false;
         for (self.slice(), other.slice()) |a, b| if (!std.meta.eql(a, b)) return false;
         return true;
@@ -114,7 +124,7 @@ pub fn step(scale: f64) i32 {
 }
 
 fn edge(fraction: f64, size: i32, snap: i32) i32 {
-    const exact = fraction * @as(f64, @floatFromInt(size));
+    const exact = fraction * @as(f64, @floatFromInt(size)) + 1e-9;
     // The panel's own edges stay where they are; inner edges snap.
     if (exact <= 0.5) return 0;
     if (exact >= @as(f64, @floatFromInt(size)) - 0.5) return size;
@@ -124,16 +134,20 @@ fn edge(fraction: f64, size: i32, snap: i32) i32 {
 
 pub const PlaceError = error{MonitorTooSmall};
 
+pub fn deviceBox(rect: Rect, width: i32, height: i32, snap: i32) Box {
+    const x1 = edge(rect.x, width, snap);
+    const y1 = edge(rect.y, height, snap);
+    const x2 = edge(rect.x + rect.width, width, snap);
+    const y2 = edge(rect.y + rect.height, height, snap);
+    return .{ .x = x1, .y = y1, .width = x2 - x1, .height = y2 - y1 };
+}
+
 /// Device rectangles of a `width`×`height` (transformed) panel at `scale`.
 /// Edges shared by two monitors snap to the same pixel, so they touch.
 pub fn place(split: *const Split, width: i32, height: i32, scale: f64, out: *[max_monitors]Box) PlaceError![]const Box {
     const snap = step(scale);
     for (split.slice(), 0..) |rect, i| {
-        const x1 = edge(rect.x, width, snap);
-        const y1 = edge(rect.y, height, snap);
-        const x2 = edge(rect.x + rect.width, width, snap);
-        const y2 = edge(rect.y + rect.height, height, snap);
-        out[i] = .{ .x = x1, .y = y1, .width = x2 - x1, .height = y2 - y1 };
+        out[i] = deviceBox(rect, width, height, snap);
         // A single monitor is the panel itself, whatever its size.
         if (split.count > 1 and (@as(f64, @floatFromInt(out[i].width)) / scale < min_width or
             @as(f64, @floatFromInt(out[i].height)) / scale < min_height)) return error.MonitorTooSmall;

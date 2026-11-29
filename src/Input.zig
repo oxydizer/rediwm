@@ -611,6 +611,7 @@ pub const cursorMotion = input_motion.cursorMotion;
 pub const cursorMotionAbsolute = input_motion.cursorMotionAbsolute;
 pub const layoutMotion = input_motion.layoutMotion;
 pub const warpCursor = input_motion.warpCursor;
+pub const warpCursorRelative = input_motion.warpCursorRelative;
 pub const updateDockReveal = input_motion.updateDockReveal;
 pub const processCursorMotion = input_motion.processCursorMotion;
 pub const refreshPointer = input_motion.refreshPointer;

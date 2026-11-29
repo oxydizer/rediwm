@@ -410,8 +410,10 @@ sharpness is not free for every window:
 * **Compositor chrome** keeps one raster while a frame straddles. Bilinear
   chrome and panel buffers are not re-rasterized for device-grid phase
   changes, so the other side is resampled until it settles.
-* **Edges snap** so each monitor's logical size is a whole number at its scale
-  (a multiple of 5 px at 1.25, of 3 px at 1.5).
+* **Edges snap** to nearby device pixels where the monitors' scale grids
+  permit it (a multiple of 5 px at 1.25, of 3 px at 1.5). Shared edges stay
+  shared, and the panel perimeter stays fixed. The render pass includes any
+  leftover device pixels at a view's edge.
 * **Pointer:** 1000 logical px is 1000 device px at 1.0 but 1250 at 1.25, so
   the pointer would jump at an inner edge. When it crosses one, `Input` warps
   it to the same device row, so it moves in a straight line on the panel.
@@ -465,15 +467,17 @@ rect = "0% 0% 60% 100%"
 output = "DP-1"
 index = 2                  # reading order, from 1
 rect = "60% 0% 40% 100%"   # x y width height, as percentages of the panel
+scale = 1.25
 ```
 
 `split` and `rect` both compile to the same rectangles. A custom split can
 stand on its own or override the connector's `split`. It needs at least two
 rectangles with consecutive indices starting at 1. The index sets monitor
-order. Uncovered areas are allowed. `[[outputs]]` keeps the physical settings
-(mode, transform, VRR, HDR, night light, gamma). Later stages add the logical
-settings to `[[screens]]` (scale, scroll direction, primary, taskbar, dock,
-default layout).
+order. Uncovered areas are allowed. With a percentage split, a `[[screens]]`
+entry can set just `output`, `index` and `scale`. Each monitor inherits the
+display scale unless it sets its own. `[[outputs]]` keeps the physical settings
+(mode, transform, VRR, HDR, night light, gamma). Stage 4 adds scroll direction,
+primary, taskbar, dock and default layout options to `[[screens]]`.
 
 Settings → Displays, at first: a "Split" select (None, Halves, Thirds,
 67:33, 2×2) and a draggable divider that sets percentages, shown inside the
@@ -798,6 +802,12 @@ same windows and with an explicit tolerance.
 3. **Scale per monitor** (medium). Per-view scale, edge snapping, the device
    row warp at inner edges, `[[screens]] scale`, and cursor size per
    monitor. Tests for resampling while crossing and for the warp.
+   * Implemented on `feat/virtual-displays`. Scales reload in place.
+     The display retains its current mode if a requested change would make
+     the active split smaller than the minimum monitor size. The headless
+     integration suite checks scale feedback, capture geometry and pointer
+     motion across the seam. Native FreeBSD and physical DRM checks remain
+     open.
 4. **Settings and taskbar** (medium). The percentage split editor, the
    per-monitor layout item, and taskbar and dock toggles per monitor. Share-
    picker entries per monitor and per whole display, with the portal moved

@@ -238,7 +238,6 @@ const ParseState = struct {
         if (!state.seen_frame_radius) cfg.theme.radius_lg = @floatFromInt(cfg.compositor.border_radius);
         try state.flush(cfg, path, line_no);
         cfg.input_devices = state.pointer_records.records.items;
-        cfg.screen_layouts = try state.screen_records.finish(path, line_no);
 
         if (cfg.idle.blank_after_seconds > 0 and cfg.idle.suspend_after_seconds > 0 and cfg.idle.suspend_after_seconds <= cfg.idle.blank_after_seconds) {
             fail(path, line_no, "suspend_after_seconds must be greater than blank_after_seconds", .{});
@@ -290,6 +289,7 @@ const ParseState = struct {
         try applyWorkspaceKeybinds(cfg, state.workspace_binds);
         cfg.autostart = state.autostart_list.items;
         cfg.outputs = state.outputs_list.items;
+        cfg.screen_layouts = try state.screen_records.finish(cfg.arena.allocator(), cfg.outputs, path, line_no);
         var have_primary = false;
         for (cfg.outputs) |output| {
             if (!output.primary) continue;

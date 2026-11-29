@@ -440,11 +440,16 @@ pub fn handleRequestState(
             state.custom_mode.refresh,
         );
     }
+    if (!head.acceptsSplitState(&state)) {
+        log.warn("output '{s}': requested geometry is too small for its split monitors", .{head.wlr_output.name});
+        return;
+    }
     if (!head.wlr_output.commitState(&state)) {
         log.err("handleRequestState: commitState failed for {s}", .{head.wlr_output.name});
         return;
     }
     late.reset(head);
+    if (state.committed.mode and !head.isSplit()) head.rebuildSplit();
     var outputs = head.outputs.iterator(.forward);
     while (outputs.next()) |output| output.applyConfig();
     syncLayout(head.server);

@@ -239,21 +239,21 @@ void rediwm_scene_output_hold_glass(struct rediwm_scene_output *out, bool held) 
 
 void rediwm_scene_output_view(const struct rediwm_scene_output *out, int width, int height, float scale,
                               enum wl_output_transform transform, struct output_view *v) {
-  *v = (struct output_view){.width = width, .height = height, .scale = scale, .transform = transform};
+  const bool proxy = out->output != out->target->output;
+  *v = (struct output_view){.width = width, .height = height, .scale = proxy ? out->output->scale : scale,
+      .transform = transform, .device_x = out->device_x, .device_y = out->device_y};
   v->trans_width = width;
   v->trans_height = height;
   wlr_output_transform_coords(transform, &v->trans_width, &v->trans_height);
   int view_width = v->trans_width, view_height = v->trans_height;
-  if (out->output != out->target->output) wlr_output_transformed_resolution(out->output, &view_width, &view_height);
-  // Splits snap their edges to whole logical pixels, so every view of a
-  // target finds the same layout point at the buffer's corner.
-  v->logical = (struct wlr_box){.x = out->x - (int)lround(out->device_x / scale),
-                                .y = out->y - (int)lround(out->device_y / scale)};
-  v->logical.width = v->trans_width / v->scale;
-  v->logical.height = v->trans_height / v->scale;
+  if (proxy) wlr_output_transformed_resolution(out->output, &view_width, &view_height);
   v->area = (struct wlr_box){.x = out->x, .y = out->y};
   v->area.width = view_width / v->scale;
   v->area.height = view_height / v->scale;
+  if (proxy) {
+    v->tail_x = view_width - (int)roundf(v->area.width * v->scale);
+    v->tail_y = view_height - (int)roundf(v->area.height * v->scale);
+  }
   const struct wlr_box rect = {out->device_x, out->device_y, view_width, view_height};
   wlr_box_transform(&v->clip, &rect, wlr_output_transform_invert(transform), v->trans_width, v->trans_height);
   wlr_box_intersection(&v->clip, &v->clip, &(struct wlr_box){0, 0, width, height});

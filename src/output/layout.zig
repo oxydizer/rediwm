@@ -115,7 +115,7 @@ pub fn applyAndPersist(output: *Output, requested: @import("config").output_conf
     const transform_changed = patch.transform != null and wlTransform(patch.transform.?) != out.transform;
     if (transform_changed) state.setTransform(wlTransform(patch.transform.?));
     const changes_state = mode_changed or scale_changed or transform_changed;
-    if (changes_state and !out.testState(&state)) return error.RejectedMode;
+    if (changes_state and (!output.head.acceptsSplitState(&state) or !out.testState(&state))) return error.RejectedMode;
     var prepared = @import("config").output_save.prepare(gpa, server.io, server.config.path, std.mem.span(out.name), patch, server.environ) catch |err| {
         log.warn("could not stage output settings: {}", .{err});
         return error.OutputSaveFailed;
@@ -236,7 +236,7 @@ pub fn setDisplayScale(output: *Output, scale: f32) bool {
         const height: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(out.height)) / out.scale));
         state.setCustomMode(scaled(width, scale), scaled(height, scale), out.refresh);
     }
-    if (!out.testState(&state) or !out.commitState(&state)) return false;
+    if (!output.head.acceptsSplitState(&state) or !out.testState(&state) or !out.commitState(&state)) return false;
     output.server.input.refreshOutputScales();
     if (output.taskbar) |bar| bar.notifyToplevelsChanged();
     out.scheduleFrame();
@@ -281,7 +281,7 @@ pub fn applyConfig(output: *Output) void {
         if (out.current_mode) |mode| enable.setMode(mode) else enable.setCustomMode(out.width, out.height, out.refresh);
         enable.setScale(configuredScale(output.server, out));
         enable.setTransform(wlTransform(configuredTransform(output.server, out)));
-        if (!out.testState(&enable) or !out.commitState(&enable)) {
+        if (!output.head.acceptsSplitState(&enable) or !out.testState(&enable) or !out.commitState(&enable)) {
             output.head.user_disabled = true;
             log.warn("output {s}: saved enabled state rejected", .{out.name});
             syncLayout(output.server);
@@ -296,7 +296,7 @@ pub fn applyConfig(output: *Output) void {
                 defer mode_state.finish();
                 mode.setState(&mode_state);
                 if (transform_changed) mode_state.setTransform(wlTransform(configuredTransform(output.server, out)));
-                if (!out.testState(&mode_state) or !out.commitState(&mode_state)) {
+                if (!output.head.acceptsSplitState(&mode_state) or !out.testState(&mode_state) or !out.commitState(&mode_state)) {
                     log.warn("output {s}: saved display mode rejected", .{out.name});
                 } else {
                     @import("../head/gamma.zig").refresh(output.head);
@@ -307,7 +307,7 @@ pub fn applyConfig(output: *Output) void {
             var transform_state = wlr.Output.State.init();
             defer transform_state.finish();
             transform_state.setTransform(wlTransform(configuredTransform(output.server, out)));
-            if (!out.testState(&transform_state) or !out.commitState(&transform_state)) {
+            if (!output.head.acceptsSplitState(&transform_state) or !out.testState(&transform_state) or !out.commitState(&transform_state)) {
                 log.warn("output {s}: saved transform rejected", .{out.name});
             }
         }

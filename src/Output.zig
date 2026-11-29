@@ -36,6 +36,9 @@ head_link: wl.list.Link = undefined,
 wlr_output: *wlr.Output,
 /// Where this monitor starts in its Head's buffer (transformed device pixels).
 device_origin: [2]i32 = .{ 0, 0 },
+/// The corresponding origin in the logical layout, relative to the Head.
+layout_offset: [2]i32 = .{ 0, 0 },
+monitor_index: usize = 0,
 wallpaper: ?*sn.Buffer = null,
 taskbar: ?*Taskbar = null,
 dock: @import("Dock.zig") = .{},
@@ -157,9 +160,9 @@ pub const restoreReconnectedWindows = output_layout.restoreReconnectedWindows;
 pub const Placement = struct { output: *Output, x: i32, y: i32 };
 
 /// A monitor on `head`, shown through `wlr_output` (the Head's own, unsplit,
-/// or a proxy starting at `origin` in its buffer).
+/// or a proxy with a device rectangle and logical offset).
 // The wlr.Output should be destroyed by the caller on failure to trigger cleanup.
-pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output, origin: [2]i32) !void {
+pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output, monitor: ?@import("config").output_split.placement.Monitor) !void {
     const output = try gpa.create(Output);
     errdefer gpa.destroy(output); // the Head listens last, so this cannot double-free with its destroy
 
@@ -167,7 +170,9 @@ pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output, origin: [2]
         .server = server,
         .head = head,
         .wlr_output = wlr_output,
-        .device_origin = origin,
+        .device_origin = if (monitor) |m| .{ m.device.x, m.device.y } else .{ 0, 0 },
+        .layout_offset = if (monitor) |m| .{ m.layout.x, m.layout.y } else .{ 0, 0 },
+        .monitor_index = if (monitor) |m| m.index else 0,
         .lock_view = try @import("session/lock.zig").View.create(server.lock_tree),
     };
 
@@ -175,19 +180,18 @@ pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output, origin: [2]
 
     // A returning output takes its old place among the automatic ones; the
     // windows of outputs that move aside for it go along (once it is placed).
-    auto_place.note(server, wlr_output);
+    auto_place.note(server, head.wlr_output);
     var carry = auto_place.Carry.begin(server);
     defer carry.deinit();
     // Layout entry and scene output are addons on `wlr_output`. On error the
     // caller destroys that output, which is safer than a second explicit
     // destroy (that would double-free the addon).
     const layout_output = blk: {
-        const at = auto_place.savedPosition(server, wlr_output) orelse auto_place.provisionalPosition(server);
+        const at = auto_place.configuredPosition(server, head.wlr_output, output.layout_offset) orelse auto_place.provisionalPosition(server);
         break :blk try server.output_layout.add(wlr_output, at[0], at[1]);
     };
     const view = try server.scene_outputs.createOutput(head.scene_target, wlr_output, layout_output);
-    view.setDeviceOrigin(origin[0], origin[1]);
-    if (output.isProxy()) @import("virtual_output.zig").setOrigin(wlr_output, origin[0], origin[1]);
+    view.setDeviceOrigin(output.device_origin[0], output.device_origin[1]);
 
     server.output_layout.getBox(wlr_output, &output.cached_box);
 
@@ -401,7 +405,11 @@ pub fn destroy(output: *Output) void {
 
     if (output.wallpaper) |node| node.node.destroy();
     output.dock.deinit();
-    if (output.taskbar) |bar| bar.destroy();
+    if (output.taskbar) |bar| {
+        // Closing Settings below can synchronously refresh all taskbars.
+        output.taskbar = null;
+        bar.destroy();
+    }
     output.closeCalendar();
     output.closeBattery();
     output.closeWifi();

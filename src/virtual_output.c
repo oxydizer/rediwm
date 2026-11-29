@@ -38,6 +38,7 @@ struct virtual_output {
   size_t present_next;
   // Set only while virtual_output.c commits its own crop of the view.
   bool accept_buffer;
+  struct wlr_renderer *configure_renderer;
   struct wl_listener needs_frame;
 };
 
@@ -174,19 +175,32 @@ static bool output_test(struct wlr_output *output, const struct wlr_output_state
 }
 
 static bool output_commit(struct wlr_output *output, const struct wlr_output_state *state) {
+  struct virtual_output *p = proxy_from(output);
+  if (p->configure_renderer) {
+    // wlroots has finished checking for a modeset buffer. Restore the
+    // renderer before its commit listeners update cursor images.
+    output->renderer = p->configure_renderer;
+    p->configure_renderer = NULL;
+  }
   // A buffer only from the crop below, never from anyone else: committing the
   // Head's frame would hand the whole panel to capture. wlroots applies the
   // rest itself; there is nothing to present.
-  if ((state->committed & WLR_OUTPUT_STATE_BUFFER) && !proxy_from(output)->accept_buffer) return false;
+  if ((state->committed & WLR_OUTPUT_STATE_BUFFER) && !p->accept_buffer) return false;
   return output_test(output, state);
 }
 
 bool rediwm_virtual_output_configure(struct wlr_output *proxy, const struct wlr_output_state *state) {
+  if (!(state->committed & (WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_ENABLED))) {
+    return wlr_output_commit_state(proxy, state);
+  }
   // Enabling or a mode change would make wlroots attach an empty buffer from a
   // new swapchain (output_ensure_buffer) unless the output has no renderer.
+  struct virtual_output *p = proxy_from(proxy);
   struct wlr_renderer *renderer = proxy->renderer;
+  p->configure_renderer = renderer;
   proxy->renderer = NULL;
   bool ok = wlr_output_commit_state(proxy, state);
+  p->configure_renderer = NULL;
   proxy->renderer = renderer;
   return ok;
 }

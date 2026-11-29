@@ -115,14 +115,14 @@ struct rediwm_output_renderer {
 // output-scaled edges. Removing that first snap is a geometry change, not a
 // renderer switch. No view node position/size is consulted here.
 static inline struct wlr_box device_box(struct wlr_box box, const struct output_view *v) {
-    box.x -= v->logical.x;
-    box.y -= v->logical.y;
-    int x2 = round((box.x + box.width) * v->scale);
-    int y2 = round((box.y + box.height) * v->scale);
-    box.x = round(box.x * v->scale);
-    box.y = round(box.y * v->scale);
-    box.width = x2 - box.x;
-    box.height = y2 - box.y;
+    const int x = box.x - v->area.x, x2 = x + box.width;
+    const int y = box.y - v->area.y, y2 = y + box.height;
+    const int left = output_view_edge(x * v->scale, x, v->area.width, v->tail_x);
+    const int top = output_view_edge(y * v->scale, y, v->area.height, v->tail_y);
+    box.x = left + v->device_x;
+    box.y = top + v->device_y;
+    box.width = output_view_edge(x2 * v->scale, x2, v->area.width, v->tail_x) - left;
+    box.height = output_view_edge(y2 * v->scale, y2, v->area.height, v->tail_y) - top;
     wlr_box_transform(&box, &box, wlr_output_transform_invert(v->transform),
         v->trans_width, v->trans_height);
     return box;

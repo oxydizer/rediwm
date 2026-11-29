@@ -59,16 +59,33 @@ static void test_split_views(struct rediwm_scene_outputs *scene, struct wlr_back
   rediwm_scene_output_set_device_origin(right, 320, 0);
   assert(rediwm_scene_targets_get(scene, panel) == target && !rediwm_scene_targets_get(scene, left_output));
 
-  // One mapping: both views anchor the buffer at the same layout point.
+  // Equal scales give a continuous map across the seam.
   struct output_view lv, rv;
   rediwm_scene_output_view(left, 640, 240, 1, WL_OUTPUT_TRANSFORM_NORMAL, &lv);
   rediwm_scene_output_view(right, 640, 240, 1, WL_OUTPUT_TRANSFORM_NORMAL, &rv);
-  assert(box_eq(lv.logical, 1000, 0, 640, 240) && box_eq(rv.logical, 1000, 0, 640, 240));
   assert(box_eq(lv.area, 1000, 0, 320, 240) && box_eq(rv.area, 1320, 0, 320, 240));
   assert(box_eq(lv.clip, 0, 0, 320, 240) && box_eq(rv.clip, 320, 0, 320, 240));
   assert(view_is_part(&lv) && view_is_part(&rv));
   const struct wlr_box seam = device_box((struct wlr_box){1310, 10, 20, 20}, &rv);
   assert(box_eq(seam, 310, 10, 20, 20));
+
+  struct wlr_output_state scale_state;
+  wlr_output_state_init(&scale_state);
+  wlr_output_state_set_scale(&scale_state, 1.25);
+  assert(wlr_output_commit_state(right_output, &scale_state));
+  rediwm_scene_output_view(right, 640, 240, 1, WL_OUTPUT_TRANSFORM_NORMAL, &rv);
+  assert(box_eq(rv.area, 1320, 0, 256, 192) && box_eq(rv.clip, 320, 0, 320, 240));
+  assert(box_eq(device_box((struct wlr_box){1328, 16, 32, 24}, &rv), 330, 20, 40, 30));
+  pixman_region32_t mixed;
+  pixman_region32_init_rect(&mixed, 1328, 16, 32, 24);
+  clear_damage(right);
+  rediwm_scene_damage_layout(right, &mixed);
+  assert(damaged(right, 331, 21) && !damaged(right, 318, 21) && !damaged(right, 375, 21));
+  pixman_region32_fini(&mixed);
+  wlr_output_state_set_scale(&scale_state, 1);
+  assert(wlr_output_commit_state(right_output, &scale_state));
+  wlr_output_state_finish(&scale_state);
+  rediwm_scene_output_view(right, 640, 240, 1, WL_OUTPUT_TRANSFORM_NORMAL, &rv);
 
   // A rotated panel (its monitors rotate with it): the clips still tile the
   // buffer without overlap.

@@ -46,8 +46,8 @@ static void device_sector(struct rediwm_pass_sector *out, const struct rediwm_se
     for (int i = 0; i < 3; i++) wlr_box_transform(&px[i], &at[i], wlr_output_transform_invert(v->transform), W, H);
     const int ex[2] = {px[1].x - px[0].x, px[1].y - px[0].y};
     const int ey[2] = {px[2].x - px[0].x, px[2].y - px[0].y};
-    const double x = (in->center[0] - v->logical.x) * v->scale;
-    const double y = (in->center[1] - v->logical.y) * v->scale;
+    const double x = (in->center[0] - v->area.x) * v->scale + v->device_x;
+    const double y = (in->center[1] - v->area.y) * v->scale + v->device_y;
     const int origin[2] = {box->x, box->y};
     for (int i = 0; i < 2; i++) {
         const double shift = (ex[i] < 0 ? v->trans_width : 0) + (ey[i] < 0 ? v->trans_height : 0);
@@ -228,10 +228,10 @@ static void cut_to_damage(pixman_region32_t *layout, const struct output_view *v
     if (v->transform != WL_OUTPUT_TRANSFORM_NORMAL || v->scale <= 0) return;
     const pixman_box32_t *d = pixman_region32_extents(damage);
     const double s = v->scale;
-    const int x1 = (int)floor((d->x1 - 3) / s) - 1 + v->logical.x;
-    const int y1 = (int)floor((d->y1 - 3) / s) - 1 + v->logical.y;
-    const int x2 = (int)ceil((d->x2 + 3) / s) + 1 + v->logical.x;
-    const int y2 = (int)ceil((d->y2 + 3) / s) + 1 + v->logical.y;
+    const int x1 = (int)floor((d->x1 - v->device_x - v->tail_x - 3) / s) - 1 + v->area.x;
+    const int y1 = (int)floor((d->y1 - v->device_y - v->tail_y - 3) / s) - 1 + v->area.y;
+    const int x2 = (int)ceil((d->x2 - v->device_x + 3) / s) + 1 + v->area.x;
+    const int y2 = (int)ceil((d->y2 - v->device_y + 3) / s) + 1 + v->area.y;
     if (x2 <= x1 || y2 <= y1) return;
     pixman_region32_intersect_rect(layout, layout, x1, y1, (unsigned)(x2 - x1), (unsigned)(y2 - y1));
 }

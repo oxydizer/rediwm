@@ -48,7 +48,7 @@ bool rediwm_output_snapshot(struct rediwm_output_renderer *r, struct rediwm_proj
     wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
         .box = {0, 0, buffer->width, buffer->height}, .blend_mode = WLR_RENDER_BLEND_MODE_NONE});
     struct snapshot s = {.renderer = r, .out = out, .root = root, .pass = pass, .fence = fence,
-        .view = {.logical = box, .scale = scale, .width = buffer->width, .height = buffer->height,
+        .view = {.area = box, .scale = scale, .width = buffer->width, .height = buffer->height,
             .trans_width = buffer->width, .trans_height = buffer->height}};
     pixman_region32_init_rect(&s.damage, 0, 0, buffer->width, buffer->height);
     bool ok = rediwm_projection_for_each_item(projection, false, snapshot_item, &s);

@@ -15,6 +15,17 @@ const snap = @import("../snap.zig");
 const scene_data = @import("../scene_data.zig");
 const applyPanCursorDelta = Input.applyPanCursorDelta;
 const beginMiddlePanAfterThreshold = Input.beginMiddlePanAfterThreshold;
+const monitor_motion = @import("monitor_motion.zig");
+
+fn moveRelative(input: *Input, device: ?*wlr.InputDevice, dx: f64, dy: f64) bool {
+    if (input.pointer_constraints.active == null) {
+        if (monitor_motion.relative(input, dx, dy)) |target| {
+            if (input.cursor.warp(device, target.x, target.y)) return true;
+        }
+    }
+    input.cursor.move(device, dx, dy);
+    return false;
+}
 
 pub fn cursorMotion(
     listener: *wl.Listener(*wlr.Pointer.event.Motion),
@@ -32,7 +43,7 @@ pub fn cursorMotion(
     dy *= mult;
 
     if (input.server.locker != null or input.server.polkit_dialog != null) {
-        input.cursor.move(&event.pointer.base, dx, dy);
+        _ = moveRelative(input, &event.pointer.base, dx, dy);
         input.lockClientMotion(event.time_msec);
         return;
     }
@@ -50,9 +61,9 @@ pub fn cursorMotion(
         if (input.pan_session) |*sess| if (!sess.inhibited) {
             const prev_x = input.cursor.x;
             const prev_y = input.cursor.y;
-            input.cursor.move(&event.pointer.base, dx, dy);
-            const actual_dx = input.cursor.x - prev_x;
-            const actual_dy = input.cursor.y - prev_y;
+            const remapped = moveRelative(input, &event.pointer.base, dx, dy);
+            const actual_dx = if (remapped) dx else input.cursor.x - prev_x;
+            const actual_dy = if (remapped) dy else input.cursor.y - prev_y;
 
             if (actual_dx != 0 or actual_dy != 0) {
                 if (!beginMiddlePanAfterThreshold(sess, input.cursor.x, input.cursor.y)) return;
@@ -65,7 +76,7 @@ pub fn cursorMotion(
     }
 
     const allowed = input.pointer_constraints.clientMotion(event.time_msec, dx, dy, event.unaccel_dx, event.unaccel_dy) orelse return;
-    input.cursor.move(&event.pointer.base, allowed.dx, allowed.dy);
+    _ = moveRelative(input, &event.pointer.base, allowed.dx, allowed.dy);
     input.processCursorMotion(event.time_msec);
     input.pointer_constraints.sync();
 }
@@ -77,6 +88,10 @@ pub fn cursorMotionAbsolute(
     const input: *Input = @fieldParentPtr("cursor_motion_absolute", listener);
     if (input.blockedVirtual(&event.pointer.base)) return;
     if (input.server.idle) |im| im.notifyActivity(.pointer);
+    if (monitor_motion.nestedAbsolute(input, event.pointer, event.x, event.y)) |point| {
+        input.layoutMotion(&event.pointer.base, point.x, point.y, event.time_msec);
+        return;
+    }
     var x: f64 = undefined;
     var y: f64 = undefined;
     input.cursor.absoluteToLayoutCoords(&event.pointer.base, event.x, event.y, &x, &y);
@@ -134,6 +149,14 @@ pub fn layoutMotion(input: *Input, device: ?*wlr.InputDevice, x: f64, y: f64, ti
 /// Synthetic absolute motion follows the same pan policy as physical motion.
 /// Coordinates are in the output layout, before the world camera transform.
 pub fn warpCursor(input: *Input, x: f64, y: f64, time_msec: u32) void {
+    warpCursorImpl(input, x, y, time_msec, false);
+}
+
+pub fn warpCursorRelative(input: *Input, dx: f64, dy: f64, time_msec: u32) void {
+    warpCursorImpl(input, input.cursor.x + dx, input.cursor.y + dy, time_msec, true);
+}
+
+fn warpCursorImpl(input: *Input, x: f64, y: f64, time_msec: u32, relative: bool) void {
     if (input.server.locker != null or input.server.polkit_dialog != null) return;
     if (input.server.idle) |im| im.notifyActivity(.pointer);
     if (input.cursor_mode == .passthrough and input.resize_session == null and
@@ -144,29 +167,34 @@ pub fn warpCursor(input: *Input, x: f64, y: f64, time_msec: u32) void {
     }
     const previous_x = input.cursor.x;
     const previous_y = input.cursor.y;
+    const dx = x - previous_x;
+    const dy = y - previous_y;
     if (input.cursor_mode != .pan) {
         const constrained = input.pointer_constraints.active != null;
-        const allowed = input.pointer_constraints.clientMotion(time_msec, x - previous_x, y - previous_y, x - previous_x, y - previous_y) orelse {
+        const allowed = input.pointer_constraints.clientMotion(time_msec, dx, dy, dx, dy) orelse {
             input.seat.pointerNotifyFrame();
             return;
         };
         if (constrained) {
             input.cursor.move(null, allowed.dx, allowed.dy);
         } else {
-            _ = input.cursor.warp(null, x, y);
+            const target = (if (relative) monitor_motion.relative(input, dx, dy) else null) orelse monitor_motion.Point{ .x = x, .y = y };
+            _ = input.cursor.warp(null, target.x, target.y);
         }
         input.processCursorMotion(time_msec);
         input.seat.pointerNotifyFrame();
         input.pointer_constraints.sync();
         return;
     }
-    _ = input.cursor.warp(null, x, y);
+    const target = if (relative) monitor_motion.relative(input, dx, dy) else null;
+    const point = target orelse monitor_motion.Point{ .x = x, .y = y };
+    _ = input.cursor.warp(null, point.x, point.y);
     if (input.pan_session) |*session| {
         if (!session.inhibited) {
-            const dx = input.cursor.x - previous_x;
-            const dy = input.cursor.y - previous_y;
+            const actual_dx = if (target != null) dx else input.cursor.x - previous_x;
+            const actual_dy = if (target != null) dy else input.cursor.y - previous_y;
             if (!beginMiddlePanAfterThreshold(session, input.cursor.x, input.cursor.y)) return;
-            applyPanCursorDelta(input, dx, dy);
+            applyPanCursorDelta(input, actual_dx, actual_dy);
         }
     }
 }

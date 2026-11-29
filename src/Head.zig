@@ -91,6 +91,9 @@ scene_target: *@import("scene_outputs.zig").SceneTarget = undefined,
 outputs: wl.list.Head(Output, .head_link) = undefined,
 /// How the display is split (`head/split.zig`); one monitor unless configured.
 split: @import("config").output_split.Split = @import("config").output_split.whole(),
+/// Logical span reserved for the group, and whether its views use different scales.
+split_width: ?i32 = null,
+mixed_scales: bool = false,
 listening: bool = false,
 /// server.heads
 link: wl.list.Link = undefined,
@@ -229,6 +232,7 @@ pub fn adopt(head: *Head, output: *Output) void {
 pub const isSplit = head_split.isSplit;
 pub const syncSplit = head_split.sync;
 pub const rebuildSplit = head_split.rebuild;
+pub const acceptsSplitState = head_split.acceptsState;
 
 pub fn isBuiltinPanel(head: *const Head) bool {
     return Output.isBuiltinPanel(std.mem.span(head.wlr_output.name));

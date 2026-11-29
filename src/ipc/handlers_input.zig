@@ -51,9 +51,7 @@ pub fn handleInputAction(
             return .{ .ok = .handled };
         },
         .move_cursor_relative => |p| {
-            const new_x = server.input.cursor.x + @as(f64, @floatFromInt(p.dx));
-            const new_y = server.input.cursor.y + @as(f64, @floatFromInt(p.dy));
-            server.input.warpCursor(new_x, new_y, VirtualInput.nowMs());
+            server.input.warpCursorRelative(@floatFromInt(p.dx), @floatFromInt(p.dy), VirtualInput.nowMs());
             return .{ .ok = .handled };
         },
         .pointer_button => |p| {

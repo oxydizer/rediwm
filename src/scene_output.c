@@ -232,8 +232,8 @@ static bool try_scanout(struct entry *e, struct rediwm_scene_output *out,
     // the black/background draw, even if it was the only visible entry.
     if (dst.x != 0 || dst.y != 0 || dst.width != v->width || dst.height != v->height) return false;
     if (pixman_region32_contains_rectangle(&e->opaque, &(pixman_box32_t){
-        v->logical.x, v->logical.y, v->logical.x + v->logical.width,
-        v->logical.y + v->logical.height}) != PIXMAN_REGION_IN) return false;
+        v->area.x, v->area.y, v->area.x + v->area.width,
+        v->area.y + v->area.height}) != PIXMAN_REGION_IN) return false;
     struct wlr_output_state pending;
     wlr_output_state_init(&pending);
     if (!wlr_output_state_copy(&pending, state)) { wlr_output_state_finish(&pending); return false; }
@@ -377,12 +377,17 @@ static void swap_entries(struct rediwm_output_renderer *r, struct view_frame *f)
 // Draws the software cursors of a proxy at its place in the target's buffer,
 // as wlroots draws an output's own, cut to the view so a cursor across an
 // inner edge is drawn once.
-static void render_view_cursors(struct wlr_render_pass *pass, const struct view_frame *f, const pixman_region32_t *draw) {
+static void render_view_cursors(struct wlr_render_pass *pass, const struct view_frame *f,
+        const pixman_region32_t *draw, bool mixed_scales) {
     struct wlr_output *output = f->out->output;
     const struct output_view *v = &f->v;
     struct wlr_output_cursor *cursor;
     wl_list_for_each(cursor, &output->cursors, link) {
         if (!cursor->enabled || !cursor->visible || output->hardware_cursor == cursor || !cursor->texture) continue;
+        // At mixed scales the same layout coordinate can map to a different
+        // panel row in a sibling. Draw only the cursor whose hotspot is here.
+        if (mixed_scales && (cursor->x < 0 || cursor->y < 0 ||
+                cursor->x >= v->area.width * v->scale || cursor->y >= v->area.height * v->scale)) continue;
         struct wlr_box box = {(int)cursor->x - cursor->hotspot_x + f->out->device_x,
             (int)cursor->y - cursor->hotspot_y + f->out->device_y, cursor->width, cursor->height};
         wlr_box_transform(&box, &box, wlr_output_transform_invert(v->transform), v->trans_width, v->trans_height);
@@ -521,14 +526,17 @@ bool rediwm_scene_target_build_state(struct rediwm_output_renderer *r,
         pixman_region32_intersect_rect(&draw, &target->pending_commit_damage, 0, 0, width, height);
     } else pixman_region32_init_rect(&draw, 0, 0, width, height);
     // Black wherever no view's opaque cover reaches, gaps between views included.
+    bool fractional_view = false, mixed_scales = false;
     for (size_t i = 0; i < count; i++) {
+        fractional_view |= floor(frames[i].v.scale) != frames[i].v.scale;
+        mixed_scales |= frames[i].v.scale != frames[0].v.scale;
         device_region(&frames[i].covered, &frames[i].v, false);
         pixman_region32_intersect_rect(&frames[i].covered, &frames[i].covered, frames[i].v.clip.x,
             frames[i].v.clip.y, frames[i].v.clip.width, frames[i].v.clip.height);
         pixman_region32_union(&covered, &covered, &frames[i].covered);
     }
     pixman_region32_subtract(&background, &draw, &covered);
-    if (floor(scale) != scale) {
+    if (fractional_view) {
         wlr_region_expand(&background, &background, 1);
         pixman_region32_intersect(&background, &background, &draw);
     }
@@ -558,7 +566,7 @@ bool rediwm_scene_target_build_state(struct rediwm_output_renderer *r,
         pixman_region32_t part;
         pixman_region32_init(&part);
         pixman_region32_intersect_rect(&part, &draw, f->v.clip.x, f->v.clip.y, f->v.clip.width, f->v.clip.height);
-        render_view_cursors(pass, f, &part);
+        render_view_cursors(pass, f, &part, mixed_scales);
         pixman_region32_fini(&part);
     }
     if (linear) rediwm_scene_pass_encode(pass, &damage, &veiled->encode);
