@@ -77,6 +77,7 @@ pub fn processAxis(
     source: wl.Pointer.AxisSource,
     relative_direction: wl.Pointer.AxisRelativeDirection,
 ) void {
+    if (delta != 0 or delta_discrete != 0) input.start_key = null;
     if (input.server.idle) |im| im.notifyActivity(.pointer);
     if (input.server.locker) |lock| {
         if (lock.client) |client| if (input.server.polkit_dialog == null) client.axis(time_msec, orientation, delta, delta_discrete, source, relative_direction);

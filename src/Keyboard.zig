@@ -94,6 +94,9 @@ fn createInternal(server: *Server, device: *wlr.InputDevice, synthetic: bool) !v
 
 fn handleKeymap(listener: *wl.Listener(*wlr.Keyboard), _: *wlr.Keyboard) void {
     const keyboard: *Keyboard = @fieldParentPtr("keymap", listener);
+    if (keyboard.server.input.start_key) |key| {
+        if (key.keyboard == keyboard) keyboard.server.input.start_key = null;
+    }
     @import("input/layouts.zig").changed(keyboard, true);
 }
 

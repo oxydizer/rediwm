@@ -163,6 +163,7 @@ cursor_name: ?[*:0]const u8 = "default",
 cursor_held: bool = false,
 cursor_serial: CursorSerial = .{},
 keyboards: wl.list.Head(Keyboard, .link) = undefined,
+start_key: ?struct { keyboard: *Keyboard, code: u32 } = null,
 pointers: wl.list.Head(Pointer, .link) = undefined,
 /// Monotonic live tokens keep Settings selection safe across allocator reuse.
 next_pointer_id: u64 = 1,
