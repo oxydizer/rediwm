@@ -199,7 +199,8 @@ pub fn xdgToplevelEvent(_: *xdg.Toplevel, event: xdg.Toplevel.Event, self: *Clie
             } else if (!self.configured) {
                 self.app.resize(960, @max(540, 214 + self.app.footerHeight()));
             }
-            self.xdg_toplevel.setMinSize(if (self.app.chooser != null) 600 else 360, 214 + self.app.footerHeight() + tbh);
+            const min_content_h = @max(214 + self.app.footerHeight(), @import("open_with.zig").minimumContentHeight());
+            self.xdg_toplevel.setMinSize(if (self.app.chooser != null) 600 else 360, min_content_h + tbh);
             self.app.invalidate();
         },
         .close => {

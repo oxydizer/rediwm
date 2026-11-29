@@ -8,6 +8,7 @@ pub const Editor = struct {
     anchor: usize = 0,
     select_all: bool = false,
     scroll: f64 = 0,
+    text_revision: usize = 0,
 
     pub fn deinit(self: *Editor, a: std.mem.Allocator) void {
         self.text.deinit(a);
@@ -41,6 +42,7 @@ pub const Editor = struct {
     }
     pub fn set(self: *Editor, a: std.mem.Allocator, value: []const u8) !void {
         try self.text.ensureTotalCapacity(a, value.len);
+        if (!std.mem.eql(u8, self.text.items, value)) self.text_revision +%= 1;
         self.text.clearRetainingCapacity();
         self.text.appendSliceAssumeCapacity(value);
         self.cursor = value.len;
@@ -85,6 +87,7 @@ pub const Editor = struct {
         const size = self.text.items.len - (sel[1] - sel[0]) + bytes.len;
         if (size > 16382) return error.TextTooLong;
         try self.text.ensureTotalCapacity(a, size);
+        if (!std.mem.eql(u8, self.text.items[sel[0]..sel[1]], bytes)) self.text_revision +%= 1;
         std.mem.copyForwards(u8, self.text.items[sel[0]..], self.text.items[sel[1]..]);
         self.text.shrinkRetainingCapacity(self.text.items.len - (sel[1] - sel[0]));
         try self.text.insertSlice(a, sel[0], bytes);
