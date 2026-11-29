@@ -4882,6 +4882,10 @@ msgstr "Закруглённый"
 msgid "Running"
 msgstr "Работает"
 
+#: src/rediterm/close_prompt.zig
+msgid "Running jobs will end."
+msgstr "Выполняющиеся задачи будут завершены."
+
 #: src/control_center/sections/display.zig
 msgid "SDR brightness"
 msgstr "Яркость SDR"

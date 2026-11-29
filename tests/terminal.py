@@ -14,12 +14,90 @@ import time
 
 from PIL import Image
 
+from dead_keys import Keyboard, compile_client
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from xwayland_support import wait_for
 
 CTRL, SHIFT, ENTER, KEY_C, KEY_V, SPACE = 29, 42, 28, 46, 47, 57
 KEY_T, KEY_W = 20, 17
+ESCAPE, TAB = 1, 15
 CURSOR_RGB = (252, 203, 150)
+
+KEY_PROBE = r"""
+import os
+from pathlib import Path
+import tty
+
+tty.setraw(0)
+os.write(1, b"\x1b]2;key probe ready\x07")
+for batch in range(3):
+    data = b""
+    while not data.endswith(b" "):
+        chunk = os.read(0, 256)
+        if not chunk:
+            raise SystemExit("PTY closed before the end of the key batch")
+        data += chunk
+    Path(f"keys-{batch}.bin").write_bytes(data)
+"""
+
+SELECTION_PROBE = r"""
+import os
+from pathlib import Path
+import tty
+
+tty.setraw(0)
+for i in range(100):
+    os.write(1, f"HISTORY_{i:03}\r\n".encode())
+os.write(1, b"\x1b[2J\x1b[H\x1b[48;2;38;154;94mone\x1b[0m "
+            b"\x1b[48;2;211;81;112mtwo\x1b[0m \x1b[48;2;93;130;201mt\x1b[0mhree"
+            b"\x1b]2;selection probe ready\x07")
+with Path("selection-paste.bin").open("wb", buffering=0) as output:
+    while data := os.read(0, 4096):
+        if data == b"\t":
+            os.write(1, b"\x1b[?1000h\x1b[?1006h\x1b]2;mouse reporting ready\x07")
+        else:
+            output.write(data)
+"""
+
+
+LINK_PROBE = r"""
+import os
+import tty
+
+tty.setraw(0)
+os.write(1, b"\x1b]8;;https://example.test/history\x07History site\x1b]8;;\x07\r\n")
+for i in range(240):
+    os.write(1, f"history {i}\r\n".encode())
+os.write(1, b"\x1b[2J\x1b[Hhttps://example.test/printed\x1b]2;printed link ready\x07")
+os.read(0, 1)
+os.write(1, b"\x1b[2J\x1b[H\x1b]8;;https://example.test/osc\x07Labelled site"
+            b"\x1b]8;;\x07\x1b]2;OSC link ready\x07")
+os.read(0, 1)
+"""
+
+
+RESIZE_PROBE = r"""
+import os
+from pathlib import Path
+import tty
+
+tty.setraw(0)
+length = os.get_terminal_size().columns - 3
+os.write(1, b"A" * length + b"\x1b]2;resize probe ready\x07")
+Path("resize-length.txt").write_text(str(length))
+for step in range(3):
+    assert os.read(0, 1) == b" "
+    cols = os.get_terminal_size().columns
+    os.write(1, b"\x1b[6n")
+    reply = b""
+    while not reply.endswith(b"R"):
+        data = os.read(0, 16)
+        if not data:
+            raise SystemExit("PTY closed before the cursor report")
+        reply += data
+    Path(f"resize-{step}.bin").write_bytes(str(cols).encode() + b" " + reply)
+"""
+
 
 COLOR_PROBE = r"""
 import os
@@ -109,6 +187,223 @@ def check_caret(ipc, window_id, caret_shot, windows):
     assert end[0] < middle[0] < start[0] and start[1] < middle[1] < end[1], (start, middle, end)
 
 
+def check_key_encoding(ipc, tmp, work, launch, windows, title, chord):
+    # Read the exact bytes delivered by Wayland keys to a raw PTY.
+    app = launch("-e", sys.executable, "-c", KEY_PROBE)
+    ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+    title("key probe ready")
+    ipc.focus_window(windows()[0]["id"])
+
+    def expect_keys(batch, expected):
+        path = work / f"keys-{batch}.bin"
+        received = wait_for(lambda: path.exists() and path.read_bytes(),
+                            f"key probe received no input for batch {batch}")
+        assert received == expected + b" ", (received, expected)
+
+    for key in (23, 50, 36, 26, 53, 14):  # I, M, J, [, /, Backspace
+        chord(CTRL, key)
+    for key in (72, 80, 75, 77, 71, 79, 83):  # keypad 8, 2, 4, 6, 7, 1, .
+        ipc.key_down_up(key)
+    ipc.key_down_up(69)  # NumLock
+    ipc.key_down_up(72)
+    ipc.key_down_up(69)
+    ipc.key_down_up(SPACE)
+    expect_keys(0, b"\t\r\n\x1b\x1f\x1b\x7f\x1b[A\x1b[B\x1b[D\x1b[C\x1b[H\x1b[F\x1b[3~8")
+
+    compile_client(tmp)
+    # IPC injection uses a fixed US keymap. Use the virtual-keyboard protocol
+    # to send a Russian group alongside Dvorak, then with no Latin group.
+    for batch, layout, variant, ctrl_keys, expected in (
+        (1, "ru,us", ",dvorak", (23,), b"\x03"),  # Dvorak C is on the US I key.
+        (2, "ru", "", (KEY_C, 26), b"\x03\x1b"),
+    ):
+        keyboard = Keyboard(tmp, layout, variant)
+        try:
+            keyboard.press(KEY_C)
+            keyboard.send("mods 4 0 0 0")  # XKB's Control modifier
+            for key in ctrl_keys:
+                keyboard.press(key)
+            keyboard.send("mods 0 0 0 0")
+            keyboard.press(SPACE)
+            expect_keys(batch, "с".encode() + expected)
+        finally:
+            keyboard.close()
+    assert app.wait(timeout=5) == 0
+
+
+def check_reflow(ipc, work, launch, windows, title):
+    app = launch("-e", sys.executable, "-c", RESIZE_PROBE)
+    ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+    title("resize probe ready")
+    wid = windows()[0]["id"]
+    ipc.focus_window(wid)
+    ipc.wait_for("window_geometry_settled", window_id=wid)
+    start = ipc.get_window_debug(wid)["client_box"]
+
+    def resize(width):
+        ipc.action("set_window_size", {"id": wid, "width": width, "height": start["height"]})
+        wait_for(lambda: ipc.get_window_debug(wid)["client_box"]["width"] == width, "terminal did not resize")
+        ipc.wait_for("window_geometry_settled", window_id=wid)
+
+    length_path = work / "resize-length.txt"
+    length = int(wait_for(lambda: length_path.exists() and length_path.read_text(), "no resize probe length"))
+    widths = []
+    for step, width in enumerate((start["width"], start["width"] // 2, start["width"])):
+        if step:
+            resize(width)
+        ipc.key_down_up(SPACE)
+        path = work / f"resize-{step}.bin"
+        data = wait_for(lambda: path.exists() and path.read_bytes(), "no resize probe cursor report")
+        size, reply = data.split(b" ", 1)
+        cols = int(size)
+        widths.append(cols)
+        row, col = divmod(length, cols)
+        if col == 0:
+            row, col = row - 1, cols
+        else:
+            col += 1
+        assert reply == f"\x1b[{row + 1};{col}R".encode(), (length, cols, reply)
+    assert widths[1] < length < widths[0] == widths[2], widths
+    assert app.wait(timeout=5) == 0
+
+
+def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
+    if not (shutil.which("wl-copy") and shutil.which("wl-paste")):
+        return
+    app = launch("-e", sys.executable, "-c", SELECTION_PROBE)
+    sources = []
+    try:
+        ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+        title("selection probe ready")
+        wid = windows()[0]["id"]
+        ipc.focus_window(wid)
+        ipc.wait_for("window_geometry_settled", window_id=wid)
+        ipc.wait_for_frame()
+        shot = tmp / "selection.png"
+        ipc.screenshot(path=str(shot))
+        swatches = [(38, 154, 94), (211, 81, 112), (93, 130, 201)]
+        client = ipc.get_window_debug(wid)["client_box"]
+        with Image.open(shot) as image:
+            pixels = image.convert("RGB").load()
+            scale = image.width / ipc.get_outputs()[0]["logical_width"]
+            left, top = round(client["x"] * scale), round(client["y"] * scale)
+            right = round((client["x"] + client["width"]) * scale)
+            # Use the colour swatches to hit glyphs without depending on the font.
+            bounds = {color: [right, image.height, -1, -1] for color in swatches}
+            for y in range(top, min(top + round(90 * scale), image.height)):
+                for x in range(left, right):
+                    if (pixel := pixels[x, y]) in bounds:
+                        box = bounds[pixel]
+                        box[:] = [min(x, box[0]), min(y, box[1]), max(x, box[2]), max(y, box[3])]
+        assert all(box[2] >= 0 for box in bounds.values()), bounds
+        one, two, three = [(round((x1 + x2) / (2 * scale)), round((y1 + y2) / (2 * scale)))
+                           for x1, y1, x2, y2 in bounds.values()]
+
+        def read_selection(primary):
+            args = ["wl-paste", "--no-newline"] + (["--primary"] if primary else [])
+            return subprocess.run(args, env=env, capture_output=True, timeout=3).stdout
+
+        def own_selection(text, primary=False):
+            args = ["wl-copy", "--foreground"] + (["--primary"] if primary else []) + [text]
+            sources.append(subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            wait_for(lambda: read_selection(primary) == text.encode(), "wl-copy did not take selection ownership")
+
+        own_selection("ordinary clipboard")
+        for _ in range(2):
+            ipc.click_at(*two)
+        wait_for(lambda: read_selection(True) == b"two", "double click did not publish the word")
+        assert read_selection(False) == b"ordinary clipboard"
+        log = work / "selection-paste.bin"
+
+        def pasted():
+            return log.read_bytes() if log.exists() else b""
+
+        ipc.click_at(*two, button=0x112)
+        wait_for(lambda: pasted() == b"two", "middle click did not paste the selected word")
+
+        for _ in range(3):
+            ipc.click_at(*two)
+        wait_for(lambda: read_selection(True) == b"one two three", "triple click did not select the line")
+
+        for _ in range(2):
+            ipc.click_at(*one)
+        ipc.key(SHIFT, True)
+        ipc.click_at(*three)
+        ipc.key(SHIFT, False)
+        wait_for(lambda: read_selection(True) == b"one two", "Shift+click did not extend the selection")
+
+        ipc.move_cursor(*two)
+        ipc.pointer_button(0x110, True)
+        ipc.move_cursor(two[0], client["y"] - 20)
+        time.sleep(0.25)
+        ipc.pointer_button(0x110, False)
+        wait_for(lambda: b"HISTORY_" in read_selection(True), "selection drag did not scroll past the grid edge")
+
+        own_selection("other client", primary=True)
+        ipc.click_at(*two, button=0x112)
+        wait_for(lambda: pasted() == b"twoother client", "middle click did not paste another client's selection")
+
+        ipc.key_down_up(15)  # Tab enables xterm mouse reporting in the probe.
+        title("mouse reporting ready")
+        ipc.click_at(*two, button=0x112)
+        wait_for(lambda: b"\x1b[<1;" in pasted(), "middle click did not reach the mouse-aware program")
+        ipc.key(SHIFT, True)
+        ipc.click_at(*two, button=0x112)
+        ipc.key(SHIFT, False)
+        wait_for(lambda: pasted().endswith(b"other client"), "Shift+middle click did not override mouse reporting")
+    finally:
+        for source in sources:
+            if source.poll() is None:
+                stop_process(source)
+        stop_process(app)
+
+
+def check_links_and_scrollbar(ipc, work, launch, windows, title):
+    opener = work / "xdg-open"
+    opener.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> opened-links.txt\n")
+    opener.chmod(0o700)
+    app = launch("-e", sys.executable, "-c", LINK_PROBE,
+                 extra_env={"PATH": str(work) + os.pathsep + os.environ.get("PATH", os.defpath)})
+    try:
+        ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+        title("printed link ready")
+        wid = windows()[0]["id"]
+        ipc.focus_window(wid)
+        ipc.wait_for("window_geometry_settled", window_id=wid)
+        box = ipc.get_window_debug(wid)["client_box"]
+        point = box["x"] + 22, box["y"] + 15
+        log = work / "opened-links.txt"
+
+        def opened():
+            return log.read_text().splitlines() if log.exists() else []
+
+        def open_link(*expected):
+            ipc.key(CTRL, True)
+            ipc.click_at(*point)
+            ipc.key(CTRL, False)
+            wait_for(lambda: opened() == list(expected),
+                     lambda: f"expected links {expected!r}, opened {opened()!r}")
+
+        ipc.click_at(*point)
+        assert not opened(), opened()
+        first = "https://example.test/printed"
+        open_link(first)
+        ipc.key_down_up(SPACE)
+        title("OSC link ready")
+        second = "https://example.test/osc"
+        open_link(first, second)
+
+        # The thumb starts at the live end. Drag it to the oldest history row.
+        gutter = box["x"] + box["width"] - 12
+        ipc.drag(gutter, box["y"] + box["height"] - 28, gutter, box["y"] - 24)
+        open_link(first, second, "https://example.test/history")
+        ipc.key_down_up(SPACE)
+        assert app.wait(timeout=5) == 0
+    finally:
+        if app.poll() is None:
+            stop_process(app)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="rediwm-terminal-") as directory:
         tmp = Path(directory)
@@ -139,9 +434,9 @@ def main():
                 app_env.pop("REDIWM_THEME", None)
                 binary = os.environ.get("REDIWM_TEST_TERMINAL", str(ROOT / "zig-out/bin/rediwm-terminal"))
 
-                def launch(*args):
+                def launch(*args, extra_env=None):
                     app_log = (tmp / f"terminal-{len(apps)}.log").open("w")
-                    app = subprocess.Popen([binary, *args], env=app_env, cwd=work,
+                    app = subprocess.Popen([binary, *args], env=dict(app_env, **(extra_env or {})), cwd=work,
                                            stdout=app_log, stderr=app_log)
                     apps.append(app)
                     return app
@@ -303,31 +598,113 @@ def main():
                     assert colors.get(rgb, 0) > 100, (rgb, colors.get(rgb, 0))
 
                 check_caret(ipc, win["id"], tmp / "caret.png", windows)
+                # A lone -e command is active even without a process below it.
                 ipc.close_window(win["id"])
+                ipc.wait_for_frame()
+                ipc.key_down_up(ESCAPE)
+                title("after newline")
+                assert app.poll() is None
+                ipc.close_window(win["id"])
+                ipc.wait_for_frame()
+                ipc.key_down_up(TAB)
+                ipc.key_down_up(ENTER)
                 ipc.wait_for("window_closed", window_id=win["id"])
                 assert app.wait(timeout=5) == 0
 
-                # Closing the window hangs up every running shell.
                 app = launch()
                 ipc.wait_for("window_mapped", app_id="rediwm-terminal")
                 win = windows()[0]
                 ipc.focus_window(win["id"])
-                # An interactive shell at its prompt exits on SIGHUP without
-                # running a HUP trap, so the trapping script takes its place.
                 run("exec sh -c 'trap \"echo hup > hup.txt; exit 0\" HUP; echo ready > ready.txt; "
                     "while :; do sleep 1; done'")
                 wait_for(lambda: read("ready.txt") == "ready\n", "the shell did not start")
                 chord(CTRL, SHIFT, KEY_T)
                 wait_for(lambda: tab_widget("tab/2"), "the new tab shortcut did not open a shell")
+
+                # A busy background tab asks before closing. Cancel leaves the
+                # current tab usable and the target's job running.
+                click_tab_widget("tab/1/close")
+                ipc.wait_for_frame()
+                ipc.key_down_up(ESCAPE)
+                run("printf yes > tab-cancelled.txt")
+                wait_for(lambda: read("tab-cancelled.txt") == "yes", "tab close did not cancel")
+                assert tab_widget("tab/1") and read("hup.txt") is None
+
+                # The active tab is idle, so only the background job can
+                # account for the window confirmation. Repeated requests must
+                # leave both tabs open, and Enter defaults to Cancel.
+                ipc.close_window(win["id"])
+                ipc.close_window(win["id"])
+                ipc.wait_for_frame()
+                ipc.key_down_up(ENTER)
+                run("printf yes > window-cancelled.txt")
+                wait_for(lambda: read("window-cancelled.txt") == "yes", "window close did not cancel")
+                assert tab_widget("tab/1") and read("hup.txt") is None
+
                 run("exec sh -c 'trap \"echo hup > hup2.txt; exit 0\" HUP; echo ready > ready2.txt; "
                     "while :; do sleep 1; done'")
                 wait_for(lambda: read("ready2.txt") == "ready\n", "the second shell did not start")
+                chord(CTRL, SHIFT, KEY_W)
+                ipc.wait_for_frame()
+                assert read("hup2.txt") is None, "the close shortcut hung up the busy tab without confirmation"
+                ipc.key_down_up(TAB)
+                ipc.key_down_up(ENTER)
+                wait_for(lambda: tab_widget("tab/2") is None, "confirmed tab did not close")
+                assert read("hup2.txt") == "hup\n"
+                assert read("hup.txt") is None, "closing one tab hung up another tab"
+
+                ipc.close_window(win["id"])
+                ipc.wait_for_frame()
+                box = ipc.get_window_debug(win["id"])["client_box"]
+                ipc.click_at(box["x"] + box["width"] // 2 + 100, box["y"] + box["height"] // 2 + 19)
+                ipc.wait_for("window_closed", window_id=win["id"])
+                assert app.wait(timeout=5) == 0
+                assert read("hup.txt") == "hup\n", "the window confirmation did not hang up the shell"
+
+                app = launch()
+                ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+                win = windows()[0]
+                ipc.focus_window(win["id"])
+                run("printf ready > idle-shell.txt")
+                wait_for(lambda: read("idle-shell.txt") == "ready", "the idle shell did not start")
                 ipc.close_window(win["id"])
                 ipc.wait_for("window_closed", window_id=win["id"])
                 assert app.wait(timeout=5) == 0
-                assert read("hup.txt") == "hup\n", "the shell was not hung up"
-                assert read("hup2.txt") == "hup\n", "the second shell was not hung up"
-                print("RediTerm: tabs, shell, title, clipboard, -e, colors, caret glide and close passed")
+
+                app = launch()
+                ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+                win = windows()[0]
+                ipc.focus_window(win["id"])
+                run("printf '%s' \"$$\" > exec-pid.txt; exec sleep 60")
+
+                def replacement_pid():
+                    pid = read("exec-pid.txt")
+                    if pid:
+                        exe = Path(f"/proc/{pid}/exe")
+                        try:
+                            if Path(os.readlink(exe)).name == "sleep":
+                                return exe
+                        except FileNotFoundError:
+                            pass
+
+                exe = wait_for(replacement_pid, "sleep did not replace the original shell")
+                ipc.close_window(win["id"])
+                ipc.wait_for_frame()
+                ipc.key_down_up(ESCAPE)
+                assert exe.exists(), "closing sent SIGHUP to the exec replacement without confirmation"
+                ipc.close_window(win["id"])
+                ipc.wait_for_frame()
+                ipc.key_down_up(TAB)
+                ipc.key_down_up(ENTER)
+                ipc.wait_for("window_closed", window_id=win["id"])
+                assert app.wait(timeout=5) == 0
+                assert not exe.exists(), "confirmed close did not end the exec replacement"
+
+                check_primary_selection(ipc, tmp, work, launch, windows, title, app_env)
+                check_reflow(ipc, work, launch, windows, title)
+                check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
+                check_links_and_scrollbar(ipc, work, launch, windows, title)
+                print("RediTerm: tabs, shell, title, clipboard, -e, colors, caret glide, resize reflow, selection, links, scrollbar, close and key encoding passed")
         finally:
             for app in apps:
                 if app.poll() is None:

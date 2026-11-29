@@ -4879,6 +4879,10 @@ msgstr "Rund"
 msgid "Running"
 msgstr "Läuft"
 
+#: src/rediterm/close_prompt.zig
+msgid "Running jobs will end."
+msgstr "Laufende Prozesse werden beendet."
+
 #: src/control_center/sections/display.zig
 msgid "SDR brightness"
 msgstr "SDR-Helligkeit"

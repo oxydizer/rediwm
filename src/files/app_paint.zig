@@ -383,7 +383,11 @@ pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
     if (self.terminal.resize != null or self.overTerminalDivider(x, y)) return "row-resize";
     if (self.dialog == null and self.menu == null) {
         if (self.terminalHit(x, y) != null) return "pointer";
-        if (self.terminalHeight() > 0 and self.terminalBody().contains(x, y)) return "text";
+        if (self.terminalHeight() > 0 and self.terminalBody().contains(x, y)) {
+            const links = @import("terminal/links.zig");
+            var buffer: [links.buffer_size]u8 = undefined;
+            return if (@import("app_terminal.zig").terminalLink(self, x, y, &buffer) != null) "pointer" else "text";
+        }
     }
     if (self.sidebar_resize != null) return "col-resize";
     if (self.text_dragging) return "text";

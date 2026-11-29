@@ -17,6 +17,8 @@ pub fn module(b: *std.Build) *std.Build.Module {
     scanner.generate("zwp_text_input_manager_v1", 1);
     scanner.addSystemProtocol("unstable/text-input/text-input-unstable-v3.xml");
     scanner.generate("zwp_text_input_manager_v3", 1);
+    scanner.addSystemProtocol("unstable/primary-selection/primary-selection-unstable-v1.xml");
+    scanner.generate("zwp_primary_selection_device_manager_v1", 1);
     scanner.addSystemProtocol("staging/xdg-activation/xdg-activation-v1.xml");
     scanner.addSystemProtocol("staging/security-context/security-context-v1.xml");
     scanner.generate("wp_security_context_manager_v1", 1);

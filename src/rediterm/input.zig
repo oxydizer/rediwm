@@ -4,7 +4,16 @@ const controls = @import("controls.zig");
 const c = @import("c_gfx");
 const App = @import("app.zig").App;
 const model = @import("../files/terminal/model.zig");
+const links = @import("../files/terminal/links.zig");
+const history_bar = @import("../files/terminal/history_bar.zig");
+const scrollbar = @import("ui").widgets.scrollbar;
 const tc = model.c;
+const nowMs = @import("ui").key_repeat.nowMs;
+
+pub fn translateKeysym(self: *const App, state: *c.xkb_state, key: u32, sym: u32) u32 {
+    if (!self.ctrl) return sym;
+    return @import("../files/terminal/keymap.zig").controlSymbol(state, key, sym, self.shift);
+}
 
 fn isModifier(sym: u32) bool {
     return switch (sym) {
@@ -52,6 +61,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     // Modifier presses carry no input, and Ctrl+Shift must keep the
     // selection until the copy key arrives.
     if (isModifier(sym) or self.closing) return;
+    if (self.close_dialog.target != null) return self.close_dialog.key(self, sym);
     if (self.menu_open) {
         switch (sym) {
             c.XKB_KEY_Escape => controls.dismissMenu(self),
@@ -85,12 +95,13 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     } else {
         if (tab.selection != null) self.dirty = true;
         tab.selection = null;
+        self.selection_drag.cancel();
         tc.ft_key(session, sym, text.ptr, text.len, modifiers(self));
     }
 }
 
 pub fn keyRepeats(self: *App, sym: u32, _: []const u8) bool {
-    if (isModifier(sym) or self.menu_open or self.closing) return false;
+    if (isModifier(sym) or self.menu_open or self.closing or self.close_dialog.target != null) return false;
     const tab = self.inputTab() orelse return false;
     if (self.repeat_tab != tab.id) return false;
     const action = shortcut(self, sym) orelse return true;
@@ -110,13 +121,17 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.mouse_x = x;
     self.mouse_y = y;
     self.pointer_hover = true;
+    if (self.close_dialog.target != null) return self.close_dialog.motion(self);
     controls.motion(self, old_y);
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
-    if (self.selecting) {
-        if (tab.selection) |*selection| selection.end = self.pointAt(session, x, y);
+    if (self.scrollbar_drag.active) {
+        if (self.scrollbarGeometry(session)) |bar|
+            history_bar.setOffset(session, self.scrollbar_drag.offsetAt(bar, @floatCast(x), @floatCast(y)));
+    } else if (self.selection_drag.active) {
+        tab.selection = self.selection_drag.move(session, self.selectionGrid(), x, y, nowMs());
         self.dirty = true;
-    } else if (self.mouse_buttons != 0 or (!self.menu_open and y >= controls.inset(self) and reportsMouse(self, session))) {
+    } else if (self.mouse_buttons != 0 or (!self.menu_open and !self.overScrollbar() and y >= controls.inset(self) and reportsMouse(self, session))) {
         const p = self.pointAt(session, x, y);
         tc.ft_mouse(session, row(session, p), p.col, 0, false, modifiers(self));
     }
@@ -124,6 +139,10 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (self.closing) return;
+    if (self.close_dialog.target != null) {
+        if (button == 0x110) self.close_dialog.handleButton(self, pressed);
+        return;
+    }
     if (pressed and controls.press(self, button == 0x110)) return;
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
@@ -136,28 +155,55 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     const bit: u8 = if (mouse_button > 0) @as(u8, 1) << @intCast(mouse_button - 1) else 0;
     const p = self.pointAt(session, self.mouse_x, self.mouse_y);
     if (!pressed) {
+        if (button == 0x110 and self.scrollbar_drag.active) {
+            self.scrollbar_drag.end();
+            return;
+        }
         if (self.mouse_buttons & bit != 0) {
             tc.ft_mouse(session, row(session, p), p.col, mouse_button, false, modifiers(self));
             self.mouse_buttons &= ~bit;
-        } else if (button == 0x110 and self.selecting) {
-            self.selecting = false;
-            self.dirty = true;
+        } else if (button == 0x110 and self.selection_drag.active) {
+            self.selection_drag.finish();
+            self.primary_copy_requested = true;
         }
         return;
+    }
+    if (self.scrollbarGeometry(session)) |bar| {
+        const x: f32 = @floatCast(self.mouse_x);
+        const y: f32 = @floatCast(self.mouse_y);
+        if (bar.overTrack(x, y)) {
+            if (button == 0x110) if (scrollbar.press(bar, x, y, history_bar.offset(session))) |action| switch (action) {
+                .grab => self.scrollbar_drag.begin(bar, x, y, history_bar.offset(session)),
+                .page => |offset| history_bar.setOffset(session, offset),
+            };
+            return;
+        }
+    }
+    if (button == 0x110) {
+        var buffer: [links.buffer_size]u8 = undefined;
+        if (self.linkAt(&buffer)) |uri| {
+            self.openLink(uri);
+            return;
+        }
     }
     if (mouse_button != 0 and reportsMouse(self, session)) {
         tc.ft_mouse(session, row(session, p), p.col, mouse_button, true, modifiers(self));
         self.mouse_buttons |= bit;
-    } else if (button == 0x110) {
-        tab.selection = .{ .anchor = p, .end = p };
-        self.selecting = true;
-        self.dirty = true;
+    } else if (self.mouse_y >= controls.inset(self) and self.mouse_y < @as(f64, @floatFromInt(self.h))) {
+        if (button == 0x110) {
+            tab.selection = self.selection_drag.begin(session, tab.selection, p, self.mouse_x, self.mouse_y, self.shift, nowMs());
+            self.dirty = true;
+        } else if (button == 0x112) {
+            self.primary_paste_tab = tab.id;
+            self.primary_paste_requested = true;
+        }
     }
 }
 
 /// Releases buttons a program saw pressed; a selection being dragged stays.
 pub fn cancelDrag(self: *App) void {
-    self.selecting = false;
+    self.selection_drag.cancel();
+    self.scrollbar_drag.end();
     if (self.mouse_buttons != 0) if (self.current()) |tab| if (tab.session) |session| {
         const p = self.pointAt(session, self.mouse_x, self.mouse_y);
         for (0..3) |index| {
@@ -167,13 +213,23 @@ pub fn cancelDrag(self: *App) void {
     };
     self.mouse_buttons = 0;
     self.pointer_hover = false;
+    self.close_dialog.cancelPointer(self);
     controls.motion(self, self.mouse_y);
+}
+
+pub fn stepSelection(self: *App, now: i64) void {
+    const tab = self.inputTab() orelse return;
+    const session = tab.session orelse return;
+    if (self.selection_drag.step(session, self.selectionGrid(), self.mouse_x, self.mouse_y, now)) |selection| {
+        tab.selection = selection;
+        self.dirty = true;
+    }
 }
 
 /// Positive dy is down. History scrolls on the normal screen; full-screen
 /// programs get wheel buttons when they take the mouse, else arrow keys.
 pub fn handleAxis(self: *App, _: f64, dy: f64) void {
-    if (self.closing or controls.axis(self, dy)) return;
+    if (self.closing or self.close_dialog.target != null or controls.axis(self, dy)) return;
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
     self.wheel += dy;
@@ -181,7 +237,7 @@ pub fn handleAxis(self: *App, _: f64, dy: f64) void {
     if (lines == 0) return;
     self.wheel -= @as(f64, @floatFromInt(lines)) * @import("app.zig").wheel_step;
     const count: usize = @intCast(@min(@abs(lines), 16));
-    if (reportsMouse(self, session)) {
+    if (reportsMouse(self, session) and !self.overScrollbar()) {
         const p = self.pointAt(session, self.mouse_x, self.mouse_y);
         for (0..count) |_| tc.ft_mouse(session, row(session, p), p.col, if (lines < 0) 4 else 5, true, modifiers(self));
     } else if (tc.ft_alternate(session)) {

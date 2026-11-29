@@ -87,7 +87,7 @@ fn damageMenu(self: *App) void {
 }
 
 fn toggleMenu(self: *App, x: f64) void {
-    if (self.closing) return;
+    if (self.closing or self.close_dialog.target != null) return;
     if (self.menu_open) return dismissMenu(self);
     self.cancelDrag();
     self.repeat_tab = null;

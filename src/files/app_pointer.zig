@@ -343,7 +343,6 @@ pub fn cancelDrag(self: *App) void {
     self.audio_bar.drag.end();
     self.terminalCancelPointer();
     self.terminal.resize = null;
-    self.terminal.selecting = false;
     self.terminal.scroll_drag.end();
     if (self.dialog) |*dlg| {
         dlg.deletion.placement.grab = null;

@@ -4,6 +4,8 @@
 //! window host that runs an App. No compositor imports.
 pub const window_buffer = @import("window_buffer.zig");
 pub const window = @import("window.zig");
+pub const PrimarySelection = @import("window_clipboard.zig").PrimarySelection;
+pub const primary_selection_slots = @import("window_clipboard.zig").slots;
 pub const settings = @import("settings.zig");
 pub const settings_watch = @import("settings_watch.zig");
 

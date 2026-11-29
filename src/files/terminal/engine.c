@@ -1,6 +1,5 @@
 #define _GNU_SOURCE
-#include "engine.h"
-#include <vterm.h>
+#include "engine_internal.h"
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 #include <errno.h>
@@ -16,7 +15,6 @@
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
-#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,46 +38,10 @@ static inline void rediwm_child_close(int handle) { (void)handle; }
 #endif
 
 extern char **environ;
-enum { HISTORY_LINES=4096, HISTORY_BYTES=8*1024*1024, OUTPUT_BYTES=1024*1024,
-    READ_BUDGET=64*1024, GRID_MAX=512 };
-struct line { VTermScreenCell *cells; int cols; bool wrapped; };
+enum { READ_BUDGET=64*1024 };
 struct allocation {
     struct allocation *next, *previous;
     union { long double value; void *pointer; } alignment;
-};
-struct ft_terminal {
-    FT_Allocator allocator;
-    struct allocation *allocations;
-    jmp_buf allocation_failure;
-    VTerm *vt;
-    VTermScreen *screen;
-    VTermState *state;
-    int master, channel, process;
-    pid_t pid;
-    bool exited, eof, changed, cursor_visible, reverse, alternate;
-    int exit_status, rows, cols, mouse, cursor_shape;
-    VTermPos cursor;
-    struct line history[HISTORY_LINES];
-    int first, count, offset;
-    int64_t line;
-    size_t history_bytes;
-    char output[OUTPUT_BYTES];
-    size_t out_start, out_len;
-    struct ft_request request;
-    bool request_queued;
-    uint64_t serial;
-    struct ft_status status;
-    const char *error;
-    /* OSC 0/2 window title, assembled from fragments; only RediTerm shows it. */
-    char title[256], title_next[256];
-    size_t title_len;
-    /* Enough for an OSC 4 query containing all 256 palette indices. */
-    char color_query[1536];
-    size_t color_query_len;
-    VTermColor cursor_color;
-    /* View rows to repaint since ft_take_damage, or all of them. */
-    unsigned char dirty_rows[GRID_MAX];
-    bool dirty_all;
 };
 
 static void mark_all(FT *t) { t->dirty_all=true; t->changed=true; }
@@ -117,54 +79,18 @@ static int property(VTermProp prop, VTermValue *val, void *user) {
         if (frag.final) { memcpy(t->title,t->title_next,t->title_len); t->title[t->title_len]=0; }
         break;
     }
-    default: break; /* Icon names, OSC 7/8/52: no desktop side effects. */
+    default: break; /* Icon names and other properties have no desktop side effects. */
     }
     t->changed=true; return 1;
 }
-static void drop_oldest(FT *t) {
-    struct line *line=&t->history[t->first];
-    t->history_bytes-=(size_t)line->cols*sizeof *line->cells;
-    free(line->cells); *line=(struct line){0};
-    t->first=(t->first+1)%HISTORY_LINES; t->count--;
-}
-static int pushline(int cols, const VTermScreenCell *cells, void *user) {
-    FT *t=user;
-    size_t bytes=(size_t)cols*sizeof *cells;
-    if (bytes>HISTORY_BYTES) return 0;
-    VTermScreenCell *copy=malloc(bytes);
-    if (!copy) return 0; /* Output continues; old history remains valid. */
-    memcpy(copy,cells,bytes);
-    for (int col=0;col<cols;col++) copy[col].attrs.reverse^=t->reverse;
-    while (t->count==HISTORY_LINES || t->history_bytes+bytes>HISTORY_BYTES) drop_oldest(t);
-    const VTermLineInfo *next=t->rows>1 ? vterm_state_get_lineinfo(t->state,1) : NULL;
-    t->history[(t->first+t->count)%HISTORY_LINES]=(struct line){copy,cols,next && next->continuation};
-    t->count++; t->history_bytes+=bytes;
-    t->line++;
-    if (t->offset) { t->offset=t->offset<t->count ? t->offset+1 : t->count; t->dirty_all=true; }
-    t->changed=true; return 1;
-}
-static int popline(int cols, VTermScreenCell *cells, void *user) {
-    FT *t=user;
-    if (!t->count) return 0;
-    struct line *line=&t->history[(t->first+t->count-1)%HISTORY_LINES];
-    memset(cells,0,(size_t)cols*sizeof *cells);
-    VTermColor fg,bg;
-    vterm_state_get_default_colors(t->state,&fg,&bg);
-    for (int col=0;col<cols;col++) { cells[col].width=1; cells[col].fg=fg; cells[col].bg=bg; }
-    memcpy(cells,line->cells,(size_t)(cols<line->cols ? cols : line->cols)*sizeof *cells);
-    for (int col=0;col<cols;col++) cells[col].attrs.reverse^=t->reverse;
-    t->history_bytes-=(size_t)line->cols*sizeof *line->cells;
-    free(line->cells); *line=(struct line){0}; t->count--;
-    t->line--;
-    if (t->offset>t->count) t->offset=t->count;
-    mark_all(t); return 1;
-}
 static int clear_history(void *user) {
-    FT *t=user; while(t->count) drop_oldest(t); t->offset=0; mark_all(t); return 1;
+    FT *t=user;
+    ft_screen_clear_history(t);
+    mark_all(t);
+    return 1;
 }
 static const VTermScreenCallbacks callbacks={
-    .damage=damage, .movecursor=cursor, .settermprop=property,
-    .sb_pushline=pushline, .sb_popline=popline, .sb_clear=clear_history,
+    .damage=damage, .movecursor=cursor, .settermprop=property, .sb_clear=clear_history,
 };
 static void *system_alloc(void *owner, size_t bytes) { (void)owner; return malloc(bytes); }
 static void system_free(void *owner, void *pointer) { (void)owner; free(pointer); }
@@ -194,6 +120,7 @@ static void allocation_failed(FT *t) {
      * through its own object graph. Our allocation ledger owns every block. */
     while (t->allocations) terminal_free(t->allocations+1,t);
     t->vt=NULL; t->state=NULL; t->screen=NULL;
+    t->history=(struct ft_history){0}; t->offset=0;
     t->error="Terminal ran out of memory"; mark_all(t);
     ft_close(t,true);
 }
@@ -231,7 +158,8 @@ static void color_reply(FT *t, int command, int index, VTermColor color) {
     if (len>0 && (size_t)len<sizeof reply) (void)enqueue(t,reply,(size_t)len);
 }
 
-static int osc_color(int command, VTermStringFragment fragment, void *user) {
+static int osc_fallback(int command, VTermStringFragment fragment, void *user) {
+    if (command==8) return ft_osc_link(user,fragment);
     if (command!=4 && (command<10 || command>12)) return 0;
     FT *t=user;
     if (fragment.initial) t->color_query_len=0;
@@ -264,7 +192,7 @@ static int osc_color(int command, VTermStringFragment fragment, void *user) {
     }
     return 1;
 }
-static const VTermStateFallbacks fallbacks={.osc=osc_color};
+static const VTermStateFallbacks fallbacks={.osc=osc_fallback};
 
 FT *ft_new(int rows, int cols) {
     return ft_new_alloc(rows,cols,NULL);
@@ -288,9 +216,7 @@ FT *ft_new_alloc(int rows, int cols, const FT_Allocator *allocator) {
     vterm_screen_set_callbacks(t->screen,&callbacks,t);
     vterm_screen_set_unrecognised_fallbacks(t->screen,&fallbacks,t);
     vterm_screen_enable_altscreen(t->screen,1);
-    /* Physical rows remain stable in history. Screen/history resize clips and
-     * pads, never silently reflows selections or joins unrelated commands. */
-    vterm_screen_enable_reflow(t->screen,false);
+    ft_screen_enable_reflow(t->screen);
     /* One rect per row, so a status line and the prompt stay apart. */
     vterm_screen_set_damage_merge(t->screen,VTERM_DAMAGE_ROW);
     vterm_screen_reset(t->screen,1);
@@ -348,6 +274,11 @@ int ft_start(FT *t, const char *helper, const char *plugin, const char *director
     if (!valid_shell(shell)) {
         if (!getpwuid_r(getuid(),&account,account_buf,sizeof account_buf,&found) && found && valid_shell(found->pw_shell)) shell=found->pw_shell;
         else shell="/bin/sh";
+    }
+    struct stat st;
+    if (!stat(shell,&st)) {
+        t->shell_device=st.st_dev;
+        t->shell_inode=st.st_ino;
     }
     char *const args[]={(char *)helper,scope ? "1" : "0",(char *)directory,(char *)shell,(char *)plugin,NULL};
     return spawn(t,helper,args);
@@ -500,6 +431,12 @@ bool ft_active(const FT *t) {
     closedir(proc);
     return active;
 }
+int ft_leader_pid(const FT *t) { return t->pid; }
+bool ft_matches_shell(const FT *t, const char *executable) {
+    struct stat st;
+    return t->shell_inode && !stat(executable,&st) &&
+        st.st_dev==t->shell_device && st.st_ino==t->shell_inode;
+}
 bool ft_exited(const FT *t) { return t->exited; }
 int ft_exit_status(const FT *t) { return t->exit_status; }
 const char *ft_error(const FT *t) { return t->error; }
@@ -518,9 +455,9 @@ void ft_free(FT *t) {
     if (t->master>=0) close(t->master);
     if (t->channel>=0) close(t->channel);
     if (t->process>=0) rediwm_child_close(t->process);
-    while(t->count) drop_oldest(t);
     if (t->vt) vterm_free(t->vt);
     while (t->allocations) terminal_free(t->allocations+1,t);
+    ft_free_links(t);
     t->allocator.free(t->allocator.owner,t);
 }
 int ft_follow(FT *t, const char *directory) {
@@ -546,18 +483,13 @@ bool ft_cell(FT *t, int row, int col, FT_Cell *cell) {
 int64_t ft_line(const FT *t) { return t->line; }
 bool ft_cell_at(FT *t, int64_t line_number, int col, FT_Cell *cell) {
     if (!t->vt) return false;
-    if (line_number<t->line-t->count || line_number>=t->line+t->rows || col<0 || col>=t->cols) return false;
+    int count=t->history.count;
+    if (line_number<t->line-count || line_number>=t->line+t->rows || col<0 || col>=t->cols) return false;
     VTermScreenCell source={0};
-    int pos=t->count+(int)(line_number-t->line);
-    if (pos<t->count) {
-        const struct line *line=&t->history[(t->first+pos)%HISTORY_LINES];
-        if (col<line->cols) source=line->cells[col];
-        else {
-            source.width=1;
-            vterm_state_get_default_colors(t->state,&source.fg,&source.bg);
-        }
-        source.attrs.reverse^=t->reverse;
-    } else if (!vterm_screen_get_cell(t->screen,(VTermPos){pos-t->count,col},&source)) return false;
+    int pos=count+(int)(line_number-t->line);
+    if (pos<count) {
+        if (!ft_screen_history_cell(t,pos,col,&source)) return false;
+    } else if (!vterm_screen_get_cell(t->screen,(VTermPos){pos-count,col},&source)) return false;
     memset(cell,0,sizeof *cell);
     memcpy(cell->chars,source.chars,sizeof cell->chars);
     cell->width=source.width;
@@ -580,49 +512,78 @@ bool ft_wrapped(FT *t, int row) {
 }
 bool ft_wrapped_at(FT *t, int64_t line_number) {
     if (!t->vt) return false;
-    if (line_number<t->line-t->count || line_number>=t->line+t->rows) return false;
-    int pos=t->count+(int)(line_number-t->line);
-    if (pos<t->count) return t->history[(t->first+pos)%HISTORY_LINES].wrapped;
-    int next=pos-t->count+1;
-    const VTermLineInfo *info=next<t->rows ? vterm_state_get_lineinfo(t->state,next) : NULL;
+    int count=t->history.count;
+    if (line_number<t->line-count || line_number>=t->line+t->rows) return false;
+    int next=count+(int)(line_number-t->line)+1;
+    if (next<count) return ft_screen_history_continuation(t,next);
+    const VTermLineInfo *info=next-count<t->rows ? vterm_state_get_lineinfo(t->state,next-count) : NULL;
     return info && info->continuation;
 }
-int ft_history(const FT *t) { return t->count; }
-size_t ft_history_bytes(const FT *t) { return t->history_bytes; }
+int ft_history(const FT *t) { return t->history.count; }
 int ft_offset(const FT *t) { return t->offset; }
 void ft_scroll(FT *t, int lines) {
     if (t->alternate) return;
     int offset=t->offset+lines;
     if (offset<0) offset=0;
-    if (offset>t->count) offset=t->count;
+    if (offset>t->history.count) offset=t->history.count;
     if (offset!=t->offset) { t->offset=offset; mark_all(t); }
 }
+static int control_byte(uint32_t ch) {
+    if ((ch>='a' && ch<='z') || (ch>='A' && ch<='Z')) return ch&0x1f;
+    switch (ch) {
+    case ' ': case '@': return 0;
+    case '[': return 0x1b;
+    case '\\': return 0x1c;
+    case ']': return 0x1d;
+    case '^': return 0x1e;
+    case '/': case '_': return 0x1f;
+    case '?': return 0x7f;
+    default: return -1;
+    }
+}
+
 void ft_key(FT *t, uint32_t sym, const char *text, size_t len, int modifiers) {
     if (!t->vt) return;
     if (t->offset) { t->offset=0; mark_all(t); }
+    uint32_t ch=0;
+    if (modifiers&(VTERM_MOD_CTRL|VTERM_MOD_ALT)) ch=xkb_keysym_to_utf32(sym);
+    if (modifiers&VTERM_MOD_CTRL) {
+        if (sym==XKB_KEY_BackSpace) {
+            /* Readline binds Meta-Backspace to backward-kill-word. */
+            (void)enqueue(t,"\x1b\x7f",2);
+            return;
+        }
+        int byte=control_byte(ch);
+        if (byte>=0) {
+            /* Send legacy C0 and DEL bytes where libvterm can use CSI u. */
+            char bytes[]={0x1b,(char)byte};
+            bool alt=modifiers&VTERM_MOD_ALT;
+            (void)enqueue(t,bytes+!alt,alt ? 2 : 1);
+            return;
+        }
+    }
     VTermKey key=VTERM_KEY_NONE;
     switch (sym) {
     case XKB_KEY_Return: case XKB_KEY_KP_Enter: key=VTERM_KEY_ENTER; break;
     case XKB_KEY_Tab: case XKB_KEY_ISO_Left_Tab: key=VTERM_KEY_TAB; break;
     case XKB_KEY_BackSpace: key=VTERM_KEY_BACKSPACE; break;
     case XKB_KEY_Escape: key=VTERM_KEY_ESCAPE; break;
-    case XKB_KEY_Up: key=VTERM_KEY_UP; break;
-    case XKB_KEY_Down: key=VTERM_KEY_DOWN; break;
-    case XKB_KEY_Left: key=VTERM_KEY_LEFT; break;
-    case XKB_KEY_Right: key=VTERM_KEY_RIGHT; break;
-    case XKB_KEY_Insert: key=VTERM_KEY_INS; break;
-    case XKB_KEY_Delete: key=VTERM_KEY_DEL; break;
-    case XKB_KEY_Home: key=VTERM_KEY_HOME; break;
-    case XKB_KEY_End: key=VTERM_KEY_END; break;
-    case XKB_KEY_Page_Up: key=VTERM_KEY_PAGEUP; break;
-    case XKB_KEY_Page_Down: key=VTERM_KEY_PAGEDOWN; break;
+    case XKB_KEY_Up: case XKB_KEY_KP_Up: key=VTERM_KEY_UP; break;
+    case XKB_KEY_Down: case XKB_KEY_KP_Down: key=VTERM_KEY_DOWN; break;
+    case XKB_KEY_Left: case XKB_KEY_KP_Left: key=VTERM_KEY_LEFT; break;
+    case XKB_KEY_Right: case XKB_KEY_KP_Right: key=VTERM_KEY_RIGHT; break;
+    case XKB_KEY_Insert: case XKB_KEY_KP_Insert: key=VTERM_KEY_INS; break;
+    case XKB_KEY_Delete: case XKB_KEY_KP_Delete: key=VTERM_KEY_DEL; break;
+    case XKB_KEY_Home: case XKB_KEY_KP_Home: key=VTERM_KEY_HOME; break;
+    case XKB_KEY_End: case XKB_KEY_KP_End: key=VTERM_KEY_END; break;
+    case XKB_KEY_Page_Up: case XKB_KEY_KP_Page_Up: key=VTERM_KEY_PAGEUP; break;
+    case XKB_KEY_Page_Down: case XKB_KEY_KP_Page_Down: key=VTERM_KEY_PAGEDOWN; break;
     default:
         if (sym>=XKB_KEY_F1 && sym<=XKB_KEY_F35) key=VTERM_KEY_FUNCTION(sym-XKB_KEY_F1+1);
         break;
     }
     if (key!=VTERM_KEY_NONE) vterm_keyboard_key(t->vt,key,modifiers);
     else if (modifiers&(VTERM_MOD_CTRL|VTERM_MOD_ALT)) {
-        uint32_t ch=xkb_keysym_to_utf32(sym);
         if (ch) vterm_keyboard_unichar(t->vt,ch,modifiers);
     } else {
         /* XKB/compose and IME commits are valid UTF-8. Decode with an explicit

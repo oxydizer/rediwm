@@ -56,11 +56,41 @@ test "terminal encodes controls, application cursors, bracketed paste and mouse 
     const t = tc.ft_new(4, 20) orelse return error.OutOfMemory;
     defer tc.ft_free(t);
     var bytes: [128]u8 = undefined;
-    tc.ft_key(t, c.XKB_KEY_c, "\x03", 1, 4);
-    try std.testing.expectEqualStrings("\x03", bytes[0..tc.ft_take_output(t, &bytes, bytes.len)]);
+    const ctrl = 4;
+    const alt = 2;
+    const shift = 1;
+    const keys = [_]struct { sym: u32, modifiers: c_int, expected: []const u8 }{
+        .{ .sym = c.XKB_KEY_c, .modifiers = ctrl, .expected = "\x03" },
+        .{ .sym = c.XKB_KEY_C, .modifiers = ctrl | shift, .expected = "\x03" },
+        .{ .sym = c.XKB_KEY_i, .modifiers = ctrl, .expected = "\t" },
+        .{ .sym = c.XKB_KEY_j, .modifiers = ctrl, .expected = "\n" },
+        .{ .sym = c.XKB_KEY_m, .modifiers = ctrl, .expected = "\r" },
+        .{ .sym = c.XKB_KEY_bracketleft, .modifiers = ctrl, .expected = "\x1b" },
+        .{ .sym = c.XKB_KEY_slash, .modifiers = ctrl, .expected = "\x1f" },
+        .{ .sym = c.XKB_KEY_slash, .modifiers = ctrl | alt, .expected = "\x1b\x1f" },
+        .{ .sym = c.XKB_KEY_space, .modifiers = ctrl, .expected = "\x00" },
+        .{ .sym = c.XKB_KEY_BackSpace, .modifiers = ctrl, .expected = "\x1b\x7f" },
+        .{ .sym = c.XKB_KEY_BackSpace, .modifiers = 0, .expected = "\x7f" },
+        .{ .sym = c.XKB_KEY_KP_Up, .modifiers = 0, .expected = "\x1b[A" },
+        .{ .sym = c.XKB_KEY_KP_Down, .modifiers = 0, .expected = "\x1b[B" },
+        .{ .sym = c.XKB_KEY_KP_Right, .modifiers = 0, .expected = "\x1b[C" },
+        .{ .sym = c.XKB_KEY_KP_Left, .modifiers = ctrl, .expected = "\x1b[1;5D" },
+        .{ .sym = c.XKB_KEY_KP_Home, .modifiers = 0, .expected = "\x1b[H" },
+        .{ .sym = c.XKB_KEY_KP_End, .modifiers = 0, .expected = "\x1b[F" },
+        .{ .sym = c.XKB_KEY_KP_Insert, .modifiers = 0, .expected = "\x1b[2~" },
+        .{ .sym = c.XKB_KEY_KP_Delete, .modifiers = 0, .expected = "\x1b[3~" },
+        .{ .sym = c.XKB_KEY_KP_Page_Up, .modifiers = 0, .expected = "\x1b[5~" },
+        .{ .sym = c.XKB_KEY_KP_Page_Down, .modifiers = 0, .expected = "\x1b[6~" },
+    };
+    for (keys) |key| {
+        tc.ft_key(t, key.sym, "", 0, key.modifiers);
+        try std.testing.expectEqualStrings(key.expected, bytes[0..tc.ft_take_output(t, &bytes, bytes.len)]);
+    }
     feed(t, "\x1b[?1h");
     tc.ft_key(t, c.XKB_KEY_Up, "", 0, 0);
-    try std.testing.expectEqualStrings("\x1bOA", bytes[0..tc.ft_take_output(t, &bytes, bytes.len)]);
+    tc.ft_key(t, c.XKB_KEY_KP_Up, "", 0, 0);
+    tc.ft_key(t, c.XKB_KEY_KP_8, "8", 1, 0);
+    try std.testing.expectEqualStrings("\x1bOA\x1bOA8", bytes[0..tc.ft_take_output(t, &bytes, bytes.len)]);
     feed(t, "\x1b[?2004h");
     try std.testing.expect(tc.ft_paste(t, "hi\n\x1btext", 8));
     try std.testing.expectEqualStrings("\x1b[200~hi\rtext\x1b[201~", bytes[0..tc.ft_take_output(t, &bytes, bytes.len)]);
@@ -161,4 +191,10 @@ test "libvterm allocation failures release partial construction and fail resize 
         if (reached_success) break;
     }
     try std.testing.expect(reached_success);
+}
+
+test {
+    _ = @import("reflow_tests.zig");
+    _ = @import("selection_tests.zig");
+    _ = @import("link_tests.zig");
 }

@@ -31,10 +31,15 @@ class Status(C.Structure):
 def build_engine(tmp):
     vterm = ROOT / 'zig-pkg' / VTERM_HASH
     out = tmp / 'engine.so'
+    terminal = ROOT / 'src/files/terminal'
+    state = tmp / 'state.c'
+    for name in ('state', 'screen'):
+        subprocess.run(['patch', '-s', '-F', '0', '-o', str(tmp / (name + '.c')), '-i',
+                        str(terminal / (name + '.patch')), str(vterm / 'src' / (name + '.c'))], check=True)
     subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-std=c99',
-                    '-I' + str(vterm / 'include'), '-I' + str(vterm / 'src'),
-                    str(ROOT / 'src/files/terminal/engine.c'),
-                    *[str(p) for p in sorted((vterm / 'src').glob('*.c'))],
+                    '-I' + str(tmp), '-I' + str(vterm / 'include'), '-I' + str(vterm / 'src'),
+                    str(terminal / 'engine.c'), str(terminal / 'links.c'), str(terminal / 'screen_reflow.c'), str(state),
+                    *[str(p) for p in sorted((vterm / 'src').glob('*.c')) if p.name not in ('screen.c', 'state.c')],
                     '-lxkbcommon', '-lutil', '-o', str(out)], check=True)
     lib = C.CDLL(str(out))
     signatures = {
@@ -284,6 +289,10 @@ def ui_tests(tmp, home, env):
     external = tmp / 'external-terminal'
     external.write_text('#!/bin/sh\npwd > "$HOME/external-cwd"\nprintf "%s\\0" "$@" > "$HOME/external-args"\n')
     external.chmod(0o755)
+    opener = tmp / 'xdg-open'
+    opener.write_text('#!/bin/sh\nprintf "%s" "$1" > "$HOME/opened-link"\n')
+    opener.chmod(0o700)
+    files_env = dict(env, PATH=str(tmp) + os.pathsep + env.get('PATH', os.defpath))
     applications = tmp / 'data/applications'
     applications.mkdir(parents=True, exist_ok=True)
     (applications / 'files-terminal-fixture.desktop').write_text(
@@ -300,7 +309,7 @@ def ui_tests(tmp, home, env):
             output = (tmp / f'files-{len(procs)}.log').open('w')
             logs.append(output)
             p = subprocess.Popen([str(BIN / 'rediwm-files'), str(home)],
-                                 env=dict(env, WAYLAND_DISPLAY=display), stdout=output, stderr=output)
+                                 env=dict(files_env, WAYLAND_DISPLAY=display), stdout=output, stderr=output)
             procs.append(p)
             return p
         with IPCClient(sock) as ipc:
@@ -371,6 +380,17 @@ def ui_tests(tmp, home, env):
             assert external_cwd.read_text().strip() == str(target)
             assert external_args.read_bytes() == b'--flag\0two words\0'
             assert Path(f'/proc/{shell}').exists()
+            click(350, box['height'] - 55)
+            link_ready = home / 'link-ready'
+            command("clear; printf 'https://example.test/files\\n'; touch " + shlex.quote(str(link_ready)))
+            wait_for(link_ready.exists, 'link printed in the terminal')
+            ipc.wait_for_frame()
+            ipc.key(29, True)
+            click(240, top + 48)
+            ipc.key(29, False)
+            opened_link = home / 'opened-link'
+            wait_for(lambda: opened_link.exists() and opened_link.read_text(), 'Files Ctrl+click opened the link')
+            assert opened_link.read_text() == 'https://example.test/files'
             if shutil.which('wl-copy') and shutil.which('wl-paste'):
                 clipboard_env = dict(env, WAYLAND_DISPLAY=display)
                 pasted = home / 'clipboard-pasted'
@@ -413,6 +433,15 @@ def ui_tests(tmp, home, env):
                 wait_for(has_selection, 'terminal publishes selected text')
                 copied = subprocess.run(['wl-paste', '--no-newline'], env=clipboard_env, stdout=subprocess.PIPE, timeout=5, check=True).stdout
                 assert copied == b'SELECTABLE', ('terminal selection', copied)
+                primary = subprocess.run(['wl-paste', '--primary', '--no-newline'], env=clipboard_env,
+                                         stdout=subprocess.PIPE, timeout=5, check=True).stdout
+                assert primary == b'SELECTABLE', ('terminal primary selection', primary)
+                primary_pasted = home / 'primary-pasted'
+                ipc.type_text("printf '%s' '")
+                ipc.click_at(box['x'] + 300, box['y'] + top + 48, button=0x112)
+                command("' > " + shlex.quote(str(primary_pasted)))
+                wait_for(lambda: primary_pasted.exists(), 'Files middle-click pasted primary selection')
+                assert primary_pasted.read_bytes() == b'SELECTABLE'
             # Resizing the shared divider changes the preferred height and persists it.
             click(400, top, True)
             click(400, top - 50, False)

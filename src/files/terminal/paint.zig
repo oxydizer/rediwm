@@ -270,22 +270,28 @@ pub fn selectionText(allocator: std.mem.Allocator, session: *tc.FT, selection: m
         const start = if (line == ends[0].line) ends[0].col else 0;
         const end = if (line == ends[1].line) ends[1].col else tc.ft_cols(session);
         const begin = bytes.items.len;
+        var text_end = begin;
         var col = start;
         while (col < end) : (col += 1) {
             var cell: tc.FT_Cell = undefined;
             if (!tc.ft_cell_at(session, line, col, &cell) or cell.width == 0) continue;
-            if (cell.chars[0] == 0) try bytes.append(allocator, ' ') else for (cell.chars) |ch| {
-                if (ch == 0 or ch == std.math.maxInt(u32)) break;
-                var encoded: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(@intCast(ch), &encoded) catch continue;
-                try bytes.appendSlice(allocator, encoded[0..len]);
+            if (cell.chars[0] == 0) {
+                try bytes.append(allocator, ' ');
+            } else {
+                for (cell.chars) |ch| {
+                    if (ch == 0 or ch == std.math.maxInt(u32)) break;
+                    var encoded: [4]u8 = undefined;
+                    const len = std.unicode.utf8Encode(@intCast(ch), &encoded) catch continue;
+                    try bytes.appendSlice(allocator, encoded[0..len]);
+                }
+                text_end = bytes.items.len;
             }
             if (bytes.items.len > 1024 * 1024 - 32) return error.TooLarge;
         }
         if (!tc.ft_wrapped_at(session, line)) {
             while (bytes.items.len > begin and bytes.items[bytes.items.len - 1] == ' ') _ = bytes.pop();
             if (line < last_line) try bytes.append(allocator, '\n');
-        }
+        } else if (line < last_line) bytes.shrinkRetainingCapacity(text_end);
     }
     return bytes.toOwnedSlice(allocator);
 }

@@ -2,12 +2,19 @@
 const std = @import("std");
 const ui = @import("ui");
 pub const c = @import("c_terminal");
-pub const Point = struct { line: i64, col: i32 };
+pub const Point = struct {
+    line: i64,
+    col: i32,
+
+    pub fn lessThan(self: Point, other: Point) bool {
+        return self.line < other.line or (self.line == other.line and self.col < other.col);
+    }
+};
 pub const Selection = struct {
     anchor: Point,
     end: Point,
     pub fn ordered(self: Selection) [2]Point {
-        return if (self.anchor.line < self.end.line or (self.anchor.line == self.end.line and self.anchor.col <= self.end.col))
+        return if (!self.end.lessThan(self.anchor))
             .{ self.anchor, self.end }
         else
             .{ self.end, self.anchor };
@@ -36,7 +43,9 @@ pub const Drawer = struct {
     ascent: f64 = 15,
     error_message: ?[]const u8 = null,
     selection: ?Selection = null,
-    selecting: bool = false,
+    selection_drag: @import("selection.zig").Drag = .{},
+    primary_copy_requested: bool = false,
+    primary_paste_requested: bool = false,
     mouse_buttons: u8 = 0,
     scroll_drag: ui.widgets.scrollbar.Drag = .{},
     bar: ui.widgets.scrollbar.Appearance = .{},

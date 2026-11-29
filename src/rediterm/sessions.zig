@@ -4,15 +4,17 @@ const c = @import("c_gfx");
 const platform = @import("platform");
 const ui = @import("ui");
 const model = @import("../files/terminal/model.zig");
+const proc = @import("../system_monitor/proc.zig");
 const paint = @import("../files/terminal/paint.zig");
 const App = @import("app.zig").App;
+const CloseTarget = @import("close_prompt.zig").Target;
 const tc = model.c;
 const gpa = @import("memory").gpa;
 const nowMs = ui.key_repeat.nowMs;
 
 pub const max_tabs = 128;
 const fds_per_tab = 3;
-pub const poll_slots = max_tabs * fds_per_tab;
+pub const poll_slots = 1 + max_tabs * fds_per_tab;
 /// Time allowed for a shell to save its history, and again after a forced exit.
 const hangup_ms = 750;
 
@@ -59,10 +61,26 @@ pub const Tab = struct {
             self.failure = "The terminal helper is unavailable";
             return;
         };
-        if (command) |argv|
-            _ = tc.ft_start_command(session, helper, app.directory, @ptrCast(argv))
-        else
+        if (command) |argv| {
+            _ = tc.ft_start_command(session, helper, app.directory, @ptrCast(argv));
+        } else {
             _ = tc.ft_start(session, helper, "", app.directory, false);
+        }
+    }
+
+    fn needsConfirmation(self: Tab) bool {
+        if (self.hangup_at != null) return false;
+        const session = self.session orelse return false;
+        if (!tc.ft_running(session)) return false;
+        if (tc.ft_active(session)) return true;
+        // A direct command or an exec replacement can be the only member
+        // of the session. Only the original shell can count as idle.
+        const leader = proc.Process.open(tc.ft_leader_pid(session)) catch return true;
+        defer leader.close();
+        var buffer: [4097]u8 = undefined;
+        const executable = leader.exePath(buffer[0 .. buffer.len - 1]) catch return true;
+        buffer[executable.len] = 0;
+        return !tc.ft_matches_shell(session, buffer[0..executable.len :0]);
     }
 
     fn requestClose(self: *Tab, now: i64) void {
@@ -103,6 +121,7 @@ pub fn current(self: *App) ?*Tab {
 }
 
 pub fn inputTab(self: *App) ?*Tab {
+    if (self.close_dialog.target != null) return null;
     const tab = self.current() orelse return null;
     return if (tab.hangup_at == null) tab else null;
 }
@@ -113,7 +132,7 @@ fn find(self: *const App, id: u32) ?usize {
 }
 
 pub fn add(self: *App, command: App.Command) void {
-    if (self.closing or self.tabs.items.len == max_tabs) return;
+    if (self.closing or self.close_dialog.target != null or self.tabs.items.len == max_tabs) return;
     self.tabs.ensureUnusedCapacity(gpa, 1) catch {
         if (self.tabs.items.len == 0) self.failure = "Could not allocate the terminal";
         return;
@@ -134,6 +153,7 @@ pub fn newTab(self: *App) void {
 }
 
 pub fn selectTab(self: *App, id: u32) void {
+    if (self.closing or self.close_dialog.target != null) return;
     const i = find(self, id) orelse return;
     if (i == self.selected or self.tabs.items[i].hangup_at != null) return;
     self.leaveTab();
@@ -142,6 +162,7 @@ pub fn selectTab(self: *App, id: u32) void {
 }
 
 pub fn moveTab(self: *App, id: u32, index: u32) void {
+    if (self.closing or self.close_dialog.target != null) return;
     const from = find(self, id) orelse return;
     const to = @min(index, self.tabs.items.len - 1);
     if (from == to) return;
@@ -153,21 +174,43 @@ pub fn moveTab(self: *App, id: u32, index: u32) void {
 }
 
 pub fn closeTab(self: *App, id: u32) void {
+    if (self.closing or self.close_dialog.target != null) return;
     const i = find(self, id) orelse return;
-    if (i == self.selected) self.leaveTab();
-    self.tabs.items[i].requestClose(nowMs());
-    self.damageStrip();
+    const target: CloseTarget = .{ .tab = id };
+    if (self.tabs.items[i].needsConfirmation()) return self.close_dialog.show(self, target);
+    confirmClose(self, target);
 }
 
 pub fn requestClose(self: *App) void {
-    self.closing = true;
-    self.leaveTab();
+    if (self.closing or self.closed or self.close_dialog.target != null) return;
+    for (self.tabs.items) |tab| {
+        if (tab.needsConfirmation()) return self.close_dialog.show(self, .window);
+    }
+    confirmClose(self, .window);
+}
+
+pub fn confirmClose(self: *App, target: CloseTarget) void {
     const now = nowMs();
-    for (self.tabs.items) |*tab| tab.requestClose(now);
-    if (self.tabs.items.len == 0) self.closed = true;
+    switch (target) {
+        .tab => |id| {
+            const i = find(self, id) orelse return;
+            if (i == self.selected) self.leaveTab();
+            self.tabs.items[i].requestClose(now);
+            self.damageStrip();
+        },
+        .window => {
+            self.closing = true;
+            self.leaveTab();
+            for (self.tabs.items) |*tab| tab.requestClose(now);
+            if (self.tabs.items.len == 0) self.closed = true;
+        },
+    }
 }
 
 fn remove(self: *App, i: usize) void {
+    if (self.close_dialog.target) |target| {
+        if (target == .tab and target.tab == self.tabs.items[i].id) self.close_dialog.dismiss(self);
+    }
     const active = i == self.selected;
     if (active) self.leaveTab();
     self.tabs.orderedRemove(i).deinit();
@@ -185,7 +228,8 @@ fn remove(self: *App, i: usize) void {
 }
 
 pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
-    var count: usize = 0;
+    fds[0] = .{ .fd = self.children.fd, .events = c.POLLIN };
+    var count: usize = 1;
     for (self.tabs.items) |*tab| {
         tab.poll_index = null;
         const session = tab.session orelse continue;
@@ -201,6 +245,7 @@ pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
 }
 
 pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
+    if (fds[0].revents != 0) while (self.children.next() != null) {};
     // Wayland may add or move tabs after pollFds. Each session keeps its
     // descriptor offset, and all removals wait until after readiness is read.
     for (self.tabs.items, 0..) |*tab, i| {
@@ -214,6 +259,8 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
         if (tab.refreshTitle(session)) self.damageStrip();
     }
     const now = nowMs();
+    @import("input.zig").stepSelection(self, now);
+    self.stepScrollbar(now);
     var i = self.tabs.items.len;
     while (i > 0) {
         i -= 1;
@@ -222,7 +269,9 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
 }
 
 pub fn timeoutMs(self: *App, now: i64) ?i64 {
-    var next: ?i64 = null;
+    var next = self.selection_drag.deadline;
+    if (self.scrollbar_appearance.deadline) |at| next = @min(next orelse at, at);
+    if (self.scrollbar_appearance.active) next = @min(next orelse now + 16, now + 16);
     for (self.tabs.items) |tab| if (tab.hangup_at) |at| {
         next = @min(next orelse at, at);
     };

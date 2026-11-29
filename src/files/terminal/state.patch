@@ -1,0 +1,16 @@
+--- state.c
++++ state.c
+@@ -1,0 +2,3 @@
++
++/* RediWM saves rows before scroll moves their continuation markers. */
++void ft_screen_scroll_history(VTermScreen *screen, VTermRect rect, int down);
+@@ -130,0 +134 @@
++    ft_screen_scroll_history(state->vt->screen, rect, downward);
+@@ -2027 +2031,3 @@
+-  if(state->at_phantom && state->pos.col < cols-1) {
++  /* Primary reflow has already positioned the insertion point. */
++  bool stock_resize = !state->vt->screen || state->mode.alt_screen;
++  if(stock_resize && state->at_phantom && state->pos.col < cols-1) {
+@@ -2041 +2047 @@
+-  updatecursor(state, &oldpos, 1);
++  updatecursor(state, &oldpos, stock_resize);

@@ -42,6 +42,9 @@ bool ft_changed(FT *t);
 bool ft_take_damage(FT *t, unsigned char *rows, int count);
 bool ft_running(const FT *t);
 bool ft_active(const FT *t);
+/* Identify whether a lone session leader is still the shell we launched. */
+int ft_leader_pid(const FT *t);
+bool ft_matches_shell(const FT *t, const char *executable);
 bool ft_exited(const FT *t);
 int ft_exit_status(const FT *t);
 const char *ft_error(const FT *t);
@@ -55,6 +58,8 @@ bool ft_cell(FT *t, int row, int col, FT_Cell *cell);
 int64_t ft_line(const FT *t);
 bool ft_cell_at(FT *t, int64_t line, int col, FT_Cell *cell);
 bool ft_wrapped_at(FT *t, int64_t line);
+/* The OSC 8 destination at an absolute buffer point, if any. */
+const char *ft_link_at(FT *t, int64_t line, int col);
 bool ft_wrapped(FT *t, int row);
 int ft_history(const FT *t);
 size_t ft_history_bytes(const FT *t);

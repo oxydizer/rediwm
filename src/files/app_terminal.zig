@@ -5,6 +5,9 @@ const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
 const model = @import("terminal/model.zig");
+const selection_input = @import("terminal/selection.zig");
+const history_bar = @import("terminal/history_bar.zig");
+const links = @import("terminal/links.zig");
 const tc = model.c;
 const c = @import("c.zig").api;
 const platform = @import("platform");
@@ -126,13 +129,7 @@ fn rememberDirectory(self: *App) void {
 /// Client processes necessarily have WAYLAND_DISPLAY. Only a native login
 /// (or an explicit override) places a scope; isolated/nested tests never do.
 pub fn terminalScopes(self: *App) bool {
-    const policy = @import("../session/launch_policy.zig");
-    const flag = self.environ.getPosix("REDIWM_APP_SCOPES");
-    if (policy.isTruthy(flag)) return true;
-    if (policy.isFalsy(flag)) return false;
-    var view = policy.viewFromEnviron(self.environ);
-    view.host_display = null;
-    return policy.isTruthy(view.login_session) and !policy.isNested(view);
+    return links.scopes(self.environ);
 }
 pub fn terminalHelper(self: *App, name: []const u8, buffer: []u8) ![:0]u8 {
     _ = self;
@@ -149,6 +146,7 @@ pub fn terminalStart(self: *App) void {
     self.edit_revision += 1;
     self.terminal.error_message = null;
     self.terminal.selection = null;
+    self.terminal.selection_drag.cancel();
     const session = tc.ft_new(12, 80) orelse {
         self.terminal.error_message = tr("Could not allocate terminal");
         self.invalidate();
@@ -195,7 +193,10 @@ pub fn terminalStep(self: *App, now: i64) void {
     if (self.chooser != null) return;
     rememberDirectory(self);
     const target = if (self.terminal.visible) @min(self.terminal.requested_height, self.terminalMaximum()) else 0;
-    if (target == 0 and self.focus == .terminal) self.focus = .file_view;
+    if (target == 0) {
+        if (self.focus == .terminal) self.focus = .file_view;
+    }
+    if (target == 0 or self.dialog != null or self.menu != null) self.terminal.selection_drag.cancel();
     if (self.terminal.glide.to != @as(f32, @floatFromInt(target))) self.terminal.glide.retargetTo(now, @floatFromInt(target), ui.anim.curveFor(.panel_slide));
     const pixels: i32 = if (self.terminal.glide.settled(now)) target else @intFromFloat(@round(self.terminal.glide.value(now)));
     if (pixels != self.terminal.pixels) {
@@ -218,7 +219,14 @@ pub fn terminalStep(self: *App, now: i64) void {
         if (self.terminal.visible and rows > 0 and cols >= 2) {
             const old_cols = tc.ft_cols(session);
             tc.ft_resize(session, @min(512, rows), @min(512, cols));
-            if (old_cols != tc.ft_cols(session)) self.terminal.selection = null;
+            if (old_cols != tc.ft_cols(session)) {
+                self.terminal.selection = null;
+                self.terminal.selection_drag.cancel();
+            }
+        }
+        if (self.terminal.selection_drag.step(session, selectionGrid(self, session), self.mouse_x, self.mouse_y, now)) |selection| {
+            self.terminal.selection = selection;
+            self.terminalDamage();
         }
         const focused = self.terminal.visible and self.focus == .terminal and self.dialog == null and self.menu == null and self.terminal.window_focused;
         if (focused != self.terminal.focused) {
@@ -287,8 +295,7 @@ pub fn terminalDamage(self: *App) void {
 pub fn terminalScrollbar(self: *App) ?scrollbar.Geometry {
     const session = self.terminal.session orelse return null;
     const body = self.terminalBody();
-    if (body.h <= 0) return null;
-    return scrollbar.Geometry.compute(.vertical, .{ .x = @floatCast(body.x + body.w + 4), .y = @floatCast(body.y), .w = @floatFromInt(self.scrollbarGutter()), .h = @floatCast(body.h) }, @floatFromInt(tc.ft_rows(session)), @floatFromInt(tc.ft_rows(session) + tc.ft_history(session)), @floatFromInt(tc.ft_history(session) - tc.ft_offset(session)));
+    return history_bar.geometry(session, .{ .x = @floatCast(body.x + body.w + 4), .y = @floatCast(body.y), .w = @floatFromInt(self.scrollbarGutter()), .h = @floatCast(body.h) });
 }
 pub fn terminalKey(self: *App, sym: u32, utf8: []const u8) void {
     // Modifier presses carry no terminal input. In particular, Ctrl+Shift
@@ -344,10 +351,20 @@ pub fn terminalCopy(self: *App) void {
     self.clipboard_revision += 1;
 }
 
+fn selectionGrid(self: *App, session: *tc.FT) selection_input.Grid {
+    const body = self.terminalBody();
+    return .{
+        .x = body.x,
+        .y = body.y,
+        .cell_w = self.terminal.cell_w,
+        .cell_h = self.terminal.cell_h,
+        .height = @min(body.h, @as(f64, @floatFromInt(tc.ft_rows(session))) * self.terminal.cell_h),
+    };
+}
+
 fn pointAt(self: *App, x: f64, y: f64) model.Point {
     const session = self.terminal.session.?;
-    const body = self.terminalBody();
-    return .{ .line = tc.ft_line(session) - tc.ft_offset(session) + @as(i32, @intFromFloat(std.math.clamp(@floor((y - body.y) / self.terminal.cell_h), 0, @as(f64, @floatFromInt(tc.ft_rows(session) - 1))))), .col = @intFromFloat(std.math.clamp(@floor((x - body.x) / self.terminal.cell_w), 0, @as(f64, @floatFromInt(tc.ft_cols(session))))) };
+    return selectionGrid(self, session).point(session, x, y);
 }
 pub fn terminalMotion(self: *App, x: f64, y: f64) bool {
     if (self.dialog != null or self.menu != null) return false;
@@ -362,14 +379,13 @@ pub fn terminalMotion(self: *App, x: f64, y: f64) bool {
     const session = self.terminal.session orelse return false;
     if (self.terminal.scroll_drag.active) {
         if (self.terminalScrollbar()) |bar| {
-            const offset: i32 = @intFromFloat(@round(self.terminal.scroll_drag.offsetAt(bar, @floatCast(x), @floatCast(y))));
-            tc.ft_scroll(session, tc.ft_history(session) - offset - tc.ft_offset(session));
+            history_bar.setOffset(session, self.terminal.scroll_drag.offsetAt(bar, @floatCast(x), @floatCast(y)));
         }
         self.terminalDamage();
         return true;
     }
-    if (self.terminal.selecting) {
-        if (self.terminal.selection) |*selection| selection.end = pointAt(self, x, y);
+    if (self.terminal.selection_drag.active) {
+        self.terminal.selection = self.terminal.selection_drag.move(session, selectionGrid(self, session), x, y, nowMs());
         self.terminalDamage();
         return true;
     }
@@ -399,10 +415,13 @@ pub fn terminalButton(self: *App, button: u32, pressed: bool) bool {
         self.terminal.mouse_buttons &= ~mouse_bit;
         return true;
     }
-    if (!pressed and (self.terminal.resize != null or self.terminal.selecting or self.terminal.scroll_drag.active)) {
+    if (!pressed and button == 0x110 and (self.terminal.resize != null or self.terminal.selection_drag.active or self.terminal.scroll_drag.active)) {
         if (self.terminal.resize != null) self.savePreferences();
         self.terminal.resize = null;
-        self.terminal.selecting = false;
+        if (self.terminal.selection_drag.active) {
+            self.terminal.selection_drag.finish();
+            self.terminal.primary_copy_requested = true;
+        }
         self.terminal.scroll_drag.end();
         self.terminalDamage();
         return true;
@@ -429,7 +448,7 @@ pub fn terminalButton(self: *App, button: u32, pressed: bool) bool {
         self.terminalDamage();
     }
     const session = self.terminal.session orelse return true;
-    if (!self.terminalBody().contains(x, y) and !self.terminal.selecting) {
+    if (!self.terminalBody().contains(x, y) and !self.terminal.selection_drag.active) {
         if (self.terminalScrollbar()) |bar| {
             if (pressed and button == 0x110) if (scrollbar.press(bar, @floatCast(x), @floatCast(y), @floatFromInt(tc.ft_history(session) - tc.ft_offset(session)))) |action| switch (action) {
                 .grab => self.terminal.scroll_drag.begin(bar, @floatCast(x), @floatCast(y), @floatFromInt(tc.ft_history(session) - tc.ft_offset(session))),
@@ -439,16 +458,33 @@ pub fn terminalButton(self: *App, button: u32, pressed: bool) bool {
         return true;
     }
     const p = pointAt(self, x, y);
+    if (button == 0x110 and pressed) {
+        var buffer: [links.buffer_size]u8 = undefined;
+        if (terminalLink(self, x, y, &buffer)) |uri| {
+            links.launch(self.allocator, self.io, self.terminal.directory orelse self.home_dir, self.terminalScopes(), &self.children, uri) catch
+                self.setStatusNotice(tr("Could not open link"), true);
+            return true;
+        }
+    }
     if (!self.shift and tc.ft_mouse_mode(session) != 0) {
         tc.ft_mouse(session, @intCast(p.line - tc.ft_line(session) + tc.ft_offset(session)), p.col, mouse_button, pressed, self.terminalModifiers());
         if (pressed) self.terminal.mouse_buttons |= mouse_bit;
-    } else if (button == 0x110 and pressed) {
-        self.terminal.selection = .{ .anchor = p, .end = p };
-        self.terminal.selecting = true;
+    } else if (pressed) {
+        if (button == 0x110) {
+            self.terminal.selection = self.terminal.selection_drag.begin(session, self.terminal.selection, p, x, y, self.shift, nowMs());
+        } else if (button == 0x112) self.terminal.primary_paste_requested = true;
     }
     return true;
 }
+pub fn terminalLink(self: *App, x: f64, y: f64, buffer: *[links.buffer_size]u8) ?[]const u8 {
+    if (!self.ctrl or !self.terminalBody().contains(x, y)) return null;
+    const session = self.terminal.session orelse return null;
+    if (!self.shift and tc.ft_mouse_mode(session) != 0) return null;
+    return links.at(session, pointAt(self, x, y), buffer);
+}
+
 pub fn terminalCancelPointer(self: *App) void {
+    self.terminal.selection_drag.cancel();
     if (self.terminal.mouse_buttons != 0) if (self.terminal.session) |session| {
         const p = pointAt(self, self.mouse_x, self.mouse_y);
         for (0..3) |index| {

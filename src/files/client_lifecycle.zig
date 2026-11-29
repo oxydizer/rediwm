@@ -24,7 +24,9 @@ const a = std.heap.c_allocator;
 
 /// Poll entries one window owns. Entry 0 of the block is unused: the display
 /// is polled once for all windows, ahead of them.
-pub const poll_slots = 26;
+const primary_poll_start = 24;
+const primary_slots = @import("app_kit").primary_selection_slots;
+pub const poll_slots = primary_poll_start + primary_slots;
 
 /// Opens a window. A failed creation leaks what it had made: the first window
 /// failing ends the process, and a later one failing is rare enough to cost a
@@ -82,7 +84,10 @@ pub fn create(
     registry.setListener(*Client, Client.registryEvent, self);
 
     if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
-    if (self.seat) |seat| try self.ime.setup(seat);
+    if (self.seat) |seat| {
+        try self.ime.setup(seat);
+        self.primary.setup(seat);
+    }
     if (self.compositor == null or self.shm == null or self.wm_base == null) {
         return error.MissingWaylandGlobals;
     }
@@ -144,6 +149,7 @@ pub fn create(
 pub fn step(self: *Client) !void {
     self.openEditor();
     try self.handleClipboard();
+    self.drainPrimary();
     self.app.stepTorrents();
     @import("app_torrent_browse.zig").stepPending(&self.app);
     @import("app_torrent_browse.zig").step(&self.app);
@@ -200,7 +206,7 @@ pub fn pollFill(self: *Client, fds: *[poll_slots]c.struct_pollfd) void {
     }
     fds[22].fd = self.app.torrents.fd;
     fds[23].fd = self.app.audioWakeFd();
-    // Slots 24 and 25 are free: they held the window Runtime's wake fds.
+    self.primary.pollFds(fds[primary_poll_start..][0..primary_slots]);
     for (self.sends.items, 0..) |send, i| fds[i + 6] = .{ .fd = send.fd, .events = c.POLLOUT, .revents = 0 };
 }
 
@@ -241,6 +247,7 @@ pub fn destroy(self: *Client) void {
     // Every object bound here has a listener that points at this window. The
     // connection outlives it, so each one goes first, or the next event for it
     // lands in freed memory.
+    self.primary.deinit();
     if (self.keyboard) |k| if (k.getVersion() >= 3) k.release() else k.destroy();
     if (self.pointer) |p| if (p.getVersion() >= 3) p.release() else p.destroy();
     if (self.seat) |seat| if (seat.getVersion() >= 5) seat.release() else seat.destroy();

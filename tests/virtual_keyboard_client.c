@@ -1,5 +1,6 @@
 // A virtual keyboard with a chosen XKB layout, driven from stdin:
 //   key <evdev code> <1|0>   press or release
+//   mods <depressed> <latched> <locked> <group>
 //   quit
 // Prints "ready" once the keymap is in, and "ack <line>" after each command.
 #define _GNU_SOURCE
@@ -53,8 +54,10 @@ int main(int argc, char **argv) {
   char line[128];
   uint32_t time = 100;
   while (fgets(line, sizeof line, stdin)) {
-    unsigned code, down;
+    unsigned code, down, depressed, latched, locked, group;
     if (sscanf(line, "key %u %u", &code, &down) == 2) zwp_virtual_keyboard_v1_key(keyboard, time += 5, code, down);
+    else if (sscanf(line, "mods %u %u %u %u", &depressed, &latched, &locked, &group) == 4)
+      zwp_virtual_keyboard_v1_modifiers(keyboard, depressed, latched, locked, group);
     else if (!strncmp(line, "quit", 4)) break;
     wl_display_roundtrip(display);
     printf("ack %s", line);

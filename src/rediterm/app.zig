@@ -6,7 +6,13 @@ const shell = ui.cairo;
 const c = @import("c_gfx");
 const sessions = @import("sessions.zig");
 const controls = @import("controls.zig");
+const close_prompt = @import("close_prompt.zig");
 const model = @import("../files/terminal/model.zig");
+const links = @import("../files/terminal/links.zig");
+const history_bar = @import("../files/terminal/history_bar.zig");
+const scrollbar = ui.widgets.scrollbar;
+const platform = @import("platform");
+const selection_input = @import("../files/terminal/selection.zig");
 const paint = @import("../files/terminal/paint.zig");
 const tc = model.c;
 const nowMs = ui.key_repeat.nowMs;
@@ -39,6 +45,13 @@ pub const App = struct {
 
     /// Where the shell starts, and the command run instead of it (`-e`).
     directory: [:0]const u8,
+    io: std.Io,
+    environ: std.process.Environ,
+    children: platform.child.Set = .{},
+    scrollbar_drag: scrollbar.Drag = .{},
+    scrollbar_appearance: scrollbar.Appearance = .{},
+    scrollbar_offset: i32 = 0,
+    scrollbar_history: i32 = 0,
     command: Command = null,
     started: bool = false,
     failure: ?[]const u8 = null,
@@ -46,6 +59,7 @@ pub const App = struct {
     next_id: u32 = 1,
     selected: usize = 0,
     closing: bool = false,
+    close_dialog: close_prompt.Prompt = .{},
     strip_in_titlebar: bool = false,
     strip: ui.tab_strip = .{},
     menu_open: bool = false,
@@ -69,7 +83,10 @@ pub const App = struct {
     clipboard: std.ArrayList(u8) = .empty,
     paste_tab: ?u32 = null,
     repeat_tab: ?u32 = null,
-    selecting: bool = false,
+    selection_drag: selection_input.Drag = .{},
+    primary_copy_requested: bool = false,
+    primary_paste_requested: bool = false,
+    primary_paste_tab: ?u32 = null,
     mouse_buttons: u8 = 0,
     mouse_x: f64 = -1,
     mouse_y: f64 = -1,
@@ -96,6 +113,7 @@ pub const App = struct {
         for (self.tabs.items) |tab| tab.deinit();
         self.tabs.deinit(gpa);
         self.clipboard.deinit(gpa);
+        self.children.deinit(gpa);
     }
 
     pub const requestClose = sessions.requestClose;
@@ -124,6 +142,8 @@ pub const App = struct {
         }
         self.paste_tab = null;
         self.paste_requested = false;
+        self.primary_paste_requested = false;
+        self.primary_paste_tab = null;
         self.repeat_tab = null;
     }
 
@@ -176,9 +196,10 @@ pub const App = struct {
             self.resetCaret();
             self.damage = .whole;
         }
-        const cols: i32 = @intFromFloat(std.math.clamp(@floor(@as(f64, @floatFromInt(self.w - 2 * pad)) / self.metrics.cell_w), 2, 512));
+        const cols: i32 = @intFromFloat(std.math.clamp(@floor(@as(f64, @floatFromInt(self.w - 2 * pad - self.scrollbarGutter())) / self.metrics.cell_w), 2, 512));
         const rows: i32 = @intFromFloat(std.math.clamp(@floor((@as(f64, @floatFromInt(self.h - pad)) - self.gridTop()) / self.metrics.cell_h), 1, 512));
         if (rows != self.rows or cols != self.cols) {
+            if (cols != self.cols) self.selection_drag.cancel();
             self.rows = rows;
             self.cols = cols;
             for (self.tabs.items) |*tab| tab.resize(rows, cols);
@@ -243,6 +264,7 @@ pub const App = struct {
         return if (moving) .{ .x = self.caret.offset(now), .y = self.caret.y.value(now) } else null;
     }
 
+    pub const translateKeysym = @import("input.zig").translateKeysym;
     pub const handleKey = @import("input.zig").handleKey;
     pub const keyRepeats = @import("input.zig").keyRepeats;
     pub const handleMotion = @import("input.zig").handleMotion;
@@ -251,7 +273,66 @@ pub const App = struct {
     pub const cancelDrag = @import("input.zig").cancelDrag;
 
     pub fn cursorName(self: *App) [*:0]const u8 {
-        return if (self.menu_open or self.mouse_y < controls.inset(self)) "default" else "text";
+        if (self.close_dialog.target != null or self.menu_open or self.mouse_y < controls.inset(self) or self.overScrollbar()) return "default";
+        var buffer: [links.buffer_size]u8 = undefined;
+        return if (self.linkAt(&buffer) != null) "pointer" else "text";
+    }
+
+    pub fn linkAt(self: *App, buffer: *[links.buffer_size]u8) ?[]const u8 {
+        if (!self.ctrl or self.menu_open or !self.pointer_hover or self.mouse_y < self.gridTop() or
+            self.mouse_x < pad or self.mouse_x >= @as(f64, @floatFromInt(self.w - pad - self.scrollbarGutter()))) return null;
+        const tab = self.inputTab() orelse return null;
+        const session = tab.session orelse return null;
+        if ((!self.shift and tc.ft_mouse_mode(session) != 0) or self.mouse_y >= self.gridTop() + self.selectionGrid().height) return null;
+        return links.at(session, self.pointAt(session, self.mouse_x, self.mouse_y), buffer);
+    }
+
+    pub fn openLink(self: *App, uri: []const u8) void {
+        links.launch(gpa, self.io, self.directory, links.scopes(self.environ), &self.children, uri) catch |err| {
+            std.log.warn("could not open terminal link: {s}", .{@errorName(err)});
+        };
+    }
+
+    fn scrollbarGutter(self: *const App) i32 {
+        _ = self;
+        return @intFromFloat(scrollbar.gutter(ui.theme.global.scrollbar_width));
+    }
+
+    fn scrollbarTrack(self: *const App) scrollbar.Rect {
+        return .{
+            .x = @floatFromInt(self.w - pad - self.scrollbarGutter()),
+            .y = @floatCast(self.gridTop()),
+            .w = @floatFromInt(self.scrollbarGutter()),
+            .h = @floatCast(self.selectionGrid().height),
+        };
+    }
+
+    pub fn scrollbarGeometry(self: *const App, session: *tc.FT) ?scrollbar.Geometry {
+        return history_bar.geometry(session, self.scrollbarTrack());
+    }
+
+    pub fn overScrollbar(self: *App) bool {
+        const tab = self.inputTab() orelse return false;
+        const session = tab.session orelse return false;
+        const bar = self.scrollbarGeometry(session) orelse return false;
+        return bar.overTrack(@floatCast(self.mouse_x), @floatCast(self.mouse_y));
+    }
+
+    pub fn stepScrollbar(self: *App, now: i64) void {
+        const tab = self.current() orelse return;
+        const session = tab.session orelse return;
+        const geometry = self.scrollbarGeometry(session);
+        const history = if (geometry == null) 0 else tc.ft_history(session);
+        const offset = tc.ft_offset(session);
+        const hovered = if (geometry) |bar| self.pointer_hover and !self.menu_open and bar.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
+        const visual = self.scrollbar_appearance.step(now, offset != self.scrollbar_offset, hovered, self.scrollbar_drag.active, geometry != null);
+        if (visual or offset != self.scrollbar_offset or history != self.scrollbar_history) {
+            const track = self.scrollbarTrack();
+            self.damage.add(Rect.around(track.x, track.y - 2, track.w + pad, track.h + 4));
+            self.dirty = true;
+        }
+        self.scrollbar_offset = offset;
+        self.scrollbar_history = history;
     }
 
     pub fn copySelection(self: *App) void {
@@ -268,15 +349,30 @@ pub const App = struct {
     pub fn clipboardText(self: *App) []const u8 {
         return self.clipboard.items;
     }
+    pub fn primarySelectionText(self: *App, allocator: std.mem.Allocator) ![]u8 {
+        const tab = self.inputTab() orelse return &.{};
+        const session = tab.session orelse return &.{};
+        const selection = tab.selection orelse return &.{};
+        return paint.selectionText(allocator, session, selection);
+    }
     pub fn pasteText(self: *App, bytes: []const u8) void {
         const target = self.paste_tab;
         self.paste_tab = null;
+        self.pasteIntoTab(target, bytes);
+    }
+    pub fn pastePrimary(self: *App, bytes: []const u8) void {
+        const target = self.primary_paste_tab;
+        self.primary_paste_tab = null;
+        if (self.focused) self.pasteIntoTab(target, bytes);
+    }
+    fn pasteIntoTab(self: *App, target: ?u32, bytes: []const u8) void {
         const tab = self.inputTab() orelse return;
         if (tab.id != target) return;
         const session = tab.session orelse return;
         if (!tc.ft_running(session)) return;
         // Bracketed paste; control bytes and ESC are dropped by the engine.
         _ = tc.ft_paste(session, bytes.ptr, bytes.len);
+        self.selection_drag.cancel();
         tab.selection = null;
         self.dirty = true;
     }
@@ -384,18 +480,28 @@ pub const App = struct {
                 .hollow_cursor = true,
                 .cursor_position = self.frame_caret,
             });
+            if (self.scrollbarGeometry(session)) |bar|
+                shell.drawScrollbar(cr, scrollbar.look(bar, self.scrollbar_appearance, ui.theme.global.scrollbar_width, ui.theme.shellPalette()));
         };
         if (self.message()) |text| {
             shell.setSource(cr, ui.theme.global.window_fg);
             shell.drawText(cr, text, pad + 8, self.gridTop() + 8 + shell.textSize(), shell.textSize(), true);
         }
         controls.render(self, cr);
+        self.close_dialog.render(self, cr);
     }
 
-    /// The grid position under a surface point, clamped into the grid.
+    pub fn selectionGrid(self: *const App) selection_input.Grid {
+        return .{
+            .x = pad,
+            .y = self.gridTop(),
+            .cell_w = self.metrics.cell_w,
+            .cell_h = self.metrics.cell_h,
+            .height = @as(f64, @floatFromInt(self.rows)) * self.metrics.cell_h,
+        };
+    }
+
     pub fn pointAt(self: *const App, session: *tc.FT, x: f64, y: f64) model.Point {
-        const row = std.math.clamp(@floor((y - self.gridTop()) / self.metrics.cell_h), 0, @as(f64, @floatFromInt(tc.ft_rows(session) - 1)));
-        const col = std.math.clamp(@floor((x - pad) / self.metrics.cell_w), 0, @as(f64, @floatFromInt(tc.ft_cols(session))));
-        return .{ .line = tc.ft_line(session) - tc.ft_offset(session) + @as(i32, @intFromFloat(row)), .col = @intFromFloat(col) };
+        return self.selectionGrid().point(session, x, y);
     }
 };

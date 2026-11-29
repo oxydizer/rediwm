@@ -13,6 +13,7 @@ const usage =
     \\Ctrl+Shift+T / Ctrl+Shift+W: open / close tab
     \\Ctrl+Shift+C / Ctrl+Shift+V: copy / paste    Shift+Insert: paste
     \\Shift+Page Up / Page Down: scroll history    Shift: select over mouse-aware programs
+    \\Ctrl+click: open a web link
     \\
 ;
 
@@ -50,7 +51,7 @@ pub fn main(init: std.process.Init) !void {
     else
         init.minimal.environ.getPosix("HOME") orelse "/";
 
-    var app: App = .{ .directory = directory, .command = if (command) |argv| @ptrCast(argv.ptr) else null };
+    var app: App = .{ .directory = directory, .io = init.io, .environ = init.minimal.environ, .command = if (command) |argv| @ptrCast(argv.ptr) else null };
     defer app.deinit();
     try @import("app_kit").window.run(App, &app, init, .{
         .app_id = "rediwm-terminal",

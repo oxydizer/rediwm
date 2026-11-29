@@ -1,0 +1,6 @@
+--- screen.c
++++ screen.c
+@@ -31,2 +31,3 @@
+   /* Extra state storage that isn't strictly pen-related */
++  unsigned int hyperlink     : 12;
+   unsigned int protected_cell : 1;

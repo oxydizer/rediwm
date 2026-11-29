@@ -391,6 +391,7 @@ pub fn pasteText(self: *App, bytes: []const u8) void {
         if (self.terminal.session) |session| {
             if (!@import("terminal/model.zig").c.ft_paste(session, bytes.ptr, bytes.len)) self.setStatusNotice("Terminal paste exceeds the available input queue", true);
             self.terminal.selection = null;
+            self.terminal.selection_drag.cancel();
             self.terminalDamage();
         }
         return;

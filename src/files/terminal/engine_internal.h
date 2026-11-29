@@ -1,0 +1,68 @@
+#ifndef REDIWM_FILES_TERMINAL_ENGINE_INTERNAL_H
+#define REDIWM_FILES_TERMINAL_ENGINE_INTERNAL_H
+
+#include "engine.h"
+#include <setjmp.h>
+#include <sys/types.h>
+#include <vterm.h>
+
+enum { HISTORY_LINES=4096, HISTORY_BYTES=8*1024*1024, OUTPUT_BYTES=1024*1024, GRID_MAX=512 };
+enum { LINK_SLOTS=4096 };
+struct ft_history {
+    void *cells;
+    VTermLineInfo *info;
+    int first, count, capacity;
+};
+struct allocation;
+
+struct ft_terminal {
+    FT_Allocator allocator;
+    struct allocation *allocations;
+    jmp_buf allocation_failure;
+    VTerm *vt;
+    VTermScreen *screen;
+    VTermState *state;
+    int master, channel, process;
+    pid_t pid;
+    dev_t shell_device;
+    ino_t shell_inode;
+    bool exited, eof, changed, cursor_visible, reverse, alternate;
+    int exit_status, rows, cols, mouse, cursor_shape;
+    VTermPos cursor;
+    struct ft_history history;
+    int offset;
+    int64_t line;
+    char output[OUTPUT_BYTES];
+    size_t out_start, out_len;
+    struct ft_request request;
+    bool request_queued;
+    uint64_t serial;
+    struct ft_status status;
+    const char *error;
+    /* OSC 0/2 window title, assembled from fragments; only RediTerm shows it. */
+    char title[256], title_next[256];
+    size_t title_len;
+    /* Enough for an OSC 4 query containing all 256 palette indices. */
+    char color_query[1536];
+    size_t color_query_len;
+    VTermColor cursor_color;
+    char **links;
+    char link_input[4097];
+    size_t link_len, link_bytes;
+    unsigned active_link, link_gc_delay;
+    /* View rows to repaint since ft_take_damage, or all of them. */
+    unsigned char dirty_rows[GRID_MAX];
+    bool dirty_all;
+};
+
+void ft_screen_enable_reflow(VTermScreen *screen);
+void ft_screen_clear_history(FT *t);
+void ft_screen_scroll_history(VTermScreen *screen, VTermRect rect, int down);
+bool ft_screen_history_cell(FT *t, int row, int col, VTermScreenCell *cell);
+bool ft_screen_history_continuation(const FT *t, int row);
+
+void ft_screen_used_links(FT *t, unsigned char used[LINK_SLOTS]);
+int ft_osc_link(FT *t, VTermStringFragment fragment);
+void ft_free_links(FT *t);
+
+#endif

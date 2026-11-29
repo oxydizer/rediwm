@@ -4879,6 +4879,10 @@ msgstr "Arrondi"
 msgid "Running"
 msgstr "En cours"
 
+#: src/rediterm/close_prompt.zig
+msgid "Running jobs will end."
+msgstr "Les tâches en cours seront arrêtées."
+
 #: src/control_center/sections/display.zig
 msgid "SDR brightness"
 msgstr "Luminosité SDR"

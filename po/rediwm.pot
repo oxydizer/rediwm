@@ -6667,6 +6667,10 @@ msgstr ""
 msgid "Running"
 msgstr ""
 
+#: src/rediterm/close_prompt.zig
+msgid "Running jobs will end."
+msgstr ""
+
 #: src/control_center/sections/display.zig
 msgid "SDR brightness"
 msgstr ""

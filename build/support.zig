@@ -131,15 +131,29 @@ pub fn addWallpaperCodec(b: *std.Build, module: *std.Build.Module) void {
 pub fn addFilesTerminal(b: *std.Build, module: *std.Build.Module, for_tests: bool) void {
     const vterm = b.dependency("vterm", .{});
     module.addIncludePath(vterm.path("include"));
+    module.addIncludePath(patchVterm(b, vterm, "screen").dirname());
     module.addIncludePath(vterm.path("src"));
-    module.addCSourceFiles(.{ .root = vterm.path("src"), .files = &.{ "encoding.c", "keyboard.c", "mouse.c", "parser.c", "pen.c", "screen.c", "state.c", "unicode.c", "vterm.c" }, .flags = &.{ "-std=c99", "-DNDEBUG" } });
+    const vterm_flags = &.{ "-std=c99", "-DNDEBUG" };
+    module.addCSourceFiles(.{ .root = vterm.path("src"), .files = &.{ "encoding.c", "keyboard.c", "mouse.c", "parser.c", "pen.c", "unicode.c", "vterm.c" }, .flags = vterm_flags });
+    module.addCSourceFile(.{ .file = patchVterm(b, vterm, "state"), .flags = vterm_flags });
+    module.addCSourceFile(.{ .file = b.path("src/files/terminal/screen_reflow.c"), .flags = vterm_flags });
     module.addIncludePath(b.path("src/files/terminal"));
     const flags: []const []const u8 = if (for_tests) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DFT_TEST" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" };
     module.addCSourceFile(.{ .file = b.path("src/files/terminal/engine.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/files/terminal/links.c"), .flags = flags });
     const engine = cTranslation(b, module.resolved_target.?, module.optimize.?, b.path("src/files/terminal/engine.h"), &.{});
     if (for_tests) engine.defineCMacro("FT_TEST", "1");
     module.addImport("c_terminal", b.createModule(.{ .root_source_file = engine.getOutput() }));
     module.linkSystemLibrary("util", .{});
+}
+
+fn patchVterm(b: *std.Build, dependency: *std.Build.Dependency, comptime stem: []const u8) std.Build.LazyPath {
+    const patch = b.addSystemCommand(&.{ "patch", "-s", "-F", "0", "-o" });
+    const source = patch.addOutputFileArg(stem ++ ".c");
+    patch.addArg("-i");
+    patch.addFileArg(b.path("src/files/terminal/" ++ stem ++ ".patch"));
+    patch.addFileArg(dependency.path("src/" ++ stem ++ ".c"));
+    return source;
 }
 
 pub fn addVolumes(b: *std.Build, module: *std.Build.Module) void {

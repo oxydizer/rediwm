@@ -37,6 +37,8 @@ pointer: ?*wl.Pointer = null,
 keyboard: ?*wl.Keyboard = null,
 data_manager: ?*wl.DataDeviceManager = null,
 data_device: ?*wl.DataDevice = null,
+primary: @import("app_kit").PrimarySelection = .{},
+primary_paste_revision: ?usize = null,
 selection_offer: ?*Offer = null,
 drag_offer: ?*Offer = null,
 /// This window's copy of a drag over another window of the connection, kept
@@ -169,6 +171,8 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
                 if (self.seat) |seat| seat.setListener(*Client, seatEvent, self);
             } else if (std.mem.eql(u8, iface, "wl_data_device_manager")) {
                 self.data_manager = registry.bind(g.name, wl.DataDeviceManager, @min(g.version, 3)) catch null;
+            } else if (std.mem.eql(u8, iface, "zwp_primary_selection_device_manager_v1") and self.app.chooser == null) {
+                self.primary.bind(registry, g.name, g.version);
             } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
                 self.activation = registry.bind(g.name, xdg.ActivationV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
@@ -205,6 +209,9 @@ pub fn pollTimeout(self: *Client) c_int {
     if (self.app.hasRunningFolderSize()) return 33;
     var deadline: ?i64 = self.app.torrents.retry_at;
     if (self.app.terminal.close_at) |at| deadline = earlier(deadline, at);
+    if (self.app.terminal.selection_drag.deadline) |at| deadline = earlier(deadline, at);
+    const now = app_mod.nowMs();
+    if (self.primary.timeoutMs(now)) |wait| deadline = earlier(deadline, now + wait);
     if (self.app.terminal.visible) if (self.app.terminal.bar.deadline) |at| {
         deadline = earlier(deadline, at);
     };
@@ -291,6 +298,8 @@ pub const publishClipboard = client_clipboard.publishClipboard;
 pub const cancelReceive = client_clipboard.cancelReceive;
 pub const receiveClipboard = client_clipboard.receiveClipboard;
 pub const handleClipboard = client_clipboard.handleClipboard;
+pub const syncPrimary = client_clipboard.syncPrimary;
+pub const drainPrimary = client_clipboard.drainPrimary;
 
 const client_render = @import("client_render.zig");
 pub const acquireBuffer = client_render.acquireBuffer;

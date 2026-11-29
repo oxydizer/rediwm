@@ -16,6 +16,8 @@
 //!   render(*App, *cairo_t)
 //! Optional: handleAxis(*App, dx: f64, dy: f64) for wheel and touchpad scrolling
 //! (surface units, positive dy is down);
+//!   translateKeysym(*App, *c.xkb_state, u32 keycode, u32 keysym) u32
+//!   for app-specific shortcut lookup on key presses and repeats;
 //!   themeChanged(*App) after a live theme reload (a frame follows anyway);
 //!   pollFds(*App, []c.struct_pollfd) usize to add up to 8 descriptors of the
 //!   App's own to the loop (override the capacity with `poll_slots`),
@@ -25,6 +27,9 @@
 //!   pasteText(*App, []const u8) for a plain-text clipboard, with fields
 //!   clipboard_revision: u64 (bump it to publish clipboardText(*App) []const u8)
 //!   and paste_requested: bool (set it to get the selection in pasteText);
+//!   primarySelectionText(*App, Allocator) ![]u8 and pastePrimary(*App, []const u8)
+//!   for primary selection. Pointer handlers set primary_copy_requested or
+//!   primary_paste_requested to publish or paste with that input event;
 //!   frameDamage(*App) ui.repaint.Region, called right before each render,
 //!   for partial repaints: what the App draws differently since its previous
 //!   frame (content coordinates, logical pixels; focus changes included;
@@ -52,8 +57,9 @@ const shell_ui = ui.cairo;
 const ui_theme = ui.theme;
 const Outputs = @import("window_outputs.zig").Outputs;
 const Pool = @import("window_buffer.zig").Pool;
-const Clipboard = @import("window_clipboard.zig").Clipboard;
-const clipboard_slots = @import("window_clipboard.zig").slots;
+const clipboard = @import("window_clipboard.zig");
+const Clipboard = clipboard.Clipboard;
+const clipboard_slots = clipboard.slots;
 /// Descriptors an App may add through `pollFds`.
 pub const app_poll_slots = 8;
 const a = std.heap.c_allocator;
@@ -132,6 +138,7 @@ pub fn Host(comptime App: type) type {
         close_button: ui.layout.Widget = .{ .kind = .{ .button = .{ .variant = .chrome, .icon = .close, .label = "" } } },
         chrome_input: ui.input.Dispatcher = .{},
         clipboard: Clipboard = .{},
+        primary: if (has_primary) clipboard.PrimarySelection else void = if (has_primary) .{} else {},
         clipboard_revision: u64 = 0,
         /// The title last sent, to resend only a changed one.
         title: ?[:0]u8 = null,
@@ -142,6 +149,8 @@ pub fn Host(comptime App: type) type {
         frame_callback: ?*wl.Callback = null,
 
         const has_clipboard = @hasDecl(App, "pasteText");
+        const has_primary = @hasDecl(App, "primarySelectionText");
+        const primary_slots = if (has_primary) clipboard_slots else 0;
         const has_tabs = @hasDecl(App, "titlebarTabHandler");
         const poll_slots = if (@hasDecl(App, "poll_slots")) App.poll_slots else app_poll_slots;
         pub const has_damage = @hasDecl(App, "frameDamage");
@@ -201,6 +210,8 @@ pub fn Host(comptime App: type) type {
                         self.decoration_manager = registry.bind(g.name, zxdg.DecorationManagerV1, 1) catch null;
                     } else if (has_clipboard and std.mem.eql(u8, iface, "wl_data_device_manager")) {
                         self.clipboard.bind(registry, g.name, g.version);
+                    } else if (has_primary and std.mem.eql(u8, iface, "zwp_primary_selection_device_manager_v1")) {
+                        self.primary.bind(registry, g.name, g.version);
                     }
                 },
                 .global_remove => |ev| self.outputs.remove(ev.name),
@@ -381,6 +392,7 @@ pub fn Host(comptime App: type) type {
                 .button => |ev| {
                     self.input_serial = ev.serial;
                     self.handlePointerButton(ev.button, ev.state == .pressed);
+                    if (has_primary) self.syncPrimary();
                 },
                 .axis => |ev| if (@hasDecl(App, "handleAxis")) {
                     const value = ev.value.toDouble();
@@ -540,10 +552,27 @@ pub fn Host(comptime App: type) type {
             }
         }
 
+        fn syncPrimary(self: *Client) void {
+            if (self.app.primary_copy_requested) {
+                self.app.primary_copy_requested = false;
+                if (self.app.primarySelectionText(a)) |bytes| {
+                    defer a.free(bytes);
+                    if (bytes.len != 0) {
+                        self.primary.publish(bytes, self.input_serial) catch {};
+                    } else self.primary.clear(self.input_serial);
+                } else |_| {}
+            }
+            if (self.app.primary_paste_requested) {
+                self.app.primary_paste_requested = false;
+                if (self.primary.paste() catch null) |own| self.app.pastePrimary(own);
+            }
+        }
+
         fn deinit(self: *Client) void {
             if (self.frame_callback) |callback| callback.destroy();
             if (self.title) |title| a.free(title);
             self.clipboard.deinit();
+            if (has_primary) self.primary.deinit();
             if (has_tabs) self.tabs.deinit();
             self.outputs.deinit();
             if (self.xkb_state) |state| c.xkb_state_unref(state);
@@ -617,7 +646,10 @@ pub fn Host(comptime App: type) type {
 
             self.xdg_toplevel.setAppId(options.app_id);
             self.syncTitle();
-            if (self.seat) |seat| self.clipboard.setup(seat);
+            if (self.seat) |seat| {
+                self.clipboard.setup(seat);
+                if (has_primary) self.primary.setup(seat);
+            }
             // Real min size is set from xdgToplevelEvent once the decoration mode
             // (and thus titlebar height) is known; this is just a safe pre-configure
             // default sized for the worst case (self-decorated).
@@ -679,22 +711,26 @@ pub fn Host(comptime App: type) type {
                 }
 
                 // Display, theme watch, clipboard transfers, then the App's own.
-                var fds: [2 + clipboard_slots + poll_slots]c.struct_pollfd = undefined;
+                var fds: [2 + clipboard_slots + primary_slots + poll_slots]c.struct_pollfd = undefined;
                 fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
                 fds[1] = .{ .fd = watch.fd(), .events = c.POLLIN, .revents = 0 };
                 self.clipboard.pollFds(fds[2..][0..clipboard_slots]);
-                const app_fds = fds[2 + clipboard_slots ..];
+                if (has_primary) self.primary.pollFds(fds[2 + clipboard_slots ..][0..primary_slots]);
+                const app_fds = fds[2 + clipboard_slots + primary_slots ..];
                 const app_count: usize = if (@hasDecl(App, "pollFds")) @min(self.app.pollFds(app_fds), app_fds.len) else 0;
                 for (app_fds[0..app_count]) |*fd| fd.revents = 0;
                 const now = key_repeat.nowMs();
                 var wait: ?i64 = if (self.app.suspended) null else self.key_repeat.timeoutMs(now);
                 if (self.app.suspended) self.key_repeat.stop();
                 if (self.clipboard.timeoutMs(now)) |ms| wait = if (wait) |w| @min(w, ms) else ms;
+                if (has_primary) if (self.primary.timeoutMs(now)) |ms| {
+                    wait = if (wait) |w| @min(w, ms) else ms;
+                };
                 if (@hasDecl(App, "timeoutMs")) if (self.app.timeoutMs(now)) |ms| {
                     wait = if (wait) |w| @min(w, ms) else ms;
                 };
                 const timeout: c_int = if (wait) |ms| @intCast(std.math.clamp(ms, 0, 60_000)) else -1;
-                const result = c.poll(&fds, @intCast(2 + clipboard_slots + app_count), timeout);
+                const result = c.poll(&fds, @intCast(2 + clipboard_slots + primary_slots + app_count), timeout);
                 if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
                     if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
                 } else {
@@ -708,6 +744,11 @@ pub fn Host(comptime App: type) type {
                     if (has_clipboard and !self.app.paste_requested) self.app.pasteText(received.bytes.items);
                 }
                 if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
+                if (has_primary) if (self.primary.dispatch()) |value| {
+                    var received = value;
+                    defer received.deinit();
+                    self.app.pastePrimary(received.bytes.items);
+                };
                 if (@hasDecl(App, "pollReady")) self.app.pollReady(app_fds[0..app_count]);
                 self.repeatDue();
             }

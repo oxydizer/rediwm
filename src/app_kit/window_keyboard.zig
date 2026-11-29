@@ -9,10 +9,17 @@ const key_repeat = ui.key_repeat;
 
 pub fn Keyboard(comptime Client: type) type {
     return struct {
+        fn keysym(self: *Client, state: *c.xkb_state, keycode: u32) u32 {
+            const sym = c.xkb_state_key_get_one_sym(state, keycode);
+            if (@hasDecl(@TypeOf(self.app.*), "translateKeysym"))
+                return self.app.translateKeysym(state, keycode, sym);
+            return sym;
+        }
+
         /// One press of evdev `key` through the current XKB state.
         pub fn deliverKey(self: *Client, key: u32) void {
             const state = self.xkb_state orelse return;
-            const sym = c.xkb_state_key_get_one_sym(state, key + 8);
+            const sym = keysym(self, state, key + 8);
             var buf: [64]u8 = undefined;
             const n = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
             // Dead keys have no text of their own: sequences resolve here, and a
@@ -32,7 +39,7 @@ pub fn Keyboard(comptime Client: type) type {
             const state = self.xkb_state orelse return false;
             var buf: [64]u8 = undefined;
             const n = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
-            return self.app.keyRepeats(c.xkb_state_key_get_one_sym(state, key + 8), buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+            return self.app.keyRepeats(keysym(self, state, key + 8), buf[0..@intCast(std.math.clamp(n, 0, 63))]);
         }
 
         /// A due repeat of the held key, if the app still takes it where its
@@ -51,6 +58,7 @@ pub fn Keyboard(comptime Client: type) type {
                 },
                 .leave => {
                     self.app.focused = false;
+                    if (@hasDecl(@TypeOf(self.app.*), "primarySelectionText")) self.primary.cancelPaste();
                     self.key_repeat.stop();
                     self.compose.reset();
                     self.app.cancelDrag();
@@ -89,6 +97,7 @@ pub fn Keyboard(comptime Client: type) type {
                         self.app.shift = c.xkb_state_mod_name_is_active(state, "Shift", c.XKB_STATE_MODS_EFFECTIVE) > 0;
                         self.app.alt = c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_EFFECTIVE) > 0 or
                             c.xkb_state_mod_name_is_active(state, "Alt", c.XKB_STATE_MODS_EFFECTIVE) > 0;
+                        self.updateCursor();
                     }
                 },
                 .key => |ev| {
