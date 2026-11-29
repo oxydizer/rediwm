@@ -47,7 +47,7 @@ pub const App = struct {
     selected: usize = 0,
     closing: bool = false,
     strip_in_titlebar: bool = false,
-    first_visible: usize = 0,
+    strip: ui.tab_strip = .{},
     menu_open: bool = false,
     menu_x: f64 = 0,
     menu_selected: bool = false,
@@ -109,7 +109,6 @@ pub const App = struct {
     pub const closeTab = sessions.closeTab;
     pub const titlebarTabHandler = controls.titlebarTabHandler;
     pub const publishTitlebarTabs = controls.publishTitlebarTabs;
-    pub const revealTab = controls.revealTab;
     pub const damageStrip = controls.damageStrip;
 
     pub fn getTitle(self: *App) [*:0]const u8 {
@@ -132,7 +131,6 @@ pub const App = struct {
         self.menu_open = false;
         self.wheel = 0;
         self.resetCaret();
-        self.revealTab();
         self.damage = .whole;
         self.dirty = true;
     }
@@ -158,7 +156,6 @@ pub const App = struct {
         self.w = w;
         self.h = h;
         self.layout();
-        self.revealTab();
         self.damage = .whole;
         self.dirty = true;
     }

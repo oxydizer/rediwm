@@ -11,6 +11,7 @@ const geometry = @import("../geometry.zig");
 const glass = @import("../glass.zig");
 const resize = @import("../resize.zig");
 const snap = @import("../snap.zig");
+const panorama = @import("../world/panorama.zig");
 const TitlePress = Input.TitlePress;
 
 pub fn startMove(input: *Input, toplevel: *Toplevel) void {
@@ -32,9 +33,8 @@ pub fn startMove(input: *Input, toplevel: *Toplevel) void {
     };
     // Cursor is in layout space; convert to world space to compute the grab
     // offset relative to the window origin (which lives in world space).
-    const wx = input.server.world.toWorld(input.cursor.x, input.cursor.y).x;
-    const wy = input.server.world.toWorld(input.cursor.x, input.cursor.y).y;
-    const origin = geometry.toLocal(wx, wy, toplevel.x, toplevel.y);
+    const p = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y);
+    const origin = geometry.toLocal(p.x, p.y, toplevel.x, toplevel.y);
     input.grabbed_toplevel = toplevel;
     input.cursor_mode = .move;
     @import("../effects/window_move.zig").start(toplevel);
@@ -53,7 +53,7 @@ pub fn startMove(input: *Input, toplevel: *Toplevel) void {
         .kind = .move,
         .press_seq = input.server.undo.press_seq,
         .at_ms = 0,
-        .window = .{ .id = toplevel.id, .x = toplevel.x, .y = toplevel.y, .width = geom.width, .height = geom.height, .zoom_index = toplevel.zoom_index, .layout = toplevel.layout() },
+        .window = .{ .id = toplevel.id, .x = toplevel.x, .y = toplevel.y, .width = geom.width, .height = geom.height, .zoom_index = toplevel.zoom_index, .layout = toplevel.layout(), .panorama_workspace = panorama.stackingWorkspace(toplevel), .maximize_restore = toplevel.maximize_restore },
     });
 }
 
@@ -75,14 +75,17 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
         return;
     };
     input.grabbed_toplevel = null;
-    if (apply_snap and input.server.world.workspaces.active) {
+    const transferred = apply_snap and panorama.drop(toplevel, .{ .x = input.grab_x, .y = input.grab_y });
+    if (apply_snap and !transferred and input.server.world.workspaces.active and
+        !(panorama.membership(toplevel) != .none and panorama.overMat(input.server, input.cursor.x, input.cursor.y)))
+    {
         const point = input.server.world.toLayout(@as(f64, @floatFromInt(toplevel.x)) + @as(f64, @floatFromInt(toplevel.chrome_width)) / 2, @as(f64, @floatFromInt(toplevel.y)) + @as(f64, @floatFromInt(toplevel.chrome_height)) / 2);
         if (if (target != null) output else @import("../Output.zig").atLayout(input.server, point.x, point.y)) |out| {
             @import("../layout_undo.zig").includeDestination(input.server, out.workspace_id);
             input.server.world.workspaces.placed(toplevel, out);
         }
     }
-    if (apply_snap) if (target) |t| if (output) |out| toplevel.snapTo(out, t, origin);
+    if (apply_snap and !transferred) if (target) |t| if (output) |out| toplevel.snapTo(out, t, origin);
     @import("../workspaces.zig").keepClassicWindowVisible(toplevel);
     const geom = toplevel.clientGeometry();
     if (!@import("../layout_undo.zig").commitGesture(input.server, null)) input.server.undo.commit(Server.undoNowMs(), .{
@@ -94,6 +97,7 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
             .height = geom.height,
             .zoom_index = toplevel.zoom_index,
             .layout = toplevel.layout(),
+            .panorama_workspace = panorama.stackingWorkspace(toplevel),
         },
     });
 }
@@ -131,6 +135,7 @@ pub fn updateSnapTarget(input: *Input, toplevel: *Toplevel) void {
 }
 
 pub fn snapTargetAt(input: *Input, toplevel: *Toplevel) ?struct { target: snap.Target, output: *Output } {
+    if (panorama.membership(toplevel) != .none) return null;
     if (!input.server.config.compositor.snap_to_edges or toplevel.isFullscreen() or toplevel.parentWindow() != null) return null;
     const x = input.cursor.x;
     const y = input.cursor.y;
@@ -306,8 +311,8 @@ pub fn startResize(
     const footer = toplevel.footerHeight();
 
     // Resize deltas are measured in unscaled client units.
-    const cursor_wx = input.server.world.toWorld(input.cursor.x, input.cursor.y).x / toplevel.worldScale();
-    const cursor_wy = input.server.world.toWorld(input.cursor.x, input.cursor.y).y / toplevel.worldScale();
+    const cursor_wx = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).x / toplevel.worldScale();
+    const cursor_wy = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).y / toplevel.worldScale();
 
     const snapshot = resize.createSnapshot(
         cursor_wx,
@@ -334,8 +339,8 @@ pub fn startResize(
             .right = edges.left,
         };
         const peer_snapshot = resize.createSnapshot(
-            input.server.world.toWorld(input.cursor.x, input.cursor.y).x / peer_toplevel.worldScale(),
-            input.server.world.toWorld(input.cursor.x, input.cursor.y).y / peer_toplevel.worldScale(),
+            panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).x / peer_toplevel.worldScale(),
+            panorama.worldFor(toplevel, input.cursor.x, input.cursor.y).y / peer_toplevel.worldScale(),
             peer_toplevel.x,
             peer_toplevel.y,
             peer_client_w,

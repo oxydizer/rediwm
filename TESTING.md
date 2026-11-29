@@ -245,6 +245,12 @@ consumed input, client teardown, config reload and reduced motion in a private h
 `desktop_zoom.py`, `keyboard_shortcuts.py`, `shortcuts_inhibit.py`,
 `pointer_constraints.py` and `switcher_ime.py` after changing its input routing.
 
+Run `python3 tests/panorama.py` to check live side panes, pointer-driven perspective, projected input,
+client input and focus without switching workspaces, pane-filling drops and undo
+in all four Desktop modes, and saved Desktop preferences. Repeat with
+`REDIWM_TEST_SCALE=1.5`. With GTK3 and Xwayland, add `--x11` to verify that
+overlapping X11 clients receive clicks at the displayed coordinates.
+
 ## Video player DRM benchmark
 
 `tests/video_bench.py --live-output` briefly opens fullscreen windows on the

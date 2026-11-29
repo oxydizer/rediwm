@@ -13,6 +13,7 @@ const geometry = @import("../geometry.zig");
 const resize = @import("../resize.zig");
 const snap = @import("../snap.zig");
 const scene_data = @import("../scene_data.zig");
+const panorama = @import("../world/panorama.zig");
 const applyPanCursorDelta = Input.applyPanCursorDelta;
 const beginMiddlePanAfterThreshold = Input.beginMiddlePanAfterThreshold;
 
@@ -385,7 +386,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             // world correspondence rather than the surface's geometry
             // directly, since it may be a subsurface we don't otherwise
             // track the position of.
-            const world = input.server.world.camera.toWorld(input.server.world.bounds, input.cursor.x, input.cursor.y);
+            const world = @import("targets.zig").pointerGrabWorld(input, input.cursor.x, input.cursor.y);
             const local_x = input.pointer_grab_local_x + (world.x - input.pointer_grab_world_x) / input.pointer_grab_world_scale;
             const local_y = input.pointer_grab_local_y + (world.y - input.pointer_grab_world_y) / input.pointer_grab_world_scale;
             if (input.server.xwayland) |xw| if (xw.pointer_queue.grabMotion(xw, local_x, local_y, time_msec)) return;
@@ -394,6 +395,10 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
         }
     }
     const hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
+    input.server.world.panorama.pointerHover(switch (hit) {
+        .none, .surface, .chrome, .control_center, .xwayland_unmanaged => true,
+        else => false,
+    });
     if (input.server.xwayland) |xw| switch (hit) {
         .surface, .input_popup, .layer, .xwayland_unmanaged => {},
         else => _ = xw.pointer_queue.leave(time_msec),
@@ -562,7 +567,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
                 input.seat.pointerNotifyMotion(time_msec, res.sx, res.sy);
             }
             const ws = res.toplevel.worldScale() / res.toplevel.surfaceScale();
-            input.rememberPointerGrab(res.sx, res.sy, ws);
+            input.rememberPointerGrab(@import("../world/panorama.zig").membership(res.toplevel), res.sx, res.sy, ws);
         },
         .layer => |res| {
             input.hovered_resize_edges = null;
@@ -579,7 +584,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             // Clear any compositor resize/menu cursor before a new client enter.
             if (input.seat.pointer_state.focused_surface != res.surface) input.setDefaultCursor();
             otherClientMotion(input, res.surface, res.sx, res.sy, time_msec);
-            input.rememberPointerGrab(res.sx, res.sy, 1.0 / input.server.xwaylandScale());
+            input.rememberPointerGrab(res.owner.paneMembership(), res.sx, res.sy, 1.0 / input.server.xwaylandScale());
         },
         .desktop => |res| {
             input.hovered_resize_edges = null;
@@ -615,14 +620,18 @@ pub fn processMove(input: *Input) void {
         input.move_snap.unsnap_from = null;
         input.floatGrabbed(toplevel);
     }
+    const from = panorama.membership(toplevel);
+    const in_panorama = from != .none and panorama.overMat(input.server, input.cursor.x, input.cursor.y);
+    if (in_panorama) {
+        if (panorama.dropPreview(toplevel)) return;
+        input.move_snap.preview.hide();
+        if (panorama.paneAt(input.server, input.cursor.x, input.cursor.y) != from) return;
+    }
     defer input.updateSnapTarget(toplevel);
-    // grab_x/y are world-space offsets (set in startMove); cursor is in layout
-    // space. Convert to world before computing the new frame position.
-    const wx = input.server.world.toWorld(input.cursor.x, input.cursor.y).x;
-    const wy = input.server.world.toWorld(input.cursor.x, input.cursor.y).y;
+    const p = if (in_panorama) panorama.worldFor(toplevel, input.cursor.x, input.cursor.y) else input.server.world.toWorld(input.cursor.x, input.cursor.y);
     var pos = geometry.Vec2.toI32(.{
-        .x = wx - input.grab_x,
-        .y = wy - input.grab_y,
+        .x = p.x - input.grab_x,
+        .y = p.y - input.grab_y,
     });
     // A bar reserved along the top edge stops the frame at its lower edge, so
     // the titlebar can't be dragged out of reach behind it.
@@ -653,7 +662,7 @@ pub fn processResize(input: *Input) void {
     if (session.settling) return;
 
     const toplevel = session.toplevel;
-    const cursor_world = input.server.world.toWorld(input.cursor.x, input.cursor.y);
+    const cursor_world = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y);
     const cursor_x = cursor_world.x / toplevel.worldScale();
     const cursor_y = cursor_world.y / toplevel.worldScale();
     const active_constraints = toplevel.sizeConstraints();

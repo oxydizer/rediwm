@@ -30,20 +30,5 @@ pub fn syncWallpaper(output: *Output) void {
     output.server.output_layout.getBox(output.wlr_output, &box);
     if (box.width <= 0 or box.height <= 0) return;
 
-    node.node.setPosition(box.x, box.y);
-    image.attach(node, box.width, box.height);
-
-    const image_width: f64 = @floatFromInt(image.width());
-    const image_height: f64 = @floatFromInt(image.height());
-    const dest_width: f64 = @floatFromInt(box.width);
-    const dest_height: f64 = @floatFromInt(box.height);
-    const scale = @max(dest_width / image_width, dest_height / image_height);
-    const source_width = @min(dest_width / scale, image_width);
-    const source_height = @min(dest_height / scale, image_height);
-    node.setSourceBox(&.{
-        .x = (image_width - source_width) / 2,
-        .y = (image_height - source_height) / 2,
-        .width = source_width,
-        .height = source_height,
-    });
+    image.attachCover(node, box);
 }

@@ -282,7 +282,8 @@ pub fn configureInitialXdgState(toplevel: *Toplevel) void {
         _ = adapter.xdg_toplevel.setMaximized(true);
         toplevel.maximized = true;
         if (target_out) |out| {
-            const usable = out.usableBox();
+            const panorama = @import("../world/panorama.zig");
+            const usable = panorama.maximizeBox(out, panorama.usableFor(toplevel, out));
             const footer = if (toplevel.hasServerDecorations()) chrome.frameBorder() else 0;
             const mw = usable.width - 2 * toplevel.borderWidth();
             const mh = usable.height - toplevel.titlebarHeight() - footer;

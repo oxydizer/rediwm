@@ -30,12 +30,7 @@ const app_recent = @import("app_recent.zig");
 const drafts = @import("drafts.zig");
 const editor_preferences = @import("preferences.zig");
 const a = std.heap.c_allocator;
-pub const top: f64 = 40;
 pub const status_h: f64 = 26;
-/// A tab is this wide while there is room; tabs share the strip down to
-/// `tab_min`, and beyond that the strip scrolls.
-pub const tab_max: f64 = 176;
-pub const tab_min: f64 = 112;
 const Status = struct {
     revision: usize = std.math.maxInt(usize),
     cursor: usize = 0,
@@ -77,8 +72,8 @@ pub const App = struct {
     selected: usize = 0,
     next_id: usize = 1,
     /// How far the tab strip is scrolled, in pixels.
-    tab_scroll: f64 = 0,
-    strip_seen: app_controls.Strip = .{},
+    /// The window's own tab strip, when the compositor cannot show the tabs.
+    strip: @import("ui").tab_strip = .{},
     w: i32 = 900,
     h: i32 = 620,
     scale: i32 = 1,
@@ -233,7 +228,6 @@ pub const App = struct {
             self.title[value.len] = 0;
             self.title_changed = true;
         }
-        self.revealTab();
     }
 
     pub const CaretState = app_paint.CaretState;
@@ -242,7 +236,6 @@ pub const App = struct {
     pub const stepReflow = app_paint.stepReflow;
     pub const caretDamage = app_paint.caretDamage;
     pub const paintCaret = app_paint.paintCaret;
-    pub const tabRight = app_paint.tabRight;
     pub const dismissMenu = app_paint.dismissMenu;
     pub const toggleMenu = app_paint.toggleMenu;
     pub const menuBox = app_paint.menuBox;
@@ -251,16 +244,10 @@ pub const App = struct {
     pub const paintMenu = app_paint.paintMenu;
     pub const paintButton = app_paint.paintButton;
     pub const paintIcon = app_controls.paintIcon;
-    pub const tabWidth = app_controls.tabWidth;
-    pub const tabX = app_controls.tabX;
-    pub const tabAt = app_controls.tabAt;
-    pub const tabScrollMax = app_controls.tabScrollMax;
-    pub const scrollTabs = app_controls.scrollTabs;
-    pub const revealTab = app_controls.revealTab;
-    pub const tabCloseBox = app_controls.tabCloseBox;
-    pub const newButtonBox = app_controls.newButtonBox;
-    pub const menuButtonBox = app_controls.menuButtonBox;
     pub const hoverTarget = app_controls.hoverTarget;
+    pub const stripTabs = app_controls.stripTabs;
+    pub const stripMotion = app_controls.stripMotion;
+    pub const stripAction = app_controls.stripAction;
     pub const buttonProximity = app_controls.buttonProximity;
     pub const proximityChanged = app_controls.proximityChanged;
     pub const render = app_paint.render;

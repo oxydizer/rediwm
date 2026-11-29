@@ -94,6 +94,8 @@ struct group {
   // them, so a pick passes over a window the point is outside of. Unknown
   // (always tested) until the group is first presented.
   struct rediwm_snap pick_bounds;
+  unsigned pane;
+  uint64_t home_output;
   bool has_pick_bounds;
 };
 // A list link that is always valid to remove: alone, or in a live list.
@@ -143,6 +145,7 @@ struct leaf {
   struct rediwm_content shown_content;
   bool has_shown;
   uint64_t shown_home;
+  uint8_t shown_pane;
   // What of the leaf nothing above hid when the output pass last built, over the
   // whole layout: damage that changes only what the leaf shows is cut to it, as
   // wlroots cut it to a node's visible region. Not known until the first build.
@@ -189,6 +192,7 @@ struct tree_props {
   void **slot;
   bool has_zoom, has_scale, has_clip, unclipped, has_shadow, inert, has_dim;
   uint64_t home_output;
+  unsigned pane;
   double zoom, scale;
   struct dim dim;
   struct rediwm_clip_spec clip;

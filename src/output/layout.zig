@@ -341,6 +341,7 @@ pub fn syncLayout(server: *Server) void {
     recomputeWorldBounds(server);
     server.world.workspaces.setMode(server, server.config.compositor.desktop_mode);
     server.world.workspaces.syncOutputs(server);
+    server.world.panorama.sync(server);
     if (server.desktop) |desktop| desktop.syncLayout();
     if (server.output_management) |om| om.publish();
     server.input.touch.remap();

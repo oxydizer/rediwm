@@ -8,6 +8,7 @@
 // The output pass (scene_output.c) draws from the projection and asks this for
 // the damage to repaint; the frame loop asks `needs_frame`.
 #pragma once
+#include "scene_panorama.h"
 #include <pixman.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,6 +25,7 @@ struct wlr_drm_syncobj_timeline;
 struct rediwm_scene_outputs;
 
 struct rediwm_scene_output {
+    struct rediwm_panorama panorama;
   struct wlr_output *output;
   struct wl_list link; // rediwm_scene_outputs.outputs, by index
   struct rediwm_scene_outputs *outputs;
@@ -96,6 +98,8 @@ struct rediwm_scene_output *rediwm_scene_output_create(struct rediwm_scene_outpu
                                                        struct wlr_output_layout_output *layout_output);
 void rediwm_scene_output_destroy(struct rediwm_scene_output *);
 struct rediwm_scene_output *rediwm_scene_outputs_get(struct rediwm_scene_outputs *, struct wlr_output *);
+
+void rediwm_scene_output_set_panorama(struct rediwm_scene_output *, const struct rediwm_panorama *);
 
 // Damage in the output's device pixels (a frame is requested if any is on the buffer).
 void rediwm_scene_output_damage(struct rediwm_scene_output *, const pixman_region32_t *);

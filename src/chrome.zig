@@ -103,7 +103,7 @@ pub const ChromeState = struct {
     }
 
     pub fn metrics(self: ChromeState) Metrics {
-        return .{ .density = self.density, .layout = self.tabs.layout };
+        return .{ .density = self.density };
     }
 
     fn titleFont(self: ChromeState) text.Font {
@@ -116,7 +116,6 @@ pub const ChromeState = struct {
 pub const TitlebarMemo = struct {
     font_generation: u32 = 0,
     tabs_hash: u64 = 0,
-    layout: window_chrome.Layout = .standard,
     // The band's width. The frame's height is not an input: a window resized
     // only in height keeps its titlebar.
     width: i32,
@@ -172,7 +171,6 @@ pub const TitlebarMemo = struct {
             .workspace_active_border = t.workspace_active_border,
             .title_ptr = title_ptr,
             .tabs_hash = @import("chrome_tabs.zig").hash(state.tabs),
-            .layout = state.tabs.layout,
             .scale = state.scale,
             .hover = state.hover,
             .chip_pos = state.chip_pos,
@@ -234,7 +232,6 @@ pub const TitlebarMemo = struct {
         if (a.border_width != b.border_width) return false;
         if (a.chrome_button_bevel != b.chrome_button_bevel) return false;
         if (a.density != b.density) return false;
-        if (a.layout != b.layout) return false;
         if (a.active != b.active) return false;
         if (a.workspace_focus != b.workspace_focus) return false;
         if (a.title_ptr != b.title_ptr or a.tabs_hash != b.tabs_hash) return false;
@@ -575,7 +572,7 @@ pub const ChromeBuffer = struct {
         }
 
         if (frame.state.tabs.tabs.len > 0) {
-            @import("chrome_tabs.zig").paint(Color, frame.pixels, frame.width, frame.height, frame.state.controlsWidth(frame.logical_width), frame.state.density, scale, frame.state.tabs, frame.state.icon, clip);
+            @import("chrome_tabs.zig").paint(frame.pixels, frame.width, frame.height, frame.state.controlsWidth(frame.logical_width), frame.state.density, scale, frame.state.tabs, frame.state.icon, clip);
             return;
         }
         const text_rect = titleRect(frame.logical_width, frame.state);

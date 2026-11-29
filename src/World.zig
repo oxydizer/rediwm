@@ -28,6 +28,7 @@ closing: wl.list.Head(Toplevel, .closing_link) = undefined,
 workspaces: @import("workspaces.zig") = .{},
 camera: camera_mod.Camera = .{},
 overview: @import("world/overview.zig") = .{},
+panorama: @import("world/panorama.zig") = .{},
 bounds: camera_mod.Bounds = .{},
 mini_map: @import("mini_map.zig") = .{},
 camera_event_pending: bool = false,
@@ -120,15 +121,20 @@ pub fn deinit(world: *World) void {
     Projection.destroy(world.projection);
 }
 pub fn syncPresentation(world: *World) void {
+    world.panorama.sync(world.server);
     if (world.server.xwayland) |xwayland| xwayland.syncGeometry();
     const now = anim.nowMs();
     var it = world.toplevels.iterator(.forward);
     while (it.next()) |toplevel| {
-        if (world.overview.active() or toplevel.zoom_boost_value != 0 or world.server.config.compositor.focus_zoom == .camera) {
+        if (world.panorama.output != null or world.overview.active() or toplevel.zoom_boost_value != 0 or world.server.config.compositor.focus_zoom == .camera) {
             toplevel.applyVisualTransform(now);
             toplevel.applyOpacity(now);
         }
         toplevel.syncOutputScale();
+    }
+    if (world.panorama.output != null) {
+        var closing = world.closing.iterator(.forward);
+        while (closing.next()) |top| top.applyVisualTransform(now);
     }
     Projection.syncFixed(world.projection, world.camera.zoom(), world.camera.offset_x, world.camera.offset_y, world.bounds.origin_x, world.bounds.origin_y, if (world.server.config.compositor.desktop_icons_fixed) world.server.world_desktop_tree else null);
     if (world.server.text_input) |relay| relay.updatePopups();

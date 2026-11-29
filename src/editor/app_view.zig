@@ -8,7 +8,6 @@ const p = @import("pango.zig");
 const view = @import("view.zig");
 const app_mod = @import("app.zig");
 const App = app_mod.App;
-const top = app_mod.top;
 const status_h = app_mod.status_h;
 const far = app_mod.far;
 
@@ -22,7 +21,7 @@ pub fn resize(self: *App, w: i32, h: i32) void {
 /// What the window's own tab strip takes from the top: nothing when the
 /// compositor draws the tabs in its titlebar.
 pub fn topInset(self: *const App) f64 {
-    return if (self.strip_in_titlebar) 0 else top;
+    return if (self.strip_in_titlebar) 0 else @import("ui").tab_strip.height();
 }
 
 pub fn viewTop(self: *App) f64 {
@@ -104,7 +103,8 @@ pub fn barTimeout(self: *const App, now: i64) ?u32 {
 pub fn handleScroll(self: *App, amount: f64) void {
     if (self.close_tab != null or self.menu_open) return;
     if (self.py >= 0 and self.py < self.topInset()) {
-        self.scrollTabs(amount * 3);
+        var storage: [@import("ui").tab_strip.max_tabs]@import("ui").client_tabs.Tab = undefined;
+        self.stripAction(self.strip.scroll(@floatFromInt(self.w), self.stripTabs(&storage), @truncate(self.current().id), amount));
     } else if (self.shift and !self.wrap) {
         self.current().scroll_x = @max(0, self.current().scroll_x + amount * 3);
     } else {

@@ -194,3 +194,151 @@ void rediwm_scene_pass_add_backdrop(struct wlr_render_pass *base, const struct r
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
 }
+
+// Pane UVs interpolate in homogeneous space, so a line across a window
+// remains straight across its titlebar, client buffer and subsurfaces.
+static const char pane_vertex[] =
+    "attribute vec2 position; uniform vec2 target; uniform vec2 corners[4];"
+    "uniform vec2 weights; varying highp vec2 uv; varying highp vec3 steps;"
+    "void main(){ uv=position;"
+    // UV gradients at the left edge, in pixels across and down the pane.
+    // Its edges stay vertical in pane space, including on rotated outputs.
+    "float width=length(.5*((corners[1]-corners[0])+(corners[3]-corners[2])));"
+    "float ratio=weights.x/weights.y;"
+    "steps=vec3(ratio/width,(ratio-1.)/width,1./length(corners[2]-corners[0]));"
+    "vec2 pt=mix(mix(corners[0],corners[1],position.x),"
+    "mix(corners[2],corners[3],position.x),position.y);"
+    "float w=mix(weights.x,weights.y,position.x);"
+    "gl_Position=vec4((2.*pt/target-1.)*w,0.,w); }";
+// A pane shows a full-resolution workspace in fewer pixels: toward a side
+// pane's fold, several texels fall into one pixel across. Average the projected
+// pixel footprint to retain thin strokes. On the sides, recover local stroke
+// contrast across the fold with the two half-pixel bands just outside that
+// footprint. Sample them at the same density so they don't alias fine text.
+static const char pane_fragment[] =
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
+    "uniform sampler2D tex; uniform vec4 accent; uniform vec2 size; uniform vec3 borderGrowth;"
+    "uniform bool sharpen; uniform float sampleSpan; varying vec2 uv; varying vec3 steps;"
+    "void main(){ float w=1./gl_FragCoord.w;"
+    "vec2 dx=vec2(steps.x*w*w,(.5-uv.y)*steps.y*w),dy=vec2(0.,steps.z*w);"
+    "vec2 pixel=vec2(dx.x,length(vec2(dx.y,dy.y)));"
+    "vec2 sampleUv=vec2(1.-sampleSpan,0.)+uv*sampleSpan;"
+    "dx*=sampleSpan; dy*=sampleSpan;"
+    "float nx=clamp(ceil(length(dx*size)),1.,8.),ny=clamp(ceil(length(dy*size)),1.,8.);"
+    // An even column count puts equally many samples in each outer band.
+    "if(sharpen) nx=2.*ceil(.5*nx);"
+    "vec4 c=vec4(0.),surround=vec4(0.),lo=texture2D(tex,sampleUv),hi=lo;"
+    "for(int i=0;i<8;i++){ if(float(i)>=nx) break;"
+    "for(int j=0;j<8;j++){ if(float(j)>=ny) break;"
+    "float x=(float(i)+.5)/nx-.5;"
+    "vec2 pos=sampleUv+dx*x+dy*((float(j)+.5)/ny-.5);"
+    "vec4 s=texture2D(tex,pos); c+=s;"
+    "if(sharpen){"
+    " vec4 outer=texture2D(tex,pos+.5*sign(x)*dx); surround+=outer;"
+    " lo=min(lo,vec4(s.rgb,min(s.a,outer.a)));"
+    " hi=max(hi,vec4(s.rgb,max(s.a,outer.a))); } } }"
+    "c/=nx*ny;"
+    // Sharpen brightness only, to avoid amplifying subpixel font colors.
+    // Clamp to the source range and keep coverage edges and HDR values intact.
+    "if(sharpen && lo.a==hi.a){"
+    " float detail=dot(c.rgb-surround.rgb/(nx*ny),vec3(.2126,.7152,.0722));"
+    " c.rgb=clamp(c.rgb+.6*detail,lo.rgb,hi.rgb); }"
+    "pixel=max(pixel,vec2(.000001));"
+    "float side=min(uv.x/pixel.x-borderGrowth.x,(1.-uv.x)/pixel.x-borderGrowth.y);"
+    "float edge=min(side,min(uv.y,1.-uv.y)/pixel.y-borderGrowth.z);"
+    "gl_FragColor=mix(c,vec4(accent.rgb,1.),"
+    "accent.a*(1.-smoothstep(1.,2.,edge))); }";
+
+void rediwm_scene_renderer_release_pane(struct rediwm_scene_renderer *r) {
+    for (size_t i = 0; i < 2; i++) {
+        rediwm_scene_renderer_destroy_linear_target(r, r->pane_targets[i]);
+        r->pane_targets[i] = NULL;
+    }
+}
+
+bool rediwm_scene_pass_begin_pane(struct wlr_render_pass *base, int width, int height) {
+    struct pass *p = owned_pass(base);
+    struct rediwm_scene_renderer *r = p->renderer;
+    if (p->failed || p->redirected || width <= 0 || height <= 0) return false;
+    if (!r->pane.id) {
+        if (!scene_pass_program_init(&r->pane, 0, pane_vertex, "", pane_fragment)) return false;
+        r->pane_corners = glGetUniformLocation(r->pane.id, "corners[0]");
+        r->pane_weights = glGetUniformLocation(r->pane.id, "weights");
+        r->pane_accent = glGetUniformLocation(r->pane.id, "accent");
+        r->pane_size = glGetUniformLocation(r->pane.id, "size");
+        r->pane_sharpen = glGetUniformLocation(r->pane.id, "sharpen");
+        r->pane_border_growth = glGetUniformLocation(r->pane.id, "borderGrowth");
+        r->pane_sample_span = glGetUniformLocation(r->pane.id, "sampleSpan");
+    }
+    const bool linear = p->linear != NULL;
+    // Reuse the texture of this size, or replace the one the last pane didn't use.
+    unsigned slot = (r->pane_current + 1) % 2;
+    for (unsigned i = 0; i < 2; i++) {
+        const struct rediwm_linear_target *c = r->pane_targets[i];
+        if (c && c->width == width && c->height == height && r->pane_linear[i] == linear) {
+            slot = i;
+            break;
+        }
+    }
+    r->pane_current = slot;
+    struct rediwm_linear_target *t = r->pane_targets[slot];
+    if (!t) {
+        r->pane_targets[slot] = t = calloc(1, sizeof(*t));
+        if (!t) return false;
+        glGenTextures(1, &t->tex);
+        glGenFramebuffers(1, &t->fbo);
+    }
+    if (t->width != width || t->height != height || r->pane_linear[slot] != linear) {
+        glActiveTexture(GL_TEXTURE0);
+        texture_storage(r, t->tex, linear, width, height);
+        if (!attach(t->fbo, t->tex)) {
+            t->width = 0;
+            glBindFramebuffer(GL_FRAMEBUFFER, pass_fbo(p));
+            return false;
+        }
+        t->width = width;
+        t->height = height;
+        r->pane_linear[slot] = linear;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+    glViewport(0, 0, width, height);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    p->redirected = true;
+    p->region = (struct wlr_box){0, 0, width, height};
+    p->small_w = width;
+    p->small_h = height;
+    p->factor = 1;
+    p->targets_set = 0;
+    return true;
+}
+
+void rediwm_scene_pass_end_pane(struct wlr_render_pass *base, const float corners[4][2],
+        const float weights[2], const float accent[4], const float border_growth[3], float sample_span,
+        bool sharpen, const pixman_region32_t *damage) {
+    struct pass *p = owned_pass(base);
+    struct rediwm_scene_renderer *r = p->renderer;
+    p->redirected = false;
+    p->targets_set = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, pass_fbo(p));
+    glViewport(0, 0, p->buffer->width, p->buffer->height);
+    scene_pass_setup(p, &r->pane, (struct wlr_box){0}, WLR_RENDER_BLEND_MODE_PREMULTIPLIED);
+    const struct rediwm_linear_target *t = r->pane_targets[r->pane_current];
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, t->tex);
+    glUniform1i(r->pane.sampler, 0);
+    glUniform2f(r->pane.target, p->buffer->width, p->buffer->height);
+    glUniform2fv(r->pane_corners, 4, &corners[0][0]);
+    glUniform2fv(r->pane_weights, 1, weights);
+    glUniform2f(r->pane_size, t->width, t->height);
+    glUniform1i(r->pane_sharpen, sharpen);
+    glUniform3fv(r->pane_border_growth, 1, border_growth);
+    glUniform1f(r->pane_sample_span, sample_span);
+    if (p->linear)
+        glUniform4f(r->pane_accent, powf(accent[0], 2.2f), powf(accent[1], 2.2f),
+            powf(accent[2], 2.2f), accent[3]);
+    else
+        glUniform4fv(r->pane_accent, 1, accent);
+    scene_pass_draw(p, damage);
+}

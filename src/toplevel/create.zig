@@ -320,7 +320,8 @@ pub fn createPlaceholder(
     } else if (open_rules.maximized orelse false) {
         toplevel.maximized = true;
         if (target_out) |out| {
-            const usable = out.usableBox();
+            const panorama = @import("../world/panorama.zig");
+            const usable = panorama.maximizeBox(out, panorama.usableFor(toplevel, out));
             const footer = chrome.frameBorder();
             const mw = usable.width - 2 * chrome.frameBorder();
             const mh = usable.height - toplevel.titlebarHeight() - footer;

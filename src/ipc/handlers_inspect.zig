@@ -14,7 +14,6 @@ const handlers_widgets = @import("handlers_widgets.zig");
 const handlers_data = @import("handlers_data.zig");
 const walkSceneTree = handlers_queries.walkSceneTree;
 const panel_registry = handlers_panels.panel_registry;
-const walkWidgetTree = handlers_widgets.walkWidgetTree;
 const buildTaskbarWidgetTree = handlers_widgets.buildTaskbarWidgetTree;
 const buildWindowWidgetTree = handlers_widgets.buildWindowWidgetTree;
 const getBackendName = handlers_data.getBackendName;
@@ -197,7 +196,7 @@ pub fn handleInspectRequest(
                 if (std.mem.eql(u8, entry.name, p.panel)) {
                     const resolved = entry.resolve(def_out) orelse return .{ .err = "PanelNotOpen" };
                     var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
-                    try walkWidgetTree(resolved.root, &widgets, allocator, p.panel, null, resolved.box.x, resolved.box.y, null);
+                    try resolved.walk(&widgets, allocator, p.panel);
                     return .{ .ok = .{ .widget_tree = .{
                         .panel = p.panel,
                         .widgets = try widgets.toOwnedSlice(allocator),

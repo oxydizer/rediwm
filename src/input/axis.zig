@@ -134,7 +134,7 @@ pub fn processAxis(
             return;
         }
     }
-    const canvas = input.server.world.workspaces.mode == .canvas;
+    const canvas = input.server.world.workspaces.mode == .canvas and input.server.world.panorama.output == null;
     const desktop_zoom = input.isDesktopZoomHeld();
     const target: ?*Toplevel = if (!canvas or desktop_zoom) null else switch (scroll_hit) {
         .surface => |res| if (input.isAltHeld()) res.toplevel else null,

@@ -20,7 +20,6 @@ const view = @import("view.zig");
 const lines = @import("lines.zig");
 const app_mod = @import("app.zig");
 const App = app_mod.App;
-const top = app_mod.top;
 const status_h = app_mod.status_h;
 const labels = app_mod.labels;
 const recent_row = app_mod.recent_row;
@@ -131,10 +130,6 @@ pub fn paintCaret(self: *App, cr: *c.cairo_t) void {
     fill(cr, r.x, r.y, r.w, r.h, theme.global.window_fg);
 }
 
-pub fn tabRight(self: *const App) f64 {
-    return @as(f64, @floatFromInt(self.w)) - 80;
-}
-
 pub fn dismissMenu(self: *App) void {
     if (!self.menu_open) return;
     self.menu_open = false;
@@ -165,7 +160,7 @@ pub fn menuBox(self: *const App) menu.Rect {
     const height = labels.len * menu.row_height + 2 * menu.padding + 2 * menu.separator_space;
     return .{
         .x = std.math.clamp(self.menu_anchor - menu.width, 6, @max(6, @as(f64, @floatFromInt(self.w)) - menu.width - 6)),
-        .y = @min(if (self.strip_in_titlebar) @as(f64, 6) else top + 4, @max(6, @as(f64, @floatFromInt(self.h)) - height - 6)),
+        .y = @min(if (self.strip_in_titlebar) @as(f64, 6) else self.topInset() + 4, @max(6, @as(f64, @floatFromInt(self.h)) - height - 6)),
         .w = menu.width,
         .h = height,
     };
@@ -226,33 +221,8 @@ pub fn paintButton(self: *App, cr: *c.cairo_t, r: field.Rect, label: []const u8,
 
 /// The window's own tab strip, for when the compositor does not draw the tabs.
 fn paintStrip(self: *App, cr: *c.cairo_t) void {
-    const t = theme.global;
-    fill(cr, 0, 0, @floatFromInt(self.w), 38, t.app_bar);
-    c.cairo_save(cr);
-    c.cairo_rectangle(cr, 0, 0, self.tabRight(), 38);
-    c.cairo_clip(cr);
-    const width = self.tabWidth();
-    for (self.tabs.items, 0..) |tab, i| {
-        const x = self.tabX(i);
-        if (x + width <= 0 or x >= self.tabRight()) continue;
-        if (i == self.selected) {
-            fill(cr, x, 0, width, 38, t.app_bg);
-            fill(cr, x + 8, 35, width - 16, 2, theme.shellPalette().accent);
-        } else if (i + 1 != self.selected and i + 1 < self.tabs.items.len) fill(cr, x + width - 1, 10, 1, 18, t.app_divider);
-        // The name gives way to the close button; the unsaved mark never does.
-        const name = if (std.unicode.utf8ValidateSlice(tab.name())) tab.name() else tr("Text file");
-        const mark: f64 = if (tab.doc.modified()) 14 else 0;
-        const room = width - 48 - mark;
-        ui.setSource(cr, t.window_fg);
-        drawEllipsis(cr, name, x + 12, 24, room, ui.textSize(), false);
-        if (mark > 0) {
-            ui.drawText(cr, "•", x + 12 + @min(ui.measureText(cr, name, ui.textSize(), false), room) + 5, 24, ui.textSize(), false);
-        }
-        self.paintIcon(cr, self.tabCloseBox(i), .close, tr("Close tab"), false);
-    }
-    c.cairo_restore(cr);
-    self.paintIcon(cr, self.newButtonBox(), .plus, tr("New tab"), false);
-    self.paintIcon(cr, self.menuButtonBox(), .more, tr("Menu"), self.menu_open);
+    var storage: [@import("ui").tab_strip.max_tabs]@import("ui").client_tabs.Tab = undefined;
+    self.strip.paint(cr, @floatFromInt(self.w), self.stripTabs(&storage), @truncate(self.current().id), .{ .icon = .more });
 }
 
 pub fn render(self: *App, cr: *c.cairo_t) void {

@@ -213,3 +213,11 @@ void rediwm_scene_pass_set_source(struct wlr_render_pass *, const struct rediwm_
 // linear pass, outside a backdrop; any draw after it fails the pass.
 void rediwm_scene_pass_encode(struct wlr_render_pass *, const pixman_region32_t *region,
     const struct rediwm_pass_encode *);
+
+// Compose a workspace into scratch, then project its four corners into device
+// pixels. Bottom and top edges interpolate with the given homogeneous weights.
+void rediwm_scene_renderer_release_pane(struct rediwm_scene_renderer *);
+bool rediwm_scene_pass_begin_pane(struct wlr_render_pass *, int width, int height);
+void rediwm_scene_pass_end_pane(struct wlr_render_pass *, const float corners[4][2],
+    const float weights[2], const float accent[4], const float border_growth[3], float sample_span,
+    bool sharpen, const pixman_region32_t *damage);

@@ -20,6 +20,32 @@ static void fill(struct wlr_render_pass *pass, const float color[4]) {
     wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
         .box = {0, 0, GW, GH}, .color = {color[0], color[1], color[2], color[3]}});
 }
+// Four source pixels per preview pixel. A lone stem should gain contrast,
+// while a run of alternating one-pixel strokes must still average to gray.
+static void pane_strokes(struct rediwm_scene_renderer *r, struct wlr_buffer *buf) {
+    const float corners[4][2] = {{0, 0}, {32, 0}, {0, 32}, {32, 32}};
+    for (int sharpen = 0; sharpen <= 1; sharpen++) {
+        struct wlr_render_pass *pass = rediwm_scene_pass_begin(r, buf, NULL);
+        assert(pass && rediwm_scene_pass_begin_pane(pass, 128, 32));
+        fill(pass, (float[4]){0, 0, 0, 1});
+        for (int x = 0; x < 128; x++) {
+            if (x != 25 && (x < 64 || x % 2)) continue;
+            wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+                .box = {x, 0, 1, 32}, .color = {1, 1, 1, 1}});
+        }
+        rediwm_scene_pass_end_pane(pass, corners, (float[2]){1, 1}, (float[4]){0}, (float[3]){0}, 1, sharpen, NULL);
+        assert(wlr_render_pass_submit(pass));
+        uint8_t pixels[WIDTH * HEIGHT * 4];
+        read_pixels(r, buf, pixels);
+        const uint8_t *row = pixels + 16 * WIDTH * 4;
+        if (sharpen) assert(row[6 * 4] > 84 && row[6 * 4] < 160);
+        else assert(abs(row[6 * 4] - 64) <= 2);
+        assert(row[5 * 4] == 0 && row[7 * 4] == 0);
+        for (int x = 17; x < 31; x++) assert(abs(row[x * 4] - 128) <= 2);
+    }
+    rediwm_scene_renderer_release_pane(r);
+    puts("PASS: pane reduction preserves thin strokes and filters repeating detail");
+}
 // Vertical bands 40 px wide, then a backdrop of `region` composited over `box`.
 static float backdrop_factor = 4;
 static struct rediwm_backdrop *draw_backdrop(struct rediwm_scene_renderer *r, struct wlr_buffer *buf,

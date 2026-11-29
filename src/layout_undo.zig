@@ -56,6 +56,7 @@ fn captureOwned(server: *Server, ids: []const u8) !*Snapshot {
             .layout = top.layout(),
             .auto_restore = top.auto_restore,
             .tile_restore = top.tile_restore,
+            .maximize_restore = top.maximize_restore,
             .reinsert = top.auto_reinsert,
         });
     }
@@ -186,6 +187,16 @@ pub const Transaction = struct {
         server.undo.applying = true;
         return .{ .server = server, .snapshot = snapshot, .applying = applying };
     }
+    /// An explicit pane drop can change maximization as part of the move.
+    /// Use the gesture's original snapshot if the press already owns one.
+    pub fn markPaneTransfer(self: *Transaction, id: u64) void {
+        const snapshot = self.snapshot orelse (self.server.undo.pending orelse return).snapshot orelse return;
+        for (snapshot.windows.items) |*window| if (window.id == id) {
+            window.pane_transfer = true;
+            return;
+        };
+    }
+
     pub fn finish(self: *Transaction) void {
         self.server.undo.applying = self.applying;
         recordWithResize(self.server, self.snapshot, self.resized);
@@ -224,6 +235,7 @@ pub fn apply(server: *Server, snapshot: *Snapshot) void {
     for (snapshot.windows.items) |saved| {
         const top = find(server, saved) orelse continue;
         top.finishMoveAnimation();
+        if (saved.pane_transfer and saved.layout != .maximized and top.maximized and !top.fullscreen) top.setMaximized(false);
         top.clearAutoTile(false);
         top.workspace_id = saved.workspace;
         top.auto_float = saved.floating;
@@ -234,7 +246,12 @@ pub fn apply(server: *Server, snapshot: *Snapshot) void {
         // Forced layouts still belong to the workspace's current output after
         // undoing a transfer or after output migration.
         if (workspaces.outputFor(top)) |output| {
-            if (top.fullscreen) top.setFullscreenOn(output) else if (top.maximized) top.setMaximizedOn(output);
+            if (top.fullscreen) {
+                top.setFullscreenOn(output);
+            } else if (top.maximized or (saved.pane_transfer and saved.layout == .maximized)) {
+                top.setMaximizedOn(output);
+                if (saved.pane_transfer) top.maximize_restore = saved.maximize_restore;
+            }
         }
         // Lifecycle overrides remain live: undo does not unminimize or leave
         // fullscreen/maximize merely because another tile was rearranged.

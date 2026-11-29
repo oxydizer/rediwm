@@ -14,8 +14,11 @@ const xdg = @import("../xdg.zig");
 /// fullscreen is an edge-to-edge client surface with no window-manager
 /// chrome eating into it.
 pub fn hasServerDecorations(toplevel: *const Toplevel) bool {
+    return !toplevel.isFullscreen() and toplevel.hasWindowedDecorations();
+}
+
+pub fn hasWindowedDecorations(toplevel: *const Toplevel) bool {
     if (toplevel.backend_gone) return false;
-    if (toplevel.isFullscreen()) return false;
     return switch (toplevel.backend) {
         .xdg => blk: {
             // KDE defines using both protocols as undefined; prefer XDG
@@ -42,11 +45,8 @@ pub fn titlebarHeight(toplevel: *const Toplevel) i32 {
 }
 
 pub fn chromeMetrics(toplevel: *const Toplevel) chrome.Metrics {
-    const files = toplevel.backend == .xdg and std.mem.eql(u8, toplevel.appId(), "rediwm-files");
-    return .{
-        .density = toplevel.chromeDensity(),
-        .layout = if (!files) .standard else if (toplevel.hasTabStrip()) .files_tabs else .files,
-    };
+    // Files shares the standard titlebar with the editor and terminal.
+    return .{ .density = toplevel.chromeDensity() };
 }
 
 pub fn borderWidth(toplevel: *const Toplevel) i32 {
@@ -67,7 +67,7 @@ pub fn footerHeight(toplevel: *const Toplevel) i32 {
 }
 
 pub fn frameLocal(toplevel: *const Toplevel, lx: f64, ly: f64) geometry.Vec2 {
-    const point = toplevel.server.world.toWorld(lx, ly);
+    const point = @import("../world/panorama.zig").worldFor(toplevel, lx, ly);
     const lift = toplevel.dragLiftOffset();
     const local = geometry.toLocal(point.x, point.y, toplevel.x - lift.x, toplevel.y - lift.y);
     const scale = toplevel.worldScale() * toplevel.drag_lift_value;

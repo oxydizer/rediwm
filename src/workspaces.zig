@@ -85,10 +85,11 @@ pub fn tiles(self: *const Self, id: u8) bool {
 
 pub fn visible(top: *const Top) bool {
     const self = &top.server.world.workspaces;
+    const panorama = @import("world/panorama.zig");
     if (!self.active) return true;
     if (top.workspace_id == 0 or top.workspace_id > count) return false;
     const output = self.slots[top.workspace_id - 1].output orelse return false;
-    return output.isLogicallyEnabled() and output.workspace_id == top.workspace_id;
+    return output.isLogicallyEnabled() and (output.workspace_id == top.workspace_id or panorama.side(panorama.membership(top)));
 }
 
 pub fn outputFor(top: *const Top) ?*Output {
@@ -105,6 +106,7 @@ pub fn mapped(self: *Self, top: *Top) void {
     if (!self.active) {
         if (top.canvas_state != null) restoreCanvas(top, true);
         keepClassicWindowVisible(top);
+        @import("world/panorama.zig").mapStacking(top);
         return;
     }
     if (top.workspace_generation != self.generation) {
@@ -137,7 +139,8 @@ pub fn mapped(self: *Self, top: *Top) void {
 }
 
 pub fn rememberFocus(self: *Self, top: *Top) void {
-    if (!self.active or top.workspace_id == 0) return;
+    if (!self.active) return @import("world/panorama.zig").rememberFocus(top);
+    if (top.workspace_id == 0) return;
     const slot = &self.slots[top.workspace_id - 1];
     if (slot.focus == top.id) return;
     const previous = slot.focus;
@@ -148,7 +151,8 @@ pub fn rememberFocus(self: *Self, top: *Top) void {
 
 /// Shows `top`: its workspace, and on a strip its column.
 pub fn reveal(self: *Self, top: *Top) void {
-    if (!self.active or self.changing) return;
+    if (!self.active) return;
+    if (self.changing) return;
     if (!visible(top) or top.server.getDefaultOutput() != outputFor(top)) self.switchTo(top.server, top.workspace_id);
     @import("scroll_tiling.zig").reveal(top);
 }
@@ -468,8 +472,13 @@ pub fn switchTo(self: *Self, server: *Server, id: u8) void {
     if (Output.atLayout(server, server.input.cursor.x, server.input.cursor.y) != output) {
         _ = server.input.cursor.warp(null, @as(f64, @floatFromInt(slot.box.x)) + @as(f64, @floatFromInt(slot.box.width)) / 2, @as(f64, @floatFromInt(slot.box.y)) + @as(f64, @floatFromInt(slot.box.height)) / 2);
     }
-    transition(server, output, previous, id);
-    self.refresh(server);
+    if (server.world.panorama.output == output) {
+        finishTransitions(server);
+        server.world.panorama.refresh(server);
+    } else {
+        transition(server, output, previous, id);
+        self.refresh(server);
+    }
     focusFallback(server, id);
 }
 
@@ -494,7 +503,7 @@ fn transition(server: *Server, output: *Output, previous: u8, id: u8) void {
 }
 
 /// Ends every workspace switch transition at once.
-fn finishTransitions(server: *Server) void {
+pub fn finishTransitions(server: *Server) void {
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |top| top.finishSwitch();
 }
@@ -520,15 +529,22 @@ fn root(top: *Top) *Top {
     return result;
 }
 
+const TransferView = enum { select, keep, keep_and_maximize };
+
 pub fn moveTo(self: *Self, top: *Top, id: u8) void {
-    self.transfer(top, id, true);
+    self.transfer(top, id, true, .select);
+}
+
+/// A Panorama transfer targets a visible workspace without selecting it.
+pub fn moveBetweenPanes(self: *Self, top: *Top, id: u8, maximize: bool) void {
+    self.transfer(top, id, true, if (maximize) .keep_and_maximize else .keep);
 }
 
 pub fn placed(self: *Self, top: *Top, output: *Output) void {
-    if (self.active and top.workspace_id != output.workspace_id) self.transfer(top, output.workspace_id, false);
+    if (self.active and top.workspace_id != output.workspace_id) self.transfer(top, output.workspace_id, false, .select);
 }
 
-fn transfer(self: *Self, top: *Top, id: u8, translate: bool) void {
+fn transfer(self: *Self, top: *Top, id: u8, translate: bool, view: TransferView) void {
     const server = top.server;
     if (!self.active or id == 0 or id > count or server.locker != null or server.polkit_dialog != null) return;
     const leader = root(top);
@@ -556,7 +572,13 @@ fn transfer(self: *Self, top: *Top, id: u8, translate: bool) void {
         fit(member, destination);
     }
     self.tiler.schedule(server);
-    self.switchTo(server, id);
+    if (view == .select) {
+        self.switchTo(server, id);
+    } else {
+        transaction.markPaneTransfer(top.id);
+        if (view == .keep_and_maximize and !top.fullscreen) top.setMaximizedOn(destination);
+        self.refresh(server);
+    }
     server.world.focus(top);
 }
 
@@ -582,7 +604,11 @@ pub fn focusFallback(server: *Server, workspace: ?u8) void {
         server.world.focus(top);
         return;
     }
-    tops = server.world.toplevels.iterator(.forward);
+    clearFocus(server);
+}
+
+pub fn clearFocus(server: *Server) void {
+    var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |top| if (top.activated) top.setActivated(false);
     server.input.seat.keyboardNotifyClearFocus();
 }
@@ -623,6 +649,7 @@ pub fn keepClassicWindowVisible(top: *Top) void {
 
 pub fn refresh(self: *Self, server: *Server) void {
     _ = self;
+    server.world.panorama.sync(server);
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |top| {
         if (!visible(top)) {
@@ -635,7 +662,10 @@ pub fn refresh(self: *Self, server: *Server) void {
         if (server.ipc) |ipc| @import("ipc/events.zig").onWindowChanged(ipc, top);
     }
     var closing = server.world.closing.iterator(.forward);
-    while (closing.next()) |top| if (!visible(top)) top.frame_tree.node.setEnabled(false);
+    while (closing.next()) |top| {
+        top.applyVisualTransform(Top.nowMs());
+        if (!visible(top)) top.frame_tree.node.setEnabled(false);
+    }
     var nodes = server.world.tree.children.iterator(.forward);
     while (nodes.next()) |node| {
         const data_node = @import("scene_data.zig").SceneData.fromNode(node) orelse continue;

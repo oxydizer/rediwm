@@ -9,35 +9,22 @@ const main_mod = @import("main.zig");
 const Client = main_mod.Client;
 
 /// The protocol's limit on tabs in one commit.
-const max_tabs = 128;
+const max_tabs = @import("ui").tab_strip.max_tabs;
 
 pub fn attach(self: *Client) void {
-    self.tabs.attach(self.surface, .{
-        .ctx = self,
-        .select = select,
-        .close = close,
-        .new_tab = newTab,
-        .move = move,
-        .leading = leading,
-        .tear_off = tearOff,
-        .drop_on = dropOn,
-    });
+    self.tabs.attach(self.surface, ClientTabs.handlerFor(self, @This()));
 }
 
-fn client(ctx: *anyopaque) *Client {
-    return @ptrCast(@alignCast(ctx));
-}
-
-fn select(ctx: *anyopaque, id: u32) void {
-    const app = &client(ctx).app;
+pub fn select(self: *Client, id: u32) void {
+    const app = &self.app;
     if (app.close_tab != null) return;
     const i = app.findTab(id) orelse return;
     app.selected = i;
     app.changed();
 }
 
-fn close(ctx: *anyopaque, id: u32) void {
-    const app = &client(ctx).app;
+pub fn close(self: *Client, id: u32) void {
+    const app = &self.app;
     if (app.close_tab != null) return;
     const i = app.findTab(id) orelse return;
     app.selected = i;
@@ -45,13 +32,13 @@ fn close(ctx: *anyopaque, id: u32) void {
     app.closeSelected();
 }
 
-fn newTab(ctx: *anyopaque) void {
-    client(ctx).app.act(.new);
+pub fn newTab(self: *Client) void {
+    self.app.act(.new);
 }
 
 /// Moves the tab so that it ends at `index`; the selection stays on the same tab.
-fn move(ctx: *anyopaque, id: u32, index: u32) void {
-    const app = &client(ctx).app;
+pub fn move(self: *Client, id: u32, index: u32) void {
+    const app = &self.app;
     if (app.close_tab != null or app.tabs.items.len == 0) return;
     const from = app.findTab(id) orelse return;
     const to = @min(@as(usize, index), app.tabs.items.len - 1);
@@ -65,19 +52,15 @@ fn move(ctx: *anyopaque, id: u32, index: u32) void {
 
 /// The strip asked for this tab in a window of its own. The event loop opens it:
 /// a window cannot be made from inside an event.
-fn tearOff(ctx: *anyopaque, id: u32, _: i32, _: i32) void {
-    const app = &client(ctx).app;
+pub fn tearOff(self: *Client, id: u32) void {
+    const app = &self.app;
     if (!app.movable() or app.tabs.items.len < 2 or app.findTab(id) == null) return;
     app.tear_tab = id;
 }
 
 /// The tab was dropped on another of this program's windows.
-fn dropOn(ctx: *anyopaque, id: u32, target: ?*@import("wayland").client.rediwm.TitlebarTabsV1, index: u32) void {
-    const from = client(ctx);
-    const strip = target orelse return;
-    const to = for (main_mod.open_windows.items) |w| {
-        if (w.tabs.strip == strip) break w;
-    } else return;
+pub fn dropOn(from: *Client, id: u32, target: *@import("wayland").client.rediwm.TitlebarTabsV1, index: u32) void {
+    const to = ClientTabs.windowFor(main_mod.open_windows.items, target) orelse return;
     if (to == from or !from.app.movable() or !to.app.movable() or to.app.closed) return;
     const tab = from.app.takeTab(id) orelse return;
     to.app.adoptTab(tab, index) catch {
@@ -86,10 +69,9 @@ fn dropOn(ctx: *anyopaque, id: u32, target: ?*@import("wayland").client.rediwm.T
     };
 }
 
-fn leading(ctx: *anyopaque, x: i32, _: i32, _: i32, _: i32) void {
-    const app = &client(ctx).app;
-    // The button's own press closes an open menu rather than reopening it.
-    app.openMenuAt(@floatFromInt(@max(0, x)));
+/// The button's own press closes an open menu rather than reopening it.
+pub fn leading(self: *Client, x: f64) void {
+    self.app.openMenuAt(x);
 }
 
 /// Shows the strip in the titlebar or takes it back, and keeps it current.
@@ -110,13 +92,5 @@ pub fn sync(self: *Client) void {
         return;
     }
     var list: [max_tabs]ClientTabs.Tab = undefined;
-    for (app.tabs.items, 0..) |t, i| {
-        const name = t.name();
-        list[i] = .{
-            .id = @truncate(t.id),
-            .title = if (std.unicode.utf8ValidateSlice(name)) name else tr("Text file"),
-            .modified = t.doc.modified(),
-        };
-    }
-    self.tabs.publish(list[0..app.tabs.items.len], @truncate(app.tabs.items[app.selected].id), true);
+    self.tabs.publish(app.stripTabs(&list), @truncate(app.tabs.items[app.selected].id), true);
 }

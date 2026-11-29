@@ -479,6 +479,8 @@ pub fn updatePopups(self: *Self) void {
             var sx: i32 = 0;
             var sy: i32 = 0;
             _ = node.coords(&sx, &sy);
+            const panorama = @import("../world/panorama.zig");
+            var pane: panorama.Pane = .none;
             var scale: f64 = 1;
             var home: ?*Output = null;
             var x: f64 = @floatFromInt(sx);
@@ -502,6 +504,7 @@ pub fn updatePopups(self: *Self) void {
                         frame.y < @as(f64, @floatFromInt(box.y + box.height)) and frame.y + frame_height > @as(f64, @floatFromInt(box.y))) on_output = true;
                 }
                 if (!on_output) break :visible false;
+                pane = panorama.membership(top);
                 const layout = self.server.world.toLayout(origin.x, origin.y);
                 x = layout.x;
                 y = layout.y;
@@ -510,10 +513,18 @@ pub fn updatePopups(self: *Self) void {
             const rect = active.caret() orelse wlr.Box{ .x = 0, .y = 0, .width = surface.current.width, .height = surface.current.height };
             // Rectangle coordinates are client-controlled signed 32-bit values.
             // Zoom and adding the scene origin can exceed that range.
-            const rx: i64 = @intFromFloat(@round(x + @as(f64, @floatFromInt(rect.x)) * scale));
-            const ry: i64 = @intFromFloat(@round(y + @as(f64, @floatFromInt(rect.y)) * scale));
-            const rw: i64 = @intFromFloat(@round(@as(f64, @floatFromInt(@max(0, rect.width))) * scale));
-            const rh: i64 = @intFromFloat(@round(@as(f64, @floatFromInt(@max(0, rect.height))) * scale));
+            const left = x + @as(f64, @floatFromInt(rect.x)) * scale;
+            const upper = y + @as(f64, @floatFromInt(rect.y)) * scale;
+            const bounds = panorama.displayBounds(self.server, pane, .{
+                .left = left,
+                .top = upper,
+                .right = left + @as(f64, @floatFromInt(@max(0, rect.width))) * scale,
+                .bottom = upper + @as(f64, @floatFromInt(@max(0, rect.height))) * scale,
+            });
+            const rx: i64 = @intFromFloat(@round(bounds.left));
+            const ry: i64 = @intFromFloat(@round(bounds.top));
+            const rw: i64 = @intFromFloat(@round(bounds.right - bounds.left));
+            const rh: i64 = @intFromFloat(@round(bounds.bottom - bounds.top));
             const output = home orelse Output.atLayout(self.server, @floatFromInt(wireCoordinate(rx)), @floatFromInt(wireCoordinate(ry))) orelse self.server.getDefaultOutput() orelse break :visible false;
             if (!@import("../projection.zig").setTreeOutput(&popup.tree.node, home)) break :visible false;
             const usable = output.usableBox();

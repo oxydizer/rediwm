@@ -633,6 +633,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     // fromWlr/atLayout cannot hand out a freed Output.
     output.wlr_output.data = null;
     if (server.desktop) |desktop| desktop.outputRemoved(output);
+    if (server.world.panorama.output == output) @import("world/panorama.zig").close(server);
     server.world.workspaces.forgetOutput(output);
     gpa.destroy(output);
     server.input.refreshOutputScales();

@@ -8,60 +8,40 @@ const app_tabs = @import("app_tabs.zig");
 const main_mod = @import("main.zig");
 
 pub fn attach(self: *Client) void {
-    self.tabs.attach(self.surface, .{
-        .ctx = self,
-        .select = select,
-        .close = close,
-        .new_tab = newTab,
-        .move = move,
-        .leading = leading,
-        .tear_off = tearOff,
-        .drop_on = dropOn,
-    });
+    self.tabs.attach(self.surface, ClientTabs.handlerFor(self, @This()));
 }
 
-fn client(ctx: *anyopaque) *Client {
-    return @ptrCast(@alignCast(ctx));
+pub fn select(self: *Client, id: u32) void {
+    const i = self.app.findFolderTab(id) orelse return;
+    self.app.switchTab(i);
 }
 
-fn select(ctx: *anyopaque, id: u32) void {
-    const app = &client(ctx).app;
-    const i = app.findFolderTab(id) orelse return;
-    app.switchTab(i);
+pub fn close(self: *Client, id: u32) void {
+    const i = self.app.findFolderTab(id) orelse return;
+    self.app.closeTab(i);
 }
 
-fn close(ctx: *anyopaque, id: u32) void {
-    const app = &client(ctx).app;
-    const i = app.findFolderTab(id) orelse return;
-    app.closeTab(i);
+pub fn newTab(self: *Client) void {
+    self.app.newTab();
 }
 
-fn newTab(ctx: *anyopaque) void {
-    client(ctx).app.newTab();
-}
-
-fn move(ctx: *anyopaque, id: u32, index: u32) void {
-    const app = &client(ctx).app;
-    const from = app.findFolderTab(id) orelse return;
-    app.moveTab(from, index);
+pub fn move(self: *Client, id: u32, index: u32) void {
+    const from = self.app.findFolderTab(id) orelse return;
+    self.app.moveTab(from, index);
 }
 
 /// The strip asked for this tab in a window of its own. The event loop opens it:
 /// a window cannot be made from inside an event.
-fn tearOff(ctx: *anyopaque, id: u32, _: i32, _: i32) void {
-    const app = &client(ctx).app;
+pub fn tearOff(self: *Client, id: u32) void {
+    const app = &self.app;
     if (!app.movable() or app.tabs.items.len < 2 or app.findFolderTab(id) == null) return;
     app.tear_tab = id;
 }
 
 /// The tab was dropped on another of this program's windows. A window whose
 /// last tab goes closes; the event loop sees to that.
-fn dropOn(ctx: *anyopaque, id: u32, target: ?*@import("wayland").client.rediwm.TitlebarTabsV1, index: u32) void {
-    const from = client(ctx);
-    const strip = target orelse return;
-    const to = for (main_mod.open_windows.items) |w| {
-        if (w.tabs.strip == strip) break w;
-    } else return;
+pub fn dropOn(from: *Client, id: u32, target: *@import("wayland").client.rediwm.TitlebarTabsV1, index: u32) void {
+    const to = ClientTabs.windowFor(main_mod.open_windows.items, target) orelse return;
     if (to == from or !from.app.movable() or !to.app.movable() or to.app.closed) return;
     const tab = from.app.takeTab(id) orelse return;
     to.app.adoptTab(tab, index) catch {
@@ -71,8 +51,8 @@ fn dropOn(ctx: *anyopaque, id: u32, target: ?*@import("wayland").client.rediwm.T
 }
 
 /// The application icon in the titlebar opens the application menu under it.
-fn leading(ctx: *anyopaque, x: i32, _: i32, _: i32, _: i32) void {
-    client(ctx).app.toggleAppMenu(@floatFromInt(@max(0, x)));
+pub fn leading(self: *Client, x: f64) void {
+    self.app.toggleAppMenu(x);
 }
 
 /// Shows the strip in the titlebar or takes it back, and keeps it current.

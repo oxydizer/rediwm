@@ -85,6 +85,8 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     const desktop_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const world_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const world_desktop_tree = world_tree.createSceneTree() catch return error.SceneCreateFailed;
+    const projection = @import("../projection.zig");
+    if (!projection.setTreePane(&world_desktop_tree.node, .desktop)) return error.SceneCreateFailed;
     const taskbar_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const overlay_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const ime_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;

@@ -55,6 +55,7 @@ pub fn processButton(
         im.notifyActivity(.pointer);
     }
     const map_bit: u32 = if (button >= 272 and button < 304) @as(u32, 1) << @as(u5, @intCast(button - 272)) else 0;
+    if (state == .pressed) input.server.world.panorama.holdLook();
     if (state == .released and input.mini_map_buttons & map_bit != 0) {
         input.mini_map_buttons &= ~map_bit;
         if (button == btn_left) input.server.world.mini_map.release();
@@ -63,6 +64,11 @@ pub fn processButton(
     }
     if (state == .released and input.overview_buttons & map_bit != 0) {
         input.overview_buttons &= ~map_bit;
+        return;
+    }
+    if (state == .released and input.panorama_buttons & map_bit != 0) {
+        input.panorama_buttons &= ~map_bit;
+        if (input.panorama_buttons == 0) input.refreshPointer();
         return;
     }
     if (input.server.locker) |lock| {
@@ -191,6 +197,20 @@ pub fn processButton(
         }
     }
 
+    if (input.server.world.panorama.output != null and state == .pressed and
+        input.cursor_mode == .passthrough and input.active_buttons == 0 and input.seat.drag == null)
+    {
+        const panorama = @import("../world/panorama.zig");
+        const x = input.cursor.x;
+        const y = input.cursor.y;
+        const pane = panorama.paneAt(input.server, x, y);
+        if (panorama.overMat(input.server, x, y) and pane != .center and
+            scene_data.hitTest(input.server, x, y) == .none)
+        {
+            input.panorama_buttons |= map_bit;
+            return;
+        }
+    }
     processGrabButton(input, device, button, state, time_msec);
 }
 
@@ -252,7 +272,7 @@ fn processGrabButton(input: *Input, device: ?*wlr.InputDevice, button: u32, stat
                     sess.inhibited and sess.trigger == .middle_button
                 else
                     false;
-                if (!inhibited) input.startPan(.middle_button, device);
+                if (!inhibited and input.server.world.panorama.output == null) input.startPan(.middle_button, device);
             } else if (input.cursor_mode == .pan and input.pan_session != null and input.pan_session.?.trigger == .super_key) {
                 // Switching from Super pan to middle pan rebases without a jump
                 input.pan_session.?.trigger = .middle_button;
@@ -581,7 +601,7 @@ pub fn processClientButton(
     switch (hit) {
         .surface => |res| {
             const ws = res.toplevel.worldScale() / res.toplevel.surfaceScale();
-            input.rememberPointerGrab(res.sx, res.sy, ws);
+            input.rememberPointerGrab(@import("../world/panorama.zig").membership(res.toplevel), res.sx, res.sy, ws);
             if (input.seat.getKeyboard()) |keyboard| {
                 if (!input.server.world.workspaces.active and keyboard.getModifiers().alt) {
                     if (button == btn_left) {
@@ -602,7 +622,7 @@ pub fn processClientButton(
                 }
             }
         },
-        .xwayland_unmanaged => |res| input.rememberPointerGrab(res.sx, res.sy, 1.0 / input.server.xwaylandScale()),
+        .xwayland_unmanaged => |res| input.rememberPointerGrab(res.owner.paneMembership(), res.sx, res.sy, 1.0 / input.server.xwaylandScale()),
         else => {},
     }
 }

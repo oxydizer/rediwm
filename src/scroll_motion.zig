@@ -103,7 +103,7 @@ pub fn stopSnap(server: *Server, id: u8) void {
 /// The scrolling workspace shown at layout point (x, y).
 pub fn workspaceAt(server: *Server, x: f64, y: f64) ?u8 {
     const output = Output.atLayout(server, x, y) orelse return null;
-    const id = output.workspace_id;
+    const id = @import("world/panorama.zig").workspaceAt(server, x, y) orelse output.workspace_id;
     if (id == 0 or !scroll_tiling.scrolling(server, id)) return null;
     return id;
 }
@@ -201,7 +201,7 @@ fn focusShown(server: *Server, id: u8, snap: scroll.Snap) void {
 /// when the pointer nears either end of its display along the strip, faster
 /// the nearer it is; every other strip stops.
 pub fn dragEdge(server: *Server, x: f64, y: f64) void {
-    const target = workspaceAt(server, x, y);
+    const target = workspaceAt(server, server.input.cursor.x, server.input.cursor.y);
     for (&server.world.workspaces.tiler.motions, 1..) |*motion, index| {
         const id: u8 = @intCast(index);
         if (target != id) {

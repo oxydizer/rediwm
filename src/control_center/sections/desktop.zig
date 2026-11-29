@@ -92,10 +92,11 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             .canvas => i18n.tr("Pan and zoom the canvas."),
         }, 12, true),
     });
-    if (cfg.desktop_mode.tiled()) return workspaceTree(s, cc, a, mode_card);
+    const panorama_card = try @import("desktop_panorama.zig").build(cc, a);
+    if (cfg.desktop_mode.tiled()) return workspaceTree(s, cc, a, mode_card, panorama_card);
     if (cfg.desktop_mode == .classic) {
-        const items = [_]W{ mode_card, text(s.message, 12, true) };
-        var root = try container(a, .column, items[0..if (s.message.len == 0) 1 else 2]);
+        const items = [_]W{ mode_card, panorama_card, text(s.message, 12, true) };
+        var root = try container(a, .column, items[0..if (s.message.len == 0) 2 else 3]);
         root.width = .{ .percent = 1 };
         return root;
     }
@@ -171,6 +172,7 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     fixed_row.@"align" = .center;
     var root = try container(a, .column, &.{
         mode_card,
+        panorama_card,
         body,
         switching,
         mini_map,
@@ -287,7 +289,7 @@ fn modeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 
 const gaps = [_]u32{ 0, 4, 8, 12, 16, 24, 32 };
 const gap_labels = [_][]const u8{ "0 px", "4 px", "8 px", "12 px", "16 px", "24 px", "32 px" };
-fn workspaceTree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mode_card: W) !W {
+fn workspaceTree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mode_card: W, panorama_card: W) !W {
     const manager = &cc.server.world.workspaces;
     const id = if (s.selected_workspace > 0) s.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
     s.selected_workspace = id;
@@ -347,8 +349,8 @@ fn workspaceTree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mo
         text(i18n.tr("Open an app to add it here. Advanced title, backend and glob matches use [[window_rules]] floating in your config."), 12, true),
     });
     if (cc.server.config.compositor.desktop_mode == .scrolling)
-        return container(a, .column, &.{ mode_card, workspace_card, try scrollingCard(cc, a), spacing, rules, text(s.message, 12, true) });
-    return container(a, .column, &.{ mode_card, workspace_card, spacing, rules, text(s.message, 12, true) });
+        return container(a, .column, &.{ mode_card, panorama_card, workspace_card, try scrollingCard(cc, a), spacing, rules, text(s.message, 12, true) });
+    return container(a, .column, &.{ mode_card, panorama_card, workspace_card, spacing, rules, text(s.message, 12, true) });
 }
 
 const column_widths = [_]f32{ 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0 };

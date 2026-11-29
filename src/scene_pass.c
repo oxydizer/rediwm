@@ -393,6 +393,14 @@ void rediwm_scene_renderer_destroy(struct rediwm_scene_renderer *r) {
         glDeleteProgram(r->ribbon.id);
         glDeleteBuffers(1, &r->ribbon_vertices);
         glDeleteProgram(r->blur.id);
+        glDeleteProgram(r->pane.id);
+        for (size_t i = 0; i < 2; i++) {
+            struct rediwm_linear_target *t = r->pane_targets[i];
+            if (!t) continue;
+            glDeleteTextures(1, &t->tex);
+            glDeleteFramebuffers(1, &t->fbo);
+            free(t);
+        }
         glDeleteTextures(1, &r->prefix_tex);
         glDeleteFramebuffers(1, &r->prefix_fbo);
         glDeleteTextures(1, &r->small_tex);

@@ -138,6 +138,7 @@ int main(int argc, char **argv) {
     parity(r, actual, expected, true);
     damage(r, actual, expected);
     state_restoration(r, actual);
+    pane_strokes(r, actual);
     // Before the ribbons: their gate fails since 475817c restyled the flames.
     linear_gates(r, allocator);
     external_yuv(r, actual, expected, false);

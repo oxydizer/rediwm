@@ -185,3 +185,16 @@ bool rediwm_projection_set_tree_output(struct rediwm_node *node, struct rediwm_s
   }
   return true;
 }
+
+bool rediwm_projection_set_tree_pane(struct rediwm_node *node, unsigned pane) {
+  if (pane > REDIWM_PANE_DESKTOP ||
+      (node->type != REDIWM_NODE_TREE && pane && pane != REDIWM_PANE_DESKTOP)) return false;
+  struct tree_props *props = node->props;
+  if (!props && !pane) return true;
+  if (props && props->pane == pane) return true;
+  if (!props) props = tree_props_get(&node->addons, &node->props);
+  if (!props) return false;
+  props->pane = pane;
+  rediwm_node_touch(node);
+  return true;
+}

@@ -52,7 +52,7 @@ const Target = struct {
         }
         const top = xw.server.findToplevelById(target.id) orelse return null;
         if (!top.in_world or top.closing or top.backend_gone or top.backend != .xwayland or
-            top.workspace_id != target.workspace or !top.frame_tree.node.enabled or
+            Xwayland.pointerGroup(top) != target.workspace or !top.frame_tree.node.enabled or
             !@import("window_tabs.zig").visible(top)) return null;
         return top.surface();
     }
@@ -169,7 +169,7 @@ pub fn reset(self: *Self, xw: *Xwayland) void {
 fn competing(xw: *Xwayland, workspace: u8) bool {
     var it = xw.server.world.toplevels.iterator(.forward);
     while (it.next()) |top| {
-        if (top.workspace_id != workspace and top.backend == .xwayland and !top.backend_gone and
+        if (Xwayland.pointerGroup(top) != workspace and top.backend == .xwayland and !top.backend_gone and
             top.in_world and !top.closing and @import("window_tabs.zig").visible(top)) return true;
     }
     return false;
@@ -180,15 +180,16 @@ fn queued(self: *const Self) bool {
 }
 
 pub fn motion(self: *Self, xw: *Xwayland, top: *Top, sx: f64, sy: f64, time: u32) bool {
-    if (!xw.server.world.workspaces.active or top.backend != .xwayland or !xw.input_fence.canFence()) return false;
+    const group = Xwayland.pointerGroup(top);
+    if (group == 0 or top.backend != .xwayland or !xw.input_fence.canFence()) return false;
     if (!self.queued()) {
-        if (xw.pointer_workspace == top.workspace_id) return false;
-        if (!competing(xw, top.workspace_id)) {
-            xw.preferWorkspace(top.workspace_id);
+        if (xw.pointer_workspace == group) return false;
+        if (!competing(xw, group)) {
+            xw.preferWorkspace(group);
             return false;
         }
     }
-    self.enqueue(xw, .{ .target = .{ .id = top.id, .workspace = top.workspace_id, .sx = sx, .sy = sy }, .time = time });
+    self.enqueue(xw, .{ .target = .{ .id = top.id, .workspace = group, .sx = sx, .sy = sy }, .time = time });
     return true;
 }
 
@@ -226,11 +227,12 @@ pub fn otherPress(self: *Self, xw: *Xwayland, surface: *Surface, sx: f64, sy: f6
 }
 
 pub fn press(self: *Self, xw: *Xwayland, top: *Top, sx: f64, sy: f64, time: u32, code: u32) bool {
-    if (!xw.server.world.workspaces.active or top.backend != .xwayland or !xw.input_fence.canFence() or
-        (!self.queued() and !competing(xw, top.workspace_id))) return false;
+    const group = Xwayland.pointerGroup(top);
+    if (group == 0 or top.backend != .xwayland or !xw.input_fence.canFence() or
+        (!self.queued() and !competing(xw, group))) return false;
     const bit = buttonBit(code);
     if (bit == 0) return false;
-    const target = Target{ .id = top.id, .workspace = top.workspace_id, .sx = sx, .sy = sy };
+    const target = Target{ .id = top.id, .workspace = group, .sx = sx, .sy = sy };
     self.grab = target;
     self.held |= bit;
     self.enqueue(xw, .{ .target = target, .time = time, .button = .{ .code = code, .state = .pressed } });
@@ -288,7 +290,7 @@ fn enqueue(self: *Self, xw: *Xwayland, event: Event) void {
 
 fn drain(self: *Self, xw: *Xwayland) void {
     const server = xw.server;
-    if (!server.world.workspaces.active or server.locker != null or server.polkit_dialog != null) {
+    if ((!server.world.workspaces.active and server.world.panorama.output == null) or server.locker != null or server.polkit_dialog != null) {
         self.reset(xw);
         return;
     }

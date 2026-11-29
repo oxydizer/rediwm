@@ -79,6 +79,13 @@ struct rediwm_scene_renderer {
     // Backdrops (stage 5b), built by enable_backdrops: the blur, and scratch the
     // size of the largest region so far: the copy, and the horizontal pass.
     struct program blur, ribbon;
+    struct program pane;
+    // The center pane and the narrower side panes each keep a texture of
+    // their own size, so drawing all three reallocates neither.
+    struct rediwm_linear_target *pane_targets[2];
+    bool pane_linear[2];
+    unsigned pane_current;
+    GLint pane_corners, pane_weights, pane_accent, pane_size, pane_sharpen, pane_border_growth, pane_sample_span;
     GLuint ribbon_vertices;
     GLint ribbon_fade;
     GLuint prefix_tex, prefix_fbo, small_tex, small_fbo;

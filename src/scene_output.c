@@ -76,6 +76,9 @@ static struct output_state *output_state_get(struct rediwm_output_renderer *r, s
     wl_list_insert(&r->outputs, &os->link);
     return os;
 }
+void rediwm_output_renderer_release_panorama(struct rediwm_output_renderer *r) {
+    rediwm_scene_renderer_release_pane(r->pass);
+}
 void rediwm_output_renderer_destroy(struct rediwm_output_renderer *r) {
     if (!r) return;
     struct output_state *os, *next;
@@ -291,7 +294,7 @@ static void audit_damage(struct rediwm_output_renderer *r, struct rediwm_scene_o
         .box = {0, 0, real->width, real->height}, .color = {0, 0, 0, 1}, .clip = &whole});
     // Blurs are kept as the real pass left them: this audits damage, not glass.
     for (size_t i = 0; i < len; i++) entries[i].reblur = false;
-    for (size_t i = len; i > 0; i--) scene_output_render_entry(r, &entries[i - 1], out, pass, v, &whole, false);
+    scene_output_render_frame(r, out, pass, v, &whole);
     if (veil > 0) wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
         .box = {0, 0, real->width, real->height}, .color = {0, 0, 0, veil}, .clip = &whole});
     wlr_output_add_software_cursors_to_render_pass(output, pass, &whole);
@@ -404,13 +407,26 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
             &out->pending_commit_damage, &changed);
     }
     pixman_region32_fini(&changed);
+    if (out->panorama.source.width) {
+        const struct wlr_box area = scene_output_panorama_bounds(out->panorama.source, &v);
+        // Projection damage is in the panes' source space. Warp the panes
+        // again whenever anything in that space changes.
+        pixman_box32_t extent = {area.x, area.y, area.x + area.width, area.y + area.height};
+        if (pixman_region32_contains_rectangle(&out->pending_commit_damage, &extent) != PIXMAN_REGION_OUT) {
+            pixman_region32_t redraw;
+            pixman_region32_init_rect(&redraw, area.x, area.y, area.width, area.height);
+            wlr_damage_ring_add(&out->damage_ring, &redraw);
+            pixman_region32_union(&out->pending_commit_damage, &out->pending_commit_damage, &redraw);
+            pixman_region32_fini(&redraw);
+        }
+    }
     wlr_output_state_set_damage(state, &out->pending_commit_damage);
     // A night-light matrix runs in the PQ encode. A matching PQ surface
     // still needs composition while that adjustment is active.
     static const float neutral[9] = {0};
     const bool adjusted = veiled && veiled->encode.pq &&
         memcmp(veiled->encode.adjust, neutral, sizeof(neutral)) != 0;
-    bool scanout = len == 1 && veil == 0 && !adjusted && try_scanout(&entries[0], out, state, &v);
+    bool scanout = !out->panorama.source.width && len == 1 && veil == 0 && !adjusted && try_scanout(&entries[0], out, state, &v);
     // Scan-out bypasses the FP16 image, which then misses what changed.
     if (scanout && veiled) veiled->linear_valid = false;
     if (out->prev_scanout != scanout) {
@@ -454,9 +470,7 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     }
     wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
         .box = {0, 0, buffer->width, buffer->height}, .color = {0, 0, 0, 1}, .clip = &background});
-    ok = true;
-    for (size_t i = len; i > 0; i--)
-        if (!scene_output_render_entry(r, &entries[i - 1], out, pass, &v, &draw, false)) ok = false;
+    ok = scene_output_render_frame(r, out, pass, &v, &draw);
     if (veil > 0) wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
         .box = {0, 0, buffer->width, buffer->height}, .color = {0, 0, 0, veil}, .clip = &draw});
     wlr_output_add_software_cursors_to_render_pass(output, pass, &draw);

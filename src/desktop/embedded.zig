@@ -135,6 +135,7 @@ pub const Desktop = struct {
         errdefer tree.node.destroy();
         const overlay = try server.overlay_tree.createSceneBuffer(null);
         errdefer overlay.node.destroy();
+        if (!@import("../projection.zig").setTreePane(&overlay.node, .desktop)) return error.OutOfMemory;
         overlay.node.setEnabled(false);
         overlay.point_accepts_input = overlayAcceptsInput;
         overlay.setFilterMode(.bilinear);
@@ -412,10 +413,15 @@ pub const Desktop = struct {
 
     /// Desktop-local logical coordinates for a layout point.
     pub fn localPoint(self: *const Desktop, lx: f64, ly: f64) struct { x: f64, y: f64 } {
-        const world = if (self.server.config.compositor.desktop_icons_fixed)
-            @import("../camera.zig").Vec{ .x = lx, .y = ly }
+        const panorama = @import("../world/panorama.zig");
+        const point = if (panorama.overMat(self.server, lx, ly))
+            panorama.sourcePoint(self.server, .center, lx, ly)
         else
-            self.server.world.toWorld(lx, ly);
+            @import("../camera.zig").Vec{ .x = lx, .y = ly };
+        const world = if (self.server.config.compositor.desktop_icons_fixed)
+            point
+        else
+            self.server.world.toWorld(point.x, point.y);
         return .{ .x = world.x - @as(f64, @floatFromInt(self.box.x)), .y = world.y - @as(f64, @floatFromInt(self.box.y)) };
     }
 

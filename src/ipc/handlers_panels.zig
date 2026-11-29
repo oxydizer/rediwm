@@ -30,6 +30,19 @@ pub const ClipRect = struct {
 pub const PanelRoot = struct {
     root: *ui.layout.Widget,
     box: wlr.Box,
+    toplevel: ?*@import("../Toplevel.zig") = null,
+
+    pub fn walk(resolved: PanelRoot, widgets: *std.ArrayList(protocol.WidgetNodeData), allocator: std.mem.Allocator, name: []const u8) !void {
+        try @import("handlers_widgets.zig").walkWidgetTree(resolved.root, widgets, allocator, name, null, resolved.box.x, resolved.box.y, null);
+        const top = resolved.toplevel orelse return;
+        const panorama = @import("../world/panorama.zig");
+        if (panorama.membership(top) == .none) return;
+        for (widgets.items) |*widget| {
+            const box = widget.global_box orelse continue;
+            const shown = panorama.layoutBoxFor(top, .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height });
+            widget.global_box = .{ .x = shown.x, .y = shown.y, .width = shown.width, .height = shown.height };
+        }
+    }
 };
 
 pub const PanelRegistryEntry = struct {
@@ -44,11 +57,11 @@ pub fn resolveStartMenu(out: *Output) ?PanelRoot {
 
 pub fn resolveControlCenter(out: *Output) ?PanelRoot {
     const cc = out.server.input.open_control_center orelse return null;
-    return .{ .root = &cc.root, .box = cc.screenBox() };
+    return .{ .root = &cc.root, .box = cc.screenBox(), .toplevel = cc.toplevel };
 }
 
 pub fn controlCenterState(cc: *const ControlCenter, now: i64) protocol.PanelStateData {
-    const box = cc.screenBox();
+    const box = @import("../world/panorama.zig").layoutBoxFor(cc.toplevel, cc.screenBox());
     const toplevel = cc.toplevel;
     const opened = toplevel.map_motion.settled(now) and toplevel.map_opacity.settled(now);
     return .{

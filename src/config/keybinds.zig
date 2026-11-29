@@ -74,6 +74,7 @@ pub const Action = union(enum) {
     zoom_out,
     zoom_reset,
     toggle_overview,
+    toggle_panorama,
     camera_zoom_in,
     camera_zoom_out,
     camera_zoom_reset,

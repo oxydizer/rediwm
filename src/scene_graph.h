@@ -421,6 +421,7 @@ struct rediwm_item {
   // Every node from the leaf to the root of its group is enabled. Whether the
   // item has any pixels once rounded is the presenter's to add.
   bool enabled;
+  uint8_t pane; // Panorama pane on home_output, or zero
   // Size in source units, before `scale`.
   int width, height;
   // The composed scale of the leaf's transform; also the blur and filter scale.

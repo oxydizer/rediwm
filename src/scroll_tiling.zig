@@ -19,7 +19,9 @@ const gpa = @import("main.zig").gpa;
 pub fn options(server: *Server, id: u8) scroll.Options {
     const full: ?scroll.Box = blk: {
         const output = server.world.workspaces.slots[id - 1].output orelse break :blk null;
-        const box = output.cached_box;
+        const panorama = @import("world/panorama.zig");
+        // A side pane shows only its own box, so fullscreen covers that.
+        const box = if (panorama.showsAtSide(output, id)) panorama.maximizeBox(output, panorama.workspaceBox(output, id)) else output.cached_box;
         if (box.width <= 0 or box.height <= 0) break :blk null;
         break :blk .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height };
     };
@@ -69,7 +71,7 @@ fn presets(server: *const Server, buffer: *[@import("config").loader.max_column_
 
 fn viewport(server: *Server, id: u8) scroll.Box {
     const slot = &server.world.workspaces.slots[id - 1];
-    const box = if (slot.output) |output| output.usableBox() else slot.box;
+    const box = if (slot.output) |output| @import("world/panorama.zig").workspaceBox(output, id) else slot.box;
     return .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height };
 }
 
@@ -259,7 +261,10 @@ pub fn placeWindow(top: *Top, animate: bool) bool {
     const x = top.x;
     const y = top.y;
     const glide = animate and workspaces.visible(top);
-    const box = @import("wlroots").Box{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
+    var box = @import("wlroots").Box{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
+    if (top.maximized and !top.fullscreen) if (workspaces.outputFor(top)) |output| {
+        box = @import("world/panorama.zig").maximizeBox(output, box);
+    };
     if (top.maximized or top.fullscreen) top.setScrollingCover(box, glide) else top.setAutoTile(box, glide);
     carryDialogs(top, top.x - x, top.y - y, animate);
     return true;

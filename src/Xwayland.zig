@@ -104,6 +104,14 @@ pub fn displayName(xwayland: *const Xwayland) []const u8 {
     return std.mem.span(xwayland.wlr_xwayland.display_name);
 }
 
+/// X11 has one root stack. Stacking-mode Panorama panes overlap there just
+/// like numbered workspaces do, even though they are separate on screen.
+pub fn pointerGroup(top: *const @import("Toplevel.zig")) u8 {
+    if (top.server.world.workspaces.active) return top.workspace_id;
+    if (top.server.world.panorama.output == null) return 0;
+    return @import("world/panorama.zig").stackingWorkspace(top) orelse 4;
+}
+
 /// Move the picked workspace's X11 windows together, bottom to top in their
 /// scene order. wlroots keeps override-redirect popups above managed windows.
 /// A zero id restores ordinary scene order on return to Canvas.
@@ -121,7 +129,7 @@ pub fn preferWorkspace(self: *Xwayland, id: u8) void {
         if (data.role != .toplevel) continue;
         const top = data.role.toplevel;
         if (top.backend != .xwayland or top.backend_gone or !top.in_world or top.closing) continue;
-        if ((id != 0 and top.workspace_id != id) or !@import("window_tabs.zig").visible(top)) continue;
+        if ((id != 0 and pointerGroup(top) != id) or !@import("window_tabs.zig").visible(top)) continue;
         top.backend.xwayland.xsurface.restack(null, .above);
     }
 }

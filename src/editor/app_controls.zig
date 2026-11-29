@@ -1,4 +1,4 @@
-//! Shared geometry for the tab controls and their hover feedback.
+//! The tab strip's tab list and the controls' hover feedback.
 const std = @import("std");
 const c = @import("../files/c.zig").api;
 const ui = @import("ui").cairo;
@@ -10,6 +10,9 @@ const App = app.App;
 const app_search = @import("app_search.zig");
 const SearchControl = app_search.Control;
 const ui_theme = @import("ui").theme;
+const ui_tab_strip = @import("ui").tab_strip;
+const ClientTab = @import("ui").client_tabs.Tab;
+const tr = @import("i18n").tr;
 
 pub fn buttonProximity(self: *const App, box: Rect) button.ProximitySample {
     return button.sampleProximity(
@@ -41,36 +44,6 @@ fn nearestButton(self: *App, x: f64, y: f64) f32 {
             }
         }
         return nearest;
-    }
-    for (0..if (self.strip_in_titlebar) 0 else self.tabs.items.len) |index| {
-        const tab_x = self.tabX(index);
-        if (tab_x >= self.tabRight()) break;
-        if (tab_x + self.tabWidth() <= 0) continue;
-        const box = self.tabCloseBox(index);
-        const sample = button.sampleProximity(
-            .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
-            @floatCast(x), @floatCast(y),
-            .{ .x = 0, .y = 0, .w = @floatCast(self.tabRight()), .h = 38 },
-        );
-        nearest = @min(nearest, sample.distance);
-    }
-    const strip_boxes = [_]Rect{self.newButtonBox()};
-    for (strip_boxes[0..if (self.strip_in_titlebar) 0 else 1]) |box| {
-        const sample = button.sampleProximity(
-            .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
-            @floatCast(x), @floatCast(y),
-            .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) },
-        );
-        nearest = @min(nearest, sample.distance);
-    }
-    if (!self.strip_in_titlebar) {
-        const box = self.menuButtonBox();
-        const sample = button.sampleProximity(
-            .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
-            @floatCast(x), @floatCast(y),
-            .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.h) },
-        );
-        nearest = @min(nearest, sample.distance);
     }
     if (self.find_open) {
         const resolved = self.editorLayout();
@@ -107,70 +80,48 @@ pub fn proximityChanged(self: *App, old_x: f64, old_y: f64, new_x: f64, new_y: f
     return @min(nearestButton(self, old_x, old_y), nearestButton(self, new_x, new_y)) <= reach;
 }
 
-/// The strip is the width left of the new-tab button. Tabs share it, none
-/// wider than `tab_max` or narrower than `tab_min`; a strip holding more than
-/// fit at `tab_min` scrolls by pixels, so the tab cut off at its edge shows
-/// that there is more.
-pub fn tabWidth(self: *const App) f64 {
-    const count: f64 = @floatFromInt(@max(1, self.tabs.items.len));
-    return std.math.clamp(self.tabRight() / count, app.tab_min, app.tab_max);
-}
-
-/// Where tab `index` starts on screen.
-pub fn tabX(self: *const App, index: usize) f64 {
-    return @as(f64, @floatFromInt(index)) * self.tabWidth() - self.tab_scroll;
-}
-
-/// The tab under an x position of the strip.
-pub fn tabAt(self: *const App, x: f64) ?usize {
-    if (x < 0 or x >= self.tabRight()) return null;
-    const index: usize = @intFromFloat((x + self.tab_scroll) / self.tabWidth());
-    return if (index < self.tabs.items.len) index else null;
-}
-
-pub fn tabScrollMax(self: *const App) f64 {
-    const count: f64 = @floatFromInt(self.tabs.items.len);
-    return @max(0, count * self.tabWidth() - self.tabRight());
-}
-
-pub fn scrollTabs(self: *App, delta: f64) void {
-    const before = self.tab_scroll;
-    self.tab_scroll = std.math.clamp(before + delta, 0, self.tabScrollMax());
-    if (self.tab_scroll != before) self.dirty = true;
-}
-
-/// What decides whether the selected tab needs bringing into view.
-pub const Strip = struct { selected: usize = std.math.maxInt(usize), count: usize = 0, right: f64 = 0 };
-
-/// Scrolls the selected tab into view when it, the number of tabs or the
-/// width changed, and keeps the scroll in range. Other changes (typing)
-/// leave a strip the user scrolled away alone.
-pub fn revealTab(self: *App) void {
-    const seen: Strip = .{ .selected = self.selected, .count = self.tabs.items.len, .right = self.tabRight() };
-    if (!std.meta.eql(seen, self.strip_seen)) {
-        self.strip_seen = seen;
-        const width = self.tabWidth();
-        const left = @as(f64, @floatFromInt(self.selected)) * width;
-        if (left < self.tab_scroll) {
-            self.tab_scroll = left;
-        } else if (left + width > self.tab_scroll + seen.right) self.tab_scroll = left + width - seen.right;
+/// The tabs as both strips list them: the titlebar's and the window's own.
+pub fn stripTabs(self: *const App, storage: *[ui_tab_strip.max_tabs]ClientTab) []const ClientTab {
+    const count = @min(self.tabs.items.len, ui_tab_strip.max_tabs);
+    for (self.tabs.items[0..count], 0..) |t, i| {
+        const name = t.name();
+        storage[i] = .{
+            .id = @truncate(t.id),
+            .title = if (std.unicode.utf8ValidateSlice(name)) name else tr("Text file"),
+            .modified = t.doc.modified(),
+        };
     }
-    self.tab_scroll = std.math.clamp(self.tab_scroll, 0, self.tabScrollMax());
+    return storage[0..count];
 }
 
-pub fn tabCloseBox(self: *const App, index: usize) Rect {
-    return .{ .x = self.tabX(index) + self.tabWidth() - 36, .y = 2, .w = 34, .h = 34 };
+/// Does what a press or wheel turn on the window's own strip asked.
+pub fn stripAction(self: *App, action: ui_tab_strip.Action) void {
+    switch (action) {
+        .none => {},
+        .select => |id| if (self.findTab(id)) |i| {
+            self.selected = i;
+            self.changed();
+        },
+        .close => |id| if (self.findTab(id)) |i| {
+            self.selected = i;
+            self.changed();
+            self.closeSelected();
+        },
+        .new_tab => self.act(.new),
+        .leading => |r| self.openMenuAt(r.x),
+    }
 }
 
-pub fn newButtonBox(self: *const App) Rect {
-    return .{ .x = self.tabRight(), .y = 2, .w = 36, .h = 34 };
+/// Follows the pointer over the window's own strip; repaints a changed hover.
+pub fn stripMotion(self: *App) void {
+    if (self.strip_in_titlebar) return;
+    var storage: [ui_tab_strip.max_tabs]ClientTab = undefined;
+    const over = !self.menu_open and self.close_tab == null and self.py >= 0 and self.py < self.topInset();
+    const point: ?[2]f64 = if (over) .{ self.px, self.py } else null;
+    if (self.strip.motion(@floatFromInt(self.w), self.stripTabs(&storage), @truncate(self.current().id), point)) self.dirty = true;
 }
 
-pub fn menuButtonBox(self: *const App) Rect {
-    return .{ .x = @as(f64, @floatFromInt(self.w)) - 38, .y = 2, .w = 36, .h = 34 };
-}
-
-const Hover = union(enum) { none, close: usize, new, menu, search: SearchControl, dialog: usize };
+const Hover = union(enum) { none, search: SearchControl, dialog: usize };
 
 pub fn hoverTarget(self: *App) Hover {
     if (self.close_tab != null) {
@@ -185,10 +136,6 @@ pub fn hoverTarget(self: *App) Hover {
     }
     if (self.menu_open) return .none;
     if (self.find_open) if (self.searchHit(self.px, self.py)) |hit| return .{ .search = hit };
-    if (self.strip_in_titlebar) return .none;
-    if (self.newButtonBox().contains(self.px, self.py)) return .new;
-    if (self.menuButtonBox().contains(self.px, self.py)) return .menu;
-    if (self.tabAt(self.px)) |i| if (self.tabCloseBox(i).contains(self.px, self.py)) return .{ .close = i };
     return .none;
 }
 

@@ -130,7 +130,7 @@ pub fn updateTaskbarFullscreenVisibility(server: *Server) void {
     while (it.next()) |output| {
         const bar = output.taskbar orelse continue;
         // Remembered for the per-frame tick, which also enables the tree.
-        bar.fullscreen_hidden = fullscreen_output == output;
+        bar.fullscreen_hidden = fullscreen_output == output and server.world.panorama.output != output;
         bar.tree.node.setEnabled(!bar.fullscreen_hidden and !bar.parked);
     }
 }

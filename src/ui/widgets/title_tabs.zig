@@ -1,7 +1,8 @@
 //! The titlebar tab strip: model, geometry, hit testing, the damage hash and
-//! the drag-reorder arithmetic. No painting and no compositor imports: the
-//! compositor paints the strip into its retained chrome (`chrome_tabs.zig`),
-//! and a self-decorated app can paint the same geometry through Cairo.
+//! the drag-reorder arithmetic, with its painter in `title_tabs_paint.zig`. No
+//! compositor imports: the compositor paints the strip into its retained
+//! chrome (`chrome_tabs.zig`), and an app that has to show its tabs itself
+//! uses the same strip through `ui/tab_strip.zig`.
 //! Tab ids are non-zero: `Strip.hover` and `Drag.id` use 0 for "none".
 const std = @import("std");
 const theme = @import("../theme.zig");
@@ -12,11 +13,12 @@ const Rect = button.Rect;
 /// What the strip says about a "+" that is still being served.
 pub const Notice = enum { none, opening, failed };
 
-pub const Tab = struct { id: u64, title: []const u8, active: bool, attention: bool };
+pub const Tab = struct { id: u64, title: []const u8, active: bool, attention: bool, modified: bool = false };
 pub const Strip = struct {
     tabs: []const Tab = &.{},
-    layout: window_chrome.Layout = .standard,
-    inset_left: i32 = 0,
+    /// Window controls sit right of the strip (the titlebar). An app's own
+    /// strip inside its window has none and may run to the edge.
+    controls: bool = true,
     first: usize = 0,
     hover: u64 = 0,
     notice: Notice = .none,
@@ -66,24 +68,24 @@ pub const Geometry = struct {
 pub const drag_gap: f32 = 48;
 
 pub fn geometry(width: i32, density: f32, strip: Strip) Geometry {
-    const m: window_chrome.Metrics = .{ .density = density, .layout = strip.layout };
-    const compact = strip.layout == .files_tabs;
+    const m: window_chrome.Metrics = .{ .density = density };
     const height: f32 = @floatFromInt(m.titlebarHeight());
-    const h = if (compact) window_chrome.Metrics.files_tab_height else @max(18, height - 12 * density);
-    const y = if (compact) window_chrome.Metrics.files_tab_top else (height - h) / 2;
+    const h = @max(18, height - 12 * density);
+    const y = (height - h) / 2;
     // Room is kept before the window controls so the titlebar can always be grabbed.
-    const control_clearance = if (compact) 8 + 16 else (10 + drag_gap) * density;
-    const right = @as(f32, @floatFromInt(window_chrome.controlRectFor(width, .minimize, m).x)) - control_clearance;
-    var left: f32 = if (compact) @as(f32, @floatFromInt(strip.inset_left + window_chrome.Metrics.files_padding)) else 8 * density;
-    const leading_size = if (compact) height - y - 6 else h;
-    const leading: ?Rect = if (strip.leading) .{ .x = left, .y = y, .w = leading_size, .h = leading_size } else null;
-    if (leading != null) left += leading_size + 4 * density;
-    const plus_size = if (compact) 24 else @min(26 * density, h);
-    const plus_y = if (compact) height - plus_size - 4 else (height - plus_size) / 2;
+    const right = if (strip.controls)
+        @as(f32, @floatFromInt(window_chrome.controlRectFor(width, .minimize, m).x)) - (10 + drag_gap) * density
+    else
+        @as(f32, @floatFromInt(width)) - 8 * density;
+    var left: f32 = 8 * density;
+    const leading: ?Rect = if (strip.leading) .{ .x = left, .y = y, .w = h, .h = h } else null;
+    if (leading != null) left += h + 4 * density;
+    const plus_size = @min(26 * density, h);
+    const plus_y = (height - plus_size) / 2;
     const available = @max(0, right - left - plus_size - 8);
     if (available < 50 * density) return .{ .x = left, .y = y, .height = h, .width = 0, .first = 0, .count = 0, .plus = .{ .x = left, .y = plus_y, .w = @max(0, @min(plus_size, right - left)), .h = plus_size }, .previous = null, .next = null, .leading = leading };
-    const min_width = if (compact) 108 else 85 * density;
-    const max_width = if (compact) 188 else 170 * density;
+    const min_width = 85 * density;
+    const max_width = 170 * density;
     const overflow = @as(f32, @floatFromInt(strip.tabs.len)) * (min_width + 4) > available;
     const arrow_size = if (overflow) @min(22 * density, h) else 0;
     const space = @max(1, available - 2 * arrow_size);
@@ -93,7 +95,7 @@ pub fn geometry(width: i32, density: f32, strip: Strip) Geometry {
     const previous: ?Rect = if (overflow) .{ .x = left, .y = y, .w = arrow_size, .h = h } else null;
     left += arrow_size;
     const end = left + @as(f32, @floatFromInt(count)) * (tab_width + 4);
-    const plus_x = end + arrow_size + @as(f32, if (!compact) 0 else if (overflow) 2 else -2);
+    const plus_x = end + arrow_size;
     return .{ .x = left, .y = y, .height = h, .width = tab_width, .first = first, .count = count, .previous = previous, .next = if (overflow) .{ .x = end, .y = y, .w = arrow_size, .h = h } else null, .plus = .{ .x = plus_x, .y = plus_y, .w = plus_size, .h = plus_size }, .leading = leading };
 }
 fn contains(r: Rect, x: f64, y: f64) bool {
@@ -134,6 +136,7 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
     h.update(std.mem.asBytes(&strip.hover));
     h.update(std.mem.asBytes(&strip.notice));
     h.update(std.mem.asBytes(&strip.leading));
+    h.update(std.mem.asBytes(&strip.controls));
     // Only a drag that has begun changes what is painted.
     const dragging = strip.drag.dragging();
     h.update(std.mem.asBytes(&dragging));
@@ -149,6 +152,7 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
         if (include_titles) h.update(t.title);
         h.update(std.mem.asBytes(&t.active));
         h.update(std.mem.asBytes(&t.attention));
+        h.update(std.mem.asBytes(&t.modified));
     }
     // The shared painter's palette is independent of the chrome palette.
     inline for (.{ "taskbar_surface", "taskbar_hover", "app_bg", "window_dim", "shell_accent", "start_menu_selected_marker", "taskbar_border", "surface_hover", "danger", "window_fg", "radius", "taskbar_title_size", "chrome_round_buttons" }) |field| h.update(std.mem.asBytes(&@field(theme.global, field)));
@@ -262,6 +266,9 @@ pub const Drag = struct {
         d.* = .{};
     }
 };
+
+pub const paint = @import("title_tabs_paint.zig").paint;
+pub const Leading = @import("title_tabs_paint.zig").Leading;
 
 test {
     _ = @import("title_tabs_tests.zig");

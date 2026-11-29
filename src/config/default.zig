@@ -126,6 +126,11 @@ pub const source =
     \\# Override workspace shortcuts in [keybinds.workspace]. Super+Shift+W
     \\# (toggle_desktop_mode) switches between the last stacking and tiled modes.
     \\desktop_mode = "canvas"     # classic | canvas | tiling | scrolling
+    \\panorama_angle = 65         # 0 flat to 100 pronounced
+    \\panorama_width = 22         # percent of output width for each side pane
+    \\panorama_peripheral_height = 40 # outer side edges: 0 as tall as the center, 100 full perspective
+    \\panorama_height = 90        # 50 to 100 percent overall vertical scale
+    \\panorama_zoom = 110         # 100 to 125 percent zoom in all three panes
     \\# Scrolling: the widths Super+W steps a column through (fractions of the
     \\# screen), a new column's width, and when focus centres a column:
     \\# never, on_overflow (one wider than the screen) or always.
@@ -424,6 +429,7 @@ pub const source =
     \\
     \\# Camera
     \\"super+a"           = "toggle_overview"
+    \\"super+p"           = "toggle_panorama"
     \\"super+shift+equal" = "camera_zoom_in"
     \\"super+shift+minus" = "camera_zoom_out"
     \\"super+shift+0"     = "camera_zoom_reset"

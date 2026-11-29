@@ -14,6 +14,25 @@ from desktop_zoom import build_client, wait_for
 from scrolling import Session, MOTION_OFF
 
 
+def launch_gtk(s, title):
+    tmp, ipc = s.tmp, s.ipc
+    env = {**s.env, "DISPLAY": ipc.query("get_runtime_info")["xwayland_display"],
+           "GDK_BACKEND": "x11", "GDK_SCALE": "1", "HOME": str(tmp),
+           "XDG_CONFIG_HOME": str(tmp / "config"), "XDG_CACHE_HOME": str(tmp / "cache"),
+           "XDG_DATA_HOME": str(tmp / "data"), "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent",
+           "REDIWM_TEST_POINTER_LOG": "1"}
+    env.pop("WAYLAND_DISPLAY", None)
+
+    path = tmp / (title + ".log")
+    with path.open("w") as log:
+        proc = subprocess.Popen([sys.executable, str(Path(__file__).with_name("xwayland_gtk_client.py"))],
+            env={**env, "REDIWM_TEST_TITLE": title}, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)
+    s.clients[title] = proc
+    wid = wait_for(lambda: next((w["id"] for w in ipc.get_windows() if w["pid"] == proc.pid), None), title)
+    assert s.window(wid)["backend"] == "xwayland"
+    return wid, path
+
+
 @contextmanager
 def pause_xserver(s, display):
     """Delay both X transports. The wrapper recorded the PID before exec."""
@@ -172,25 +191,8 @@ focus = false
         try:
             ipc = s.ipc
             strip, resident = sorted(ipc.get_outputs(), key=lambda out: out["name"] != strip_name)
-            env = {**s.env, "DISPLAY": ipc.query("get_runtime_info")["xwayland_display"],
-                   "GDK_BACKEND": "x11", "GDK_SCALE": "1", "HOME": str(tmp),
-                   "XDG_CONFIG_HOME": str(tmp / "config"), "XDG_CACHE_HOME": str(tmp / "cache"),
-                   "XDG_DATA_HOME": str(tmp / "data"), "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent",
-                   "REDIWM_TEST_POINTER_LOG": "1"}
-            env.pop("WAYLAND_DISPLAY", None)
-
-            def launch_gtk(title):
-                path = tmp / (title + ".log")
-                with path.open("w") as log:
-                    proc = subprocess.Popen([sys.executable, str(Path(__file__).with_name("xwayland_gtk_client.py"))],
-                        env={**env, "REDIWM_TEST_TITLE": title}, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)
-                s.clients[title] = proc
-                wid = wait_for(lambda: next((w["id"] for w in ipc.get_windows() if w["pid"] == proc.pid), None), title)
-                assert s.window(wid)["backend"] == "xwayland"
-                return wid, path
-
             ipc.move_cursor(180, 180, output=resident["name"])
-            witness, witness_log = launch_gtk("Seam resident")
+            witness, witness_log = launch_gtk(s, "Seam resident")
             s.chord("w")
             wait_for(lambda: s.frame(witness)[2] > resident["logical_width"] * .9, "full-width X11 client")
             ipc.move_cursor(180, 180, output=strip_name)
@@ -198,7 +200,7 @@ focus = false
             # to the right. On the right strip show the last column instead.
             if strip_left:
                 anchor = s.launch("anchor")
-            crossing, crossing_log = launch_gtk("Overhanging tile")
+            crossing, crossing_log = launch_gtk(s, "Overhanging tile")
             wait_for(lambda: s.frame(crossing)[2] > strip["logical_width"] * .7, "X11 tile configure")
             if strip_left:
                 ipc.focus_window(anchor)
@@ -228,7 +230,7 @@ focus = false
             # A background X11 window mapping on the other monitor cannot
             # steal hover/click from the stationary pointer.
             before = ipc.get_input_state()
-            background, _ = launch_gtk("Background map")
+            background, _ = launch_gtk(s, "Background map")
             s.settle_all()
             assert s.window(background)["workspace_id"] == s.window(crossing)["workspace_id"]
             after = ipc.get_input_state()
@@ -236,7 +238,7 @@ focus = false
             ipc.click()
             wait_for(lambda: witness_log.read_text().splitlines().count(pressed) == 2, "stationary X11 click")
             if not strip_left:
-                check_delayed_crossings(s, env["DISPLAY"], strip, resident, crossing, witness,
+                check_delayed_crossings(s, ipc.query("get_runtime_info")["xwayland_display"], strip, resident, crossing, witness,
                                         crossing_log, witness_log)
         finally:
             s.stop()

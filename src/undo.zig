@@ -29,6 +29,8 @@ pub const LayoutSnapshot = struct {
         workspace: u8,
         floating: bool,
         floating_override: ?bool,
+        pane_transfer: bool = false,
+        maximize_restore: ?Geometry,
         geometry: Geometry,
         layout: Layout,
         auto_restore: ?Geometry,
@@ -55,6 +57,8 @@ pub const WindowState = struct {
     width: i32, // CLIENT geometry (what clientGeometry()/rememberGeometry() returns)
     height: i32,
     zoom_index: usize,
+    panorama_workspace: ?u8 = null,
+    maximize_restore: ?Geometry = null,
     /// Maximized or tiled: undo puts the window back into that layout.
     layout: Layout = .floating,
 };
@@ -132,7 +136,9 @@ pub const Undo = struct {
             .move => {
                 if (live == .window and change.window != null) {
                     const snap = change.window.?;
-                    if (snap.x == live.window.x and snap.y == live.window.y and snap.layout.eql(live.window.layout)) {
+                    if (snap.x == live.window.x and snap.y == live.window.y and snap.layout.eql(live.window.layout) and
+                        snap.panorama_workspace == live.window.panorama_workspace)
+                    {
                         // Position did not change. If focus changed on press,
                         // keep that focus change as the undoable action.
                         if (change.focus != null) {

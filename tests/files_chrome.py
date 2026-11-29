@@ -112,15 +112,8 @@ def run(binaries, screenshots, baseline):
                 wait_for(lambda: len(tabs()) == 1, "single tab did not publish")
                 title("Documents")
                 bar = widgets()["titlebar"]["box"]
-                assert bar["height"] == (46 if baseline else 34), bar
-                if not baseline:
-                    tab = tabs()[0]["box"]
-                    plus = widgets()["tab_new"]["box"]
-                    assert (tab["y"], tab["width"], tab["height"]) == (4, 188, 30), tab
-                    assert (plus["x"] - tab["x"] - tab["width"], plus["y"], plus["width"], plus["height"]) == (2, 6, 24, 24), plus
-                    controls = [widgets()[name]["box"] for name in ("minimize", "maximize", "close")]
-                    assert all(c["y"] + c["height"] == bar["height"] - 6 for c in controls), controls
-                    assert all(b["x"] - a["x"] - a["width"] == 12 for a, b in zip(controls, controls[1:])), controls
+                # Files uses the same titlebar as the editor and terminal.
+                assert bar["height"] == 46, bar
                 shot("wide-single-grid")
 
                 ipc.click_at(*local(141, 21))
@@ -137,11 +130,11 @@ def run(binaries, screenshots, baseline):
                 ipc.action("type_text", {"text": str(repo)})
                 key(28)
                 title("Project")
-                ipc.click_at(*local(727 if baseline else 734, 82 if baseline else 62))
+                ipc.click_at(*local(727 if baseline else 734, 82 if baseline else 74))
                 shot("wide-repository-list")
 
                 # Hover Filter and verify the existing menu opens from its new anchor.
-                filter_y = 82 if baseline else 62
+                filter_y = 82 if baseline else 74
                 ipc.move_cursor(*local(910, filter_y))
                 shot("wide-filter-hover")
                 ipc.click_at(*local(910, filter_y))
@@ -151,8 +144,6 @@ def run(binaries, screenshots, baseline):
                 resize(362, 500)
                 w = widgets()
                 assert "tab_previous" in w and "tab_next" in w, w.keys()
-                if not baseline:
-                    assert 108 <= tabs()[0]["box"]["width"] <= 188, tabs()
                 shot("narrow-repository-overflow")
                 click_widget("tab_previous")
                 title("Documents")

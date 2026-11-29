@@ -18,6 +18,13 @@ pub fn executeAction(server: *Server, action: Action) void {
         return;
     }
     if (action != .toggle_overview and !keybinds.isHardwareAction(action)) server.world.overview.cancel(&server.world);
+    const panorama = @import("../world/panorama.zig");
+    if (server.world.panorama.output != null) switch (action) {
+        .pan_left, .focus_left, .workspace_prev => return panorama.activate(server, .left),
+        .pan_right, .focus_right, .workspace_next => return panorama.activate(server, .right),
+        .pan_up, .pan_down, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset => return,
+        else => {},
+    };
     if (server.world.workspaces.mode != .canvas) switch (action) {
         .set_depth, .zoom_in, .zoom_out, .zoom_reset, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down => return,
         else => {},
@@ -51,7 +58,11 @@ pub fn executeAction(server: *Server, action: Action) void {
         .zoom_in => zoomFocused(server, -1),
         .zoom_out => zoomFocused(server, 1),
         .zoom_reset => setFocusedZoom(server, 0),
-        .toggle_overview => server.world.overview.toggle(&server.world),
+        .toggle_overview => {
+            panorama.close(server);
+            server.world.overview.toggle(&server.world);
+        },
+        .toggle_panorama => panorama.toggle(server),
         .camera_zoom_in => cameraZoom(server, -1),
         .camera_zoom_out => cameraZoom(server, 1),
         .camera_zoom_reset => cameraZoomReset(server),
@@ -586,6 +597,7 @@ fn executeUndo(server: *Server) void {
                         .width = geom.width,
                         .height = geom.height,
                         .zoom_index = t.zoom_index,
+                        .panorama_workspace = if (pending.kind == .move) @import("../world/panorama.zig").stackingWorkspace(t) else null,
                     } };
                 }
                 break :blk .none;
@@ -648,6 +660,7 @@ fn executeUndo(server: *Server) void {
         if (server.findToplevelById(win.id)) |toplevel| {
             toplevel.finishZoomAnimation();
             toplevel.finishMoveAnimation();
+            if (win.panorama_workspace) |id| @import("../world/panorama.zig").setStackingWorkspace(toplevel, id);
             if (change.kind == .window_zoom) {
                 toplevel.setZoom(win.zoom_index, server.input.cursor.x, server.input.cursor.y);
                 toplevel.setPosition(win.x, win.y);
@@ -664,6 +677,10 @@ fn executeUndo(server: *Server) void {
             } else {
                 // .move
                 toplevel.setPosition(win.x, win.y);
+            }
+            if (win.panorama_workspace != null) {
+                if (win.layout == .maximized) toplevel.maximize_restore = win.maximize_restore;
+                if (server.world.panorama.output != null) server.world.focus(toplevel);
             }
         }
     }

@@ -111,6 +111,11 @@ pub const region_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(RegionConfi
 
 pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(CompositorConfig), FieldRule, null) = .{
     .desktop_mode = .enumeration,
+    .panorama_angle = .{ .uint = .{ .min = 0, .max = 100 } },
+    .panorama_width = .{ .uint = .{ .min = 12, .max = 30 } },
+    .panorama_peripheral_height = .{ .uint = .{ .min = 0, .max = 100 } },
+    .panorama_height = .{ .uint = .{ .min = 50, .max = 100 } },
+    .panorama_zoom = .{ .uint = .{ .min = 100, .max = 125 } },
     .floating_apps = .json_string_list,
     .dock_enabled = .boolean,
     .dock_position = .enumeration,

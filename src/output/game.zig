@@ -10,6 +10,7 @@ const workspaces = @import("../workspaces.zig");
 
 pub fn window(output: *Output) ?*Toplevel {
     const server = output.server;
+    if (server.world.panorama.output == output) return null;
     const focused = server.input.seat.keyboard_state.focused_surface orelse return null;
     const top = Toplevel.fromSurface(server, focused) orelse return null;
     if (!top.in_world or top.minimized or top.tab_hidden or top.currentOutput() != output) return null;

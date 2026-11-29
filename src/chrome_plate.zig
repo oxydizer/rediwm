@@ -27,7 +27,7 @@ pub fn polygon(frame_width: i32, state: chrome.ChromeState) ?shape.Resolved {
     if (w <= 0) return null;
     const t = theme.global;
     const d = state.density;
-    const h = if (state.tabs.layout == .standard) t.chrome_height * d else @as(f32, @floatFromInt(state.metrics().titlebarHeight()));
+    const h = t.chrome_height * d;
     const inset = t.window_title_plate_inset * d;
     // An outline's cut corner is followed by `distance`, at the same margin
     // as the top; without one the plate keeps clear of the control insets.
@@ -128,8 +128,7 @@ pub fn outlineKey(frame_width: i32, state: chrome.ChromeState) u64 {
     const outline = state.outline orelse return 0;
     const p = polygon(frame_width, state) orelse return 0;
     const reach = theme.global.window_title_plate_inset * state.density + 1;
-    const band = if (state.tabs.layout == .standard) theme.global.chrome_height * state.density else @as(f32, @floatFromInt(state.metrics().titlebarHeight()));
-    return shape.localKey(outline, 0, 0, right(p), band, reach) | 1;
+    return shape.localKey(outline, 0, 0, right(p), theme.global.chrome_height * state.density, reach) | 1;
 }
 
 pub fn color() @import("chrome_paint.zig").Color {

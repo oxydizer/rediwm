@@ -31,6 +31,8 @@ pub const Renderer = opaque {
     pub const enablePolygons = rediwm_output_renderer_enable_polygons;
     extern fn rediwm_output_renderer_enable_backdrops(renderer: *Renderer) bool;
     pub const enableBackdrops = rediwm_output_renderer_enable_backdrops;
+    extern fn rediwm_output_renderer_release_panorama(renderer: *Renderer) void;
+    pub const releasePanorama = rediwm_output_renderer_release_panorama;
     extern fn rediwm_output_renderer_destroy(renderer: ?*Renderer) void;
     pub const destroy = rediwm_output_renderer_destroy;
     extern fn rediwm_scene_output_build_state(renderer: *Renderer, projection: *Projection, output: *SceneOutput, state: *wlr.Output.State) bool;

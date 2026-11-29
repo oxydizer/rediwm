@@ -16,8 +16,6 @@ pub fn hasTabStrip(toplevel: *const Toplevel) bool {
 pub fn tabStrip(toplevel: *Toplevel, storage: ?*[@import("../window_tabs.zig").max_tabs]@import("../chrome_tabs.zig").Tab) @import("../chrome_tabs.zig").Strip {
     const metrics = toplevel.chromeMetrics();
     var strip: @import("../chrome_tabs.zig").Strip = .{
-        .layout = metrics.layout,
-        .inset_left = if (metrics.layout == .files_tabs) toplevel.controlInsets().left else 0,
         .first = toplevel.tab_first,
         .hover = toplevel.tab_hover,
         .notice = toplevel.tab_notice,

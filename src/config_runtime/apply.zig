@@ -136,6 +136,15 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     }
 
     server.world.workspaces.setMode(server, new.compositor.desktop_mode);
+    if (old.compositor.panorama_angle != new.compositor.panorama_angle or
+        old.compositor.panorama_width != new.compositor.panorama_width or
+        old.compositor.panorama_peripheral_height != new.compositor.panorama_peripheral_height or
+        old.compositor.panorama_height != new.compositor.panorama_height or
+        old.compositor.panorama_zoom != new.compositor.panorama_zoom)
+    {
+        server.world.panorama.sync(server);
+        if (server.input.open_control_center) |cc| if (cc.showingPage(.desktop)) cc.refresh();
+    }
     if (old.compositor.focus_zoom != new.compositor.focus_zoom) {
         server.world.refreshFocusZoom();
         if (server.input.open_control_center) |cc| cc.refresh();

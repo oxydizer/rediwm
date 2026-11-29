@@ -175,6 +175,7 @@ static void resolve_leaf(struct rediwm_projection *p, struct group *g, struct re
   struct rediwm_item *item = &l->item;
   item->enabled = enabled;
   item->home_output = w->home_output;
+  item->pane = g->pane;
   item->scale = w->t.scale;
   item->content = (struct rediwm_content){0};
   // Only write what changes: rewriting a NULL over a NULL on every leaf of every
@@ -323,6 +324,9 @@ void projection_resolve(struct rediwm_projection *p, double z, double cx, double
           detach(&l->paint);
         }
       }
+      const struct tree_props *props = node->props;
+      g->pane = props ? props->pane : 0;
+      g->home_output = props ? props->home_output : 0;
       struct walk w = base;
       // The fixed subtree is laid out as is; everything else follows the camera.
       if (world && fixed && node == &fixed->node) w.t = identity;

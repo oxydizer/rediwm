@@ -30,7 +30,7 @@ pub fn syncXwaylandStack(toplevel: *Toplevel) void {
     // scene order. A window on another workspace stays below the entire
     // pointer workspace, even if it has just opened or taken keyboard focus.
     const preferred = if (toplevel.server.xwayland) |xw| xw.pointer_workspace else 0;
-    const local = preferred != 0 and toplevel.workspace_id == preferred;
+    const local = preferred != 0 and @import("../Xwayland.zig").pointerGroup(toplevel) == preferred;
     var first_preferred: ?*@import("wlroots").XwaylandSurface = null;
     if (toplevel.frame_tree.node.parent) |parent| {
         var found_self = false;
@@ -45,7 +45,7 @@ pub fn syncXwaylandStack(toplevel: *Toplevel) void {
             const other = data.role.toplevel;
             if (!other.in_world or other.minimized or other.backend_gone or other.backend != .xwayland or !@import("../workspaces.zig").visible(other)) continue;
             if (preferred != 0 and !@import("../window_tabs.zig").visible(other)) continue;
-            if (preferred != 0 and (other.workspace_id == preferred) != local) {
+            if (preferred != 0 and (@import("../Xwayland.zig").pointerGroup(other) == preferred) != local) {
                 if (!local and first_preferred == null) first_preferred = other.backend.xwayland.xsurface;
                 continue;
             }

@@ -36,6 +36,58 @@ pub const Handler = struct {
     drop_on: ?*const fn (ctx: *anyopaque, id: u32, target: ?*rediwm.TitlebarTabsV1, index: u32) void = null,
 };
 
+/// A handler calling `ops`' functions with `ctx` first, so an app writes plain
+/// functions instead of casting a context: `select(ctx, id)`, `close(ctx, id)`,
+/// `newTab(ctx)`, `move(ctx, id, index)` and `leading(ctx, x)` (the button's
+/// left edge, where the app's menu opens). Declaring `tearOff(ctx, id)` and
+/// `dropOn(ctx, id, target, index)` lets tabs move between the app's windows.
+pub fn handlerFor(ctx: anytype, comptime ops: type) Handler {
+    const Ctx = @TypeOf(ctx);
+    const H = struct {
+        fn get(p: *anyopaque) Ctx {
+            return @ptrCast(@alignCast(p));
+        }
+        fn select(p: *anyopaque, id: u32) void {
+            ops.select(get(p), id);
+        }
+        fn close(p: *anyopaque, id: u32) void {
+            ops.close(get(p), id);
+        }
+        fn newTab(p: *anyopaque) void {
+            ops.newTab(get(p));
+        }
+        fn move(p: *anyopaque, id: u32, index: u32) void {
+            ops.move(get(p), id, index);
+        }
+        fn leading(p: *anyopaque, x: i32, _: i32, _: i32, _: i32) void {
+            ops.leading(get(p), @floatFromInt(@max(0, x)));
+        }
+        fn tearOff(p: *anyopaque, id: u32, _: i32, _: i32) void {
+            ops.tearOff(get(p), id);
+        }
+        fn dropOn(p: *anyopaque, id: u32, target: ?*rediwm.TitlebarTabsV1, index: u32) void {
+            ops.dropOn(get(p), id, target orelse return, index);
+        }
+    };
+    return .{
+        .ctx = ctx,
+        .select = H.select,
+        .close = H.close,
+        .new_tab = H.newTab,
+        .move = H.move,
+        .leading = H.leading,
+        .tear_off = if (@hasDecl(ops, "tearOff")) H.tearOff else null,
+        .drop_on = if (@hasDecl(ops, "dropOn")) H.dropOn else null,
+    };
+}
+
+/// The window among `windows` (each with a `tabs: client_tabs` field) whose
+/// strip is `target`: where a tab dropped on another window goes.
+pub fn windowFor(windows: anytype, target: *rediwm.TitlebarTabsV1) ?@TypeOf(windows[0]) {
+    for (windows) |w| if (w.tabs.strip == target) return w;
+    return null;
+}
+
 manager: ?*rediwm.TitlebarTabsManagerV1 = null,
 strip: ?*rediwm.TitlebarTabsV1 = null,
 handler: ?Handler = null,

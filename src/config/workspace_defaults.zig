@@ -57,6 +57,7 @@ pub const source =
     \\"Super+Ctrl+Down" = "resize_split_down"
     \\"Super+w" = "cycle_column_width"
     \\"Super+a" = "toggle_overview"
+    \\"Super+p" = "toggle_panorama"
     \\"Super+bracketleft" = "consume_left"
     \\"Super+bracketright" = "consume_right"
 ;

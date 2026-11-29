@@ -77,7 +77,12 @@ pub fn ignoreCloseInput(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
 }
 
 pub fn applyVisualTransform(toplevel: *Toplevel, now_ms: i64) void {
-    if (!projection.setTreeOutput(&toplevel.frame_tree.node, @import("../workspaces.zig").outputFor(toplevel))) {
+    const panorama = @import("../world/panorama.zig");
+    const pane = panorama.membership(toplevel);
+    const home = if (pane == .none) @import("../workspaces.zig").outputFor(toplevel) else toplevel.server.world.panorama.output;
+    if (!projection.setTreeOutput(&toplevel.frame_tree.node, home) or
+        !projection.setTreePane(&toplevel.frame_tree.node, pane))
+    {
         toplevel.frame_tree.node.setEnabled(false);
         return;
     }
@@ -96,7 +101,7 @@ pub fn applyVisualTransform(toplevel: *Toplevel, now_ms: i64) void {
     if (toplevel.in_world and !toplevel.closing) {
         const shown = toplevel.switch_leaving or @import("../window_tabs.zig").visible(toplevel);
         toplevel.frame_tree.node.setEnabled(toplevel.server.world.overview.contains(toplevel.id) or
-            (shown and !@import("../scroll_tiling.zig").culled(toplevel, x, y) and toplevel.cameraFocusOpacity() > 0));
+            (shown and !@import("../scroll_tiling.zig").culled(toplevel, x, y) and (pane != .none or toplevel.cameraFocusOpacity() > 0)));
     }
     if (toplevel.server.world.overview.apply(toplevel, x, y, zoom_scale * factor * toplevel.drag_lift_value, now_ms)) return;
     if (!toplevel.closing) if (toplevel.launch_origin) |origin| {

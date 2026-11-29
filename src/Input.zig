@@ -270,6 +270,7 @@ mini_map_buttons: u32 = 0,
 /// must still be swallowed rather than reaching whatever is now focused.
 switcher_buttons: u32 = 0,
 overview_buttons: u32 = 0,
+panorama_buttons: u32 = 0,
 /// Last known (surface-local, world) correspondence for whichever ordinary
 /// client surface currently holds pointer focus, refreshed on every real
 /// hit. Lets passthroughMotion's implicit grab (see below) keep reporting
@@ -280,6 +281,7 @@ pointer_grab_local_x: f64 = 0,
 pointer_grab_local_y: f64 = 0,
 pointer_grab_world_x: f64 = 0,
 pointer_grab_world_y: f64 = 0,
+pointer_grab_panorama: @import("world/panorama.zig").Pane = .none,
 pointer_grab_world_scale: f64 = 1,
 accel_profile: AccelProfile = .bezier,
 accel_curve: AccelCurve = undefined,
@@ -306,6 +308,7 @@ pub const focusForPress = input_targets.focusForPress;
 pub const SurfaceAnchor = struct {
     /// Window content lives in the world; layer and IME popups in the layout.
     world: bool,
+    pane: @import("world/panorama.zig").Pane = .none,
     local_x: f64,
     local_y: f64,
     origin_x: f64,
@@ -315,7 +318,8 @@ pub const SurfaceAnchor = struct {
 
     pub fn local(anchor: SurfaceAnchor, input: *const Input, lx: f64, ly: f64) geometry.Vec2 {
         const point: geometry.Vec2 = if (anchor.world) blk: {
-            const w = input.server.world.camera.toWorld(input.server.world.bounds, lx, ly);
+            const p = @import("world/panorama.zig").sourcePoint(input.server, anchor.pane, lx, ly);
+            const w = input.server.world.toWorld(p.x, p.y);
             break :blk .{ .x = w.x, .y = w.y };
         } else .{ .x = lx, .y = ly };
         return .{

@@ -20,6 +20,7 @@ pub fn deinit(server: *Server) void {
     const already_terminating = server.shutting_down;
     server.shutting_down = true;
     server.world.overview.cancel(&server.world);
+    @import("../world/panorama.zig").close(server);
     server.startup_tasks.deinit();
     server.reveal.deinit();
     server.session_startup.deinit();

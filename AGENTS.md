@@ -268,6 +268,12 @@ panel painting. The key rules:
 * `ui/widgets/` owns every control's look (fields, buttons, dialogs,
   checkboxes, toggles, scrollbars, sliders, battery badge): never hand-draw or
   hand-hit-test one (`src/ui/AGENTS.md`).
+* **Tabs are one strip everywhere.** Apps publish them with `ui.client_tabs`
+  (`handlerFor` maps the strip's actions to plain functions) and the compositor
+  draws them in its standard titlebar, the same for every app. When it cannot,
+  the app draws `ui.tab_strip`: the same geometry, hit testing and painter
+  (`ui/widgets/title_tabs*.zig`). Never hand-draw a tab strip or give one app
+  its own titlebar layout.
 * App clients (Files, Images, PDF) draw through `ui/cairo.zig` with theme
   tokens (`app_*`, `shellPalette().accent`) and shell icons. Text is
   the effective `window_fg` (placeholder at half alpha) at `text_size`,

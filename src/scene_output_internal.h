@@ -142,4 +142,8 @@ bool scene_output_configure_swapchain(struct rediwm_scene_output *out, const str
 bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e, struct rediwm_scene_output *out,
     struct wlr_render_pass *pass, const struct output_view *v, pixman_region32_t *damage, bool backdrop);
 
+bool scene_output_render_frame(struct rediwm_output_renderer *, struct rediwm_scene_output *,
+    struct wlr_render_pass *, const struct output_view *, pixman_region32_t *damage);
+struct wlr_box scene_output_panorama_bounds(struct wlr_box source, const struct output_view *);
+
 #endif

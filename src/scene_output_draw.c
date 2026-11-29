@@ -237,6 +237,7 @@ static void cut_to_damage(pixman_region32_t *layout, const struct output_view *v
 }
 bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e, struct rediwm_scene_output *out,
         struct wlr_render_pass *pass, const struct output_view *v, pixman_region32_t *damage, bool backdrop) {
+    if (backdrop && rediwm_pane_is_view(e->item.pane)) return true;
     struct wlr_box dst = device_box(e->box, v);
     if (misses_damage(&dst, damage)) return true;
     pixman_region32_t clip, blend, core;
@@ -245,8 +246,16 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
     pixman_region32_init(&core);
     bool graded = false;
     bool client_source = false;
-    if (backdrop) pixman_region32_init_rect(&clip, dst.x, dst.y, dst.width, dst.height);
-    else {
+    if (backdrop) {
+        pixman_region32_union_rect(&clip, &clip, dst.x, dst.y, dst.width, dst.height);
+        if (e->item.pane == REDIWM_PANE_DESKTOP && out->panorama.source.width) {
+            const struct wlr_box area = device_box(out->panorama.source, v);
+            pixman_region32_t mat;
+            pixman_region32_init_rect(&mat, area.x, area.y, area.width, area.height);
+            pixman_region32_subtract(&clip, &clip, &mat);
+            pixman_region32_fini(&mat);
+        }
+    } else {
         pixman_region32_copy(&clip, &e->visible);
         cut_to_damage(&clip, v, damage);
         device_region(&clip, v, true);

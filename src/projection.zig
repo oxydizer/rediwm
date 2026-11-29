@@ -132,6 +132,9 @@ pub const setTreeUnclipped = rediwm_projection_set_tree_unclipped;
 extern fn rediwm_projection_set_tree_inert(target: *node.Node, inert: bool) bool;
 pub const setTreeInert = rediwm_projection_set_tree_inert;
 
+extern fn rediwm_projection_set_tree_pane(target: *node.Node, pane: @import("world/panorama.zig").Pane) bool;
+pub const setTreePane = rediwm_projection_set_tree_pane;
+
 extern fn rediwm_projection_set_tree_output(target: *node.Node, output: ?*@import("scene_outputs.zig").SceneOutput) bool;
 /// Confine this group's pixels, damage, input and surface feedback to its
 /// workspace output. Canvas groups have no restriction.

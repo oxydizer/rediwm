@@ -2,6 +2,7 @@
 #define WLR_USE_UNSTABLE
 #define WLR_PRIVATE private
 #include "scene_outputs.h"
+#include <string.h>
 #include <assert.h>
 #include <stdlib.h>
 #include <time.h>
@@ -337,4 +338,13 @@ struct rediwm_scene_output *rediwm_scene_outputs_get(struct rediwm_scene_outputs
   if (!addon) return NULL;
   struct rediwm_scene_output *out = wl_container_of(addon, out, addon);
   return out;
+}
+
+void rediwm_scene_output_set_panorama(struct rediwm_scene_output *out,
+        const struct rediwm_panorama *panorama) {
+    static const struct rediwm_panorama empty = {0};
+    if (!panorama) panorama = &empty;
+    if (!memcmp(&out->panorama, panorama, sizeof(*panorama))) return;
+    out->panorama = *panorama;
+    rediwm_scene_output_damage_whole(out);
 }

@@ -745,7 +745,7 @@ pub fn findWidgetNode(
                 const resolved = entry.resolve(def_out) orelse return null;
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
                 defer widgets.deinit(allocator);
-                try walkWidgetTree(resolved.root, &widgets, allocator, entry.name, null, resolved.box.x, resolved.box.y, null);
+                try resolved.walk(&widgets, allocator, entry.name);
 
                 return findWidgetInNodes(widgets.items, path, subpath);
             }
@@ -758,7 +758,7 @@ pub fn findWidgetNode(
                 const resolved = entry.resolve(def_out) orelse return null;
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
                 defer widgets.deinit(allocator);
-                try walkWidgetTree(resolved.root, &widgets, allocator, entry.name, null, resolved.box.x, resolved.box.y, null);
+                try resolved.walk(&widgets, allocator, entry.name);
 
                 if (findWidgetInNodes(widgets.items, path, path)) |matched| {
                     return matched;
@@ -778,7 +778,7 @@ pub fn findWidgetNode(
             if (entry.resolve(def_out)) |resolved| {
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
                 defer widgets.deinit(allocator);
-                try walkWidgetTree(resolved.root, &widgets, allocator, entry.name, null, resolved.box.x, resolved.box.y, null);
+                try resolved.walk(&widgets, allocator, entry.name);
 
                 if (findWidgetInNodes(widgets.items, path, path)) |matched| {
                     return matched;
@@ -832,7 +832,7 @@ pub fn resolveWidget(
                 const resolved = entry.resolve(def_out) orelse return .panel_not_open;
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
                 defer widgets.deinit(allocator);
-                try walkWidgetTree(resolved.root, &widgets, allocator, entry.name, null, resolved.box.x, resolved.box.y, null);
+                try resolved.walk(&widgets, allocator, entry.name);
 
                 const matched = findWidgetInNodes(widgets.items, path, subpath) orelse return .not_found;
                 if (!matched.visible) return .not_visible;
@@ -848,7 +848,7 @@ pub fn resolveWidget(
                 const resolved = entry.resolve(def_out) orelse return .panel_not_open;
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
                 defer widgets.deinit(allocator);
-                try walkWidgetTree(resolved.root, &widgets, allocator, entry.name, null, resolved.box.x, resolved.box.y, null);
+                try resolved.walk(&widgets, allocator, entry.name);
 
                 if (findWidgetInNodes(widgets.items, path, path)) |matched| {
                     if (!matched.visible) return .not_visible;
@@ -872,7 +872,7 @@ pub fn resolveWidget(
             if (entry.resolve(def_out)) |resolved| {
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
                 defer widgets.deinit(allocator);
-                try walkWidgetTree(resolved.root, &widgets, allocator, entry.name, null, resolved.box.x, resolved.box.y, null);
+                try resolved.walk(&widgets, allocator, entry.name);
 
                 if (findWidgetInNodes(widgets.items, path, path)) |matched| {
                     if (!matched.visible) return .not_visible;

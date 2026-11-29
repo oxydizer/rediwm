@@ -119,6 +119,7 @@ static struct rediwm_snap present_leaf(struct leaf *l) {
   const bool restyled = !l->has_shown || !paints || snap.x != l->shown.x ||
                         snap.y != l->shown.y || snap.width != l->shown.width ||
                         snap.height != l->shown.height ||
+                        item->pane != l->shown_pane ||
                         !rediwm_content_equal(&item->content, &l->shown_content);
   if (restyled) {
     forget_shown(l);
@@ -126,6 +127,7 @@ static struct rediwm_snap present_leaf(struct leaf *l) {
       emit_snap(l, snap);
       damage_box(l, snap, false);
       l->shown = snap;
+      l->shown_pane = item->pane;
       l->shown_content = item->content;
       l->has_shown = true;
     }

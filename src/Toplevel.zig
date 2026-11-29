@@ -168,6 +168,8 @@ chrome_data: scene_data.SceneData = undefined,
 
 id: u64 = 0,
 workspace_id: u8 = 0,
+panorama_workspace: u8 = 2,
+panorama_assigned: bool = false,
 workspace_order: u64 = 0,
 workspace_generation: u64 = 0,
 canvas_state: ?@import("workspaces.zig").CanvasWindow = null,
@@ -476,6 +478,7 @@ pub const CloseSnapshot = struct {
 
 // toplevel/chrome_metrics.zig
 pub const hasServerDecorations = toplevel_chrome_metrics.hasServerDecorations;
+pub const hasWindowedDecorations = toplevel_chrome_metrics.hasWindowedDecorations;
 pub const chromeDensity = toplevel_chrome_metrics.chromeDensity;
 pub const titlebarHeight = toplevel_chrome_metrics.titlebarHeight;
 pub const chromeMetrics = toplevel_chrome_metrics.chromeMetrics;

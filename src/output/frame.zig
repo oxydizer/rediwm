@@ -299,12 +299,14 @@ pub fn runFrame(output: *Output) void {
         return;
     };
     const reveal_animating = output.server.reveal.tick(output, now_ms);
+    const panorama = output.server.world.panorama.tick(output, now_ms);
     const ribbons_animating = if (output.server.window_ribbons) |ribbons| ribbons.tick(output, now_ms) else false;
     const minimize_animating = @import("../effects/window_minimize.zig").tick(output, now_ms);
     const projection_started = if (observing) stats.nowNs() else 0;
     output.server.world.refreshBounds();
     const osd_animating = output.osd.tick(output, now_ms);
     output.server.world.syncPresentation();
+    if (panorama.refresh_pointer) output.server.input.refreshPointer();
     if (observing) stats.global_stats.projection_cpu.record(stats.nowNs() -% projection_started);
     output.server.world.flushCameraEvent();
     const mini_map_animating = output.server.world.mini_map.tick(output, now_ms);
@@ -412,7 +414,7 @@ pub fn runFrame(output: *Output) void {
     // Keep repainting every refresh interval until the last hover/press/FLIP
     // animation settles; otherwise chrome and the bar only redraw when a
     // client does.
-    const keep_going = minimize_animating or ribbons_animating or mini_map_animating or indicator_animating or switcher_animating or osd_animating or dock_animating or bar_animating or chrome_animating or cc_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating or lock_animating or polkit_animating or reveal_animating;
+    const keep_going = minimize_animating or ribbons_animating or mini_map_animating or indicator_animating or switcher_animating or osd_animating or dock_animating or bar_animating or chrome_animating or cc_animating or sm_animating or pm_animating or taskbar_popup_animating or notif_animating or desktop_animating or lock_animating or polkit_animating or reveal_animating or panorama.active;
     output.late_animating = keep_going;
     // A pinned clock is advanced explicitly by IPC, which schedules its own
     // frame. Global window/taskbar springs must not spin between those steps.

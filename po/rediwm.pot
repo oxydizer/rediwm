@@ -2960,6 +2960,10 @@ msgstr ""
 msgid "Enlarge this window to show the terminal"
 msgstr ""
 
+#: src/control_center/sections/desktop_panorama.zig
+msgid "Enter Panorama"
+msgstr ""
+
 #: src/polkit/dialog.zig
 msgid "Enter Password"
 msgstr ""
@@ -3122,6 +3126,10 @@ msgstr ""
 
 #: src/control_center/sections/desktop.zig
 msgid "Existing windows outside a smaller canvas stay reachable."
+msgstr ""
+
+#: src/control_center/sections/desktop_panorama.zig
+msgid "Exit Panorama"
 msgstr ""
 
 #: src/system_monitor/app_table.zig
@@ -3382,6 +3390,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Flames while resizing windows"
+msgstr ""
+
+#: src/control_center/sections/desktop_panorama.zig
+msgid "Flat"
 msgstr ""
 
 #: src/control_center/sections/display.zig
@@ -5529,6 +5541,10 @@ msgstr ""
 msgid "Output: {name}"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Overall height"
+msgstr ""
+
 #: src/files/app_paint.zig
 msgid "Owner"
 msgstr ""
@@ -5613,6 +5629,14 @@ msgstr ""
 msgid "Pan to the selected window without changing zoom."
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Pane zoom"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Panorama Mode"
+msgstr ""
+
 #: src/printing/options.zig
 msgid "Paper size"
 msgstr ""
@@ -5693,6 +5717,14 @@ msgstr ""
 msgid "Performance"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Peripheral height"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Peripheral width"
+msgstr ""
+
 #: src/delete_dialog.zig
 msgid "Permanently delete all trashed files and folders"
 msgstr ""
@@ -5711,6 +5743,10 @@ msgstr ""
 
 #: src/files/properties.zig
 msgid "Permissions updated"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Perspective angle"
 msgstr ""
 
 #: src/files/app.zig
@@ -7128,6 +7164,10 @@ msgid "Show seconds"
 msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
+msgid "Show the active workspace and two live side panes."
+msgstr ""
+
+#: src/control_center/sections/shortcuts.zig
 msgid "Shut down the computer."
 msgstr ""
 
@@ -7441,6 +7481,10 @@ msgstr ""
 
 #: src/control_center/sections/region.zig
 msgid "Sunday"
+msgstr ""
+
+#: src/control_center/sections/desktop_panorama.zig
+msgid "Super+P toggles Panorama. Use windows directly in any pane. Drag a window by its titlebar into a side pane to maximize it there. Super+Left and Super+Right change the center workspace."
 msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
@@ -8189,6 +8233,10 @@ msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
 msgid "Toggle Maximize"
+msgstr ""
+
+#: src/control_center/sections/shortcuts.zig
+msgid "Toggle Panorama Mode"
 msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
@@ -9392,6 +9440,22 @@ msgid "panel width"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "panorama flat 3D"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "panorama magnification"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "panorama side pane size"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "panorama vertical pane size"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "performance balanced saver plugged unplugged"
 msgstr ""
 
@@ -9545,6 +9609,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "thickness scrolling accessibility"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "three panes peripheral workspaces"
 msgstr ""
 
 #: src/control_center/search_index.zig

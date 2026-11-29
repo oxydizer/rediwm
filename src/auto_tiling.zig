@@ -240,7 +240,7 @@ pub const Manager = struct {
     }
     /// Reinserts windows coming back where they were, then syncs the tree.
     fn syncTree(server: *Server, tree: *layout.Tree, id: u8, output: ?*@import("Output.zig"), tops: []const *Top, members: []const layout.Member) !void {
-        const box = if (output) |out| out.usableBox() else @import("wlroots").Box{ .x = 0, .y = 0, .width = 0, .height = 0 };
+        const box = if (output) |out| @import("world/panorama.zig").workspaceBox(out, id) else @import("wlroots").Box{ .x = 0, .y = 0, .width = 0, .height = 0 };
         for (tops) |top| {
             if (top.workspace_id != id or tree.contains(key(top))) continue;
             const at = top.auto_reinsert orelse continue;
@@ -351,7 +351,7 @@ pub const PreparedDrop = struct {
 pub fn dropAt(top: *Top, x: f64, y: f64) ?Drop {
     const server = top.server;
     const output = @import("Output.zig").atLayout(server, x, y) orelse return null;
-    const id = output.workspace_id;
+    const id = if (@import("world/panorama.zig").membership(top) != .none and output == server.world.panorama.output) top.workspace_id else output.workspace_id;
     if (id == 0) return null;
     if (server.world.workspaces.layoutOf(id) == .scrolling) {
         const strip = &server.world.workspaces.tiler.strips[id - 1];
@@ -390,7 +390,7 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
     const server = top.server;
     const slot = &server.world.workspaces.slots[drop.workspace - 1];
     const output = slot.output orelse return null;
-    const usable = output.usableBox();
+    const usable = @import("world/panorama.zig").workspaceBox(output, drop.workspace);
     if (!server.world.workspaces.tiles(drop.workspace)) {
         const saved = top.auto_restore orelse top.rememberGeometry();
         const width = saved.width + 2 * top.borderWidth();

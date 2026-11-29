@@ -45,7 +45,7 @@ pub fn isShiftHeld(input: *Input) bool {
 
 /// The `.super_key` pan trigger: `[input] pan_modifier` held on any keyboards.
 pub fn isPanModifierHeld(input: *Input) bool {
-    if (input.server.world.workspaces.mode != .canvas or input.server.world.overview.active()) return false;
+    if (input.server.world.workspaces.mode != .canvas or input.server.world.overview.active() or input.server.world.panorama.output != null) return false;
     return switch (input.server.config.input.pan_modifier) {
         .super => input.isSuperHeld(),
         .super_alt => input.isDesktopZoomHeld(),
@@ -87,13 +87,19 @@ pub fn accelMultiplier(input: *const Input, dx: f64, dy: f64) f64 {
 /// surface-local and world coordinates, so a later implicit-grab motion can
 /// extrapolate from this baseline (see passthroughMotion). Preserve the
 /// world-to-client scale too: window scale composes with the desktop camera.
-pub fn rememberPointerGrab(input: *Input, local_x: f64, local_y: f64, world_scale: f64) void {
-    const world = input.server.world.camera.toWorld(input.server.world.bounds, input.cursor.x, input.cursor.y);
+pub fn rememberPointerGrab(input: *Input, pane: @import("../world/panorama.zig").Pane, local_x: f64, local_y: f64, world_scale: f64) void {
+    input.pointer_grab_panorama = pane;
+    const world = pointerGrabWorld(input, input.cursor.x, input.cursor.y);
     input.pointer_grab_local_x = local_x;
     input.pointer_grab_local_y = local_y;
     input.pointer_grab_world_x = world.x;
     input.pointer_grab_world_y = world.y;
     input.pointer_grab_world_scale = world_scale;
+}
+
+pub fn pointerGrabWorld(input: *const Input, x: f64, y: f64) @import("../camera.zig").Vec {
+    const p = @import("../world/panorama.zig").sourcePoint(input.server, input.pointer_grab_panorama, x, y);
+    return input.server.world.toWorld(p.x, p.y);
 }
 
 /// Layout position of a surface-local point on the surface of the last real
@@ -105,7 +111,8 @@ pub fn focusedSurfaceToLayout(input: *const Input, sx: f64, sy: f64) geometry.Ve
         input.pointer_grab_world_x + (sx - input.pointer_grab_local_x) * input.pointer_grab_world_scale,
         input.pointer_grab_world_y + (sy - input.pointer_grab_local_y) * input.pointer_grab_world_scale,
     );
-    return .{ .x = point.x, .y = point.y };
+    const displayed = @import("../world/panorama.zig").displayPoint(input.server, input.pointer_grab_panorama, point);
+    return .{ .x = displayed.x, .y = displayed.y };
 }
 
 /// Whether pointer motion currently belongs to the pointer-focused client
@@ -142,21 +149,24 @@ pub fn directInputReachesClients(input: *Input) bool {
 
 /// The client surface a hit landed on, if any.
 pub fn clientTarget(input: *Input, hit: scene_data.Hit, lx: f64, ly: f64) ?ClientTarget {
-    const world = input.server.world.camera.toWorld(input.server.world.bounds, lx, ly);
-    const Found = struct { surface: *wlr.Surface, sx: f64, sy: f64, world: bool, scale: f64 };
+    const panorama = @import("../world/panorama.zig");
+    const Found = struct { surface: *wlr.Surface, sx: f64, sy: f64, world: bool, scale: f64, pane: panorama.Pane = .none };
     const found: Found = switch (hit) {
-        .surface => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = true, .scale = res.toplevel.worldScale() / res.toplevel.surfaceScale() },
-        .xwayland_unmanaged => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = true, .scale = 1.0 / input.server.xwaylandScale() },
+        .surface => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = true, .scale = res.toplevel.worldScale() / res.toplevel.surfaceScale(), .pane = panorama.membership(res.toplevel) },
+        .xwayland_unmanaged => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = true, .scale = 1.0 / input.server.xwaylandScale(), .pane = res.owner.paneMembership() },
         .layer => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = false, .scale = 1 },
         .input_popup => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = false, .scale = 1 },
         else => return null,
     };
+    const point = panorama.sourcePoint(input.server, found.pane, lx, ly);
+    const world = input.server.world.toWorld(point.x, point.y);
     return .{
         .surface = found.surface,
         .sx = found.sx,
         .sy = found.sy,
         .anchor = .{
             .world = found.world,
+            .pane = found.pane,
             .local_x = found.sx,
             .local_y = found.sy,
             .origin_x = if (found.world) world.x else lx,

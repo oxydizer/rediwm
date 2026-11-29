@@ -61,6 +61,25 @@ pub const Wallpaper = struct {
         } else node.setOpaqueRegion(null);
     }
 
+    /// Fills the box with a centered crop while preserving the aspect ratio.
+    pub fn attachCover(w: Wallpaper, node: *sn.Buffer, box: wlr.Box) void {
+        node.node.setPosition(box.x, box.y);
+        w.attach(node, box.width, box.height);
+        const image_width: f64 = @floatFromInt(w.width());
+        const image_height: f64 = @floatFromInt(w.height());
+        const dest_width: f64 = @floatFromInt(box.width);
+        const dest_height: f64 = @floatFromInt(box.height);
+        const scale = @max(dest_width / image_width, dest_height / image_height);
+        const source_width = @min(dest_width / scale, image_width);
+        const source_height = @min(dest_height / scale, image_height);
+        node.setSourceBox(&.{
+            .x = (image_width - source_width) / 2,
+            .y = (image_height - source_height) / 2,
+            .width = source_width,
+            .height = source_height,
+        });
+    }
+
     pub fn release(w: Wallpaper) void {
         w.buffer.unlock();
     }
@@ -94,6 +113,7 @@ pub fn applyDecodedWallpaper(server: *Server, decoded: png.Image) void {
     while (it.next()) |output| {
         output.replaceWallpaper(server.wallpaper.?);
     }
+    server.world.panorama.syncWallpaper(server);
     if (old) |prev| prev.release();
 }
 

@@ -10,7 +10,6 @@ const input = @import("ui").input;
 const a = std.heap.c_allocator;
 const app_mod = @import("app.zig");
 const App = app_mod.App;
-const top = app_mod.top;
 const status_h = app_mod.status_h;
 const labels = app_mod.labels;
 const recent = @import("app_recent.zig");
@@ -71,6 +70,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         self.dirty = true;
     }
     if (!std.meta.eql(previous_hover, self.hoverTarget())) self.dirty = true;
+    self.stripMotion();
 }
 
 pub fn handleButton(self: *App, code: u32, pressed: bool) void {
@@ -114,19 +114,8 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
     }
     if (self.py < 0) return;
     if (self.py < self.topInset()) {
-        if (self.menuButtonBox().contains(self.px, self.py)) {
-            self.toggleMenu(@as(f64, @floatFromInt(self.w)) - 8);
-            return;
-        }
-        if (self.newButtonBox().contains(self.px, self.py)) {
-            self.act(.new);
-            return;
-        }
-        if (self.tabAt(self.px)) |i| {
-            self.selected = i;
-            self.changed();
-            if (self.tabCloseBox(i).contains(self.px, self.py)) self.closeSelected();
-        }
+        var storage: [@import("ui").tab_strip.max_tabs]@import("ui").client_tabs.Tab = undefined;
+        self.stripAction(self.strip.press(@floatFromInt(self.w), self.stripTabs(&storage), @truncate(self.current().id), self.px, self.py));
     } else if (self.find_open and self.py < self.viewTop()) {
         if (self.searchHit(self.px, self.py)) |control| self.searchActivate(control);
     } else if (self.py < @as(f64, @floatFromInt(self.h)) - status_h) {

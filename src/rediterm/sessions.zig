@@ -149,7 +149,6 @@ pub fn moveTab(self: *App, id: u32, index: u32) void {
     const tab = self.tabs.orderedRemove(from);
     self.tabs.insertAssumeCapacity(to, tab);
     self.selected = find(self, active).?;
-    self.revealTab();
     self.damageStrip();
 }
 
@@ -181,7 +180,6 @@ fn remove(self: *App, i: usize) void {
     if (active) {
         self.viewChanged();
     } else {
-        self.revealTab();
         self.damageStrip();
     }
 }
