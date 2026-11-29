@@ -497,7 +497,7 @@ pub const App = struct {
         self.clipboard_text.deinit(self.allocator);
         self.deinitTabs();
         self.history.deinit();
-        self.items.deinit(self.allocator);
+        self.items.deinit(self.listingAllocator());
         self.items_arena.deinit();
         self.location.deinit(self.allocator);
     }
@@ -692,6 +692,7 @@ pub const App = struct {
     pub const up = app_listing.up;
     pub const home = app_listing.home;
     pub const applyHistoryNav = app_listing.applyHistoryNav;
+    pub const listingAllocator = app_listing.listingAllocator;
     pub const isStaleSnapshot = app_listing.isStaleSnapshot;
     pub const sync = app_listing.sync;
     pub const syncGitLayout = app_listing.syncGitLayout;

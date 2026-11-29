@@ -82,6 +82,15 @@ The same socket serves the shell's Transfers panel (S6b):
 * The endpoint thread reaches only the Service: never the Manager, a window
   or the display.
 
+## Listing storage
+
+Worker snapshots and the window's row arrays and arenas use
+`listing_memory.zig`. Allocations of at least 256 KiB use page mappings
+that are released with the listing. When adding rows, use
+`App.listingAllocator()` for the row array and the view's arena for row data.
+Navigation clears both before the new scan starts. A refresh keeps the old
+rows available until selection and focus have been transferred.
+
 ## Folder views
 
 Grid or list, the sort and folders-first belong to the folder, not the window

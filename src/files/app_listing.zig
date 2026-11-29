@@ -11,6 +11,7 @@ const c = @import("c.zig").api;
 const worker_mod = @import("worker.zig");
 const recent = @import("recent.zig");
 const collation = @import("collation.zig");
+const listing_memory = @import("listing_memory.zig");
 const fold = @import("ui").fold;
 const icons = @import("../icon_cache.zig");
 const theme = @import("../icon_theme.zig");
@@ -133,6 +134,10 @@ fn isMissingTransferDirectory(self: *App, path: []const u8) bool {
     return false;
 }
 
+pub fn listingAllocator(self: *const App) std.mem.Allocator {
+    return listing_memory.forAllocator(self.allocator);
+}
+
 pub fn applyHistoryNav(self: *App, path: []const u8) void {
     // Keep browsing virtually while the target remains inside the original
     // missing directory. This also makes Back/Forward work for nested ghosts.
@@ -175,7 +180,10 @@ pub fn applyHistoryNav(self: *App, path: []const u8) void {
     self.search.text.clearRetainingCapacity();
     self.search.cursor = 0;
     self.search_visible = false;
-    self.items.clearRetainingCapacity();
+    // Drop the previous rows before starting a scan that may take a while.
+    self.items.deinit(self.listingAllocator());
+    self.items = .empty;
+    _ = self.items_arena.reset(.free_all);
     if (!transfer_browse) {
         if (self.snapshot) |snap| snap.destroy();
         self.snapshot = null;
@@ -457,16 +465,17 @@ pub fn rebuildView(self: *App) void {
     self.cancelWheel();
     self.cancelDrag();
     self.view_revision +%= 1;
+    const allocator = self.listingAllocator();
     var old_arena = self.items_arena;
     defer old_arena.deinit();
     var old_items = self.items;
-    defer old_items.deinit(self.allocator);
+    defer old_items.deinit(allocator);
     const old_focus = oldItem(old_items.items, self.focused_index);
     const old_anchor = oldItem(old_items.items, self.selection_anchor);
     const old_click = oldItem(old_items.items, self.last_click_index);
     const file_menu_open = self.menu == .file;
     var old_selection_count: usize = 0;
-    var selected_paths = std.StringHashMap(ViewItem).init(self.allocator);
+    var selected_paths = std.StringHashMap(ViewItem).init(allocator);
     defer selected_paths.deinit();
     for (old_items.items) |item| {
         if (file_menu_open and item.selected) old_selection_count += 1;
@@ -474,7 +483,7 @@ pub fn rebuildView(self: *App) void {
     }
     var new_selection_count: usize = 0;
     var menu_targets_changed = false;
-    self.items_arena = std.heap.ArenaAllocator.init(self.allocator);
+    self.items_arena = std.heap.ArenaAllocator.init(allocator);
     const mem = self.items_arena.allocator();
     self.items = .empty;
     self.error_message = if (self.transfer_browse_root != null or torrent) null else snap_opt.?.err_msg;
@@ -501,7 +510,7 @@ pub fn rebuildView(self: *App) void {
                     if (info.known()) bytes = info.bytes;
                 }
             }
-            self.items.append(self.allocator, .{
+            self.items.append(allocator, .{
                 .name = mem.dupe(u8, it.name) catch continue,
                 .label = mem.dupe(u8, if (self.changedOnly() and self.full_paths) it.label else "") catch continue,
                 .sort_key = if (if (self.changedOnly() and self.full_paths and it.label.len > 0) it.label_key else it.name_key) |key| mem.dupe(u8, key) catch continue else null,

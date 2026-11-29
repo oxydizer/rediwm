@@ -50,7 +50,7 @@ pub fn appendTorrentRows(self: *App, mem: std.mem.Allocator, old: *const std.Str
         };
         if (represented) continue;
         const previous = old.get(t.storage);
-        self.items.append(self.allocator, .{
+        self.items.append(self.listingAllocator(), .{
             .name = mem.dupe(u8, t.name) catch continue,
             .path = mem.dupe(u8, t.storage) catch continue,
             .transfer_stub = true,

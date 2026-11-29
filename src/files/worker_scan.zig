@@ -11,6 +11,7 @@ const icons = @import("../icon_cache.zig");
 const git = @import("git.zig");
 const recent = @import("recent.zig");
 const collation = @import("collation.zig");
+const listing_memory = @import("listing_memory.zig");
 const Allocator = std.mem.Allocator;
 const worker = @import("worker.zig");
 const Worker = worker.Worker;
@@ -30,7 +31,7 @@ pub const ArchiveCache = struct {
 
 pub fn scanArchive(self: *Worker, path: []const u8, archive_len: usize, hidden: bool, request: u64, cache: *ArchiveCache) *Snapshot {
     const snap = std.heap.c_allocator.create(Snapshot) catch @panic("OOM");
-    snap.* = .{ .arena = std.heap.ArenaAllocator.init(std.heap.c_allocator), .request_id = request, .dir = "", .items = &.{} };
+    snap.* = .{ .arena = std.heap.ArenaAllocator.init(listing_memory.allocator), .request_id = request, .dir = "", .items = &.{} };
     fillArchive(self, snap, path, archive_len, hidden, cache) catch |err| {
         snap.items = &.{};
         snap.err_msg = archive.message(err);
@@ -88,7 +89,7 @@ pub fn listingPath(allocator: Allocator, dir: []const u8, name: []const u8) ![:0
 pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64) *Snapshot {
     const snap = std.heap.c_allocator.create(Snapshot) catch @panic("OOM");
     snap.* = .{
-        .arena = std.heap.ArenaAllocator.init(std.heap.c_allocator),
+        .arena = std.heap.ArenaAllocator.init(listing_memory.allocator),
         .request_id = req_id,
         .dir = "",
         .items = &.{},

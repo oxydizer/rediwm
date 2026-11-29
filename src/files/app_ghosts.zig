@@ -224,7 +224,7 @@ fn appendRow(self: *App, mem: std.mem.Allocator, old: *const std.StringHashMap(V
         .selection_border = if (previous) |p| p.selection_border else .{},
     };
     applyProgress(&item, row);
-    self.items.append(self.allocator, item) catch {
+    self.items.append(self.listingAllocator(), item) catch {
         mem.free(item.name);
         mem.free(path);
     };
