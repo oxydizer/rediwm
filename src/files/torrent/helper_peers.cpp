@@ -46,6 +46,7 @@ static char const *deletion_phase_name(DeletionPhase phase) {
   case DeletionPhase::waiting_flush: return "waiting_flush";
   case DeletionPhase::waiting_disk: return "waiting_disk";
   case DeletionPhase::ready: return "ready";
+  case DeletionPhase::cleaning: return "cleaning";
   case DeletionPhase::failed: return "failed";
   }
   return "unknown";

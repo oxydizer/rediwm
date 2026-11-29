@@ -225,12 +225,14 @@ void schedule() {
     g_main_loop_quit(loop);
   // Let a concurrently opening Files window finish its connection before
   // retiring a stopped session. This is one deadline, never an idle poll.
-  if (!starting && !active() && peers.empty() && saves.empty() && !idle_exit)
+  if (!starting && !active() && peers.empty() && saves.empty() &&
+      deletion_workers.empty() && !idle_exit)
     idle_exit = g_timeout_add(
         250,
         [](gpointer) -> gboolean {
           idle_exit = 0;
-          if (!active() && peers.empty() && saves.empty())
+          if (!active() && peers.empty() && saves.empty() &&
+              deletion_workers.empty())
             g_main_loop_quit(loop);
           return G_SOURCE_REMOVE;
         },
