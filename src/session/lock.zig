@@ -143,6 +143,7 @@ pub const Lock = struct {
         server.screenshot_selector.cancel();
         server.locker = self;
         @import("../world/panorama.zig").close(server);
+        server.input.start_key = null;
         if (server.xwayland) |xw| xw.pointer_queue.reset(xw);
         self.refreshLayoutLabel();
         if (server.bluetooth) |bluetooth| bluetooth.closed();

@@ -46,12 +46,21 @@ pub fn cursorPinchEnd(listener: *wl.Listener(*wlr.Pointer.event.PinchEnd), event
 
 pub fn cursorHoldBegin(listener: *wl.Listener(*wlr.Pointer.event.HoldBegin), event: *wlr.Pointer.event.HoldBegin) void {
     const input: *Input = @fieldParentPtr("cursor_hold_begin", listener);
-    input.pointer_gestures.sendHoldBegin(input.seat, event.time_msec, event.fingers);
+    input.handleHoldBegin(event.time_msec, event.fingers);
+}
+
+pub fn handleHoldBegin(input: *Input, time_msec: u32, fingers: u32) void {
+    input.start_key = null;
+    input.pointer_gestures.sendHoldBegin(input.seat, time_msec, fingers);
 }
 
 pub fn cursorHoldEnd(listener: *wl.Listener(*wlr.Pointer.event.HoldEnd), event: *wlr.Pointer.event.HoldEnd) void {
     const input: *Input = @fieldParentPtr("cursor_hold_end", listener);
-    input.pointer_gestures.sendHoldEnd(input.seat, event.time_msec, event.cancelled);
+    input.handleHoldEnd(event.time_msec, event.cancelled);
+}
+
+pub fn handleHoldEnd(input: *Input, time_msec: u32, cancelled: bool) void {
+    input.pointer_gestures.sendHoldEnd(input.seat, time_msec, cancelled);
 }
 
 /// Camera changes cannot invalidate an in-flight client or compositor grab.
@@ -104,6 +113,7 @@ fn endStripSwipe(input: *Input, cancelled: bool) void {
 }
 
 pub fn handlePinchBegin(input: *Input, time_msec: u32, fingers: u32) void {
+    input.start_key = null;
     if (input.server.polkit_dialog != null or input.server.world.overview.active()) return;
     if (input.server.idle) |im| im.notifyActivity(.pointer);
     if (input.gesture == .compositor_swipe) {
@@ -144,6 +154,7 @@ pub fn handlePinchEnd(input: *Input, time_msec: u32, cancelled: bool) void {
 }
 
 pub fn handleSwipeBegin(input: *Input, time_msec: u32, fingers: u32) void {
+    input.start_key = null;
     if (input.server.polkit_dialog != null or input.server.world.overview.active()) return;
     if (input.server.idle) |im| im.notifyActivity(.pointer);
     if (input.gesture == .compositor_pinch) {

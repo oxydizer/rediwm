@@ -15,6 +15,7 @@ pub fn startPan(input: *Input, trigger: PanTrigger, device: ?*wlr.InputDevice) v
     if (input.pan_session) |sess| {
         if (sess.inhibited and sess.trigger == trigger) return;
     }
+    input.start_key = null;
     const already_panning = input.cursor_mode == .pan;
     if (input.finger_pan) input.finger_pan = false;
     if (input.gesture == .compositor_pinch) {

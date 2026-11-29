@@ -49,6 +49,7 @@ pub fn processButton(
     state: wl.Pointer.ButtonState,
     time_msec: u32,
 ) void {
+    if (state == .pressed) input.start_key = null;
     @import("../startup.zig").markFirstInput();
     if (input.server.idle) |im| {
         if (im.interceptWakeButton(button, state)) return;

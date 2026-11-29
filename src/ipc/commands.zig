@@ -716,6 +716,14 @@ pub const specs = [_]CommandSpec{
         .description_order = 81,
     },
     .{
+        .id = .hold,
+        .automation = true,
+        .kind = .action,
+        .description = "Inject a touchpad hold gesture for input tests",
+        .params_schema = "{\"phase\": \"begin\" | \"end\", \"fingers\"?: number, \"cancelled\"?: boolean}",
+        .description_order = 112,
+    },
+    .{
         .id = .undo,
         .kind = .action,
         .description = "Undo the last spatial action (move, resize, zoom, pan, or focus change)",
