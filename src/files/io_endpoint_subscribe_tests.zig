@@ -142,6 +142,16 @@ test "endpoint: Subscribe over the socket answers, then sends the snapshot and c
     try service.createJobRecord(record(5, .running), false);
     defer service.retireJobRecord(5) catch {};
 
+    const torrent_id = io_service.torrent_job_base + 5;
+    var torrent: io_service.JobRecord = .{
+        .id = torrent_id,
+        .kind = .download,
+        .state = .running,
+    };
+    torrent.setLabel("test.iso");
+    try service.createJobRecord(torrent, false);
+    defer service.retireJobRecord(torrent_id) catch {};
+
     var dir_buf: [64]u8 = undefined;
     const template = "/tmp/rediwm_subscribe_XXXXXX";
     @memcpy(dir_buf[0..template.len], template);
@@ -169,14 +179,32 @@ test "endpoint: Subscribe over the socket answers, then sends the snapshot and c
     try std.testing.expectEqual(@as(c_int, 0), std.c.connect(fd, @ptrCast(&address), @sizeOf(c.struct_sockaddr_un)));
 
     const requests = "{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\"}\n" ++
-        "{\"version\":1,\"id\":\"p\",\"command\":\"PauseJob\",\"params\":{\"job_id\":404}}\n";
+        "{\"version\":1,\"id\":\"p\",\"command\":\"PauseJob\",\"params\":{\"job_id\":404}}\n" ++
+        "{\"version\":1,\"id\":\"invalid\",\"command\":\"MoveTorrentToTrash\",\"params\":{\"job_id\":5}}\n" ++
+        "{\"version\":1,\"id\":\"trash\",\"command\":\"MoveTorrentToTrash\",\"params\":{\"job_id\":281474976710661}}\n" ++
+        "{\"version\":1,\"id\":\"permanent\",\"command\":\"DeleteTorrentPermanently\",\"params\":{\"job_id\":281474976710661}}\n";
     _ = c.send(fd, requests, requests.len, c.MSG_NOSIGNAL);
     var received: std.ArrayList(u8) = .empty;
     defer received.deinit(allocator);
-    try readLines(fd, &received, 3);
+    try readLines(fd, &received, 6);
     try std.testing.expect(std.mem.indexOf(u8, received.items, "\"id\":\"s\",\"result\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, received.items, "\"event\":\"snapshot\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, received.items, "JOB_NOT_FOUND") != null);
+    try std.testing.expect(std.mem.indexOf(u8, received.items, "\"id\":\"invalid\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, received.items, "INVALID_ARGUMENT") != null);
+    try std.testing.expect(std.mem.indexOf(u8, received.items, "\"id\":\"trash\",\"result\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, received.items, "\"id\":\"permanent\",\"result\"") != null);
+
+    const trash_control = service.takeTorrentControl() orelse
+        return error.MissingTorrentControl;
+    try std.testing.expectEqual(io_service.TorrentControlKind.move_to_trash, trash_control.control);
+    try std.testing.expectEqual(torrent_id, trash_control.job_id);
+
+    const permanent_control = service.takeTorrentControl() orelse
+        return error.MissingTorrentControl;
+    try std.testing.expectEqual(io_service.TorrentControlKind.delete_permanently, permanent_control.control);
+    try std.testing.expectEqual(torrent_id, permanent_control.job_id);
+    try std.testing.expect(service.takeTorrentControl() == null);
 
     received.clearRetainingCapacity();
     var changed = record(5, .paused);

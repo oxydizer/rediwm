@@ -45,6 +45,7 @@ pub const OpenWindow = struct {
 };
 
 pub const Control = @import("io_service_external.zig").Control;
+pub const TorrentControlKind = @import("io_service.zig").TorrentControlKind;
 
 pub const Request = union(enum) {
     open_window: OpenWindow,
@@ -52,6 +53,8 @@ pub const Request = union(enum) {
     subscribe,
     /// `PauseJob`, `ResumeJob`, `CancelJob`.
     control: struct { control: Control, job_id: u64 },
+    /// Explicit torrent deletion operations.
+    torrent_control: struct { control: TorrentControlKind, job_id: u64 },
 };
 
 const JobParams = struct { job_id: u64 };
@@ -60,6 +63,14 @@ const commands = [_]struct { name: []const u8, control: ?Control }{
     .{ .name = "PauseJob", .control = .pause },
     .{ .name = "ResumeJob", .control = .@"resume" },
     .{ .name = "CancelJob", .control = .cancel },
+};
+
+const torrent_commands = [_]struct {
+    name: []const u8,
+    control: TorrentControlKind,
+}{
+    .{ .name = "MoveTorrentToTrash", .control = .move_to_trash },
+    .{ .name = "DeleteTorrentPermanently", .control = .delete_permanently },
 };
 
 /// A parsed request line. `id` and the request's strings point into the
@@ -142,6 +153,23 @@ pub fn parse(allocator: Allocator, line: []const u8) error{OutOfMemory}!ParseRes
         };
         keep = true;
         return .{ .request = .{ .id = envelope.id, .request = .{ .control = .{ .control = command.control.?, .job_id = params.job_id } }, .arena = arena } };
+    };
+    for (torrent_commands) |command| if (std.mem.eql(u8, envelope.command, command.name)) {
+        const params = std.json.parseFromValueLeaky(JobParams, a, envelope.params, .{ .ignore_unknown_fields = true }) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            rejection.code = .INVALID_ARGUMENT;
+            rejection.message = "Needs a job_id";
+            return .{ .rejected = rejection };
+        };
+        keep = true;
+        return .{ .request = .{
+            .id = envelope.id,
+            .request = .{ .torrent_control = .{
+                .control = command.control,
+                .job_id = params.job_id,
+            } },
+            .arena = arena,
+        } };
     };
     if (!std.mem.eql(u8, envelope.command, "OpenWindow")) {
         rejection.code = .UNKNOWN_COMMAND;

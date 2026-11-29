@@ -34,6 +34,8 @@ test "endpoint wire: bad requests are answered with their error code" {
         .{ .line = "{\"version\":1,\"id\":\"c\",\"command\":\"OpenWindow\",\"params\":{}}", .code = .INVALID_ARGUMENT, .id = "c" },
         .{ .line = "{\"version\":1,\"id\":\"d\",\"command\":\"OpenWindow\",\"params\":{\"path\":\"relative\"}}", .code = .INVALID_ARGUMENT, .id = "d" },
         .{ .line = "{\"version\":1,\"id\":\"e\",\"command\":\"OpenWindow\",\"params\":{\"path\":\"/a\",\"select\":\"b\"}}", .code = .INVALID_ARGUMENT, .id = "e" },
+        .{ .line = "{\"version\":1,\"id\":\"f\",\"command\":\"MoveTorrentToTrash\",\"params\":{}}", .code = .INVALID_ARGUMENT, .id = "f" },
+        .{ .line = "{\"version\":1,\"id\":\"g\",\"command\":\"DeleteTorrentPermanently\",\"params\":{\"job_id\":\"invalid\"}}", .code = .INVALID_ARGUMENT, .id = "g" },
     };
     for (cases) |case| {
         const result = try wire.parse(allocator, case.line);
@@ -42,6 +44,39 @@ test "endpoint wire: bad requests are answered with their error code" {
             .rejected => |rejection| {
                 try std.testing.expectEqual(case.code, rejection.code);
                 try std.testing.expectEqualStrings(case.id, rejection.id());
+            },
+        }
+    }
+}
+
+test "endpoint wire: torrent deletion commands parse as typed controls" {
+    const cases = [_]struct {
+        line: []const u8,
+        expected: wire.TorrentControlKind,
+    }{
+        .{
+            .line = "{\"version\":1,\"id\":\"trash\",\"command\":\"MoveTorrentToTrash\",\"params\":{\"job_id\":281474976710657}}",
+            .expected = .move_to_trash,
+        },
+        .{
+            .line = "{\"version\":1,\"id\":\"permanent\",\"command\":\"DeleteTorrentPermanently\",\"params\":{\"job_id\":281474976710657}}",
+            .expected = .delete_permanently,
+        },
+    };
+
+    for (cases) |case| {
+        var result = try wire.parse(allocator, case.line);
+        switch (result) {
+            .rejected => return error.TestUnexpectedResult,
+            .request => |*parsed| {
+                defer parsed.deinit();
+                switch (parsed.request) {
+                    .torrent_control => |control| {
+                        try std.testing.expectEqual(case.expected, control.control);
+                        try std.testing.expectEqual(@as(u64, 281474976710657), control.job_id);
+                    },
+                    else => return error.TestUnexpectedResult,
+                }
             },
         }
     }
