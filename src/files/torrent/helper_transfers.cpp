@@ -390,6 +390,10 @@ static void trash_storage(Transfer const &t,
   auto root = fs::path(g_get_user_data_dir()) / "Trash";
   auto files_path = root / "files";
   auto info_path = root / "info";
+
+  if (g_mkdir_with_parents(root.c_str(), 0700))
+    throw std::runtime_error("Cannot create Trash directory");
+
   for (auto const &path : {root, files_path, info_path}) {
     if (mkdir(path.c_str(), 0700) && errno != EEXIST)
       throw std::runtime_error("Cannot create Trash directory");

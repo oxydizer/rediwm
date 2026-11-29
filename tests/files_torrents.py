@@ -516,14 +516,64 @@ def run():
                 except AssertionError:
                     if helper.poll() is not None:
                         return True
-                    raise
+                    return False
                 if client.error:
                     raise AssertionError(
                         f'Trash deletion failed before crash: {client.error}')
                 return helper.poll() is not None
 
-            wait(trash_crash_or_error,
-                 'helper crashes after Trash move', 30)
+            try:
+                wait(trash_crash_or_error,
+                     'helper crashes after Trash move', 30)
+            except AssertionError as error:
+                log.flush()
+                crash_marker = state/f'{trash_id}.trash-crash-injected'
+                manifest = state/f'{trash_id}.delete'
+                isolated = (
+                    trash_storage.parent /
+                    ('.rediwm-delete-' + trash_id)
+                )
+                trash_files = tmp/'data/Trash/files'
+                trash_info = tmp/'data/Trash/info'
+                trash_target = trash_files/f'rediwm-{trash_id}'
+                trash_metadata = trash_info/f'rediwm-{trash_id}.trashinfo'
+                helper_log = Path(log.name).read_text(
+                    errors='replace'
+                )
+                thread_states = []
+                task_root = Path(f'/proc/{helper.pid}/task')
+                if task_root.exists():
+                    for task in task_root.iterdir():
+                        try:
+                            thread_states.append((
+                                task.name,
+                                (task/'wchan').read_text().strip(),
+                                (task/'comm').read_text().strip(),
+                            ))
+                        except OSError:
+                            pass
+                raise AssertionError(
+                    f'{error}\n'
+                    f'helper_pid={helper.pid}\n'
+                    f'helper_returncode={helper.poll()}\n'
+                    f'last_transfer_rows={client.rows!r}\n'
+                    f'crash_marker_exists={crash_marker.exists()}\n'
+                    f'deletion_manifest_exists={manifest.exists()}\n'
+                    f'deletion_manifest='
+                    f'{manifest.read_text(errors="replace") if manifest.exists() else "<missing>"}\n'
+                    f'isolated_storage_exists={isolated.exists()}\n'
+                    f'isolated_storage_entries='
+                    f'{list(isolated.iterdir()) if isolated.exists() else "<missing>"}\n'
+                    f'trash_target_exists={trash_target.exists()}\n'
+                    f'trash_metadata_exists={trash_metadata.exists()}\n'
+                    f'trash_files='
+                    f'{list(trash_files.iterdir()) if trash_files.exists() else "<missing>"}\n'
+                    f'trash_info='
+                    f'{list(trash_info.iterdir()) if trash_info.exists() else "<missing>"}\n'
+                    f'helper_threads={thread_states!r}\n'
+                    f'helper_log:\n{helper_log[-12000:]}'
+                ) from error
+
             assert helper.returncode == 86, helper.returncode
             client.close()
 
