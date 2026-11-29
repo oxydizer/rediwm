@@ -23,7 +23,7 @@ pub const Apps = struct {
 /// Files (with its terminal and transfers helpers), Images, System Monitor,
 /// Calculator, RediTerm, the text editor, the PDF viewer and the share picker, with
 /// their desktop entries and build steps.
-pub fn add(ctx: Context) Apps {
+pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
     const b = ctx.b;
     const target = ctx.target;
     const optimize = ctx.optimize;
@@ -70,6 +70,7 @@ pub fn add(ctx: Context) Apps {
     // builds everything, this only adds a narrower entry point.
     const files_step = b.step("files", "Build the standalone Files and image viewer clients");
     files_step.dependOn(&install_files.step);
+    files_step.dependOn(video_install_step);
     if (ctx.transfers) {
         // Use the system C++ ABI, matching the distro's libtorrent-rasterbar.
         const torrents = b.addSystemCommand(&.{ "sh", "-c", "exec c++ -std=c++17 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-missing-field-initializers $(pkg-config --cflags libtorrent-rasterbar gio-unix-2.0 json-glib-1.0) \"$@\" $(pkg-config --libs libtorrent-rasterbar gio-unix-2.0 json-glib-1.0)", "build-transfers" });

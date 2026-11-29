@@ -204,6 +204,16 @@ node and the audio socket's traffic after setup.
   libva packages. The FreeBSD cross sysroot needs FFmpeg headers. VAAPI is
   optional at run time.
 
+### Files video thumbnails
+
+Video thumbnails are implemented in Files. Files identifies video files by
+MIME type and asks the sibling `rediwm-video --thumbnail FILE` helper to
+extract a representative frame as PNG on stdout. Extraction runs on the
+background thumbnail workers, keeping FFmpeg out of the Files process; the
+result is decoded to the normal thumbnail raster and stored in the shared
+freedesktop thumbnail cache. Image and video thumbnails use the same display
+and cache path.
+
 ## Phases
 
 0. **Hardware path (done 2026-11-24, headless).** `rediwm-video [--start S]
@@ -317,7 +327,7 @@ reproduce the workload.
 * Unit tests (`src/video_tests.zig`) cover the queues, generations, clock
   maths, frame picking against a fake refresh, and subtitle timing.
 
-## Decisions (accepted 2026-11-24, as recommended; D7 dropped)
+## Decisions (accepted 2026-11-24, as recommended)
 
 * **D1 Name:** `rediwm-video`, app id `rediwm-video`, shown as "Videos".
   *Recommended.*
@@ -337,5 +347,7 @@ reproduce the workload.
   in phase 4, libass later only if wanted.*
 * **D6 Scope:** local files only in v1, with no URLs or streams.
   *Recommended.* This is also what makes `protocol_whitelist=file` possible.
-* **D7 Files thumbnails:** dropped for now (user, 2026-11-24). If they come
-  back, a `rediwm-video --thumbnail` helper keeps FFmpeg out of Files.
+* **D7 Files thumbnails:** implemented. Files uses the sibling
+  `rediwm-video --thumbnail` helper, so FFmpeg stays out of the Files process.
+  Extraction runs in the background and results use the shared freedesktop
+  thumbnail cache.

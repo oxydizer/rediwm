@@ -23,7 +23,6 @@ const max_results: usize = 32;
 const worker_count = 2;
 const worker_nice = 5;
 
-
 pub const Want = struct {
     path: []const u8,
     mtime: i64,
@@ -90,10 +89,14 @@ pub const Service = struct {
     /// `cache_dir` is the shared thumbnail cache's root (see
     /// `thumb_decode.cacheDir`); null keeps everything in memory.
     pub fn create(cache_dir: ?[]const u8) !*Service {
-        return start(cache_dir, worker_count);
+        return start(cache_dir, worker_count, null);
     }
 
-    fn start(cache_dir_in: ?[]const u8, workers: usize) !*Service {
+    pub fn createWithIo(cache_dir: ?[]const u8, io: std.Io) !*Service {
+        return start(cache_dir, worker_count, io);
+    }
+
+    fn start(cache_dir_in: ?[]const u8, workers: usize, io: ?std.Io) !*Service {
         const self = try a.create(Service);
         errdefer a.destroy(self);
         const cache_dir: ?[]u8 = if (cache_dir_in) |dir| try a.dupe(u8, dir) else null;
@@ -101,7 +104,11 @@ pub const Service = struct {
         const fd = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         if (fd < 0) return error.EventFdFailed;
         errdefer _ = c.close(fd);
-        self.* = .{ .ctx = .{ .cache_dir = cache_dir }, .cache_dir = cache_dir, .wake_fd = fd };
+        self.* = .{
+            .ctx = .{ .cache_dir = cache_dir, .io = io },
+            .cache_dir = cache_dir,
+            .wake_fd = fd,
+        };
         if (c.pthread_mutex_init(&self.mutex, null) != 0) return error.MutexInitFailed;
         errdefer _ = c.pthread_mutex_destroy(&self.mutex);
         if (c.pthread_cond_init(&self.cond, null) != 0) return error.CondInitFailed;
@@ -532,7 +539,7 @@ test "service remembers failures and ignores files that changed since listing" {
 }
 
 test "a new request replaces queued work and skips what is already running" {
-    const service = try Service.start(null, 0);
+    const service = try Service.start(null, 0, null);
     defer service.deinit();
     service.request(&.{
         .{ .path = "/x/a.png", .mtime = 1, .bytes = 1 },
@@ -554,7 +561,7 @@ test "a new request replaces queued work and skips what is already running" {
 }
 
 test "least recently used rasters are evicted first" {
-    const service = try Service.start(null, 0);
+    const service = try Service.start(null, 0, null);
     defer service.deinit();
     const names = [_][]const u8{ "/x/a.png", "/x/b.png", "/x/c.png" };
     for (names) |name| {

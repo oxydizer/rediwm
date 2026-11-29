@@ -404,7 +404,70 @@ pub fn itemIconRect(self: *App, index: i32) header.Rect {
 
 /// Files that show a picture of themselves instead of a type icon.
 pub fn thumbnailable(item: ViewItem) bool {
-    return !item.is_dir and !item.is_broken and image_formats.candidate(item.name);
+    if (item.is_dir or item.is_broken) return false;
+    return image_formats.candidate(item.name) or thumb_decode.isVideo(item.name);
+}
+
+test "thumbnail candidates include videos and images but exclude other files" {
+    const cases = [_]struct {
+        name: []const u8,
+        expected: bool,
+    }{
+        .{ .name = "movie.mp4", .expected = true },
+        .{ .name = "movie.mkv", .expected = true },
+        .{ .name = "movie.webm", .expected = true },
+        .{ .name = "photo.png", .expected = true },
+        .{ .name = "photo.jpg", .expected = true },
+        .{ .name = "song.mp3", .expected = false },
+        .{ .name = "document.pdf", .expected = false },
+        .{ .name = "notes.txt", .expected = false },
+    };
+
+    for (cases) |case| {
+        const item: ViewItem = .{
+            .name = case.name,
+            .path = case.name,
+            .is_dir = false,
+            .is_symlink = false,
+            .is_broken = false,
+            .bytes = 1,
+            .mtime = 0,
+            .icon_name = "",
+        };
+        try std.testing.expectEqual(
+            case.expected,
+            thumbnailable(item),
+        );
+    }
+}
+
+test "directories and broken links never request thumbnails" {
+    const cases = [_]ViewItem{
+        .{
+            .name = "movie.mp4",
+            .path = "/videos",
+            .is_dir = true,
+            .is_symlink = false,
+            .is_broken = false,
+            .bytes = 0,
+            .mtime = 0,
+            .icon_name = "",
+        },
+        .{
+            .name = "movie.mp4",
+            .path = "/broken/movie.mp4",
+            .is_dir = false,
+            .is_symlink = true,
+            .is_broken = true,
+            .bytes = 0,
+            .mtime = 0,
+            .icon_name = "",
+        },
+    };
+
+    for (cases) |item| {
+        try std.testing.expect(!thumbnailable(item));
+    }
 }
 
 pub fn thumbService(self: *App) ?*thumbs_mod.Service {
@@ -412,7 +475,7 @@ pub fn thumbService(self: *App) ?*thumbs_mod.Service {
     if (self.thumbs) |service| return service;
     const cache_dir = thumb_decode.cacheDir(self.allocator, self.environ);
     defer if (cache_dir) |dir| self.allocator.free(dir);
-    self.thumbs = thumbs_mod.Service.create(cache_dir) catch {
+    self.thumbs = thumbs_mod.Service.createWithIo(cache_dir, self.io) catch {
         self.thumbs_enabled = false;
         return null;
     };

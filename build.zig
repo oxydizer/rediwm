@@ -274,9 +274,9 @@ pub fn build(b: *std.Build) void {
         .protocol_mod = protocol_mod,
         .c = c_headers,
     };
-    const app = apps.add(ctx);
-    player_build.add(ctx);
     const video = video_build.add(ctx);
+    const app = apps.add(ctx, video.install_step);
+    player_build.add(ctx);
     qt_style.add(ctx);
     const files = app.files;
     const images = app.images;
@@ -293,7 +293,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .lib,
             .install_subdir = "rediwm",
         });
-        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, rediterm, theme_helper, video }) |exe|
+        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, rediterm, theme_helper, video.executable }) |exe|
             exe.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     }
     data.add(ctx);
@@ -302,7 +302,7 @@ pub fn build(b: *std.Build) void {
     const session_supervisor = session.session_supervisor;
 
     const zig_tests = tests.addZig(ctx, session);
-    video_build.addTests(ctx, zig_tests.test_step);
+    video_build.addTests(ctx, zig_tests.test_step, video.executable);
     @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
     @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
     @import("build/printing.zig").add(ctx);
