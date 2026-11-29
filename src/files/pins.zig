@@ -1,23 +1,27 @@
 //! Folders and files dropped into the sidebar's PLACES, in the order shown.
 //!
-//! One absolute path per line in `$XDG_STATE_HOME/rediwm/files-places`. The
-//! file is the truth: Files re-reads it before every change, so two windows
-//! never overwrite each other's pins.
+//! Legacy files contain only absolute paths. Versioned files add a header
+//! and an optional tab-prefixed metadata line after each path.
 const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
 const c = @import("c.zig").api;
 
 pub const max = 64;
-const file_limit = max * (std.fs.max_path_bytes + 1);
+const format_header = "rediwm-places-v1";
+const label_limit = 255;
+const file_limit = format_header.len + 1 + max * (std.fs.max_path_bytes + label_limit + 8);
 
 pub const Kind = enum { dir, file, missing };
 
 pub const Pin = struct {
     path: []u8,
     kind: Kind,
+    label: ?[]u8 = null,
+    default_id: ?u8 = null,
 
     /// What the sidebar calls the pin.
     pub fn name(self: Pin) []const u8 {
+        if (self.label) |label| return label;
         const base = std.fs.path.basename(self.path);
         return if (base.len > 0) base else self.path;
     }
@@ -40,7 +44,7 @@ pub fn kindOf(path: []const u8) Kind {
 /// absolute, or holding a byte the line format cannot carry.
 pub fn normalize(path: []const u8) ?[]const u8 {
     if (path.len == 0 or path[0] != '/') return null;
-    if (std.mem.indexOfAny(u8, path, "\n\x00") != null) return null;
+    if (std.mem.indexOfAny(u8, path, "\t\r\n\x00") != null) return null;
     var end = path.len;
     while (end > 1 and path[end - 1] == '/') end -= 1;
     return path[0..end];
@@ -56,9 +60,13 @@ pub fn statePath(a: std.mem.Allocator, env: std.process.Environ) ![]u8 {
 
 pub const List = struct {
     items: std.ArrayList(Pin) = .empty,
+    versioned: bool = false,
 
     pub fn deinit(self: *List, a: std.mem.Allocator) void {
-        for (self.items.items) |pin| a.free(pin.path);
+        for (self.items.items) |pin| {
+            a.free(pin.path);
+            if (pin.label) |label| a.free(label);
+        }
         self.items.deinit(a);
     }
 
@@ -80,18 +88,42 @@ pub const List = struct {
     }
 
     pub fn insertKnown(self: *List, a: std.mem.Allocator, slot: usize, path: []const u8, kind: Kind) InsertError!void {
+        if (kind == .missing) return error.Missing;
+        return self.insertStored(a, slot, path, kind, null);
+    }
+
+    pub fn insertStored(self: *List, a: std.mem.Allocator, slot: usize, path: []const u8, kind: Kind, default_id: ?u8) InsertError!void {
         const clean = normalize(path) orelse return error.Invalid;
+        if (clean.len >= std.fs.max_path_bytes) return error.Invalid;
         if (self.find(clean) != null) return error.Duplicate;
         if (self.items.items.len >= max) return error.Full;
-        if (kind == .missing) return error.Missing;
         const owned = try a.dupe(u8, clean);
         errdefer a.free(owned);
-        try self.items.insert(a, @min(slot, self.items.items.len), .{ .path = owned, .kind = kind });
+        try self.items.insert(a, @min(slot, self.items.items.len), .{ .path = owned, .kind = kind, .default_id = default_id });
     }
 
     pub fn remove(self: *List, a: std.mem.Allocator, index: usize) void {
         if (index >= self.items.items.len) return;
-        a.free(self.items.orderedRemove(index).path);
+        const pin = self.items.orderedRemove(index);
+        a.free(pin.path);
+        if (pin.label) |label| a.free(label);
+    }
+
+    pub fn rename(self: *List, a: std.mem.Allocator, path: []const u8, label: []const u8) !void {
+        if (!validLabel(label)) return error.InvalidLabel;
+        const index = self.find(path) orelse return error.Missing;
+        const pin = &self.items.items[index];
+        const replacement = if (label.len != 0) try a.dupe(u8, label) else null;
+        if (pin.label) |old| a.free(old);
+        pin.label = replacement;
+    }
+
+    pub fn moveBefore(self: *List, path: []const u8, before: ?[]const u8) void {
+        const from = self.find(path) orelse return;
+        const gap = if (before) |anchor| self.find(anchor) orelse return else self.items.items.len;
+        if (from == gap) return;
+        const pin = self.items.orderedRemove(from);
+        self.items.insertAssumeCapacity(gap - @as(usize, @intFromBool(from < gap)), pin);
     }
 
     /// Looks at the targets again: they come and go with removable drives.
@@ -107,23 +139,39 @@ pub const List = struct {
         return list;
     }
 
-    /// The file's pins without looking at their targets: each is a folder
-    /// until the I/O service says what it is. Reading this small state
-    /// file stays on the UI thread (threading §13, application state).
+    /// The file's pins without looking at their targets.
     pub fn loadPaths(a: std.mem.Allocator, io: std.Io, file: []const u8) List {
+        return read(a, io, file) catch .{};
+    }
+
+    pub fn read(a: std.mem.Allocator, io: std.Io, file: []const u8) !List {
         var list: List = .{};
-        const data = std.Io.Dir.cwd().readFileAlloc(io, file, a, .limited(file_limit)) catch return list;
+        errdefer list.deinit(a);
+        const data = std.Io.Dir.cwd().readFileAlloc(io, file, a, .limited(file_limit)) catch |err| switch (err) {
+            error.FileNotFound => return list,
+            else => return err,
+        };
         defer a.free(data);
         var lines = std.mem.splitScalar(u8, data, '\n');
+        if (std.mem.eql(u8, lines.peek() orelse "", format_header)) {
+            list.versioned = true;
+            _ = lines.next();
+        }
         while (lines.next()) |line| {
             if (list.items.items.len >= max) break;
-            const clean = normalize(line) orelse continue;
-            if (list.find(clean) != null) continue;
-            const owned = a.dupe(u8, clean) catch break;
-            list.items.append(a, .{ .path = owned, .kind = .dir }) catch {
-                a.free(owned);
-                break;
+            list.insertStored(a, list.items.items.len, line, .dir, null) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => continue,
             };
+            if (!list.versioned) continue;
+            const metadata = lines.peek() orelse continue;
+            if (!std.mem.startsWith(u8, metadata, "\t")) continue;
+            _ = lines.next();
+            const split = std.mem.indexOfScalarPos(u8, metadata, 1, '\t') orelse continue;
+            const pin = &list.items.items[list.items.items.len - 1];
+            if (split == 2 and metadata[1] >= '3' and metadata[1] <= '9') pin.default_id = metadata[1] - '0';
+            const label = metadata[split + 1 ..];
+            if (label.len != 0 and validLabel(label)) pin.label = try a.dupe(u8, label);
         }
         return list;
     }
@@ -132,9 +180,16 @@ pub const List = struct {
         if (std.fs.path.dirname(file)) |dir| try std.Io.Dir.cwd().createDirPath(io, dir);
         var data: std.ArrayList(u8) = .empty;
         defer data.deinit(a);
+        try data.appendSlice(a, format_header ++ "\n");
         for (self.items.items) |pin| {
             try data.appendSlice(a, pin.path);
             try data.append(a, '\n');
+            if (pin.default_id != null or pin.label != null) {
+                const id: u8 = if (pin.default_id) |value| '0' + value else '-';
+                try data.appendSlice(a, &.{ '\t', id, '\t' });
+                try data.appendSlice(a, pin.label orelse "");
+                try data.append(a, '\n');
+            }
         }
         const temporary = try std.fmt.allocPrint(a, "{s}.{d}.tmp", .{ file, c.getpid() });
         defer a.free(temporary);
@@ -143,6 +198,12 @@ pub const List = struct {
         try std.Io.Dir.rename(.cwd(), temporary, .cwd(), file, io);
     }
 };
+
+fn validLabel(label: []const u8) bool {
+    return label.len <= label_limit and
+        std.mem.indexOfAny(u8, label, "\r\n\x00") == null and
+        std.unicode.utf8ValidateSlice(label);
+}
 
 test "pins keep their order, refuse duplicates and unusable paths, and survive a restart" {
     const a = std.testing.allocator;

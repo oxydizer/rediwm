@@ -186,6 +186,7 @@ pub fn backgroundMenu(self: *App) enum { normal, refresh_only, trash } {
 pub fn menuDisabled(self: *App, row: usize) bool {
     return switch (self.menu orelse return false) {
         .file => row < self.fileActions().len and self.fileActions()[row] == .restore and !self.trash_restorable,
+        .sidebar => row < self.placeActions().len and self.placeActions()[row] == .paste_folder and !hasFileClipboard(self),
         // Grid or list, sort and folders-first back to the defaults.
         .sort => row == sort_options.len and self.folderViewIsDefault(),
         else => false,
@@ -275,11 +276,17 @@ pub fn fileActions(self: *App) []const FileAction {
     return self.file_menu_actions[0 .. actions.len + offset];
 }
 
+fn queueFolderPaste(self: *App, path: []const u8, bookmark: bool) void {
+    const destination = self.allocator.dupe(u8, path) catch return;
+    if (self.paste_folder_requested) |old| self.allocator.free(old);
+    self.paste_folder_requested = destination;
+    self.paste_bookmark_requested = bookmark;
+}
+
 fn pasteFolder(self: *App) ?[]const u8 {
     if (self.chooser != null or self.loading or self.transfer_browse_root != null or
         self.history.archive_len != 0 or self.history.torrent or self.isRecent() or self.trashReadOnly()) return null;
-    const local_files = !self.clipboard_is_text and self.clipboard_paths.items.len != 0;
-    if (!local_files and !self.clipboard_offer_files) return null;
+    if (!hasFileClipboard(self)) return null;
 
     var directory: ?[]const u8 = null;
     for (self.items.items) |item| {
@@ -334,24 +341,55 @@ pub fn placeActions(self: *App) []const PlaceAction {
     const new_window = self.chooser == null;
     const row = self.rowKind(self.menu_place);
     if ((self.menu == .device and row != .device) or (self.menu == .sidebar and row == .device)) return &.{};
-    return switch (row) {
+    switch (row) {
         .builtin => |index| switch (index) {
-            1 => if (new_window) &.{ .open, .open_window, .empty_trash, .properties } else &.{ .open, .empty_trash, .properties },
-            2 => if (new_window) &.{ .open, .open_window } else &.{.open},
-            else => if (placePinnable(index))
-                (if (new_window) &.{ .open, .open_window, .unpin, .properties } else &.{ .open, .unpin, .properties })
-            else
-                (if (new_window) &.{ .open, .open_window, .properties } else &.{ .open, .properties }),
+            1 => return if (new_window) &.{ .open, .open_window, .empty_trash, .properties } else &.{ .open, .empty_trash, .properties },
+            2 => return if (new_window) &.{ .open, .open_window } else &.{.open},
+            else => {},
         },
-        .pin => |j| if (new_window and self.pins.items.items[j].kind == .dir)
-            &.{ .open, .open_window, .remove_pin, .properties }
-        else
-            &.{ .open, .remove_pin, .properties },
-        .device => if (self.deviceAt(self.menu_place)) |volume|
+        .device => return if (self.deviceAt(self.menu_place)) |volume|
             (if (volume.mount == null) &.{.mount} else if (new_window) &.{ .open, .open_window, .eject } else &.{ .open, .eject })
         else
             &.{},
-    };
+        .pin => {},
+    }
+
+    if (!self.placeVisible(self.menu_place)) return &.{};
+    const actions = &self.place_menu_actions;
+    actions[0] = .open;
+    var count: usize = 1;
+    const folder = self.bookmarkDirectory(self.menu_place) != null;
+    if (new_window and (folder or row == .builtin)) {
+        actions[count] = .open_window;
+        count += 1;
+    }
+    if (new_window and folder) {
+        actions[count] = .paste_folder;
+        count += 1;
+    }
+    if (new_window and !self.bookmarks_locked) {
+        if (row == .pin) {
+            actions[count..][0..2].* = .{ .rename_bookmark, .remove_pin };
+            count += 2;
+        } else if (placePinnable(self.menu_place)) {
+            actions[count] = .unpin;
+            count += 1;
+        }
+    }
+    if (new_window) {
+        actions[count] = if (self.bookmarks_locked) .unlock_bookmarks else .lock_bookmarks;
+        count += 1;
+        if (!self.bookmarks_locked) {
+            actions[count] = .restore_default_bookmarks;
+            count += 1;
+        }
+    }
+    actions[count] = .properties;
+    return actions[0 .. count + 1];
+}
+
+fn hasFileClipboard(self: *App) bool {
+    return self.clipboard_offer_files or (!self.clipboard_is_text and self.clipboard_paths.items.len != 0);
 }
 
 pub fn menuLabels(self: *App) []const []const u8 {
@@ -391,6 +429,7 @@ pub fn openMenu(self: *App, kind: MenuKind, x: f64, y: f64) void {
     self.menu = kind;
     self.menu_run_first = kind == .file and self.selectedExecutable() != null;
     self.opened_file_action_count = null;
+    self.opened_place_action_count = null;
     if (self.menuLabels().len == 0) {
         self.dismissMenu();
         return;
@@ -400,6 +439,10 @@ pub fn openMenu(self: *App, kind: MenuKind, x: f64, y: f64) void {
         @memcpy(self.opened_file_actions[0..actions.len], actions);
         self.opened_file_action_count = actions.len;
         self.refreshTrashRestorable();
+    } else if (kind == .sidebar or kind == .device) {
+        const actions = self.placeActions();
+        @memcpy(self.opened_place_actions[0..actions.len], actions);
+        self.opened_place_action_count = actions.len;
     }
     const height = self.menuHeight();
     self.menu_x = std.math.clamp(x, 4, @max(4, @as(f64, @floatFromInt(self.w)) - self.menuWidth() - 4));
@@ -414,6 +457,7 @@ pub fn dismissMenu(self: *App) void {
     self.menu = null;
     self.menu_selected = 0;
     self.opened_file_action_count = null;
+    self.opened_place_action_count = null;
     // A full repaint covers the old bounds even when the rows have vanished.
     self.invalidate();
 }
@@ -429,6 +473,15 @@ pub fn validatedMenuCount(self: *App) usize {
             }
         }
         break :file actions.len;
+    } else if (kind == .sidebar or kind == .device) place: {
+        const actions = self.placeActions();
+        if (self.opened_place_action_count) |opened_count| {
+            if (!std.mem.eql(PlaceAction, self.opened_place_actions[0..opened_count], actions)) {
+                self.dismissMenu();
+                return 0;
+            }
+        }
+        break :place actions.len;
     } else self.menuLabels().len;
     if (self.menu_selected >= count) {
         self.dismissMenu();
@@ -456,6 +509,7 @@ pub fn menuHit(self: *App, x: f64, y: f64) ?usize {
 
 pub fn runMenu(self: *App, row: usize) void {
     if (row >= self.validatedMenuCount()) return;
+    if (self.menu == .sidebar and self.menuDisabled(row)) return;
     const kind = self.menu orelse return;
     const place_action: ?PlaceAction = if (kind == .sidebar or kind == .device) self.placeActions()[row] else null;
     const file_action: ?FileAction = if (kind == .file) self.fileActions()[row] else null;
@@ -478,6 +532,13 @@ pub fn runMenu(self: *App, row: usize) void {
             .remove_pin => {
                 self.removePin(self.pinIndex(self.menu_place).?);
             },
+            .rename_bookmark => {
+                const pin = self.pins.items.items[self.pinIndex(self.menu_place).?];
+                self.openBookmarkRename(pin.path, @import("app_sidebar_paint.zig").bookmarkLabel(pin));
+            },
+            .lock_bookmarks, .unlock_bookmarks => self.toggleBookmarksLocked(),
+            .restore_default_bookmarks => _ = self.changeBookmarks(.restore_defaults),
+            .paste_folder => if (self.bookmarkDirectory(self.menu_place)) |path| queueFolderPaste(self, path, true),
             .properties => {
                 var buf: [4096]u8 = undefined;
                 // The Trash (built-in row 1) is not a folder with permissions: it has its own window.
@@ -551,9 +612,7 @@ pub fn runMenu(self: *App, row: usize) void {
             .copy => self.copySelected(),
             .paste => self.paste_requested = true,
             .paste_into_folder => if (pasteFolder(self)) |path| {
-                const destination = self.allocator.dupe(u8, path) catch return;
-                if (self.paste_folder_requested) |old| self.allocator.free(old);
-                self.paste_folder_requested = destination;
+                queueFolderPaste(self, path, false);
                 self.paste_requested = false;
             },
             .rename => self.openRenameDialog(),

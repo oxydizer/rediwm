@@ -340,6 +340,7 @@ test "list column resize pushes following columns and scrolls in Files and choos
 test "sidebar menus unpin only Places and close gaps without changing selection" {
     var app = try testApp();
     defer app.deinit();
+    app.bookmarks_locked = false;
     try testItems(&app, 2);
     app.items.items[0].selected = true;
     const y = app.placeY(App.places_start);
@@ -354,8 +355,10 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
     try std.testing.expectEqual(MenuKind.sidebar, app.menu.?);
     try std.testing.expectEqualStrings("Open in New Window", app.menuLabels()[1]);
     try std.testing.expectEqualStrings("Unpin", app.menuLabels()[2]);
-    try std.testing.expectEqualStrings("Properties", app.menuLabels()[3]);
-    app.runMenu(3); // Properties must not alter pinned places.
+    try std.testing.expectEqualStrings("Lock Bookmarks", app.menuLabels()[3]);
+    try std.testing.expectEqualStrings("Restore Default Bookmarks", app.menuLabels()[4]);
+    try std.testing.expectEqualStrings("Properties", app.menuLabels()[5]);
+    app.runMenu(5); // Properties must not alter pinned places.
     app.closeDialog();
     try std.testing.expect(app.placeVisible(App.places_start));
     app.openMenu(.sidebar, 70, screen_row_y);
@@ -368,7 +371,7 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
     for ([_]usize{ 0, 1 }) |index| {
         app.menu_place = index;
         app.openMenu(.sidebar, 70, 140);
-        try std.testing.expectEqual(@as(usize, if (index == 1) 4 else 3), app.menuLabels().len);
+        try std.testing.expectEqual(@as(usize, if (index == 1) 4 else 6), app.menuLabels().len);
         try std.testing.expectEqualStrings("Properties", app.menuLabels()[app.menuLabels().len - 1]);
         if (index == 1) {
             try std.testing.expectEqualStrings("Empty Trash…", app.menuLabels()[2]);
@@ -413,100 +416,132 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
     try std.testing.expect(app.placeActive(2));
 }
 
-test "pins sit after Projects, take drops by gap and keep the rows in drawn order" {
+test "bookmarks migrate, reorder, rename, paste and remove through the sidebar" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    try tmp.dir.createDirPath(io, ".config");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".config/user-dirs.dirs", .data = "XDG_DESKTOP_DIR=\"$HOME/Work\"\n" });
+    try tmp.dir.createDirPath(io, "Work");
+    try tmp.dir.createDirPath(io, "Custom");
+    try tmp.dir.writeFile(io, .{ .sub_path = "Note.txt", .data = "keep me" });
+    const custom = try std.fs.path.join(a, &.{ root, "Custom" });
+    defer a.free(custom);
+    const note = try std.fs.path.join(a, &.{ root, "Note.txt" });
+    defer a.free(note);
+    const legacy = try std.fmt.allocPrint(a, "{s}\n", .{custom});
+    defer a.free(legacy);
+    try tmp.dir.writeFile(io, .{ .sub_path = "files-places", .data = legacy });
+
     var app = try testApp();
     defer app.deinit();
     app.h = 1000;
-    const step = app.placeStep();
-    const places_bottom = app.placeY(App.pin_base - 1);
-    app.pinDropped(0, &.{ "/usr", "/dev/null", "/usr/", "/nonexistent-rediwm-pin", "relative" });
+    app.environ = .empty;
+    app.home_dir = root;
+    app.unpinned_places = 0x7e;
+    app.pins_path = try std.fs.path.join(a, &.{ root, "files-places" });
+    app.refreshPins();
+    try std.testing.expect(app.bookmarks_locked);
     try std.testing.expectEqual(@as(usize, 2), app.pins.items.items.len);
-    try std.testing.expectEqualStrings("usr", app.pins.items.items[0].name());
-    try std.testing.expectEqual(pins_mod.Kind.file, app.pins.items.items[1].kind);
+    try std.testing.expectEqualStrings("Work", app.pins.items.items[0].name());
+    try std.testing.expectEqualStrings(custom, app.pins.items.items[1].path);
+    try std.testing.expect(app.placeVisible(0) and app.placeVisible(App.trash_place));
+    try std.testing.expect(!app.placeVisible(App.places_start));
 
-    // Pins take the rows after Projects; the devices follow.
-    try std.testing.expectEqual(App.pin_base + 2, app.deviceBase());
-    try std.testing.expectEqual(app.placeY(App.pin_base - 1) + step, app.placeY(App.pin_base));
-    try std.testing.expectEqual(places_bottom + 2 * step, app.placeY(App.pin_base + 1));
-    const volumes = [_]volumes_mod.Volume{.{ .id = "/b/sdb1", .label = "STICK", .mount = null, .size = 1 << 30, .kind = .stick }};
-    app.device_list.items = &volumes;
-    try std.testing.expectEqual(App.pin_base + 2, app.deviceBase());
-    try std.testing.expectEqual(app.placeY(App.pin_base + 1) + 44 + step, app.placeY(app.deviceBase()));
-    const places_card = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
-    const places_body_top = places_card.y + places_card.header_height;
-    const places_source_top = app.contentTop() - app.sidebar_scroll;
-    const places_screen_offset: f64 = @floatFromInt(places_body_top - places_source_top);
-    const pin_screen_y = @as(f64, @floatFromInt(places_body_top)) +
-        @as(f64, @floatFromInt(app.placeY(App.pin_base + 1) + 10 - places_source_top));
-    try std.testing.expectEqual(@as(?usize, App.pin_base + 1), app.placeAt(70, pin_screen_y));
-    app.handleMotion(70, pin_screen_y);
-    try std.testing.expectEqual(@as(usize, 801), app.hoverKey());
-    app.device_list.items = &.{};
+    const offset: f64 = @floatFromInt(app.sidebarLayout().cards[0].header_height);
+    const first = app.pinBoundary(0) + offset + 12;
+    const last_gap = app.pinBoundary(2) + offset + 4;
+    try std.testing.expect(!app.dropMotion(70, first));
+    try std.testing.expectEqualStrings(app.pins.items.items[0].path, app.dropDirectoryAt(70, first).?);
+    try std.testing.expect(!app.beginBookmarkPress(App.pin_base, 70, first));
 
-    // A drag snaps to the nearest gap from anywhere on PLACES, and only there.
-    const desktop: f64 = @as(f64, @floatFromInt(app.placeY(App.places_start) + 10)) + places_screen_offset;
-    const first_gap = app.pinBoundary(0) + places_screen_offset;
-    try std.testing.expectEqual(@as(?usize, 0), app.pinSlotAt(70, desktop));
-    try std.testing.expectEqual(@as(?usize, 0), app.pinSlotAt(70, first_gap + 4));
-    try std.testing.expectEqual(@as(?usize, 1), app.pinSlotAt(70, app.pinBoundary(1) - 4 + places_screen_offset));
-    try std.testing.expectEqual(@as(?usize, 2), app.pinSlotAt(70, app.pinBoundary(2) + 10 + places_screen_offset));
-    try std.testing.expectEqual(@as(?usize, null), app.pinSlotAt(70, @as(f64, @floatFromInt(app.placeY(0) + 10)) + places_screen_offset));
-    try std.testing.expectEqual(@as(?usize, null), app.pinSlotAt(70, app.pinBoundary(2) + 40 + places_screen_offset));
-    try std.testing.expectEqual(@as(?usize, null), app.pinSlotAt(400, desktop));
-    try std.testing.expect(app.dropMotion(70, first_gap + 4));
-    try std.testing.expectEqual(@as(?usize, 0), app.pin_drop);
-    try std.testing.expect(app.dirty);
-    try std.testing.expectEqual(@as(?usize, 0), app.takePinDrop());
-    try std.testing.expectEqual(@as(?usize, null), app.pin_drop);
-    try std.testing.expect(!app.dropMotion(400, desktop));
+    const lock = app.bookmarkLockRect().?;
+    app.handleMotion(lock.x + 10, lock.y + 10);
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+    try std.testing.expect(!app.bookmarks_locked and app.sidebar_expanded[0]);
+    try std.testing.expect(app.dropDirectoryAt(70, first) == null);
+    app.handleMotion(70, first);
+    app.handleButton(0x110, true);
+    app.handleMotion(70, last_gap);
+    try std.testing.expectEqual(@as(?usize, 2), app.pin_drop);
+    app.handleButton(0x110, false);
+    try std.testing.expectEqualStrings(custom, app.pins.items.items[0].path);
 
-    // The Trash row is a drop target of its own, above the pins' gaps.
-    const trash_row: f64 = @as(f64, @floatFromInt(app.placeY(App.trash_place) + 10)) +
-        places_screen_offset;
-    try std.testing.expect(app.trashDropAt(70, trash_row));
-    try std.testing.expect(!app.trashDropAt(
-        70,
-        @as(f64, @floatFromInt(app.placeY(0) + 10)) + places_screen_offset,
-    ));
-    try std.testing.expect(!app.trashDropAt(70, desktop));
-    try std.testing.expectEqual(@as(?usize, null), app.pinSlotAt(70, trash_row));
-    app.dirty = false;
-    app.setTrashDrop(true);
-    try std.testing.expect(app.dirty);
-    try std.testing.expect(app.takeTrashDrop());
-    try std.testing.expect(!app.trash_drop);
-    app.setTrashDrop(true);
-    app.dropLeave();
-    try std.testing.expect(!app.trash_drop);
-
-    // Dropping on a gap inserts there; what is listed already, built in or
-    // gone is refused.
-    app.pinDropped(1, &.{"/etc"});
-    try std.testing.expectEqualStrings("etc", app.pins.items.items[1].name());
-    try std.testing.expectEqual(@as(usize, 3), app.pins.items.items.len);
-    // The test app's home is /tmp.
-    app.pinDropped(0, &.{"/tmp"});
-    try std.testing.expectEqual(@as(usize, 3), app.pins.items.items.len);
-    try std.testing.expectEqualStrings("Already in Places", app.status_notice.?);
-
-    // Only a pin offers removal, which closes the gap again.
-    app.menu_place = App.pin_base + 1;
-    app.openMenu(.sidebar, 70, 140);
-    try std.testing.expectEqualStrings("Open in New Window", app.menuLabels()[1]);
-    try std.testing.expectEqualStrings("Remove from Places", app.menuLabels()[2]);
-    app.runMenu(2);
-    try std.testing.expectEqual(@as(usize, 2), app.pins.items.items.len);
-    try std.testing.expectEqualStrings("null", app.pins.items.items[1].name());
-    app.menu = .sidebar;
-    try std.testing.expectEqualStrings("Remove from Places", app.menuLabels()[1]); // File pins keep their file actions.
-    app.pins.items.items[1].kind = .missing;
-    try std.testing.expectEqualStrings("Remove from Places", app.menuLabels()[1]);
-    app.chooser = .{ .mode = .open };
+    app.pinDropped(2, &.{note});
+    try std.testing.expectEqual(pins_mod.Kind.file, app.pins.items.items[2].kind);
     app.menu_place = App.pin_base;
-    try std.testing.expectEqualStrings("Remove from Places", app.menuLabels()[1]);
+    app.openMenu(.sidebar, 70, first);
+    const Action = app_model.PlaceAction;
+    const rename = std.mem.indexOfScalar(Action, app.placeActions(), .rename_bookmark).?;
+    app.runMenu(rename);
+    app.dialog.?.edit.text.clearRetainingCapacity();
+    try app.dialog.?.edit.text.appendSlice(a, "My workspace");
+    app.confirmDialog();
+    try std.testing.expectEqualStrings("My workspace", app.pins.items.items[0].name());
+
+    var reopened = try testApp();
+    defer reopened.deinit();
+    reopened.environ = .empty;
+    reopened.home_dir = root;
+    reopened.pins_path = try a.dupe(u8, app.pins_path.?);
+    reopened.refreshPins();
+    try std.testing.expect(reopened.bookmarks_locked);
+    try std.testing.expectEqualStrings("My workspace", reopened.pins.items.items[0].name());
+    try std.testing.expectEqualStrings(custom, reopened.pins.items.items[0].path);
+    try std.testing.expectEqualStrings(note, reopened.pins.items.items[2].path);
+
+    reopened.menu_place = App.pin_base;
+    reopened.openMenu(.sidebar, 70, first);
+    try std.testing.expect(std.mem.indexOfScalar(Action, reopened.placeActions(), .remove_pin) == null);
+    const paste = std.mem.indexOfScalar(Action, reopened.placeActions(), .paste_folder).?;
+    try std.testing.expect(reopened.menuDisabled(paste));
+    reopened.clipboard_offer_files = true;
+    reopened.runMenu(paste);
+    try std.testing.expectEqualStrings(custom, reopened.paste_folder_requested.?);
+    try std.testing.expect(reopened.paste_bookmark_requested);
+    reopened.pins.items.items[0].kind = .missing;
+    try std.testing.expect(reopened.bookmarkDirectory(App.pin_base) == null);
+    reopened.openMenu(.sidebar, 70, first);
+    try std.testing.expect(std.mem.indexOfScalar(Action, reopened.placeActions(), .paste_folder) == null);
+
+    app.menu_place = App.pin_base + 2;
+    app.openMenu(.sidebar, 70, first);
+    app.runMenu(std.mem.indexOfScalar(Action, app.placeActions(), .remove_pin).?);
+    try std.testing.expectEqual(@as(usize, 2), app.pins.items.items.len);
+    try tmp.dir.access(io, "Note.txt", .{});
+
+    const store = @import("pins_store.zig");
+    const work = try std.fs.path.join(a, &.{ root, "Work" });
+    defer a.free(work);
+    const params: store.Params = .{ .file = app.pins_path.?, .home = root, .config_home = null, .hidden = 0x7e };
+    var stale = try store.run(a, io, params);
+    defer stale.list.deinit(a);
+
+    // Both windows act on the same original snapshot. Deliver the old reply
+    // after both edits and check that the new state wins.
+    app.removePin(app.pins.find(work).?);
+    reopened.toggleBookmarksLocked();
+    try std.testing.expect(reopened.changeBookmarks(.{ .rename = .{ .path = custom, .label = "New workspace" } }));
+    app.applyBookmarks(stale, false);
+    try std.testing.expect(app.pins.find(work) == null);
+    try std.testing.expectEqualStrings("New workspace", app.pins.items.items[0].name());
+
     app.menu_place = 0;
-    try std.testing.expectEqualStrings("Properties", app.menuLabels()[1]);
-    try std.testing.expectEqual(places_bottom + 2 * step, app.placeY(App.pin_base + 1));
+    app.openMenu(.sidebar, 70, first);
+    app.runMenu(std.mem.indexOfScalar(Action, app.placeActions(), .restore_default_bookmarks).?);
+    reopened.syncBookmarkGeneration();
+    for ([_]*App{ &app, &reopened }) |window| {
+        try std.testing.expectEqual(@as(usize, 8), window.pins.items.items.len);
+        try std.testing.expectEqualStrings(custom, window.pins.items.items[0].path);
+        try std.testing.expectEqualStrings("New workspace", window.pins.items.items[0].name());
+        try std.testing.expectEqualStrings(work, window.pins.items.items[1].path);
+        try std.testing.expectEqual(@as(?u8, 3), window.pins.items.items[1].default_id);
+    }
+    try tmp.dir.access(io, "Work", .{});
 }
 
 test "Sidebar separates Disks from Places; only mounted volumes eject" {

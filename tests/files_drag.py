@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -190,7 +191,8 @@ def run_pin():
                 for key in ("DISPLAY", "REDIWM_SOCKET", "WAYLAND_DEBUG"):
                     env.pop(key, None)
                 with (tmp / "files.log").open("w") as out:
-                    files = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(home)], env=env, stdout=out, stderr=out)
+                    files = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(home)],
+                                             env=dict(env, WAYLAND_DEBUG="client"), stdout=out, stderr=out)
                 win = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == "rediwm-files"), None), "Files did not map")
                 ipc.action('set_window_size', {"id": win["id"], "width": 1000, "height": 588})
                 ipc.action('move_window_to', {"id": win["id"], "x": 10, "y": 30})
@@ -211,7 +213,10 @@ def run_pin():
                     button(False, code)
                     time.sleep(.15)
                 def pins():
-                    return state.read_text().splitlines() if state.exists() else []
+                    if not state.exists():
+                        return []
+                    paths = (line for line in state.read_text().splitlines() if line.startswith("/"))
+                    return [path for path in paths if Path(path).name in {"pinned folder", "second folder", "note.txt"}]
                 def accent_at(y):
                     # The insertion line is accent red; the sidebar there is grey.
                     path = tmp / "hover.png"
@@ -236,48 +241,122 @@ def run_pin():
                     button(False)
                     time.sleep(.5)
 
+                def key(code, ctrl=False):
+                    if ctrl:
+                        ipc.action("key", {"keycode": 29, "pressed": True})
+                    for pressed in (True, False):
+                        ipc.action("key", {"keycode": code, "pressed": pressed})
+                    if ctrl:
+                        ipc.action("key", {"keycode": 29, "pressed": False})
+
+                def menu(y, row):
+                    click(80, y, 273)
+                    for _ in range(row):
+                        key(108)
+                    key(28)
+
                 names = [home / "pinned folder", home / "second folder", home / "note.txt"]
-                # A file onto the section pins it, even aimed far from the gap.
-                drag(2, 80, 270, line_at=481)
+                drag(2, 80, 481)
+                assert not state.exists(), "locked Places added a bookmark"
+                click(165, 105)  # Unlock the Places header padlock.
+                drag(2, 80, 481, line_at=481)
                 wait_for(lambda: pins() == [str(names[2])], "the dropped file was not pinned")
-                # Above the first pin, then between the two.
-                drag(0, 80, 270, line_at=481)
+                drag(0, 80, 481, line_at=481)
                 wait_for(lambda: pins() == [str(names[0]), str(names[2])], "folder did not land above the first pin")
-                drag(1, 80, 515, line_at=513)
+                drag(1, 80, 513, line_at=513)
                 wait_for(lambda: pins() == [str(n) for n in names], "folder did not land between the pins")
-                # Off PLACES nothing is accepted, and a listed folder is not added twice.
                 drag(0, 600, 400)
-                drag(0, 80, 270)
-                time.sleep(.3)
-                assert pins() == [str(n) for n in names], pins()
-                # A folder pin can open a separate window without navigating this one.
-                click(80, 529, 273)
-                for code in (108, 28):
-                    ipc.action('key', {"keycode": code, "pressed": True})
-                    ipc.action('key', {"keycode": code, "pressed": False})
+                drag(0, 80, 481)
+                assert pins() == [str(n) for n in names]
+
+                # Reorder a bookmark with a sidebar drag, then edit its label.
+                move(80, 529)
+                button(True)
+                move(80, 481)
+                wait_for(lambda: accent_at(481), "no insertion line during bookmark reorder")
+                button(False)
+                expected = [str(names[i]) for i in (1, 0, 2)]
+                wait_for(lambda: pins() == expected, "sidebar drag did not reorder the bookmarks")
+                menu(497, 3)  # Rename Bookmark
+                ipc.action("type_text", {"text": "Destination"})
+                key(28)
+                wait_for(lambda: "\t-\tDestination" in state.read_text(), "bookmark label did not save")
+                assert pins() == expected
+
+                menu(497, 1)  # Open in New Window
                 new = wait_for(lambda: next((w for w in ipc.get_windows()
                                             if w["app_id"] == "rediwm-files" and w["id"] != win["id"]), None),
-                               "folder pin did not open a new window")
+                               "folder bookmark did not open a new window")
                 assert new["title"] == "second folder — RediWM Files", new
                 assert next(w for w in ipc.get_windows() if w["id"] == win["id"])["title"] == win["title"]
                 ipc.close_window(new["id"])
-                wait_for(lambda: all(w["id"] != new["id"] for w in ipc.get_windows()), "new pin window did not close")
-                ipc.action('focus_window', {"id": win["id"]})
+                wait_for(lambda: all(w["id"] != new["id"] for w in ipc.get_windows()), "new bookmark window did not close")
+                ipc.action("focus_window", {"id": win["id"]})
                 time.sleep(.3)
                 box = ipc.get_window_debug(win["id"])["client_box"]
-                # A click opens a folder pin.
-                click(80, 529)
-                wait_for(lambda: any(w["title"].startswith("second folder") for w in ipc.get_windows()), "pin did not open its folder")
-                # Removing one keeps the others in order.
-                click(80, 561, 273)
-                time.sleep(.2)
-                for key in (108, 28):
-                    ipc.action('key', {"keycode": key, "pressed": True})
-                    ipc.action('key', {"keycode": key, "pressed": False})
-                wait_for(lambda: pins() == [str(names[0]), str(names[1])], "Remove from Places did not remove the pin")
+
+                menu(561, 2)  # Remove from Places for a file bookmark
+                wait_for(lambda: pins() == expected[:2], "file bookmark was not removed")
+                assert names[2].read_text() == "pin me"
+                drag(2, 80, 491, line_at=481)
+                wait_for(lambda: str(names[2]) in pins(), "drop onto an unlocked folder row did not add a bookmark")
+                assert names[2].is_file() and not (names[1] / names[2].name).exists()
+                menu(497, 2)  # Remove the file bookmark inserted before the folder.
+                wait_for(lambda: pins() == expected[:2], "inserted file bookmark was not removed")
+                click(165, 105)  # Lock Places for file transfers.
+                key(107)  # End selects the last grid file.
+                key(46, ctrl=True)
+                menu(497, 2)  # Paste into Folder
+                pasted = names[1] / names[2].name
+                wait_for(pasted.is_file, "clipboard paste did not reach the bookmark")
+                assert pasted.read_text() == "pin me" and names[2].exists()
+
+                ipc.action("key", {"keycode": 29, "pressed": True})
+                drag(2, 80, 529)
+                ipc.action("key", {"keycode": 29, "pressed": False})
+                copied = names[0] / names[2].name
+                wait_for(copied.is_file, "Ctrl-drop did not copy to the bookmark")
+                assert names[2].is_file()
+
+                pasted.unlink()
+                drag(2, 80, 497)
+                wait_for(lambda: pasted.is_file() and not names[2].exists(), "drop did not move to the bookmark")
+                assert pasted.read_text() == copied.read_text() == "pin me"
+                assert pins() == expected[:2]
+
+                # Hold the external clipboard pipe open while navigation changes.
+                if shutil.which("wl-copy") and shutil.which("wl-paste"):
+                    external = tmp / "external.txt"
+                    external.write_text("external")
+                    sender = subprocess.Popen(["wl-copy", "--foreground", "--type", "text/uri-list"],
+                                              env=env, stdin=subprocess.PIPE)
+                    try:
+                        sender.stdin.write((external.as_uri() + "\r\n").encode())
+                        sender.stdin.close()
+                        def clipboard_ready():
+                            types = subprocess.run(["wl-paste", "--list-types"], env=env, capture_output=True, timeout=2)
+                            return b"text/uri-list" in types.stdout
+                        wait_for(clipboard_ready, "external clipboard offer did not arrive")
+                        sender.send_signal(signal.SIGSTOP)
+                        files_log = tmp / "files.log"
+                        receive = '.receive("text/uri-list"'
+                        prior = files_log.read_text(errors="replace").count(receive)
+                        menu(497, 2)
+                        wait_for(lambda: files_log.read_text(errors="replace").count(receive) > prior,
+                                 "Files did not request the external clipboard")
+                        click(80, 529)  # Navigate to the other bookmarked folder.
+                        wait_for(lambda: any(w["id"] == win["id"] and w["title"] == "pinned folder — RediWM Files"
+                                             for w in ipc.get_windows()), "navigation did not complete during clipboard receive")
+                        sender.send_signal(signal.SIGCONT)
+                        target = names[1] / external.name
+                        wait_for(target.is_file, "navigation cancelled an explicit bookmark paste")
+                        assert target.read_text() == "external" and not (names[0] / external.name).exists()
+                    finally:
+                        if sender.poll() is None:
+                            sender.send_signal(signal.SIGCONT)
+                        stop_process(sender)
                 assert files.poll() is None
-                assert all(n.exists() for n in names)
-                print("PASS Files drag onto PLACES pins in order, ignores other drops, opens and removes pins")
+                print("PASS Places lock, pin insertion, reorder, rename, remove, paste, Ctrl-copy and move")
         except Exception:
             for name in ("files.log", "compositor.log"):
                 if (tmp / name).exists():

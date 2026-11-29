@@ -131,13 +131,13 @@ pub fn receiveClipboard(self: *Client) void {
         // A delayed reply must not paste into a folder navigated to meanwhile.
         if (receive.folder_navigation) |navigation| {
             if (navigation != self.app.navigation_count) return;
-        } else if (!std.mem.eql(u8, receive.directory, self.app.history.current)) return;
+        } else if (!receive.folder_paste and !std.mem.eql(u8, receive.directory, self.app.history.current)) return;
         const decoded = clipboard_mod.decodeUris(a, receive.bytes.items) catch {
             self.app.setStatusNotice(@import("i18n").tr("Invalid file clipboard"), true);
             return;
         };
         defer decoded.deinit(a);
-        self.app.executePasteExternal(decoded.mode, decoded.paths, if (receive.folder_navigation != null) receive.directory else null);
+        self.app.executePasteExternal(decoded.mode, decoded.paths, if (receive.folder_paste) receive.directory else null);
     }
 }
 
@@ -147,8 +147,10 @@ pub fn handleClipboard(self: *Client) !void {
         self.clipboard_revision = self.app.clipboard_revision;
     }
     const requested_folder = self.app.paste_folder_requested;
+    const bookmark = self.app.paste_bookmark_requested;
     if (!self.app.paste_requested and !self.app.text_paste_requested and requested_folder == null) return;
     self.app.paste_folder_requested = null;
+    self.app.paste_bookmark_requested = false;
     defer if (requested_folder) |path| self.app.allocator.free(path);
     const text = self.app.text_paste_requested;
     const folder = if (text or self.app.paste_requested) null else requested_folder;
@@ -173,7 +175,8 @@ pub fn handleClipboard(self: *Client) !void {
         .text = text,
         .revision = self.app.edit_revision,
         .directory = directory,
-        .folder_navigation = if (folder != null) self.app.navigation_count else null,
+        .folder_paste = folder != null,
+        .folder_navigation = if (folder != null and !bookmark) self.app.navigation_count else null,
         .started = app_mod.nowMs(),
     };
     offer.proxy.receive(mime, fds[1]);

@@ -184,6 +184,40 @@ pub fn sidebarHeaderAt(self: *App, x: f64, y: f64) ?app_model.SidebarSection {
     return null;
 }
 
+pub fn bookmarkLockRect(self: *App) ?header.Rect {
+    if (self.chooser != null) return null;
+    const card = self.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
+    const bounds = sidebarHeaderBounds(self, card) orelse return null;
+    if (bounds.w < 110) return null;
+    return .{ .x = bounds.x + bounds.w - 47, .y = bounds.y + 4, .w = 24, .h = 24 };
+}
+
+fn drawBookmarkLock(self: *App, cr: *c.cairo_t, box: header.Rect) void {
+    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = 24, .h = 24 })) |begun| {
+        var layer = begun;
+        @import("ui").widgets.button.paint(&layer.renderer, layer.local(), .{
+            .variant = if (self.bookmarks_locked) .ghost else .secondary,
+            .icon = if (self.bookmarks_locked) .lock else null,
+            .icon_scale = 0.65,
+            .label = if (self.bookmarks_locked) tr("Unlock Bookmarks") else "",
+        }, .{ .pointer = if (box.contains(self.mouse_x, self.mouse_y)) .hover else .idle });
+        layer.finish();
+    }
+    if (self.bookmarks_locked) return;
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_translate(cr, box.x + 12, box.y + 12);
+    setSource(cr, ui_theme.global.sidebarForeground());
+    c.cairo_set_line_width(cr, 1.5);
+    c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
+    c.cairo_move_to(cr, -3, 0);
+    c.cairo_line_to(cr, -3, -4);
+    c.cairo_arc(cr, 0, -4, 3, std.math.pi, 2 * std.math.pi);
+    c.cairo_stroke(cr);
+    roundedRect(cr, -5, 0, 10, 7, 1.5);
+    c.cairo_stroke(cr);
+}
+
 /// Maps a pointer position in an expanded card body back to the coordinate
 /// space used by that section's existing content. Sections already rendered
 /// in accordion coordinates (Git and Transfers) pass through unchanged.
@@ -297,10 +331,19 @@ pub fn placePath(self: *App, index: usize, buf: []u8) ?[]const u8 {
     };
 }
 
+pub fn bookmarkLabel(pin: pins_mod.Pin) []const u8 {
+    return pin.label orelse if (pin.default_id) |id| App.place_labels[id].get() else pin.name();
+}
+
 pub fn drawPackPlaceIcon(self: *App, cr: *c.cairo_t, index: usize, y: f64, alpha: f32) bool {
+    const builtins = [_][]const u8{ "user-home", "user-trash", "document-open-recent", "user-desktop", "folder-documents", "folder-download", "folder-pictures", "folder-music", "folder-videos", "folder" };
     const name: []const u8 = switch (self.rowKind(index)) {
-        .builtin => |i| ([_][]const u8{ "user-home", "user-trash", "document-open-recent", "user-desktop", "folder-documents", "folder-download", "folder-pictures", "folder-music", "folder-videos", "folder" })[i],
-        .pin => |i| if (self.pins.items.items[i].kind == .file) "text-x-generic" else "folder",
+        .builtin => |i| builtins[i],
+        .pin => |i| blk: {
+            const pin = self.pins.items.items[i];
+            if (pin.kind == .file) break :blk "text-x-generic";
+            break :blk if (pin.default_id) |id| builtins[id] else "folder";
+        },
         .device => return false,
     };
     const size = 24 * self.scale;
@@ -354,12 +397,17 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
         }
         drawSidebarHeader(cr, section_names[i], card.y, content_width, card.expanded);
     }
+    if (bookmarkLockRect(self)) |box| drawBookmarkLock(self, cr, box);
 
     const places_card = layout.cards[@intFromEnum(app_model.SidebarSection.places)];
     if (places_card.expanded) {
         const old_top = self.contentTop() - self.sidebar_scroll;
         c.cairo_save(cr);
         c.cairo_translate(cr, 0, @floatFromInt(places_card.y + places_card.header_height - old_top));
+        const divider_y: f64 = @floatFromInt(self.placeY(places_start) - 8);
+        setSource(cr, withAlpha(ui_theme.global.sidebarForeground(), 0.16));
+        c.cairo_rectangle(cr, 16, divider_y, @max(0, content_width - 32), 1);
+        c.cairo_fill(cr);
         for (0..self.deviceBase()) |i| {
             if (!self.placeVisible(i)) continue;
             const y: f64 = @floatFromInt(self.placeY(i));
@@ -368,7 +416,7 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
             const pin: ?pins_mod.Pin = if (self.pinIndex(i)) |j| self.pins.items.items[j] else null;
             const label = switch (self.rowKind(i)) {
                 .builtin => |b| App.place_labels[b].get(),
-                .pin => pin.?.name(),
+                .pin => bookmarkLabel(pin.?),
                 .device => unreachable,
             };
             const alpha: f32 = if (pin != null and pin.?.kind == .missing) 0.5 else 1;
@@ -421,8 +469,8 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
             drawEllipsis(cr, label, 54, y + (30 - metrics.ascent - metrics.descent) / 2 + metrics.ascent, content_width - 64, shell_ui.textSize(), false);
         }
         self.renderPinDrop(cr);
-        if (self.trash_drop) {
-            const row = self.placeRect(App.trash_place);
+        if (self.sidebar_drop orelse (if (self.trash_drop) @as(?usize, App.trash_place) else null)) |index| {
+            const row = self.placeRect(index);
             roundedRect(cr, row.x, row.y, row.w, row.h, 6);
             setSource(cr, ui_theme.shellPalette().accent);
             c.cairo_set_line_width(cr, 2);
