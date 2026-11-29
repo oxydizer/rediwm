@@ -165,7 +165,10 @@ def check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimag
 def run():
     with tempfile.TemporaryDirectory(prefix="rediwm-files-associations-") as directory:
         tmp = Path(directory)
-        portable, appimage, appimage_marker, appimage_icon = appimage_fixture(tmp)
+        open_with_only = "--open-with-only" in sys.argv
+        unknown_type_only = "--unknown-type-only" in sys.argv
+        if not (open_with_only or unknown_type_only):
+            portable, appimage, appimage_marker, appimage_icon = appimage_fixture(tmp)
         data, config, home = tmp / "data", tmp / "config", tmp / "home"
         apps = data / "applications"
         mime = data / "mime"
@@ -217,6 +220,10 @@ def run():
             'x-scheme-handler/file=thunar.desktop;\nx-scheme-handler/rediwm-existing-test=existing-link.desktop;\n')
         for name in ("a model #.scad", "b.specific", "c.override", "d.noicon"):
             (home / name).write_text('cube([1, 2, 3]);\n')
+        if unknown_type_only:
+            (home / "towatch").write_text(
+                "https://www.youtube.com/watch?v=example\n"
+            )
         env = dict(os.environ, HOME=str(home), XDG_DATA_HOME=str(data), XDG_DATA_DIRS=str(data),
                    XDG_CONFIG_HOME=str(config), XDG_CONFIG_DIRS=str(config), XDG_STATE_HOME=str(tmp / "state"),
                    XDG_CURRENT_DESKTOP="RediWM", BROWSER="/usr/bin/false", REDIWM_ICON_THEME="hicolor",
@@ -252,13 +259,112 @@ def run():
                     for pressed in (True, False):
                         ipc.action('pointer_button', {"button": button, "pressed": pressed})
 
-                if "--appimage-only" in sys.argv:
+                if unknown_type_only:
+                    towatch = home / "towatch"
+                    marker.unlink(missing_ok=True)
+                    click(504, 218)
+                    click(504, 218)
+                    time.sleep(.2)
+                    key(103)  # Up: Existing link handler -> celluloid.
+                    key(103)  # Up: celluloid -> Alternate Editor.
+                    key(28)   # Open Alternate Editor.
+                    wait_for(
+                        lambda: marker.exists(),
+                        "unknown-type Open With did not launch Alternate Editor",
+                    )
+                    assert marker.read_text() == "alternate\n" + str(towatch)
+                    print("PASS: unknown-type double-click opens Alternate Editor")
+                    return
+                if not open_with_only and "--appimage-only" in sys.argv:
                     check_appimage(ipc, key, click, portable, appimage, appimage_marker, appimage_icon, apps, data, config, env)
                     print("PASS: AppImage context action, metadata, defaults, idempotence, browser callback and catalogue launch")
                     return
+                def picker():
+                    key(102)  # Home selects the first file.
+                    key(127)  # Open its context menu.
+                    key(108)  # Open With is exactly one row below Open.
+                    key(28)
+                    time.sleep(.15)
+
+                def all_apps():
+                    key(15)  # Search to results.
+                    key(15)  # Results to Choose another app.
+                    key(28)
+
+
+                def check_picker_search():
+                    marker.unlink(missing_ok=True)
+                    picker()
+                    key(45)  # Query with no results.
+                    key(1)  # Clear the query while keeping the picker open.
+                    key(28)
+                    wait_for(marker.exists, "Escape closed the picker before clearing the search")
+                    assert marker.read_text() == 'openscad\n' + str(home / 'a model #.scad')
+                    marker.unlink()
+
+                    # Edit a query from the initially focused field. Alternate
+                    # Editor appears only after switching to all apps.
+                    picker()
+                    key(45)
+                    ipc.action('key', {"keycode": 29, "pressed": True})
+                    key(30)  # Ctrl+A.
+                    ipc.action('key', {"keycode": 29, "pressed": False})
+                    for code in (30, 38, 20, 45, 14, 102, 111):  # altx, Backspace, Home, Delete.
+                        key(code)
+                    ipc.action('key', {"keycode": 42, "pressed": True})
+                    key(30)  # Replace the first letter with uppercase A.
+                    ipc.action('key', {"keycode": 42, "pressed": False})
+                    key(28)
+                    time.sleep(.2)
+                    assert not marker.exists(), "an empty recommended result launched an application"
+                    all_apps()
+                    key(28)
+                    wait_for(marker.exists, "Open With did not launch the chosen application")
+                    assert marker.read_text() == 'alternate\n' + str(home / 'a model #.scad')
+                    assert 'application/x-openscad=openscad.desktop;' in (config / 'mimeapps.list').read_text()
+
+                    # Other apps remain reachable beyond the visible rows.
+                    marker.unlink()
+                    picker()
+                    all_apps()
+                    key(107)  # End scrolls to the last installed app.
+                    key(28)
+                    wait_for(marker.exists, "last application was not reachable")
+                    assert marker.read_text() == 'extra-11\n' + str(home / 'a model #.scad')
+
+                    # Save a default through the same picker, then ordinary Open
+                    # must use it, including correct escaping of the file path.
+                    marker.unlink()
+                    picker()
+                    for code in (30, 38, 20, 18, 19, 49, 30, 20, 18, 52):  # alternate. matches the desktop ID.
+                        key(code)
+                    all_apps()
+                    key(15)
+                    key(15)  # Remember checkbox.
+                    key(57)
+                    key(15)  # Cancel.
+                    key(15)  # Open.
+                    key(28)
+                    wait_for(marker.exists, "remembered application was not launched")
+                    assert marker.read_text() == 'alternate\n' + str(home / 'a model #.scad')
+                    wait_for(lambda: 'application/x-openscad=alternate.desktop;' in (config / 'mimeapps.list').read_text(),
+                             "Open With did not save the default")
+                    marker.unlink()
+                    time.sleep(.3)  # Wait for the directory refresh following Open.
+                    key(102)
+                    key(28)
+                    wait_for(marker.exists, "ordinary Open ignored the chosen default")
+                    assert marker.read_text() == 'alternate\n' + str(home / 'a model #.scad')
+
+                if open_with_only:
+                    check_picker_search()
+                    print("PASS: Open With search, launch and default persistence")
+                    return
+
                 screenshot = tmp / "icons.png"
                 expected = [(255, 0, 0), (0, 0, 255), (255, 0, 255), (0, 255, 0)]
                 def correct_icons():
+                    screenshot.unlink(missing_ok=True)
                     ipc.screenshot(path=str(screenshot))
                     with Image.open(screenshot) as image:
                         return all(image.convert("RGB").getpixel((int(box["x"] + 278 + i % 3 * 239),
@@ -295,12 +401,6 @@ def run():
                         after = image.convert("RGB").crop((region[0] + dx, region[1] + dy,
                                                             region[2] + dx, region[3] + dy))
                     assert ImageChops.difference(before, after).getbbox() is None, "dialog titlebar did not move"
-
-                def picker():
-                    click(260, 130, 273)
-                    key(108)  # Open With is exactly one row below Open.
-                    key(28)
-                    time.sleep(.15)
 
                 # Properties is the last context action; its permission cells
                 # change only the chosen bit, and Alt+Enter opens the same card.
@@ -407,52 +507,13 @@ def run():
                 preview = os.environ.get("REDIWM_OPEN_WITH_PREVIEW")
                 if preview:
                     ipc.screenshot(path=preview)
+                key(45)  # A query must be cleared before Escape can close.
+                key(1)
                 key(1)
                 assert not marker.exists()
                 assert 'application/x-openscad=openscad.desktop;' in (config / 'mimeapps.list').read_text()
 
-                # Browse other installed apps, explicitly choose one, and keep
-                # the original default when the checkbox is unchecked.
-                picker()
-                key(15)  # Tab to Choose another app.
-                key(28)
-                key(28)  # The first non-recommended app is Alternate Editor.
-                wait_for(marker.exists, "Open With did not launch the chosen application")
-                assert marker.read_text() == 'alternate\n' + str(home / 'a model #.scad')
-                assert 'application/x-openscad=openscad.desktop;' in (config / 'mimeapps.list').read_text()
-
-                # Other apps remain reachable beyond the visible rows.
-                marker.unlink()
-                picker()
-                key(15)
-                key(28)
-                key(107)  # End scrolls to the last installed app.
-                key(28)
-                wait_for(marker.exists, "last application was not reachable")
-                assert marker.read_text() == 'extra-11\n' + str(home / 'a model #.scad')
-
-                # Save a default through the same picker, then ordinary Open
-                # must use it, including correct escaping of the file path.
-                marker.unlink()
-                picker()
-                key(15)
-                key(28)
-                key(15)
-                key(15)  # Remember checkbox.
-                key(57)
-                key(15)  # Cancel.
-                key(15)  # Open.
-                key(28)
-                wait_for(marker.exists, "remembered application was not launched")
-                assert marker.read_text() == 'alternate\n' + str(home / 'a model #.scad')
-                wait_for(lambda: 'application/x-openscad=alternate.desktop;' in (config / 'mimeapps.list').read_text(),
-                         "Open With did not save the default")
-                marker.unlink()
-                time.sleep(.3)  # Wait for the directory refresh following Open.
-                click(260, 130)
-                key(28)
-                wait_for(marker.exists, "ordinary Open ignored the chosen default")
-                assert marker.read_text() == 'alternate\n' + str(home / 'a model #.scad')
+                check_picker_search()
 
                 # Pointer targets remain aligned when the modal is compact.
                 picker()
@@ -478,8 +539,7 @@ def run():
                 key(127)  # Keyboard context menu.
                 key(108)
                 key(28)
-                key(15)
-                key(28)  # Other apps, initially Alternate Editor.
+                all_apps()  # Initially select Alternate Editor.
                 key(15)
                 key(15)
                 key(57)  # Remember.
@@ -506,6 +566,22 @@ def run():
                 click(738, 286)
                 wait_for(marker.exists, "double-click ignored the video MIME default")
                 assert marker.read_text() == 'celluloid\n' + str(video)
+
+                # Files without a recognized MIME association should offer
+                # Open With instead of reporting that they could not open.
+                # "towatch" deliberately has no extension and no default app.
+                towatch = home / 'towatch'
+                towatch.write_text('https://www.youtube.com/watch?v=example\n')
+                key(63)  # Refresh the directory listing.
+                time.sleep(.4)
+                marker.unlink(missing_ok=True)
+                click(738, 286)
+                click(738, 286)
+                time.sleep(.2)
+                key(28)  # Alternate Editor is first in the unfiltered app list.
+                wait_for(marker.exists,
+                         "unknown-type double-click did not open the Open With picker")
+                assert marker.read_text() == 'alternate\n' + str(towatch), marker.read_text()
 
                 # A directory's second action remains Cut, not Open With.
                 folder = home / '0-folder'

@@ -204,6 +204,10 @@ pub fn openFile(self: *App, path: []const u8) bool {
     const pdf = isPdf(path) and !@import("associations.zig").hasAlternativeDefault(path, "rediwm-pdf.desktop");
     if (!pdf) {
         @import("associations.zig").launchDefault(path) catch |err| {
+            if (err == error.NoDefaultApplication) {
+                _ = self.openWithPaths(&.{path}, false);
+                return true;
+            }
             std.log.warn("failed to open '{s}': {}", .{ path, err });
             self.setStatusNotice(tr("Could not open file"), true);
             return false;

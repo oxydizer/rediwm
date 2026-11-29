@@ -117,7 +117,8 @@ pub fn create(
     // Real min size is set from xdgToplevelEvent once the decoration mode
     // (and thus titlebar height) is known; this is just a safe pre-configure
     // default sized for the worst case (self-decorated).
-    self.xdg_toplevel.setMinSize(if (launch.chooser != null) 600 else 360, 214 + self.app.footerHeight() + main.CSD_TITLEBAR_H);
+    const min_content_h = @max(214 + self.app.footerHeight(), @import("open_with.zig").minimumContentHeight());
+    self.xdg_toplevel.setMinSize(if (launch.chooser != null) 600 else 360, min_content_h + main.CSD_TITLEBAR_H);
     if (launch.chooser) |options| self.attachToParent(options);
 
     // Prefer server-side decorations; the compositor may still tell us via
