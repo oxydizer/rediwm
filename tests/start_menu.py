@@ -268,6 +268,84 @@ def run():
             stop_process(process)
 
 
+def run_super_tap():
+    """A standalone Super tap toggles Start; other input cancels the tap."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-super-tap-") as directory:
+        tmp = Path(directory)
+        process, log = spawn_compositor(tmp)
+        try:
+            with IPCClient(socket_path=tmp, timeout=15) as client:
+                client.wait_for("catalog_published", timeout_ms=10000)
+                client.wait_for("wallpaper_presented", timeout_ms=10000)
+
+                def menu_state():
+                    menu = client.get_shell_state()["start_menu"]
+                    return menu["state"] if menu is not None else "closed"
+
+                def tap_super(code):
+                    client.key(code, True)
+                    client.key(code, False)
+
+                def assert_cancelled(label, cancel):
+                    assert menu_state() == "closed", menu_state()
+                    client.key(125, True)
+                    cancel()
+                    client.key(125, False)
+                    time.sleep(0.1)
+                    assert menu_state() == "closed", (
+                        f"{label} did not cancel the pending Super tap: {menu_state()}"
+                    )
+
+                # Both physical Super keys independently toggle Start.
+                for code in (125, 126):
+                    tap_super(code)
+                    client.wait_for("menu_opened", timeout_ms=5000)
+                    tap_super(code)
+                    client.wait_for("menu_closed", timeout_ms=5000)
+
+                # A Super chord is a modifier combination, not a standalone tap.
+                assert_cancelled("Super+A", lambda: (
+                    client.key(30, True),
+                    client.key(30, False),
+                ))
+
+                # A physical pointer click invalidates the pending tap.
+                def click():
+                    client.move_cursor(800, 400)
+                    client.pointer_button(272, True)
+                    client.pointer_button(272, False)
+
+                assert_cancelled("mouse click", click)
+
+                # Wheel input also invalidates the pending tap.
+                assert_cancelled("scroll", lambda: client.scroll(0, 40))
+
+                # Gesture begin events must cancel before gesture policy
+                # decides whether to consume or forward the gesture.
+                def pinch():
+                    client.action("pinch", {"phase": "begin", "fingers": 2})
+                    client.action("pinch", {"phase": "end"})
+
+                assert_cancelled("pinch", pinch)
+
+                def swipe():
+                    client.action("swipe", {"phase": "begin", "fingers": 3})
+                    client.action("swipe", {"phase": "end"})
+
+                assert_cancelled("swipe", swipe)
+
+                print(
+                    "PASS: left/right Super tap, toggle, chord, "
+                    "mouse, scroll, pinch and swipe cancellation"
+                )
+        except Exception:
+            print((tmp / "compositor.log").read_text())
+            raise
+        finally:
+            log.close()
+            stop_process(process)
+
+
 def run_reopen():
     """Reopening a start menu mid-close must keep it reachable.
 
@@ -719,6 +797,7 @@ if __name__ == "__main__":
     import sys
     if "--launcher-only" not in sys.argv:
         run()
+        run_super_tap()
         run_reopen()
         run_selection()
         run_highlight_reload()
