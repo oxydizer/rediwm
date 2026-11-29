@@ -44,7 +44,7 @@ pub fn kindOf(path: []const u8) Kind {
 /// absolute, or holding a byte the line format cannot carry.
 pub fn normalize(path: []const u8) ?[]const u8 {
     if (path.len == 0 or path[0] != '/') return null;
-    if (std.mem.indexOfAny(u8, path, "\n\x00") != null) return null;
+    if (std.mem.indexOfAny(u8, path, "\t\r\n\x00") != null) return null;
     var end = path.len;
     while (end > 1 and path[end - 1] == '/') end -= 1;
     return path[0..end];
@@ -169,8 +169,7 @@ pub const List = struct {
             _ = lines.next();
             const split = std.mem.indexOfScalarPos(u8, metadata, 1, '\t') orelse continue;
             const pin = &list.items.items[list.items.items.len - 1];
-            const id = std.fmt.parseInt(u8, metadata[1..split], 10) catch 0;
-            if (id >= 3 and id <= 9) pin.default_id = id;
+            if (split == 2 and metadata[1] >= '3' and metadata[1] <= '9') pin.default_id = metadata[1] - '0';
             const label = metadata[split + 1 ..];
             if (label.len != 0 and validLabel(label)) pin.label = try a.dupe(u8, label);
         }

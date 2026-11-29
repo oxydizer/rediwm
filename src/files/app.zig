@@ -217,14 +217,15 @@ pub const App = struct {
     file_menu_labels: [12][]const u8 = undefined,
     menu_label_text: [9][]const u8 = undefined,
     column_label_text: [5][]const u8 = undefined,
-    place_menu_labels: [8][]const u8 = undefined,
-    place_menu_actions: [8]app_model.PlaceAction = undefined,
+    place_menu_labels: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len][]const u8 = undefined,
+    place_menu_actions: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len]app_model.PlaceAction = undefined,
     menu_place: usize = 0,
     unpinned_places: u8 = 0,
     /// Ordered default and custom bookmarks. `pins_path` is null without a home.
     pins: pins_mod.List = .{},
     pins_path: ?[]u8 = null,
     bookmarks_locked: bool = true,
+    bookmarks_generation: u64 = 0,
     bookmark_press: ?struct { pin: usize, x: f64, y: f64, dragging: bool = false } = null,
     sidebar_drop: ?usize = null,
     /// While a drag hovers PLACES: the gap, among the pins, where a drop lands.
@@ -366,6 +367,7 @@ pub const App = struct {
     paste_requested: bool = false,
     clipboard_offer_files: bool = false,
     paste_folder_requested: ?[]u8 = null,
+    paste_bookmark_requested: bool = false,
 
     // Mouse & input
     mouse_x: f64 = 0,
@@ -933,6 +935,7 @@ pub const App = struct {
     pub const removePin = app_places.removePin;
     pub const pinsChanged = app_places.pinsChanged;
     pub const refreshPins = app_places.refreshPins;
+    pub const syncBookmarkGeneration = app_places.syncBookmarkGeneration;
     pub const setPinKind = app_places.setPinKind;
     pub const openPinNow = app_places.openPinNow;
     pub const bookmarkDirectory = app_places.bookmarkDirectory;

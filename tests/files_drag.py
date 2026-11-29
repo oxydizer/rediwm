@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -190,7 +191,8 @@ def run_pin():
                 for key in ("DISPLAY", "REDIWM_SOCKET", "WAYLAND_DEBUG"):
                     env.pop(key, None)
                 with (tmp / "files.log").open("w") as out:
-                    files = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(home)], env=env, stdout=out, stderr=out)
+                    files = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(home)],
+                                             env=dict(env, WAYLAND_DEBUG="client"), stdout=out, stderr=out)
                 win = wait_for(lambda: next((w for w in ipc.get_windows() if w["app_id"] == "rediwm-files"), None), "Files did not map")
                 ipc.action('set_window_size', {"id": win["id"], "width": 1000, "height": 588})
                 ipc.action('move_window_to', {"id": win["id"], "x": 10, "y": 30})
@@ -296,6 +298,11 @@ def run_pin():
                 menu(561, 2)  # Remove from Places for a file bookmark
                 wait_for(lambda: pins() == expected[:2], "file bookmark was not removed")
                 assert names[2].read_text() == "pin me"
+                drag(2, 80, 491, line_at=481)
+                wait_for(lambda: str(names[2]) in pins(), "drop onto an unlocked folder row did not add a bookmark")
+                assert names[2].is_file() and not (names[1] / names[2].name).exists()
+                menu(497, 2)  # Remove the file bookmark inserted before the folder.
+                wait_for(lambda: pins() == expected[:2], "inserted file bookmark was not removed")
                 click(165, 105)  # Lock Places for file transfers.
                 key(107)  # End selects the last grid file.
                 key(46, ctrl=True)
@@ -316,6 +323,38 @@ def run_pin():
                 wait_for(lambda: pasted.is_file() and not names[2].exists(), "drop did not move to the bookmark")
                 assert pasted.read_text() == copied.read_text() == "pin me"
                 assert pins() == expected[:2]
+
+                # Hold the external clipboard pipe open while navigation changes.
+                if shutil.which("wl-copy") and shutil.which("wl-paste"):
+                    external = tmp / "external.txt"
+                    external.write_text("external")
+                    sender = subprocess.Popen(["wl-copy", "--foreground", "--type", "text/uri-list"],
+                                              env=env, stdin=subprocess.PIPE)
+                    try:
+                        sender.stdin.write((external.as_uri() + "\r\n").encode())
+                        sender.stdin.close()
+                        def clipboard_ready():
+                            types = subprocess.run(["wl-paste", "--list-types"], env=env, capture_output=True, timeout=2)
+                            return b"text/uri-list" in types.stdout
+                        wait_for(clipboard_ready, "external clipboard offer did not arrive")
+                        sender.send_signal(signal.SIGSTOP)
+                        files_log = tmp / "files.log"
+                        receive = '.receive("text/uri-list"'
+                        prior = files_log.read_text(errors="replace").count(receive)
+                        menu(497, 2)
+                        wait_for(lambda: files_log.read_text(errors="replace").count(receive) > prior,
+                                 "Files did not request the external clipboard")
+                        click(80, 529)  # Navigate to the other bookmarked folder.
+                        wait_for(lambda: any(w["id"] == win["id"] and w["title"] == "pinned folder — RediWM Files"
+                                             for w in ipc.get_windows()), "navigation did not complete during clipboard receive")
+                        sender.send_signal(signal.SIGCONT)
+                        target = names[1] / external.name
+                        wait_for(target.is_file, "navigation cancelled an explicit bookmark paste")
+                        assert target.read_text() == "external" and not (names[0] / external.name).exists()
+                    finally:
+                        if sender.poll() is None:
+                            sender.send_signal(signal.SIGCONT)
+                        stop_process(sender)
                 assert files.poll() is None
                 print("PASS Places lock, pin insertion, reorder, rename, remove, paste, Ctrl-copy and move")
         except Exception:

@@ -276,10 +276,11 @@ pub fn fileActions(self: *App) []const FileAction {
     return self.file_menu_actions[0 .. actions.len + offset];
 }
 
-fn queueFolderPaste(self: *App, path: []const u8) void {
+fn queueFolderPaste(self: *App, path: []const u8, bookmark: bool) void {
     const destination = self.allocator.dupe(u8, path) catch return;
     if (self.paste_folder_requested) |old| self.allocator.free(old);
     self.paste_folder_requested = destination;
+    self.paste_bookmark_requested = bookmark;
 }
 
 fn pasteFolder(self: *App) ?[]const u8 {
@@ -378,6 +379,10 @@ pub fn placeActions(self: *App) []const PlaceAction {
     if (new_window) {
         actions[count] = if (self.bookmarks_locked) .unlock_bookmarks else .lock_bookmarks;
         count += 1;
+        if (!self.bookmarks_locked) {
+            actions[count] = .restore_default_bookmarks;
+            count += 1;
+        }
     }
     actions[count] = .properties;
     return actions[0 .. count + 1];
@@ -532,7 +537,8 @@ pub fn runMenu(self: *App, row: usize) void {
                 self.openBookmarkRename(pin.path, @import("app_sidebar_paint.zig").bookmarkLabel(pin));
             },
             .lock_bookmarks, .unlock_bookmarks => self.toggleBookmarksLocked(),
-            .paste_folder => if (self.bookmarkDirectory(self.menu_place)) |path| queueFolderPaste(self, path),
+            .restore_default_bookmarks => _ = self.changeBookmarks(.restore_defaults),
+            .paste_folder => if (self.bookmarkDirectory(self.menu_place)) |path| queueFolderPaste(self, path, true),
             .properties => {
                 var buf: [4096]u8 = undefined;
                 // The Trash (built-in row 1) is not a folder with permissions: it has its own window.
@@ -606,7 +612,7 @@ pub fn runMenu(self: *App, row: usize) void {
             .copy => self.copySelected(),
             .paste => self.paste_requested = true,
             .paste_into_folder => if (pasteFolder(self)) |path| {
-                queueFolderPaste(self, path);
+                queueFolderPaste(self, path, false);
                 self.paste_requested = false;
             },
             .rename => self.openRenameDialog(),

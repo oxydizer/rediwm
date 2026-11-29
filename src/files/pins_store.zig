@@ -7,6 +7,7 @@ const Dir = std.Io.Dir;
 
 pub const Change = union(enum) {
     load,
+    restore_defaults,
     add: struct { paths: []const []const u8, before: ?[]const u8 },
     move: struct { path: []const u8, before: ?[]const u8 },
     rename: struct { path: []const u8, label: []const u8 },
@@ -21,7 +22,14 @@ pub const Params = struct {
     change: Change = .load,
 };
 
-pub const Result = struct { list: pins.List, added: usize = 0 };
+pub const Result = struct { list: pins.List, generation: u64, added: usize = 0 };
+
+// Windows for a display share one Files process and one bookmark file.
+var bookmark_generation: std.atomic.Value(u64) = .init(0);
+
+pub fn generation() u64 {
+    return bookmark_generation.load(.acquire);
+}
 
 // Request strings are copied into the caller's arena.
 pub fn cloneParams(a: Allocator, params: Params) !Params {
@@ -31,6 +39,7 @@ pub fn cloneParams(a: Allocator, params: Params) !Params {
     out.config_home = try cloneOptional(a, params.config_home);
     out.change = switch (params.change) {
         .load => .load,
+        .restore_defaults => .restore_defaults,
         .add => |add| blk: {
             const paths = try a.alloc([]const u8, add.paths.len);
             for (add.paths, paths) |path, *copy| copy.* = try a.dupe(u8, path);
@@ -48,8 +57,10 @@ fn cloneOptional(a: Allocator, value: ?[]const u8) !?[]const u8 {
 }
 
 pub fn run(a: Allocator, io: std.Io, params: Params) !Result {
+    // Capture before reading. A commit during the read makes its reply stale.
+    const before = generation();
     var result = if (params.change == .load)
-        Result{ .list = try read(a, io, params) }
+        Result{ .list = try read(a, io, params), .generation = before }
     else
         try edit(a, io, params);
     result.list.refresh();
@@ -69,6 +80,7 @@ fn edit(a: Allocator, io: std.Io, params: Params) !Result {
     var added: usize = 0;
     switch (params.change) {
         .load => unreachable,
+        .restore_defaults => try restoreDefaults(a, io, params, &list),
         .add => |add| {
             const at = if (add.before) |anchor| list.find(anchor) orelse return error.BookmarkChanged else list.items.items.len;
             var problem: anyerror = error.Missing;
@@ -97,7 +109,8 @@ fn edit(a: Allocator, io: std.Io, params: Params) !Result {
         .remove => |path| list.remove(a, list.find(path) orelse return error.BookmarkChanged),
     }
     try list.save(a, io, params.file);
-    return .{ .list = list, .added = added };
+    const committed = bookmark_generation.fetchAdd(1, .release) +% 1;
+    return .{ .list = list, .generation = committed, .added = added };
 }
 
 const defaults = [_]struct { name: []const u8, key: []const u8 }{
@@ -113,21 +126,21 @@ const defaults = [_]struct { name: []const u8, key: []const u8 }{
 fn read(a: Allocator, io: std.Io, params: Params) !pins.List {
     var list = try pins.List.read(a, io, params.file);
     errdefer list.deinit(a);
-    if (list.versioned) return list;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
-    const scratch = arena.allocator();
-    const config = if (params.config_home) |dir| if (std.fs.path.isAbsolute(dir)) dir else null else null;
-    const config_path = if (config) |dir|
-        try std.fs.path.join(scratch, &.{ dir, "user-dirs.dirs" })
-    else
-        try std.fs.path.join(scratch, &.{ params.home, ".config", "user-dirs.dirs" });
-    const data = Dir.cwd().readFileAlloc(io, config_path, scratch, .limited(64 * 1024)) catch "";
+    const paths = try defaultPaths(arena.allocator(), io, params);
+    if (list.versioned) {
+        for (list.items.items) |*pin| {
+            const id = pin.default_id orelse continue;
+            const expected = paths[id - 3] orelse "";
+            if (!std.mem.eql(u8, pin.path, expected)) pin.default_id = null;
+        }
+        return list;
+    }
     var slot: usize = 0;
-    for (defaults, 0..) |default, i| {
+    for (paths, 0..) |maybe_path, i| {
         if (params.hidden & (@as(u8, 1) << @as(u3, @intCast(i))) != 0) continue;
-        const path = pins.normalize(try defaultPath(scratch, params.home, data, default.name, default.key)) orelse continue;
-        if (std.mem.eql(u8, path, params.home)) continue;
+        const path = maybe_path orelse continue;
         const id: u8 = @intCast(i + 3);
         if (list.find(path)) |index| {
             if (index < slot) continue;
@@ -143,6 +156,122 @@ fn read(a: Allocator, io: std.Io, params: Params) !pins.List {
     }
     list.versioned = true;
     return list;
+}
+
+fn restoreDefaults(a: Allocator, io: std.Io, params: Params, list: *pins.List) !void {
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const paths = try defaultPaths(arena.allocator(), io, params);
+    for (paths, 0..) |maybe_path, i| {
+        const path = maybe_path orelse continue;
+        const id: u8 = @intCast(i + 3);
+        if (list.find(path)) |index| {
+            list.items.items[index].default_id = id;
+            continue;
+        }
+        try list.insertStored(a, list.items.items.len, path, .missing, id);
+    }
+}
+
+fn defaultPaths(scratch: Allocator, io: std.Io, params: Params) ![defaults.len]?[]const u8 {
+    const config = if (params.config_home) |dir| if (std.fs.path.isAbsolute(dir)) dir else null else null;
+    const config_path = if (config) |dir|
+        try std.fs.path.join(scratch, &.{ dir, "user-dirs.dirs" })
+    else
+        try std.fs.path.join(scratch, &.{ params.home, ".config", "user-dirs.dirs" });
+    const data = Dir.cwd().readFileAlloc(io, config_path, scratch, .limited(64 * 1024)) catch "";
+    var paths: [defaults.len]?[]const u8 = @splat(null);
+    const home = pins.normalize(params.home) orelse return paths;
+    for (defaults, &paths) |default, *entry| {
+        const path = pins.normalize(try defaultPath(scratch, home, data, default.name, default.key)) orelse continue;
+        if (path.len < std.fs.max_path_bytes and !std.mem.eql(u8, path, home)) entry.* = path;
+    }
+    return paths;
+}
+
+test "bookmark load rejects unsupported path delimiters and checks default IDs" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const file = try std.fs.path.join(a, &.{ root, "files-places" });
+    defer a.free(file);
+    try tmp.dir.writeFile(io, .{ .sub_path = "user-dirs.dirs", .data = "XDG_DOCUMENTS_DIR=\"$HOME/Notes\"\n" });
+    const data = try std.fmt.allocPrint(a, "rediwm-places-v1\n{s}/Custom\n\t3\tCustom label\n{s}/Notes\n\t4\t\n{s}/Music\n\t+7\t\n{s}/tab\tname\n\t5\t\n{s}/carriage\rreturn\n", .{ root, root, root, root, root });
+    defer a.free(data);
+    try tmp.dir.writeFile(io, .{ .sub_path = "files-places", .data = data });
+
+    var result = try run(a, io, .{ .file = file, .home = root, .config_home = root, .hidden = 0 });
+    defer result.list.deinit(a);
+    const entries = result.list.items.items;
+    try std.testing.expectEqual(@as(usize, 3), entries.len);
+    try std.testing.expectEqual(@as(?u8, null), entries[0].default_id);
+    try std.testing.expectEqualStrings("Custom label", entries[0].name());
+    try std.testing.expectEqual(@as(?u8, 4), entries[1].default_id);
+    try std.testing.expectEqual(@as(?u8, null), entries[2].default_id);
+}
+
+test "restoring defaults repairs metadata without changing bookmark order or labels" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+
+    const file = try std.fs.path.join(a, &.{ root, "files-places" });
+    defer a.free(file);
+
+    const custom = try std.fmt.allocPrint(a, "{s}/Custom", .{root});
+    defer a.free(custom);
+    const documents = try std.fmt.allocPrint(a, "{s}/Notes", .{root});
+    defer a.free(documents);
+    const trailing = try std.fmt.allocPrint(a, "{s}/After", .{root});
+    defer a.free(trailing);
+
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "user-dirs.dirs",
+        .data = "XDG_DOCUMENTS_DIR=\"$HOME/Notes\"\n",
+    });
+
+    const data = try std.fmt.allocPrint(
+        a,
+        "rediwm-places-v1\n{s}\n{s}\n\t-\tMy Documents\n{s}\n",
+        .{ custom, documents, trailing },
+    );
+    defer a.free(data);
+    try tmp.dir.writeFile(io, .{ .sub_path = "files-places", .data = data });
+
+    var result = try run(a, io, .{
+        .file = file,
+        .home = root,
+        .config_home = root,
+        .hidden = 0,
+        .change = .restore_defaults,
+    });
+    defer result.list.deinit(a);
+
+    const entries = result.list.items.items;
+    try std.testing.expectEqual(@as(usize, 9), entries.len);
+
+    // Existing bookmarks retain their positions.
+    try std.testing.expectEqualStrings(custom, entries[0].path);
+    try std.testing.expectEqualStrings(documents, entries[1].path);
+    try std.testing.expectEqualStrings(trailing, entries[2].path);
+
+    // The existing default receives its ID without losing its custom label.
+    try std.testing.expectEqual(@as(?u8, 4), entries[1].default_id);
+    try std.testing.expectEqualStrings("My Documents", entries[1].name());
+
+    // The existing path must not be duplicated.
+    var documents_count: usize = 0;
+    for (entries) |entry| {
+        if (std.mem.eql(u8, entry.path, documents)) documents_count += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1), documents_count);
 }
 
 fn defaultPath(a: Allocator, home: []const u8, data: []const u8, fallback: []const u8, key: []const u8) ![]const u8 {

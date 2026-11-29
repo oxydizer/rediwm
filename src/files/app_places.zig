@@ -11,6 +11,7 @@ const recent = @import("recent.zig");
 const volumes_mod = @import("volumes.zig");
 const header = @import("header.zig");
 const pins_mod = @import("pins.zig");
+const pins_store = @import("pins_store.zig");
 const app_requests = @import("app_requests.zig");
 const places_start = App.places_start;
 const pin_base = App.pin_base;
@@ -365,7 +366,7 @@ pub fn pinBefore(self: *App, slot: usize) ?[]const u8 {
     return if (slot < self.pins.items.items.len) self.pins.items.items[slot].path else null;
 }
 
-pub fn changeBookmarks(self: *App, change: @import("pins_store.zig").Change) bool {
+pub fn changeBookmarks(self: *App, change: pins_store.Change) bool {
     if (change != .load and (self.bookmarks_locked or self.chooser != null)) return false;
     const file = self.pins_path orelse return false;
     if (app_requests.waiting(self, .bookmarks)) {
@@ -394,7 +395,13 @@ pub fn refreshPins(self: *App) void {
     _ = self.changeBookmarks(.load);
 }
 
-pub fn applyBookmarks(self: *App, result: anyerror!@import("pins_store.zig").Result, edited: bool) void {
+pub fn syncBookmarkGeneration(self: *App) void {
+    const generation = pins_store.generation();
+    if (self.bookmarks_generation == generation) return;
+    if (self.changeBookmarks(.load)) self.bookmarks_generation = generation;
+}
+
+pub fn applyBookmarks(self: *App, result: anyerror!pins_store.Result, edited: bool) void {
     const value = result catch |err| {
         if (edited) self.setStatusNotice(switch (err) {
             error.Duplicate => tr("Already in Places"),
@@ -407,6 +414,11 @@ pub fn applyBookmarks(self: *App, result: anyerror!@import("pins_store.zig").Res
         if (err == error.BookmarkChanged) self.refreshPins();
         return;
     };
+    if (value.generation != pins_store.generation()) {
+        self.refreshPins();
+        return;
+    }
+    self.bookmarks_generation = value.generation;
     const old = self.pins.items.items;
     const updated = value.list.items.items;
     const rows_changed = changed: {

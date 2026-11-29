@@ -107,7 +107,7 @@ pub fn executeTransfer(self: *App, kind: ops_mod.OpKind, paths: []const []const 
 }
 
 fn transferTo(self: *App, kind: ops_mod.OpKind, paths: []const []const u8, directory: []const u8, clipboard: bool, folder_paste: ?FolderPaste) bool {
-    if (self.history.archive_len > 0 or recent.isLocation(directory)) return false;
+    if ((folder_paste == null and self.history.archive_len > 0) or recent.isLocation(directory)) return false;
     if (paths.len == 0) return false;
     // Nothing is pasted or dropped into the Trash: Move to Trash is how items get there.
     if (self.trash_dir) |dir| if (trash.relation(dir, directory) != .none) {

@@ -356,8 +356,9 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
     try std.testing.expectEqualStrings("Open in New Window", app.menuLabels()[1]);
     try std.testing.expectEqualStrings("Unpin", app.menuLabels()[2]);
     try std.testing.expectEqualStrings("Lock Bookmarks", app.menuLabels()[3]);
-    try std.testing.expectEqualStrings("Properties", app.menuLabels()[4]);
-    app.runMenu(4); // Properties must not alter pinned places.
+    try std.testing.expectEqualStrings("Restore Default Bookmarks", app.menuLabels()[4]);
+    try std.testing.expectEqualStrings("Properties", app.menuLabels()[5]);
+    app.runMenu(5); // Properties must not alter pinned places.
     app.closeDialog();
     try std.testing.expect(app.placeVisible(App.places_start));
     app.openMenu(.sidebar, 70, screen_row_y);
@@ -370,7 +371,7 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
     for ([_]usize{ 0, 1 }) |index| {
         app.menu_place = index;
         app.openMenu(.sidebar, 70, 140);
-        try std.testing.expectEqual(@as(usize, if (index == 1) 4 else 5), app.menuLabels().len);
+        try std.testing.expectEqual(@as(usize, if (index == 1) 4 else 6), app.menuLabels().len);
         try std.testing.expectEqualStrings("Properties", app.menuLabels()[app.menuLabels().len - 1]);
         if (index == 1) {
             try std.testing.expectEqualStrings("Empty Trash…", app.menuLabels()[2]);
@@ -501,6 +502,7 @@ test "bookmarks migrate, reorder, rename, paste and remove through the sidebar" 
     reopened.clipboard_offer_files = true;
     reopened.runMenu(paste);
     try std.testing.expectEqualStrings(custom, reopened.paste_folder_requested.?);
+    try std.testing.expect(reopened.paste_bookmark_requested);
     reopened.pins.items.items[0].kind = .missing;
     try std.testing.expect(reopened.bookmarkDirectory(App.pin_base) == null);
     reopened.openMenu(.sidebar, 70, first);
@@ -511,6 +513,35 @@ test "bookmarks migrate, reorder, rename, paste and remove through the sidebar" 
     app.runMenu(std.mem.indexOfScalar(Action, app.placeActions(), .remove_pin).?);
     try std.testing.expectEqual(@as(usize, 2), app.pins.items.items.len);
     try tmp.dir.access(io, "Note.txt", .{});
+
+    const store = @import("pins_store.zig");
+    const work = try std.fs.path.join(a, &.{ root, "Work" });
+    defer a.free(work);
+    const params: store.Params = .{ .file = app.pins_path.?, .home = root, .config_home = null, .hidden = 0x7e };
+    var stale = try store.run(a, io, params);
+    defer stale.list.deinit(a);
+
+    // Both windows act on the same original snapshot. Deliver the old reply
+    // after both edits and check that the new state wins.
+    app.removePin(app.pins.find(work).?);
+    reopened.toggleBookmarksLocked();
+    try std.testing.expect(reopened.changeBookmarks(.{ .rename = .{ .path = custom, .label = "New workspace" } }));
+    app.applyBookmarks(stale, false);
+    try std.testing.expect(app.pins.find(work) == null);
+    try std.testing.expectEqualStrings("New workspace", app.pins.items.items[0].name());
+
+    app.menu_place = 0;
+    app.openMenu(.sidebar, 70, first);
+    app.runMenu(std.mem.indexOfScalar(Action, app.placeActions(), .restore_default_bookmarks).?);
+    reopened.syncBookmarkGeneration();
+    for ([_]*App{ &app, &reopened }) |window| {
+        try std.testing.expectEqual(@as(usize, 8), window.pins.items.items.len);
+        try std.testing.expectEqualStrings(custom, window.pins.items.items[0].path);
+        try std.testing.expectEqualStrings("New workspace", window.pins.items.items[0].name());
+        try std.testing.expectEqualStrings(work, window.pins.items.items[1].path);
+        try std.testing.expectEqual(@as(?u8, 3), window.pins.items.items[1].default_id);
+    }
+    try tmp.dir.access(io, "Work", .{});
 }
 
 test "Sidebar separates Disks from Places; only mounted volumes eject" {
