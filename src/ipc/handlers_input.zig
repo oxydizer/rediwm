@@ -125,6 +125,15 @@ pub fn handleInputAction(
             }
             return .{ .ok = .handled };
         },
+        .hold => |p| {
+            const now = VirtualInput.nowMs();
+            switch (p.phase) {
+                .begin => server.input.handleHoldBegin(now, p.fingers),
+                .end => server.input.handleHoldEnd(now, p.cancelled),
+                .update => return .{ .err = "Unsupported" },
+            }
+            return .{ .ok = .handled };
+        },
         .key => |p| {
             const vi = server.virtual_input orelse return .{ .err = "Unsupported" };
             if (client) |c| {

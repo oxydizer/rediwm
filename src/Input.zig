@@ -668,6 +668,8 @@ pub const handlePinchEnd = input_gestures.handlePinchEnd;
 pub const handleSwipeBegin = input_gestures.handleSwipeBegin;
 pub const handleSwipeUpdate = input_gestures.handleSwipeUpdate;
 pub const handleSwipeEnd = input_gestures.handleSwipeEnd;
+pub const handleHoldBegin = input_gestures.handleHoldBegin;
+pub const handleHoldEnd = input_gestures.handleHoldEnd;
 
 // input/drag.zig
 pub const positionDragIcon = input_drag.positionDragIcon;

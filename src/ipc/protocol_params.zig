@@ -411,6 +411,22 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
                 .cancelled = cancelled,
             } };
         },
+        .hold => {
+            const p = params orelse return error.InvalidRequest;
+            const phase = try parseGesturePhase(p.get("phase") orelse return error.InvalidRequest);
+            var fingers: u32 = 2;
+            var cancelled = false;
+            if (p.get("fingers")) |v| fingers = try parseU32(v);
+            if (p.get("cancelled")) |v| {
+                if (v != .bool) return error.InvalidRequest;
+                cancelled = v.bool;
+            }
+            return .{ .hold = .{
+                .phase = phase,
+                .fingers = fingers,
+                .cancelled = cancelled,
+            } };
+        },
         .key => {
             const p = params orelse return error.InvalidRequest;
             const kc_v = p.get("keycode") orelse return error.InvalidRequest;

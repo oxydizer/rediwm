@@ -334,9 +334,15 @@ def run_super_tap():
 
                 assert_cancelled("swipe", swipe)
 
+                def hold():
+                    client.action("hold", {"phase": "begin", "fingers": 2})
+                    client.action("hold", {"phase": "end"})
+
+                assert_cancelled("hold", hold)
+
                 print(
                     "PASS: left/right Super tap, toggle, chord, "
-                    "mouse, scroll, pinch and swipe cancellation"
+                    "mouse, scroll, pinch, swipe and hold cancellation"
                 )
         except Exception:
             print((tmp / "compositor.log").read_text())
