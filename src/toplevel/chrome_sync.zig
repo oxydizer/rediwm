@@ -54,8 +54,8 @@ pub fn updateHeldIcon(toplevel: *Toplevel, new_icon: ?icon_service.Entry) void {
     const old_id: ?u64 = if (toplevel.last_titlebar) |prev| (if (prev.icon) |e| e.id else null) else null;
     const new_id: ?u64 = if (new_icon) |e| e.id else null;
     if (old_id == new_id) return;
-    if (old_id) |id| toplevel.server.iconRelease(id);
     if (new_id) |id| toplevel.server.iconAcquire(id);
+    if (old_id) |id| toplevel.server.iconRelease(id);
 }
 
 /// Releases whatever icon handle this titlebar currently holds, if any.
@@ -157,7 +157,6 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         .ready => |e| e,
         .pending, .missing => null,
     };
-    toplevel.updateHeldIcon(icon);
     const hover = toplevel.hover_anim.value(now_ms);
     const chip_alpha = toplevel.chip_alpha.value(now_ms);
     // Only a grouped window or one with published tabs has a strip. Others skip the 4 KiB scratch, which
@@ -180,7 +179,6 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         .chip_alpha = chip_alpha,
         .icon = icon,
     };
-    toplevel.last_painted_hover = hover;
     const insets = toplevel.controlInsets();
     state.inset_left = insets.left;
     state.inset_right = insets.right;
@@ -194,16 +192,13 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     const title_memo = chrome.TitlebarMemo.capture(width, toplevel.titlePtr(), state);
     const skip_titlebar = if (toplevel.last_titlebar) |prev| prev.eql(title_memo) or toplevel.stretchesTitlebar(prev, title_memo, now_ms) else false;
     if (!skip_titlebar) {
-        const titlebar = if (toplevel.cached_titlebar != null and toplevel.last_titlebar != null and toplevel.last_titlebar.?.reusableFor(title_memo))
-            try chrome.ChromeBuffer.createUpdated(toplevel.cached_titlebar.?, state, toplevel.last_titlebar.?.title_ptr != title_memo.title_ptr)
+        const rendered = if (toplevel.cached_titlebar != null and toplevel.last_titlebar != null and toplevel.last_titlebar.?.reusableFor(title_memo))
+            chrome.ChromeBuffer.createUpdated(toplevel.cached_titlebar.?, state, toplevel.last_titlebar.?.title_ptr != title_memo.title_ptr)
         else
-            try chrome.ChromeBuffer.create(width, state);
-        toplevel.titlebar_buffer.setBuffer(&titlebar.base);
-        if (toplevel.cached_titlebar) |previous| previous.base.drop();
-        toplevel.cached_titlebar = titlebar;
-        stats.recordTitlebarPaint();
-        toplevel.last_titlebar = title_memo;
+            chrome.ChromeBuffer.create(width, state);
+        try publishTitlebar(toplevel, title_memo, rendered);
     }
+    toplevel.last_painted_hover = hover;
 
     toplevel.titlebar_buffer.setDestSize(width, toplevel.titlebarHeight());
     glass.Effect.configure(toplevel.glass_effect, radius, 1);
@@ -222,6 +217,21 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
         else => {},
     }
     applySizeClip(toplevel);
+}
+
+fn publishTitlebar(toplevel: *Toplevel, memo: chrome.TitlebarMemo, rendered: anyerror!*chrome.ChromeBuffer) !void {
+    const titlebar = try rendered;
+    toplevel.titlebar_buffer.setBuffer(&titlebar.base);
+    if (toplevel.cached_titlebar) |previous| previous.base.drop();
+    toplevel.cached_titlebar = titlebar;
+    // The old memo owns its pin until the new buffer is ready to publish.
+    toplevel.updateHeldIcon(memo.icon);
+    toplevel.last_titlebar = memo;
+    stats.recordTitlebarPaint();
+}
+
+test "titlebar lifecycle preserves the old icon pin and memo on a failed render" {
+    try @import("chrome_sync_tests.zig").publicationFailure(publishTitlebar);
 }
 
 pub fn syncSidebarGlass(toplevel: *Toplevel, width: i32, height: i32) void {

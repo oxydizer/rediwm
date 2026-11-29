@@ -133,7 +133,7 @@ test "notifications unit: replaces_id, urgency, DND, lock suppression" {
     );
     try std.testing.expectEqual(id1, id1_repl);
     try std.testing.expectEqual(@as(usize, 2), mgr.toasts.items.len);
-    try std.testing.expectEqualStrings("Updated Notification", mgr.toasts.items[0].summary);
+    try std.testing.expectEqualStrings("Updated Notification", mgr.toasts.items[0].content.summary);
     try std.testing.expectEqual(@as(i64, 4000), mgr.toasts.items[0].expire_at_ms.?);
 
     // 4. DND mode: non-critical is suppressed from toast stack but added to history
@@ -195,8 +195,8 @@ fn batteryWarnings(server: *Server, mgr: *notif.Manager) !void {
     server.updateBatteryWarning(.{ .percent = 10, .discharging = true });
     const id = server.battery_warning_id.?;
     const toast = mgr.findToast(id).?;
-    try std.testing.expectEqualStrings("Low battery", toast.summary);
-    try std.testing.expectEqualStrings("Battery is at 10%. Plug in your charger.", toast.body);
+    try std.testing.expectEqualStrings("Low battery", toast.content.summary);
+    try std.testing.expectEqualStrings("Battery is at 10%. Plug in your charger.", toast.content.body);
     try std.testing.expectEqual(@as(u8, 2), toast.urgency);
     try std.testing.expect(toast.expire_at_ms == null); // Visible even in DND.
     server.updateBatteryWarning(.{ .percent = 9, .discharging = true });
@@ -214,4 +214,100 @@ fn batteryWarnings(server: *Server, mgr: *notif.Manager) !void {
     server.greeter_mode = true;
     server.updateBatteryWarning(.{ .percent = 1, .discharging = true });
     try std.testing.expectEqual(initial + 2, mgr.history.items.len);
+}
+
+test "notification lifecycle leaves scene nodes, history and painted content intact on allocation failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, toastAllocationFailures, .{});
+}
+
+fn toastAllocationFailures(allocator: std.mem.Allocator) !void {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const output_layout = try wlr.OutputLayout.create(display);
+    defer output_layout.destroy();
+    const fixture = try sn.TestScene.create();
+    defer fixture.destroy();
+    var dummy_cursor: wlr.Cursor = std.mem.zeroes(wlr.Cursor);
+    var server: Server = undefined;
+    server.overlay_tree = &fixture.nodes.tree;
+    server.locker = null;
+    server.ipc = null;
+    server.icon_service = null;
+    server.output_layout = output_layout;
+    server.outputs.init();
+    server.input.cursor = &dummy_cursor;
+    server.input.hovered_toast = null;
+    server.config.notifications = .{ .game_dnd = false };
+    server.config.notification_rules = &.{};
+
+    const mgr = try allocator.create(notif.Manager);
+    mgr.* = .{ .allocator = allocator, .server = &server };
+    defer mgr.deinit();
+
+    const original_color: u32 = 0xff123456;
+    const original_pixels = try allocator.dupe(u32, &.{original_color});
+    const id = mgr.postNotification(
+        "test",
+        0,
+        "",
+        "original",
+        "body",
+        &.{},
+        1,
+        false,
+        false,
+        0,
+        "",
+        .{ .pixels = original_pixels, .width = 1, .height = 1 },
+    ) catch |err| {
+        try std.testing.expect(server.overlay_tree.children.first() == null);
+        try std.testing.expectEqual(@as(usize, 0), mgr.history.items.len);
+        try std.testing.expectEqual(@as(usize, 0), mgr.toasts.items.len);
+        return err;
+    };
+    const toast = mgr.findToast(id).?;
+    const original_widget = toast.icon_widget;
+    const replacement_color: u32 = 0xffabcdef;
+    const replacement_pixels = try allocator.dupe(u32, &.{replacement_color});
+    _ = mgr.postNotification(
+        "test",
+        id,
+        "",
+        "replacement",
+        "changed",
+        &.{.{ .key = "reply", .label = "Reply" }},
+        1,
+        false,
+        false,
+        0,
+        "",
+        .{ .pixels = replacement_pixels, .width = 1, .height = 1 },
+    ) catch |err| {
+        try std.testing.expectEqualStrings("original", toast.content.summary);
+        try std.testing.expectEqual(original_widget, toast.icon_widget);
+        try std.testing.expectEqual(original_color, toast.icon_widget.kind.image.pixels.?[0]);
+        try std.testing.expectEqual(@as(usize, 1), mgr.history.items.len);
+        return err;
+    };
+    try std.testing.expectEqualStrings("replacement", toast.content.summary);
+    try std.testing.expectEqual(replacement_color, toast.icon_widget.kind.image.pixels.?[0]);
+
+    mgr.dnd = true;
+    const suppressed_pixels = try allocator.dupe(u32, &.{0xff000000});
+    const suppressed_id = try mgr.postNotification(
+        "test",
+        0,
+        "",
+        "suppressed",
+        "silent",
+        &.{},
+        1,
+        false,
+        false,
+        0,
+        "",
+        .{ .pixels = suppressed_pixels, .width = 1, .height = 1 },
+    );
+    try std.testing.expect(mgr.findToast(suppressed_id) == null);
+    try std.testing.expectEqual(@as(usize, 2), mgr.history.items.len);
 }

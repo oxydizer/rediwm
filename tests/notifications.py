@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 
+from PIL import Image
+
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from desktop_zoom import build_client
 from xwayland_support import wayland_display_name
@@ -36,6 +38,32 @@ def wait_for(predicate, description: str, timeout: float = 5.0, interval: float 
     raise TimeoutError(f"Timed out waiting for: {description}")
 
 
+def check_live_icon_reload(ipc, tmp_dir):
+    icon = tmp_dir / "notification-icon.png"
+    shot = tmp_dir / "notification-icon-shot.png"
+    original = (219, 37, 151)
+    Image.new("RGB", (40, 40), original).save(icon)
+    bus_call("Notify", "susssasa{sv}i", "Downloads", 0,
+             icon, "Download Complete",
+             "ubuntu-24.04.iso has finished downloading.", 0, 0, 0)
+
+    def has_icon(color):
+        shot.unlink(missing_ok=True)
+        ipc.screenshot(str(shot))
+        with Image.open(shot) as image:
+            colors = image.convert("RGB").getcolors(image.width * image.height)
+            return any(count > 100 and all(abs(a - b) <= 2 for a, b in zip(rgb, color))
+                       for count, rgb in colors)
+
+    wait_for(lambda: has_icon(original), "original notification icon")
+    live_id = ipc.get_notifications()["toasts"][0]["id"]
+    for theme_id, color in (("gold", (41, 205, 119)), ("rediwm-dark", (34, 183, 227))):
+        Image.new("RGB", (40, 40), color).save(icon)
+        ipc.action("theme.apply", {"id": theme_id})
+        wait_for(lambda: has_icon(color), f"notification icon refreshed for {theme_id}")
+        assert ipc.get_notifications()["toasts"][0]["id"] == live_id
+
+
 def test_notifications(tmp_dir: Path):
     config = """
 [notifications]
@@ -51,12 +79,19 @@ app_name = "vip_app"
 urgency = 2
 dnd_bypass = true
 """
+    home = tmp_dir / "home"
+    home.mkdir()
     compositor, log = spawn_compositor(
         tmp_dir,
         outputs="1",
         scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
         config_content=config,
-        env_extra={"REDIWM_FORCE_DBUS": "1"},
+        env_extra={
+            "REDIWM_FORCE_DBUS": "1", "HOME": str(home),
+            "XDG_CONFIG_HOME": str(tmp_dir / "config"),
+            "XDG_DATA_HOME": str(tmp_dir / "data"),
+            "XDG_CACHE_HOME": str(tmp_dir / "cache"),
+        },
     )
     monitor_proc = None
     try:
@@ -347,17 +382,7 @@ dnd_bypass = true
 
             # Exercise the actual card and close hit target, plus expiry on an idle output.
             print("13. Testing card rendering, pointer dismissal and idle expiry...")
-            bus_call("Notify", "susssasa{sv}i", "Downloads", 0,
-                     "folder-download", "Download Complete",
-                     "ubuntu-24.04.iso has finished downloading.", 0, 0, 0)
-            time.sleep(0.35)  # entrance/reflow settled
-            # A live card adopts Gold's separate palette and glass, then drops
-            # its effect when switched back. It remains the same notification.
-            live_id = ipc.get_notifications()["toasts"][0]["id"]
-            for theme_id in ("gold", "rediwm-dark"):
-                ipc.action("theme.apply", {"id": theme_id})
-                ipc.wait_for_frame()
-                assert ipc.get_notifications()["toasts"][0]["id"] == live_id
+            check_live_icon_reload(ipc, tmp_dir)
             time.sleep(0.35)  # the taskbar edge change also reflows the card
             output = ipc.get_outputs()[0]
             preview = os.environ.get("REDIWM_NOTIFICATION_PREVIEW")

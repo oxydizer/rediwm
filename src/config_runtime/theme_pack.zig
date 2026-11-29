@@ -54,6 +54,7 @@ pub fn configureIcons(server: *Server) void {
             return;
         };
         server.icon_theme_cfg = svc.cfg;
+        if (server.notifications) |manager| manager.iconThemeChanged();
         if (server.desktop) |desktop| desktop.app.worker.updateTheme(svc.cfg);
     }
 }
