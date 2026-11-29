@@ -36,6 +36,29 @@ test "terminal accepts chunked Unicode and escape sequences, attributes and alte
     tc.ft_resize(t, 0, 0);
     try std.testing.expectEqual(@as(i32, 30), tc.ft_cols(t));
 }
+test "terminal progress belongs to each PTY and accepts fragmented OSC 9;4" {
+    const t = tc.ft_new(4, 20) orelse return error.OutOfMemory;
+    defer tc.ft_free(t);
+    const other = tc.ft_new(4, 20) orelse return error.OutOfMemory;
+    defer tc.ft_free(other);
+
+    for ("\x1b]9;4;1;35\x1b\\") |byte| feed(t, &.{byte});
+    try std.testing.expectEqual(tc.FT_Progress{ .state = 1, .percent = 35 }, tc.ft_progress(t));
+    try std.testing.expectEqual(tc.FT_Progress{ .state = 0, .percent = -1 }, tc.ft_progress(other));
+
+    feed(t, "\x1b]9;test notification\x07\x1b]9;4;1;4x\x07");
+    feed(t, "\x1b]9;4;1;0000000000000000000000000000000000000\x07");
+    try std.testing.expectEqual(tc.FT_Progress{ .state = 1, .percent = 35 }, tc.ft_progress(t));
+    feed(t, "\x1b]9;4;4;800\x07");
+    try std.testing.expectEqual(tc.FT_Progress{ .state = 4, .percent = 100 }, tc.ft_progress(t));
+    feed(t, "\x1b]9;4;3\x07");
+    try std.testing.expectEqual(tc.FT_Progress{ .state = 3, .percent = -1 }, tc.ft_progress(t));
+    feed(t, "\x1b]9;4;2\x07");
+    try std.testing.expectEqual(tc.FT_Progress{ .state = 2, .percent = -1 }, tc.ft_progress(t));
+    feed(t, "\x1b]9;4;0\x1b\\");
+    try std.testing.expectEqual(tc.FT_Progress{ .state = 0, .percent = -1 }, tc.ft_progress(t));
+}
+
 test "terminal history stays bounded and preserves a reader's position" {
     const t = tc.ft_new(3, 80) orelse return error.OutOfMemory;
     defer tc.ft_free(t);

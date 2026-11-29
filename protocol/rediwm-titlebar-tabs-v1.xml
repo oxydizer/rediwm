@@ -11,7 +11,7 @@
     Private to rediwm and its bundled applications.
   </description>
 
-  <interface name="rediwm_titlebar_tabs_manager_v1" version="2">
+  <interface name="rediwm_titlebar_tabs_manager_v1" version="3">
     <description summary="titlebar tabs factory"/>
 
     <request name="destroy" type="destructor">
@@ -36,7 +36,7 @@
     </enum>
   </interface>
 
-  <interface name="rediwm_titlebar_tabs_v1" version="2">
+  <interface name="rediwm_titlebar_tabs_v1" version="3">
     <description summary="a toplevel's titlebar tab strip">
       State is double-buffered: add_tab, set_selected and the like build a
       pending strip that replaces the shown one on commit. The pending state
@@ -180,5 +180,15 @@
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
     </event>
+    <request name="set_tab_progress" since="3">
+      <description summary="set the progress indicator for a pending tab">
+        The indicator is shown before the title. Call this after add_tab for
+        the given id and before commit. A tab has no indicator by default.
+        Unknown ids and states are ignored.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="state" type="uint" summary="0 hidden, 1 normal, 2 error, 3 indeterminate, 4 paused"/>
+      <arg name="percent" type="int" summary="0 to 100, or -1 when unknown"/>
+    </request>
   </interface>
 </protocol>

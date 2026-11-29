@@ -298,11 +298,14 @@ pub const ChromeBuffer = struct {
     // cover, so a title change repaints only the old and new text.
     title_extent: i32 = 0,
     tabs_layout_hash: u64 = 0,
-    tabs_titles: [128]u64 = @splat(0),
+    tabs_content: [128]u64 = @splat(0),
+    tabs_spinning: bool = false,
 
     fn rememberTabs(frame: *ChromeBuffer) void {
         frame.tabs_layout_hash = @import("chrome_tabs.zig").layoutHash(frame.state.tabs);
-        for (frame.state.tabs.tabs, 0..) |tab, i| frame.tabs_titles[i] = std.hash.Wyhash.hash(0, tab.title);
+        const g = @import("chrome_tabs.zig").geometry(frame.state.controlsWidth(frame.logical_width), frame.state.density, frame.state.tabs);
+        frame.tabs_spinning = frame.state.tabs.hasSpinner(g);
+        for (frame.state.tabs.tabs, 0..) |tab, i| frame.tabs_content[i] = tab.contentHash(frame.state.tabs.spinner_phase);
     }
 
     const impl = wlr.Buffer.Impl{
@@ -357,12 +360,13 @@ pub const ChromeBuffer = struct {
         frame.base.init(&impl, frame.width, frame.height);
         if (state.tabs.tabs.len > 0) {
             const tabs = @import("chrome_tabs.zig");
-            if (previous.tabs_layout_hash == tabs.layoutHash(state.tabs) and
+            if (!state.tabs.drag.dragging() and state.tabs.drop_index == null and
+                previous.tabs_layout_hash == tabs.layoutHash(state.tabs) and
                 previous.state.hover == state.hover and previous.state.chip_pos == state.chip_pos and previous.state.chip_alpha == state.chip_alpha and previous.state.maximized == state.maximized)
             {
                 const geom = tabs.geometry(state.controlsWidth(frame.logical_width), state.density, state.tabs);
                 for (state.tabs.tabs[geom.first..][0..geom.count], 0..) |tab, i| {
-                    if (previous.tabs_titles[geom.first + i] == std.hash.Wyhash.hash(0, tab.title)) continue;
+                    if (previous.tabs_content[geom.first + i] == tab.contentHash(state.tabs.spinner_phase)) continue;
                     const rect = geom.tab(i);
                     const left: i32 = @intFromFloat(@floor(rect.x));
                     const right: i32 = @intFromFloat(@ceil(rect.x + rect.w));

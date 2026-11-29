@@ -16,7 +16,7 @@ fn selectedId(self: *const App) u32 {
 
 /// The tabs as both strips list them: the titlebar's and the window's own.
 fn tabList(self: *const App, storage: *[sessions.max_tabs]ui.client_tabs.Tab) []const ui.client_tabs.Tab {
-    for (self.tabs.items, 0..) |*tab, i| storage[i] = .{ .id = tab.id, .title = tab.name() };
+    for (self.tabs.items, 0..) |*tab, i| storage[i] = .{ .id = tab.id, .title = tab.name(), .progress = tab.progress };
     return storage[0..self.tabs.items.len];
 }
 
@@ -56,6 +56,16 @@ pub fn publishTitlebarTabs(self: *App, tabs: *ui.client_tabs) void {
 
 pub fn inset(self: *const App) f64 {
     return if (self.strip_in_titlebar) 0 else ui.tab_strip.height();
+}
+
+pub fn hasSpinner(self: *App) bool {
+    if (self.strip_in_titlebar) return false;
+    for (self.tabs.items) |tab| {
+        if (tab.progress.state != .indeterminate) continue;
+        var storage: [sessions.max_tabs]ui.client_tabs.Tab = undefined;
+        return self.strip.hasSpinner(@floatFromInt(self.w), tabList(self, &storage), selectedId(self));
+    }
+    return false;
 }
 
 pub fn damageStrip(self: *App) void {

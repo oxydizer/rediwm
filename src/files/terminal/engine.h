@@ -73,6 +73,9 @@ void ft_focus(FT *t, bool focused);
 bool ft_cursor(const FT *t, int *row, int *col, int *shape);
 /* Last complete OSC 0/2 title, control bytes replaced; "" until one arrives. */
 const char *ft_title(const FT *t);
+/* OSC 9;4 state (0 hides), and its percentage (-1 when omitted). */
+typedef struct { int state, percent; } FT_Progress;
+FT_Progress ft_progress(const FT *t);
 /* Whether the alternate screen (full-screen programs) is shown. */
 bool ft_alternate(const FT *t);
 int ft_rows(const FT *t);

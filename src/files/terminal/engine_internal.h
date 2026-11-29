@@ -42,6 +42,9 @@ struct ft_terminal {
     /* OSC 0/2 window title, assembled from fragments; only RediTerm shows it. */
     char title[256], title_next[256];
     size_t title_len;
+    FT_Progress progress;
+    char progress_input[32];
+    size_t progress_len;
     /* Enough for an OSC 4 query containing all 256 palette indices. */
     char color_query[1536];
     size_t color_query_len;

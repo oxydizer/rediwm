@@ -531,7 +531,10 @@ def main():
                 # The menu makes a new shell in the same window. A hidden tab
                 # still drains its PTY, including output larger than the tty buffer.
                 run("tab_value=original; (while [ ! -e drain ]; do sleep .05; done; "
-                    "yes background | head -n 5000; printf '\\033]2;first tab drained\\007'; touch drained) &")
+                    "yes background | head -n 5000; printf '\\033]2;first tab drained\\007'; touch drained; "
+                    "for step in 1\\;25 1\\;75 0; do "
+                    "while [ ! -e \"progress-$step\" ]; do sleep .05; done; "
+                    "printf '\\033]9;4;%s\\033\\\\' \"$step\"; done) &")
                 wait_for(lambda: tab_widget("tab_new"), "the titlebar strip did not appear")
                 menu_new_tab()
                 title("RediTerm")
@@ -539,6 +542,44 @@ def main():
                 title("second tab")
                 assert read("tab-value.txt") == "unset", read("tab-value.txt")
                 wait_for(lambda: (work / "drained").exists(), "the hidden PTY stopped draining")
+
+                # The inactive shell reports progress while the second tab stays selected.
+                # Compare only the tab label area, with the pointer outside the strip.
+                debug = ipc.get_window_debug(win["id"])
+                client = debug["client_box"]
+                ipc.move_cursor(client["x"] + 45, client["y"] + 45)
+                ipc.wait_for_frame()
+                wait_for(lambda: tab_widget("tab/1")["label"] == "first tab drained",
+                         "the background tab title did not settle")
+                progress_boxes = [tab_widget(f"tab/{i}")["global_box"] for i in (1, 2)]
+                logical_width = ipc.get_outputs()[0]["logical_width"]
+                progress_shot = tmp / "terminal-progress.png"
+
+                def tab_labels():
+                    progress_shot.unlink(missing_ok=True)
+                    ipc.screenshot(path=str(progress_shot))
+                    labels = []
+                    with Image.open(progress_shot) as image:
+                        scale = image.width / logical_width
+                        for box in progress_boxes:
+                            bounds = (box["x"] + 8, box["y"] + 4, box["x"] + 48, box["y"] + box["height"] - 4)
+                            labels.append(image.crop(tuple(round(coord * scale) for coord in bounds)).tobytes())
+                    return labels
+
+                idle_label, second_label = tab_labels()
+
+                def changed_label(previous):
+                    first, second = tab_labels()
+                    assert second == second_label, "background progress changed the selected tab"
+                    return first if first != previous else None
+
+                (work / "progress-1;25").touch()
+                quarter = wait_for(lambda: changed_label(idle_label), "background tab did not show progress")
+                (work / "progress-1;75").touch()
+                wait_for(lambda: changed_label(quarter), "background tab progress did not fill")
+                (work / "progress-0").touch()
+                wait_for(lambda: tab_labels()[0] == idle_label, "background tab progress did not clear")
+                title("second tab")
 
                 click_tab_widget("tab_new")
                 title("RediTerm")
@@ -704,7 +745,7 @@ def main():
                 check_reflow(ipc, work, launch, windows, title)
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
                 check_links_and_scrollbar(ipc, work, launch, windows, title)
-                print("RediTerm: tabs, shell, title, clipboard, -e, colors, caret glide, resize reflow, selection, links, scrollbar, close and key encoding passed")
+                print("RediTerm: tabs, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, selection, links, scrollbar, close and key encoding passed")
         finally:
             for app in apps:
                 if app.poll() is None:

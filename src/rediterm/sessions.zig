@@ -24,6 +24,7 @@ pub const Tab = struct {
     failure: ?[]const u8 = null,
     title: [256:0]u8 = @splat(0),
     selection: ?model.Selection = null,
+    progress: ui.widgets.progress_ring.Progress = .{},
     hangup_at: ?i64 = null,
     forced: bool = false,
     poll_index: ?usize = null,
@@ -254,11 +255,22 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
             const pty = fds[index].revents;
             tc.ft_io(session, pty & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0, pty & c.POLLOUT != 0, fds[index + 1].revents != 0, fds[index + 2].revents != 0);
         }
+        const report = tc.ft_progress(session);
+        const progress = ui.widgets.progress_ring.Progress.fromReport(@intCast(report.state), report.percent) orelse unreachable;
+        if (@as(u16, @bitCast(tab.progress)) != @as(u16, @bitCast(progress))) {
+            tab.progress = progress;
+            self.damageStrip();
+        }
         if (!tc.ft_changed(session)) continue;
         if (i == self.selected) self.dirty = true;
         if (tab.refreshTitle(session)) self.damageStrip();
     }
     const now = nowMs();
+    const phase = ui.widgets.progress_ring.frame(now);
+    if (self.spinner_phase != phase) {
+        self.spinner_phase = phase;
+        if (@import("controls.zig").hasSpinner(self)) self.damageStrip();
+    }
     @import("input.zig").stepSelection(self, now);
     self.stepScrollbar(now);
     var i = self.tabs.items.len;
@@ -275,5 +287,10 @@ pub fn timeoutMs(self: *App, now: i64) ?i64 {
     for (self.tabs.items) |tab| if (tab.hangup_at) |at| {
         next = @min(next orelse at, at);
     };
+    if (!self.suspended and ui.anim.enabled() and !ui.anim.reducedMotion() and @import("controls.zig").hasSpinner(self)) {
+        const frame_ms = ui.widgets.progress_ring.frame_ms;
+        const at = now + frame_ms - @mod(now, frame_ms);
+        next = @min(next orelse at, at);
+    }
     return if (next) |at| @max(0, at - now) else null;
 }

@@ -15,7 +15,13 @@ pub const flag_modified: u32 = 1;
 pub const flag_attention: u32 = 2;
 
 /// Ids are the app's own and must not be zero.
-pub const Tab = struct { id: u32, title: []const u8, modified: bool = false, attention: bool = false };
+pub const Tab = struct {
+    id: u32,
+    title: []const u8,
+    modified: bool = false,
+    attention: bool = false,
+    progress: @import("widgets/progress_ring.zig").Progress = .{},
+};
 
 /// What the user did in the strip. The app changes its state and publishes the
 /// result; the compositor never changes the selection itself.
@@ -96,7 +102,7 @@ last: ?u64 = null,
 
 pub fn bind(self: *Self, registry: *wl.Registry, name: u32, interface: []const u8, version: u32) void {
     if (std.mem.eql(u8, interface, "rediwm_titlebar_tabs_manager_v1") and self.manager == null) {
-        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 2)) catch null;
+        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 3)) catch null;
     }
 }
 
@@ -132,6 +138,9 @@ pub fn publish(self: *Self, tabs: []const Tab, selected: u32, leading: bool) voi
         if (tab.modified) flags |= flag_modified;
         if (tab.attention) flags |= flag_attention;
         strip.addTab(tab.id, title, null, flags);
+        if (strip.getVersion() >= 3 and tab.progress.state != .hidden) {
+            strip.setTabProgress(tab.id, @backingInt(tab.progress.state), tab.progress.percent);
+        }
     }
     if (tabs.len > 0) strip.setSelected(selected);
     strip.setLeadingButton(@intFromBool(leading));
@@ -176,6 +185,7 @@ fn signature(tabs: []const Tab, selected: u32, leading: bool) u64 {
         h.update(std.mem.asBytes(&tab.id));
         h.update(std.mem.asBytes(&tab.modified));
         h.update(std.mem.asBytes(&tab.attention));
+        h.update(std.mem.asBytes(&tab.progress));
         // Titles are length-prefixed so "ab","c" differs from "a","bc".
         const n: u32 = @intCast(tab.title.len);
         h.update(std.mem.asBytes(&n));
@@ -202,8 +212,8 @@ test "an interior NUL ends the title" {
 }
 
 test "the signature changes with any visible field" {
-    const a = [_]Tab{.{ .id = 1, .title = "ab" }, .{ .id = 2, .title = "c" }};
-    const b = [_]Tab{.{ .id = 1, .title = "a" }, .{ .id = 2, .title = "bc" }};
+    const a = [_]Tab{ .{ .id = 1, .title = "ab" }, .{ .id = 2, .title = "c" } };
+    const b = [_]Tab{ .{ .id = 1, .title = "a" }, .{ .id = 2, .title = "bc" } };
     try std.testing.expect(signature(&a, 1, false) != signature(&b, 1, false));
     try std.testing.expect(signature(&a, 1, false) != signature(&a, 2, false));
     try std.testing.expect(signature(&a, 1, false) != signature(&a, 1, true));

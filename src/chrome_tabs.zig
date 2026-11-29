@@ -7,6 +7,7 @@ const title_tabs = @import("ui").widgets.title_tabs;
 // The model, geometry, hit testing and hashing live in the shared toolkit
 // with its painter (`ui/widgets/title_tabs*.zig`); apps draw the same strip.
 pub const Tab = title_tabs.Tab;
+pub const Progress = @import("ui").widgets.progress_ring.Progress;
 pub const Strip = title_tabs.Strip;
 pub const Hit = title_tabs.Hit;
 pub const key = title_tabs.key;

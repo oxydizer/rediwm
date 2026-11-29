@@ -8,6 +8,7 @@ const IconId = @import("../layout.zig").IconId;
 const TextStyle = @import("../layout.zig").TextStyle;
 const window_chrome = @import("../window_chrome.zig");
 const button = @import("button.zig");
+const progress_ring = @import("progress_ring.zig");
 const title_tabs = @import("title_tabs.zig");
 const Renderer = paint_mod.Renderer;
 const Rect = button.Rect;
@@ -53,11 +54,13 @@ pub fn paint(r: *Renderer, width: i32, density: f32, strip: Strip, leading: Lead
             .border_color = scaled(theme.global.danger, 2.5),
         });
         if (t.active) r.fillRect(rect.x + 8 * density, band - 2 * density, rect.w - 16 * density, 2 * density, .{ .color = theme.shellPalette().accent });
-        // Tabs carry no icon: the title gets the room. The application's icon
-        // stays on the leading button.
         var left = rect.x + 12 * density;
         var close = g.close(i);
         close.x += rect.x - g.tab(i).x;
+        if (t.progress.state != .hidden and left + 11 * density <= close.x - 3) {
+            progress_ring.paint(r, left + 5.5 * density, rect.y + rect.h / 2, density, t.progress, strip.spinner_phase);
+            left += 16 * density;
+        }
         const size = theme.global.taskbar_title_size * density;
         const color = if (t.active) theme.global.window_fg else theme.global.window_dim;
         if (t.modified) {

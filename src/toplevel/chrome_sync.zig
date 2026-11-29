@@ -185,6 +185,11 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     state.inset_left = insets.left;
     state.inset_right = insets.right;
     state.outline = toplevel.shapePolygon(width, height);
+    if (state.tabs.tabs.len > 0) {
+        const tabs = @import("../chrome_tabs.zig");
+        const strip_geometry = tabs.geometry(state.controlsWidth(width), state.density, state.tabs);
+        if (state.tabs.hasSpinner(strip_geometry)) state.tabs.spinner_phase = @import("ui").widgets.progress_ring.frame(now_ms);
+    }
 
     const title_memo = chrome.TitlebarMemo.capture(width, toplevel.titlePtr(), state);
     const skip_titlebar = if (toplevel.last_titlebar) |prev| prev.eql(title_memo) or toplevel.stretchesTitlebar(prev, title_memo, now_ms) else false;

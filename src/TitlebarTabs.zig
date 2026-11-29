@@ -30,6 +30,7 @@ const Item = struct {
     /// What the strip shows: the title, behind a bullet when modified.
     title: []u8,
     attention: bool,
+    progress: chrome_tabs.Progress = .{},
 };
 
 resource: *Resource,
@@ -57,7 +58,7 @@ pub const Manager = struct {
     strips: wl.list.Head(TitlebarTabs, .link) = undefined,
 
     pub fn init(self: *Manager, server: *Server) !void {
-        self.* = .{ .global = try wl.Global.create(server.wl_server, ManagerResource, 2, *Manager, self, bind) };
+        self.* = .{ .global = try wl.Global.create(server.wl_server, ManagerResource, 3, *Manager, self, bind) };
         self.strips.init();
     }
 
@@ -160,7 +161,7 @@ pub fn fill(self: *const TitlebarTabs, storage: *[window_tabs.max_tabs]chrome_ta
     var current: usize = 0;
     for (self.items.items, 0..) |item, i| {
         const is_selected = item.id == self.selected;
-        storage[i] = .{ .id = item.id, .title = item.title, .active = is_selected, .attention = item.attention };
+        storage[i] = .{ .id = item.id, .title = item.title, .active = is_selected, .attention = item.attention, .progress = item.progress };
         if (is_selected) current = i;
     }
     strip.tabs = storage[0..self.items.items.len];
@@ -232,6 +233,14 @@ fn handleStripRequest(resource: *Resource, request: Resource.Request, self: *Tit
         .set_leading_button => |args| self.pending_leading = args.enabled != 0,
         .set_detachable => |args| self.detachable = args.enabled != 0,
         .commit => self.commit(),
+        .set_tab_progress => |args| {
+            const progress = chrome_tabs.Progress.fromReport(args.state, args.percent) orelse return;
+            for (self.pending.items) |*item| {
+                if (item.id != args.id) continue;
+                item.progress = progress;
+                break;
+            }
+        },
     }
 }
 

@@ -62,6 +62,7 @@ pub const App = struct {
     close_dialog: close_prompt.Prompt = .{},
     strip_in_titlebar: bool = false,
     strip: ui.tab_strip = .{},
+    spinner_phase: u5 = 0,
     menu_open: bool = false,
     menu_x: f64 = 0,
     menu_selected: bool = false,

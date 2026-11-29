@@ -158,8 +158,34 @@ static void color_reply(FT *t, int command, int index, VTermColor color) {
     if (len>0 && (size_t)len<sizeof reply) (void)enqueue(t,reply,(size_t)len);
 }
 
+static int osc_progress(FT *t, VTermStringFragment fragment) {
+    if (fragment.initial) t->progress_len=0;
+    if (fragment.len>sizeof t->progress_input-t->progress_len) {
+        t->progress_len=sizeof t->progress_input;
+        return 1;
+    }
+    if (fragment.len) memcpy(t->progress_input+t->progress_len,fragment.str,fragment.len);
+    t->progress_len+=fragment.len;
+    if (!fragment.final || t->progress_len<3 || t->progress_len==sizeof t->progress_input) return 1;
+
+    const char *s=t->progress_input;
+    if (s[0]!='4' || s[1]!=';' || s[2]<'0' || s[2]>'4') return 1;
+    int state=s[2]-'0', percent=-1;
+    if (t->progress_len>3) {
+        if (s[3]!=';') return 1;
+        for (size_t i=4;i<t->progress_len;i++) {
+            if (s[i]<'0' || s[i]>'9') return 1;
+            percent=(percent<0 ? 0 : percent)*10+s[i]-'0';
+            if (percent>100) percent=100;
+        }
+    }
+    t->progress=(FT_Progress){state, state==0 || state==3 ? -1 : percent};
+    return 1;
+}
+
 static int osc_fallback(int command, VTermStringFragment fragment, void *user) {
     if (command==8) return ft_osc_link(user,fragment);
+    if (command==9) return osc_progress(user,fragment);
     if (command!=4 && (command<10 || command>12)) return 0;
     FT *t=user;
     if (fragment.initial) t->color_query_len=0;
@@ -640,6 +666,9 @@ bool ft_cursor(const FT *t, int *row, int *col, int *shape) {
     return t->cursor_visible && !t->offset;
 }
 const char *ft_title(const FT *t) { return t->title; }
+FT_Progress ft_progress(const FT *t) {
+    return t->eof || t->exited || !t->progress.state ? (FT_Progress){0,-1} : t->progress;
+}
 bool ft_alternate(const FT *t) { return t->alternate; }
 int ft_rows(const FT *t) { return t->rows; }
 int ft_cols(const FT *t) { return t->cols; }
