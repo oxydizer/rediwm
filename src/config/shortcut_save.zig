@@ -9,7 +9,7 @@ extern fn xkb_keysym_get_name(u32, [*]u8, usize) c_int;
 
 pub fn format(a: std.mem.Allocator, bind: keys.Keybind) ![]const u8 {
     var name: [128]u8 = undefined;
-    const n = xkb_keysym_get_name(@intFromEnum(bind.sym), &name, name.len);
+    const n = xkb_keysym_get_name(@backingInt(bind.sym), &name, name.len);
     if (n <= 0) return error.InvalidKeybind;
     return std.fmt.allocPrint(a, "{s}{s}{s}{s}{s}", .{ if (bind.modifiers.logo) "Super+" else "", if (bind.modifiers.ctrl) "Ctrl+" else "", if (bind.modifiers.alt) "Alt+" else "", if (bind.modifiers.shift) "Shift+" else "", name[0..@intCast(n)] });
 }
@@ -176,7 +176,12 @@ test "clearing primary preserves alternate and overflow across reload" {
     cfg.compositor.desktop_mode = .canvas;
 
     const updated = try patchSlot(
-        a, original, &cfg, .close_window, .primary, null,
+        a,
+        original,
+        &cfg,
+        .close_window,
+        .primary,
+        null,
     );
     defer a.free(updated);
 
@@ -195,15 +200,19 @@ test "clearing primary preserves alternate and overflow across reload" {
         stored.alternate,
     );
     try std.testing.expect(!slots.owns(
-        parsed.activeKeybinds(), .close_window,
+        parsed.activeKeybinds(),
+        .close_window,
         keys.pack(primary.modifiers, primary.sym),
     ));
     try std.testing.expect(slots.owns(
-        parsed.activeKeybinds(), .close_window,
+        parsed.activeKeybinds(),
+        .close_window,
         keys.pack(alternate.modifiers, alternate.sym),
     ));
     try std.testing.expect(slots.isOverflow(
-        parsed.activeKeybinds(), .close_window, stored,
+        parsed.activeKeybinds(),
+        .close_window,
+        stored,
         keys.pack(overflow.modifiers, overflow.sym),
     ));
 }
@@ -466,7 +475,10 @@ pub fn saveReset(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Config, mo
     const scratch = arena.allocator();
 
     const original = try std.Io.Dir.cwd().readFileAlloc(
-        io, path, scratch, .limited(1 << 20),
+        io,
+        path,
+        scratch,
+        .limited(1 << 20),
     );
     var old = try loader.parse(scratch, original, path);
     defer old.deinit();
@@ -503,12 +515,19 @@ pub fn saveReset(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Config, mo
     var defaults = try factoryConfig(scratch, mode);
     defer defaults.deinit();
     const changes = try resetChanges(
-        scratch, old.activeKeybinds(), defaults.activeKeybinds(), target,
+        scratch,
+        old.activeKeybinds(),
+        defaults.activeKeybinds(),
+        target,
     );
 
     var result = if (changes.len > 0)
         try patchBindings(
-            scratch, original, old.activeKeybinds(), changes, mode,
+            scratch,
+            original,
+            old.activeKeybinds(),
+            changes,
+            mode,
         )
     else
         original;
@@ -521,7 +540,11 @@ pub fn saveReset(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Config, mo
     for (table.entries.items) |entry| {
         if (!selected(entry.action, target)) continue;
         result = try slots.patch(
-            scratch, result, entry.action, null, mode.tiled(),
+            scratch,
+            result,
+            entry.action,
+            null,
+            mode.tiled(),
         );
         removed_metadata = true;
     }
@@ -619,7 +642,9 @@ fn writeConfig(a: std.mem.Allocator, io: std.Io, path: []const u8, result: []con
     const stat = try std.Io.Dir.cwd().statFile(io, path, .{});
     // A stale file from an interrupted previous write must not block future
     // saves. Exclusive creation still protects against accidental collisions.
-    const nonce = std.crypto.random.int(u64);
+    var nonce_bytes: [8]u8 = undefined;
+    io.random(&nonce_bytes);
+    const nonce = std.mem.readInt(u64, &nonce_bytes, .little);
     const tmp = try std.fmt.allocPrint(a, "{s}.shortcuts-{x}.tmp", .{ path, nonce });
     defer a.free(tmp);
     const file = try std.Io.Dir.cwd().createFile(io, tmp, .{ .exclusive = true, .permissions = stat.permissions });
@@ -659,10 +684,14 @@ test "factory close window slots follow desktop mode defaults" {
         try std.testing.expectEqual(primary_chord, assigned.primary.?);
         try std.testing.expectEqual(alt_chord, assigned.alternate.?);
         try std.testing.expect(slots.owns(
-            cfg.activeKeybinds(), .close_window, primary_chord,
+            cfg.activeKeybinds(),
+            .close_window,
+            primary_chord,
         ));
         try std.testing.expect(slots.owns(
-            cfg.activeKeybinds(), .close_window, alt_chord,
+            cfg.activeKeybinds(),
+            .close_window,
+            alt_chord,
         ));
     }
 }
@@ -674,7 +703,9 @@ test "reset cannot steal Alt+F4 from a custom command in any desktop mode" {
     defer tmp.cleanup();
 
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
 
@@ -716,7 +747,10 @@ test "reset cannot steal Alt+F4 from a custom command in any desktop mode" {
             );
 
             const actual = try std.Io.Dir.cwd().readFileAlloc(
-                io, path, a, .limited(1 << 20),
+                io,
+                path,
+                a,
+                .limited(1 << 20),
             );
             defer a.free(actual);
             try std.testing.expectEqualStrings(original, actual);
@@ -730,7 +764,9 @@ test "custom command editing preserves slots and deletion removes them in both m
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
 
@@ -762,18 +798,23 @@ test "custom command editing preserves slots and deletion removes them in both m
 
     try saveCustomCommand(a, io, &before, "demo", "echo edited");
     const edited_text = try std.Io.Dir.cwd().readFileAlloc(
-        io, path, a, .limited(1 << 20),
+        io,
+        path,
+        a,
+        .limited(1 << 20),
     );
     defer a.free(edited_text);
     var edited = try loader.parse(a, edited_text, path);
     defer edited.deinit();
 
     try std.testing.expectEqualStrings(
-        "echo edited", edited.shortcut_commands.get("demo").?,
+        "echo edited",
+        edited.shortcut_commands.get("demo").?,
     );
     try std.testing.expect(sameBindings(before.keybinds, edited.keybinds));
     try std.testing.expect(sameBindings(
-        before.workspace_keybinds, edited.workspace_keybinds,
+        before.workspace_keybinds,
+        edited.workspace_keybinds,
     ));
     try std.testing.expect(edited.shortcut_slots.get(target).?.eql(
         before.shortcut_slots.get(target).?,
@@ -784,7 +825,10 @@ test "custom command editing preserves slots and deletion removes them in both m
 
     try saveCustomCommand(a, io, &edited, "demo", null);
     const deleted_text = try std.Io.Dir.cwd().readFileAlloc(
-        io, path, a, .limited(1 << 20),
+        io,
+        path,
+        a,
+        .limited(1 << 20),
     );
     defer a.free(deleted_text);
     var deleted = try loader.parse(a, deleted_text, path);
@@ -801,7 +845,8 @@ test "custom command editing preserves slots and deletion removes them in both m
     }
 
     try std.testing.expectEqualStrings(
-        "echo keep", deleted.shortcut_commands.get("other").?,
+        "echo keep",
+        deleted.shortcut_commands.get("other").?,
     );
     try std.testing.expect(deleted.shortcut_slots.get(other).?.eql(
         before.shortcut_slots.get(other).?,
@@ -822,7 +867,10 @@ test "custom command editing preserves slots and deletion removes them in both m
     // An unassigned command still owns persistent empty slot metadata.
     try saveCustomCommand(a, io, &deleted, "other", null);
     const final_text = try std.Io.Dir.cwd().readFileAlloc(
-        io, path, a, .limited(1 << 20),
+        io,
+        path,
+        a,
+        .limited(1 << 20),
     );
     defer a.free(final_text);
     var final = try loader.parse(a, final_text, path);
@@ -833,7 +881,8 @@ test "custom command editing preserves slots and deletion removes them in both m
     try std.testing.expect(final.workspace_shortcut_slots.get(other) == null);
     try std.testing.expect(sameBindings(deleted.keybinds, final.keybinds));
     try std.testing.expect(sameBindings(
-        deleted.workspace_keybinds, final.workspace_keybinds,
+        deleted.workspace_keybinds,
+        final.workspace_keybinds,
     ));
 }
 
@@ -843,7 +892,9 @@ test "custom command deletion rejects stale slot metadata in either mode" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
 
@@ -883,7 +934,10 @@ test "custom command deletion rejects stale slot metadata in either mode" {
             saveCustomCommand(a, io, &before, "demo", null),
         );
         const actual = try std.Io.Dir.cwd().readFileAlloc(
-            io, path, a, .limited(1 << 20),
+            io,
+            path,
+            a,
+            .limited(1 << 20),
         );
         defer a.free(actual);
         try std.testing.expectEqualStrings(changed, actual);
@@ -896,7 +950,9 @@ test "reset rejects added removed or changed slot metadata" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
 
@@ -923,7 +979,11 @@ test "reset rejects added removed or changed slot metadata" {
 
         for (replacements) |replacement| {
             const changed = try slots.patch(
-                a, original, .close_window, replacement, mode.tiled(),
+                a,
+                original,
+                .close_window,
+                replacement,
+                mode.tiled(),
             );
             defer a.free(changed);
 
@@ -938,7 +998,10 @@ test "reset rejects added removed or changed slot metadata" {
                     saveReset(a, io, &before, mode, target),
                 );
                 const actual = try std.Io.Dir.cwd().readFileAlloc(
-                    io, path, a, .limited(1 << 20),
+                    io,
+                    path,
+                    a,
+                    .limited(1 << 20),
                 );
                 defer a.free(actual);
                 try std.testing.expectEqualStrings(changed, actual);
@@ -946,7 +1009,11 @@ test "reset rejects added removed or changed slot metadata" {
         }
 
         const absent = try slots.patch(
-            a, original, .close_window, null, mode.tiled(),
+            a,
+            original,
+            .close_window,
+            null,
+            mode.tiled(),
         );
         defer a.free(absent);
         var snapshot = try loader.parse(a, absent, path);
@@ -963,7 +1030,10 @@ test "reset rejects added removed or changed slot metadata" {
                 saveReset(a, io, &snapshot, mode, target),
             );
             const actual = try std.Io.Dir.cwd().readFileAlloc(
-                io, path, a, .limited(1 << 20),
+                io,
+                path,
+                a,
+                .limited(1 << 20),
             );
             defer a.free(actual);
             try std.testing.expectEqualStrings(original, actual);
@@ -977,7 +1047,9 @@ test "workspace reset preserves classic and canvas slot metadata" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
 
@@ -1001,7 +1073,10 @@ test "workspace reset preserves classic and canvas slot metadata" {
             try saveReset(a, io, &before, mode, target);
 
             const saved = try std.Io.Dir.cwd().readFileAlloc(
-                io, path, a, .limited(1 << 20),
+                io,
+                path,
+                a,
+                .limited(1 << 20),
             );
             defer a.free(saved);
             var after = try loader.parse(a, saved, path);
@@ -1017,10 +1092,12 @@ test "workspace reset preserves classic and canvas slot metadata" {
                 ),
             );
             try std.testing.expect(sameBindings(
-                before.keybinds, after.keybinds,
+                before.keybinds,
+                after.keybinds,
             ));
             try std.testing.expect(sameBindings(
-                before.workspace_keybinds, after.workspace_keybinds,
+                before.workspace_keybinds,
+                after.workspace_keybinds,
             ));
 
             var defaults = try factoryConfig(a, mode);
@@ -1051,7 +1128,9 @@ test "reset restores factory slot order without binding changes" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
 
@@ -1068,14 +1147,19 @@ test "reset restores factory slot order without binding changes" {
     var defaults = try factoryConfig(a, .canvas);
     defer defaults.deinit();
     try std.testing.expect(!canReset(
-        before.activeKeybinds(), defaults.activeKeybinds(), .close_window,
+        before.activeKeybinds(),
+        defaults.activeKeybinds(),
+        .close_window,
     ));
     try std.testing.expect(canResetSlots(&before, .close_window));
 
     try saveReset(a, io, &before, .canvas, .close_window);
 
     const saved = try std.Io.Dir.cwd().readFileAlloc(
-        io, path, a, .limited(1 << 20),
+        io,
+        path,
+        a,
+        .limited(1 << 20),
     );
     defer a.free(saved);
     var after = try loader.parse(a, saved, path);
@@ -1086,11 +1170,15 @@ test "reset restores factory slot order without binding changes" {
     try std.testing.expect(sameBindings(before.keybinds, after.keybinds));
     try std.testing.expect(!canResetSlots(&after, .close_window));
     const restored = slots.resolve(
-        after.activeKeybinds(), defaults.activeKeybinds(), .close_window, null,
+        after.activeKeybinds(),
+        defaults.activeKeybinds(),
+        .close_window,
+        null,
     );
     const primary = try keys.parseKeybind("Super+q");
     try std.testing.expectEqual(
-        keys.pack(primary.modifiers, primary.sym), restored.primary.?,
+        keys.pack(primary.modifiers, primary.sym),
+        restored.primary.?,
     );
 }
 
@@ -1100,7 +1188,9 @@ test "individual and global resets preserve custom and inactive mode slots" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
 
@@ -1128,7 +1218,10 @@ test "individual and global resets preserve custom and inactive mode slots" {
     try saveReset(a, io, &before, .canvas, .close_window);
 
     const saved = try std.Io.Dir.cwd().readFileAlloc(
-        io, path, a, .limited(1 << 20),
+        io,
+        path,
+        a,
+        .limited(1 << 20),
     );
     defer a.free(saved);
     var individual = try loader.parse(a, saved, path);
@@ -1151,7 +1244,10 @@ test "individual and global resets preserve custom and inactive mode slots" {
     try saveReset(a, io, &individual, .canvas, null);
 
     const reset = try std.Io.Dir.cwd().readFileAlloc(
-        io, path, a, .limited(1 << 20),
+        io,
+        path,
+        a,
+        .limited(1 << 20),
     );
     defer a.free(reset);
     var after = try loader.parse(a, reset, path);
@@ -1167,14 +1263,17 @@ test "individual and global resets preserve custom and inactive mode slots" {
         before.workspace_shortcut_slots.get(.close_window).?,
     ));
     try std.testing.expect(sameBindings(
-        before.workspace_keybinds, after.workspace_keybinds,
+        before.workspace_keybinds,
+        after.workspace_keybinds,
     ));
     try std.testing.expectEqualStrings(
-        "echo hello", after.shortcut_commands.get("demo").?,
+        "echo hello",
+        after.shortcut_commands.get("demo").?,
     );
     const custom_key = try keys.parseKeybind("Ctrl+F12");
     try std.testing.expect(keys.actionEql(
-        custom, after.lookupKeybind(custom_key.modifiers, custom_key.sym).?,
+        custom,
+        after.lookupKeybind(custom_key.modifiers, custom_key.sym).?,
     ));
 }
 
@@ -1184,7 +1283,9 @@ test "reset conflict leaves bindings and slot metadata untouched" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
 
@@ -1210,7 +1311,10 @@ test "reset conflict leaves bindings and slot metadata untouched" {
             saveReset(a, io, &before, .canvas, target),
         );
         const actual = try std.Io.Dir.cwd().readFileAlloc(
-            io, path, a, .limited(1 << 20),
+            io,
+            path,
+            a,
+            .limited(1 << 20),
         );
         defer a.free(actual);
         try std.testing.expectEqualStrings(original, actual);
@@ -1224,7 +1328,9 @@ test "saveSlot persists independent primary and alternate slots" {
     defer tmp.cleanup();
 
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
 
@@ -1244,7 +1350,10 @@ test "saveSlot persists independent primary and alternate slots" {
     try saveSlot(a, io, &before, .canvas, .close_window, .primary, null, null);
 
     const saved = try std.Io.Dir.cwd().readFileAlloc(
-        io, path, a, .limited(1 << 20),
+        io,
+        path,
+        a,
+        .limited(1 << 20),
     );
     defer a.free(saved);
     var after = try loader.parse(a, saved, path);
@@ -1259,7 +1368,8 @@ test "saveSlot persists independent primary and alternate slots" {
         assigned.alternate,
     );
     try std.testing.expect(slots.owns(
-        after.activeKeybinds(), .close_window,
+        after.activeKeybinds(),
+        .close_window,
         keys.pack(overflow.modifiers, overflow.sym),
     ));
 }
@@ -1289,7 +1399,9 @@ test "saveSlot rejects stale slot metadata without changing the file" {
 
     try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
     var snapshot = try loader.parse(a, original, path);
@@ -1302,7 +1414,10 @@ test "saveSlot rejects stale slot metadata without changing the file" {
     );
 
     const actual = try std.Io.Dir.cwd().readFileAlloc(
-        io, path, a, .limited(1 << 20),
+        io,
+        path,
+        a,
+        .limited(1 << 20),
     );
     defer a.free(actual);
     try std.testing.expectEqualStrings(changed, actual);
@@ -1335,7 +1450,9 @@ test "saveSlot rejects stale custom commands without changing the file" {
 
     try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = original });
     const path = try std.fmt.allocPrint(
-        a, ".zig-cache/tmp/{s}/config.toml", .{tmp.sub_path},
+        a,
+        ".zig-cache/tmp/{s}/config.toml",
+        .{tmp.sub_path},
     );
     defer a.free(path);
     var snapshot = try loader.parse(a, original, path);
@@ -1345,13 +1462,22 @@ test "saveSlot rejects stale custom commands without changing the file" {
     try std.testing.expectError(
         error.ConfigChanged,
         saveSlot(
-            a, io, &snapshot, .canvas,
-            .{ .custom_command = "demo" }, .primary, null, null,
+            a,
+            io,
+            &snapshot,
+            .canvas,
+            .{ .custom_command = "demo" },
+            .primary,
+            null,
+            null,
         ),
     );
 
     const actual = try std.Io.Dir.cwd().readFileAlloc(
-        io, path, a, .limited(1 << 20),
+        io,
+        path,
+        a,
+        .limited(1 << 20),
     );
     defer a.free(actual);
     try std.testing.expectEqualStrings(changed, actual);

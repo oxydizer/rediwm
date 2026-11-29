@@ -26,7 +26,7 @@ pub fn selectPage(cc: *ControlCenter, page: Page) void {
 /// Search and filtered sidebar navigation keep the query and its focus.
 pub fn selectSearchPage(cc: *ControlCenter, page: Page) void {
     if (cc.page == .shortcuts and page != .shortcuts) {
-        cc.shortcuts.autosaveInline(cc);
+        if (!cc.shortcuts.autosaveInline(cc)) return;
     }
     cc.shortcuts.cancel();
     // The service list is only kept live while its page is on screen.
