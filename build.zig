@@ -302,7 +302,7 @@ pub fn build(b: *std.Build) void {
     const session_supervisor = session.session_supervisor;
 
     const zig_tests = tests.addZig(ctx, session);
-    video_build.addTests(ctx, zig_tests.test_step);
+    video_build.addTests(ctx, zig_tests.test_step, video.executable);
     @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
     @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
     @import("build/printing.zig").add(ctx);

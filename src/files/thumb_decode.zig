@@ -53,6 +53,13 @@ pub const Context = struct {
     cache_dir: ?[]const u8 = null,
     /// Shared process I/O, used only by background thumbnail workers.
     io: ?std.Io = null,
+    /// Optional explicit helper path. Production resolves the sibling binary;
+    /// tests inject small scripts to exercise process failure modes.
+    video_executable: ?[]const u8 = null,
+    /// Bound on helper execution time. Kept configurable for fast timeout tests.
+    video_timeout: std.Io.Timeout = .{
+        .duration = .{ .raw = .fromSeconds(20), .clock = .awake },
+    },
 };
 
 /// Whether a filename belongs to a video MIME type.
@@ -111,15 +118,14 @@ fn fromVideo(ctx: Context, path: [:0]const u8) ?Outcome {
     const mem = arena.allocator();
 
     var exe_buf: [platform.exe.max_path]u8 = undefined;
-    const executable = platform.exe.siblingOrName(&exe_buf, "rediwm-video");
+    const executable = ctx.video_executable orelse
+        platform.exe.siblingOrName(&exe_buf, "rediwm-video");
 
     const result = std.process.run(mem, io, .{
         .argv = &.{ executable, "--thumbnail", path },
         .stdout_limit = .limited(max_video_png_bytes),
         .stderr_limit = .limited(16 << 10),
-        .timeout = .{
-            .duration = .{ .raw = .fromSeconds(20), .clock = .awake },
-        },
+        .timeout = ctx.video_timeout,
     }) catch return null;
 
     if (result.term != .exited or result.term.exited != 0) return null;
@@ -146,6 +152,175 @@ fn fromVideo(ctx: Context, path: [:0]const u8) ?Outcome {
         .h = image.h,
         .cacheable = true,
     } };
+}
+
+fn writeTestVideoHelper(
+    dir: std.Io.Dir,
+    script: []const u8,
+) ![:0]u8 {
+    const io = std.testing.io;
+    try dir.writeFile(io, .{
+        .sub_path = "rediwm-video",
+        .data = script,
+    });
+    try dir.setFilePermissions(
+        io,
+        "rediwm-video",
+        .executable_file,
+        .{},
+    );
+    return dir.realPathFileAlloc(io, "rediwm-video", a);
+}
+
+fn testVideoInput(dir: std.Io.Dir) !struct {
+    path: [:0]u8,
+    mtime: i64,
+    bytes: i64,
+} {
+    const io = std.testing.io;
+    try dir.writeFile(io, .{
+        .sub_path = "fixture.mp4",
+        .data = "test video input",
+    });
+    const path = try dir.realPathFileAlloc(io, "fixture.mp4", a);
+    errdefer a.free(path);
+
+    var st: c.struct_stat = undefined;
+    if (c.stat(path.ptr, &st) != 0) return error.StatFailed;
+    return .{
+        .path = path,
+        .mtime = st.st_mtim.tv_sec,
+        .bytes = st.st_size,
+    };
+}
+
+test "video helper output is decoded through the normal thumbnail codec" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const io = std.testing.io;
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "frame.png",
+        .data = "",
+    });
+    const png_path = try tmp.dir.realPathFileAlloc(io, "frame.png", a);
+    defer a.free(png_path);
+    _ = c.unlink(png_path.ptr);
+
+    const source_pixels = [_]u32{0xff336699};
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        tc.tc_png_write(
+            png_path.ptr,
+            &source_pixels,
+            1,
+            1,
+            "file:///fixture.mp4",
+            0,
+            1,
+        ),
+    );
+
+    const script = try std.fmt.allocPrint(
+        a,
+        "#!/bin/sh\nexec cat '{s}'\n",
+        .{png_path},
+    );
+    defer a.free(script);
+    const helper = try writeTestVideoHelper(tmp.dir, script);
+    defer a.free(helper);
+
+    const input = try testVideoInput(tmp.dir);
+    defer a.free(input.path);
+
+    const outcome = generate(.{
+        .io = io,
+        .video_executable = helper,
+    }, input.path, input.mtime, input.bytes, false);
+
+    switch (outcome) {
+        .ok => |decoded| {
+            defer decoded.deinit();
+            try std.testing.expectEqual(@as(i32, 1), decoded.w);
+            try std.testing.expectEqual(@as(i32, 1), decoded.h);
+            try std.testing.expect(decoded.cacheable);
+            try std.testing.expectEqual(@as(u32, 0xff336699), decoded.pixels[0]);
+        },
+        else => return error.ExpectedDecodedThumbnail,
+    }
+}
+
+test "video helper rejects invalid PNG and unsuccessful process exits" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const input = try testVideoInput(tmp.dir);
+    defer a.free(input.path);
+
+    const scripts = [_][]const u8{
+        "#!/bin/sh\nprintf 'not a PNG'\n",
+        "#!/bin/sh\nexit 7\n",
+    };
+
+    for (scripts) |script| {
+        const helper = try writeTestVideoHelper(tmp.dir, script);
+        defer a.free(helper);
+
+        const outcome = generate(.{
+            .io = std.testing.io,
+            .video_executable = helper,
+        }, input.path, input.mtime, input.bytes, false);
+
+        try std.testing.expect(outcome == .failed);
+    }
+}
+
+test "video helper output limit rejects oversized stdout" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const input = try testVideoInput(tmp.dir);
+    defer a.free(input.path);
+
+    const helper = try writeTestVideoHelper(
+        tmp.dir,
+        "#!/bin/sh\nexec head -c 4194305 /dev/zero\n",
+    );
+    defer a.free(helper);
+
+    const outcome = generate(.{
+        .io = std.testing.io,
+        .video_executable = helper,
+    }, input.path, input.mtime, input.bytes, false);
+
+    try std.testing.expect(outcome == .failed);
+}
+
+test "video helper timeout terminates the child process" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const input = try testVideoInput(tmp.dir);
+    defer a.free(input.path);
+
+    const helper = try writeTestVideoHelper(
+        tmp.dir,
+        "#!/bin/sh\nexec sleep 2\n",
+    );
+    defer a.free(helper);
+
+    const outcome = generate(.{
+        .io = std.testing.io,
+        .video_executable = helper,
+        .video_timeout = .{
+            .duration = .{
+                .raw = .fromMilliseconds(50),
+                .clock = .awake,
+            },
+        },
+    }, input.path, input.mtime, input.bytes, false);
+
+    try std.testing.expect(outcome == .failed);
 }
 
 fn fromOriginal(path: [:0]const u8) ?Outcome {

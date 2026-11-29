@@ -60,7 +60,11 @@ pub fn add(ctx: Context) Video {
 }
 
 /// `src/video_tests.zig`, run by `zig build test`.
-pub fn addTests(ctx: Context, test_step: *std.Build.Step) void {
+pub fn addTests(
+    ctx: Context,
+    test_step: *std.Build.Step,
+    video_executable: *std.Build.Step.Compile,
+) void {
     const b = ctx.b;
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/video_tests.zig"),
@@ -82,4 +86,14 @@ pub fn addTests(ctx: Context, test_step: *std.Build.Step) void {
     const run_tests = b.addRunArtifact(tests);
     test_step.dependOn(&run_tests.step);
     b.step("test-video", "Run the video player's unit tests").dependOn(&run_tests.step);
+
+    const thumbnail_integration = b.addSystemCommand(&.{"python3"});
+    thumbnail_integration.addFileArg(b.path("tests/video_thumbnail.py"));
+    thumbnail_integration.addArtifactArg(video_executable);
+    const thumbnail_step = b.step(
+        "test-video-thumbnails",
+        "Test headless video thumbnail extraction and metadata fallbacks",
+    );
+    thumbnail_step.dependOn(&thumbnail_integration.step);
+    test_step.dependOn(&thumbnail_integration.step);
 }
