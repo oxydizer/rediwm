@@ -261,11 +261,28 @@ def run():
                 assert not has("Close Window")
                 click("Window Management")
                 assert has("Close Window")
+                if workspace_mode:
+                    clear_slot("Alt+F4")
+                    clear_slot("Super+q")
+                    click("shortcut_primary", beside="Close Window")
+                    chord("q")
+                    click("Save shortcut")
                 close_y = next(w["box"]["y"] for w in widgets() if w["label"] == "Close Window")
                 click("shortcut_alternate", beside="Super+q")
                 chord("F12")
                 click("Save shortcut")
-                assert has("Super+q") and has("Super+F12")
+                assert has("Super+q") and has("Super+F12"), {
+                    "mode": mode,
+                    "bindings": mode_bindings(),
+                    "config": config_path.read_text(),
+                    "widgets": [
+                        (w["name"], w["label"], w["box"]["y"])
+                        for w in widgets()
+                        if w["name"] in ("shortcut_primary", "shortcut_alternate")
+                        or w["label"] in ("Close Window", "Save shortcut")
+                        or "Could not" in (w["label"] or "")
+                    ],
+                }
                 clear_slot("Super+q")
                 assert has("Super+F12")
                 assert next(w["box"]["y"] for w in widgets() if w["label"] == "Close Window") == close_y
@@ -457,6 +474,148 @@ def run():
             log.close()
 
 
+def run_command_draft_lifecycle():
+    mode = desktop_mode()
+    initial = (
+        f'[compositor]\ndesktop_mode = "{mode}"\n'
+        '[shortcut_commands]\n'
+        'first = "printf first-original"\n'
+        'second = "printf second-original-long"\n'
+    )
+
+    with tempfile.TemporaryDirectory(prefix="rediwm-shortcut-drafts-") as directory:
+        tmp = Path(directory)
+        path = tmp / "rediwm-config.toml"
+        process, log = spawn_compositor(
+            tmp, config_content=initial,
+            env_extra={"DBUS_SESSION_BUS_ADDRESS": ""},
+        )
+        try:
+            with IPCClient(tmp, timeout=15) as ipc:
+                def widgets():
+                    return ipc.get_widget_tree("control_center")["widgets"]
+
+                def commands():
+                    return tomllib.loads(path.read_text())["shortcut_commands"]
+
+                def wait_until(predicate, description):
+                    deadline = time.monotonic() + 6
+                    while time.monotonic() < deadline:
+                        if predicate():
+                            return
+                        time.sleep(.05)
+                    raise AssertionError(description)
+
+                def field(value):
+                    return next(
+                        w for w in widgets()
+                        if w["name"] == "shortcut_command"
+                        and w["text_length"] == len(value)
+                    )
+
+                def focus_field(value):
+                    box = field(value)["box"]
+                    panel = ipc.get_shell_state()["control_center"]["box"]
+                    ipc.click_at(
+                        round(panel["x"] + box["x"] + box["width"] / 2),
+                        round(panel["y"] + box["y"] + box["height"] / 2),
+                    )
+                    time.sleep(.15)
+
+                def replace(value):
+                    ipc.key(29, True)
+                    ipc.key_press("a")
+                    ipc.key(29, False)
+                    ipc.type_text(value)
+
+                def external_change(old, new):
+                    source = path.read_text()
+                    assert old in source
+                    path.write_text(source.replace(old, new))
+                    ipc.reload_config()
+                    time.sleep(.2)
+
+                ipc.open_control_center()
+                time.sleep(.3)
+                sidebar = next(w for w in widgets() if w["name"] == "shortcuts")
+                box = sidebar["box"]
+                panel = ipc.get_shell_state()["control_center"]["box"]
+                ipc.click_at(
+                    round(panel["x"] + box["x"] + box["width"] / 2),
+                    round(panel["y"] + box["y"] + box["height"] / 2),
+                )
+                time.sleep(.2)
+
+                focus_field_search = next(
+                    w for w in widgets() if w["name"] == "shortcut_search"
+                )
+                box = focus_field_search["box"]
+                ipc.click_at(
+                    round(panel["x"] + box["x"] + box["width"] / 2),
+                    round(panel["y"] + box["y"] + box["height"] / 2),
+                )
+                ipc.type_text("printf")
+                time.sleep(.2)
+
+                # Both drafts must survive rebuilding and save independently.
+                blocked = tmp / "rediwm-config.toml.shortcuts.tmp"
+                blocked.write_text("occupied")
+                focus_field("printf first-original")
+                replace("printf first-edited")
+                focus_field("printf second-original-long")
+                replace("printf second-edited")
+                assert path.read_text() == initial
+                blocked.unlink()
+                wait_until(
+                    lambda: commands() == {
+                        "first": "printf first-edited",
+                        "second": "printf second-edited",
+                    },
+                    "multiple command drafts were not saved independently",
+                )
+
+                # An external modification must not be overwritten.
+                focus_field("printf first-edited")
+                replace("printf first-local")
+                external_change(
+                    'first = "printf first-edited"',
+                    'first = "printf first-external"',
+                )
+                wait_until(
+                    lambda: any(w["label"] == "Command changed externally" for w in widgets()),
+                    "external modification conflict not reported",
+                )
+                assert commands()["first"] == "printf first-external"
+
+                # Reverting to the external version resolves the conflict.
+                replace("printf first-external")
+                wait_until(
+                    lambda: not any(
+                        w["label"] == "Command changed externally" for w in widgets()
+                    ),
+                    "conflict did not clear after adopting the external command",
+                )
+                assert commands()["first"] == "printf first-external"
+
+                # External deletion must not silently recreate a dirty draft.
+                focus_field("printf second-edited")
+                replace("printf second-local")
+                external_change(
+                    'second = "printf second-edited"\n',
+                    "",
+                )
+                wait_until(
+                    lambda: any(w["label"] == "Command changed externally" for w in widgets()),
+                    "external deletion conflict not reported",
+                )
+                assert "second" not in commands()
+
+        finally:
+            stop_process(process)
+            log.close()
+    print(f"PASS: {mode} custom command draft lifecycle")
+
+
 def run_reload_callbacks():
     mode = desktop_mode()
     workspace_mode = mode in ("tiling", "scrolling")
@@ -521,7 +680,7 @@ def run_reload_callbacks():
                     reload(config(before))
                     updated = config(after)
                     click("Super+q")
-                    reload_while_held("Clear shortcut", updated)
+                    reload_while_held("Cancel", updated)
                     if case in ("disappeared", "reassigned"):
                         assert path.read_text() == updated, case
                         continue
@@ -529,9 +688,6 @@ def run_reload_callbacks():
                     actual = tomllib.loads(path.read_text())["keybinds"]
                     if workspace_mode:
                         expected, actual = expected["workspace"], actual["workspace"]
-                        expected["Super+q"] = "noop"
-                    else:
-                        expected.pop("Super+q")
                     assert actual == expected, (case, actual, expected)
 
                 reload(config(close + full))
@@ -552,7 +708,7 @@ def run_reload_callbacks():
                     reload(config(close + full + managed) + command)
                     updated = config(close + full + managed) + new_command
                     click("Alt+F12")
-                    reload_while_held("Clear shortcut", updated)
+                    reload_while_held("Cancel", updated)
                     assert path.read_text() == updated
 
                 reload(config(close + full + managed) + command)
@@ -789,6 +945,7 @@ def run_temporary_mode():
 
 if __name__ == "__main__":
     run()
+    run_command_draft_lifecycle()
     run_reload_callbacks()
     run_text_shortcut_priority()
     run_temporary_mode()
