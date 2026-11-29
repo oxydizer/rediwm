@@ -115,6 +115,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
 
 fn releaseButton(self: *App, button: u32) void {
     if (button == 0x110) {
+        if (self.endBookmarkPress()) return;
         const open_index = self.open_on_release;
         if (self.collapse_on_release) |idx| {
             for (self.items.items, 0..) |*it, i| it.selected = i == idx;
@@ -320,6 +321,13 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
     }
     if (button == 0x110) {
         if (self.sidebarHeaderAt(x, y)) |section| {
+            if (section == .places) {
+                const lock = self.bookmarkLockRect();
+                if (lock != null and lock.?.contains(x, y)) {
+                    self.toggleBookmarksLocked();
+                    return true;
+                }
+            }
             const index = @backingInt(section);
             self.sidebar_expanded[index] = !self.sidebar_expanded[index];
             self.clampSidebarScroll();
@@ -332,6 +340,7 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
         return true;
     }
     if (self.placeAt(x, y)) |index| {
+        if (button == 0x110 and self.beginBookmarkPress(index, x, y)) return true;
         self.openPlace(index);
         return true;
     }

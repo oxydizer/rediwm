@@ -12,6 +12,7 @@ const ops = @import("ops.zig");
 const trash = @import("trash.zig");
 const properties = @import("properties.zig");
 const pins = @import("pins.zig");
+const pins_store = @import("pins_store.zig");
 const c = @import("c.zig").api;
 
 pub const Request = union(enum) {
@@ -28,6 +29,7 @@ pub const Request = union(enum) {
     make_directory: struct { path: []const u8 },
     /// What each path is now: folder, file or missing.
     path_kinds: struct { paths: []const []const u8 },
+    bookmarks: pins_store.Params,
     /// The real path of each path, and whether it is a folder.
     canonical: struct { paths: []const []const u8 },
     /// File chooser checks on confirm (`app_chooser.collectChooser`).
@@ -55,6 +57,7 @@ pub fn primaryPath(request: *const Request) ?[]const u8 {
         .toggle_permission => |r| r.path,
         .make_directory => |r| r.path,
         .path_kinds => |r| if (r.paths.len > 0) r.paths[0] else null,
+        .bookmarks => |r| r.file,
         .canonical => |r| if (r.paths.len > 0) r.paths[0] else null,
         .chooser => |r| r.named orelse r.parent,
         .unique_name => |r| r.dir,
@@ -141,6 +144,7 @@ pub const ReplyData = union(enum) {
     properties: anyerror!properties.State,
     mode: anyerror!c.mode_t,
     kinds: []pins.Kind,
+    bookmarks: anyerror!pins_store.Result,
     canonical: []Canonical,
     chooser: ChooserResult,
     unique_name: anyerror![]u8,
@@ -160,6 +164,7 @@ pub const Reply = struct {
         switch (self.data) {
             .properties => |*state| if (state.*) |*s| s.deinit() else |_| {},
             .kinds => |kinds| self.allocator.free(kinds),
+            .bookmarks => |*result| if (result.*) |*value| value.list.deinit(self.allocator) else |_| {},
             .canonical => |entries| {
                 for (entries) |entry| if (entry.path) |path| self.allocator.free(path);
                 self.allocator.free(entries);
@@ -191,6 +196,7 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
         .toggle_permission => |r| .{ .toggle_permission = .{ .path = try a.dupe(u8, r.path), .bit = r.bit } },
         .make_directory => |r| .{ .make_directory = .{ .path = try a.dupe(u8, r.path) } },
         .path_kinds => |r| .{ .path_kinds = .{ .paths = try dupeAll(a, r.paths) } },
+        .bookmarks => |r| .{ .bookmarks = try pins_store.cloneParams(a, r) },
         .canonical => |r| .{ .canonical = .{ .paths = try dupeAll(a, r.paths) } },
         .chooser => |r| .{ .chooser = .{
             .mode = r.mode,
@@ -237,6 +243,7 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
             break :kinds kinds;
         } },
         .canonical => |r| .{ .canonical = canonicalAll(allocator, r.paths) },
+        .bookmarks => |r| .{ .bookmarks = pins_store.run(allocator, io, r) },
         .chooser => |r| .{ .chooser = checkChooser(allocator, r) catch .{ .verdict = .inaccessible } },
         .unique_name => |r| .{ .unique_name = ops.generateUniqueName(allocator, r.dir, r.name) },
         // Never reaches a worker (`answeredByCoordinator`).

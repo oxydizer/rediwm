@@ -34,10 +34,8 @@ pub const Pending = union(enum) {
     folder_tab: struct { path: []u8 },
     /// A pin clicked: browsed, or opened as a file.
     open_pin: struct { path: []u8 },
-    /// The pins' kinds, by path.
-    pin_kinds: struct { paths: [][]u8 },
-    /// Paths dropped on the Places gap `slot`, normalized, in order.
-    pin_drop: struct { slot: usize, paths: [][]u8 },
+    /// True for a bookmark edit, false for a refresh.
+    bookmarks: bool,
     terminal_directory: struct { navigation: u32 },
     /// A drop onto the listing: `[destination, sources..., parents...]` were
     /// canonicalised.
@@ -57,8 +55,6 @@ pub const Pending = union(enum) {
             .place_window => |p| allocator.free(p.path),
             .folder_tab => |p| allocator.free(p.path),
             .open_pin => |p| allocator.free(p.path),
-            .pin_kinds => |p| freeAll(allocator, p.paths),
-            .pin_drop => |p| freeAll(allocator, p.paths),
             .drop => |p| freeAll(allocator, p.paths),
             .chooser => |p| if (p.named) |path| allocator.free(path),
             .conflict_rename => |p| allocator.free(p.dir),
@@ -203,17 +199,7 @@ fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
             _ = self.setPinKind(p.path, kinds[0]);
             self.openPinNow(p.path, kinds[0]);
         },
-        .pin_kinds => |p| {
-            const kinds = reply.data.kinds;
-            if (kinds.len != p.paths.len) return;
-            var changed = false;
-            for (p.paths, kinds) |path, kind| changed = self.setPinKind(path, kind) or changed;
-            if (changed) self.invalidate();
-        },
-        .pin_drop => |p| {
-            const kinds = reply.data.kinds;
-            if (kinds.len == p.paths.len) self.pinDroppedKnown(p.slot, p.paths, kinds);
-        },
+        .bookmarks => |edited| self.applyBookmarks(reply.data.bookmarks, edited),
         .terminal_directory => |p| finishTerminal(self, p.navigation, reply.data.canonical),
         .drop => |p| finishDrop(self, p.paths, p.move, reply.data.canonical),
         .chooser => |p| self.finishChooser(p.named, &reply.data.chooser),
@@ -314,7 +300,7 @@ fn finishTerminal(self: *App, navigation: u32, entries: []io_requests.Canonical)
 /// their canonical forms, in the same order.
 fn finishDrop(self: *App, paths: [][]u8, move: bool, entries: []io_requests.Canonical) void {
     if (entries.len != paths.len or paths.len < 1) return;
-    const destination = entries[0].path orelse
+    const destination = (if (entries[0].is_dir) entries[0].path else null) orelse
         return self.setStatusNotice(tr("The destination folder is unavailable"), true);
     const count = (paths.len - 1) / 2;
     var kept: std.ArrayList([]const u8) = .empty;
@@ -331,14 +317,4 @@ fn finishDrop(self: *App, paths: [][]u8, move: bool, entries: []io_requests.Cano
     }
     if (kept.items.len == 0) return;
     _ = self.executeTransfer(if (move) .move else .copy, kept.items, destination, false);
-}
-
-/// Asks for the kinds of every pin; the sidebar updates when they arrive.
-pub fn requestPinKinds(self: *App) void {
-    if (self.pins.items.items.len == 0) return;
-    var paths = self.allocator.alloc([]const u8, self.pins.items.items.len) catch return;
-    defer self.allocator.free(paths);
-    for (self.pins.items.items, 0..) |pin, i| paths[i] = pin.path;
-    const owned = dupeAll(self.allocator, paths) catch return;
-    _ = send(self, .{ .path_kinds = .{ .paths = paths } }, .{ .pin_kinds = .{ .paths = owned } });
 }

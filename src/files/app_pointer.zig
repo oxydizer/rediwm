@@ -279,6 +279,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     const old_hover = self.hoverKey();
     self.mouse_x = x;
     self.mouse_y = y;
+    self.bookmarkMotion(x, y);
     self.updateToolbarSurface();
     self.updateSidebarSurface();
     self.updateColumnSurface();
@@ -338,6 +339,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
 }
 
 pub fn cancelDrag(self: *App) void {
+    self.cancelBookmarkPress();
     self.audio_bar.drag.end();
     self.terminalCancelPointer();
     self.terminal.resize = null;

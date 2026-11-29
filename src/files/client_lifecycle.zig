@@ -65,7 +65,7 @@ pub fn create(
     self.app.folder_views = setup.folder_views;
     self.app.applyFolderView();
     self.app.service.handle = io_handle;
-    self.app.requestPinKinds();
+    self.app.refreshPins();
     if (launch.chooser) |options| try self.app.configureChooser(options);
     if (launch.selected_file) |path| self.app.selectOnLoad(path);
     self.app.startDevices();
