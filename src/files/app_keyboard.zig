@@ -113,8 +113,15 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     }
 
     if (self.menu != null) {
-        const count = self.menuLabels().len;
-        if (sym == c.XKB_KEY_Escape) self.menu = null else if (sym == c.XKB_KEY_Down) self.menu_selected = (self.menu_selected + 1) % count else if (sym == c.XKB_KEY_Up) self.menu_selected = (self.menu_selected + count - 1) % count else if (sym == c.XKB_KEY_Return) self.runMenu(self.menu_selected);
+        const count = self.validatedMenuCount();
+        if (count == 0) return;
+        switch (sym) {
+            c.XKB_KEY_Escape => self.dismissMenu(),
+            c.XKB_KEY_Down => self.menu_selected = (self.menu_selected + 1) % count,
+            c.XKB_KEY_Up => self.menu_selected = (self.menu_selected + count - 1) % count,
+            c.XKB_KEY_Return => self.runMenu(self.menu_selected),
+            else => {},
+        }
         self.invalidate();
         return;
     }
@@ -350,7 +357,7 @@ pub fn handleLocationKey(self: *App, sym: u32, utf8: []const u8) void {
 
 pub fn activeEditor(self: *App) ?*Editor {
     if (self.dialog) |*dlg| return switch (dlg.kind) {
-        .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .torrent_source, .torrent_destination => &dlg.edit,
+        .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .bookmark_label, .torrent_source, .torrent_destination => &dlg.edit,
         else => null,
     };
     return switch (self.focus) {

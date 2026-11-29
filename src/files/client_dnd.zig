@@ -107,7 +107,7 @@ pub fn dragOver(self: *Client, x: f64, y: f64, entered: bool) void {
     const trash_changed = trash != self.app.trash_drop;
     self.app.setTrashDrop(trash);
     const pin = available and !trash and self.app.dropMotion(x, self.drag_y);
-    if (trash) self.app.setPinDrop(null);
+    if (!pin) self.app.setPinDrop(null);
     const terminal = available and !pin and !trash and self.app.terminalDropAt(x, self.drag_y);
     const folder = available and !pin and !terminal and !trash and self.app.dropDirectoryAt(x, self.drag_y) != null;
     self.app.highlightDrop(x, self.drag_y, folder);
@@ -134,7 +134,7 @@ pub fn dragDropped(self: *Client) void {
     const trash = self.app.takeTrashDrop();
     const slot = self.app.takePinDrop();
     const terminal = !trash and slot == null and self.app.terminalDropAt(self.drag_x, self.drag_y);
-    const directory = if (trash or slot != null or terminal) "" else self.app.dropDirectoryAt(self.drag_x, self.drag_y) orelse {
+    const directory = if (slot) |gap| self.app.pinBefore(gap) orelse "" else if (trash or terminal) "" else self.app.dropDirectoryAt(self.drag_x, self.drag_y) orelse {
         self.discardOffer(offer);
         return;
     };
@@ -194,8 +194,9 @@ pub fn receiveDrop(self: *Client) void {
         // Like clipboard paste, an asynchronous drop must not type into a
         // different editor or a restarted session after focus changes.
         if (receive.revision == self.app.edit_revision and self.app.focus == .terminal) self.app.terminalDropPaths(decoded.paths);
-    } else if (self.drop_slot) |slot| {
-        self.app.pinDropped(slot, decoded.paths);
+    } else if (self.drop_slot != null) {
+        const before = if (receive.directory.len != 0) receive.directory else null;
+        _ = self.app.changeBookmarks(.{ .add = .{ .paths = decoded.paths, .before = before } });
     } else {
         // The service resolves the destination, each source and each
         // source's folder; `app_requests` finishes the drop.

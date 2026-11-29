@@ -23,6 +23,11 @@ pub const PlaceAction = enum {
     empty_trash,
     unpin,
     remove_pin,
+    rename_bookmark,
+    unlock_bookmarks,
+    lock_bookmarks,
+    restore_default_bookmarks,
+    paste_folder,
     properties,
     mount,
     eject,
@@ -34,6 +39,11 @@ pub const PlaceAction = enum {
             .empty_trash => tr("Empty Trash…"),
             .unpin => tr("Unpin"),
             .remove_pin => tr("Remove from Places"),
+            .rename_bookmark => tr("Rename Bookmark…"),
+            .unlock_bookmarks => tr("Unlock Bookmarks"),
+            .lock_bookmarks => tr("Lock Bookmarks"),
+            .restore_default_bookmarks => tr("Restore Default Bookmarks"),
+            .paste_folder => tr("Paste into Folder"),
             .properties => tr("Properties"),
             .mount => tr("Mount"),
             .eject => tr("Eject"),
@@ -42,6 +52,7 @@ pub const PlaceAction = enum {
 };
 pub const FileAction = enum {
     open,
+    run,
     open_with,
     add_application,
     extract,
@@ -61,6 +72,7 @@ pub const FileAction = enum {
     pub fn label(self: FileAction) []const u8 {
         return switch (self) {
             .open => tr("Open"),
+            .run => tr("Run"),
             .open_with => tr("Open With…"),
             .add_application => tr("Add to applications"),
             .extract => tr("Extract"),
@@ -81,6 +93,7 @@ pub const FileAction = enum {
     pub fn icon(self: FileAction) IconId {
         return switch (self) {
             .open => .chevron_right,
+            .run => .play,
             .open_with => .grid,
             .add_application => .plus,
             .extract, .extract_to, .new_folder_from_selection => .folder,
@@ -192,6 +205,7 @@ pub const ToolbarHover = struct {
 };
 
 pub const ViewItem = struct {
+    entry_key: ?@import("sizetree.zig").Key = null,
     directory_key: ?@import("sizetree.zig").Key = null,
     git_status: git.Status = .clean,
     git_lines: ?git.LineCounts = null,
@@ -265,6 +279,7 @@ pub const DialogKind = enum {
     new_branch,
     rename,
     trash_confirm,
+    bookmark_label,
     conflict,
     open_with,
     properties,

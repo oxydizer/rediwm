@@ -11,6 +11,7 @@ const recent = @import("recent.zig");
 const volumes_mod = @import("volumes.zig");
 const header = @import("header.zig");
 const pins_mod = @import("pins.zig");
+const pins_store = @import("pins_store.zig");
 const app_requests = @import("app_requests.zig");
 const places_start = App.places_start;
 const pin_base = App.pin_base;
@@ -67,7 +68,7 @@ pub fn placePinnable(index: usize) bool {
 
 pub fn placeVisible(self: *App, index: usize) bool {
     return switch (self.rowKind(index)) {
-        .builtin => if (index == 2 and !self.recentAvailable()) false else !placePinnable(index) or self.unpinned_places & (@as(u8, 1) << @as(u3, @intCast(index - places_start))) == 0,
+        .builtin => if (index == 2 and !self.recentAvailable()) false else !placePinnable(index) or (!self.pins.versioned and self.unpinned_places & (@as(u8, 1) << @as(u3, @intCast(index - places_start))) == 0),
         .pin => true,
         .device => |k| k < self.device_list.items.len,
     };
@@ -180,6 +181,7 @@ pub fn setPinKind(self: *App, path: []const u8, kind: pins_mod.Kind) bool {
     const pin = &self.pins.items.items[index];
     if (pin.kind == kind) return false;
     pin.kind = kind;
+    if (self.menu == .sidebar and self.menu_place == pin_base + index) self.dismissMenu();
     return true;
 }
 
@@ -261,7 +263,7 @@ pub fn pinBoundary(self: *App, slot: usize) f64 {
 /// off PLACES. Anywhere on the section snaps to the nearest gap, so the
 /// first pin can be dropped without aiming at the strip under Projects.
 pub fn pinSlotAt(self: *App, x: f64, y: f64) ?usize {
-    if (self.dialog != null) return null;
+    if (self.dialog != null or self.menu != null) return null;
     if (x < 0 or x >= @as(f64, @floatFromInt(self.sidebarWidth()))) return null;
     if (y < @as(f64, @floatFromInt(self.contentTop())) or y >= @as(f64, @floatFromInt(self.h - self.sidebarFooter()))) return null;
     if (self.sidebarScrollbar()) |bar| {
@@ -278,17 +280,19 @@ pub fn pinSlotAt(self: *App, x: f64, y: f64) ?usize {
 
 pub fn setPinDrop(self: *App, slot: ?usize) void {
     if (std.meta.eql(self.pin_drop, slot)) return;
+    const card = self.sidebarLayout().cards[0];
+    const translation: f64 = @floatFromInt(card.y + card.header_height - (self.contentTop() - self.sidebar_scroll));
     const area: header.Rect = .{ .x = 0, .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.sidebarWidth()), .h = @floatFromInt(self.h - self.contentTop() - self.sidebarFooter()) };
     for ([_]?usize{ self.pin_drop, slot }) |gap| {
         const at = gap orelse continue;
-        self.damageHighlight(area, .{ .x = 0, .y = self.pinBoundary(at) - 6, .w = area.w, .h = 12 }, null);
+        self.damageHighlight(area, .{ .x = 0, .y = self.pinBoundary(at) + translation - 6, .w = area.w, .h = 12 }, null);
     }
     self.pin_drop = slot;
 }
 
 /// A drag is over the window at (`x`, `y`). True when a drop there pins.
 pub fn dropMotion(self: *App, x: f64, y: f64) bool {
-    const slot = self.pinSlotAt(x, y);
+    const slot = if (!self.bookmarks_locked and self.chooser == null) self.pinSlotAt(x, y) else null;
     self.setPinDrop(slot);
     return slot != null;
 }
@@ -297,6 +301,7 @@ pub fn dropMotion(self: *App, x: f64, y: f64) bool {
 /// on empty space. Archives, dialogs, and file choosers are not targets.
 pub fn dropDirectoryAt(self: *App, x: f64, y: f64) ?[]const u8 {
     if (self.chooser != null or self.dialog != null or self.menu != null or self.history.archive_len > 0) return null;
+    if (self.bookmarkDropAt(x, y)) |index| return self.bookmarkDirectory(index);
     if (x < @as(f64, @floatFromInt(self.sidebarWidth())) or x >= @as(f64, @floatFromInt(self.w - self.scrollbarGutter())) or
         y < @as(f64, @floatFromInt(self.viewTop())) or y >= @as(f64, @floatFromInt(self.contentBottom()))) return null;
     if (self.itemAt(x, y)) |idx| {
@@ -308,6 +313,11 @@ pub fn dropDirectoryAt(self: *App, x: f64, y: f64) ?[]const u8 {
 }
 
 pub fn highlightDrop(self: *App, x: f64, y: f64, accepted: bool) void {
+    const sidebar = if (accepted) self.bookmarkDropAt(x, y) else null;
+    if (sidebar != self.sidebar_drop) {
+        self.sidebar_drop = sidebar;
+        self.invalidate();
+    }
     const idx = if (accepted) self.itemAt(x, y) else null;
     if (self.folder_drop == idx) return;
     const per_row: usize = @intCast(self.columns());
@@ -336,127 +346,162 @@ pub fn takePinDrop(self: *App) ?usize {
     return slot;
 }
 
-pub fn builtinPlacePath(self: *App, path: []const u8) bool {
-    var buf: [4096]u8 = undefined;
-    for (0..self.deviceBase()) |i| {
-        if (self.pinIndex(i) != null or !self.placeVisible(i)) continue;
-        const known = self.placePath(i, &buf) orelse continue;
-        if (std.mem.eql(u8, known, path)) return true;
-    }
-    return false;
+/// A directory bookmark or Home. Trash and Recent have their own semantics.
+pub fn bookmarkDirectory(self: *App, index: usize) ?[]const u8 {
+    return switch (self.rowKind(index)) {
+        .builtin => |i| if (i == 0) self.home_dir else null,
+        .pin => |j| if (self.pins.items.items[j].kind == .dir) self.pins.items.items[j].path else null,
+        .device => null,
+    };
 }
 
-/// Pins what was dropped on gap `slot`, in order; what is already listed
-/// or gone is skipped.
-/// The service looks at the targets first; `pinDroppedKnown` adds them.
+pub fn bookmarkDropAt(self: *App, x: f64, y: f64) ?usize {
+    if (!self.bookmarks_locked) return null;
+    const index = self.placeAt(x, y) orelse return null;
+    return if (self.bookmarkDirectory(index) != null) index else null;
+}
+
+/// Path of the insertion anchor, or null for the gap after the last bookmark.
+pub fn pinBefore(self: *App, slot: usize) ?[]const u8 {
+    return if (slot < self.pins.items.items.len) self.pins.items.items[slot].path else null;
+}
+
+pub fn changeBookmarks(self: *App, change: pins_store.Change) bool {
+    if (change != .load and (self.bookmarks_locked or self.chooser != null)) return false;
+    const file = self.pins_path orelse return false;
+    if (app_requests.waiting(self, .bookmarks)) {
+        if (change != .load) self.setStatusNotice(tr("Busy, try again"), true);
+        return false;
+    }
+    return app_requests.send(self, .{ .bookmarks = .{
+        .file = file,
+        .home = self.home_dir,
+        .config_home = self.environ.getPosix("XDG_CONFIG_HOME"),
+        .hidden = self.unpinned_places,
+        .change = change,
+    } }, .{ .bookmarks = change != .load });
+}
+
 pub fn pinDropped(self: *App, slot: usize, paths: []const []const u8) void {
-    var clean: std.ArrayList([]const u8) = .empty;
-    defer clean.deinit(self.allocator);
-    for (paths) |raw| {
-        const path = pins_mod.normalize(raw) orelse continue;
-        clean.append(self.allocator, path) catch return;
-    }
-    if (clean.items.len == 0) return self.setStatusNotice(tr("Nothing to add to Places"), true);
-    const owned = app_requests.dupeAll(self.allocator, clean.items) catch return;
-    _ = app_requests.send(self, .{ .path_kinds = .{ .paths = clean.items } }, .{ .pin_drop = .{ .slot = slot, .paths = owned } });
-}
-
-/// Pins what was dropped on gap `slot`, in order; what is already listed
-/// or gone is skipped. `kinds` are the targets' kinds, path by path.
-pub fn pinDroppedKnown(self: *App, slot: usize, paths: []const []const u8, kinds: []const pins_mod.Kind) void {
-    self.reloadPins();
-    var at = @min(slot, self.pins.items.items.len);
-    var added: usize = 0;
-    var listed = false;
-    var full = false;
-    var first: []const u8 = "";
-    for (paths, kinds) |path, kind| {
-        if (self.builtinPlacePath(path)) {
-            listed = true;
-            continue;
-        }
-        if (self.pins.insertKnown(self.allocator, at, path, kind)) {
-            if (added == 0) first = self.pins.items.items[at].name();
-            at += 1;
-            added += 1;
-        } else |err| switch (err) {
-            error.Duplicate => listed = true,
-            error.Full => full = true,
-            error.OutOfMemory => break,
-            error.Invalid, error.Missing => {},
-        }
-    }
-    var buf: [200]u8 = undefined;
-    if (added > 0) {
-        self.savePins();
-        self.pinsChanged();
-        self.setStatusNotice(if (added == 1)
-            i18n.fmt(&buf, tr("Added {value} to Places"), .{ .value = first }) catch tr("Added to Places")
-        else
-            i18n.fmt(&buf, tr("Added {value} items to Places"), .{ .value = added }) catch tr("Added to Places"), false);
-    } else {
-        self.setStatusNotice(if (full) tr("Places is full") else if (listed) tr("Already in Places") else tr("Nothing to add to Places"), true);
-    }
-    app_requests.requestPinKinds(self);
+    _ = self.changeBookmarks(.{ .add = .{ .paths = paths, .before = self.pinBefore(slot) } });
 }
 
 pub fn removePin(self: *App, j: usize) void {
     if (j >= self.pins.items.items.len) return;
-    // Another window may have changed the list since: find the pin by path.
-    const path = self.allocator.dupe(u8, self.pins.items.items[j].path) catch return;
-    defer self.allocator.free(path);
-    self.reloadPins();
-    if (self.pins.find(path)) |found| self.pins.remove(self.allocator, found);
-    self.savePins();
-    self.pinsChanged();
+    _ = self.changeBookmarks(.{ .remove = self.pins.items.items[j].path });
 }
 
-pub fn savePins(self: *App) void {
-    const file = self.pins_path orelse return;
-    self.pins.save(self.allocator, self.io, file) catch self.setStatusNotice(tr("Could not save Places"), true);
+pub fn refreshPins(self: *App) void {
+    _ = self.changeBookmarks(.load);
 }
 
-pub fn reloadPins(self: *App) void {
-    const file = self.pins_path orelse return;
-    var fresh = loadPins(self, file);
-    std.mem.swap(pins_mod.List, &self.pins, &fresh);
-    fresh.deinit(self.allocator);
+pub fn syncBookmarkGeneration(self: *App) void {
+    const generation = pins_store.generation();
+    if (self.bookmarks_generation == generation) return;
+    if (self.changeBookmarks(.load)) self.bookmarks_generation = generation;
 }
 
-/// The pins file, with the kinds already known kept; the service is asked
-/// for the rest (`app_requests.requestPinKinds`).
-fn loadPins(self: *App, file: []const u8) pins_mod.List {
-    const fresh = pins_mod.List.loadPaths(self.allocator, self.io, file);
-    for (fresh.items.items) |*pin| {
-        if (self.pins.find(pin.path)) |i| pin.kind = self.pins.items.items[i].kind;
+pub fn applyBookmarks(self: *App, result: anyerror!pins_store.Result, edited: bool) void {
+    const value = result catch |err| {
+        if (edited) self.setStatusNotice(switch (err) {
+            error.Duplicate => tr("Already in Places"),
+            error.Missing, error.Invalid => tr("Bookmark location is unavailable"),
+            error.Full => tr("Places is full"),
+            error.InvalidLabel => tr("Invalid bookmark label"),
+            error.BookmarkChanged => tr("Places changed in another window"),
+            else => tr("Could not save Places"),
+        }, true);
+        if (err == error.BookmarkChanged) self.refreshPins();
+        return;
+    };
+    if (value.generation != pins_store.generation()) {
+        self.refreshPins();
+        return;
     }
-    return fresh;
+    self.bookmarks_generation = value.generation;
+    const old = self.pins.items.items;
+    const updated = value.list.items.items;
+    const rows_changed = changed: {
+        if (self.pins.versioned != value.list.versioned or old.len != updated.len) break :changed true;
+        for (old, updated) |before, after| {
+            if (!std.mem.eql(u8, before.path, after.path)) break :changed true;
+        }
+        break :changed false;
+    };
+    if (!rows_changed) {
+        for (old, updated) |before, after| {
+            if (before.kind != after.kind or before.default_id != after.default_id or
+                !std.mem.eql(u8, before.label orelse "", after.label orelse "")) break;
+        } else return;
+    }
+
+    var fresh: pins_mod.List = .{ .versioned = value.list.versioned };
+    defer fresh.deinit(self.allocator);
+    for (updated, 0..) |pin, index| {
+        fresh.insertStored(self.allocator, index, pin.path, pin.kind, pin.default_id) catch return;
+        if (pin.label) |label| fresh.rename(self.allocator, pin.path, label) catch return;
+    }
+    if (rows_changed) {
+        self.cancelBookmarkPress();
+        self.setPinDrop(null);
+        self.sidebar_drop = null;
+    }
+    std.mem.swap(pins_mod.List, &self.pins, &fresh);
+    if (rows_changed) self.pinsChanged() else self.invalidate();
+    if (value.added != 0) self.setStatusNotice(tr("Added to Places"), false);
 }
 
 /// Rows moved: nothing indexed by one may outlive this.
 pub fn pinsChanged(self: *App) void {
-    if (self.menu == .sidebar) self.menu = null;
+    if (self.menu == .sidebar or self.menu == .device) self.dismissMenu();
     self.nav_hover = .{};
     self.clampSidebarScroll();
     self.invalidate();
 }
 
-/// Picks up pins another window added or removed, and targets that came
-/// or went. Cheap enough for every focus gain.
-pub fn refreshPins(self: *App) void {
-    const file = self.pins_path orelse return;
-    var before = self.pins;
-    defer before.deinit(self.allocator);
-    self.pins = loadPins(self, file);
-    app_requests.requestPinKinds(self);
-    const a = before.items.items;
-    const b = self.pins.items.items;
-    if (a.len == b.len) {
-        for (a, b) |x, y| {
-            if (x.kind != y.kind or !std.mem.eql(u8, x.path, y.path)) break;
-        } else return;
+pub fn toggleBookmarksLocked(self: *App) void {
+    if (self.chooser != null) return;
+    self.cancelBookmarkPress();
+    self.dropLeave();
+    self.bookmarks_locked = !self.bookmarks_locked;
+    self.invalidate();
+}
+
+pub fn beginBookmarkPress(self: *App, index: usize, x: f64, y: f64) bool {
+    if (self.bookmarks_locked or self.chooser != null) return false;
+    const pin = self.pinIndex(index) orelse return false;
+    self.bookmark_press = .{ .pin = pin, .x = x, .y = y };
+    return true;
+}
+
+pub fn bookmarkMotion(self: *App, x: f64, y: f64) void {
+    const press = if (self.bookmark_press) |*value| value else return;
+    if (@abs(x - press.x) >= 6 or @abs(y - press.y) >= 6) press.dragging = true;
+    if (press.dragging) self.setPinDrop(self.pinSlotAt(x, y));
+}
+
+pub fn endBookmarkPress(self: *App) bool {
+    const press = self.bookmark_press orelse return false;
+    self.cancelBookmarkPress();
+    if (press.pin >= self.pins.items.items.len or self.bookmarks_locked) return true;
+    const index = pin_base + press.pin;
+    if (!press.dragging) {
+        if (self.placeAt(self.mouse_x, self.mouse_y) == index) self.openPlace(index);
+        return true;
     }
-    self.pinsChanged();
+    const gap = self.pinSlotAt(self.mouse_x, self.mouse_y) orelse return true;
+    if (gap == press.pin or gap == press.pin + 1) return true;
+    _ = self.changeBookmarks(.{ .move = .{
+        .path = self.pins.items.items[press.pin].path,
+        .before = self.pinBefore(gap),
+    } });
+    return true;
+}
+
+pub fn cancelBookmarkPress(self: *App) void {
+    if (self.bookmark_press == null) return;
+    self.bookmark_press = null;
+    self.setPinDrop(null);
 }
 
 /// What the sidebar and status line call a volume.
@@ -483,14 +528,16 @@ pub fn drainDevices(self: *App) void {
     // Clear first: anything that lands after is a wake for the next loop.
     monitor.clearWake();
     const changed = monitor.take(self.allocator, &self.device_list) catch false;
-    if (changed) {
-        // Row indices moved: nothing indexed by one may outlive this.
-        if (self.menu == .device) self.menu = null;
-        self.nav_hover = .{};
-        self.clampSidebarScroll();
-        self.invalidate();
-    }
+    if (changed) devicesChanged(self);
     while (monitor.nextResult()) |result| self.deviceResult(&result);
+}
+
+pub fn devicesChanged(self: *App) void {
+    // Row indices can move whenever the device list is replaced.
+    if (self.menu == .device) self.dismissMenu();
+    self.nav_hover = .{};
+    self.clampSidebarScroll();
+    self.invalidate();
 }
 
 pub fn startDeviceOp(self: *App, volume: *const volumes_mod.Volume, unmount: bool, open: bool) void {

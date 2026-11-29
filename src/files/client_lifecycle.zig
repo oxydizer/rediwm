@@ -65,7 +65,7 @@ pub fn create(
     self.app.folder_views = setup.folder_views;
     self.app.applyFolderView();
     self.app.service.handle = io_handle;
-    self.app.requestPinKinds();
+    self.app.refreshPins();
     if (launch.chooser) |options| try self.app.configureChooser(options);
     if (launch.selected_file) |path| self.app.selectOnLoad(path);
     self.app.startDevices();
@@ -149,6 +149,7 @@ pub fn step(self: *Client) !void {
     @import("app_torrent_browse.zig").step(&self.app);
     self.app.sync();
     self.app.stepService();
+    self.app.syncBookmarkGeneration();
     self.stepArchiveDrag();
     self.app.stepThumbs();
     client_tabs.sync(self);

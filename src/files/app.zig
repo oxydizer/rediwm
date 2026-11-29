@@ -203,22 +203,31 @@ pub const App = struct {
     search: Editor = .{},
     search_visible: bool = false,
     menu: ?MenuKind = null,
+    menu_run_first: bool = false,
     menu_x: f64 = 0,
     menu_y: f64 = 0,
     menu_selected: usize = 0,
     /// Set when a file menu opens in the Trash: whether Restore applies.
     trash_restorable: bool = false,
     file_menu_actions: [@typeInfo(app_model.FileAction).@"enum".field_names.len]app_model.FileAction = undefined,
+    opened_file_actions: [@typeInfo(app_model.FileAction).@"enum".field_names.len]app_model.FileAction = undefined,
+    opened_file_action_count: ?usize = null,
+    opened_place_actions: [8]app_model.PlaceAction = undefined,
+    opened_place_action_count: ?usize = null,
     file_menu_labels: [12][]const u8 = undefined,
     menu_label_text: [9][]const u8 = undefined,
     column_label_text: [5][]const u8 = undefined,
-    place_menu_labels: [4][]const u8 = undefined,
+    place_menu_labels: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len][]const u8 = undefined,
+    place_menu_actions: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len]app_model.PlaceAction = undefined,
     menu_place: usize = 0,
     unpinned_places: u8 = 0,
-    /// Folders and files the user dropped into PLACES (see pins.zig); they sit
-    /// after Projects. `pins_path` is null without a home.
+    /// Ordered default and custom bookmarks. `pins_path` is null without a home.
     pins: pins_mod.List = .{},
     pins_path: ?[]u8 = null,
+    bookmarks_locked: bool = true,
+    bookmarks_generation: u64 = 0,
+    bookmark_press: ?struct { pin: usize, x: f64, y: f64, dragging: bool = false } = null,
+    sidebar_drop: ?usize = null,
     /// While a drag hovers PLACES: the gap, among the pins, where a drop lands.
     pin_drop: ?usize = null,
     folder_drop: ?usize = null,
@@ -358,6 +367,7 @@ pub const App = struct {
     paste_requested: bool = false,
     clipboard_offer_files: bool = false,
     paste_folder_requested: ?[]u8 = null,
+    paste_bookmark_requested: bool = false,
 
     // Mouse & input
     mouse_x: f64 = 0,
@@ -433,7 +443,6 @@ pub const App = struct {
         self.default_folders_first = @import("app_kit").settings.foldersFirst();
         self.folders_first = self.default_folders_first;
         self.pins_path = pins_mod.statePath(allocator, environ) catch null;
-        if (self.pins_path) |path| self.pins = pins_mod.List.loadPaths(allocator, io, path);
         self.location.anchor = self.location.cursor;
         self.loading_since = nowMs();
         return self;
@@ -602,7 +611,7 @@ pub const App = struct {
             if (self.sidebar_requested != null and self.w >= 500) self.syncSidebarWidth();
             self.clampScroll();
             self.clampSidebarScroll();
-            if (self.menu) |kind| self.openMenu(kind, self.menu_x, self.menu_y);
+            if (self.validatedMenuCount() != 0) self.openMenu(self.menu.?, self.menu_x, self.menu_y);
             self.invalidate();
         }
     }
@@ -721,6 +730,7 @@ pub const App = struct {
     pub const switchBranch = app_dialogs.switchBranch;
     pub const openNewFileDialog = app_dialogs.openNewFileDialog;
     pub const openRenameDialog = app_dialogs.openRenameDialog;
+    pub const openBookmarkRename = app_dialogs.openBookmarkRename;
     pub const openEmptyTrashDialog = app_dialogs.openEmptyTrashDialog;
     pub const openTrashConfirmDialog = app_dialogs.openTrashConfirmDialog;
     pub const openTrashConfirmDialogWithMode = app_dialogs.openTrashConfirmDialogWithMode;
@@ -921,17 +931,23 @@ pub const App = struct {
     pub const highlightDrop = app_places.highlightDrop;
     pub const dropLeave = app_places.dropLeave;
     pub const takePinDrop = app_places.takePinDrop;
-    pub const builtinPlacePath = app_places.builtinPlacePath;
     pub const pinDropped = app_places.pinDropped;
     pub const removePin = app_places.removePin;
-    pub const savePins = app_places.savePins;
-    pub const reloadPins = app_places.reloadPins;
     pub const pinsChanged = app_places.pinsChanged;
     pub const refreshPins = app_places.refreshPins;
-    pub const pinDroppedKnown = app_places.pinDroppedKnown;
+    pub const syncBookmarkGeneration = app_places.syncBookmarkGeneration;
     pub const setPinKind = app_places.setPinKind;
     pub const openPinNow = app_places.openPinNow;
-    pub const requestPinKinds = app_requests.requestPinKinds;
+    pub const bookmarkDirectory = app_places.bookmarkDirectory;
+    pub const bookmarkDropAt = app_places.bookmarkDropAt;
+    pub const pinBefore = app_places.pinBefore;
+    pub const changeBookmarks = app_places.changeBookmarks;
+    pub const applyBookmarks = app_places.applyBookmarks;
+    pub const toggleBookmarksLocked = app_places.toggleBookmarksLocked;
+    pub const beginBookmarkPress = app_places.beginBookmarkPress;
+    pub const bookmarkMotion = app_places.bookmarkMotion;
+    pub const endBookmarkPress = app_places.endBookmarkPress;
+    pub const cancelBookmarkPress = app_places.cancelBookmarkPress;
     pub const deviceLabel = app_places.deviceLabel;
     pub const startDevices = app_places.startDevices;
     pub const startAudio = app_audio.startAudio;
@@ -973,6 +989,7 @@ pub const App = struct {
     pub const sidebarLayout = app_sidebar_paint.sidebarLayout;
     pub const sidebarContentWidth = app_sidebar_paint.sidebarContentWidth;
     pub const sidebarHeaderAt = app_sidebar_paint.sidebarHeaderAt;
+    pub const bookmarkLockRect = app_sidebar_paint.bookmarkLockRect;
     pub const sidebarHeaderBounds = app_sidebar_paint.sidebarHeaderBounds;
     pub const sidebarBodyY = app_sidebar_paint.sidebarBodyY;
     pub const renderPinDrop = app_sidebar_paint.renderPinDrop;
@@ -1022,6 +1039,8 @@ pub const App = struct {
 
     // app_opening.zig
     pub const addApplication = app_opening.addApplication;
+    pub const selectedExecutable = app_opening.selectedExecutable;
+    pub const runSelected = app_opening.runSelected;
     pub const previewSelected = app_opening.previewSelected;
     pub const launchEditor = app_opening.launchEditor;
     pub const launchPreview = app_opening.launchPreview;
@@ -1038,6 +1057,8 @@ pub const App = struct {
     pub const chooseExtractionFolder = app_opening.chooseExtractionFolder;
     pub const extractionFolderReady = app_opening.extractionFolderReady;
     pub const activateItem = app_opening.activateItem;
+    pub const activateDoubleClick = app_opening.activateDoubleClick;
+    pub const canRunAppImage = app_opening.canRunAppImage;
     pub const activateSelected = app_opening.activateSelected;
 
     // app_pointer.zig
@@ -1133,6 +1154,8 @@ pub const App = struct {
     pub const placeActions = app_menu.placeActions;
     pub const menuLabels = app_menu.menuLabels;
     pub const openMenu = app_menu.openMenu;
+    pub const dismissMenu = app_menu.dismissMenu;
+    pub const validatedMenuCount = app_menu.validatedMenuCount;
     pub const menuHit = app_menu.menuHit;
     pub const runMenu = app_menu.runMenu;
     pub const renderMenu = app_menu.renderMenu;

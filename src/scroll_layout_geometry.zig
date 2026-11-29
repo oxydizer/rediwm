@@ -14,7 +14,7 @@ fn coverBox(strip: *const Strip, cover: auto.Cover) Box {
     return if (cover == .fullscreen) strip.fullscreen_box orelse strip.viewport else strip.viewport;
 }
 
-pub fn expelOverflow(strip: *Strip, allocator: Allocator) !void {
+pub fn expelOverflow(strip: *Strip, allocator: Allocator, order: enum { admission, strip_order }) !void {
     const axes = Axes.of(strip.direction);
     var moved = false;
     var c: usize = 0;
@@ -26,15 +26,15 @@ pub fn expelOverflow(strip: *Strip, allocator: Allocator) !void {
             var newest: ?usize = null;
             for (column.cells.items, 0..) |cell, i| if (cell.member.active and cell.member.cover == .none) {
                 needed +|= axes.minCross(cell.member) +| strip.gap;
-                if (newest == null or cell.member.order > column.cells.items[newest.?].member.order) newest = i;
+                if (order == .strip_order or newest == null or cell.member.order > column.cells.items[newest.?].member.order) newest = i;
             };
             if (needed <= strip.crossExtent()) break;
             const cell = column.cells.items[newest.?];
             var lone: Column = .{ .width = column.width };
             errdefer lone.deinit(allocator);
-            try lone.cells.append(allocator, .{ .member = cell.member });
+            if (order == .strip_order) try lone.cells.appendSlice(allocator, column.cells.items[newest.?..]) else try lone.cells.append(allocator, .{ .member = cell.member });
             try strip.columns.insert(allocator, c + 1, lone);
-            _ = strip.columns.items[c].cells.orderedRemove(newest.?);
+            if (order == .strip_order) strip.columns.items[c].cells.shrinkRetainingCapacity(newest.?) else _ = strip.columns.items[c].cells.orderedRemove(newest.?);
             moved = true;
         }
     }

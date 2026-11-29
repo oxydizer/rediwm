@@ -1,8 +1,28 @@
+const std = @import("std");
+
+pub const canvas_layout_presets = [_]struct { key: []const u8, name: []const u8 }{
+    .{ .key = "F1", .name = "home" },
+    .{ .key = "F2", .name = "work" },
+    .{ .key = "F3", .name = "comms" },
+};
+
+fn canvasLayoutBindings() []const u8 {
+    comptime {
+        var lines: []const u8 = "";
+        for (canvas_layout_presets) |preset|
+            lines = lines ++ std.fmt.comptimePrint("\"super+{s}\"          = \"save_layout {s}\"\n", .{ preset.key, preset.name });
+        for (canvas_layout_presets) |preset|
+            lines = lines ++ std.fmt.comptimePrint("\"ctrl+super+{s}\"     = \"restore_layout {s}\"\n", .{ preset.key, preset.name });
+        return lines;
+    }
+}
+
 // Documented default written to $XDG_CONFIG_HOME/rediwm/config.toml on first run.
 pub const source =
     \\# ~/.config/rediwm/config.toml
     \\# Line-based TOML subset: one assignment/array per line, double-quoted strings.
-    \\# No escape decoding, literal/multiline strings, inline tables or dotted keys.
+    \\# Escape decoding applies to shortcut commands. No literal/multiline
+    \\# strings, inline tables or dotted keys.
     \\# See README.md, Configuration, for the supported syntax.
     \\
     \\# ───────────────────────────────────────────────
@@ -389,6 +409,16 @@ pub const source =
     \\# Format: "modifiers+key" = "action [args]"
     \\# Modifiers: super/mod, ctrl, alt, shift
     \\# ───────────────────────────────────────────────
+    \\# Managed shortcuts can persist without a key in [shortcut_commands].
+    \\# [shortcut_commands]
+    \\# editor = "rediwm-editor \"Notes for today.txt\""
+    \\# In [keybinds] or [keybinds.workspace], assign "custom_command editor".
+    \\# Whitespace separates arguments outside quotes. A backslash escapes the
+    \\# next character outside single quotes. An unquoted leading ~ or ~/ uses
+    \\# HOME when set. $NAME and ${NAME} expand outside single quotes, without
+    \\# splitting the result. Unset variables expand to empty.
+    \\# These commands run directly. Use sh -c to request shell syntax.
+    \\# Legacy spawn bindings continue to use shell command lines.
     \\[keybinds]
     \\# Laptop controls (also available while menus or the lock screen are open)
     \\"XF86AudioRaiseVolume" = "volume_up"
@@ -407,6 +437,7 @@ pub const source =
     \\
     \\# Window management
     \\"super+q"           = "close_window"
+    \\"Alt+F4"            = "close_window"
     \\"super+f"           = "toggle_fullscreen"
     \\"super+m"           = "toggle_maximize"
     \\# Canvas <-> last tiled mode; the workspace preset keeps this key too
@@ -462,12 +493,7 @@ pub const source =
     \\"print"             = "screenshot_output"
     \\
     \\# Canvas bookmarks
-    \\"super+F1"          = "save_layout home"
-    \\"super+F2"          = "save_layout work"
-    \\"super+F3"          = "save_layout comms"
-    \\"ctrl+super+F1"     = "restore_layout home"
-    \\"ctrl+super+F2"     = "restore_layout work"
-    \\"ctrl+super+F3"     = "restore_layout comms"
+++ "\n" ++ canvasLayoutBindings() ++
     \\
     \\# Undo last spatial action (move, resize, zoom, pan, or focus)
     \\"super+z"           = "undo"

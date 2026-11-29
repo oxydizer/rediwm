@@ -63,29 +63,46 @@ pub fn insertionTarget(chips: []const ChipSlot, dragged_id: u64, x: f64) ?Insert
 }
 
 /// Move a dragged chip to the slot currently indicated by the pointer.
-/// Persistent entries for hidden windows remain in the order.
 pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
-    const from = Taskbar.chipOrderIndex(bar.chip_order.items, dragged_id) orelse return false;
-    if (bar.chip_order.items.len < 2) return false;
+    const scrolling = @import("../scroll_tiling.zig");
+    const tiling = @import("../auto_tiling.zig");
+    const gpa = @import("../main.zig").gpa;
+    const strip_id: ?u8 = if (Output.fromWlr(bar.wlr_output)) |out|
+        if (scrolling.scrolling(bar.server, out.workspace_id)) out.workspace_id else null
+    else
+        null;
+    const manager = &bar.server.world.workspaces.tiler;
+    const strip = if (strip_id) |id| blk: {
+        if (manager.idle != null) manager.flushNow(bar.server);
+        break :blk &manager.strips[id - 1];
+    } else null;
+    const top = bar.server.findToplevelById(dragged_id) orelse return false;
+    const strip_drag = if (strip) |s| s.contains(tiling.key(top)) else false;
 
     const now_ms = nowMs();
     var slots: std.ArrayList(ChipSlot) = .empty;
-    defer slots.deinit(@import("../main.zig").gpa);
+    defer slots.deinit(gpa);
+    var strip_order: std.ArrayList(u64) = .empty;
+    defer strip_order.deinit(gpa);
     for (bar.chips.items) |chip| {
-        slots.append(@import("../main.zig").gpa, .{
+        const on_strip = if (strip) |s| s.contains(tiling.key(chip.toplevel)) else false;
+        if (on_strip != strip_drag) continue;
+        if (strip_drag) strip_order.append(gpa, chip.toplevel.id) catch return false;
+        slots.append(gpa, .{
             .id = chip.toplevel.id,
             .x = chip.renderX(now_ms),
             .width = chip.width,
         }) catch return false;
     }
 
+    const order = if (strip_drag) strip_order.items else bar.chip_order.items;
+    const from = Taskbar.chipOrderIndex(order, dragged_id) orelse return false;
     const target = insertionTarget(slots.items, dragged_id, x) orelse return false;
-    const neighbor_index = Taskbar.chipOrderIndex(bar.chip_order.items, target.neighbor_id) orelse return false;
+    const neighbor_index = Taskbar.chipOrderIndex(order, target.neighbor_id) orelse return false;
     const insertion_index = neighbor_index + @intFromBool(!target.before);
     const to = if (from < insertion_index) insertion_index - 1 else insertion_index;
-    if (to >= bar.chip_order.items.len or from == to) return false;
-
-    if (!Taskbar.moveChipOrder(bar.chip_order.items, from, to)) return false;
+    if (!Taskbar.moveChipOrder(order, from, to)) return false;
+    if (strip_drag) scrolling.reorderFromTaskbar(bar.server, strip_id.?, order);
     _ = bar.reconcile(now_ms);
     bar.server.scheduleFrames();
     bar.wlr_output.scheduleFrame();
