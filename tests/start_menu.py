@@ -310,8 +310,9 @@ def run_super_tap():
                 ))
 
                 # A physical pointer click invalidates the pending tap.
+                client.move_cursor(800, 400)
+
                 def click():
-                    client.move_cursor(800, 400)
                     client.pointer_button(272, True)
                     client.pointer_button(272, False)
 
