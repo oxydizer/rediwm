@@ -481,6 +481,57 @@ def run():
             assert not client.error, client.error
             print('PASS: permanent deletion removes dedicated storage only')
 
+            # Trash must preserve the entire torrent directory for recovery.
+            trash_dest = tmp/'delete-trash'
+            trash_dest.mkdir()
+            trash_sibling = trash_dest/'keep.txt'
+            trash_sibling.write_bytes(b'keep sibling')
+
+            client.send(op='add', source=str(torrent_path),
+                        destination=str(trash_dest))
+            rows = client.until(lambda r: r if r else None,
+                                'trash deletion fixture')
+            trash_id = rows[0]['id']
+            client.send(op='start', id=trash_id, files=[wanted],
+                        ratio=1, limit=131072)
+            rows = client.until(
+                lambda r: r if r and r[0]['published'] else None,
+                'trash fixture finishes and publishes', 50)
+            trash_storage = Path(rows[0]['destination'])
+            assert trash_storage == trash_dest/'bundle.download'
+            assert (trash_storage/'bundle/wanted.bin').read_bytes() == payload
+
+            trash_marker = trash_storage/'preserve-in-trash.txt'
+            trash_marker.write_bytes(b'recoverable')
+            trash_before = set((tmp/'data/Trash/files').iterdir()) \
+                if (tmp/'data/Trash/files').exists() else set()
+            client.error = ''
+            client.send(op='delete_trash', id=trash_id)
+            client.until(
+                lambda r: not r and
+                not (state/f'{trash_id}.ini').exists(),
+                'trash deletion completed', 30)
+
+            trash_after = set((tmp/'data/Trash/files').iterdir())
+            trashed = trash_after - trash_before
+            assert len(trashed) == 1, trashed
+            trashed_root = next(iter(trashed))
+            trash_info = configparser.ConfigParser(interpolation=None)
+            trash_info.read(
+                tmp/'data/Trash/info'/f'{trashed_root.name}.trashinfo')
+            assert Path(urllib.parse.unquote(
+                trash_info['Trash Info']['Path'])) == trash_storage
+            assert (trashed_root/'bundle/wanted.bin').read_bytes() == payload
+            assert (trashed_root/'preserve-in-trash.txt').read_bytes() == \
+                b'recoverable'
+            assert not trash_storage.exists()
+            assert not (state/f'{trash_id}.resume').exists()
+            assert not (state/f'{trash_id}.delete').exists()
+            assert trash_sibling.read_bytes() == b'keep sibling'
+            assert torrent_path.exists()
+            assert not client.error, client.error
+            print('PASS: trash deletion preserves recoverable torrent directory')
+
             client.close()
             helper.wait(timeout=12)
             print('PASS: inspection, file selection and reselection, real transfer, background lifetime, crash recovery, magnet metadata, seeding, persistence, pause/resume, removal and no-clobber publication')
