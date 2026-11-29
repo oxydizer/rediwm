@@ -369,18 +369,19 @@ def run():
                     with Image.open(screenshot) as image:
                         return all(image.convert("RGB").getpixel((int(box["x"] + 278 + i % 3 * 239),
                             int(box["y"] + 146 + i // 3 * 156))) == colour for i, colour in enumerate(expected))
-                wait_for(correct_icons, "MIME/app/fallback icon pixels differ")
-                # Real GIO opening must honor the same association, including %f
-                # argument handling for spaces and punctuation in the filename.
-                for i, name, app in ((0, "a model #.scad", "openscad"), (2, "c.override", "override")):
-                    marker.unlink(missing_ok=True)
-                    ipc.move_cursor(int(box["x"] + 260 + i * 239), int(box["y"] + 130))
-                    for pressed in (True, False):
-                        ipc.action('pointer_button', {"button": 272, "pressed": pressed})
-                    for pressed in (True, False):
-                        ipc.action('key', {"keycode": 28, "pressed": pressed})
-                    wait_for(lambda: marker.exists(), "associated application was not launched")
-                    assert marker.read_text() == app + '\n' + str(home / name), marker.read_text()
+                if "--properties-only" not in sys.argv:
+                    wait_for(correct_icons, "MIME/app/fallback icon pixels differ")
+                    # Real GIO opening must honor the same association, including %f
+                    # argument handling for spaces and punctuation in the filename.
+                    for i, name, app in ((0, "a model #.scad", "openscad"), (2, "c.override", "override")):
+                        marker.unlink(missing_ok=True)
+                        ipc.move_cursor(int(box["x"] + 260 + i * 239), int(box["y"] + 130))
+                        for pressed in (True, False):
+                            ipc.action('pointer_button', {"button": 272, "pressed": pressed})
+                        for pressed in (True, False):
+                            ipc.action('key', {"keycode": 28, "pressed": pressed})
+                        wait_for(lambda: marker.exists(), "associated application was not launched")
+                        assert marker.read_text() == app + '\n' + str(home / name), marker.read_text()
                 def drag_title(x, y, dx, dy):
                     path = tmp / "dialog-drag.png"
                     path.unlink(missing_ok=True)
@@ -415,10 +416,10 @@ def run():
                     ipc.screenshot(path=preview)
                 # Moving the card must also move its permission hit targets.
                 drag_title(320, 30, 70, 0)
-                click(495, 469)  # Owner Execute.
+                click(495, 502)  # Owner Execute.
                 wait_for(lambda: target.stat().st_mode & 0o777 == 0o740,
                          "Properties did not toggle owner execute")
-                click(495, 469)
+                click(495, 502)
                 wait_for(lambda: target.stat().st_mode & 0o777 == 0o640,
                          "Properties changed unrelated permission bits")
                 click(740, 35)  # Close uses the moved chrome position.
@@ -427,6 +428,7 @@ def run():
                 ipc.action('key', {"keycode": 56, "pressed": True})
                 key(28)
                 ipc.action('key', {"keycode": 56, "pressed": False})
+                time.sleep(.2)  # Wait for the asynchronous Properties reply.
                 key(15)  # Open.
                 key(15)  # Owner Read.
                 key(15)  # Group Read.
@@ -459,10 +461,44 @@ def run():
                 wait_for(lambda: target.stat().st_mode & 0o777 == 0o641,
                          "compact Properties lost its keyboard targets")
                 key(57)
+                wait_for(lambda: target.stat().st_mode & 0o777 == 0o640,
+                         "compact Properties did not clear Others Execute")
                 key(1)
                 ipc.action('set_window_size', {"id": win["id"], "width": 960, "height": 540})
                 time.sleep(.3)
                 box = ipc.get_window_debug(win["id"])["client_box"]
+
+                # The same card opens for both selected files. A mixed bit
+                # enables everywhere, and the next press disables everywhere.
+                second = home / "b.specific"
+                target.chmod(0o1640)
+                second.chmod(0o740)
+                click(260, 130)
+                ipc.action('key', {"keycode": 29, "pressed": True})
+                click(499, 130)
+                ipc.action('key', {"keycode": 29, "pressed": False})
+                ipc.action('key', {"keycode": 56, "pressed": True})
+                key(28)
+                ipc.action('key', {"keycode": 56, "pressed": False})
+                time.sleep(.2)
+                if preview:
+                    group_preview = Path(preview).with_stem(Path(preview).stem + "-multi")
+                    group_preview.unlink(missing_ok=True)
+                    ipc.screenshot(path=str(group_preview))
+                for _ in range(7):  # Owner Execute, with no Open action.
+                    key(15)
+                key(57)
+                wait_for(lambda: (target.stat().st_mode & 0o7777, second.stat().st_mode & 0o7777)
+                                 == (0o1740, 0o740), "mixed Owner Execute did not enable on both files")
+                key(57)
+                wait_for(lambda: (target.stat().st_mode & 0o7777, second.stat().st_mode & 0o7777)
+                                 == (0o1640, 0o640), "checked Owner Execute did not clear on both files")
+                key(1)
+                click(260, 130)
+                target.chmod(0o640)
+                if "--properties-only" in sys.argv:
+                    print("PASS: single- and multi-selection Properties")
+                    return
 
                 # Cancel preserves the association and launches nothing.
                 marker.unlink()

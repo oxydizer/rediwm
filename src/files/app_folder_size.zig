@@ -17,13 +17,20 @@ pub fn getOrInitDirsizePool(self: *App) !*dirsize.Pool {
     return p;
 }
 
-/// A folder's Properties adds up its Size and On disk while it is open; the
+/// Properties adds up the selection's Size and On disk while it is open; the
 /// dialog cancels the walk when it closes (`properties.State.deinit`).
 pub fn startPropertiesSizes(self: *App) void {
     const dlg = if (self.dialog) |*d| d else return;
     const props = if (dlg.properties) |*p| p else return;
-    if (!props.isDirectory() or props.sizes != null) return;
+    if (props.sizes != null or (props.selection.len == 0 and !props.isDirectory())) return;
     const pool = self.getOrInitDirsizePool() catch return;
+    if (props.selection.len != 0) {
+        const paths = self.allocator.alloc([]const u8, props.selection.len) catch return;
+        defer self.allocator.free(paths);
+        for (paths, props.selection) |*path, item| path.* = item.target.path;
+        props.sizes = pool.startSelection(paths) catch null;
+        return;
+    }
     props.sizes = pool.startJobWith(props.path, .{ .allocated = true }) catch null;
 }
 
