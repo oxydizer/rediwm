@@ -23,7 +23,13 @@ pub const Request = union(enum) {
     create_file: struct { dir: []const u8, name: []const u8 },
     rename: struct { target: []const u8, name: []const u8 },
     /// Reads what the Properties dialog shows.
-    properties: struct { path: []const u8 },
+    properties: struct { paths: []const []const u8 },
+    change_permissions: struct {
+        targets: []const properties.PermissionTarget,
+        bit: usize,
+        enabled: ?bool,
+        fd: ?c_int = null,
+    },
     toggle_permission: struct { path: []const u8, bit: u8 },
     /// `mkdir -p`, then whether it is a folder.
     make_directory: struct { path: []const u8 },
@@ -53,7 +59,8 @@ pub fn primaryPath(request: *const Request) ?[]const u8 {
         .create_folder => |r| r.dir,
         .create_file => |r| r.dir,
         .rename => |r| r.target,
-        .properties => |r| r.path,
+        .properties => |r| if (r.paths.len != 0) r.paths[0] else null,
+        .change_permissions => |r| if (r.targets.len != 0) r.targets[0].path else null,
         .toggle_permission => |r| r.path,
         .make_directory => |r| r.path,
         .path_kinds => |r| if (r.paths.len > 0) r.paths[0] else null,
@@ -133,6 +140,9 @@ pub const Owned = struct {
     request: Request,
 
     pub fn deinit(self: *Owned) void {
+        if (self.request == .change_permissions) {
+            if (self.request.change_permissions.fd) |fd| _ = c.close(fd);
+        }
         self.arena.deinit();
     }
 };
@@ -142,6 +152,7 @@ pub const ReplyData = union(enum) {
     done: ?anyerror,
     restore: trash.Summary,
     properties: anyerror!properties.State,
+    permissions: anyerror![]properties.PermissionResult,
     mode: anyerror!c.mode_t,
     kinds: []pins.Kind,
     bookmarks: anyerror!pins_store.Result,
@@ -163,6 +174,7 @@ pub const Reply = struct {
     pub fn destroy(self: *Reply) void {
         switch (self.data) {
             .properties => |*state| if (state.*) |*s| s.deinit() else |_| {},
+            .permissions => |result| if (result) |results| self.allocator.free(results) else |_| {},
             .kinds => |kinds| self.allocator.free(kinds),
             .bookmarks => |*result| if (result.*) |*value| value.list.deinit(self.allocator) else |_| {},
             .canonical => |entries| {
@@ -192,7 +204,14 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
         .create_folder => |r| .{ .create_folder = .{ .dir = try a.dupe(u8, r.dir), .name = try a.dupe(u8, r.name) } },
         .create_file => |r| .{ .create_file = .{ .dir = try a.dupe(u8, r.dir), .name = try a.dupe(u8, r.name) } },
         .rename => |r| .{ .rename = .{ .target = try a.dupe(u8, r.target), .name = try a.dupe(u8, r.name) } },
-        .properties => |r| .{ .properties = .{ .path = try a.dupe(u8, r.path) } },
+        .properties => |r| .{ .properties = .{ .paths = try dupeAll(a, r.paths) } },
+        .change_permissions => |r| change: {
+            const targets = try a.dupe(properties.PermissionTarget, r.targets);
+            for (targets) |*target| target.path = try a.dupeSentinel(u8, target.path, 0);
+            const fd = if (r.fd) |file| c.fcntl(file, c.F_DUPFD_CLOEXEC, @as(c_int, 0)) else null;
+            if (fd) |file| if (file < 0) return error.DuplicateFdFailed;
+            break :change .{ .change_permissions = .{ .targets = targets, .bit = r.bit, .enabled = r.enabled, .fd = fd } };
+        },
         .toggle_permission => |r| .{ .toggle_permission = .{ .path = try a.dupe(u8, r.path), .bit = r.bit } },
         .make_directory => |r| .{ .make_directory = .{ .path = try a.dupe(u8, r.path) } },
         .path_kinds => |r| .{ .path_kinds = .{ .paths = try dupeAll(a, r.paths) } },
@@ -234,7 +253,12 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
         .create_folder => |r| .{ .done = if (ops.createFolder(allocator, r.dir, r.name)) |_| null else |err| err },
         .create_file => |r| .{ .done = if (ops.createFile(allocator, r.dir, r.name)) |_| null else |err| err },
         .rename => |r| .{ .done = if (ops.renameItem(allocator, r.target, r.name)) |_| null else |err| err },
-        .properties => |r| .{ .properties = properties.State.init(allocator, r.path, null) },
+        .properties => |r| .{ .properties = properties.State.initSelection(allocator, r.paths) },
+        .change_permissions => |r| .{ .permissions = changes: {
+            const results = allocator.alloc(properties.PermissionResult, r.targets.len) catch |err| break :changes err;
+            for (r.targets, results) |target, *result| result.* = properties.changePermission(target, r.fd, r.bit, r.enabled);
+            break :changes results;
+        } },
         .toggle_permission => |r| .{ .mode = properties.togglePathPermission(r.path, r.bit) },
         .make_directory => |r| .{ .done = makeDirectory(io, r.path) },
         .path_kinds => |r| .{ .kinds = kinds: {

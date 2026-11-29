@@ -11,6 +11,7 @@ const App = app_mod.App;
 const io_service = @import("io_service.zig");
 const io_requests = @import("io_requests.zig");
 const icons = @import("../icon_cache.zig");
+const properties = @import("properties.zig");
 const tc = @import("c_terminal");
 const app_trash = @import("app_trash.zig");
 const ops = @import("ops.zig");
@@ -24,7 +25,8 @@ pub const Pending = union(enum) {
     rename,
     /// Owned copy of the item's icon, independent of the borrowed cache
     /// raster. The pending request frees this copy when retired.
-    properties: struct { preview: ?icons.Entry },
+    properties: struct { preview: ?icons.Entry, permissions_allowed: bool = true },
+    change_permissions: struct { revision: usize },
     toggle_permission: struct { path: []u8 },
     /// Opening the Trash place created its folder first.
     open_trash: struct { path: []u8, navigation: u32 },
@@ -173,7 +175,8 @@ fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
             self.refresh();
         },
         .create_folder, .create_file, .rename => finishMutation(self, pending.*, reply.data.done),
-        .properties => |p| finishProperties(self, p.preview, &reply.data.properties),
+        .properties => |p| finishProperties(self, p.preview, p.permissions_allowed, &reply.data.properties),
+        .change_permissions => |p| finishPermissions(self, p.revision, reply.data.permissions),
         .toggle_permission => |p| finishToggle(self, p.path, reply.data.mode),
         .open_trash => |p| {
             if (reply.data.done != null) return self.setStatusNotice(tr("Could not open Trash"), true);
@@ -247,11 +250,12 @@ fn finishMutation(self: *App, kind: std.meta.Tag(Pending), result: ?anyerror) vo
     }, true);
 }
 
-fn finishProperties(self: *App, preview: ?icons.Entry, result: *anyerror!@import("properties.zig").State) void {
+fn finishProperties(self: *App, preview: ?icons.Entry, permissions_allowed: bool, result: *anyerror!properties.State) void {
     const state = if (result.*) |*state| state else |_| return self.setStatusNotice(tr("Could not read file properties"), true);
     // The dialog takes the state; the reply must not free it.
     var taken = state.*;
     result.* = error.Taken;
+    taken.permissions_allowed = taken.selection.len == 0 or permissions_allowed;
     // The dialog frees its preview when it closes, so it gets its own copy:
     // the pending request keeps (and frees) the one it was sent with.
     taken.preview = if (preview) |im|
@@ -264,16 +268,59 @@ fn finishProperties(self: *App, preview: ?icons.Entry, result: *anyerror!@import
     self.invalidate();
 }
 
+fn finishPermissions(self: *App, revision: usize, result: anyerror![]properties.PermissionResult) void {
+    const props: ?*properties.State = if (self.edit_revision == revision and self.dialog != null and self.dialog.?.kind == .properties)
+        &self.dialog.?.properties.?
+    else
+        null;
+    if (props) |state| state.permission_pending = false;
+    const results = result catch {
+        const message = tr("Could not change permissions");
+        if (props) |state| state.message = message else self.setStatusNotice(message, true);
+        self.invalidate();
+        return;
+    };
+    var failed: usize = 0;
+    var changed = false;
+    for (results) |item| {
+        failed += @intFromBool(item.failure != null);
+        changed = changed or item.changed;
+    }
+    if (props) |state| {
+        if (state.selection.len == 0) {
+            const item = results[0];
+            if (item.mode) |mode| state.stat.st_mode = mode;
+            state.message = if (item.failure) |err| permissionError(err) else tr("Permissions updated");
+        } else {
+            for (state.selection, results) |*selected, item| selected.mode = item.mode;
+            state.permission_failures = failed;
+        }
+    } else if (failed != 0) {
+        var buf: [160]u8 = undefined;
+        const message = if (results.len == 1)
+            permissionError(results[0].failure.?)
+        else
+            i18n.fmt(&buf, tr("Could not change permissions for {failed} of {total} items"), .{ .failed = failed, .total = results.len }) catch tr("Could not change permissions");
+        self.setStatusNotice(message, true);
+    }
+    if (changed) self.refresh();
+    self.invalidate();
+}
+
+fn permissionError(err: anyerror) []const u8 {
+    return switch (err) {
+        error.NotOwner => tr("Only the owner can change permissions"),
+        error.Symlink => tr("Symbolic link permissions cannot be changed"),
+        error.OpenFailed => tr("Could not open file to change permissions"),
+        error.StatFailed => tr("Could not read file permissions"),
+        error.ChmodFailed => tr("Could not apply permission changes"),
+        else => tr("Could not change permissions"),
+    };
+}
+
 fn finishToggle(self: *App, path: []const u8, result: anyerror!@import("c.zig").api.mode_t) void {
     const mode = result catch |err| {
-        self.setStatusNotice(switch (err) {
-            error.NotOwner => tr("Only the owner can change permissions"),
-            error.Symlink => tr("Symbolic link permissions cannot be changed"),
-            error.OpenFailed => tr("Could not open file to change permissions"),
-            error.StatFailed => tr("Could not read file permissions"),
-            error.ChmodFailed => tr("Could not apply permission changes"),
-            else => tr("Could not change permissions"),
-        }, true);
+        self.setStatusNotice(permissionError(err), true);
         return;
     };
     // Update the visible snapshot in place. Selection and scroll stay intact.

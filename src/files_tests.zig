@@ -52,6 +52,7 @@ test {
     _ = io_coordinator_shutdown_tests;
     _ = io_deletion_tests;
     _ = io_request_tests;
+    _ = @import("files/properties_tests.zig");
     _ = io_job_view_tests;
     _ = io_endpoint_tests;
     _ = io_copy_bench_tests;

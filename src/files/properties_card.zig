@@ -53,11 +53,15 @@ pub fn paintOpen(r: *Renderer, width: f32, s: f32, label: []const u8, focused: b
 
 /// The rule under the identity row, then one label and value per line.
 pub fn paintFields(r: *Renderer, width: f32, s: f32, labels: []const []const u8, values: []const []const u8) void {
+    paintFieldsEnabled(r, width, s, labels, values, labels.len);
+}
+
+pub fn paintFieldsEnabled(r: *Renderer, width: f32, s: f32, labels: []const []const u8, values: []const []const u8, enabled_count: usize) void {
     const t = r.palette orelse theme.global;
     r.fillRect(24, 146 - s, width - 48, 1, .{ .color = theme.global.app_divider });
     for (labels, values, 0..) |label, value, i| {
         const y = fields_y + @as(f32, @floatFromInt(i)) * field_step - s;
-        r.drawText(24, y, 120, 24, .{ .content = label, .font_size = t.font_size, .color = t.fg });
+        r.drawText(24, y, 120, 24, .{ .content = label, .font_size = t.font_size, .color = if (i < enabled_count) t.fg else t.faint });
         r.drawText(162, y, width - 186, 24, .{ .content = value, .font_size = t.font_size, .color = t.fg });
     }
 }

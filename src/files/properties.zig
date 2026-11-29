@@ -1,4 +1,4 @@
-//! A snapshot of one file, owned independently of directory refreshes.
+//! A Properties snapshot owned independently of directory refreshes.
 const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
 const i18n = @import("i18n");
@@ -20,7 +20,28 @@ const formatSize = @import("app.zig").formatSize;
 const Rect = ui.Rect;
 const centeredTextX = @import("ui").paint.centeredTextX;
 
-pub const Action = enum { none, close, open };
+pub const Action = union(enum) { none, close, open, permission: usize };
+pub const PermissionState = enum { off, on, mixed };
+pub const Identity = struct {
+    device: @FieldType(c.struct_stat, "st_dev"),
+    inode: @FieldType(c.struct_stat, "st_ino"),
+
+    fn of(st: c.struct_stat) Identity {
+        return .{ .device = st.st_dev, .inode = st.st_ino };
+    }
+};
+pub const PermissionTarget = struct { path: [:0]const u8, identity: ?Identity };
+pub const Selected = struct { target: PermissionTarget, mode: ?c.mode_t, owned: bool };
+pub const PermissionResult = struct {
+    mode: ?c.mode_t = null,
+    failure: ?anyerror = null,
+    changed: bool = false,
+};
+
+// Dialog cells are row-major, while Unix permission bits are grouped by owner.
+fn permissionIndex(cell: usize) usize {
+    return (cell % 3) * 3 + cell / 3;
+}
 fn contentShift() f32 {
     return @max(0, @as(f32, @floatFromInt((chrome.Metrics{}).titlebarHeight())) - 49);
 }
@@ -58,18 +79,21 @@ pub const Geometry = struct {
 pub const State = struct {
     placement: frame.Placement = .{},
     allocator: std.mem.Allocator,
-    path: [:0]u8,
-    fd: c_int,
-    stat: c.struct_stat,
+    path: [:0]const u8 = "",
+    fd: c_int = -1,
+    stat: c.struct_stat = std.mem.zeroes(c.struct_stat),
     created: ?i64 = null,
-    description: []const u8,
-    owner: []const u8,
-    group: []const u8,
+    description: []const u8 = "",
+    owner: []const u8 = "",
+    group: []const u8 = "",
+    selection: []Selected = &.{},
     preview: ?icons.Entry = null,
     focus: usize = 0, // Close, Open, then the nine permission cells.
     scroll: f32 = 0,
     message: []const u8 = "",
-    changed: bool = false,
+    permission_pending: bool = false,
+    permission_failures: ?usize = null,
+    permissions_allowed: bool = true,
     keyboard_focus: bool = false,
     /// A folder's Size and On disk, added up while the dialog is open
     /// (`dirsize.zig`); a file's come from `stat`.
@@ -125,12 +149,52 @@ pub const State = struct {
             job.unref();
             self.sizes = null;
         }
-        _ = c.close(self.fd);
-        self.allocator.free(self.path);
-        self.allocator.free(self.description);
-        self.allocator.free(self.owner);
-        self.allocator.free(self.group);
+        if (self.selection.len != 0) {
+            for (self.selection) |item| self.allocator.free(item.target.path);
+            self.allocator.free(self.selection);
+        } else {
+            _ = c.close(self.fd);
+            self.allocator.free(self.path);
+            self.allocator.free(self.description);
+            self.allocator.free(self.owner);
+            self.allocator.free(self.group);
+        }
         if (self.preview) |im| self.allocator.free(im.pixels);
+    }
+
+    pub fn initSelection(a: std.mem.Allocator, paths: []const []const u8) !State {
+        io_thread_guard.blocking("properties.State.initSelection");
+        if (paths.len == 1) return init(a, paths[0], null);
+        var selected: std.ArrayList(Selected) = .empty;
+        defer {
+            for (selected.items) |item| a.free(item.target.path);
+            selected.deinit(a);
+        }
+        const uid = c.geteuid();
+        for (paths) |path| {
+            const owned = try a.dupeSentinel(u8, path, 0);
+            errdefer a.free(owned);
+            var st: c.struct_stat = undefined;
+            const readable = c.lstat(owned, &st) == 0;
+            if (!readable and (std.c._errno().* == c.ENOENT or std.c._errno().* == c.ENOTDIR)) {
+                a.free(owned);
+                continue;
+            }
+            try selected.append(a, .{
+                .target = .{ .path = owned, .identity = if (readable) Identity.of(st) else null },
+                .mode = if (readable) st.st_mode else null,
+                .owned = readable and (uid == 0 or uid == st.st_uid),
+            });
+        }
+        return switch (selected.items.len) {
+            0 => error.StatFailed,
+            1 => init(a, selected.items[0].target.path, null),
+            else => .{ .allocator = a, .selection = try selected.toOwnedSlice(a) },
+        };
+    }
+
+    pub fn singleTarget(self: *const State) PermissionTarget {
+        return .{ .path = self.path, .identity = Identity.of(self.stat) };
     }
 
     /// Whether the folder's totals are still being added up.
@@ -157,7 +221,7 @@ pub const State = struct {
 
     /// A file's own sizes, or a folder's as far as they are added up.
     pub fn totals(self: *const State) Totals {
-        if (!self.isDirectory()) return .{
+        if (self.selection.len == 0 and !self.isDirectory()) return .{
             .bytes = @max(0, self.stat.st_size),
             .allocated = @as(i64, @intCast(@max(0, self.stat.st_blocks))) * 512,
             .state = .exact,
@@ -176,26 +240,55 @@ pub const State = struct {
     }
 
     fn editable(self: *const State) bool {
+        if (!self.permissions_allowed) return false;
+        if (self.selection.len != 0) {
+            for (self.selection) |item| {
+                if (item.owned and item.mode != null and item.mode.? & c.S_IFMT != c.S_IFLNK) return true;
+            }
+            return false;
+        }
         return self.stat.st_mode & c.S_IFMT != c.S_IFLNK and (c.geteuid() == 0 or c.geteuid() == self.stat.st_uid);
     }
 
-    fn toggle(self: *State, index: usize) void {
-        if (!self.editable()) return;
-        // Read current bits and operate on the pinned inode even if its name
-        // was replaced while this dialog was open. Preserve special bits.
-        if (c.fstat(self.fd, &self.stat) != 0) {
-            self.message = tr("Could not read permissions");
-            return;
+    const ModeBits = struct { all: c.mode_t, any: c.mode_t };
+
+    fn modeBits(self: *const State) ModeBits {
+        if (self.selection.len == 0) {
+            const bits = self.stat.st_mode & 0o7777;
+            return .{ .all = bits, .any = bits };
         }
-        var buf: [64]u8 = undefined;
-        const pinned = std.fmt.bufPrintSentinel(&buf, "/proc/self/fd/{d}", .{self.fd}, 0) catch unreachable;
-        if (c.chmod(pinned, (self.stat.st_mode & 0o7777) ^ permissionBit(index)) != 0) {
-            self.message = tr("Could not change permissions");
-            return;
+        var bits: ModeBits = .{ .all = 0o7777, .any = 0 };
+        for (self.selection) |item| {
+            const mode = item.mode orelse return .{ .all = 0, .any = 0o7777 };
+            bits.all &= mode;
+            bits.any |= mode & 0o7777;
         }
-        self.changed = true;
-        self.message = tr("Permissions updated");
-        _ = c.fstat(self.fd, &self.stat);
+        return bits;
+    }
+
+    pub fn permissionState(self: *const State, index: usize) PermissionState {
+        return stateOfBit(self.modeBits(), index);
+    }
+
+    fn stateOfBit(bits: ModeBits, index: usize) PermissionState {
+        const bit = permissionBit(index);
+        return if (bits.all & bit != 0) .on else if (bits.any & bit == 0) .off else .mixed;
+    }
+
+    pub fn modeText(self: *const State, buf: *[8]u8) []const u8 {
+        const bits = self.modeBits();
+        for (0..4) |i| {
+            const shift: std.math.Log2Int(c.mode_t) = @intCast((3 - i) * 3);
+            const all = (bits.all >> shift) & 7;
+            const any = (bits.any >> shift) & 7;
+            buf[i] = if (all == any) '0' + @as(u8, @intCast(all)) else '?';
+        }
+        return buf[if (buf[0] == '0') @as(usize, 1) else 0..4];
+    }
+
+    pub fn metadataValues(self: *const State, created_buf: []u8, modified_buf: []u8) [5][]const u8 {
+        if (self.selection.len != 0) return @splat("");
+        return .{ date(self.created, created_buf), date(self.stat.st_mtim.tv_sec, modified_buf), std.fs.path.dirname(self.path) orelse "/", self.owner, self.group };
     }
 
     pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) usize {
@@ -204,7 +297,7 @@ pub const State = struct {
         const py: f32 = @floatCast(y - g.box.y);
         if (contains(g.close, px, py)) return 1;
         if (py < 49 + contentShift() or py >= g.box.h - 8) return 0;
-        if (contains(g.open, px, py)) return 2;
+        if (self.selection.len == 0 and contains(g.open, px, py)) return 2;
         for (0..9) |i| if (contains(g.permission(i), px, py)) return 3 + i;
         return 0;
     }
@@ -218,20 +311,22 @@ pub const State = struct {
     }
 
     fn activate(self: *State) Action {
-        switch (self.focus) {
-            0 => return .close,
-            1 => return .open,
-            else => self.toggle(self.focus - 2),
-        }
-        return .none;
+        return switch (self.focus) {
+            0 => .close,
+            1 => if (self.selection.len == 0) .open else .none,
+            else => if (self.editable() and !self.permission_pending) .{ .permission = permissionIndex(self.focus - 2) } else .none,
+        };
     }
 
     pub fn key(self: *State, sym: u32, shift: bool, w: i32, h: i32) Action {
         if (sym == c.XKB_KEY_Escape) return .close;
         if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
             self.keyboard_focus = true;
-            const count: usize = if (self.editable()) 11 else 2;
-            self.focus = (self.focus + @as(usize, if (shift or sym == c.XKB_KEY_ISO_Left_Tab) count - 1 else 1)) % count;
+            const grouped = self.selection.len != 0;
+            const count: usize = @as(usize, if (grouped) 1 else 2) + @as(usize, if (self.editable()) 9 else 0);
+            const current = self.focus - @intFromBool(grouped and self.focus >= 2);
+            const next = (current + @as(usize, if (shift or sym == c.XKB_KEY_ISO_Left_Tab) count - 1 else 1)) % count;
+            self.focus = next + @intFromBool(grouped and next >= 1);
             if (self.focus == 1) self.scroll = 0 else if (self.focus >= 2) {
                 const g = self.geometry(w, h);
                 const cell = g.permission(self.focus - 2);
@@ -266,14 +361,20 @@ pub const State = struct {
         button.paint(r, g.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .focused = self.keyboard_focus and self.focus == 0, .pointer = if (hover == 1) .hover else .idle });
         r.clip = .{ .x = 12, .y = 49 + contentShift(), .w = g.box.w - 24, .h = g.box.h - 59 - contentShift() };
         const s = g.scroll - contentShift();
-        const preview = self.preview orelse icons.get(cfg, io, if (self.isDirectory()) "folder" else "text-x-generic", @intFromFloat(44 * ui.scaleOf(cr)));
+        const grouped = self.selection.len != 0;
+        const preview = if (grouped) null else self.preview orelse icons.get(cfg, io, if (self.isDirectory()) "folder" else "text-x-generic", @intFromFloat(44 * ui.scaleOf(cr)));
+        var name_buf: [128]u8 = undefined;
+        const name = if (grouped)
+            i18n.fmt(&name_buf, tr("{count} selected items"), .{ .count = self.selection.len }) catch tr("Selected items")
+        else
+            std.fs.path.basename(self.path);
         card.paintIdentity(r, g.box.w, s, .{
             .image = if (preview) |im| .{ .pixels = im.pixels, .width = @intCast(im.size), .height = @intCast(im.size) } else null,
             .glyph = .view_list,
-            .name = std.fs.path.basename(self.path),
+            .name = name,
             .kind = self.description,
         });
-        card.paintOpen(r, g.box.w, s, tr("Open"), self.keyboard_focus and self.focus == 1, hover == 2);
+        if (!grouped) card.paintOpen(r, g.box.w, s, tr("Open"), self.keyboard_focus and self.focus == 1, hover == 2);
         var size_buf: [128]u8 = undefined;
         var disk_buf: [64]u8 = undefined;
         const sum = self.totals();
@@ -281,13 +382,14 @@ pub const State = struct {
         const on_disk = diskText(&disk_buf, sum.allocated, sum.state);
         var created_buf: [64]u8 = undefined;
         var modified_buf: [64]u8 = undefined;
-        const values = [_][]const u8{ size, on_disk, date(self.created, &created_buf), date(self.stat.st_mtim.tv_sec, &modified_buf), std.fs.path.dirname(self.path) orelse "/", self.owner, self.group };
+        const fields = self.metadataValues(&created_buf, &modified_buf);
+        const values = [_][]const u8{ size, on_disk, fields[0], fields[1], fields[2], fields[3], fields[4] };
         const labels = [_][]const u8{ tr("Size"), tr("On disk"), tr("Created"), tr("Modified"), tr("Location"), tr("Owner"), tr("Group") };
-        card.paintFields(r, g.box.w, s, &labels, &values);
+        card.paintFieldsEnabled(r, g.box.w, s, &labels, &values, if (grouped) 2 else labels.len);
         r.fillRect(24, 348 - s, g.box.w - 48, 1, .{ .color = theme.global.app_divider });
         r.drawText(24, 360 - s, 160, 28, .{ .content = tr("Permissions"), .font_size = ui.headingSize(), .weight = 600, .color = palette.fg });
         var mode_buf: [8]u8 = undefined;
-        const mode = std.fmt.bufPrint(&mode_buf, "{o:0>3}", .{self.stat.st_mode & 0o7777}) catch "";
+        const mode = self.modeText(&mode_buf);
         var tint = palette.accent;
         tint[3] *= 0.2;
         r.fillRect(g.box.w - 86, 360 - s, 62, 28, .{ .color = tint, .radius = 8 });
@@ -299,12 +401,38 @@ pub const State = struct {
         for ([_][]const u8{ tr("Read"), tr("Write"), tr("Execute") }, 0..) |label, row| {
             r.drawText(24, 412 + @as(f32, @floatFromInt(row)) * 34 - s, 90, 28, .{ .content = label, .font_size = ui.textSize(), .color = palette.fg });
         }
-        for (0..9) |i| checkbox.paint(r, g.permission(i), "", .{ .checked = self.stat.st_mode & permissionBit(i) != 0, .focused = (self.keyboard_focus and self.focus == i + 2) or hover == i + 3, .disabled = !self.editable() });
-        const message = if (self.message.len > 0) self.message else if (self.stat.st_mode & c.S_IFMT == c.S_IFLNK) tr("Link permissions cannot be changed") else if (!self.editable()) tr("Only the owner can change permissions") else "";
+        const bits = self.modeBits();
+        const can_edit = self.editable();
+        for (0..9) |i| {
+            const state = stateOfBit(bits, permissionIndex(i));
+            checkbox.paint(r, g.permission(i), "", .{
+                .checked = state == .on,
+                .mixed = state == .mixed,
+                .mixed_question = true,
+                .focused = (self.keyboard_focus and self.focus == i + 2) or hover == i + 3,
+                .disabled = !can_edit or self.permission_pending,
+            });
+        }
+        var message_buf: [160]u8 = undefined;
+        const message = self.permissionMessage(&message_buf, can_edit);
         r.drawText(24, 514 - s, g.box.w - 48, 20, .{ .content = message, .font_size = ui.statusSize(), .color = palette.fg });
         const strip = scrollbar.gutter(theme.global.scrollbar_width);
         if (scrollbar.Geometry.compute(.vertical, .{ .x = g.box.w - strip, .y = 54 + contentShift(), .w = strip, .h = g.box.h - 68 - contentShift() }, g.box.h - 58 - contentShift(), 546 - 58, g.scroll)) |bar|
             scrollbar.paint(r, scrollbar.look(bar, .{}, theme.global.scrollbar_width, palette));
+    }
+
+    fn permissionMessage(self: *const State, buf: []u8, can_edit: bool) []const u8 {
+        if (self.permission_pending) return tr("Updating permissions…");
+        if (self.permission_failures) |failed| {
+            if (failed == 0) return tr("Permissions updated");
+            return i18n.fmt(buf, tr("Could not change permissions for {failed} of {total} items"), .{ .failed = failed, .total = self.selection.len }) catch tr("Could not change permissions");
+        }
+        if (self.message.len != 0) return self.message;
+        if (!self.permissions_allowed) return tr("Trash is read-only");
+        if (can_edit) return "";
+        if (self.selection.len != 0) return tr("Permissions cannot be changed for this selection");
+        if (self.stat.st_mode & c.S_IFMT == c.S_IFLNK) return tr("Link permissions cannot be changed");
+        return tr("Only the owner can change permissions");
     }
 };
 
@@ -344,6 +472,53 @@ pub fn permissionBit(index: usize) c.mode_t {
 fn toggledPermissions(mode: c.mode_t, index: usize) !c.mode_t {
     if (index >= 9) return error.InvalidPermission;
     return (mode & 0o7777) ^ permissionBit(index);
+}
+
+/// The service borrows the single dialog's pinned inode or opens a selected
+/// name and verifies that it still names the inode described by the dialog.
+pub fn changePermission(target: PermissionTarget, fd: ?c_int, index: usize, enabled: ?bool) PermissionResult {
+    io_thread_guard.blocking("properties.changePermission");
+    if (index >= 9) return .{ .failure = error.InvalidPermission };
+    const identity = target.identity orelse return .{ .failure = error.StatFailed };
+    const file = fd orelse c.open(target.path, c.O_PATH | c.O_NOFOLLOW | c.O_CLOEXEC);
+    if (file < 0) return .{ .failure = error.OpenFailed };
+    defer if (fd == null) {
+        _ = c.close(file);
+    };
+    var st: c.struct_stat = undefined;
+    if (c.fstat(file, &st) != 0) return .{ .failure = error.StatFailed };
+    if (identity.device != st.st_dev or identity.inode != st.st_ino) return .{ .failure = error.Replaced };
+    if (st.st_mode & c.S_IFMT == c.S_IFLNK) return .{ .mode = st.st_mode, .failure = error.Symlink };
+    const uid = c.geteuid();
+    if (uid != 0 and uid != st.st_uid) return .{ .mode = st.st_mode, .failure = error.NotOwner };
+
+    const bit = permissionBit(index);
+    const previous = st.st_mode & 0o7777;
+    const next = if (enabled) |on| (if (on) previous | bit else previous & ~bit) else previous ^ bit;
+    if (previous == next) return .{ .mode = st.st_mode };
+    // chmod may silently clear setgid for an owner outside the file's group.
+    if (previous & 0o2000 != 0 and uid != 0 and !inEffectiveGroups(st.st_gid))
+        return .{ .mode = st.st_mode, .failure = error.ChmodFailed };
+    var buf: [64]u8 = undefined;
+    const pinned = std.fmt.bufPrintSentinel(&buf, "/proc/self/fd/{d}", .{file}, 0) catch unreachable;
+    if (c.chmod(pinned, next) != 0) return .{ .mode = st.st_mode, .failure = error.ChmodFailed };
+    if (c.fstat(file, &st) != 0) return .{ .changed = true, .failure = error.StatFailed };
+    return .{
+        .mode = st.st_mode,
+        .changed = true,
+        .failure = if (st.st_mode & 0o7777 == next) null else error.ChmodFailed,
+    };
+}
+
+fn inEffectiveGroups(gid: c.gid_t) bool {
+    if (gid == c.getegid()) return true;
+    const count = c.getgroups(0, null);
+    if (count <= 0) return false;
+    const allocator = std.heap.page_allocator;
+    const groups = allocator.alloc(c.gid_t, @intCast(count)) catch return false;
+    defer allocator.free(groups);
+    const read = c.getgroups(count, groups.ptr);
+    return read > 0 and std.mem.indexOfScalar(c.gid_t, groups[0..@intCast(read)], gid) != null;
 }
 
 test "permission characters map to their corresponding Unix mode bits" {

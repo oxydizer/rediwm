@@ -16,6 +16,7 @@ pub const State = struct {
     /// Partly checked (a folder with only some of its files): a dash.
     /// Drawn instead of the check mark; `checked` is ignored then.
     mixed: bool = false,
+    mixed_question: bool = false,
     /// Keyboard focus: a ring on the square.
     focused: bool = false,
     disabled: bool = false,
@@ -36,7 +37,10 @@ pub fn paint(r: *Renderer, box: Rect, label: []const u8, state: State) void {
         .border_color = if (ring) t.controlFocusColor() else if (on) t.accent else t.border_hover,
         .relief = if (state.disabled) .flat else t.checkbox_relief,
     });
-    if (state.mixed) {
+    if (state.mixed and state.mixed_question) {
+        const x = @import("../paint.zig").centeredTextX(box.x, box_size, "?", 14);
+        r.drawText(x, y, box_size, box_size, .{ .content = "?", .font_size = 14, .weight = 700, .color = t.on_accent });
+    } else if (state.mixed) {
         r.fillRect(box.x + 4, y + box_size / 2 - 1, box_size - 8, 2, .{ .color = t.on_accent, .radius = 1 });
     } else if (state.checked) r.drawIcon(box.x, y, box_size, box_size, .{ .id = .checkmark, .color = t.on_accent });
     var left = box.x + box_size + gap;
