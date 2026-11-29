@@ -15,6 +15,7 @@ const log = std.log.scoped(.output);
 /// What the configuration asks of this display. The greeter never splits.
 pub fn wanted(head: *Head) output_split.Split {
     if (head.server.greeter_mode) return output_split.whole();
+    if (head.server.config.screen_layouts.get(std.mem.span(head.wlr_output.name))) |split| return split;
     const config = Output.configured(head.server, head.wlr_output) orelse return output_split.whole();
     // Checked when the configuration loaded.
     return output_split.parse(config.split) catch output_split.whole();
@@ -45,7 +46,7 @@ fn place(head: *Head, split: *const output_split.Split, buffer: *[output_split.m
 
 /// A proxy's mode: its box before the Head's transform.
 fn modeSize(transform: @import("wayland").server.wl.Output.Transform, box: output_split.Box) [2]i32 {
-    const turned = @intFromEnum(transform) & 1 != 0;
+    const turned = @backingInt(transform) & 1 != 0;
     return if (turned) .{ box.height, box.width } else .{ box.width, box.height };
 }
 
@@ -108,16 +109,10 @@ pub fn destroyOutput(head: *Head, output: *Output) void {
     if (proxy) |out| out.destroy();
 }
 
-fn same(a: *const output_split.Split, b: *const output_split.Split) bool {
-    if (a.count != b.count) return false;
-    for (a.slice(), b.slice()) |x, y| if (!std.meta.eql(x, y)) return false;
-    return true;
-}
-
 /// Splits or merges the display when its configuration changed.
 pub fn rebuild(head: *Head) void {
     const split = wanted(head);
-    if (same(&split, &head.split)) return;
+    if (split.eql(&head.split)) return;
     log.info("{s}: {d} monitor(s) now, was {d}", .{ head.wlr_output.name, split.count, head.split.count });
     while (head.outputs.first()) |output| destroyOutput(head, output);
     build(head) catch |err| log.err("{s}: could not rebuild its monitors: {}", .{ head.wlr_output.name, err });

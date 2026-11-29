@@ -23,6 +23,12 @@ pub const Split = struct {
     pub fn slice(self: *const Split) []const Rect {
         return self.rects[0..self.count];
     }
+
+    pub fn eql(self: *const Split, other: *const Split) bool {
+        if (self.count != other.count) return false;
+        for (self.slice(), other.slice()) |a, b| if (!std.meta.eql(a, b)) return false;
+        return true;
+    }
 };
 
 /// A monitor in device pixels of the transformed panel.

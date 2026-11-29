@@ -20,7 +20,8 @@ Use `WLR_RENDER_DRM_DEVICE` to select each GPU on a hybrid system.
 `python3 tests/virtual_monitors.py` splits one headless output 50:50 and checks
 the output list (IPC, and a client sees the monitors, never the panel), a taskbar
 per monitor, fullscreen filling one monitor, per-monitor captures with none of
-the neighbour's pixels, and merging and splitting again at runtime.
+the neighbour's pixels, and merging and switching between percentage splits
+and custom rectangles at runtime.
 `zig build test-virtual-output` tests the proxy outputs themselves against
 wlroots, and `projection_test_split.c` the shared mapping, damage, collection
 and blur clamp of two views on one buffer.

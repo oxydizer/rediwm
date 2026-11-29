@@ -90,10 +90,10 @@ test "outputs fields parse through the rule table" {
     try std.testing.expectEqualStrings("", cfg.outputs[1].split);
 
     inline for (.{
-        "width = 0",        "height = -1",        "refresh_mhz = 1.5", "x = 1.5",
-        "scale = 0.9",      "scale = 3.1",        "scale = \"nan\"",   "scale = auto",
-        "transform = 45",   "transform = \"45\"", "enabled = 1",       "name = DP-1",
-        "unknown_key = 1",  "hdr = true",         "hdr = \"auto\"",    "sdr_white = 79",
+        "width = 0",        "height = -1",                     "refresh_mhz = 1.5", "x = 1.5",
+        "scale = 0.9",      "scale = 3.1",                     "scale = \"nan\"",   "scale = auto",
+        "transform = 45",   "transform = \"45\"",              "enabled = 1",       "name = DP-1",
+        "unknown_key = 1",  "hdr = true",                      "hdr = \"auto\"",    "sdr_white = 79",
         "sdr_white = 1001", "scroll_direction = \"diagonal\"", "split = \"60:30\"", "split = 50",
     }) |line| {
         try std.testing.expectError(error.InvalidConfig, parse(a, "[[outputs]]\n" ++ line ++ "\n", "err"));
@@ -102,6 +102,51 @@ test "outputs fields parse through the rule table" {
     try std.testing.expectEqualStrings("an integer", fieldHint(OutputConfig, output_rules, "x"));
     try std.testing.expectEqualStrings("a number between 0.5 and 2", fieldHint(OutputConfig, output_rules, "gamma"));
     try std.testing.expectEqualStrings("a number between 80 and 1000", fieldHint(OutputConfig, output_rules, "sdr_white"));
+}
+
+test "screens group by connector and index without an outputs table" {
+    const second =
+        \\[[screens]]
+        \\output = "DP-1"
+        \\index = 2
+        \\rect = "50% 25% 50% 75%"
+        \\
+    ;
+    const first =
+        \\[[screens]]
+        \\output = "DP-1"
+        \\index = 1
+        \\rect = "0% 0% 50% 75%"
+        \\
+    ;
+    const a = std.testing.allocator;
+    var cfg = try parse(a, second ++ first, "screens");
+    defer cfg.deinit();
+    try std.testing.expectEqual(@as(usize, 0), cfg.outputs.len);
+    const split = cfg.screen_layouts.get("DP-1").?;
+    try std.testing.expectEqual(@as(usize, 2), split.count);
+    try std.testing.expectEqual(@as(f64, 0), split.rects[0].x);
+    try std.testing.expectEqual(@as(f64, 0.25), split.rects[1].y);
+    try std.testing.expect(cfg.screen_layouts.get("DP-2") == null);
+
+    var reordered = try parse(a, first ++ second, "reordered_screens");
+    defer reordered.deinit();
+    try std.testing.expect(@import("loader_compare.zig").screenLayoutsEql(cfg.screen_layouts, reordered.screen_layouts));
+
+    try std.testing.expectError(error.InvalidConfig, parse(a, first ++ first, "duplicate_screen_index"));
+    try std.testing.expectError(error.InvalidConfig, parse(a, second, "missing_first_screen"));
+    try std.testing.expectError(error.InvalidConfig, parse(a, first, "single_screen"));
+    try std.testing.expectError(error.InvalidConfig, parse(a, first ++
+        \\[[screens]]
+        \\output = "DP-1"
+        \\index = 2
+        \\rect = "25% 0% 75% 75%"
+    , "overlapping_screens"));
+    try std.testing.expectError(error.InvalidConfig, parse(a, first ++
+        \\[[screens]]
+        \\output = "DP-1"
+        \\index = 2
+    , "missing_screen_rect"));
 }
 
 test "output patches validate the HDR white level" {

@@ -37,6 +37,7 @@ const OutputConfig = loader.OutputConfig;
 const NotificationRule = loader.NotificationRule;
 const Config = loader.Config;
 const input_device = @import("input_device.zig");
+const loader_screens = @import("loader_screens.zig");
 
 const ParseState = struct {
     seen_keybinds: bool = false,
@@ -58,6 +59,7 @@ const ParseState = struct {
     have_current_sandbox_allow: bool = false,
     section: Section = .none,
     pointer_records: input_device.Parser = .{},
+    screen_records: loader_screens.Parser = .{},
     target_flags: [anim.Target.count]anim_cfg.TargetFlags = @splat(.{}),
 
     fn apply(state: *ParseState, cfg: *Config, path: []const u8, line_no: usize, key: []const u8, value: []const u8) !void {
@@ -125,6 +127,11 @@ const ParseState = struct {
                     fail(path, line_no, "unknown outputs field '{s}'", .{key});
                     return error.InvalidConfig;
                 }
+            },
+            .screens => state.screen_records.apply(cfg.arena.allocator(), key, value) catch |err| {
+                if (err == error.OutOfMemory) return err;
+                fail(path, line_no, "invalid screens field '{s}': {s}", .{ key, @errorName(err) });
+                return error.InvalidConfig;
             },
             .window_rules => {
                 state.have_current_rule = true;
@@ -215,14 +222,23 @@ const ParseState = struct {
         }
     }
 
+    fn flush(state: *ParseState, cfg: *Config, path: []const u8, line_no: usize) !void {
+        if (state.section == .input_device) try flushInputDevices(&state.pointer_records, cfg, path, line_no);
+        if (state.section == .screens) state.screen_records.flush(cfg.arena.allocator()) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            fail(path, line_no, "invalid screens record: {s}", .{@errorName(err)});
+            return error.InvalidConfig;
+        };
+        try flushArrayTables(cfg, path, line_no, state.section, &state.outputs_list, &state.current_output, &state.have_current_output, &state.rule_list, &state.current_rule, &state.have_current_rule, &state.notif_rule_list, &state.current_notif_rule, &state.have_current_notif_rule, &state.sandbox_allow_list, &state.current_sandbox_allow, &state.have_current_sandbox_allow);
+    }
+
     fn finish(state: *ParseState, cfg: *Config, allocator: Allocator, path: []const u8, line_no: usize) !void {
         // Legacy frame geometry is a fallback; theme numbers take precedence,
         // including a REDIWM_THEME overlay applied after this parse.
         if (!state.seen_frame_radius) cfg.theme.radius_lg = @floatFromInt(cfg.compositor.border_radius);
-        if (state.section == .input_device) try flushInputDevices(&state.pointer_records, cfg, path, line_no);
+        try state.flush(cfg, path, line_no);
         cfg.input_devices = state.pointer_records.records.items;
-
-        try flushArrayTables(cfg, path, line_no, state.section, &state.outputs_list, &state.current_output, &state.have_current_output, &state.rule_list, &state.current_rule, &state.have_current_rule, &state.notif_rule_list, &state.current_notif_rule, &state.have_current_notif_rule, &state.sandbox_allow_list, &state.current_sandbox_allow, &state.have_current_sandbox_allow);
+        cfg.screen_layouts = try state.screen_records.finish(path, line_no);
 
         if (cfg.idle.blank_after_seconds > 0 and cfg.idle.suspend_after_seconds > 0 and cfg.idle.suspend_after_seconds <= cfg.idle.blank_after_seconds) {
             fail(path, line_no, "suspend_after_seconds must be greater than blank_after_seconds", .{});
@@ -312,8 +328,7 @@ pub fn parse(allocator: Allocator, bytes: []const u8, path: []const u8) !Config 
         if (line.len == 0) continue;
 
         if (line[0] == '[') {
-            if (state.section == .input_device) try flushInputDevices(&state.pointer_records, &cfg, path, line_no);
-            try flushArrayTables(&cfg, path, line_no, state.section, &state.outputs_list, &state.current_output, &state.have_current_output, &state.rule_list, &state.current_rule, &state.have_current_rule, &state.notif_rule_list, &state.current_notif_rule, &state.have_current_notif_rule, &state.sandbox_allow_list, &state.current_sandbox_allow, &state.have_current_sandbox_allow);
+            try state.flush(&cfg, path, line_no);
             state.section = parseSection(line) catch |err| {
                 if (err == error.UnknownAnimationTarget) {
                     const close = std.mem.indexOfScalar(u8, line, ']') orelse line.len;
@@ -366,6 +381,7 @@ pub const Section = union(enum) {
     region,
     autostart,
     outputs,
+    screens,
     keybinds,
     workspace_keybinds,
     polkit,
@@ -442,7 +458,7 @@ pub fn flushArrayTables(
 
 pub fn parseSection(line: []const u8) !Section {
     if (std.mem.startsWith(u8, line, "[[")) {
-        inline for (.{ .autostart, .outputs, .window_rules, .notification_rules, .sandbox_allow, .input_device }) |tag| {
+        inline for (.{ .autostart, .outputs, .screens, .window_rules, .notification_rules, .sandbox_allow, .input_device }) |tag| {
             if (std.mem.eql(u8, line, "[[" ++ @tagName(tag) ++ "]]")) return tag;
         }
         return error.InvalidConfig;

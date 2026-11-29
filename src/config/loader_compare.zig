@@ -20,6 +20,16 @@ pub fn outputsLayoutEql(a: []const OutputConfig, b: []const OutputConfig) bool {
     return true;
 }
 
+pub fn screenLayoutsEql(a: @import("loader_screens.zig").Layouts, b: @import("loader_screens.zig").Layouts) bool {
+    if (a.count() != b.count()) return false;
+    var layouts = a.iterator();
+    while (layouts.next()) |layout| {
+        const other = b.getPtr(layout.key_ptr.*) orelse return false;
+        if (!layout.value_ptr.eql(other)) return false;
+    }
+    return true;
+}
+
 pub fn outputsAdaptiveSyncEql(a: []const OutputConfig, b: []const OutputConfig) bool {
     if (a.len != b.len) return false;
     for (a, b) |left, right| {

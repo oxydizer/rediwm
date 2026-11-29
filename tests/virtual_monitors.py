@@ -4,7 +4,7 @@
 One 1280x720 output split 50:50 shows two 640x720 monitors. Checks the output
 list (IPC and what a client sees: the monitors, never the panel), a taskbar on
 each, fullscreen filling exactly one monitor, captures that contain only their
-own monitor's pixels, and merging and splitting again at runtime.
+own monitor's pixels, and merging and changing the split at runtime.
 """
 import json
 import os
@@ -24,6 +24,17 @@ GREEN = 0xFF00C000
 MAGENTA = 0xFFC000C0
 SPLIT = '[compositor]\nxwayland = false\n[[outputs]]\nname = "HEADLESS-1"\nsplit = "50:50"\n'
 WHOLE = '[compositor]\nxwayland = false\n[[outputs]]\nname = "HEADLESS-1"\n'
+CUSTOM = SPLIT + """
+[[screens]]
+output = "HEADLESS-1"
+index = 2
+rect = "50% 25% 50% 75%"
+
+[[screens]]
+output = "HEADLESS-1"
+index = 1
+rect = "0% 12.5% 50% 75%"
+"""
 
 
 def boxes(ipc):
@@ -175,6 +186,23 @@ def run():
                 assert client_outputs(tmp, env) == halves
                 assert {w["id"] for w in ipc.get_windows()} >= {left, right}
                 print("PASS: merging and splitting again at runtime")
+
+                custom = [("HEADLESS-1.1", 0, 90, 640, 540), ("HEADLESS-1.2", 640, 180, 640, 540)]
+                config_path.write_text(CUSTOM)
+                ipc.reload_config()
+                wait_for(lambda: boxes(ipc) == custom or None, "explicit rectangles")
+                assert client_outputs(tmp, env) == custom
+                assert {w["id"] for w in ipc.get_windows()} >= {left, right}
+                path = tmp / "custom-right.png"
+                ipc.screenshot(path=str(path), output="HEADLESS-1.2")
+                with Image.open(path) as image:
+                    assert image.size == (640, 540), image.size
+
+                config_path.write_text(SPLIT)
+                ipc.reload_config()
+                wait_for(lambda: boxes(ipc) == halves or None, "percentage split restored")
+                assert client_outputs(tmp, env) == halves
+                print("PASS: explicit rectangles override the percentage split and can be removed at runtime")
         finally:
             for child in clients:
                 stop_process(child)

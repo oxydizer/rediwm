@@ -1,8 +1,8 @@
 # Plan: virtual monitors (split displays)
 
 Research draft, 2026-11-27. The decisions below were taken the same day.
-Stage 0 is done (findings below); work continues on branch
-`feat/virtual-monitors`. Linux and FreeBSD 15.1
+Stages 0–2 are described below. Work continues on `feat/virtual-displays`
+from `feat/virtual-monitors`. Linux and FreeBSD 15.1
 ([FreeBSD plan](freebsd.md)) are both targets; see FreeBSD below.
 
 ## Goal
@@ -458,18 +458,22 @@ split = "60:40"            # percentage columns; "33:34:33"; "50:50/50:50" a 2×
 
 [[screens]]                # optional, one per virtual monitor
 output = "DP-1"
+index = 1
+rect = "0% 0% 60% 100%"
+
+[[screens]]
+output = "DP-1"
 index = 2                  # reading order, from 1
-rect = "60% 0% 40% 100%"   # x y w h; when given for every screen, replaces `split`
-scale = 1.25               # Stage 3
-layout = "scrolling"       # workspaces first shown here
-taskbar = true
-dock = false
+rect = "60% 0% 40% 100%"   # x y width height, as percentages of the panel
 ```
 
-`split` and `rect` both compile to the same rectangles. On a split display,
-`[[outputs]]` keeps the physical settings (mode, transform, VRR, HDR, night
-light, gamma) and `[[screens]]` the logical ones (scale, scroll direction,
-primary, taskbar, dock, default layout).
+`split` and `rect` both compile to the same rectangles. A custom split can
+stand on its own or override the connector's `split`. It needs at least two
+rectangles with consecutive indices starting at 1. The index sets monitor
+order. Uncovered areas are allowed. `[[outputs]]` keeps the physical settings
+(mode, transform, VRR, HDR, night light, gamma). Later stages add the logical
+settings to `[[screens]]` (scale, scroll direction, primary, taskbar, dock,
+default layout).
 
 Settings → Displays, at first: a "Split" select (None, Halves, Thirds,
 67:33, 2×2) and a draggable divider that sets percentages, shown inside the
@@ -668,8 +672,9 @@ same windows and with an explicit tolerance.
      per-monitor captures at their size, commits on the host's frame clock
      with none failed or missed. The suite also checks `wlr-randr` lists only
      the display. FreeBSD cross-build passes.
-   * **Stage 2 status:** done headless and nested on Linux. Open:
-     `[[screens]]` (free rectangles and per-monitor options), the DRM-only
+   * **Stage 2 status:** done headless and nested on Linux. The config also
+     accepts explicit rectangles through `[[screens]]`.
+     Open: per-monitor options, the DRM-only
      checks (the cursor plane forwarded to the Head, a KMS mode change
      re-deriving the monitors, gamma and night light, VRR and tearing policy),
      and the cost gate for a split display.
