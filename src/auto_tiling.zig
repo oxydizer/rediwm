@@ -235,7 +235,12 @@ pub const Manager = struct {
                 };
                 top.auto_seen = state(top);
             }
-            if (is_scrolling and members.items.len > 0) scrolling.restack(server, id);
+            if (is_scrolling) {
+                if (members.items.len > 0) scrolling.restack(server, id);
+                if (output) |out| if (out.workspace_id == id) if (out.taskbar) |bar| {
+                    if (server.taskbar_hold == 0) bar.notifyToplevelsChanged() else server.taskbar_hold_pending = true;
+                };
+            }
         }
     }
     /// Reinserts windows coming back where they were, then syncs the tree.

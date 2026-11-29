@@ -101,6 +101,14 @@ fn chipOrderLessThan(order: []const u64, a: *Toplevel, b: *Toplevel) bool {
     return a_index < b_index;
 }
 
+// Follow strip columns, then their cells. The stable sort keeps floating chips in order.
+fn stripOrderLessThan(strip: *const @import("../scroll_layout.zig").Strip, a: *Toplevel, b: *Toplevel) bool {
+    const tiling = @import("../auto_tiling.zig");
+    const a_at = strip.locate(tiling.key(a)) orelse return false;
+    const b_at = strip.locate(tiling.key(b)) orelse return true;
+    return if (a_at.column == b_at.column) a_at.cell < b_at.cell else a_at.column < b_at.column;
+}
+
 // Returns whether any chip needs a frame: a new raster, a FLIP, or removal.
 pub fn reconcile(bar: *Taskbar, now_ms: i64) bool {
     var changed = false;
@@ -148,6 +156,12 @@ pub fn reconcile(bar: *Taskbar, now_ms: i64) bool {
             }
         }
         std.mem.sort(*Toplevel, visible.items, bar.chip_order.items, chipOrderLessThan);
+    }
+    if (Output.fromWlr(bar.wlr_output)) |out| {
+        if (@import("../scroll_tiling.zig").scrolling(bar.server, out.workspace_id)) {
+            const strip: *const @import("../scroll_layout.zig").Strip = &bar.server.world.workspaces.tiler.strips[out.workspace_id - 1];
+            std.mem.sort(*Toplevel, visible.items, strip, stripOrderLessThan);
+        }
     }
 
     const layout = bar.calculateLayout(visible.items.len);

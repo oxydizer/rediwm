@@ -207,17 +207,16 @@ fn showColumn(server: *Server, id: u8, key: scroll.Key) bool {
 
 /// Apply the taskbar's order to the strip slots represented by its chips.
 /// Keep the column widths and stack weights attached to their slots.
-pub fn reorderFromTaskbar(server: *Server, id: u8, chips: []const @import("Taskbar.zig").ChipState) void {
+pub fn reorderFromTaskbar(server: *Server, id: u8, order: []const u64) void {
     if (!scrolling(server, id)) return;
     const manager = &server.world.workspaces.tiler;
     if (manager.applying) return;
-    if (manager.idle != null) manager.flushNow(server);
 
     const strip = &manager.strips[id - 1];
     var members: std.ArrayList(scroll.Member) = .empty;
     defer members.deinit(gpa);
-    for (chips) |chip| {
-        const top = chip.toplevel;
+    for (order) |window_id| {
+        const top = server.findToplevelById(window_id) orelse continue;
         if (top.workspace_id != id) continue;
         const member = strip.getMember(tiling.key(top)) orelse continue;
         members.append(gpa, member) catch return;

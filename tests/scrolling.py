@@ -632,12 +632,16 @@ def taskbar_reorder():
             expect_order([a, c, b])
             drag(a, b, 3)
             expect_order([c, b, a])
+            s.chord("Right", shift=True)
+            expect_order([b, c, a])
+            s.chord("z")
+            expect_order([c, b, a])
         except Exception:
             s.dump_log()
             raise
         finally:
             s.stop()
-    print("PASS: dragging taskbar chips reorders the scrolling strip and preserves focus", flush=True)
+    print("PASS: taskbar drags, strip swaps and undo keep chips and windows in sync", flush=True)
 
 
 if __name__ == "__main__":
