@@ -254,7 +254,8 @@ def run():
             assert manifest.is_file(), 'deletion ownership manifest missing'
             ownership = configparser.ConfigParser()
             ownership.read(manifest)
-            assert ownership['deletion']['version'] == '1'
+            assert ownership['deletion']['version'] == '2'
+            assert ownership['deletion']['cleanup_authorized'] == 'false'
             assert ownership['deletion']['torrent_id'] == active_id
             assert Path(ownership['deletion']['storage_root']) == active_storage
             assert int(ownership['deletion']['storage_device']) > 0

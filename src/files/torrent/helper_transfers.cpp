@@ -2,6 +2,8 @@
 // commands Files sends. Part of rediwm-transfers (helper.cpp).
 #include "helper.hpp"
 #include <algorithm>
+#include <dirent.h>
+#include <linux/openat2.h>
 
 namespace helper {
 
@@ -96,13 +98,17 @@ void persist(Transfer &t) {
 }
 
 static fs::path normalized_directory(fs::path path) {
+  for (auto const &part : path)
+    if (part == "..")
+      throw std::runtime_error("Unsafe parent directory component");
   path = path.lexically_normal();
   while (path != path.root_path() && path.filename().empty())
     path = path.parent_path();
   return path;
 }
 
-static fs::path deletion_root(Transfer const &t) {
+static fs::path deletion_root(Transfer const &t,
+                              fs::path const &storage_path) {
   if ((t.id.size() != 40 && t.id.size() != 64) ||
       t.id.find_first_not_of("0123456789abcdef") != std::string::npos)
     throw std::runtime_error("Invalid torrent identity");
@@ -120,12 +126,30 @@ static fs::path deletion_root(Transfer const &t) {
       throw std::runtime_error("Invalid torrent publication directory");
   }
 
-  auto storage = normalized_directory(t.handle.status().save_path);
+  auto storage = normalized_directory(storage_path);
   if (!storage.is_absolute() || storage == destination ||
       storage != expected)
     throw std::runtime_error("Torrent storage is outside its deletion boundary");
 
   return storage;
+}
+
+static fs::path deletion_root(Transfer const &t) {
+  return deletion_root(t, t.handle.status().save_path);
+}
+
+static void protect_torrent_source(Transfer const &t,
+                                   fs::path const &storage) {
+  if (t.source.rfind("magnet:?", 0) == 0)
+    return;
+
+  auto source = fs::weakly_canonical(fs::path(t.source));
+  auto root = fs::canonical(storage);
+  auto relative = source.lexically_relative(root);
+  if (!relative.empty() && !relative.is_absolute() &&
+      *relative.begin() != "..")
+    throw std::runtime_error(
+        "Torrent storage contains the original torrent file");
 }
 
 static int open_deletion_root(fs::path const &path) {
@@ -151,6 +175,79 @@ static int open_deletion_root(fs::path const &path) {
   return fd;
 }
 
+static int open_cleanup_directory(int parent, char const *name) {
+  struct open_how how {};
+  how.flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+  how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS |
+                RESOLVE_NO_XDEV;
+  int fd = static_cast<int>(
+      syscall(SYS_openat2, parent, name, &how, sizeof(how)));
+  if (fd < 0)
+    throw std::runtime_error("Cannot safely open cleanup directory");
+  return fd;
+}
+
+static void remove_directory_contents(int fd) {
+  int scan_fd = dup(fd);
+  if (scan_fd < 0)
+    throw std::runtime_error("Cannot duplicate cleanup descriptor");
+
+  DIR *stream = fdopendir(scan_fd);
+  if (!stream) {
+    close(scan_fd);
+    throw std::runtime_error("Cannot enumerate torrent directory");
+  }
+  auto close_stream = [](DIR *dir) { closedir(dir); };
+  std::unique_ptr<DIR, decltype(close_stream)> entries(stream, close_stream);
+
+  for (;;) {
+    errno = 0;
+    auto *entry = readdir(entries.get());
+    if (!entry) {
+      if (errno)
+        throw std::runtime_error("Cannot read torrent directory");
+      break;
+    }
+
+    std::string name = entry->d_name;
+    if (name == "." || name == "..")
+      continue;
+
+    struct stat st {};
+    if (fstatat(fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW))
+      throw std::runtime_error("Cannot inspect torrent directory entry");
+
+    if (S_ISDIR(st.st_mode)) {
+      int child = open_cleanup_directory(fd, name.c_str());
+      try {
+        struct stat opened {};
+        if (fstat(child, &opened) ||
+            opened.st_dev != st.st_dev ||
+            opened.st_ino != st.st_ino)
+          throw std::runtime_error("Cleanup directory identity changed");
+
+        remove_directory_contents(child);
+
+        struct stat current {};
+        if (fstatat(fd, name.c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
+            current.st_dev != opened.st_dev ||
+            current.st_ino != opened.st_ino)
+          throw std::runtime_error("Cleanup directory was replaced");
+
+        if (unlinkat(fd, name.c_str(), AT_REMOVEDIR))
+          throw std::runtime_error("Cannot remove torrent subdirectory");
+      } catch (...) {
+        close(child);
+        throw;
+      }
+      close(child);
+    } else {
+      if (unlinkat(fd, name.c_str(), 0))
+        throw std::runtime_error("Cannot remove torrent directory entry");
+    }
+  }
+}
+
 static void verify_storage_identity(Transfer const &t,
                                     fs::path const &path) {
   if (t.storage_inode == 0)
@@ -167,6 +264,171 @@ static void verify_storage_identity(Transfer const &t,
     throw std::runtime_error("Torrent storage directory identity changed");
 }
 
+static fs::path cleanup_path(Transfer const &t,
+                             fs::path const &storage) {
+  return storage.parent_path() / (".rediwm-delete-" + t.id);
+}
+
+static fs::path isolate_deletion_root(Transfer const &t,
+                                       fs::path const &storage) {
+  verify_storage_identity(t, storage);
+  protect_torrent_source(t, storage);
+
+  auto target = cleanup_path(t, storage);
+  auto source_name = storage.filename().string();
+  auto target_name = target.filename().string();
+  int parent = open_deletion_root(storage.parent_path());
+
+  try {
+    struct stat st {};
+    if (fstatat(parent, source_name.c_str(), &st,
+                AT_SYMLINK_NOFOLLOW) ||
+        !S_ISDIR(st.st_mode) ||
+        static_cast<uint64_t>(st.st_dev) != t.storage_device ||
+        static_cast<uint64_t>(st.st_ino) != t.storage_inode)
+      throw std::runtime_error("Torrent storage identity changed");
+
+    if (syscall(SYS_renameat2, parent, source_name.c_str(),
+                parent, target_name.c_str(), RENAME_NOREPLACE))
+      throw std::runtime_error("Cannot isolate torrent storage");
+
+    if (fstatat(parent, target_name.c_str(), &st,
+                AT_SYMLINK_NOFOLLOW) ||
+        !S_ISDIR(st.st_mode) ||
+        static_cast<uint64_t>(st.st_dev) != t.storage_device ||
+        static_cast<uint64_t>(st.st_ino) != t.storage_inode)
+      throw std::runtime_error("Isolated torrent storage identity changed");
+
+    if (fsync(parent))
+      throw std::runtime_error("Cannot sync isolated torrent storage");
+  } catch (...) {
+    close(parent);
+    throw;
+  }
+  close(parent);
+  return target;
+}
+
+static void remove_isolated_storage(Transfer const &t,
+                                    fs::path const &storage) {
+  auto isolated = cleanup_path(t, storage);
+  auto name = isolated.filename().string();
+  int parent = open_deletion_root(isolated.parent_path());
+  int root = -1;
+
+  try {
+    root = open_cleanup_directory(parent, name.c_str());
+
+    struct stat st {};
+    if (fstat(root, &st) || st.st_uid != getuid() ||
+        static_cast<uint64_t>(st.st_dev) != t.storage_device ||
+        static_cast<uint64_t>(st.st_ino) != t.storage_inode)
+      throw std::runtime_error("Isolated torrent storage identity changed");
+
+    protect_torrent_source(t, isolated);
+    remove_directory_contents(root);
+
+    if (fsync(root))
+      throw std::runtime_error("Cannot sync cleaned torrent storage");
+
+    struct stat current {};
+    if (fstatat(parent, name.c_str(), &current, AT_SYMLINK_NOFOLLOW) ||
+        current.st_dev != st.st_dev ||
+        current.st_ino != st.st_ino)
+      throw std::runtime_error("Isolated torrent storage was replaced");
+
+    if (unlinkat(parent, name.c_str(), AT_REMOVEDIR))
+      throw std::runtime_error("Cannot remove isolated torrent storage");
+
+    if (fsync(parent))
+      throw std::runtime_error("Cannot sync torrent storage removal");
+  } catch (...) {
+    if (root >= 0)
+      close(root);
+    close(parent);
+    throw;
+  }
+
+  close(root);
+  close(parent);
+}
+
+static void trash_storage(Transfer const &t,
+                          fs::path const &storage) {
+  verify_storage_identity(t, storage);
+  protect_torrent_source(t, storage);
+
+  GFile *file = g_file_new_for_path(storage.c_str());
+  GError *error = nullptr;
+  bool ok = g_file_trash(file, nullptr, &error);
+  g_object_unref(file);
+
+  if (!ok) {
+    std::string message = error ? error->message : "Unknown error";
+    if (error)
+      g_error_free(error);
+    throw std::runtime_error("Cannot trash torrent storage: " + message);
+  }
+}
+
+static fs::path validate_deletion_manifest(Transfer const &t,
+                                          GKeyFile *key) {
+  auto get = [&](char const *name) {
+    char *value = g_key_file_get_string(key, "deletion", name, nullptr);
+    std::string result = value ? value : "";
+    g_free(value);
+    return result;
+  };
+
+  if (g_key_file_get_integer(key, "deletion", "version", nullptr) != 2 ||
+      get("torrent_id") != t.id ||
+      t.deletion_mode == DeletionMode::none ||
+      g_key_file_get_integer(key, "deletion", "mode", nullptr) !=
+          static_cast<int>(t.deletion_mode) ||
+      !g_key_file_has_key(key, "deletion", "pending", nullptr) ||
+      !g_key_file_has_key(key, "deletion", "published", nullptr) ||
+      get("pending") != (t.pending ? "true" : "false") ||
+      get("published") != (t.published ? "true" : "false") ||
+      t.storage_inode == 0 ||
+      get("storage_device") != std::to_string(t.storage_device) ||
+      get("storage_inode") != std::to_string(t.storage_inode))
+    throw std::runtime_error("Invalid torrent deletion manifest");
+
+  auto authorized = get("cleanup_authorized");
+  if (authorized != "true" && authorized != "false")
+    throw std::runtime_error("Invalid torrent cleanup authorization");
+
+  return deletion_root(t, get("storage_root"));
+}
+
+void authorize_deletion_cleanup(Transfer &t) {
+  if (t.deletion_probe ||
+      t.deletion_phase != DeletionPhase::ready ||
+      t.handle.is_valid())
+    throw std::runtime_error("Torrent cleanup is not ready");
+
+  auto path = state_dir + "/" + t.id + ".delete";
+  std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> key(
+      g_key_file_new(), g_key_file_unref);
+
+  if (!g_key_file_load_from_file(key.get(), path.c_str(),
+                                 G_KEY_FILE_NONE, nullptr))
+    throw std::runtime_error("Cannot load torrent deletion manifest");
+
+  auto storage = validate_deletion_manifest(t, key.get());
+  verify_storage_identity(t, storage);
+  if (!t.pending)
+    protect_torrent_source(t, storage);
+
+  g_key_file_set_boolean(key.get(), "deletion",
+                         "cleanup_authorized", true);
+
+  gsize size = 0;
+  char *data = g_key_file_to_data(key.get(), &size, nullptr);
+  std::unique_ptr<char, decltype(&g_free)> bytes(data, g_free);
+  atomic_write(path, std::string(bytes.get(), size));
+}
+
 void persist_deletion_manifest(Transfer &t) {
   if (!t.handle.is_valid())
     throw std::runtime_error("Cannot manifest a detached torrent");
@@ -180,6 +442,8 @@ void persist_deletion_manifest(Transfer &t) {
   auto storage = deletion_root(t).string();
 
   verify_storage_identity(t, storage);
+  if (!t.pending)
+    protect_torrent_source(t, storage);
 
   struct stat root_stat {};
   int root_fd = open_deletion_root(storage);
@@ -199,7 +463,8 @@ void persist_deletion_manifest(Transfer &t) {
   }
 
   GKeyFile *key = g_key_file_new();
-  g_key_file_set_integer(key, "deletion", "version", 1);
+  g_key_file_set_integer(key, "deletion", "version", 2);
+  g_key_file_set_boolean(key, "deletion", "cleanup_authorized", false);
   g_key_file_set_string(key, "deletion", "torrent_id", t.id.c_str());
   g_key_file_set_integer(key, "deletion", "mode",
                          static_cast<int>(t.deletion_mode));
@@ -275,6 +540,70 @@ static std::shared_ptr<lt::torrent_info> load(std::string const &source) {
   validate(*info);
   return info;
 }
+static void remove_transfer_state(std::string const &id,
+                                  char const *suffix) {
+  auto path = state_dir + "/" + id + suffix;
+  if (unlink(path.c_str()) && errno != ENOENT)
+    throw std::runtime_error("Cannot remove torrent state file");
+
+  int fd = open(state_dir.c_str(),
+                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0)
+    throw std::runtime_error("Cannot open transfer state directory");
+
+  bool ok = fsync(fd) == 0;
+  close(fd);
+  if (!ok)
+    throw std::runtime_error("Cannot sync transfer state directory");
+}
+
+static void clear_deletion_manifest(std::string const &id) {
+  remove_transfer_state(id, ".delete");
+}
+
+static void finish_deletion_registration(Transfer const &t) {
+  remove_transfer_state(t.id, ".resume");
+  remove_transfer_state(t.id, ".ini");
+  clear_deletion_manifest(t.id);
+  saves.erase(t.id);
+}
+
+void execute_deletion_cleanup(Transfer &t) {
+  if (t.deletion_probe ||
+      t.deletion_phase != DeletionPhase::ready ||
+      t.handle.is_valid())
+    throw std::runtime_error("Torrent cleanup is not ready");
+
+  auto path = state_dir + "/" + t.id + ".delete";
+  std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> key(
+      g_key_file_new(), g_key_file_unref);
+
+  if (!g_key_file_load_from_file(key.get(), path.c_str(),
+                                 G_KEY_FILE_NONE, nullptr))
+    throw std::runtime_error("Cannot load torrent deletion manifest");
+
+  auto storage = validate_deletion_manifest(t, key.get());
+  if (!g_key_file_get_boolean(key.get(), "deletion",
+                              "cleanup_authorized", nullptr))
+    throw std::runtime_error("Torrent cleanup is not authorized");
+
+  if (!t.pending) {
+    switch (t.deletion_mode) {
+    case DeletionMode::trash:
+      trash_storage(t, storage);
+      break;
+    case DeletionMode::permanent:
+      isolate_deletion_root(t, storage);
+      remove_isolated_storage(t, storage);
+      break;
+    default:
+      throw std::runtime_error("Invalid torrent deletion mode");
+    }
+  }
+
+  finish_deletion_registration(t);
+}
+
 static std::string add(std::string const &source,
                        std::string const &destination) {
   if (transfers.size() >= max_torrents)
@@ -295,6 +624,7 @@ static std::string add(std::string const &source,
   auto id = hash_id(p.info_hashes);
   if (transfers.count(id))
     throw std::runtime_error("This torrent is already in Transfers");
+  clear_deletion_manifest(id);
   auto staging = fs::path(destination) / ".rediwm-partials" / id;
   // A private, exclusive staging directory avoids treating incomplete payloads
   // as ordinary files and prevents an existing file from being overwritten.
