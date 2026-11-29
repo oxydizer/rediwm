@@ -246,7 +246,9 @@ fn createWindow(server: *Server, wlr_output: *wlr.Output, welcome: bool) !*Contr
 
 /// Closes the window: the content goes now, the frame animates out.
 pub fn close(cc: *ControlCenter) void {
-    cc.shortcuts.autosaveInline(cc);
+    // Keep the editor alive when a draft could not be persisted. The user
+    // must be able to correct the command or retry the failed write.
+    if (!cc.shortcuts.autosaveInline(cc)) return;
     cc.destroy();
 }
 
@@ -302,7 +304,7 @@ pub fn destroy(cc: *ControlCenter) void {
 }
 
 fn shortcutAutosaveTimer(cc: *ControlCenter) c_int {
-    cc.shortcuts.autosaveInline(cc);
+    _ = cc.shortcuts.autosaveInline(cc);
     return 0;
 }
 
@@ -311,7 +313,7 @@ pub fn setActivated(cc: *ControlCenter, activated: bool) void {
     if (cc.focused == activated) return;
     cc.focused = activated;
     if (!activated) {
-        cc.shortcuts.autosaveInline(cc);
+        _ = cc.shortcuts.autosaveInline(cc);
         cc.cancelPaste();
         cc.shortcuts.cancelRecording();
         cc.requestWidgetRepaint();

@@ -267,9 +267,19 @@ pub const Section = struct {
         if (!entry.isDirty()) return;
 
         const config = &cc.server.config;
+        const value = entry.current().value;
+
+        // Validate even when an external reload has published the same
+        // value as this draft. Equality does not make an invalid command
+        // safe to accept.
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        _ = @import("../../config_runtime/actions.zig").customCommandArgs(cc.server, arena.allocator(), value) catch
+            return error.InvalidCommand;
+
         const current = config.shortcut_commands.get(entry.id);
         if (current) |published| {
-            if (std.mem.eql(u8, published, entry.current().value)) {
+            if (std.mem.eql(u8, published, value)) {
                 const original = try gpa.dupe(u8, published);
                 gpa.free(entry.original);
                 entry.original = original;
@@ -283,12 +293,6 @@ pub const Section = struct {
             if (!std.mem.eql(u8, current orelse return error.CommandChanged, entry.original))
                 return error.CommandChanged;
         }
-
-        const value = entry.current().value;
-        var arena = std.heap.ArenaAllocator.init(gpa);
-        defer arena.deinit();
-        _ = @import("../../config_runtime/actions.zig").customCommandArgs(cc.server, arena.allocator(), value) catch
-            return error.InvalidCommand;
 
         const original = try gpa.dupe(u8, value);
         errdefer gpa.free(original);
@@ -338,7 +342,7 @@ pub const Section = struct {
         return false;
     }
 
-    pub fn autosaveInline(s: *Section, cc: *panel.ControlCenter) void {
+    pub fn autosaveInline(s: *Section, cc: *panel.ControlCenter) bool {
         var saved = false;
         var failure = false;
         for (s.inline_commands.items) |entry| {
@@ -352,6 +356,7 @@ pub const Section = struct {
             saved = true;
         }
         if (saved or failure) cc.refresh();
+        return !failure;
     }
 
     pub fn focusedInlineId(s: *Section, focused: ?*W) ?[]const u8 {

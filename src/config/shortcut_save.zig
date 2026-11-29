@@ -617,7 +617,10 @@ fn writeConfig(a: std.mem.Allocator, io: std.Io, path: []const u8, result: []con
     var checked = try loader.parse(a, result, path);
     defer checked.deinit();
     const stat = try std.Io.Dir.cwd().statFile(io, path, .{});
-    const tmp = try std.fmt.allocPrint(a, "{s}.shortcuts.tmp", .{path});
+    // A stale file from an interrupted previous write must not block future
+    // saves. Exclusive creation still protects against accidental collisions.
+    const nonce = std.crypto.random.int(u64);
+    const tmp = try std.fmt.allocPrint(a, "{s}.shortcuts-{x}.tmp", .{ path, nonce });
     defer a.free(tmp);
     const file = try std.Io.Dir.cwd().createFile(io, tmp, .{ .exclusive = true, .permissions = stat.permissions });
     defer file.close(io);

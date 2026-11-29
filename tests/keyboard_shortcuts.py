@@ -558,21 +558,22 @@ def run_command_draft_lifecycle():
                 time.sleep(.2)
 
                 # Both drafts must survive rebuilding and save independently.
+                # A stale temporary file from an interrupted older writer
+                # must not prevent a new atomic save.
                 blocked = tmp / "rediwm-config.toml.shortcuts.tmp"
                 blocked.write_text("occupied")
                 focus_field("printf first-original")
                 replace("printf first-edited")
                 focus_field("printf second-original-long")
                 replace("printf second-edited")
-                assert path.read_text() == initial
-                blocked.unlink()
                 wait_until(
                     lambda: commands() == {
                         "first": "printf first-edited",
                         "second": "printf second-edited",
                     },
-                    "multiple command drafts were not saved independently",
+                    "multiple command drafts were not saved while a stale temporary file existed",
                 )
+                blocked.unlink()
 
                 # An external modification must not be overwritten.
                 focus_field("printf first-edited")
@@ -609,6 +610,51 @@ def run_command_draft_lifecycle():
                     "external deletion conflict not reported",
                 )
                 assert "second" not in commands()
+
+                # An externally published value identical to the local draft
+                # must still pass command validation before reconciliation.
+                invalid = "printf 'unterminated"
+                focus_field("printf second-local")
+                replace(invalid)
+                external_change(
+                    'first = "printf first-external"\n',
+                    f'first = "printf first-external"\nsecond = "{invalid}"\n',
+                )
+                wait_until(
+                    lambda: any(w["label"] == "Invalid command" for w in widgets()),
+                    "invalid externally published command was accepted as a matching draft",
+                )
+                assert commands()["second"] == invalid
+
+                # A failed autosave must not close Settings and discard drafts.
+                focus_field(invalid)
+                replace("printf second-recovered")
+                wait_until(
+                    lambda: commands().get("second") == "printf second-recovered",
+                    "corrected command draft was not saved",
+                )
+
+                focus_field("printf first-external")
+                replace(invalid)
+                wait_until(
+                    lambda: any(w["label"] == "Invalid command" for w in widgets()),
+                    "invalid draft did not report its validation error",
+                )
+                ipc.close_window()
+                time.sleep(.3)
+                assert ipc.get_shell_state()["control_center"] is not None, (
+                    "Control Center closed despite an unsaved invalid command"
+                )
+                assert any(w["name"] == "shortcut_command" for w in widgets()), (
+                    "command editor disappeared after a failed close"
+                )
+
+                focus_field(invalid)
+                replace("printf first-recovered")
+                wait_until(
+                    lambda: commands().get("first") == "printf first-recovered",
+                    "corrected draft was not saved after the refused close",
+                )
 
         finally:
             stop_process(process)
