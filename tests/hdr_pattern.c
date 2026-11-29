@@ -23,12 +23,16 @@ static int run_hdr_pattern(void) {
   wl_surface_commit(surface);
   dispatch_until(&configured);
   assert(hdr_width > 0 && hdr_height > 0);
-  const uint32_t colors[] = {0xff000000, 0xff606060, 0xff949494, 0xffc0c0c0, 0xff887060};
+  const uint32_t colors[] = {
+    0xff000000, 0xff606060, 0xff949494, 0xffc0c0c0, 0xff887060,
+    0xff080808, 0xffc00000, 0xff00c000, 0xff0000c0, 0xffffffff,
+  };
+  const int count = sizeof(colors) / sizeof(colors[0]);
   void *mapping;
   struct wl_buffer *buffer = create_buffer(WL_SHM_FORMAT_XRGB8888, hdr_width, hdr_height, 4*hdr_width, 0, &mapping);
   uint32_t *pixels = mapping;
   for (int y = 0; y < hdr_height; y++) for (int x = 0; x < hdr_width; x++)
-    pixels[y*hdr_width+x] = colors[5*x/hdr_width];
+    pixels[y*hdr_width+x] = colors[count*x/hdr_width];
   wl_surface_attach(surface, buffer, 0, 0);
   wl_surface_damage(surface, 0, 0, hdr_width, hdr_height);
   wl_surface_commit(surface);

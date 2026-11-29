@@ -292,9 +292,10 @@ linear NV12 or P010 it also checks BT.601, BT.709 and BT.2020 in both ranges.
 Record any skipped formats with the driver and device.
 
 Run `python3 tests/hdr_content.py` and `python3 tests/hdr_linear.py` at
-`REDIWM_TEST_SCALE=1` and `1.5`. The former attaches a five-bar buffer once,
-changes its Wayland description on successive commits, and compares the raw
-and SDR IPC samples with independent transfer functions and gamut matrices.
+`REDIWM_TEST_SCALE=1` and `1.5`. The former attaches a pattern of greys,
+saturated primaries and white once, changes its Wayland description on
+successive commits, and compares the raw and SDR IPC samples with independent
+transfer functions and gamut matrices.
 Add `--mpv` to the content test for a real gpu-next Wayland Vulkan client
 with a lossless HDR pattern (requires FFmpeg and mpv). The raw IPC reply
 reports the signal code in eight bits per channel. The linear test checks
@@ -339,6 +340,9 @@ picture mode alongside the results.
    Run it with HDR off and on. If the display caps white, supply the logged
    value with `--effective-white NITS`. Repeat at another SDR white level.
    The PQ bars keep their absolute codes while SDR white follows the setting.
+   The raw checks read the compositor's buffer before KMS and the monitor.
+   If those pass and the physical pattern still shifts hue, record the
+   connector's `Colorspace`, `HDR_OUTPUT_METADATA`, `max bpc` and picture mode.
    Compare the monitor with a known HDR reference still or a colorimeter.
 3. Play HDR10 video in mpv, enable HDR in a Proton game using its Wayland
    driver, and play HDR video in a browser. Check dark detail, saturated

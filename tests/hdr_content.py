@@ -14,6 +14,7 @@ from ipc_client import IPCClient, stop_process
 from wlr_protocols import Session, compile_fixture, expect_line
 
 BARS = [(0, 0, 0), (96, 96, 96), (148, 148, 148), (192, 192, 192), (136, 112, 96)]
+SIGNAL_BARS = BARS + [(8, 8, 8), (192, 0, 0), (0, 192, 0), (0, 0, 192), (255, 255, 255)]
 TO_709 = ((1.660491, -.587641, -.072850), (-.124550, 1.132900, -.008349), (-.018151, -.100579, 1.118730))
 TO_2020 = ((.627404, .329283, .043313), (.069097, .919540, .011362), (.016391, .088013, .895595))
 
@@ -52,17 +53,23 @@ def expected(bar, description, white, hdr):
     return tuple(round(255 * min(1, max(0, v)) ** (1/2.2)) for v in c)
 
 
-def check_bars(ipc, output, description, white):
-    for i, bar in enumerate(BARS):
-        for raw in (True, False):
-            want = expected(bar, description, white, output["hdr_active"] and raw)
+def check_bars(ipc, output, description, white, bars):
+    for raw in (True, False):
+        signal = "raw output buffer" if raw else "SDR capture"
+        pq = output["hdr_active"] and raw
+        for i, bar in enumerate(bars):
+            want = expected(bar, description, white, pq)
             px = ipc.action("sample_pixels", {
                 "output": output["name"], "raw": raw,
-                "x": (2*i+1)*output["buffer_width"]//10, "y": output["buffer_height"]//3,
+                "x": (2*i+1)*output["buffer_width"]//(2*len(bars)), "y": output["buffer_height"]//3,
             })["pixels"][0]
             got = tuple((px >> bit) & 255 for bit in (16, 8, 0))
-            assert max(abs(a-b) for a, b in zip(got, want)) <= 3, (
-                output["name"], output["hdr"], white, description, raw, i, got, want)
+            # Rounding in the linear BT.2020 FP16 buffer can leave a tiny
+            # residual in an otherwise zero channel when encoding SDR.
+            assert all(abs(a-b) <= (8 if b == 0 and output["hdr_linear"] and not pq else 3)
+                       for a, b in zip(got, want)), (
+                f"{output['name']} {signal}, PQ={pq}, white={white} nits, "
+                f"{description} RGB {bar}: got {got}, expected {want}")
 
 
 def mpv_probe(tmp, session):
@@ -90,7 +97,7 @@ def mpv_probe(tmp, session):
             wait_for(lambda: session.ipc.action("sample_pixels", {
                 "output": "HEADLESS-1", "x": 896, "y": 240, "raw": True})["pixels"][0] & 255 >= 250,
                 "mpv did not present the HDR highlight")
-            check_bars(session.ipc, session.output("HEADLESS-1"), "pq", 203)
+            check_bars(session.ipc, session.output("HEADLESS-1"), "pq", 203, BARS)
         print("PASS: mpv Vulkan HDR10 video matches the reference on both headless composition paths")
     finally:
         stop_process(player)
@@ -99,6 +106,14 @@ def mpv_probe(tmp, session):
 def probe(tmp, ipc, env, name, live, effective_white):
     output = next(o for o in ipc.get_outputs() if o["name"] == name)
     assert output["transform"] == "normal", output
+    if live:
+        night_light = ipc.get_night_light()
+        color = next(o for o in night_light["outputs"] if o["name"] == name)
+        print(f"{name}: {output['make']} {output['model']}, "
+              f"{output['buffer_width']}x{output['buffer_height']} at {output['refresh_hz']} Hz, "
+              f"Night Light {color['temperature']} K, hardware gamma {color['status']}", flush=True)
+        if color["temperature"] != 6500:
+            raise SystemExit("Turn off Night Light before measuring the display signal.")
     client = subprocess.Popen([str(tmp / "fixture"), "hdr-pattern", name], env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
@@ -131,14 +146,15 @@ def probe(tmp, ipc, env, name, live, effective_white):
                 primaries = {"pq": "bt2020", "unset": None}.get(desc, "srgb")
                 assert len(colors) == 1 and colors[0]["root"], colors
                 assert (colors[0]["transfer"], colors[0]["primaries"]) == (transfer, primaries), colors
-                check_bars(ipc, out, desc, white)
-            print(f"PASS: {name} hdr={mode}, PQ signal={hdr}, white={white}, preferred description and five raw/SDR bars")
+                check_bars(ipc, out, desc, white, SIGNAL_BARS)
+            print(f"PASS: {name} hdr={mode}, PQ signal={hdr}, white={white} nits, "
+                  f"preferred description and {len(SIGNAL_BARS)} raw output and SDR capture samples per description")
         command("pq-child", "pq-child")
         ipc.wait_for_frame(output=name)
         colors = ipc.query("get_window_debug", {"id": window["id"]})["surface_colors"]
         assert [(c["root"], c["transfer"], c["primaries"]) for c in colors] == [
             (True, None, None), (False, "st2084_pq", "bt2020")], colors
-        check_bars(ipc, out, "pq", white)
+        check_bars(ipc, out, "pq", white, SIGNAL_BARS)
     finally:
         if client.poll() is None:
             client.stdin.write("exit\n")
@@ -163,7 +179,8 @@ if __name__ == "__main__":
             s = Session(tmp, scale=os.environ.get("REDIWM_TEST_SCALE", "1"),
                         # The fullscreen, untagged pattern can bypass the pass this test measures.
                         env_extra={"WLR_SCENE_DISABLE_DIRECT_SCANOUT": "1"},
-                        config='[compositor]\nxwayland = false\n[animations]\nenabled = false\n')
+                        config='[compositor]\nxwayland = false\n[animations]\nenabled = false\n'
+                               '[night_light]\nenabled = false\n')
             try:
                 probe(tmp, s.ipc, s.env, "HEADLESS-1", False, None)
                 if args.mpv:

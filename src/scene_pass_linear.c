@@ -13,13 +13,19 @@
 // rolls extended highlights into the SDR range for a capture.
 static const char encode_vertex[] =
     "attribute vec2 position; void main(){ gl_Position=vec4(position*2.-1.,0.,1.); }";
+// PQ raises a ratio close to one to the power 78.84375. Work with its
+// distance d from one instead: log(1 - d) = -2 * atanh(d / (2 - d)).
+// Here x = d / (2 - d) is below .09, so three terms of atanh keep the
+// error below one 10-bit code and avoid rounding the ratio to low precision.
 static const char encode_fragment[] =
     "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
     GLSL_SDR_KNEE
     "uniform highp sampler2D tex; uniform vec2 target; uniform float mode, white; uniform mat3 adjust;"
     "void main(){ vec3 c=adjust*texture2D(tex,gl_FragCoord.xy/target).rgb;"
     "if(mode==1.){ vec3 p=pow(clamp(c*white,0.,1.),vec3(.1593017578125));"
-    "gl_FragColor=vec4(pow((.8359375+18.8515625*p)/(1.+18.6875*p),vec3(78.84375)),1.); return; }"
+    "vec3 d=.1640625*(1.-p)/(1.+18.6875*p);"
+    "vec3 x=d/(2.-d), x2=x*x;"
+    "gl_FragColor=vec4(exp2(-227.49497426*x*(1.+x2*(1./3.+x2*.2))),1.); return; }"
     "c=" GLSL_BT2020_TO_BT709 "*c; if(mode==2.)c=knee(c); c=clamp(c,0.,1.);"
     "gl_FragColor=vec4(pow(c,vec3(1./2.2)),1.); }";
 
