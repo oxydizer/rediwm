@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <gio/gio.h>
 #include <glib-unix.h>
 #include <iostream>
@@ -50,6 +51,7 @@ enum class DeletionPhase {
   waiting_flush,
   waiting_disk,
   ready,
+  cleaning,
   failed,
 };
 
@@ -107,6 +109,7 @@ inline std::unique_ptr<lt::session> session;
 inline GDBusConnection *bus;
 inline std::string state_dir;
 inline std::map<std::string, unsigned> saves;
+inline std::map<std::string, std::future<void>> deletion_workers;
 inline bool use_scopes = false;
 
 // helper.cpp
@@ -122,7 +125,8 @@ void atomic_write(std::string const &path, std::string const &data);
 void persist(Transfer &t);
 void persist_deletion_manifest(Transfer &t);
 void authorize_deletion_cleanup(Transfer &t);
-void execute_deletion_cleanup(Transfer &t);
+void execute_deletion_cleanup(Transfer const &t);
+void finish_deletion_registration(Transfer const &t);
 void validate(lt::torrent_info const &info);
 /// Runs one request. A non-empty result is a reply for the requester alone
 /// (and nothing changed, so nothing is published).

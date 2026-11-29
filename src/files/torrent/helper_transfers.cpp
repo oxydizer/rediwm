@@ -143,11 +143,19 @@ static void protect_torrent_source(Transfer const &t,
   if (t.source.rfind("magnet:?", 0) == 0)
     return;
 
-  auto source = fs::weakly_canonical(fs::path(t.source));
   auto root = fs::canonical(storage);
-  auto relative = source.lexically_relative(root);
-  if (!relative.empty() && !relative.is_absolute() &&
-      *relative.begin() != "..")
+  auto source = fs::path(t.source);
+  auto contains = [&](fs::path const &path) {
+    auto relative = path.lexically_relative(root);
+    return !relative.empty() && !relative.is_absolute() &&
+           *relative.begin() != "..";
+  };
+
+  auto source_entry =
+      fs::weakly_canonical(source.parent_path()) / source.filename();
+
+  if (contains(source_entry) ||
+      contains(fs::weakly_canonical(source)))
     throw std::runtime_error(
         "Torrent storage contains the original torrent file");
 }
@@ -271,10 +279,33 @@ static fs::path cleanup_path(Transfer const &t,
 
 static fs::path isolate_deletion_root(Transfer const &t,
                                        fs::path const &storage) {
+  auto target = cleanup_path(t, storage);
+  struct stat isolated {};
+  if (lstat(target.c_str(), &isolated) == 0) {
+    verify_storage_identity(t, target);
+
+    struct stat original {};
+    if (lstat(storage.c_str(), &original) == 0)
+      throw std::runtime_error(
+          "Both original and isolated torrent storage exist");
+    if (errno != ENOENT)
+      throw std::runtime_error("Cannot inspect original torrent storage");
+
+    protect_torrent_source(t, target);
+    int parent = open_deletion_root(target.parent_path());
+    bool synced = fsync(parent) == 0;
+    close(parent);
+    if (!synced)
+      throw std::runtime_error("Cannot sync isolated torrent storage");
+
+    return target;
+  }
+  if (errno != ENOENT)
+    throw std::runtime_error("Cannot inspect isolated torrent storage");
+
   verify_storage_identity(t, storage);
   protect_torrent_source(t, storage);
 
-  auto target = cleanup_path(t, storage);
   auto source_name = storage.filename().string();
   auto target_name = target.filename().string();
   int parent = open_deletion_root(storage.parent_path());
@@ -371,6 +402,16 @@ static void trash_storage(Transfer const &t,
   }
 }
 
+static bool manifest_boolean(GKeyFile *key, char const *name) {
+  GError *error = nullptr;
+  bool value = g_key_file_get_boolean(key, "deletion", name, &error);
+  if (error) {
+    g_error_free(error);
+    throw std::runtime_error("Invalid torrent deletion manifest boolean");
+  }
+  return value;
+}
+
 static fs::path validate_deletion_manifest(Transfer const &t,
                                           GKeyFile *key) {
   auto get = [&](char const *name) {
@@ -385,18 +426,25 @@ static fs::path validate_deletion_manifest(Transfer const &t,
       t.deletion_mode == DeletionMode::none ||
       g_key_file_get_integer(key, "deletion", "mode", nullptr) !=
           static_cast<int>(t.deletion_mode) ||
-      !g_key_file_has_key(key, "deletion", "pending", nullptr) ||
-      !g_key_file_has_key(key, "deletion", "published", nullptr) ||
-      get("pending") != (t.pending ? "true" : "false") ||
-      get("published") != (t.published ? "true" : "false") ||
+      manifest_boolean(key, "pending") != t.pending ||
+      manifest_boolean(key, "published") != t.published ||
       t.storage_inode == 0 ||
-      get("storage_device") != std::to_string(t.storage_device) ||
-      get("storage_inode") != std::to_string(t.storage_inode))
+      !g_key_file_has_key(key, "deletion", "storage_device", nullptr) ||
+      !g_key_file_has_key(key, "deletion", "storage_inode", nullptr) ||
+      g_key_file_get_uint64(key, "deletion", "storage_device", nullptr) !=
+          t.storage_device ||
+      g_key_file_get_uint64(key, "deletion", "storage_inode", nullptr) !=
+          t.storage_inode)
     throw std::runtime_error("Invalid torrent deletion manifest");
 
-  auto authorized = get("cleanup_authorized");
-  if (authorized != "true" && authorized != "false")
-    throw std::runtime_error("Invalid torrent cleanup authorization");
+  (void)manifest_boolean(key, "cleanup_authorized");
+  if (manifest_boolean(key, "storage_isolated") &&
+      (!manifest_boolean(key, "cleanup_authorized") ||
+       t.pending || t.deletion_mode != DeletionMode::permanent))
+    throw std::runtime_error("Invalid torrent isolation state");
+  if (manifest_boolean(key, "cleanup_completed") &&
+      !manifest_boolean(key, "cleanup_authorized"))
+    throw std::runtime_error("Invalid torrent cleanup completion");
 
   return deletion_root(t, get("storage_root"));
 }
@@ -465,6 +513,8 @@ void persist_deletion_manifest(Transfer &t) {
   GKeyFile *key = g_key_file_new();
   g_key_file_set_integer(key, "deletion", "version", 2);
   g_key_file_set_boolean(key, "deletion", "cleanup_authorized", false);
+  g_key_file_set_boolean(key, "deletion", "cleanup_completed", false);
+  g_key_file_set_boolean(key, "deletion", "storage_isolated", false);
   g_key_file_set_string(key, "deletion", "torrent_id", t.id.c_str());
   g_key_file_set_integer(key, "deletion", "mode",
                          static_cast<int>(t.deletion_mode));
@@ -561,14 +611,14 @@ static void clear_deletion_manifest(std::string const &id) {
   remove_transfer_state(id, ".delete");
 }
 
-static void finish_deletion_registration(Transfer const &t) {
+void finish_deletion_registration(Transfer const &t) {
   remove_transfer_state(t.id, ".resume");
   remove_transfer_state(t.id, ".ini");
   clear_deletion_manifest(t.id);
   saves.erase(t.id);
 }
 
-void execute_deletion_cleanup(Transfer &t) {
+void execute_deletion_cleanup(Transfer const &t) {
   if (t.deletion_probe ||
       t.deletion_phase != DeletionPhase::ready ||
       t.handle.is_valid())
@@ -583,17 +633,26 @@ void execute_deletion_cleanup(Transfer &t) {
     throw std::runtime_error("Cannot load torrent deletion manifest");
 
   auto storage = validate_deletion_manifest(t, key.get());
-  if (!g_key_file_get_boolean(key.get(), "deletion",
-                              "cleanup_authorized", nullptr))
+  if (!manifest_boolean(key.get(), "cleanup_authorized"))
     throw std::runtime_error("Torrent cleanup is not authorized");
 
-  if (!t.pending) {
+  if (!t.pending && !manifest_boolean(key.get(), "cleanup_completed")) {
     switch (t.deletion_mode) {
     case DeletionMode::trash:
       trash_storage(t, storage);
       break;
     case DeletionMode::permanent:
-      isolate_deletion_root(t, storage);
+      if (!manifest_boolean(key.get(), "storage_isolated")) {
+        isolate_deletion_root(t, storage);
+        g_key_file_set_boolean(key.get(), "deletion",
+                               "storage_isolated", true);
+        gsize isolated_size = 0;
+        char *isolated_data =
+            g_key_file_to_data(key.get(), &isolated_size, nullptr);
+        std::unique_ptr<char, decltype(&g_free)> isolated_bytes(
+            isolated_data, g_free);
+        atomic_write(path, std::string(isolated_bytes.get(), isolated_size));
+      }
       remove_isolated_storage(t, storage);
       break;
     default:
@@ -601,7 +660,12 @@ void execute_deletion_cleanup(Transfer &t) {
     }
   }
 
-  finish_deletion_registration(t);
+  g_key_file_set_boolean(key.get(), "deletion", "cleanup_completed", true);
+  gsize size = 0;
+  char *data = g_key_file_to_data(key.get(), &size, nullptr);
+  std::unique_ptr<char, decltype(&g_free)> bytes(data, g_free);
+  atomic_write(path, std::string(bytes.get(), size));
+
 }
 
 static std::string add(std::string const &source,
@@ -951,7 +1015,34 @@ void restore() {
           t.deletion_mode = DeletionMode::permanent;
         t.deletion_phase = DeletionPhase::failed;
         t.cached.flags |= lt::torrent_flags::paused;
-        t.error = "Torrent deletion interrupted; payload preserved";
+        t.error = "Torrent deletion interrupted; cleanup status unknown";
+
+        try {
+          auto manifest = state_dir + "/" + t.id + ".delete";
+          std::unique_ptr<GKeyFile, decltype(&g_key_file_unref)> deletion(
+              g_key_file_new(), g_key_file_unref);
+
+          if (g_key_file_load_from_file(deletion.get(), manifest.c_str(),
+                                        G_KEY_FILE_NONE, nullptr)) {
+            validate_deletion_manifest(t, deletion.get());
+            if (manifest_boolean(deletion.get(), "cleanup_authorized") &&
+                manifest_boolean(deletion.get(), "cleanup_completed")) {
+              finish_deletion_registration(t);
+              transfers.erase(id);
+              continue;
+            }
+            if (manifest_boolean(deletion.get(), "cleanup_authorized") &&
+                (t.pending ||
+                 t.deletion_mode == DeletionMode::permanent)) {
+              t.deletion_phase = DeletionPhase::ready;
+              t.error.clear();
+            }
+          }
+        } catch (std::exception const &e) {
+          t.error = std::string("Torrent deletion recovery failed: ") +
+                    e.what();
+        }
+
         transfers.insert_or_assign(id, std::move(t));
         continue;
       }

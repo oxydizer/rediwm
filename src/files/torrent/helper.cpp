@@ -142,18 +142,42 @@ void advance_deletion(Transfer &t) {
 }
 
 static void maintain() {
-  if (!session)
-    return;
+  std::vector<std::string> completed;
   for (auto &[id, t] : transfers) {
     if (t.deleting()) {
       try {
-        advance_deletion(t);
+        if (t.deletion_phase == DeletionPhase::ready &&
+            !t.deletion_probe && !quitting) {
+          auto snapshot = t;
+          deletion_workers.emplace(
+              id, std::async(std::launch::async,
+                             [snapshot = std::move(snapshot)] {
+                               execute_deletion_cleanup(snapshot);
+                             }));
+          t.deletion_phase = DeletionPhase::cleaning;
+        } else if (t.deletion_phase == DeletionPhase::cleaning) {
+          auto worker = deletion_workers.find(id);
+          if (worker == deletion_workers.end())
+            throw std::runtime_error("Missing torrent cleanup worker");
+          if (worker->second.wait_for(std::chrono::seconds(0)) ==
+              std::future_status::ready) {
+            auto result = std::move(worker->second);
+            deletion_workers.erase(worker);
+            result.get();
+            finish_deletion_registration(t);
+            completed.push_back(id);
+          }
+        } else {
+          advance_deletion(t);
+        }
       } catch (std::exception const &e) {
         t.error = e.what();
         t.deletion_phase = DeletionPhase::failed;
       }
       continue;
     }
+    if (!session)
+      continue;
     auto s = t.status();
     if (!t.pending && s.is_finished && !t.published && !t.moving &&
         t.error.empty()) {
@@ -173,6 +197,8 @@ static void maintain() {
       request_save(t);
     }
   }
+  for (auto const &id : completed)
+    transfers.erase(id);
 }
 static gboolean tick(gpointer) {
   ++ticks;
@@ -195,7 +221,7 @@ void schedule() {
     sleep_engine();
   if (active() && !ticker)
     ticker = g_timeout_add_seconds(1, tick, nullptr);
-  if (quitting && saves.empty())
+  if (quitting && saves.empty() && deletion_workers.empty())
     g_main_loop_quit(loop);
   // Let a concurrently opening Files window finish its connection before
   // retiring a stopped session. This is one deadline, never an idle poll.
@@ -347,6 +373,8 @@ static gboolean stop(gpointer) {
   g_timeout_add_seconds(
       5,
       [](gpointer) -> gboolean {
+        if (!deletion_workers.empty())
+          return G_SOURCE_CONTINUE;
         g_main_loop_quit(loop);
         return G_SOURCE_REMOVE;
       },

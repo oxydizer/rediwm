@@ -256,6 +256,8 @@ def run():
             ownership.read(manifest)
             assert ownership['deletion']['version'] == '2'
             assert ownership['deletion']['cleanup_authorized'] == 'false'
+            assert ownership['deletion']['cleanup_completed'] == 'false'
+            assert ownership['deletion']['storage_isolated'] == 'false'
             assert ownership['deletion']['torrent_id'] == active_id
             assert Path(ownership['deletion']['storage_root']) == active_storage
             assert int(ownership['deletion']['storage_device']) > 0
