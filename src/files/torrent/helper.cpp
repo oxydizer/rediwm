@@ -147,7 +147,9 @@ static void maintain() {
     if (t.deleting()) {
       try {
         if (t.deletion_phase == DeletionPhase::ready &&
-            !t.deletion_probe && !quitting) {
+            !t.deletion_probe &&
+            deletion_workers.empty()) {
+          authorize_deletion_cleanup(t);
           auto snapshot = t;
           deletion_workers.emplace(
               id, std::async(std::launch::async,
@@ -221,7 +223,13 @@ void schedule() {
     sleep_engine();
   if (active() && !ticker)
     ticker = g_timeout_add_seconds(1, tick, nullptr);
-  if (quitting && saves.empty() && deletion_workers.empty())
+  bool deleting = false;
+  for (auto const &[id, t] : transfers)
+    if (t.deletion_active() && !t.deletion_probe) {
+      deleting = true;
+      break;
+    }
+  if (quitting && saves.empty() && deletion_workers.empty() && !deleting)
     g_main_loop_quit(loop);
   // Let a concurrently opening Files window finish its connection before
   // retiring a stopped session. This is one deadline, never an idle poll.
@@ -262,6 +270,7 @@ static gboolean alerts(gint, GIOCondition, gpointer) {
     try {
       if (t->deletion_phase == DeletionPhase::waiting_disk &&
           lt::alert_cast<lt::torrent_removed_alert>(alert)) {
+        saves.erase(t->id);
         t->deletion_phase = DeletionPhase::ready;
         t->handle = {};
         continue;

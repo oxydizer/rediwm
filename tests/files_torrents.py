@@ -408,6 +408,79 @@ def run():
             assert torrent_path.exists()
             print('PASS: interrupted deletion cannot restart')
 
+            # Actual pending deletion must remove registration only,
+            # even when the staging directory contains existing data.
+            client.close()
+            helper.kill(); helper.wait(timeout=5)
+            (state/f'{probe_id}.ini').unlink()
+            (state/f'{probe_id}.resume').unlink(missing_ok=True)
+            helper = launch(); client = Client(runtime)
+            client.send(op='add', source=str(torrent_path),
+                        destination=str(probe_dest))
+            rows = client.until(lambda r: r if r else None,
+                                'pending removal fixture')
+            assert rows[0]['pending'], rows
+            assert Path(rows[0]['storage']) == probe_storage, rows
+            assert rows[0]['id'] == probe_id, rows
+            client.error = ''
+            client.send(op='delete_permanent', id=probe_id)
+            client.until(
+                lambda r: not r and not (state/f'{probe_id}.ini').exists(),
+                'pending registration removed', 30)
+            assert not (state/f'{probe_id}.resume').exists()
+            assert not (state/f'{probe_id}.delete').exists()
+            assert marker.read_bytes() == b'untouched'
+            assert existing.read_bytes() == b'pre-existing data'
+            assert torrent_path.exists()
+            assert not client.error, client.error
+            print('PASS: pending deletion removes registration and preserves existing data')
+
+            # Permanent deletion removes the entire dedicated directory,
+            # without touching its parent, siblings or symlink targets.
+            permanent_dest = tmp/'delete-permanent'
+            permanent_dest.mkdir()
+            sibling = permanent_dest/'unrelated.txt'
+            sibling.write_bytes(b'keep sibling')
+            outside = tmp/'outside-storage'
+            outside.mkdir()
+            outside_marker = outside/'keep.txt'
+            outside_marker.write_bytes(b'keep outside')
+
+            client.send(op='add', source=str(torrent_path),
+                        destination=str(permanent_dest))
+            rows = client.until(lambda r: r if r else None,
+                                'permanent deletion fixture')
+            permanent_id = rows[0]['id']
+            permanent_storage = Path(rows[0]['storage'])
+            client.send(op='start', id=permanent_id, files=[wanted],
+                        ratio=1, limit=131072)
+            client.until(
+                lambda r: r if r and not r[0]['paused'] and
+                0 < r[0]['done'] < r[0]['total'] else None,
+                'permanent deletion fixture downloading', 50)
+
+            (permanent_storage/'extra.txt').write_bytes(b'remove me')
+            (permanent_storage/'outside-link').symlink_to(
+                outside, target_is_directory=True)
+            client.error = ''
+            client.send(op='delete_permanent', id=permanent_id)
+            client.until(
+                lambda r: not r and
+                not (state/f'{permanent_id}.ini').exists(),
+                'permanent deletion completed', 30)
+
+            assert not permanent_storage.exists()
+            assert not (permanent_storage.parent /
+                        f'.rediwm-delete-{permanent_id}').exists()
+            assert not (state/f'{permanent_id}.resume').exists()
+            assert not (state/f'{permanent_id}.delete').exists()
+            assert permanent_dest.is_dir()
+            assert sibling.read_bytes() == b'keep sibling'
+            assert outside_marker.read_bytes() == b'keep outside'
+            assert torrent_path.exists()
+            assert not client.error, client.error
+            print('PASS: permanent deletion removes dedicated storage only')
+
             client.close()
             helper.wait(timeout=12)
             print('PASS: inspection, file selection and reselection, real transfer, background lifetime, crash recovery, magnet metadata, seeding, persistence, pause/resume, removal and no-clobber publication')

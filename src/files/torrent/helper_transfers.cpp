@@ -412,6 +412,16 @@ static bool manifest_boolean(GKeyFile *key, char const *name) {
   return value;
 }
 
+static uint64_t manifest_uint64(GKeyFile *key, char const *name) {
+  GError *error = nullptr;
+  auto value = g_key_file_get_uint64(key, "deletion", name, &error);
+  if (error) {
+    g_error_free(error);
+    throw std::runtime_error("Invalid torrent deletion manifest integer");
+  }
+  return value;
+}
+
 static fs::path validate_deletion_manifest(Transfer const &t,
                                           GKeyFile *key) {
   auto get = [&](char const *name) {
@@ -429,12 +439,8 @@ static fs::path validate_deletion_manifest(Transfer const &t,
       manifest_boolean(key, "pending") != t.pending ||
       manifest_boolean(key, "published") != t.published ||
       t.storage_inode == 0 ||
-      !g_key_file_has_key(key, "deletion", "storage_device", nullptr) ||
-      !g_key_file_has_key(key, "deletion", "storage_inode", nullptr) ||
-      g_key_file_get_uint64(key, "deletion", "storage_device", nullptr) !=
-          t.storage_device ||
-      g_key_file_get_uint64(key, "deletion", "storage_inode", nullptr) !=
-          t.storage_inode)
+      manifest_uint64(key, "storage_device") != t.storage_device ||
+      manifest_uint64(key, "storage_inode") != t.storage_inode)
     throw std::runtime_error("Invalid torrent deletion manifest");
 
   (void)manifest_boolean(key, "cleanup_authorized");
@@ -464,6 +470,9 @@ void authorize_deletion_cleanup(Transfer &t) {
     throw std::runtime_error("Cannot load torrent deletion manifest");
 
   auto storage = validate_deletion_manifest(t, key.get());
+  if (manifest_boolean(key.get(), "cleanup_authorized"))
+    return;
+
   verify_storage_identity(t, storage);
   if (!t.pending)
     protect_torrent_source(t, storage);
@@ -883,14 +892,16 @@ std::string command(JsonObject *o) {
   if (t.deleting())
     throw std::runtime_error("Torrent deletion is in progress");
 
-  if (op == "probe_delete") {
-    // Only the isolated integration harness may exercise this unfinished
-    // lifecycle. It never removes payload or transfer registration.
+  if (op == "probe_delete" || op == "delete_trash" ||
+      op == "delete_permanent") {
+    // Restrict deletion to the integration harness until validated.
     if (!getenv("REDIWM_TORRENT_TEST_DELETE"))
       throw std::runtime_error("Unknown command");
-    t.deletion_mode = DeletionMode::permanent;
+    t.deletion_mode = op == "delete_trash"
+                          ? DeletionMode::trash
+                          : DeletionMode::permanent;
     t.deletion_phase = DeletionPhase::waiting_storage;
-    t.deletion_probe = true;
+    t.deletion_probe = op == "probe_delete";
     try {
       persist(t);
     } catch (...) {
