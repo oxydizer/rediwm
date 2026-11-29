@@ -2,6 +2,7 @@
 //! Files terminal engine (libvterm, the PTY helper, and the cell painter).
 const std = @import("std");
 const ui = @import("ui");
+const kit = @import("app_kit");
 const shell = ui.cairo;
 const c = @import("c_gfx");
 const sessions = @import("sessions.zig");
@@ -66,6 +67,11 @@ pub const App = struct {
     painted_caret: ?Rect = null,
     painted_selection: ?model.Selection = null,
     painted_message: ?[*]const u8 = null,
+    /// Composition text from the text-input-v3 client, drawn at the caret.
+    preedit: std.ArrayList(u8) = .empty,
+    preedit_revision: u64 = 0,
+    painted_preedit_revision: u64 = 0,
+    painted_preedit_row: ?i32 = null,
     clipboard: std.ArrayList(u8) = .empty,
     paste_tab: ?u32 = null,
     repeat_tab: ?u32 = null,
@@ -96,6 +102,51 @@ pub const App = struct {
         for (self.tabs.items) |tab| tab.deinit();
         self.tabs.deinit(gpa);
         self.clipboard.deinit(gpa);
+        self.preedit.deinit(gpa);
+    }
+
+    /// Where the seat's text input composes: the live shell's caret cell.
+    pub fn imeTarget(self: *App) ?kit.window.ImeTarget {
+        if (self.closing or self.menu_open) return null;
+        const tab = self.inputTab() orelse return null;
+        const session = tab.session orelse return null;
+        if (!tc.ft_running(session)) return null;
+        var row: c_int = 0;
+        var col: c_int = 0;
+        var shape: c_int = 0;
+        _ = tc.ft_cursor(session, &row, &col, &shape);
+        const x = pad + @as(f64, @floatFromInt(col)) * self.metrics.cell_w;
+        const y = self.gridTop() + @as(f64, @floatFromInt(row)) * self.metrics.cell_h;
+        return .{
+            .id = tab.id,
+            .rect = .{
+                @intFromFloat(x),
+                @intFromFloat(y),
+                @intFromFloat(@max(1, self.metrics.cell_w)),
+                @intFromFloat(@max(1, self.metrics.cell_h)),
+            },
+            .terminal = true,
+        };
+    }
+
+    /// The input method's composition, drawn at the caret until it commits.
+    pub fn imePreedit(self: *App, text: []const u8) void {
+        if (std.mem.eql(u8, self.preedit.items, text)) return;
+        self.preedit.clearRetainingCapacity();
+        self.preedit.appendSlice(gpa, text) catch return;
+        self.preedit_revision +%= 1;
+        self.dirty = true;
+    }
+
+    /// Committed composition is typed text, never paste or shell syntax.
+    pub fn imeCommit(self: *App, text: []const u8) void {
+        if (text.len == 0 or self.closing) return;
+        const tab = self.inputTab() orelse return;
+        const session = tab.session orelse return;
+        if (!tc.ft_running(session)) return;
+        tab.selection = null;
+        tc.ft_key(session, 0, text.ptr, text.len, 0);
+        self.dirty = true;
     }
 
     pub const requestClose = sessions.requestClose;
@@ -323,6 +374,17 @@ pub const App = struct {
         if (self.painted_caret) |r| region.add(r);
         if (caret) |r| region.add(r);
         self.painted_caret = caret;
+        // Composition draws from the caret along its row, wider than the cell.
+        var preedit_row: ?i32 = null;
+        if (self.preedit.items.len > 0) {
+            if (paint.Cursor.get(session)) |cursor| preedit_row = cursor.row;
+        }
+        if (self.preedit_revision != self.painted_preedit_revision or preedit_row != self.painted_preedit_row) {
+            if (self.painted_preedit_row) |old| region.add(self.rowsRect(old, old + 1));
+            if (preedit_row) |new| region.add(self.rowsRect(new, new + 1));
+            self.painted_preedit_revision = self.preedit_revision;
+            self.painted_preedit_row = preedit_row;
+        }
         return region;
     }
 
@@ -386,6 +448,7 @@ pub const App = struct {
                 .focused = self.focused,
                 .hollow_cursor = true,
                 .cursor_position = self.frame_caret,
+                .preedit = self.preedit.items,
             });
         };
         if (self.message()) |text| {

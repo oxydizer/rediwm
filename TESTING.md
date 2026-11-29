@@ -94,6 +94,7 @@ or gammastep when installed to test gamma ownership, rejection and restoration
 against simulated per-output gamma tables.
 
 App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.py),
+[RediTerm input methods](tests/terminal_ime.py),
 [editor](tests/editor.py),
 [editor visuals](tests/editor_visuals.py) and
 [Files input methods](tests/files_ime.py). Run `python3 tests/text_input_v1.py`

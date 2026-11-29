@@ -33,6 +33,14 @@ animation needs another frame, steps it on the compositor's frame callbacks
 instead of a timer. The title is resent whenever `getTitle` changes.
 RediTerm (`src/rediterm/app.zig`) uses all of them.
 
+An App with text fields adds text-input-v3 composition (fcitx5, ibus) by
+declaring `imeTarget`, `imePreedit` and `imeCommit`: the host enables the
+seat's text input while `imeTarget` returns a caret box and content kind, and
+hands the preedit (drawn by the App) and committed text back to it.
+`imeTarget` returns null while composition must be off (a menu, no field,
+an exiting session); the host also disables it on window deactivation.
+RediTerm (`src/rediterm/app.zig`) implements them.
+
 ## Setting up the package
 
 ```sh

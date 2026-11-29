@@ -35,7 +35,12 @@
 //!   another frame: the commit asks for a frame callback and its arrival sets
 //!   `dirty`, so animations step with the display instead of a timer.
 //!   titlebarTabHandler(*App) ui.client_tabs.Handler, setTitlebarTabs(*App, bool)
-//!   and publishTitlebarTabs(*App, *ui.client_tabs) for a client-owned tab strip.
+//!   and publishTitlebarTabs(*App, *ui.client_tabs) for a client-owned tab strip;
+//!   imeTarget(*App) ?ImeTarget, imePreedit(*App, []const u8) and
+//!   imeCommit(*App, []const u8) for text-input-v3 composition (fcitx5, ibus):
+//!   the target's caret box and a stable id, the preedit to draw, and committed
+//!   text. The host enables the seat's input only while a target exists, and
+//!   clears preedit when the target or the keyboard focus goes away.
 //! getTitle is read every loop iteration and the title resent when it changes.
 //! Set `dirty` to get a frame; set `closed` to quit.
 const std = @import("std");
@@ -46,6 +51,7 @@ const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const wp = @import("wayland").client.wp;
 const zxdg = @import("wayland").client.zxdg;
+const zwp = @import("wayland").client.zwp;
 const c = @import("c_gfx");
 const key_repeat = ui.key_repeat;
 const shell_ui = ui.cairo;
@@ -54,6 +60,9 @@ const Outputs = @import("window_outputs.zig").Outputs;
 const Pool = @import("window_buffer.zig").Pool;
 const Clipboard = @import("window_clipboard.zig").Clipboard;
 const clipboard_slots = @import("window_clipboard.zig").slots;
+const ime_mod = @import("window_ime.zig");
+/// The text-input target an App advertises (`window_ime.zig`).
+pub const ImeTarget = ime_mod.Target;
 /// Descriptors an App may add through `pollFds`.
 pub const app_poll_slots = 8;
 const a = std.heap.c_allocator;
@@ -133,6 +142,8 @@ pub fn Host(comptime App: type) type {
         chrome_input: ui.input.Dispatcher = .{},
         clipboard: Clipboard = .{},
         clipboard_revision: u64 = 0,
+        /// The seat's text-input-v3 object (`window_ime.zig`).
+        ime: ime_mod.State = .{},
         /// The title last sent, to resend only a changed one.
         title: ?[:0]u8 = null,
         /// What the host itself changed (configure, scale, theme, titlebar),
@@ -143,6 +154,7 @@ pub fn Host(comptime App: type) type {
 
         const has_clipboard = @hasDecl(App, "pasteText");
         const has_tabs = @hasDecl(App, "titlebarTabHandler");
+        const has_ime = @hasDecl(App, "imeTarget") and @hasDecl(App, "imePreedit") and @hasDecl(App, "imeCommit");
         const poll_slots = if (@hasDecl(App, "poll_slots")) App.poll_slots else app_poll_slots;
         pub const has_damage = @hasDecl(App, "frameDamage");
         pub const has_animation = @hasField(App, "animating");
@@ -199,6 +211,8 @@ pub fn Host(comptime App: type) type {
                         if (self.wm_base) |wm| wm.setListener(*Client, wmBaseEvent, self);
                     } else if (std.mem.eql(u8, iface, "zxdg_decoration_manager_v1")) {
                         self.decoration_manager = registry.bind(g.name, zxdg.DecorationManagerV1, 1) catch null;
+                    } else if (has_ime and std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) {
+                        self.ime.manager = registry.bind(g.name, zwp.TextInputManagerV3, 1) catch null;
                     } else if (has_clipboard and std.mem.eql(u8, iface, "wl_data_device_manager")) {
                         self.clipboard.bind(registry, g.name, g.version);
                     }
@@ -495,6 +509,12 @@ pub fn Host(comptime App: type) type {
         pub const render = render_group.render;
         pub const renderTitlebar = render_group.renderTitlebar;
 
+        const ime_group = ime_mod.Api(Client, App);
+        pub const imeSetup = ime_group.setup;
+        pub const imeEvent = ime_group.event;
+        pub const syncIme = ime_group.sync;
+        pub const imeDeinit = ime_group.deinit;
+
         fn setCursor(self: *Client, name: [*:0]const u8) void {
             if (!self.inside) return;
             if (std.mem.eql(u8, std.mem.span(self.cursor_name), std.mem.span(name))) return;
@@ -541,6 +561,7 @@ pub fn Host(comptime App: type) type {
         }
 
         fn deinit(self: *Client) void {
+            if (has_ime) self.imeDeinit();
             if (self.frame_callback) |callback| callback.destroy();
             if (self.title) |title| a.free(title);
             self.clipboard.deinit();
@@ -589,9 +610,14 @@ pub fn Host(comptime App: type) type {
             // Logical output sizes, for the first window size.
             if (self.outputs.manager != null and display.roundtrip() != .SUCCESS) return error.DisplayFailed;
 
+            // The text input exists before the surface, so the compositor's
+            // enter events have an object to name once the surface is focused.
+            if (has_ime) if (self.seat) |seat| self.imeSetup(seat) catch {};
+
             self.surface = try self.compositor.?.createSurface();
             defer self.surface.destroy();
             self.surface.setListener(*Client, surfaceEvent, &self);
+            if (has_ime) self.ime.surface = self.surface;
 
             self.cursor_surface = try self.compositor.?.createSurface();
             defer self.cursor_surface.destroy();
@@ -657,6 +683,7 @@ pub fn Host(comptime App: type) type {
                 self.syncTitle();
                 if (has_tabs) self.app.publishTitlebarTabs(&self.tabs);
                 self.syncClipboard();
+                if (has_ime) self.syncIme();
                 try self.render();
 
                 while (!display.prepareRead()) {

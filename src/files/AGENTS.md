@@ -109,7 +109,8 @@ window: `paint.zig` (cells, cursor, palette, metrics, selection text) serves
 both, and `engine.c`/`child.c` changes reach both. It starts the shell without
 the Bash plugin (no following), or `-e` argv through `ft_start_command`
 (`child.c --command`); it shows the OSC 0/2 title (`ft_title`), which Files
-ignores. `tests/terminal.py`.
+ignores. `tests/terminal.py`. Its text-input-v3 client is the app kit window
+host's, not Files' `ime.zig`: `src/app_kit/window_ime.zig`, `tests/terminal_ime.py`.
 RediTerm repaints only what changed (`App.frameDamage`): rows from
 `ft_take_damage` (libvterm damage merged per row; the whole view while
 scrolled back), the caret's old and new boxes (so a glide repaints two
