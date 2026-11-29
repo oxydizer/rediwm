@@ -51,16 +51,21 @@ pub const Request = union(enum) {
     archive_handoff: struct { job_id: u64 },
 };
 
-/// The path a request touches first, for holding it back while that mount is
-/// under suspicion (worker-pools §4.2); null when it touches none.
-pub fn primaryPath(request: *const Request) ?[]const u8 {
-    return switch (request.*) {
+/// Whether any path used for stall protection matches (worker-pools §4.2).
+pub fn anyPathMatches(request: *const Request, context: anytype, comptime matches: fn (@TypeOf(context), []const u8) bool) bool {
+    const path: ?[]const u8 = switch (request.*) {
         .restore => |r| r.trash_dir,
         .create_folder => |r| r.dir,
         .create_file => |r| r.dir,
         .rename => |r| r.target,
-        .properties => |r| if (r.paths.len != 0) r.paths[0] else null,
-        .change_permissions => |r| if (r.targets.len != 0) r.targets[0].path else null,
+        .properties => |r| {
+            for (r.paths) |item_path| if (matches(context, item_path)) return true;
+            return false;
+        },
+        .change_permissions => |r| {
+            for (r.targets) |target| if (matches(context, target.path)) return true;
+            return false;
+        },
         .toggle_permission => |r| r.path,
         .make_directory => |r| r.path,
         .path_kinds => |r| if (r.paths.len > 0) r.paths[0] else null,
@@ -70,6 +75,7 @@ pub fn primaryPath(request: *const Request) ?[]const u8 {
         .unique_name => |r| r.dir,
         .conflict_details, .archive_handoff => null,
     };
+    return if (path) |p| matches(context, p) else false;
 }
 
 /// Requests about Manager state: the coordinator answers them itself.

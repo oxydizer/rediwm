@@ -258,7 +258,7 @@ pub fn taskHeld(self: *const Coordinator, task: io_service_tasks.Task) bool {
             },
             else => false,
         },
-        .request => |request| if (io_requests.primaryPath(&request.payload.data.request.request)) |path| isSuspect(self, path) else false,
+        .request => |request| io_requests.anyPathMatches(&request.payload.data.request.request, self, isSuspect),
         .scan_staging => |scan| isSuspect(self, scan.path),
         .delete_tree => |delete| isSuspect(self, delete.path),
     };
