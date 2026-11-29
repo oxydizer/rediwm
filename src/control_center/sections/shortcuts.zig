@@ -202,6 +202,7 @@ pub const Section = struct {
     search_focus: bool = false,
     inline_commands: std.ArrayList(*InlineCommand) = .empty,
     inline_focus: ?[]const u8 = null,
+    reveal_inline_focus: bool = false,
     collapsed: [names.len]bool = @splat(false),
     targets: std.ArrayList(Target) = .empty,
     editing: ?Target = null,
@@ -976,6 +977,7 @@ fn addCommand(p: ?*anyopaque, _: usize) void {
     const entry = s.createInlineCommand(&cc.server.config) catch return;
     s.cancel();
     s.inline_focus = entry.id;
+    s.reveal_inline_focus = true;
     s.collapsed[catalogue.group(.{ .custom_command = "" })] = false;
     if (s.search_field.kind == .text_input) {
         const field = &s.search_field.kind.text_input;

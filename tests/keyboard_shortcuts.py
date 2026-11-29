@@ -86,6 +86,15 @@ def run():
                     ipc.key(125, False)
 
                 def find_shortcut(query):
+                    search = next(w for w in widgets() if w["name"] == "shortcut_search")
+                    if search["box"]["y"] < 0:
+                        panel = ipc.get_shell_state()["control_center"]["box"]
+                        ipc.move_cursor(
+                            round(panel["x"] + panel["width"] * .75),
+                            round(panel["y"] + panel["height"] * .5),
+                        )
+                        ipc.scroll(0, search["box"]["y"] - 100)
+                        time.sleep(.5)
                     if has("Clear shortcut search"):
                         click("Clear shortcut search")
                     click("shortcut_search")
@@ -351,6 +360,13 @@ def run():
 
                 find_shortcut("printf hello")
                 click("Add Custom Command")
+                field = next(w for w in widgets() if w["name"] == "shortcut_command")
+                box = field["box"]
+                panel = ipc.get_shell_state()["control_center"]["box"]
+                assert 0 <= box["x"]
+                assert 0 <= box["y"]
+                assert box["x"] + box["width"] <= panel["width"]
+                assert box["y"] + box["height"] <= panel["height"]
                 before_command = config_path.read_text()
                 time.sleep(2.2)
                 assert config_path.read_text() == before_command

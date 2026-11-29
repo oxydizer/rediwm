@@ -181,6 +181,22 @@ pub fn layoutContent(cc: *ControlCenter) void {
     }
     ui.measure.measureAtScale(&cc.root, width, height, cc.toplevel.render_scale);
     ui.arrange.arrange(&cc.root, 0, 0, width, height);
+    if (cc.shortcuts.reveal_inline_focus) {
+        cc.shortcuts.reveal_inline_focus = false;
+        if (cc.showingPage(.shortcuts)) {
+            if (ui.input.current.focused) |focused| {
+                if (focused.name != null and
+                    std.mem.eql(u8, focused.name.?, "shortcut_command"))
+                {
+                    var parent = focused.parent;
+                    while (parent) |ancestor| : (parent = ancestor.parent) {
+                        if (ancestor.kind == .scroll_container)
+                            ui.widgets.scroll_container.ensureVisibleChild(ancestor, focused);
+                    }
+                }
+            }
+        }
+    }
     if (!cc.search.empty() and ui.input.current.focused != &cc.search.field) {
         if (cc.page == .appearance) appearance_section.restoreItemFocus(&cc.appearance);
         if (cc.page == .network) network_section.restoreFocus(&cc.network, cc);
