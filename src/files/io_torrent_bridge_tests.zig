@@ -1,4 +1,5 @@
 const std = @import("std");
+const c = @import("c");
 const io_service = @import("io_service.zig");
 const torrents = @import("torrents.zig");
 const bridge_mod = @import("io_torrent_bridge.zig");
@@ -119,6 +120,81 @@ test "all typed torrent controls reach the bridge queue in order" {
             return error.MissingTorrentControl;
         try std.testing.expectEqual(expected, queued.control);
         try std.testing.expectEqual(job_id, queued.job_id);
+    }
+
+    try std.testing.expect(service.takeTorrentControl() == null);
+}
+
+test "bridge sends every typed torrent control with the correct helper operation" {
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var bridge: bridge_mod.Bridge = .{ .service = &service };
+    defer bridge.deinit();
+
+    // Give the bridge a real nonblocking socket so the test observes the
+    // actual IPC messages rather than only inspecting its control mapping.
+    var sockets: [2]c_int = undefined;
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        c.socketpair(
+            c.AF_UNIX,
+            c.SOCK_SEQPACKET | c.SOCK_NONBLOCK | c.SOCK_CLOEXEC,
+            0,
+            &sockets,
+        ),
+    );
+    defer _ = c.close(sockets[1]);
+    bridge.client.fd = sockets[0];
+
+    // Mirror a transfer first so the bridge has a job-to-transfer association.
+    const running = comptime transfer(
+        "bridge-transfer",
+        "\"pending\":false,\"metadata\":true,\"paused\":false,\"finished\":false",
+    );
+    try feed(
+        &bridge,
+        "{\"transfers\":[" ++ running ++ "]}",
+        1000,
+    );
+
+    const job_id = base;
+    try std.testing.expectEqualStrings(
+        "bridge-transfer",
+        bridge.transferOf(job_id).?,
+    );
+
+    const cases = [_]struct {
+        control: io_service.TorrentControlKind,
+        operation: []const u8,
+    }{
+        .{ .control = .pause, .operation = "pause" },
+        .{ .control = .@"resume", .operation = "resume" },
+        .{ .control = .remove_keep, .operation = "remove" },
+        .{ .control = .move_to_trash, .operation = "delete_trash" },
+        .{ .control = .delete_permanently, .operation = "delete_permanent" },
+    };
+
+    var buffer: [1024]u8 = undefined;
+    for (cases) |case| {
+        try service.sendTorrentControl(case.control, job_id);
+        bridge.step(2000);
+
+        const received = c.recv(sockets[1], &buffer, buffer.len, c.MSG_DONTWAIT);
+        try std.testing.expect(received > 0);
+
+        const expected = try std.fmt.allocPrint(
+            std.testing.allocator,
+            "{{\"op\":\"{s}\",\"id\":\"bridge-transfer\"}}",
+            .{case.operation},
+        );
+        defer std.testing.allocator.free(expected);
+
+        try std.testing.expectEqualStrings(
+            expected,
+            buffer[0..@intCast(received)],
+        );
     }
 
     try std.testing.expect(service.takeTorrentControl() == null);
