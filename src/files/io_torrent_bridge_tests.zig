@@ -64,7 +64,62 @@ test "download controls go to the bridge, not the coordinator" {
     try service.sendControl(.cancel, base + 7);
     try std.testing.expect(!service.hasQueuedCommands());
     const control = service.takeTorrentControl().?;
-    try std.testing.expectEqual(io_service.CommandKind.cancel_job, control.kind);
+    try std.testing.expectEqual(io_service.TorrentControlKind.remove_keep, control.control);
     try std.testing.expectEqual(base + 7, control.job_id);
+    try std.testing.expect(service.takeTorrentControl() == null);
+}
+
+test "torrent-specific controls reject ordinary file jobs" {
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var record: io_service.JobRecord = .{
+        .id = 7,
+        .kind = .copy,
+        .state = .running,
+    };
+    record.setLabel("ordinary copy");
+    try service.createJobRecord(record, false);
+
+    try std.testing.expectError(
+        error.InvalidJobKind,
+        service.sendTorrentControl(.move_to_trash, 7),
+    );
+
+    try std.testing.expect(service.takeTorrentControl() == null);
+}
+
+test "all typed torrent controls reach the bridge queue in order" {
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    const job_id = base + 9;
+    var record: io_service.JobRecord = .{
+        .id = job_id,
+        .kind = .download,
+        .state = .running,
+    };
+    record.setLabel("typed-control.iso");
+    try service.createJobRecord(record, false);
+
+    const controls = [_]io_service.TorrentControlKind{
+        .pause,
+        .@"resume",
+        .remove_keep,
+        .move_to_trash,
+        .delete_permanently,
+    };
+
+    for (controls) |expected| {
+        try service.sendTorrentControl(expected, job_id);
+
+        const queued = service.takeTorrentControl() orelse
+            return error.MissingTorrentControl;
+        try std.testing.expectEqual(expected, queued.control);
+        try std.testing.expectEqual(job_id, queued.job_id);
+    }
+
     try std.testing.expect(service.takeTorrentControl() == null);
 }

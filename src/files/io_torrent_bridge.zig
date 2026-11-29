@@ -97,11 +97,12 @@ pub const Bridge = struct {
 
     fn control(self: *Bridge, c: io_service.TorrentControl) void {
         const entry = self.byJob(c.job_id) orelse return;
-        const op = switch (c.kind) {
-            .pause_job => "pause",
-            .resume_job => "resume",
-            .cancel_job => "remove",
-            else => return,
+        const op = switch (c.control) {
+            .pause => "pause",
+            .@"resume" => "resume",
+            .remove_keep => "remove",
+            .move_to_trash => "delete_trash",
+            .delete_permanently => "delete_permanent",
         };
         _ = self.client.send(.{ .op = op, .id = entry.id() });
     }

@@ -47,8 +47,21 @@ pub fn isTorrentJob(id: JobId) bool {
     return id >= torrent_job_base;
 }
 
-/// Pause, resume or cancel of a download, for the UI thread to send on.
-pub const TorrentControl = struct { kind: CommandKind, job_id: JobId };
+/// Operations understood by the torrent helper. Kept separate from
+/// ordinary file-operation controls.
+pub const TorrentControlKind = enum {
+    pause,
+    @"resume",
+    remove_keep,
+    move_to_trash,
+    delete_permanently,
+};
+
+/// A typed torrent operation for the UI-thread bridge.
+pub const TorrentControl = struct {
+    control: TorrentControlKind,
+    job_id: JobId,
+};
 /// Replies to metadata and small-mutation requests, reserved at admission.
 pub const reply_slots_per_window = 4;
 /// Borrows a window may hold on resources it does not own.
@@ -113,7 +126,6 @@ pub fn Ring(comptime T: type, comptime capacity: usize) type {
             self.head = 0;
             self.count = 0;
         }
-
     };
 }
 
@@ -127,7 +139,7 @@ pub const max_window_id: WindowId = (1 << 62) - 1;
 
 fn packSlot(id: WindowId, state: SlotState) u64 {
     std.debug.assert(id <= max_window_id);
-    return (id << 2) | @intFromEnum(state);
+    return (id << 2) | @backingInt(state);
 }
 
 fn slotId(word: u64) WindowId {
@@ -135,7 +147,7 @@ fn slotId(word: u64) WindowId {
 }
 
 fn slotState(word: u64) SlotState {
-    return @enumFromInt(@as(u2, @truncate(word)));
+    return @fromBackingInt(@intCast(@as(u2, @truncate(word))));
 }
 
 const WindowSlot = struct {
@@ -390,7 +402,13 @@ pub const Service = struct {
         const slot = self.findSlot(window_id) orelse return error.WindowClosed;
         switch (command.class()) {
             .control => if (isTorrentJob(command.job_id) and (command.kind == .pause_job or command.kind == .resume_job or command.kind == .cancel_job)) {
-                if (!self.torrent_controls.push(.{ .kind = command.kind, .job_id = command.job_id }))
+                const control: TorrentControlKind = switch (command.kind) {
+                    .pause_job => .pause,
+                    .resume_job => .@"resume",
+                    .cancel_job => .remove_keep,
+                    else => unreachable,
+                };
+                if (!self.torrent_controls.push(.{ .control = control, .job_id = command.job_id }))
                     return error.ControlQueueFull;
                 signalWake(self.update_wake_fd);
                 return;
@@ -507,6 +525,7 @@ pub const Service = struct {
     pub const externalWakeFd = external.externalWakeFd;
     pub const drainExternalWake = external.drainExternalWake;
     pub const sendControl = external.sendControl;
+    pub const sendTorrentControl = external.sendTorrentControl;
 
     // ---- job table: writer (coordinator only) ----
 
@@ -549,7 +568,6 @@ pub const Service = struct {
         self.table.appendRateSample(job_id, bytes_per_second);
         signalWake(self.external_wake_fd);
     }
-
 
     /// Marks the window closing with one compare-and-swap. Takes no lock,
     /// cannot fail and never waits, so window teardown cannot stall the UI
@@ -778,4 +796,3 @@ pub const Handle = struct {
         self.* = undefined;
     }
 };
-
