@@ -534,8 +534,8 @@ msgid "Automatic"
 msgstr "Автоматически"
 
 #: src/control_center/sections/default_apps.zig
-msgid "Automatic ($TERMINAL / Foot)"
-msgstr "Автоматически ($TERMINAL / Foot)"
+msgid "Automatic ($TERMINAL / RediTerm)"
+msgstr "Автоматически ($TERMINAL / RediTerm)"
 
 #: src/control_center/search_index.zig
 msgid "Automatic login"

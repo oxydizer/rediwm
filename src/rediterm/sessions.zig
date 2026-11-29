@@ -22,6 +22,8 @@ pub const Tab = struct {
     id: u32,
     session: ?*tc.FT = null,
     failure: ?[]const u8 = null,
+    hold: bool = false,
+    fixed_title: ?[:0]const u8 = null,
     title: [256:0]u8 = @splat(0),
     selection: ?model.Selection = null,
     progress: ui.widgets.progress_ring.Progress = .{},
@@ -34,12 +36,14 @@ pub const Tab = struct {
     }
 
     pub fn name(self: *const Tab) [:0]const u8 {
+        if (self.fixed_title) |title| return title;
         const title = std.mem.sliceTo(&self.title, 0);
         return if (title.len > 0) title else "RediTerm";
     }
 
     /// The shell's OSC 0/2 title, cut to whole UTF-8 characters.
     fn refreshTitle(self: *Tab, session: *tc.FT) bool {
+        if (self.fixed_title != null) return false;
         const raw = std.mem.span(tc.ft_title(session));
         var len = @min(raw.len, self.title.len);
         while (len > 0 and !std.unicode.utf8ValidateSlice(raw[0..len])) len -= 1;
@@ -98,7 +102,7 @@ pub const Tab = struct {
 
     fn finished(self: *Tab, now: i64) bool {
         const session = self.session orelse return self.hangup_at != null;
-        if (tc.ft_exited(session)) return true;
+        if (tc.ft_exited(session)) return !self.hold or self.hangup_at != null;
         const at = self.hangup_at orelse return false;
         if (!tc.ft_running(session)) return true;
         if (now < at) return false;
@@ -132,7 +136,7 @@ fn find(self: *const App, id: u32) ?usize {
     return null;
 }
 
-pub fn add(self: *App, command: App.Command) void {
+pub fn add(self: *App, command: App.Command, hold: bool, title: ?[:0]const u8) void {
     if (self.closing or self.close_dialog.target != null or self.tabs.items.len == max_tabs) return;
     self.tabs.ensureUnusedCapacity(gpa, 1) catch {
         if (self.tabs.items.len == 0) self.failure = "Could not allocate the terminal";
@@ -141,7 +145,7 @@ pub fn add(self: *App, command: App.Command) void {
     self.leaveTab();
     while (self.next_id == 0 or find(self, self.next_id) != null) self.next_id +%= 1;
     const tab = self.tabs.addOneAssumeCapacity();
-    tab.* = .{ .id = self.next_id };
+    tab.* = .{ .id = self.next_id, .hold = hold, .fixed_title = title };
     self.next_id +%= 1;
     tab.start(self, command);
     self.failure = null;
@@ -150,7 +154,7 @@ pub fn add(self: *App, command: App.Command) void {
 }
 
 pub fn newTab(self: *App) void {
-    add(self, null);
+    add(self, null, false, null);
 }
 
 pub fn selectTab(self: *App, id: u32) void {
@@ -256,7 +260,10 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
             tc.ft_io(session, pty & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0, pty & c.POLLOUT != 0, fds[index + 1].revents != 0, fds[index + 2].revents != 0);
         }
         const report = tc.ft_progress(session);
-        const progress = ui.widgets.progress_ring.Progress.fromReport(@intCast(report.state), report.percent) orelse unreachable;
+        const progress: ui.widgets.progress_ring.Progress = if (tc.ft_exited(session))
+            .{}
+        else
+            ui.widgets.progress_ring.Progress.fromReport(@intCast(report.state), report.percent) orelse unreachable;
         if (@as(u16, @bitCast(tab.progress)) != @as(u16, @bitCast(progress))) {
             tab.progress = progress;
             self.damageStrip();

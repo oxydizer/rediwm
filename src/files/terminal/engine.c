@@ -425,6 +425,8 @@ void ft_io(FT *t, bool read_pty, bool write_pty, bool channel, bool exited) {
         pid_t rc=waitpid(t->pid,&status,WNOHANG);
         if (rc==t->pid || (rc<0 && errno==ECHILD)) {
             t->exited=true; t->exit_status=WIFEXITED(status) ? WEXITSTATUS(status) : 128+WTERMSIG(status);
+            if (t->process>=0) rediwm_child_close(t->process);
+            t->process=-1;
             t->changed=true;
         }
     }
@@ -526,7 +528,10 @@ bool ft_cell_at(FT *t, int64_t line_number, int col, FT_Cell *cell) {
     VTermColor default_fg,default_bg;
     vterm_state_get_default_colors(t->state,&default_fg,&default_bg);
     if (VTERM_COLOR_IS_DEFAULT_FG(&source.fg)) source.fg=default_fg;
-    if (VTERM_COLOR_IS_DEFAULT_BG(&source.bg)) source.bg=default_bg;
+    if (VTERM_COLOR_IS_DEFAULT_BG(&source.bg)) {
+        cell->attrs|=FT_BG_DEFAULT;
+        source.bg=default_bg;
+    }
     if (VTERM_COLOR_IS_INDEXED(&source.fg)) source.fg=indexed_color(t,source.fg.indexed.idx);
     if (VTERM_COLOR_IS_INDEXED(&source.bg)) source.bg=indexed_color(t,source.bg.indexed.idx);
     cell->fg[0]=source.fg.rgb.red; cell->fg[1]=source.fg.rgb.green; cell->fg[2]=source.fg.rgb.blue;
@@ -663,7 +668,7 @@ void ft_focus(FT *t, bool focused) {
 }
 bool ft_cursor(const FT *t, int *row, int *col, int *shape) {
     *row=t->cursor.row; *col=t->cursor.col; *shape=t->cursor_shape;
-    return t->cursor_visible && !t->offset;
+    return !t->exited && t->cursor_visible && !t->offset;
 }
 const char *ft_title(const FT *t) { return t->title; }
 FT_Progress ft_progress(const FT *t) {

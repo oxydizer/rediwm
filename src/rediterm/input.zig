@@ -76,13 +76,14 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     const tab = self.inputTab() orelse return;
     if (action == .close_tab) return self.closeTab(tab.id);
     const session = tab.session orelse return;
-    if (!tc.ft_running(session)) return;
+    const running = tc.ft_running(session);
 
     self.repeat_tab = tab.id;
     // The echo (or anything else the key changes in the engine) asks for a frame.
     if (action) |a| switch (a) {
         .copy => self.copySelection(),
         .paste => {
+            if (!running) return;
             self.paste_tab = tab.id;
             self.paste_requested = true;
         },
@@ -92,7 +93,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
             self.dirty = true;
         },
         .new_tab, .close_tab => unreachable,
-    } else {
+    } else if (running) {
         if (tab.selection != null) self.dirty = true;
         tab.selection = null;
         self.selection_drag.cancel();
@@ -104,8 +105,8 @@ pub fn keyRepeats(self: *App, sym: u32, _: []const u8) bool {
     if (isModifier(sym) or self.menu_open or self.closing or self.close_dialog.target != null) return false;
     const tab = self.inputTab() orelse return false;
     if (self.repeat_tab != tab.id) return false;
-    const action = shortcut(self, sym) orelse return true;
-    return action == .page_up or action == .page_down;
+    if (shortcut(self, sym)) |action| return action == .page_up or action == .page_down;
+    return tc.ft_running(tab.session orelse return false);
 }
 
 fn row(session: *tc.FT, p: model.Point) c_int {
@@ -113,7 +114,7 @@ fn row(session: *tc.FT, p: model.Point) c_int {
 }
 
 fn reportsMouse(self: *const App, session: *tc.FT) bool {
-    return !self.shift and tc.ft_mouse_mode(session) != 0;
+    return !self.shift and tc.ft_running(session) and tc.ft_mouse_mode(session) != 0;
 }
 
 pub fn handleMotion(self: *App, x: f64, y: f64) void {
@@ -241,6 +242,7 @@ pub fn handleAxis(self: *App, _: f64, dy: f64) void {
         const p = self.pointAt(session, self.mouse_x, self.mouse_y);
         for (0..count) |_| tc.ft_mouse(session, row(session, p), p.col, if (lines < 0) 4 else 5, true, modifiers(self));
     } else if (tc.ft_alternate(session)) {
+        if (!tc.ft_running(session)) return;
         const sym: u32 = if (lines < 0) c.XKB_KEY_Up else c.XKB_KEY_Down;
         for (0..count) |_| tc.ft_key(session, sym, "", 0, 0);
     } else tc.ft_scroll(session, -lines);

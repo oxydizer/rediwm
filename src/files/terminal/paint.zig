@@ -40,6 +40,8 @@ pub const View = struct {
     /// Animated cursor position within the grid, in logical pixels.
     cursor_position: ?CursorPosition = null,
     preedit: []const u8 = "",
+    /// The caller already painted the translucent default background.
+    transparent_default_bg: bool = false,
 };
 
 pub const CursorPosition = struct { x: f64, y: f64 };
@@ -164,9 +166,11 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             const y = top;
             const width = right - x;
             if (!clip.touches(x, y, width, bottom - top)) continue;
-            shell.setSource(cr, rgb(bg));
-            shell.pixelRect(cr, x, top, right, bottom);
-            c.cairo_fill(cr);
+            if (!view.transparent_default_bg or reverse or cell.attrs & tc.FT_BG_DEFAULT == 0) {
+                shell.setSource(cr, rgb(bg));
+                shell.pixelRect(cr, x, top, right, bottom);
+                c.cairo_fill(cr);
+            }
             if (selected) {
                 shell.setSource(cr, theme.shellPalette().selectionColor());
                 shell.pixelRect(cr, x, top, right, bottom);

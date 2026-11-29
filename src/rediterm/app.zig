@@ -53,6 +53,9 @@ pub const App = struct {
     scrollbar_offset: i32 = 0,
     scrollbar_history: i32 = 0,
     command: Command = null,
+    title: ?[:0]const u8 = null,
+    hold: bool = false,
+    terminal_opacity: ?f32 = null,
     started: bool = false,
     failure: ?[]const u8 = null,
     tabs: std.ArrayList(sessions.Tab) = .empty,
@@ -131,7 +134,7 @@ pub const App = struct {
     pub const damageStrip = controls.damageStrip;
 
     pub fn getTitle(self: *App) [*:0]const u8 {
-        return if (self.current()) |tab| tab.name() else "RediTerm";
+        return self.title orelse if (self.current()) |tab| tab.name() else "RediTerm";
     }
 
     /// Release the old PTY's pointer grab and focus before changing selection.
@@ -209,7 +212,8 @@ pub const App = struct {
         }
         if (!self.started) {
             self.started = true;
-            sessions.add(self, self.command);
+            self.terminal_opacity = @import("app_kit").settings.terminalOpacity();
+            sessions.add(self, self.command, self.hold, self.title);
         }
     }
 
@@ -284,7 +288,7 @@ pub const App = struct {
             self.mouse_x < pad or self.mouse_x >= @as(f64, @floatFromInt(self.w - pad - self.scrollbarGutter()))) return null;
         const tab = self.inputTab() orelse return null;
         const session = tab.session orelse return null;
-        if ((!self.shift and tc.ft_mouse_mode(session) != 0) or self.mouse_y >= self.gridTop() + self.selectionGrid().height) return null;
+        if ((!self.shift and tc.ft_running(session) and tc.ft_mouse_mode(session) != 0) or self.mouse_y >= self.gridTop() + self.selectionGrid().height) return null;
         return links.at(session, self.pointAt(session, self.mouse_x, self.mouse_y), buffer);
     }
 
@@ -465,9 +469,14 @@ pub const App = struct {
                 tc.ft_focus(session, focus);
             }
         };
-        shell.setSource(cr, paint.background());
-        c.cairo_rectangle(cr, 0, 0, @floatFromInt(self.w), @floatFromInt(self.h));
+        var background = paint.background();
+        if (self.terminal_opacity) |alpha| background[3] = alpha;
+        // Replace pixels inside the damage clip so reused buffers keep the same alpha.
+        shell.setSource(cr, background);
+        shell.pixelRect(cr, 0, 0, @floatFromInt(self.w), @floatFromInt(self.h));
+        c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
         c.cairo_fill(cr);
+        c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
         if (tab) |active| if (active.session) |session| {
             const m = self.metrics;
             paint.paintCells(cr, session, .{
@@ -479,6 +488,7 @@ pub const App = struct {
                 .selection = active.selection,
                 .focused = self.focused,
                 .hollow_cursor = true,
+                .transparent_default_bg = self.terminal_opacity != null,
                 .cursor_position = self.frame_caret,
             });
             if (self.scrollbarGeometry(session)) |bar|

@@ -4,11 +4,14 @@ const App = @import("rediterm/app.zig").App;
 const gpa = @import("memory").gpa;
 
 const usage =
-    \\Usage: rediwm-terminal [-e COMMAND [ARGUMENT...]]
+    \\Usage: rediwm-terminal [OPTIONS] [-e COMMAND [ARGUMENT...]]
     \\
-    \\RediTerm, a terminal for RediWM. Starts your shell in the current
-    \\directory, or runs COMMAND in the first tab. The window closes when
-    \\its last tab exits.
+    \\Starts your shell in the current directory, or runs COMMAND in the first tab.
+    \\
+    \\  --hold                     Keep the first tab open after its process exits
+    \\  --working-directory DIR    Start in DIR
+    \\  --title TITLE              Set the window title
+    \\  --app-id APP_ID            Set the Wayland application ID
     \\
     \\Ctrl+Shift+T / Ctrl+Shift+W: open / close tab
     \\Ctrl+Shift+C / Ctrl+Shift+V: copy / paste    Shift+Insert: paste
@@ -16,6 +19,49 @@ const usage =
     \\Ctrl+click: open a web link
     \\
 ;
+
+const Options = struct {
+    directory: ?[:0]const u8 = null,
+    title: ?[:0]const u8 = null,
+    app_id: [:0]const u8 = "rediwm-terminal",
+    hold: bool = false,
+    command: []const [*:0]const u8 = &.{},
+
+    const Value = enum { @"working-directory", title, @"app-id" };
+
+    fn parse(args: []const [*:0]const u8) !?Options {
+        var options: Options = .{};
+        var i: usize = 0;
+        while (i < args.len) : (i += 1) {
+            const arg = std.mem.span(args[i]);
+            if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return null;
+            if (std.mem.eql(u8, arg, "-e")) {
+                if (i + 1 == args.len) return error.MissingCommand;
+                options.command = args[i + 1 ..];
+                break;
+            }
+            if (std.mem.eql(u8, arg, "--hold")) {
+                options.hold = true;
+                continue;
+            }
+            if (!std.mem.startsWith(u8, arg, "--")) return error.UnexpectedArgument;
+            const end = std.mem.indexOfScalar(u8, arg, '=') orelse arg.len;
+            const option = std.meta.stringToEnum(Value, arg[2..end]) orelse return error.UnexpectedArgument;
+            const value = if (end < arg.len) arg[end + 1 ..] else blk: {
+                i += 1;
+                if (i == args.len) return error.MissingOptionValue;
+                break :blk std.mem.span(args[i]);
+            };
+            if (value.len == 0 and option != .title) return error.EmptyOptionValue;
+            switch (option) {
+                .@"working-directory" => options.directory = value,
+                .title => options.title = value,
+                .@"app-id" => options.app_id = value,
+            }
+        }
+        return options;
+    }
+};
 
 pub fn main(init: std.process.Init) !void {
     defer {
@@ -25,36 +71,38 @@ pub fn main(init: std.process.Init) !void {
     defer @import("ui").shell_icons.deinit();
     @import("i18n").init(init.minimal.environ);
 
-    const args = init.minimal.args.vector;
-    var command: ?[]?[*:0]const u8 = null;
+    const options = (Options.parse(init.minimal.args.vector[1..]) catch |err| {
+        std.debug.print("{s}", .{usage});
+        return err;
+    }) orelse {
+        std.debug.print("{s}", .{usage});
+        return;
+    };
+
+    // NULL-terminated for the helper's execvp.
+    const command = if (options.command.len == 0) null else try gpa.allocSentinel(?[*:0]const u8, options.command.len, null);
     defer if (command) |argv| gpa.free(argv);
-    if (args.len > 1) {
-        const first = std.mem.span(args[1]);
-        if (std.mem.eql(u8, first, "--help") or std.mem.eql(u8, first, "-h")) {
-            std.debug.print("{s}", .{usage});
-            return;
-        }
-        if (!std.mem.eql(u8, first, "-e") or args.len < 3) {
-            std.debug.print("{s}", .{usage});
-            return error.UnexpectedArgument;
-        }
-        // NULL-terminated for the helper's execvp.
-        const argv = try gpa.alloc(?[*:0]const u8, args.len - 1);
-        for (args[2..], 0..) |arg, i| argv[i] = arg;
-        argv[argv.len - 1] = null;
-        command = argv;
-    }
+    if (command) |argv| for (options.command, argv) |arg, *slot| {
+        slot.* = arg;
+    };
 
     var cwd_buf: [4096]u8 = undefined;
-    const directory: [:0]const u8 = if (std.c.getcwd(&cwd_buf, cwd_buf.len)) |cwd|
+    const directory = options.directory orelse if (std.c.getcwd(&cwd_buf, cwd_buf.len)) |cwd|
         std.mem.span(@as([*:0]const u8, @ptrCast(cwd)))
     else
         init.minimal.environ.getPosix("HOME") orelse "/";
 
-    var app: App = .{ .directory = directory, .io = init.io, .environ = init.minimal.environ, .command = if (command) |argv| @ptrCast(argv.ptr) else null };
+    var app: App = .{
+        .directory = directory,
+        .io = init.io,
+        .environ = init.minimal.environ,
+        .command = if (command) |argv| argv.ptr else null,
+        .title = options.title,
+        .hold = options.hold,
+    };
     defer app.deinit();
     try @import("app_kit").window.run(App, &app, init, .{
-        .app_id = "rediwm-terminal",
+        .app_id = options.app_id,
         .default_width = 760,
         .default_height = 460,
         .min_width = 240,

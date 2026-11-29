@@ -16,6 +16,7 @@ from PIL import Image
 
 from dead_keys import Keyboard, compile_client
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+from terminal_desktop import check_desktop_integration
 from xwayland_support import wait_for
 
 CTRL, SHIFT, ENTER, KEY_C, KEY_V, SPACE = 29, 42, 28, 46, 47, 57
@@ -409,15 +410,23 @@ def main():
         tmp = Path(directory)
         work = tmp / "work"
         work.mkdir()
-        env = dict(HOME=directory, XDG_CONFIG_HOME=str(tmp / "config"),
-                   XDG_DATA_HOME=str(tmp / "data"), XDG_CACHE_HOME=str(tmp / "cache"),
+        binary = os.environ.get("REDIWM_TEST_TERMINAL", str(ROOT / "zig-out/bin/rediwm-terminal"))
+        applications = tmp / "data/applications"
+        applications.mkdir(parents=True)
+        (applications / "terminal-command-fixture.desktop").write_text(
+            '[Desktop Entry]\nType=Application\nName=Terminal command fixture\nTerminal=true\n'
+            f'Path={work}\nExec=/bin/sh -c "test -t 0 && echo $TERM > desktop-command.txt"\n')
+        env = dict(HOME=directory, TERMINAL="", SHELL="/bin/sh",
+                   XDG_CONFIG_HOME=str(tmp / "config"), XDG_DATA_HOME=str(tmp / "data"), XDG_CACHE_HOME=str(tmp / "cache"),
                    XDG_STATE_HOME=str(tmp / "state"), DBUS_SESSION_BUS_ADDRESS="",
                    DBUS_SYSTEM_BUS_ADDRESS="unix:path=/nonexistent-rediwm-test-system-bus",
                    WLR_RENDERER_ALLOW_SOFTWARE="1", LANG="C", LC_ALL="C")
+        wallpaper = tmp / "wallpaper.png"
+        Image.new("RGB", (32, 32), (104, 144, 188)).save(wallpaper)
         compositor, log = spawn_compositor(
             tmp, scale=os.environ.get("REDIWM_TEST_SCALE", "1"), env_extra=env,
-            config_content='[compositor]\nxwayland = false\nfocus_zoom = "keep"\n[animations]\nenabled = false\n'
-                           '[theme]\nterminal_fg = "#eeddbc"\nterminal_bg = "#28192a"\n'
+            config_content=f'[compositor]\nxwayland = false\nfocus_zoom = "keep"\nwallpaper = "{wallpaper}"\n'
+                           '[animations]\nenabled = false\n[theme]\nshadow = "#00000000"\nterminal_fg = "#eeddbc"\nterminal_bg = "#28192a"\n'
                            'terminal_cursor = "#fccb96"\nterminal_red = "#d57d6f"\n',
             binary=os.environ.get("REDIWM_TEST_BINARY"))
         app_config = tmp / "terminal.toml"
@@ -427,12 +436,12 @@ def main():
         apps = []
         try:
             with IPCClient(tmp, timeout=20) as ipc:
+                ipc.wait_for("wallpaper_presented")
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 app_env = dict(os.environ, **env, XDG_RUNTIME_DIR=directory, WAYLAND_DISPLAY=display,
-                               REDIWM_CONFIG=str(app_config), SHELL="/bin/sh",
+                               REDIWM_CONFIG=str(app_config),
                                PS1="$ ", ENV="")
                 app_env.pop("REDIWM_THEME", None)
-                binary = os.environ.get("REDIWM_TEST_TERMINAL", str(ROOT / "zig-out/bin/rediwm-terminal"))
 
                 def launch(*args, extra_env=None):
                     app_log = (tmp / f"terminal-{len(apps)}.log").open("w")
@@ -480,6 +489,8 @@ def main():
                         ipc.click_at(chrome["x"] + 18, chrome["y"] + debug["titlebar_height"] // 2)
                     ipc.wait_for_frame()
                     ipc.click_at(client["x"] + 55, client["y"] + (66 if fullscreen else 28))
+
+                check_desktop_integration(ipc, tmp, work, launch, windows, chord, app_config)
 
                 app = launch()
                 ipc.wait_for("window_mapped", app_id="rediwm-terminal")
@@ -745,7 +756,7 @@ def main():
                 check_reflow(ipc, work, launch, windows, title)
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
                 check_links_and_scrollbar(ipc, work, launch, windows, title)
-                print("RediTerm: tabs, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, selection, links, scrollbar, close and key encoding passed")
+                print("RediTerm: desktop integration, tabs, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, selection, links, scrollbar, close and key encoding passed")
         finally:
             for app in apps:
                 if app.poll() is None:

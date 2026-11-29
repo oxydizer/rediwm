@@ -10,7 +10,7 @@ typedef struct {
     uint8_t fg[3], bg[3], width;
     uint16_t attrs;
 } FT_Cell;
-enum { FT_BOLD=1, FT_ITALIC=2, FT_UNDERLINE=4, FT_STRIKE=8, FT_REVERSE=16, FT_CONCEAL=32 };
+enum { FT_BOLD=1, FT_ITALIC=2, FT_UNDERLINE=4, FT_STRIKE=8, FT_REVERSE=16, FT_CONCEAL=32, FT_BG_DEFAULT=64 };
 FT *ft_new(int rows, int cols);
 /* Optional allocator for the engine and libvterm, with max_align_t alignment.
  * Library allocation failure tears down the emulator and reports a failed

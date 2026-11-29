@@ -2,7 +2,7 @@
 //
 // Complies with the Freedesktop.org Desktop Entry Specification for Exec keys:
 // handles quoting, escaping, field code expansions (%f, %u, %c, %i, %k, %%),
-// terminal wrapping ($TERMINAL -e / foot -e), working directory, and environment setup.
+// terminal wrapping, working directory, and environment setup.
 const i18n = @import("i18n");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -584,7 +584,7 @@ test "buildLaunchArgv wraps terminal application" {
         std.testing.allocator.free(argv);
     }
     try std.testing.expectEqual(@as(usize, 3), argv.len);
-    try std.testing.expectEqualStrings("foot", argv[0]);
+    try std.testing.expectEqualStrings("rediwm-terminal", std.fs.path.basename(argv[0]));
     try std.testing.expectEqualStrings("-e", argv[1]);
     try std.testing.expectEqualStrings("htop", argv[2]);
 }

@@ -765,7 +765,7 @@ msgid "Automatic"
 msgstr ""
 
 #: src/control_center/sections/default_apps.zig
-msgid "Automatic ($TERMINAL / Foot)"
+msgid "Automatic ($TERMINAL / RediTerm)"
 msgstr ""
 
 #: src/control_center/search_index.zig

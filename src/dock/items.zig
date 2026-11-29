@@ -157,13 +157,13 @@ pub const AppMatch = struct {
 /// Snapshot strings stay alive for this rebuild; parsed argv lives in scratch.
 pub fn shortcutApps(self: *Self, entries: []const apps.AppEntry, scratch: std.mem.Allocator) [shortcut_count]AppMatch {
     const server = self.output.?.server;
-    var matches: [shortcut_count]AppMatch = .{ .{}, .{ .id = "rediwm-files" }, .{ .id = "foot" }, .{ .id = Toplevel.settings_app_id }, .{} };
+    var matches: [shortcut_count]AppMatch = .{ .{}, .{ .id = "rediwm-files" }, .{ .id = default_apps.builtin_terminal }, .{ .id = Toplevel.settings_app_id }, .{} };
     if (default_apps.find(entries, server.config.compositor.default_file_manager)) |entry| matches[@intFromEnum(Shortcut.files)] = .fromEntry(entry);
     if (default_apps.find(entries, server.config.compositor.default_terminal)) |entry| {
         matches[@intFromEnum(Shortcut.terminal)] = .fromEntry(entry);
-    } else {
+    } else if (default_apps.terminalOverride(server.environ)) |override| {
         const parseExec = @import("../start_menu/launch.zig").parseExec;
-        const argv = parseExec(scratch, server.environ.getPosix("TERMINAL") orelse "foot", null) catch return matches;
+        const argv = parseExec(scratch, override, null) catch return matches;
         if (argv.len == 0) return matches;
         const executable = std.fs.path.basename(argv[0]);
         matches[@intFromEnum(Shortcut.terminal)] = .{ .id = executable };
