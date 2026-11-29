@@ -454,6 +454,16 @@ pub const Endpoint = struct {
                         };
                         self.replyOk(conn, parsed.id);
                     },
+                    .torrent_control => |control| {
+                        const service = self.service orelse
+                            return self.reply(conn, parsed.id, .INTERNAL_ERROR, "No job service");
+                        service.sendTorrentControl(control.control, control.job_id) catch |err| return switch (err) {
+                            error.JobNotFound => self.reply(conn, parsed.id, .JOB_NOT_FOUND, "No such job"),
+                            error.InvalidJobKind => self.reply(conn, parsed.id, .INVALID_ARGUMENT, "Job is not a torrent download"),
+                            error.QueueFull, error.ServiceStopping => self.reply(conn, parsed.id, .SERVICE_BUSY, "Try again"),
+                        };
+                        self.replyOk(conn, parsed.id);
+                    },
                 }
             },
         }
