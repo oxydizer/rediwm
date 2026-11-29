@@ -225,6 +225,44 @@ def run():
             assert not client.error, client.error
             client.send(op='remove',id=rows[0]['id']); client.until(lambda r:not r,'remove magnet again')
 
+            # Production deletion must work without the integration-only
+            # deletion flag. Use a pending torrent so its existing storage
+            # contents are preserved by the deletion contract.
+            client.close()
+            helper.kill(); helper.wait(timeout=5)
+            env.pop('REDIWM_TORRENT_TEST_DELETE', None)
+            helper = launch()
+            client = Client(runtime)
+            production_dest = tmp/'delete-production'
+            production_dest.mkdir()
+            client.send(op='add', source=str(torrent_path),
+                        destination=str(production_dest))
+            rows = client.until(lambda r: r if r else None,
+                                'production deletion fixture')
+            production_id = rows[0]['id']
+            production_storage = Path(rows[0]['storage'])
+            production_marker = production_storage/'keep.txt'
+            production_marker.write_bytes(b'preserve pending storage')
+            client.error = ''
+            client.send(op='delete_permanent', id=production_id)
+            client.until(
+                lambda r: not r and
+                not (tmp/'state/rediwm/transfers'/
+                     f'{production_id}.ini').exists(),
+                'production deletion without test flag', 30)
+            assert production_marker.read_bytes() == \
+                b'preserve pending storage'
+            assert not (tmp/'state/rediwm/transfers'/
+                        f'{production_id}.delete').exists()
+            assert not client.error, client.error
+            print('PASS: production torrent deletion works without test flag')
+
+            client.close()
+            helper.kill(); helper.wait(timeout=5)
+            env['REDIWM_TORRENT_TEST_DELETE'] = '1'
+            helper = launch()
+            client = Client(runtime)
+
             # Deleting an actively downloading torrent must stop writes,
             # preserve the partial payload and retain verified progress.
             seeding.set_upload_limit(16384)

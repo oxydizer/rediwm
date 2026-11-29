@@ -1116,8 +1116,9 @@ std::string command(JsonObject *o) {
 
   if (op == "probe_delete" || op == "delete_trash" ||
       op == "delete_permanent") {
-    // Restrict deletion to the integration harness until validated.
-    if (!getenv("REDIWM_TORRENT_TEST_DELETE"))
+    // The disk-barrier probe is test-only. Actual deletion is a supported
+    // production operation and retains the same manifest and safety checks.
+    if (op == "probe_delete" && !getenv("REDIWM_TORRENT_TEST_DELETE"))
       throw std::runtime_error("Unknown command");
     t.deletion_mode = op == "delete_trash"
                           ? DeletionMode::trash
@@ -1239,8 +1240,9 @@ void restore() {
       auto deletion_mode =
           g_key_file_get_integer(key, "transfer", "deletion_mode", nullptr);
       g_key_file_unref(key);
-      // Never attach an interrupted deletion to a new engine.
-      // Cleanup recovery will be implemented separately.
+      // Never attach an interrupted deletion to a new engine. A durable
+      // ownership manifest proves that the torrent was paused, flushed and
+      // detached from the engine before cleanup could begin.
       if (deletion_mode != 0) {
         if (deletion_mode == static_cast<int>(DeletionMode::trash))
           t.deletion_mode = DeletionMode::trash;
@@ -1258,16 +1260,14 @@ void restore() {
           if (g_key_file_load_from_file(deletion.get(), manifest.c_str(),
                                         G_KEY_FILE_NONE, nullptr)) {
             validate_deletion_manifest(t, deletion.get());
-            if (manifest_boolean(deletion.get(), "cleanup_authorized") &&
-                manifest_boolean(deletion.get(), "cleanup_completed")) {
+            if (manifest_boolean(deletion.get(), "cleanup_completed")) {
               finish_deletion_registration(t);
               transfers.erase(id);
               continue;
-            }
-            if (manifest_boolean(deletion.get(), "cleanup_authorized") &&
-                (t.pending ||
-                 t.deletion_mode == DeletionMode::permanent ||
-                 t.deletion_mode == DeletionMode::trash)) {
+            } else {
+              // Authorization is deliberately repeated by maintain() after
+              // restore. authorize_deletion_cleanup() rechecks storage
+              // identity and source protection before persisting it.
               t.deletion_phase = DeletionPhase::ready;
               t.error.clear();
             }

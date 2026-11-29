@@ -62,8 +62,7 @@ std::string snapshot() {
     auto info = t.info();
     json_builder_begin_object(b);
     member(b, "id", id);
-    if (getenv("REDIWM_TORRENT_TEST_DELETE"))
-      member(b, "deletion_phase", deletion_phase_name(t.deletion_phase));
+    member(b, "deletion_phase", deletion_phase_name(t.deletion_phase));
     member(b, "name",
            s.name.empty() ? "Fetching file list…" : display_name(s.name));
     member(b, "source", t.source);
