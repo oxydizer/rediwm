@@ -602,6 +602,44 @@ def strip_restart():
     print("PASS: restart keeps scrolling mode, columns, widths, weights and view", flush=True)
 
 
+def taskbar_reorder():
+    with tempfile.TemporaryDirectory(prefix="rediwm-taskbar-reorder-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        s = Session(tmp, BASE.format(mode="scrolling") + MOTION_OFF)
+        try:
+            a, b, c = (s.launch(f"reorder-{name}") for name in "abc")
+
+            def chips():
+                return s.ipc.get_shell_state()["taskbars"][0]["chips"]
+
+            def expect_order(order):
+                wait_for(lambda: [chip["window_id"] for chip in chips()] == order, f"chip order {order}")
+                s.settle_all()
+                left, middle, right = (s.frame(wid)[0] for wid in order)
+                assert left < middle < right, (order, left, middle, right)
+                assert s.ipc.get_focused_window()["id"] == c
+
+            def drag(window, neighbor, quarter):
+                boxes = {chip["window_id"]: chip["box"] for chip in chips()}
+                source, target = boxes[window], boxes[neighbor]
+                y = source["y"] + source["height"] // 2
+                s.ipc.drag(source["x"] + source["width"] // 2, y,
+                           target["x"] + quarter * target["width"] // 4, y)
+
+            expect_order([a, b, c])
+            drag(c, b, 1)
+            expect_order([a, c, b])
+            drag(a, b, 3)
+            expect_order([c, b, a])
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: dragging taskbar chips reorders the scrolling strip and preserves focus", flush=True)
+
+
 if __name__ == "__main__":
     only = sys.argv[1] if len(sys.argv) > 1 else None
     if only in (None, "memory"): mode_memory()
@@ -609,6 +647,7 @@ if __name__ == "__main__":
     if only in (None, "entry-keys"): entry_keys()
     if only in (None, "workspace-entry"): workspace_entry()
     if only in (None, "keyboard"): keyboard_strip()
+    if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "restart"): strip_restart()
     if only in (None, "outputs"):
         from scrolling_outputs import multi_output_strip

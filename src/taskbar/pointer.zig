@@ -87,6 +87,9 @@ pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
 
     if (!Taskbar.moveChipOrder(bar.chip_order.items, from, to)) return false;
     _ = bar.reconcile(now_ms);
+    if (Output.fromWlr(bar.wlr_output)) |output| {
+        @import("../scroll_tiling.zig").reorderFromTaskbar(bar.server, output.workspace_id, bar.chips.items);
+    }
     bar.server.scheduleFrames();
     bar.wlr_output.scheduleFrame();
     return true;
