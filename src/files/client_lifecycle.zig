@@ -1,8 +1,7 @@
 //! A window's life on the process's one Wayland connection: creating it, one
 //! step of its loop, the descriptors it waits on, and taking it down. Every
 //! window is a `Client` with its own registry bindings, surface, `App` and
-//! listing worker; the windows share the display and the process's I/O
-//! service and nothing else, so
+//! listing worker; the windows share the display and process-level services, so
 //! the compositor sees one client, which is what lets a tab move between them.
 
 const std = @import("std");
@@ -64,6 +63,7 @@ pub fn create(
     };
     self.ime = .{ .app = &self.app };
     self.app.reaper = setup.reaper;
+    self.app.thumbs = setup.thumbs;
     self.app.folder_views = setup.folder_views;
     self.app.applyFolderView();
     self.app.service.handle = io_handle;
@@ -144,8 +144,7 @@ pub fn create(
     return self;
 }
 
-/// One turn of this window's part of the loop: its background work, the tab
-/// strip, the cursor, and a frame.
+/// Update this window before the process schedules thumbnails and paints.
 pub fn step(self: *Client) !void {
     self.openEditor();
     try self.handleClipboard();
@@ -157,7 +156,6 @@ pub fn step(self: *Client) !void {
     self.app.stepService();
     self.app.syncBookmarkGeneration();
     self.stepArchiveDrag();
-    self.app.stepThumbs();
     client_tabs.sync(self);
     self.app.stepWheel(app_mod.nowMs());
     self.app.stepSelection(app_mod.nowMs());
@@ -177,7 +175,7 @@ pub fn step(self: *Client) !void {
         self.app.title_changed = false;
     }
 
-    try self.render();
+    self.app.stepThumbs();
 }
 
 /// Whether the window has ended: closed by the user, or a chooser's answer given.
@@ -192,7 +190,7 @@ pub fn pollFill(self: *Client, fds: *[poll_slots]c.struct_pollfd) void {
     fds[2].fd = if (self.receiving) |receive| receive.fd else -1;
     fds[3].fd = self.app.worker.wake_main;
     fds[4].fd = if (self.app.dirsize_pool) |p| p.done_fd else -1;
-    fds[5].fd = self.app.thumbWakeFd();
+    // Slot 5 is free: thumbnails use a single process-wide wake fd.
     // Slots 6..13 belong to the clipboard sends (at most eight).
     // Slot 18 is free: it held the retired JobRunner wake fd.
     fds[14].fd = self.app.devicesWakeFd();
@@ -222,7 +220,6 @@ pub fn pollDrain(self: *Client, fds: *const [poll_slots]c.struct_pollfd) void {
     if (fds[4].revents & c.POLLIN != 0) {
         if (self.app.dirsize_pool) |p| p.drainDone();
     }
-    if (fds[5].revents & c.POLLIN != 0) self.app.drainThumbs();
     if (fds[14].revents & c.POLLIN != 0) self.app.drainDevices();
     if (fds[23].revents & c.POLLIN != 0) self.app.drainAudio();
     if (fds[16].revents != 0) while (self.app.children.next() != null) {};

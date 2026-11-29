@@ -37,8 +37,8 @@ The process can hold several windows (`main.zig` `open_windows`, at most
 a folder tab can move between them. `client_lifecycle.zig` makes, steps, polls
 and destroys a window: each has its own `Client`, `App` and listing worker and
 shares the display, the process's I/O service and its reaper. A closing window
-never joins a thread: its listing worker, folder-size pool, thumbnail workers and
-Trash count are stopped and handed to `reaper.zig`, which joins them in order on
+never joins a thread: its listing worker, folder-size pool and Trash count
+are stopped and handed to `reaper.zig`, which joins them in order on
 its own thread (the listing worker goes last; the Trash count writes its wake
 fd). A new per-window helper thread gets a non-waiting `requestStop` and goes
 through `reaper.retire` too. Anything that
@@ -237,18 +237,19 @@ configuration is not checked).
   interlaced PNG, CMYK JPEG) falls back to `images/decode.zig` (`loadWith`
   with a box), which the viewer's `loader.zig` also re-exports. Re-measure
   before "simplifying" this.
-* **`thumbs.zig` alone owns the raster cache**: 2 nice'd workers, the queue
-  replaced on every `request` (scrolling cancels queued work), results handed
-  over under the mutex and an eventfd, LRU by bytes and entry count. Workers
-  never touch Cairo or Wayland. Keys are path plus the mtime and size the
-  *listing* reported; a stale file is dropped without an entry and retried
-  after the next rescan. Failures are remembered per file state. No timers:
-  idle stays at zero wakeups.
-* **App side:** `stepThumbs` re-requests only when the visible rows or
-  `view_revision` change; `drainThumbs` damages just the arrived icons through
-  `addDamage`. `itemIconRect` is the single source of icon geometry for
-  painting and damage. Thumbnails are drawn in `drawItemIcon` (grid 54, list
-  24, drag icon 32) from a bilinear-filtered 128 px raster.
+* **One thumbnail service per process** (`thumbs.zig`): two nice'd workers
+  and a single eventfd. The UI gathers current viewport requests from all
+  windows, queues visible rows before nearby prefetch, and reserves at most
+  12 MiB for retained pixels. It releases rasters when no viewport wants
+  them. Keys use path, mtime and size from the listing. Late results for
+  old viewports are discarded and stale file states wait for a rescan.
+  Workers never touch Cairo or Wayland, and idle needs no timers.
+* **App side:** `stepThumbs` updates demand when the visible rows, listing
+  or raster size change. The main loop drains results once and
+  `damageThumbs` damages the changed icons in each window via
+  `itemIconRect`. Images use a 64 px raster at 1× and 128 px at higher
+  scales. The same file can share one raster across both scales while
+  it is visible in both windows.
 * **Shared freedesktop cache** (`$XDG_CACHE_HOME/thumbnails/normal|large`):
   the name is the MD5 of the GLib-escaped `file://` URI, validated by
   `Thumb::MTime` (and `Thumb::Size` when present) against the *target's* stat.

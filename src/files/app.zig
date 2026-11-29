@@ -17,7 +17,6 @@ const dirsize = @import("dirsize.zig");
 const thumbs_mod = @import("thumbs.zig");
 const reaper_mod = @import("reaper.zig");
 const folder_views_mod = @import("folder_views.zig");
-const thumb_decode = @import("thumb_decode.zig");
 const volumes_mod = @import("volumes.zig");
 const player_link = @import("player_link.zig");
 const theme = @import("../icon_theme.zig");
@@ -253,15 +252,13 @@ pub const App = struct {
     /// there, off the UI thread. Null in tests that build an App alone.
     reaper: ?*reaper_mod.Reaper = null,
 
-    // Image thumbnails, made on worker threads (see thumbs.zig). The service
-    // is created when a folder first shows an image.
-    thumbs: ?*thumbs_mod.Service = null,
-    thumbs_enabled: bool = true,
+    // Shared thumbnail service and this window's current demand.
+    thumbs: ?*thumbs_mod.Shared = null,
+    thumb_viewport: thumbs_mod.Viewport = .{},
     /// Bumped whenever `items` is rebuilt, so the visible files are re-asked.
     view_revision: u64 = 0,
     thumb_request: ThumbRequest = .{},
-    thumb_wants: std.ArrayList(thumbs_mod.Want) = .empty,
-    thumb_arrived: std.ArrayList(u64) = .empty,
+    thumb_wants: std.ArrayList(thumbs_mod.File) = .empty,
 
     // Selection & scroll
     selection_anchor: ?usize = null,
@@ -412,7 +409,6 @@ pub const App = struct {
             .history = hist,
             .home_dir = home_dir,
             .items_arena = std.heap.ArenaAllocator.init(allocator),
-            .thumbs_enabled = !thumb_decode.disabled(environ),
             .single_click_open = @import("app_kit").settings.singleClickOpen(),
             .audio_player = @import("app_kit").settings.audioPlayer(),
         };
@@ -484,12 +480,11 @@ pub const App = struct {
         if (self.editor_path) |path| self.allocator.free(path);
         if (self.size_owner) |*owner| owner.deinit();
         if (self.dirsize_pool) |p| reaper_mod.retire(self.reaper, p, dirsize.Pool.deinit);
-        if (self.thumbs) |t| reaper_mod.retire(self.reaper, t, thumbs_mod.Service.deinit);
+        if (self.thumbs) |shared| if (shared.service) |service| service.removeView(&self.thumb_viewport);
         if (self.devices) |monitor| monitor.stop();
         self.device_list.deinit();
         if (self.device_op) |op| self.allocator.free(op.id);
         self.thumb_wants.deinit(self.allocator);
-        self.thumb_arrived.deinit(self.allocator);
         self.clipboard_paths.deinit(self.allocator);
         if (self.paste_folder_requested) |path| self.allocator.free(path);
         self.closeDialog();
@@ -1190,11 +1185,8 @@ pub const App = struct {
     pub const renderFilenameTip = app_items.renderFilenameTip;
     pub const itemIconRect = app_items.itemIconRect;
     pub const thumbnailable = app_items.thumbnailable;
-    pub const thumbService = app_items.thumbService;
-    pub const thumbWakeFd = app_items.thumbWakeFd;
-    pub const collectThumbRow = app_items.collectThumbRow;
     pub const stepThumbs = app_items.stepThumbs;
-    pub const drainThumbs = app_items.drainThumbs;
+    pub const damageThumbs = app_items.damageThumbs;
     pub const drawThumb = app_items.drawThumb;
     pub const itemIcon = app_items.itemIcon;
     pub const drawItemIcon = app_items.drawItemIcon;

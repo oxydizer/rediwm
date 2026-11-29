@@ -20,6 +20,12 @@ const max_file_bytes: i64 = 1 << 30;
 const max_cache_file_bytes: i64 = 4 << 20;
 const max_cache_pixels: i64 = 1 << 20;
 
+pub const Raster = struct {
+    pixels: []const u32,
+    w: i32,
+    h: i32,
+};
+
 pub const Decoded = struct {
     /// Premultiplied ARGB32, allocated by `std.heap.c_allocator`.
     pixels: []u32,
@@ -35,6 +41,40 @@ pub const Decoded = struct {
 
     pub fn deinit(self: Decoded) void {
         a.free(self.pixels);
+    }
+
+    /// Fit a decoded raster into the memory tier, averaging premultiplied
+    /// channels. The disk write can still use the original 128 px raster.
+    pub fn raster(self: Decoded, allocator: std.mem.Allocator, edge: i32) !Raster {
+        if (@max(self.w, self.h) <= edge) {
+            return .{ .pixels = try allocator.dupe(u32, self.pixels), .w = self.w, .h = self.h };
+        }
+        const sw: usize = @intCast(self.w);
+        const sh: usize = @intCast(self.h);
+        const longest = @max(sw, sh);
+        const limit: usize = @intCast(edge);
+        const dw = @max(1, (sw * limit + longest / 2) / longest);
+        const dh = @max(1, (sh * limit + longest / 2) / longest);
+        const pixels = try allocator.alloc(u32, dw * dh);
+        for (0..dh) |y| {
+            const y0 = (y * sh + dh - 1) / dh;
+            const y1 = ((y + 1) * sh + dh - 1) / dh;
+            for (0..dw) |x| {
+                const x0 = (x * sw + dw - 1) / dw;
+                const x1 = ((x + 1) * sw + dw - 1) / dw;
+                var sum: @Vector(4, u32) = @splat(0);
+                for (y0..y1) |sy| {
+                    for (self.pixels[sy * sw + x0 .. sy * sw + x1]) |pixel| {
+                        const channels: @Vector(4, u8) = @bitCast(pixel);
+                        sum += @as(@Vector(4, u32), channels);
+                    }
+                }
+                const count: @Vector(4, u32) = @splat(@intCast((x1 - x0) * (y1 - y0)));
+                const average: @Vector(4, u8) = @intCast((sum + count / @as(@Vector(4, u32), @splat(2))) / count);
+                pixels[y * dw + x] = @bitCast(average);
+            }
+        }
+        return .{ .pixels = pixels, .w = @intCast(dw), .h = @intCast(dh) };
     }
 };
 
@@ -69,7 +109,7 @@ pub fn disabled(environ: std.process.Environ) bool {
 
 /// Makes the thumbnail for `path`, which the caller saw with `mtime` and
 /// `bytes` (a symlink's own, so only regular files are compared).
-pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_symlink: bool) Outcome {
+pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_symlink: bool, edge: i32) Outcome {
     var st: c.struct_stat = undefined;
     if (c.stat(path.ptr, &st) != 0) return .failed;
     if ((st.st_mode & c.S_IFMT) != c.S_IFREG or st.st_size <= 0 or st.st_size > max_file_bytes) return .failed;
@@ -77,8 +117,8 @@ pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_sym
     const file_mtime: i64 = st.st_mtim.tv_sec;
     const file_size: i64 = st.st_size;
 
-    if (readShared(ctx, path, file_mtime, file_size)) |hit| return .{ .ok = hit };
-    var outcome = fromOriginal(path) orelse return .failed;
+    if (readShared(ctx, path, file_mtime, file_size, edge)) |hit| return .{ .ok = hit };
+    var outcome = fromOriginal(path, if (ctx.cache_dir == null) edge else box) orelse return .failed;
     switch (outcome) {
         .ok => |*decoded| {
             decoded.file_mtime = file_mtime;
@@ -89,21 +129,29 @@ pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_sym
     return outcome;
 }
 
-fn fromOriginal(path: [:0]const u8) ?Outcome {
-    if (decodeNative(path)) |result| return result;
+fn fromOriginal(path: [:0]const u8, edge: i32) ?Outcome {
+    if (decodeNative(path, edge)) |result| return result;
     var meta: decode.Meta = .{};
     const image = decode.loadWith(path, .{
-        .box = .{ .w = box, .h = box },
+        .box = .{ .w = edge, .h = edge },
         .max_pixels = max_pixels,
         .max_pixels_jpeg = max_pixels_jpeg,
         .meta = &meta,
     }) catch return null;
-    return .{ .ok = .{
+    var result: Decoded = .{
         .pixels = image.pixels,
         .w = image.w,
         .h = image.h,
         .cacheable = meta.src_w > box or meta.src_h > box,
-    } };
+    };
+    if (@max(result.w, result.h) > edge) {
+        defer a.free(image.pixels);
+        const fitted = result.raster(a, edge) catch return .failed;
+        result.pixels = @constCast(fitted.pixels);
+        result.w = fitted.w;
+        result.h = fitted.h;
+    }
+    return .{ .ok = result };
 }
 
 const Mapped = struct {
@@ -129,15 +177,15 @@ const Mapped = struct {
 };
 
 /// JPEG and PNG through libjpeg/libpng; null when another decoder should try.
-fn decodeNative(path: [:0]const u8) ?Outcome {
+fn decodeNative(path: [:0]const u8, edge: i32) ?Outcome {
     const file = Mapped.open(path, max_file_bytes) orelse return null;
     defer file.close();
     var image: tc.tc_image = undefined;
     const jpeg = file.data.len > 2 and file.data[0] == 0xff and file.data[1] == 0xd8;
     const status = if (jpeg)
-        tc.tc_jpeg(file.data.ptr, file.data.len, box, max_pixels_jpeg, &image)
+        tc.tc_jpeg(file.data.ptr, file.data.len, edge, max_pixels_jpeg, &image)
     else
-        tc.tc_png(file.data.ptr, file.data.len, box, max_pixels, &image);
+        tc.tc_png(file.data.ptr, file.data.len, edge, max_pixels, &image);
     switch (status) {
         tc.TC_OK => {},
         tc.TC_TOO_LARGE, tc.TC_NOMEM => return .failed,
@@ -225,7 +273,7 @@ fn sharedPath(buf: []u8, ctx: Context, size_dir: []const u8, hash: *const [32]u8
     return std.fmt.bufPrintSentinel(buf, "{s}/thumbnails/{s}/{s}.png", .{ root, size_dir, hash }, 0) catch null;
 }
 
-fn readShared(ctx: Context, path: []const u8, mtime: i64, size: i64) ?Decoded {
+fn readShared(ctx: Context, path: []const u8, mtime: i64, size: i64, edge: i32) ?Decoded {
     if (ctx.cache_dir == null or !std.fs.path.isAbsolute(path)) return null;
     var uri: std.ArrayList(u8) = .empty;
     defer uri.deinit(a);
@@ -237,7 +285,7 @@ fn readShared(ctx: Context, path: []const u8, mtime: i64, size: i64) ?Decoded {
         const file = Mapped.open(cache_path, max_cache_file_bytes) orelse continue;
         defer file.close();
         var image: tc.tc_image = undefined;
-        if (tc.tc_png(file.data.ptr, file.data.len, box, max_cache_pixels, &image) != tc.TC_OK) continue;
+        if (tc.tc_png(file.data.ptr, file.data.len, edge, max_cache_pixels, &image) != tc.TC_OK) continue;
         defer tc.tc_free(&image);
         // A changed original makes the entry stale; the spec makes MTime
         // mandatory and Size optional.
@@ -249,6 +297,8 @@ fn readShared(ctx: Context, path: []const u8, mtime: i64, size: i64) ?Decoded {
     }
     return null;
 }
+
+var next_write_id: std.atomic.Value(u64) = .init(0);
 
 /// Saves `decoded` where other applications will find it. Failure only means
 /// the next visit decodes again.
@@ -270,8 +320,9 @@ pub fn writeShared(ctx: Context, path: []const u8, decoded: Decoded) void {
     var final_buf: [std.fs.max_path_bytes]u8 = undefined;
     const final = sharedPath(&final_buf, ctx, "normal", &hash) orelse return;
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}/thumbnails/normal/{s}.{d}.tmp", .{ root, &hash, c.getpid() }, 0) catch return;
-    _ = c.unlink(tmp.ptr);
+    // Decodes for two scales or file versions can finish concurrently.
+    const id = next_write_id.fetchAdd(1, .monotonic);
+    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}/thumbnails/normal/{s}.{d}.{d}.tmp", .{ root, &hash, c.getpid(), id }, 0) catch return;
     if (tc.tc_png_write(tmp.ptr, decoded.pixels.ptr, decoded.w, decoded.h, uri_z.ptr, decoded.file_mtime, decoded.file_size) != 0) return;
     if (c.rename(tmp.ptr, final.ptr) != 0) _ = c.unlink(tmp.ptr);
 }

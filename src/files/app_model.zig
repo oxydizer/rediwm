@@ -253,6 +253,7 @@ pub const ThumbRequest = struct {
     row0: i32 = 0,
     row1: i32 = 0,
     cols: i32 = 0,
+    size: @import("thumbs.zig").RasterSize = .compact,
 };
 
 pub const Focus = enum {
