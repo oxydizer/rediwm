@@ -606,16 +606,28 @@ def taskbar_reorder():
     with tempfile.TemporaryDirectory(prefix="rediwm-taskbar-reorder-") as directory:
         tmp = Path(directory)
         build_client(tmp)
-        s = Session(tmp, BASE.format(mode="scrolling") + MOTION_OFF)
+        config = BASE.format(mode="scrolling") + 'floating_apps = ["reorder-float-a", "reorder-float-b", "reorder-float-c"]\n' + MOTION_OFF
+        s = Session(tmp, config)
         try:
+            float_a = s.launch("reorder-float-a")
             a, b, c = (s.launch(f"reorder-{name}") for name in "abc")
+            float_b = s.launch("reorder-float-b")
+            float_c = s.launch("reorder-float-c")
+            floats = [float_a, float_b, float_c]
+            assert all(s.window(wid)["placement"] == "floating" for wid in floats)
+            s.ipc.focus_window(c)
 
             def chips():
                 return s.ipc.get_shell_state()["taskbars"][0]["chips"]
 
+            def chip_ids():
+                return [chip["window_id"] for chip in chips()]
+
             def expect_order(order):
-                wait_for(lambda: [chip["window_id"] for chip in chips()] == order, f"chip order {order}")
+                wait_for(lambda: chip_ids() == order + float_order, f"chip order {order + float_order}")
                 s.settle_all()
+                strip_ids = [member["id"] for column in s.workspace(1)["columns"] for member in column["members"]]
+                assert strip_ids == [s.window(wid)["workspace_order"] for wid in order], (order, strip_ids)
                 left, middle, right = (s.frame(wid)[0] for wid in order)
                 assert left < middle < right, (order, left, middle, right)
                 assert s.ipc.get_focused_window()["id"] == c
@@ -627,13 +639,26 @@ def taskbar_reorder():
                 s.ipc.drag(source["x"] + source["width"] // 2, y,
                            target["x"] + quarter * target["width"] // 4, y)
 
+            wait_for(lambda: chip_ids() == [a, b, c] + floats, "floats follow the strip")
+            drag(float_c, float_a, 1)
+            wait_for(lambda: chip_ids() == [a, b, c, float_c, float_a, float_b], "custom float order")
+            float_order = chip_ids()[3:]
+
             expect_order([a, b, c])
+            assert not s.shown(a), s.frame(a)
             drag(c, b, 1)
             expect_order([a, c, b])
             drag(a, b, 3)
             expect_order([c, b, a])
             s.chord("Right", shift=True)
             expect_order([b, c, a])
+            s.chord("z")
+            expect_order([c, b, a])
+
+            # Undo keeps one operation, so verify another swap and undo separately.
+            s.ipc.action("tiling_action", {"action": "swap_right", "id": b})
+            expect_order([c, a, b])
+            assert not s.shown(b), s.frame(b)
             s.chord("z")
             expect_order([c, b, a])
         except Exception:
