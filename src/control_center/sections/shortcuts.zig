@@ -184,7 +184,8 @@ const InlineCommand = struct {
 fn inlineErrorMessage(err: anyerror) []const u8 {
     return switch (err) {
         error.InvalidCommand => i18n.tr("Invalid command"),
-        error.CommandChanged => i18n.tr("Command changed externally"),
+        error.CommandChanged, error.ConfigChanged => i18n.tr("Command changed externally"),
+        error.CommandReloadFailed => i18n.tr("Command saved, but configuration reload failed"),
         else => i18n.tr("Could not save command"),
     };
 }
@@ -266,6 +267,15 @@ pub const Section = struct {
 
         const config = &cc.server.config;
         const current = config.shortcut_commands.get(entry.id);
+        if (current) |published| {
+            if (std.mem.eql(u8, published, entry.current().value)) {
+                const original = try gpa.dupe(u8, published);
+                gpa.free(entry.original);
+                entry.original = original;
+                entry.is_new = false;
+                return;
+            }
+        }
         if (entry.is_new) {
             if (current != null) return error.CommandChanged;
         } else {
@@ -290,6 +300,15 @@ pub const Section = struct {
             value,
         );
 
+        @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
+        if (cc.server.config_reload_error != null)
+            return error.CommandReloadFailed;
+
+        const published = cc.server.config.shortcut_commands.get(entry.id) orelse
+            return error.CommandChanged;
+        if (!std.mem.eql(u8, published, value))
+            return error.CommandChanged;
+
         gpa.free(entry.original);
         entry.original = original;
         entry.is_new = false;
@@ -312,7 +331,6 @@ pub const Section = struct {
             };
 
             entry.validation_error = null;
-            @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
             cc.refresh();
             return true;
         }
@@ -331,7 +349,6 @@ pub const Section = struct {
             };
             entry.validation_error = null;
             saved = true;
-            @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
         }
         if (saved or failure) cc.refresh();
     }
@@ -597,7 +614,11 @@ fn buildGroups(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !voi
                 if (keys.actionEql(bind.action, action) and filter.binding(label)) break true;
             } else false;
             if (!matches) continue;
-            const target = try (Target{ .action = action, .mode = mode, .command = command }).copy(a);
+            const persisted_command = if (action == .custom_command)
+                commands.get(action.custom_command)
+            else
+                null;
+            const target = try (Target{ .action = action, .mode = mode, .command = persisted_command }).copy(a);
             if (keys.isBuiltIn(action) or command != null) {
                 const assigned = slots.resolve(
                     binds,
@@ -613,11 +634,13 @@ fn buildGroups(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !voi
                     title,
                     description,
                     target,
+                    command,
                     assigned,
                     saving.canReset(effective, defaults, action) or
                         saving.canResetSlots(&cc.server.config, action),
                 );
                 for (effective, labels) |bind, label| {
+                    if (action == .custom_command and persisted_command == null) continue;
                     if (!slots.isOverflow(binds, action, assigned, slots.chord(bind))) continue;
                     try appendRow(
                         s,
@@ -721,6 +744,7 @@ fn appendSlotRow(
     title: []const u8,
     description: []const u8,
     action_target: Target,
+    command: ?[]const u8,
     assigned: slots.Slots,
     reset: bool,
 ) !void {
@@ -729,10 +753,10 @@ fn appendSlotRow(
     var controls: std.ArrayList(W) = .empty;
     var recorder: ?usize = null;
 
-    if (action_target.action == .custom_command and action_target.command != null) {
+    if (action_target.action == .custom_command and command != null) {
         const entry = try s.inlineCommand(
             action_target.action.custom_command,
-            action_target.command.?,
+            command.?,
         );
         entry.control_center = cc;
         var data = entry.data;
