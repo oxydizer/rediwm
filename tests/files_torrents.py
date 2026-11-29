@@ -509,7 +509,14 @@ def run():
             client.error = ''
             client.send(op='delete_trash', id=trash_id)
             def trash_crash_or_error():
-                client.read()
+                if helper.poll() is not None:
+                    return True
+                try:
+                    client.read()
+                except AssertionError:
+                    if helper.poll() is not None:
+                        return True
+                    raise
                 if client.error:
                     raise AssertionError(
                         f'Trash deletion failed before crash: {client.error}')
