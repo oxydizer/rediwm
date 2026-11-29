@@ -56,6 +56,7 @@ enum class DeletionPhase {
 struct Transfer {
   lt::torrent_handle handle;
   std::string id, source, destination, error, publication;
+  uint64_t storage_device = 0, storage_inode = 0;
   bool pending = true, published = false, moving = false,
        resume_after_publish = false;
   bool configuring = false, start_after_priority = false;

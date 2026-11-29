@@ -72,6 +72,10 @@ void persist(Transfer &t) {
   g_key_file_set_string(key, "transfer", "source", t.source.c_str());
   g_key_file_set_string(key, "transfer", "destination", t.destination.c_str());
   g_key_file_set_string(key, "transfer", "publication", t.publication.c_str());
+  g_key_file_set_uint64(key, "transfer", "storage_device",
+                        t.storage_device);
+  g_key_file_set_uint64(key, "transfer", "storage_inode",
+                        t.storage_inode);
   g_key_file_set_boolean(key, "transfer", "pending", t.pending);
   g_key_file_set_boolean(key, "transfer", "published", t.published);
   g_key_file_set_integer(key, "transfer", "ratio", t.ratio);
@@ -147,6 +151,22 @@ static int open_deletion_root(fs::path const &path) {
   return fd;
 }
 
+static void verify_storage_identity(Transfer const &t,
+                                    fs::path const &path) {
+  if (t.storage_inode == 0)
+    throw std::runtime_error("Torrent storage identity is not recorded");
+
+  struct stat st {};
+  int fd = open_deletion_root(path);
+  bool ok = fstat(fd, &st) == 0;
+  close(fd);
+
+  if (!ok || st.st_uid != getuid() ||
+      static_cast<uint64_t>(st.st_dev) != t.storage_device ||
+      static_cast<uint64_t>(st.st_ino) != t.storage_inode)
+    throw std::runtime_error("Torrent storage directory identity changed");
+}
+
 void persist_deletion_manifest(Transfer &t) {
   if (!t.handle.is_valid())
     throw std::runtime_error("Cannot manifest a detached torrent");
@@ -159,12 +179,16 @@ void persist_deletion_manifest(Transfer &t) {
 
   auto storage = deletion_root(t).string();
 
+  verify_storage_identity(t, storage);
+
   struct stat root_stat {};
   int root_fd = open_deletion_root(storage);
   bool stat_ok = fstat(root_fd, &root_stat) == 0;
   close(root_fd);
   if (!stat_ok || !S_ISDIR(root_stat.st_mode) ||
-      root_stat.st_uid != getuid())
+      root_stat.st_uid != getuid() ||
+      static_cast<uint64_t>(root_stat.st_dev) != t.storage_device ||
+      static_cast<uint64_t>(root_stat.st_ino) != t.storage_inode)
     throw std::runtime_error("Unsafe torrent storage root");
 
   std::vector<int64_t> progress;
@@ -291,6 +315,14 @@ static std::string add(std::string const &source,
         st.st_uid != getuid() || (st.st_mode & 077))
       throw std::runtime_error("Cannot create partial-download directory");
   }
+  struct stat storage_stat {};
+  int storage_fd = open_deletion_root(normalized_directory(staging));
+  bool storage_ok = fstat(storage_fd, &storage_stat) == 0;
+  close(storage_fd);
+  if (!storage_ok || !S_ISDIR(storage_stat.st_mode) ||
+      storage_stat.st_uid != getuid() || (storage_stat.st_mode & 077))
+    throw std::runtime_error("Cannot identify torrent storage directory");
+
   p.save_path = staging.string();
   p.flags &= ~lt::torrent_flags::auto_managed;
   p.flags |=
@@ -306,6 +338,8 @@ static std::string add(std::string const &source,
     throw std::runtime_error(ec.message());
   }
   Transfer t{handle, id, source, destination};
+  t.storage_device = static_cast<uint64_t>(storage_stat.st_dev);
+  t.storage_inode = static_cast<uint64_t>(storage_stat.st_ino);
   transfers.emplace(id, std::move(t));
   if (snapshot().size() > max_packet - 4096) {
     session->remove_torrent(handle);
@@ -522,6 +556,8 @@ void publish_storage(Transfer &t) {
     name = t.id;
   t.publication = (fs::path(t.destination) / (name + ".download")).string();
   try {
+    if (t.storage_inode != 0)
+      verify_storage_identity(t, deletion_root(t));
     persist(t); // recovery knows both locations before the rename
     if (syscall(SYS_renameat2, AT_FDCWD, s.save_path.c_str(), AT_FDCWD,
                 t.publication.c_str(), RENAME_NOREPLACE))
@@ -564,6 +600,10 @@ void restore() {
       t.source = get("source");
       t.destination = get("destination");
       t.publication = get("publication");
+      t.storage_device =
+          g_key_file_get_uint64(key, "transfer", "storage_device", nullptr);
+      t.storage_inode =
+          g_key_file_get_uint64(key, "transfer", "storage_inode", nullptr);
       t.pending = g_key_file_get_boolean(key, "transfer", "pending", nullptr);
       t.published =
           g_key_file_get_boolean(key, "transfer", "published", nullptr);
