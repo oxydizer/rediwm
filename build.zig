@@ -274,9 +274,9 @@ pub fn build(b: *std.Build) void {
         .protocol_mod = protocol_mod,
         .c = c_headers,
     };
-    const app = apps.add(ctx);
-    player_build.add(ctx);
     const video = video_build.add(ctx);
+    const app = apps.add(ctx, video.install_step);
+    player_build.add(ctx);
     qt_style.add(ctx);
     const files = app.files;
     const images = app.images;
@@ -293,7 +293,7 @@ pub fn build(b: *std.Build) void {
             .install_dir = .lib,
             .install_subdir = "rediwm",
         });
-        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, rediterm, theme_helper, video }) |exe|
+        for ([_]*std.Build.Step.Compile{ compositor, files, images, share_picker, pdf, editor, monitor, calculator, rediterm, theme_helper, video.executable }) |exe|
             exe.root_module.addRPathSpecial("$ORIGIN/../lib/rediwm");
     }
     data.add(ctx);

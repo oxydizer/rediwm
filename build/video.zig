@@ -32,7 +32,12 @@ fn executable(ctx: Context, fixture: bool) *std.Build.Step.Compile {
     return video;
 }
 
-pub fn add(ctx: Context) *std.Build.Step.Compile {
+pub const Video = struct {
+    executable: *std.Build.Step.Compile,
+    install_step: *std.Build.Step,
+};
+
+pub fn add(ctx: Context) Video {
     const b = ctx.b;
     const video = executable(ctx, false);
     const install = b.addInstallArtifact(video, .{});
@@ -48,7 +53,10 @@ pub fn add(ctx: Context) *std.Build.Step.Compile {
         b.getInstallStep().dependOn(s);
         step.dependOn(s);
     }
-    return video;
+    return .{
+        .executable = video,
+        .install_step = &install.step,
+    };
 }
 
 /// `src/video_tests.zig`, run by `zig build test`.
