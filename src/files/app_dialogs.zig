@@ -303,6 +303,20 @@ pub fn openRenameDialog(self: *App) void {
     self.invalidate();
 }
 
+pub fn openBookmarkRename(self: *App, path: []const u8, label: []const u8) void {
+    self.closeDialog();
+    const owned = self.allocator.dupe(u8, path) catch return;
+    var dlg: Dialog = .{ .kind = .bookmark_label, .title = tr("Rename Bookmark"), .target_path = owned };
+    dlg.edit.text.appendSlice(self.allocator, label) catch {
+        self.allocator.free(owned);
+        return;
+    };
+    dlg.edit.cursor = label.len;
+    dlg.edit.anchor = 0;
+    self.dialog = dlg;
+    self.invalidate();
+}
+
 pub fn openEmptyTrashDialog(self: *App) void {
     self.closeDialog();
     self.dialog = .{
@@ -423,6 +437,11 @@ pub fn confirmDialog(self: *App) void {
         .open_with => self.openWithAction(.open),
         .properties, .trash_properties => {},
         .new_folder_from_selection => @import("app_folder_selection.zig").confirm(self, &dlg),
+        .bookmark_label => {
+            const path = dlg.target_path orelse return;
+            const label = std.mem.trim(u8, dlg.edit.text.items, " \t");
+            if (self.changeBookmarks(.{ .rename = .{ .path = path, .label = label } })) self.closeDialog();
+        },
         .new_folder => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
             _ = app_requests.send(self, .{ .create_folder = .{ .dir = self.history.current, .name = name } }, .create_folder);

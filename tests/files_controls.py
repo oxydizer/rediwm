@@ -495,18 +495,22 @@ def run():
                 key(28)  # Open
                 title("Documents")
                 click(70, 305, 273)
-                key(108)
-                key(108)
-                key(28)  # Unpin
-                title("Documents")  # Unpin does not navigate or delete the folder.
+                key(103)
+                key(103)
+                key(28)  # Unlock Bookmarks
+                click(70, 305, 273)
+                for _ in range(4):
+                    key(108)
+                key(28)  # Remove from Places
+                title("Documents")
                 assert (home / "Documents").is_dir()
-                saved = (tmp / "state/rediwm/files-view").read_bytes()
-                assert len(saved) == 11 and saved[0] == ord("5") and saved[3] & 2 and saved[4] == 1, saved
+                bookmarks = tmp / "state/rediwm/files-places"
+                wait_for(lambda: bookmarks.exists() and str(home / "Documents") not in bookmarks.read_text(),
+                         "Removing Documents did not persist")
                 click(70, 305)  # Downloads now occupies Documents' old row.
                 title("Downloads")
-                click(70, 140, 273)  # Home has Open, Open in New Window and Properties.
-                key(108)
-                key(108)
+                click(70, 140, 273)
+                key(103)  # Wrap to Properties.
                 key(28)  # Properties opens a modal without navigating.
                 title("Downloads")
                 key(1)  # Close Properties before opening another menu.
