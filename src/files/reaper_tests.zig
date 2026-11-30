@@ -107,3 +107,95 @@ test "a listing worker handed to the reaper is stopped, joined and freed" {
     reaper_mod.retire(&reaper, worker, worker_mod.Worker.deinit);
     reaper.deinit();
 }
+
+test "recent history commands preserve FIFO order through shutdown" {
+    const recent = @import("recent.zig");
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const data_env = try std.fmt.allocPrintSentinel(a, "XDG_DATA_HOME={s}", .{root}, 0);
+    defer a.free(data_env);
+    const home_env = try std.fmt.allocPrintSentinel(a, "HOME={s}", .{root}, 0);
+    defer a.free(home_env);
+    const vars = [_:null]?[*:0]const u8{ data_env.ptr, home_env.ptr };
+    const env: std.process.Environ = .{ .block = .{ .slice = &vars } };
+
+    const first = try std.fs.path.join(a, &.{ root, "first.txt" });
+    defer a.free(first);
+    const second = try std.fs.path.join(a, &.{ root, "second.txt" });
+    defer a.free(second);
+    try tmp.dir.writeFile(io, .{ .sub_path = "first.txt", .data = "first contents" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "second.txt", .data = "second contents" });
+
+    {
+        const worker = try worker_mod.Worker.init(std.heap.c_allocator, io, env, root);
+        defer worker.deinit();
+        worker.recordOpened(first);
+        try worker.clearRecent();
+        worker.recordOpened(second);
+        try worker.forgetRecent(second);
+        worker.recordOpened(first);
+        worker.requestStop();
+        try std.testing.expectError(error.WorkerStopping, worker.clearRecent());
+        try std.testing.expectError(error.WorkerStopping, worker.forgetRecent(first));
+    }
+
+    const entries = try recent.read(a, io, env);
+    defer {
+        for (entries) |entry| a.free(entry.path);
+        a.free(entries);
+    }
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    try std.testing.expectEqualStrings(first, entries[0].path);
+
+    const first_contents = try tmp.dir.readFileAlloc(io, "first.txt", a, .limited(1024));
+    defer a.free(first_contents);
+    try std.testing.expectEqualStrings("first contents", first_contents);
+    const second_contents = try tmp.dir.readFileAlloc(io, "second.txt", a, .limited(1024));
+    defer a.free(second_contents);
+    try std.testing.expectEqualStrings("second contents", second_contents);
+}
+
+test "accepted recent history clear survives immediate worker retirement" {
+    const recent = @import("recent.zig");
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const data_env = try std.fmt.allocPrintSentinel(a, "XDG_DATA_HOME={s}", .{root}, 0);
+    defer a.free(data_env);
+    const home_env = try std.fmt.allocPrintSentinel(a, "HOME={s}", .{root}, 0);
+    defer a.free(home_env);
+    const vars = [_:null]?[*:0]const u8{ data_env.ptr, home_env.ptr };
+    const env: std.process.Environ = .{ .block = .{ .slice = &vars } };
+
+    const target = try std.fs.path.join(a, &.{ root, "keep.txt" });
+    defer a.free(target);
+    try tmp.dir.writeFile(io, .{ .sub_path = "keep.txt", .data = "preserved" });
+    try recent.record(a, io, env, target);
+
+    {
+        const worker = try worker_mod.Worker.init(std.heap.c_allocator, io, env, root);
+        defer worker.deinit();
+        try worker.clearRecent();
+        worker.requestStop();
+    }
+
+    const entries = try recent.read(a, io, env);
+    defer {
+        for (entries) |entry| a.free(entry.path);
+        a.free(entries);
+    }
+    try std.testing.expectEqual(@as(usize, 0), entries.len);
+
+    const contents = try tmp.dir.readFileAlloc(io, "keep.txt", a, .limited(1024));
+    defer a.free(contents);
+    try std.testing.expectEqualStrings("preserved", contents);
+}
