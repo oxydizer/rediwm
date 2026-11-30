@@ -5,6 +5,7 @@ const App = @import("app.zig").App;
 const Dialog = @import("app_model.zig").Dialog;
 const c = @import("c.zig").api;
 const ops = @import("ops.zig");
+const selection_name = @import("selection_name.zig");
 
 pub const Selection = struct {
     paths: [][]u8,
@@ -36,30 +37,6 @@ pub fn eligible(self: *App) bool {
     return selected >= 2;
 }
 
-fn commonPrefix(left: []const u8, right: []const u8) []const u8 {
-    var len: usize = 0;
-    while (len < @min(left.len, right.len) and left[len] == right[len]) : (len += 1) {}
-    // The first differing byte can be partway through a UTF-8 character.
-    while (len > 0 and len < left.len and left[len] & 0xc0 == 0x80) len -= 1;
-    return left[0..len];
-}
-
-const separators = " \t\r\n-_.";
-
-fn suggestion(prefix: []const u8, shortest_stem: usize) []const u8 {
-    var trimmed = std.mem.trimEnd(u8, prefix, separators);
-    // Omit the shared leading digits of a differing sequence number.
-    if (trimmed.len == prefix.len and prefix.len < shortest_stem) {
-        const number_start = std.mem.trimEnd(u8, trimmed, "0123456789").len;
-        if (number_start > 0 and number_start < trimmed.len and
-            std.mem.indexOfScalar(u8, separators, trimmed[number_start - 1]) != null)
-            trimmed = std.mem.trimEnd(u8, trimmed[0..number_start], separators);
-    }
-    if (!std.unicode.utf8ValidateSlice(trimmed) or
-        std.mem.trim(u8, trimmed, separators).len == 0) return tr("New Folder");
-    return trimmed;
-}
-
 fn uniqueSuggestion(self: *App, base: []const u8) ![]u8 {
     var names: std.StringHashMapUnmanaged(void) = .empty;
     defer names.deinit(self.allocator);
@@ -81,16 +58,14 @@ pub fn openDialog(self: *App) void {
     if (!eligible(self)) return;
     var paths: std.ArrayList([]const u8) = .empty;
     defer paths.deinit(self.allocator);
-    var prefix: ?[]const u8 = null;
-    var shortest_stem: usize = std.math.maxInt(usize);
+    var naming: selection_name.Builder = .{};
     for (self.items.items) |item| {
         if (!item.selected) continue;
         paths.append(self.allocator, item.path) catch return;
         const stem = if (item.is_dir and !item.is_symlink) item.name else std.fs.path.stem(item.name);
-        shortest_stem = @min(shortest_stem, stem.len);
-        prefix = if (prefix) |previous| commonPrefix(previous, stem) else stem;
+        naming.add(stem);
     }
-    const base = std.mem.trim(u8, suggestion(prefix orelse "", shortest_stem), " \t\r\n");
+    const base = naming.name(tr("New Folder"));
     const name = uniqueSuggestion(self, base) catch return;
     defer self.allocator.free(name);
     const selection: Selection = .{
@@ -131,9 +106,9 @@ pub fn confirm(self: *App, dialog: *const Dialog) void {
 }
 
 test "group name trims separators and never splits a UTF-8 character" {
-    try std.testing.expectEqualStrings("Trip", suggestion(commonPrefix("Trip - 01", "Trip - 02"), 9));
-    try std.testing.expectEqualStrings("Caf", suggestion(commonPrefix("Café", "Cafè"), 5));
-    try std.testing.expectEqualStrings("New Folder", suggestion(commonPrefix("a", "b"), 1));
+    try std.testing.expectEqualStrings("Trip", selection_name.suggestion(selection_name.commonPrefix("Trip - 01", "Trip - 02"), 9, tr("New Folder")));
+    try std.testing.expectEqualStrings("Caf", selection_name.suggestion(selection_name.commonPrefix("Café", "Cafè"), 5, tr("New Folder")));
+    try std.testing.expectEqualStrings("New Folder", selection_name.suggestion(selection_name.commonPrefix("a", "b"), 1, tr("New Folder")));
 }
 
 test {
