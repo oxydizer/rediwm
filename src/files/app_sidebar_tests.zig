@@ -390,6 +390,7 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
         app.runMenu(app.menuLabels().len - 1);
         try std.testing.expect(app.placeVisible(index));
     }
+    app.recent_entries_available = true;
     app.menu_place = 2;
     app.openMenu(.sidebar, 70, 210);
     try std.testing.expectEqualStrings("Open", app.menuLabels()[0]);
@@ -719,6 +720,17 @@ test "Recent sidebar clear action is available outside Recent" {
     defer app.deinit();
     app.menu_place = 2;
     app.menu = .sidebar;
+
+    app.recent_entries_available = false;
+    try std.testing.expectEqualSlices(
+        app_model.PlaceAction,
+        &.{ .open, .open_window },
+        app.placeActions(),
+    );
+    try std.testing.expect(!app.menuSeparatorBefore(1));
+    try std.testing.expectEqual(@as(usize, 0), app.menuSeparatorSpace());
+
+    app.recent_entries_available = true;
     try std.testing.expectEqualSlices(
         app_model.PlaceAction,
         &.{ .open, .open_window, .clear_history },
