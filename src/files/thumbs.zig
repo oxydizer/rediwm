@@ -74,12 +74,12 @@ pub const Shared = struct {
     enabled: bool,
     service: ?*Service = null,
 
-    pub fn getOrStart(self: *Shared, environ: std.process.Environ) ?*Service {
+    pub fn getOrStart(self: *Shared, environ: std.process.Environ, io: std.Io) ?*Service {
         if (!self.enabled) return null;
         if (self.service) |service| return service;
         const cache_dir = decode.cacheDir(a, environ);
         defer if (cache_dir) |dir| a.free(dir);
-        self.service = Service.start(cache_dir, worker_count) catch {
+        self.service = Service.start(cache_dir, worker_count, io) catch {
             self.enabled = false;
             return null;
         };
@@ -151,7 +151,7 @@ pub const Service = struct {
     wake_fd: c_int,
     threads: [worker_count]?std.Thread = @splat(null),
 
-    pub fn start(cache_dir_in: ?[]const u8, workers: usize) !*Service {
+    pub fn start(cache_dir_in: ?[]const u8, workers: usize, io: std.Io) !*Service {
         const self = try a.create(Service);
         errdefer a.destroy(self);
         const cache_dir = if (cache_dir_in) |dir| try a.dupe(u8, dir) else null;
@@ -159,7 +159,7 @@ pub const Service = struct {
         const fd = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         if (fd < 0) return error.EventFdFailed;
         errdefer _ = c.close(fd);
-        self.* = .{ .ctx = .{ .cache_dir = cache_dir }, .wake_fd = fd };
+        self.* = .{ .ctx = .{ .cache_dir = cache_dir, .io = io }, .wake_fd = fd };
         if (c.pthread_mutex_init(&self.mutex, null) != 0) return error.MutexInitFailed;
         errdefer _ = c.pthread_mutex_destroy(&self.mutex);
         if (c.pthread_cond_init(&self.cond, null) != 0) return error.CondInitFailed;

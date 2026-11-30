@@ -12,6 +12,10 @@ const Keyboard = @import("../Keyboard.zig");
 const ShellTarget = Keyboard.ShellTarget;
 
 pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state: wl.Keyboard.KeyState) void {
+    const server = keyboard.server;
+    const pending_start = server.input.start_key;
+    server.input.start_key = null;
+
     if (event_keycode < keyboard.mode_consumed.len and keyboard.mode_consumed[event_keycode]) {
         if (state == .pressed) return;
         keyboard.mode_consumed[event_keycode] = false;
@@ -39,6 +43,22 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     const xkb_state = wlr_keyboard.xkb_state orelse {
         log.err("processKey: keyboard has no xkb state", .{});
         return;
+    };
+
+    if (state == .pressed and isLoneSuper(keyboard, xkb_state.keyGetOneSym(keycode)) and canToggleStart(keyboard)) {
+        server.input.start_key = .{ .keyboard = keyboard, .code = event_keycode };
+    }
+    // Deliver the release to its usual recipient before changing shell input routing.
+    defer if (state == .released) {
+        if (pending_start) |key| {
+            if (key.keyboard == keyboard and key.code == event_keycode and canToggleStart(keyboard)) {
+                if (server.input.open_start_menu) |menu| {
+                    if (Output.fromWlr(menu.wlr_output)) |output| output.closeStartMenu();
+                } else if (server.getDefaultOutput()) |output| {
+                    output.openStartMenu();
+                }
+            }
+        }
     };
 
     if (state == .released and event_keycode < keyboard.polkit_consumed.len and keyboard.polkit_consumed[event_keycode]) {
@@ -532,8 +552,46 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     }
 }
 
+fn isLoneSuper(keyboard: *Keyboard, sym: xkb.Keysym) bool {
+    if (sym != xkb.Keysym.Super_L and sym != xkb.Keysym.Super_R) return false;
+    const text_input = @import("../input/text_input.zig");
+    if (text_input.isVirtual(keyboard.device)) return false;
+    const wlr_keyboard = keyboard.device.toKeyboard();
+    if (keyboard.server.config.lookupKeybind(wlr_keyboard.getModifiers(), sym) != null) return false;
+
+    // wlroots has registered this press in keycodes, but hasn't updated XKB yet.
+    var keyboards = keyboard.server.input.keyboards.iterator(.forward);
+    while (keyboards.next()) |other| {
+        if (text_input.isVirtual(other.device)) continue;
+        const kbd = other.device.toKeyboard();
+        const expected: usize = if (other == keyboard) 1 else 0;
+        if (kbd.num_keycodes != expected or kbd.modifiers.depressed != 0 or kbd.modifiers.latched != 0) return false;
+    }
+    return true;
+}
+
+fn canToggleStart(keyboard: *Keyboard) bool {
+    const server = keyboard.server;
+    const input = &server.input;
+    if (server.locker != null or server.polkit_dialog != null or input.shortcuts_inhibit.inhibiting()) return false;
+    if (server.world.overview.active() or server.switcher.active() or server.screenshot_selector.output != null) return false;
+    // Shell surfaces with their own keyboard routing retain ownership.
+    // Start itself is deliberately excluded: Super must still toggle it.
+    if (input.window_menu.node != null or input.open_power_menu != null or
+        input.open_calendar != null or input.open_battery != null or
+        input.open_wifi != null or input.open_transfers != null) return false;
+    if (input.cursor_mode != .passthrough or input.active_buttons != 0 or input.seat.drag != null or input.dock_drag.active()) return false;
+    if (input.open_control_center) |cc| {
+        if (cc.hasKeyboardFocus() and cc.page == .shortcuts and cc.shortcuts.editing != null and input.open_start_menu == null) return false;
+    }
+    return true;
+}
+
 pub fn handleDestroy(listener: *wl.Listener(*wlr.InputDevice), _: *wlr.InputDevice) void {
     const keyboard: *Keyboard = @fieldParentPtr("destroy", listener);
+    if (keyboard.server.input.start_key) |key| {
+        if (key.keyboard == keyboard) keyboard.server.input.start_key = null;
+    }
     if (keyboard.repeat_timer) |timer| timer.remove();
     if (keyboard.switcher_timer) |timer| timer.remove();
     if (keyboard.shell_timer) |timer| timer.remove();

@@ -65,7 +65,7 @@ pub fn composeShell(keyboard: *Keyboard, target: ShellTarget, sym: xkb.Keysym, m
     }
     if (keyboard.compose_target) |owner| if (!owner.eql(target)) keyboard.compose.reset();
     keyboard.compose_target = target;
-    const text = keyboard.compose.feed(composeLocale(keyboard.server), @intFromEnum(sym), out) orelse return plain;
+    const text = keyboard.compose.feed(composeLocale(keyboard.server), @backingInt(sym), out) orelse return plain;
     if (text.len == 0) return null;
     return .{ .sym = @fromBackingInt(@intCast(0)), .utf8 = text, .composed = true };
 }
@@ -189,7 +189,7 @@ pub fn shellKeyRepeats(keyboard: *Keyboard, event_keycode: u32, target: ShellTar
     const sym = xkb_state.keyGetOneSym(keycode);
     // A dead key types nothing, and the key that completes a sequence types
     // its letter once, not a stream of the bare letter.
-    if (keyboard.compose.willConsume(@intFromEnum(sym))) return false;
+    if (keyboard.compose.willConsume(@backingInt(sym))) return false;
     // Lock and polkit keys are secrets: scrub the scratch either way.
     var buf: [64]u8 = @splat(0);
     defer @import("../session/lock.zig").clearKeyScratch(&buf);
@@ -205,7 +205,7 @@ pub fn shellKeyRepeats(keyboard: *Keyboard, event_keycode: u32, target: ShellTar
         },
         .start_menu => |sm| sm.keyRepeats(sym, utf8),
         .wifi => |popup| popup.keyRepeats(sym, utf8),
-        .desktop => if (server.desktop) |desktop| desktop.keyRepeats(@intFromEnum(sym), utf8) else false,
+        .desktop => if (server.desktop) |desktop| desktop.keyRepeats(@backingInt(sym), utf8) else false,
     };
 }
 
@@ -242,7 +242,7 @@ pub fn deliverShell(keyboard: *Keyboard, target: ShellTarget, event_keycode: u32
         },
         .wifi => |popup| if (syms.len > 0) popup.key(syms[0], utf8, mods),
         .start_menu => |sm| _ = keyboard.deliverStartMenu(sm, event_keycode, .pressed),
-        .desktop => if (server.desktop) |desktop| desktop.key(@intFromEnum(typed.sym), utf8),
+        .desktop => if (server.desktop) |desktop| desktop.key(@backingInt(typed.sym), utf8),
     }
 }
 

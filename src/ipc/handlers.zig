@@ -245,7 +245,7 @@ pub fn handleAction(
             return .{ .ok = .handled };
         },
         .focus_window, .close_window, .move_window_to, .spawn, .set_desktop_mode, .set_window_gap, .set_floating_apps, .set_workspace_layout, .switch_workspace, .move_to_workspace, .tiling_action, .maximize_window, .minimize_window, .restore_window, .fullscreen_window, .stop_xwayland, .set_window_size, .set_window_zoom => return handlers_windows.handleWindowAction(server, request_id, action, allocator, client),
-        .move_cursor, .move_cursor_relative, .pointer_button, .click, .scroll, .pinch, .swipe, .key, .key_press, .type_text, .drag, .click_widget, .hover_widget => return handlers_input.handleInputAction(server, request_id, action, allocator, client),
+        .move_cursor, .move_cursor_relative, .pointer_button, .click, .scroll, .pinch, .swipe, .hold, .key, .key_press, .type_text, .drag, .click_widget, .hover_widget => return handlers_input.handleInputAction(server, request_id, action, allocator, client),
         .screenshot, .stop_all_capture, .wait_for, .wait_for_frame, .dump_buffer, .sample_pixels, .get_performance_stats, .reset_performance_stats => return handlers_frames.handleFrameAction(server, request_id, action, allocator, client),
         .get_camera => {
             const cam = makeCameraData(server);

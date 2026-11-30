@@ -29,7 +29,6 @@ pub const Options = struct {
 
 pub const Job = struct {
     allocator: Allocator,
-    dev_id: u64,
     track_allocated: bool = false,
     ref_count: std.atomic.Value(usize) = .init(1),
     pending: std.atomic.Value(usize) = .init(0),
@@ -42,12 +41,11 @@ pub const Job = struct {
     hardlink_mutex: c.pthread_mutex_t = undefined,
     seen_hardlinks: std.AutoHashMap(InodeKey, void),
 
-    pub fn create(allocator: Allocator, dev_id: u64, options: Options) !*Job {
+    pub fn create(allocator: Allocator, options: Options) !*Job {
         const self = try allocator.create(Job);
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
-            .dev_id = dev_id,
             .track_allocated = options.allocated,
             .ref_count = .init(1),
             .pending = .init(0),
@@ -81,7 +79,17 @@ pub const Job = struct {
 
 pub const QueueEntry = struct {
     job: *Job,
-    dir_fd: c_int,
+    dir_fd: c_int = -1,
+    dev: u64 = 0,
+    roots: ?[][:0]u8 = null,
+
+    fn release(self: QueueEntry) void {
+        if (self.dir_fd >= 0) _ = c.close(self.dir_fd);
+        if (self.roots) |paths| {
+            for (paths) |path| self.job.allocator.free(path);
+            self.job.allocator.free(paths);
+        }
+    }
 };
 
 const WorkerContext = struct {
@@ -196,7 +204,7 @@ pub const Pool = struct {
             const entry = self.queue[self.queue_head];
             self.queue_head = (self.queue_head + 1) % queue_capacity;
             self.queue_count -= 1;
-            _ = c.close(entry.dir_fd);
+            entry.release();
             entry.job.unref();
         }
 
@@ -218,14 +226,14 @@ pub const Pool = struct {
         _ = c.read(self.done_fd, &val, @sizeOf(u64));
     }
 
-    pub fn tryPush(self: *Pool, job: *Job, dir_fd: c_int) bool {
+    fn tryPush(self: *Pool, entry: QueueEntry) bool {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
 
         if (self.stop.load(.acquire) or self.queue_count >= queue_capacity) {
             return false;
         }
-        self.queue[self.queue_tail] = .{ .job = job, .dir_fd = dir_fd };
+        self.queue[self.queue_tail] = entry;
         self.queue_tail = (self.queue_tail + 1) % queue_capacity;
         self.queue_count += 1;
         _ = c.pthread_cond_signal(&self.cond);
@@ -236,6 +244,29 @@ pub const Pool = struct {
         return self.startJobWith(path, .{});
     }
 
+    /// Queue all selected entries together so allocated blocks can be counted
+    /// once even when hard links occur under different roots.
+    pub fn startSelection(self: *Pool, paths: []const []const u8) !*Job {
+        const roots = try self.allocator.alloc([:0]u8, paths.len);
+        var copied: usize = 0;
+        errdefer {
+            for (roots[0..copied]) |path| self.allocator.free(path);
+            self.allocator.free(roots);
+        }
+        for (paths, roots) |path, *root| {
+            root.* = try self.allocator.dupeSentinel(u8, path, 0);
+            copied += 1;
+        }
+
+        const job = try Job.create(self.allocator, .{ .allocated = true });
+        errdefer job.unref();
+        job.pending.store(1, .release);
+        job.ref();
+        errdefer job.unref();
+        if (!self.tryPush(.{ .job = job, .roots = roots })) return error.QueueFull;
+        return job;
+    }
+
     pub fn startJobWith(self: *Pool, path: []const u8, options: Options) !*Job {
         var path_buf: [4096]u8 = undefined;
         const path_z = try std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0);
@@ -244,7 +275,7 @@ pub const Pool = struct {
         if (root_fd < 0) {
             const err = std.c._errno().*;
             if (err == c.EACCES) {
-                const job = try Job.create(self.allocator, 0, options);
+                const job = try Job.create(self.allocator, options);
                 job.partial.store(true, .release);
                 job.pending.store(0, .release);
                 self.notifyDone(job);
@@ -261,7 +292,7 @@ pub const Pool = struct {
         const root = dirwalk.statFd(root_fd) orelse return error.StatFailed;
         if (root.kind != .directory) return error.NotDirectory;
 
-        const job = try Job.create(self.allocator, root.dev, options);
+        const job = try Job.create(self.allocator, options);
         errdefer job.unref();
         if (options.allocated) job.allocated.store(blockBytes(root.blocks), .monotonic);
 
@@ -279,7 +310,7 @@ pub const Pool = struct {
             return error.PoolStopped;
         }
 
-        self.queue[self.queue_tail] = .{ .job = job, .dir_fd = root_fd };
+        self.queue[self.queue_tail] = .{ .job = job, .dir_fd = root_fd, .dev = root.dev };
         self.queue_tail = (self.queue_tail + 1) % queue_capacity;
         self.queue_count += 1;
         _ = c.pthread_cond_signal(&self.cond);
@@ -311,7 +342,7 @@ fn workerLoop(self: *Pool, allocator: Allocator) void {
         }
 
         defer {
-            _ = c.close(entry.dir_fd);
+            entry.release();
             if (entry.job.pending.fetchSub(1, .acq_rel) == 1) {
                 self.notifyDone(entry.job);
             }
@@ -322,11 +353,54 @@ fn workerLoop(self: *Pool, allocator: Allocator) void {
             continue;
         }
 
-        walkDirectory(self, &ctx, entry.job, entry.dir_fd, 0);
+        if (entry.roots) |roots| {
+            walkSelection(self, &ctx, entry.job, roots);
+        } else {
+            walkDirectory(self, &ctx, entry.job, entry.dev, entry.dir_fd, 0);
+        }
     }
 }
 
-fn walkDirectory(pool: *Pool, ctx: *WorkerContext, job: *Job, dir_fd: c_int, depth: usize) void {
+fn walkSelection(pool: *Pool, ctx: *WorkerContext, job: *Job, roots: []const [:0]u8) void {
+    for (roots) |path| {
+        if (job.cancelled.load(.acquire)) return;
+        const entry = dirwalk.statAt(c.AT_FDCWD, path) orelse {
+            job.partial.store(true, .release);
+            continue;
+        };
+        if (entry.kind != .directory) {
+            _ = job.bytes.fetchAdd(@intCast(entry.size), .monotonic);
+            if (firstSighting(job, entry)) _ = job.allocated.fetchAdd(blockBytes(entry.blocks), .monotonic);
+            continue;
+        }
+        const fd = c.open(path, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
+        if (fd < 0) {
+            job.partial.store(true, .release);
+            continue;
+        }
+        const root = dirwalk.statFd(fd) orelse {
+            _ = c.close(fd);
+            job.partial.store(true, .release);
+            continue;
+        };
+        if (root.dev != entry.dev or root.ino != entry.ino) {
+            _ = c.close(fd);
+            job.partial.store(true, .release);
+            continue;
+        }
+        _ = job.allocated.fetchAdd(blockBytes(root.blocks), .monotonic);
+        _ = job.pending.fetchAdd(1, .monotonic);
+        job.ref();
+        if (!pool.tryPush(.{ .job = job, .dir_fd = fd, .dev = root.dev })) {
+            walkDirectory(pool, ctx, job, root.dev, fd, 0);
+            _ = c.close(fd);
+            _ = job.pending.fetchSub(1, .acq_rel);
+            job.unref();
+        }
+    }
+}
+
+fn walkDirectory(pool: *Pool, ctx: *WorkerContext, job: *Job, dev: u64, dir_fd: c_int, depth: usize) void {
     const buf = ctx.getBuffer(depth) catch {
         job.partial.store(true, .release);
         return;
@@ -368,7 +442,7 @@ fn walkDirectory(pool: *Pool, ctx: *WorkerContext, job: *Job, dir_fd: c_int, dep
 
         if (entry.kind == .directory) {
             if (entry.mount_root) continue;
-            if (entry.dev != job.dev_id) continue;
+            if (entry.dev != dev) continue;
 
             const sub_fd = c.openat(dir_fd, name_ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
             if (sub_fd < 0) {
@@ -380,8 +454,8 @@ fn walkDirectory(pool: *Pool, ctx: *WorkerContext, job: *Job, dir_fd: c_int, dep
 
             _ = job.pending.fetchAdd(1, .monotonic);
             job.ref();
-            if (!pool.tryPush(job, sub_fd)) {
-                walkDirectory(pool, ctx, job, sub_fd, depth + 1);
+            if (!pool.tryPush(.{ .job = job, .dir_fd = sub_fd, .dev = dev })) {
+                walkDirectory(pool, ctx, job, dev, sub_fd, depth + 1);
                 _ = c.close(sub_fd);
                 if (job.pending.fetchSub(1, .acq_rel) == 1) {
                     pool.notifyDone(job);

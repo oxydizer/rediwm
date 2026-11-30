@@ -31,6 +31,7 @@ pub fn cursorMotion(
     const mult = input.accelMultiplier(dx, dy);
     dx *= mult;
     dy *= mult;
+    if (dx != 0 or dy != 0) input.start_key = null;
 
     if (input.server.locker != null or input.server.polkit_dialog != null) {
         input.cursor.move(&event.pointer.base, dx, dy);
@@ -87,6 +88,7 @@ pub fn cursorMotionAbsolute(
 /// Absolute pointer motion to a layout point: pointer devices, and touch and
 /// tablet input emulating a pointer. The caller sends the pointer frame.
 pub fn layoutMotion(input: *Input, device: ?*wlr.InputDevice, x: f64, y: f64, time_msec: u32) void {
+    if (x != input.cursor.x or y != input.cursor.y) input.start_key = null;
     @import("../startup.zig").markFirstInput();
     if (input.server.locker != null or input.server.polkit_dialog != null) {
         _ = input.cursor.warpClosest(device, x, y);
@@ -136,6 +138,7 @@ pub fn layoutMotion(input: *Input, device: ?*wlr.InputDevice, x: f64, y: f64, ti
 /// Coordinates are in the output layout, before the world camera transform.
 pub fn warpCursor(input: *Input, x: f64, y: f64, time_msec: u32) void {
     if (input.server.locker != null or input.server.polkit_dialog != null) return;
+    if (x != input.cursor.x or y != input.cursor.y) input.start_key = null;
     if (input.server.idle) |im| im.notifyActivity(.pointer);
     if (input.cursor_mode == .passthrough and input.resize_session == null and
         input.grabbed_toplevel == null and input.active_buttons == 0 and !input.server.world.mini_map.dragging and input.server.screenshot_selector.output == null and

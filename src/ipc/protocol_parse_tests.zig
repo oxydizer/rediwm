@@ -293,6 +293,18 @@ test "parse audio actions" {
         else => return error.TestFailed,
     }
 
+    const r_hold = try protocol.parseRequest(allocator, "{\"version\":1,\"command\":\"hold\",\"params\":{\"phase\":\"begin\",\"fingers\":2}}");
+    switch (r_hold) {
+        .action => |act| switch (act) {
+            .hold => |p| {
+                try std.testing.expectEqual(protocol.GesturePhase.begin, p.phase);
+                try std.testing.expectEqual(@as(u32, 2), p.fingers);
+            },
+            else => return error.TestFailed,
+        },
+        else => return error.TestFailed,
+    }
+
     const r_time = try protocol.parseRequest(allocator, "{\"version\":1,\"command\":\"set_anim_time\",\"params\":{\"ms\":110}}");
     switch (r_time) {
         .action => |act| switch (act) {

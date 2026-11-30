@@ -514,6 +514,46 @@ test "coordinator rejects an invalid transfer source" {
     });
 }
 
+test "multi-mount stall protection holds requests with any suspect path" {
+    const allocator = std.testing.allocator;
+    const stalls = @import("io_coordinator_stalls.zig");
+    const Request = @import("io_requests.zig").Request;
+    var coordinator: io_coordinator.Coordinator = undefined;
+    coordinator.stalls = .{};
+    defer coordinator.stalls.deinit(allocator);
+    coordinator.stalls.table = .{
+        .allocator = allocator,
+        .bytes = try allocator.dupe(u8,
+            \\22 1 8:2 / / rw - ext4 /dev/sda2 rw
+            \\30 22 0:40 / /mnt/nas rw - nfs4 server:/ rw
+        ),
+    };
+    const suspect = try allocator.dupe(u8, "/mnt/nas");
+    errdefer if (coordinator.stalls.suspects.items.len == 0) allocator.free(suspect);
+    try coordinator.stalls.suspects.append(allocator, suspect);
+
+    const local = "/home/user/file";
+    const remote = "/mnt/nas/file";
+    const cases = [_]struct { request: Request, held: bool }{
+        .{ .request = .{ .properties = .{ .paths = &.{ local, remote } } }, .held = true },
+        .{ .request = .{ .properties = .{ .paths = &.{ remote, local } } }, .held = true },
+        .{ .request = .{ .properties = .{ .paths = &.{ local, "/mnt/nas-backup/file" } } }, .held = false },
+        .{ .request = .{ .change_permissions = .{
+            .targets = &.{ .{ .path = local, .identity = null }, .{ .path = remote, .identity = null } },
+            .bit = 0,
+            .enabled = true,
+        } }, .held = true },
+        .{ .request = .{ .make_directory = .{ .path = remote } }, .held = true },
+        .{ .request = .{ .make_directory = .{ .path = local } }, .held = false },
+    };
+    for (cases) |case| {
+        const payload = try io_service.OwnedPayload.createRequest(allocator, case.request);
+        defer payload.deinit();
+        const task = @import("io_service_tasks.zig").Task{ .request = .{ .window_id = 1, .tag = 1, .payload = payload } };
+        try std.testing.expectEqual(case.held, stalls.taskHeld(&coordinator, task));
+    }
+}
+
 test "a hung worker does not stall the coordinator, other jobs or window calls" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;

@@ -58,7 +58,7 @@ test "visible windows share one background decode, keyed by file state" {
     const st = try statOf(image);
     const file: File = .{ .path = image, .mtime = st.mtime, .bytes = st.bytes };
 
-    const service = try Service.start(null, 2);
+    const service = try Service.start(null, 2, std.testing.io);
     defer service.deinit();
     var first: Viewport = .{};
     defer service.removeView(&first);
@@ -110,7 +110,7 @@ test "service shares thumbnails through the freedesktop cache" {
 
     const file: File = .{ .path = image, .mtime = st.mtime, .bytes = st.bytes };
     {
-        const first = try Service.start(cache, 2);
+        const first = try Service.start(cache, 2, std.testing.io);
         defer first.deinit();
         var view: Viewport = .{};
         defer first.removeView(&view);
@@ -162,7 +162,7 @@ test "service remembers failures and ignores files that changed since listing" {
     _ = c.fclose(f);
     const st = try statOf(bad);
 
-    const service = try Service.start(null, 2);
+    const service = try Service.start(null, 2, std.testing.io);
     defer service.deinit();
     var view: Viewport = .{};
     defer service.removeView(&view);
@@ -190,7 +190,7 @@ test "service remembers failures and ignores files that changed since listing" {
 }
 
 test "refresh prioritizes every window's visible rows and drops stale requests" {
-    const service = try Service.start(null, 0);
+    const service = try Service.start(null, 0, std.testing.io);
     defer service.deinit();
     var first: Viewport = .{};
     defer service.removeView(&first);
@@ -234,7 +234,7 @@ test "refresh prioritizes every window's visible rows and drops stale requests" 
 }
 
 test "all windows share the 12 MiB raster budget" {
-    const service = try Service.start(null, 0);
+    const service = try Service.start(null, 0, std.testing.io);
     defer service.deinit();
     var first: Viewport = .{};
     defer service.removeView(&first);

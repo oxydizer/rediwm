@@ -153,8 +153,14 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         return;
     }
     if (dlg.kind == .open_with) {
-        const action = self.dialog.?.applications.?.click(self.w, self.h, x, y);
-        self.openWithAction(action);
+        const picker = &self.dialog.?.applications.?;
+        if (picker.searchRect(self.w, self.h).contains(x, y)) {
+            if (picker.focus != .search) picker.search_edit.scroll = 0;
+            picker.focus = .search;
+            self.placeCaret(x, self.shift);
+            self.text_dragging = true;
+            self.invalidate();
+        } else self.openWithAction(picker.click(self.w, self.h, x, y));
         return;
     }
     if (dlg.kind == .trash_confirm) {

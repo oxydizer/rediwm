@@ -48,12 +48,12 @@ pub fn sendControl(self: *Service, control: Control, job_id: JobId) error{ JobNo
     const record = self.table.get(job_id) orelse return error.JobNotFound;
     if (io_service.isTorrentJob(job_id)) {
         // A failed download is still the helper's until it is removed.
-        const kind: io_service.CommandKind = switch (control) {
-            .pause => .pause_job,
-            .@"resume" => .resume_job,
-            .cancel => .cancel_job,
+        const torrent_control: io_service.TorrentControlKind = switch (control) {
+            .pause => .pause,
+            .@"resume" => .@"resume",
+            .cancel => .remove_keep,
         };
-        if (!self.torrent_controls.push(.{ .kind = kind, .job_id = job_id })) return error.QueueFull;
+        if (!self.torrent_controls.push(.{ .control = torrent_control, .job_id = job_id })) return error.QueueFull;
         Service.signalWake(self.update_wake_fd);
         return;
     }
@@ -68,6 +68,27 @@ pub fn sendControl(self: *Service, control: Control, job_id: JobId) error{ JobNo
     };
     if (!self.external_controls.push(command)) return error.QueueFull;
     Service.signalWake(self.command_wake_fd);
+}
+
+/// Queues a torrent-specific operation. Ordinary file jobs are rejected.
+pub fn sendTorrentControl(
+    self: *Service,
+    control: io_service.TorrentControlKind,
+    job_id: JobId,
+) error{ JobNotFound, InvalidJobKind, QueueFull, ServiceStopping }!void {
+    self.lock();
+    defer self.unlock();
+
+    if (self.stopping.load(.acquire)) return error.ServiceStopping;
+
+    const record = self.table.get(job_id) orelse return error.JobNotFound;
+    if (!io_service.isTorrentJob(job_id) or record.kind != .download)
+        return error.InvalidJobKind;
+
+    if (!self.torrent_controls.push(.{ .control = control, .job_id = job_id }))
+        return error.QueueFull;
+
+    Service.signalWake(self.update_wake_fd);
 }
 
 /// A subscriber's capability on the job table.

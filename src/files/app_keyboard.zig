@@ -24,7 +24,7 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
         c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right => true,
         else => false,
     }, utf8);
-    if (self.dialog) |dlg| return if (dlg.kind == .open_with) vertical else dlg.kind != .properties and dlg.kind != .trash_properties and dlg.kind != .trash_confirm and dlg.kind != .conflict and dlg.kind != .terminal_close and dlg.kind != .quit_jobs and typing;
+    if (self.dialog) |dlg| return if (dlg.kind == .open_with) vertical or (dlg.applications.?.focus == .search and typing) else dlg.kind != .properties and dlg.kind != .trash_properties and dlg.kind != .trash_confirm and dlg.kind != .conflict and dlg.kind != .terminal_close and dlg.kind != .quit_jobs and typing;
     if (self.menu != null) return vertical;
     if (self.focus == .search or self.focus == .location_bar or self.focus == .filename) return typing;
     return vertical or sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right or
@@ -358,6 +358,7 @@ pub fn handleLocationKey(self: *App, sym: u32, utf8: []const u8) void {
 pub fn activeEditor(self: *App) ?*Editor {
     if (self.dialog) |*dlg| return switch (dlg.kind) {
         .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .bookmark_label, .torrent_source, .torrent_destination => &dlg.edit,
+        .open_with => if (dlg.applications.?.focus == .search and self.h >= open_with.minimumContentHeight()) &dlg.applications.?.search_edit else null,
         else => null,
     };
     return switch (self.focus) {
@@ -369,6 +370,7 @@ pub fn activeEditor(self: *App) ?*Editor {
 }
 
 pub fn editKey(self: *App, edit: *Editor, sym: u32, utf8: []const u8) void {
+    const revision = edit.text_revision;
     if (self.ctrl and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C or sym == c.XKB_KEY_x or sym == c.XKB_KEY_X)) {
         const sel = edit.selection();
         if (sel[0] != sel[1]) {
@@ -383,6 +385,7 @@ pub fn editKey(self: *App, edit: *Editor, sym: u32, utf8: []const u8) void {
     } else if (self.ctrl and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) {
         self.text_paste_requested = true;
     } else edit.key(self.allocator, sym, utf8, self.ctrl, self.shift, self.alt);
+    if (self.dialog) |*dlg| if (dlg.applications) |*picker| picker.queryChanged(revision);
     self.invalidate();
 }
 
@@ -398,11 +401,13 @@ pub fn pasteText(self: *App, bytes: []const u8) void {
     }
     const edit = self.activeEditor() orelse return;
     if (self.focus == .filename) self.overwrite_pending = false;
+    const revision = edit.text_revision;
     edit.insert(self.allocator, bytes) catch {
         self.setStatusNotice(@import("i18n").tr("Clipboard text is invalid or too long"), true);
         return;
     };
     self.edit_revision += 1;
+    if (self.dialog) |*dlg| if (dlg.applications) |*picker| picker.queryChanged(revision);
     if (self.focus == .search and self.dialog == null) self.rebuildView();
     self.invalidate();
 }

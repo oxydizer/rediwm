@@ -22,6 +22,7 @@ const io_endpoint_tests = @import("files/io_endpoint_tests.zig");
 const io_copy_bench_tests = @import("files/io_copy_bench_tests.zig");
 const io_endpoint_subscribe_tests = @import("files/io_endpoint_subscribe_tests.zig");
 const io_torrent_bridge = @import("files/io_torrent_bridge.zig");
+const io_torrent_bridge_tests = @import("files/io_torrent_bridge_tests.zig");
 const torrent_tree = @import("files/torrent_tree.zig");
 const io_workers_tests = @import("files/io_workers_tests.zig");
 const io_executor_tests = @import("files/io_executor_tests.zig");
@@ -38,6 +39,7 @@ const c = @import("files/c.zig").api;
 const linux = std.os.linux;
 
 test {
+    _ = @import("files/thumb_decode.zig");
     _ = io_manager_tests;
     _ = io_service_tests;
     _ = io_thread_guard;
@@ -50,11 +52,13 @@ test {
     _ = io_coordinator_shutdown_tests;
     _ = io_deletion_tests;
     _ = io_request_tests;
+    _ = @import("files/properties_tests.zig");
     _ = io_job_view_tests;
     _ = io_endpoint_tests;
     _ = io_copy_bench_tests;
     _ = io_endpoint_subscribe_tests;
     _ = io_torrent_bridge;
+    _ = io_torrent_bridge_tests;
     _ = torrent_tree;
     _ = io_workers_tests;
     _ = io_executor_tests;

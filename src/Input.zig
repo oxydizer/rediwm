@@ -163,6 +163,7 @@ cursor_name: ?[*:0]const u8 = "default",
 cursor_held: bool = false,
 cursor_serial: CursorSerial = .{},
 keyboards: wl.list.Head(Keyboard, .link) = undefined,
+start_key: ?struct { keyboard: *Keyboard, code: u32 } = null,
 pointers: wl.list.Head(Pointer, .link) = undefined,
 /// Monotonic live tokens keep Settings selection safe across allocator reuse.
 next_pointer_id: u64 = 1,
@@ -667,6 +668,8 @@ pub const handlePinchEnd = input_gestures.handlePinchEnd;
 pub const handleSwipeBegin = input_gestures.handleSwipeBegin;
 pub const handleSwipeUpdate = input_gestures.handleSwipeUpdate;
 pub const handleSwipeEnd = input_gestures.handleSwipeEnd;
+pub const handleHoldBegin = input_gestures.handleHoldBegin;
+pub const handleHoldEnd = input_gestures.handleHoldEnd;
 
 // input/drag.zig
 pub const positionDragIcon = input_drag.positionDragIcon;

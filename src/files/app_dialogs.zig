@@ -78,50 +78,83 @@ pub fn closeDialog(self: *App) void {
 
 /// The dialog opens when the service has read the item (`app_requests`).
 pub fn openProperties(self: *App, path: []const u8, preview: ?icons.Entry) void {
+    requestProperties(self, &.{path}, preview, true);
+}
+
+fn requestProperties(self: *App, paths: []const []const u8, preview: ?icons.Entry, permissions_allowed: bool) void {
     if (app_requests.waiting(self, .properties)) return;
     // `preview` is the icon cache's raster, borrowed: the request owns a copy.
     const owned: ?icons.Entry = if (preview) |im|
         if (self.allocator.dupe(u32, im.pixels)) |pixels| .{ .pixels = pixels, .size = im.size } else |_| null
     else
         null;
-    _ = app_requests.send(self, .{ .properties = .{ .path = path } }, .{ .properties = .{ .preview = owned } });
+    _ = app_requests.send(self, .{ .properties = .{ .paths = paths } }, .{ .properties = .{
+        .preview = owned,
+        .permissions_allowed = permissions_allowed,
+    } });
 }
 
 pub fn openSelectedProperties(self: *App) void {
-    if (self.history.archive_len > 0) return;
+    if (self.history.archive_len > 0 or app_requests.waiting(self, .properties)) return;
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer paths.deinit(self.allocator);
     var selected: ?ViewItem = null;
     for (self.items.items) |item| {
-        if (!item.selected or item.missing) continue;
-        if (selected != null) {
-            self.setStatusNotice(tr("Select one item to view its properties"), false);
-            return;
-        }
+        if (!item.selected or item.missing or item.transfer_ghost or item.transfer_stub) continue;
+        paths.append(self.allocator, item.path) catch return self.setStatusNotice(tr("Could not read file properties"), true);
         selected = item;
     }
-    if (selected) |item| self.openProperties(item.path, self.itemIcon(item, 48 * self.scale));
+    switch (paths.items.len) {
+        0 => {},
+        1 => self.openProperties(paths.items[0], self.itemIcon(selected.?, 48 * self.scale)),
+        else => requestProperties(self, paths.items, null, !self.trashReadOnly()),
+    }
 }
 
 pub fn propertiesAction(self: *App, action: properties.Action) void {
     switch (action) {
         .none => self.invalidate(),
-        .close => {
-            const changed = self.dialog.?.properties.?.changed;
-            self.closeDialog();
-            if (changed) self.refresh();
-        },
+        .close => self.closeDialog(),
         .open => {
             const props = &self.dialog.?.properties.?;
             const path = self.allocator.dupe(u8, props.path) catch return;
             defer self.allocator.free(path);
             const folder = props.isDirectory();
-            const changed = props.changed;
             self.closeDialog();
-            if (folder) self.navigate(path) else {
-                if (changed) self.refresh();
-                _ = self.openFile(path);
-            }
+            if (folder) self.navigate(path) else _ = self.openFile(path);
         },
+        .permission => |bit| requestPermission(self, bit),
     }
+}
+
+fn requestPermission(self: *App, bit: usize) void {
+    const props = &self.dialog.?.properties.?;
+    if (props.permission_pending) return;
+    const single = [1]properties.PermissionTarget{props.singleTarget()};
+    const grouped = props.selection.len != 0;
+    const selection = if (grouped) self.allocator.alloc(properties.PermissionTarget, props.selection.len) catch {
+        props.message = tr("Could not change permissions");
+        props.permission_failures = null;
+        self.invalidate();
+        return;
+    } else null;
+    defer if (selection) |targets| self.allocator.free(targets);
+    if (selection) |targets| for (targets, props.selection) |*target, item| {
+        target.* = item.target;
+    };
+    props.permission_pending = true;
+    props.permission_failures = null;
+    props.message = "";
+    if (!app_requests.send(self, .{ .change_permissions = .{
+        .targets = if (selection) |targets| targets else &single,
+        .bit = bit,
+        .enabled = if (grouped) props.permissionState(bit) != .on else null,
+        .fd = if (grouped) null else props.fd,
+    } }, .{ .change_permissions = .{ .revision = self.edit_revision } })) {
+        props.permission_pending = false;
+        props.message = tr("Could not change permissions");
+    }
+    self.invalidate();
 }
 
 /// Properties of the Trash itself (the sidebar's Trash row), not of an item in it.
@@ -487,8 +520,11 @@ pub fn handleDialogKey(self: *App, sym: u32, utf8: []const u8) void {
         return;
     }
     if (dlg.kind == .open_with) {
-        const action = self.dialog.?.applications.?.key(sym, self.shift, self.w, self.h);
-        self.openWithAction(action);
+        const picker = &self.dialog.?.applications.?;
+        if (picker.searchKey(sym, self.shift, self.w, self.h)) |action|
+            self.openWithAction(action)
+        else
+            self.editKey(&picker.search_edit, sym, utf8);
         return;
     }
     if (dlg.kind == .trash_confirm) {

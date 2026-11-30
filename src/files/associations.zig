@@ -144,6 +144,7 @@ pub const Applications = struct {
     pub const Entry = struct {
         app: *anyopaque,
         name: []const u8,
+        id: []const u8 = "",
         sort_key: []const u8 = "",
         icons: []const []const u8,
         is_default: bool,
@@ -197,6 +198,7 @@ pub const Applications = struct {
         try self.entries.append(a, .{
             .app = app,
             .name = try a.dupe(u8, std.mem.span(g_app_info_get_display_name(app))),
+            .id = if (g_app_info_get_id(app)) |id| try a.dupe(u8, std.mem.span(id)) else "",
             .icons = try names.toOwnedSlice(a),
             .is_default = if (default) |d| g_app_info_equal(app, d) != 0 else false,
         });
