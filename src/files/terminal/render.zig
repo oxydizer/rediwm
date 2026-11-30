@@ -93,6 +93,7 @@ fn paintCells(self: *App, cr: *c.cairo_t, session: *tc.FT) void {
         .selection = drawer.selection,
         .focused = drawer.focused,
         .preedit = drawer.preedit.items,
+        .preedit_caret = .{ drawer.preedit.items.len, drawer.preedit.items.len },
     });
     if (self.terminalScrollbar()) |bar| shell.drawScrollbar(cr, ui.widgets.scrollbar.look(bar, drawer.bar, self.scrollbar_width, theme.shellPalette()));
 }

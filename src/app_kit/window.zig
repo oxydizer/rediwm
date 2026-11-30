@@ -40,7 +40,9 @@
 //!   another frame: the commit asks for a frame callback and its arrival sets
 //!   `dirty`, so animations step with the display instead of a timer.
 //!   titlebarTabHandler(*App) ui.client_tabs.Handler, setTitlebarTabs(*App, bool)
-//!   and publishTitlebarTabs(*App, *ui.client_tabs) for a client-owned tab strip.
+//!   and publishTitlebarTabs(*App, *ui.client_tabs) for a client-owned tab strip;
+//!   composition(*App) ?Composition, commitComposition(*App, []const u8) and
+//!   setPreedit(*App, Preedit) for input methods (window_text_input.zig).
 //! getTitle is read every loop iteration and the title resent when it changes.
 //! Set `dirty` to get a frame; set `closed` to quit.
 const std = @import("std");
@@ -60,6 +62,9 @@ const Pool = @import("window_buffer.zig").Pool;
 const clipboard = @import("window_clipboard.zig");
 const Clipboard = clipboard.Clipboard;
 const clipboard_slots = clipboard.slots;
+const text_input = @import("window_text_input.zig");
+pub const Composition = text_input.Composition;
+pub const Preedit = text_input.Preedit;
 /// Descriptors an App may add through `pollFds`.
 pub const app_poll_slots = 8;
 const a = std.heap.c_allocator;
@@ -139,6 +144,7 @@ pub fn Host(comptime App: type) type {
         chrome_input: ui.input.Dispatcher = .{},
         clipboard: Clipboard = .{},
         primary: if (has_primary) clipboard.PrimarySelection else void = if (has_primary) .{} else {},
+        text_input: if (has_text_input) text_input.TextInput(App) else void = if (has_text_input) .{} else {},
         clipboard_revision: u64 = 0,
         /// The title last sent, to resend only a changed one.
         title: ?[:0]u8 = null,
@@ -152,6 +158,7 @@ pub fn Host(comptime App: type) type {
         const has_primary = @hasDecl(App, "primarySelectionText");
         const primary_slots = if (has_primary) clipboard_slots else 0;
         const has_tabs = @hasDecl(App, "titlebarTabHandler");
+        const has_text_input = @hasDecl(App, "composition");
         const poll_slots = if (@hasDecl(App, "poll_slots")) App.poll_slots else app_poll_slots;
         pub const has_damage = @hasDecl(App, "frameDamage");
         pub const has_animation = @hasField(App, "animating");
@@ -212,6 +219,8 @@ pub fn Host(comptime App: type) type {
                         self.clipboard.bind(registry, g.name, g.version);
                     } else if (has_primary and std.mem.eql(u8, iface, "zwp_primary_selection_device_manager_v1")) {
                         self.primary.bind(registry, g.name, g.version);
+                    } else if (has_text_input and std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) {
+                        self.text_input.bind(registry, g.name);
                     }
                 },
                 .global_remove => |ev| self.outputs.remove(ev.name),
@@ -573,6 +582,7 @@ pub fn Host(comptime App: type) type {
             if (self.title) |title| a.free(title);
             self.clipboard.deinit();
             if (has_primary) self.primary.deinit();
+            if (has_text_input) self.text_input.deinit();
             if (has_tabs) self.tabs.deinit();
             self.outputs.deinit();
             if (self.xkb_state) |state| c.xkb_state_unref(state);
@@ -649,6 +659,7 @@ pub fn Host(comptime App: type) type {
             if (self.seat) |seat| {
                 self.clipboard.setup(seat);
                 if (has_primary) self.primary.setup(seat);
+                if (has_text_input) self.text_input.setup(app, seat, self.surface);
             }
             // Real min size is set from xdgToplevelEvent once the decoration mode
             // (and thus titlebar height) is known; this is just a safe pre-configure
@@ -689,6 +700,7 @@ pub fn Host(comptime App: type) type {
                 self.syncTitle();
                 if (has_tabs) self.app.publishTitlebarTabs(&self.tabs);
                 self.syncClipboard();
+                if (has_text_input) self.text_input.sync(self.titlebarHeight());
                 try self.render();
 
                 while (!display.prepareRead()) {

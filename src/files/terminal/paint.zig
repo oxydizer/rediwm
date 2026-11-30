@@ -43,9 +43,15 @@ pub const View = struct {
     hollow_cursor: bool = false,
     /// Animated cursor position within the grid, in logical pixels.
     cursor_position: ?CursorPosition = null,
+    /// Input-method composition, drawn over the cells from the cursor in
+    /// place of it; `preedit_caret` is the input method's caret as byte
+    /// offsets [begin, end] (null: hidden).
     preedit: []const u8 = "",
+    preedit_caret: ?[2]usize = null,
     /// The caller already painted the translucent default background.
     transparent_default_bg: bool = false,
+    /// That background's alpha, which the preedit box keeps.
+    background_alpha: f32 = 1,
 };
 
 pub const CursorPosition = struct { x: f64, y: f64 };
@@ -221,8 +227,68 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             if (trailing_image) |image| if (image.above) paintImage(cr, view, row, first_col + 1, image);
         }
     }
-    if (Cursor.get(session)) |cursor| paintCursor(cr, session, view, cursor);
+    if (!paintPreedit(cr, session, view)) if (Cursor.get(session)) |cursor| paintCursor(cr, session, view, cursor);
     c.cairo_restore(cr);
+}
+
+/// The cell [row, col] a preedit starts at: the cursor's, even hidden,
+/// while the view is at the bottom of the history.
+pub fn preeditCell(session: *tc.FT) ?[2]c_int {
+    if (tc.ft_offset(session) != 0) return null;
+    var row: c_int = 0;
+    var col: c_int = 0;
+    var shape: c_int = 0;
+    _ = tc.ft_cursor(session, &row, &col, &shape);
+    return .{ row, col };
+}
+
+/// The composition at the cursor's cell on one row: a box of whole cells
+/// over the grid, moved left so its end stays in the grid. A hidden cursor
+/// still has a place, so programs that hide it compose too.
+fn paintPreedit(cr: *c.cairo_t, session: *tc.FT, view: View) bool {
+    if (view.preedit.len == 0 or !view.focused) return false;
+    const row, const col = preeditCell(session) orelse return false;
+    const cw = view.metrics.cell_w;
+    const ch = view.metrics.cell_h;
+    const size = shell.textSize();
+    const scale = shell.scaleOf(cr);
+    const width = ui.text.measureWidthF(view.preedit, .mono, @floatCast(size), scale) catch return false;
+    // Room for a caret after the last character.
+    const room: f64 = if (view.preedit_caret != null) 2 else 0;
+    const cells = @max(1, @ceil((width + room) / cw));
+    const box_w = @min(view.w, cells * cw);
+    const x = @max(view.x, @min(view.x + @as(f64, @floatFromInt(col)) * cw, view.x + view.w - box_w));
+    const y = view.y + @as(f64, @floatFromInt(row)) * ch;
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    shell.pixelRect(cr, x, y, x + box_w, y + ch);
+    c.cairo_clip(cr);
+    var fill = background();
+    fill[3] = view.background_alpha;
+    shell.setSource(cr, fill);
+    shell.pixelRect(cr, x, y, x + box_w, y + ch);
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
+    c.cairo_fill(cr);
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
+    const foreground = theme.global.terminal_fg orelse theme.global.window_fg;
+    shell.setSource(cr, foreground);
+    shell.drawTextFont(cr, view.preedit, x, y + view.metrics.ascent, size, .mono);
+    const underline = y + view.metrics.ascent + 1;
+    c.cairo_rectangle(cr, x, underline, width, 1);
+    c.cairo_fill(cr);
+    const caret = view.preedit_caret orelse return true;
+    if (caret[0] > caret[1] or caret[1] > view.preedit.len) return true;
+    const begin = x + (ui.text.measureWidthF(view.preedit[0..caret[0]], .mono, @floatCast(size), scale) catch return true);
+    shell.setSource(cr, cursorColor());
+    if (caret[0] == caret[1]) {
+        c.cairo_rectangle(cr, begin, y, 2, ch);
+    } else {
+        // The segment being converted, as a heavier underline.
+        const end = x + (ui.text.measureWidthF(view.preedit[0..caret[1]], .mono, @floatCast(size), scale) catch return true);
+        c.cairo_rectangle(cr, begin, underline, end - begin, 2);
+    }
+    c.cairo_fill(cr);
+    return true;
 }
 
 fn imageAt(session: *tc.FT, row: i32, col: i32, prev: *tc.FT_PlaceholderPrev) ?tc.FT_ImageCell {
@@ -318,10 +384,6 @@ fn paintCursor(cr: *c.cairo_t, session: *tc.FT, view: View, cursor: Cursor) void
     c.cairo_rectangle(cr, x, y + if (underline) ch - 2 else 0, if (cursor.shape == 3) 2 else cw, if (underline) 2 else ch);
     c.cairo_fill(cr);
     if (cursor.shape == 1) paintBlockGlyphs(cr, session, view, position);
-    if (view.preedit.len > 0) {
-        shell.setSource(cr, theme.global.terminal_fg orelse theme.global.window_fg);
-        shell.drawTextFont(cr, view.preedit, view.x + rest.x, view.y + rest.y + view.metrics.ascent, shell.textSize(), .mono);
-    }
 }
 
 fn paintBlockGlyphs(cr: *c.cairo_t, session: *tc.FT, view: View, position: CursorPosition) void {

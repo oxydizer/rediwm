@@ -18,6 +18,7 @@ from dead_keys import Keyboard, compile_client
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from terminal_desktop import check_desktop_integration
 from terminal_graphics import check_image_placement
+from terminal_ime import check_ime
 from xwayland_support import wait_for
 
 CTRL, SHIFT, ENTER, KEY_C, KEY_V, SPACE = 29, 42, 28, 46, 47, 57
@@ -758,7 +759,8 @@ def main():
                 check_image_placement(ipc, tmp, launch, windows, title)
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
                 check_links_and_scrollbar(ipc, work, launch, windows, title)
-                print("RediTerm: desktop integration, tabs, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close and key encoding passed")
+                check_ime(ipc, tmp, work, launch, windows, app_env)
+                print("RediTerm: desktop integration, tabs, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, key encoding and input methods passed")
         finally:
             for app in apps:
                 if app.poll() is None:

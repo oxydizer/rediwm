@@ -84,6 +84,12 @@ pub const App = struct {
     painted_caret: ?Rect = null,
     painted_selection: ?model.Selection = null,
     painted_message: ?[*]const u8 = null,
+    /// Input-method composition at the cursor (`ime.zig`), and the cell it
+    /// was last painted from.
+    preedit: std.ArrayList(u8) = .empty,
+    preedit_caret: ?[2]usize = null,
+    preedit_changed: bool = false,
+    painted_preedit: ?[2]c_int = null,
     clipboard: std.ArrayList(u8) = .empty,
     paste_tab: ?u32 = null,
     repeat_tab: ?u32 = null,
@@ -117,6 +123,7 @@ pub const App = struct {
         for (self.tabs.items) |tab| tab.deinit();
         self.tabs.deinit(gpa);
         self.clipboard.deinit(gpa);
+        self.preedit.deinit(gpa);
         self.children.deinit(gpa);
     }
 
@@ -277,6 +284,9 @@ pub const App = struct {
     pub const handleButton = @import("input.zig").handleButton;
     pub const handleAxis = @import("input.zig").handleAxis;
     pub const cancelDrag = @import("input.zig").cancelDrag;
+    pub const composition = @import("ime.zig").composition;
+    pub const commitComposition = @import("ime.zig").commitComposition;
+    pub const setPreedit = @import("ime.zig").setPreedit;
 
     pub fn cursorName(self: *App) [*:0]const u8 {
         if (self.close_dialog.target != null or self.menu_open or self.mouse_y < controls.inset(self) or self.overScrollbar()) return "default";
@@ -422,6 +432,14 @@ pub const App = struct {
         if (self.painted_caret) |r| region.add(r);
         if (caret) |r| region.add(r);
         self.painted_caret = caret;
+        // The preedit stays on the cursor's row, inside the grid.
+        const preedit = if (self.preedit.items.len > 0 and self.focused) paint.preeditCell(session) else null;
+        if (self.preedit_changed or !std.meta.eql(preedit, self.painted_preedit)) {
+            if (self.painted_preedit) |cell| region.add(self.rowsRect(cell[0], cell[0] + 1));
+            if (preedit) |cell| region.add(self.rowsRect(cell[0], cell[0] + 1));
+            self.painted_preedit = preedit;
+            self.preedit_changed = false;
+        }
         return region;
     }
 
@@ -490,7 +508,10 @@ pub const App = struct {
                 .focused = self.focused,
                 .hollow_cursor = true,
                 .transparent_default_bg = self.terminal_opacity != null,
+                .background_alpha = self.terminal_opacity orelse 1,
                 .cursor_position = self.frame_caret,
+                .preedit = self.preedit.items,
+                .preedit_caret = self.preedit_caret,
             });
             if (self.scrollbarGeometry(session)) |bar|
                 shell.drawScrollbar(cr, scrollbar.look(bar, self.scrollbar_appearance, ui.theme.global.scrollbar_width, ui.theme.shellPalette()));

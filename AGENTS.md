@@ -300,7 +300,10 @@ panel painting. The key rules:
   surface from `enter`; left enabled, the compositor sees no change when the
   surface is entered again, no enable event reaches `input/text_input.zig`,
   and the input method is never activated again — composition silently stops
-  after a window switch. `tests/editor.py`.
+  after a window switch. `tests/editor.py`. A second `enable` is not a reset:
+  a new field or tab disables + commits first. app_kit's
+  `window_text_input.zig` does all of this for an App with `composition`
+  (RediTerm, `tests/terminal_ime.py`).
 
 ## Build and platform
 
