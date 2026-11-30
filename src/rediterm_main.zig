@@ -17,6 +17,7 @@ const usage =
     \\Ctrl+Shift+C / Ctrl+Shift+V: copy / paste    Shift+Insert: paste
     \\Shift+Page Up / Page Down: scroll history    Shift: select over mouse-aware programs
     \\Ctrl+= / Ctrl+- / Ctrl+0: larger / smaller / UI text size (keypad + - 0 too)
+    \\Ctrl+Shift+F: search the scrollback (Enter next, Shift+Enter previous)
     \\Ctrl+click: open a web link
     \\
 ;

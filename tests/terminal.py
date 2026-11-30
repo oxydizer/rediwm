@@ -96,6 +96,27 @@ for index in range(5):
 Path("undo.txt").write_bytes(read_until(b" "))
 """
 
+SEARCH_PROBE = r"""
+import os
+import signal
+import tty
+from pathlib import Path
+
+signal.signal(signal.SIGWINCH, signal.SIG_IGN)
+tty.setraw(0)
+os.write(1, b"NEEDLE\x1b[48;2;220;30;30m    \x1b[0m\r\n")
+for _ in range(100):
+    os.write(1, b"~\r\n")
+os.write(1, b"\x1b]2;search ready\x07")
+data = b""
+while b" " not in data:
+    chunk = os.read(0, 64)
+    if not chunk:
+        raise SystemExit("closed")
+    data += chunk
+Path("search-key.txt").write_bytes(data)
+"""
+
 LINK_PROBE = r"""
 import os
 import tty
@@ -276,6 +297,43 @@ def check_font_zoom(ipc, work, launch, windows, title, chord):
     got = wait_for(lambda: undo.read_bytes() if undo.exists() and undo.stat().st_size else None,
                    "Ctrl+Shift+- did not reach the shell")
     assert got == b"\x1f ", got
+    assert app.wait(timeout=5) == 0
+
+
+def check_scrollback_search(ipc, tmp, work, launch, windows, title, chord):
+    # The red cells sit on the matched line, past the match, so they stay a
+    # solid fill once search scrolls that line into view.
+    marker = (220, 30, 30)
+    app = launch("-e", sys.executable, "-c", SEARCH_PROBE)
+    ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+    title("search ready")
+    win = windows()[0]
+    ipc.focus_window(win["id"])
+
+    def color_count(name, rgb):
+        path = tmp / name
+        path.unlink(missing_ok=True)
+        ipc.screenshot(path=str(path), window_id=win["id"])
+        with Image.open(path) as image:
+            found = image.convert("RGB").getcolors(image.width * image.height) or []
+        return {pixel: count for count, pixel in found}.get(rgb, 0)
+
+    background = (40, 25, 42)
+    wait_for(lambda: color_count("search-before.png", background) > 100, "the terminal did not paint")
+    assert color_count("search-before.png", marker) == 0, "the marker was already on screen"
+    chord(CTRL, SHIFT, 33)  # F
+    for key in (49, 18, 18, 32, 38, 18):  # n e e d l e
+        ipc.key_down_up(key)
+    assert app.poll() is None, "search keys reached the probe"
+    shown = wait_for(lambda: count if (count := color_count("search-after.png", marker)) > 100 else None,
+                     "search did not reveal the marked line")
+    assert shown > 100, shown
+    ipc.key_down_up(ESCAPE)
+    ipc.key_down_up(44)  # Z
+    ipc.key_down_up(SPACE)
+    got = wait_for(lambda: (work / "search-key.txt").read_bytes() if (work / "search-key.txt").exists() else None,
+                   "a key after closing search did not reach the probe")
+    assert got == b"z ", got
     assert app.wait(timeout=5) == 0
 
 
@@ -847,10 +905,11 @@ def main():
                 check_reflow(ipc, work, launch, windows, title)
                 check_image_placement(ipc, tmp, launch, windows, title)
                 check_font_zoom(ipc, work, launch, windows, title, chord)
+                check_scrollback_search(ipc, tmp, work, launch, windows, title, chord)
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
                 check_links_and_scrollbar(ipc, work, launch, windows, title)
                 check_ime(ipc, tmp, work, launch, windows, app_env)
-                print("RediTerm: desktop integration, tabs, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, key encoding and input methods passed")
+                print("RediTerm: desktop integration, tabs, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, scrollback search, key encoding and input methods passed")
         finally:
             for app in apps:
                 if app.poll() is None:

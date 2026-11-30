@@ -1,6 +1,7 @@
 //! RediTerm keyboard, pointer and wheel input. Programs that ask for the
 //! mouse get it unless Shift is held; otherwise the left button selects.
 const controls = @import("controls.zig");
+const find = @import("find.zig");
 const c = @import("c_gfx");
 const App = @import("app.zig").App;
 const model = @import("../files/terminal/model.zig");
@@ -40,9 +41,9 @@ fn isModifier(sym: u32) bool {
     };
 }
 
-const Shortcut = enum { copy, paste, page_up, page_down, new_tab, close_tab, zoom_in, zoom_out, zoom_reset };
+pub const Shortcut = enum { copy, paste, page_up, page_down, new_tab, close_tab, zoom_in, zoom_out, zoom_reset, find };
 
-fn shortcut(self: *const App, sym: u32) ?Shortcut {
+pub fn shortcutOf(self: *const App, sym: u32) ?Shortcut {
     // Ctrl+= and Ctrl++ both grow the font; Ctrl+- shrinks it. Ctrl+_ stays
     // the shell's undo. Keypad + − 0 do the same.
     if (self.ctrl and !self.alt) switch (sym) {
@@ -53,6 +54,7 @@ fn shortcut(self: *const App, sym: u32) ?Shortcut {
     };
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_t or sym == c.XKB_KEY_T)) return .new_tab;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_w or sym == c.XKB_KEY_W)) return .close_tab;
+    if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_f or sym == c.XKB_KEY_F)) return .find;
     if (self.ctrl and self.shift and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C)) return .copy;
     if (self.ctrl and self.shift and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) return .paste;
     if (self.shift and !self.ctrl and sym == c.XKB_KEY_Insert) return .paste;
@@ -62,7 +64,7 @@ fn shortcut(self: *const App, sym: u32) ?Shortcut {
 }
 
 fn takeZoom(self: *App, sym: u32) bool {
-    switch (shortcut(self, sym) orelse return false) {
+    switch (shortcutOf(self, sym) orelse return false) {
         .zoom_in => self.adjustFont(1),
         .zoom_out => self.adjustFont(-1),
         .zoom_reset => self.adjustFont(0),
@@ -82,16 +84,22 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     if (self.close_dialog.target != null) return self.close_dialog.key(self, sym);
     if (takeZoom(self, sym)) return;
     if (self.menu_open) {
+        if (shortcutOf(self, sym) == .find) {
+            controls.dismissMenu(self);
+            return find.open(self);
+        }
         switch (sym) {
             c.XKB_KEY_Escape => controls.dismissMenu(self),
             c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => controls.activateMenu(self),
             c.XKB_KEY_Up, c.XKB_KEY_Down => controls.selectMenuRow(self, true),
-            else => if (shortcut(self, sym) == .new_tab) controls.activateMenu(self),
+            else => if (shortcutOf(self, sym) == .new_tab) controls.activateMenu(self),
         }
         return;
     }
-    const action = shortcut(self, sym);
+    if (self.find_open) return find.onKey(self, sym, text);
+    const action = shortcutOf(self, sym);
     if (action == .new_tab) return self.newTab();
+    if (action == .find) return find.open(self);
     const tab = self.inputTab() orelse return;
     if (action == .close_tab) return self.closeTab(tab.id);
     const session = tab.session orelse return;
@@ -103,6 +111,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
         .copy => self.copySelection(),
         .paste => {
             if (!running) return;
+            self.find_paste = false;
             self.paste_tab = tab.id;
             self.paste_requested = true;
         },
@@ -111,7 +120,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
             tc.ft_scroll(session, if (a == .page_up) page else -page);
             self.dirty = true;
         },
-        .new_tab, .close_tab, .zoom_in, .zoom_out, .zoom_reset => unreachable,
+        .new_tab, .close_tab, .zoom_in, .zoom_out, .zoom_reset, .find => unreachable,
     } else if (running) {
         if (tab.selection != null) self.dirty = true;
         tab.selection = null;
@@ -120,17 +129,34 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     }
 }
 
-pub fn keyRepeats(self: *App, sym: u32, _: []const u8) bool {
+pub fn keyRepeats(self: *App, sym: u32, text: []const u8) bool {
     if (isModifier(sym) or self.closing or self.close_dialog.target != null) return false;
-    if (shortcut(self, sym)) |action| switch (action) {
+    if (shortcutOf(self, sym)) |action| switch (action) {
         .zoom_in, .zoom_out => return true,
+        .find => return self.find_open,
+        .page_up, .page_down => if (self.find_open) return true,
         .zoom_reset, .copy, .paste, .new_tab, .close_tab => return false,
-        .page_up, .page_down => {},
-    };
+    } else if (self.find_open) {
+        switch (sym) {
+            c.XKB_KEY_Return,
+            c.XKB_KEY_KP_Enter,
+            c.XKB_KEY_BackSpace,
+            c.XKB_KEY_Delete,
+            c.XKB_KEY_Left,
+            c.XKB_KEY_Right,
+            c.XKB_KEY_Up,
+            c.XKB_KEY_Down,
+            c.XKB_KEY_Home,
+            c.XKB_KEY_End,
+            c.XKB_KEY_F3,
+            => return true,
+            else => return text.len > 0 and text[0] >= 32 and !self.ctrl and !self.alt,
+        }
+    }
     if (self.menu_open) return false;
     const tab = self.inputTab() orelse return false;
     if (self.repeat_tab != tab.id) return false;
-    if (shortcut(self, sym)) |action| return action == .page_up or action == .page_down;
+    if (shortcutOf(self, sym)) |action| return action == .page_up or action == .page_down;
     return tc.ft_running(tab.session orelse return false);
 }
 
@@ -149,6 +175,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.pointer_hover = true;
     if (self.close_dialog.target != null) return self.close_dialog.motion(self);
     controls.motion(self, old_y);
+    find.motion(self);
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
     if (self.scrollbar_drag.active) {
@@ -170,6 +197,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         return;
     }
     if (pressed and controls.press(self, button == 0x110)) return;
+    if (pressed and find.press(self, button)) return;
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
     const mouse_button: c_int = switch (button) {
@@ -255,7 +283,7 @@ pub fn stepSelection(self: *App, now: i64) void {
 /// Positive dy is down. History scrolls on the normal screen; full-screen
 /// programs get wheel buttons when they take the mouse, else arrow keys.
 pub fn handleAxis(self: *App, _: f64, dy: f64) void {
-    if (self.closing or self.close_dialog.target != null or controls.axis(self, dy)) return;
+    if (self.closing or self.close_dialog.target != null or controls.axis(self, dy) or find.over(self)) return;
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
     self.wheel += dy;

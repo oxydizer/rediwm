@@ -7,7 +7,9 @@ const theme = ui.theme;
 const shell = ui.cairo;
 const c = @import("c_gfx");
 const model = @import("model.zig");
+const search = @import("search.zig");
 const tc = model.c;
+const gpa = @import("memory").gpa;
 
 /// Readable range for a terminal grid, in points. The UI text size is the
 /// baseline; RediTerm's zoom is a point delta inside this range.
@@ -80,6 +82,11 @@ pub const View = struct {
     transparent_default_bg: bool = false,
     /// That background's alpha, which the preedit box keeps.
     background_alpha: f32 = 1,
+    /// Scrollback search. Empty unless RediTerm's find bar is open; the
+    /// Files drawer leaves these unset. Matches are painted under a selection.
+    find_query: []const u8 = "",
+    find_current: ?search.Span = null,
+    find_scratch: ?*search.Scratch = null,
 };
 
 pub const CursorPosition = struct { x: f64, y: f64 };
@@ -164,11 +171,18 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
     const ascent = view.metrics.ascent;
     const font_size = view.metrics.fontSize();
     const rows = @min(tc.ft_rows(session), @as(i32, @intFromFloat(@ceil(view.h / ch))));
+    if (view.find_scratch) |scratch| scratch.invalidate();
     var row: i32 = 0;
     while (row < rows) : (row += 1) {
         const top = view.y + @as(f64, @floatFromInt(row)) * ch;
         const bottom = view.y + @as(f64, @floatFromInt(row + 1)) * ch;
         if (!clip.touches(view.x, top, view.w, bottom - top)) continue;
+        var row_marks: [512]u2 = @splat(0);
+        const col_count: usize = @intCast(std.math.clamp(tc.ft_cols(session), 0, row_marks.len));
+        if (view.find_scratch) |scratch| if (view.find_query.len > 0 and col_count > 0) {
+            const line = tc.ft_line(session) - @as(i64, tc.ft_offset(session)) + @as(i64, row);
+            search.markRow(gpa, session, view.find_query, line, view.find_current, scratch, row_marks[0..col_count]) catch {};
+        };
         var inherit: tc.FT_PlaceholderPrev = std.mem.zeroes(tc.FT_PlaceholderPrev);
         var col: i32 = 0;
         while (col < tc.ft_cols(session)) {
@@ -185,6 +199,7 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             const fg = if (reverse) cell.bg else cell.fg;
             const bg = if (reverse) cell.fg else cell.bg;
             const first_col = col;
+            const mark = rowMark(row_marks[0..col_count], first_col);
             var bytes: [16384]u8 = undefined;
             var len: usize = 0;
             const ascii_run = pictured == null and cell.width == 1 and cell.chars[0] >= 32 and cell.chars[0] < 127 and cell.chars[1] == 0;
@@ -203,7 +218,8 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
                     continue;
                 }
                 const next_selected = if (view.selection) |selection| selection.contains(tc.ft_line(session) - tc.ft_offset(session) + row, col) else false;
-                if (next.attrs != cell.attrs or !std.mem.eql(u8, &next.fg, &cell.fg) or !std.mem.eql(u8, &next.bg, &cell.bg) or selected != next_selected) break;
+                const next_mark = rowMark(row_marks[0..col_count], col);
+                if (next.attrs != cell.attrs or !std.mem.eql(u8, &next.fg, &cell.fg) or !std.mem.eql(u8, &next.bg, &cell.bg) or selected != next_selected or next_mark != mark) break;
                 if (col != first_col and (!ascii_run or next.width != 1 or next.chars[0] < 32 or next.chars[0] >= 127 or next.chars[1] != 0)) break;
                 const chunk = cellBytes(next, bytes[len..]);
                 len += chunk.len;
@@ -221,6 +237,11 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             if (!clip.touches(x, y, width, bottom - top)) continue;
             if (!view.transparent_default_bg or reverse or cell.attrs & tc.FT_BG_DEFAULT == 0) {
                 shell.setSource(cr, rgb(bg));
+                shell.pixelRect(cr, x, top, right, bottom);
+                c.cairo_fill(cr);
+            }
+            if (mark != 0) {
+                shell.setSource(cr, if (mark == 2) theme.shellPalette().selectionColor() else findMatchColor());
                 shell.pixelRect(cr, x, top, right, bottom);
                 c.cairo_fill(cr);
             }
@@ -258,6 +279,16 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
     }
     if (!paintPreedit(cr, session, view)) if (Cursor.get(session)) |cursor| paintCursor(cr, session, view, cursor);
     c.cairo_restore(cr);
+}
+
+fn rowMark(marks: []const u2, col: i32) u2 {
+    if (col < 0 or col >= marks.len) return 0;
+    return marks[@intCast(col)];
+}
+
+fn findMatchColor() [4]f32 {
+    const accent = theme.shellPalette().accent;
+    return .{ accent[0], accent[1], accent[2], 0.22 };
 }
 
 /// The cell [row, col] a preedit starts at: the cursor's, even hidden,

@@ -142,7 +142,10 @@ checked against a forced full repaint by screenshot, at 1, 1.6 and 2.
 * Cell metrics use the exact shared mono advance at the UI text size. RediTerm
   adds a window zoom in points on that size (Ctrl+= / Ctrl+- / Ctrl+0, one
   point per step, held with key repeat, reset by Ctrl+0). A theme text-size
-  change keeps the delta. The Files drawer does not zoom. Paint non-ASCII/wide cells
+  change keeps the delta. The Files drawer does not zoom. Ctrl+Shift+F searches
+  RediTerm's scrollback from a bar over the grid (Enter the next match,
+  Shift+Enter the previous); the Files drawer has no find bar, and the bar
+  does not resize the grid. Paint non-ASCII/wide cells
   separately so fallback shaping cannot move later cells. Preserve the
   caller's Cairo damage clip; `paintCells` skips rows and runs outside it
   (`ClipRects`) and snaps cell fills and clips to device pixels

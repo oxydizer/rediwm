@@ -270,7 +270,10 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
             self.damageStrip();
         }
         if (!tc.ft_changed(session)) continue;
-        if (i == self.selected) self.dirty = true;
+        if (i == self.selected) {
+            self.dirty = true;
+            if (self.find_open) self.find_stale = true;
+        }
         if (tab.refreshTitle(session)) self.damageStrip();
     }
     const now = nowMs();

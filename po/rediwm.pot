@@ -4968,6 +4968,10 @@ msgstr ""
 msgid "Next account"
 msgstr ""
 
+#: src/rediterm/find.zig
+msgid "Next match"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Night light"
 msgstr ""
@@ -5967,6 +5971,10 @@ msgstr ""
 
 #: src/session/lock_view.zig
 msgid "Previous account"
+msgstr ""
+
+#: src/rediterm/find.zig
+msgid "Previous match"
 msgstr ""
 
 #: src/pdf/app_paint.zig

@@ -14,6 +14,8 @@ const scrollbar = ui.widgets.scrollbar;
 const platform = @import("platform");
 const selection_input = @import("../files/terminal/selection.zig");
 const paint = @import("../files/terminal/paint.zig");
+const search = @import("../files/terminal/search.zig");
+const Editor = @import("../files/editor.zig").Editor;
 const tc = model.c;
 const nowMs = ui.key_repeat.nowMs;
 const gpa = @import("memory").gpa;
@@ -21,7 +23,7 @@ const Region = ui.repaint.Region;
 const Rect = ui.repaint.Rect;
 
 /// Space between the window edge and the grid.
-const pad = 6;
+pub const pad = 6;
 /// Scroll units (one wheel notch is 15) per line.
 pub const wheel_step = 7.5;
 
@@ -76,6 +78,19 @@ pub const App = struct {
     measured_size: f32 = 0,
     /// Points added to the UI text size. Ctrl+0 clears it.
     font_delta: f32 = 0,
+    /// Scrollback search (Ctrl+Shift+F). The query is kept while the bar is closed.
+    find_open: bool = false,
+    find_query: Editor = .{},
+    find_span: ?search.Span = null,
+    find_index: u32 = 0,
+    find_total: u32 = 0,
+    find_stale: bool = false,
+    find_choice: search.Choice = .keep,
+    find_scratch: search.Scratch = .{},
+    find_hover: ?FindTarget = null,
+    /// A clipboard paste requested for the query, including one that arrives
+    /// after the bar has closed (that one is dropped, not typed into the PTY).
+    find_paste: bool = false,
     reported_focus: bool = false,
     caret: ui.input.Caret = .{},
     caret_origin: ?CaretOrigin = null,
@@ -105,6 +120,7 @@ pub const App = struct {
     mouse_y: f64 = -1,
     pointer_hover: bool = false,
     wheel: f64 = 0,
+    pub const FindTarget = enum { prev, next, close, field };
     pub const Command = ?[*:null]const ?[*:0]const u8;
     pub const poll_slots = sessions.poll_slots;
 
@@ -127,6 +143,8 @@ pub const App = struct {
         self.tabs.deinit(gpa);
         self.clipboard.deinit(gpa);
         self.preedit.deinit(gpa);
+        self.find_query.deinit(gpa);
+        self.find_scratch.deinit(gpa);
         self.children.deinit(gpa);
     }
 
@@ -164,6 +182,11 @@ pub const App = struct {
     pub fn viewChanged(self: *App) void {
         self.menu_open = false;
         self.wheel = 0;
+        self.find_span = null;
+        self.find_index = 0;
+        self.find_total = 0;
+        self.find_choice = .keep;
+        self.find_stale = true;
         self.resetCaret();
         self.damage = .whole;
         self.dirty = true;
@@ -219,6 +242,7 @@ pub const App = struct {
             self.rows = rows;
             self.cols = cols;
             for (self.tabs.items) |*tab| tab.resize(rows, cols);
+            if (self.find_open) self.find_stale = true;
             self.resetCaret();
             self.dirty = true;
         }
@@ -245,7 +269,7 @@ pub const App = struct {
         self.dirty = true;
     }
 
-    fn gridTop(self: *const App) f64 {
+    pub fn gridTop(self: *const App) f64 {
         return controls.inset(self) + pad;
     }
 
@@ -304,12 +328,16 @@ pub const App = struct {
     pub const handleButton = @import("input.zig").handleButton;
     pub const handleAxis = @import("input.zig").handleAxis;
     pub const cancelDrag = @import("input.zig").cancelDrag;
+    pub const refreshFind = @import("find.zig").refresh;
+    pub const renderFind = @import("find.zig").render;
+    pub const findDamageRect = @import("find.zig").damageRect;
     pub const composition = @import("ime.zig").composition;
     pub const commitComposition = @import("ime.zig").commitComposition;
     pub const setPreedit = @import("ime.zig").setPreedit;
 
     pub fn cursorName(self: *App) [*:0]const u8 {
         if (self.close_dialog.target != null or self.menu_open or self.mouse_y < controls.inset(self) or self.overScrollbar()) return "default";
+        if (@import("find.zig").cursor(self)) |name| return name;
         var buffer: [links.buffer_size]u8 = undefined;
         return if (self.linkAt(&buffer) != null) "pointer" else "text";
     }
@@ -329,7 +357,7 @@ pub const App = struct {
         };
     }
 
-    fn scrollbarGutter(self: *const App) i32 {
+    pub fn scrollbarGutter(self: *const App) i32 {
         _ = self;
         return @intFromFloat(scrollbar.gutter(ui.theme.global.scrollbar_width));
     }
@@ -392,6 +420,12 @@ pub const App = struct {
         return paint.selectionText(allocator, session, selection);
     }
     pub fn pasteText(self: *App, bytes: []const u8) void {
+        if (self.find_paste) {
+            self.find_paste = false;
+            self.paste_tab = null;
+            if (self.find_open) @import("find.zig").pasteQuery(self, bytes);
+            return;
+        }
         const target = self.paste_tab;
         self.paste_tab = null;
         self.pasteIntoTab(target, bytes);
@@ -420,13 +454,21 @@ pub const App = struct {
         self.layout();
         var region = self.damage;
         self.damage = .{};
+        if (self.find_open) {
+            const before_span = self.find_span;
+            const before_index = self.find_index;
+            const before_total = self.find_total;
+            if (self.find_stale) self.refreshFind();
+            if (!std.meta.eql(before_span, self.find_span) or before_index != self.find_index or before_total != self.find_total)
+                region = .whole;
+        }
         const message_ptr: ?[*]const u8 = if (self.message()) |text| text.ptr else null;
         if (message_ptr != self.painted_message) region = .whole;
         self.painted_message = message_ptr;
-        const tab = self.current() orelse return region;
+        const tab = self.current() orelse return self.withFindBar(region);
         const session = tab.session orelse {
             self.frame_caret = null;
-            return region;
+            return self.withFindBar(region);
         };
         var rows: [512]u8 = undefined;
         const count: usize = @intCast(std.math.clamp(tc.ft_rows(session), 0, rows.len));
@@ -460,7 +502,13 @@ pub const App = struct {
             self.painted_preedit = preedit;
             self.preedit_changed = false;
         }
-        return region;
+        return self.withFindBar(region);
+    }
+
+    fn withFindBar(self: *const App, region: Region) Region {
+        var out = region;
+        if (self.find_open) if (self.findDamageRect()) |bar| out.add(bar);
+        return out;
     }
 
     /// Full-width band over grid rows [first, end), in content coordinates.
@@ -532,10 +580,14 @@ pub const App = struct {
                 .cursor_position = self.frame_caret,
                 .preedit = self.preedit.items,
                 .preedit_caret = self.preedit_caret,
+                .find_query = if (self.find_open) self.find_query.text.items else "",
+                .find_current = if (self.find_open) self.find_span else null,
+                .find_scratch = if (self.find_open and self.find_query.text.items.len > 0) &self.find_scratch else null,
             });
             if (self.scrollbarGeometry(session)) |bar|
                 shell.drawScrollbar(cr, scrollbar.look(bar, self.scrollbar_appearance, ui.theme.global.scrollbar_width, ui.theme.shellPalette()));
         };
+        self.renderFind(cr);
         if (self.message()) |text| {
             shell.setSource(cr, ui.theme.global.window_fg);
             shell.drawText(cr, text, pad + 8, self.gridTop() + 8 + shell.textSize(), shell.textSize(), true);

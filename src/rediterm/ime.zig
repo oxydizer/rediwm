@@ -11,7 +11,7 @@ const gpa = @import("memory").gpa;
 /// The tab that takes typing, while its program runs and no menu or
 /// dialog has the keyboard; the caret is its cursor cell.
 pub fn composition(self: *App) ?window.Composition {
-    if (!self.focused or self.closing or self.menu_open) return null;
+    if (!self.focused or self.closing or self.menu_open or self.find_open) return null;
     const tab = self.inputTab() orelse return null;
     const session = tab.session orelse return null;
     if (!tc.ft_running(session)) return null;
@@ -39,6 +39,7 @@ pub fn composition(self: *App) ?window.Composition {
 /// bracketed paste instead, so a shell does not run it line by line and
 /// no escape sequence reaches the program.
 pub fn commitComposition(self: *App, text: []const u8) void {
+    if (self.find_open) return;
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
     if (!tc.ft_running(session)) return;
@@ -54,6 +55,7 @@ pub fn commitComposition(self: *App, text: []const u8) void {
 }
 
 pub fn setPreedit(self: *App, preedit: window.Preedit) void {
+    if (self.find_open) return;
     if (std.mem.eql(u8, preedit.text, self.preedit.items) and std.meta.eql(preedit.cursor, self.preedit_caret)) return;
     self.preedit.clearRetainingCapacity();
     self.preedit.appendSlice(gpa, preedit.text) catch self.preedit.clearRetainingCapacity();
