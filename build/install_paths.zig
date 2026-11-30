@@ -24,7 +24,7 @@ pub const Layout = struct {
         const sysconfdir = std.mem.trimEnd(u8, normalize(b, "sysconfdir", b.option([]const u8, "sysconfdir", b.fmt("System configuration directory (default {s}; {s} when targeting FreeBSD)", .{ defaultSysconfdir(.linux), defaultSysconfdir(.freebsd) })) orelse defaultSysconfdir(os)), "/");
         const rundir = std.mem.trimEnd(u8, normalize(b, "rundir", b.option([]const u8, "rundir", b.fmt("Runtime state directory (default {s}; {s} when targeting FreeBSD)", .{ defaultRundir(.linux), defaultRundir(.freebsd) })) orelse defaultRundir(os)), "/");
         const options = b.addOptions();
-        options.addOption(bool, "git_integration", b.option(bool, "git-integration", "Enable Files Git integration") orelse true);
+        options.addOption(bool, "git_integration", b.option(bool, "git-integration", "Enable Files Git integration (default off while it is being redesigned)") orelse false);
         options.addOption([]const u8, "prefix", prefix);
         options.addOption([]const u8, "sysconfdir", sysconfdir);
         options.addOption([]const u8, "rundir", rundir);

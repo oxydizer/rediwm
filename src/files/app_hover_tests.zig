@@ -53,7 +53,7 @@ test "retained hover repairs match complete Cairo rasters across isolated transi
 
         // Exercise toolbar controls using their current geometry.
         for (std.meta.tags(header.Action)) |action| {
-            const rect = header.rect(app.w, app.inRepository(), action);
+            const rect = header.rect(app.w, action);
             if (rect.w <= 0 or rect.h <= 0) continue;
             try points.append(std.testing.allocator, .{
                 rect.x + rect.w / 2,
@@ -519,12 +519,12 @@ test "toolbar surface owns enabled hover targets and clears disabled and departe
     var app = try testApp();
     defer app.deinit();
 
-    const cut = header.rect(app.w, false, .cut);
+    const cut = header.rect(app.w, .cut);
     try std.testing.expect(!app.toolbarButtonEnabled(.cut));
     app.handleMotion(cut.x + cut.w / 2, cut.y + cut.h / 2);
     try std.testing.expect(app.toolbar_surface.hovered == null);
 
-    const refresh = header.rect(app.w, false, .refresh);
+    const refresh = header.rect(app.w, .refresh);
     app.handleMotion(refresh.x + refresh.w / 2, refresh.y + refresh.h / 2);
     try std.testing.expectEqual(@as(u64, @backingInt(header.Action.refresh)), app.toolbar_surface.hovered.?.id);
     try std.testing.expectEqual(refresh.x, app.hoveredToolbarButton().?.x);
@@ -538,7 +538,7 @@ test "toolbar proximity uses shared button geometry and damages in-button motion
     var app = try testApp();
     defer app.deinit();
 
-    const rect = header.rect(app.w, false, .refresh);
+    const rect = header.rect(app.w, .refresh);
     const x = rect.x + rect.w / 2;
     const y = rect.y + rect.h / 2;
 

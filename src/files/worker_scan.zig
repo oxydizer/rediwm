@@ -153,9 +153,18 @@ pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64)
         list.append(mem, item) catch continue;
     }
 
-    // Temporarily disable Git integration while file operations are being completed.
-    const git_enabled = false;
-    snap.repository = if (git_enabled) git.scan(mem, self.io, self.environ, dir_path) catch null else null;
+    // Off unless built with -Dgit-integration=true (`git.detect` checks it).
+    switch (git.detect(mem, self.io, self.environ, dir_path)) {
+        .none => {
+            snap.git = .none;
+            snap.writable_local = writableLocal(mem, dir_path);
+        },
+        .repository => |repo| {
+            snap.git = .repository;
+            snap.repository = repo;
+        },
+        .unavailable => snap.git = .unavailable,
+    }
     if (snap.repository) |repo| {
         for (list.items) |*item| {
             item.git_status = repo.status(item.name);
@@ -186,6 +195,20 @@ pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64)
 
     snap.items = list.toOwnedSlice(mem) catch &.{};
     return snap;
+}
+
+/// Writable by this user and on a local disk. Only asked outside repositories
+/// when Git integration is built in.
+fn writableLocal(mem: Allocator, dir_path: []const u8) bool {
+    if (!@import("install_paths").git_integration) return false;
+    const zdir = mem.dupeSentinel(u8, dir_path, 0) catch return false;
+    if (c.access(zdir, c.W_OK | c.X_OK) != 0) return false;
+    // The mount table names real paths: resolve symlinks first.
+    var canonical: [std.fs.max_path_bytes]u8 = undefined;
+    if (c.realpath(zdir, &canonical) == null) return false;
+    const real = std.mem.sliceTo(&canonical, 0);
+    const mount = (platform.mounts.mountOf(mem, real) catch return false) orelse return true;
+    return !mount.remote;
 }
 
 pub fn isHiddenEntry(contents: []const u8, name: []const u8) bool {

@@ -662,16 +662,12 @@ def run():
                 if "--places-only" in sys.argv:
                     return
 
-                # Follow the production Git feature gate.
-                import re
-                worker_scan = (Path(__file__).resolve().parents[1] /
-                               "src/files/worker_scan.zig").read_text()
-                gate = re.search(
-                    r"(?m)^\s*const git_enabled = (true|false);", worker_scan)
-                assert gate is not None, "Git feature gate not found"
-                if gate.group(1) == "true":
-                    # Repository discovery switches a grid preference to Name/Git.
-                    # Changes remain live across index updates and branch switches.
+                # Git is off by default; pass --git after building Files
+                # with -Dgit-integration=true.
+                if "--git" in sys.argv:
+                    # Git View is a Details mode: a repository in the grid stays
+                    # a grid until Details is chosen. Changes remain live across
+                    # index updates and branch switches.
                     repo = home / "git-project"
                     repo.mkdir()
                     def git(*args):
@@ -708,6 +704,15 @@ def run():
                     key(28)
                     title("git-project")
                     time.sleep(.5)
+                    # The Details split button: its body switches to Details,
+                    # its chevron opens the View menu (File View, Git View).
+                    def details_body():
+                        click(git_shot().width - 250, 62)
+                    def view_menu(row):
+                        click(git_shot().width - 222, 62)
+                        for _ in range(row):
+                            key(108)
+                        key(28)
 
                     from PIL import Image
                     def git_shot():
@@ -734,6 +739,7 @@ def run():
                     def changed_badges():
                         modified, deleted, added = badges()
                         return modified[1] > modified[0] + 12 and deleted[0] > deleted[1] + 12 and added[1] > added[0] + 12
+                    details_body()
                     wait_for(changed_badges, "Git M/D/A badges did not appear")
                     # Both line-count colours appear beside M: staged and working
                     # changes combine into +28 -3, rather than double counting.
@@ -791,17 +797,16 @@ def run():
                     assert image.getpixel((170, 345)) == image.getpixel((5, 345)), "Git sidebar still has its red highlight"
                     if preview := os.environ.get("REDIWM_FILES_GIT_PREVIEW"):
                         git_shot().save(preview)
-                    # The Git View checkbox, left of the view buttons, shows the
-                    # repository as an ordinary folder when off and remembers that.
+                    # File View shows the repository as an ordinary folder and
+                    # is remembered; Git View brings the Git column back.
                     prefs = tmp / "state/rediwm/files-view"
-                    checkbox_x = git_shot().width - 380
-                    click(checkbox_x, 62)
-                    wait_for(lambda: prefs.read_bytes()[4] == 0, "Git View checkbox did not turn off")
+                    view_menu(0)
+                    wait_for(lambda: prefs.read_bytes()[4] == 0, "File View was not chosen")
                     wait_for(lambda: all(max(pixel) - min(pixel) < 30 for pixel in badges(offset=90)),
-                             "Git badges stayed with Git View off")
-                    click(checkbox_x, 62)
-                    wait_for(lambda: prefs.read_bytes()[4] == 1, "Git View checkbox did not turn back on")
-                    wait_for(changed_badges, "Git badges did not return with Git View on")
+                             "Git badges stayed in File View")
+                    view_menu(1)
+                    wait_for(lambda: prefs.read_bytes()[4] == 1, "Git View was not chosen")
+                    wait_for(changed_badges, "Git badges did not return in Git View")
                     click(300, 170)  # Deleted beta.txt is retained but cannot open.
                     key(28)
                     assert not marker.exists(), "deleted tracked file was opened"
@@ -833,15 +838,19 @@ def run():
                     reveal_git_card()
                     click(75, 345)  # Repository card navigates to the worktree root.
                     title("git-worktree")
-                    # The expanded card lists every branch; the last row creates one
-                    # and a branch row switches to it.
+                    # The expanded card lists every branch and a branch row
+                    # switches to it; New Branch is the New menu's last row.
+                    # NOTE: the card's row positions below were measured on the
+                    # old layout (repository header, 28 px rows) and need
+                    # re-measuring against the Places-pitch rows.
                     def worktree_branch():
                         return subprocess.check_output(
                             ["git", "-C", str(worktree), "branch", "--show-current"],
                             env=dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")).decode().strip()
                     assert worktree_branch() == "linked"
-                    reveal_git_card()
-                    click(75, 488)  # "New branch"
+                    click(40, 62)  # New
+                    key(103)  # Up wraps to the last row: New Branch…
+                    key(28)
                     text("topic")
                     key(28)
                     wait_for(lambda: worktree_branch() == "topic", "New branch row did not create and switch")

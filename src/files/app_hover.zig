@@ -59,7 +59,7 @@ pub fn hoverBounds(self: *App, key: usize) ?header.Rect {
     if (key >= 200 and key < 200 + std.meta.tags(header.Action).len) {
         const action: header.Action = @fromBackingInt(@intCast(key - 200));
         if (toolbarReliefAction(action) and toolbarReliefEnabled()) return toolbarReliefBounds(self);
-        var rect = header.rect(self.w, self.inRepository(), action);
+        var rect = header.rect(self.w, action);
         rect.x -= 1;
         rect.y -= 1;
         rect.w += 2;
@@ -438,7 +438,7 @@ pub fn itemHighlight(self: *App, frame: hover_glide.Frame) header.Rect {
 }
 
 pub fn toolbarButtonVisible(self: *App, action: header.Action) bool {
-    return action != .git_view and !(self.chooser != null and
+    return !(self.chooser != null and
         (action == .cut or action == .copy or action == .paste or action == .trash));
 }
 
@@ -475,9 +475,9 @@ pub fn updateToolbarSurface(self: *App) void {
     const action = if (self.dialog != null or self.menu != null)
         null
     else
-        header.hit(self.w, self.inRepository(), self.mouse_x, self.mouse_y);
+        header.hit(self.w, self.mouse_x, self.mouse_y);
     if (action) |value| {
-        const r = header.rect(self.w, self.inRepository(), value);
+        const r = header.rect(self.w, value);
         _ = self.toolbar_surface.pointerMotion(.{
             .id = @intCast(@intFromEnum(value)),
             .rect = .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) },
@@ -519,7 +519,7 @@ pub fn toolbarButtonProximity(
         !self.toolbarButtonVisible(action) or !self.toolbarButtonEnabled(action))
         return absent;
 
-    const r = header.rect(self.w, self.inRepository(), action);
+    const r = header.rect(self.w, action);
     return button_widget.sampleProximity(
         .{
             .x = @floatCast(r.x),
@@ -557,7 +557,7 @@ pub fn toolbarReliefBounds(self: *App) header.Rect {
         .x = 0,
         .y = header.nav_height,
         .w = @floatFromInt(self.w),
-        .h = @floatFromInt(header.height(self.w, self.inRepository()) - header.nav_height - 1),
+        .h = @floatFromInt(header.height(self.w) - header.nav_height - 1),
     };
 }
 
@@ -579,7 +579,7 @@ pub fn damageToolbarProximity(self: *App, old_x: f64, old_y: f64, new_x: f64, ne
         const after = self.toolbarButtonProximity(action, new_x, new_y);
         if (@min(before.distance, after.distance) > reach) continue;
 
-        const rect = if (relieved) toolbarReliefBounds(self) else header.rect(self.w, self.inRepository(), action);
+        const rect = if (relieved) toolbarReliefBounds(self) else header.rect(self.w, action);
         damage = if (damage) |current| unionRect(current, rect) else rect;
     }
     if (damage) |rect| self.addDamage(rect);
@@ -629,6 +629,20 @@ pub fn damageSidebarProximity(self: *App, old_x: f64, old_y: f64, new_x: f64, ne
             .h = row.h,
         };
         damage = if (damage) |current| unionRect(current, row_damage) else row_damage;
+    }
+
+    // Git rows are laid out in the card's own coordinates already.
+    if (self.gitLightClip()) |clip_rect| {
+        const clip: button_widget.Rect = .{ .x = @floatCast(clip_rect.x), .y = @floatCast(clip_rect.y), .w = @floatCast(clip_rect.w), .h = @floatCast(clip_rect.h) };
+        for (0..self.gitRowCount()) |i| {
+            const light = self.gitRowLight(i);
+            const rect: button_widget.Rect = .{ .x = @floatCast(light.x), .y = @floatCast(light.y), .w = @floatCast(light.w), .h = @floatCast(light.h) };
+            const before = button_widget.sampleProximity(rect, @floatCast(old_x), @floatCast(old_y), clip);
+            const after = button_widget.sampleProximity(rect, @floatCast(new_x), @floatCast(new_y), clip);
+            if (@min(before.distance, after.distance) > reach) continue;
+            const row = self.gitRowRect(i);
+            damage = if (damage) |current| unionRect(current, row) else row;
+        }
     }
 
     // Card headers use the same proximity light as their rows.

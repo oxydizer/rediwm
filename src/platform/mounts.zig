@@ -11,7 +11,10 @@ pub const Mount = struct {
     point: []u8,
     /// No block device behind it (device major 0): a network, FUSE or
     /// virtual filesystem, each of which has a device number of its own.
+    /// Btrfs subvolumes are anonymous too, so this does not mean remote.
     anonymous: bool,
+    /// A network or FUSE filesystem (`remoteType`): not a local disk.
+    remote: bool = false,
 };
 
 /// The mount that contains `path` (absolute, no `..`), or null when there is
@@ -21,7 +24,7 @@ pub fn mountOf(allocator: std.mem.Allocator, path: []const u8) !?Mount {
     defer table.deinit();
     var scratch: [4096]u8 = undefined;
     const found = table.find(path, &scratch) orelse return null;
-    return .{ .point = try allocator.dupe(u8, found.point), .anonymous = found.anonymous };
+    return .{ .point = try allocator.dupe(u8, found.point), .anonymous = found.anonymous, .remote = found.remote };
 }
 
 /// The mount table as read once, for matching many paths against it.
@@ -48,11 +51,11 @@ pub const Table = struct {
     /// The mount containing `path`; `point` lives in `scratch`.
     pub fn find(self: *const Table, path: []const u8, scratch: []u8) ?Borrowed {
         const found = containingMount(self.bytes, path) orelse return null;
-        return .{ .point = unescapeInto(scratch, found.point) orelse return null, .anonymous = found.anonymous };
+        return .{ .point = unescapeInto(scratch, found.point) orelse return null, .anonymous = found.anonymous, .remote = found.remote };
     }
 };
 
-pub const Borrowed = struct { point: []const u8, anonymous: bool };
+pub const Borrowed = struct { point: []const u8, anonymous: bool, remote: bool = false };
 
 /// The disk a filesystem lives on, for limiting how much runs on it at once
 /// (worker-pools §4.4).
@@ -212,7 +215,26 @@ fn readMountinfo(allocator: std.mem.Allocator) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
-const Found = struct { point: []const u8, anonymous: bool };
+const Found = struct { point: []const u8, anonymous: bool, remote: bool };
+
+/// Filesystem types that are not a local disk: network filesystems and FUSE
+/// mounts (`fuse.sshfs`, `fuse.rclone`, GVfs). `fuseblk` (NTFS and exFAT
+/// drivers on a block device) is local.
+pub fn remoteType(fstype: []const u8) bool {
+    if (std.mem.startsWith(u8, fstype, "fuse.") or std.mem.eql(u8, fstype, "fuse")) return true;
+    const network = [_][]const u8{ "nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "ceph", "glusterfs", "afs", "davfs", "ncpfs", "lustre", "gfs2", "ocfs2", "virtiofs" };
+    for (network) |name| {
+        if (std.mem.eql(u8, fstype, name)) return true;
+    }
+    return false;
+}
+
+/// The filesystem type of a mountinfo line: the first field after " - ".
+fn fstypeOf(line: []const u8) []const u8 {
+    const dash = std.mem.indexOf(u8, line, " - ") orelse return "";
+    var fields = std.mem.splitScalar(u8, line[dash + 3 ..], ' ');
+    return fields.next() orelse "";
+}
 
 /// The longest mount point in `mountinfo` (still escaped) that contains
 /// `path` at a component boundary.
@@ -232,7 +254,7 @@ fn containingMount(mountinfo: []const u8, path: []const u8) ?Found {
         var scratch: [4096]u8 = undefined;
         const plain = unescapeInto(&scratch, point) orelse continue;
         if (!contains(plain, path) or plain.len < best_len) continue;
-        best = .{ .point = point, .anonymous = std.mem.startsWith(u8, device, "0:") };
+        best = .{ .point = point, .anonymous = std.mem.startsWith(u8, device, "0:"), .remote = remoteType(fstypeOf(line)) };
         best_len = plain.len;
     }
     return best;
@@ -267,6 +289,21 @@ fn unescape(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
     return allocator.dupe(u8, unescapeInto(&scratch, text) orelse return error.NameTooLong);
 }
 
+test "btrfs subvolumes and fuseblk drives are local, FUSE and network mounts are not" {
+    const table =
+        \\22 1 0:27 /@ / rw - btrfs /dev/nvme0n1p2 rw
+        \\23 22 0:31 /@home /home rw - btrfs /dev/nvme0n1p2 rw
+        \\40 22 8:33 / /run/media/u/WIN rw - fuseblk /dev/sdc1 rw
+        \\41 22 0:52 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw
+        \\42 22 0:53 / /mnt/box rw - cifs //box/share rw
+    ;
+    const home = containingMount(table, "/home/u").?;
+    try std.testing.expect(home.anonymous and !home.remote);
+    try std.testing.expect(!containingMount(table, "/run/media/u/WIN/x").?.remote);
+    try std.testing.expect(containingMount(table, "/run/user/1000/gvfs/smb").?.remote);
+    try std.testing.expect(containingMount(table, "/mnt/box/a").?.remote);
+}
+
 test "a table finds what the one-shot lookup finds" {
     const bytes = try std.testing.allocator.dupe(u8, "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n30 22 0:40 / /mnt/nas rw - nfs4 s:/ rw\n");
     var table: Table = .{ .allocator = std.testing.allocator, .bytes = bytes };
@@ -290,6 +327,10 @@ test "the longest containing mount wins, at component boundaries, escapes undone
     try std.testing.expectEqualStrings("/mnt/net", containingMount(table, "/mnt/net").?.point);
     try std.testing.expectEqualStrings("/mnt/netbook", containingMount(table, "/mnt/netbook/x").?.point);
     try std.testing.expect(!containingMount(table, "/home/u").?.anonymous);
+    try std.testing.expect(net.remote);
+    try std.testing.expect(containingMount(table, "/mnt/netbook/x").?.remote);
+    try std.testing.expect(!containingMount(table, "/home/u").?.remote);
+    try std.testing.expect(!containingMount(table, "/run/media/u/USB STICK/x").?.remote);
     try std.testing.expectEqualStrings("/", containingMount(table, "/home/u").?.point);
     const usb = containingMount(table, "/run/media/u/USB STICK/photos").?.point;
     const name = try unescape(std.testing.allocator, usb);

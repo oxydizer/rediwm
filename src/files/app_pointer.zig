@@ -11,12 +11,8 @@ const header = @import("header.zig");
 const ui_theme = @import("ui").theme;
 const open_with = @import("open_with.zig");
 const properties = @import("properties.zig");
-const git_header_h = App.git_header_h;
-const git_row_h = App.git_row_h;
 const nowMs = @import("app_draw.zig").nowMs;
 const setSource = @import("app_draw.zig").setSource;
-const gitBranchRowCount = App.gitBranchRowCount;
-const gitBranchRow = App.gitBranchRow;
 
 /// Reserved for per-character permission hover keys: base + item * 9 + bit.
 /// Kept separate from the size-button range and transient transfer keys.

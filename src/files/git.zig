@@ -306,25 +306,33 @@ pub fn switchBranch(mem: Allocator, io: std.Io, environ: std.process.Environ, di
     return fail(&out, tr("git switch failed"));
 }
 
-pub fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8) !?Repository {
-    if (!@import("install_paths").git_integration) return null;
+/// What a folder is to Git. `unavailable` is a folder inside a repository
+/// that Files cannot or will not query (its configuration runs programs, Git
+/// is missing or failed, the owner is not trusted): it is never mistaken for
+/// an ordinary folder, so nothing offers to create a repository inside it.
+pub const Found = union(enum) {
+    none,
+    repository: Repository,
+    unavailable,
+};
+
+/// The folder's repository state. Always `none` when Files is built without
+/// Git integration.
+pub fn detect(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8) Found {
+    if (!@import("install_paths").git_integration) return .none;
+    return scan(mem, io, environ, dir) catch .unavailable;
+}
+
+fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8) !Found {
     var canonical: [std.fs.max_path_bytes]u8 = undefined;
     const zdir = try mem.dupeSentinel(u8, dir, 0);
     defer mem.free(zdir);
-    if (c.realpath(zdir, &canonical) == null) return null;
+    if (c.realpath(zdir, &canonical) == null) return .none;
     const directory = try mem.dupe(u8, std.mem.sliceTo(&canonical, 0));
-    // Avoid spawning Git for ordinary folders. This also recognizes worktree
-    // and submodule .git files; Git itself resolves their metadata location.
-    var ancestor: []const u8 = directory;
-    while (true) {
-        const marker = try std.fmt.allocPrintSentinel(mem, "{s}/.git", .{ancestor}, 0);
-        defer mem.free(marker);
-        if (c.access(marker, c.F_OK) == 0) break;
-        ancestor = std.fs.path.dirname(ancestor) orelse return null;
-    }
+    if (!try insideRepository(mem, directory)) return .none;
     var env = try cleanEnv(mem, environ);
     defer env.deinit();
-    if (!trustedRepository(mem, io, &env, directory)) return null;
+    if (!trustedRepository(mem, io, &env, directory)) return .unavailable;
     const root = line(try command(mem, io, &env, directory, &.{ "rev-parse", "--show-toplevel" }));
     // A submodule's status runs under the submodule's own configuration.
     const bytes = try command(mem, io, &env, directory, &.{ "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=all", "--", "." });
@@ -361,7 +369,20 @@ pub fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []con
         try paths.append(mem, std.fs.path.dirname(ref).?);
     }
     repo.watch_paths = try paths.toOwnedSlice(mem);
-    return repo;
+    return .{ .repository = repo };
+}
+
+/// Whether `directory` (canonical) or a folder above it holds a `.git`.
+/// Avoids spawning Git for ordinary folders. This also recognizes worktree
+/// and submodule .git files; Git itself resolves their metadata location.
+fn insideRepository(mem: Allocator, directory: []const u8) !bool {
+    var ancestor: []const u8 = directory;
+    while (true) {
+        const marker = try std.fmt.allocPrintSentinel(mem, "{s}/.git", .{ancestor}, 0);
+        defer mem.free(marker);
+        if (c.access(marker, c.F_OK) == 0) return true;
+        ancestor = std.fs.path.dirname(ancestor) orelse return false;
+    }
 }
 
 /// Porcelain v2's NUL records preserve spaces, newlines and non-UTF8 names.

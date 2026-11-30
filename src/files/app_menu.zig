@@ -19,6 +19,36 @@ const Sort = @import("app_model.zig").Sort;
 const nowMs = @import("app_draw.zig").nowMs;
 const placePinnable = App.placePinnable;
 
+/// Rows of the New menu. New Branch appears inside a repository.
+const NewAction = enum { folder, file, torrent, branch };
+
+fn newActions(self: *App) []const NewAction {
+    const torrent = @import("app_torrents.zig").enabled and self.chooser == null;
+    const branch = self.chooser == null and self.foundRepository() != null;
+    if (torrent and branch) return &.{ .folder, .file, .torrent, .branch };
+    if (torrent) return &.{ .folder, .file, .torrent };
+    if (branch) return &.{ .folder, .file, .branch };
+    return &.{ .folder, .file };
+}
+
+/// Rows of the View menu on the Details split button: a repository offers
+/// its Git View, an ordinary folder offers to become one.
+const DetailsAction = enum { file_view, git_view, init_repository };
+
+pub fn detailsActions(self: *App) []const DetailsAction {
+    if (self.foundRepository() != null) return &.{ .file_view, .git_view };
+    if (self.gitState() == .ordinary) return &.{ .file_view, .init_repository };
+    return &.{.file_view};
+}
+
+/// Opens the View menu under the Details button.
+pub fn openDetailsMenu(self: *App) void {
+    const r = header.rect(self.w, .list);
+    self.focus = .file_view;
+    self.openMenu(.details, r.x, r.y + r.h + 4);
+    self.invalidate();
+}
+
 const sort_options = [_]Sort{
     .name,
     .name_desc,
@@ -51,19 +81,23 @@ pub fn runHeader(self: *App, action: header.Action) void {
         .copy => self.copySelected(),
         .paste => self.paste_requested = true,
         .trash => self.openTrashConfirmDialog(),
-        .git_view => {
-            self.setGitView(!self.git_view);
-        },
         .grid, .list => {
-            if (self.repository() != null) return;
+            // A repository's Git View exists only in Details: switching
+            // modes can change the rows and columns, not just their layout.
+            const git_before = self.repository() != null;
             self.list_view = action == .list;
             self.recordFolderView();
             self.last_click_index = null;
+            if ((self.repository() != null) != git_before) {
+                self.column_resize = null;
+                self.scroll_y = 0;
+                self.rebuildView();
+            }
             self.clampScroll();
             if (self.focused_index) |idx| self.revealIndex(idx);
         },
         .new, .sort, .filter => {
-            const r = header.rect(self.w, self.inRepository(), action);
+            const r = header.rect(self.w, action);
             self.openMenu(switch (action) {
                 .new => .new,
                 .sort => .sort,
@@ -123,6 +157,8 @@ pub fn menuSeparatorBefore(self: *App, row: usize) bool {
             else => false,
         },
         .sort => row == 2 or row == 4 or row == 6 or row == sort_options.len,
+        .new => newActions(self)[row] == .branch,
+        .details => detailsActions(self)[row] == .init_repository,
         .app => row == 2 or row == 4,
         else => false,
     };
@@ -192,6 +228,8 @@ pub fn menuDisabled(self: *App, row: usize) bool {
         .sidebar => row < self.placeActions().len and self.placeActions()[row] == .paste_folder and !hasFileClipboard(self),
         // Grid or list, sort and folders-first back to the defaults.
         .sort => row == sort_options.len and self.folderViewIsDefault(),
+        // Creating the repository arrives with the Git operations (PR 2).
+        .details => detailsActions(self)[row] == .init_repository,
         else => false,
     };
 }
@@ -422,10 +460,25 @@ fn hasFileClipboard(self: *App) bool {
 
 pub fn menuLabels(self: *App) []const []const u8 {
     const messages: []const i18n.Message = switch (self.menu orelse return &.{}) {
-        .new => if (@import("app_torrents.zig").enabled and self.chooser == null)
-            &.{ i18n.msg("New Folder"), i18n.msg("New File"), i18n.msg("New Torrent…") }
-        else
-            &.{ i18n.msg("New Folder"), i18n.msg("New File") },
+        .new => {
+            const actions = newActions(self);
+            for (actions, 0..) |action, i| self.new_menu_labels[i] = switch (action) {
+                .folder => tr("New Folder"),
+                .file => tr("New File"),
+                .torrent => tr("New Torrent…"),
+                .branch => tr("New Branch…"),
+            };
+            return self.new_menu_labels[0..actions.len];
+        },
+        .details => {
+            const actions = detailsActions(self);
+            for (actions, 0..) |action, i| self.new_menu_labels[i] = switch (action) {
+                .file_view => tr("File View"),
+                .git_view => tr("Git View"),
+                .init_repository => tr("Initialize Git repository"),
+            };
+            return self.new_menu_labels[0..actions.len];
+        },
         .sort => &.{ i18n.msg("Name: A to Z"), i18n.msg("Name: Z to A"), i18n.msg("Largest first"), i18n.msg("Smallest first"), i18n.msg("Newest first"), i18n.msg("Oldest first"), i18n.msg("Type: A to Z"), i18n.msg("Type: Z to A"), i18n.msg("Reset Folder View") },
         .filter => if (self.repository() != null)
             &.{ i18n.msg("Folders only"), i18n.msg("Show hidden files"), i18n.msg("Show changed files"), i18n.msg("Show full paths") }
@@ -537,7 +590,7 @@ pub fn menuHit(self: *App, x: f64, y: f64) ?usize {
 
 pub fn runMenu(self: *App, row: usize) void {
     if (row >= self.validatedMenuCount()) return;
-    if (self.menu == .sidebar and self.menuDisabled(row)) return;
+    if ((self.menu == .sidebar or self.menu == .details) and self.menuDisabled(row)) return;
     const kind = self.menu orelse return;
     const place_action: ?PlaceAction = if (kind == .sidebar or kind == .device) self.placeActions()[row] else null;
     const file_action: ?FileAction = if (kind == .file) self.fileActions()[row] else null;
@@ -597,11 +650,16 @@ pub fn runMenu(self: *App, row: usize) void {
             if (row < self.chooser.?.filters.len) self.chooser.?.filter_index = row;
             self.rebuildView();
         },
-        .new => switch (row) {
-            0 => self.openNewFolderDialog(),
-            1 => self.openNewFileDialog(),
-            2 => @import("app_torrents.zig").newTorrent(self),
-            else => {},
+        .new => if (row < newActions(self).len) switch (newActions(self)[row]) {
+            .folder => self.openNewFolderDialog(),
+            .file => self.openNewFileDialog(),
+            .torrent => @import("app_torrents.zig").newTorrent(self),
+            .branch => self.openNewBranchDialog(),
+        },
+        .details => if (row < detailsActions(self).len) switch (detailsActions(self)[row]) {
+            .file_view => self.setGitView(false),
+            .git_view => self.setGitView(true),
+            .init_repository => {},
         },
         .sort => {
             if (row >= sort_options.len) {
@@ -687,6 +745,11 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
         const row = self.menuRowRect(i);
         const checked = (self.menu == .sort and i < sort_options.len and sort_options[i] == self.effectiveSort()) or
             (self.menu == .app and ((i == 2 and self.show_hidden) or (i == 3 and self.folders_first))) or
+            (self.menu == .details and self.list_view and switch (detailsActions(self)[i]) {
+                .file_view => self.repository() == null,
+                .git_view => self.repository() != null,
+                .init_repository => false,
+            }) or
             (self.menu == .filter and ((i == 0 and self.folders_only) or (i == 1 and self.show_hidden) or (i == 2 and self.changed_only) or (i == 3 and self.full_paths)));
         context_menu.row(cr, .{ .x = row.x, .y = row.y, .w = row.w, .h = row.h }, .{
             .label = label,
