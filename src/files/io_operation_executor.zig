@@ -14,6 +14,7 @@ const io_move = @import("io_move.zig");
 const io_detach = @import("io_detach.zig");
 const io_finalize = @import("io_finalize.zig");
 const archive = @import("archive.zig");
+const archive_create = @import("archive_create.zig");
 const ops = @import("ops.zig");
 
 const Context = struct {
@@ -406,6 +407,9 @@ fn prepare(
     if (context.manager.archiveOperationDetails(token)) |archive_details| {
         return prepareArchive(context, token, archive_details);
     }
+    if (context.manager.archiveCreateOperationDetails(token)) |details| {
+        return prepareArchiveCreate(context, token, details);
+    }
     const operation_kind = context.manager.operationKind(token) orelse
         return error.StaleOperation;
     if (operation_kind == .create_transfer_destination) {
@@ -583,6 +587,165 @@ fn readArchiveUnsigned(comptime T: type, input: []const u8) T {
         value |= @as(T, input[index]) << shift;
     }
     return value;
+}
+
+const ArchiveCreateInput = struct {
+    job_id: io_manager.JobId,
+    cancel: *archive.Cancel,
+    destination: []const u8,
+    final_name: []const u8,
+    compression: archive_create.Compression,
+    source_count: usize,
+    source_bytes: []const u8,
+};
+
+fn makeArchiveCreateInput(
+    allocator: Allocator,
+    job_id: io_manager.JobId,
+    cancel: *archive.Cancel,
+    details: io_manager.ArchiveCreateOperationDetails,
+) !io_executor.OwnedPayload {
+    const header_size = @sizeOf(io_manager.JobId) + @sizeOf(usize) + 1 +
+        @sizeOf(usize);
+    var size = try std.math.add(usize, header_size, details.destination.len + 1);
+    size = try std.math.add(usize, size, details.final_name.len + 1);
+    for (details.sources) |source| {
+        size = try std.math.add(usize, size, source.len + 1);
+    }
+
+    const bytes = try allocator.alloc(u8, size);
+    errdefer allocator.free(bytes);
+
+    const job_end = @sizeOf(io_manager.JobId);
+    const cancel_end = job_end + @sizeOf(usize);
+    writeArchiveUnsigned(io_manager.JobId, bytes[0..job_end], job_id);
+    writeArchiveUnsigned(usize, bytes[job_end..cancel_end], @intFromPtr(cancel));
+    bytes[cancel_end] = @backingInt(details.compression);
+
+    const count_end = cancel_end + 1 + @sizeOf(usize);
+    writeArchiveUnsigned(
+        usize,
+        bytes[cancel_end + 1 .. count_end],
+        details.sources.len,
+    );
+
+    var cursor: usize = count_end;
+    for ([_][]const u8{ details.destination, details.final_name }) |value| {
+        @memcpy(bytes[cursor .. cursor + value.len], value);
+        cursor += value.len;
+        bytes[cursor] = 0;
+        cursor += 1;
+    }
+    for (details.sources) |source| {
+        @memcpy(bytes[cursor .. cursor + source.len], source);
+        cursor += source.len;
+        bytes[cursor] = 0;
+        cursor += 1;
+    }
+    std.debug.assert(cursor == bytes.len);
+    return .{ .allocator = allocator, .bytes = bytes };
+}
+
+fn parseArchiveCreateInput(
+    input: *const io_executor.OwnedPayload,
+) !ArchiveCreateInput {
+    const bytes = input.slice();
+    const job_end = @sizeOf(io_manager.JobId);
+    const cancel_end = job_end + @sizeOf(usize);
+    const count_end = cancel_end + 1 + @sizeOf(usize);
+    if (bytes.len < count_end + 3) return error.InvalidArchiveInput;
+
+    const cancel_address = readArchiveUnsigned(
+        usize,
+        bytes[job_end..cancel_end],
+    );
+    if (cancel_address == 0) return error.InvalidArchiveInput;
+    const compression: archive_create.Compression = switch (bytes[cancel_end]) {
+        0 => .store,
+        1 => .fast,
+        2 => .normal,
+        3 => .best,
+        else => return error.InvalidArchiveInput,
+    };
+    const source_count = readArchiveUnsigned(
+        usize,
+        bytes[cancel_end + 1 .. count_end],
+    );
+    if (source_count == 0 or source_count > 250_000)
+        return error.InvalidArchiveInput;
+
+    var remaining = bytes[count_end..];
+    const destination_end = std.mem.indexOfScalar(u8, remaining, 0) orelse
+        return error.InvalidArchiveInput;
+    if (destination_end == 0) return error.InvalidArchiveInput;
+    const destination = remaining[0..destination_end];
+    remaining = remaining[destination_end + 1 ..];
+
+    const name_end = std.mem.indexOfScalar(u8, remaining, 0) orelse
+        return error.InvalidArchiveInput;
+    if (name_end == 0) return error.InvalidArchiveInput;
+    const final_name = remaining[0..name_end];
+    remaining = remaining[name_end + 1 ..];
+
+    const source_bytes = remaining;
+    for (0..source_count) |_| {
+        const end = std.mem.indexOfScalar(u8, remaining, 0) orelse
+            return error.InvalidArchiveInput;
+        if (end == 0) return error.InvalidArchiveInput;
+        remaining = remaining[end + 1 ..];
+    }
+    if (remaining.len != 0) return error.InvalidArchiveInput;
+
+    return .{
+        .job_id = readArchiveUnsigned(io_manager.JobId, bytes[0..job_end]),
+        .cancel = @ptrFromInt(cancel_address),
+        .destination = destination,
+        .final_name = final_name,
+        .compression = compression,
+        .source_count = source_count,
+        .source_bytes = source_bytes,
+    };
+}
+
+fn prepareArchiveCreate(
+    context: *Context,
+    token: io_manager.WorkToken,
+    details: io_manager.ArchiveCreateOperationDetails,
+) !io_executor.PreparedWork {
+    if (context.archive_cancellations.contains(token.job_id))
+        return error.ArchiveCancellationAlreadyActive;
+
+    try context.archive_cancellations.ensureUnusedCapacity(context.allocator, 1);
+    const cancel = try context.allocator.create(archive.Cancel);
+    errdefer context.allocator.destroy(cancel);
+    cancel.* = .init(false);
+
+    const input = try makeArchiveCreateInput(
+        context.allocator,
+        token.job_id,
+        cancel,
+        details,
+    );
+    errdefer {
+        var owned = input;
+        owned.deinit();
+    }
+
+    const handle = try context.ledger.register(
+        token.job_id,
+        .archive_cancellation,
+        .operation_executor,
+    );
+    errdefer context.ledger.release(
+        handle,
+        .operation_executor,
+    ) catch unreachable;
+
+    context.archive_cancellations.putAssumeCapacity(token.job_id, .{
+        .cancel = cancel,
+        .ledger_handle = handle,
+    });
+    return .{ .operation_kind = .archive_create, .input = input };
 }
 
 fn makeArchiveInput(
@@ -765,6 +928,7 @@ fn execute(
         .finalize_directories => executeDirectoryFinalization(context.allocator, item),
         .detach_source => io_detach.execute(context.allocator, item),
         .archive_extract, .archive_member_extract => executeArchive(context.allocator, item),
+        .archive_create => executeArchiveCreate(context.allocator, item),
         else => failWork(item),
     };
 }
@@ -887,6 +1051,64 @@ fn executeArchive(
     );
 }
 
+fn executeArchiveCreate(
+    allocator: Allocator,
+    item: io_executor.WorkItem,
+) io_executor.WorkCompletion {
+    const input = parseArchiveCreateInput(&item.input) catch
+        return failWork(item);
+    if (input.cancel.load(.acquire)) {
+        var cancelled = failWork(item);
+        cancelled.outcome = .cancelled;
+        return cancelled;
+    }
+
+    // A private directory is the resource the executor retains. The ZIP
+    // itself remains inside it until publication or recursive cleanup.
+    const stage = archive.temporary(allocator, input.destination) catch
+        return failWork(item);
+
+    var sources: std.ArrayList([]const u8) = .empty;
+    defer sources.deinit(allocator);
+    var remaining = input.source_bytes;
+    for (0..input.source_count) |_| {
+        const end = std.mem.indexOfScalar(u8, remaining, 0) orelse {
+            ops.deleteRecursive(allocator, stage) catch {};
+            allocator.free(stage);
+            return failWork(item);
+        };
+        sources.append(allocator, remaining[0..end]) catch {
+            ops.deleteRecursive(allocator, stage) catch {};
+            allocator.free(stage);
+            return failWork(item);
+        };
+        remaining = remaining[end + 1 ..];
+    }
+
+    const zip_path = archive_create.createTemporary(
+        allocator,
+        stage,
+        sources.items,
+        input.compression,
+        input.cancel,
+        null,
+    ) catch |err| {
+        ops.deleteRecursive(allocator, stage) catch {};
+        allocator.free(stage);
+        var failure = failWork(item);
+        if (err == error.Cancelled) failure.outcome = .cancelled;
+        return failure;
+    };
+    allocator.free(zip_path);
+
+    // The worker has finished writing, not publishing.
+    return archiveCompletion(
+        item,
+        .waiting,
+        .{ .allocator = allocator, .bytes = stage },
+    );
+}
+
 fn archiveCompletion(
     item_arg: io_executor.WorkItem,
     outcome: io_manager.WorkResult,
@@ -955,7 +1177,9 @@ fn complete(
 ) void {
     const context: *Context = @ptrCast(@alignCast(raw_context.?));
     if (operation_kind) |kind| {
-        if (kind == .archive_extract or kind == .archive_member_extract) {
+        if (kind == .archive_extract or kind == .archive_member_extract or
+            kind == .archive_create)
+        {
             releaseArchiveCancellation(context, token.job_id);
             if (outcome == .waiting) {
                 const payload = result orelse {
@@ -1124,7 +1348,7 @@ fn discard(
         .copy_symlink => io_symlink.discard(null, operation_kind, input, continuation, result),
         .move_entry => io_move.discard(null, operation_kind, input, continuation, result),
         .detach_source => io_detach.discard(null, operation_kind, input, continuation, result),
-        .archive_extract, .archive_member_extract => {
+        .archive_extract, .archive_member_extract, .archive_create => {
             if (input.bytes) |bytes| {
                 const header_size = @sizeOf(io_manager.JobId) + @sizeOf(usize);
                 if (bytes.len >= header_size) {
