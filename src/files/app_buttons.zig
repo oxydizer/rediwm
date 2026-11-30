@@ -334,6 +334,7 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
                     return true;
                 }
             }
+            if (section == .places) return true;
             const index = @backingInt(section);
             self.sidebar_expanded[index] = !self.sidebar_expanded[index];
             self.clampSidebarScroll();

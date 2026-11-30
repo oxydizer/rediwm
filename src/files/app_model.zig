@@ -151,7 +151,8 @@ pub const SidebarLayout = struct {
         var y = top;
 
         for (0..sidebar_sections) |i| {
-            const expanded = visible[i] and expanded_sections[i];
+            const expanded = visible[i] and
+                (i == @backingInt(SidebarSection.places) or expanded_sections[i]);
             const card: SidebarCardGeometry = .{
                 .y = y,
                 .header_height = header_height,
