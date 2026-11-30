@@ -42,9 +42,11 @@ fn drawSidebarHeader(
     y: i32,
     content_width: f64,
     expanded: bool,
+    collapsible: bool,
 ) void {
     setSource(cr, ui_theme.global.sidebarForeground());
     drawText(cr, label, 24, @as(f64, @floatFromInt(y)) + 21, shell_ui.headingSize(), true);
+    if (!collapsible) return;
     if (shell_ui.Layer.begin(cr, .{
         .x = @floatCast(content_width - 28),
         .y = @floatFromInt(y + 9),
@@ -96,6 +98,8 @@ fn drawSidebarRowProximity(
 ) void {
     const row = self.placeRect(index);
     const translation = card.y + card.header_height - source_top;
+    const inset: f32 = 10;
+    const content_width: f32 = @floatCast(self.sidebarContentWidth());
     const clip: shell_ui.Rect = .{
         .x = 8,
         .y = @floatFromInt(source_top),
@@ -105,12 +109,12 @@ fn drawSidebarRowProximity(
     shell_ui.drawProximityGlow(
         cr,
         .{
-            .x = @floatCast(row.x),
-            .y = @floatCast(row.y),
-            .w = @floatCast(row.w),
-            .h = @floatCast(row.h),
+            .x = inset,
+            .y = @floatCast(row.y + 2),
+            .w = @max(0, content_width - inset * 2),
+            .h = @floatCast(@max(0, row.h - 4)),
         },
-        ui_theme.global.app_sidebar_item_radius,
+        @max(ui_theme.global.app_sidebar_item_radius, 10),
         .{
             .x = self.mouse_x,
             .y = self.mouse_y - @as(f64, @floatFromInt(translation)),
@@ -179,7 +183,7 @@ pub fn sidebarHeaderAt(self: *App, x: f64, y: f64) ?app_model.SidebarSection {
     const layout = self.sidebarLayout();
     for (layout.cards, 0..) |card, i| {
         const bounds = sidebarHeaderBounds(self, card) orelse continue;
-        if (bounds.contains(x, y)) return @enumFromInt(i);
+        if (bounds.contains(x, y)) return @fromBackingInt(@intCast(i));
     }
     return null;
 }
@@ -189,7 +193,7 @@ pub fn bookmarkLockRect(self: *App) ?header.Rect {
     const card = self.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
     const bounds = sidebarHeaderBounds(self, card) orelse return null;
     if (bounds.w < 110) return null;
-    return .{ .x = bounds.x + bounds.w - 47, .y = bounds.y + 4, .w = 24, .h = 24 };
+    return .{ .x = bounds.x + bounds.w - 24, .y = bounds.y + 4, .w = 24, .h = 24 };
 }
 
 fn drawBookmarkLock(self: *App, cr: *c.cairo_t, box: header.Rect) void {
@@ -223,7 +227,7 @@ fn drawBookmarkLock(self: *App, cr: *c.cairo_t, box: header.Rect) void {
 /// in accordion coordinates (Git and Transfers) pass through unchanged.
 pub fn sidebarBodyY(self: *App, section: app_model.SidebarSection, x: f64, y: f64) ?f64 {
     const layout = self.sidebarLayout();
-    const card = layout.cards[@intFromEnum(section)];
+    const card = layout.cards[@backingInt(section)];
     if (!card.visible or !card.expanded or card.body_height <= 0) return null;
 
     const left: f64 = 8;
@@ -247,7 +251,7 @@ pub fn sidebarBodyY(self: *App, section: app_model.SidebarSection, x: f64, y: f6
 pub fn renderDevices(self: *App, cr: *c.cairo_t, content_width: f64) void {
     if (self.device_list.items.len == 0) return;
     const hovered = self.hoverKey();
-    const disks_card = self.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)];
+    const disks_card = self.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const metrics = fontMetrics(cr, shell_ui.textSize());
     for (self.device_list.items, 0..) |*volume, k| {
         const index = self.deviceBase() + k;
@@ -294,7 +298,7 @@ pub fn placeY(self: *App, index: usize) i32 {
     for (0..index) |i| {
         if (!self.placeVisible(i)) hidden += 1;
     }
-    return self.contentTop() - self.sidebar_scroll - hidden * step + (if (index < places_start) 16 + @as(i32, @intCast(index)) * step else 80 + @as(i32, @intCast(index - 1)) * step);
+    return self.contentTop() - self.sidebar_scroll - hidden * step + (if (index < places_start) 16 + @as(i32, @intCast(index)) * step else 56 + @as(i32, @intCast(index - 1)) * step);
 }
 
 /// Where pin `j` is drawn; `j` == the pin count is the slot under the last
@@ -305,7 +309,7 @@ pub fn pinRowY(self: *App, j: usize) i32 {
     for (0..pin_base) |i| {
         if (!self.placeVisible(i)) hidden += 1;
     }
-    return self.contentTop() - self.sidebar_scroll - hidden * step + 80 + @as(i32, @intCast(pin_base - 1 + j)) * step;
+    return self.contentTop() - self.sidebar_scroll - hidden * step + 56 + @as(i32, @intCast(pin_base - 1 + j)) * step;
 }
 
 /// The sidebar's bar, along its right edge; null while its places fit.
@@ -385,21 +389,24 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
     for (layout.cards, 0..) |card, i| {
         if (!card.visible) continue;
         const height = card.height();
-        drawSidebarCard(
-            cr,
-            8,
-            @floatFromInt(card.y),
-            @max(0, content_width - 16),
-            @floatFromInt(height),
-        );
-        if (sidebarHeaderBounds(self, card)) |bounds| {
-            drawSidebarHeaderProximity(self, cr, bounds);
+        const collapsible = i != @backingInt(app_model.SidebarSection.places);
+        if (collapsible) {
+            drawSidebarCard(
+                cr,
+                8,
+                @floatFromInt(card.y),
+                @max(0, content_width - 16),
+                @floatFromInt(height),
+            );
+            if (sidebarHeaderBounds(self, card)) |bounds| {
+                drawSidebarHeaderProximity(self, cr, bounds);
+            }
         }
-        drawSidebarHeader(cr, section_names[i], card.y, content_width, card.expanded);
+        drawSidebarHeader(cr, section_names[i], card.y, content_width, card.expanded, collapsible);
     }
     if (bookmarkLockRect(self)) |box| drawBookmarkLock(self, cr, box);
 
-    const places_card = layout.cards[@intFromEnum(app_model.SidebarSection.places)];
+    const places_card = layout.cards[@backingInt(app_model.SidebarSection.places)];
     if (places_card.expanded) {
         const old_top = self.contentTop() - self.sidebar_scroll;
         c.cairo_save(cr);
@@ -479,7 +486,7 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
         c.cairo_restore(cr);
     }
 
-    const disks_card = layout.cards[@intFromEnum(app_model.SidebarSection.disks)];
+    const disks_card = layout.cards[@backingInt(app_model.SidebarSection.disks)];
     if (disks_card.expanded) {
         const old_top = self.pinRowY(self.pins.items.items.len) + 24;
         c.cairo_save(cr);
@@ -488,7 +495,7 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
         c.cairo_restore(cr);
     }
 
-    const git_card = layout.cards[@intFromEnum(app_model.SidebarSection.git)];
+    const git_card = layout.cards[@backingInt(app_model.SidebarSection.git)];
     if (git_card.expanded) self.renderGitSidebar(cr, content_width);
 }
 
@@ -513,7 +520,6 @@ pub fn sidebarExtent(self: *App) i32 {
     }
     return bottom + self.sidebar_scroll + app_model.SidebarLayout.gap;
 }
-
 
 pub fn renderSidebarScrollbar(self: *App, cr: *c.cairo_t) void {
     const bar = self.sidebarScrollbar() orelse return;

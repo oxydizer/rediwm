@@ -35,9 +35,9 @@ test "sidebar layout stacks every independently expanded visible body" {
         visible,
         .{ true, true, false },
     );
-    const places = places_and_disks_expanded.cards[@intFromEnum(app_model.SidebarSection.places)];
-    const disks = places_and_disks_expanded.cards[@intFromEnum(app_model.SidebarSection.disks)];
-    const git = places_and_disks_expanded.cards[@intFromEnum(app_model.SidebarSection.git)];
+    const places = places_and_disks_expanded.cards[@backingInt(app_model.SidebarSection.places)];
+    const disks = places_and_disks_expanded.cards[@backingInt(app_model.SidebarSection.disks)];
+    const git = places_and_disks_expanded.cards[@backingInt(app_model.SidebarSection.git)];
 
     try std.testing.expectEqual(@as(i32, 100), places.y);
     try std.testing.expectEqual(@as(i32, 112), places.height());
@@ -52,13 +52,14 @@ test "sidebar layout stacks every independently expanded visible body" {
         visible,
         .{ false, false, true },
     );
-    const collapsed_places = only_git_expanded.cards[@intFromEnum(app_model.SidebarSection.places)];
-    const collapsed_disks = only_git_expanded.cards[@intFromEnum(app_model.SidebarSection.disks)];
-    const expanded_git = only_git_expanded.cards[@intFromEnum(app_model.SidebarSection.git)];
+    const permanent_places = only_git_expanded.cards[@backingInt(app_model.SidebarSection.places)];
+    const collapsed_disks = only_git_expanded.cards[@backingInt(app_model.SidebarSection.disks)];
+    const expanded_git = only_git_expanded.cards[@backingInt(app_model.SidebarSection.git)];
 
-    try std.testing.expectEqual(@as(i32, 32), collapsed_places.height());
-    try std.testing.expectEqual(@as(i32, 140), collapsed_disks.y);
-    try std.testing.expectEqual(@as(i32, 180), expanded_git.y);
+    try std.testing.expect(permanent_places.expanded);
+    try std.testing.expectEqual(@as(i32, 112), permanent_places.height());
+    try std.testing.expectEqual(@as(i32, 220), collapsed_disks.y);
+    try std.testing.expectEqual(@as(i32, 260), expanded_git.y);
     try std.testing.expectEqual(@as(i32, 96), expanded_git.height());
 }
 
@@ -76,7 +77,7 @@ test "sidebar header clicks independently toggle sections" {
     try std.testing.expect(!app.sidebar_expanded[1]);
 
     const layout = app.sidebarLayout();
-    const disks = layout.cards[@intFromEnum(app_model.SidebarSection.disks)];
+    const disks = layout.cards[@backingInt(app_model.SidebarSection.disks)];
     try std.testing.expect(disks.visible);
     const x: f64 = 32;
     const y: f64 = @floatFromInt(disks.y + @divTrunc(disks.header_height, 2));
@@ -87,17 +88,17 @@ test "sidebar header clicks independently toggle sections" {
 
     try std.testing.expect(app.sidebar_expanded[0]);
     try std.testing.expect(app.sidebar_expanded[1]);
-    try std.testing.expect(app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)].expanded);
-    try std.testing.expect(app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)].expanded);
+    try std.testing.expect(app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)].expanded);
+    try std.testing.expect(app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)].expanded);
 
     // Clicking Disks again collapses only Disks; Places stays open.
-    const selected_disks = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)];
+    const selected_disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const selected_y: f64 = @floatFromInt(selected_disks.y + @divTrunc(selected_disks.header_height, 2));
     app.handleMotion(x, selected_y);
     app.handleButton(0x110, true);
     try std.testing.expect(app.sidebar_expanded[0]);
     try std.testing.expect(!app.sidebar_expanded[1]);
-    try std.testing.expect(app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)].expanded);
+    try std.testing.expect(app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)].expanded);
 
     const body_y: f64 = @floatFromInt(selected_disks.y + selected_disks.header_height + 1);
     try std.testing.expectEqual(@as(?app_model.SidebarSection, null), app.sidebarHeaderAt(x, body_y));
@@ -111,15 +112,15 @@ test "sidebar hides the Drives card when it has no content" {
     app.h = 1000;
 
     var layout = app.sidebarLayout();
-    try std.testing.expect(layout.cards[@intFromEnum(app_model.SidebarSection.places)].visible);
-    try std.testing.expect(!layout.cards[@intFromEnum(app_model.SidebarSection.disks)].visible);
+    try std.testing.expect(layout.cards[@backingInt(app_model.SidebarSection.places)].visible);
+    try std.testing.expect(!layout.cards[@backingInt(app_model.SidebarSection.disks)].visible);
 
     const volumes = [_]volumes_mod.Volume{
         .{ .id = "/b/sdb1", .label = "STICK", .mount = null, .size = 1 << 30, .kind = .stick },
     };
     app.device_list.items = &volumes;
     layout = app.sidebarLayout();
-    try std.testing.expect(layout.cards[@intFromEnum(app_model.SidebarSection.disks)].visible);
+    try std.testing.expect(layout.cards[@backingInt(app_model.SidebarSection.disks)].visible);
 }
 
 test "Drives card keeps bottom padding below its final device row" {
@@ -134,9 +135,9 @@ test "Drives card keeps bottom padding below its final device row" {
         app.h = 1000;
         app.place_px = step;
         app.device_list.items = &volumes;
-        app.sidebar_expanded[@intFromEnum(app_model.SidebarSection.disks)] = true;
+        app.sidebar_expanded[@backingInt(app_model.SidebarSection.disks)] = true;
 
-        const card = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)];
+        const card = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
         const body_top = card.y + card.header_height;
         const source_top = app.pinRowY(app.pins.items.items.len) + 24;
         const row = app.placeRect(app.deviceBase());
@@ -147,7 +148,7 @@ test "Drives card keeps bottom padding below its final device row" {
     }
 }
 
-test "collapsing sidebar section while scrolled clamps the scroll offset" {
+test "Places header remains expanded while scrolled" {
     var app = try testApp();
     defer app.deinit();
     app.w = 800;
@@ -161,19 +162,18 @@ test "collapsing sidebar section while scrolled clamps the scroll offset" {
     const previous_scroll = app.sidebar_scroll;
     try std.testing.expect(previous_scroll > 0);
 
-    const places = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
+    const places = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
     const header_y: f64 = @floatFromInt(places.y + @divTrunc(places.header_height, 2));
     try std.testing.expectEqual(app_model.SidebarSection.places, app.sidebarHeaderAt(x, header_y).?);
 
-    // Use the actual header click path: it must collapse Places and clamp
-    // the previous scroll offset against the shorter sidebar extent.
+    // Clicking the static Places title must preserve its body and scroll.
+    const previous_extent = app.sidebarExtent();
     app.handleMotion(x, header_y);
     app.handleButton(0x110, true);
 
-    try std.testing.expect(!app.sidebar_expanded[@intFromEnum(app_model.SidebarSection.places)]);
-    const new_max = @max(0, app.sidebarExtent() - (app.h - app.sidebarFooter()));
-    try std.testing.expectEqual(@min(previous_scroll, new_max), app.sidebar_scroll);
-    try std.testing.expect(app.sidebar_scroll < previous_scroll);
+    try std.testing.expect(app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)].expanded);
+    try std.testing.expectEqual(previous_extent, app.sidebarExtent());
+    try std.testing.expectEqual(previous_scroll, app.sidebar_scroll);
 }
 
 test "sidebar header bounds follow painted width and scrollbar track" {
@@ -183,7 +183,7 @@ test "sidebar header bounds follow painted width and scrollbar track" {
     app.h = 1000;
     app.sidebar_px = 180;
 
-    const places = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
+    const places = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
     const bounds = app.sidebarHeaderBounds(places).?;
     try std.testing.expectEqual(@as(f64, 8), bounds.x);
     try std.testing.expectEqual(@as(f64, 164), bounds.w);
@@ -204,7 +204,7 @@ test "sidebar header bounds follow painted width and scrollbar track" {
     app.h = 220;
     app.sidebar_expanded[1] = true;
     if (app.sidebarScrollbar()) |bar| {
-        const scrolled_places = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
+        const scrolled_places = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
         const scrolled_bounds = app.sidebarHeaderBounds(scrolled_places).?;
         try std.testing.expectApproxEqAbs(
             @as(f64, @floatCast(bar.track.x - 16)),
@@ -220,7 +220,7 @@ test "sidebar header bounds follow painted width and scrollbar track" {
     }
 }
 
-test "adjacent collapsed sidebar headers invalidate their shared transition area" {
+test "sidebar headers invalidate their transition area" {
     var app = try testApp();
     defer app.deinit();
     app.w = 800;
@@ -255,7 +255,7 @@ test "sidebar body geometry rejects hidden areas and translates legacy section c
     };
     app.device_list.items = &volumes;
 
-    const places = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
+    const places = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
     const places_y = @as(f64, @floatFromInt(places.y + places.header_height)) + 5;
     const places_source_top = app.contentTop() - app.sidebar_scroll;
     try std.testing.expectEqual(@as(?f64, @as(f64, @floatFromInt(places_source_top)) + 5), app.sidebarBodyY(.places, 70, places_y));
@@ -266,8 +266,8 @@ test "sidebar body geometry rejects hidden areas and translates legacy section c
     // A collapsed Disks body is not interactive while Places remains open.
     try std.testing.expectEqual(@as(?f64, null), app.sidebarBodyY(.disks, 70, places_y));
 
-    app.sidebar_expanded[@intFromEnum(app_model.SidebarSection.disks)] = true;
-    const disks = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)];
+    app.sidebar_expanded[@backingInt(app_model.SidebarSection.disks)] = true;
+    const disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const disks_y = @as(f64, @floatFromInt(disks.y + disks.header_height)) + 5;
     const disks_source_top = app.pinRowY(app.pins.items.items.len) + 24;
     try std.testing.expect(disks.expanded);
@@ -345,7 +345,7 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
     app.items.items[0].selected = true;
     const y = app.placeY(App.places_start);
     const last_place_y = app.placeY(App.pin_base - 1);
-    const places_card = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.places)];
+    const places_card = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.places)];
     const places_body_top = places_card.y + places_card.header_height;
     const places_source_top = app.contentTop() - app.sidebar_scroll;
     const screen_row_y = @as(f64, @floatFromInt(places_body_top)) +
@@ -403,7 +403,7 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
         app.runMenu(2);
     }
     try std.testing.expectEqual(@as(u8, 0x7f), app.unpinned_places);
-    try std.testing.expectEqual(@as(?usize, null), app.placeAt(70, @floatFromInt(y + 10)));
+    try std.testing.expectEqual(@as(?usize, null), app.placeAt(70, screen_row_y + 10));
     app.closeDialog();
     try app.history.navigate(recent.location);
     try std.testing.expect(!app.history.canUp());
@@ -564,13 +564,13 @@ test "Sidebar separates Disks from Places; only mounted volumes eject" {
     // height when volumes are added.
     try std.testing.expectEqual(extent, app.sidebarExtent());
 
-    const collapsed_disks = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)];
+    const collapsed_disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const collapsed_body_y: f64 = @floatFromInt(collapsed_disks.y + collapsed_disks.header_height + 1);
     try std.testing.expectEqual(@as(?usize, null), app.placeAt(70, collapsed_body_y));
     try std.testing.expectEqual(@as(?usize, null), app.pinSlotAt(70, collapsed_body_y));
 
-    app.sidebar_expanded[@intFromEnum(app_model.SidebarSection.disks)] = true;
-    const disks = app.sidebarLayout().cards[@intFromEnum(app_model.SidebarSection.disks)];
+    app.sidebar_expanded[@backingInt(app_model.SidebarSection.disks)] = true;
+    const disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const screen_body_top = disks.y + disks.header_height;
     const source_body_top = app.pinRowY(app.pins.items.items.len) + 24;
     const disks_screen_offset: f64 = @floatFromInt(screen_body_top - source_body_top);

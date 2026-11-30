@@ -175,7 +175,7 @@ pub const App = struct {
     /// The store's generation this window last showed.
     folder_views_seen: u64 = 0,
     non_git_list_view: ?bool = null,
-    /// Each sidebar section expands independently. Places is open by default.
+    /// Drives and Git expand independently. Places is permanently expanded.
     sidebar_expanded: [app_model.sidebar_sections]bool = .{ true, false, false },
     git_expanded: bool = true,
     /// The "Git View" checkbox: off shows a repository like any other folder.
