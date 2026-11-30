@@ -98,6 +98,9 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     count += 1;
     rows[count] = text(if (s.message.len > 0) s.message else if (s.auth != null) i18n.tr("Waiting for authentication…") else if (s.unlocked) i18n.tr("Account settings are unlocked for this session.") else i18n.tr("Unlock to make account changes."), 12, true);
     count += 1;
+    try problemRows(cc, a, rows, &count, snapshot, .passwd, i18n.tr("Accounts may be missing or shown as read only."));
+    try problemRows(cc, a, rows, &count, snapshot, .group, i18n.tr("Administrator roles and group memberships may be wrong."));
+    try problemRows(cc, a, rows, &count, snapshot, .login_defs, i18n.tr("Some accounts may be missing."));
     if (snapshot.users.len == 0) {
         rows[count] = text(i18n.tr("No login accounts were found."), 13, true);
         count += 1;
@@ -141,10 +144,7 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     }
     rows[count] = panel.sectionTitle(i18n.tr("Automatic login"));
     count += 1;
-    if (snapshot.autologin_unreadable) {
-        rows[count] = text(i18n.tr("Could not read the current automatic login settings. Choosing a user replaces them."), 12, true);
-        count += 1;
-    }
+    try problemRows(cc, a, rows, &count, snapshot, .dm_conf, i18n.tr("Automatic login may not show its real setting. Choosing a user rewrites the file."));
     const user_labels = try a.alloc([]const u8, snapshot.users.len + 1);
     user_labels[0] = i18n.tr("Off");
     var selected_user: usize = 0;
@@ -177,6 +177,24 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     rows[count] = text(i18n.tr("Takes effect at next boot. The keyring will not unlock automatically."), 12, true);
     count += 1;
     return buildCard(a, rows[0..count]);
+}
+
+/// A system file the page could not read: which, its expected mode, and
+/// what on the page may be wrong because of it.
+fn problemRows(cc: *panel.ControlCenter, a: std.mem.Allocator, rows: []W, count: *usize, snapshot: model.Snapshot, file: model.File, effect: []const u8) !void {
+    const problem = snapshot.problems.get(file);
+    if (problem == .none) return;
+    var buffer: [512]u8 = undefined;
+    const headline = (if (problem == .denied)
+        i18n.fmt(&buffer, i18n.tr("Your account cannot read {path}. It should be readable by every user (mode 644)."), .{ .path = file.path() })
+    else
+        i18n.fmt(&buffer, i18n.tr("Could not read {path}."), .{ .path = file.path() })) catch file.path();
+    const width = @max(180, @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 140);
+    const warning = try panel.paragraph(cc.toplevel.render_scale, a, try a.dupe(u8, headline), width, 12, false);
+    for (warning.children) |*line| line.kind.text.color = panel.palette().danger;
+    rows[count.*] = warning;
+    rows[count.* + 1] = try panel.paragraph(cc.toplevel.render_scale, a, effect, width, 12, true);
+    count.* += 2;
 }
 
 fn freeTextFields(s: *Section) void {

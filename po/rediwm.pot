@@ -2091,7 +2091,27 @@ msgid "Could not read the connection settings."
 msgstr ""
 
 #: src/control_center/sections/users.zig
-msgid "Could not read the current automatic login settings. Choosing a user replaces them."
+msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Could not read {path}."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Accounts may be missing or shown as read only."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Administrator roles and group memberships may be wrong."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Some accounts may be missing."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
 msgstr ""
 
 #: src/files/client_dnd.zig

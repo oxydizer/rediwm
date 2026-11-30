@@ -1516,8 +1516,28 @@ msgid "Could not read login accounts."
 msgstr "Impossible de lire les comptes de connexion."
 
 #: src/control_center/sections/users.zig
-msgid "Could not read the current automatic login settings. Choosing a user replaces them."
-msgstr "Impossible de lire les paramètres actuels de connexion automatique. Choisir un utilisateur les remplace."
+msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
+msgstr "Votre compte ne peut pas lire {path}. Ce fichier devrait être lisible par tous les utilisateurs (mode 644)."
+
+#: src/control_center/sections/users.zig
+msgid "Could not read {path}."
+msgstr "Impossible de lire {path}."
+
+#: src/control_center/sections/users.zig
+msgid "Accounts may be missing or shown as read only."
+msgstr "Des comptes peuvent manquer ou apparaître en lecture seule."
+
+#: src/control_center/sections/users.zig
+msgid "Administrator roles and group memberships may be wrong."
+msgstr "Les rôles d'administrateur et les appartenances aux groupes peuvent être erronés."
+
+#: src/control_center/sections/users.zig
+msgid "Some accounts may be missing."
+msgstr "Certains comptes peuvent manquer."
+
+#: src/control_center/sections/users.zig
+msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
+msgstr "La connexion automatique peut ne pas afficher son réglage réel. Choisir un utilisateur réécrit le fichier."
 
 #: src/files/properties.zig
 msgid "Could not read permissions"

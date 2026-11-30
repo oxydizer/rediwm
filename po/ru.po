@@ -1517,8 +1517,28 @@ msgid "Could not read login accounts."
 msgstr "Не удалось прочитать учётные записи."
 
 #: src/control_center/sections/users.zig
-msgid "Could not read the current automatic login settings. Choosing a user replaces them."
-msgstr "Не удалось прочитать текущие настройки автоматического входа. Выбор пользователя заменит их."
+msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
+msgstr "Ваша учётная запись не может прочитать {path}. Файл должен быть доступен для чтения всем пользователям (режим 644)."
+
+#: src/control_center/sections/users.zig
+msgid "Could not read {path}."
+msgstr "Не удалось прочитать {path}."
+
+#: src/control_center/sections/users.zig
+msgid "Accounts may be missing or shown as read only."
+msgstr "Некоторые учётные записи могут отсутствовать или отображаться только для чтения."
+
+#: src/control_center/sections/users.zig
+msgid "Administrator roles and group memberships may be wrong."
+msgstr "Роли администратора и членство в группах могут быть указаны неверно."
+
+#: src/control_center/sections/users.zig
+msgid "Some accounts may be missing."
+msgstr "Некоторые учётные записи могут отсутствовать."
+
+#: src/control_center/sections/users.zig
+msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
+msgstr "Автоматический вход может показывать не ту настройку, что действует на самом деле. Выбор пользователя перезапишет файл."
 
 #: src/files/properties.zig
 msgid "Could not read permissions"
