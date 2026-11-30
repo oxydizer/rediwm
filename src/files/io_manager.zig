@@ -2100,7 +2100,8 @@ pub const Manager = struct {
         if (barrier.state != .waiting) return error.InvalidOperationState;
         if (barrier.generation != token.generation) return error.StaleWorkToken;
         if (barrier.kind != .archive_extract and
-            barrier.kind != .archive_member_extract)
+            barrier.kind != .archive_member_extract and
+            barrier.kind != .archive_create)
             return error.InvalidOperationKind;
         if (job.archive_publication_closed)
             return error.ArchivePublicationAlreadyClosed;

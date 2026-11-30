@@ -27,6 +27,9 @@ pub const Archive = struct {
     window_id: io_service.WindowId,
     operation_id: io_manager.OperationId,
     purpose: io_service.ArchivePurpose,
+    /// Present for ZIP creation: the staged temporary filename is published
+    /// under this user-requested name.
+    final_name: ?[]u8 = null,
     /// The worker's token, once the extraction waits at the barrier.
     token: ?io_manager.WorkToken = null,
     /// A scan task is out (extract only).
@@ -44,10 +47,97 @@ pub const Handoff = struct {
 };
 
 pub fn deinitArchives(self: *Coordinator) void {
+    var archives = self.archives.valueIterator();
+    while (archives.next()) |entry| {
+        if (entry.final_name) |name| self.allocator.free(name);
+    }
     self.archives.deinit(self.allocator);
     var handoffs = self.handoffs.valueIterator();
     while (handoffs.next()) |entry| self.allocator.free(entry.staging);
     self.handoffs.deinit(self.allocator);
+}
+
+/// Creates the Manager job for ZIP creation. The worker produces a private
+/// archive; publication is registered later through the ordinary copy path.
+pub fn submitArchiveCreate(
+    self: *Coordinator,
+    routed: *io_service.RoutedCommand,
+    record_value: io_service.JobRecord,
+) void {
+    var record = record_value;
+    const request = &routed.command.payload.?.data.archive_create;
+    record.kind = .extract;
+    record.source_count = @intCast(@min(
+        request.sources.len,
+        std.math.maxInt(u32),
+    ));
+    record.setLabel(request.final_name);
+    record.setDestination(request.destination);
+
+    const manager = &self.runtime.manager;
+    const job_id = manager.createJob(routed.window_id) catch |err|
+        return self.failSubmit(&record, err);
+    record.id = job_id;
+
+    const operation_id = manager.addArchiveCreateOperation(job_id, .{
+        .destination = request.destination,
+        .final_name = request.final_name,
+        .sources = @ptrCast(request.sources),
+        .compression = request.compression,
+    }) catch |err| {
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+
+    manager.setDestinationDirectory(job_id, request.destination) catch |err| {
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+    manager.setDeferredSync(job_id) catch |err| {
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+
+    const final_name = self.allocator.dupe(u8, request.final_name) catch |err| {
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+    self.archives.ensureUnusedCapacity(self.allocator, 1) catch |err| {
+        self.allocator.free(final_name);
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+    self.published.ensureUnusedCapacity(self.allocator, 1) catch |err| {
+        self.allocator.free(final_name);
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+    manager.queueJob(job_id) catch |err| {
+        self.allocator.free(final_name);
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+
+    record.state = .queued;
+    self.service.createJobRecord(record, true) catch |err| {
+        std.log.err(
+            "Files job record for archive creation job {d} failed: {s}",
+            .{ job_id, @errorName(err) },
+        );
+        self.runtime.cancelJob(job_id) catch {};
+    };
+    self.published.putAssumeCapacity(job_id, .{ .record = record });
+    self.published.getPtr(job_id).?.setPaths(
+        self.allocator,
+        request.sources[0],
+        request.destination,
+    );
+    self.archives.putAssumeCapacity(job_id, .{
+        .window_id = routed.window_id,
+        .operation_id = operation_id,
+        .purpose = .extract,
+        .final_name = final_name,
+    });
 }
 
 /// Creates the Manager job for an archive submit and queues it. Accept is
@@ -188,7 +278,10 @@ pub fn pumpArchives(self: *Coordinator) bool {
             ended_count += 1;
         }
     }
-    for (ended[0..ended_count]) |job_id| _ = self.archives.remove(job_id);
+    for (ended[0..ended_count]) |job_id| {
+        const removed = self.archives.fetchRemove(job_id) orelse continue;
+        if (removed.value.final_name) |name| self.allocator.free(name);
+    }
     return changed or ended_count > 0;
 }
 
@@ -206,13 +299,18 @@ pub fn finishScan(self: *Coordinator, token: io_manager.WorkToken, result: *anye
     };
     const executor = if (self.runtime.operation_executor) |*value| value else return failPublication(self, archive);
     const staging_path = executor.archiveStagingPath(token) orelse return failPublication(self, archive);
+    if (archive.final_name != null and scan.records.items.len != 1)
+        return failPublication(self, archive);
+
     for (scan.records.items) |record| {
         if (record.entry_error or record.kind == .other) return failPublication(self, archive);
+        if (archive.final_name != null and record.kind != .regular_file)
+            return failPublication(self, archive);
         const source_path = std.fs.path.join(self.allocator, &.{ staging_path, record.name }) catch
             return failPublication(self, archive);
         defer self.allocator.free(source_path);
         _ = manager.addArchivePublicationRoot(token, .{
-            .name = record.name,
+            .name = archive.final_name orelse record.name,
             .source_path = source_path,
             .kind = record.kind,
             .metadata = record.metadata,

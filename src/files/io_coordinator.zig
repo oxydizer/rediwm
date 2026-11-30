@@ -96,7 +96,7 @@ fn recordState(state: io_manager.JobState) io_service.JobState {
         for (a.field_names, b.field_names[0..a.field_names.len], a.field_values, b.field_values[0..a.field_values.len]) |x, y, xv, yv|
             std.debug.assert(std.mem.eql(u8, x, y) and xv == yv);
     }
-    return @enumFromInt(@intFromEnum(state));
+    return @fromBackingInt(@intCast(@backingInt(state)));
 }
 
 const codes = @import("io_coordinator_codes.zig");
@@ -295,6 +295,7 @@ pub const Coordinator = struct {
     const watchStalls = stalls_mod.watchStalls;
     const handleRequest = coordinator_requests.handleRequest;
     const submitArchive = archives.submitArchive;
+    const submitArchiveCreate = archives.submitArchiveCreate;
     const pumpArchives = archives.pumpArchives;
     pub const finishScan = archives.finishScan;
     pub const takeHandoff = archives.takeHandoff;
