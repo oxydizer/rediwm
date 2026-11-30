@@ -162,7 +162,8 @@ pub fn restyle(widget: *Widget) void {
     switch (widget.kind) {
         .slider => |*data| data.style = .settings,
         .toggle => |*data| data.style = .settings,
-        .text => |*t| {
+        // Warnings keep their colour.
+        .text => |*t| if (!std.meta.eql(t.color, pal.danger)) {
             const is_bright = t.weight >= 600 or (t.color[0] >= 0.75 and t.color[1] >= 0.75 and t.color[2] >= 0.75);
             t.color = if (is_bright) pal.fg else pal.dim;
         },
