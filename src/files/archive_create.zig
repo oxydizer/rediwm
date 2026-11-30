@@ -9,6 +9,7 @@ const a = @import("c_archive");
 const archive = @import("archive.zig");
 
 const Allocator = std.mem.Allocator;
+const max_depth = 128;
 
 pub const Compression = enum {
     store,
@@ -54,6 +55,43 @@ fn sameIdentity(left: c.struct_stat, right: c.struct_stat) bool {
         (left.st_mode & c.S_IFMT) == (right.st_mode & c.S_IFMT);
 }
 
+fn sameVersion(left: c.struct_stat, right: c.struct_stat) bool {
+    return sameIdentity(left, right) and
+        left.st_size == right.st_size and
+        left.st_mtim.tv_sec == right.st_mtim.tv_sec and
+        left.st_ctim.tv_sec == right.st_ctim.tv_sec and
+        left.st_mtim.tv_nsec == right.st_mtim.tv_nsec and
+        left.st_ctim.tv_nsec == right.st_ctim.tv_nsec;
+}
+
+fn directoryContains(
+    allocator: Allocator,
+    directory_fd: c_int,
+    destination: c.struct_stat,
+    cancel: *const archive.Cancel,
+    depth: usize,
+) !bool {
+    if (depth >= max_depth) return error.ArchiveTooDeep;
+    try check(cancel);
+
+    var current: c.struct_stat = undefined;
+    if (c.fstat(directory_fd, &current) != 0) return error.StatFailed;
+    if (sameIdentity(current, destination)) return true;
+
+    const parent_fd = c.openat(
+        directory_fd,
+        "..",
+        c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC,
+    );
+    if (parent_fd < 0) return error.OpenDirectoryFailed;
+    defer _ = c.close(parent_fd);
+
+    var parent: c.struct_stat = undefined;
+    if (c.fstat(parent_fd, &parent) != 0) return error.StatFailed;
+    if (sameIdentity(current, parent)) return false;
+    return directoryContains(allocator, parent_fd, destination, cancel, depth + 1);
+}
+
 fn writeData(
     writer: *a.struct_archive,
     fd: c_int,
@@ -94,11 +132,9 @@ fn writeData(
 
     var final: c.struct_stat = undefined;
     if (c.fstat(fd, &final) != 0) return error.StatFailed;
-    if (!sameIdentity(initial, final) or
+    if (!sameVersion(initial, final) or
         initial.st_size < 0 or
-        total != @as(u64, @intCast(initial.st_size)) or
-        initial.st_mtime != final.st_mtime or
-        initial.st_ctime != final.st_ctime)
+        total != @as(u64, @intCast(initial.st_size)))
     {
         return error.SourceChanged;
     }
@@ -112,8 +148,10 @@ fn writeNode(
     member: []const u8,
     cancel: *const archive.Cancel,
     progress: ?*Progress,
+    depth: usize,
 ) !void {
     try check(cancel);
+    if (depth >= max_depth) return error.ArchiveTooDeep;
     try validateName(name);
     if (member.len > 4095) return error.InvalidArchiveMemberName;
 
@@ -144,12 +182,14 @@ fn writeNode(
         );
         if (source_fd < 0) return error.OpenSourceFailed;
     }
-    defer if (source_fd >= 0) _ = c.close(source_fd);
+    defer {
+        if (source_fd >= 0) _ = c.close(source_fd);
+    }
 
     if (source_fd >= 0) {
         var opened: c.struct_stat = undefined;
         if (c.fstat(source_fd, &opened) != 0) return error.StatFailed;
-        if (!sameIdentity(stat, opened)) return error.SourceChanged;
+        if (!sameVersion(stat, opened)) return error.SourceChanged;
         stat = opened;
     }
 
@@ -159,7 +199,7 @@ fn writeNode(
     a.archive_entry_set_pathname(entry, member_z);
     a.archive_entry_set_filetype(entry, kind);
     a.archive_entry_set_perm(entry, stat.st_mode & 0o7777);
-    a.archive_entry_set_mtime(entry, stat.st_mtime, 0);
+    a.archive_entry_set_mtime(entry, stat.st_mtim.tv_sec, stat.st_mtim.tv_nsec);
     a.archive_entry_set_size(entry, if (kind == c.S_IFREG)
         stat.st_size
     else
@@ -183,7 +223,7 @@ fn writeNode(
         var current: c.struct_stat = undefined;
         if (c.fstatat(parent_fd, name_z, &current, c.AT_SYMLINK_NOFOLLOW) != 0)
             return error.StatFailed;
-        if (!sameIdentity(stat, current)) return error.SourceChanged;
+        if (!sameVersion(stat, current)) return error.SourceChanged;
 
         a.archive_entry_set_symlink(entry, target_z);
         if (a.archive_write_header(writer, entry) != a.ARCHIVE_OK)
@@ -242,6 +282,7 @@ fn writeNode(
             child_member,
             cancel,
             progress,
+            depth + 1,
         );
     }
 }
@@ -276,15 +317,65 @@ pub fn createTemporary(
         std.mem.indexOfScalar(u8, destination_parent, 0) != null)
         return error.InvalidArchiveInput;
 
+    var names: std.StringHashMapUnmanaged(void) = .empty;
+    defer names.deinit(allocator);
     for (sources) |source| {
         if (!std.fs.path.isAbsolute(source) or
             std.mem.indexOfScalar(u8, source, 0) != null)
             return error.InvalidArchiveInput;
-        try validateName(std.fs.path.basename(source));
+        const name = std.fs.path.basename(source);
+        try validateName(name);
+        const slot = try names.getOrPut(allocator, name);
+        if (slot.found_existing) return error.DuplicateArchiveMember;
+        slot.value_ptr.* = {};
         if (destinationInsideSource(source, destination_parent))
             return error.ArchiveDestinationInsideSource;
     }
     try check(cancel);
+
+    const destination_z = try allocator.dupeSentinel(
+        u8,
+        destination_parent,
+        0,
+    );
+    defer allocator.free(destination_z);
+    const destination_fd = c.open(
+        destination_z,
+        c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC,
+    );
+    if (destination_fd < 0) return error.OpenDestinationFailed;
+    defer _ = c.close(destination_fd);
+    var destination_stat: c.struct_stat = undefined;
+    if (c.fstat(destination_fd, &destination_stat) != 0)
+        return error.StatFailed;
+
+    // Check actual directory identities, not only lexical path prefixes.
+    // This also catches alternative spellings reached through symlinks.
+    for (sources) |source| {
+        const source_z = try allocator.dupeSentinel(u8, source, 0);
+        defer allocator.free(source_z);
+        var stat: c.struct_stat = undefined;
+        if (c.lstat(source_z, &stat) != 0) return error.StatFailed;
+        if ((stat.st_mode & c.S_IFMT) != c.S_IFDIR) continue;
+        const source_fd = c.open(
+            source_z,
+            c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC,
+        );
+        if (source_fd < 0) return error.OpenSourceFailed;
+        defer _ = c.close(source_fd);
+        if (try directoryContains(
+            allocator,
+            destination_fd,
+            blk: {
+                var source_stat: c.struct_stat = undefined;
+                if (c.fstat(source_fd, &source_stat) != 0)
+                    return error.StatFailed;
+                break :blk source_stat;
+            },
+            cancel,
+            0,
+        )) return error.ArchiveDestinationInsideSource;
+    }
 
     const temp = try std.fmt.allocPrintSentinel(
         allocator,
@@ -296,9 +387,8 @@ pub fn createTemporary(
 
     const fd = c.mkstemp(temp);
     if (fd < 0) return error.WriteFailed;
-    var fd_open = true;
     errdefer _ = c.unlink(temp);
-    defer if (fd_open) _ = c.close(fd);
+    defer _ = c.close(fd);
 
     const writer = a.archive_write_new() orelse return error.OutOfMemory;
     defer _ = a.archive_write_free(writer);
@@ -309,11 +399,12 @@ pub fn createTemporary(
             "zip",
             "compression-level",
             compression.level(),
-        ) != a.ARCHIVE_OK or
-        a.archive_write_open_fd(writer, fd) != a.ARCHIVE_OK)
+        ) != a.ARCHIVE_OK)
     {
         return error.WriteFailed;
     }
+    if (a.archive_write_open_fd(writer, fd) != a.ARCHIVE_OK)
+        return error.WriteFailed;
 
     for (sources) |source| {
         try check(cancel);
@@ -338,20 +429,16 @@ pub fn createTemporary(
             name,
             cancel,
             progress,
+            0,
         );
     }
 
     try check(cancel);
     if (a.archive_write_close(writer) != a.ARCHIVE_OK)
         return error.WriteFailed;
-    if (c.fsync(fd) != 0) return error.WriteFailed;
 
-    const completed = try allocator.dupe(u8, temp);
-    if (c.close(fd) != 0) {
-        fd_open = false;
-        allocator.free(completed);
-        return error.WriteFailed;
-    }
-    fd_open = false;
-    return completed;
+    if (c.fsync(fd) != 0) return error.WriteFailed;
+    try check(cancel);
+
+    return allocator.dupe(u8, temp);
 }

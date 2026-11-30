@@ -1,0 +1,279 @@
+//! Focused ZIP creation tests.
+const std = @import("std");
+const c = @import("c.zig").api;
+const a = @import("c_archive");
+const archive = @import("archive.zig");
+const create = @import("archive_create.zig");
+const ops = @import("ops.zig");
+const files_tests = @import("../files_tests.zig");
+
+const allocator = std.testing.allocator;
+
+fn path(parent: []const u8, name: []const u8) ![]u8 {
+    return std.fs.path.join(allocator, &.{ parent, name });
+}
+
+fn unlink(pathname: []const u8) void {
+    const z = allocator.dupeSentinel(u8, pathname, 0) catch return;
+    defer allocator.free(z);
+    _ = c.unlink(z);
+}
+
+fn countPrivate(parent: []const u8) !usize {
+    const z = try allocator.dupeSentinel(u8, parent, 0);
+    defer allocator.free(z);
+    const dir = c.opendir(z) orelse return error.OpenDirectoryFailed;
+    defer _ = c.closedir(dir);
+    var count: usize = 0;
+    while (true) {
+        std.c._errno().* = 0;
+        const item = c.readdir(dir) orelse {
+            if (std.c._errno().* != 0) return error.ReadDirectoryFailed;
+            break;
+        };
+        const name = std.mem.span(
+            @as([*:0]const u8, @ptrCast(&item.*.d_name)),
+        );
+        if (std.mem.startsWith(u8, name, ".rediwm-create-")) count += 1;
+    }
+    return count;
+}
+
+fn verifyMembers(
+    filename: []const u8,
+    expected: []const []const u8,
+) !void {
+    const reader = a.archive_read_new() orelse return error.OutOfMemory;
+    defer _ = a.archive_read_free(reader);
+    try std.testing.expectEqual(
+        @as(c_int, a.ARCHIVE_OK),
+        a.archive_read_support_format_zip(reader),
+    );
+    try std.testing.expectEqual(
+        @as(c_int, a.ARCHIVE_OK),
+        a.archive_read_support_filter_none(reader),
+    );
+    const z = try allocator.dupeSentinel(u8, filename, 0);
+    defer allocator.free(z);
+    try std.testing.expectEqual(
+        @as(c_int, a.ARCHIVE_OK),
+        a.archive_read_open_filename(reader, z, 65536),
+    );
+
+    var found: std.StringHashMapUnmanaged(void) = .empty;
+    defer {
+        var keys = found.keyIterator();
+        while (keys.next()) |key| allocator.free(key.*);
+        found.deinit(allocator);
+    }
+    while (true) {
+        var entry: ?*a.struct_archive_entry = null;
+        const result = a.archive_read_next_header(reader, &entry);
+        if (result == a.ARCHIVE_EOF) break;
+        try std.testing.expectEqual(@as(c_int, a.ARCHIVE_OK), result);
+        const name = std.mem.span(a.archive_entry_pathname(entry).?);
+        try std.testing.expect(!found.contains(name));
+        const owned_name = try allocator.dupe(u8, name);
+        found.put(allocator, owned_name, {}) catch |err| {
+            allocator.free(owned_name);
+            return err;
+        };
+        try std.testing.expectEqual(
+            @as(c_int, a.ARCHIVE_OK),
+            a.archive_read_data_skip(reader),
+        );
+    }
+    try std.testing.expectEqual(expected.len, found.count());
+    for (expected) |name| {
+        if (!found.contains(name)) {
+            std.debug.print("Missing ZIP member: {s}\n", .{name});
+            var keys = found.keyIterator();
+            while (keys.next()) |key| {
+                std.debug.print("Actual ZIP member: {s}\n", .{key.*});
+            }
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
+test "ZIP creation preserves paths, empty directories and file contents" {
+    var buf: [256]u8 = undefined;
+    const root = try files_tests.makeTestDir(&buf);
+    defer ops.deleteRecursive(allocator, root) catch {};
+    try ops.createFolder(allocator, root, "folder");
+    const folder = try path(root, "folder");
+    defer allocator.free(folder);
+    try ops.createFolder(allocator, folder, "empty");
+    try ops.createFolder(allocator, folder, "nested");
+    const nested = try path(folder, "nested");
+    defer allocator.free(nested);
+
+    const nested_file = try path(nested, "Café.txt");
+    defer allocator.free(nested_file);
+    try files_tests.writeTestFile(nested_file, "Hello from ZIP");
+    const root_file = try path(root, "notes.txt");
+    defer allocator.free(root_file);
+    try files_tests.writeTestFile(root_file, "notes");
+
+    var cancel: archive.Cancel = .init(false);
+    var progress: create.Progress = .{};
+    for ([_]create.Compression{ .store, .fast, .normal, .best }) |level| {
+        const filename = try create.createTemporary(
+            allocator,
+            root,
+            &.{ folder, root_file },
+            level,
+            &cancel,
+            &progress,
+        );
+        defer {
+            unlink(filename);
+            allocator.free(filename);
+        }
+        try verifyMembers(filename, &.{
+            "folder/",
+            "folder/empty/",
+            "folder/nested/",
+            "folder/nested/Café.txt",
+            "notes.txt",
+        });
+
+        const stage = try archive.temporary(allocator, root);
+        defer {
+            ops.deleteRecursive(allocator, stage) catch {};
+            allocator.free(stage);
+        }
+        try archive.extract(allocator, filename, stage, null, &cancel);
+        const restored = try path(stage, "folder/nested/Café.txt");
+        defer allocator.free(restored);
+        var content: [64]u8 = undefined;
+        try std.testing.expectEqualStrings(
+            "Hello from ZIP",
+            try files_tests.readTestFile(restored, &content),
+        );
+    }
+    try std.testing.expectEqual(
+        @as(u64, 5 * 4),
+        progress.entries_completed.load(.acquire),
+    );
+    try std.testing.expectEqual(
+        @as(u64, ("Hello from ZIP".len + "notes".len) * 4),
+        progress.bytes_processed.load(.acquire),
+    );
+}
+
+test "ZIP stores symbolic links without following their targets" {
+    var buf: [256]u8 = undefined;
+    const root = try files_tests.makeTestDir(&buf);
+    defer ops.deleteRecursive(allocator, root) catch {};
+
+    const target = try path(root, "target.txt");
+    defer allocator.free(target);
+    try files_tests.writeTestFile(target, "target");
+    const link = try path(root, "link.txt");
+    defer allocator.free(link);
+    const link_z = try allocator.dupeSentinel(u8, link, 0);
+    defer allocator.free(link_z);
+    try std.testing.expectEqual(@as(c_int, 0), c.symlink("target.txt", link_z));
+
+    var cancel: archive.Cancel = .init(false);
+    const filename = try create.createTemporary(
+        allocator,
+        root,
+        &.{link},
+        .normal,
+        &cancel,
+        null,
+    );
+    defer {
+        unlink(filename);
+        allocator.free(filename);
+    }
+    try verifyMembers(filename, &.{"link.txt"});
+    const index = try archive.Index.read(allocator, filename, &cancel);
+    defer {
+        var owned = index;
+        owned.deinit();
+    }
+    try std.testing.expectEqual(@as(usize, 1), index.entries.len);
+    try std.testing.expect(index.entries[0].link);
+}
+
+test "ZIP rejects duplicate roots and a destination inside selected folder" {
+    var buf: [256]u8 = undefined;
+    const root = try files_tests.makeTestDir(&buf);
+    defer ops.deleteRecursive(allocator, root) catch {};
+    try ops.createFolder(allocator, root, "one");
+    try ops.createFolder(allocator, root, "output");
+    const one = try path(root, "one");
+    defer allocator.free(one);
+    const output = try path(root, "output");
+    defer allocator.free(output);
+    const note = try path(root, "note.txt");
+    defer allocator.free(note);
+    try files_tests.writeTestFile(note, "hello");
+
+    var cancel: archive.Cancel = .init(false);
+    try std.testing.expectError(
+        error.DuplicateArchiveMember,
+        create.createTemporary(
+            allocator,
+            output,
+            &.{ note, note },
+            .normal,
+            &cancel,
+            null,
+        ),
+    );
+    try std.testing.expectError(
+        error.ArchiveDestinationInsideSource,
+        create.createTemporary(
+            allocator,
+            output,
+            &.{root},
+            .normal,
+            &cancel,
+            null,
+        ),
+    );
+    try std.testing.expectEqual(@as(usize, 0), try countPrivate(output));
+}
+
+test "ZIP cancellation and missing sources leave no temporary archive" {
+    var buf: [256]u8 = undefined;
+    const root = try files_tests.makeTestDir(&buf);
+    defer ops.deleteRecursive(allocator, root) catch {};
+    const note = try path(root, "note.txt");
+    defer allocator.free(note);
+    try files_tests.writeTestFile(note, "hello");
+    const missing = try path(root, "missing.txt");
+    defer allocator.free(missing);
+
+    var cancel: archive.Cancel = .init(true);
+    try std.testing.expectError(
+        error.Cancelled,
+        create.createTemporary(
+            allocator,
+            root,
+            &.{note},
+            .normal,
+            &cancel,
+            null,
+        ),
+    );
+    try std.testing.expectEqual(@as(usize, 0), try countPrivate(root));
+
+    cancel.store(false, .release);
+    try std.testing.expectError(
+        error.StatFailed,
+        create.createTemporary(
+            allocator,
+            root,
+            &.{missing},
+            .normal,
+            &cancel,
+            null,
+        ),
+    );
+    try std.testing.expectEqual(@as(usize, 0), try countPrivate(root));
+}
