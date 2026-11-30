@@ -100,6 +100,7 @@ pub const Worker = struct {
     application_pending: ?[]u8 = null,
     application_busy: bool = false,
     application_notice: ?appimage.Notice = null,
+    history_notice: ?HistoryNotice = null,
     /// Signalled after each request so the worker sleeps between them
     /// instead of polling on an 80 ms clock.
     wake: c_int = -1,
@@ -110,6 +111,11 @@ pub const Worker = struct {
     const HistoryAction = union(enum) {
         forget: []u8,
         clear,
+    };
+
+    pub const HistoryNotice = struct {
+        failed: bool,
+        clear: bool,
     };
 
     pub fn init(allocator: Allocator, io: std.Io, environ: std.process.Environ, initial_dir: []const u8) !*Worker {
@@ -242,6 +248,26 @@ pub const Worker = struct {
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         try self.history_actions.append(self.allocator, .clear);
         self.signal();
+    }
+
+    pub fn takeHistoryNotice(self: *Worker) ?HistoryNotice {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const notice = self.history_notice;
+        self.history_notice = null;
+        return notice;
+    }
+
+    fn finishHistory(self: *Worker, action: HistoryAction, failed: bool) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        self.history_notice = .{ .failed = failed, .clear = action == .clear };
+        if (!failed) {
+            self.request_id += 1;
+            self.rescan_requested.store(true, .release);
+        }
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        if (!failed) self.signal();
+        notify(self.wake_main);
     }
 
     pub fn addApplication(self: *Worker, path: []const u8) !void {
@@ -474,10 +500,11 @@ pub const Worker = struct {
         opened_storage.deinit(self.allocator);
         for (history_actions.items) |action| {
             if (!self.stop.load(.acquire)) {
-                switch (action) {
-                    .forget => |p| recent.forgetPath(self.allocator, self.io, self.environ, p) catch {},
-                    .clear => recent.clear(self.allocator, self.io, self.environ) catch {},
-                }
+                const result = switch (action) {
+                    .forget => |p| recent.forgetPath(self.allocator, self.io, self.environ, p),
+                    .clear => recent.clear(self.allocator, self.io, self.environ),
+                };
+                self.finishHistory(action, if (result) |_| false else |_| true);
             }
             switch (action) {
                 .forget => |p| self.allocator.free(p),

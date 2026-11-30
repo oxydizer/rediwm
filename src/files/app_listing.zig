@@ -227,6 +227,17 @@ pub fn sync(self: *App) void {
     defer self.syncVisibleFolderSizes();
 
     if (self.worker.takeApplicationNotice()) |notice| self.setStatusNotice(notice.message, notice.failed);
+    if (self.worker.takeHistoryNotice()) |notice| {
+        if (notice.failed) {
+            self.setStatusNotice(
+                if (notice.clear) tr("Could not clear recent history") else tr("Could not remove recent entry"),
+                true,
+            );
+        } else if (self.isRecent()) {
+            self.beginLoading();
+            self.active_request_id = self.worker.refresh();
+        }
+    }
     if (self.worker.takeThemeNotice()) |notice| {
         defer self.worker.allocator.free(notice);
         self.setStatusNotice(notice, false);
@@ -487,45 +498,45 @@ pub fn rebuildView(self: *App) void {
         } else if (self.transfer_browse_root == null) {
             const snap = snap_opt.?;
             for (if (self.changedOnly()) snap.changed else snap.items) |it| {
-            if (!self.matches(it)) continue;
-            const previous = if (selected_paths.get(it.path)) |item| prev: {
-                break :prev if (std.meta.eql(item.entry_key, it.entry_key)) item else null;
-            } else null;
-            const selected = if (previous) |item| item.selected else false;
-            var bytes = it.bytes;
-            if (it.is_dir and !it.is_symlink) {
-                // Folders sort by what is known of their size, unknown last.
-                bytes = -1;
-                if (self.size_service orelse @import("app_folder_size.zig").sharedService()) |svc| {
-                    const info = svc.lookupIdentity(null, it.path, it.directory_key);
-                    if (info.known()) bytes = info.bytes;
+                if (!self.matches(it)) continue;
+                const previous = if (selected_paths.get(it.path)) |item| prev: {
+                    break :prev if (std.meta.eql(item.entry_key, it.entry_key)) item else null;
+                } else null;
+                const selected = if (previous) |item| item.selected else false;
+                var bytes = it.bytes;
+                if (it.is_dir and !it.is_symlink) {
+                    // Folders sort by what is known of their size, unknown last.
+                    bytes = -1;
+                    if (self.size_service orelse @import("app_folder_size.zig").sharedService()) |svc| {
+                        const info = svc.lookupIdentity(null, it.path, it.directory_key);
+                        if (info.known()) bytes = info.bytes;
+                    }
                 }
-            }
-            self.items.append(self.allocator, .{
-                .name = mem.dupe(u8, it.name) catch continue,
-                .label = mem.dupe(u8, if (self.changedOnly() and self.full_paths) it.label else "") catch continue,
-                .sort_key = if (if (self.changedOnly() and self.full_paths and it.label.len > 0) it.label_key else it.name_key) |key| mem.dupe(u8, key) catch continue else null,
-                .path = mem.dupe(u8, it.path) catch continue,
-                .is_dir = it.is_dir,
-                .is_symlink = it.is_symlink,
-                .is_broken = it.is_broken,
-                .entry_key = it.entry_key,
-                .directory_key = it.directory_key,
-                .git_status = it.git_status,
-                .git_lines = it.git_lines,
-                .missing = it.missing,
-                .bytes = bytes,
-                .mtime = it.mtime,
-                .opened = it.opened,
-                .mode = it.mode,
-                .owner_uid = it.owner_uid,
-                .permissions_text = std.fmt.allocPrint(mem, "{s} ({s})", .{ formatPermissions(it.mode), it.owner }) catch continue,
-                .icon_name = mem.dupe(u8, it.icon_name) catch continue,
-                .icon_candidates = @import("associations.zig").dupeCandidates(mem, it.icon_candidates) catch continue,
-                .selected = selected,
-                .selection_fill = if (previous) |item| item.selection_fill else .{},
-                .selection_border = if (previous) |item| item.selection_border else .{},
-            }) catch continue;
+                self.items.append(self.allocator, .{
+                    .name = mem.dupe(u8, it.name) catch continue,
+                    .label = mem.dupe(u8, if (self.changedOnly() and self.full_paths) it.label else "") catch continue,
+                    .sort_key = if (if (self.changedOnly() and self.full_paths and it.label.len > 0) it.label_key else it.name_key) |key| mem.dupe(u8, key) catch continue else null,
+                    .path = mem.dupe(u8, it.path) catch continue,
+                    .is_dir = it.is_dir,
+                    .is_symlink = it.is_symlink,
+                    .is_broken = it.is_broken,
+                    .entry_key = it.entry_key,
+                    .directory_key = it.directory_key,
+                    .git_status = it.git_status,
+                    .git_lines = it.git_lines,
+                    .missing = it.missing,
+                    .bytes = bytes,
+                    .mtime = it.mtime,
+                    .opened = it.opened,
+                    .mode = it.mode,
+                    .owner_uid = it.owner_uid,
+                    .permissions_text = std.fmt.allocPrint(mem, "{s} ({s})", .{ formatPermissions(it.mode), it.owner }) catch continue,
+                    .icon_name = mem.dupe(u8, it.icon_name) catch continue,
+                    .icon_candidates = @import("associations.zig").dupeCandidates(mem, it.icon_candidates) catch continue,
+                    .selected = selected,
+                    .selection_fill = if (previous) |item| item.selection_fill else .{},
+                    .selection_border = if (previous) |item| item.selection_border else .{},
+                }) catch continue;
             }
             self.appendTorrentRows(mem, &selected_paths);
         }

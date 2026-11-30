@@ -677,3 +677,52 @@ test "File context actions distinguish files, folders and symlinks" {
     try std.testing.expect(app.dialog == null);
     try std.testing.expect(!app.executePaste(.copy, &.{"/tmp/a"}));
 }
+
+test "Recent offers targeted removal only for a single selected entry" {
+    var app = try testApp();
+    defer app.deinit();
+    try testItems(&app, 2);
+    try app.history.navigate(recent.location);
+    app.items.items[0].path = "/tmp/recent-a.txt";
+    app.items.items[1].path = "/tmp/recent-b.txt";
+    app.items.items[0].selected = true;
+    app.menu = .file;
+
+    try std.testing.expect(std.mem.indexOfScalar(
+        FileAction,
+        app.fileActions(),
+        .remove_from_history,
+    ) != null);
+    try std.testing.expectEqualStrings(
+        "Remove from History",
+        app.menuLabels()[app.menuLabels().len - 2],
+    );
+
+    app.items.items[1].selected = true;
+    try std.testing.expect(std.mem.indexOfScalar(
+        FileAction,
+        app.fileActions(),
+        .remove_from_history,
+    ) == null);
+
+    app.items.items[1].selected = false;
+    try app.history.navigate("/tmp");
+    try std.testing.expect(std.mem.indexOfScalar(
+        FileAction,
+        app.fileActions(),
+        .remove_from_history,
+    ) == null);
+}
+
+test "Recent sidebar clear action is available outside Recent" {
+    var app = try testApp();
+    defer app.deinit();
+    app.menu_place = 2;
+    app.menu = .sidebar;
+    try std.testing.expectEqualSlices(
+        app_model.PlaceAction,
+        &.{ .open, .open_window, .clear_history },
+        app.placeActions(),
+    );
+    try std.testing.expect(app.menuSeparatorBefore(2));
+}
