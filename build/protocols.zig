@@ -101,14 +101,16 @@ pub fn addCaptureSdr(b: *std.Build, target: *std.Build.Module) void {
     target.addCSourceFile(.{ .file = b.path("src/capture_sdr.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }
 
-/// C bindings for the surface state and glass adapter in background_effect.c.
-pub fn addBackgroundEffect(b: *std.Build, target: *std.Build.Module) void {
+/// An XML file of the installed wayland-protocols, e.g. "staging/fifo/fifo-v1.xml".
+pub fn systemProtocol(b: *std.Build, path: []const u8) std.Build.LazyPath {
     const pkg_config = b.graph.environ_map.get("PKG_CONFIG") orelse "pkg-config";
     const dir = b.run(&.{ pkg_config, "--variable=pkgdatadir", "wayland-protocols" });
-    const xml: std.Build.LazyPath = .{ .cwd_relative = b.pathJoin(&.{
-        std.mem.trim(u8, dir, &std.ascii.whitespace),
-        "staging/ext-background-effect/ext-background-effect-v1.xml",
-    }) };
+    return .{ .cwd_relative = b.pathJoin(&.{ std.mem.trim(u8, dir, &std.ascii.whitespace), path }) };
+}
+
+/// C bindings for the surface state and glass adapter in background_effect.c.
+pub fn addBackgroundEffect(b: *std.Build, target: *std.Build.Module) void {
+    const xml = systemProtocol(b, "staging/ext-background-effect/ext-background-effect-v1.xml");
     const header = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
     header.addFileArg(xml);
     target.addIncludePath(header.addOutputFileArg("ext-background-effect-v1-protocol.h").dirname());
