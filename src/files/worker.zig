@@ -263,7 +263,10 @@ pub const Worker = struct {
 
     fn finishHistory(self: *Worker, action: HistoryAction, failed: bool) void {
         _ = c.pthread_mutex_lock(&self.mutex);
-        self.history_notice = .{ .failed = failed, .clear = action == .clear };
+        // Preserve a pending error instead of replacing it with a later
+        // successful completion before the UI consumes the notice.
+        if (self.history_notice == null or failed or !self.history_notice.?.failed)
+            self.history_notice = .{ .failed = failed, .clear = action == .clear };
         if (!failed) {
             self.request_id += 1;
             self.rescan_requested.store(true, .release);

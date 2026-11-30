@@ -4,6 +4,14 @@ const clipboard = @import("clipboard.zig");
 const mime_db = @import("../mime_db.zig");
 const Allocator = std.mem.Allocator;
 
+// Serialize XBEL read-modify-write transactions across workers in this
+// process. Atomic file replacement alone cannot prevent lost updates.
+var mutation_mutex: std.Io.Mutex = .init;
+
+// All Files windows share the same XBEL file. Serialize their read-modify-
+// write transactions so two listing workers cannot overwrite each other.
+// External applications do not participate in this process-local lock.
+
 pub const location = "recent:///";
 pub fn isLocation(value: []const u8) bool {
     return std.mem.eql(u8, value, location);
@@ -88,6 +96,8 @@ pub fn record(a: Allocator, io: std.Io, env: std.process.Environ, opened: []cons
 /// `record` on behalf of another application (the name and command GLib stores).
 pub fn recordBy(a: Allocator, io: std.Io, env: std.process.Environ, opened: []const u8, app_name: [:0]const u8, exec: [:0]const u8) !void {
     if (!std.fs.path.isAbsolute(opened)) return;
+    try mutation_mutex.lock(io);
+    defer mutation_mutex.unlock(io);
     const filename = try path(a, env);
     defer a.free(filename);
     const bookmark = try load(a, io, filename);
@@ -158,6 +168,8 @@ const ForgetMatch = union(enum) {
 };
 
 fn forgetMatching(a: Allocator, io: std.Io, env: std.process.Environ, matcher: ForgetMatch) !void {
+    try mutation_mutex.lock(io);
+    defer mutation_mutex.unlock(io);
     const filename = try path(a, env);
     defer a.free(filename);
     const bookmark = try load(a, io, filename);
