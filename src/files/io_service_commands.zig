@@ -3,6 +3,7 @@
 const std = @import("std");
 const io_requests = @import("io_requests.zig");
 const io_job_views = @import("io_job_views.zig");
+const archive_create = @import("archive_create.zig");
 
 pub const WindowId = u64;
 pub const JobId = u64;
@@ -117,6 +118,24 @@ pub const ArchiveRequest = struct {
     }
 };
 
+/// A single ZIP output produced from one or more selected filesystem entries.
+/// Paths and final_name are owned by the command until submission finishes.
+/// Publication must use no-replace semantics; never write directly to
+/// destination/final_name from the archive worker.
+pub const ArchiveCreateRequest = struct {
+    destination: []u8,
+    final_name: []u8,
+    sources: [][]u8,
+    compression: archive_create.Compression,
+
+    fn deinit(self: *ArchiveCreateRequest, allocator: std.mem.Allocator) void {
+        allocator.free(self.destination);
+        allocator.free(self.final_name);
+        for (self.sources) |source| allocator.free(source);
+        allocator.free(self.sources);
+    }
+};
+
 pub const DiscoveryRequest = struct {
     root_entry_id: u64,
     root_path: ?[]u8 = null,
@@ -156,6 +175,7 @@ pub const OwnedPayload = struct {
         transfer: TransferRequest,
         deletion: DeletionRequest,
         archive: ArchiveRequest,
+        archive_create: ArchiveCreateRequest,
         request: io_requests.Owned,
         watch: io_job_views.Watch,
         discovery: DiscoveryRequest,
@@ -260,6 +280,72 @@ pub const OwnedPayload = struct {
         return payload;
     }
 
+    pub fn createArchiveCreate(
+        allocator: std.mem.Allocator,
+        destination: []const u8,
+        final_name: []const u8,
+        source_paths: []const []const u8,
+        compression: archive_create.Compression,
+    ) !*OwnedPayload {
+        if (!std.fs.path.isAbsolute(destination) or
+            std.mem.indexOfScalar(u8, destination, 0) != null or
+            source_paths.len == 0)
+            return error.InvalidArchiveInput;
+
+        if (final_name.len < 5 or
+            !std.mem.endsWith(u8, final_name, ".zip") or
+            std.mem.eql(u8, final_name, ".") or
+            std.mem.eql(u8, final_name, "..") or
+            std.mem.indexOfAny(u8, final_name, "/\\\x00:") != null or
+            !std.unicode.utf8ValidateSlice(final_name))
+            return error.InvalidArchiveName;
+
+        var names: std.StringHashMapUnmanaged(void) = .empty;
+        defer names.deinit(allocator);
+        for (source_paths) |source| {
+            if (!std.fs.path.isAbsolute(source) or
+                std.mem.indexOfScalar(u8, source, 0) != null)
+                return error.InvalidArchiveInput;
+
+            const base = std.fs.path.basename(source);
+            if (base.len == 0 or std.mem.eql(u8, base, "/"))
+                return error.InvalidArchiveInput;
+            const slot = try names.getOrPut(allocator, base);
+            if (slot.found_existing) return error.DuplicateArchiveMember;
+            slot.value_ptr.* = {};
+        }
+
+        const payload = try allocator.create(OwnedPayload);
+        errdefer allocator.destroy(payload);
+
+        const owned_destination = try allocator.dupe(u8, destination);
+        errdefer allocator.free(owned_destination);
+        const owned_name = try allocator.dupe(u8, final_name);
+        errdefer allocator.free(owned_name);
+
+        const owned_sources = try allocator.alloc([]u8, source_paths.len);
+        var initialized: usize = 0;
+        errdefer {
+            for (owned_sources[0..initialized]) |source| allocator.free(source);
+            allocator.free(owned_sources);
+        }
+        for (source_paths, 0..) |source, index| {
+            owned_sources[index] = try allocator.dupe(u8, source);
+            initialized += 1;
+        }
+
+        payload.* = .{
+            .allocator = allocator,
+            .data = .{ .archive_create = .{
+                .destination = owned_destination,
+                .final_name = owned_name,
+                .sources = owned_sources,
+                .compression = compression,
+            } },
+        };
+        return payload;
+    }
+
     pub fn createRequest(allocator: std.mem.Allocator, request: io_requests.Request) !*OwnedPayload {
         const payload = try allocator.create(OwnedPayload);
         errdefer allocator.destroy(payload);
@@ -337,6 +423,7 @@ pub const OwnedPayload = struct {
             .transfer => |*request| request.deinit(allocator),
             .deletion => |*request| request.deinit(allocator),
             .archive => |*request| request.deinit(allocator),
+            .archive_create => |*request| request.deinit(allocator),
             .request => |*request| request.deinit(),
             .watch => |w| allocator.free(w.path),
             .discovery => |*request| request.deinit(allocator),
@@ -374,4 +461,3 @@ pub const RoutedCommand = struct {
     window_id: WindowId,
     command: Command,
 };
-
