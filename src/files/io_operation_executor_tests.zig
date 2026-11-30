@@ -1457,6 +1457,143 @@ test "Manager Runtime atomically moves a directory without discovery" {
     try std.testing.expectEqualStrings("atomic directory payload", contents);
 }
 
+test "Manager Runtime falls back after a real cross-device directory rename" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    const allocator = std.testing.allocator;
+    var source_buffer: [256]u8 = undefined;
+    const source_base = try makeTempDir(&source_buffer);
+    defer cleanup(source_base, true);
+
+    if (platform_fs.stat("/dev/shm") == null) return error.SkipZigTest;
+    var destination_buffer: [256]u8 = undefined;
+    const destination_base = try makeTempDirAt(&destination_buffer, "/dev/shm");
+    defer cleanup(destination_base, true);
+
+    const source_base_z = try allocZ(allocator, source_base);
+    defer allocator.free(source_base_z);
+    const destination_base_z = try allocZ(allocator, destination_base);
+    defer allocator.free(destination_base_z);
+    const source_device = platform_fs.stat(source_base_z.ptr) orelse
+        return error.SourceDirectoryStatFailed;
+    const destination_device = platform_fs.stat(destination_base_z.ptr) orelse
+        return error.DestinationDirectoryStatFailed;
+    if (source_device.dev == destination_device.dev) return error.SkipZigTest;
+
+    const source = try join(allocator, source_base, "package");
+    defer allocator.free(source);
+    const nested = try join(allocator, source, "nested");
+    defer allocator.free(nested);
+    const source_file = try join(allocator, nested, "payload.txt");
+    defer allocator.free(source_file);
+    const source_link = try join(allocator, source, "shortcut");
+    defer allocator.free(source_link);
+
+    const destination = try join(allocator, destination_base, "package");
+    defer allocator.free(destination);
+    const destination_nested = try join(allocator, destination, "nested");
+    defer allocator.free(destination_nested);
+    const destination_file = try join(allocator, destination_nested, "payload.txt");
+    defer allocator.free(destination_file);
+    const destination_link = try join(allocator, destination, "shortcut");
+    defer allocator.free(destination_link);
+
+    defer {
+        cleanup(destination_link, false);
+        cleanup(destination_file, false);
+        cleanup(destination_nested, true);
+        cleanup(destination, true);
+        cleanup(source_link, false);
+        cleanup(source_file, false);
+        cleanup(nested, true);
+        cleanup(source, true);
+    }
+
+    try makeDirectory(source);
+    try makeDirectory(nested);
+    try writeFile(source_file, "cross-device directory payload");
+    try makeSymlink("nested/payload.txt", source_link);
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "package",
+        .directory,
+        try metadataForPath(source),
+        null,
+    );
+    try manager.setSourceRootPath(job, source);
+    try manager.setDestinationDirectory(job, destination_base);
+    try manager.setDestinationDeviceId(job, destination_device.dev);
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    var discovery = try io_discovery_executor.Executor.init(
+        allocator,
+        1,
+        2,
+        1,
+    );
+    defer discovery.deinit();
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+
+    // The first worker unit must encounter EXDEV, not scan the directory.
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    try std.testing.expectEqual(
+        io_manager.OperationState.pending,
+        manager.operationState(job, operation).?,
+    );
+    try std.testing.expectEqual(false, manager.discoveryComplete(job).?);
+
+    var iterations: usize = 0;
+    while (!manager.jobState(job).?.isTerminal()) : (iterations += 1) {
+        if (iterations == 150) return error.DirectoryMoveFallbackDidNotComplete;
+
+        const scans = try discovery.dispatchReady(&manager);
+        const operations = try runtime.dispatchReady();
+
+        if (scans > 0) {
+            try waitForDiscovery(&discovery);
+            _ = try discovery.drainCompletions(&manager);
+        }
+        if (operations > 0) {
+            try waitForOne(&runtime);
+            _ = try runtime.drainCompletions();
+        }
+        if (scans == 0 and operations == 0 and
+            manager.jobState(job) == .waiting)
+        {
+            return error.UnexpectedDirectoryMoveConflict;
+        }
+    }
+
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+    try std.testing.expectEqual(true, manager.discoveryComplete(job).?);
+    try std.testing.expectEqual(
+        io_manager.OperationState.completed,
+        manager.operationState(job, operation).?,
+    );
+
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    var source_stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(source_z, &source_stat) != 0);
+
+    const contents = try readFile(allocator, destination_file);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("cross-device directory payload", contents);
+    const target = try readLink(allocator, destination_link);
+    defer allocator.free(target);
+    try std.testing.expectEqualStrings("nested/payload.txt", target);
+}
+
 test "Manager completes atomic directory moves without discovery" {
     var manager = io_manager.Manager.init(std.testing.allocator);
     defer manager.deinit();
