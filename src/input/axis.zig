@@ -37,7 +37,7 @@ pub fn cursorAxis(
     var delta = event.delta;
     var delta_discrete = event.delta_discrete;
     if (event.source == .wheel and delta_discrete != 0) {
-        const debounce = &input.wheel_debounce[@intCast(@intFromEnum(event.orientation))];
+        const debounce = &input.wheel_debounce[@intCast(@backingInt(event.orientation))];
         const notch = debounce.feed(event.time_msec, delta, delta_discrete, input.server.config.input.wheel_debounce_ms) orelse return;
         delta = notch.delta;
         delta_discrete = notch.discrete;
@@ -89,7 +89,7 @@ pub fn processAxis(
     if (input.server.world.overview.active()) {
         // Wheel zooms the preview under the pointer (wheel up enlarges).
         if (orientation == .vertical_scroll) {
-            const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@intFromEnum(source)));
+            const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@backingInt(source)));
             if (steps != 0) input.server.world.overview.zoom(&input.server.world, steps, input.cursor.x, input.cursor.y);
         }
         return;
@@ -110,7 +110,7 @@ pub fn processAxis(
         const strip = scroll_motion.workspaceAt(input.server, input.cursor.x, input.cursor.y);
         const columns = strip != null and (orientation == .horizontal_scroll or input.isShiftHeld());
         if (orientation == .vertical_scroll or columns) {
-            const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@intFromEnum(source)));
+            const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@backingInt(source)));
             if (steps != 0) {
                 if (columns) @import("../scroll_tiling.zig").stepColumns(input.server, strip.?, steps) else input.server.world.workspaces.cycle(input.server, steps > 0);
             }
@@ -153,7 +153,7 @@ pub fn processAxis(
         }
         // Discrete steps still, but World.setZoom / Toplevel.setZoomAnimated
         // retarget a spring so repeated wheel ticks stay continuous.
-        const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@intFromEnum(source)));
+        const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@backingInt(source)));
         if (steps != 0) {
             const index = if (target) |window| window.zoom_index else input.server.world.camera.zoom_index;
             const current: i32 = @intCast(index);
@@ -236,14 +236,16 @@ pub fn processAxis(
                     const steps = input.taskbar_focus_scroll.feed(
                         delta_discrete,
                         delta,
-                        @intCast(@intFromEnum(source)),
+                        @intCast(@backingInt(source)),
                     );
-                    var remaining = steps;
-                    while (remaining > 0) : (remaining -= 1) {
-                        input.server.world.cycleFocus();
-                    }
-                    while (remaining < 0) : (remaining += 1) {
-                        input.server.world.cycleFocusPrev();
+                    if (!hit.bar.scrollFocus(steps)) {
+                        var remaining = steps;
+                        while (remaining > 0) : (remaining -= 1) {
+                            input.server.world.cycleFocus();
+                        }
+                        while (remaining < 0) : (remaining += 1) {
+                            input.server.world.cycleFocusPrev();
+                        }
                     }
                 }
             } else {

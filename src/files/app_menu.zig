@@ -114,11 +114,14 @@ pub fn menuPadding(_: *App) usize {
 pub fn menuSeparatorBefore(self: *App, row: usize) bool {
     return switch (self.menu orelse return false) {
         .file => switch (self.fileActions()[row]) {
-            .cut, .extract, .extract_to, .restore, .properties => true,
+            .cut, .extract, .extract_to, .restore, .remove_from_history, .properties => true,
             else => false,
         },
         .background => row == 2,
-        .sidebar => self.placeActions()[row] == .properties,
+        .sidebar => switch (self.placeActions()[row]) {
+            .clear_history, .properties => true,
+            else => false,
+        },
         .sort => row == 2 or row == 4 or row == 6 or row == sort_options.len,
         .app => row == 2 or row == 4,
         else => false,
@@ -276,6 +279,18 @@ pub fn fileActions(self: *App) []const FileAction {
     return self.file_menu_actions[0 .. actions.len + offset];
 }
 
+fn selectedRecentPath(self: *App) ?[]const u8 {
+    if (!self.isRecent() or self.chooser != null) return null;
+    var selected: ?[]const u8 = null;
+    for (self.items.items) |item| {
+        if (!item.selected) continue;
+        if (selected != null or item.transfer_ghost or item.transfer_stub or
+            item.path.len == 0 or !std.fs.path.isAbsolute(item.path)) return null;
+        selected = item.path;
+    }
+    return selected;
+}
+
 fn queueFolderPaste(self: *App, path: []const u8, bookmark: bool) void {
     const destination = self.allocator.dupe(u8, path) catch return;
     if (self.paste_folder_requested) |old| self.allocator.free(old);
@@ -325,10 +340,23 @@ fn baseFileActions(self: *App) []const FileAction {
         .none => {},
     }
     if (self.isRecent()) {
-        if (self.selectedAppImage() != null) return &.{ .open, .open_with, .add_application, .cut, .copy, .rename, .trash, .properties };
-        if (self.selectedArchive() != null) return &.{ .open, .open_with, .extract, .extract_to, .cut, .copy, .rename, .trash, .properties };
-        if (self.canOpenWith()) return &.{ .open, .open_with, .cut, .copy, .rename, .trash, .properties };
-        return &.{ .open, .cut, .copy, .rename, .trash, .properties };
+        const forget = selectedRecentPath(self) != null;
+        if (self.selectedAppImage() != null) return if (forget)
+            &.{ .open, .open_with, .add_application, .cut, .copy, .rename, .trash, .remove_from_history, .properties }
+        else
+            &.{ .open, .open_with, .add_application, .cut, .copy, .rename, .trash, .properties };
+        if (self.selectedArchive() != null) return if (forget)
+            &.{ .open, .open_with, .extract, .extract_to, .cut, .copy, .rename, .trash, .remove_from_history, .properties }
+        else
+            &.{ .open, .open_with, .extract, .extract_to, .cut, .copy, .rename, .trash, .properties };
+        if (self.canOpenWith()) return if (forget)
+            &.{ .open, .open_with, .cut, .copy, .rename, .trash, .remove_from_history, .properties }
+        else
+            &.{ .open, .open_with, .cut, .copy, .rename, .trash, .properties };
+        return if (forget)
+            &.{ .open, .cut, .copy, .rename, .trash, .remove_from_history, .properties }
+        else
+            &.{ .open, .cut, .copy, .rename, .trash, .properties };
     }
     if (self.selectedAppImage() != null) return &.{ .open, .open_with, .add_application, .cut, .copy, .paste, .rename, .trash, .properties };
     if (self.selectedArchive() != null) return &.{ .open, .open_with, .extract, .extract_to, .cut, .copy, .paste, .rename, .trash, .properties };
@@ -344,7 +372,12 @@ pub fn placeActions(self: *App) []const PlaceAction {
     switch (row) {
         .builtin => |index| switch (index) {
             1 => return if (new_window) &.{ .open, .open_window, .empty_trash, .properties } else &.{ .open, .empty_trash, .properties },
-            2 => return if (new_window) &.{ .open, .open_window } else &.{.open},
+            2 => {
+                if (!self.recent_entries_available) {
+                    return if (new_window) &.{ .open, .open_window } else &.{.open};
+                }
+                return if (new_window) &.{ .open, .open_window, .clear_history } else &.{ .open, .clear_history };
+            },
             else => {},
         },
         .device => return if (self.deviceAt(self.menu_place)) |volume|
@@ -523,6 +556,8 @@ pub fn runMenu(self: *App, row: usize) void {
             .open => self.openPlace(self.menu_place),
             .open_window => self.openPlaceWindow(self.menu_place),
             .empty_trash => self.openEmptyTrashDialog(),
+            .clear_history => self.worker.clearRecent() catch
+                self.setStatusNotice(tr("Could not queue history clearing"), true),
             .unpin => {
                 self.unpinned_places |= @as(u8, 1) << @as(u3, @intCast(self.menu_place - places_start));
                 self.sidebar_scroll = std.math.clamp(self.sidebar_scroll, 0, @max(0, self.sidebarExtent() - (self.h - self.sidebarFooter())));
@@ -619,6 +654,10 @@ pub fn runMenu(self: *App, row: usize) void {
             .new_folder_from_selection => @import("app_folder_selection.zig").openDialog(self),
             .trash, .delete_permanently => self.openTrashConfirmDialog(),
             .restore => self.restoreSelected(),
+            .remove_from_history => if (selectedRecentPath(self)) |path| {
+                self.worker.forgetRecent(path) catch
+                    self.setStatusNotice(tr("Could not queue history removal"), true);
+            },
             .size => self.calculateSizeSelected(),
             .properties => self.openSelectedProperties(),
         },

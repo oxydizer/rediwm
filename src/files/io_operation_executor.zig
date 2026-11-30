@@ -1004,7 +1004,24 @@ fn complete(
     }
     if (outcome == .waiting) {
         if (operation_kind == .move_entry and isMoveFallbackResult(result)) {
-            _ = context.manager.fallbackMoveToCopy(token) catch {
+            const details = context.manager.operationDetails(token);
+            const tree = context.manager.treeIndex(token.job_id);
+            const is_directory = if (details) |operation|
+                if (tree) |index|
+                    if (index.getConst(operation.entry_id)) |entry|
+                        entry.kind == .directory
+                    else
+                        false
+                else
+                    false
+            else
+                false;
+
+            const fallback = if (is_directory)
+                context.manager.fallbackDirectoryMove(token)
+            else
+                context.manager.fallbackMoveToCopy(token);
+            _ = fallback catch {
                 context.manager.failWaiting(token.job_id, token.operation_id) catch {};
             };
         } else if (isCollisionResult(result)) {

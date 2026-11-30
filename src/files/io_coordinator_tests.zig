@@ -44,7 +44,7 @@ test "coordinator rejects transfer submissions without a payload" {
     const record = try window_view.waitFor(support.FailedSubmit{});
     try std.testing.expectEqual(@as(u64, 73), record.submit_tag);
     try std.testing.expectEqual(
-        @intFromEnum(io_coordinator.RejectionCode.missing_payload),
+        @backingInt(io_coordinator.RejectionCode.missing_payload),
         record.error_code,
     );
 }
@@ -417,6 +417,22 @@ test "coordinator discovers and copies a directory tree" {
     try std.testing.expect(pathExists(source_nested_file));
 }
 
+fn directoryIdentity(path: []const u8) !struct {
+    device: u64,
+    inode: u64,
+} {
+    const zpath = try allocZ(std.testing.allocator, path);
+    defer std.testing.allocator.free(zpath);
+
+    var stat: c.struct_stat = undefined;
+    if (c.lstat(zpath, &stat) != 0) return error.StatFailed;
+
+    return .{
+        .device = @intCast(stat.st_dev),
+        .inode = @intCast(stat.st_ino),
+    };
+}
+
 test "coordinator moves a same-filesystem directory tree" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
@@ -451,6 +467,7 @@ test "coordinator moves a same-filesystem directory tree" {
     try makeDirectory(source_nested);
     try makeDirectory(destination_dir);
     try writeFile(source_file, "directory move content");
+    const original_identity = try directoryIdentity(source);
 
     var service: io_service.Service = .{};
     try service.init();
@@ -466,6 +483,113 @@ test "coordinator moves a same-filesystem directory tree" {
     try submitTransfer(allocator, window, .move, destination_dir, source);
     try waitForContents(destination_file, "directory move content");
     try waitForRemoval(source);
+
+    const moved_identity = try directoryIdentity(destination);
+    try std.testing.expectEqual(original_identity.device, moved_identity.device);
+    if (@import("platform").fs.hasAtomicRenameNoReplace()) {
+        try std.testing.expectEqual(original_identity.inode, moved_identity.inode);
+    }
+}
+
+test "coordinator moves atomic and cross-filesystem directories in one job" {
+    if (!@import("platform").fs.hasAtomicRenameNoReplace())
+        return error.SkipZigTest;
+
+    const allocator = std.testing.allocator;
+    const ops = @import("ops.zig");
+
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+
+    const atomic_source = try join(allocator, temp, "atomic");
+    defer allocator.free(atomic_source);
+    const atomic_file = try join(allocator, atomic_source, "atomic.txt");
+    defer allocator.free(atomic_file);
+
+    var shm_template = "/dev/shm/rediwm_mixed_move_XXXXXX".*;
+    const shm_dir = c.mkdtemp(&shm_template) orelse return error.SkipZigTest;
+    const shm = std.mem.span(shm_dir);
+    defer ops.deleteRecursive(allocator, shm) catch {};
+
+    const recursive_source = try join(allocator, shm, "recursive");
+    defer allocator.free(recursive_source);
+    const recursive_nested = try join(allocator, recursive_source, "nested");
+    defer allocator.free(recursive_nested);
+    const recursive_file = try join(allocator, recursive_nested, "recursive.txt");
+    defer allocator.free(recursive_file);
+
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    const atomic_destination = try join(allocator, destination_dir, "atomic");
+    defer allocator.free(atomic_destination);
+    const atomic_destination_file = try join(
+        allocator,
+        atomic_destination,
+        "atomic.txt",
+    );
+    defer allocator.free(atomic_destination_file);
+    const recursive_destination = try join(allocator, destination_dir, "recursive");
+    defer allocator.free(recursive_destination);
+    const recursive_destination_nested = try join(
+        allocator,
+        recursive_destination,
+        "nested",
+    );
+    defer allocator.free(recursive_destination_nested);
+    const recursive_destination_file = try join(
+        allocator,
+        recursive_destination_nested,
+        "recursive.txt",
+    );
+    defer allocator.free(recursive_destination_file);
+
+    try makeDirectory(atomic_source);
+    try writeFile(atomic_file, "atomic payload");
+    try makeDirectory(recursive_source);
+    try makeDirectory(recursive_nested);
+    try writeFile(recursive_file, "recursive payload");
+    try makeDirectory(destination_dir);
+
+    const atomic_identity = try directoryIdentity(atomic_source);
+    const recursive_identity = try directoryIdentity(recursive_source);
+    if (atomic_identity.device == recursive_identity.device)
+        return error.SkipZigTest;
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+
+    var window = try service.registerWindow();
+    var view = support.View.init(window, &service);
+    defer window.close();
+    defer coordinator.deinit();
+
+    try support.submitSources(
+        allocator,
+        window,
+        .move,
+        destination_dir,
+        &.{ atomic_source, recursive_source },
+    );
+
+    try view.waitState(1, .completed);
+
+    try waitForContents(atomic_destination_file, "atomic payload");
+    try waitForContents(recursive_destination_file, "recursive payload");
+    try std.testing.expect(!pathExists(atomic_source));
+    try std.testing.expect(!pathExists(recursive_source));
+
+    const moved_atomic = try directoryIdentity(atomic_destination);
+    const moved_recursive = try directoryIdentity(recursive_destination);
+
+    try std.testing.expectEqual(atomic_identity.device, moved_atomic.device);
+    try std.testing.expectEqual(atomic_identity.inode, moved_atomic.inode);
+    try std.testing.expectEqual(atomic_identity.device, moved_recursive.device);
+    try std.testing.expect(recursive_identity.device != moved_recursive.device);
 }
 
 test "coordinator rejects an invalid transfer source" {
@@ -496,7 +620,7 @@ test "coordinator rejects an invalid transfer source" {
     try submitTransfer(allocator, window, .copy, destination_dir, missing_source);
 
     try std.testing.expectEqual(
-        @intFromEnum(io_coordinator.RejectionCode.invalid_source),
+        @backingInt(io_coordinator.RejectionCode.invalid_source),
         try window_view.failedSubmit(),
     );
     try std.testing.expectEqual(@as(usize, 0), blk: {

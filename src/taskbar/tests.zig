@@ -47,6 +47,28 @@ test "taskbar chip order looks up stable window IDs" {
     try std.testing.expectEqual(@as(?usize, null), Taskbar.chipOrderIndex(&order, 99));
 }
 
+test "taskbar wheel focus follows chip order and wraps" {
+    const next = taskbar_pointer.nextFocusChipIndex;
+
+    try std.testing.expectEqual(@as(?usize, 1), next(5, 0, true));
+    try std.testing.expectEqual(@as(?usize, 2), next(5, 1, true));
+    try std.testing.expectEqual(@as(?usize, 4), next(5, 3, true));
+    try std.testing.expectEqual(@as(?usize, 0), next(5, 4, true));
+
+    try std.testing.expectEqual(@as(?usize, 3), next(5, 4, false));
+    try std.testing.expectEqual(@as(?usize, 0), next(5, 1, false));
+    try std.testing.expectEqual(@as(?usize, 4), next(5, 0, false));
+}
+
+test "taskbar wheel focus handles missing focus and empty chip lists" {
+    const next = taskbar_pointer.nextFocusChipIndex;
+
+    try std.testing.expectEqual(@as(?usize, 0), next(5, null, true));
+    try std.testing.expectEqual(@as(?usize, 4), next(5, null, false));
+    try std.testing.expectEqual(@as(?usize, 0), next(5, 99, true));
+    try std.testing.expectEqual(@as(?usize, null), next(0, null, true));
+}
+
 test "taskbar chip order moves forward and preserves other IDs" {
     var order = [_]u64{ 10, 20, 30, 40, 50 };
 

@@ -21,6 +21,7 @@ pub const PlaceAction = enum {
     open,
     open_window,
     empty_trash,
+    clear_history,
     unpin,
     remove_pin,
     rename_bookmark,
@@ -37,6 +38,7 @@ pub const PlaceAction = enum {
             .open => tr("Open"),
             .open_window => tr("Open in New Window"),
             .empty_trash => tr("Empty Trash…"),
+            .clear_history => tr("Clear History"),
             .unpin => tr("Unpin"),
             .remove_pin => tr("Remove from Places"),
             .rename_bookmark => tr("Rename Bookmark…"),
@@ -67,6 +69,7 @@ pub const FileAction = enum {
     /// In the Trash: put the entry back, or remove it for good.
     restore,
     delete_permanently,
+    remove_from_history,
     size,
     properties,
     pub fn label(self: FileAction) []const u8 {
@@ -86,6 +89,7 @@ pub const FileAction = enum {
             .trash => tr("Move to Trash"),
             .restore => tr("Restore"),
             .delete_permanently => tr("Delete Permanently"),
+            .remove_from_history => tr("Remove from History"),
             .size => tr("Calculate size"),
             .properties => tr("Properties"),
         };
@@ -101,7 +105,7 @@ pub const FileAction = enum {
             .copy => .copy,
             .paste, .paste_into_folder => .paste,
             .rename => .edit,
-            .trash, .delete_permanently => .trash,
+            .trash, .delete_permanently, .remove_from_history => .trash,
             .restore => .undo,
             .size, .properties => .view_list,
         };
@@ -151,7 +155,8 @@ pub const SidebarLayout = struct {
         var y = top;
 
         for (0..sidebar_sections) |i| {
-            const expanded = visible[i] and expanded_sections[i];
+            const expanded = visible[i] and
+                (i == @backingInt(SidebarSection.places) or expanded_sections[i]);
             const card: SidebarCardGeometry = .{
                 .y = y,
                 .header_height = header_height,

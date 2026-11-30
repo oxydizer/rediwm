@@ -856,10 +856,10 @@ pub const Manager = struct {
         job.auto_plan_discovered_entries = true;
     }
 
-    /// Enables incremental move planning. Every selected directory root
-    /// must already have both its destination-creation and source-detach
-    /// operations registered. Discovered descendants receive the matching
-    /// operation pair automatically.
+    /// Enables incremental move planning. Recursive directory roots must
+    /// have destination-creation and source-detach operations registered.
+    /// Atomic directory moves do not require discovery. Discovered
+    /// descendants receive the matching operation pair automatically.
     pub fn enableDiscoveredEntryMoves(
         self: *Manager,
         job_id: JobId,
@@ -870,9 +870,8 @@ pub const Manager = struct {
         if (job.auto_plan_discovered_entries)
             return error.DiscoveryOperationModeAlreadySet;
 
-        // A move job may mix directory roots, whose contents are discovered
-        // and moved entry by entry, with file and symlink roots, which carry
-        // their own operation and are never discovered.
+        // Recursive directory roots may coexist with atomic directory
+        // moves, regular files and symlinks in the same Job.
         var directory_roots: usize = 0;
         for (job.tree.roots()) |root_id| {
             const root = job.tree.get(root_id) orelse return error.UnknownEntry;
@@ -881,13 +880,15 @@ pub const Manager = struct {
                     return error.MissingRootOperation;
                 continue;
             }
-            directory_roots += 1;
             const destination_index = job.entry_operation_indices.get(root_id) orelse
                 return error.MissingRootDirectoryOperation;
+            if (job.operations.items[destination_index].kind == .move_entry)
+                continue;
             if (job.operations.items[destination_index].kind != .create_directory)
                 return error.InvalidRootDirectoryOperation;
             if (!job.source_detach_indices.contains(root_id))
                 return error.MissingRootSourceDetachOperation;
+            directory_roots += 1;
         }
         if (directory_roots == 0) return error.RootNotDirectory;
         job.auto_move_discovered_entries = true;
@@ -1576,8 +1577,12 @@ pub const Manager = struct {
         if (!job.discovery_started) return null;
         for (job.tree.roots()) |root_id| {
             const root = job.tree.getConst(root_id) orelse continue;
-            if (root.kind == .directory and root.discovery == .unscanned)
-                return false;
+            if (root.kind == .directory and root.discovery == .unscanned) {
+                const index = job.entry_operation_indices.get(root_id) orelse
+                    return false;
+                if (job.operations.items[index].kind != .move_entry)
+                    return false;
+            }
         }
         return job.discovery_in_flight == null and job.discovery_pending_count == 0;
     }
@@ -2112,7 +2117,7 @@ pub const Manager = struct {
         };
         const valid_kind = switch (entry.kind) {
             .directory => kind == .create_directory or kind == .detach_source or
-                (kind == .move_entry and job.group_destination != null),
+                (kind == .move_entry and job.tree.isRoot(entry_id)),
             .regular_file, .symlink => kind == expected_kind or
                 kind == .move_entry or kind == .detach_source,
             .other => false,
@@ -2524,6 +2529,77 @@ pub const Manager = struct {
         self.recomputeJobState(job);
     }
 
+    /// Converts a waiting atomic directory move into the existing
+    /// recursive move pipeline. No filesystem mutation is performed here.
+    pub fn fallbackDirectoryMove(self: *Manager, token: WorkToken) !OperationId {
+        const job = self.findJob(token.job_id) orelse return error.UnknownJob;
+        const operation_index = findOperationIndex(job, token.operation_id) orelse
+            return error.UnknownOperation;
+        const operation = &job.operations.items[operation_index];
+        if (operation.state != .waiting) return error.InvalidOperationState;
+        if (operation.generation != token.generation) return error.StaleWorkToken;
+        if (operation.kind != .move_entry) return error.InvalidOperationKind;
+        if (job.group_destination != null or job.defer_sync)
+            return error.InvalidOperationKind;
+        if (job.auto_plan_discovered_entries)
+            return error.DiscoveryOperationModeAlreadySet;
+
+        const entry_id = operation.entry_id orelse
+            return error.OperationEntryMismatch;
+        if (!job.tree.isRoot(entry_id)) return error.EntryNotRoot;
+        const entry = job.tree.get(entry_id) orelse return error.UnknownEntry;
+        if (entry.kind != .directory) return error.RootNotDirectory;
+        if (entry.discovery != .unscanned)
+            return error.DiscoveryAlreadyStarted;
+        if (!job.source_root_paths.contains(entry_id))
+            return error.InvalidRootPath;
+        if (job.discovery_schedule.contains(entry_id))
+            return error.DiscoveryAlreadyStarted;
+        if (job.discovery_pending_count == std.math.maxInt(usize))
+            return error.DiscoveryCountExhausted;
+
+        // Reserve discovery storage before changing the operation graph.
+        const queue = &self.discovery_queues[@backingInt(DiscoveryPriority.background)];
+        try queue.items.ensureUnusedCapacity(self.allocator, 1);
+        try job.discovery_schedule.ensureUnusedCapacity(self.allocator, 1);
+
+        // Both operation kinds account for one population item.
+        // Preserve the original operation ID and its dependencies.
+        operation.kind = .create_directory;
+        const detach_operation_id = self.addEntryOperation(
+            token.job_id,
+            entry_id,
+            .detach_source,
+        ) catch |err| {
+            job.operations.items[operation_index].kind = .move_entry;
+            return err;
+        };
+
+        // All remaining changes are allocation-free.
+        // A mixed move may have already fallen back on another directory
+        // root. Its discovery policy remains shared by the whole Job.
+        job.auto_move_discovered_entries = true;
+        job.discovery_started = true;
+        job.tree.get(entry_id).?.discovery = .queued;
+        job.discovery_schedule.putAssumeCapacity(entry_id, .{
+            .priority = .background,
+            .version = 1,
+        });
+        queue.items.appendAssumeCapacity(.{
+            .job_id = token.job_id,
+            .entry_id = entry_id,
+            .version = 1,
+        });
+        job.discovery_pending_count += 1;
+
+        // addEntryOperation may have reallocated the operation array.
+        const directory_operation = &job.operations.items[operation_index];
+        transitionOperation(job, directory_operation, .pending);
+        enqueueReady(job, operation_index);
+        self.recomputeJobState(job);
+        return detach_operation_id;
+    }
+
     /// Converts a waiting regular-file or symlink move into copy-and-detach
     /// after the worker reports that rename failed with EXDEV.
     ///
@@ -2713,7 +2789,7 @@ pub const Manager = struct {
         const operation = findOperation(job, conflict.operation_id) orelse
             return error.UnknownOperation;
         if (operation.state != .waiting) return error.InvalidOperationState;
-        if (operation.kind != .create_directory or
+        if ((operation.kind != .create_directory and operation.kind != .move_entry) or
             operation.entry_id == null or
             operation.entry_id.? != conflict.entry_id)
             return error.MergeRequiresDirectoryOperation;
@@ -2721,6 +2797,23 @@ pub const Manager = struct {
             return error.UnknownEntry;
         if (entry.kind != .directory)
             return error.MergeRequiresDirectoryOperation;
+
+        if (operation.kind == .move_entry) {
+            // An atomic rename encountered an existing directory. Only an
+            // explicit Merge decision may convert it into recursive work.
+            // Keep the conflict intact if the transition cannot be prepared.
+            _ = try self.fallbackDirectoryMove(.{
+                .job_id = conflict.job_id,
+                .operation_id = conflict.operation_id,
+                .generation = operation.generation,
+            });
+
+            // The fallback can reallocate the operation array.
+            job.operations.items[job.operation_indices.get(conflict.operation_id).?]
+                .merge_existing_directory = true;
+            self.consumeConflictHead();
+            return;
+        }
 
         operation.merge_existing_directory = true;
         const job_id = conflict.job_id;

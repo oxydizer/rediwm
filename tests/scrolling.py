@@ -669,6 +669,139 @@ def taskbar_reorder():
     print("PASS: taskbar drags, strip swaps and undo keep chips and windows in sync", flush=True)
 
 
+def taskbar_wheel_order():
+    """Wheel navigation follows live taskbar order after drag reorder and undo."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-taskbar-wheel-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        s = Session(tmp, BASE.format(mode="scrolling") + MOTION_OFF)
+        try:
+            ipc = s.ipc
+            ids = [s.launch(f"wheel-{name}") for name in "abcde"]
+            s.settle_all()
+
+            def chips():
+                return ipc.get_shell_state()["taskbars"][0]["chips"]
+
+            def chip_ids():
+                return [chip["window_id"] for chip in chips()]
+
+            def focused():
+                return ipc.get_focused_window()["id"]
+
+            def expect_focus(expected):
+                wait_for(lambda: focused() == expected, f"wheel focuses window {expected}")
+
+            def wheel(anchor, dy, expected):
+                box = next(chip["box"] for chip in chips() if chip["window_id"] == anchor)
+                ipc.move_cursor(
+                    box["x"] + box["width"] // 2,
+                    box["y"] + box["height"] // 2,
+                )
+                ipc.scroll(0, dy)
+                expect_focus(expected)
+
+            def drag_before(window, neighbor):
+                boxes = {chip["window_id"]: chip["box"] for chip in chips()}
+                source, target = boxes[window], boxes[neighbor]
+                y = source["y"] + source["height"] // 2
+                ipc.drag(
+                    source["x"] + source["width"] // 2,
+                    y,
+                    target["x"] + target["width"] // 4,
+                    y,
+                )
+
+            wait_for(lambda: chip_ids() == ids, "five taskbar chips in initial order")
+            ipc.focus_window(ids[0])
+
+            # Forward navigation follows A -> B -> C -> D -> E -> A.
+            for expected in ids[1:] + ids[:1]:
+                wheel(ids[0], 40, expected)
+
+            # Reverse navigation wraps A -> E -> D -> C -> B -> A.
+            for expected in list(reversed(ids[1:])) + ids[:1]:
+                wheel(ids[0], -40, expected)
+
+            # A single multi-notch event advances multiple chips in order.
+            ipc.focus_window(ids[0])
+            wheel(ids[0], 80, ids[2])
+            wheel(ids[0], -80, ids[0])
+
+            # Drag C before B, then E before B:
+            # A B C D E -> A C B D E -> A C E B D.
+            drag_before(ids[2], ids[1])
+            wait_for(lambda: chip_ids() == [ids[0], ids[2], ids[1], ids[3], ids[4]],
+                     "drag C before B")
+            drag_before(ids[4], ids[1])
+            reordered = [ids[0], ids[2], ids[4], ids[1], ids[3]]
+            wait_for(lambda: chip_ids() == reordered, "custom taskbar order")
+
+            ipc.focus_window(ids[0])
+            for expected in reordered[1:] + reordered[:1]:
+                wheel(ids[0], 40, expected)
+
+            for expected in list(reversed(reordered[1:])) + reordered[:1]:
+                wheel(ids[0], -40, expected)
+
+            # A strip swap changes the live chip order; undo restores it.
+            ipc.action("tiling_action", {"action": "swap_right", "id": ids[4]})
+            swapped = [ids[0], ids[2], ids[1], ids[4], ids[3]]
+            wait_for(lambda: chip_ids() == swapped, "strip swap updates taskbar order")
+
+            s.chord("z")
+            wait_for(lambda: chip_ids() == reordered, "undo restores taskbar order")
+
+            # Wheel navigation after undo must use the restored order.
+            ipc.focus_window(ids[0])
+            for expected in reordered[1:] + reordered[:1]:
+                wheel(ids[0], 40, expected)
+
+            # Multiple wheel events must advance from the newly focused chip,
+            # not reuse the original focused window's position.
+            ipc.focus_window(ids[0])
+            wheel(ids[0], 40, reordered[1])
+            wheel(ids[0], 40, reordered[2])
+            wheel(ids[0], 40, reordered[3])
+
+            # A minimized chip retains its position and is restored when
+            # reached by wheel navigation.
+            minimized = reordered[4]
+            predecessor = reordered[3]
+            ipc.minimize(minimized)
+            wait_for(lambda: s.window(minimized)["is_minimized"],
+                     "target window minimizes")
+            ipc.focus_window(predecessor)
+            wheel(ids[0], 40, minimized)
+            assert not s.window(minimized)["is_minimized"], "wheel restores minimized target"
+
+            # Closing a middle window must remove it from the live sequence.
+            removed = reordered[2]
+            removed_name = f"wheel-{chr(ord('a') + ids.index(removed))}"
+            s.close(removed_name)
+            wait_for(lambda: removed not in chip_ids(), "closed window leaves taskbar")
+            remaining = [wid for wid in reordered if wid != removed]
+
+            # A newly mapped window joins the current strip and is immediately
+            # reachable through its live taskbar position.
+            replacement = s.launch("wheel-f")
+            wait_for(lambda: replacement in chip_ids(), "new window joins taskbar")
+            live_order = chip_ids()
+            assert set(live_order) == set(remaining + [replacement]), live_order
+
+            ipc.focus_window(live_order[0])
+            for expected in live_order[1:] + live_order[:1]:
+                wheel(live_order[0], 40, expected)
+
+            assert s.process.poll() is None
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: taskbar wheel follows five-window order, drag reorder, strip swap and undo", flush=True)
+
+
 if __name__ == "__main__":
     only = sys.argv[1] if len(sys.argv) > 1 else None
     if only in (None, "memory"): mode_memory()
@@ -677,6 +810,7 @@ if __name__ == "__main__":
     if only in (None, "workspace-entry"): workspace_entry()
     if only in (None, "keyboard"): keyboard_strip()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
+    if only in (None, "taskbar-wheel"): taskbar_wheel_order()
     if only in (None, "restart"): strip_restart()
     if only in (None, "outputs"):
         from scrolling_outputs import multi_output_strip

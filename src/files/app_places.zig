@@ -234,7 +234,7 @@ pub fn deviceBlock(self: *App) i32 {
     const count: i32 = @intCast(self.device_list.items.len);
     // Keep the final row's full hit target inside the card with breathing
     // room below it, including the compact 32 px row pitch.
-    return if (count == 0) 64 else 60 + count * self.placeStep();
+    return if (count == 0) 48 else 48 + count * self.placeStep();
 }
 
 /// The eject button at a mounted device row's right edge.

@@ -1,4 +1,4 @@
-//! Same-filesystem move operations for regular files and symlinks.
+//! Same-filesystem move operations for files, symlinks, and directories.
 //!
 //! The input payload contains a NUL-terminated source path followed by a
 //! NUL-terminated destination path. The rename never replaces an existing
@@ -96,8 +96,9 @@ fn makeCrossDeviceResult(allocator: Allocator) ?executor.OwnedPayload {
     return .{ .allocator = allocator, .bytes = bytes };
 }
 
-/// Rename one regular file or symlink without replacing an existing entry.
-/// Cross-device moves are handed back to the Manager for copy-and-detach.
+/// Rename an entry without replacing an existing destination.
+/// Directory renames require an atomic no-replace implementation.
+/// Cross-device moves are handed back to the Manager for fallback.
 pub fn execute(
     allocator: Allocator,
     item_arg: executor.WorkItem,
@@ -114,7 +115,7 @@ pub fn execute(
 
     const source_mode = source_stat.st_mode & c.S_IFMT;
     if (source_mode != c.S_IFREG and source_mode != c.S_IFLNK and
-        !(paths.rename_only and source_mode == c.S_IFDIR))
+        source_mode != c.S_IFDIR)
     {
         return completion(item, .failed, null);
     }
@@ -125,7 +126,12 @@ pub fn execute(
         return completion(item, .completed, null);
     }
 
-    platform_fs.renameNoReplace(paths.source, paths.destination) catch |err| {
+    const rename_result = if (source_mode == c.S_IFDIR)
+        platform_fs.renameNoReplaceAtomic(paths.source, paths.destination)
+    else
+        platform_fs.renameNoReplace(paths.source, paths.destination);
+
+    rename_result catch |err| {
         if (err == error.PathAlreadyExists) {
             const result = makeCollisionResult(allocator) orelse
                 return completion(item, .failed, null);

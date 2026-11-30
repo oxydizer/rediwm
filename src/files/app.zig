@@ -149,6 +149,8 @@ pub const App = struct {
     // Items and state
     items: std.ArrayList(ViewItem) = .empty,
     items_arena: std.heap.ArenaAllocator,
+    /// Whether the shared Recent history contains any entries.
+    recent_entries_available: bool = false,
     active_request_id: u64 = 1,
     loading: bool = true,
     /// When `loading` last became true. Most folders list instantly, so the
@@ -174,7 +176,7 @@ pub const App = struct {
     /// The store's generation this window last showed.
     folder_views_seen: u64 = 0,
     non_git_list_view: ?bool = null,
-    /// Each sidebar section expands independently. Places is open by default.
+    /// Drives and Git expand independently. Places is permanently expanded.
     sidebar_expanded: [app_model.sidebar_sections]bool = .{ true, false, false },
     git_expanded: bool = true,
     /// The "Git View" checkbox: off shows a repository like any other folder.
@@ -182,6 +184,7 @@ pub const App = struct {
     column_widths: ?[5]f64 = null,
     git_column_widths: ?[5]f64 = null,
     column_resize: ?struct { column: usize, x: f64, widths: [5]f64 } = null,
+    column_click: ?struct { column: usize, x: f64, time: i64 } = null,
     sort_mode: Sort = .name,
     recent_sort_mode: Sort = .modified,
     folders_only: bool = false,
@@ -213,7 +216,7 @@ pub const App = struct {
     opened_file_action_count: ?usize = null,
     opened_place_actions: [8]app_model.PlaceAction = undefined,
     opened_place_action_count: ?usize = null,
-    file_menu_labels: [12][]const u8 = undefined,
+    file_menu_labels: [@typeInfo(app_model.FileAction).@"enum".field_names.len][]const u8 = undefined,
     menu_label_text: [9][]const u8 = undefined,
     column_label_text: [5][]const u8 = undefined,
     place_menu_labels: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len][]const u8 = undefined,
@@ -830,6 +833,7 @@ pub const App = struct {
     pub const listColumn = app_layout.listColumn;
     pub const columnBoundary = app_layout.columnBoundary;
     pub const resizeColumn = app_layout.resizeColumn;
+    pub const autoFitColumn = app_layout.autoFitColumn;
     pub const gitColumnMinimums = app_layout.gitColumnMinimums;
     pub const sizeButtonRect = app_layout.sizeButtonRect;
 
