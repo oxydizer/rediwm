@@ -268,7 +268,9 @@ pub const Runtime = struct {
         self: *const Runtime,
         token: io_manager.WorkToken,
     ) ?[]const u8 {
-        if (self.context.manager.archiveOperationDetails(token) == null) return null;
+        if (self.context.manager.archiveOperationDetails(token) == null and
+            self.context.manager.archiveCreateOperationDetails(token) == null)
+            return null;
         const lease = self.context.archive_staging.get(
             io_executor.OperationKey.fromToken(token),
         ) orelse return null;
@@ -287,7 +289,8 @@ pub const Runtime = struct {
             .operation_id = operation_id,
         };
         const lease = self.context.archive_staging.get(key) orelse return null;
-        if (self.context.manager.archiveOperationDetails(lease.token) == null)
+        if (self.context.manager.archiveOperationDetails(lease.token) == null and
+            self.context.manager.archiveCreateOperationDetails(lease.token) == null)
             return null;
         return lease.token;
     }

@@ -1805,7 +1805,8 @@ pub const Manager = struct {
         if (operation.state != .waiting) return error.InvalidOperationState;
         if (operation.generation != token.generation) return error.StaleWorkToken;
         if (operation.kind != .archive_extract and
-            operation.kind != .archive_member_extract)
+            operation.kind != .archive_member_extract and
+            operation.kind != .archive_create)
             return error.InvalidOperationKind;
         if (job.archive_publication_closed)
             return error.ArchivePublicationAlreadyClosed;
@@ -1823,7 +1824,8 @@ pub const Manager = struct {
         if (operation.state != .waiting) return error.InvalidOperationState;
         if (operation.generation != token.generation) return error.StaleWorkToken;
         if (operation.kind != .archive_extract and
-            operation.kind != .archive_member_extract)
+            operation.kind != .archive_member_extract and
+            operation.kind != .archive_create)
             return error.InvalidOperationKind;
         if (job.archive_publication_closed)
             return error.ArchivePublicationAlreadyClosed;
@@ -1843,7 +1845,8 @@ pub const Manager = struct {
         if (barrier.state != .waiting or barrier.generation != token.generation)
             return null;
         if (barrier.kind != .archive_extract and
-            barrier.kind != .archive_member_extract)
+            barrier.kind != .archive_member_extract and
+            barrier.kind != .archive_create)
             return null;
         if (!job.archive_publication_closed) return false;
         if (job.discovery_pending_count != 0 or job.discovery_in_flight != null)
