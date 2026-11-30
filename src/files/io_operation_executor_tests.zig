@@ -1385,7 +1385,519 @@ test "Manager Runtime waits on move destination collisions without changing eith
     try std.testing.expectEqualStrings("existing contents", destination_contents);
 }
 
-test "Manager rejects move operations for directory entries" {
+test "Manager Runtime renames an atomic directory collision" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "source-dir");
+    defer allocator.free(source);
+    defer cleanup(source, true);
+    const source_file = try join(allocator, source, "payload.txt");
+    defer allocator.free(source_file);
+    defer cleanup(source_file, false);
+
+    const destination_base = try join(allocator, temp, "destination");
+    defer allocator.free(destination_base);
+    defer cleanup(destination_base, true);
+    const destination = try join(allocator, destination_base, "source-dir");
+    defer allocator.free(destination);
+    defer cleanup(destination, true);
+    const renamed = try join(allocator, destination_base, "source-dir (1)");
+    defer allocator.free(renamed);
+    defer cleanup(renamed, true);
+    const renamed_file = try join(allocator, renamed, "payload.txt");
+    defer allocator.free(renamed_file);
+    defer cleanup(renamed_file, false);
+
+    try makeDirectory(source);
+    try makeDirectory(destination_base);
+    try makeDirectory(destination);
+    try writeFile(source_file, "source directory payload");
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "source-dir",
+        .directory,
+        try metadataForPath(source),
+        null,
+    );
+    try manager.setSourceRootPath(job, source);
+    try manager.setDestinationDirectory(job, destination_base);
+    const destination_metadata = try metadataForPath(destination_base);
+    try manager.setDestinationDeviceId(job, destination_metadata.device_id.?);
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    const conflict = manager.nextConflict() orelse return error.MissingConflict;
+    try std.testing.expectEqual(io_tree.EntryKind.directory, conflict.source_kind);
+    try std.testing.expectEqual(io_tree.EntryKind.directory, conflict.destination_kind);
+
+    try manager.renameConflict(conflict.id, renamed);
+    try std.testing.expect(manager.nextConflict() == null);
+
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    try std.testing.expectEqual(
+        io_manager.OperationState.completed,
+        manager.operationState(job, operation).?,
+    );
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+
+    const contents = try readFile(allocator, renamed_file);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("source directory payload", contents);
+
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    var source_stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(source_z, &source_stat) != 0);
+
+    // The original conflicting destination must remain untouched.
+    const original = try metadataForPath(destination);
+    try std.testing.expectEqual(
+        @as(u32, 0o040000),
+        original.mode & 0o170000,
+    );
+}
+
+test "Manager Runtime skips an atomic directory collision without detaching source" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "source-dir");
+    defer allocator.free(source);
+    defer cleanup(source, true);
+    const source_file = try join(allocator, source, "payload.txt");
+    defer allocator.free(source_file);
+    defer cleanup(source_file, false);
+
+    const destination_base = try join(allocator, temp, "destination");
+    defer allocator.free(destination_base);
+    defer cleanup(destination_base, true);
+    const destination = try join(allocator, destination_base, "source-dir");
+    defer allocator.free(destination);
+    defer cleanup(destination, true);
+
+    try makeDirectory(source);
+    try makeDirectory(destination_base);
+    try makeDirectory(destination);
+    try writeFile(source_file, "source must remain");
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "source-dir",
+        .directory,
+        try metadataForPath(source),
+        null,
+    );
+    try manager.setSourceRootPath(job, source);
+    try manager.setDestinationDirectory(job, destination_base);
+    const destination_metadata = try metadataForPath(destination_base);
+    try manager.setDestinationDeviceId(job, destination_metadata.device_id.?);
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    const conflict = manager.nextConflict() orelse return error.MissingConflict;
+    try manager.skipConflict(conflict.id);
+
+    try std.testing.expect(manager.nextConflict() == null);
+    try std.testing.expectEqual(
+        io_manager.OperationState.skipped,
+        manager.operationState(job, operation).?,
+    );
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+
+    // Skip must not remove or modify either directory.
+    const contents = try readFile(allocator, source_file);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("source must remain", contents);
+
+    const source_metadata = try metadataForPath(source);
+    const destination_metadata_after = try metadataForPath(destination);
+    try std.testing.expectEqual(
+        @as(u32, 0o040000),
+        source_metadata.mode & 0o170000,
+    );
+    try std.testing.expectEqual(
+        @as(u32, 0o040000),
+        destination_metadata_after.mode & 0o170000,
+    );
+}
+
+test "Manager Runtime merges an atomic directory collision after approval" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "source-dir");
+    defer allocator.free(source);
+    defer cleanup(source, true);
+    const source_file = try join(allocator, source, "new.txt");
+    defer allocator.free(source_file);
+    defer cleanup(source_file, false);
+
+    const destination_base = try join(allocator, temp, "destination");
+    defer allocator.free(destination_base);
+    defer cleanup(destination_base, true);
+    const destination = try join(allocator, destination_base, "source-dir");
+    defer allocator.free(destination);
+    defer cleanup(destination, true);
+    const preserved_file = try join(allocator, destination, "keep.txt");
+    defer allocator.free(preserved_file);
+    defer cleanup(preserved_file, false);
+    const moved_file = try join(allocator, destination, "new.txt");
+    defer allocator.free(moved_file);
+    defer cleanup(moved_file, false);
+
+    try makeDirectory(source);
+    try makeDirectory(destination_base);
+    try makeDirectory(destination);
+    try writeFile(source_file, "new source payload");
+    try writeFile(preserved_file, "preserve this file");
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "source-dir",
+        .directory,
+        try metadataForPath(source),
+        null,
+    );
+    try manager.setSourceRootPath(job, source);
+    try manager.setDestinationDirectory(job, destination_base);
+    const destination_metadata = try metadataForPath(destination_base);
+    try manager.setDestinationDeviceId(job, destination_metadata.device_id.?);
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    var discovery = try io_discovery_executor.Executor.init(
+        allocator,
+        1,
+        2,
+        1,
+    );
+    defer discovery.deinit();
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+
+    // A name collision must leave both directories alone.
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    try std.testing.expectEqual(
+        io_manager.OperationState.waiting,
+        manager.operationState(job, operation).?,
+    );
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+
+    const conflict = manager.nextConflict() orelse return error.MissingConflict;
+    try std.testing.expectEqual(io_tree.EntryKind.directory, conflict.source_kind);
+    try std.testing.expectEqual(io_tree.EntryKind.directory, conflict.destination_kind);
+    try std.testing.expectEqualStrings(source, conflict.source_path);
+    try std.testing.expectEqualStrings(destination, conflict.destination_path);
+
+    const original = try readFile(allocator, source_file);
+    defer allocator.free(original);
+    try std.testing.expectEqualStrings("new source payload", original);
+
+    // Merge is the explicit authorization to begin recursive discovery.
+    try manager.mergeConflict(conflict.id);
+    try std.testing.expect(manager.nextConflict() == null);
+    try std.testing.expectEqual(
+        io_manager.OperationState.pending,
+        manager.operationState(job, operation).?,
+    );
+
+    var iterations: usize = 0;
+    while (!manager.jobState(job).?.isTerminal()) : (iterations += 1) {
+        if (iterations == 150) return error.AtomicDirectoryMergeDidNotComplete;
+
+        const scans = try discovery.dispatchReady(&manager);
+        const operations = try runtime.dispatchReady();
+
+        if (scans > 0) {
+            try waitForDiscovery(&discovery);
+            _ = try discovery.drainCompletions(&manager);
+        }
+        if (operations > 0) {
+            try waitForOne(&runtime);
+            _ = try runtime.drainCompletions();
+        }
+        if (scans == 0 and operations == 0 and
+            manager.jobState(job).? == .waiting)
+        {
+            return error.UnexpectedDirectoryMergeConflict;
+        }
+    }
+
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+    try std.testing.expectEqual(true, manager.discoveryComplete(job).?);
+    try std.testing.expectEqual(
+        io_manager.OperationState.completed,
+        manager.operationState(job, operation).?,
+    );
+
+    const preserved = try readFile(allocator, preserved_file);
+    defer allocator.free(preserved);
+    try std.testing.expectEqualStrings("preserve this file", preserved);
+
+    const moved = try readFile(allocator, moved_file);
+    defer allocator.free(moved);
+    try std.testing.expectEqualStrings("new source payload", moved);
+
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    var source_stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(source_z, &source_stat) != 0);
+
+    const permissions = manager.directoryPermissionRecords(job).?;
+    try std.testing.expectEqual(@as(usize, 1), permissions.len);
+    try std.testing.expectEqual(
+        io_manager.DirectoryPermissionOrigin.merged,
+        permissions[0].origin,
+    );
+}
+
+test "Manager Runtime atomically moves a directory without discovery" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "directory");
+    defer allocator.free(source);
+    defer cleanup(source, true);
+    const source_child = try join(allocator, source, "payload.txt");
+    defer allocator.free(source_child);
+    defer cleanup(source_child, false);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    defer cleanup(destination_dir, true);
+    const moved = try join(allocator, destination_dir, "directory");
+    defer allocator.free(moved);
+    defer cleanup(moved, true);
+    const moved_child = try join(allocator, moved, "payload.txt");
+    defer allocator.free(moved_child);
+    defer cleanup(moved_child, false);
+
+    try makeDirectory(source);
+    try makeDirectory(destination_dir);
+    try writeFile(source_child, "atomic directory payload");
+
+    const before = try metadataForPath(source);
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "directory",
+        .directory,
+        before,
+        null,
+    );
+    try manager.setSourceRootPath(job, source);
+    try manager.setDestinationDirectory(job, destination_dir);
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+    try std.testing.expectEqual(
+        io_manager.OperationState.completed,
+        manager.operationState(job, operation).?,
+    );
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    try std.testing.expect(manager.discoveryComplete(job) == null);
+
+    const after = try metadataForPath(moved);
+    try std.testing.expectEqual(before.device_id, after.device_id);
+    try std.testing.expectEqual(before.inode_id, after.inode_id);
+
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    var source_stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(source_z, &source_stat) != 0);
+
+    const contents = try readFile(allocator, moved_child);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("atomic directory payload", contents);
+}
+
+test "Manager Runtime falls back after a real cross-device directory rename" {
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+
+    const allocator = std.testing.allocator;
+    var source_buffer: [256]u8 = undefined;
+    const source_base = try makeTempDir(&source_buffer);
+    defer cleanup(source_base, true);
+
+    if (platform_fs.stat("/dev/shm") == null) return error.SkipZigTest;
+    var destination_buffer: [256]u8 = undefined;
+    const destination_base = try makeTempDirAt(&destination_buffer, "/dev/shm");
+    defer cleanup(destination_base, true);
+
+    const source_base_z = try allocZ(allocator, source_base);
+    defer allocator.free(source_base_z);
+    const destination_base_z = try allocZ(allocator, destination_base);
+    defer allocator.free(destination_base_z);
+    const source_device = platform_fs.stat(source_base_z.ptr) orelse
+        return error.SourceDirectoryStatFailed;
+    const destination_device = platform_fs.stat(destination_base_z.ptr) orelse
+        return error.DestinationDirectoryStatFailed;
+    if (source_device.dev == destination_device.dev) return error.SkipZigTest;
+
+    const source = try join(allocator, source_base, "package");
+    defer allocator.free(source);
+    const nested = try join(allocator, source, "nested");
+    defer allocator.free(nested);
+    const source_file = try join(allocator, nested, "payload.txt");
+    defer allocator.free(source_file);
+    const source_link = try join(allocator, source, "shortcut");
+    defer allocator.free(source_link);
+
+    const destination = try join(allocator, destination_base, "package");
+    defer allocator.free(destination);
+    const destination_nested = try join(allocator, destination, "nested");
+    defer allocator.free(destination_nested);
+    const destination_file = try join(allocator, destination_nested, "payload.txt");
+    defer allocator.free(destination_file);
+    const destination_link = try join(allocator, destination, "shortcut");
+    defer allocator.free(destination_link);
+
+    defer {
+        cleanup(destination_link, false);
+        cleanup(destination_file, false);
+        cleanup(destination_nested, true);
+        cleanup(destination, true);
+        cleanup(source_link, false);
+        cleanup(source_file, false);
+        cleanup(nested, true);
+        cleanup(source, true);
+    }
+
+    try makeDirectory(source);
+    try makeDirectory(nested);
+    try writeFile(source_file, "cross-device directory payload");
+    try makeSymlink("nested/payload.txt", source_link);
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "package",
+        .directory,
+        try metadataForPath(source),
+        null,
+    );
+    try manager.setSourceRootPath(job, source);
+    try manager.setDestinationDirectory(job, destination_base);
+    try manager.setDestinationDeviceId(job, destination_device.dev);
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    var discovery = try io_discovery_executor.Executor.init(
+        allocator,
+        1,
+        2,
+        1,
+    );
+    defer discovery.deinit();
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+
+    // The first worker unit must encounter EXDEV, not scan the directory.
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    try std.testing.expectEqual(
+        io_manager.OperationState.pending,
+        manager.operationState(job, operation).?,
+    );
+    try std.testing.expectEqual(false, manager.discoveryComplete(job).?);
+
+    var iterations: usize = 0;
+    while (!manager.jobState(job).?.isTerminal()) : (iterations += 1) {
+        if (iterations == 150) return error.DirectoryMoveFallbackDidNotComplete;
+
+        const scans = try discovery.dispatchReady(&manager);
+        const operations = try runtime.dispatchReady();
+
+        if (scans > 0) {
+            try waitForDiscovery(&discovery);
+            _ = try discovery.drainCompletions(&manager);
+        }
+        if (operations > 0) {
+            try waitForOne(&runtime);
+            _ = try runtime.drainCompletions();
+        }
+        if (scans == 0 and operations == 0 and
+            manager.jobState(job) == .waiting)
+        {
+            return error.UnexpectedDirectoryMoveConflict;
+        }
+    }
+
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+    try std.testing.expectEqual(true, manager.discoveryComplete(job).?);
+    try std.testing.expectEqual(
+        io_manager.OperationState.completed,
+        manager.operationState(job, operation).?,
+    );
+
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    var source_stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(source_z, &source_stat) != 0);
+
+    const contents = try readFile(allocator, destination_file);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("cross-device directory payload", contents);
+    const target = try readLink(allocator, destination_link);
+    defer allocator.free(target);
+    try std.testing.expectEqualStrings("nested/payload.txt", target);
+}
+
+test "Manager completes atomic directory moves without discovery" {
     var manager = io_manager.Manager.init(std.testing.allocator);
     defer manager.deinit();
     const job = try manager.createJob(null);
@@ -1396,10 +1908,160 @@ test "Manager rejects move operations for directory entries" {
         .{},
         null,
     );
-    try std.testing.expectError(
-        error.InvalidEntryOperationKind,
-        manager.addEntryOperation(job, root, .move_entry),
+    try manager.setSourceRootPath(job, "/source/directory");
+    try manager.setDestinationDirectory(job, "/destination");
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    const token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(operation, token.operation_id);
+    try std.testing.expect(manager.completeWork(token, .completed));
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    try std.testing.expect(manager.discoveryComplete(job) == null);
+}
+
+test "Manager transitions a waiting directory move into recursive discovery" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "directory", .directory, .{}, null);
+    try manager.setSourceRootPath(job, "/source/directory");
+    try manager.setDestinationDirectory(job, "/destination");
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    const token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(operation, token.operation_id);
+    try std.testing.expect(manager.completeWork(token, .waiting));
+
+    const detach = try manager.fallbackDirectoryMove(token);
+    try std.testing.expectEqual(io_manager.OperationState.pending, manager.operationState(job, operation).?);
+    try std.testing.expectEqual(io_manager.OperationState.pending, manager.operationState(job, detach).?);
+    try std.testing.expectEqual(false, manager.discoveryComplete(job).?);
+
+    const create_token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(operation, create_token.operation_id);
+    const details = manager.operationDetails(create_token) orelse return error.MissingOperation;
+    try std.testing.expectEqual(io_manager.OperationKind.create_directory, details.kind);
+    try std.testing.expect(manager.completeWork(create_token, .completed));
+
+    // Source detachment must remain blocked until discovery completes.
+    try std.testing.expect(manager.dispatchNext() == null);
+    const discovery = manager.dispatchDiscovery() orelse return error.MissingDiscovery;
+    try std.testing.expectEqual(root, discovery.entry_id);
+    try std.testing.expect(manager.dispatchNext() == null);
+}
+
+test "Manager discovers only the directory root requiring move fallback" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const first = try manager.addTreeRoot(job, "first", .directory, .{}, null);
+    const second = try manager.addTreeRoot(job, "second", .directory, .{}, null);
+    try manager.setRootSourcePath(job, first, "/source/first");
+    try manager.setRootSourcePath(job, second, "/source/second");
+    try manager.setDestinationDirectory(job, "/destination");
+    const first_operation = try manager.addEntryOperation(job, first, .move_entry);
+    const second_operation = try manager.addEntryOperation(job, second, .move_entry);
+    try manager.queueJob(job);
+
+    const first_token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(first_operation, first_token.operation_id);
+    try std.testing.expect(manager.completeWork(first_token, .completed));
+
+    const second_token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(second_operation, second_token.operation_id);
+    try std.testing.expect(manager.completeWork(second_token, .waiting));
+    _ = try manager.fallbackDirectoryMove(second_token);
+
+    const discovery = manager.dispatchDiscovery() orelse return error.MissingDiscovery;
+    try std.testing.expectEqual(second, discovery.entry_id);
+    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, first_operation).?);
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+}
+
+test "Manager supports sequential directory fallbacks within one job" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+
+    const job = try manager.createJob(null);
+    const first = try manager.addTreeRoot(job, "first", .directory, .{}, null);
+    const second = try manager.addTreeRoot(job, "second", .directory, .{}, null);
+    try manager.setRootSourcePath(job, first, "/source/first");
+    try manager.setRootSourcePath(job, second, "/source/second");
+    try manager.setDestinationDirectory(job, "/destination");
+
+    const first_move = try manager.addEntryOperation(job, first, .move_entry);
+    const second_move = try manager.addEntryOperation(job, second, .move_entry);
+    try manager.queueJob(job);
+
+    const first_token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(first_move, first_token.operation_id);
+    try std.testing.expect(manager.completeWork(first_token, .waiting));
+
+    const second_token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(second_move, second_token.operation_id);
+    try std.testing.expect(manager.completeWork(second_token, .waiting));
+
+    const first_detach = try manager.fallbackDirectoryMove(first_token);
+    const second_detach = try manager.fallbackDirectoryMove(second_token);
+
+    try std.testing.expectEqual(
+        io_manager.OperationState.pending,
+        manager.operationState(job, first_detach).?,
     );
+    try std.testing.expectEqual(
+        io_manager.OperationState.pending,
+        manager.operationState(job, second_detach).?,
+    );
+
+    const first_scan = manager.dispatchDiscovery() orelse return error.MissingDiscovery;
+    try std.testing.expectEqual(first, first_scan.entry_id);
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+
+    var batch: io_discovery.Batch = .{
+        .allocator = std.testing.allocator,
+        .complete = true,
+    };
+    try std.testing.expect(try manager.completeDiscovery(first_scan, &batch));
+
+    const second_scan = manager.dispatchDiscovery() orelse return error.MissingDiscovery;
+    try std.testing.expectEqual(second, second_scan.entry_id);
+    var second_batch: io_discovery.Batch = .{
+        .allocator = std.testing.allocator,
+        .complete = true,
+    };
+    try std.testing.expect(try manager.completeDiscovery(second_scan, &second_batch));
+    try std.testing.expectEqual(true, manager.discoveryComplete(job).?);
+}
+
+test "Manager does not turn rename-only directory moves into recursive moves" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+
+    const job = try manager.createJob(null);
+    try manager.setRenameOnly(job);
+    const root = try manager.addTreeRoot(job, "directory", .directory, .{}, null);
+    try manager.setSourceRootPath(job, "/source/directory");
+    try manager.setDestinationDirectory(job, "/destination");
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    const token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(operation, token.operation_id);
+    try std.testing.expect(manager.completeWork(token, .waiting));
+    try std.testing.expectError(
+        error.InvalidOperationKind,
+        manager.fallbackDirectoryMove(token),
+    );
+    try std.testing.expectEqual(
+        io_manager.OperationState.waiting,
+        manager.operationState(job, operation).?,
+    );
+    try std.testing.expect(manager.dispatchDiscovery() == null);
 }
 
 test "Manager Runtime rebuilds prepared input after a renamed collision" {
