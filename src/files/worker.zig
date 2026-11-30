@@ -93,7 +93,6 @@ pub const Worker = struct {
     show_hidden: bool = false,
     request_id: u64 = 1,
     pending_snapshot: ?*Snapshot = null,
-    opened_paths: std.ArrayList([]u8) = .empty,
     history_actions: std.ArrayList(HistoryAction) = .empty,
     theme_installs: std.ArrayList([]u8) = .empty,
     theme_notice: ?[]u8 = null,
@@ -109,6 +108,7 @@ pub const Worker = struct {
     wake_main: c_int = -1,
 
     const HistoryAction = union(enum) {
+        record: []u8,
         forget: []u8,
         clear,
     };
@@ -153,7 +153,9 @@ pub const Worker = struct {
 
     /// Asks the thread to stop and returns at once (`reaper.retire`).
     pub fn requestStop(self: *Worker) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
         self.stop.store(true, .release);
+        _ = c.pthread_mutex_unlock(&self.mutex);
         self.signal();
     }
 
@@ -165,10 +167,8 @@ pub const Worker = struct {
         _ = c.close(self.wake_main);
         if (self.pending_snapshot) |s| s.destroy();
         if (self.theme) |t| t.deinit();
-        for (self.opened_paths.items) |p| self.allocator.free(p);
-        self.opened_paths.deinit(self.allocator);
         for (self.history_actions.items) |action| switch (action) {
-            .forget => |p| self.allocator.free(p),
+            .record, .forget => |p| self.allocator.free(p),
             .clear => {},
         };
         self.history_actions.deinit(self.allocator);
@@ -224,8 +224,9 @@ pub const Worker = struct {
     pub fn recordOpened(self: *Worker, path: []const u8) void {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.stop.load(.acquire)) return;
         const owned = self.allocator.dupe(u8, path) catch return;
-        self.opened_paths.append(self.allocator, owned) catch {
+        self.history_actions.append(self.allocator, .{ .record = owned }) catch {
             self.allocator.free(owned);
             return;
         };
@@ -239,6 +240,7 @@ pub const Worker = struct {
         errdefer self.allocator.free(owned);
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.stop.load(.acquire)) return error.WorkerStopping;
         try self.history_actions.append(self.allocator, .{ .forget = owned });
         self.signal();
     }
@@ -246,6 +248,7 @@ pub const Worker = struct {
     pub fn clearRecent(self: *Worker) !void {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.stop.load(.acquire)) return error.WorkerStopping;
         try self.history_actions.append(self.allocator, .clear);
         self.signal();
     }
@@ -383,7 +386,12 @@ pub const Worker = struct {
 
         while (true) {
             self.runQueued();
-            if (self.stop.load(.acquire)) break;
+            if (self.stop.load(.acquire)) {
+                // Admission is closed. Drain any history commands accepted
+                // after the previous batch was detached.
+                self.runHistoryQueued();
+                break;
+            }
             const update = if (theme_watcher.fd < 0) settings.poll(self.allocator, self.io) else if (theme_changed) settings.reload(self.allocator, self.io) else null;
             theme_changed = false;
             if (update) |t| self.applyTheme(t, settings.animations);
@@ -475,10 +483,6 @@ pub const Worker = struct {
         _ = c.pthread_mutex_lock(&self.mutex);
         const installs = self.theme_installs;
         self.theme_installs = .empty;
-        const opened = self.opened_paths;
-        self.opened_paths = .empty;
-        const history_actions = self.history_actions;
-        self.history_actions = .empty;
         const application = self.application_pending;
         self.application_pending = null;
         _ = c.pthread_mutex_unlock(&self.mutex);
@@ -492,22 +496,28 @@ pub const Worker = struct {
         }
         var install_storage = installs;
         install_storage.deinit(self.allocator);
-        for (opened.items) |p| {
-            recent.record(self.allocator, self.io, self.environ, p) catch {};
-            self.allocator.free(p);
-        }
-        var opened_storage = opened;
-        opened_storage.deinit(self.allocator);
+        self.runHistoryQueued();
+    }
+
+    /// Execute accepted history commands in submission order, even during
+    /// shutdown. Only this worker consumes the queue.
+    fn runHistoryQueued(self: *Worker) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const history_actions = self.history_actions;
+        self.history_actions = .empty;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+
         for (history_actions.items) |action| {
-            if (!self.stop.load(.acquire)) {
-                const result = switch (action) {
-                    .forget => |p| recent.forgetPath(self.allocator, self.io, self.environ, p),
-                    .clear => recent.clear(self.allocator, self.io, self.environ),
-                };
+            const result = switch (action) {
+                .record => |p| recent.record(self.allocator, self.io, self.environ, p),
+                .forget => |p| recent.forgetPath(self.allocator, self.io, self.environ, p),
+                .clear => recent.clear(self.allocator, self.io, self.environ),
+            };
+            if (action != .record) {
                 self.finishHistory(action, if (result) |_| false else |_| true);
             }
             switch (action) {
-                .forget => |p| self.allocator.free(p),
+                .record, .forget => |p| self.allocator.free(p),
                 .clear => {},
             }
         }
