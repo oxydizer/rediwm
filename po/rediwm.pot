@@ -2090,6 +2090,10 @@ msgstr ""
 msgid "Could not read the connection settings."
 msgstr ""
 
+#: src/control_center/sections/users.zig
+msgid "Could not read the current automatic login settings. Choosing a user replaces them."
+msgstr ""
+
 #: src/files/client_dnd.zig
 msgid "Could not read the dropped items"
 msgstr ""

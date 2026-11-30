@@ -141,6 +141,10 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     }
     rows[count] = panel.sectionTitle(i18n.tr("Automatic login"));
     count += 1;
+    if (snapshot.autologin_unreadable) {
+        rows[count] = text(i18n.tr("Could not read the current automatic login settings. Choosing a user replaces them."), 12, true);
+        count += 1;
+    }
     const user_labels = try a.alloc([]const u8, snapshot.users.len + 1);
     user_labels[0] = i18n.tr("Off");
     var selected_user: usize = 0;

@@ -1516,6 +1516,10 @@ msgstr "Не удалось прочитать результат выбора �
 msgid "Could not read login accounts."
 msgstr "Не удалось прочитать учётные записи."
 
+#: src/control_center/sections/users.zig
+msgid "Could not read the current automatic login settings. Choosing a user replaces them."
+msgstr "Не удалось прочитать текущие настройки автоматического входа. Выбор пользователя заменит их."
+
 #: src/files/properties.zig
 msgid "Could not read permissions"
 msgstr "Не удалось прочитать права доступа"

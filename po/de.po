@@ -1515,6 +1515,10 @@ msgstr "Ergebnis der Ordnerauswahl konnte nicht gelesen werden"
 msgid "Could not read login accounts."
 msgstr "Anmeldekonten konnten nicht gelesen werden."
 
+#: src/control_center/sections/users.zig
+msgid "Could not read the current automatic login settings. Choosing a user replaces them."
+msgstr "Die aktuellen Einstellungen zur automatischen Anmeldung konnten nicht gelesen werden. Die Auswahl eines Benutzers ersetzt sie."
+
 #: src/files/properties.zig
 msgid "Could not read permissions"
 msgstr "Zugriffsrechte konnten nicht gelesen werden"

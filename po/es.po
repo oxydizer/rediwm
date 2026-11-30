@@ -1512,6 +1512,10 @@ msgstr "No se pudo leer el resultado del selector de carpetas"
 msgid "Could not read login accounts."
 msgstr "No se pudieron leer las cuentas de usuario."
 
+#: src/control_center/sections/users.zig
+msgid "Could not read the current automatic login settings. Choosing a user replaces them."
+msgstr "No se pudo leer la configuración actual del inicio de sesión automático. Elegir un usuario la reemplaza."
+
 #: src/files/properties.zig
 msgid "Could not read permissions"
 msgstr "No se pudieron leer los permisos"

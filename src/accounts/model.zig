@@ -29,6 +29,8 @@ pub const Snapshot = struct {
     sessions: []const ws.Session,
     autologin_user: ?[]const u8 = null,
     autologin_session: ?[]const u8 = null,
+    /// dm.conf exists but cannot be read: the setting is unknown, not off.
+    autologin_unreadable: bool = false,
 };
 
 pub fn load(a: std.mem.Allocator, io: std.Io) !Snapshot {
@@ -99,11 +101,22 @@ pub fn load(a: std.mem.Allocator, io: std.Io) !Snapshot {
         user.groups = try memberships.toOwnedSlice(a);
     }
 
-    const config = std.Io.Dir.cwd().readFileAlloc(io, @import("install_paths").sysconfdir ++ "/rediwm/dm.conf", a, .limited(64 * 1024)) catch "";
+    var autologin_unreadable = false;
+    const config = std.Io.Dir.cwd().readFileAlloc(io, @import("install_paths").sysconfdir ++ "/rediwm/dm.conf", a, .limited(64 * 1024)) catch |err| blk: {
+        autologin_unreadable = err != error.FileNotFound;
+        break :blk "";
+    };
     defer if (config.len > 0) a.free(config);
     const auto = try parseAutologin(a, config);
     const sessions = ws.loadSessions(a, io, @import("install_paths").data_dirs, @import("install_paths").search_path) catch &.{};
-    return .{ .users = users.items, .groups = groups.items, .sessions = sessions, .autologin_user = auto.user, .autologin_session = auto.session };
+    return .{
+        .users = users.items,
+        .groups = groups.items,
+        .sessions = sessions,
+        .autologin_user = auto.user,
+        .autologin_session = auto.session,
+        .autologin_unreadable = autologin_unreadable,
+    };
 }
 
 fn localPasswdContains(bytes: []const u8, name: []const u8) bool {

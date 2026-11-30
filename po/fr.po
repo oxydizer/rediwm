@@ -1515,6 +1515,10 @@ msgstr "Impossible de lire le résultat du sélecteur de dossier"
 msgid "Could not read login accounts."
 msgstr "Impossible de lire les comptes de connexion."
 
+#: src/control_center/sections/users.zig
+msgid "Could not read the current automatic login settings. Choosing a user replaces them."
+msgstr "Impossible de lire les paramètres actuels de connexion automatique. Choisir un utilisateur les remplace."
+
 #: src/files/properties.zig
 msgid "Could not read permissions"
 msgstr "Impossible de lire les permissions"
