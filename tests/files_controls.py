@@ -178,6 +178,58 @@ def run():
                     action('focus_window', {"id": win["id"]})
                     time.sleep(.2)
 
+                if "--recent-history-only" in sys.argv:
+                    # Keep this integration test independent of unrelated
+                    # sidebar/window controls further down in this script.
+                    write_recent(recent_old)
+                    click(70, 210)
+                    title("Recent")
+
+                    # The selected entry is the newest one in this fixture.
+                    click(250, 130, 273)
+                    for _ in range(6):
+                        key(108)
+                    key(28)
+
+                    wait_for(
+                        lambda: recent_file.exists() and
+                        recent_old.as_uri() not in recent_file.read_text() and
+                        recent_new.as_uri() in recent_file.read_text(),
+                        "Remove from History did not remove only the selected entry",
+                    )
+                    assert recent_old.is_file(), \
+                        "Remove from History deleted the underlying file"
+                    assert recent_new.is_file(), \
+                        "Remove from History deleted an unrelated file"
+
+                    # Re-enter Recent and open the surviving item. This
+                    # verifies that the view refreshed after the mutation.
+                    click(70, 210)
+                    title("Recent")
+                    key(102)
+                    key(28)
+                    opened("Work/z résumé.bin")
+                    title("Recent")
+
+                    # Clear History must also remove remote and missing URIs.
+                    click(70, 210, 273)
+                    key(108)  # Open in New Window.
+                    key(108)  # Clear History.
+                    key(28)
+                    wait_for(
+                        lambda: recent_file.exists() and
+                        "href=" not in recent_file.read_text(),
+                        "Clear History did not remove every XBEL entry",
+                    )
+                    assert "remote-host" not in recent_file.read_text(), \
+                        "Clear History retained a remote entry"
+                    assert recent_old.is_file() and recent_new.is_file(), \
+                        "Clear History deleted an underlying file"
+                    title("Recent")
+
+                    print("PASS: Recent history removal, clearing, view refresh and file preservation")
+                    return
+
                 if "--single-click-only" in sys.argv:
                     import tomllib
                     from ipc_client import IPCClient
@@ -400,6 +452,44 @@ def run():
                 wait_for(lambda: marker.exists() and marker.read_text() == str(recent_old),
                          "Recent did not refresh after an external history replacement")
                 marker.unlink()
+
+                # Remove from History forgets only the selected entry. It
+                # must preserve other entries and never delete the file.
+                click(250, 130, 273)
+                for _ in range(5):
+                    key(108)  # Remove from History.
+                key(28)
+                wait_for(
+                    lambda: recent_file.exists() and
+                    recent_old.as_uri() not in recent_file.read_text(),
+                    "Remove from History did not remove the selected entry",
+                )
+                remaining_history = recent_file.read_text()
+                assert recent_new.as_uri() in remaining_history, \
+                    "Remove from History removed an unrelated entry"
+                assert recent_old.is_file(), \
+                    "Remove from History deleted the underlying file"
+                assert recent_new.is_file(), \
+                    "Remove from History deleted another underlying file"
+
+                # Clear History removes every URI, including entries which
+                # are remote or no longer exist locally.
+                click(70, 210, 273)
+                key(108)  # Open in New Window.
+                key(108)  # Clear History.
+                key(28)
+                wait_for(
+                    lambda: recent_file.exists() and
+                    "href=" not in recent_file.read_text(),
+                    "Clear History did not remove every XBEL entry",
+                )
+                cleared_history = recent_file.read_text()
+                assert "remote-host" not in cleared_history, \
+                    "Clear History retained a remote entry"
+                assert recent_old.is_file() and recent_new.is_file(), \
+                    "Clear History deleted underlying files"
+                title("Recent")
+
                 click(70, 140)
                 title("Home")
 
