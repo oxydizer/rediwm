@@ -297,6 +297,7 @@ pub const Runtime = struct {
 
     pub const DetachedStaging = struct {
         handle: io_resource_ledger.Handle,
+        token: io_manager.WorkToken,
         /// Owned by the caller now.
         path: []u8,
     };
@@ -315,7 +316,28 @@ pub const Runtime = struct {
         const ended = if (self.context.manager.jobState(job_id)) |state| state.isTerminal() else true;
         if (!ended and self.context.manager.archivePublicationReady(lease.token) != true) return null;
         const removed = self.context.archive_staging.fetchRemove(key) orelse return null;
-        return .{ .handle = removed.value.ledger_handle, .path = removed.value.path };
+        return .{
+            .handle = removed.value.ledger_handle,
+            .token = removed.value.token,
+            .path = removed.value.path,
+        };
+    }
+
+    /// Restores a detached staging lease when its ownership transfer fails.
+    /// fetchRemove retains the map capacity, so restoring the existing entry
+    /// cannot allocate or fail.
+    pub fn restoreArchiveStaging(
+        self: *Runtime,
+        staging: DetachedStaging,
+    ) void {
+        const key = io_executor.OperationKey.fromToken(staging.token);
+        std.debug.assert(!self.context.archive_staging.contains(key));
+        self.context.archive_staging.putAssumeCapacity(key, .{
+            .allocator = self.allocator,
+            .token = staging.token,
+            .path = staging.path,
+            .ledger_handle = staging.handle,
+        });
     }
 
     /// Releases a retained staging resource by its ledger handle. The
@@ -1471,6 +1493,72 @@ test "archive completion releases its cancellation handle" {
 
     try std.testing.expect(!context.archive_cancellations.contains(42));
     try std.testing.expect(ledger.isJobEmpty(42));
+}
+
+test "detached archive staging can be restored without losing ownership" {
+    const allocator = std.testing.allocator;
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+
+    var ledger = io_resource_ledger.Ledger.init(allocator);
+    defer ledger.deinit();
+
+    var runtime = try Runtime.initWithLedger(
+        allocator,
+        &manager,
+        &ledger,
+        1,
+        1,
+    );
+    defer runtime.deinit();
+
+    const job_id = try manager.createJob(null);
+    try manager.queueJob(job_id);
+
+    const token: io_manager.WorkToken = .{
+        .job_id = job_id,
+        .operation_id = 7,
+        .generation = 1,
+    };
+    const handle = try ledger.register(
+        job_id,
+        .archive_staging,
+        .operation_executor,
+    );
+    const path = try allocator.dupe(u8, "/tmp/rediwm-restored-archive-stage");
+
+    try runtime.context.archive_staging.ensureUnusedCapacity(allocator, 1);
+    runtime.context.archive_staging.putAssumeCapacity(
+        io_executor.OperationKey.fromToken(token),
+        .{
+            .allocator = allocator,
+            .token = token,
+            .path = path,
+            .ledger_handle = handle,
+        },
+    );
+
+    const detached = runtime.detachArchiveStaging(
+        job_id,
+        token.operation_id,
+    ) orelse return error.ArchiveStagingDidNotDetach;
+
+    try std.testing.expectEqual(handle.id, detached.handle.id);
+    try std.testing.expectEqualStrings(path, detached.path);
+
+    runtime.restoreArchiveStaging(detached);
+
+    const key = io_executor.OperationKey.fromToken(token);
+    const restored = runtime.context.archive_staging.get(key) orelse
+        return error.MissingRestoredStaging;
+
+    try std.testing.expectEqual(handle.id, restored.ledger_handle.id);
+    try std.testing.expectEqualStrings(path, restored.path);
+    try std.testing.expectEqual(
+        io_resource_ledger.Owner.operation_executor,
+        ledger.ownerOf(handle).?,
+    );
+    try std.testing.expect(!runtime.isJobQuiescent(job_id));
 }
 
 test "operation executor physically deletes released archive staging" {

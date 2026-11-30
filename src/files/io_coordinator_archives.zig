@@ -223,7 +223,9 @@ pub fn pumpArchives(self: *Coordinator) bool {
         const state = manager.jobState(job_id);
         if (state == null or state.?.isTerminal()) {
             // Cancelled or failed: whatever staging is left goes.
-            if (executor.detachArchiveStaging(job_id, archive.operation_id)) |staging| deleteStaging(self, staging);
+            if (executor.detachArchiveStaging(job_id, archive.operation_id)) |staging| {
+                if (!deleteStaging(self, executor, staging)) continue;
+            }
             if (archive.scanning) continue; // the scan result is still due
             if (ended_count < ended.len) {
                 ended[ended_count] = job_id;
@@ -265,10 +267,18 @@ pub fn pumpArchives(self: *Coordinator) bool {
         if (!archive.registration_closed or manager.archivePublicationReady(token) != true) continue;
 
         const staging = executor.detachArchiveStaging(job_id, archive.operation_id) orelse continue;
-        switch (archive.purpose) {
-            .extract => deleteStaging(self, staging),
-            .member, .@"export" => handToWindow(self, job_id, archive.window_id, staging),
-        }
+        const handed_off = switch (archive.purpose) {
+            .extract => deleteStaging(self, executor, staging),
+            .member, .@"export" => handToWindow(
+                self,
+                executor,
+                job_id,
+                archive.window_id,
+                staging,
+            ),
+        };
+        if (!handed_off) continue;
+
         if (!manager.completeArchivePublication(token)) {
             std.log.err("Files could not complete archive publication of job {d}", .{job_id});
         }
@@ -331,26 +341,30 @@ fn failPublication(self: *Coordinator, archive: *Archive) void {
 }
 
 /// Moves staging to a worker, which deletes it and releases its entry.
-fn deleteStaging(self: *Coordinator, staging: anytype) void {
+/// Returns false if ownership could not be transferred. In that case the
+/// executor reclaims the original lease and the archive remains retryable.
+fn deleteStaging(self: *Coordinator, executor: anytype, staging: anytype) bool {
     self.runtime.resource_ledger.transfer(staging.handle, .operation_executor, .operation_worker) catch |err| {
         std.log.err("Files could not hand archive staging to a worker: {s}", .{@errorName(err)});
-        self.allocator.free(staging.path);
-        return;
+        executor.restoreArchiveStaging(staging);
+        return false;
     };
     self.submitTask(.{ .delete_tree = .{ .handle = staging.handle, .path = staging.path } });
+    return true;
 }
 
-fn handToWindow(self: *Coordinator, job_id: JobId, window_id: io_service.WindowId, staging: anytype) void {
-    const kept = self.allocator.dupe(u8, staging.path) catch return deleteStaging(self, staging);
+fn handToWindow(self: *Coordinator, executor: anytype, job_id: JobId, window_id: io_service.WindowId, staging: anytype) bool {
+    const kept = self.allocator.dupe(u8, staging.path) catch return deleteStaging(self, executor, staging);
     self.handoffs.ensureUnusedCapacity(self.allocator, 1) catch {
         self.allocator.free(kept);
-        return deleteStaging(self, staging);
+        return deleteStaging(self, executor, staging);
     };
     self.handResourceToWindow(staging.handle, .operation_executor, window_id, staging.path) catch {
         self.allocator.free(kept);
-        return deleteStaging(self, staging);
+        return deleteStaging(self, executor, staging);
     };
     self.handoffs.putAssumeCapacity(job_id, .{ .window_id = window_id, .resource_id = staging.handle.id, .staging = kept });
+    return true;
 }
 
 /// The `archive_handoff` reply: the staging, once, to the window it was
