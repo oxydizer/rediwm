@@ -53,6 +53,13 @@ pub fn commitFrameState(head: *Head, state: *wlr.Output.State) bool {
         state.tearing_page_flip = false;
         tearing.refused(head);
     }
+    if (state.committed.buffer) {
+        if (head.server.capture_mgr) |cm| {
+            cm.guardScreencopy(head.wlr_output);
+            var views = head.outputs.iterator(.forward);
+            while (views.next()) |output| if (output.isProxy()) cm.guardScreencopy(output.wlr_output);
+        }
+    }
     var success = head.wlr_output.commitState(state);
     if (!success and state.tearing_page_flip) {
         state.tearing_page_flip = false;
@@ -310,12 +317,8 @@ pub fn runFrame(head: *Head) void {
         }
         var committed = true;
         if (should_commit) {
-            if (server.capture_mgr) |cm| {
-                cm.guardScreencopy(head.wlr_output);
-                // Each monitor of a split display is copied from this frame.
-                outputs = head.outputs.iterator(.forward);
-                while (outputs.next()) |output| if (output.isProxy()) cm.guardScreencopy(output.wlr_output);
-            }
+            outputs = head.outputs.iterator(.forward);
+            while (outputs.next()) |output| if (output.isProxy()) @import("../virtual_output.zig").followCursorLock(output.wlr_output);
             head.scene_target.setTearingBuffers(tearing.buffersWanted(head));
             const built_ok = server.buildOutputState(head.scene_target, &state);
             timing.markBuilt();

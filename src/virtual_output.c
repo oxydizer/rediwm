@@ -30,6 +30,8 @@ struct virtual_output {
   struct wl_list link;         // virtual_group.proxies
   int origin_x, origin_y;
   struct wlr_buffer *cursor_buffer; // the image wlroots last gave this proxy
+  bool follows_cursor_lock;
+  struct wlr_buffer *(*capture_buffer)(struct wlr_output *, struct wlr_buffer *);
   int hotspot_x, hotspot_y;
   struct {
     uint32_t head_seq, proxy_seq;
@@ -211,6 +213,15 @@ void rediwm_virtual_output_set_origin(struct wlr_output *proxy, int origin_x, in
   p->origin_y = origin_y;
 }
 
+void rediwm_virtual_output_follow_cursor_lock(struct wlr_output *proxy) {
+  struct virtual_output *p = proxy_from(proxy);
+  if (!p->group) return;
+  const bool locked = p->group->head->software_cursor_locks > 0;
+  if (locked == p->follows_cursor_lock) return;
+  p->follows_cursor_lock = locked;
+  wlr_output_lock_software_cursors(proxy, locked);
+}
+
 // Capture: a proxy that something captures (wlroots' output capture source and
 // screencopy hold an attach-render lock on it) commits, with each Head frame, a
 // copy of its own rectangle of that frame and nothing else. Both read the
@@ -232,6 +243,9 @@ static struct wlr_box view_rect(struct virtual_output *p) {
 
 static struct wlr_buffer *crop(struct virtual_output *p, struct wlr_buffer *source, struct wlr_box rect) {
   struct wlr_output *output = &p->output;
+  if (!source || rect.x < 0 || rect.y < 0 ||
+      rect.width != output->width || rect.height != output->height ||
+      rect.width > source->width - rect.x || rect.height > source->height - rect.y) return NULL;
   if (!output->renderer || !output->allocator) return NULL;
   if (!wlr_output_configure_primary_swapchain(output, NULL, &output->swapchain)) return NULL;
   struct wlr_buffer *buffer = wlr_swapchain_acquire(output->swapchain);
@@ -269,7 +283,9 @@ static void group_handle_head_commit(struct wl_listener *listener, void *data) {
     struct wlr_buffer *copy = NULL;
     if ((head_state->committed & WLR_OUTPUT_STATE_BUFFER) && p->output.attach_render_locks > 0) {
       const struct wlr_box rect = view_rect(p);
-      copy = crop(p, head_state->buffer, rect);
+      struct wlr_buffer *source = p->capture_buffer ? p->capture_buffer(group->head, head_state->buffer) :
+          (group->head->image_description ? NULL : head_state->buffer);
+      copy = crop(p, source, rect);
       if (copy) {
         wlr_output_state_set_buffer(&state, copy);
         pixman_region32_t damage;
@@ -417,6 +433,7 @@ struct wlr_output *rediwm_virtual_output_create(struct wlr_backend *backend, str
   }
   p->origin_x = desc->origin_x;
   p->origin_y = desc->origin_y;
+  p->capture_buffer = desc->capture_buffer;
 
   struct wlr_output_state state;
   wlr_output_state_init(&state);

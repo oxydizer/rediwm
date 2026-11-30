@@ -75,6 +75,10 @@ pub fn deinit(server: *Server) void {
         s.stopOwnedHelpers(1000);
     }
     server.wl_server.destroyClients();
+    if (server.capture_socket) |socket| {
+        socket.deinit();
+        server.capture_socket = null;
+    }
     if (server.commit_timing) |timing| {
         server.commit_timing = null;
         timing.destroy();

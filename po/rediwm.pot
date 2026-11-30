@@ -8535,6 +8535,10 @@ msgstr ""
 msgid "While dragging a file out of it"
 msgstr ""
 
+#: src/capture/socket.zig
+msgid "Whole display"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Wi-Fi"
 msgstr ""

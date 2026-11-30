@@ -102,15 +102,15 @@ def test_child_env_desktop_identity_and_nested_activation():
                 assert "XDG_CURRENT_DESKTOP=rediwm" in child, child
                 assert "XDG_SESSION_TYPE=wayland" in child, child
                 assert "WAYLAND_DISPLAY=" in child, child
+                assert "REDIWM_CAPTURE_DISPLAY=rediwm-capture-wayland-" in child, child
 
                 info = ipc.query("get_runtime_info")
                 assert info["current_desktop"] == "rediwm", info
                 assert info["nested"] is True, info
 
-                log_text = (tmp / "compositor.log").read_text()
-                assert "not publishing to the host bus" in log_text, log_text
                 xdpw_config = tmp / "config" / "xdg-desktop-portal-wlr" / "rediwm"
                 assert not xdpw_config.exists(), xdpw_config
+                assert not (tmp / "dbus-1" / "services").exists()
                 print("screencast: children get XDG_CURRENT_DESKTOP=rediwm; nested does not touch the host bus")
         except Exception:
             print((tmp / "compositor.log").read_text()[-6000:])
@@ -256,6 +256,10 @@ def test_picker_gui_select_and_escape():
                                                  if not p.name.endswith(".lock")), None),
                                    "WAYLAND_DISPLAY missing")
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
+                if click_first:
+                    with IPCClient(tmp) as ipc:
+                        capture_display = wait_for(lambda: ipc.query("output_heads") or None, "capture display")[0]["capture_display"]
+                    env.update(WAYLAND_DISPLAY=capture_display, REDIWM_PICKER_DISPLAY=display)
                 with picker_err.open("w") as err:
                     picker = subprocess.Popen(
                         [str(PICKER), "--xdpw-dmenu"],
@@ -300,13 +304,6 @@ def test_picker_gui_select_and_escape():
     run_gui(False)
 
 
-def test_portal_screencast_skipped_without_xdpw():
-    if shutil.which("xdg-desktop-portal-wlr"):
-        print("screencast: xdg-desktop-portal-wlr is installed; isolated portal/PipeWire drive is not automated here yet")
-        return
-    print("screencast: xdg-desktop-portal-wlr not installed — portal/PipeWire consumer path untested, not passing")
-
-
 def main():
     assert PICKER.is_file(), f"rediwm-share-picker missing; run zig build first ({PICKER})"
     test_picker_dmenu_select_and_cancel()
@@ -320,7 +317,8 @@ def main():
         test_capture_indicator_stops_sharing(tmp / "client")
 
     test_picker_gui_select_and_escape()
-    test_portal_screencast_skipped_without_xdpw()
+    import capture_portal
+    capture_portal.run()
     print("screencast: stage 2 desktop integration checks passed")
 
 

@@ -420,6 +420,7 @@ pub const Config = struct {
     notifications: NotificationsConfig = .{},
     desktop: DesktopConfig = .{},
     ipc: IpcConfig = .{},
+    capture_socket: bool = true,
     outputs: []OutputConfig = &.{},
     screen_layouts: @import("loader_screens.zig").Layouts = .empty,
     keybinds: []Keybind = &.{},

@@ -7,6 +7,8 @@ const SceneOutputs = @import("../scene_outputs.zig").SceneOutputs;
 extern var rediwm_capture_sdr_copies: u64;
 /// Captures served from an SDR encode, for the performance stats.
 pub const copies: *u64 = &rediwm_capture_sdr_copies;
+extern fn rediwm_capture_sdr_proxy_buffer(head: *wlr.Output, committed: *wlr.Buffer) ?*wlr.Buffer;
+pub const proxyBuffer = rediwm_capture_sdr_proxy_buffer;
 
 pub const CaptureSdr = opaque {
     extern fn rediwm_capture_sdr_create(renderer: *Renderer, outputs: *SceneOutputs) ?*CaptureSdr;

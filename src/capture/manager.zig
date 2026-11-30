@@ -12,6 +12,7 @@
 //! copies during authentication or lock, and each copy keeps the indicator
 //! lit for screencopy_hold_ms. Stop sharing disconnects capture clients.
 const std = @import("std");
+const Head = @import("../Head.zig");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 
@@ -46,6 +47,7 @@ pub const Manager = struct {
     screencopy_until_ms: i64 = 0,
     /// One-shot: repaints the indicator once the hold expires.
     screencopy_timer: ?*wl.EventSource = null,
+    stop_idle: ?*wl.EventSource = null,
     last_failure: ?[]const u8 = null,
 
     new_session: wl.Listener(*wlr.ExtImageCopyCaptureSessionV1) = .init(handleNewSession),
@@ -88,6 +90,7 @@ pub const Manager = struct {
         mgr.new_session.link.remove();
         mgr.new_toplevel_request.link.remove();
         if (mgr.screencopy_timer) |timer| timer.remove();
+        if (mgr.stop_idle) |idle| idle.remove();
         CaptureSdr.destroy(mgr.sdr);
         gpa.destroy(mgr);
     }
@@ -101,14 +104,23 @@ pub const Manager = struct {
             session.resource.getClient().postImplementationError("capture unavailable during authentication or lock");
             return;
         }
-        const tracked = Session.create(mgr, session) catch {
+        const output = if (mgr.sdr) |sdr| sdr.sourceOutput(session.source) else session.source.toOutput();
+        if (output) |out| {
+            if (!mgr.outputAllowed(out, session.resource.getClient())) {
+                session.resource.getClient().postImplementationError("capture output is unavailable on this connection");
+                return;
+            }
+        }
+        const tracked = Session.create(mgr, session, output) catch {
             session.resource.getClient().postNoMemory();
             return;
         };
         mgr.sessions.prepend(tracked);
         // An output's copies come from its SDR encode while it blends in
         // linear light (HDR); wlroots copies otherwise.
-        if (mgr.sdr) |sdr| sdr.wrapSource(session.source);
+        if (mgr.sdr) |sdr| if (output) |out| {
+            if (!@import("../virtual_output.zig").isProxy(out)) sdr.wrapSource(session.source);
+        };
         log.info("capture session started (active={d})", .{mgr.sessions.length()});
         mgr.server.scheduleFrames();
     }
@@ -153,6 +165,8 @@ pub const Manager = struct {
     /// other sessions the same client happens to hold — a client is only
     /// ever destroyed once, since doing it twice would use a freed pointer.
     pub fn stopAll(mgr: *Manager) void {
+        if (mgr.stop_idle) |idle| idle.remove();
+        mgr.stop_idle = null;
         // Destroy listeners remove every session belonging to that client.
         // No allocation: authentication must also stop capture under OOM.
         var count: usize = 0;
@@ -171,6 +185,23 @@ pub const Manager = struct {
         mgr.server.scheduleFrames();
     }
 
+    pub fn stopOnLock(mgr: *Manager) void {
+        if (mgr.stop_idle != null or mgr.activeCount() == 0) return;
+        // The Wayland client requesting the lock might itself be capturing.
+        // End sharing after that request unwinds. The frame guards close the
+        // read paths immediately, including if creating the idle fails.
+        mgr.stop_idle = mgr.server.wl_server.getEventLoop().addIdle(*Manager, stopAfterDispatch, mgr) catch null;
+    }
+
+    fn stopAfterDispatch(mgr: *Manager) void {
+        mgr.stop_idle = null;
+        mgr.stopAll();
+    }
+
+    pub fn blocked(mgr: *const Manager) bool {
+        return mgr.server.locker != null or mgr.server.polkit_dialog != null;
+    }
+
     /// Bounded fallback scoped to one output, for policy that must end
     /// monitor streams without a general stop/lock event (docs/screen-sharing.md's
     /// "Capture visibility, stop, and locking": idle blanking, and pre-empting
@@ -182,26 +213,34 @@ pub const Manager = struct {
     /// output and some other one loses both, since only whole clients can be
     /// disconnected.
     pub fn stopForOutput(mgr: *Manager, target: *wlr.Output, reason: []const u8) void {
-        var clients: std.ArrayList(*wl.Client) = .empty;
-        defer clients.deinit(gpa);
-
-        var it = mgr.sessions.iterator(.forward);
-        while (it.next()) |tracked| {
-            const output = tracked.output orelse continue;
-            if (output != target) continue;
-            const client = tracked.resource.getClient();
-            for (clients.items) |seen| {
-                if (seen == client) break;
-            } else {
-                clients.append(gpa, client) catch continue;
-            }
+        var count: usize = 0;
+        while (mgr.clientCapturing(target)) |client| {
+            client.destroy();
+            count += 1;
         }
-        if (clients.items.len == 0) return;
-
-        for (clients.items) |client| client.destroy();
+        if (count == 0) return;
         mgr.last_failure = reason;
-        log.info("stopForOutput: disconnected {d} client(s) capturing {s}", .{ clients.items.len, target.name });
+        log.info("stopForOutput: disconnected {d} client(s) capturing {s}", .{ count, target.name });
         mgr.server.scheduleFrames();
+    }
+
+    fn clientCapturing(mgr: *Manager, target: *wlr.Output) ?*wl.Client {
+        var sessions = mgr.sessions.iterator(.forward);
+        while (sessions.next()) |tracked| if (tracked.output == target) return tracked.resource.getClient();
+        var frames = mgr.screencopy.frames.iterator(.forward);
+        while (frames.next()) |frame| if (frame.output == target) return frame.resource.getClient();
+        return null;
+    }
+
+    fn outputAllowed(mgr: *const Manager, output: *wlr.Output, client: *wl.Client) bool {
+        if (!output.enabled) return false;
+        const head = Head.fromWlr(mgr.server, output) orelse return true;
+        if (!head.isSplit() and !head.rebuilding_split) return true;
+        // An output source obtained before a split can outlive its wl_output
+        // global. Check which connection may consume it as well as filtering
+        // the registry.
+        const socket = mgr.server.capture_socket orelse return false;
+        return socket.ownsClient(client);
     }
 
     /// `stopForOutput`'s window-source counterpart: the failure contract's
@@ -250,22 +289,28 @@ pub const Manager = struct {
     /// wlroots copies in its own commit listener, so refusing means
     /// disconnecting the client first, as `handleNewSession` does.
     pub fn guardScreencopy(mgr: *Manager, output: *wlr.Output) void {
-        const refuse = mgr.server.polkit_dialog != null or mgr.server.locker != null;
+        if (mgr.blocked()) {
+            if (mgr.activeCount() != 0) mgr.stopAll();
+            return;
+        }
         var copying = false;
-        var it = mgr.screencopy.frames.safeIterator(.forward);
-        while (it.next()) |frame| {
-            if (frame.output != output or !copyRequested(frame)) continue;
-            if (refuse) {
-                // Destroying the client frees its other frames too.
-                frame.resource.getClient().destroy();
-                mgr.last_failure = failure_stop_all;
-                return mgr.guardScreencopy(output);
+        restart: while (true) {
+            var it = mgr.screencopy.frames.iterator(.forward);
+            while (it.next()) |frame| {
+                if (frame.output != output or !copyRequested(frame)) continue;
+                if (!mgr.outputAllowed(output, frame.resource.getClient())) {
+                    // Destroying the client frees its other frames too.
+                    frame.resource.getClient().destroy();
+                    mgr.last_failure = failure_stop_all;
+                    continue :restart;
+                }
+                copying = true;
+                // An HDR output's committed buffer holds PQ: copy its SDR encode.
+                if (mgr.sdr) |sdr| if (Head.fromWlr(mgr.server, output)) |head| {
+                    sdr.takeScreencopy(frame, hdr.linearWanted(head) or hdr.active(head));
+                };
             }
-            copying = true;
-            // An HDR output's committed buffer holds PQ: copy its SDR encode.
-            if (mgr.sdr) |sdr| if (@import("../Output.zig").fromWlr(output)) |o| {
-                sdr.takeScreencopy(frame, hdr.linearWanted(o.head) or hdr.active(o.head));
-            };
+            break;
         }
         if (!copying) return;
         const now = monotonicMs();
@@ -340,12 +385,12 @@ const Session = struct {
     destroy: wl.Listener(void) = .init(handleDestroy),
     link: wl.list.Link = undefined,
 
-    fn create(manager: *Manager, session: *wlr.ExtImageCopyCaptureSessionV1) !*Session {
+    fn create(manager: *Manager, session: *wlr.ExtImageCopyCaptureSessionV1, output: ?*wlr.Output) !*Session {
         const tracked = try gpa.create(Session);
         tracked.* = .{
             .manager = manager,
             .resource = session.resource,
-            .output = if (manager.sdr) |sdr| sdr.sourceOutput(session.source) else session.source.toOutput(),
+            .output = output,
             .window_id = if (findWindowSource(manager, session.source)) |ws| ws.window_id else null,
         };
         session.events.destroy.add(&tracked.destroy);

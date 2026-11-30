@@ -220,119 +220,61 @@ rotated panel still works.
 
 ### Screen sharing (privacy)
 
-Advertising proxy outputs does not make capture work, and doing capture the
-obvious way would leak. Today capture uses wlroots' ext-image-copy-capture
-output sources and wlr-screencopy-v1 (`capture/manager.zig`). Both read the
-buffer an output commits, and both copy the whole committed buffer:
-
-* A proxy commits no buffers, so without new work, capturing it would never
-  produce a frame (a hang, not a leak).
-* Attaching the Head's buffer to proxy commits to "make it work" would hand
-  out the entire panel, the neighbouring monitors included. Proxies
-  reject buffers so that this cannot happen by accident.
-
-What Stage 2 builds instead:
-
-* **A view capture source** (`capture/view_source.zig`), on the custom
-  source interface wlroots installs
-  (`wlr/interfaces/wlr_ext_image_capture_source_v1.h`), as
-  `window_source.zig` already does for windows. After each Head commit it
-  copies exactly the view's device rectangle from the Head's buffer into an
-  owned buffer of the view's size. It never reads outside that rectangle, and
-  waits on the Head's render timeline before reading.
-  * The damage it reports is the view's damage, clipped to the view. Activity
-    elsewhere on the panel neither wakes the session nor shows in its damage.
-  * The cursor is included only while its hotspot is in the view, at
-    view-local coordinates.
-  * It stops on the same events as an output source (`stopForOutput` for the
-    proxy, idle blanking of the Head, split changes).
-* **wlr-screencopy-v1 on a proxy is refused in Stage 2**, with the frame's
-  `failed` event so tools exit with an error instead of hanging. wlroots'
-  implementation copies the output's own committed buffer and has no hook to
-  redirect or crop it.
-  * This is a compatibility regression on split displays, not a corner
-    case. Tools that already speak ext-image-copy-capture use the view source
-    and keep working. Tools, and older versions, that only speak
-    wlr-screencopy (screenshot tools, recorders, portal backends, OBS
-    plugins) cannot capture a virtual monitor.
-  * Whole-desktop captures fail too: grim without `-o` captures every output,
-    so one refused proxy fails the whole screenshot.
-  * RediWM's own screenshot tool and share picker are unaffected (IPC and the
-    view source). Stage 2b restores third-party compatibility.
-* **The whole panel** is offered only through the capture socket (below),
-  and to IPC screenshots.
-* **Tests** (`tests/virtual_monitors.py`): fill each view with a distinct
-  colour. A capture of one view must contain only its colour, at its size,
-  including after moves, resizes, re-splits and a blur against the edge.
+A proxy commits only its own device rectangle while a capture client holds
+an attach-render lock. Both ext-image-copy-capture and wlr-screencopy read
+this cropped buffer. The Head's entire buffer is never attached to a proxy.
+The crop uses the Head's SDR encode when it blends in linear light. If the
+encode is unavailable while the Head carries HDR, the proxy waits for an SDR
+frame. This keeps raw PQ out of the proxy's SDR swapchain.
 
 #### Whole-display capture
 
-A tool can record the whole panel of a split display (`wf-recorder -o DP-1`),
-not only one virtual monitor. Showing the Head's `wl_output` to every client
-would break things:
+A second Wayland socket publishes the physical display as one capture
+source, alongside its virtual monitors. For a split DP-1, screencast tools
+can select DP-1 for the whole panel, including black gaps, or DP-1.1 and
+DP-1.2 for its individual monitors. The ordinary Wayland socket exposes
+only the monitors while the panel is split. An unsplit display is listed
+once on each socket.
 
-* toolkits and browsers (GTK, Chromium, Firefox) and Xwayland's RandR would
-  list an extra monitor overlapping the virtual ones;
-* bars would put a surface on it;
-* grim without `-o` would capture the panel twice.
+```sh
+rediwm-msg outputs --heads --json
+WAYLAND_DISPLAY="$REDIWM_CAPTURE_DISPLAY" grim -o DP-1 panel.png
+WAYLAND_DISPLAY="$REDIWM_CAPTURE_DISPLAY" wf-recorder -o DP-1 -f panel.mkv
+```
 
-So only clients that connect for capture see the Head, through a second
-socket.
+`REDIWM_CAPTURE_DISPLAY` names `rediwm-capture-$WAYLAND_DISPLAY` in the
+private session runtime directory. `[capture] capture_socket = false`
+disables the extra socket on restart. The compositor's greeter starts
+without the capture socket or capture globals.
 
-* **The capture socket.** The compositor listens on
-  `$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY-capture` (umask 0177, like the IPC socket).
-  It creates each client itself with `wl_client_create` and marks it as
-  coming from there, the way wlroots creates security-context clients. The
-  socket's name goes into the session environment as `REDIWM_CAPTURE_DISPLAY`:
-  `WAYLAND_DISPLAY=$REDIWM_CAPTURE_DISPLAY wf-recorder -o DP-1`.
-* **What its clients see** (`global_filter.zig`): capture globals only.
-  * They see a `wl_output` for every Head and every virtual monitor,
-    xdg-output, wl_shm, linux-dmabuf, wlr-screencopy, the ext-image-capture
-    sources, ext-image-copy-capture, and the toplevel list (for window
-    sharing).
-  * They see no wl_compositor, xdg-shell, layer shell or seat. Nothing can
-    open a window there, so a Head never needs fullscreen or layer-shell
-    rules.
-  * The exact list is settled by testing wf-recorder, grim, OBS's wlrobs and
-    xdg-desktop-portal-wlr.
+* The listener accepts peers with the session UID and a classifiable
+  live process. It refuses Flatpak and Snap connectors. Its registry
+  exposes outputs, xdg-output, capture protocols, buffer allocation and the
+  read-only toplevel list. Existing lock, authentication and capture
+  indicator policies also apply on this socket.
+* A second xdg-output layout keeps the monitor positions and anchors a split
+  Head at its physical display origin. A Head reports the effective size of
+  its physical mode. Capture tools read its native device pixels regardless
+  of the virtual monitors' scales.
+* A client may still hold an output capture source created before a split.
+  The capture manager checks the connection's authorization when it starts
+  a session and before screencopy commits. Disconnects, blanking and topology
+  changes end the affected streams.
+* The login supervisor publishes the capture display with the ordinary
+  display. A session-local D-Bus activation file launches the wlroots
+  ScreenCast backend on the capture socket. Its chooser opens on the
+  ordinary desktop and offers the physical connector as **Whole display**.
+  Existing user activation files and chooser settings are preserved.
+  [D-Bus runtime service directories](https://dbus.freedesktop.org/doc/dbus-daemon.1.html#configuration_file)
+* The Head's software-cursor lock is forwarded to its proxies, so a
+  whole-panel capture that requests an overlaid cursor can draw it in the
+  captured frame.
 
-  Main-socket clients never see a split Head's `wl_output`.
-* **Names:** the Head keeps the connector name (`DP-1`) and its monitors are
-  `DP-1.1`, `DP-1.2`. One socket therefore serves "record the panel" and
-  "record one monitor". An unsplit display looks the same on both sockets,
-  so scripts that always use the capture socket work everywhere.
-* **Capturing a Head needs no new capture code.** The Head commits real
-  frames, and while it is split they always contain every view, since there is
-  no direct scan-out. wlroots' own screencopy and output capture source
-  therefore copy the whole panel. The cursor is included: `overlay_cursor`
-  makes the Head draw its forwarded cursor. This also gives screencopy-only
-  tools a working path, for the whole panel, before Stage 2b.
-* **xdg-output for Heads:** wlroots' xdg-output manager follows one
-  `wlr_output_layout`, and a split Head has left the main one. The Heads go
-  either into a second layout, if wlroots accepts an output in two layouts
-  (Stage 0 checks), or under a small xdg-output manager of our own for the
-  capture socket. A Head's logical box is the union of its views.
-* **Admission** follows the IPC socket's: a connector classified as
-  sandboxed, or whose pid cannot be read, is refused (`platform.peer`,
-  `detectSandbox`). Flatpak and Snap pass only `$WAYLAND_DISPLAY` into the
-  sandbox, so sandboxed apps cannot reach the socket anyway.
-  `guardScreencopy`, the lock refusal and the capture indicator apply
-  unchanged.
-* **On by default:** the socket gives an unsandboxed client nothing it lacks
-  on the main socket, where it can capture every virtual monitor and stitch
-  them together. `[capture] capture_socket = false` turns it off. The greeter
-  never creates it.
-* **Portal:** the share picker can offer "Whole display" only if
-  xdg-desktop-portal-wlr sees the Head, so the portal must connect through the
-  capture socket. A wrapper in its D-Bus service file can do that; this works
-  with or without systemd, so on FreeBSD too. Decided in Stage 4.
-* **Tests:** with `tests/capture_client.c` (the suite's own client, so no
-  dependency on wf-recorder), on a split display:
-  * through the capture socket, `DP-1` captures the whole panel with every
-    view's colour, and `DP-1.1` only its own colour;
-  * through the main socket, `DP-1` does not exist;
-  * a client classified as sandboxed is refused;
-  * grim and wf-recorder are checked when installed.
+`tests/capture_socket.py` checks registry isolation, a retained source,
+whole-panel and per-monitor pixels, grim, wf-recorder and lock behavior.
+`tests/capture_portal.py` starts the actual wlroots backend on a private
+D-Bus and PipeWire instance. It verifies both the whole display and a
+single virtual monitor as share options.
 
 ### Clients
 
@@ -694,7 +636,7 @@ same windows and with an explicit tolerance.
      the display. FreeBSD cross-build passes.
    * **Stage 2 status:** done headless and nested on Linux. The config also
      accepts explicit rectangles through `[[screens]]`.
-     Open: per-monitor options, the DRM-only
+     Open: the DRM-only
      checks (the cursor plane forwarded to the Head, a KMS mode change
      re-deriving the monitors, gamma and night light, VRR and tearing policy),
      and the cost gate for a split display.
@@ -723,11 +665,10 @@ same windows and with an explicit tolerance.
      captured monitor, and a swapchain allocated on first capture. A capture
      on a proxy keeps the Head from skipping its commit as redundant, and
      `guardScreencopy` (lock or authentication refusal, the indicator) also
-     runs for proxy frames. Limitation: on a split HDR display a monitor's
-     capture is the raw PQ crop, not an SDR encode (`capture_sdr.c` finds no
-     target for a proxy and falls back to wlroots' copy). The suite now also
-     runs grim per monitor and over the whole desktop, and wlr-screencopy of
-     one monitor.
+     runs for proxy frames. A later change routes the Head's SDR encode to
+     the proxy crop, including on a split HDR display. The suite also runs
+     grim per monitor and over the whole desktop, and wlr-screencopy of one
+     monitor.
    * **2c done 2026-11-27** (headless; nested and DRM next). `head/split.zig`:
      `build` makes the monitors when the Head is created (one Output on the
      Head's own `wlr_output`, or a proxy and an Output per placed box, named
@@ -771,8 +712,7 @@ same windows and with an explicit tolerance.
    * `virtual_output.c`, the multi-view build and damage routing.
    * Head-driven timing: frames, mirrored commits and present events.
    * Cursor forwarding; output management, gamma and power through the Head.
-   * Glass reads clamped to the view; the view capture source, with
-     screencopy refused on proxies.
+   * Glass reads clamp to the view, and both capture protocols use its crop.
    * Split and merge at runtime through displacement.
    * Taskbars, docks, workspaces and per-workspace layouts come for free.
    * Tests: projection fixtures (two views on one target: clip, damage
@@ -781,40 +721,10 @@ same windows and with an explicit tolerance.
      and by drag, a different layout on each, fullscreen filling a monitor,
      the output list, capture isolation, and merging back.
 
-   **2b. wlr-screencopy on virtual monitors** (medium). Port wlroots 0.20's
-   `types/wlr_screencopy_v1.c` (MIT, self-contained) into `capture/`, as the
-   scene code was ported. The manager is one global for every output, so the
-   port replaces the wlroots manager in `capture/manager.zig` rather than
-   sitting beside it.
-   * Each frame resolves its source through one function. A normal output
-     uses its own committed buffer, so its behaviour is unchanged. A proxy
-     uses the Head's committed buffer with a source box: the view's device
-     rectangle, intersected with the requested region
-     (`capture_output_region`) after translating it into the view.
-   * The copy is a renderer blit from that box into the client's shm or dmabuf
-     buffer, so it never reads outside the view.
-   * `copy_with_damage` reports only the view's damage, translated.
-   * `overlay_cursor` draws the cursor only while its hotspot is in the view.
-   * `guardScreencopy`, the capture indicator and the sandbox filter apply
-     as now.
-   * Tests: grim with no arguments and with `-o DP-1.2` on a split display,
-     checked against the distinct-colour fill. A damage-driven recording of
-     one view must not wake when only its neighbour changes. The existing
-     capture suites must pass unchanged on unsplit outputs.
+   **Whole-display capture** is implemented alongside the per-monitor
+   screencopy path. It uses the Head's capture-only output global and the
+   same capture policies as individual monitors.
 
-   It can ship after Stage 2 and before Stage 3, or later. Until it lands,
-   whole-desktop grim screenshots fail on any split display.
-
-   **2c. Whole-display capture** (small to medium).
-   * The capture socket, with clients marked at creation.
-   * Its view in `global_filter.zig`, and the Heads' globals and xdg-output.
-   * `REDIWM_CAPTURE_DISPLAY` in the session environment, and
-     `[capture] capture_socket`.
-   * The tests above.
-
-   It needs no capture code of its own, because wlroots captures a Head
-   natively. It can land before 2b, which gives screencopy-only tools the
-   whole panel while single virtual monitors are still refused to them.
 3. **Scale per monitor** (medium). Per-view scale, edge snapping, the device
    row warp at inner edges, `[[screens]] scale`, and cursor size per
    monitor. Tests for resampling while crossing and for the warp.
@@ -829,9 +739,9 @@ same windows and with an explicit tolerance.
    picker entries per monitor and per whole display, with the portal moved
    onto the capture socket. The IPC and `rediwm-msg` commands; `outputs` also
    prints the capture socket's name.
-   * The Displays editor, per-monitor defaults and shell controls, and
-     split CLI are implemented on `feat/virtual-displays`. The capture
-     socket and portal integration remain open.
+   * The Displays editor, per-monitor defaults and shell controls, split
+     CLI, capture socket and portal integration are implemented on
+     `feat/virtual-displays`.
 
 Canvas per monitor is deferred to its own plan.
 
@@ -849,6 +759,21 @@ Canvas per monitor is deferred to its own plan.
 
 A stage is done only when both pass.
 
+## Remaining work
+
+* Run the split-display cost gate against an unsplit baseline. Check damage
+  isolation for a recorder waiting on one monitor when its neighbour changes
+  and review glass holds across split views.
+* Verify current features in native FreeBSD builds. On physical DRM outputs,
+  qualify cursor planes, modesets, gamma and Night Light, VRR, tearing policy
+  and SDR captures from a real HDR10 signal.
+* Check split-specific window moves by keyboard and pointer, mixed-scale
+  toolkit and Xwayland behavior, and sharing in OBS and browser clients.
+* Add whole-panel IPC screenshots by connector and the per-monitor primary
+  and scroll-direction overrides from the broader configuration design.
+
+Per-monitor Canvas remains deferred to its own plan.
+
 ## Risks
 
 * **Stage 1 touches the most delicate code:** frame pacing, late render,
@@ -860,9 +785,6 @@ A stage is done only when both pass.
 * **The capture socket's admission** must stay as strict as the IPC
   socket's. It is the only new way into the compositor, so security-review
   that code like the IPC server.
-* **Third-party capture compatibility:** between Stage 2 and 2b, tools that
-  only speak wlr-screencopy fail on split displays. Ship 2b soon after
-  Stage 2 if split displays reach users before it.
 * **Apps that cache outputs** see a hot-unplug and two hot-plugs when a split
   changes. That is normal Wayland behaviour, but worth testing with
   Chromium/Electron fullscreen and with Xwayland games.

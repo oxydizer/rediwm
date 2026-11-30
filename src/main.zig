@@ -125,6 +125,12 @@ fn start(init: std.process.Init) !bool {
             log.err("failed to initialize IPC server: {}", .{err});
         };
         if (server.ipc != null) @import("startup.zig").markIpcReady();
+        if (server.config.capture_socket and server.capture_mgr != null) {
+            server.capture_socket = @import("capture/socket.zig").Socket.create(&server, socket) catch |err| blk: {
+                log.warn("could not open the capture socket: {}", .{err});
+                break :blk null;
+            };
+        }
     }
     defer server.deinitIpc();
 

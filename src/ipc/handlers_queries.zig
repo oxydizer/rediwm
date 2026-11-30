@@ -324,6 +324,7 @@ pub fn outputHeads(server: *Server, a: std.mem.Allocator) ![]const protocol.Outp
         if (head.isSplit() and !head.split.custom) try @import("config").output_split.writePercentages(&head.split, &pattern.writer);
         try list.append(a, .{
             .name = std.mem.span(out.name),
+            .capture_display = if (server.capture_socket) |socket| socket.name else null,
             .enabled = first.isAvailable(),
             .x = first.cached_box.x - origin[0],
             .y = first.cached_box.y - origin[1],

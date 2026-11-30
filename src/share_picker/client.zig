@@ -547,9 +547,9 @@ const Buffer = struct {
     }
 };
 
-pub fn run(labels: []const []const u8) !sources.Decision {
+pub fn run(labels: []const []const u8, display_name: ?[:0]const u8) !sources.Decision {
     platform.process.ignoreBrokenPipes();
-    const display = wl.Display.connect(null) catch return error.DisplayConnectFailed;
+    const display = wl.Display.connect(if (display_name) |name| name.ptr else null) catch return error.DisplayConnectFailed;
     defer display.disconnect();
 
     var self = Client{

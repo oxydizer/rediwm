@@ -170,6 +170,7 @@ pub const WindowCaptureSource = struct {
         // efficient against a fast-polling consumer.
         _ = schedule_frame;
         const self: *WindowCaptureSource = @fieldParentPtr("base", source);
+        if (self.manager.blocked()) return;
         self.renderFrame() catch |err| {
             log.warn("window capture source (window {d}): render failed: {}", .{ self.window_id, err });
         };

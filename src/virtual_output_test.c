@@ -378,6 +378,23 @@ int main(void) {
   wlr_output_cursor_move(cursor_b, 41, 60);
   assert(head->x == 1001 && head->cursor);
 
+  // Capturing the panel with its cursor draws the proxy's cursor in the
+  // frame, even though the physical Head has no wlroots cursor of its own.
+  wlr_output_lock_software_cursors(&head->output, true);
+  rediwm_virtual_output_follow_cursor_lock(a);
+  rediwm_virtual_output_follow_cursor_lock(b);
+  assert(a->hardware_cursor == NULL && b->hardware_cursor == NULL && head->cursor == NULL);
+  assert(cursor_b->visible);
+  rediwm_virtual_output_follow_cursor_lock(b);
+  assert(b->software_cursor_locks == 1);
+  wlr_output_lock_software_cursors(&head->output, false);
+  rediwm_virtual_output_follow_cursor_lock(a);
+  rediwm_virtual_output_follow_cursor_lock(b);
+  assert(a->software_cursor_locks == 0 && b->software_cursor_locks == 0);
+  assert(wlr_output_cursor_set_buffer(cursor_a, buffer, 2, 3));
+  assert(wlr_output_cursor_set_buffer(cursor_b, buffer, 2, 3));
+  assert(head->cursor);
+
   // Destroying the owner hides the plane until another proxy claims it.
   wlr_output_destroy(b);
   assert(head->cursor == NULL);

@@ -30,7 +30,7 @@ fn fileExists(path: []const u8) bool {
     return c.access(&buf, 0) == 0;
 }
 
-fn unlinkFile(path: []const u8) void {
+pub fn unlinkFile(path: []const u8) void {
     var buf: [108:0]u8 = undefined;
     if (path.len >= buf.len) return;
     @memcpy(buf[0..path.len], path);
@@ -49,6 +49,28 @@ pub const IpcError = error{
     EventLoopFailed,
     OutOfMemory,
 };
+
+/// Bind a 0600 stream socket in a directory private to the session user.
+pub fn listenPrivate(socket_path: []const u8) IpcError!std.posix.fd_t {
+    var addr: std.posix.sockaddr.un = .{ .family = std.posix.AF.UNIX, .path = @splat(0) };
+    if (socket_path.len >= addr.path.len) return error.SocketPathTooLong;
+    try requirePrivateDir(std.fs.path.dirname(socket_path) orelse ".");
+    if (fileExists(socket_path)) return error.SocketPathCollision;
+    const sock_type = std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC;
+    const fd = c.socket(std.posix.AF.UNIX, sock_type, 0);
+    if (fd < 0) return error.SocketCreateFailed;
+    errdefer closeFd(fd);
+    @memcpy(addr.path[0..socket_path.len], socket_path);
+    const len: std.posix.socklen_t = @intCast(@offsetOf(std.posix.sockaddr.un, "path") + socket_path.len + 1);
+    // Set permissions at bind so there is no window before a later chmod.
+    const old_umask = std.c.umask(0o177);
+    const bound = c.bind(fd, @ptrCast(&addr), len);
+    _ = std.c.umask(old_umask);
+    if (bound < 0) return error.BindFailed;
+    errdefer unlinkFile(socket_path);
+    if (c.listen(fd, 16) < 0) return error.ListenFailed;
+    return fd;
+}
 
 pub const IpcServer = struct {
     compositor: *CompositorServer,
@@ -70,34 +92,9 @@ pub const IpcServer = struct {
         const socket_path = try resolveSocketPath(allocator, wayland_display);
         errdefer allocator.free(socket_path);
 
-        if (socket_path.len >= 107) return error.SocketPathTooLong;
-        try requirePrivateDir(std.fs.path.dirname(socket_path) orelse ".");
-
-        if (fileExists(socket_path)) {
-            log.err("socket path already exists: {s}", .{socket_path});
-            return error.SocketPathCollision;
-        }
-
-        const sock_type = std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC;
-        const listener_fd = c.socket(std.posix.AF.UNIX, sock_type, 0);
-        if (listener_fd < 0) return error.SocketCreateFailed;
+        const listener_fd = try listenPrivate(socket_path);
         errdefer closeFd(listener_fd);
-
-        var addr: std.posix.sockaddr.un = .{ .family = std.posix.AF.UNIX, .path = undefined };
-        @memset(&addr.path, 0);
-        @memcpy(addr.path[0..socket_path.len], socket_path);
-
-        const path_len = socket_path.len;
-        const addr_len = @as(std.posix.socklen_t, @intCast(@offsetOf(std.posix.sockaddr.un, "path") + path_len + 1));
-        // Create the socket 0600 rather than chmod it afterwards, which would
-        // leave it connectable with the umask's mode in between.
-        const old_umask = std.c.umask(0o177);
-        const bound = c.bind(listener_fd, @ptrCast(&addr), addr_len);
-        _ = std.c.umask(old_umask);
-        if (bound < 0) return error.BindFailed;
         errdefer unlinkFile(socket_path);
-
-        if (c.listen(listener_fd, 16) < 0) return error.ListenFailed;
 
         var rand_bytes: [16]u8 = undefined;
         _ = std.c.getrandom(&rand_bytes, rand_bytes.len, 0);
@@ -359,21 +356,23 @@ fn peerGone(process: ?platform.child.Handle, pid: i32) bool {
 /// gone or that this process cannot see: its credentials outlive it, and a
 /// child that inherited the socket (and the sandbox) may still be writing, so
 /// nothing can be said and the connection is refused.
-fn detectSandbox(pid: i32, client_fd: c_int, allocator: std.mem.Allocator) error{Unclassifiable}!?SandboxCaller {
+fn detectSandbox(pid: i32, client_fd: c_int, allocator: std.mem.Allocator, require_visible: bool) error{Unclassifiable}!?SandboxCaller {
     // SO_PEERCRED gives pid 0 for a process in a pid namespace we cannot see.
     if (pid <= 0) return error.Unclassifiable;
 
     const process: ?platform.child.Handle = platform.child.Handle.peer(client_fd) orelse platform.child.Handle.open(pid) catch null;
     defer if (process) |handle| handle.close();
     if (peerGone(process, pid)) return error.Unclassifiable;
+    if (comptime @import("builtin").os.tag != .linux) return null;
 
     var proc_buf: [64]u8 = undefined;
     const proc_path = std.fmt.bufPrintSentinel(&proc_buf, "/proc/{d}", .{pid}, 0) catch return null;
 
     const proc_fd = c.open(proc_path.ptr, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true });
     // Alive but without a /proc entry: no procfs here, so there is nothing to read.
-    if (proc_fd < 0) return if (peerGone(process, pid)) error.Unclassifiable else null;
+    if (proc_fd < 0) return if (require_visible or peerGone(process, pid)) error.Unclassifiable else null;
     defer closeFd(proc_fd);
+    if (require_visible and snapProfile(proc_fd)) return .{ .app_id = null, .engine = "org.snapcraft" };
 
     const file_fd = c.openat(proc_fd, "root/.flatpak-info", .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
     if (file_fd < 0) {
@@ -402,6 +401,27 @@ fn detectSandbox(pid: i32, client_fd: c_int, allocator: std.mem.Allocator) error
     };
 }
 
+fn snapProfile(proc_fd: std.posix.fd_t) bool {
+    const fd = c.openat(proc_fd, "attr/current", .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
+    if (fd < 0) return false;
+    defer closeFd(fd);
+    var label: [128]u8 = undefined;
+    const n = c.read(fd, &label, label.len);
+    return n >= 5 and std.mem.startsWith(u8, label[0..@intCast(n)], "snap.");
+}
+
+/// Capture-only clients cannot carry sandbox allowances over from IPC.
+pub fn capturePeerAllowed(fd: std.posix.fd_t, allocator: std.mem.Allocator) bool {
+    const peer = platform.peer.of(fd) orelse return false;
+    if (peer.uid != c.getuid()) return false;
+    const sandboxed = detectSandbox(peer.pid, fd, allocator, true) catch return false;
+    if (sandboxed) |sandbox| {
+        if (sandbox.app_id) |id| allocator.free(id);
+        return false;
+    }
+    return true;
+}
+
 fn handleListenerFd(fd: c_int, mask: wl.EventMask, ipc: *IpcServer) c_int {
     _ = mask;
     var client_addr: std.posix.sockaddr.un = undefined;
@@ -426,7 +446,7 @@ fn handleListenerFd(fd: c_int, mask: wl.EventMask, ipc: *IpcServer) c_int {
         return 0;
     }
 
-    const sandbox_opt = detectSandbox(peer.pid, client_fd, ipc.allocator) catch {
+    const sandbox_opt = detectSandbox(peer.pid, client_fd, ipc.allocator, false) catch {
         log.warn("rejecting IPC connection: its process exited or cannot be seen, so it cannot be checked for a sandbox", .{});
         closeFd(client_fd);
         return 0;

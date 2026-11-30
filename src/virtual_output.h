@@ -33,6 +33,7 @@ struct wlr_backend;
 struct wlr_output;
 struct wlr_output_state;
 struct wlr_renderer;
+struct wlr_buffer;
 
 struct rediwm_virtual_output_desc {
   const char *name;        // "DP-1.1"
@@ -43,6 +44,8 @@ struct rediwm_virtual_output_desc {
   // Where the view starts in the Head's transformed (layout-oriented) device
   // space: a cursor at proxy (x, y) sits at Head (x + origin_x, y + origin_y).
   int origin_x, origin_y;
+  // Borrowed source for the view's crop, normally the Head's SDR encode.
+  struct wlr_buffer *(*capture_buffer)(struct wlr_output *, struct wlr_buffer *);
 };
 
 // The owner backend for every proxy. Destroy it after the last proxy.
@@ -58,5 +61,6 @@ bool rediwm_virtual_output_is(const struct wlr_output *output);
 // NULL once the Head is gone (the proxy is then inert until destroyed).
 struct wlr_output *rediwm_virtual_output_head(const struct wlr_output *proxy);
 void rediwm_virtual_output_set_origin(struct wlr_output *proxy, int origin_x, int origin_y);
+void rediwm_virtual_output_follow_cursor_lock(struct wlr_output *proxy);
 // Commits mode, scale, transform or enable changes without allocating.
 bool rediwm_virtual_output_configure(struct wlr_output *proxy, const struct wlr_output_state *state);

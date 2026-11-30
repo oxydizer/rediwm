@@ -233,6 +233,11 @@ rediwm-msg outputs --heads --json
 rediwm-msg notifications
 ```
 
+To share a split physical display as a single source, choose **Whole
+display** in the screen-share picker. Capture tools can select the
+connector on `REDIWM_CAPTURE_DISPLAY`. Find the socket name with
+`rediwm-msg outputs --heads --json`. [Capture configuration](docs/plans/virtual-monitors.md#whole-display-capture)
+
 The socket is `$XDG_RUNTIME_DIR/rediwm-<WAYLAND_DISPLAY>.sock`, or the path specified by `REDIWM_SOCKET`, in a private directory only. The protocol reference is [`src/ipc/protocol.zig`](src/ipc/protocol.zig).
 
 <details>

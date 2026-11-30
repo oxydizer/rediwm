@@ -83,7 +83,15 @@ fn backend(head: *Head) !*wlr.Backend {
 pub fn build(head: *Head) !void {
     const split = wanted(head);
     const placed = place(head, &split) orelse return buildWhole(head);
-    return buildPlacement(head, split, &placed);
+    {
+        // Publish the panel capture global only after every proxy has copied
+        // the original display description.
+        head.rebuilding_split = true;
+        defer head.rebuilding_split = false;
+        try buildPlacement(head, split, &placed);
+    }
+    sync(head);
+    Output.syncLayout(head.server);
 }
 
 fn buildPlacement(head: *Head, split: output_split.Split, placed: *const placement.Placement) !void {
@@ -124,6 +132,7 @@ fn createMonitor(head: *Head, owner: *wlr.Backend, monitor: placement.Monitor, c
         .scale = monitor.scale,
         .origin_x = box.x,
         .origin_y = box.y,
+        .capture_buffer = @import("../capture/sdr.zig").proxyBuffer,
     }, head.server.allocator, head.server.renderer);
     Output.create(head.server, head, proxy, monitor) catch |err| {
         proxy.destroy();
@@ -202,6 +211,8 @@ pub fn apply(head: *Head, split: output_split.Split) !void {
 }
 
 fn replace(head: *Head, split: output_split.Split, placed: ?placement.Placement) !void {
+    if (head.server.capture_mgr) |mgr| mgr.stopForOutput(head.wlr_output, @import("../capture/manager.zig").failure_output_destroyed);
+    if (head.server.capture_socket) |socket| socket.withdrawHead(head, true);
     while (head.outputs.first()) |output| destroyOutput(head, output);
     head.split = output_split.whole();
     if (placed) |boxes| try buildPlacement(head, split, &boxes) else try buildWhole(head);

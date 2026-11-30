@@ -397,7 +397,7 @@ fn initProtocols(server: *Server) CompositorError!void {
     }
     server.xdg_output_manager = wlr.XdgOutputManagerV1.create(server.wl_server, server.output_layout) catch return error.XdgOutputManagerCreateFailed;
     _ = wlr.Presentation.create(server.wl_server, server.backend, 2) catch return error.PresentationCreateFailed;
-    server.capture_mgr = capture.Manager.create(server) catch |err| blk: {
+    if (!greeter) server.capture_mgr = capture.Manager.create(server) catch |err| blk: {
         log.warn("init: could not create screen-capture manager, sharing disabled: {}", .{err});
         break :blk null;
     };

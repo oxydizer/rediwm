@@ -166,6 +166,10 @@ const ParseState = struct {
                 fail(path, line_no, "invalid ipc field '{s}': {s}", .{ key, @errorName(err) });
                 return error.InvalidConfig;
             },
+            .capture => {
+                if (!std.mem.eql(u8, key, "capture_socket")) return error.InvalidConfig;
+                if (std.mem.eql(u8, value, "true")) cfg.capture_socket = true else if (std.mem.eql(u8, value, "false")) cfg.capture_socket = false else return error.InvalidConfig;
+            },
             .night_light => applyNightLightKey(&cfg.night_light, cfg.arena.allocator(), key, value) catch |err| {
                 fail(path, line_no, "invalid night_light field '{s}': {s}", .{ key, @errorName(err) });
                 return error.InvalidConfig;
@@ -396,6 +400,7 @@ pub const Section = union(enum) {
     notification_rules,
     desktop,
     ipc,
+    capture,
     animations,
     animation_target: anim.Target,
     effect_binding: @import("effects.zig").Target,
@@ -470,7 +475,7 @@ pub fn parseSection(line: []const u8) !Section {
     if (std.mem.eql(u8, name, "power.on_battery")) return .power_battery;
     if (std.mem.eql(u8, name, "power.plugged_in")) return .power_plugged;
     // Array tables and internal tags are deliberately not accepted here.
-    inline for (.{ .theme, .taskbar_theme, .input, .input_method, .compositor, .region, .keybinds, .polkit, .idle, .power, .night_light, .notifications, .desktop, .ipc, .animations }) |tag| {
+    inline for (.{ .theme, .taskbar_theme, .input, .input_method, .compositor, .region, .keybinds, .polkit, .idle, .power, .night_light, .notifications, .desktop, .ipc, .capture, .animations }) |tag| {
         if (std.mem.eql(u8, name, @tagName(tag))) return tag;
     }
     if (std.mem.eql(u8, name, "effects.window_move")) return .{ .effect_binding = .window_move };

@@ -93,6 +93,8 @@ outputs: wl.list.Head(Output, .head_link) = undefined,
 split: @import("config").output_split.Split = @import("config").output_split.whole(),
 split_override: ?@import("config").output_split.Split = null,
 rebuilding_split: bool = false,
+capture_only: bool = false,
+capture_description: ?[:0]u8 = null,
 /// Logical span reserved for the group, and whether its views use different scales.
 split_width: ?i32 = null,
 mixed_scales: bool = false,
@@ -236,12 +238,20 @@ pub const syncSplit = head_split.sync;
 pub const rebuildSplit = head_split.rebuild;
 pub const acceptsSplitState = head_split.acceptsState;
 
+pub fn fromWlr(server: *Server, output: *const wlr.Output) ?*Head {
+    var heads = server.heads.iterator(.forward);
+    while (heads.next()) |head| if (head.wlr_output == output) return head;
+    return null;
+}
+
 pub fn isBuiltinPanel(head: *const Head) bool {
     return Output.isBuiltinPanel(std.mem.span(head.wlr_output.name));
 }
 
 fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     const head: *Head = @fieldParentPtr("destroy", listener);
+    if (head.server.capture_mgr) |mgr| mgr.stopForOutput(head.wlr_output, @import("capture/manager.zig").failure_output_destroyed);
+    if (head.server.capture_socket) |socket| socket.withdrawHead(head, false);
     head.server.world.overview.cancel(&head.server.world);
     head_tearing.deinit(head);
     head_vrr.deinit(head);
@@ -290,6 +300,7 @@ pub fn setIdleBlanked(head: *Head, requested: bool) bool {
             // never completes (docs/screen-sharing.md's failure contract:
             // "Output idle blanking -> Initially close affected monitor
             // streams").
+            cm.stopForOutput(head.wlr_output, @import("capture/manager.zig").failure_output_idle);
             outputs = head.outputs.iterator(.forward);
             while (outputs.next()) |output| cm.stopForOutput(output.wlr_output, @import("capture/manager.zig").failure_output_idle);
         }

@@ -32,6 +32,14 @@ and blur clamp of two views on one buffer.
 and divider, verifies the per-monitor taskbar, dock, and workspace defaults,
 and checks CLI preview, atomic save, config reload and restart.
 
+`python3 tests/capture_socket.py` checks the capture-only registry, retained
+sources across a split, a linear panel and its monitor crops, and lock
+denial. With grim, wf-recorder and ffprobe installed it also checks both
+real capture tools. `python3 tests/capture_portal.py` activates the real
+xdg-desktop-portal-wlr backend on a private D-Bus and PipeWire session and
+selects the panel and a monitor. `tests/screencast.py` also runs that fixture
+and checks the chooser UI on the ordinary desktop connection.
+
 `python3 tests/fifo.py` checks commit-timing-v1 deadlines against presentation
 feedback, ordered timed and untimed commits, timer destruction, and synchronized
 subsurfaces. The video integration suite also compares the player's requested and

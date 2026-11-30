@@ -252,6 +252,11 @@ pub fn applyConfig(output: *Output) void {
     const saved = configured(output.server, out);
     const want_enabled = (if (saved) |config| config.enabled else true) and !lidHides(output);
     if (!want_enabled) {
+        if (out.enabled) if (output.server.capture_mgr) |mgr| {
+            mgr.stopForOutput(out, @import("../capture/manager.zig").failure_output_idle);
+            var views = output.head.outputs.iterator(.forward);
+            while (views.next()) |view| if (view.isProxy()) mgr.stopForOutput(view.wlr_output, @import("../capture/manager.zig").failure_output_idle);
+        };
         if (!output.head.user_disabled) evacuateWindows(output);
         if (out.enabled) {
             var disable = wlr.Output.State.init();
@@ -355,6 +360,7 @@ pub fn syncLayout(server: *Server) void {
     server.world.workspaces.syncOutputs(server);
     if (server.desktop) |desktop| desktop.syncLayout();
     if (server.output_management) |om| om.publish();
+    if (server.capture_socket) |socket| socket.syncLayout();
     server.input.touch.remap();
 }
 

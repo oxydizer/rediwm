@@ -45,6 +45,8 @@ pub fn main(init: std.process.Init) void {
 }
 
 fn run(init: std.process.Init) !void {
+    const argv = init.minimal.args.vector;
+    if (argv.len >= 2 and std.mem.eql(u8, std.mem.span(argv[1]), "--portal-backend")) return runPortalBackend(init);
     const opts = parseArgs(init.minimal.args.vector) catch {
         std.debug.print("{s}", .{usage});
         std.process.exit(2);
@@ -68,7 +70,7 @@ fn run(init: std.process.Init) !void {
     const decision: sources.Decision = if (auto)
         sources.decide(labels, opts.sources)
     else if (init.minimal.environ.getPosix("WAYLAND_DISPLAY") != null)
-        client.run(labels) catch |err| blk: {
+        client.run(labels, init.minimal.environ.getPosix("REDIWM_PICKER_DISPLAY")) catch |err| blk: {
             std.debug.print("rediwm-share-picker: GUI failed: {}\n", .{err});
             break :blk .cancel;
         }
@@ -84,6 +86,31 @@ fn run(init: std.process.Init) !void {
             if (std.posix.system.write(std.posix.STDOUT_FILENO, "\n", 1) < 0) return error.StdoutWriteFailed;
         },
     }
+}
+
+fn runPortalBackend(init: std.process.Init) !void {
+    const args = init.minimal.args.vector;
+    if (args.len < 3) return error.MissingBackendPath;
+    const executable = std.mem.span(args[2]);
+    if (!std.fs.path.isAbsolute(executable)) return error.InvalidBackendPath;
+    var env = try init.minimal.environ.createMap(a);
+    defer env.deinit();
+    _ = env.swapRemove("REDIWM_PICKER_DISPLAY");
+    const desktop = env.get("XDG_CURRENT_DESKTOP") orelse "";
+    const display = env.get("WAYLAND_DISPLAY") orelse "";
+    const capture = env.get("REDIWM_CAPTURE_DISPLAY") orelse "";
+    if (std.mem.eql(u8, desktop, child_env.desktop_name) and display.len != 0 and
+        std.mem.startsWith(u8, capture, child_env.capture_prefix) and
+        std.mem.eql(u8, capture[child_env.capture_prefix.len..], display))
+    {
+        try env.put("REDIWM_PICKER_DISPLAY", display);
+        try env.put("WAYLAND_DISPLAY", capture);
+        _ = env.swapRemove("WAYLAND_SOCKET");
+    }
+    const backend_args = try a.alloc([]const u8, args.len - 2);
+    defer a.free(backend_args);
+    for (args[2..], backend_args) |arg, *dest| dest.* = std.mem.span(arg);
+    return std.process.replace(init.io, .{ .argv = backend_args, .environ_map = &env });
 }
 
 fn parseArgs(argv: []const [*:0]const u8) !Options {

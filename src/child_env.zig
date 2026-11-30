@@ -9,6 +9,7 @@ pub const Map = std.process.Environ.Map;
 /// `data/rediwm-portals.conf` / `data/rediwm.desktop` (`DesktopNames`).
 pub const desktop_name = "rediwm";
 pub const session_type = "wayland";
+pub const capture_prefix = "rediwm-capture-";
 
 pub const InputMethod = @import("config").types.InputMethod;
 
@@ -24,6 +25,7 @@ pub const Spec = struct {
     /// whether their Wayland display belongs to a nested session.
     app_scopes: ?bool = null,
     wayland_display: ?[]const u8 = null,
+    capture_display: ?[]const u8 = null,
     ipc_socket: ?[]const u8 = null,
     /// Owned Xwayland `DISPLAY` value (`:N`). Null means Xwayland is disabled
     /// or failed to start: strip host X11 connection settings instead.
@@ -74,6 +76,8 @@ pub fn apply(map: *Map, spec: Spec) !void {
         },
     }
     if (spec.wayland_display) |value| try map.put("WAYLAND_DISPLAY", value);
+    if (spec.capture_display) |value| try map.put("REDIWM_CAPTURE_DISPLAY", value) else _ = map.swapRemove("REDIWM_CAPTURE_DISPLAY");
+    _ = map.swapRemove("REDIWM_PICKER_DISPLAY");
     if (spec.ipc_socket) |value| try map.put("REDIWM_SOCKET", value);
     if (spec.cursor_path) |value| try map.put("XCURSOR_PATH", value);
     if (spec.cursor_theme) |theme| {

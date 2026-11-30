@@ -42,6 +42,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         ipc.checkSandboxAllowances();
     }
     if (old.ipc.automation != new.ipc.automation) log.warn("[ipc] automation = {} takes effect after restart", .{new.ipc.automation});
+    if (old.capture_socket != new.capture_socket) log.warn("[capture] capture_socket = {} takes effect after restart", .{new.capture_socket});
     if (old.polkit.enable != new.polkit.enable or !std.mem.eql(u8, old.polkit.helper_socket, new.polkit.helper_socket)) server.configurePolkit(new.polkit);
     if (!outputsLayoutEql(old.outputs, new.outputs) or !loader.screenLayoutsEql(old.screen_layouts, new.screen_layouts)) {
         // Splits and merges first: they replace the monitors configured below.

@@ -200,6 +200,11 @@ fn publish(allocator: std.mem.Allocator, p: anytype, packet: []const u8) void {
     p.publish(values) catch |err| {
         sys.diagnostic("activation unavailable: {t}; direct launches remain usable", .{err});
         p.restore() catch |cleanup| sys.diagnostic("activation rollback pending: {t}", .{cleanup});
+        return;
+    };
+    for (values) |pair| if (pair.value.len != 0 and std.mem.eql(u8, pair.key, "REDIWM_CAPTURE_DISPLAY")) {
+        p.bus.reloadActivationServices() catch |err| sys.diagnostic("could not refresh portal activation: {t}", .{err});
+        break;
     };
 }
 

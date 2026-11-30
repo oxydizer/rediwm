@@ -252,6 +252,7 @@ undo: undo_mod.Undo = .{},
 screenshot_mgr: ?*screenshot.Manager = null,
 screenshot_selector: @import("screenshot/selector.zig") = .{},
 capture_mgr: ?*capture.Manager = null,
+capture_socket: ?*@import("capture/socket.zig").Socket = null,
 /// wlr-foreign-toplevel-management; not advertised by the greeter.
 foreign_toplevels: ?*wlr.ForeignToplevelManagerV1 = null,
 /// wlr-output-management; not advertised by the greeter.
@@ -424,6 +425,7 @@ pub fn applyChildEnvWithToken(server: *Server, map: *child_env.Map, token: ?[]co
         .input_method = server.config.input_method.env,
         .app_scopes = server.app_scopes != null,
         .wayland_display = server.wl_server_socket_name,
+        .capture_display = if (server.capture_socket) |socket| socket.name else null,
         .ipc_socket = server.ipc_socket_path,
         .x11_display = if (server.xwayland) |xw| xw.displayName() else null,
         .activation_token = token,

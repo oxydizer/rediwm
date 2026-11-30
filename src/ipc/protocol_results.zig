@@ -319,6 +319,7 @@ pub const OutputConfigPatch = @import("config").output_config.Patch;
 
 pub const OutputHeadData = struct {
     name: []const u8,
+    capture_display: ?[]const u8,
     enabled: bool,
     x: i32,
     y: i32,
