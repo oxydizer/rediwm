@@ -1385,7 +1385,7 @@ test "Manager Runtime waits on move destination collisions without changing eith
     try std.testing.expectEqualStrings("existing contents", destination_contents);
 }
 
-test "Manager rejects move operations for directory entries" {
+test "Manager completes atomic directory moves without discovery" {
     var manager = io_manager.Manager.init(std.testing.allocator);
     defer manager.deinit();
     const job = try manager.createJob(null);
@@ -1396,10 +1396,79 @@ test "Manager rejects move operations for directory entries" {
         .{},
         null,
     );
-    try std.testing.expectError(
-        error.InvalidEntryOperationKind,
-        manager.addEntryOperation(job, root, .move_entry),
-    );
+    try manager.setSourceRootPath(job, "/source/directory");
+    try manager.setDestinationDirectory(job, "/destination");
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    const token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(operation, token.operation_id);
+    try std.testing.expect(manager.completeWork(token, .completed));
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    try std.testing.expect(manager.discoveryComplete(job) == null);
+}
+
+test "Manager transitions a waiting directory move into recursive discovery" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(job, "directory", .directory, .{}, null);
+    try manager.setSourceRootPath(job, "/source/directory");
+    try manager.setDestinationDirectory(job, "/destination");
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    const token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(operation, token.operation_id);
+    try std.testing.expect(manager.completeWork(token, .waiting));
+
+    const detach = try manager.fallbackDirectoryMove(token);
+    try std.testing.expectEqual(io_manager.OperationState.pending, manager.operationState(job, operation).?);
+    try std.testing.expectEqual(io_manager.OperationState.pending, manager.operationState(job, detach).?);
+    try std.testing.expectEqual(false, manager.discoveryComplete(job).?);
+
+    const create_token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(operation, create_token.operation_id);
+    const details = manager.operationDetails(create_token) orelse return error.MissingOperation;
+    try std.testing.expectEqual(io_manager.OperationKind.create_directory, details.kind);
+    try std.testing.expect(manager.completeWork(create_token, .completed));
+
+    // Source detachment must remain blocked until discovery completes.
+    try std.testing.expect(manager.dispatchNext() == null);
+    const discovery = manager.dispatchDiscovery() orelse return error.MissingDiscovery;
+    try std.testing.expectEqual(root, discovery.entry_id);
+    try std.testing.expect(manager.dispatchNext() == null);
+}
+
+test "Manager discovers only the directory root requiring move fallback" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const first = try manager.addTreeRoot(job, "first", .directory, .{}, null);
+    const second = try manager.addTreeRoot(job, "second", .directory, .{}, null);
+    try manager.setRootSourcePath(job, first, "/source/first");
+    try manager.setRootSourcePath(job, second, "/source/second");
+    try manager.setDestinationDirectory(job, "/destination");
+    const first_operation = try manager.addEntryOperation(job, first, .move_entry);
+    const second_operation = try manager.addEntryOperation(job, second, .move_entry);
+    try manager.queueJob(job);
+
+    const first_token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(first_operation, first_token.operation_id);
+    try std.testing.expect(manager.completeWork(first_token, .completed));
+
+    const second_token = manager.dispatchNext() orelse return error.MissingOperation;
+    try std.testing.expectEqual(second_operation, second_token.operation_id);
+    try std.testing.expect(manager.completeWork(second_token, .waiting));
+    _ = try manager.fallbackDirectoryMove(second_token);
+
+    const discovery = manager.dispatchDiscovery() orelse return error.MissingDiscovery;
+    try std.testing.expectEqual(second, discovery.entry_id);
+    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, first_operation).?);
+    try std.testing.expect(manager.dispatchDiscovery() == null);
 }
 
 test "Manager Runtime rebuilds prepared input after a renamed collision" {
