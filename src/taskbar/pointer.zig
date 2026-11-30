@@ -47,6 +47,52 @@ pub const InsertionTarget = struct {
     before: bool,
 };
 
+/// Find the next taskbar chip in display order, wrapping at either end.
+pub fn nextFocusChipIndex(count: usize, current: ?usize, forward: bool) ?usize {
+    if (count == 0) return null;
+    const index = current orelse return if (forward) 0 else count - 1;
+    if (index >= count) return if (forward) 0 else count - 1;
+    if (forward) return (index + 1) % count;
+    return if (index == 0) count - 1 else index - 1;
+}
+
+/// Scroll through taskbar windows in their displayed order.
+/// Scrolling workspaces use chip order rather than the focus/raise stack.
+/// Other desktop modes retain their existing focus-cycle behavior.
+pub fn scrollFocus(bar: *Taskbar, steps: i32) bool {
+    if (steps == 0) return true;
+    const output = Output.fromWlr(bar.wlr_output) orelse return false;
+    const server = bar.server;
+    const scrolling = @import("../scroll_tiling.zig");
+    if (!scrolling.scrolling(server, output.workspace_id)) return false;
+    if (bar.chips.items.len == 0) return true;
+
+    const focused = @import("../ipc/handlers.zig").findFocusedToplevel(server);
+    var index: ?usize = null;
+    if (focused) |top| {
+        for (bar.chips.items, 0..) |chip, i| {
+            if (chip.toplevel == top) {
+                index = i;
+                break;
+            }
+        }
+    }
+
+    const forward = steps > 0;
+    var remaining: u32 = @intCast(@abs(steps));
+    while (remaining > 0) : (remaining -= 1) {
+        index = nextFocusChipIndex(bar.chips.items.len, index, forward);
+        const top = bar.chips.items[index.?].toplevel;
+        if (top.minimized) {
+            top.restore();
+        } else {
+            server.world.focus(top);
+        }
+        server.world.navigateTo(top, output);
+    }
+    return true;
+}
+
 /// Find the visible chip immediately after the dragged chip's insertion
 /// point. The dragged chip itself is excluded from the slot calculation.
 pub fn insertionTarget(chips: []const ChipSlot, dragged_id: u64, x: f64) ?InsertionTarget {
@@ -238,26 +284,26 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
             bar.tray_dirty[i] = true;
             did_mutate = true;
             bar.tray[i].press.pulseTo(now_ms, press_scale, 1, anim.curveFor(.taskbar_press));
-            if (@as(TrayKind, @enumFromInt(i)) == .wifi) {
+            if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .wifi) {
                 if (Output.fromWlr(bar.wlr_output)) |out| out.toggleWifi();
             }
-            if (@as(TrayKind, @enumFromInt(i)) == .wired) {
+            if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .wired) {
                 if (Output.fromWlr(bar.wlr_output)) |out| out.openNetworkSettings();
             }
-            if (@as(TrayKind, @enumFromInt(i)) == .input_source) {
+            if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .input_source) {
                 const x = bar.box.x + @as(i32, @intFromFloat(@round(bar.trayPositions()[i])));
                 bar.server.input.window_menu.openSources(bar, x);
             }
-            if (@as(TrayKind, @enumFromInt(i)) == .power) {
+            if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .power) {
                 if (Output.fromWlr(bar.wlr_output)) |out| out.openPowerMenu();
             }
-            if (@as(TrayKind, @enumFromInt(i)) == .transfers) {
+            if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .transfers) {
                 if (Output.fromWlr(bar.wlr_output)) |out| out.toggleTransfers();
             }
-            if (@as(TrayKind, @enumFromInt(i)) == .desktop_mode) {
+            if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .desktop_mode) {
                 @import("../config_runtime/workspace_controls.zig").toggleMode(bar.server);
             }
-            if (@as(TrayKind, @enumFromInt(i)) == .volume) {
+            if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .volume) {
                 if (bar.server.audio) |mgr| {
                     mgr.toggleMasterMute();
                     bar.audio_muted = mgr.isMasterMuted();
@@ -284,7 +330,7 @@ pub fn scrollVolume(bar: *Taskbar, sx: f64, sy: f64, delta_px: f32, notch: bool)
         .tray => |i| i,
         else => return false,
     };
-    if (@as(TrayKind, @enumFromInt(idx)) == .input_source) {
+    if (@as(TrayKind, @fromBackingInt(@intCast(idx))) == .input_source) {
         const sources = bar.server.input_sources orelse return true;
         if (notch) {
             if (delta_px != 0) sources.cycle(delta_px > 0);
@@ -297,12 +343,12 @@ pub fn scrollVolume(bar: *Taskbar, sx: f64, sy: f64, delta_px: f32, notch: bool)
         }
         return true;
     }
-    if (@as(TrayKind, @enumFromInt(idx)) != .volume) return false;
+    if (@as(TrayKind, @fromBackingInt(@intCast(idx))) != .volume) return false;
     const mgr = bar.server.audio orelse return true;
     // Natural convention: scrolling up (negative delta) raises volume.
     const direction: f32 = if (delta_px < 0) 1 else -1;
     mgr.setMasterVolume(std.math.clamp(mgr.getMasterVolume() + direction * volume_scroll_step, 0, 1));
-    bar.tray_dirty[@intFromEnum(TrayKind.volume)] = true;
+    bar.tray_dirty[@backingInt(TrayKind.volume)] = true;
     bar.markDirty(paint_tray);
     bar.wlr_output.scheduleFrame();
     return true;
