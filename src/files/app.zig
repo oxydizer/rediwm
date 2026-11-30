@@ -183,6 +183,7 @@ pub const App = struct {
     column_widths: ?[5]f64 = null,
     git_column_widths: ?[5]f64 = null,
     column_resize: ?struct { column: usize, x: f64, widths: [5]f64 } = null,
+    column_click: ?struct { column: usize, x: f64, time: i64 } = null,
     sort_mode: Sort = .name,
     recent_sort_mode: Sort = .modified,
     folders_only: bool = false,
@@ -834,6 +835,7 @@ pub const App = struct {
     pub const listColumn = app_layout.listColumn;
     pub const columnBoundary = app_layout.columnBoundary;
     pub const resizeColumn = app_layout.resizeColumn;
+    pub const autoFitColumn = app_layout.autoFitColumn;
     pub const gitColumnMinimums = app_layout.gitColumnMinimums;
     pub const sizeButtonRect = app_layout.sizeButtonRect;
 
