@@ -349,7 +349,22 @@ fn deleteStaging(self: *Coordinator, executor: anytype, staging: anytype) bool {
         executor.restoreArchiveStaging(staging);
         return false;
     };
-    self.submitTask(.{ .delete_tree = .{ .handle = staging.handle, .path = staging.path } });
+
+    if (!self.submitStagingCleanup(.{
+        .delete_tree = .{
+            .handle = staging.handle,
+            .path = staging.path,
+        },
+    })) {
+        self.runtime.resource_ledger.transfer(
+            staging.handle,
+            .operation_worker,
+            .operation_executor,
+        ) catch unreachable;
+        executor.restoreArchiveStaging(staging);
+        return false;
+    }
+
     return true;
 }
 

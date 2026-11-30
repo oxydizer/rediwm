@@ -39,6 +39,18 @@ pub fn submitTask(self: *Coordinator, task: io_service_tasks.Task) void {
     submitBacklogs(self);
 }
 
+/// Admits archive staging cleanup without consuming the task on failure.
+/// The caller retains the detached staging lease unless this returns true.
+pub fn submitStagingCleanup(
+    self: *Coordinator,
+    task: io_service_tasks.Task,
+) bool {
+    if (task != .delete_tree) unreachable;
+    self.staging_backlog.append(self.allocator, task) catch return false;
+    submitBacklogs(self);
+    return true;
+}
+
 fn submitBacklogs(self: *Coordinator) void {
     submitBacklog(self, lane(self, .tasks));
     submitBacklog(self, lane(self, .staging));

@@ -490,6 +490,7 @@ pub const Coordinator = struct {
 
     const coordinator_tasks = @import("io_coordinator_tasks.zig");
     pub const submitTask = coordinator_tasks.submitTask;
+    pub const submitStagingCleanup = coordinator_tasks.submitStagingCleanup;
     pub const pumpTasks = coordinator_tasks.pumpTasks;
     pub const finishCleanup = coordinator_tasks.finishCleanup;
     const discardDeleteResult = coordinator_tasks.discardDeleteResult;
