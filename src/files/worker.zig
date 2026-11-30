@@ -263,10 +263,10 @@ pub const Worker = struct {
 
     fn finishHistory(self: *Worker, action: HistoryAction, failed: bool) void {
         _ = c.pthread_mutex_lock(&self.mutex);
-        // Preserve a pending error instead of replacing it with a later
-        // successful completion before the UI consumes the notice.
-        if (self.history_notice == null or failed or !self.history_notice.?.failed)
-            self.history_notice = .{ .failed = failed, .clear = action == .clear };
+        mergeHistoryNotice(&self.history_notice, .{
+            .failed = failed,
+            .clear = action == .clear,
+        });
         if (!failed) {
             self.request_id += 1;
             self.rescan_requested.store(true, .release);
@@ -591,6 +591,45 @@ pub const Worker = struct {
     const scan = worker_scan.scan;
     const prepareCollation = worker_scan.prepareCollation;
 };
+
+/// Preserve an unread failure until the UI consumes it.
+fn mergeHistoryNotice(
+    pending: *?Worker.HistoryNotice,
+    next: Worker.HistoryNotice,
+) void {
+    if (pending.* == null or next.failed or !pending.*.?.failed) {
+        pending.* = next;
+    }
+}
+
+test "history notice preserves unread failures" {
+    var pending: ?Worker.HistoryNotice = null;
+
+    mergeHistoryNotice(&pending, .{ .failed = false, .clear = false });
+    mergeHistoryNotice(&pending, .{ .failed = false, .clear = true });
+    try std.testing.expectEqual(
+        Worker.HistoryNotice{ .failed = false, .clear = true },
+        pending.?,
+    );
+
+    mergeHistoryNotice(&pending, .{ .failed = true, .clear = false });
+    try std.testing.expectEqual(
+        Worker.HistoryNotice{ .failed = true, .clear = false },
+        pending.?,
+    );
+
+    mergeHistoryNotice(&pending, .{ .failed = false, .clear = true });
+    try std.testing.expectEqual(
+        Worker.HistoryNotice{ .failed = true, .clear = false },
+        pending.?,
+    );
+
+    mergeHistoryNotice(&pending, .{ .failed = true, .clear = true });
+    try std.testing.expectEqual(
+        Worker.HistoryNotice{ .failed = true, .clear = true },
+        pending.?,
+    );
+}
 
 pub const max_changed_rows = @import("worker_scan.zig").max_changed_rows;
 pub const mimeIcon = @import("worker_scan.zig").mimeIcon;
