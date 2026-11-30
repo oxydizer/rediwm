@@ -150,6 +150,8 @@ pub const App = struct {
     // Items and state
     items: std.ArrayList(ViewItem) = .empty,
     items_arena: std.heap.ArenaAllocator,
+    /// Whether the shared Recent history contains any entries.
+    recent_entries_available: bool = false,
     active_request_id: u64 = 1,
     loading: bool = true,
     /// When `loading` last became true. Most folders list instantly, so the

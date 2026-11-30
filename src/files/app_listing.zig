@@ -226,6 +226,8 @@ pub fn sync(self: *App) void {
     defer ui_profile.finish(profile_started, "sync", self.items.items.len);
     defer self.syncVisibleFolderSizes();
 
+    self.recent_entries_available = self.worker.recentEntriesAvailable();
+
     if (self.worker.takeApplicationNotice()) |notice| self.setStatusNotice(notice.message, notice.failed);
     if (self.worker.takeHistoryNotice()) |notice| {
         if (notice.failed) {

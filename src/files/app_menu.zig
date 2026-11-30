@@ -372,7 +372,12 @@ pub fn placeActions(self: *App) []const PlaceAction {
     switch (row) {
         .builtin => |index| switch (index) {
             1 => return if (new_window) &.{ .open, .open_window, .empty_trash, .properties } else &.{ .open, .empty_trash, .properties },
-            2 => return if (new_window) &.{ .open, .open_window, .clear_history } else &.{ .open, .clear_history },
+            2 => {
+                if (!self.recent_entries_available) {
+                    return if (new_window) &.{ .open, .open_window } else &.{.open};
+                }
+                return if (new_window) &.{ .open, .open_window, .clear_history } else &.{ .open, .clear_history };
+            },
             else => {},
         },
         .device => return if (self.deviceAt(self.menu_place)) |volume|
