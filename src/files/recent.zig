@@ -118,6 +118,46 @@ fn write(io: std.Io, filename: [:0]const u8, bookmark: *anyopaque) !void {
 
 /// Drops every local entry `drop` accepts, re-reading first like `record`.
 pub fn forgetWhere(a: Allocator, io: std.Io, env: std.process.Environ, drop: *const fn ([]const u8) bool) !void {
+    try forgetMatching(a, io, env, .{ .predicate = drop });
+}
+
+/// Remove all URI representations of this exact local path.
+/// Does not touch the file itself.
+pub fn forgetPath(a: Allocator, io: std.Io, env: std.process.Environ, target: []const u8) !void {
+    if (!std.fs.path.isAbsolute(target)) return error.InvalidPath;
+    try forgetMatching(a, io, env, .{ .exact_path = target });
+}
+
+/// Clear the shared history, including non-local and currently hidden entries.
+/// Missing or already empty history is left untouched.
+pub fn clear(a: Allocator, io: std.Io, env: std.process.Environ) !void {
+    try forgetMatching(a, io, env, .all);
+}
+
+const ForgetMatch = union(enum) {
+    predicate: *const fn ([]const u8) bool,
+    exact_path: []const u8,
+    all,
+
+    fn accepts(self: ForgetMatch, a: Allocator, uri: []const u8) !bool {
+        switch (self) {
+            .all => return true,
+            else => {},
+        }
+        const decoded = clipboard.decodeLocalPath(a, uri) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            return false;
+        };
+        defer a.free(decoded);
+        return switch (self) {
+            .predicate => |drop| drop(decoded),
+            .exact_path => |target| std.mem.eql(u8, decoded, target),
+            .all => unreachable,
+        };
+    }
+};
+
+fn forgetMatching(a: Allocator, io: std.Io, env: std.process.Environ, matcher: ForgetMatch) !void {
     const filename = try path(a, env);
     defer a.free(filename);
     const bookmark = try load(a, io, filename);
@@ -128,9 +168,11 @@ pub fn forgetWhere(a: Allocator, io: std.Io, env: std.process.Environ, drop: *co
     var removed = false;
     for (uris[0..count]) |maybe_uri| {
         const uri = maybe_uri orelse continue;
-        const decoded = clipboard.decodeLocalPath(a, std.mem.span(uri)) catch continue;
-        defer a.free(decoded);
-        if (drop(decoded) and g_bookmark_file_remove_item(bookmark, uri, null) != 0) removed = true;
+        if (try matcher.accepts(a, std.mem.span(uri))) {
+            if (g_bookmark_file_remove_item(bookmark, uri, null) == 0)
+                return error.RemoveHistoryFailed;
+            removed = true;
+        }
     }
     if (removed) try write(io, filename, bookmark);
 }
