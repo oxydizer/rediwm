@@ -174,11 +174,20 @@ pub fn applyTransferPlan(
         }
         switch (source.kind) {
             .directory => {
-                try discovery_roots.append(self.allocator, .{
-                    .root_id = root_id,
-                    .path = source.path,
-                });
-                try directory_root_ids.append(self.allocator, root_id);
+                if (mode == .move and source.same_device) {
+                    // A same-filesystem directory move is a single atomic
+                    // rename. Do not scan or recreate its subtree.
+                    try manager.setRootSourcePath(job_id, root_id, source.path);
+                    _ = try manager.addEntryOperation(job_id, root_id, .move_entry);
+                } else {
+                    // Cross-device moves retain the recursive
+                    // copy-and-detach pipeline. Copies always discover.
+                    try discovery_roots.append(self.allocator, .{
+                        .root_id = root_id,
+                        .path = source.path,
+                    });
+                    try directory_root_ids.append(self.allocator, root_id);
+                }
             },
             .regular_file, .symlink => {
                 try manager.setRootSourcePath(job_id, root_id, source.path);

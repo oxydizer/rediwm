@@ -44,7 +44,7 @@ test "coordinator rejects transfer submissions without a payload" {
     const record = try window_view.waitFor(support.FailedSubmit{});
     try std.testing.expectEqual(@as(u64, 73), record.submit_tag);
     try std.testing.expectEqual(
-        @intFromEnum(io_coordinator.RejectionCode.missing_payload),
+        @backingInt(io_coordinator.RejectionCode.missing_payload),
         record.error_code,
     );
 }
@@ -417,6 +417,22 @@ test "coordinator discovers and copies a directory tree" {
     try std.testing.expect(pathExists(source_nested_file));
 }
 
+fn directoryIdentity(path: []const u8) !struct {
+    device: u64,
+    inode: u64,
+} {
+    const zpath = try allocZ(std.testing.allocator, path);
+    defer std.testing.allocator.free(zpath);
+
+    var stat: c.struct_stat = undefined;
+    if (c.lstat(zpath, &stat) != 0) return error.StatFailed;
+
+    return .{
+        .device = @intCast(stat.st_dev),
+        .inode = @intCast(stat.st_ino),
+    };
+}
+
 test "coordinator moves a same-filesystem directory tree" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
@@ -451,6 +467,7 @@ test "coordinator moves a same-filesystem directory tree" {
     try makeDirectory(source_nested);
     try makeDirectory(destination_dir);
     try writeFile(source_file, "directory move content");
+    const original_identity = try directoryIdentity(source);
 
     var service: io_service.Service = .{};
     try service.init();
@@ -466,6 +483,10 @@ test "coordinator moves a same-filesystem directory tree" {
     try submitTransfer(allocator, window, .move, destination_dir, source);
     try waitForContents(destination_file, "directory move content");
     try waitForRemoval(source);
+
+    const moved_identity = try directoryIdentity(destination);
+    try std.testing.expectEqual(original_identity.device, moved_identity.device);
+    try std.testing.expectEqual(original_identity.inode, moved_identity.inode);
 }
 
 test "coordinator rejects an invalid transfer source" {
@@ -496,7 +517,7 @@ test "coordinator rejects an invalid transfer source" {
     try submitTransfer(allocator, window, .copy, destination_dir, missing_source);
 
     try std.testing.expectEqual(
-        @intFromEnum(io_coordinator.RejectionCode.invalid_source),
+        @backingInt(io_coordinator.RejectionCode.invalid_source),
         try window_view.failedSubmit(),
     );
     try std.testing.expectEqual(@as(usize, 0), blk: {
