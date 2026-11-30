@@ -394,7 +394,8 @@ test "sidebar menus unpin only Places and close gaps without changing selection"
     app.openMenu(.sidebar, 70, 210);
     try std.testing.expectEqualStrings("Open", app.menuLabels()[0]);
     try std.testing.expectEqualStrings("Open in New Window", app.menuLabels()[1]);
-    try std.testing.expectEqual(@as(usize, 0), app.menuSeparatorSpace());
+    try std.testing.expectEqualStrings("Clear History", app.menuLabels()[2]);
+    try std.testing.expectEqual(@as(usize, 7), app.menuSeparatorSpace());
     app.menu = null;
     try std.testing.expect(app.placeVisible(2));
     try std.testing.expectEqual(app.placeY(1) + app.placeStep(), app.placeY(2));

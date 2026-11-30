@@ -94,6 +94,7 @@ pub const Worker = struct {
     request_id: u64 = 1,
     pending_snapshot: ?*Snapshot = null,
     opened_paths: std.ArrayList([]u8) = .empty,
+    history_actions: std.ArrayList(HistoryAction) = .empty,
     theme_installs: std.ArrayList([]u8) = .empty,
     theme_notice: ?[]u8 = null,
     application_pending: ?[]u8 = null,
@@ -105,6 +106,11 @@ pub const Worker = struct {
     /// Signalled when a snapshot or setting is published, so the Wayland
     /// thread can block instead of polling for them.
     wake_main: c_int = -1,
+
+    const HistoryAction = union(enum) {
+        forget: []u8,
+        clear,
+    };
 
     pub fn init(allocator: Allocator, io: std.Io, environ: std.process.Environ, initial_dir: []const u8) !*Worker {
         const self = try allocator.create(Worker);
@@ -155,6 +161,11 @@ pub const Worker = struct {
         if (self.theme) |t| t.deinit();
         for (self.opened_paths.items) |p| self.allocator.free(p);
         self.opened_paths.deinit(self.allocator);
+        for (self.history_actions.items) |action| switch (action) {
+            .forget => |p| self.allocator.free(p),
+            .clear => {},
+        };
+        self.history_actions.deinit(self.allocator);
         for (self.theme_installs.items) |p| self.allocator.free(p);
         self.theme_installs.deinit(self.allocator);
         if (self.theme_notice) |p| self.allocator.free(p);
@@ -212,6 +223,24 @@ pub const Worker = struct {
             self.allocator.free(owned);
             return;
         };
+        self.signal();
+    }
+
+    /// The caller retains its selection; the worker owns this copy.
+    pub fn forgetRecent(self: *Worker, target: []const u8) !void {
+        if (!std.fs.path.isAbsolute(target)) return error.InvalidPath;
+        const owned = try self.allocator.dupe(u8, target);
+        errdefer self.allocator.free(owned);
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        try self.history_actions.append(self.allocator, .{ .forget = owned });
+        self.signal();
+    }
+
+    pub fn clearRecent(self: *Worker) !void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        try self.history_actions.append(self.allocator, .clear);
         self.signal();
     }
 
@@ -422,6 +451,8 @@ pub const Worker = struct {
         self.theme_installs = .empty;
         const opened = self.opened_paths;
         self.opened_paths = .empty;
+        const history_actions = self.history_actions;
+        self.history_actions = .empty;
         const application = self.application_pending;
         self.application_pending = null;
         _ = c.pthread_mutex_unlock(&self.mutex);
@@ -441,6 +472,20 @@ pub const Worker = struct {
         }
         var opened_storage = opened;
         opened_storage.deinit(self.allocator);
+        for (history_actions.items) |action| {
+            if (!self.stop.load(.acquire)) {
+                switch (action) {
+                    .forget => |p| recent.forgetPath(self.allocator, self.io, self.environ, p) catch {},
+                    .clear => recent.clear(self.allocator, self.io, self.environ) catch {},
+                }
+            }
+            switch (action) {
+                .forget => |p| self.allocator.free(p),
+                .clear => {},
+            }
+        }
+        var history_storage = history_actions;
+        history_storage.deinit(self.allocator);
     }
 
     /// A changed theme: the collation follows its formats locale.
