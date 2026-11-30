@@ -258,6 +258,90 @@ state. Search query, root, results and active worker are transient.
 - No unbounded result queue or traversal memory growth.
 - All relevant tests pass.
 
+## Performance requirements
+
+UI responsiveness is the primary performance requirement. Search throughput
+must never be improved by making the desktop feel less responsive.
+
+### Priority order
+
+1. Keep the UI responsive under all search workloads.
+2. Minimize time to the first visible matching result.
+3. Maximize full-tree completion speed within the responsiveness budget.
+4. Keep cancellation latency low, including during deep or wide traversal.
+
+### UI responsiveness
+
+- No filesystem traversal, directory enumeration, metadata lookup, blocking
+  I/O, thread joins or worker waits on the Wayland/UI thread.
+- Worker-to-UI delivery must be bounded; a fast producer must not create an
+  unbounded queue or force the UI to drain an arbitrarily large backlog.
+- Apply results in bounded batches with a strict per-frame processing budget.
+- Rendering, sorting, selection updates and hit testing must not perform work
+  proportional to the entire tree on every result arrival.
+- Typing, cursor movement, window interaction, scrolling and repainting must
+  remain responsive while recursive search is active.
+- When throughput competes with responsiveness, reduce or defer search work
+  rather than allowing search to monopolize CPU, storage or UI time.
+
+### Search speed
+
+- Optimize time to first visible match independently from total completion
+  time.
+- Publish useful matches as soon as they are found; do not wait for traversal
+  completion or a global sort.
+- Avoid repeated full-result sorting or rebuilding. Use an incremental
+  ordering or batching strategy appropriate to the result view.
+- Perform cheap name matching before optional metadata work. Do not stat or
+  resolve entries unnecessarily just to reject a nonmatching name.
+- Use controlled traversal concurrency. Parallelism must be measured and
+  bounded so it accelerates storage without saturating CPU, memory or I/O.
+- Keep traversal allocation, path construction and result retention bounded
+  and avoid quadratic work as result counts grow.
+
+### Cancellation and superseded work
+
+- A changed query invalidates old work immediately.
+- Workers check cancellation frequently enough that obsolete searches stop
+  promptly, including while traversing large directories.
+- Stale results are discarded without expensive UI processing.
+- Cancellation must not wait for a full directory scan or an uninterruptible
+  queue drain.
+
+### Performance measurement
+
+Measure these independently:
+
+| Metric | Requirement |
+| --- | --- |
+| Input-to-visible feedback | Critical; typing must remain responsive |
+| Time to first visible result | Critical; report separately from total scan time |
+| Full-tree completion time | Optimize after responsiveness is protected |
+| Cancellation latency | Critical; obsolete work must stop promptly |
+| UI frame / event-loop impact | Must remain bounded during active search |
+| Peak memory and queued results | Must remain bounded as tree size grows |
+
+Benchmark small, medium and very large directory trees, including both deep
+trees and very wide directories. Include workloads with few matches and many
+matches so result delivery and rendering costs are visible. Record the
+environment and tree shape when comparing performance.
+
+Performance tests must distinguish traversal time from result publication,
+UI application and rendering time. A fast scan that produces a long UI
+backlog does not count as a successful result.
+
+### Performance acceptance criteria
+
+- Search never blocks the Wayland/UI thread on filesystem or worker activity.
+- UI result application has a bounded per-frame work budget.
+- Result delivery and retained traversal state are bounded.
+- Time to first result is measured and optimized independently.
+- Search remains responsive on very large and deeply nested trees.
+- Query replacement and cancellation promptly stop obsolete work.
+- No repeated whole-result rebuild or sort makes growth quadratic.
+- Controlled concurrency improves measured completion time without
+  degrading UI responsiveness.
+
 ## Scope boundaries
 
 Not included:
