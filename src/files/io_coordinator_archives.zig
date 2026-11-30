@@ -19,6 +19,7 @@ const io_service = @import("io_service.zig");
 const io_manager = @import("io_manager.zig");
 const io_requests = @import("io_requests.zig");
 const io_service_tasks = @import("io_service_tasks.zig");
+const io_resource_ledger = @import("io_resource_ledger.zig");
 const io_coordinator = @import("io_coordinator.zig");
 const Coordinator = io_coordinator.Coordinator;
 const JobId = io_service.JobId;
@@ -354,28 +355,19 @@ fn deleteStaging(self: *Coordinator, executor: anytype, staging: anytype) bool {
         return false;
     };
 
-    self.runtime.resource_ledger.transfer(staging.handle, .operation_executor, .operation_worker) catch |err| {
-        std.log.err("Files could not hand archive staging to a worker: {s}", .{@errorName(err)});
+    self.scheduleStagingCleanup(staging.handle, .operation_executor) catch |err| {
+        std.log.err(
+            "Files could not schedule archive staging cleanup: {s}",
+            .{@errorName(err)},
+        );
         _ = self.forgetStagingCleanup(staging.handle);
         executor.restoreArchiveStaging(staging);
         return false;
     };
 
-    if (!self.submitStagingCleanup(.{
-        .delete_tree = .{
-            .handle = staging.handle,
-            .path = staging.path,
-        },
-    })) {
-        self.runtime.resource_ledger.transfer(
-            staging.handle,
-            .operation_worker,
-            .operation_executor,
-        ) catch unreachable;
-        _ = self.forgetStagingCleanup(staging.handle);
-        executor.restoreArchiveStaging(staging);
-        return false;
-    }
+    // The coordinator record and worker task now own independent copies.
+    // Release the original path detached from the executor.
+    self.allocator.free(staging.path);
 
     return true;
 }
