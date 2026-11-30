@@ -856,10 +856,10 @@ pub const Manager = struct {
         job.auto_plan_discovered_entries = true;
     }
 
-    /// Enables incremental move planning. Every selected directory root
-    /// must already have both its destination-creation and source-detach
-    /// operations registered. Discovered descendants receive the matching
-    /// operation pair automatically.
+    /// Enables incremental move planning. Recursive directory roots must
+    /// have destination-creation and source-detach operations registered.
+    /// Atomic directory moves do not require discovery. Discovered
+    /// descendants receive the matching operation pair automatically.
     pub fn enableDiscoveredEntryMoves(
         self: *Manager,
         job_id: JobId,
@@ -870,9 +870,8 @@ pub const Manager = struct {
         if (job.auto_plan_discovered_entries)
             return error.DiscoveryOperationModeAlreadySet;
 
-        // A move job may mix directory roots, whose contents are discovered
-        // and moved entry by entry, with file and symlink roots, which carry
-        // their own operation and are never discovered.
+        // Recursive directory roots may coexist with atomic directory
+        // moves, regular files and symlinks in the same Job.
         var directory_roots: usize = 0;
         for (job.tree.roots()) |root_id| {
             const root = job.tree.get(root_id) orelse return error.UnknownEntry;
@@ -881,13 +880,15 @@ pub const Manager = struct {
                     return error.MissingRootOperation;
                 continue;
             }
-            directory_roots += 1;
             const destination_index = job.entry_operation_indices.get(root_id) orelse
                 return error.MissingRootDirectoryOperation;
+            if (job.operations.items[destination_index].kind == .move_entry)
+                continue;
             if (job.operations.items[destination_index].kind != .create_directory)
                 return error.InvalidRootDirectoryOperation;
             if (!job.source_detach_indices.contains(root_id))
                 return error.MissingRootSourceDetachOperation;
+            directory_roots += 1;
         }
         if (directory_roots == 0) return error.RootNotDirectory;
         job.auto_move_discovered_entries = true;

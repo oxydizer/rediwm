@@ -486,7 +486,9 @@ test "coordinator moves a same-filesystem directory tree" {
 
     const moved_identity = try directoryIdentity(destination);
     try std.testing.expectEqual(original_identity.device, moved_identity.device);
-    try std.testing.expectEqual(original_identity.inode, moved_identity.inode);
+    if (@import("platform").fs.hasAtomicRenameNoReplace()) {
+        try std.testing.expectEqual(original_identity.inode, moved_identity.inode);
+    }
 }
 
 test "coordinator rejects an invalid transfer source" {

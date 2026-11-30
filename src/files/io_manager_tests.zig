@@ -75,6 +75,63 @@ fn makeDiscoveryBatch(
     return batch;
 }
 
+test "recursive directory discovery coexists with atomic directory moves" {
+    const allocator = std.testing.allocator;
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+
+    const job = try manager.createJob(null);
+    const atomic_root = try manager.addTreeRoot(
+        job,
+        "atomic",
+        .directory,
+        .{ .device_id = 1 },
+        null,
+    );
+    const recursive_root = try manager.addTreeRoot(
+        job,
+        "recursive",
+        .directory,
+        .{ .device_id = 2 },
+        null,
+    );
+
+    try manager.setDestinationDirectory(job, "/destination");
+    try manager.setDestinationDeviceId(job, 1);
+    try manager.setRootSourcePath(job, atomic_root, "/source/atomic");
+
+    _ = try manager.addEntryOperation(job, atomic_root, .move_entry);
+    _ = try manager.addEntryOperation(job, recursive_root, .create_directory);
+    _ = try manager.addEntryOperation(job, recursive_root, .detach_source);
+
+    try manager.enableDiscoveredEntryMoves(job);
+    try manager.queueJobWithDiscoveryRoots(job, &.{
+        .{ .root_id = recursive_root, .path = "/source/recursive" },
+    });
+
+    try std.testing.expectEqual(
+        io_tree.DiscoveryState.unscanned,
+        manager.treeIndex(job).?.getConst(atomic_root).?.discovery,
+    );
+    try std.testing.expectEqual(@as(?bool, false), manager.discoveryComplete(job));
+
+    const token = manager.dispatchDiscovery().?;
+    try std.testing.expectEqual(recursive_root, token.entry_id);
+
+    var batch = try makeDiscoveryBatch(allocator, &.{
+        .{ .name = "payload", .kind = .regular_file, .device_id = 2 },
+    }, true);
+    errdefer batch.deinit();
+    try std.testing.expect(try manager.completeDiscovery(token, &batch));
+
+    try std.testing.expectEqual(@as(?bool, true), manager.discoveryComplete(job));
+    try std.testing.expect(manager.dispatchDiscovery() == null);
+    try std.testing.expectEqual(
+        io_tree.DiscoveryState.unscanned,
+        manager.treeIndex(job).?.getConst(atomic_root).?.discovery,
+    );
+}
+
 test "scheduler rotates fairly across Jobs and preserves per-Job FIFO" {
     var manager = io_manager.Manager.init(std.testing.allocator);
     defer manager.deinit();

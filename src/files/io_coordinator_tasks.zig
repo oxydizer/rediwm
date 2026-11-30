@@ -174,7 +174,9 @@ pub fn applyTransferPlan(
         }
         switch (source.kind) {
             .directory => {
-                if (mode == .move and source.same_device) {
+                if (mode == .move and source.same_device and
+                    @import("platform").fs.hasAtomicRenameNoReplace())
+                {
                     // A same-filesystem directory move is a single atomic
                     // rename. Do not scan or recreate its subtree.
                     try manager.setRootSourcePath(job_id, root_id, source.path);
