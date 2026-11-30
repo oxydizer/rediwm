@@ -54,6 +54,7 @@ static void mark_rows(FT *t, int start, int end) {
     if (end>t->rows) end=t->rows;
     for (int row=start;row<end;row++) t->dirty_rows[row]=1;
 }
+void ft_mark_rows(FT *t, int start, int end) { mark_rows(t, start, end); }
 static int damage(VTermRect rect, void *user) { mark_rows(user,rect.start_row,rect.end_row); return 1; }
 static int cursor(VTermPos pos, VTermPos old, int visible, void *user) {
     FT *t=user; t->cursor=pos; t->cursor_visible=visible;
@@ -65,7 +66,11 @@ static int property(VTermProp prop, VTermValue *val, void *user) {
     case VTERM_PROP_CURSORVISIBLE: t->cursor_visible=val->boolean; mark_rows(t,t->cursor.row,t->cursor.row+1); break;
     case VTERM_PROP_CURSORSHAPE: t->cursor_shape=val->number; mark_rows(t,t->cursor.row,t->cursor.row+1); break;
     case VTERM_PROP_REVERSE: t->reverse=val->boolean; mark_all(t); break;
-    case VTERM_PROP_ALTSCREEN: t->alternate=val->boolean; t->offset=0; mark_all(t); break;
+    case VTERM_PROP_ALTSCREEN:
+        t->alternate=val->boolean; t->offset=0;
+        ft_graphics_set_alt(t, t->alternate);
+        mark_all(t);
+        break;
     case VTERM_PROP_MOUSE: t->mouse=val->number; break;
     case VTERM_PROP_TITLE: {
         /* Stored only; the host decides whether to show it. Control bytes
@@ -86,6 +91,7 @@ static int property(VTermProp prop, VTermValue *val, void *user) {
 static int clear_history(void *user) {
     FT *t=user;
     ft_screen_clear_history(t);
+    ft_graphics_prune(t);
     mark_all(t);
     return 1;
 }
@@ -124,6 +130,7 @@ static void allocation_failed(FT *t) {
     t->error="Terminal ran out of memory"; mark_all(t);
     ft_close(t,true);
 }
+void ft_reply(FT *t, const char *bytes, size_t len);
 static bool enqueue(FT *t, const char *bytes, size_t len) {
     if (len>OUTPUT_BYTES-t->out_len) { t->error="Terminal input queue is full"; return false; }
     if (t->out_start+t->out_len+len>OUTPUT_BYTES) {
@@ -132,6 +139,7 @@ static bool enqueue(FT *t, const char *bytes, size_t len) {
     memcpy(t->output+t->out_start+t->out_len,bytes,len); t->out_len+=len; return true;
 }
 static void output(const char *bytes, size_t len, void *user) { (void)enqueue(user,bytes,len); }
+void ft_reply(FT *t, const char *bytes, size_t len) { if (t && bytes && len) (void)enqueue(t, bytes, len); }
 
 static VTermColor indexed_color(const FT *t, unsigned index) {
     VTermColor color;
@@ -218,7 +226,25 @@ static int osc_fallback(int command, VTermStringFragment fragment, void *user) {
     }
     return 1;
 }
-static const VTermStateFallbacks fallbacks={.osc=osc_fallback};
+static int apc_fallback(VTermStringFragment fragment, void *user) {
+    return ft_graphics_apc(user, fragment);
+}
+static int csi_fallback(const char *leader, const long args[], int argcount, const char *intermed, char command, void *user) {
+    if (command!='t' || leader || (intermed && *intermed) || argcount<1) return 0;
+    FT *t=user;
+    if (!t->cell_px_w || !t->cell_px_h) return 0;
+    long op=CSI_ARG(args[0]);
+    char buf[64];
+    int n=0, w=t->cols*t->cell_px_w, h=t->rows*t->cell_px_h;
+    if (w>65535) w=65535;
+    if (h>65535) h=65535;
+    if (op==14) n=snprintf(buf,sizeof buf,"\033[4;%d;%dt",h,w);
+    else if (op==16) n=snprintf(buf,sizeof buf,"\033[6;%d;%dt",t->cell_px_h,t->cell_px_w);
+    else return 0;
+    if (n>0 && (size_t)n<sizeof buf) ft_reply(t,buf,(size_t)n);
+    return 1;
+}
+static const VTermStateFallbacks fallbacks={.osc=osc_fallback,.apc=apc_fallback,.csi=csi_fallback};
 
 FT *ft_new(int rows, int cols) {
     return ft_new_alloc(rows,cols,NULL);
@@ -253,11 +279,27 @@ static bool valid_shell(const char *path) {
     struct stat st;
     return path && path[0]=='/' && !stat(path,&st) && S_ISREG(st.st_mode) && !access(path,X_OK);
 }
+static struct winsize terminal_winsize(const FT *t) {
+    struct winsize size={.ws_row=(unsigned short)t->rows,.ws_col=(unsigned short)t->cols};
+    if (t->cell_px_w>0 && t->cell_px_h>0) {
+        int w=t->cols*t->cell_px_w, h=t->rows*t->cell_px_h;
+        if (w>65535) w=65535;
+        if (h>65535) h=65535;
+        size.ws_xpixel=(unsigned short)w;
+        size.ws_ypixel=(unsigned short)h;
+    }
+    return size;
+}
+static void apply_winsize(FT *t) {
+    if (t->master<0) return;
+    struct winsize size=terminal_winsize(t);
+    (void)ioctl(t->master,TIOCSWINSZ,&size);
+}
 /* Spawns the helper on a new PTY and integration channel. args[0] is the
  * helper; the rest is its command line (see child.c). */
 static int spawn(FT *t, const char *helper, char *const args[]) {
     int master=-1, slave=-1, pair[2]={-1,-1};
-    struct winsize size={.ws_row=(unsigned short)t->rows,.ws_col=(unsigned short)t->cols};
+    struct winsize size=terminal_winsize(t);
     if (openpty(&master,&slave,NULL,NULL,&size)) goto failed;
     if (fcntl(master,F_SETFD,FD_CLOEXEC) || fcntl(slave,F_SETFD,FD_CLOEXEC) ||
         fcntl(master,F_SETFL,O_NONBLOCK) || socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC|SOCK_NONBLOCK,0,pair)) goto failed;
@@ -333,11 +375,14 @@ void ft_resize(FT *t, int rows, int cols) {
     if (setjmp(t->allocation_failure)) { allocation_failed(t); return; }
     t->rows=rows; t->cols=cols;
     vterm_set_size(t->vt,rows,cols); vterm_screen_flush_damage(t->screen);
-    if (t->master>=0) {
-        struct winsize size={.ws_row=(unsigned short)rows,.ws_col=(unsigned short)cols};
-        (void)ioctl(t->master,TIOCSWINSZ,&size);
-    }
+    apply_winsize(t);
     mark_all(t);
+}
+void ft_cell_pixels(FT *t, int width, int height) {
+    if (!t || width<1 || height<1 || width>512 || height>512) return;
+    if (t->cell_px_w==width && t->cell_px_h==height) return;
+    t->cell_px_w=width; t->cell_px_h=height;
+    apply_winsize(t);
 }
 void ft_feed(FT *t, const char *bytes, size_t len) {
     if (!t->vt) return;
@@ -486,6 +531,7 @@ void ft_free(FT *t) {
     if (t->vt) vterm_free(t->vt);
     while (t->allocations) terminal_free(t->allocations+1,t);
     ft_free_links(t);
+    ft_graphics_free(t);
     t->allocator.free(t->allocator.owner,t);
 }
 int ft_follow(FT *t, const char *directory) {

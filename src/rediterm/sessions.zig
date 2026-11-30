@@ -60,6 +60,7 @@ pub const Tab = struct {
             return;
         };
         self.session = session;
+        app.metrics.reportCellPixels(session, app.density);
         paint.applyPalette(session);
         var helper_buf: [4096]u8 = undefined;
         const helper = platform.exe.sibling(&helper_buf, "rediwm-files-terminal") orelse {

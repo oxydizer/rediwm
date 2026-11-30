@@ -1,16 +1,47 @@
 --- state.c
 +++ state.c
-@@ -1,0 +2,3 @@
+@@ -1,0 +2,4 @@
 +
 +/* RediWM saves rows before scroll moves their continuation markers. */
 +void ft_screen_scroll_history(VTermScreen *screen, VTermRect rect, int down);
-@@ -130,0 +134 @@
++void ft_graphics_clear_screen(void *terminal);
+@@ -130,0 +135 @@
 +    ft_screen_scroll_history(state->vt->screen, rect, downward);
-@@ -2027 +2031,3 @@
+@@ -1097,0 +1103,4 @@
++      if(state->vt->screen) {
++        void *user = vterm_screen_get_cbdata(state->vt->screen);
++        if(user) ft_graphics_clear_screen(user);
++      }
+@@ -2027 +2037,3 @@
 -  if(state->at_phantom && state->pos.col < cols-1) {
 +  /* Primary reflow has already positioned the insertion point. */
 +  bool stock_resize = !state->vt->screen || state->mode.alt_screen;
 +  if(stock_resize && state->at_phantom && state->pos.col < cols-1) {
-@@ -2041 +2047 @@
+@@ -2041 +2053 @@
 -  updatecursor(state, &oldpos, 1);
 +  updatecursor(state, &oldpos, stock_resize);
+@@ -2136,0 +2149,4 @@
++  if(state->vt->screen) {
++    void *user = vterm_screen_get_cbdata(state->vt->screen);
++    if(user) ft_graphics_clear_screen(user);
++  }
+@@ -2347,0 +2365,19 @@
++
++/* Move right by `right` columns and down by `down` rows, scrolling at the
++ * bottom the way a newline does. A column past the row stops on the last cell. */
++void ft_vterm_image_cursor(VTermState *state, int right, int down)
++{
++  if(!state || right < 0 || down < 0) return;
++  if(down > 4096) down = 4096;
++  if(right > 4096) right = 4096;
++  VTermPos oldpos = state->pos;
++  for(int i = 0; i < down; i++) linefeed(state);
++  int width = THISROWWIDTH(state);
++  if(width < 1) width = 1;
++  int col = state->pos.col + right;
++  if(col >= width) {
++    state->pos.col = width - 1;
++    state->at_phantom = 1;
++  } else state->pos.col = col;
++  updatecursor(state, &oldpos, 0);
++}

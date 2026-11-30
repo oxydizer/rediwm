@@ -145,6 +145,16 @@ checked against a forced full repaint by screenshot, at 1, 1.6 and 2.
   (`ClipRects`) and snaps cell fills and clips to device pixels
   (`pixelRect`), which keeps the clip a pixel region (a fractional one is a
   slow mask). The test encoder drain exists only with FT_TEST.
+* Kitty graphics (`graphics.c`) are the same store in Files and RediTerm.
+  Direct `a=T`/`a=p` placements anchor to an absolute line and move the cursor
+  unless `C=1`. Native placements use device pixels. Fitted placements use
+  one transform across the cell rectangle to preserve aspect ratio.
+  `U=1` virtual placements draw where the cell is `U+10EEEE`;
+  omitted diacritics inherit from the cell to the left. Pixels stay while any
+  placement, including one in the scrollback, still references them. The byte
+  budget counts the in-progress payload and the decompression buffer together
+  with the decoded pixels. File, shared-memory and animation transfers are
+  refused. Cell size for `TIOCSWINSZ` comes from `ft_cell_pixels`.
 
 ## Text input
 

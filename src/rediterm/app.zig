@@ -215,6 +215,7 @@ pub const App = struct {
             self.terminal_opacity = @import("app_kit").settings.terminalOpacity();
             sessions.add(self, self.command, self.hold, self.title);
         }
+        for (self.tabs.items) |tab| if (tab.session) |session| self.metrics.reportCellPixels(session, self.density);
     }
 
     fn gridTop(self: *const App) f64 {

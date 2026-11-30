@@ -90,6 +90,7 @@ void ft_screen_scroll_history(VTermScreen *screen, VTermRect rect, int down) {
     for (int row=0;row<down;row++)
         push_history(screen,t,getcell(screen,row,0),screen->state->lineinfo[row]);
     t->line+=down;
+    ft_graphics_prune(t);
     if (t->offset) {
         t->offset+=down;
         if (t->offset>t->history.count) t->offset=t->history.count;

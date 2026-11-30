@@ -167,6 +167,8 @@ pub fn terminalStart(self: *App) void {
         return;
     };
     const plugin = self.terminalHelper("../lib/rediwm/files-bash.so", &plugin_buf) catch "";
+    const metrics = @import("terminal/paint.zig").Metrics.measure(@floatFromInt(self.scale));
+    metrics.reportCellPixels(session, @floatFromInt(self.scale));
     _ = tc.ft_start(session, helper, plugin, directory, self.terminalScopes());
     self.invalidate();
 }
@@ -218,6 +220,7 @@ pub fn terminalStep(self: *App, now: i64) void {
         const cols: i32 = @intFromFloat(@floor(body.w / self.terminal.cell_w));
         if (self.terminal.visible and rows > 0 and cols >= 2) {
             const old_cols = tc.ft_cols(session);
+            metrics.reportCellPixels(session, @floatFromInt(self.scale));
             tc.ft_resize(session, @min(512, rows), @min(512, cols));
             if (old_cols != tc.ft_cols(session)) {
                 self.terminal.selection = null;

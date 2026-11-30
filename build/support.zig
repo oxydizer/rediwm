@@ -141,6 +141,13 @@ pub fn addFilesTerminal(b: *std.Build, module: *std.Build.Module, for_tests: boo
     const flags: []const []const u8 = if (for_tests) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DFT_TEST" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" };
     module.addCSourceFile(.{ .file = b.path("src/files/terminal/engine.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/files/terminal/links.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/files/terminal/graphics.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/files/terminal/graphics_decode.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/files/terminal/graphics_cell.c"), .flags = flags });
+    // PNG placements reuse the wallpaper decoder (premultiplied ARGB32, every PNG variant).
+    module.addIncludePath(b.path("src"));
+    module.addCSourceFile(.{ .file = b.path("src/wallpaper_codec.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    inline for (.{ "libjpeg", "libpng16", "libwebp", "z" }) |lib| module.linkSystemLibrary(lib, .{});
     const engine = cTranslation(b, module.resolved_target.?, module.optimize.?, b.path("src/files/terminal/engine.h"), &.{});
     if (for_tests) engine.defineCMacro("FT_TEST", "1");
     module.addImport("c_terminal", b.createModule(.{ .root_source_file = engine.getOutput() }));

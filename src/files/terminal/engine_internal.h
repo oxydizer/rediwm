@@ -56,6 +56,10 @@ struct ft_terminal {
     /* View rows to repaint since ft_take_damage, or all of them. */
     unsigned char dirty_rows[GRID_MAX];
     bool dirty_all;
+    /* Kitty graphics. NULL until the first graphics APC. */
+    struct ft_graphics *graphics;
+    /* Cell size in device pixels for TIOCSWINSZ. 0 until the host measures. */
+    int cell_px_w, cell_px_h;
 };
 
 void ft_screen_enable_reflow(VTermScreen *screen);
@@ -67,5 +71,13 @@ bool ft_screen_history_continuation(const FT *t, int row);
 void ft_screen_used_links(FT *t, unsigned char used[LINK_SLOTS]);
 int ft_osc_link(FT *t, VTermStringFragment fragment);
 void ft_free_links(FT *t);
+
+void ft_mark_rows(FT *t, int start, int end);
+void ft_reply(FT *t, const char *bytes, size_t len);
+int ft_graphics_apc(FT *t, VTermStringFragment fragment);
+void ft_graphics_free(FT *t);
+void ft_graphics_clear_screen(void *terminal);
+void ft_graphics_set_alt(FT *t, bool alternate);
+void ft_graphics_prune(FT *t);
 
 #endif

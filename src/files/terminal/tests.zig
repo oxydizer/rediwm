@@ -1,4 +1,8 @@
 const std = @import("std");
+
+test {
+    _ = @import("graphics_tests.zig");
+}
 const tc = @import("model.zig").c;
 const c = @import("../c.zig").api;
 

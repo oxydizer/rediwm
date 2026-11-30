@@ -80,8 +80,28 @@ FT_Progress ft_progress(const FT *t);
 bool ft_alternate(const FT *t);
 int ft_rows(const FT *t);
 int ft_cols(const FT *t);
+/* Cell size in pixels, reported through TIOCSWINSZ and CSI 14/16 t. */
+void ft_cell_pixels(FT *t, int width, int height);
+/* A placement and the current cell's position within it. */
+typedef struct {
+    const uint32_t *pixels;
+    int width, height;
+    int src_x, src_y, src_w, src_h;
+    int tile_col, tile_row, columns, rows;
+    int offset_x, offset_y;
+    bool fit, above;
+} FT_ImageCell;
+/* Placeholder inheritance carried from the cell to the left. */
+typedef struct {
+    int valid;
+    int row, col;
+    uint32_t low, msb;
+} FT_PlaceholderPrev;
+bool ft_image_cell(FT *t, int row, int col, const FT_PlaceholderPrev *prev, FT_PlaceholderPrev *next, FT_ImageCell *out);
 #ifdef FT_TEST
 /* Noninstalled unit fixture access to queued encoder output. */
 size_t ft_take_output(FT *t, char *bytes, size_t capacity);
+size_t ft_graphics_bytes(const FT *t);
+void ft_graphics_set_budget(FT *t, size_t bytes);
 #endif
 #endif

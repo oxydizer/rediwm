@@ -24,6 +24,10 @@ pub const Metrics = struct {
             .cell_h = @ceil(if (vertical) |m| m.ascent + m.descent + 2 else size + 5),
         };
     }
+
+    pub fn reportCellPixels(self: Metrics, session: *tc.FT, density: f64) void {
+        tc.ft_cell_pixels(session, @intFromFloat(@max(1, @round(self.cell_w * density))), @intFromFloat(@max(1, @round(self.cell_h * density))));
+    }
 };
 
 pub const View = struct {
@@ -130,11 +134,14 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
         const top = view.y + @as(f64, @floatFromInt(row)) * ch;
         const bottom = view.y + @as(f64, @floatFromInt(row + 1)) * ch;
         if (!clip.touches(view.x, top, view.w, bottom - top)) continue;
+        var inherit: tc.FT_PlaceholderPrev = std.mem.zeroes(tc.FT_PlaceholderPrev);
         var col: i32 = 0;
         while (col < tc.ft_cols(session)) {
+            const pictured = imageAt(session, row, col, &inherit);
             var cell: tc.FT_Cell = undefined;
             if (!tc.ft_cell(session, row, col, &cell)) break;
             if (cell.width == 0) {
+                if (pictured) |image| paintImage(cr, view, row, col, image);
                 col += 1;
                 continue;
             }
@@ -145,8 +152,15 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             const first_col = col;
             var bytes: [16384]u8 = undefined;
             var len: usize = 0;
-            const ascii_run = cell.width == 1 and cell.chars[0] >= 32 and cell.chars[0] < 127 and cell.chars[1] == 0;
+            const ascii_run = pictured == null and cell.width == 1 and cell.chars[0] >= 32 and cell.chars[0] < 127 and cell.chars[1] == 0;
             while (col < tc.ft_cols(session)) {
+                if (col != first_col) {
+                    const saved = inherit;
+                    if (imageAt(session, row, col, &inherit)) |_| {
+                        inherit = saved;
+                        break;
+                    }
+                }
                 var next: tc.FT_Cell = undefined;
                 if (!tc.ft_cell(session, row, col, &next)) break;
                 if (next.width == 0) {
@@ -161,6 +175,10 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
                 col += @max(1, next.width);
                 if (!ascii_run) break;
             }
+            const trailing_image = if (cell.width == 2 and first_col + 1 < tc.ft_cols(session))
+                imageAt(session, row, first_col + 1, &inherit)
+            else
+                null;
             const x = view.x + @as(f64, @floatFromInt(first_col)) * cw;
             const right = view.x + @as(f64, @floatFromInt(col)) * cw;
             const y = top;
@@ -176,8 +194,12 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
                 shell.pixelRect(cr, x, top, right, bottom);
                 c.cairo_fill(cr);
             }
+            if (pictured) |image| if (!image.above) paintImage(cr, view, row, first_col, image);
+            if (trailing_image) |image| if (!image.above) paintImage(cr, view, row, first_col + 1, image);
             const blank = std.mem.indexOfNone(u8, bytes[0..len], " ") == null;
-            if (cell.attrs & tc.FT_CONCEAL == 0) {
+            // Unicode placeholders contribute a tile without painting a glyph.
+            const placeholder = pictured != null and cell.chars[0] == 0x10eeee;
+            if (!placeholder and cell.attrs & tc.FT_CONCEAL == 0) {
                 shell.setSource(cr, rgb(fg));
                 if (!blank) {
                     c.cairo_save(cr);
@@ -195,10 +217,82 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
                     c.cairo_fill(cr);
                 }
             }
+            if (pictured) |image| if (image.above) paintImage(cr, view, row, first_col, image);
+            if (trailing_image) |image| if (image.above) paintImage(cr, view, row, first_col + 1, image);
         }
     }
     if (Cursor.get(session)) |cursor| paintCursor(cr, session, view, cursor);
     c.cairo_restore(cr);
+}
+
+fn imageAt(session: *tc.FT, row: i32, col: i32, prev: *tc.FT_PlaceholderPrev) ?tc.FT_ImageCell {
+    var next: tc.FT_PlaceholderPrev = std.mem.zeroes(tc.FT_PlaceholderPrev);
+    var image: tc.FT_ImageCell = undefined;
+    if (!tc.ft_image_cell(session, row, col, prev, &next, &image)) {
+        prev.* = next;
+        return null;
+    }
+    prev.* = next;
+    return image;
+}
+
+fn paintImage(cr: *c.cairo_t, view: View, row: i32, col: i32, image: tc.FT_ImageCell) void {
+    const cw = view.metrics.cell_w;
+    const ch = view.metrics.cell_h;
+    const x = view.x + @as(f64, @floatFromInt(col)) * cw;
+    const y = view.y + @as(f64, @floatFromInt(row)) * ch;
+    // Use one transform for the whole placement, including when painting a
+    // single damaged cell. Direct placements use one device pixel per pixel.
+    var left = view.x + @as(f64, @floatFromInt(col - image.tile_col)) * cw;
+    var top = view.y + @as(f64, @floatFromInt(row - image.tile_row)) * ch;
+    var right = view.x + @as(f64, @floatFromInt(col - image.tile_col + image.columns)) * cw;
+    var bottom = view.y + @as(f64, @floatFromInt(row - image.tile_row + image.rows)) * ch;
+    c.cairo_user_to_device(cr, &left, &top);
+    c.cairo_user_to_device(cr, &right, &bottom);
+    left = @round(left);
+    top = @round(top);
+    const sw: f64 = @floatFromInt(image.src_w);
+    const sh: f64 = @floatFromInt(image.src_h);
+    const box_w = @round(right) - left;
+    const box_h = @round(bottom) - top;
+    const scale = if (image.fit) @min(box_w / sw, box_h / sh) else 1;
+    const dw = @max(1, @round(sw * scale));
+    const dh = @max(1, @round(sh * scale));
+    if (image.fit) {
+        left += @floor((box_w - dw) / 2);
+        top += @floor((box_h - dh) / 2);
+    }
+    left += @as(f64, @floatFromInt(image.offset_x));
+    top += @as(f64, @floatFromInt(image.offset_y));
+
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    shell.pixelRect(cr, x, y, view.x + @as(f64, @floatFromInt(col + 1)) * cw, view.y + @as(f64, @floatFromInt(row + 1)) * ch);
+    c.cairo_clip(cr);
+    c.cairo_identity_matrix(cr);
+    c.cairo_rectangle(cr, left, top, dw, dh);
+    c.cairo_clip(cr);
+    var x0: f64 = undefined;
+    var y0: f64 = undefined;
+    var x1: f64 = undefined;
+    var y1: f64 = undefined;
+    c.cairo_clip_extents(cr, &x0, &y0, &x1, &y1);
+    if (x0 >= x1 or y0 >= y1) return;
+    const surface = c.cairo_image_surface_create_for_data(@ptrCast(@constCast(image.pixels)), c.CAIRO_FORMAT_ARGB32, image.width, image.height, image.width * 4) orelse return;
+    defer c.cairo_surface_destroy(surface);
+    const crop = if (image.src_x == 0 and image.src_y == 0 and image.src_w == image.width and image.src_h == image.height)
+        surface
+    else
+        c.cairo_surface_create_for_rectangle(surface, @floatFromInt(image.src_x), @floatFromInt(image.src_y), sw, sh) orelse return;
+    defer if (crop != surface) c.cairo_surface_destroy(crop);
+    c.cairo_translate(cr, left, top);
+    c.cairo_scale(cr, dw / sw, dh / sh);
+    c.cairo_set_source_surface(cr, crop, 0, 0);
+    if (c.cairo_get_source(cr)) |pattern| {
+        c.cairo_pattern_set_extend(pattern, c.CAIRO_EXTEND_PAD);
+        c.cairo_pattern_set_filter(pattern, if (dw == sw and dh == sh) c.CAIRO_FILTER_NEAREST else c.CAIRO_FILTER_BILINEAR);
+    }
+    c.cairo_paint(cr);
 }
 
 fn paintCursor(cr: *c.cairo_t, session: *tc.FT, view: View, cursor: Cursor) void {
