@@ -8,6 +8,7 @@ const c = @import("c.zig").api;
 const io_tree = @import("io_tree.zig");
 const io_discovery = @import("io_discovery.zig");
 const archive = @import("archive.zig");
+const archive_create = @import("archive_create.zig");
 
 pub const JobId = u64;
 pub const OperationId = u64;
@@ -152,6 +153,7 @@ pub const OperationKind = enum {
     purge_source,
     archive_extract,
     archive_member_extract,
+    archive_create,
     create_transfer_destination,
 };
 
@@ -182,6 +184,35 @@ pub const ArchiveOperationDetails = struct {
     staging_parent: []const u8,
     member_path: ?[]const u8,
     member_paths: []const []const u8,
+};
+
+/// Borrowed input for a single ZIP creation operation. The Manager copies
+/// every path and the requested final name.
+pub const ArchiveCreateOperationRequest = struct {
+    destination: []const u8,
+    final_name: []const u8,
+    sources: []const []const u8,
+    compression: archive_create.Compression,
+};
+
+/// Immutable Manager-owned input, available only to the current work token.
+pub const ArchiveCreateOperationDetails = ArchiveCreateOperationRequest;
+
+const OwnedArchiveCreateOperationRequest = struct {
+    destination: []u8,
+    final_name: []u8,
+    sources: [][]u8,
+    compression: archive_create.Compression,
+
+    fn deinit(
+        self: *OwnedArchiveCreateOperationRequest,
+        allocator: Allocator,
+    ) void {
+        allocator.free(self.destination);
+        allocator.free(self.final_name);
+        for (self.sources) |source| allocator.free(source);
+        allocator.free(self.sources);
+    }
 };
 
 const OwnedArchiveOperationRequest = struct {
@@ -288,6 +319,7 @@ const Operation = struct {
     population_accounted: bool = false,
     destination_override: ?[]u8 = null,
     archive_request: ?OwnedArchiveOperationRequest = null,
+    archive_create_request: ?OwnedArchiveCreateOperationRequest = null,
     finalization_queued: bool = false,
     merge_existing_directory: bool = false,
     replace_existing_file: bool = false,
@@ -313,6 +345,7 @@ const Operation = struct {
     fn deinit(self: *Operation, allocator: Allocator) void {
         if (self.destination_override) |path| allocator.free(path);
         if (self.archive_request) |*request| request.deinit(allocator);
+        if (self.archive_create_request) |*request| request.deinit(allocator);
         self.dependencies.deinit(allocator);
         self.dependency_indices.deinit(allocator);
         self.dependents.deinit(allocator);
@@ -760,7 +793,8 @@ pub const Manager = struct {
             var has_archive_operation = false;
             for (job.operations.items) |operation| {
                 if (operation.kind == .archive_extract or
-                    operation.kind == .archive_member_extract)
+                    operation.kind == .archive_member_extract or
+                    operation.kind == .archive_create)
                 {
                     has_archive_operation = true;
                     break;
@@ -1741,6 +1775,27 @@ pub const Manager = struct {
         };
     }
 
+    /// Returns borrowed creation inputs only while the operation's token
+    /// identifies its current running or waiting generation.
+    pub fn archiveCreateOperationDetails(
+        self: *const Manager,
+        token: WorkToken,
+    ) ?ArchiveCreateOperationDetails {
+        const job = self.findJobConst(token.job_id) orelse return null;
+        const operation = findOperationConst(job, token.operation_id) orelse return null;
+        if ((operation.state != .running and operation.state != .waiting) or
+            operation.generation != token.generation or
+            operation.kind != .archive_create)
+            return null;
+        const request = operation.archive_create_request orelse return null;
+        return .{
+            .destination = request.destination,
+            .final_name = request.final_name,
+            .sources = request.sources,
+            .compression = request.compression,
+        };
+    }
+
     /// Closes registration of archive publication roots. Already-scheduled
     /// directory discovery may still register its descendants.
     pub fn closeArchivePublication(self: *Manager, token: WorkToken) !void {
@@ -1868,9 +1923,80 @@ pub const Manager = struct {
     pub fn addOperation(self: *Manager, job_id: JobId, kind: OperationKind) !OperationId {
         const job = self.findJob(job_id) orelse return error.UnknownJob;
         if (job.state != .planning) return error.InvalidJobState;
-        if (kind == .archive_extract or kind == .archive_member_extract)
+        if (kind == .archive_extract or kind == .archive_member_extract or
+            kind == .archive_create)
             return error.ArchiveRequestRequired;
         return self.addOperationInternal(job, kind);
+    }
+
+    /// Registers one ZIP creation operation without a TreeIndex root.
+    /// No filesystem access occurs here; the worker validates actual
+    /// sources and the destination at execution time.
+    pub fn addArchiveCreateOperation(
+        self: *Manager,
+        job_id: JobId,
+        request: ArchiveCreateOperationRequest,
+    ) !OperationId {
+        const job = self.findJob(job_id) orelse return error.UnknownJob;
+        if (job.state != .planning) return error.InvalidJobState;
+        if (job.operations.items.len != 0 or job.auto_move_discovered_entries)
+            return error.ArchiveOperationAlreadyRegistered;
+
+        if (!std.fs.path.isAbsolute(request.destination) or
+            std.mem.indexOfScalar(u8, request.destination, 0) != null or
+            request.sources.len == 0)
+            return error.InvalidArchiveInput;
+
+        if (request.final_name.len < 5 or
+            request.final_name.len > 255 or
+            !std.mem.endsWith(u8, request.final_name, ".zip") or
+            std.mem.indexOfAny(u8, request.final_name, "/\\\x00:") != null or
+            !std.unicode.utf8ValidateSlice(request.final_name))
+            return error.InvalidArchiveName;
+
+        var names: std.StringHashMapUnmanaged(void) = .empty;
+        defer names.deinit(self.allocator);
+        for (request.sources) |source| {
+            if (!std.fs.path.isAbsolute(source) or
+                std.mem.indexOfScalar(u8, source, 0) != null)
+                return error.InvalidArchiveInput;
+            const basename = std.fs.path.basename(source);
+            if (basename.len == 0 or basename.len > 255 or
+                std.mem.eql(u8, basename, "/") or
+                std.mem.eql(u8, basename, ".") or
+                std.mem.eql(u8, basename, "..") or
+                std.mem.indexOfAny(u8, basename, "\\:") != null or
+                !std.unicode.utf8ValidateSlice(basename))
+                return error.InvalidArchiveInput;
+            const slot = try names.getOrPut(self.allocator, basename);
+            if (slot.found_existing) return error.DuplicateArchiveMember;
+            slot.value_ptr.* = {};
+        }
+
+        const destination = try self.allocator.dupe(u8, request.destination);
+        errdefer self.allocator.free(destination);
+        const final_name = try self.allocator.dupe(u8, request.final_name);
+        errdefer self.allocator.free(final_name);
+        const sources = try self.allocator.alloc([]u8, request.sources.len);
+        var count: usize = 0;
+        errdefer {
+            for (sources[0..count]) |source| self.allocator.free(source);
+            self.allocator.free(sources);
+        }
+        for (request.sources, 0..) |source, index| {
+            sources[index] = try self.allocator.dupe(u8, source);
+            count += 1;
+        }
+
+        const operation_id = try self.addOperationInternal(job, .archive_create);
+        const operation = &job.operations.items[job.operations.items.len - 1];
+        operation.archive_create_request = .{
+            .destination = destination,
+            .final_name = final_name,
+            .sources = sources,
+            .compression = request.compression,
+        };
+        return operation_id;
     }
 
     /// Registers a job-level archive extraction operation. Archive paths are
@@ -2744,7 +2870,9 @@ pub const Manager = struct {
     pub fn jobHasArchiveOperation(self: *const Manager, job_id: JobId) bool {
         const job = self.findJobConst(job_id) orelse return false;
         for (job.operations.items) |operation| {
-            if (operation.kind == .archive_extract or operation.kind == .archive_member_extract) return true;
+            if (operation.kind == .archive_extract or
+                operation.kind == .archive_member_extract or
+                operation.kind == .archive_create) return true;
         }
         return false;
     }
@@ -3739,7 +3867,7 @@ fn updateFlushingOperationCount(
 fn isPopulationOperation(kind: OperationKind) bool {
     return switch (kind) {
         .create_directory, .copy_file, .copy_symlink, .move_entry => true,
-        .finalize_directories, .publish, .detach_source, .purge_source, .archive_extract, .archive_member_extract, .create_transfer_destination => false,
+        .finalize_directories, .publish, .detach_source, .purge_source, .archive_extract, .archive_member_extract, .archive_create, .create_transfer_destination => false,
     };
 }
 

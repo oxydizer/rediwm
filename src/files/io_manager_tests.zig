@@ -3,6 +3,100 @@ const io_manager = @import("io_manager.zig");
 const io_discovery = @import("io_discovery.zig");
 const io_tree = @import("io_tree.zig");
 
+test "ZIP creation is a distinct scheduled job without a TreeIndex root" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+
+    const job_id = try manager.createJob(17);
+    try std.testing.expectError(
+        error.ArchiveRequestRequired,
+        manager.addOperation(job_id, .archive_create),
+    );
+
+    const operation_id = try manager.addArchiveCreateOperation(job_id, .{
+        .destination = "/tmp/output",
+        .final_name = "Archive.zip",
+        .sources = &.{ "/tmp/a.txt", "/tmp/folder" },
+        .compression = .best,
+    });
+    try manager.setDestinationDirectory(job_id, "/tmp/output");
+    try manager.queueJob(job_id);
+
+    const token = manager.dispatchNext().?;
+    try std.testing.expectEqual(job_id, token.job_id);
+    try std.testing.expectEqual(operation_id, token.operation_id);
+    try std.testing.expectEqual(
+        io_manager.OperationKind.archive_create,
+        manager.operationKind(token).?,
+    );
+
+    const request = manager.archiveCreateOperationDetails(token).?;
+    try std.testing.expectEqualStrings("/tmp/output", request.destination);
+    try std.testing.expectEqualStrings("Archive.zip", request.final_name);
+    try std.testing.expectEqual(@as(usize, 2), request.sources.len);
+    try std.testing.expectEqualStrings("/tmp/a.txt", request.sources[0]);
+    try std.testing.expectEqualStrings("/tmp/folder", request.sources[1]);
+    try std.testing.expectEqual(
+        @import("archive_create.zig").Compression.best,
+        request.compression,
+    );
+    try std.testing.expect(manager.archiveOperationDetails(token) == null);
+    try std.testing.expect(manager.jobHasArchiveOperation(job_id));
+
+    try std.testing.expect(manager.completeWork(token, .completed));
+    try std.testing.expectEqual(
+        io_manager.JobState.completed,
+        manager.jobState(job_id).?,
+    );
+    try std.testing.expect(manager.archiveCreateOperationDetails(token) == null);
+}
+
+test "ZIP creation Manager copies inputs and rejects duplicate roots" {
+    const allocator = std.testing.allocator;
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+
+    const job_id = try manager.createJob(null);
+    try std.testing.expectError(
+        error.DuplicateArchiveMember,
+        manager.addArchiveCreateOperation(job_id, .{
+            .destination = "/tmp/output",
+            .final_name = "Archive.zip",
+            .sources = &.{ "/a/same", "/b/same" },
+            .compression = .normal,
+        }),
+    );
+
+    const destination = try allocator.dupe(u8, "/tmp/output");
+    defer allocator.free(destination);
+    const name = try allocator.dupe(u8, "Archive.zip");
+    defer allocator.free(name);
+    const source = try allocator.dupe(u8, "/tmp/a.txt");
+    defer allocator.free(source);
+
+    const operation_id = try manager.addArchiveCreateOperation(job_id, .{
+        .destination = destination,
+        .final_name = name,
+        .sources = &.{source},
+        .compression = .fast,
+    });
+
+    @memset(destination, 'x');
+    @memset(name, 'x');
+    @memset(source, 'x');
+    try manager.setDestinationDirectory(job_id, "/tmp/output");
+    try manager.queueJob(job_id);
+
+    const token = manager.dispatchNext().?;
+    try std.testing.expectEqual(operation_id, token.operation_id);
+    const request = manager.archiveCreateOperationDetails(token).?;
+    try std.testing.expectEqualStrings("/tmp/output", request.destination);
+    try std.testing.expectEqualStrings("Archive.zip", request.final_name);
+    try std.testing.expectEqualStrings("/tmp/a.txt", request.sources[0]);
+    try std.testing.expect(manager.completeWork(token, .failed));
+    try std.testing.expect(manager.archiveCreateOperationDetails(token) == null);
+}
+
 test "discovery metadata retains device identity and Jobs retain destination device" {
     const allocator = std.testing.allocator;
     var manager = io_manager.Manager.init(allocator);
