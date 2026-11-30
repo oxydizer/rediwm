@@ -1,0 +1,273 @@
+# Files recursive search
+
+## Goal
+
+Extend RediWM Files search beyond the current directory while preserving
+the existing lightweight current-folder search.
+
+The Search toolbar control becomes a split button. Its primary segment
+retains the existing search-field toggle behaviour. Its dropdown selects
+the search scope:
+
+- This folder only
+- This folder and subfolders
+
+The selected scope is a persistent Files preference, shared across
+windows and retained across application restarts.
+
+## User experience
+
+### Search control
+
+- Keep the existing Search icon and primary action.
+- Add a distinct dropdown arrow segment.
+- The primary segment opens or closes the search field as it does today.
+- The dropdown displays the two search scopes and indicates the selected
+  scope.
+- Selecting a scope updates the persistent preference immediately.
+- The selected scope is visible through the menu's selection indicator.
+- Opening the search field and typing uses the selected scope.
+- Closing search clears the query and cancels active recursive discovery.
+
+The split button must use shared geometry for painting and hit testing.
+The two segments must remain independently clickable and work at narrow
+and wide window sizes.
+
+### This folder only
+
+Preserve the existing behaviour:
+
+- Filter the current directory's loaded entries by name.
+- Keep the existing case-insensitive matching and locale handling.
+- Do not start recursive filesystem discovery.
+- Preserve existing selection, sorting, navigation and performance
+  characteristics.
+
+### This folder and subfolders
+
+Search recursively from the directory that was current when the search
+began.
+
+- Include the root directory's immediate children and all descendants.
+- Include files and directories.
+- Include hidden entries.
+- Match names using the existing case-folding rules.
+- Show results incrementally while discovery continues.
+- Display each result's parent path relative to the search root.
+- Keep results in one search-results view rather than navigating into
+  discovered directories.
+- Keep the original search root stable for the lifetime of the search.
+
+Changing the query must invalidate previous results and prevent late
+worker replies from replacing results for the newer query.
+
+## Result interaction
+
+### Open
+
+Normal activation retains file-manager semantics:
+
+- Activating a directory opens it.
+- Activating a file opens it through the existing association mechanism.
+
+### Context menu: Open Containing Folder
+
+Add **Open Containing Folder** to the context menu for recursive results.
+
+The action must:
+
+1. Capture the result's absolute parent directory and target identity.
+2. Navigate to the containing directory using normal navigation history.
+3. Wait for its listing to arrive.
+4. Locate the target item in the resulting listing.
+5. Select the target item.
+6. Set keyboard focus to the item.
+7. Scroll the item into view.
+
+The action must handle a result that disappears or changes between
+discovery and activation without selecting an unrelated entry.
+
+The context menu action should be available only when a result has a
+meaningful containing directory.
+
+## Discovery architecture
+
+### Source audit
+
+- `header.zig` defines toolbar action geometry, glyphs and hit testing.
+- `app_menu.zig` handles the Search action and existing dropdown menus.
+- `app_listing.zig` applies the current in-memory name filter through
+  `App.matches`.
+- `worker.zig` owns the existing per-window directory listing worker,
+  its wake descriptors, snapshots and nonblocking retirement contract.
+- `app.zig` owns per-window state and preference loading/saving.
+- `preferences.zig` stores Files-specific persistent preferences.
+- `client_lifecycle.zig` and `reaper.zig` manage window and worker lifetime.
+
+The existing listing worker produces the current directory snapshot.
+Recursive search has different traversal, result and cancellation
+requirements and must not silently turn normal directory listing into
+recursive enumeration.
+
+### Recursive search worker
+
+Introduce a dedicated, cancellable search-discovery component with
+per-window ownership.
+
+The worker must:
+
+- Run filesystem traversal away from the Wayland/UI thread.
+- Use bounded memory and bounded result delivery.
+- Publish results incrementally.
+- Wake the UI through a nonblocking descriptor.
+- Support prompt cancellation and query replacement.
+- Be retired through the existing nonblocking reaper lifecycle.
+- Never access UI objects or mutate App state.
+
+Use a monotonically increasing search generation. Every request and
+result carries its generation. The UI discards stale results, including
+results arriving after cancellation, query replacement, navigation or
+window shutdown.
+
+Traversal rules:
+
+- Do not follow directory symlinks.
+- Do not recurse into special files.
+- Skip inaccessible directories and continue elsewhere.
+- Treat disappearing entries as normal filesystem races.
+- Bound individual work batches so cancellation is responsive.
+- Avoid retaining an unbounded list of discovered paths.
+- Ensure directory handles and traversal state are released on every
+  completion, error and cancellation path.
+
+Do not introduce a persistent filesystem index in this feature.
+Measure live traversal first.
+
+### Results and UI model
+
+Represent recursive results independently from the normal directory
+snapshot. Preserve enough information to identify and revisit the
+actual filesystem entry:
+
+- Absolute path.
+- Parent directory.
+- Entry name.
+- File type.
+- Search-root-relative parent path.
+- Stable identity information where available.
+- Search generation.
+
+Reuse existing file-row rendering and interaction where practical,
+without pretending recursive results are entries in the current
+directory snapshot.
+
+Painting, hit testing, selection, keyboard navigation, context menus,
+and scrolling must all use the same result ordering and geometry.
+
+## Preference persistence
+
+Extend `preferences.zig` with a search-scope preference.
+
+Requirements:
+
+- Default to **This folder only** for installations without a saved value.
+- Preserve the selected scope across restarts.
+- Migrate every currently supported preference-file version.
+- Keep malformed or unsupported files on the existing safe-default path.
+- Preserve all unrelated preference values.
+- Save atomically using the existing preference-file mechanism.
+- Synchronize updates across windows in the same Files process.
+- Prevent a stale window from overwriting a newer scope selection.
+
+The scope is process-wide user preference, not per-folder or per-tab
+state. Search query, root, results and active worker are transient.
+
+## Navigation and lifecycle
+
+- Starting recursive search snapshots the current directory as its root.
+- Changing directories ends the active search and retires its worker.
+- Closing the search field cancels discovery and clears transient results.
+- Replacing the query invalidates the previous generation.
+- Changing scope while search is active starts the corresponding search
+  behaviour with the current query and root.
+- Opening a result's containing folder exits the results view through
+  normal navigation.
+- Closing a window requests worker stop without joining on the UI thread.
+- A worker must never publish into a destroyed window.
+- Normal listing refreshes must not accidentally replace active recursive
+  results with the current-directory snapshot.
+
+## Implementation phases
+
+### Phase 1: Preference and split-button foundation
+
+- Add persistent search scope with backward-compatible preference migration.
+- Handle shared preference updates across multiple windows.
+- Implement split-button geometry, painting and independent hit targets.
+- Add the scope dropdown and selected-state indicator.
+- Keep current-folder search behaviour unchanged.
+- Add focused preference and geometry tests.
+
+### Phase 2: Recursive discovery
+
+- Implement the dedicated search worker and traversal state.
+- Add bounded, incremental result delivery.
+- Implement cancellation, generations and stale-reply rejection.
+- Integrate worker wakeups and reaper retirement.
+- Add isolated filesystem discovery and lifecycle tests.
+
+### Phase 3: Search results view
+
+- Add the recursive result model.
+- Render names and relative parent paths.
+- Integrate selection, focus, scrolling and keyboard navigation.
+- Support normal file and directory activation.
+- Verify that current-folder search remains unchanged.
+
+### Phase 4: Context menu and navigation
+
+- Add Open Containing Folder to recursive result context menus.
+- Navigate through existing history machinery.
+- Restore selection, focus and scroll after the destination listing loads.
+- Handle disappeared and replaced targets safely.
+- Add navigation and context-menu regression coverage.
+
+### Phase 5: Integration and validation
+
+- Add end-to-end search integration tests.
+- Verify scope persistence across process restarts.
+- Verify scope synchronization across multiple windows.
+- Test rapid query replacement and cancellation.
+- Test hidden entries, symlinks, permissions and disappearing files.
+- Test large directory trees and bounded memory behaviour.
+- Run focused Files tests, full Files tests, `zig build test`,
+  Debug and ReleaseSafe builds, and `git diff --check`.
+
+## Acceptance criteria
+
+- Existing current-folder search behaves as before.
+- Recursive search finds entries at every depth.
+- Results arrive incrementally without blocking the UI.
+- Changing queries never allows stale results to appear.
+- Cancellation and window shutdown are nonblocking.
+- Search scope persists across restarts and is synchronized across windows.
+- Relative paths distinguish duplicate names.
+- Open Containing Folder opens the correct directory and selects the
+  original result.
+- No recursive search path follows directory symlinks.
+- No unbounded result queue or traversal memory growth.
+- All relevant tests pass.
+
+## Scope boundaries
+
+Not included:
+
+- Persistent filesystem indexing.
+- Searching file contents.
+- Regex or advanced query syntax.
+- Searching outside the current directory tree.
+- Following directory symlinks.
+- Background indexing when no search is active.
+
+These can be considered independently after live recursive search is
+implemented and measured.
