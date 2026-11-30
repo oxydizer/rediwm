@@ -2538,7 +2538,8 @@ pub const Manager = struct {
         if (operation.state != .waiting) return error.InvalidOperationState;
         if (operation.generation != token.generation) return error.StaleWorkToken;
         if (operation.kind != .move_entry) return error.InvalidOperationKind;
-        if (job.group_destination != null) return error.InvalidOperationKind;
+        if (job.group_destination != null or job.defer_sync)
+            return error.InvalidOperationKind;
         if (job.auto_plan_discovered_entries)
             return error.DiscoveryOperationModeAlreadySet;
 
@@ -2574,6 +2575,8 @@ pub const Manager = struct {
         };
 
         // All remaining changes are allocation-free.
+        // A mixed move may have already fallen back on another directory
+        // root. Its discovery policy remains shared by the whole Job.
         job.auto_move_discovered_entries = true;
         job.discovery_started = true;
         job.tree.get(entry_id).?.discovery = .queued;
