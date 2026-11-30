@@ -1385,6 +1385,171 @@ test "Manager Runtime waits on move destination collisions without changing eith
     try std.testing.expectEqualStrings("existing contents", destination_contents);
 }
 
+test "Manager Runtime renames an atomic directory collision" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "source-dir");
+    defer allocator.free(source);
+    defer cleanup(source, true);
+    const source_file = try join(allocator, source, "payload.txt");
+    defer allocator.free(source_file);
+    defer cleanup(source_file, false);
+
+    const destination_base = try join(allocator, temp, "destination");
+    defer allocator.free(destination_base);
+    defer cleanup(destination_base, true);
+    const destination = try join(allocator, destination_base, "source-dir");
+    defer allocator.free(destination);
+    defer cleanup(destination, true);
+    const renamed = try join(allocator, destination_base, "source-dir (1)");
+    defer allocator.free(renamed);
+    defer cleanup(renamed, true);
+    const renamed_file = try join(allocator, renamed, "payload.txt");
+    defer allocator.free(renamed_file);
+    defer cleanup(renamed_file, false);
+
+    try makeDirectory(source);
+    try makeDirectory(destination_base);
+    try makeDirectory(destination);
+    try writeFile(source_file, "source directory payload");
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "source-dir",
+        .directory,
+        try metadataForPath(source),
+        null,
+    );
+    try manager.setSourceRootPath(job, source);
+    try manager.setDestinationDirectory(job, destination_base);
+    const destination_metadata = try metadataForPath(destination_base);
+    try manager.setDestinationDeviceId(job, destination_metadata.device_id.?);
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    const conflict = manager.nextConflict() orelse return error.MissingConflict;
+    try std.testing.expectEqual(io_tree.EntryKind.directory, conflict.source_kind);
+    try std.testing.expectEqual(io_tree.EntryKind.directory, conflict.destination_kind);
+
+    try manager.renameConflict(conflict.id, renamed);
+    try std.testing.expect(manager.nextConflict() == null);
+
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    try std.testing.expectEqual(
+        io_manager.OperationState.completed,
+        manager.operationState(job, operation).?,
+    );
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+
+    const contents = try readFile(allocator, renamed_file);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("source directory payload", contents);
+
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    var source_stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(source_z, &source_stat) != 0);
+
+    // The original conflicting destination must remain untouched.
+    const original = try metadataForPath(destination);
+    try std.testing.expectEqual(
+        @as(u32, 0o040000),
+        original.mode & 0o170000,
+    );
+}
+
+test "Manager Runtime skips an atomic directory collision without detaching source" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "source-dir");
+    defer allocator.free(source);
+    defer cleanup(source, true);
+    const source_file = try join(allocator, source, "payload.txt");
+    defer allocator.free(source_file);
+    defer cleanup(source_file, false);
+
+    const destination_base = try join(allocator, temp, "destination");
+    defer allocator.free(destination_base);
+    defer cleanup(destination_base, true);
+    const destination = try join(allocator, destination_base, "source-dir");
+    defer allocator.free(destination);
+    defer cleanup(destination, true);
+
+    try makeDirectory(source);
+    try makeDirectory(destination_base);
+    try makeDirectory(destination);
+    try writeFile(source_file, "source must remain");
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "source-dir",
+        .directory,
+        try metadataForPath(source),
+        null,
+    );
+    try manager.setSourceRootPath(job, source);
+    try manager.setDestinationDirectory(job, destination_base);
+    const destination_metadata = try metadataForPath(destination_base);
+    try manager.setDestinationDeviceId(job, destination_metadata.device_id.?);
+    const operation = try manager.addEntryOperation(job, root, .move_entry);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    const conflict = manager.nextConflict() orelse return error.MissingConflict;
+    try manager.skipConflict(conflict.id);
+
+    try std.testing.expect(manager.nextConflict() == null);
+    try std.testing.expectEqual(
+        io_manager.OperationState.skipped,
+        manager.operationState(job, operation).?,
+    );
+    try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
+
+    // Skip must not remove or modify either directory.
+    const contents = try readFile(allocator, source_file);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("source must remain", contents);
+
+    const source_metadata = try metadataForPath(source);
+    const destination_metadata_after = try metadataForPath(destination);
+    try std.testing.expectEqual(
+        @as(u32, 0o040000),
+        source_metadata.mode & 0o170000,
+    );
+    try std.testing.expectEqual(
+        @as(u32, 0o040000),
+        destination_metadata_after.mode & 0o170000,
+    );
+}
+
 test "Manager Runtime merges an atomic directory collision after approval" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
