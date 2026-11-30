@@ -422,6 +422,8 @@ pub const Coordinator = struct {
             return self.failSubmit(&record, error.MissingTransferPayload);
         if (payload.data == .deletion) return self.submitDeletion(routed, record);
         if (payload.data == .archive) return self.submitArchive(routed, record);
+        if (payload.data == .archive_create)
+            return self.submitArchiveCreate(routed, record);
         const request = switch (payload.data) {
             .transfer => |*request| request,
             else => return self.failSubmit(&record, error.UnexpectedTransferPayload),

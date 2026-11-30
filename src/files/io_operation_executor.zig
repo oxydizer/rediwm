@@ -921,7 +921,11 @@ fn execute(
     item: io_executor.WorkItem,
 ) io_executor.WorkCompletion {
     const context: *Context = @ptrCast(@alignCast(raw_context.?));
-    if (builtin.is_test and (item.operation_kind == .copy_file or item.operation_kind == .create_transfer_destination)) test_gate.maybePark();
+    if (builtin.is_test and
+        (item.operation_kind == .copy_file or
+            item.operation_kind == .create_transfer_destination or
+            item.operation_kind == .archive_create))
+        test_gate.maybePark();
     return switch (item.operation_kind) {
         .create_directory => io_directory.execute(context.allocator, item),
         .create_transfer_destination => createTransferDestination(item),
