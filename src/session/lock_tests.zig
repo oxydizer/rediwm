@@ -509,7 +509,7 @@ test "greeter appearance follows account selection and resets missing or broken 
     const old_theme = ui.theme.global;
     defer {
         ui.theme.global = old_theme;
-        text.setPreferredFamilies(old_theme.font, old_theme.mono_font);
+        text.setFontPreferences(old_theme.font, old_theme.mono_font, old_theme.font_rendering);
     }
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

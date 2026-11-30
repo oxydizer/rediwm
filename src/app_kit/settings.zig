@@ -62,7 +62,7 @@ pub const ThemeUpdate = struct {
         @import("ui").shell_icons.configure(self.io, self.pack_root);
         theme.global = self.value.forApp();
         region = self.region;
-        text.setPreferredFamilies(self.value.font, self.value.mono_font);
+        text.setFontPreferences(self.value.font, self.value.mono_font, self.value.font_rendering);
         if (applied_theme) |old| old.deinit();
         applied_theme = self;
     }

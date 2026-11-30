@@ -10,6 +10,7 @@ const p = @import("pango.zig");
 const Document = @import("document.zig").Document;
 const lines = @import("lines.zig");
 const a = std.heap.c_allocator;
+const ui = @import("ui");
 
 /// Documents up to this size are measured exactly, so their scrollbar and
 /// scrolling behave as if the whole text were one layout. Larger ones
@@ -45,6 +46,8 @@ pub const Layouts = struct {
     cr: ?*c.cairo_t = null,
     font: ?*p.Font = null,
     family: u64 = 0,
+    rendering: ui.text.FontRendering = .balanced,
+    fractional: bool = false,
     size: f64 = 0,
     width: i32 = 0,
     scale: i32 = 0,
@@ -83,12 +86,16 @@ pub const Layouts = struct {
     pub fn configure(l: *Layouts, family: []const u8, size: f64, wrap_width: ?i32, scale: i32) void {
         const hash = std.hash.Wyhash.hash(0, family);
         const width: i32 = if (wrap_width) |w| @max(1, w) * 1024 else -1;
-        if (l.font != null and l.family == hash and l.size == size and l.width == width and l.scale == scale) return;
+        const rendering = ui.theme.global.font_rendering;
+        if (l.font != null and l.family == hash and l.size == size and l.width == width and l.scale == scale and l.rendering == rendering) return;
         l.flush();
         l.family = hash;
         l.size = size;
         l.width = width;
         l.scale = scale;
+        l.rendering = rendering;
+        const physical_size = ui.text.size26(@floatCast(size), @floatFromInt(scale));
+        l.fractional = rendering.usesQuarterPixels(physical_size);
         var buf: [256:0]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{family}, 0) catch "monospace";
         if (l.font) |f| p.pango_font_description_free(f);
@@ -99,6 +106,11 @@ pub const Layouts = struct {
         l.surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1);
         l.cr = c.cairo_create(l.surface);
         c.cairo_scale(l.cr, @floatFromInt(scale), @floatFromInt(scale));
+        const options = c.cairo_font_options_create();
+        defer c.cairo_font_options_destroy(options);
+        c.cairo_font_options_set_antialias(options, c.CAIRO_ANTIALIAS_GRAY);
+        c.cairo_font_options_set_hint_style(options, if (rendering.usesLightHinting(physical_size)) c.CAIRO_HINT_STYLE_SLIGHT else c.CAIRO_HINT_STYLE_FULL);
+        c.cairo_set_font_options(l.cr, options);
     }
 
     pub fn beginFrame(l: *Layouts) void {
@@ -140,6 +152,7 @@ pub const Layouts = struct {
             l.trim_bytes = @max(max_bytes, l.bytes * 2);
         }
         const layout = p.pango_cairo_create_layout(cr) orelse return null;
+        p.pango_context_set_round_glyph_positions(p.pango_layout_get_context(layout), @intFromBool(!l.fractional));
         p.pango_layout_set_font_description(layout, font);
         p.pango_layout_set_width(layout, l.width);
         p.pango_layout_set_wrap(layout, 2);

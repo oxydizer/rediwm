@@ -74,6 +74,13 @@ pub fn onFontFamilyChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     }
 }
 
+pub fn onFontRenderingChanged(owner: ?*anyopaque, _: usize, index: usize) void {
+    const mode = std.enums.fromInt(theme.FontRendering, index) orelse return;
+    if (theme.global.font_rendering == mode) return;
+    theme.global.font_rendering = mode;
+    applyThemeChangeImpl(section(owner), true);
+}
+
 pub fn onFontSizeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     const delta = font_values[index] - theme.global.font_size;
     theme.global.button_font_size = @max(1, theme.global.button_font_size + delta);

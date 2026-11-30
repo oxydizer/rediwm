@@ -132,6 +132,10 @@ pub fn applyKey(allocator: Allocator, t: *Theme, name_in: []const u8, value: []c
     @setEvalBranchQuota(10000);
     // The marker once lit hovers; saved looks may still use that name.
     const key = if (std.mem.eql(u8, name_in, "app_sidebar_hover_marker")) "app_sidebar_selected_marker" else name_in;
+    if (std.mem.eql(u8, key, "font_rendering")) {
+        t.font_rendering = std.meta.stringToEnum(theme.FontRendering, try unquote(value)) orelse return error.InvalidFontRendering;
+        return;
+    }
     inline for (boolean_keys) |name| {
         if (std.mem.eql(u8, key, name)) {
             @field(t, name) = if (std.mem.eql(u8, value, "true")) true else if (std.mem.eql(u8, value, "false")) false else return error.InvalidBoolean;
@@ -292,6 +296,7 @@ pub fn saveOverlay(allocator: Allocator, io: Io, path: []const u8, t: Theme, bel
 pub fn writeDiff(allocator: Allocator, buf: *std.ArrayList(u8), t: Theme, defaults: Theme, base: []const u8, force_radius: bool) !void {
     try buf.appendSlice(allocator, "[theme]\n");
     if (base.len > 0) try appendLine(allocator, buf, "base = \"{s}\"\n", .{base});
+    if (t.font_rendering != defaults.font_rendering) try appendLine(allocator, buf, "font_rendering = \"{s}\"\n", .{@tagName(t.font_rendering)});
     inline for (boolean_keys) |name| {
         if (@field(t, name) != @field(defaults, name)) try appendLine(allocator, buf, "{s} = {}\n", .{ name, @field(t, name) });
     }

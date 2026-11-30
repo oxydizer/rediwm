@@ -105,6 +105,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Drag scale"), .target = "drag_scale", .keywords = i18n.msg("window moving size") },
     .{ .page = .appearance, .title = i18n.msg("Font"), .target = "font", .keywords = i18n.msg("typeface text") },
     .{ .page = .appearance, .title = i18n.msg("Cursor theme"), .target = "cursor_theme", .keywords = i18n.msg("pointer mouse") },
+    .{ .page = .appearance, .title = i18n.msg("Font rendering"), .target = "font_rendering", .keywords = i18n.msg("crisp balanced smooth subpixel hinting") },
     .{ .page = .appearance, .title = i18n.msg("Font size"), .target = "font_size", .keywords = i18n.msg("text size accessibility") },
     .{ .page = .appearance, .title = i18n.msg("Corner radius"), .target = "radius", .keywords = i18n.msg("rounded windows") },
     .{ .page = .appearance, .title = i18n.msg("Window shadow"), .target = "shadow", .keywords = i18n.msg("shadows") },

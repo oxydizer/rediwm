@@ -9,8 +9,7 @@ const c = text.c;
 const Font = text.Font;
 const Face = text.Face;
 const size_slots = text.size_slots;
-const load_flags = text.load_flags;
-const color_load_flags = text.color_load_flags;
+const faceLoadFlags = text.faceLoadFlags;
 const font_count = text.font_count;
 const no_face = text.no_face;
 const preferredSans = text.preferredSans;
@@ -129,14 +128,15 @@ pub fn ensureLoaded(id: u32) !*Face {
         } else return error.FontSizeFailed;
     }
     face.set_size = 64;
-    const flags: c_int = if (face.color) color_load_flags else load_flags;
+    const flags = faceLoadFlags(face, 64);
+    face.flags = flags;
     // Initialize the variable font's lazy metrics before hb-ft caches its
     // first advance. Otherwise Manrope's first shaped glyph can get a
     // rounded fallback advance while later calls get fractional metrics.
     _ = c.FT_Load_Glyph(face.ft_face, 0, flags);
     const hb_font = c.hb_ft_font_create_referenced(face.ft_face) orelse return error.HarfBuzzFontFailed;
     c.hb_ft_font_set_load_flags(hb_font, flags);
-    face.sizes[0] = .{ .size = 64, .ft_size = face.ft_face.*.size, .hb_font = hb_font, .used = 0 };
+    face.sizes[0] = .{ .size = 64, .flags = flags, .ft_size = face.ft_face.*.size, .hb_font = hb_font, .used = 0 };
     face.size_count = 1;
     face.hb_font = hb_font;
     return face;
@@ -210,12 +210,14 @@ pub fn selectWeight(face: c.FT_Face, target_weight: u32) void {
 
 pub fn applySize(face: *Face, size: c.FT_F26Dot6) !void {
     if (face.set_size == size and face.hb_font != null) return;
+    const flags = faceLoadFlags(face, size);
     text.size_clock +%= 1;
-    for (face.sizes[0..face.size_count]) |*slot| if (slot.size == size) {
+    for (face.sizes[0..face.size_count]) |*slot| if (slot.size == size and slot.flags == flags) {
         if (c.FT_Activate_Size(slot.ft_size) != 0) return error.FontSizeFailed;
         slot.used = text.size_clock;
         face.hb_font = slot.hb_font;
         face.set_size = size;
+        face.flags = flags;
         return;
     };
 
@@ -228,7 +230,6 @@ pub fn applySize(face: *Face, size: c.FT_F26Dot6) !void {
     }
     if (c.FT_Activate_Size(ft_size) != 0) return error.FontSizeFailed;
     try setCharSize(face, size);
-    const flags: c_int = if (face.color) color_load_flags else load_flags;
     // Same lazy-metrics warmup as ensureLoaded, at the size we will shape.
     _ = c.FT_Load_Glyph(face.ft_face, 0, flags);
     const hb_font = c.hb_ft_font_create_referenced(face.ft_face) orelse return error.HarfBuzzFontFailed;
@@ -247,7 +248,8 @@ pub fn applySize(face: *Face, size: c.FT_F26Dot6) !void {
         _ = c.FT_Done_Size(face.sizes[oldest].ft_size);
         break :blk oldest;
     };
-    face.sizes[slot_index] = .{ .size = size, .ft_size = ft_size, .hb_font = hb_font, .used = text.size_clock };
+    face.flags = flags;
+    face.sizes[slot_index] = .{ .size = size, .flags = flags, .ft_size = ft_size, .hb_font = hb_font, .used = text.size_clock };
     face.hb_font = hb_font;
     face.set_size = size;
 }

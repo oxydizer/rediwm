@@ -1017,3 +1017,22 @@ test "button hover glow lights adjacent and independently reachable edges" {
     try std.testing.expect(sample.red(&pixels, 60, 53) > 0x80);
     try std.testing.expect(sample.red(&pixels, 20, 37) > 0x80);
 }
+
+test "fractional widget pen and clip are resolved directly in device pixels" {
+    const width = 128;
+    const height = 48;
+    var actual: [width * height]u32 = @splat(0);
+    var expected: [width * height]u32 = @splat(0);
+    var renderer = Renderer.init(&actual, width, height, 2);
+    const style: TextStyle = .{ .content = "MMMMM", .font_size = 13, .family = .mono, .color = .{ 1, 1, 1, 1 } };
+    renderer.drawText(1.625, 0, 51.5, 24, style);
+    // 1.625 × 2 gives a pen of 3.25, and the right clip edge snaps to 106.
+    const box: text_mod.Rect = .{ .x = 0, .y = 0, .w = 64, .h = 24 };
+    try text_mod.drawOpts(&expected, width, height, style.content, toColor(style.color), 2, .mono, 13, .{
+        .rect = box,
+        .clip = box,
+        .device_pen_x = 3.25,
+        .device_clip = .{ .x = 3, .y = 0, .w = 103, .h = height },
+    });
+    try std.testing.expectEqualSlices(u32, &expected, &actual);
+}

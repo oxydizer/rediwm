@@ -45,13 +45,13 @@ pub fn applyAccountAppearance(self: *Lock, uid: ?u32) void {
             if (self.greeter_wallpaper != null) saved.wallpaper = null; // buffer owns pixels
         }
     }
-    text.setPreferredFamilies(ui.theme.global.font, ui.theme.global.mono_font);
+    text.setFontPreferences(ui.theme.global.font, ui.theme.global.mono_font, ui.theme.global.font_rendering);
     self.themeChanged();
 }
 
 pub fn clearAccountAppearance(self: *Lock) void {
     ui.theme.global = self.greeter_default_theme;
-    text.setPreferredFamilies(ui.theme.global.font, ui.theme.global.mono_font);
+    text.setFontPreferences(ui.theme.global.font, ui.theme.global.mono_font, ui.theme.global.font_rendering);
     if (self.greeter_wallpaper) |image| image.base.drop();
     self.greeter_wallpaper = null;
     if (self.greeter_appearance) |*saved| saved.deinit(gpa);

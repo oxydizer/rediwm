@@ -413,6 +413,7 @@ pill_relief  row_hover_relief  row_selected_relief  scrollbar_track_relief
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `font` | `"Manrope"` | Preferred proportional font family |
+| `font_rendering` | `"balanced"` | RediSettings → Appearance → Fonts & cursor. `crisp` uses full hinting and whole-pixel placement. `smooth` uses light hinting and fractional placement. `balanced` keeps whole pixels through 13 physical px, uses light hinting and fractional placement between 13 and 18 px, then full hinting with fractional placement from 18 px. |
 | `mono_font` | `"JetBrains Mono"` | Preferred monospace font family |
 | `start_button_icon` | `""` | Bundled Redi logo; otherwise an absolute image path |
 

@@ -336,6 +336,19 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pa
             .width = .{ .fixed = segmented_width },
         },
     };
+    out.font_rendering_children = .{
+        labelWidget(i18n.tr("Font rendering")),
+        .{
+            .name = "font_rendering",
+            .kind = .{ .segmented = .{
+                .labels = panel.translatedLabels(&.{ i18n.msg("Crisp"), i18n.msg("Balanced"), i18n.msg("Smooth") }),
+                .selected = @intFromEnum(t.font_rendering),
+                .owner = out,
+                .on_change = &appearance_chrome.onFontRenderingChanged,
+            } },
+            .width = .{ .fixed = segmented_width },
+        },
+    };
     out.radius_row_children = .{
         labelWidget(i18n.tr("Radius")),
         .{
