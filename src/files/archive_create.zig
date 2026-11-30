@@ -7,9 +7,11 @@ const std = @import("std");
 const c = @import("c.zig").api;
 const a = @import("c_archive");
 const archive = @import("archive.zig");
+const io_thread_guard = @import("io_thread_guard.zig");
 
 const Allocator = std.mem.Allocator;
 const max_depth = 128;
+const Links = std.StringHashMapUnmanaged([]const u8);
 
 pub const Compression = enum {
     store,
@@ -42,7 +44,7 @@ fn validateName(name: []const u8) !void {
     if (name.len == 0 or name.len > 255 or
         std.mem.eql(u8, name, ".") or
         std.mem.eql(u8, name, "..") or
-        std.mem.indexOfAny(u8, name, "\\\x00:") != null or
+        std.mem.indexOfAny(u8, name, "/\\\x00:") != null or
         !std.unicode.utf8ValidateSlice(name))
     {
         return error.InvalidArchiveMemberName;
@@ -65,7 +67,6 @@ fn sameVersion(left: c.struct_stat, right: c.struct_stat) bool {
 }
 
 fn directoryContains(
-    allocator: Allocator,
     directory_fd: c_int,
     destination: c.struct_stat,
     cancel: *const archive.Cancel,
@@ -89,7 +90,68 @@ fn directoryContains(
     var parent: c.struct_stat = undefined;
     if (c.fstat(parent_fd, &parent) != 0) return error.StatFailed;
     if (sameIdentity(current, parent)) return false;
-    return directoryContains(allocator, parent_fd, destination, cancel, depth + 1);
+    return directoryContains(parent_fd, destination, cancel, depth + 1);
+}
+
+// Match archive.zig's extraction-side link resolution rules.
+// Targets are interpreted relative to the directory containing the link.
+fn resolveLink(
+    allocator: Allocator,
+    links: *const Links,
+    path: []const u8,
+    resolved: *std.ArrayList(u8),
+    followed: *usize,
+) anyerror!void {
+    if (path.len == 0 or path.len > 4095 or path[0] == '/' or
+        std.mem.indexOfAny(u8, path, "\\\x00:") != null)
+        return error.UnsafeArchivePath;
+
+    var parts = std.mem.splitScalar(u8, path, '/');
+    while (parts.next()) |part| {
+        if (part.len == 0 or std.mem.eql(u8, part, ".")) continue;
+        if (std.mem.eql(u8, part, "..")) {
+            if (resolved.items.len == 0) return error.UnsafeArchivePath;
+            resolved.shrinkRetainingCapacity(
+                std.mem.lastIndexOfScalar(u8, resolved.items, '/') orelse 0,
+            );
+            continue;
+        }
+
+        const parent_len = resolved.items.len;
+        if (parent_len > 0) try resolved.append(allocator, '/');
+        try resolved.appendSlice(allocator, part);
+        if (resolved.items.len > 4095) return error.UnsafeArchivePath;
+
+        if (links.get(resolved.items)) |target| {
+            followed.* += 1;
+            if (followed.* > 40) return error.UnsafeArchivePath;
+            resolved.shrinkRetainingCapacity(parent_len);
+            try resolveLink(allocator, links, target, resolved, followed);
+        }
+    }
+}
+
+fn validateLinks(
+    allocator: Allocator,
+    links: *const Links,
+    cancel: *const archive.Cancel,
+) !void {
+    var resolved: std.ArrayList(u8) = .empty;
+    defer resolved.deinit(allocator);
+
+    var iterator = links.iterator();
+    while (iterator.next()) |link| {
+        try check(cancel);
+        resolved.clearRetainingCapacity();
+        var followed: usize = 0;
+        try resolveLink(
+            allocator,
+            links,
+            link.key_ptr.*,
+            &resolved,
+            &followed,
+        );
+    }
 }
 
 fn writeData(
@@ -99,17 +161,24 @@ fn writeData(
     cancel: *const archive.Cancel,
     progress: ?*Progress,
 ) !void {
+    if (initial.st_size < 0) return error.InvalidFileSize;
+    const expected: u64 = @intCast(initial.st_size);
     var buffer: [65536]u8 = undefined;
     var total: u64 = 0;
 
-    while (true) {
+    // Never read beyond the size advertised in the ZIP entry header.
+    while (total < expected) {
         try check(cancel);
-        const count = c.read(fd, &buffer, buffer.len);
+        const remaining: usize = @intCast(@min(
+            expected - total,
+            @as(u64, buffer.len),
+        ));
+        const count = c.read(fd, &buffer, remaining);
         if (count < 0) {
             if (std.posix.errno(count) == .INTR) continue;
             return error.ReadSourceFailed;
         }
-        if (count == 0) break;
+        if (count == 0) return error.SourceChanged;
 
         const size: usize = @intCast(count);
         var written: usize = 0;
@@ -132,10 +201,7 @@ fn writeData(
 
     var final: c.struct_stat = undefined;
     if (c.fstat(fd, &final) != 0) return error.StatFailed;
-    if (!sameVersion(initial, final) or
-        initial.st_size < 0 or
-        total != @as(u64, @intCast(initial.st_size)))
-    {
+    if (!sameVersion(initial, final) or total != expected) {
         return error.SourceChanged;
     }
 }
@@ -149,6 +215,9 @@ fn writeNode(
     cancel: *const archive.Cancel,
     progress: ?*Progress,
     depth: usize,
+    staged_file: c.struct_stat,
+    links: *Links,
+    link_allocator: Allocator,
 ) !void {
     try check(cancel);
     if (depth >= max_depth) return error.ArchiveTooDeep;
@@ -165,6 +234,8 @@ fn writeNode(
     const kind = stat.st_mode & c.S_IFMT;
     if (kind != c.S_IFREG and kind != c.S_IFDIR and kind != c.S_IFLNK)
         return error.UnsupportedArchiveEntry;
+    if (sameIdentity(stat, staged_file))
+        return error.ArchiveIncludesOwnOutput;
 
     const member_z = if (kind == c.S_IFDIR)
         try std.fmt.allocPrintSentinel(allocator, "{s}/", .{member}, 0)
@@ -225,6 +296,16 @@ fn writeNode(
             return error.StatFailed;
         if (!sameVersion(stat, current)) return error.SourceChanged;
 
+        const link_slot = try links.getOrPut(
+            link_allocator,
+            try link_allocator.dupe(u8, member),
+        );
+        if (link_slot.found_existing) return error.DuplicateArchiveMember;
+        link_slot.value_ptr.* = try link_allocator.dupe(
+            u8,
+            target[0..@intCast(count)],
+        );
+
         a.archive_entry_set_symlink(entry, target_z);
         if (a.archive_write_header(writer, entry) != a.ARCHIVE_OK)
             return error.WriteFailed;
@@ -283,8 +364,19 @@ fn writeNode(
             cancel,
             progress,
             depth + 1,
+            staged_file,
+            links,
+            link_allocator,
         );
     }
+
+    // Detect additions, removals and metadata changes during traversal.
+    // Such a directory cannot be represented as a consistent snapshot.
+    var final_directory: c.struct_stat = undefined;
+    if (c.fstat(source_fd, &final_directory) != 0)
+        return error.StatFailed;
+    if (!sameVersion(stat, final_directory))
+        return error.SourceChanged;
 }
 
 fn destinationInsideSource(
@@ -313,6 +405,7 @@ pub fn createTemporary(
     cancel: *const archive.Cancel,
     progress: ?*Progress,
 ) ![]u8 {
+    io_thread_guard.blocking("archive_create.createTemporary");
     if (!std.fs.path.isAbsolute(destination_parent) or sources.len == 0 or
         std.mem.indexOfScalar(u8, destination_parent, 0) != null)
         return error.InvalidArchiveInput;
@@ -364,7 +457,6 @@ pub fn createTemporary(
         if (source_fd < 0) return error.OpenSourceFailed;
         defer _ = c.close(source_fd);
         if (try directoryContains(
-            allocator,
             destination_fd,
             blk: {
                 var source_stat: c.struct_stat = undefined;
@@ -389,6 +481,14 @@ pub fn createTemporary(
     if (fd < 0) return error.WriteFailed;
     errdefer _ = c.unlink(temp);
     defer _ = c.close(fd);
+
+    var staged_file: c.struct_stat = undefined;
+    if (c.fstat(fd, &staged_file) != 0) return error.StatFailed;
+
+    var link_arena = std.heap.ArenaAllocator.init(allocator);
+    defer link_arena.deinit();
+    const link_allocator = link_arena.allocator();
+    var links: Links = .empty;
 
     const writer = a.archive_write_new() orelse return error.OutOfMemory;
     defer _ = a.archive_write_free(writer);
@@ -430,9 +530,14 @@ pub fn createTemporary(
             cancel,
             progress,
             0,
+            staged_file,
+            &links,
+            link_allocator,
         );
     }
 
+    // A chain may become unsafe only when all symbolic links are considered.
+    try validateLinks(link_allocator, &links, cancel);
     try check(cancel);
     if (a.archive_write_close(writer) != a.ARCHIVE_OK)
         return error.WriteFailed;

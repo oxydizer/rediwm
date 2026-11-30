@@ -277,3 +277,119 @@ test "ZIP cancellation and missing sources leave no temporary archive" {
     );
     try std.testing.expectEqual(@as(usize, 0), try countPrivate(root));
 }
+
+test "ZIP rejects absolute and escaping symlink targets" {
+    var buf: [256]u8 = undefined;
+    const root = try files_tests.makeTestDir(&buf);
+    defer ops.deleteRecursive(allocator, root) catch {};
+
+    var cancel: archive.Cancel = .init(false);
+    const link = try path(root, "unsafe-link");
+    defer allocator.free(link);
+    const link_z = try allocator.dupeSentinel(u8, link, 0);
+    defer allocator.free(link_z);
+
+    for ([_][:0]const u8{
+        "/etc/passwd",
+        "../outside.txt",
+        "a\\b",
+        "x:y",
+    }) |target| {
+        try std.testing.expectEqual(
+            @as(c_int, 0),
+            c.symlink(target, link_z),
+        );
+        try std.testing.expectError(
+            error.UnsafeArchivePath,
+            create.createTemporary(
+                allocator,
+                root,
+                &.{link},
+                .normal,
+                &cancel,
+                null,
+            ),
+        );
+        unlink(link);
+        try std.testing.expectEqual(
+            @as(usize, 0),
+            try countPrivate(root),
+        );
+    }
+}
+
+test "ZIP rejects symbolic link cycles before returning an archive" {
+    var buf: [256]u8 = undefined;
+    const root = try files_tests.makeTestDir(&buf);
+    defer ops.deleteRecursive(allocator, root) catch {};
+
+    const first = try path(root, "first");
+    defer allocator.free(first);
+    const second = try path(root, "second");
+    defer allocator.free(second);
+    const first_z = try allocator.dupeSentinel(u8, first, 0);
+    defer allocator.free(first_z);
+    const second_z = try allocator.dupeSentinel(u8, second, 0);
+    defer allocator.free(second_z);
+
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        c.symlink("second", first_z),
+    );
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        c.symlink("first", second_z),
+    );
+
+    var cancel: archive.Cancel = .init(false);
+    try std.testing.expectError(
+        error.UnsafeArchivePath,
+        create.createTemporary(
+            allocator,
+            root,
+            &.{ first, second },
+            .normal,
+            &cancel,
+            null,
+        ),
+    );
+    try std.testing.expectEqual(@as(usize, 0), try countPrivate(root));
+}
+
+test "ZIP rejects output directory aliases inside a selected folder" {
+    var buf: [256]u8 = undefined;
+    const root = try files_tests.makeTestDir(&buf);
+    defer ops.deleteRecursive(allocator, root) catch {};
+
+    try ops.createFolder(allocator, root, "source");
+    const source = try path(root, "source");
+    defer allocator.free(source);
+    try ops.createFolder(allocator, source, "output");
+    const output = try path(source, "output");
+    defer allocator.free(output);
+
+    const alias = try path(root, "alias");
+    defer allocator.free(alias);
+    const alias_z = try allocator.dupeSentinel(u8, alias, 0);
+    defer allocator.free(alias_z);
+    const output_z = try allocator.dupeSentinel(u8, output, 0);
+    defer allocator.free(output_z);
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        c.symlink(output_z, alias_z),
+    );
+
+    var cancel: archive.Cancel = .init(false);
+    try std.testing.expectError(
+        error.ArchiveDestinationInsideSource,
+        create.createTemporary(
+            allocator,
+            alias,
+            &.{source},
+            .normal,
+            &cancel,
+            null,
+        ),
+    );
+    try std.testing.expectEqual(@as(usize, 0), try countPrivate(output));
+}
