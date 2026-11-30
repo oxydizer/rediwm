@@ -2788,7 +2788,7 @@ pub const Manager = struct {
         const operation = findOperation(job, conflict.operation_id) orelse
             return error.UnknownOperation;
         if (operation.state != .waiting) return error.InvalidOperationState;
-        if (operation.kind != .create_directory or
+        if ((operation.kind != .create_directory and operation.kind != .move_entry) or
             operation.entry_id == null or
             operation.entry_id.? != conflict.entry_id)
             return error.MergeRequiresDirectoryOperation;
@@ -2796,6 +2796,23 @@ pub const Manager = struct {
             return error.UnknownEntry;
         if (entry.kind != .directory)
             return error.MergeRequiresDirectoryOperation;
+
+        if (operation.kind == .move_entry) {
+            // An atomic rename encountered an existing directory. Only an
+            // explicit Merge decision may convert it into recursive work.
+            // Keep the conflict intact if the transition cannot be prepared.
+            _ = try self.fallbackDirectoryMove(.{
+                .job_id = conflict.job_id,
+                .operation_id = conflict.operation_id,
+                .generation = operation.generation,
+            });
+
+            // The fallback can reallocate the operation array.
+            job.operations.items[job.operation_indices.get(conflict.operation_id).?]
+                .merge_existing_directory = true;
+            self.consumeConflictHead();
+            return;
+        }
 
         operation.merge_existing_directory = true;
         const job_id = conflict.job_id;
