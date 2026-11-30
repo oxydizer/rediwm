@@ -30,6 +30,19 @@ pub const WindowHeld = struct {
     path: []u8,
 };
 
+/// A staging resource whose deletion must remain retryable independently
+/// of the archive job that originally created it.
+pub const StagingCleanup = struct {
+    handle: io_resource_ledger.Handle,
+    /// Owned path retained by the coordinator across worker attempts.
+    path: []u8,
+    attempts: u8 = 0,
+    /// CLOCK_MONOTONIC milliseconds; zero means immediately eligible.
+    retry_at_ms: i64 = 0,
+    last_error: ?anyerror = null,
+    in_flight: bool = false,
+};
+
 /// A submit whose plan is being prepared on a worker.
 const Preparing = struct {
     mode: io_service.TransferMode,
@@ -137,6 +150,8 @@ pub const Coordinator = struct {
     /// The staging lane: scans and deletes of extraction staging.
     staging_tasks: *io_service_tasks.Pool = undefined,
     staging_backlog: std.ArrayList(io_service_tasks.Task) = .empty,
+    /// Failed or pending archive staging cleanup obligations.
+    staging_cleanups: std.AutoHashMapUnmanaged(u64, StagingCleanup) = .empty,
     /// Jobs whose submit is being prepared on a worker.
     preparing: std.AutoHashMapUnmanaged(JobId, Preparing) = .empty,
     /// Set once shutdown has begun: no new submits; accepted ordinary work
@@ -211,6 +226,9 @@ pub const Coordinator = struct {
         self.deletions.deinit(self.allocator);
         job_views.deinitWatching(self);
         archives.deinitArchives(self);
+        var cleanups = self.staging_cleanups.valueIterator();
+        while (cleanups.next()) |entry| self.allocator.free(entry.path);
+        self.staging_cleanups.deinit(self.allocator);
         var held = self.window_held.valueIterator();
         while (held.next()) |entry| self.allocator.free(entry.path);
         self.window_held.deinit(self.allocator);
@@ -491,8 +509,11 @@ pub const Coordinator = struct {
     const coordinator_tasks = @import("io_coordinator_tasks.zig");
     pub const submitTask = coordinator_tasks.submitTask;
     pub const submitStagingCleanup = coordinator_tasks.submitStagingCleanup;
+    pub const retainStagingCleanup = coordinator_tasks.retainStagingCleanup;
+    pub const forgetStagingCleanup = coordinator_tasks.forgetStagingCleanup;
     pub const pumpTasks = coordinator_tasks.pumpTasks;
     pub const finishCleanup = coordinator_tasks.finishCleanup;
+    pub const finishCleanupResult = coordinator_tasks.finishCleanupResult;
     const discardDeleteResult = coordinator_tasks.discardDeleteResult;
     const discardTaskBacklog = coordinator_tasks.discardTaskBacklog;
 

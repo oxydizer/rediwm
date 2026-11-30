@@ -12,6 +12,38 @@ const Coordinator = @import("io_coordinator.zig").Coordinator;
 const stalls = @import("io_coordinator_stalls.zig");
 const JobId = io_service.JobId;
 
+/// Retains a staging cleanup obligation independently of its worker task.
+/// The caller keeps ownership of `path`; the coordinator stores a copy.
+pub fn retainStagingCleanup(
+    self: *Coordinator,
+    handle: io_resource_ledger.Handle,
+    path: []const u8,
+) !void {
+    if (self.staging_cleanups.contains(handle.id))
+        return error.DuplicateStagingCleanup;
+
+    try self.staging_cleanups.ensureUnusedCapacity(self.allocator, 1);
+    const owned_path = try self.allocator.dupe(u8, path);
+    errdefer self.allocator.free(owned_path);
+
+    self.staging_cleanups.putAssumeCapacity(handle.id, .{
+        .handle = handle,
+        .path = owned_path,
+    });
+}
+
+/// Removes a cleanup obligation after successful deletion or a confirmed
+/// ownership rollback. The caller must have resolved the ledger ownership.
+pub fn forgetStagingCleanup(
+    self: *Coordinator,
+    handle: io_resource_ledger.Handle,
+) bool {
+    const removed = self.staging_cleanups.fetchRemove(handle.id) orelse
+        return false;
+    self.allocator.free(removed.value.path);
+    return true;
+}
+
 const Lane = struct { pool: *io_service_tasks.Pool, backlog: *std.ArrayList(io_service_tasks.Task) };
 
 fn lane(self: *Coordinator, which: io_service_tasks.Lane) Lane {
@@ -93,8 +125,12 @@ fn dropTask(self: *Coordinator, task: io_service_tasks.Task) void {
             self.endPlanningJob(prepare.job_id, .failed, error.OutOfMemory);
         },
         .delete_tree => |delete| {
+            self.finishCleanupResult(
+                delete.handle,
+                delete.path,
+                error.OutOfMemory,
+            );
             self.allocator.free(delete.path);
-            self.finishCleanup(delete.handle);
         },
         .request => |request| {
             request.payload.deinit();
@@ -129,7 +165,11 @@ fn collect(self: *Coordinator, from: Lane) void {
                     "Files could not delete {s}: {s}",
                     .{ deleted.path, @errorName(err) },
                 );
-                self.finishCleanup(deleted.handle);
+                self.finishCleanupResult(
+                    deleted.handle,
+                    deleted.path,
+                    deleted.failed,
+                );
             },
             .replied => |replied| if (replied.reply) |reply|
                 self.service.deliverReply(replied.window_id, reply)
@@ -257,9 +297,64 @@ pub fn finishCleanup(self: *Coordinator, handle: io_resource_ledger.Handle) void
     };
 }
 
-pub fn discardDeleteResult(raw: ?*anyopaque, handle: io_resource_ledger.Handle) void {
+pub fn finishCleanupResult(
+    self: *Coordinator,
+    handle: io_resource_ledger.Handle,
+    path: []const u8,
+    failure: ?anyerror,
+) void {
+    const ledger = &self.runtime.resource_ledger;
+
+    if (failure) |err| {
+        ledger.transfer(
+            handle,
+            .operation_worker,
+            .coordinator,
+        ) catch |transfer_err| {
+            std.log.err(
+                "Files cleanup ownership recovery for resource {d} failed: {s}",
+                .{ handle.id, @errorName(transfer_err) },
+            );
+            return;
+        };
+
+        if (!self.staging_cleanups.contains(handle.id)) {
+            self.retainStagingCleanup(handle, path) catch |retain_err| {
+                std.log.err(
+                    "Files could not retain cleanup path for resource {d}: {s}",
+                    .{ handle.id, @errorName(retain_err) },
+                );
+                return;
+            };
+        }
+
+        if (self.staging_cleanups.getPtr(handle.id)) |record| {
+            record.attempts +|= 1;
+            record.last_error = err;
+            record.in_flight = false;
+            record.retry_at_ms = 0;
+        }
+        return;
+    }
+
+    ledger.release(handle, .operation_worker) catch |err| {
+        std.log.err(
+            "Files cleanup release of resource {d} failed: {s}",
+            .{ handle.id, @errorName(err) },
+        );
+        return;
+    };
+    _ = self.forgetStagingCleanup(handle);
+}
+
+pub fn discardDeleteResult(
+    raw: ?*anyopaque,
+    handle: io_resource_ledger.Handle,
+    path: []const u8,
+    failure: ?anyerror,
+) void {
     const self: *Coordinator = @ptrCast(@alignCast(raw.?));
-    self.finishCleanup(handle);
+    self.finishCleanupResult(handle, path, failure);
 }
 
 pub fn discardTaskBacklog(self: *Coordinator) void {
@@ -268,12 +363,51 @@ pub fn discardTaskBacklog(self: *Coordinator) void {
     discardBacklog(self, &self.staging_backlog);
 }
 
+test "coordinator retains and releases staging cleanup records" {
+    const allocator = std.testing.allocator;
+    var coordinator: Coordinator = .{
+        .allocator = allocator,
+        .service = undefined,
+        .runtime = undefined,
+    };
+    defer {
+        var iterator = coordinator.staging_cleanups.valueIterator();
+        while (iterator.next()) |entry| allocator.free(entry.path);
+        coordinator.staging_cleanups.deinit(allocator);
+    }
+
+    const handle: io_resource_ledger.Handle = .{ .id = 42 };
+    const path = "/tmp/rediwm-archive-cleanup";
+
+    try retainStagingCleanup(&coordinator, handle, path);
+
+    const retained = coordinator.staging_cleanups.get(handle.id) orelse
+        return error.MissingCleanupRecord;
+    try std.testing.expectEqual(handle.id, retained.handle.id);
+    try std.testing.expectEqualStrings(path, retained.path);
+    try std.testing.expectEqual(@as(u8, 0), retained.attempts);
+    try std.testing.expect(!retained.in_flight);
+
+    try std.testing.expectError(
+        error.DuplicateStagingCleanup,
+        retainStagingCleanup(&coordinator, handle, path),
+    );
+
+    try std.testing.expect(forgetStagingCleanup(&coordinator, handle));
+    try std.testing.expect(!forgetStagingCleanup(&coordinator, handle));
+    try std.testing.expectEqual(@as(usize, 0), coordinator.staging_cleanups.count());
+}
+
 fn discardBacklog(self: *Coordinator, backlog: *std.ArrayList(io_service_tasks.Task)) void {
     for (backlog.items) |task| switch (task) {
         .prepare_transfer => |prepare| prepare.payload.deinit(),
         .delete_tree => |delete| {
+            self.finishCleanupResult(
+                delete.handle,
+                delete.path,
+                error.ShutdownBeforeCleanup,
+            );
             self.allocator.free(delete.path);
-            self.finishCleanup(delete.handle);
         },
         .request => |request| request.payload.deinit(),
         .scan_staging => |scan| self.allocator.free(scan.path),

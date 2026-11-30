@@ -344,8 +344,19 @@ fn failPublication(self: *Coordinator, archive: *Archive) void {
 /// Returns false if ownership could not be transferred. In that case the
 /// executor reclaims the original lease and the archive remains retryable.
 fn deleteStaging(self: *Coordinator, executor: anytype, staging: anytype) bool {
+    // Record the cleanup obligation before transferring ownership.
+    self.retainStagingCleanup(staging.handle, staging.path) catch |err| {
+        std.log.err(
+            "Files could not retain archive staging cleanup: {s}",
+            .{@errorName(err)},
+        );
+        executor.restoreArchiveStaging(staging);
+        return false;
+    };
+
     self.runtime.resource_ledger.transfer(staging.handle, .operation_executor, .operation_worker) catch |err| {
         std.log.err("Files could not hand archive staging to a worker: {s}", .{@errorName(err)});
+        _ = self.forgetStagingCleanup(staging.handle);
         executor.restoreArchiveStaging(staging);
         return false;
     };
@@ -361,6 +372,7 @@ fn deleteStaging(self: *Coordinator, executor: anytype, staging: anytype) bool {
             .operation_worker,
             .operation_executor,
         ) catch unreachable;
+        _ = self.forgetStagingCleanup(staging.handle);
         executor.restoreArchiveStaging(staging);
         return false;
     }
