@@ -257,6 +257,11 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     if (self.column_resize != null) {
         self.mouse_x = x;
         self.mouse_y = y;
+        if (self.column_resize) |drag| {
+            if (@abs(x - drag.x) > 4) {
+                self.column_click = null;
+            }
+        }
         self.resizeColumn(x);
         self.transfer_hover_priority = null;
         return;

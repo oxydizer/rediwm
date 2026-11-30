@@ -62,6 +62,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     const y = self.mouse_y;
     if (button == 0x110) {
         if (self.overSidebarDivider(x, y)) {
+            self.column_click = null;
             self.sidebar_resize = .{ .origin = x, .width = self.sidebarWidth() };
             self.sidebar_requested = self.sidebarWidth();
             self.syncSidebarWidth();
@@ -70,10 +71,30 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
             return;
         }
         if (self.columnBoundary(x, y)) |column| {
+            if (self.column_click) |previous| {
+                if (previous.column == column and
+                    now - previous.time <= 400 and
+                    @abs(x - previous.x) <= 4)
+                {
+                    self.column_click = null;
+                    self.column_resize = null;
+                    self.last_click_index = null;
+                    self.last_click_time = 0;
+                    self.autoFitColumn(column);
+                    return;
+                }
+            }
+
+            self.column_click = .{
+                .column = column,
+                .x = x,
+                .time = now,
+            };
             self.column_resize = .{ .column = column, .x = x, .widths = self.listWidths() };
             self.last_click_index = null;
             return;
         }
+        self.column_click = null;
     }
     if (self.chooser != null and self.dialog == null and self.menu == null) {
         if (self.chooserClick(x, y, button)) return;

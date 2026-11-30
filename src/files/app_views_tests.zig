@@ -64,8 +64,8 @@ test "Git layout has two columns, scrollable sidebar and display-only deleted ro
     app.changed_only = true;
     app.search.text.clearRetainingCapacity();
     // Git's body follows its shared accordion header geometry.
-    app.sidebar_expanded[@intFromEnum(@import("app_model.zig").SidebarSection.git)] = true;
-    const git_geometry = app.sidebarLayout().cards[@intFromEnum(@import("app_model.zig").SidebarSection.git)];
+    app.sidebar_expanded[@backingInt(@import("app_model.zig").SidebarSection.git)] = true;
+    const git_geometry = app.sidebarLayout().cards[@backingInt(@import("app_model.zig").SidebarSection.git)];
     try std.testing.expect(git_geometry.visible and git_geometry.expanded);
     try std.testing.expectEqual(
         @as(f64, @floatFromInt(git_geometry.y + git_geometry.header_height)),
@@ -87,6 +87,64 @@ test "Git layout has two columns, scrollable sidebar and display-only deleted ro
     try std.testing.expect(app.dialog == null);
     app.previewSelected();
     try std.testing.expect(app.editor_path == null);
+}
+
+test "Details AutoFit measures rows outside the viewport" {
+    var app = try testApp();
+    defer app.deinit();
+
+    app.list_view = true;
+    app.resize(960, 540);
+    try testItems(&app, 30);
+
+    const long_name = try app.items_arena.allocator().dupe(
+        u8,
+        "a-very-long-filename-that-is-deliberately-outside-the-visible-viewport.txt",
+    );
+    app.items.items[29].name = long_name;
+
+    const before = app.listWidths()[0];
+    const size_width_before = app.listWidths()[1];
+    app.autoFitColumn(0);
+    const after = app.listWidths()[0];
+
+    try std.testing.expect(after > before);
+    try std.testing.expectApproxEqAbs(
+        size_width_before,
+        app.listWidths()[1],
+        0.001,
+    );
+}
+
+test "Details separator double-click activates AutoFit" {
+    var app = try testApp();
+    defer app.deinit();
+
+    app.list_view = true;
+    app.resize(960, 540);
+    try testItems(&app, 3);
+
+    app.items.items[2].name = try app.items_arena.allocator().dupe(
+        u8,
+        "a-long-filename-for-the-autofit-double-click-regression.txt",
+    );
+
+    const boundary = app.listColumn(0);
+    const x = boundary.x + boundary.w;
+    const y = boundary.y + 10;
+    const before = app.listWidths()[0];
+
+    app.handleMotion(x, y);
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+
+    app.handleMotion(x, y);
+    app.handleButton(0x110, true);
+
+    try std.testing.expect(app.listWidths()[0] > before);
+    try std.testing.expect(app.column_click == null);
+
+    app.handleButton(0x110, false);
 }
 
 pub fn inlineTransferFixture() @import("torrents.zig").Transfer {

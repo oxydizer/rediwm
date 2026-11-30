@@ -353,6 +353,134 @@ pub fn resizeColumn(self: *App, x: f64) void {
     self.invalidate();
 }
 
+/// Fit one Details column to its heading and every displayed row.
+/// Items outside the viewport are deliberately included.
+pub fn autoFitColumn(self: *App, column: usize) void {
+    if (!self.list_view or self.dialog != null or self.menu != null) return;
+
+    const labels = self.columnLabels();
+    if (column >= labels.len) return;
+
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1);
+    if (surface == null) return;
+    defer c.cairo_surface_destroy(surface);
+
+    const cr = c.cairo_create(surface) orelse return;
+    defer c.cairo_destroy(cr);
+
+    const heading_size = shell_ui.headingSize();
+    const text_size = shell_ui.textSize();
+    const sorted = self.sortColumn() == column and
+        (self.repository() == null or column == 0);
+
+    var widest = measureText(cr, labels[column], heading_size, true) +
+        (if (sorted) @as(f64, 24) else 12);
+
+    for (self.items.items, 0..) |item, index| {
+        var needed: f64 = 0;
+
+        if (self.repository() != null) {
+            if (column == 0) {
+                needed = 50 + measureText(cr, item.text(), text_size, false);
+            } else {
+                const status = item.git_status.label();
+                needed = 40 + measureText(cr, status, text_size, true);
+
+                if (item.git_lines) |lines| {
+                    var buf: [32]u8 = undefined;
+                    if (lines.added > 0) {
+                        const value = std.fmt.bufPrint(&buf, "+{d}", .{lines.added}) catch "";
+                        needed += 8 + measureText(cr, value, text_size, false);
+                    }
+                    if (lines.removed > 0) {
+                        const value = std.fmt.bufPrint(&buf, "−{d}", .{lines.removed}) catch "";
+                        needed += 8 + measureText(cr, value, text_size, false);
+                    }
+                }
+            }
+        } else {
+            switch (column) {
+                0 => {
+                    const check_inset = @import("app_torrent_browse.zig").listInset(self);
+                    needed = 50 + check_inset +
+                        self.inlineTorrentWidth(index) +
+                        self.audioButtonWidth(index) +
+                        measureText(cr, item.text(), text_size, false);
+                },
+                1 => {
+                    var buf: [64]u8 = undefined;
+                    const display = if (item.transfer_stub)
+                        if (self.torrentForItem(index)) |torrent|
+                            @import("app_draw.zig").formatSize(torrent.total, &buf)
+                        else
+                            "—"
+                    else
+                        self.itemSizeDisplay(item, &buf).text;
+                    needed = 12 + measureText(cr, display, text_size, false);
+                },
+                2 => {
+                    const display = if (item.transfer_stub)
+                        tr("Download")
+                    else
+                        App.itemType(item);
+                    needed = 12 + measureText(cr, display, text_size, false);
+                },
+                3 => {
+                    var buf: [64]u8 = undefined;
+                    const virtual = item.transfer_stub or
+                        @import("app_torrent_browse.zig").active(self);
+                    const display = if (virtual)
+                        "—"
+                    else
+                        @import("app_kit").settings.dateTime(
+                            if (self.isRecent()) item.opened else item.mtime,
+                            &buf,
+                        );
+                    needed = 12 + measureText(cr, display, text_size, false);
+                },
+                4 => {
+                    if (item.transfer_stub or item.transfer_ghost or
+                        @import("app_torrent_browse.zig").active(self))
+                    {
+                        needed = 20;
+                    } else {
+                        needed = 136;
+                        if (item.permissions_text.len > 10) {
+                            needed += measureText(
+                                cr,
+                                item.permissions_text[10..],
+                                text_size,
+                                false,
+                            ) + 4;
+                        }
+                    }
+                },
+                else => return,
+            }
+        }
+
+        widest = @max(widest, needed);
+    }
+
+    const available: f64 = @floatFromInt(self.cellWidth() - 20);
+    const minimum = if (self.repository() != null)
+        gitColumnMinimums(available)[column]
+    else
+        columnMinimums(available)[column];
+
+    var widths = self.listWidths();
+    widths[column] = @max(minimum, widest);
+
+    if (self.repository() != null) {
+        self.git_column_widths = widths;
+    } else {
+        self.column_widths = widths;
+    }
+
+    self.clampScroll();
+    self.invalidate();
+}
+
 pub fn gitColumnMinimums(width: f64) [2]f64 {
     const scale = @min(1, width / 160);
     return .{ 96 * scale, 64 * scale };
