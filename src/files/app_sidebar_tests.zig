@@ -139,12 +139,13 @@ test "Drives card keeps bottom padding below its final device row" {
 
         const card = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
         const body_top = card.y + card.header_height;
-        const source_top = app.pinRowY(app.pins.items.items.len) + 24;
+        const source_top = app.pinRowY(app.pins.items.items.len) + 12;
         const row = app.placeRect(app.deviceBase());
         const row_bottom = row.y + row.h + body_top - source_top;
         const card_bottom = body_top + card.body_height;
 
         try std.testing.expect(card_bottom - row_bottom >= 8);
+        try std.testing.expect(card_bottom - row_bottom <= 16);
     }
 }
 
@@ -269,7 +270,7 @@ test "sidebar body geometry rejects hidden areas and translates legacy section c
     app.sidebar_expanded[@backingInt(app_model.SidebarSection.disks)] = true;
     const disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const disks_y = @as(f64, @floatFromInt(disks.y + disks.header_height)) + 5;
-    const disks_source_top = app.pinRowY(app.pins.items.items.len) + 24;
+    const disks_source_top = app.pinRowY(app.pins.items.items.len) + 12;
     try std.testing.expect(disks.expanded);
     try std.testing.expectEqual(@as(?f64, @as(f64, @floatFromInt(disks_source_top)) + 5), app.sidebarBodyY(.disks, 70, disks_y));
     try std.testing.expectEqual(@as(?f64, null), app.sidebarBodyY(.places, 70, disks_y));
@@ -558,7 +559,7 @@ test "Sidebar separates Disks from Places; only mounted volumes eject" {
     const mounted = app.deviceBase();
     const unmounted = mounted + 1;
     const step = app.placeStep();
-    try std.testing.expectEqual(last_place_y + 44 + step, app.placeY(mounted));
+    try std.testing.expectEqual(last_place_y + 20 + step, app.placeY(mounted));
     try std.testing.expectEqual(app.placeY(mounted) + step, app.placeY(unmounted));
     // Places is expanded by default; collapsed Disks keeps its compact
     // height when volumes are added.
@@ -572,7 +573,7 @@ test "Sidebar separates Disks from Places; only mounted volumes eject" {
     app.sidebar_expanded[@backingInt(app_model.SidebarSection.disks)] = true;
     const disks = app.sidebarLayout().cards[@backingInt(app_model.SidebarSection.disks)];
     const screen_body_top = disks.y + disks.header_height;
-    const source_body_top = app.pinRowY(app.pins.items.items.len) + 24;
+    const source_body_top = app.pinRowY(app.pins.items.items.len) + 12;
     const disks_screen_offset: f64 = @floatFromInt(screen_body_top - source_body_top);
     const row_y: f64 = @as(f64, @floatFromInt(app.placeY(mounted) + 10)) + disks_screen_offset;
     try std.testing.expectEqual(@as(?usize, mounted), app.placeAt(70, row_y));

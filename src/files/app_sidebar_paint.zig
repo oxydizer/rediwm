@@ -132,7 +132,7 @@ pub fn sidebarLayout(self: *App) app_model.SidebarLayout {
     const top = self.contentTop() - self.sidebar_scroll;
     const pin_bottom = self.pinRowY(self.pins.items.items.len);
     const old_places_top = self.contentTop() - self.sidebar_scroll;
-    const places_body = @max(0, pin_bottom + 16 - old_places_top);
+    const places_body = @max(0, pin_bottom + 8 - old_places_top);
     const disks_body = @max(0, self.deviceBlock() - app_model.SidebarLayout.header_height);
     const git_body: i32 = if (self.repository() != null)
         @intFromFloat(self.gitCardHeight())
@@ -240,7 +240,7 @@ pub fn sidebarBodyY(self: *App, section: app_model.SidebarSection, x: f64, y: f6
 
     const source_top: i32 = switch (section) {
         .places => self.contentTop() - self.sidebar_scroll,
-        .disks => self.pinRowY(self.pins.items.items.len) + 24,
+        .disks => self.pinRowY(self.pins.items.items.len) + 12,
         .git => card.y + card.header_height,
     };
     return y - body_top + @as(f64, @floatFromInt(source_top));
@@ -262,7 +262,7 @@ pub fn renderDevices(self: *App, cr: *c.cairo_t, content_width: f64) void {
             const row = self.placeRect(index);
             shell_ui.drawSidebarSelected(cr, .{ .x = @floatCast(row.x), .y = @floatCast(row.y), .w = @floatCast(row.w), .h = @floatCast(row.h) });
         }
-        drawSidebarRowProximity(self, cr, index, disks_card, self.pinRowY(self.pins.items.items.len) + 24);
+        drawSidebarRowProximity(self, cr, index, disks_card, self.pinRowY(self.pins.items.items.len) + 12);
         if (shell_ui.Layer.begin(cr, .{ .x = 21, .y = @floatCast(y + 3), .w = 24, .h = 24 })) |icon_layer| {
             var layer = icon_layer;
             layer.renderer.drawIcon(0, 0, 24, 24, .{ .id = if (volume.kind == .stick) .usb_stick else .drive, .color = withAlpha(ui_theme.global.app_icon, alpha) });
@@ -291,14 +291,14 @@ pub fn placeY(self: *App, index: usize) i32 {
     const step = self.placeStep();
     switch (self.rowKind(index)) {
         .pin => |j| return self.pinRowY(j),
-        .device => |k| return self.pinRowY(self.pins.items.items.len) + 44 + @as(i32, @intCast(k)) * step,
+        .device => |k| return self.pinRowY(self.pins.items.items.len) + 20 + @as(i32, @intCast(k)) * step,
         .builtin => {},
     }
     var hidden: i32 = 0;
     for (0..index) |i| {
         if (!self.placeVisible(i)) hidden += 1;
     }
-    return self.contentTop() - self.sidebar_scroll - hidden * step + (if (index < places_start) 16 + @as(i32, @intCast(index)) * step else 56 + @as(i32, @intCast(index - 1)) * step);
+    return self.contentTop() - self.sidebar_scroll - hidden * step + (if (index < places_start) 8 + @as(i32, @intCast(index)) * step else 48 + @as(i32, @intCast(index - 1)) * step);
 }
 
 /// Where pin `j` is drawn; `j` == the pin count is the slot under the last
@@ -309,7 +309,7 @@ pub fn pinRowY(self: *App, j: usize) i32 {
     for (0..pin_base) |i| {
         if (!self.placeVisible(i)) hidden += 1;
     }
-    return self.contentTop() - self.sidebar_scroll - hidden * step + 56 + @as(i32, @intCast(pin_base - 1 + j)) * step;
+    return self.contentTop() - self.sidebar_scroll - hidden * step + 48 + @as(i32, @intCast(pin_base - 1 + j)) * step;
 }
 
 /// The sidebar's bar, along its right edge; null while its places fit.
@@ -488,7 +488,7 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
 
     const disks_card = layout.cards[@backingInt(app_model.SidebarSection.disks)];
     if (disks_card.expanded) {
-        const old_top = self.pinRowY(self.pins.items.items.len) + 24;
+        const old_top = self.pinRowY(self.pins.items.items.len) + 12;
         c.cairo_save(cr);
         c.cairo_translate(cr, 0, @floatFromInt(disks_card.y + disks_card.header_height - old_top));
         self.renderDevices(cr, content_width);
