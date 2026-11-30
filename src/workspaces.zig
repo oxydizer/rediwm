@@ -45,6 +45,11 @@ pub const Workspace = struct {
     displaced: ?Disconnected = null,
     box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     focus: ?u64 = null,
+
+    pub fn firstShownOn(slot: *Workspace, output: *Output) void {
+        if (!slot.exists) slot.layout = output.screenOptions().layout;
+        slot.exists = true;
+    }
 };
 tiler: @import("auto_tiling.zig").Manager = .{},
 active: bool = false,
@@ -336,7 +341,8 @@ fn assignOutputs(self: *Self, server: *Server) void {
         if (output.workspace_id != 0) continue;
         for (&self.slots, 0..) |*slot, index| {
             if (slot.exists) continue;
-            slot.* = .{ .exists = true, .output = output, .box = output.usableBox() };
+            slot.* = .{ .output = output, .box = output.usableBox() };
+            slot.firstShownOn(output);
             output.workspace_id = @intCast(index + 1);
             break;
         }
@@ -407,7 +413,7 @@ pub fn switchTo(self: *Self, server: *Server, id: u8) void {
     if (server.layout_autosave) |autosave| autosave.navigation();
     const slot = &self.slots[id - 1];
     const output = slot.output orelse server.getDefaultOutput() orelse return;
-    slot.exists = true;
+    slot.firstShownOn(output);
     slot.output = output;
     slot.box = output.usableBox();
     const previous = output.workspace_id;
@@ -417,6 +423,7 @@ pub fn switchTo(self: *Self, server: *Server, id: u8) void {
         output.borrowed_from_workspace = previous;
     }
     output.workspace_id = id;
+    if (output.isProxy()) if (output.taskbar) |bar| bar.applyDesktopMode();
     // Selecting a workspace on another output focuses that output, never
     // duplicates membership onto the output under the pointer.
     if (Output.atLayout(server, server.input.cursor.x, server.input.cursor.y) != output) {
@@ -491,9 +498,9 @@ fn transfer(self: *Self, top: *Top, id: u8, translate: bool) void {
     defer transaction.finish();
     const source = outputFor(leader);
     const slot = &self.slots[id - 1];
-    slot.exists = true;
     if (slot.output == null) slot.output = source orelse server.getDefaultOutput();
     const destination = slot.output orelse return;
+    slot.firstShownOn(destination);
     slot.box = destination.usableBox();
     const carry_strip = self.layoutOf(id) == .scrolling and @import("scroll_tiling.zig").isMember(leader);
     var tops = server.world.toplevels.iterator(.forward);

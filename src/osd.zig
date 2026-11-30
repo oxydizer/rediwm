@@ -154,7 +154,7 @@ fn position(self: *Osd, output: *Output) void {
     var bottom = box.y + box.height - edge_gap;
     if (output.server.config.compositor.dock_position == .bottom) {
         const area = output.dockAreaBox();
-        const dock = @import("Dock.zig").footprint(output.server, area);
+        const dock = @import("Dock.zig").footprint(output, area);
         if (dock > 0) bottom = area.y + area.height - dock - dock_gap;
     }
     self.node.?.setDestSize(width, height);

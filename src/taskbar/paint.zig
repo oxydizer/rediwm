@@ -28,6 +28,7 @@ const paint_audio = Taskbar.paint_audio;
 const TrayKind = Taskbar.TrayKind;
 const ChipMemo = Taskbar.ChipMemo;
 const ChipRasterKey = Taskbar.ChipRasterKey;
+
 const battery_width = Taskbar.battery_width;
 const Color = Taskbar.Color;
 const BarBuffer = Taskbar.BarBuffer;
@@ -69,7 +70,7 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
         if (!bar.itemShown(trayItem(i)) or !bar.tray_dirty[i]) continue;
         const left: i32 = @as(i32, @intFromFloat(@floor(x))) - 2;
         renderPart(bar, now_ms, .{ .tray = i }, left, 0, trayHit() + 4, bh, bar.tray_nodes[i], null);
-        if (i == @intFromEnum(TrayKind.volume) and (causes & paint_audio) != 0) stats.recordTaskbarAudioPaint();
+        if (i == @backingInt(TrayKind.volume) and (causes & paint_audio) != 0) stats.recordTaskbarAudioPaint();
         bar.tray_dirty[i] = false;
     }
     bar.clock_node.node.setEnabled(bar.itemShown(.clock));
@@ -180,7 +181,7 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
     }
     if (part == .tray) {
         const i = part.tray;
-        const kind: TrayKind = @enumFromInt(i);
+        const kind: TrayKind = @fromBackingInt(@intCast(i));
         const alert = switch (kind) {
             .volume => bar.audio_muted,
             .wifi, .wired => bar.network_offline,
@@ -203,8 +204,8 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
                 .wired => .ethernet,
                 .volume => if (bar.audio_muted) .volume_muted else .volume,
                 .power => .power,
-                .desktop_mode => switch (bar.server.world.workspaces.mode) {
-                    .canvas => .desktop_canvas,
+                .desktop_mode => switch (bar.displayMode()) {
+                    .canvas, .floating => .desktop_canvas,
                     .tiling => .desktop_tiles,
                     .scrolling => .desktop_scroll,
                 },

@@ -93,15 +93,22 @@ pub fn prepare(allocator: std.mem.Allocator, io: Io, path: []const u8, name: []c
         try result.appendSlice(allocator, header);
         try result.appendSlice(allocator, fields);
     }
-    var checked = try loader.loadFromBytes(allocator, result.items, path, environ, io);
+    return stage(allocator, io, path, result.items, environ);
+}
+
+pub fn stage(allocator: std.mem.Allocator, io: Io, path: []const u8, bytes: []const u8, environ: std.process.Environ) !Prepared {
+    var checked = try loader.loadFromBytes(allocator, bytes, path, environ, io);
     errdefer checked.deinit();
-    const stat = try Io.Dir.cwd().statFile(io, path, .{});
+    const permissions = if (Io.Dir.cwd().statFile(io, path, .{})) |stat| stat.permissions else |err| switch (err) {
+        error.FileNotFound => Io.File.Permissions.fromMode(0o600),
+        else => return err,
+    };
     const temporary = try std.fmt.allocPrint(allocator, "{s}.display-save.tmp", .{path});
     errdefer allocator.free(temporary);
-    const file = try Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions });
+    const file = try Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = permissions });
     defer file.close(io);
     errdefer Io.Dir.cwd().deleteFile(io, temporary) catch {};
-    try file.writeStreamingAll(io, result.items);
+    try file.writeStreamingAll(io, bytes);
     try file.sync(io);
     return .{ .allocator = allocator, .io = io, .path = path, .temporary = temporary, .config = checked };
 }

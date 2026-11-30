@@ -160,6 +160,7 @@ pub fn handleRequest(
             const outs = try list.toOwnedSlice(allocator);
             return .{ .ok = .{ .outputs = outs } };
         },
+        .output_heads => return .{ .ok = .{ .output_heads = try @import("handlers_queries.zig").outputHeads(server, allocator) } },
         .focused_window => {
             if (findFocusedToplevel(server)) |toplevel| {
                 return .{ .ok = .{ .focused_window = makeWindowData(server, toplevel) } };
@@ -390,6 +391,10 @@ pub fn handleAction(
         .set_output_config => |p| {
             const output = findOutputByName(server, p.output) orelse return .{ .err = "UnknownOutput" };
             output.applyAndPersist(p) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = .handled };
+        },
+        .split_output => |p| {
+            @import("../head/split_controls.zig").apply(server, p) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .handled };
         },
         .set_idle_config => |p| {

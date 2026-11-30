@@ -17,6 +17,7 @@ const log = std.log.scoped(.output);
 /// What the configuration asks of this display. The greeter never splits.
 pub fn wanted(head: *Head) output_split.Split {
     if (head.server.greeter_mode) return output_split.whole();
+    if (head.split_override) |split| return split;
     if (head.server.config.screen_layouts.get(std.mem.span(head.wlr_output.name))) |split| return split;
     const config = Output.configured(head.server, head.wlr_output) orelse return output_split.whole();
     // Checked when the configuration loaded.
@@ -87,6 +88,7 @@ pub fn build(head: *Head) !void {
 
 fn buildPlacement(head: *Head, split: output_split.Split, placed: *const placement.Placement) !void {
     const owner = try backend(head);
+    head.split = split;
     head.split_width = placed.width;
     head.mixed_scales = placed.mixed;
     var made: usize = 0;
@@ -98,7 +100,6 @@ fn buildPlacement(head: *Head, split: output_split.Split, placed: *const placeme
         made += 1;
     }
     if (made == 0) return buildWhole(head);
-    head.split = split;
     log.info("{s}: split into {d} monitors", .{ head.wlr_output.name, made });
 }
 
@@ -140,24 +141,80 @@ pub fn destroyOutput(head: *Head, output: *Output) void {
 /// Splits or merges the display when its configuration changed.
 pub fn rebuild(head: *Head) void {
     const split = wanted(head);
+    apply(head, split) catch |err| log.warn("{s}: could not change the split: {}", .{ head.wlr_output.name, err });
+}
+
+pub fn geometry(head: *Head, split: *const output_split.Split) !?placement.Placement {
+    if (split.count <= 1) return null;
+    const size = transformedSize(head.wlr_output);
+    return try placement.place(split, size[0], size[1], head.wlr_output.scale);
+}
+
+pub fn apply(head: *Head, split: output_split.Split) !void {
     if (split.eql(&head.split)) return;
-    const placed = if (split.count > 1) place(head, &split) orelse return else null;
-    if (split.rectsEql(&head.split)) {
+    const placed = try geometry(head, &split);
+    if (split.count == head.split.count) {
+        const server = head.server;
+        const Fullscreen = struct { top: *@import("../Toplevel.zig"), output: *Output };
+        const a = @import("../main.zig").gpa;
+        var fullscreen: std.ArrayList(Fullscreen) = .empty;
+        defer fullscreen.deinit(a);
+        if (!server.world.workspaces.active and !split.rectsEql(&head.split)) {
+            var windows = server.world.toplevels.iterator(.forward);
+            while (windows.next()) |top| {
+                if (!top.fullscreen or !top.in_world) continue;
+                const output = top.currentOutput() orelse continue;
+                if (output.head == head) try fullscreen.append(a, .{ .top = top, .output = output });
+            }
+        }
         head.split = split;
-        if (placed) |geometry| syncPlacement(head, &geometry);
+        if (placed) |boxes| syncPlacement(head, &boxes);
+        server.applyTaskbarPosition();
+        for (fullscreen.items) |item| item.top.setFullscreenOn(item.output);
+        head.wlr_output.scheduleFrame();
         return;
     }
-    log.info("{s}: {d} monitor(s) now, was {d}", .{ head.wlr_output.name, split.count, head.split.count });
+    if (placed != null) _ = try backend(head);
+    const previous = head.split;
+    const old_boxes = try geometry(head, &previous);
+    const cc = if (head.server.input.open_control_center) |cc|
+        if (Output.fromWlr(cc.wlr_output)) |output| (if (output.head == head) cc else null) else null
+    else
+        null;
+    if (cc) |settings| settings.wlr_output = head.wlr_output;
+    head.rebuilding_split = true;
+    defer {
+        head.rebuilding_split = false;
+        sync(head);
+        if (cc) |settings| {
+            if (head.outputs.first() orelse head.server.getDefaultOutput()) |output| settings.adoptOutput(output.wlr_output);
+        }
+        head.server.applyTaskbarPosition();
+        if (head.server.xwayland) |xwayland| xwayland.refreshScale();
+        head.scene_target.damageWhole();
+    }
+    replace(head, split, placed) catch |err| {
+        replace(head, previous, old_boxes) catch |restore_err| {
+            log.err("{s}: could not restore its previous split: {}", .{ head.wlr_output.name, restore_err });
+        };
+        return err;
+    };
+}
+
+fn replace(head: *Head, split: output_split.Split, placed: ?placement.Placement) !void {
     while (head.outputs.first()) |output| destroyOutput(head, output);
     head.split = output_split.whole();
-    const built = if (placed) |geometry| buildPlacement(head, split, &geometry) else buildWhole(head);
-    built catch |err| log.err("{s}: could not rebuild its monitors: {}", .{ head.wlr_output.name, err });
+    if (placed) |boxes| try buildPlacement(head, split, &boxes) else try buildWhole(head);
+    var count: usize = 0;
+    var outputs = head.outputs.iterator(.forward);
+    while (outputs.next()) |_| count += 1;
+    if (count != split.count) return error.MonitorCreationFailed;
 }
 
 /// After the Head's mode, scale, transform or enabled state changed: the
 /// monitors follow, at their boxes for the new size.
 pub fn sync(head: *Head) void {
-    if (!isSplit(head)) return;
+    if (!isSplit(head) or head.rebuilding_split) return;
     const placed = place(head, &head.split) orelse return;
     syncPlacement(head, &placed);
 }

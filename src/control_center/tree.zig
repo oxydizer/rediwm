@@ -214,6 +214,11 @@ pub fn buildTree(cc: *ControlCenter) void {
                 var display_card = card(cc.display.shown_rows[0..cc.display.shown_row_count]);
                 display_card.name = "displays";
                 cc.append(display_card);
+                if (cc.display.split_editor.row_count > 0) {
+                    var split_card = card(cc.display.split_editor.rows[0..cc.display.split_editor.row_count]);
+                    split_card.name = "displays";
+                    cc.append(split_card);
+                }
                 cc.append(cc.display.top_children[2]);
                 var hdr_card = card(cc.display.hdr_rows[0..cc.display.hdr_row_count]);
                 hdr_card.name = "displays";

@@ -577,6 +577,7 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
         },
 
         .set_output_config => return .{ .set_output_config = try parseOutputConfigParams(allocator, params) },
+        .split_output => return .{ .split_output = try @import("protocol_params_output.zig").parseSplitOutputParams(allocator, params) },
         .set_idle_config => {
             const p = params orelse return error.InvalidRequest;
             var enabled: ?bool = null;

@@ -36,6 +36,20 @@ pub fn applyPending(cc: *ControlCenter) void {
     cc.shortcuts.apply(cc);
     if (cc.page == .power) @import("sections/power.zig").apply(cc);
     if (cc.page == .displays) {
+        const split_patch = cc.display.split_editor.pending orelse display_section.pendingDivider(&cc.display);
+        cc.display.split_editor.pending = null;
+        if (split_patch) |patch| {
+            cc.selectDisplayOutput(patch.output);
+            cc.display.failed = false;
+            cc.display.save_failed = false;
+            @import("../head/split_controls.zig").apply(cc.server, patch) catch |err| {
+                log.warn("could not change the display split: {}", .{err});
+                if (err == error.OutputSaveFailed) cc.display.save_failed = true else cc.display.failed = true;
+            };
+            cc.relayout();
+            cc.requestRepaint();
+            return;
+        }
         const arranged = display_section.pendingArrangement(&cc.display);
         if (arranged) |placements| {
             cc.display.failed = false;
@@ -83,7 +97,8 @@ pub fn applyPending(cc: *ControlCenter) void {
             cc.requestRepaint();
             return;
         }
-        if (display_section.pendingMode(&cc.display, cc.selectedDisplayOutput() orelse return)) |mode| {
+        const selected_output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
+        if (display_section.pendingMode(&cc.display, selected_output.head.wlr_output)) |mode| {
             const output = @import("../Output.zig").fromWlr(cc.selectedDisplayOutput() orelse return) orelse return;
             cc.applyOutputPatch(output, .{ .width = mode.width, .height = mode.height, .refresh_mhz = mode.refresh });
             cc.relayout();
@@ -138,7 +153,7 @@ pub fn rebuildTree(cc: *ControlCenter) void {
         break :blk if (row < cc.sidebar_children[1].children.len) cc.nav_rows[row].kind.row.id else null;
     } else null;
     const same_page = cc.built_page == cc.page;
-    const bluetooth_scroll: ?layout.ScrollState = if (same_page and cc.page == .bluetooth and !cc.search.empty() and !cc.search.built_empty) cc.body_children[1].kind.scroll_container else null;
+    const body_scroll: ?layout.ScrollState = if (same_page and (cc.page == .bluetooth or cc.page == .displays) and !cc.search.empty() and !cc.search.built_empty and cc.body_children[1].kind == .scroll_container) cc.body_children[1].kind.scroll_container else null;
     var saved: ui.widgets.slider.Saved = .{};
     var knobs: ui.widgets.toggle.Saved = .{};
     var menu: ui.widgets.select.Saved = .{};
@@ -155,7 +170,7 @@ pub fn rebuildTree(cc: *ControlCenter) void {
             ui.input.adoptHover(&cc.root, &cc.nav_rows[row]);
         } else cc.nav_hover.setTarget(anim.nowMs(), null);
     }
-    if (bluetooth_scroll) |state| cc.body_children[1].kind.scroll_container = state;
+    if (body_scroll) |state| cc.body_children[1].kind.scroll_container = state;
     if (same_page) {
         if (ui.widgets.slider.restore(&cc.root, &saved)) |hovered| ui.input.adoptHover(&cc.root, hovered);
         ui.widgets.toggle.restore(&cc.root, &knobs);

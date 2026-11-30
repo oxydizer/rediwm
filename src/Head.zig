@@ -91,6 +91,8 @@ scene_target: *@import("scene_outputs.zig").SceneTarget = undefined,
 outputs: wl.list.Head(Output, .head_link) = undefined,
 /// How the display is split (`head/split.zig`); one monitor unless configured.
 split: @import("config").output_split.Split = @import("config").output_split.whole(),
+split_override: ?@import("config").output_split.Split = null,
+rebuilding_split: bool = false,
 /// Logical span reserved for the group, and whether its views use different scales.
 split_width: ?i32 = null,
 mixed_scales: bool = false,

@@ -73,6 +73,9 @@ pub fn selectedDisplayOutput(cc: *ControlCenter) ?*wlr.Output {
     if (cc.selected_output_name_len > 0) {
         const name = cc.selected_output_name[0..cc.selected_output_name_len];
         if (cc.server.findOutputByName(name)) |output| return output.wlr_output;
+        if (@import("../head/split_controls.zig").find(cc.server, name)) |head| {
+            if (head.outputs.first()) |output| return output.wlr_output;
+        }
     }
     return cc.wlr_output;
 }

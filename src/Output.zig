@@ -65,6 +65,14 @@ pub fn isProxy(self: *const Output) bool {
     return self.wlr_output != self.head.wlr_output;
 }
 
+pub fn screenOptions(self: *const Output) @import("config").output_split.ScreenOptions {
+    return if (self.isProxy()) self.head.split.options[self.monitor_index] else .{};
+}
+
+pub fn dockEnabled(self: *const Output) bool {
+    return self.screenOptions().dock orelse self.server.config.compositor.dock_enabled;
+}
+
 /// Moves a split display's monitor within its buffer.
 pub fn setDeviceOrigin(output: *Output, origin: [2]i32) void {
     if (std.meta.eql(output.device_origin, origin)) return;
@@ -202,10 +210,7 @@ pub fn create(server: *Server, head: *Head, wlr_output: *wlr.Output, monitor: ?@
         };
         if (output.wallpaper) |node| node.setFilterMode(.bilinear);
     }
-    output.taskbar = Taskbar.create(server, wlr_output) catch |err| blk: {
-        log.warn("Output.create: could not create taskbar: {}", .{err});
-        break :blk null;
-    };
+    output.syncTaskbarPolicy();
 
     // The Head listens last so a failure above cannot fire its destroy on a
     // half-built Output, and the caller's wlr_output.destroy() will not
@@ -324,6 +329,23 @@ pub fn syncTaskbar(output: *Output) void {
     bar.relayout(box);
 }
 
+pub fn syncTaskbarPolicy(output: *Output) void {
+    if (output.screenOptions().taskbar orelse true) {
+        if (output.taskbar == null) output.taskbar = Taskbar.create(output.server, output.wlr_output) catch |err| blk: {
+            log.warn("could not create taskbar: {}", .{err});
+            break :blk null;
+        };
+    } else if (output.taskbar) |bar| {
+        output.taskbar = null;
+        output.closeCalendar();
+        output.closeBattery();
+        output.closeWifi();
+        output.closeStartMenu();
+        output.closePowerMenu();
+        bar.destroy();
+    }
+}
+
 // output/wallpaper.zig
 pub const replaceWallpaper = output_wallpaper.replaceWallpaper;
 pub const syncWallpaper = output_wallpaper.syncWallpaper;
@@ -416,7 +438,7 @@ pub fn destroy(output: *Output) void {
     if (output.server.polkit_dialog) |dialog| {
         if (dialog.output == output.wlr_output) dialog.cancel();
     }
-    if (output.server.input.open_control_center) |cc| if (cc.wlr_output == output.wlr_output) {
+    if (output.server.input.open_control_center) |cc| if (!output.head.rebuilding_split and cc.wlr_output == output.wlr_output) {
         // The window stays; only its frame clock and default display move.
         var others = output.server.outputs.iterator(.forward);
         const next = while (others.next()) |other| {

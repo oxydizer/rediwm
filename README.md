@@ -228,6 +228,8 @@ Use **`rediwm-msg`** to talk to RediWM's JSON IPC:
 ```sh
 rediwm-msg outputs
 rediwm-msg output-config DP-1 --scale 1.5
+rediwm-msg split-output DP-1 50:50 --save
+rediwm-msg outputs --heads --json
 rediwm-msg notifications
 ```
 

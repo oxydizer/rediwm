@@ -292,3 +292,47 @@ pub fn walkSceneTree(
         }
     }
 }
+pub fn outputHeads(server: *Server, a: std.mem.Allocator) ![]const protocol.OutputHeadData {
+    var list: std.ArrayList(protocol.OutputHeadData) = .empty;
+    var heads = server.heads.iterator(.forward);
+    while (heads.next()) |head| {
+        const first = head.outputs.first() orelse continue;
+        const out = head.wlr_output;
+        const origin = @import("../output/auto_place.zig").offsetOf(first);
+        var monitors: std.ArrayList(protocol.OutputHeadData.Monitor) = .empty;
+        var outputs = head.outputs.iterator(.forward);
+        while (outputs.next()) |output| {
+            const options = output.screenOptions();
+            try monitors.append(a, .{
+                .name = std.mem.span(output.wlr_output.name),
+                .index = output.monitor_index + 1,
+                .x = output.cached_box.x,
+                .y = output.cached_box.y,
+                .width = output.cached_box.width,
+                .height = output.cached_box.height,
+                .scale = @round(@as(f64, output.wlr_output.scale) * 100000) / 100000,
+                .default_layout = if (options.layout) |value| @tagName(value) else null,
+                .taskbar = options.taskbar orelse true,
+                .dock = output.dockEnabled(),
+            });
+        }
+        var width: i32 = 0;
+        var height: i32 = 0;
+        out.transformedResolution(&width, &height);
+        var pattern: std.Io.Writer.Allocating = .init(a);
+        defer pattern.deinit();
+        if (head.isSplit() and !head.split.custom) try @import("config").output_split.writePercentages(&head.split, &pattern.writer);
+        try list.append(a, .{
+            .name = std.mem.span(out.name),
+            .enabled = first.isAvailable(),
+            .x = first.cached_box.x - origin[0],
+            .y = first.cached_box.y - origin[1],
+            .width = width,
+            .height = height,
+            .split = if (pattern.written().len == 0) null else try pattern.toOwnedSlice(),
+            .custom = head.split.custom,
+            .monitors = try monitors.toOwnedSlice(a),
+        });
+    }
+    return list.toOwnedSlice(a);
+}

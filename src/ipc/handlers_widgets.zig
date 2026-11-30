@@ -447,8 +447,9 @@ pub fn buildTaskbarWidgetTree(
             .name = "desktop_mode",
             .path = "taskbar/desktop_mode",
             .semantic_id = "tray_desktop_mode",
-            .label = switch (server.world.workspaces.mode) {
+            .label = switch (bar.displayMode()) {
                 .canvas => "Canvas",
+                .floating => "Floating",
                 .tiling => "Tiling",
                 .scrolling => "Scrolling",
             },

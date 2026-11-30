@@ -248,11 +248,18 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
 
     // A docked dock keeps windows out of its strip: refit them as it comes, goes or moves.
     const dock = @import("../Dock.zig");
-    const dock_strip_moved = (dock.reserves(&old.compositor) or dock.reserves(&new.compositor)) and
-        (old.compositor.dock_enabled != new.compositor.dock_enabled or
-            old.compositor.dock_auto_hide != new.compositor.dock_auto_hide or
-            old.compositor.dock_position != new.compositor.dock_position or
-            old.compositor.dock_height != new.compositor.dock_height);
+    const dock_geometry_changed = old.compositor.dock_enabled != new.compositor.dock_enabled or
+        old.compositor.dock_auto_hide != new.compositor.dock_auto_hide or
+        old.compositor.dock_position != new.compositor.dock_position or
+        old.compositor.dock_height != new.compositor.dock_height;
+    const dock_strip_moved = dock_geometry_changed and blk: {
+        if (dock.reserves(&old.compositor) or dock.reserves(&new.compositor)) break :blk true;
+        if (!old.compositor.dock_auto_hide or !new.compositor.dock_auto_hide) {
+            var outputs = server.outputs.iterator(.forward);
+            while (outputs.next()) |output| if (output.screenOptions().dock == true) break :blk true;
+        }
+        break :blk false;
+    };
     if (old.compositor.taskbar_position != new.compositor.taskbar_position or dock_strip_moved) server.applyTaskbarPosition();
 
     // An auto-hiding taskbar floats over its strip: refit windows as it comes

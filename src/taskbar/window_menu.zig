@@ -10,6 +10,7 @@ const Dock = @import("../Dock.zig");
 const Buffer = @import("../panel_buffer.zig").PanelBuffer;
 const ui = @import("ui");
 const DesktopMode = @import("config").loader.DesktopMode;
+const WorkspaceLayout = @import("config").workspace_layout.Layout;
 const gpa = @import("../main.zig").gpa;
 
 pub const Menu = struct {
@@ -45,6 +46,7 @@ pub const Menu = struct {
         remove,
         unpin,
         desktop_mode: DesktopMode,
+        workspace_layout: WorkspaceLayout,
 
         fn label(action: Action) []const u8 {
             return switch (action) {
@@ -57,12 +59,23 @@ pub const Menu = struct {
                     .tiling => i18n.tr("Tiling"),
                     .scrolling => i18n.tr("Scrolling"),
                 },
+                .workspace_layout => |value| switch (value) {
+                    .floating => i18n.tr("Floating"),
+                    .split => i18n.tr("Tiling"),
+                    .scrolling => i18n.tr("Scrolling"),
+                },
             };
         }
     };
 
     fn actions(self: *const Menu) []const Action {
-        if (self.tray_menu == .desktop_mode) return &.{ .{ .desktop_mode = .canvas }, .{ .desktop_mode = .tiling }, .{ .desktop_mode = .scrolling } };
+        if (self.tray_menu == .desktop_mode) {
+            if (self.output.?.isProxy()) return &.{
+                .{ .desktop_mode = .canvas },    .{ .workspace_layout = .floating },
+                .{ .workspace_layout = .split }, .{ .workspace_layout = .scrolling },
+            };
+            return &.{ .{ .desktop_mode = .canvas }, .{ .desktop_mode = .tiling }, .{ .desktop_mode = .scrolling } };
+        }
         if (self.pinned) return if (self.target == null) &.{.unpin} else &.{ .close, .force_close, .unpin };
         // Only a shortcut can be removed; a running app always stays.
         if (self.shortcut != null and self.dock != null) return if (self.target == null) &.{.remove} else &.{ .close, .force_close, .remove };
@@ -335,7 +348,8 @@ pub const Menu = struct {
             return;
         }
         const action = self.actions()[index];
-        const server = self.output.?.server;
+        const output = self.output.?;
+        const server = output.server;
         const target = self.target;
         const dock = self.dock;
         const shortcut = self.shortcut;
@@ -349,6 +363,7 @@ pub const Menu = struct {
             .remove => if (dock) |d| if (shortcut) |s| d.removeShortcut(s),
             .unpin => if (dock) |d| d.unpinApp(pin),
             .desktop_mode => |mode| @import("../config_runtime/workspace_controls.zig").chooseMode(server, mode),
+            .workspace_layout => |value| @import("../config_runtime/workspace_controls.zig").chooseMonitorLayout(output, value),
         }
     }
 
@@ -366,7 +381,12 @@ pub const Menu = struct {
         renderer.fillRect(0, 0, width, @floatFromInt(self.box.height), .{ .color = if (picker) t.start_menu_bg else t.window_bg, .radius = 12, .border_width = 1, .border_color = t.border });
         if (self.tray_menu == .sources) self.paintSources(&renderer) else if (self.window_ids.len > 0) self.paintWindows(&renderer) else for (self.actions(), 0..) |action, i| {
             const y: f32 = @floatFromInt(self.rowY(i));
-            const checked = action == .desktop_mode and action.desktop_mode == output.server.world.workspaces.mode;
+            const workspaces = &output.server.world.workspaces;
+            const checked = switch (action) {
+                .desktop_mode => |mode| mode == workspaces.mode,
+                .workspace_layout => |value| workspaces.active and output.workspace_id != 0 and workspaces.layoutOf(output.workspace_id) == value,
+                else => false,
+            };
             if (i > 0 and self.tray_menu == .none) renderer.fillRect(12, y - 4, @max(0, width - 24), 1, .{ .color = t.border_soft });
             const row: ui.layout.Widget = .{
                 .kind = .{ .row = .{ .state = if (self.selected == i) .hover else .idle, .selected = checked } },
@@ -376,7 +396,7 @@ pub const Menu = struct {
                 .computed_height = row_height,
             };
             ui.paint.paint(&row, &renderer);
-            const label_insets: f32 = if (action == .desktop_mode) 58 else 36;
+            const label_insets: f32 = if (self.tray_menu == .desktop_mode) 58 else 36;
             renderer.drawText(18, y, @max(0, width - label_insets), row_height, .{ .content = action.label(), .font_size = t.font_size, .color = if (action == .force_close) t.danger else t.window_fg });
             if (checked) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = t.accent });
         }

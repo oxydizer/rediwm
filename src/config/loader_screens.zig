@@ -9,7 +9,11 @@ const Allocator = std.mem.Allocator;
 
 pub const Layouts = std.StringHashMapUnmanaged(output_split.Split);
 
-const Screen = struct { rect: ?output_split.Rect = null, scale: ?f32 = null };
+const Screen = struct {
+    rect: ?output_split.Rect = null,
+    scale: ?f32 = null,
+    options: output_split.ScreenOptions = .{},
+};
 const Group = [output_split.max_monitors]?Screen;
 
 pub const Parser = struct {
@@ -29,6 +33,13 @@ pub const Parser = struct {
             self.screen.rect = rect;
         } else if (std.mem.eql(u8, key, "scale")) {
             self.screen.scale = try fields.parseOutputScale(value);
+        } else if (std.mem.eql(u8, key, "layout")) {
+            const name = try @import("ui").theme.unquote(value);
+            self.screen.options.layout = if (std.mem.eql(u8, name, "tiling")) .split else std.meta.stringToEnum(output_split.Layout, name) orelse return error.InvalidLayout;
+        } else if (std.mem.eql(u8, key, "taskbar")) {
+            self.screen.options.taskbar = try parseBool(value);
+        } else if (std.mem.eql(u8, key, "dock")) {
+            self.screen.options.dock = try parseBool(value);
         } else {
             return error.UnknownField;
         }
@@ -62,6 +73,12 @@ pub const Parser = struct {
     }
 };
 
+fn parseBool(value: []const u8) !bool {
+    if (std.mem.eql(u8, value, "true")) return true;
+    if (std.mem.eql(u8, value, "false")) return false;
+    return error.InvalidBoolean;
+}
+
 fn compile(group: *const Group, outputs: []const OutputConfig, name: []const u8) !output_split.Split {
     var count: usize = 0;
     var custom = false;
@@ -72,6 +89,7 @@ fn compile(group: *const Group, outputs: []const OutputConfig, name: []const u8)
     }
     var split: output_split.Split = .{ .count = count };
     if (custom) {
+        split.custom = true;
         if (count < 2) return error.SplitRequiresTwoMonitors;
         for (group[0..count], 0..) |slot, i| {
             const screen = slot orelse return error.MissingScreenIndex;
@@ -89,7 +107,10 @@ fn compile(group: *const Group, outputs: []const OutputConfig, name: []const u8)
         if (count > split.count) return error.IndexOutsideSplit;
     }
     for (group[0..count], 0..) |slot, i| {
-        if (slot) |screen| split.scales[i] = screen.scale;
+        if (slot) |screen| {
+            split.scales[i] = screen.scale;
+            split.options[i] = screen.options;
+        }
     }
     return split;
 }

@@ -358,7 +358,8 @@ pub fn preferredPrimaryOutput(server: *Server) ?*Output {
     var it = server.outputs.iterator(.forward);
     while (it.next()) |output| {
         if (!output.isLogicallyEnabled()) continue;
-        if (Output.configured(server, output.wlr_output)) |config| {
+        if (output.head.outputs.first() != output) continue;
+        if (Output.configured(server, output.head.wlr_output)) |config| {
             if (config.primary) return output;
         }
     }

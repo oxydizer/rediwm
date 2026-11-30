@@ -11,6 +11,7 @@ pub const loader = @import("loader.zig");
 pub const output_config = @import("output_config.zig");
 pub const output_save = @import("output_save.zig");
 pub const output_split = @import("output_split.zig");
+pub const split_save = @import("split_save.zig");
 pub const output_transform = @import("output_transform.zig");
 pub const path = @import("path.zig");
 pub const power = @import("power.zig");

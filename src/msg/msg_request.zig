@@ -16,6 +16,7 @@ pub fn buildRequest(allocator: std.mem.Allocator, command: Command) !std.ArrayLi
         .capabilities => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"capabilities\"}\n"),
         .windows => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"windows\"}\n"),
         .outputs => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"outputs\"}\n"),
+        .output_heads => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"output_heads\"}\n"),
         .focused_window => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"focused_window\"}\n"),
         .workspaces => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"workspaces\"}\n"),
         .event_stream => |p| {
@@ -319,6 +320,17 @@ pub fn buildRequest(allocator: std.mem.Allocator, command: Command) !std.ArrayLi
             var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
             try bw.print("{{\"version\":1,\"command\":\"sample_pixels\",\"params\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}", .{ p.x, p.y, p.width, p.height });
             if (p.output) |out| try bw.print(",\"output\":{f}", .{std.json.fmt(out, .{})});
+            try bw.writeAll("}}\n");
+        },
+        .split_output => |p| {
+            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try bw.print("{{\"version\":1,\"command\":\"split_output\",\"params\":{{\"output\":{f}", .{std.json.fmt(p.output, .{})});
+            if (p.split) |value| try bw.print(",\"split\":{f}", .{std.json.fmt(value, .{})});
+            if (p.monitor) |value| try bw.print(",\"monitor\":{d}", .{value});
+            inline for (.{ "layout", "taskbar", "dock" }) |field| {
+                if (@field(p, field)) |value| try bw.print(",\"{s}\":\"{s}\"", .{ field, @tagName(value) });
+            }
+            if (p.save) try bw.writeAll(",\"save\":true");
             try bw.writeAll("}}\n");
         },
         .output_config => |p| {

@@ -4,7 +4,6 @@ const std = @import("std");
 const wlr = @import("wlroots");
 const ui = @import("ui");
 const Output = @import("../Output.zig");
-const Server = @import("../Server.zig");
 const glass = @import("../glass.zig");
 const config = @import("config").loader;
 const anim = ui.anim;
@@ -23,18 +22,18 @@ const shownIn = Self.shownIn;
 /// What a dock reserves along `area`'s edge for windows: exactly its thickness.
 /// Nothing when it floats over them (auto-hide), is off, or
 /// does not fit and so shows nothing.
-pub fn reservedStrip(server: *const Server, area: wlr.Box) i32 {
-    if (!reserves(&server.config.compositor)) return 0;
-    return footprint(server, area);
+pub fn reservedStrip(output: *const Output, area: wlr.Box) i32 {
+    if (output.server.config.compositor.dock_auto_hide) return 0;
+    return footprint(output, area);
 }
 
 /// How far a resting dock reaches in from its edge of `area`: its thickness,
 /// whether it reserves that strip or auto-hides. Read from
 /// the configuration alone, like `reservedStrip`, so what keeps clear of it (the
 /// OSD) stays put while an auto-hiding dock comes and goes.
-pub fn footprint(server: *const Server, area: wlr.Box) i32 {
-    const c = &server.config.compositor;
-    if (server.greeter_mode or !c.dock_enabled or !fits(c, area)) return 0;
+pub fn footprint(output: *const Output, area: wlr.Box) i32 {
+    const c = &output.server.config.compositor;
+    if (output.server.greeter_mode or !output.dockEnabled() or !fits(c, area)) return 0;
     return @intCast(c.dock_height);
 }
 

@@ -20,18 +20,81 @@ test {
 
 /// A rectangle in panel fractions (0 to 1).
 pub const Rect = struct { x: f64, y: f64, width: f64, height: f64 };
+pub const Layout = @import("workspace_layout.zig").Layout;
+pub const ScreenOptions = struct {
+    layout: ?Layout = null,
+    taskbar: ?bool = null,
+    dock: ?bool = null,
+};
+
+pub const Patch = struct {
+    output: []const u8,
+    split: ?[]const u8 = null,
+    monitor: ?usize = null,
+    layout: ?LayoutChoice = null,
+    taskbar: ?Switch = null,
+    dock: ?Switch = null,
+    save: bool = false,
+
+    pub const LayoutChoice = enum { default, floating, tiling, scrolling };
+
+    pub const Switch = enum {
+        default,
+        on,
+        off,
+
+        pub fn value(self: Switch) ?bool {
+            return switch (self) {
+                .default => null,
+                .on => true,
+                .off => false,
+            };
+        }
+    };
+
+    pub fn apply(patch: Patch, current: Split) !Split {
+        var result = current;
+        if (patch.split) |text| {
+            result = if (std.mem.eql(u8, text, "none")) whole() else try parse(text);
+            if (result.count > 1 and current.count > 1) {
+                const keep = @min(result.count, current.count);
+                @memcpy(result.scales[0..keep], current.scales[0..keep]);
+                @memcpy(result.options[0..keep], current.options[0..keep]);
+            }
+        }
+        const changes_monitor = patch.layout != null or patch.taskbar != null or patch.dock != null;
+        if (changes_monitor != (patch.monitor != null) or (patch.split == null and !changes_monitor and !patch.save)) return error.InvalidSplitPatch;
+        if (patch.monitor) |index| {
+            if (index == 0 or index > result.count or result.count < 2) return error.UnknownMonitor;
+            const options = &result.options[index - 1];
+            if (patch.layout) |value| options.layout = switch (value) {
+                .default => null,
+                .floating => .floating,
+                .tiling => .split,
+                .scrolling => .scrolling,
+            };
+            if (patch.taskbar) |value| options.taskbar = value.value();
+            if (patch.dock) |value| options.dock = value.value();
+        }
+        return result;
+    }
+};
 
 pub const Split = struct {
     rects: [max_monitors]Rect = undefined,
     scales: [max_monitors]?f32 = @splat(null),
+    options: [max_monitors]ScreenOptions = @splat(.{}),
     count: usize = 0,
+    custom: bool = false,
 
     pub fn slice(self: *const Split) []const Rect {
         return self.rects[0..self.count];
     }
 
     pub fn eql(self: *const Split, other: *const Split) bool {
-        return self.rectsEql(other) and std.mem.eql(?f32, self.scales[0..self.count], other.scales[0..other.count]);
+        return self.custom == other.custom and self.rectsEql(other) and
+            std.mem.eql(?f32, self.scales[0..self.count], other.scales[0..other.count]) and
+            std.meta.eql(self.options, other.options);
     }
 
     pub fn rectsEql(self: *const Split, other: *const Split) bool {
@@ -40,6 +103,19 @@ pub const Split = struct {
         return true;
     }
 };
+
+pub fn writePercentages(config: *const Split, writer: *std.Io.Writer) !void {
+    for (config.slice(), 0..) |rect, i| {
+        if (i > 0) try writer.writeByte(if (config.rects[i - 1].y == rect.y) ':' else '/');
+        // Use differences of rounded endpoints so each row still totals 100.
+        const from = asPercent(rect.x);
+        try writer.print("{d}", .{asPercent(rect.x + rect.width) - from});
+    }
+}
+
+pub fn asPercent(value: f64) f64 {
+    return @round(value * 1e8) / 1e6;
+}
 
 /// A monitor in device pixels of the transformed panel.
 pub const Box = struct { x: i32, y: i32, width: i32, height: i32 };

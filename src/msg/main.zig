@@ -318,6 +318,7 @@ pub fn runMsg(init: std.process.Init, allocator: std.mem.Allocator) !void {
         switch (command) {
             .windows => try printUnwrappedJson(ok_val, "Windows"),
             .outputs => try printUnwrappedJson(ok_val, "Outputs"),
+            .output_heads => try printUnwrappedJson(ok_val, "OutputHeads"),
             .focused_window => try printUnwrappedJson(ok_val, "FocusedWindow"),
             .workspaces => try printUnwrappedJson(ok_val, "Workspaces"),
             .version => try printUnwrappedJson(ok_val, "Version"),

@@ -317,6 +317,31 @@ pub const GesturePhase = enum { begin, update, end };
 
 pub const OutputConfigPatch = @import("config").output_config.Patch;
 
+pub const OutputHeadData = struct {
+    name: []const u8,
+    enabled: bool,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    split: ?[]const u8,
+    custom: bool,
+    monitors: []const Monitor,
+
+    pub const Monitor = struct {
+        name: []const u8,
+        index: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        scale: f64,
+        default_layout: ?[]const u8,
+        taskbar: bool,
+        dock: bool,
+    };
+};
+
 pub const MoveWindowToParams = struct {
     id: u64,
     x: i32 = 0,

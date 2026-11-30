@@ -67,6 +67,7 @@ const source_entries = [_]SourceEntry{
     .{ .page = .input, .title = i18n.msg("Keyboard repeat rate"), .target = "repeat_rate", .keywords = i18n.msg("typing keys speed") },
     .{ .page = .displays, .title = i18n.msg("Monitor"), .target = "monitor", .keywords = i18n.msg("screen output") },
     .{ .page = .displays, .title = i18n.msg("Display arrangement"), .target = "@Arrangement", .heading = i18n.msg("Arrangement"), .keywords = i18n.msg("screen position monitors main display") },
+    .{ .page = .displays, .title = i18n.msg("Virtual monitors"), .target = "display_split", .keywords = i18n.msg("split screen layout taskbar dock") },
     .{ .page = .displays, .title = i18n.msg("Resolution"), .target = "resolution", .keywords = i18n.msg("screen size pixels") },
     .{ .page = .displays, .title = i18n.msg("Refresh rate"), .target = "refresh_rate", .keywords = i18n.msg("screen frequency hz") },
     .{ .page = .displays, .title = i18n.msg("Display scale"), .target = "scale", .keywords = i18n.msg("screen scaling dpi zoom") },

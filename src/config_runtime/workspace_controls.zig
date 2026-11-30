@@ -22,6 +22,13 @@ pub fn toggleMode(server: *Server) void {
     const manager = &server.world.workspaces;
     chooseMode(server, if (manager.active) .canvas else manager.last_tiled);
 }
+
+pub fn chooseMonitorLayout(output: *@import("../Output.zig"), value: config.workspace_layout.Layout) void {
+    const server = output.server;
+    const manager = &server.world.workspaces;
+    if (!manager.active) chooseMode(server, manager.last_tiled);
+    layout(server, output.workspace_id, value);
+}
 pub fn gap(server: *Server, value: u32, persist: bool) !void {
     if (value > 512) return error.InvalidGap;
     if (persist) try config.setting_save.saveCompositor(gpa, server.io, server.config.path, "window_gap", value);
@@ -58,5 +65,9 @@ pub fn layout(server: *Server, id: u8, value: ?config.workspace_layout.Layout) v
     if (previous != .scrolling and manager.layoutOf(id) == .scrolling)
         @import("../scroll_tiling.zig").arrangeSnapped(server, id);
     manager.tiler.schedule(server);
+    if (slot.output) |output| if (output.isProxy()) {
+        if (output.taskbar) |bar| bar.applyDesktopMode();
+        server.input.window_menu.desktopModeChanged();
+    };
     if (server.input.open_control_center) |cc| cc.refresh();
 }

@@ -28,6 +28,10 @@ native pixel crops, and pointer motion across the seam in both directions.
 wlroots, and `projection_test_split.c` the shared mapping, damage, collection
 and blur clamp of two views on one buffer.
 
+`python3 tests/virtual_monitor_settings.py` drives the Displays split editor
+and divider, verifies the per-monitor taskbar, dock, and workspace defaults,
+and checks CLI preview, atomic save, config reload and restart.
+
 `python3 tests/fifo.py` checks commit-timing-v1 deadlines against presentation
 feedback, ordered timed and untimed commits, timer destruction, and synchronized
 subsurfaces. The video integration suite also compares the player's requested and

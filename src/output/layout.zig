@@ -26,7 +26,7 @@ const recomputeWorldBounds = Output.recomputeWorldBounds;
 /// The space left by the built-in taskbar and dock, before external panels.
 pub fn shellUsableBox(output: *Output) wlr.Box {
     var box = output.dockAreaBox();
-    const strip = @import("../Dock.zig").reservedStrip(output.server, box);
+    const strip = @import("../Dock.zig").reservedStrip(output, box);
     if (strip == 0) return box;
     switch (output.server.config.compositor.dock_position) {
         .top => box.y += strip,
@@ -341,7 +341,9 @@ pub fn syncLayout(server: *Server) void {
         }
         server.output_layout.getBox(output.wlr_output, &output.cached_box);
         output.syncWallpaper();
+        output.syncTaskbarPolicy();
         output.syncTaskbar();
+        if (!output.dockEnabled()) output.dock.deinit();
         _ = @import("../LayerSurface.zig").arrangeOutput(output);
         output.syncStartMenu();
         output.syncPowerMenu();

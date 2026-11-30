@@ -1,5 +1,25 @@
 [
   {
+    "args": ["split-output", "DP-1", "60:40", "--monitor", "2", "--layout", "scrolling", "--taskbar", "off", "--dock", "on", "--save"],
+    "expected": {
+      "request": {
+        "version": 1,
+        "command": "split_output",
+        "params": {"output": "DP-1", "split": "60:40", "monitor": 2, "layout": "scrolling", "taskbar": "off", "dock": "on", "save": true}
+      },
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
+    "args": ["outputs", "--heads", "--json"],
+    "expected": {
+      "request": {"version": 1, "command": "output_heads"},
+      "code": 0,
+      "saved": null
+    }
+  },
+  {
     "args": [
       "state"
     ],

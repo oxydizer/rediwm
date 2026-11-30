@@ -42,6 +42,8 @@ pub const Drag = struct {
     start_x: i32,
     start_y: i32,
     moved: bool = false,
+    divider: ?usize = null,
+    start_edge: f32 = 0,
 };
 
 pub const Point = struct { x: i32, y: i32 };
@@ -115,6 +117,8 @@ pub fn beginDrag(widget: *Widget, x: f32, y: f32) void {
     data.drag = null;
     const view = fitView(widget.computed_width, widget.computed_height, data.items);
     const index = itemAt(widget, view, x, y) orelse return;
+    const item = data.items[index];
+    const divider = dividerAt(item, tileIn(widget, view, item), x, y);
     data.drag = .{
         .index = index,
         .view = view,
@@ -122,6 +126,8 @@ pub fn beginDrag(widget: *Widget, x: f32, y: f32) void {
         .press_y = y,
         .start_x = data.items[index].x,
         .start_y = data.items[index].y,
+        .divider = divider,
+        .start_edge = if (divider) |i| item.partitions[i].right else 0,
     };
 }
 
@@ -130,6 +136,22 @@ pub fn dragTo(widget: *Widget, x: f32, y: f32) void {
     const drag = if (data.drag) |*d| d else return;
     if (!drag.moved and @abs(x - drag.press_x) < drag_slop and @abs(y - drag.press_y) < drag_slop) return;
     drag.moved = true;
+    if (drag.divider) |divider| {
+        const item = data.items[drag.index];
+        const tile = tileIn(widget, drag.view, item);
+        const left = &item.partitions[divider];
+        const right = &item.partitions[divider + 1];
+        const min = @min(drag.start_edge, left.left + left.min_width);
+        const max = @max(drag.start_edge, right.right - right.min_width);
+        const next = std.math.clamp(@round((drag.start_edge + (x - drag.press_x) / tile.w) * 100) / 100, min, max);
+        if (next != left.right) {
+            left.right = next;
+            right.left = next;
+            data.changed_partitions = drag.index;
+            widget.markDirty();
+        }
+        return;
+    }
     // One screen has nothing to be arranged against.
     if (data.items.len < 2) return;
     const scale = drag.view.scale;
@@ -145,12 +167,29 @@ pub fn dragTo(widget: *Widget, x: f32, y: f32) void {
     widget.markDirty();
 }
 
+fn sharesDivider(a: layout.ArrangementPartition, b: layout.ArrangementPartition) bool {
+    return a.top == b.top and a.bottom == b.bottom and @abs(a.right - b.left) < 0.00001;
+}
+
+fn dividerAt(item: Item, box: Rect, x: f32, y: f32) ?usize {
+    if (!item.edit_partitions or item.partitions.len < 2) return null;
+    for (item.partitions[0 .. item.partitions.len - 1], item.partitions[1..], 0..) |a, b, i| {
+        if (!sharesDivider(a, b)) continue;
+        const edge = box.x + a.right * box.w;
+        if (@abs(x - edge) <= 7 and y >= box.y + box.h * a.top and y < box.y + box.h * a.bottom) return i;
+    }
+    return null;
+}
+
 /// A press and release on a screen without moving selects it; a drop selects
 /// the dragged screen.
 pub fn endDrag(widget: *Widget) void {
     const data = &widget.kind.arrangement;
     const drag = data.drag orelse return;
     data.drag = null;
+    if (drag.divider) |i| {
+        if (data.items[drag.index].partitions[i].right == drag.start_edge) data.changed_partitions = null;
+    }
     data.selected = drag.index;
     widget.markDirty();
 }
@@ -242,6 +281,10 @@ fn paintTile(r: *Renderer, t: theme.Theme, box: Rect, item: Item, selected: bool
         .border_width = if (selected) 2 else 1,
         .border_color = if (selected) t.accent else if (lifted) t.window_border_hover else t.display_tile_border,
     });
+    if (item.partitions.len != 0) {
+        paintPartitions(r, t, box, item);
+        return;
+    }
     if (item.primary and box.h > 24) {
         // A menu bar along the top marks the main display.
         const inset: f32 = if (selected) 5 else 4;
@@ -265,6 +308,26 @@ fn paintTile(r: *Renderer, t: theme.Theme, box: Rect, item: Item, selected: bool
     r.clip = paint_mod.intersectClip(prev_clip, .{ .x = box.x + 4, .y = box.y, .w = text_w, .h = box.h });
     r.drawTextCentered(box.x + 4, top, text_w, line_h, name);
     if (show_detail) r.drawTextCentered(box.x + 4, top + line_h, text_w, line_h, detail);
+}
+
+fn paintPartitions(r: *Renderer, t: theme.Theme, box: Rect, item: Item) void {
+    const x = box.x + 2;
+    const y = box.y + 2;
+    const w = @max(0, box.w - 4);
+    const h = @max(0, box.h - 4);
+    for (item.partitions, 0..) |part, i| {
+        const px = x + part.left * w;
+        const py = y + part.top * h;
+        const pw = (part.right - part.left) * w;
+        const ph = (part.bottom - part.top) * h;
+        if (pw < 2 or ph < 2) continue;
+        r.fillRect(px + 1, py + 1, pw - 2, ph - 2, .{ .color = t.app_item_hover, .radius = 3 });
+        const label: layout.TextStyle = .{ .content = part.label, .font_size = 12, .weight = 600, .color = t.fg };
+        if (pw >= r.textWidth(label) + 8 and ph > 22) r.drawTextCentered(px, py, pw, ph, label);
+        if (item.edit_partitions and i + 1 < item.partitions.len and sharesDivider(part, item.partitions[i + 1]) and ph >= 20) {
+            r.fillRect(px + pw - 2, py + ph / 2 - 8, 4, 16, .{ .color = t.accent, .radius = 2 });
+        }
+    }
 }
 
 fn testItems() [2]Item {

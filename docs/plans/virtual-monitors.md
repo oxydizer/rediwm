@@ -468,6 +468,9 @@ output = "DP-1"
 index = 2                  # reading order, from 1
 rect = "60% 0% 40% 100%"   # x y width height, as percentages of the panel
 scale = 1.25
+layout = "scrolling"
+taskbar = true
+dock = false
 ```
 
 `split` and `rect` both compile to the same rectangles. A custom split can
@@ -476,16 +479,29 @@ rectangles with consecutive indices starting at 1. The index sets monitor
 order. Uncovered areas are allowed. With a percentage split, a `[[screens]]`
 entry can set just `output`, `index` and `scale`. Each monitor inherits the
 display scale unless it sets its own. `[[outputs]]` keeps the physical settings
-(mode, transform, VRR, HDR, night light, gamma). Stage 4 adds scroll direction,
-primary, taskbar, dock and default layout options to `[[screens]]`.
+(mode, transform, VRR, HDR, night light, gamma). Set `layout` to `floating`,
+`tiling` or `scrolling` for workspaces first shown on that monitor. Existing
+workspaces keep their layouts. `taskbar` and `dock` control each monitor
+independently and inherit the compositor defaults when omitted.
 
 Settings → Displays, at first: a "Split" select (None, Halves, Thirds,
 67:33, 2×2) and a draggable divider that sets percentages, shown inside the
 display's outline in `display_arrangement.zig`, with a default layout and
-taskbar and dock toggles per monitor. A split made of free rectangles in the
-config shows as "Custom" and is not editable there. IPC and `rediwm-msg` get
-`split_output` (runtime and persisted), and `outputs` reports each Head with
-its views.
+taskbar and dock toggles per monitor. The divider adjusts column percentages
+within each row. The layout of a "Custom" split is edited in the config.
+Settings saves changes immediately. The taskbar's desktop-mode menu changes
+the virtual monitor's current workspace layout and still offers global Canvas.
+
+```sh
+rediwm-msg split-output DP-1 60:40 --save
+rediwm-msg split-output DP-1 --monitor 2 --layout scrolling --taskbar off --dock on --save
+rediwm-msg outputs --heads --json
+```
+
+Omit `--save` to try a split until the next config reload or restart.
+Use `none` to merge the display. Saving a merge removes the virtual monitor
+overrides. IPC exposes the same operation as `split_output` and the grouped
+listing as `output_heads`.
 
 ### FreeBSD
 
@@ -813,6 +829,9 @@ same windows and with an explicit tolerance.
    picker entries per monitor and per whole display, with the portal moved
    onto the capture socket. The IPC and `rediwm-msg` commands; `outputs` also
    prints the capture socket's name.
+   * The Displays editor, per-monitor defaults and shell controls, and
+     split CLI are implemented on `feat/virtual-displays`. The capture
+     socket and portal integration remain open.
 
 Canvas per monitor is deferred to its own plan.
 
