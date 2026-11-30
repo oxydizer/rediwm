@@ -139,7 +139,10 @@ checked against a forced full repaint by screenshot, at 1, 1.6 and 2.
   `ft_active` finds a foreground job or another session member (an idle shell
   is just hung up); bound asynchronous cleanup and retain the session leader until
   session members have been signaled through pidfds and it can be reaped.
-* Cell metrics use the exact shared mono advance. Paint non-ASCII/wide cells
+* Cell metrics use the exact shared mono advance at the UI text size. RediTerm
+  adds a window zoom in points on that size (Ctrl+= / Ctrl+- / Ctrl+0, one
+  point per step, held with key repeat, reset by Ctrl+0). A theme text-size
+  change keeps the delta. The Files drawer does not zoom. Paint non-ASCII/wide cells
   separately so fallback shaping cannot move later cells. Preserve the
   caller's Cairo damage clip; `paintCells` skips rows and runs outside it
   (`ClipRects`) and snaps cell fills and clips to device pixels

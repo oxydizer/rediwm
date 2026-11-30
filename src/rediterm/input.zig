@@ -40,9 +40,17 @@ fn isModifier(sym: u32) bool {
     };
 }
 
-const Shortcut = enum { copy, paste, page_up, page_down, new_tab, close_tab };
+const Shortcut = enum { copy, paste, page_up, page_down, new_tab, close_tab, zoom_in, zoom_out, zoom_reset };
 
 fn shortcut(self: *const App, sym: u32) ?Shortcut {
+    // Ctrl+= and Ctrl++ both grow the font; Ctrl+- shrinks it. Ctrl+_ stays
+    // the shell's undo. Keypad + − 0 do the same.
+    if (self.ctrl and !self.alt) switch (sym) {
+        c.XKB_KEY_equal, c.XKB_KEY_plus, c.XKB_KEY_KP_Add, c.XKB_KEY_KP_Equal => return .zoom_in,
+        c.XKB_KEY_minus, c.XKB_KEY_KP_Subtract => return .zoom_out,
+        c.XKB_KEY_0, c.XKB_KEY_KP_0 => return .zoom_reset,
+        else => {},
+    };
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_t or sym == c.XKB_KEY_T)) return .new_tab;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_w or sym == c.XKB_KEY_W)) return .close_tab;
     if (self.ctrl and self.shift and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C)) return .copy;
@@ -51,6 +59,16 @@ fn shortcut(self: *const App, sym: u32) ?Shortcut {
     if (self.shift and sym == c.XKB_KEY_Page_Up) return .page_up;
     if (self.shift and sym == c.XKB_KEY_Page_Down) return .page_down;
     return null;
+}
+
+fn takeZoom(self: *App, sym: u32) bool {
+    switch (shortcut(self, sym) orelse return false) {
+        .zoom_in => self.adjustFont(1),
+        .zoom_out => self.adjustFont(-1),
+        .zoom_reset => self.adjustFont(0),
+        else => return false,
+    }
+    return true;
 }
 
 fn modifiers(self: *const App) c_int {
@@ -62,6 +80,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     // selection until the copy key arrives.
     if (isModifier(sym) or self.closing) return;
     if (self.close_dialog.target != null) return self.close_dialog.key(self, sym);
+    if (takeZoom(self, sym)) return;
     if (self.menu_open) {
         switch (sym) {
             c.XKB_KEY_Escape => controls.dismissMenu(self),
@@ -92,7 +111,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
             tc.ft_scroll(session, if (a == .page_up) page else -page);
             self.dirty = true;
         },
-        .new_tab, .close_tab => unreachable,
+        .new_tab, .close_tab, .zoom_in, .zoom_out, .zoom_reset => unreachable,
     } else if (running) {
         if (tab.selection != null) self.dirty = true;
         tab.selection = null;
@@ -102,7 +121,13 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
 }
 
 pub fn keyRepeats(self: *App, sym: u32, _: []const u8) bool {
-    if (isModifier(sym) or self.menu_open or self.closing or self.close_dialog.target != null) return false;
+    if (isModifier(sym) or self.closing or self.close_dialog.target != null) return false;
+    if (shortcut(self, sym)) |action| switch (action) {
+        .zoom_in, .zoom_out => return true,
+        .zoom_reset, .copy, .paste, .new_tab, .close_tab => return false,
+        .page_up, .page_down => {},
+    };
+    if (self.menu_open) return false;
     const tab = self.inputTab() orelse return false;
     if (self.repeat_tab != tab.id) return false;
     if (shortcut(self, sym)) |action| return action == .page_up or action == .page_down;

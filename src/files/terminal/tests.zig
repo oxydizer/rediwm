@@ -220,6 +220,25 @@ test "libvterm allocation failures release partial construction and fail resize 
     try std.testing.expect(reached_success);
 }
 
+test "terminal font zoom steps by a point and returns to the UI size" {
+    const paint = @import("paint.zig");
+    const base: f32 = 13;
+    var delta: f32 = 0;
+    for (0..4) |_| delta = paint.zoomDelta(base, delta, paint.font_zoom_step);
+    try std.testing.expect(paint.zoomedFontSize(base, delta) > base);
+    for (0..4) |_| delta = paint.zoomDelta(base, delta, -paint.font_zoom_step);
+    try std.testing.expectEqual(@as(f32, 0), delta);
+    delta = paint.zoomDelta(base, delta, -paint.font_zoom_step);
+    try std.testing.expect(paint.zoomedFontSize(base, delta) < base);
+    try std.testing.expectEqual(@as(f32, 0), paint.zoomDelta(base, delta, 0));
+    try std.testing.expectEqual(paint.font_min, paint.zoomedFontSize(1, 0));
+    try std.testing.expectEqual(paint.font_max, paint.zoomedFontSize(200, 0));
+    const topped = paint.zoomDelta(base, 1000, paint.font_zoom_step);
+    try std.testing.expectEqual(topped, paint.zoomDelta(base, topped, paint.font_zoom_step));
+    const floored = paint.zoomDelta(base, -1000, -paint.font_zoom_step);
+    try std.testing.expectEqual(floored, paint.zoomDelta(base, floored, -paint.font_zoom_step));
+}
+
 test {
     _ = @import("reflow_tests.zig");
     _ = @import("selection_tests.zig");

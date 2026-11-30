@@ -16,6 +16,7 @@ const usage =
     \\Ctrl+Shift+T / Ctrl+Shift+W: open / close tab
     \\Ctrl+Shift+C / Ctrl+Shift+V: copy / paste    Shift+Insert: paste
     \\Shift+Page Up / Page Down: scroll history    Shift: select over mouse-aware programs
+    \\Ctrl+= / Ctrl+- / Ctrl+0: larger / smaller / UI text size (keypad + - 0 too)
     \\Ctrl+click: open a web link
     \\
 ;

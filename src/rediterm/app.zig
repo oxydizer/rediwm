@@ -73,6 +73,9 @@ pub const App = struct {
     cols: i32 = 0,
     metrics: paint.Metrics = .{},
     measured_density: f64 = 0,
+    measured_size: f32 = 0,
+    /// Points added to the UI text size. Ctrl+0 clears it.
+    font_delta: f32 = 0,
     reported_focus: bool = false,
     caret: ui.input.Caret = .{},
     caret_origin: ?CaretOrigin = null,
@@ -201,9 +204,11 @@ pub const App = struct {
     /// Cell metrics for the current density and the grid that fits the
     /// window; the session starts with the first grid.
     fn layout(self: *App) void {
-        if (self.measured_density != self.density) {
-            self.metrics = paint.Metrics.measure(@floatCast(self.density));
+        const size = paint.zoomedFontSize(shell.textSize(), self.font_delta);
+        if (self.measured_density != self.density or self.measured_size != size) {
+            self.metrics = paint.Metrics.measureAt(@floatCast(self.density), size);
             self.measured_density = self.density;
+            self.measured_size = size;
             self.resetCaret();
             self.damage = .whole;
         }
@@ -223,6 +228,21 @@ pub const App = struct {
             sessions.add(self, self.command, self.hold, self.title);
         }
         for (self.tabs.items) |tab| if (tab.session) |session| self.metrics.reportCellPixels(session, self.density);
+    }
+
+    /// `direction` is +1, −1, or 0 (back to the UI text size). One point per step.
+    pub fn adjustFont(self: *App, direction: i8) void {
+        const step: f32 = switch (direction) {
+            1 => paint.font_zoom_step,
+            -1 => -paint.font_zoom_step,
+            else => 0,
+        };
+        const next = paint.zoomDelta(shell.textSize(), self.font_delta, step);
+        if (next == self.font_delta) return;
+        self.font_delta = next;
+        self.layout();
+        self.damage = .whole;
+        self.dirty = true;
     }
 
     fn gridTop(self: *const App) f64 {

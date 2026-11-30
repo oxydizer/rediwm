@@ -9,16 +9,44 @@ const c = @import("c_gfx");
 const model = @import("model.zig");
 const tc = model.c;
 
+/// Readable range for a terminal grid, in points. The UI text size is the
+/// baseline; RediTerm's zoom is a point delta inside this range.
+pub const font_min: f32 = 4;
+pub const font_max: f32 = 72;
+pub const font_zoom_step: f32 = 1;
+
+pub fn zoomedFontSize(base: f32, delta: f32) f32 {
+    return std.math.clamp(base + delta, font_min, font_max);
+}
+
+/// Delta after adding `step` points. A zero step returns to the UI text size.
+pub fn zoomDelta(base: f32, delta: f32, step: f32) f32 {
+    if (step == 0) return 0;
+    return std.math.clamp(zoomedFontSize(base, delta) + step, font_min, font_max) - base;
+}
+
 pub const Metrics = struct {
     cell_w: f64 = 9,
     cell_h: f64 = 20,
     ascent: f64 = 15,
+    /// Point size these cells were measured at. 0 paints at the current UI
+    /// text size, which is what the Files drawer passes.
+    size: f32 = 0,
+
+    pub fn fontSize(self: Metrics) f32 {
+        return if (self.size > 0) self.size else shell.textSize();
+    }
 
     /// The exact shared mono advance and line height at the UI text size.
     pub fn measure(scale: f32) Metrics {
-        const size = shell.textSize();
+        return measureAt(scale, shell.textSize());
+    }
+
+    /// Same measurement at an explicit point size (RediTerm's zoom).
+    pub fn measureAt(scale: f32, size: f32) Metrics {
         const vertical = ui.text.verticalMetrics(.mono, size, scale) catch null;
         return .{
+            .size = size,
             .cell_w = @max(1, ui.text.measureWidthF("M", .mono, size, scale) catch 9),
             .ascent = if (vertical) |m| m.ascent else size,
             .cell_h = @ceil(if (vertical) |m| m.ascent + m.descent + 2 else size + 5),
@@ -134,6 +162,7 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
     const cw = view.metrics.cell_w;
     const ch = view.metrics.cell_h;
     const ascent = view.metrics.ascent;
+    const font_size = view.metrics.fontSize();
     const rows = @min(tc.ft_rows(session), @as(i32, @intFromFloat(@ceil(view.h / ch))));
     var row: i32 = 0;
     while (row < rows) : (row += 1) {
@@ -211,7 +240,7 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
                     c.cairo_save(cr);
                     shell.pixelRect(cr, x, top, right, bottom);
                     c.cairo_clip(cr);
-                    shell.drawStyledText(cr, bytes[0..len], x, y + ascent, shell.textSize(), if (cell.attrs & tc.FT_BOLD != 0) .mono_bold else .mono, cell.attrs & tc.FT_ITALIC != 0);
+                    shell.drawStyledText(cr, bytes[0..len], x, y + ascent, font_size, if (cell.attrs & tc.FT_BOLD != 0) .mono_bold else .mono, cell.attrs & tc.FT_ITALIC != 0);
                     c.cairo_restore(cr);
                 }
                 if (cell.attrs & tc.FT_UNDERLINE != 0) {
@@ -250,7 +279,7 @@ fn paintPreedit(cr: *c.cairo_t, session: *tc.FT, view: View) bool {
     const row, const col = preeditCell(session) orelse return false;
     const cw = view.metrics.cell_w;
     const ch = view.metrics.cell_h;
-    const size = shell.textSize();
+    const size = view.metrics.fontSize();
     const scale = shell.scaleOf(cr);
     const width = ui.text.measureWidthF(view.preedit, .mono, @floatCast(size), scale) catch return false;
     // Room for a caret after the last character.
@@ -412,7 +441,7 @@ fn paintBlockGlyphs(cr: *c.cairo_t, session: *tc.FT, view: View, position: Curso
             if (!tc.ft_cell(session, row, col, &cell) or cell.width == 0 or cell.chars[0] == 0 or cell.attrs & tc.FT_CONCEAL != 0) continue;
             var text: [24]u8 = undefined;
             const pen = view.x + @as(f64, @floatFromInt(col)) * cw;
-            shell.drawStyledText(cr, cellBytes(cell, &text), pen, top + view.metrics.ascent, shell.textSize(), if (cell.attrs & tc.FT_BOLD != 0) .mono_bold else .mono, cell.attrs & tc.FT_ITALIC != 0);
+            shell.drawStyledText(cr, cellBytes(cell, &text), pen, top + view.metrics.ascent, view.metrics.fontSize(), if (cell.attrs & tc.FT_BOLD != 0) .mono_bold else .mono, cell.attrs & tc.FT_ITALIC != 0);
         }
         c.cairo_restore(cr);
     }
