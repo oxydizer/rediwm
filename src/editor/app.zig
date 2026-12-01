@@ -121,6 +121,10 @@ pub const App = struct {
     strip_in_titlebar: bool = false,
     dragging: bool = false,
     drag_word: ?[2]usize = null,
+    /// A compare's old pane: a drag selecting in it, and the segments it
+    /// last drew (for clicks: `compare_view.oldIndexAt`).
+    old_dragging: bool = false,
+    old_rows: std.ArrayList(@import("compare_view.zig").OldRow) = .empty,
     last_text_click: ?struct { time: i64, x: f64, y: f64, tab: usize } = null,
     scroll_drag: scrollbar.Drag = .{},
     bar_appearance: scrollbar.Appearance = .{},
@@ -189,6 +193,7 @@ pub const App = struct {
         self.queue.deinit(a);
         for (self.pending_compares.items) |*pending| pending.deinit();
         self.pending_compares.deinit(a);
+        self.old_rows.deinit(a);
         self.query.deinit(a);
         self.replacement.deinit(a);
         self.clipboard.deinit(a);

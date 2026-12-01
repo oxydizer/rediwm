@@ -121,3 +121,31 @@ test "the diff follows typing, and the header steps between changes and closes" 
     compare_view.act(&app, .close);
     try std.testing.expect(tab.compare == null);
 }
+
+test "text in the old pane can be selected and copied, and keys go back to the document" {
+    var app = try compareApp("first old line\nsecond old line\n", "first new line\nsecond old line\n");
+    defer app.deinit();
+    // Painting records where the old pane put each segment.
+    const surf = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1000, 500);
+    defer c.cairo_surface_destroy(surf);
+    const cr = c.cairo_create(surf).?;
+    app.render(cr);
+    c.cairo_destroy(cr);
+    const compare_view = @import("compare_view.zig");
+    const rows = app.old_rows.items;
+    try std.testing.expect(rows.len >= 2);
+    const pane = app.editorLayout().old_view;
+    try std.testing.expect(compare_view.overOld(&app, pane.x + 10, rows[0].y + 2));
+    // From the start of the old pane's first line to the end of its second.
+    compare_view.pressOld(&app, pane.x, rows[0].y + 2);
+    compare_view.dragOld(&app, pane.x + pane.w - 1, rows[1].y + 2);
+    try std.testing.expectEqualStrings("first old line\nsecond old line", compare_view.oldSelectionText(&app).?);
+    app.ctrl = true;
+    app.editKey(c.XKB_KEY_c, "");
+    app.ctrl = false;
+    try std.testing.expectEqualStrings("first old line\nsecond old line", app.clipboard.items);
+    // The document's text is untouched; another key leaves the old pane.
+    try std.testing.expectEqualStrings("first new line\nsecond old line\n", app.current().doc.text.items);
+    app.editKey(c.XKB_KEY_Right, "");
+    try std.testing.expect(compare_view.oldSelectionText(&app) == null);
+}

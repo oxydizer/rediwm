@@ -125,14 +125,82 @@ pub fn linesHeight(layouts: *view.Layouts, text: []const u8, table: []const diff
 
 // Painting ------------------------------------------------------------------
 
-fn tint(kind: enum { removed, added, gap }) [4]f32 {
+const Tint = enum { removed, added, removed_words, added_words, gap };
+
+fn tint(kind: Tint) [4]f32 {
     var color = switch (kind) {
-        .removed => theme.global.danger,
-        .added => theme.global.app_git_added,
+        .removed, .removed_words => theme.global.danger,
+        .added, .added_words => theme.global.app_git_added,
         .gap => theme.global.window_fg,
     };
-    color[3] = if (kind == .gap) 0.04 else 0.16;
+    color[3] = switch (kind) {
+        .gap => 0.04,
+        .removed, .added => 0.16,
+        .removed_words, .added_words => 0.38,
+    };
     return color;
+}
+
+/// Fills the laid-out text between layout indices `lo` and `hi` of `l`,
+/// drawn with its row's top at (`x`, `y`): one band per visual line, as the
+/// selection is drawn.
+fn fillRanges(cr: *c.cairo_t, l: view.Line, x: f64, y: f64, lo: usize, hi: usize, color: [4]f32) void {
+    if (lo >= hi) return;
+    const iter = p.pango_layout_get_iter(l.layout) orelse return;
+    defer p.pango_layout_iter_free(iter);
+    const text_len = l.textLen();
+    var line_index: c_int = 0;
+    while (true) : (line_index += 1) {
+        var rect: p.Rectangle = undefined;
+        p.pango_layout_iter_get_line_extents(iter, null, &rect);
+        const line = p.pango_layout_iter_get_line_readonly(iter);
+        const first: usize = @intCast(p.pango_layout_line_get_start_index(line));
+        const next = p.pango_layout_get_line_readonly(l.layout, line_index + 1);
+        const end: usize = if (next) |n| @intCast(p.pango_layout_line_get_start_index(n)) else text_len;
+        if (lo < end and hi > first) {
+            var ranges: ?[*]c_int = null;
+            var count: c_int = 0;
+            p.pango_layout_line_get_x_ranges(line, @intCast(@max(lo, first)), @intCast(@min(hi, end)), &ranges, &count);
+            if (ranges) |r| {
+                defer p.g_free(r);
+                var n: usize = 0;
+                while (n < @as(usize, @intCast(count))) : (n += 1) {
+                    fill(cr, x + @as(f64, @floatFromInt(r[n * 2])) / 1024, y + @as(f64, @floatFromInt(rect.y)) / 1024, @as(f64, @floatFromInt(r[n * 2 + 1] - r[n * 2])) / 1024, @as(f64, @floatFromInt(rect.height)) / 1024, color);
+                }
+            }
+        }
+        if (p.pango_layout_iter_next_line(iter) == 0) break;
+    }
+}
+
+/// Tints the changed words of a segment: `spans` are relative to its line's
+/// start, the segment begins `offset` bytes into that line.
+fn fillWords(cr: *c.cairo_t, l: view.Line, x: f64, y: f64, offset: usize, spans: []const diff.words.Span, color: [4]f32) void {
+    const len = l.textLen();
+    for (spans) |span| {
+        const lo = span.start -| offset;
+        const hi = @min(span.start + span.len -| offset, len);
+        if (span.start + span.len <= offset or span.start >= offset + len) continue;
+        fillRanges(cr, l, x, y, lo, hi, color);
+    }
+}
+
+/// An old segment the old pane drew: where, for clicks and the selection.
+pub const OldRow = struct { seg: lines.Segment, line: view.Line, y: f64 };
+
+fn record(self: *App, seg: lines.Segment, l: view.Line, y: f64) void {
+    var line = l;
+    line.seg = seg;
+    self.old_rows.append(std.heap.c_allocator, .{ .seg = seg, .line = line, .y = y }) catch {};
+}
+
+/// The old pane's selection on a segment drawn at `y`, before its text.
+fn fillSelection(cr: *c.cairo_t, cmp: *const Compare, seg: lines.Segment, l: view.Line, x: f64, y: f64) void {
+    const sel = cmp.oldSelection() orelse return;
+    if (sel[1] <= seg.start or sel[0] > seg.text_end) return;
+    var accent = theme.shellPalette().accent;
+    accent[3] = 0.35;
+    fillRanges(cr, l, x, y, sel[0] -| seg.start, @min(sel[1], seg.text_end) - seg.start, accent);
 }
 
 fn fill(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, color: [4]f32) void {
@@ -171,7 +239,12 @@ pub fn paintBehind(self: *App, cr: *c.cairo_t) void {
         const y = top + row.y;
         if (row.line.above > 0) fill(cr, right.x, y, right.w, row.line.above, tint(.gap));
         if (row.line.below > 0) fill(cr, right.x, y + row.line.height - row.line.below, right.w, row.line.below, tint(.gap));
-        if (cmp.hunkAt(line) != null) fill(cr, right.x, y + row.line.above, right.w, row.line.textHeight(), tint(.added));
+        if (cmp.hunkAt(line) != null) {
+            fill(cr, right.x, y + row.line.above, right.w, row.line.textHeight(), tint(.added));
+            if (cmp.words(tab.doc.text.items, line)) |w| {
+                fillWords(cr, row.line, self.textOriginX() - tab.scroll_x, y + row.line.above, row.line.seg.start - row.line.seg.line, w.b, tint(.added_words));
+            }
+        }
     }
     paintOld(self, cr, cmp, result);
 }
@@ -189,6 +262,7 @@ fn paintOld(self: *App, cr: *c.cairo_t, cmp: *Compare, result: diff.Diff) void {
     c.cairo_clip(cr);
     var drawn: ?usize = null;
     var ctx: PadContext = .{ .cmp = cmp, .layouts = &self.layouts, .text = tab.doc.text.items };
+    self.old_rows.clearRetainingCapacity();
     for (self.rows.items) |row| {
         const seg = row.line.seg;
         const line = lineIndex(result.b_lines, seg.line) orelse continue;
@@ -207,8 +281,14 @@ fn paintOld(self: *App, cr: *c.cairo_t, cmp: *Compare, result: diff.Diff) void {
             continue;
         }
         // Unchanged: the same text, so the same layout, beside its twin.
+        if (cmp.oldLineOf(line)) |old| {
+            const old_start = result.a_lines[old].start;
+            const old_seg = lines.at(cmp.old, old_start + (seg.start - seg.line), lines.fold);
+            fillSelection(cr, cmp, old_seg, row.line, x, y + row.line.above);
+            record(self, old_seg, row.line, y + row.line.above);
+            if (seg.start == seg.line) paintNumber(self, cr, row.line, old + 1, y + row.line.above);
+        }
         drawText(cr, row.line, x, y + row.line.above);
-        if (seg.start == seg.line) if (cmp.oldLineOf(line)) |old| paintNumber(self, cr, row.line, old + 1, y + row.line.above);
         // A deletion at the very end pads below the last line.
         if (row.line.below > 0 and line + 1 == result.b_lines.len) if (deletionAt(result.hunks, line + 1)) |h| {
             _ = paintHunk(self, cr, &ctx, result, h, x, y + row.line.above + row.line.textHeight());
@@ -239,10 +319,16 @@ fn paintHunk(self: *App, cr: *c.cairo_t, ctx: *PadContext, result: diff.Diff, h:
     for (result.a_lines[hunk.a..][0..hunk.a_len], hunk.a..) |line, index| {
         var seg = lines.at(ctx.cmp.old, line.start, lines.fold);
         var first = true;
+        // The new line paired with this one, for its changed words.
+        const k = index - hunk.a;
+        const words = if (k < hunk.b_len) ctx.cmp.words(ctx.text, hunk.b + k) else null;
         while (true) {
             const l = self.layouts.line(ctx.cmp.old, seg) orelse break;
             if (at + l.height >= pane.y and at <= pane.y + pane.h) {
                 fill(cr, pane.x, at, pane.w, l.height, tint(.removed));
+                if (words) |w| fillWords(cr, l, x, at, seg.start - seg.line, w.a, tint(.removed_words));
+                fillSelection(cr, ctx.cmp, seg, l, x, at);
+                record(self, seg, l, at);
                 drawText(cr, l, x, at);
                 if (first) paintNumber(self, cr, l, index + 1, at);
             }
@@ -270,6 +356,73 @@ fn paintNumber(self: *App, cr: *c.cairo_t, l: view.Line, number: usize, y: f64) 
     color[3] *= 0.65;
     ui.setSource(cr, color);
     ui.drawTextFont(cr, label, gutter.x + gutter.w - 8 - width, y + baseline, ui.textSize(), .mono);
+}
+
+// Selecting in the old pane -------------------------------------------------
+
+/// Whether (`x`, `y`) is over the old pane's text.
+pub fn overOld(self: *App, x: f64, y: f64) bool {
+    if (self.current().compare == null) return false;
+    const pane = self.editorLayout().old_view;
+    return x >= pane.x and x < pane.x + pane.w and y >= pane.y and y < pane.y + pane.h;
+}
+
+/// The byte of the old text under (`x`, `y`), from what the pane last drew.
+/// Above or below every drawn row, the nearest row's edge.
+pub fn oldIndexAt(self: *App, x: f64, y: f64) ?usize {
+    const rows = self.old_rows.items;
+    if (rows.len == 0) return null;
+    var best = rows[0];
+    for (rows) |row| {
+        if (y >= row.y) best = row;
+        if (y >= row.y and y < row.y + row.line.textHeight()) break;
+    }
+    const pane = self.editorLayout().old_view;
+    const local_x = x - (pane.x + 4 - self.current().scroll_x);
+    const local_y = std.math.clamp(y - best.y, 0, @max(0, best.line.textHeight() - 0.01));
+    var idx: c_int = 0;
+    var trailing: c_int = 0;
+    _ = p.pango_layout_xy_to_index(best.line.layout, @intFromFloat(std.math.clamp(local_x * 1024, -1e9, 1e9)), @intFromFloat(local_y * 1024), &idx, &trailing);
+    var offset = best.seg.start + @as(usize, @intCast(@max(0, idx)));
+    const old = self.current().compare.?.old;
+    while (trailing > 0 and offset < best.seg.text_end) : (trailing -= 1) offset += std.unicode.utf8ByteSequenceLength(old[offset]) catch 1;
+    return @min(offset, best.seg.text_end);
+}
+
+/// A press over the old pane: the old selection starts there. The document
+/// keeps its own selection; keys other than copy go back to it.
+pub fn pressOld(self: *App, x: f64, y: f64) void {
+    const cmp = self.current().compare orelse return;
+    const at = oldIndexAt(self, x, y) orelse return;
+    if (self.shift and cmp.sel_anchor != null) {
+        cmp.sel_head = at;
+    } else {
+        cmp.sel_anchor = at;
+        cmp.sel_head = at;
+    }
+    self.old_dragging = true;
+    self.dirty = true;
+}
+
+pub fn dragOld(self: *App, x: f64, y: f64) void {
+    const cmp = self.current().compare orelse return;
+    if (oldIndexAt(self, x, y)) |at| cmp.sel_head = at;
+    self.dirty = true;
+}
+
+/// Drops the old pane's selection: the document has the keyboard again.
+pub fn leaveOld(self: *App) void {
+    const cmp = self.current().compare orelse return;
+    if (cmp.sel_anchor == null) return;
+    cmp.sel_anchor = null;
+    self.dirty = true;
+}
+
+/// The old pane's selected text, when it has one.
+pub fn oldSelectionText(self: *App) ?[]const u8 {
+    const cmp = self.current().compare orelse return null;
+    const sel = cmp.oldSelection() orelse return null;
+    return cmp.old[sel[0]..sel[1]];
 }
 
 // The header ------------------------------------------------------------------
