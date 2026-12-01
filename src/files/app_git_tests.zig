@@ -128,9 +128,10 @@ test "Git View's menu commits the selected file from the dialog" {
 
     // Version control first; no cut, copy, paste, rename or trash.
     const actions = app.fileActions();
-    try std.testing.expectEqualSlices(FileAction, &.{ .commit_selected, .open, .properties }, actions);
+    try std.testing.expectEqualSlices(FileAction, &.{ .commit_selected, .view_changes, .open, .properties }, actions);
     app.openMenu(.file, 0, 0);
-    try std.testing.expect(app.menuSeparatorBefore(1));
+    try std.testing.expect(!app.menuSeparatorBefore(1));
+    try std.testing.expect(app.menuSeparatorBefore(2));
     app.dismissMenu();
 
     app_git.openCommitDialog(&app);
@@ -286,4 +287,29 @@ test "the commit window moves by its title bar and Close cancels" {
     const status = try folder.git(&.{ "status", "--porcelain" });
     defer mem.free(status);
     try std.testing.expectEqualStrings(" M a.txt\n", status);
+}
+
+test "View changes gives the editor the file and its committed text" {
+    var folder = try repository();
+    defer folder.deinit();
+    try folder.file("a.txt", "a changed\n");
+    var app = try testApp();
+    defer app.deinit();
+    var snap: worker_mod.Snapshot = undefined;
+    try gitView(&app, &snap, &folder, &.{"a.txt"});
+    defer app.worker.deinit();
+    defer app.snapshot = null;
+    app.items.items[0].selected = true;
+
+    // Row 1 of Git View's menu, as a click would run it.
+    app.openMenu(.file, 0, 0);
+    try std.testing.expectEqual(FileAction.view_changes, app.fileActions()[1]);
+    app.runMenu(1);
+    const compare = app.editor_compare orelse return error.NoCompare;
+    try std.testing.expectEqualStrings(app.items.items[0].path, app.editor_path.?);
+    try std.testing.expect(std.mem.startsWith(u8, compare.label, "main ("));
+    const old = try std.Io.Dir.cwd().readFileAlloc(io, compare.file, mem, .limited(1024));
+    defer mem.free(old);
+    try std.testing.expectEqualStrings("a\n", old);
+    // The window removes the copy if the editor never starts (`deinit`).
 }

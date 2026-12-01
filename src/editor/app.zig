@@ -137,6 +137,8 @@ pub const App = struct {
     io: std.Io,
     operation: ?*op.Operation = null,
     queue: std.ArrayList([:0]u8) = .empty,
+    /// What the current tab's compare pads rows with (`App.port`).
+    pad_context: @import("compare_view.zig").PadContext = undefined,
     /// Compares waiting for their file's tab to load (`openComparing`).
     pending_compares: std.ArrayList(@import("app_files.zig").PendingCompare) = .empty,
     close_tab: ?usize = null,

@@ -128,6 +128,14 @@
   committed version named `rediwm-files-compare-*`, which `openComparing`
   removes once read; any other file is only read. The compare waits in
   `pending_compares` until its file's tab loads.
-* Drawing the panes is not done yet (V2 of the plan in the project's Git View
-  notes); until then Files does not offer "View changes"
-  (`app_git.view_changes_ready`).
+* **Drawing** (`compare_view.zig`): `layout.zig` splits the text area into
+  `old_view` and `viewport` of one width (so unchanged lines wrap alike) under
+  a `compare_header`. `App.port` refreshes the diff and gives `Port` a `Pad`:
+  each segment's `Line.above`/`below` is part of its height, so scrolling,
+  clamping, hit tests and the scrollbar line the panes up with no other
+  change; anything that places text in a row adds `Line.above` (painting,
+  line numbers, the caret, `hitAt`). The old pane is drawn from the right
+  pane's visible rows: an unchanged row's own layout beside it, a hunk's old
+  lines from the hunk's top, a deletion's in the gap it opened. Gaps are
+  cached per hunk (`Compare.gaps`, by revision and layout epoch). Line glides
+  snap while comparing. Header: Previous, Next (wrapping), Close compare.

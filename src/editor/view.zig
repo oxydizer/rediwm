@@ -23,7 +23,16 @@ const reach_views = 3;
 pub const Line = struct {
     seg: lines.Segment,
     layout: *p.Layout,
+    /// The row's whole height: the text's, plus any padding.
     height: f64,
+    /// Padding above and below the text (a compare lining two panes up:
+    /// `Port.pad`); the text is drawn `above` into the row.
+    above: f64 = 0,
+    below: f64 = 0,
+
+    pub fn textHeight(l: Line) f64 {
+        return l.height - l.above - l.below;
+    }
 
     /// The text laid out, for translating Pango indices.
     pub fn textLen(l: Line) usize {
@@ -194,6 +203,17 @@ pub const Measure = struct {
 /// a drag in progress must not see its units change under it).
 pub const Extent = struct { content: f64, viewport: f64, offset: f64 };
 
+/// Space a row gets above and below its text.
+pub const Padding = struct { above: f64 = 0, below: f64 = 0 };
+
+/// Pads rows: a compare tab lines its two panes up this way
+/// (`compare_view.zig`). Everything that walks rows sees padded heights, so
+/// scrolling, hit tests and the scrollbar need nothing else.
+pub const Pad = struct {
+    context: *anyopaque,
+    padding: *const fn (context: *anyopaque, seg: lines.Segment) Padding,
+};
+
 /// The view of one document: where it is scrolled to and how tall it is.
 pub const Port = struct {
     doc: *Document,
@@ -202,18 +222,28 @@ pub const Port = struct {
     height: f64,
     /// Pixels of the top line scrolled out of view.
     dy: *f64,
+    pad: ?Pad = null,
 
     fn text(s: Port) []const u8 {
         return s.doc.text.items;
     }
+    fn padded(s: Port, line: ?Line) ?Line {
+        var l = line orelse return null;
+        const pad = s.pad orelse return l;
+        const extra = pad.padding(pad.context, l.seg);
+        l.above = extra.above;
+        l.below = extra.below;
+        l.height += extra.above + extra.below;
+        return l;
+    }
     fn lineAt(s: Port, pos: usize) ?Line {
-        return s.layouts.line(s.text(), s.doc.segmentAt(pos));
+        return s.padded(s.layouts.line(s.text(), s.doc.segmentAt(pos)));
     }
     fn nextLine(s: Port, l: Line) ?Line {
-        return s.layouts.line(s.text(), lines.after(s.text(), l.seg, lines.fold) orelse return null);
+        return s.padded(s.layouts.line(s.text(), lines.after(s.text(), l.seg, lines.fold) orelse return null));
     }
     fn prevLine(s: Port, l: Line) ?Line {
-        return s.layouts.line(s.text(), lines.before(s.text(), l.seg, lines.fold) orelse return null);
+        return s.padded(s.layouts.line(s.text(), lines.before(s.text(), l.seg, lines.fold) orelse return null));
     }
     /// The first visible line, snapping `doc.top` onto a segment start.
     fn topLine(s: Port) ?Line {
@@ -350,7 +380,8 @@ pub const Port = struct {
             top += cur.height;
             cur = next;
         }
-        const local = std.math.clamp(y - top, 0, cur.height - 0.01);
+        // Padding answers like the edge of the text it pads.
+        const local = std.math.clamp(y - top - cur.above, 0, @max(0, cur.textHeight() - 0.01));
         var idx: c_int = 0;
         var trailing: c_int = 0;
         _ = p.pango_layout_xy_to_index(cur.layout, @intFromFloat(std.math.clamp(x * 1024, -1e9, 1e9)), @intFromFloat(local * 1024), &idx, &trailing);

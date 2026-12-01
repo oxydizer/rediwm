@@ -304,8 +304,8 @@ is refused if HEAD has gone elsewhere, or while another Git holds
 and may not lead through a symlinked folder, a submodule or a nested
 repository. A commit sweeps `rediwm-files-commit-*` folders over an hour
 old. Common Git failures (a lock, permissions, another owner) are reworded
-(`Output.failure`). "View changes" (`app_git.viewChanges`, hidden until the editor draws
-compares: `view_changes_ready`) asks `git_ops.oldVersion` for the committed
+(`Output.failure`). "View changes" (`app_git.viewChanges`, one selected file) asks
+`git_ops.oldVersion` for the committed
 text (`cat-file blob`, no filters; binary and over 8 MiB refused), which
 writes it to a private `rediwm-files-compare-*` file under
 `$XDG_RUNTIME_DIR`, and opens the editor with `--compare` on it. The editor
