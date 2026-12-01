@@ -18,6 +18,8 @@ const thumbs_mod = @import("thumbs.zig");
 const reaper_mod = @import("reaper.zig");
 const folder_views_mod = @import("folder_views.zig");
 const search_scope_mod = @import("search_scope.zig");
+const search_engine_mod = @import("search_engine.zig");
+const app_search = @import("app_search.zig");
 const thumb_decode = @import("thumb_decode.zig");
 const volumes_mod = @import("volumes.zig");
 const player_link = @import("player_link.zig");
@@ -181,6 +183,18 @@ pub const App = struct {
     search_scope: ?*search_scope_mod.Store = null,
     /// Generation of the shared search preference last observed by this window.
     search_scope_seen: u64 = 0,
+    /// Process-owned recursive-search engine and this window's independent session.
+    search_engine: ?*search_engine_mod.Engine = null,
+    search_session_id: u64 = 0,
+    recursive_results: std.ArrayList(worker_mod.Item) = .empty,
+    recursive_query: ?[]u8 = null,
+    recursive_root: ?[]u8 = null,
+    recursive_generation: u64 = 0,
+    recursive_search_active: bool = false,
+    recursive_search_running: bool = false,
+    recursive_search_dirty: bool = false,
+    recursive_search_truncated: bool = false,
+    recursive_search_failed: bool = false,
     /// Drives and Git expand independently. Places is permanently expanded.
     sidebar_expanded: [app_model.sidebar_sections]bool = .{ true, false, false },
     /// Details shows a repository's Git View rather than its File View. Only
@@ -458,6 +472,7 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
+        app_search.deinit(self);
         // Leases give their staging back through the service link: first.
         if (self.archive_drag_export) |*drag_export| drag_export.deinit();
         self.archive_drag_export = null;
@@ -1133,6 +1148,11 @@ pub const App = struct {
     pub const terminalFinishClose = app_terminal.terminalFinishClose;
     pub const terminalExternal = app_terminal.terminalExternal;
     pub const renderTerminal = app_terminal.renderTerminal;
+
+    // app_search.zig
+    pub const syncRecursiveSearch = app_search.sync;
+    pub const acceptRecursiveSearchResult = app_search.acceptResult;
+    pub const finishRecursiveSearch = app_search.finish;
 
     // app_keyboard.zig
     pub const keyRepeats = app_keyboard.keyRepeats;

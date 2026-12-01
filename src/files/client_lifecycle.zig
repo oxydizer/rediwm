@@ -34,7 +34,10 @@ pub fn create(
     setup: Setup,
     launch: Launch,
     service: *io_service_mod.Service,
-) !*Client {
+ ) !*Client {
+    const search_session_id = try setup.search_engine.createSession();
+    errdefer setup.search_engine.closeSession(search_session_id);
+
     var io_handle = try service.registerWindow();
     errdefer io_handle.close();
 
@@ -63,6 +66,8 @@ pub fn create(
     self.ime = .{ .app = &self.app };
     self.app.reaper = setup.reaper;
     self.app.folder_views = setup.folder_views;
+    self.app.search_engine = setup.search_engine;
+    self.app.search_session_id = search_session_id;
     self.app.search_scope = setup.search_scope;
     self.app.search_scope_seen = setup.search_scope.generation;
     self.app.applyFolderView();

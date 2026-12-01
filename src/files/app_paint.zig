@@ -203,7 +203,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
             // A quick listing never shows this; see `scan_notice_delay_ms`.
             if (self.scan_notice_shown) {
                 setSource(cr, ui_theme.global.window_fg);
-                drawText(cr, tr("Scanning folder..."), @floatFromInt(self.sidebarWidth() + 24), @floatFromInt(self.viewTop() + 36), shell_ui.textSize(), false);
+                drawText(cr, if (self.recursive_search_active) tr("Searching subfolders…") else tr("Scanning folder..."), @floatFromInt(self.sidebarWidth() + 24), @floatFromInt(self.viewTop() + 36), shell_ui.textSize(), false);
             }
         } else if (self.items.items.len == 0) {
             setSource(cr, ui_theme.global.window_fg);

@@ -10,6 +10,7 @@ const io_service_mod = @import("io_service.zig");
 const io_coordinator_mod = @import("io_coordinator.zig");
 const io_endpoint = @import("io_endpoint.zig");
 const io_torrent_bridge = @import("io_torrent_bridge.zig");
+const search_engine_mod = @import("search_engine.zig");
 const key_repeat = @import("ui").key_repeat;
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
@@ -217,6 +218,8 @@ pub const Setup = struct {
     folder_views: *@import("folder_views.zig").Store,
     /// Process-wide search scope, shared by every Files window.
     search_scope: *@import("search_scope.zig").Store,
+    /// Process-owned recursive-search workers shared by every window.
+    search_engine: *search_engine_mod.Engine,
 };
 
 /// What one window opens with. Only the first window has more than a folder.
@@ -346,6 +349,11 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         .scope = if (search_preferences.search_recursive) .recursive else .current_folder,
     };
 
+    // One bounded worker pool serves every Files window. Window teardown only
+    // cancels its session; the process joins workers after all windows close.
+    var search_engine = try search_engine_mod.Engine.init(a);
+    defer search_engine.deinit();
+
     // One connection for every window: the compositor sees one client, which
     // is what lets a tab move from one of its windows to another.
     const display = try wl.Display.connect(null);
@@ -359,6 +367,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         .reaper = &reaper,
         .folder_views = &views,
         .search_scope = &search_scope,
+        .search_engine = &search_engine,
     };
 
     const windows = &open_windows;
@@ -495,7 +504,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
 
         // The last three slots are the I/O service's update wake, shared by every
         // window, the endpoint's open wake and the transfer helper.
-        var fds: [1 + max_windows * Client.poll_slots + 3]c.struct_pollfd = undefined;
+        var fds: [1 + max_windows * Client.poll_slots + 4]c.struct_pollfd = undefined;
         fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
         var timeout: c_int = -1;
         for (windows.items, 0..) |window, i| {
@@ -511,7 +520,9 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         fds[service_slot + 1] = .{ .fd = endpoint_fd, .events = c.POLLIN, .revents = 0 };
         // The transfer helper's snapshots, for the torrent bridge.
         fds[service_slot + 2] = .{ .fd = if (downloads) torrent_bridge.fd() else -1, .events = c.POLLIN, .revents = 0 };
-        const result = c.poll(&fds, @intCast(service_slot + 3), timeout);
+        const search_slot = service_slot + 3;
+        fds[search_slot] = .{ .fd = search_engine.wakeFd(), .events = c.POLLIN, .revents = 0 };
+        const result = c.poll(&fds, @intCast(service_slot + 4), timeout);
         if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
             if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
         } else {
@@ -523,6 +534,19 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         if (fds[service_slot].revents & c.POLLIN != 0) {
             _ = service.drainUpdateWake();
             for (windows.items) |window| window.app.serviceUpdated();
+        }
+        if (fds[search_slot].revents & c.POLLIN != 0) {
+            _ = search_engine.drainWake();
+            _ = search_engine.drainResults(
+                search_engine_mod.max_results_per_drain,
+                @ptrCast(windows),
+                dispatchSearchResult,
+            );
+            for (windows.items) |window| {
+                if (window.app.recursive_search_active and
+                    search_engine.sessionIsIdle(window.app.search_session_id))
+                    window.app.finishRecursiveSearch();
+            }
         }
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
         // After dispatch: a release read by this poll ends the repeat first.
@@ -540,6 +564,18 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         defer a.free(bytes);
         try std.Io.File.stdout().writeStreamingAll(init.io, bytes);
     }
+}
+
+/// Routes a search completion to its live window. Workers never retain App pointers.
+fn dispatchSearchResult(raw: ?*anyopaque, result: @import("search_worker.zig").Result) void {
+    const windows: *std.ArrayList(*Client) = @ptrCast(@alignCast(raw.?));
+    for (windows.items) |window| {
+        if (window.app.search_session_id != result.lease.id) continue;
+        window.app.acceptRecursiveSearchResult(result);
+        return;
+    }
+    var discarded = result;
+    discarded.deinit();
 }
 
 /// The open window that submitted `job`, if the job is still live.

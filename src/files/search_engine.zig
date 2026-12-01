@@ -22,6 +22,7 @@ pub const Engine = struct {
     scheduler: scheduler_mod.Scheduler,
     pool: worker.Pool,
     leases: std.AutoHashMapUnmanaged(u64, sessions.SessionLease) = .empty,
+    session_inflight: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     pending_directory: ?scheduler_mod.Directory = null,
     pending_continuation: ?worker.Task = null,
     inflight: usize = 0,
@@ -66,13 +67,19 @@ pub const Engine = struct {
             entry.value_ptr.release();
         }
         self.leases.deinit(self.allocator);
+        self.session_inflight.deinit(self.allocator);
         self.sessions.deinit();
         self.* = undefined;
     }
 
     /// Registers a Files window. IDs are never reused during this process.
     pub fn createSession(self: *Engine) !u64 {
-        return self.sessions.createSession();
+        const id = try self.sessions.createSession();
+        self.session_inflight.put(self.allocator, id, 0) catch |err| {
+            self.sessions.closeSession(id);
+            return err;
+        };
+        return id;
     }
 
     /// Starts a new generation and queues its root directory.
@@ -136,6 +143,7 @@ pub const Engine = struct {
     pub fn closeSession(self: *Engine, session_id: u64) void {
         self.cancel(session_id);
         self.sessions.closeSession(session_id);
+        _ = self.session_inflight.fetchRemove(session_id);
     }
 
     /// Dispatches queued directories while bounded worker capacity remains.
@@ -155,6 +163,7 @@ pub const Engine = struct {
                 if (!self.pool.trySubmit(task)) return;
                 self.pending_continuation = null;
                 self.inflight += 1;
+                self.markSubmitted(task.lease.id);
                 continue;
             }
 
@@ -191,6 +200,7 @@ pub const Engine = struct {
             }
 
             self.inflight += 1;
+            self.markSubmitted(task.lease.id);
         }
     }
 
@@ -210,6 +220,10 @@ pub const Engine = struct {
         while (processed < limit) {
             var result = self.pool.tryPopResult() orelse break;
             self.inflight -= 1;
+            if (self.session_inflight.getPtr(result.lease.id)) |count| {
+                std.debug.assert(count.* > 0);
+                count.* -= 1;
+            }
             processed += 1;
 
             if (!self.sessions.accepts(result.lease)) {
@@ -232,11 +246,16 @@ pub const Engine = struct {
 
             // Continue the current directory using its already-open cursor.
             // The just-collected completion has released a pool capacity slot.
-            if (result.takeContinuation()) |continuation| {
-                if (self.pool.trySubmit(continuation)) {
+            const continuation = result.takeContinuation() catch blk: {
+                result.truncated = true;
+                break :blk null;
+            };
+            if (continuation) |task| {
+                if (self.pool.trySubmit(task)) {
                     self.inflight += 1;
+                    self.markSubmitted(task.lease.id);
                 } else {
-                    self.pending_continuation = continuation;
+                    self.pending_continuation = task;
                 }
             }
 
@@ -268,6 +287,17 @@ pub const Engine = struct {
 
     pub fn grow(self: *Engine, stuck_after_ms: i64) usize {
         return self.pool.grow(stuck_after_ms);
+    }
+
+    pub fn sessionIsIdle(self: *const Engine, session_id: u64) bool {
+        return (self.session_inflight.get(session_id) orelse 0) == 0 and
+            self.scheduler.sessionQueuedCount(session_id) == 0 and
+            (self.pending_directory == null or self.pending_directory.?.session_id != session_id) and
+            (self.pending_continuation == null or self.pending_continuation.?.lease.id != session_id);
+    }
+
+    fn markSubmitted(self: *Engine, session_id: u64) void {
+        if (self.session_inflight.getPtr(session_id)) |count| count.* += 1;
     }
 };
 

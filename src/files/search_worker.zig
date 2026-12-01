@@ -60,16 +60,18 @@ pub const Result = struct {
 
     /// Moves the unfinished directory to another task. The caller must
     /// submit the returned task or deinit it if submission is rejected.
-    pub fn takeContinuation(self: *Result) ?Task {
+    pub fn takeContinuation(self: *Result) !?Task {
         const cursor = self.cursor orelse return null;
+        const directory_path = self.directory_path orelse return error.MissingDirectoryPath;
+        const path = try std.heap.c_allocator.dupeSentinel(u8, directory_path, 0);
         self.cursor = null;
 
         const task: Task = .{
             .lease = self.lease,
-            .path = self.directory_path,
+            .path_allocator = std.heap.c_allocator,
+            .path = path,
             .cursor = cursor,
         };
-        self.directory_path = null;
         self.owns_lease = false;
         return task;
     }
