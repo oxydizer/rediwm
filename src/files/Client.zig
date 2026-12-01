@@ -7,6 +7,7 @@ const ClientCursor = @import("ui").client_cursor;
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
+const ext = @import("wayland").client.ext;
 const c = @import("c.zig").api;
 const app_mod = @import("app.zig");
 const key_repeat_mod = @import("ui").key_repeat;
@@ -77,6 +78,10 @@ offers: std.ArrayList(*Offer) = .empty,
 input_serial: u32 = 0,
 wm_base: ?*xdg.WmBase = null,
 activation: ?*xdg.ActivationV1 = null,
+background_effect_manager: ?*ext.BackgroundEffectManagerV1 = null,
+background_effect: ?*ext.BackgroundEffectSurfaceV1 = null,
+background_effect_rect: ?struct { x: i32, y: i32, w: i32, h: i32 } = null,
+background_effect_rect_known: bool = false,
 preview_token: [4096:0]u8 = @splat(0),
 preview_token_len: usize = 0,
 editor_token_pending: bool = false,
@@ -141,6 +146,8 @@ worker: *@import("worker.zig").Worker = undefined,
 io_handle: @import("io_service.zig").Handle = undefined,
 app: app_mod.App,
 
+fn backgroundEffectManagerEvent(_: *ext.BackgroundEffectManagerV1, _: ext.BackgroundEffectManagerV1.Event, _: *Client) void {}
+
 pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Client) void {
     switch (event) {
         .global => |g| {
@@ -173,6 +180,9 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
                 self.data_manager = registry.bind(g.name, wl.DataDeviceManager, @min(g.version, 3)) catch null;
             } else if (std.mem.eql(u8, iface, "zwp_primary_selection_device_manager_v1") and self.app.chooser == null) {
                 self.primary.bind(registry, g.name, g.version);
+            } else if (std.mem.eql(u8, iface, "ext_background_effect_manager_v1")) {
+                self.background_effect_manager = registry.bind(g.name, ext.BackgroundEffectManagerV1, 1) catch null;
+                if (self.background_effect_manager) |manager| manager.setListener(*Client, backgroundEffectManagerEvent, self);
             } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
                 self.activation = registry.bind(g.name, xdg.ActivationV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
