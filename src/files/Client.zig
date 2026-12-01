@@ -31,6 +31,7 @@ pub const BlurRect = struct { x: i32, y: i32, w: i32, h: i32 };
 
 display: *wl.Display,
 compositor: ?*wl.Compositor = null,
+subcompositor: ?*wl.Subcompositor = null,
 shm: ?*wl.Shm = null,
 outputs: std.ArrayList(*OutputInfo) = .empty,
 entered_outputs: std.ArrayList(*OutputInfo) = .empty,
@@ -81,9 +82,11 @@ input_serial: u32 = 0,
 wm_base: ?*xdg.WmBase = null,
 activation: ?*xdg.ActivationV1 = null,
 background_effect_manager: ?*ext.BackgroundEffectManagerV1 = null,
-background_effect: ?*ext.BackgroundEffectSurfaceV1 = null,
-background_effect_rect: ?BlurRect = null,
-background_effect_rect_known: bool = false,
+tooltip_effect: ?*ext.BackgroundEffectSurfaceV1 = null,
+tooltip_surface: ?*wl.Surface = null,
+tooltip_subsurface: ?*wl.Subsurface = null,
+tooltip_buffer: ?*Buffer = null,
+tooltip_retired: std.ArrayList(*Buffer) = .empty,
 preview_token: [4096:0]u8 = @splat(0),
 preview_token_len: usize = 0,
 editor_token_pending: bool = false,
@@ -148,8 +151,6 @@ worker: *@import("worker.zig").Worker = undefined,
 io_handle: @import("io_service.zig").Handle = undefined,
 app: app_mod.App,
 
-fn backgroundEffectManagerEvent(_: *ext.BackgroundEffectManagerV1, _: ext.BackgroundEffectManagerV1.Event, _: *Client) void {}
-
 pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Client) void {
     switch (event) {
         .global => |g| {
@@ -159,6 +160,8 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
             if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(g.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
             if (std.mem.eql(u8, iface, "wl_compositor")) {
                 self.compositor = registry.bind(g.name, wl.Compositor, @min(g.version, 5)) catch null;
+            } else if (std.mem.eql(u8, iface, "wl_subcompositor")) {
+                self.subcompositor = registry.bind(g.name, wl.Subcompositor, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_shm")) {
                 self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_output")) {
