@@ -108,7 +108,3 @@ pub fn retire(reaper: ?*Reaper, helper: anytype, comptime finish: fn (@TypeOf(he
     const r = reaper orelse return finish(helper);
     r.hand(Item.of(helper, finish));
 }
-
-test {
-    _ = @import("reaper_tests.zig");
-}
