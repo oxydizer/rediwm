@@ -246,6 +246,12 @@ pub fn sync(self: *App) void {
     }
     self.syncFolderSizes();
     self.syncFolderView();
+    if (self.search_scope) |store| {
+        if (store.generation != self.search_scope_seen) {
+            self.search_scope_seen = store.generation;
+            self.invalidate();
+        }
+    }
     if (self.dialog) |*dlg| if (dlg.trash_properties) |*props| if (props.poll()) self.invalidate();
     _ = c.pthread_mutex_lock(&self.worker.mutex);
     const animation_settings = self.worker.animation_settings;

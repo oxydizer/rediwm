@@ -49,6 +49,14 @@ pub fn openDetailsMenu(self: *App) void {
     self.invalidate();
 }
 
+/// Opens the scope menu from the Search split button.
+pub fn openSearchScopeMenu(self: *App) void {
+    const r = header.rect(self.w, .search);
+    self.focus = .file_view;
+    self.openMenu(.search_scope, r.x, r.y + r.h + 4);
+    self.invalidate();
+}
+
 const sort_options = [_]Sort{
     .name,
     .name_desc,
@@ -484,6 +492,7 @@ pub fn menuLabels(self: *App) []const []const u8 {
             };
             return self.new_menu_labels[0..actions.len];
         },
+        .search_scope => &.{ i18n.msg("This folder only"), i18n.msg("All subfolders") },
         .sort => &.{ i18n.msg("Name: A to Z"), i18n.msg("Name: Z to A"), i18n.msg("Largest first"), i18n.msg("Smallest first"), i18n.msg("Newest first"), i18n.msg("Oldest first"), i18n.msg("Type: A to Z"), i18n.msg("Type: Z to A"), i18n.msg("Reset Folder View") },
         .filter => if (self.repository() != null)
             &.{ i18n.msg("Folders only"), i18n.msg("Show hidden files"), i18n.msg("Show changed files"), i18n.msg("Show full paths") }
@@ -666,6 +675,16 @@ pub fn runMenu(self: *App, row: usize) void {
             .git_view => self.setGitView(true),
             .init_repository => {},
         },
+        .search_scope => {
+            if (self.search_scope) |store| {
+                if (row == 0) {
+                    store.set(.current_folder);
+                } else if (row == 1) {
+                    store.set(.recursive);
+                }
+                self.search_scope_seen = store.generation;
+            }
+        },
         .sort => {
             if (row >= sort_options.len) {
                 self.resetFolderView();
@@ -755,6 +774,9 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
                 .git_view => self.repository() != null,
                 .init_repository => false,
             }) or
+            (self.menu == .search_scope and self.search_scope != null and
+                ((i == 0 and self.search_scope.?.get() == .current_folder) or
+                    (i == 1 and self.search_scope.?.get() == .recursive))) or
             (self.menu == .filter and ((i == 0 and self.folders_only) or (i == 1 and self.show_hidden) or (i == 2 and self.changed_only) or (i == 3 and self.full_paths)));
         context_menu.row(cr, .{ .x = row.x, .y = row.y, .w = row.w, .h = row.h }, .{
             .label = label,

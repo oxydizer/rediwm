@@ -215,6 +215,8 @@ pub const Setup = struct {
     reaper: *@import("reaper.zig").Reaper,
     /// Each folder's remembered view (`folder_views.zig`).
     folder_views: *@import("folder_views.zig").Store,
+    /// Process-wide search scope, shared by every Files window.
+    search_scope: *@import("search_scope.zig").Store,
 };
 
 /// What one window opens with. Only the first window has more than a folder.
@@ -332,12 +334,29 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     try views.start(init.io, views_path);
     defer views.deinit();
 
+    // Search scope is one process-wide preference, persisted independently
+    // from per-folder views and the legacy Files view-preferences file.
+    const search_scope_mod = @import("search_scope.zig");
+    var search_scope: search_scope_mod.Store = undefined;
+    const search_scope_path = search_scope_mod.statePath(a, init.minimal.environ) catch null;
+    defer if (search_scope_path) |p| a.free(p);
+    try search_scope.start(init.io, search_scope_path);
+    defer search_scope.deinit();
+
     // One connection for every window: the compositor sees one client, which
     // is what lets a tab move from one of its windows to another.
     const display = try wl.Display.connect(null);
     defer display.disconnect();
 
-    const setup: Setup = .{ .io = init.io, .environ = init.minimal.environ, .home_dir = home_dir, .force_csd = force_csd, .reaper = &reaper, .folder_views = &views };
+    const setup: Setup = .{
+        .io = init.io,
+        .environ = init.minimal.environ,
+        .home_dir = home_dir,
+        .force_csd = force_csd,
+        .reaper = &reaper,
+        .folder_views = &views,
+        .search_scope = &search_scope,
+    };
 
     const windows = &open_windows;
     defer {

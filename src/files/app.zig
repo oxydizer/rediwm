@@ -17,6 +17,7 @@ const dirsize = @import("dirsize.zig");
 const thumbs_mod = @import("thumbs.zig");
 const reaper_mod = @import("reaper.zig");
 const folder_views_mod = @import("folder_views.zig");
+const search_scope_mod = @import("search_scope.zig");
 const thumb_decode = @import("thumb_decode.zig");
 const volumes_mod = @import("volumes.zig");
 const player_link = @import("player_link.zig");
@@ -176,6 +177,10 @@ pub const App = struct {
     folder_views: ?*folder_views_mod.Store = null,
     /// The store's generation this window last showed.
     folder_views_seen: u64 = 0,
+    /// Process-wide search preference; null only in isolated App tests.
+    search_scope: ?*search_scope_mod.Store = null,
+    /// Generation of the shared search preference last observed by this window.
+    search_scope_seen: u64 = 0,
     /// Drives and Git expand independently. Places is permanently expanded.
     sidebar_expanded: [app_model.sidebar_sections]bool = .{ true, false, false },
     /// Details shows a repository's Git View rather than its File View. Only
@@ -1035,7 +1040,6 @@ pub const App = struct {
     pub const renderGitSidebar = app_git_sidebar.renderGitSidebar;
     pub const renderGitStatus = app_git_sidebar.renderGitStatus;
 
-
     pub const GitBranchRow = struct { name: []const u8, current: bool };
 
     // app_sidebar_paint.zig
@@ -1144,6 +1148,7 @@ pub const App = struct {
     // app_menu.zig
     pub const runHeader = app_menu.runHeader;
     pub const openDetailsMenu = app_menu.openDetailsMenu;
+    pub const openSearchScopeMenu = app_menu.openSearchScopeMenu;
     pub const menuRowHeight = app_menu.menuRowHeight;
     pub const isContextMenu = app_menu.isContextMenu;
     pub const menuWidth = app_menu.menuWidth;

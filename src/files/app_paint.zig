@@ -83,6 +83,7 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
                     .{ .leading_icon = .view_list, .trailing_icon = .chevron_down, .label = "" }
                 else
                     .{ .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
+                .search => .{ .leading_icon = .search, .trailing_icon = .chevron_down, .label = "" },
                 .grid => .{ .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
                 else => .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
             };
@@ -91,7 +92,7 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
                 opts.font_size = 12;
                 opts.icon_gap = 6;
                 opts.alignment = .left;
-                opts.horizontal_padding = if (action == .list) 8 else 10;
+                opts.horizontal_padding = if (action == .list) 8 else if (action == .search) 4 else 10;
             }
             const proximity = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
             const reach = ui_theme.global.border_glow_reach;

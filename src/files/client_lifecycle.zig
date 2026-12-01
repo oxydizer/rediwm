@@ -63,6 +63,8 @@ pub fn create(
     self.ime = .{ .app = &self.app };
     self.app.reaper = setup.reaper;
     self.app.folder_views = setup.folder_views;
+    self.app.search_scope = setup.search_scope;
+    self.app.search_scope_seen = setup.search_scope.generation;
     self.app.applyFolderView();
     self.app.service.handle = io_handle;
     self.app.refreshPins();
