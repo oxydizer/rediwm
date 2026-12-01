@@ -31,11 +31,13 @@ const Paths = struct {
     destination: []const u8,
     merge_existing_directory: bool,
     deferred_sync: bool,
+    source_mode: ?u32,
 };
 
-/// The input's last byte: bit 0 merge, bit 1 deferred sync.
+/// Input flags: bit 0 merge, bit 1 deferred sync, bit 2 source mode present.
 const flag_merge: u8 = 1;
 const flag_deferred_sync: u8 = 2;
+const flag_source_mode: u8 = 4;
 
 /// Build immutable operation input.
 pub fn makeInput(
@@ -43,6 +45,7 @@ pub fn makeInput(
     source_path: []const u8,
     destination_path: []const u8,
     merge_existing_directory: bool,
+    source_mode: ?u32,
 ) !executor.OwnedPayload {
     if (source_path.len == 0 or destination_path.len == 0) return error.InvalidPath;
     if (std.mem.indexOfScalar(u8, source_path, 0) != null or
@@ -51,18 +54,28 @@ pub fn makeInput(
         return error.InvalidPath;
     }
     if (destination_path[0] != '/') return error.InvalidPath;
+    if (source_mode) |mode| {
+        if (mode > 0o777) return error.InvalidMode;
+    }
 
     const bytes = try allocator.alloc(
         u8,
-        source_path.len + 1 + destination_path.len + 2,
+        source_path.len + 1 + destination_path.len + 6,
     );
     errdefer allocator.free(bytes);
     @memcpy(bytes[0..source_path.len], source_path);
     bytes[source_path.len] = 0;
     const destination_start = source_path.len + 1;
     @memcpy(bytes[destination_start..][0..destination_path.len], destination_path);
-    bytes[bytes.len - 2] = 0;
-    bytes[bytes.len - 1] = if (merge_existing_directory) flag_merge else 0;
+    bytes[bytes.len - 6] = 0;
+    const mode = source_mode orelse 0;
+    for (0..4) |index| {
+        bytes[bytes.len - 5 + index] =
+            @truncate(mode >> @as(u5, @intCast(index * 8)));
+    }
+    bytes[bytes.len - 1] =
+        (if (merge_existing_directory) flag_merge else 0) |
+        (if (source_mode != null) flag_source_mode else 0);
     return .{ .allocator = allocator, .bytes = bytes };
 }
 
@@ -73,8 +86,15 @@ pub fn makeDeferredInput(
     source_path: []const u8,
     destination_path: []const u8,
     merge_existing_directory: bool,
+    source_mode: ?u32,
 ) !executor.OwnedPayload {
-    const input = try makeInput(allocator, source_path, destination_path, merge_existing_directory);
+    const input = try makeInput(
+        allocator,
+        source_path,
+        destination_path,
+        merge_existing_directory,
+        source_mode,
+    );
     input.bytes.?[input.bytes.?.len - 1] |= flag_deferred_sync;
     return input;
 }
@@ -82,22 +102,34 @@ pub fn makeDeferredInput(
 fn parsePaths(input: *const executor.OwnedPayload) !Paths {
     const bytes = input.slice();
     const separator = std.mem.indexOfScalar(u8, bytes, 0) orelse return error.InvalidInput;
-    if (separator == 0 or bytes.len < separator + 4 or
-        bytes[bytes.len - 2] != 0 or bytes[bytes.len - 1] > flag_merge | flag_deferred_sync)
+    if (separator == 0 or bytes.len < separator + 8 or
+        bytes[bytes.len - 6] != 0 or
+        bytes[bytes.len - 1] & ~(flag_merge | flag_deferred_sync | flag_source_mode) != 0)
     {
         return error.InvalidInput;
     }
-    const destination = bytes[separator + 1 .. bytes.len - 2];
+    const destination = bytes[separator + 1 .. bytes.len - 6];
     if (destination.len == 0 or destination[0] != '/' or
         std.mem.indexOfScalar(u8, destination, 0) != null)
     {
         return error.InvalidInput;
     }
+    var source_mode: u32 = 0;
+    for (0..4) |index| {
+        source_mode |= @as(u32, bytes[bytes.len - 5 + index]) <<
+            @as(u5, @intCast(index * 8));
+    }
+    const has_source_mode = bytes[bytes.len - 1] & flag_source_mode != 0;
+    if ((has_source_mode and source_mode > 0o777) or
+        (!has_source_mode and source_mode != 0))
+        return error.InvalidInput;
+
     return .{
         .source = @ptrCast(bytes.ptr),
         .destination = destination,
         .merge_existing_directory = bytes[bytes.len - 1] & flag_merge != 0,
         .deferred_sync = bytes[bytes.len - 1] & flag_deferred_sync != 0,
+        .source_mode = if (has_source_mode) source_mode else null,
     };
 }
 
@@ -246,15 +278,17 @@ pub fn execute(
         c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW,
     );
     if (source_fd < 0) return completion(item, .failed, null);
-    var source_stat: c.struct_stat = undefined;
-    if (c.fstat(source_fd, &source_stat) != 0 or
-        (source_stat.st_mode & c.S_IFMT) != c.S_IFDIR)
-    {
-        _ = c.close(source_fd);
-        return completion(item, .failed, null);
-    }
-    const source_mode: u32 = @intCast(source_stat.st_mode & 0o777);
-    _ = c.close(source_fd);
+    defer _ = c.close(source_fd);
+
+    // Discovery metadata is authoritative when available. The opened
+    // descriptor still validates that the source is a real directory.
+    const source_mode = operation_paths.source_mode orelse blk: {
+        var source_stat: c.struct_stat = undefined;
+        if (c.fstat(source_fd, &source_stat) != 0 or
+            (source_stat.st_mode & c.S_IFMT) != c.S_IFDIR)
+            return completion(item, .failed, null);
+        break :blk @as(u32, @intCast(source_stat.st_mode & 0o777));
+    };
 
     // Anchor creation and stale-result cleanup to the opened parent.
     const parent_fd = c.open(

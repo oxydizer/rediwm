@@ -486,12 +486,17 @@ fn prepare(
             );
             defer context.allocator.free(source);
             const defers_sync = context.manager.jobDefersSync(token.job_id);
+            const source_mode: ?u32 = if (entry.metadata.mode != 0)
+                entry.metadata.mode & 0o777
+            else
+                null;
             break :blk if (details.kind == .create_directory)
                 try (if (defers_sync) &io_directory.makeDeferredInput else &io_directory.makeInput)(
                     context.allocator,
                     source,
                     destination,
                     details.merge_existing_directory,
+                    source_mode,
                 )
             else if (details.replace_existing_file)
                 try io_copy.makeReplacementInput(
