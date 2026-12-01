@@ -89,14 +89,17 @@ test "a repository's listing comes first, with a provisional Git result, and the
     try std.testing.expect(result.missing[0].name_key != null);
 
     // A rescan of the same folder carries no Git result: the window keeps
-    // the one it has until the next scan answers.
+    // the one it has until the next scan answers. (A scan from before the
+    // change may still land first.)
     try repo.sh("echo c > new.txt");
     const rescan = try waitSnapshot(w);
     defer rescan.destroy();
     try std.testing.expect(rescan.git == null);
-    const again = try waitGit(w);
-    defer again.destroy();
-    try std.testing.expectEqual(git.Status.untracked, again.repository.?.status("new.txt"));
+    for (0..10) |_| {
+        const again = try waitGit(w);
+        defer again.destroy();
+        if (again.repository.?.status("new.txt") == .untracked) break;
+    } else return error.NewFileNotSeen;
 }
 
 test "an ordinary folder gets its Git answer with the listing, and no scan" {
@@ -132,7 +135,68 @@ test "a cancelled or late scan is never taken for a folder outside Git" {
     try std.testing.expectError(error.Cancelled, git.detectWithin(arena.allocator(), io, std.testing.environ, repo.path(), &.{ .context = &context, .cancelled = always }));
     // Out of time: `unavailable`, so nothing offers to create a repository.
     const late = try git.detectWithin(arena.allocator(), io, std.testing.environ, repo.path(), &.{ .deadline_ms = git.nowMs() - 1 });
-    try std.testing.expect(late == .unavailable);
+    try std.testing.expectEqual(git.Found{ .unavailable = .slow }, late);
+}
+
+test "an unavailable repository says why" {
+    if (!@import("install_paths").git_integration) return error.SkipZigTest;
+    var repo = try Repo.make();
+    defer repo.deinit();
+    var arena = std.heap.ArenaAllocator.init(mem);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // Owned by someone else: Git itself refuses it. Needs root to set up.
+    const z = try a.dupeSentinel(u8, repo.path(), 0);
+    if (c.chown(z, 65534, 65534) == 0) {
+        try std.testing.expectEqual(git.Found{ .unavailable = .ownership }, git.detect(a, io, std.testing.environ, repo.path()));
+        _ = c.chown(z, c.getuid(), c.getgid());
+    }
+
+    // Its own configuration names a program.
+    try repo.sh("git config filter.x.clean cat");
+    try std.testing.expectEqual(git.Found{ .unavailable = .untrusted }, git.detect(a, io, std.testing.environ, repo.path()));
+}
+
+test "an unavailable repository's card names it and the reason, and offers nothing else" {
+    var app = try testApp();
+    defer app.deinit();
+    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = app.history.current, .items = &.{} };
+    app.snapshot = &snap;
+    defer app.snapshot = null;
+    var result: worker_mod.GitResult = .{ .arena = undefined, .request_id = 1, .dir = app.history.current, .state = .unavailable, .unavailable = .untrusted, .root = "/repo" };
+    app.git_result = &result;
+    defer app.git_result = null;
+    app.list_view = true;
+    app.git_view = true;
+
+    const sidebar = @import("app_git_sidebar.zig");
+    try std.testing.expect(sidebar.gitCardShown(&app));
+    try std.testing.expect(app.foundRepository() == null);
+    try std.testing.expect(app.repository() == null);
+    try std.testing.expectEqual(@as(usize, 2), app.gitRowCount());
+    try std.testing.expectEqual(sidebar.GitRow.reason, sidebar.gitRowKind(&app, 1));
+    // Clicking the reason explains it in the status bar.
+    app.openGitRow(1);
+    try std.testing.expectEqualStrings(git.Unavailable.untrusted.explanation(), app.status_notice.?);
+    // No New Branch, and no offer to create a repository inside it.
+    app.openMenu(.new, 0, 0);
+    for (app.menuLabels()) |label| try std.testing.expect(!std.mem.eql(u8, label, "New Branch…"));
+    app.dismissMenu();
+    try std.testing.expectEqual(.unavailable, app.gitState());
+}
+
+test "a provisional repository has its row and no blank branch" {
+    var app = try testApp();
+    defer app.deinit();
+    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = app.history.current, .items = &.{} };
+    app.snapshot = &snap;
+    defer app.snapshot = null;
+    var result: worker_mod.GitResult = .{ .arena = undefined, .request_id = 1, .dir = app.history.current, .state = .loading, .repository = .{ .root = "/repo", .directory = "/repo/sub" } };
+    app.git_result = &result;
+    defer app.git_result = null;
+    try std.testing.expectEqual(@as(usize, 1), app.gitRowCount());
+    try std.testing.expectEqual(.repository, app.gitState());
 }
 
 test "the window merges a Git result for the folder on screen and drops others" {
@@ -191,4 +255,25 @@ test "the window merges a Git result for the folder on screen and drops others" 
     next.* = .{ .arena = std.heap.ArenaAllocator.init(std.heap.c_allocator), .request_id = app.active_request_id, .dir = "/other", .items = &.{} };
     app_listing.applySnapshot(&app, next);
     try std.testing.expect(app.git_result == null);
+}
+
+test "untracked line counts stop at their budget, statuses do not" {
+    if (!@import("install_paths").git_integration) return error.SkipZigTest;
+    var repo = try Repo.make();
+    defer repo.deinit();
+    const extra = git.untracked_budget.files + 5;
+    var script_buf: [128]u8 = undefined;
+    try repo.sh(try std.fmt.bufPrint(&script_buf, "mkdir many && i=0; while [ $i -lt {d} ]; do echo x > many/$i; i=$((i+1)); done", .{extra}));
+    var arena = std.heap.ArenaAllocator.init(mem);
+    defer arena.deinit();
+    const found = git.detect(arena.allocator(), io, std.testing.environ, repo.path());
+    var untracked: usize = 0;
+    var counted: usize = 0;
+    for (found.repository.changes) |change| {
+        if (change.status != .untracked) continue;
+        untracked += 1;
+        if (change.lines != null) counted += 1;
+    }
+    try std.testing.expectEqual(extra, untracked);
+    try std.testing.expectEqual(git.untracked_budget.files, counted);
 }

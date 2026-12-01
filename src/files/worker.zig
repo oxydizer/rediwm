@@ -65,6 +65,10 @@ pub const GitResult = struct {
     state: GitState = .none,
     /// Null for `none` and `unavailable`.
     repository: ?git.Repository = null,
+    /// For `unavailable`: why, and where the repository starts (found by
+    /// its `.git`), so the Git card can name it and say what to do.
+    unavailable: ?git.Unavailable = null,
+    root: []const u8 = "",
     /// The folder may be written and is on a local disk, not a network or
     /// FUSE mount. Only such folders are offered "Initialize Git repository".
     writable_local: bool = false,
@@ -689,6 +693,12 @@ pub const Worker = struct {
         git_dir.* = self.allocator.dupe(u8, cur_dir) catch null;
         _ = c.pthread_mutex_lock(&self.mutex);
         const old = self.pending_snapshot;
+        // A rescan that replaces a listing the window has not taken keeps
+        // that listing's Git result: it is the window's first for the folder.
+        if (old) |o| if (snap.git == null and o.git != null and std.mem.eql(u8, o.dir, snap.dir)) {
+            snap.git = o.git;
+            o.git = null;
+        };
         self.pending_snapshot = snap;
         _ = c.pthread_mutex_unlock(&self.mutex);
         notify(self.wake_main);

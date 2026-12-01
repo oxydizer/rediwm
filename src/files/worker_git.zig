@@ -146,7 +146,13 @@ fn scan(w: *Worker, job: *const Job) void {
             result.state = .none;
             result.writable_local = worker_scan.writableLocal(mem, job.dir);
         },
-        .unavailable => result.state = .unavailable,
+        .unavailable => |why| {
+            result.state = .unavailable;
+            result.unavailable = why;
+            if (canonicalPath(mem, job.dir)) |canonical| {
+                result.root = (git.markerRoot(mem, canonical) catch null) orelse canonical;
+            }
+        },
         .repository => |repo| {
             result.state = .repository;
             result.repository = repo;
