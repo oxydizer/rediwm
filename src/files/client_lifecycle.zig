@@ -101,8 +101,17 @@ pub fn create(
 
     self.surface = try self.compositor.?.createSurface();
     self.surface.setListener(*Client, Client.surfaceEvent, self);
-    if (self.background_effect_manager) |manager| {
-        self.background_effect = manager.getBackgroundEffect(self.surface) catch null;
+    if (self.subcompositor) |subcompositor| {
+        const tooltip_surface = try self.compositor.?.createSurface();
+        errdefer tooltip_surface.destroy();
+        const subsurface = try subcompositor.getSubsurface(tooltip_surface, self.surface);
+        errdefer subsurface.destroy();
+        subsurface.setSync();
+        self.tooltip_surface = tooltip_surface;
+        self.tooltip_subsurface = subsurface;
+        if (self.background_effect_manager) |manager| {
+            self.tooltip_effect = manager.getBackgroundEffect(tooltip_surface) catch null;
+        }
     }
     // The seat names the surface in its enter and leave events, and only this
     // window's own count.
@@ -257,8 +266,16 @@ pub fn destroy(self: *Client) void {
     self.seat = null;
     if (self.activation) |activation| activation.destroy();
     self.activation = null;
-    if (self.background_effect) |effect| effect.destroy();
-    self.background_effect = null;
+    if (self.tooltip_effect) |effect| effect.destroy();
+    self.tooltip_effect = null;
+    if (self.tooltip_subsurface) |subsurface| subsurface.destroy();
+    self.tooltip_subsurface = null;
+    if (self.tooltip_surface) |surface| surface.destroy();
+    self.tooltip_surface = null;
+    if (self.tooltip_buffer) |buffer| buffer.destroy();
+    self.tooltip_buffer = null;
+    for (self.tooltip_retired.items) |buffer| buffer.destroy();
+    self.tooltip_retired.deinit(a);
 
     for (self.offers.items) |o| {
         o.proxy.destroy();
@@ -293,6 +310,8 @@ pub fn destroy(self: *Client) void {
     self.cursor_shape.deinit();
     self.cursor_surface.destroy();
     self.surface.destroy();
+    if (self.subcompositor) |subcompositor| subcompositor.destroy();
+    self.subcompositor = null;
     if (self.background_effect_manager) |manager| manager.destroy();
     self.background_effect_manager = null;
     if (self.registry) |registry| registry.destroy();
