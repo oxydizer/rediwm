@@ -400,10 +400,35 @@ pub fn finishCleanupResult(
     };
 
     if (!std.mem.eql(u8, record.path, path)) {
-        std.log.err(
-            "Files cleanup path mismatch for resource {d}",
-            .{handle.id},
+        // The retained path is authoritative. A mismatched worker result
+        // must not strand the cleanup lease or replace the path we retry.
+        ledger.transfer(
+            handle,
+            .operation_worker,
+            .coordinator,
+        ) catch |transfer_err| {
+            std.log.err(
+                "Files cleanup ownership recovery after path mismatch for resource {d} failed: {s}",
+                .{ handle.id, @errorName(transfer_err) },
+            );
+            return;
+        };
+
+        std.log.warn(
+            "Files cleanup result path mismatch: resource={d}, expected='{s}', received='{s}', attempts={d}, in_flight={}",
+            .{
+                handle.id,
+                record.path,
+                path,
+                record.attempts,
+                record.in_flight,
+            },
         );
+        record.attempts +|= 1;
+        record.last_error = error.CleanupPathMismatch;
+        record.in_flight = false;
+        record.retry_at_ms = io_workers.monotonicMs() +
+            stagingCleanupRetryDelayMs(record.attempts);
         return;
     }
 
@@ -513,6 +538,56 @@ test "staging cleanup retry delay grows exponentially and caps" {
     try std.testing.expectEqual(@as(i64, 16_000), stagingCleanupRetryDelayMs(5));
     try std.testing.expectEqual(@as(i64, 30_000), stagingCleanupRetryDelayMs(6));
     try std.testing.expectEqual(@as(i64, 30_000), stagingCleanupRetryDelayMs(255));
+}
+
+test "mismatched staging cleanup result recovers ownership and retries retained path" {
+    const allocator = std.testing.allocator;
+    var runtime = io_runtime.Runtime.init(allocator);
+    defer runtime.deinit();
+
+    var coordinator: Coordinator = .{
+        .allocator = allocator,
+        .service = undefined,
+        .runtime = &runtime,
+    };
+    defer {
+        var iterator = coordinator.staging_cleanups.valueIterator();
+        while (iterator.next()) |entry| allocator.free(entry.path);
+        coordinator.staging_cleanups.deinit(allocator);
+    }
+
+    const handle = try runtime.resource_ledger.register(
+        44,
+        .archive_staging,
+        .operation_worker,
+    );
+    const retained_path = "/tmp/rediwm-authoritative-staging-path";
+    try retainStagingCleanup(&coordinator, handle, retained_path);
+    coordinator.staging_cleanups.getPtr(handle.id).?.in_flight = true;
+
+    const before = io_workers.monotonicMs();
+    finishCleanupResult(
+        &coordinator,
+        handle,
+        "/tmp/rediwm-mismatched-worker-path",
+        null,
+    );
+
+    const record = coordinator.staging_cleanups.get(handle.id) orelse
+        return error.MissingCleanupRecord;
+    try std.testing.expectEqualStrings(retained_path, record.path);
+    try std.testing.expectEqual(
+        io_resource_ledger.Owner.coordinator,
+        runtime.resource_ledger.ownerOf(handle).?,
+    );
+    try std.testing.expectEqual(@as(u8, 1), record.attempts);
+    try std.testing.expect(record.last_error.? == error.CleanupPathMismatch);
+    try std.testing.expect(!record.in_flight);
+    try std.testing.expect(record.retry_at_ms >= before + cleanup_retry_initial_ms);
+    try std.testing.expectEqual(@as(usize, 1), runtime.resource_ledger.jobResourceCount(44));
+
+    try runtime.resource_ledger.release(handle, .coordinator);
+    try std.testing.expect(forgetStagingCleanup(&coordinator, handle));
 }
 
 test "failed staging cleanup returns ownership and schedules retry" {
