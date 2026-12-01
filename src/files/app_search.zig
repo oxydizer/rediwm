@@ -78,7 +78,12 @@ pub fn sync(self: *App) void {
         self.allocator.free(owned_root);
         self.loading = false;
         self.setStatusNotice(tr("Could not start recursive search"), true);
-        self.rebuildView();
+        if (self.snapshot != null) {
+            self.rebuildView();
+        } else {
+            self.items.clearRetainingCapacity();
+            self.invalidate();
+        }
         return;
     };
 

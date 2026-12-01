@@ -34,7 +34,7 @@ pub fn create(
     setup: Setup,
     launch: Launch,
     service: *io_service_mod.Service,
- ) !*Client {
+) !*Client {
     const search_session_id = try setup.search_engine.createSession();
     errdefer setup.search_engine.closeSession(search_session_id);
 
