@@ -220,12 +220,13 @@ pub const Engine = struct {
             // Discover child directories before transferring the batch to
             // the UI. The scheduler deduplicates paths across continuations.
             if (result.directory_path) |directory_path| {
-                self.scheduler.enqueueChildren(
+                _ = self.scheduler.enqueueChildren(
                     result.lease,
                     directory_path,
                     &result.batch,
-                ) catch {
+                ) catch blk: {
                     result.truncated = true;
+                    break :blk 0;
                 };
             }
 
@@ -249,7 +250,7 @@ pub const Engine = struct {
 
     /// A session is finished when all queued, running and uncollected work
     /// has drained. The caller must first drain worker completions.
-    pub fn isIdle(self: *const Engine) bool {
+    pub fn isIdle(self: *Engine) bool {
         return self.inflight == 0 and
             self.scheduler.queuedCount() == 0 and
             self.pending_directory == null and
@@ -399,7 +400,11 @@ fn drainUntilIdle(
         if (now_ns - start_ns > 10_000_000_000)
             return error.SearchTimedOut;
 
-        std.Thread.sleep(std.time.ns_per_ms);
+        var delay: c_api.struct_timespec = .{
+            .tv_sec = 0,
+            .tv_nsec = 1_000_000,
+        };
+        _ = c_api.nanosleep(&delay, null);
     }
 }
 
