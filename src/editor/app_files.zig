@@ -45,6 +45,86 @@ pub fn open(self: *App, path: []const u8) void {
     };
 }
 
+const compare_mod = @import("compare.zig");
+
+/// A compare that waits for its file to load into a tab.
+pub const PendingCompare = struct {
+    path: [:0]u8,
+    compare: *compare_mod.Compare,
+
+    pub fn deinit(self: *PendingCompare) void {
+        a.free(self.path);
+        self.compare.deinit();
+    }
+};
+
+/// Opens `path` side by side with the text of `other`, labelled `label`.
+/// Files hands over the committed version as a private file named
+/// `rediwm-files-compare-*`, which is removed once read; any other file (a
+/// compare asked for by hand) is only read. The tab is the file's own, so an
+/// open tab of it gains the compare.
+pub fn openComparing(self: *App, path: []const u8, other: []const u8, label: []const u8) void {
+    const old = readCompare(other) catch {
+        self.message(tr("Could not read the version to compare with."));
+        self.open(path);
+        return;
+    };
+    defer a.free(old);
+    const cmp = compare_mod.Compare.init(a, old, label) catch return self.open(path);
+    if (self.close_tab == null) for (self.tabs.items, 0..) |t, i| {
+        if (t.path != null and std.mem.eql(u8, t.path.?, path)) {
+            if (t.compare) |previous| previous.deinit();
+            t.compare = cmp;
+            self.selected = i;
+            self.changed();
+            return;
+        }
+    };
+    const owned = a.dupeSentinel(u8, path, 0) catch return cmp.deinit();
+    self.pending_compares.append(a, .{ .path = owned, .compare = cmp }) catch {
+        a.free(owned);
+        cmp.deinit();
+    };
+    self.open(path);
+}
+
+/// Most of the other version read: the editor's own limit for drafts.
+const compare_limit = 8 * 1024 * 1024;
+
+fn readCompare(file: []const u8) ![]u8 {
+    const c = @import("../files/c.zig").api;
+    const z = try a.dupeSentinel(u8, file, 0);
+    defer a.free(z);
+    const fd = c.open(z, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (fd < 0) return error.OpenFailed;
+    defer _ = c.close(fd);
+    var st: c.struct_stat = undefined;
+    if (c.fstat(fd, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFREG or st.st_size > compare_limit) return error.NotComparable;
+    const text = try a.alloc(u8, @intCast(st.st_size));
+    errdefer a.free(text);
+    var got: usize = 0;
+    while (got < text.len) {
+        const n = c.read(fd, text.ptr + got, text.len - got);
+        if (n <= 0) return error.ReadFailed;
+        got += @intCast(n);
+    }
+    if (std.mem.startsWith(u8, std.fs.path.basename(file), "rediwm-files-compare-") and st.st_uid == c.getuid()) _ = c.unlink(z);
+    return text;
+}
+
+/// Gives a loaded tab the compare that waited for it.
+fn attachCompare(self: *App, t: *Tab) void {
+    const path = t.path orelse return;
+    for (self.pending_compares.items, 0..) |pending, i| {
+        if (!std.mem.eql(u8, pending.path, path)) continue;
+        if (t.compare) |previous| previous.deinit();
+        t.compare = pending.compare;
+        a.free(pending.path);
+        _ = self.pending_compares.orderedRemove(i);
+        return;
+    }
+}
+
 pub fn sync(self: *App) void {
     if (self.operation) |job| {
         if (!job.done.load(.acquire)) return;
@@ -67,6 +147,7 @@ pub fn sync(self: *App) void {
             .load => {
                 for (self.tabs.items, 0..) |t, i| if (t.path != null and std.mem.eql(u8, t.path.?, job.path)) {
                     self.selected = i;
+                    attachCompare(self, t);
                     self.changed();
                     return;
                 };
@@ -82,6 +163,7 @@ pub fn sync(self: *App) void {
                 t.scroll_x = 0;
                 t.measure = .{};
                 self.notice_len = 0;
+                attachCompare(self, t);
                 self.recordRecent(job.path);
                 self.changed();
             },

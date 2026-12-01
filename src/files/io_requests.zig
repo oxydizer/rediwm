@@ -63,6 +63,9 @@ pub const Git = struct {
         switch_branch: struct { root: []const u8, name: []const u8, confirmed: bool },
         /// `paths` relative to `root`; `branch` as the dialog showed it.
         commit: struct { root: []const u8, branch: []const u8, paths: []const []const u8, message: []const u8 },
+        /// The committed version of `path` for the editor's compare view;
+        /// `orig` is a rename's old path.
+        old_version: struct { root: []const u8, path: []const u8, orig: ?[]const u8 },
     },
 
     fn place(self: Git) []const u8 {
@@ -71,6 +74,7 @@ pub const Git = struct {
             .create_branch => |o| o.root,
             .switch_branch => |o| o.root,
             .commit => |o| o.root,
+            .old_version => |o| o.root,
         };
     }
 };
@@ -266,6 +270,7 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
             .create_branch => |o| .{ .create_branch = .{ .root = try a.dupe(u8, o.root), .name = try a.dupe(u8, o.name) } },
             .switch_branch => |o| .{ .switch_branch = .{ .root = try a.dupe(u8, o.root), .name = try a.dupe(u8, o.name), .confirmed = o.confirmed } },
             .commit => |o| .{ .commit = .{ .root = try a.dupe(u8, o.root), .branch = try a.dupe(u8, o.branch), .paths = try dupeAll(a, o.paths), .message = try a.dupe(u8, o.message) } },
+            .old_version => |o| .{ .old_version = .{ .root = try a.dupe(u8, o.root), .path = try a.dupe(u8, o.path), .orig = if (o.orig) |p| try a.dupe(u8, p) else null } },
         } } },
     };
     return owned;
@@ -316,6 +321,7 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
             .create_branch => |o| git_ops.createBranch(allocator, io, r.environ, o.root, o.name),
             .switch_branch => |o| git_ops.switchBranch(allocator, io, r.environ, o.root, o.name, o.confirmed),
             .commit => |o| git_ops.commitSelected(allocator, io, r.environ, o.root, o.branch, o.paths, o.message),
+            .old_version => |o| git_ops.oldVersion(allocator, io, r.environ, o.root, o.path, o.orig),
         } },
     };
 }

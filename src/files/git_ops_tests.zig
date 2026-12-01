@@ -488,3 +488,53 @@ test "a commit sweeps away commit folders a killed Files left behind" {
     try std.testing.expect(c.access(paths[0], c.F_OK) != 0);
     try std.testing.expect(c.access(paths[1], c.F_OK) == 0);
 }
+
+fn readCompare(out: git_ops.Outcome) ![]u8 {
+    const file = try mem.dupeSentinel(u8, out.file(), 0);
+    defer mem.free(file);
+    defer _ = c.unlink(file);
+    var st: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.stat(file, &st));
+    try std.testing.expectEqual(@as(c.mode_t, 0o600), st.st_mode & 0o777);
+    return std.Io.Dir.cwd().readFileAlloc(io, out.file(), mem, .limited(git_ops.max_compare + 1));
+}
+
+test "the committed version of a file, for the editor's compare" {
+    var repo = try seeded();
+    defer repo.deinit();
+    try repo.write("a.txt", "a changed\n");
+    try repo.write("new.txt", "brand new\n");
+    try repo.git(&.{ "mv", "b.txt", "moved.txt" });
+
+    // Changed: the text HEAD has, and HEAD's id.
+    const changed = git_ops.oldVersion(mem, io, std.testing.environ, repo.root, "a.txt", null);
+    try std.testing.expect(changed.ok);
+    try std.testing.expectEqual(@as(usize, 7), changed.oid().len);
+    const old = try readCompare(changed);
+    defer mem.free(old);
+    try std.testing.expectEqualStrings("a\n", old);
+
+    // New: compared with nothing.
+    const fresh = git_ops.oldVersion(mem, io, std.testing.environ, repo.root, "new.txt", null);
+    try std.testing.expect(fresh.ok);
+    const empty = try readCompare(fresh);
+    defer mem.free(empty);
+    try std.testing.expectEqualStrings("", empty);
+
+    // Renamed: read under its old name.
+    const moved = git_ops.oldVersion(mem, io, std.testing.environ, repo.root, "moved.txt", "b.txt");
+    try std.testing.expect(moved.ok);
+    const before = try readCompare(moved);
+    defer mem.free(before);
+    try std.testing.expectEqualStrings("b\n", before);
+
+    // Outside the repository, or binary: refused, and no file is left.
+    try std.testing.expect(!git_ops.oldVersion(mem, io, std.testing.environ, repo.root, "../x", null).ok);
+    try repo.write("blob.bin", "a\x00b");
+    try repo.git(&.{ "add", "blob.bin" });
+    try repo.git(&.{ "commit", "--quiet", "-m", "binary" });
+    try repo.write("blob.bin", "changed\x00");
+    const binary = git_ops.oldVersion(mem, io, std.testing.environ, repo.root, "blob.bin", null);
+    try std.testing.expect(!binary.ok);
+    try std.testing.expectEqual(@as(usize, 0), binary.file().len);
+}

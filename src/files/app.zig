@@ -136,6 +136,9 @@ pub const App = struct {
     // Read end for a preview's user-authorized return-focus token.
     preview_return_fd: ?c_int = null,
     editor_path: ?[:0]u8 = null,
+    /// With `editor_path`: the old version the editor compares it with (a
+    /// private file it removes once read) and its label. Owned.
+    editor_compare: ?struct { file: [:0]u8, label: [:0]u8 } = null,
 
     // Window dimensions
     w: i32 = 960,
@@ -488,6 +491,11 @@ pub const App = struct {
         self.pins.deinit(self.allocator);
         if (self.preview_return_fd) |fd| _ = c.close(fd);
         if (self.editor_path) |path| self.allocator.free(path);
+        if (self.editor_compare) |cmp| {
+            _ = c.unlink(cmp.file);
+            self.allocator.free(cmp.file);
+            self.allocator.free(cmp.label);
+        }
         if (self.size_owner) |*owner| owner.deinit();
         if (self.dirsize_pool) |p| reaper_mod.retire(self.reaper, p, dirsize.Pool.deinit);
         if (self.thumbs) |shared| if (shared.service) |service| service.removeView(&self.thumb_viewport);

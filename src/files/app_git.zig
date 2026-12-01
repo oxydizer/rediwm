@@ -32,10 +32,13 @@ pub const Pending = union(enum) {
     /// Owned: the branch asked for, to ask again with `confirmed`.
     switch_branch: struct { name: []u8 },
     commit,
+    /// Owned: the file on disk the editor compares with what Git returns.
+    old_version: struct { path: [:0]u8 },
 
     pub fn deinit(self: *Pending, allocator: std.mem.Allocator) void {
         switch (self.*) {
             .switch_branch => |p| allocator.free(p.name),
+            .old_version => |p| allocator.free(p.path),
             else => {},
         }
     }
@@ -89,6 +92,10 @@ pub fn finish(self: *App, pending: *Pending, outcome: git_ops.Outcome) void {
             self.refresh();
         },
         .commit => finishCommit(self, outcome),
+        .old_version => |p| {
+            if (!outcome.ok) return self.setStatusNotice(outcome.message(), true);
+            openCompare(self, p.path, outcome);
+        },
     }
 }
 
@@ -133,8 +140,51 @@ pub fn fileActions(self: *App) []const FileAction {
     if (count == 0) return &.{};
     // A deleted file has nothing to open.
     if (missing) return &.{.commit_selected};
+    if (count == 1 and view_changes_ready) {
+        if (deeper) return &.{ .commit_selected, .view_changes, .open_containing_folder, .open, .properties };
+        return &.{ .commit_selected, .view_changes, .open, .properties };
+    }
     if (count == 1 and deeper) return &.{ .commit_selected, .open_containing_folder, .open, .properties };
     return &.{ .commit_selected, .open, .properties };
+}
+
+/// "View changes" shows once the editor can draw a compare (V2 of the plan).
+pub const view_changes_ready = false;
+
+/// The selected file beside its committed version, in the editor: Git
+/// gives the old text on a worker (`git_ops.oldVersion`), then the editor
+/// opens the file with it (`openCompare`).
+pub fn viewChanges(self: *App) void {
+    const repo = self.repository() orelse return;
+    for (self.items.items) |item| {
+        if (!item.selected or item.missing) continue;
+        const rel = relativeTo(repo.root, item.path) orelse return;
+        var orig: ?[]const u8 = null;
+        for (repo.changes) |change| if (std.mem.eql(u8, change.path, rel)) {
+            orig = change.orig;
+        };
+        const owned = self.allocator.dupeSentinel(u8, item.path, 0) catch return;
+        if (!send(self, .{ .old_version = .{ .root = repo.root, .path = rel, .orig = orig } }, .{ .old_version = .{ .path = owned } })) {
+            self.allocator.free(owned);
+        }
+        return;
+    }
+}
+
+fn openCompare(self: *App, path: []const u8, outcome: git_ops.Outcome) void {
+    const file = outcome.file();
+    const branch = if (self.foundRepository()) |repo| repo.branch else "HEAD";
+    var buf: [160]u8 = undefined;
+    const label = if (outcome.oid().len > 0)
+        std.fmt.bufPrint(&buf, "{s} ({s})", .{ branch, outcome.oid() }) catch branch
+    else
+        branch;
+    if (!@import("app_opening.zig").openInEditorComparing(self, path, file, label)) {
+        // The editor never gets it: nothing else will remove the file.
+        const z = self.allocator.dupeSentinel(u8, file, 0) catch return;
+        defer self.allocator.free(z);
+        _ = c.unlink(z);
+    }
 }
 
 pub fn openContainingFolder(self: *App) void {
