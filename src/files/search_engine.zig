@@ -7,6 +7,7 @@ const sessions = @import("search_sessions.zig");
 const scheduler_mod = @import("search_scheduler.zig");
 const worker = @import("search_worker.zig");
 const Allocator = std.mem.Allocator;
+const c_api = @import("c.zig").api;
 
 pub const default_workers = 2;
 pub const maximum_workers = 4;
@@ -84,6 +85,10 @@ pub const Engine = struct {
         var lease = try self.sessions.begin(session_id);
         defer lease.release();
 
+        // Any failure after beginning a generation must leave the session
+        // cancelled rather than registered without runnable work.
+        errdefer self.cancel(session_id);
+
         try self.scheduler.begin(lease);
 
         if (self.leases.fetchRemove(session_id)) |previous| {
@@ -96,8 +101,6 @@ pub const Engine = struct {
             session_id,
             lease.retain(),
         );
-
-        errdefer self.cancel(session_id);
 
         _ = try self.scheduler.enqueueRoot(lease, root);
         try self.pump();
@@ -170,11 +173,16 @@ pub const Engine = struct {
                 continue;
             }
 
-            const task = try worker.Task.initPath(
+            const task = worker.Task.initPath(
                 self.allocator,
                 lease,
                 directory.path,
-            );
+            ) catch |err| {
+                // The scheduler has dispatched this path. Retain ownership
+                // locally so the next pump can retry without losing it.
+                self.pending_directory = directory;
+                return err;
+            };
             directory.deinit(self.allocator);
 
             if (!self.pool.trySubmit(task)) {
@@ -261,3 +269,185 @@ pub const Engine = struct {
         return self.pool.grow(stuck_after_ms);
     }
 };
+
+const TestContext = struct {
+    results: usize = 0,
+    entries: usize = 0,
+    directories: usize = 0,
+    other: usize = 0,
+    failures: usize = 0,
+};
+
+fn collectTestResult(raw: ?*anyopaque, result: worker.Result) void {
+    const context: *TestContext = @ptrCast(@alignCast(raw.?));
+    context.results += 1;
+    if (result.failed) context.failures += 1;
+
+    for (result.batch.entries.items) |entry| {
+        context.entries += 1;
+        switch (entry.kind) {
+            .directory => context.directories += 1,
+            .other => context.other += 1,
+            .unavailable => context.failures += 1,
+        }
+    }
+
+    var owned = result;
+    owned.deinit();
+}
+
+fn createTestTree(allocator: Allocator) ![:0]u8 {
+    const c = @import("c.zig").api;
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_engine_XXXXXX\x00";
+    @memcpy(buffer[0..template.len], template);
+
+    const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse
+        return error.MkdtempFailed;
+    const root = try allocator.dupeSentinel(u8, std.mem.span(root_ptr), 0);
+    errdefer allocator.free(root);
+
+    const child = try std.fmt.allocPrintSentinel(
+        allocator,
+        "{s}/nested",
+        .{root},
+        0,
+    );
+    defer allocator.free(child);
+
+    if (c.mkdir(child, 0o700) != 0) return error.DirectoryCreateFailed;
+
+    const paths = [_][]const u8{
+        "root.txt",
+        "nested/child.txt",
+    };
+
+    for (paths) |relative| {
+        const path = try std.fmt.allocPrintSentinel(
+            allocator,
+            "{s}/{s}",
+            .{ root, relative },
+            0,
+        );
+        defer allocator.free(path);
+
+        const fd = c.open(
+            path,
+            c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC,
+            @as(c_uint, 0o600),
+        );
+        if (fd < 0) return error.FileCreateFailed;
+        _ = c.close(fd);
+    }
+
+    return root;
+}
+
+fn destroyTestTree(allocator: Allocator, root: [:0]const u8) void {
+    const c = @import("c.zig").api;
+
+    const paths = [_][]const u8{
+        "root.txt",
+        "nested/child.txt",
+        "nested",
+    };
+
+    for (paths) |relative| {
+        const path = std.fmt.allocPrintSentinel(
+            allocator,
+            "{s}/{s}",
+            .{ root, relative },
+            0,
+        ) catch continue;
+        defer allocator.free(path);
+
+        if (std.mem.eql(u8, relative, "nested")) {
+            _ = c.rmdir(path);
+        } else {
+            _ = c.unlink(path);
+        }
+    }
+
+    _ = c.rmdir(root);
+    allocator.free(root);
+}
+
+fn drainUntilIdle(
+    engine: *Engine,
+    context: *TestContext,
+) !void {
+    var start: c_api.struct_timespec = undefined;
+    if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &start) != 0)
+        return error.ClockFailed;
+    const start_ns = @as(u64, @intCast(start.tv_sec)) * 1_000_000_000 +
+        @as(u64, @intCast(start.tv_nsec));
+
+    while (true) {
+        _ = engine.drainResults(
+            max_results_per_drain,
+            @ptrCast(context),
+            collectTestResult,
+        );
+
+        if (engine.isIdle()) return;
+
+        var now: c_api.struct_timespec = undefined;
+        if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &now) != 0)
+            return error.ClockFailed;
+        const now_ns = @as(u64, @intCast(now.tv_sec)) * 1_000_000_000 +
+            @as(u64, @intCast(now.tv_nsec));
+        if (now_ns - start_ns > 10_000_000_000)
+            return error.SearchTimedOut;
+
+        std.Thread.sleep(std.time.ns_per_ms);
+    }
+}
+
+test "search engine recursively traverses independent sessions" {
+    const allocator = std.testing.allocator;
+    const first_root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, first_root);
+    const second_root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, second_root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const first_id = try engine.createSession();
+    const second_id = try engine.createSession();
+
+    _ = try engine.start(first_id, first_root);
+    _ = try engine.start(second_id, second_root);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    // Each tree produces one root batch and one nested-directory batch.
+    try std.testing.expectEqual(@as(usize, 4), context.results);
+    try std.testing.expectEqual(@as(usize, 6), context.entries);
+    try std.testing.expectEqual(@as(usize, 2), context.directories);
+    try std.testing.expectEqual(@as(usize, 4), context.other);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+}
+
+test "search engine cancellation discards late worker results" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    // Cancellation must not wait for the worker or deliver its result.
+    engine.cancel(session_id);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 0), context.results);
+    try std.testing.expectEqual(@as(usize, 0), context.entries);
+    try std.testing.expect(engine.isIdle());
+}

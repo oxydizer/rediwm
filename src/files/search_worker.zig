@@ -182,7 +182,7 @@ fn runTask(input: Task) Result {
         result.cursor = cursor;
         task.cursor = null;
     } else {
-        const path = task.path orelse {
+        const path = result.directory_path orelse {
             result.failed = true;
             result.complete = true;
             return result;
