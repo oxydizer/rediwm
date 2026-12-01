@@ -11,6 +11,7 @@ pub const State = struct {
     navigation: u32,
     placement: ui_dialog.Placement = .{},
     compression: archive_create.Compression = .normal,
+    open_dropdown: ?Dropdown = null,
 
     pub fn deinit(self: *State) void {
         for (self.paths) |path| self.allocator.free(path);
@@ -26,6 +27,8 @@ pub const State = struct {
     }
 };
 
+pub const Dropdown = enum { format, compression };
+
 pub const Geometry = struct {
     panel: header.Rect,
     centered: header.Rect,
@@ -35,9 +38,11 @@ pub const Geometry = struct {
     name_label_y: f64,
     name: header.Rect,
     format_label_y: f64,
-    formats: [3]header.Rect,
+    format: header.Rect,
+    format_options: [3]header.Rect,
     compression_label_y: f64,
-    compressions: [4]header.Rect,
+    compression: header.Rect,
+    compression_options: [4]header.Rect,
     password_label_y: f64,
     password: header.Rect,
     password_confirm: header.Rect,
@@ -47,9 +52,6 @@ pub const Geometry = struct {
 };
 
 const pad: f64 = 20;
-const format_gap: f64 = 8;
-const compression_gap: f64 = 8;
-
 fn titlebarHeight() f64 {
     return @floatFromInt((chrome.Metrics{}).titlebarHeight());
 }
@@ -82,11 +84,30 @@ pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
     };
     const top = panel.y + titlebarHeight();
     const content_w = panel.w - 2 * pad;
-    const format_w = (content_w - 2 * format_gap) / 3;
-    const compression_w = (content_w - 3 * compression_gap) / 4;
     const buttons_y = panel.y + panel.h - 50;
     const has_password_space = panel.h >= 440;
     const close = ui_dialog.closeBox(@floatCast(panel.w));
+    const format = header.Rect{
+        .x = panel.x + pad,
+        .y = top + 148,
+        .w = content_w,
+        .h = 34,
+    };
+    const compression = header.Rect{
+        .x = panel.x + pad,
+        .y = top + 216,
+        .w = content_w,
+        .h = 34,
+    };
+    const option_height: f64 = 28;
+    const format_menu_y = @min(
+        format.y + format.h + 4,
+        panel.y + panel.h - 4 - 3 * option_height,
+    );
+    const compression_menu_y = @min(
+        compression.y + compression.h + 4,
+        panel.y + panel.h - 4 - 4 * option_height,
+    );
 
     return .{
         .panel = panel,
@@ -97,17 +118,19 @@ pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
         .name_label_y = top + 67,
         .name = .{ .x = panel.x + pad, .y = top + 76, .w = content_w, .h = 34 },
         .format_label_y = top + 139,
-        .formats = .{
-            .{ .x = panel.x + pad, .y = top + 148, .w = format_w, .h = 32 },
-            .{ .x = panel.x + pad + format_w + format_gap, .y = top + 148, .w = format_w, .h = 32 },
-            .{ .x = panel.x + pad + 2 * (format_w + format_gap), .y = top + 148, .w = format_w, .h = 32 },
+        .format = format,
+        .format_options = .{
+            .{ .x = format.x, .y = format_menu_y, .w = format.w, .h = option_height },
+            .{ .x = format.x, .y = format_menu_y + option_height, .w = format.w, .h = option_height },
+            .{ .x = format.x, .y = format_menu_y + 2 * option_height, .w = format.w, .h = option_height },
         },
         .compression_label_y = top + 207,
-        .compressions = .{
-            .{ .x = panel.x + pad, .y = top + 216, .w = compression_w, .h = 32 },
-            .{ .x = panel.x + pad + compression_w + compression_gap, .y = top + 216, .w = compression_w, .h = 32 },
-            .{ .x = panel.x + pad + 2 * (compression_w + compression_gap), .y = top + 216, .w = compression_w, .h = 32 },
-            .{ .x = panel.x + pad + 3 * (compression_w + compression_gap), .y = top + 216, .w = compression_w, .h = 32 },
+        .compression = compression,
+        .compression_options = .{
+            .{ .x = compression.x, .y = compression_menu_y, .w = compression.w, .h = option_height },
+            .{ .x = compression.x, .y = compression_menu_y + option_height, .w = compression.w, .h = option_height },
+            .{ .x = compression.x, .y = compression_menu_y + 2 * option_height, .w = compression.w, .h = option_height },
+            .{ .x = compression.x, .y = compression_menu_y + 3 * option_height, .w = compression.w, .h = option_height },
         },
         .password_label_y = top + 275,
         .password = if (has_password_space)
@@ -131,8 +154,12 @@ test "Create Archive window fits and separates its controls" {
         try std.testing.expect(g.panel.x + g.panel.w <= @as(f64, @floatFromInt(size[0])));
         try std.testing.expect(g.panel.y + g.panel.h <= @as(f64, @floatFromInt(size[1])));
         try std.testing.expect(g.close.y + g.close.h <= g.panel.y + g.titlebar);
-        try std.testing.expect(g.name.y + g.name.h < g.formats[0].y);
-        try std.testing.expect(g.formats[0].y + g.formats[0].h < g.compressions[0].y);
+        try std.testing.expect(g.name.y + g.name.h < g.format.y);
+        try std.testing.expect(g.format.y + g.format.h < g.compression.y);
+        try std.testing.expect(g.format_options[0].y >= g.panel.y);
+        try std.testing.expect(g.format_options[2].y + g.format_options[2].h <= g.panel.y + g.panel.h);
+        try std.testing.expect(g.compression_options[0].y >= g.panel.y);
+        try std.testing.expect(g.compression_options[3].y + g.compression_options[3].h <= g.panel.y + g.panel.h);
         try std.testing.expect(g.cancel.x + g.cancel.w < g.create.x);
         try std.testing.expect(g.create.y + g.create.h <= g.panel.y + g.panel.h);
         if (g.password.h > 0)

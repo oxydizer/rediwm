@@ -395,6 +395,21 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
             break;
         }
     }
+    if (self.archive_selection) |path| {
+        self.archive_selection = null;
+        defer self.allocator.free(path);
+        for (self.items.items, 0..) |*item, i| {
+            if (!std.mem.eql(u8, item.path, path)) continue;
+            if (self.menu == .file) self.dismissMenu();
+            for (self.items.items) |*row| row.selected = false;
+            item.selected = true;
+            self.focus = .file_view;
+            self.focused_index = i;
+            self.selection_anchor = i;
+            self.revealIndex(i);
+            break;
+        }
+    }
     if (self.grouped_folder_selection) |path| {
         self.grouped_folder_selection = null;
         defer self.allocator.free(path);

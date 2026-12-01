@@ -163,6 +163,8 @@ pub const App = struct {
     scan_notice_shown: bool = false,
     /// A file passed at startup is selected once its parent folder is listed.
     initial_selection: ?[]const u8 = null,
+    /// Newly created archive awaiting its refreshed listing.
+    archive_selection: ?[]u8 = null,
     grouped_folder_selection: ?[:0]u8 = null,
     error_message: ?[]const u8 = null,
     show_hidden: bool = false,
@@ -507,6 +509,7 @@ pub const App = struct {
         self.clipboard_paths.deinit(self.allocator);
         if (self.paste_folder_requested) |path| self.allocator.free(path);
         self.closeDialog();
+        if (self.archive_selection) |path| self.allocator.free(path);
         if (self.grouped_folder_selection) |path| self.allocator.free(path);
         if (self.status_notice) |sn| self.allocator.free(sn);
 
@@ -1048,7 +1051,6 @@ pub const App = struct {
     pub const openGitRow = app_git_sidebar.openGitRow;
     pub const renderGitSidebar = app_git_sidebar.renderGitSidebar;
     pub const renderGitStatus = app_git_sidebar.renderGitStatus;
-
 
     pub const GitBranchRow = struct { name: []const u8, current: bool };
 

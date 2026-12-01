@@ -20,7 +20,10 @@ pub const Use = union(enum) {
     extract: struct { destination: []u8 },
     member: struct { preview: bool, navigation: u32 },
     @"export": ExportUse,
-    create: struct { destination: []u8 },
+    create: struct {
+        destination: []u8,
+        final_path: []u8,
+    },
 };
 
 pub const max_archives = 4;
@@ -39,7 +42,10 @@ pub const Archive = struct {
         allocator.free(self.members);
         switch (self.use) {
             .extract => |item| allocator.free(item.destination),
-            .create => |item| allocator.free(item.destination),
+            .create => |item| {
+                allocator.free(item.destination);
+                allocator.free(item.final_path);
+            },
             else => {},
         }
     }
@@ -130,6 +136,15 @@ pub fn startCreation(
     };
     errdefer self.allocator.free(owned_destination);
 
+    const owned_final_path = std.fs.path.join(
+        self.allocator,
+        &.{ destination, final_name },
+    ) catch {
+        self.setStatusNotice(tr("Could not prepare archive path"), true);
+        return false;
+    };
+    errdefer self.allocator.free(owned_final_path);
+
     const empty_members = self.allocator.alloc([]u8, 0) catch {
         self.setStatusNotice(tr("Could not start archive creation"), true);
         return false;
@@ -161,7 +176,10 @@ pub fn startCreation(
     link.next_tag += 1;
     list.items[list.len] = .{
         .tag = tag,
-        .use = .{ .create = .{ .destination = owned_destination } },
+        .use = .{ .create = .{
+            .destination = owned_destination,
+            .final_path = owned_final_path,
+        } },
         .members = empty_members,
     };
     list.len += 1;
@@ -251,7 +269,15 @@ pub fn onRecord(self: *App, record: io_service.JobRecord) bool {
             finishNotice(self, archive.use, record.state);
             if (record.state == .completed and
                 std.mem.eql(u8, self.history.current, created.destination))
+            {
+                if (self.archive_selection) |old|
+                    self.allocator.free(old);
+                self.archive_selection = self.allocator.dupe(
+                    u8,
+                    created.final_path,
+                ) catch null;
                 self.refresh();
+            }
             list.remove(archive, self.allocator);
         },
         .extract => |extract| {

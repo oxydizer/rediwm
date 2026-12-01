@@ -157,6 +157,7 @@ fn paintOption(
     ui_button.paint(&layer.renderer, layer.local(), .{
         .label = label,
         .variant = if (selected) .primary else .secondary,
+        .trailing_icon = .chevron_down,
     }, .{
         .pointer = if (!enabled) .disabled else if (hovered) .hover else .idle,
     });
@@ -215,18 +216,27 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     self.renderEditor(cr, &self.dialog.?.edit, g.name, true, false);
 
     app_draw.setSource(cr, t.fg);
-    app_draw.drawText(cr, tr("Format"), g.formats[0].x, g.format_label_y, size, false);
-    const format_labels = [_][]const u8{ "ZIP (.zip)", "TAR.GZ", "RAR" };
-    for (g.formats, 0..) |rect, index| {
-        paintOption(cr, rect, format_labels[index], index == 0, index == 0, index == 0 and rect.contains(self.mouse_x, self.mouse_y));
-    }
+    app_draw.drawText(cr, tr("Format"), g.format.x, g.format_label_y, size, false);
+    paintOption(
+        cr,
+        g.format,
+        "ZIP (.zip)",
+        true,
+        true,
+        g.format.contains(self.mouse_x, self.mouse_y),
+    );
 
     app_draw.setSource(cr, t.fg);
-    app_draw.drawText(cr, tr("Compression"), g.compressions[0].x, g.compression_label_y, size, false);
+    app_draw.drawText(cr, tr("Compression"), g.compression.x, g.compression_label_y, size, false);
     const compression_values = [_]archive_create.Compression{ .store, .fast, .normal, .best };
-    for (g.compressions, compression_values) |rect, value| {
-        paintOption(cr, rect, compressionLabel(value), true, state.compression == value, rect.contains(self.mouse_x, self.mouse_y));
-    }
+    paintOption(
+        cr,
+        g.compression,
+        compressionLabel(state.compression),
+        true,
+        false,
+        g.compression.contains(self.mouse_x, self.mouse_y),
+    );
 
     if (g.password.h > 0) {
         app_draw.setSource(cr, t.fg);
@@ -252,6 +262,37 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
 
     self.renderButton(cr, g.cancel.x, g.cancel.y, g.cancel.w, g.cancel.h, tr("Cancel"), true, 2);
     self.renderButton(cr, g.create.x, g.create.y, g.create.w, g.create.h, tr("Create"), true, 1);
+
+    // Popovers are painted last so they remain above the other form fields.
+    if (state.open_dropdown) |dropdown| {
+        switch (dropdown) {
+            .format => {
+                const labels = [_][]const u8{ "ZIP (.zip)", "TAR.GZ", "RAR" };
+                for (g.format_options, labels, 0..) |rect, label, index| {
+                    paintOption(
+                        cr,
+                        rect,
+                        label,
+                        index == 0,
+                        index == 0,
+                        rect.contains(self.mouse_x, self.mouse_y),
+                    );
+                }
+            },
+            .compression => {
+                for (g.compression_options, compression_values) |rect, value| {
+                    paintOption(
+                        cr,
+                        rect,
+                        compressionLabel(value),
+                        true,
+                        state.compression == value,
+                        rect.contains(self.mouse_x, self.mouse_y),
+                    );
+                }
+            },
+        }
+    }
 }
 
 pub fn click(self: *App, x: f64, y: f64) void {
@@ -266,7 +307,50 @@ pub fn click(self: *App, x: f64, y: f64) void {
         self.invalidate();
         return;
     }
-    if (compressionAt(state, x, y, g)) self.invalidate();
+
+    if (state.open_dropdown) |dropdown| {
+        switch (dropdown) {
+            .format => {
+                for (g.format_options, 0..) |rect, index| {
+                    if (!rect.contains(x, y)) continue;
+                    // Only ZIP is currently implemented.
+                    if (index == 0) state.open_dropdown = null;
+                    self.invalidate();
+                    return;
+                }
+            },
+            .compression => {
+                for (g.compression_options, 0..) |rect, index| {
+                    if (!rect.contains(x, y)) continue;
+                    state.compression = switch (index) {
+                        0 => .store,
+                        1 => .fast,
+                        2 => .normal,
+                        3 => .best,
+                        else => unreachable,
+                    };
+                    state.open_dropdown = null;
+                    self.invalidate();
+                    return;
+                }
+            },
+        }
+    }
+
+    if (g.format.contains(x, y)) {
+        state.open_dropdown = if (state.open_dropdown == .format) null else .format;
+        self.invalidate();
+        return;
+    }
+    if (g.compression.contains(x, y)) {
+        state.open_dropdown = if (state.open_dropdown == .compression) null else .compression;
+        self.invalidate();
+        return;
+    }
+    if (state.open_dropdown != null) {
+        state.open_dropdown = null;
+        self.invalidate();
+    }
 }
 
 pub fn confirm(self: *App) void {
