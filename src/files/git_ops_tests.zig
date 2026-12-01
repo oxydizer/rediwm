@@ -96,7 +96,7 @@ const Repo = struct {
     }
 
     fn commit(self: *Repo, paths: []const []const u8, message: []const u8) git_ops.Outcome {
-        return git_ops.commitSelected(mem, io, std.testing.environ, self.root, paths, message);
+        return git_ops.commitSelected(mem, io, std.testing.environ, self.root, "", paths, message);
     }
 };
 
@@ -313,4 +313,178 @@ fn git(dir: []const u8, args: []const []const u8) ![]u8 {
     const result = try std.process.run(mem, io, .{ .argv = argv.items, .environ_map = &env });
     mem.free(result.stderr);
     return result.stdout;
+}
+
+fn exists(repo: *Repo, path: []const u8) bool {
+    repo.tmp.dir.access(io, path, .{}) catch return false;
+    return true;
+}
+
+fn script(repo: *Repo, path: []const u8, marker: []const u8) !void {
+    const body = try std.fmt.allocPrint(mem, "#!/bin/sh\ntouch '{s}/{s}'\n", .{ repo.root, marker });
+    defer mem.free(body);
+    try repo.write(path, body);
+    const full = try std.fmt.allocPrintSentinel(mem, "{s}/{s}", .{ repo.root, path }, 0);
+    defer mem.free(full);
+    _ = c.chmod(full, 0o755);
+}
+
+test "a commit stays on the branch the dialog showed" {
+    var repo = try seeded();
+    defer repo.deinit();
+    try repo.write("a.txt", "a2\n");
+    try repo.git(&.{ "switch", "--quiet", "-c", "elsewhere" });
+    const out = git_ops.commitSelected(mem, io, std.testing.environ, repo.root, "main", &.{"a.txt"}, "Meant for main");
+    try std.testing.expect(!out.ok);
+    try std.testing.expectEqual(@as(usize, 1), try repo.commitCount());
+    // On the branch it names, it commits.
+    try std.testing.expect(git_ops.commitSelected(mem, io, std.testing.environ, repo.root, "elsewhere", &.{"a.txt"}, "Here").ok);
+}
+
+test "a selected path may not lead through a link, a submodule or another repository" {
+    var repo = try seeded();
+    defer repo.deinit();
+    try repo.write("real/file.txt", "x\n");
+    try repo.tmp.dir.symLink(io, "real", "link", .{ .is_directory = true });
+    try repo.write("nested/.git/HEAD", "ref: refs/heads/main\n");
+    try repo.write("nested/inner.txt", "y\n");
+    const before = try repo.status();
+    defer mem.free(before);
+    for ([_][]const u8{ "link/file.txt", "nested/inner.txt" }) |path| {
+        const out = repo.commit(&.{path}, "No");
+        try std.testing.expect(!out.ok);
+    }
+    try std.testing.expectEqual(@as(usize, 1), try repo.commitCount());
+    try repo.expectStatus(before);
+    // The folder the link points to is fine.
+    try std.testing.expect(repo.commit(&.{"real/file.txt"}, "Real").ok);
+}
+
+test "an operation names the repository's top level, and one runs at a time" {
+    var repo = try seeded();
+    defer repo.deinit();
+    try repo.write("sub/a.txt", "x\n");
+    try repo.write("a.txt", "a2\n");
+    const sub = try std.fmt.allocPrint(mem, "{s}/sub", .{repo.root});
+    defer mem.free(sub);
+    try std.testing.expect(!git_ops.commitSelected(mem, io, std.testing.environ, sub, "", &.{"a.txt"}, "Wrong root").ok);
+    try std.testing.expect(!git_ops.createBranch(mem, io, std.testing.environ, sub, "topic").ok);
+
+    const claim = git_ops.Claim.take(repo.root).?;
+    try std.testing.expect(!repo.commit(&.{"a.txt"}, "Busy").ok);
+    try std.testing.expect(!git_ops.createBranch(mem, io, std.testing.environ, repo.root, "topic").ok);
+    claim.release();
+    try std.testing.expectEqual(@as(usize, 1), try repo.commitCount());
+    try std.testing.expect(git_ops.createBranch(mem, io, std.testing.environ, repo.root, "topic").ok);
+}
+
+test "another Git program's lock stops an operation before anything changes" {
+    var repo = try seeded();
+    defer repo.deinit();
+    try repo.git(&.{ "branch", "topic" });
+    try repo.write("a.txt", "a2\n");
+    try repo.write(".git/index.lock", "");
+    const before = try repo.status();
+    defer mem.free(before);
+    const out = repo.commit(&.{"a.txt"}, "Locked");
+    try std.testing.expect(!out.ok);
+    try std.testing.expect(std.mem.indexOf(u8, out.message(), "Another Git program") != null);
+    try std.testing.expectEqual(@as(usize, 1), try repo.commitCount());
+    const switched = git_ops.switchBranch(mem, io, std.testing.environ, repo.root, "topic", true);
+    try std.testing.expect(!switched.ok);
+    try std.testing.expect(std.mem.indexOf(u8, switched.message(), "Another Git program") != null);
+    try repo.remove(".git/index.lock");
+    try repo.expectStatus(before);
+}
+
+test "a long selection reaches Git through a file, not the command line" {
+    var repo = try seeded();
+    defer repo.deinit();
+    // More bytes of paths than a command line holds (2 MiB on Linux).
+    const folder_bytes: [200]u8 = @splat('f');
+    const folder: []const u8 = &folder_bytes;
+    try repo.tmp.dir.createDirPath(io, folder);
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (paths.items) |p| mem.free(p);
+        paths.deinit(mem);
+    }
+    var name_buf: [32]u8 = undefined;
+    for (0..git_ops.max_paths) |i| {
+        const name = try std.fmt.bufPrint(&name_buf, "file-{d:0>5}.txt", .{i});
+        const path = try std.fmt.allocPrint(mem, "{s}/{s}", .{ folder, name });
+        try repo.tmp.dir.writeFile(io, .{ .sub_path = path, .data = "x" });
+        try paths.append(mem, path);
+    }
+    const out = repo.commit(paths.items, "Many files");
+    try std.testing.expect(out.ok);
+    try std.testing.expectEqual(@as(usize, 2), try repo.commitCount());
+    try repo.expectStatus("");
+}
+
+test "a repository's own settings run nothing during any operation" {
+    var repo = try seeded();
+    defer repo.deinit();
+    try repo.git(&.{ "branch", "topic" });
+    // A hooks folder of its own, signing through its own program and an
+    // fsmonitor of its own: each would run a program.
+    try script(&repo, "own-hooks/post-checkout", "ran-hook");
+    try script(&repo, "own-hooks/pre-commit", "ran-hook");
+    try script(&repo, "sign.sh", "ran-gpg");
+    try script(&repo, "monitor.sh", "ran-fsmonitor");
+    try repo.git(&.{ "config", "core.hooksPath", "own-hooks" });
+    try repo.git(&.{ "config", "commit.gpgsign", "true" });
+    const sign = try std.fmt.allocPrint(mem, "{s}/sign.sh", .{repo.root});
+    defer mem.free(sign);
+    try repo.git(&.{ "config", "gpg.format", "openpgp" });
+    try repo.git(&.{ "config", "gpg.program", sign });
+    try repo.git(&.{ "config", "gpg.ssh.program", sign });
+    const monitor = try std.fmt.allocPrint(mem, "{s}/monitor.sh", .{repo.root});
+    defer mem.free(monitor);
+    try repo.git(&.{ "config", "core.fsmonitor", monitor });
+
+    try repo.write("a.txt", "a2\n");
+    try std.testing.expect(repo.commit(&.{"a.txt"}, "Plain commit").ok);
+    try std.testing.expect(git_ops.switchBranch(mem, io, std.testing.environ, repo.root, "topic", true).ok);
+    try std.testing.expect(git_ops.createBranch(mem, io, std.testing.environ, repo.root, "fresh").ok);
+    for ([_][]const u8{ "ran-hook", "ran-gpg", "ran-fsmonitor" }) |marker| {
+        try std.testing.expect(!exists(&repo, marker));
+    }
+}
+
+test "configuration a repository includes counts as its own" {
+    var repo = try seeded();
+    defer repo.deinit();
+    try repo.write("extra.config", "[filter \"x\"]\n\tclean = touch ran-filter\n");
+    try repo.git(&.{ "config", "include.path", "../extra.config" });
+    try repo.write("a.txt", "a2\n");
+    try std.testing.expect(!repo.commit(&.{"a.txt"}, "No").ok);
+    try std.testing.expect(!git_ops.createBranch(mem, io, std.testing.environ, repo.root, "topic").ok);
+    try std.testing.expect(!exists(&repo, "ran-filter"));
+}
+
+test "a commit sweeps away commit folders a killed Files left behind" {
+    var repo = try seeded();
+    defer repo.deinit();
+    const root = git_ops.tempRoot();
+    var paths: [2][:0]u8 = undefined;
+    for ([_][]const u8{ "old", "new" }, 0..) |age, i| {
+        paths[i] = try std.fmt.allocPrintSentinel(mem, "{s}/rediwm-files-commit-test-{s}-{d}", .{ root, age, c.getpid() }, 0);
+        _ = c.mkdir(paths[i], 0o700);
+    }
+    defer for (paths) |p| {
+        _ = c.rmdir(p);
+        mem.free(p);
+    };
+    var times = [2]c.struct_timespec{ .{ .tv_sec = 0, .tv_nsec = 0 }, .{ .tv_sec = 0, .tv_nsec = 0 } };
+    var now: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_REALTIME, &now);
+    times[0].tv_sec = now.tv_sec - git_ops.stale_after_s - 60;
+    times[1] = times[0];
+    _ = c.utimensat(c.AT_FDCWD, paths[0], &times, 0);
+
+    try repo.write("a.txt", "a2\n");
+    try std.testing.expect(repo.commit(&.{"a.txt"}, "Sweep").ok);
+    try std.testing.expect(c.access(paths[0], c.F_OK) != 0);
+    try std.testing.expect(c.access(paths[1], c.F_OK) == 0);
 }
