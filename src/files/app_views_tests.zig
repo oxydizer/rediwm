@@ -369,3 +369,51 @@ test "each folder keeps its own view and untouched folders follow the defaults" 
     try std.testing.expectEqual(folder_views.View{ .sort = 2 }, store.get("/tmp/a"));
     try std.testing.expect(!app.folderViewIsDefault());
 }
+
+test "New Branch creates and switches from the grid, outside Git View" {
+    if (!@import("install_paths").git_integration) return error.SkipZigTest;
+    const io = std.testing.io;
+    var buf: [64]u8 = undefined;
+    const template = "/tmp/rediwm-files-new-branch-XXXXXX";
+    @memcpy(buf[0..template.len], template);
+    buf[template.len] = 0;
+    if (c.mkdtemp(@ptrCast(&buf)) == null) return error.SkipZigTest;
+    const dir = buf[0..template.len];
+    defer std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+    const git = struct {
+        fn run(d: []const u8, args: []const []const u8) ![]u8 {
+            var argv: std.ArrayList([]const u8) = .empty;
+            defer argv.deinit(std.testing.allocator);
+            try argv.appendSlice(std.testing.allocator, &.{ "git", "-c", "user.name=Files Test", "-c", "user.email=files@example.invalid", "-c", "commit.gpgsign=false", "-C", d });
+            try argv.appendSlice(std.testing.allocator, args);
+            var env = try std.testing.environ.createMap(std.testing.allocator);
+            defer env.deinit();
+            const result = std.process.run(std.testing.allocator, std.testing.io, .{ .argv = argv.items, .environ_map = &env }) catch return error.SkipZigTest;
+            std.testing.allocator.free(result.stderr);
+            return result.stdout;
+        }
+    }.run;
+    std.testing.allocator.free(try git(dir, &.{ "init", "--quiet", "-b", "main" }));
+    std.testing.allocator.free(try git(dir, &.{ "commit", "--quiet", "--allow-empty", "-m", "initial" }));
+
+    var app = try testApp();
+    defer app.deinit();
+    app.environ = std.testing.environ;
+    // Creating the branch refreshes the listing through the window's worker.
+    app.worker = try worker_mod.Worker.init(std.testing.allocator, io, std.process.Environ.empty, "/");
+    defer app.worker.deinit();
+    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = dir, .items = &.{}, .repository = .{ .root = dir, .directory = dir, .branch = "main", .branches = &.{"main"} }, .git = .repository };
+    app.snapshot = &snap;
+    defer app.snapshot = null;
+    // The grid: Git View is a Details mode, so it is not showing.
+    app.list_view = false;
+    try std.testing.expect(app.repository() == null);
+
+    app.openNewBranchDialog();
+    try app.dialog.?.edit.text.appendSlice(app.allocator, "topic");
+    app.confirmDialog();
+    try std.testing.expect(app.dialog == null);
+    const current = try git(dir, &.{ "branch", "--show-current" });
+    defer std.testing.allocator.free(current);
+    try std.testing.expectEqualStrings("topic\n", current);
+}

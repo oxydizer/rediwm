@@ -478,7 +478,8 @@ pub fn confirmDialog(self: *App) void {
         },
         .new_branch => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
-            // `name` borrows the dialog's text: use it before closing.
+            // `name` borrows the dialog's text: use it before closing. Any view
+            // of a repository offers New Branch, the grid included.
             @import("app_git.zig").createBranch(self, name);
             self.closeDialog();
         },

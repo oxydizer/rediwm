@@ -383,6 +383,8 @@ fn baseFileActions(self: *App) []const FileAction {
         .none => {},
     }
     if (self.isRecent()) {
+        // Remove from History stays just above Properties, the last entry:
+        // tests/files_controls.py reaches it with Up, Up.
         const forget = selectedRecentPath(self) != null;
         if (self.selectedAppImage() != null) return if (forget)
             &.{ .open, .open_with, .add_application, .cut, .copy, .rename, .trash, .remove_from_history, .properties }
