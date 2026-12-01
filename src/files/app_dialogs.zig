@@ -77,6 +77,7 @@ pub fn closeDialog(self: *App) void {
             }
             commit.deinit();
         }
+        if (dlg.archive_create) |*archive| archive.deinit();
         self.dialog = null;
         self.open_with_archive_paths = false;
         self.invalidate();
@@ -504,6 +505,7 @@ pub fn confirmDialog(self: *App) void {
         .quit_jobs => @import("app_quit.zig").choose(self, .keep),
         .git_switch => @import("app_git.zig").confirmSwitch(self),
         .git_commit => @import("app_git.zig").commit(self),
+        .create_archive => @import("app_archive_create.zig").confirm(self),
     }
 }
 

@@ -247,6 +247,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
             .open_with => dlg.applications.?.motion(self.w, self.h, x, y),
             .trash_confirm => dlg.deletion.motion(self.w, self.h, x, y),
             .git_commit => dlg.git_commit.?.motion(self.w, self.h, x, y),
+            .create_archive => dlg.archive_create.?.motion(self.w, self.h, x, y),
             else => false,
         };
         if (moved) self.invalidate();

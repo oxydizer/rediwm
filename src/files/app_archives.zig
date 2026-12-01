@@ -20,6 +20,7 @@ pub const Use = union(enum) {
     extract: struct { destination: []u8 },
     member: struct { preview: bool, navigation: u32 },
     @"export": ExportUse,
+    create: struct { destination: []u8 },
 };
 
 pub const max_archives = 4;
@@ -36,7 +37,11 @@ pub const Archive = struct {
     fn deinit(self: *Archive, allocator: std.mem.Allocator) void {
         for (self.members) |member| allocator.free(member);
         allocator.free(self.members);
-        if (self.use == .extract) allocator.free(self.use.extract.destination);
+        switch (self.use) {
+            .extract => |item| allocator.free(item.destination),
+            .create => |item| allocator.free(item.destination),
+            else => {},
+        }
     }
 };
 
@@ -76,6 +81,7 @@ fn submit(self: *App, use: Use, source: []const u8, destination: []const u8, mem
         .extract => .extract,
         .member => .member,
         .@"export" => .@"export",
+        .create => unreachable,
     };
     var command: io_service.Command = .{
         .kind = .submit_job,
@@ -96,6 +102,72 @@ fn submit(self: *App, use: Use, source: []const u8, destination: []const u8, mem
     list.items[list.len] = .{ .tag = tag, .use = use, .members = owned };
     list.len += 1;
     return tag;
+}
+
+/// Creates a ZIP archive from the selected paths through the shared I/O
+/// service. The service owns the copied request paths after admission.
+pub fn startCreation(
+    self: *App,
+    destination: []const u8,
+    final_name: []const u8,
+    sources: []const []const u8,
+    compression: @import("archive_create.zig").Compression,
+) bool {
+    const link = &self.service;
+    const handle = link.handle orelse {
+        self.setStatusNotice(tr("Could not start archive creation"), true);
+        return false;
+    };
+    const list = &link.archives;
+    if (list.len == max_archives) {
+        self.setStatusNotice(tr("Too many archive jobs running"), true);
+        return false;
+    }
+
+    const owned_destination = self.allocator.dupe(u8, destination) catch {
+        self.setStatusNotice(tr("Could not start archive creation"), true);
+        return false;
+    };
+    errdefer self.allocator.free(owned_destination);
+
+    const empty_members = self.allocator.alloc([]u8, 0) catch {
+        self.setStatusNotice(tr("Could not start archive creation"), true);
+        return false;
+    };
+    errdefer self.allocator.free(empty_members);
+
+    var command: io_service.Command = .{
+        .kind = .submit_job,
+        .submit_tag = link.next_tag,
+        .payload = io_service.OwnedPayload.createArchiveCreate(
+            self.allocator,
+            destination,
+            final_name,
+            sources,
+            compression,
+        ) catch {
+            self.setStatusNotice(tr("Could not prepare archive creation"), true);
+            return false;
+        },
+    };
+    defer command.deinitPayload();
+    link.outbox.send(handle, &command) catch |err| {
+        std.log.warn("Files archive creation not submitted: {s}", .{@errorName(err)});
+        self.setStatusNotice(tr("Could not start archive creation"), true);
+        return false;
+    };
+
+    const tag = link.next_tag;
+    link.next_tag += 1;
+    list.items[list.len] = .{
+        .tag = tag,
+        .use = .{ .create = .{ .destination = owned_destination } },
+        .members = empty_members,
+    };
+    list.len += 1;
+    self.setStatusNotice(tr("Creating archive…"), false);
+    self.invalidate();
+    return true;
 }
 
 fn freeAll(allocator: std.mem.Allocator, paths: [][]u8) void {
@@ -175,6 +247,13 @@ pub fn onRecord(self: *App, record: io_service.JobRecord) bool {
     archive.job_id = record.id;
     if (!record.state.isTerminal()) return true;
     switch (archive.use) {
+        .create => |created| {
+            finishNotice(self, archive.use, record.state);
+            if (record.state == .completed and
+                std.mem.eql(u8, self.history.current, created.destination))
+                self.refresh();
+            list.remove(archive, self.allocator);
+        },
         .extract => |extract| {
             finishNotice(self, archive.use, record.state);
             if (std.mem.eql(u8, self.history.current, extract.destination)) self.refresh();
@@ -200,6 +279,7 @@ fn finishNotice(self: *App, use: Use, state: io_service.JobState) void {
     const failed = state != .completed;
     const cancelled = state == .cancelled;
     self.setStatusNotice(switch (use) {
+        .create => if (cancelled) tr("Archive creation cancelled") else if (failed) tr("Could not create archive") else tr("Archive created"),
         .extract => if (cancelled) tr("Archive extraction cancelled") else if (failed) tr("Could not extract archive") else tr("Archive extracted"),
         .member => if (cancelled) tr("Archive member opening cancelled") else tr("Could not open archive member"),
         .@"export" => |purpose| switch (purpose) {
@@ -254,6 +334,7 @@ pub fn finishHandoff(self: *App, tag: u64, handoff_value: ?io_requests.Handoff) 
     }
 
     switch (archive.use) {
+        .create => unreachable,
         .extract => unreachable, // extractions publish; nothing is handed over
         .member => |member| {
             // Navigated away meanwhile: the member is no longer wanted.

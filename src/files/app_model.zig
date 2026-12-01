@@ -13,6 +13,7 @@ const open_with = @import("open_with.zig");
 const properties = @import("properties.zig");
 const trash_properties = @import("trash_properties.zig");
 const Editor = @import("editor.zig").Editor;
+const archive_create_dialog = @import("archive_create_dialog.zig");
 
 pub const DeviceOp = struct { id: []u8, unmount: bool, open: bool, navigation: u32 };
 
@@ -65,6 +66,7 @@ pub const FileAction = enum {
     paste_into_folder,
     rename,
     new_folder_from_selection,
+    create_archive,
     trash,
     /// In the Trash: put the entry back, or remove it for good.
     restore,
@@ -92,6 +94,7 @@ pub const FileAction = enum {
             .paste_into_folder => tr("Paste into Folder"),
             .rename => tr("Rename"),
             .new_folder_from_selection => tr("Group in New Folder…"),
+            .create_archive => tr("Create Archive…"),
             .trash => tr("Move to Trash"),
             .restore => tr("Restore"),
             .delete_permanently => tr("Delete Permanently"),
@@ -109,7 +112,7 @@ pub const FileAction = enum {
             .run => .play,
             .open_with => .grid,
             .add_application => .plus,
-            .extract, .extract_to, .new_folder_from_selection => .folder,
+            .extract, .extract_to, .new_folder_from_selection, .create_archive => .folder,
             .cut => .cut,
             .copy => .copy,
             .paste, .paste_into_folder => .paste,
@@ -306,6 +309,7 @@ pub const DialogKind = enum {
     git_switch,
     /// "Commit changes" (`git_commit_dialog.zig`).
     git_commit,
+    create_archive,
 };
 
 pub const Dialog = struct {
@@ -330,6 +334,7 @@ pub const Dialog = struct {
     properties: ?properties.State = null,
     trash_properties: ?trash_properties.State = null,
     git_commit: ?@import("git_commit_dialog.zig").State = null,
+    archive_create: ?archive_create_dialog.State = null,
     /// `git_switch`: the files that would come along.
     git_changed: usize = 0,
 };

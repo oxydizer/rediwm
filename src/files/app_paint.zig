@@ -466,6 +466,8 @@ pub fn renderRenameCard(self: *App, cr: *c.cairo_t, card: RenameCard) void {
 
 pub fn editorRect(self: *App) header.Rect {
     if (self.renameCard()) |card| return card.field;
+    if (self.dialog) |dlg| if (dlg.kind == .create_archive)
+        return @import("app_archive_create.zig").fieldRect(self);
     if (self.dialog) |*dlg| if (dlg.applications) |*picker| return picker.searchRect(self.w, self.h);
     if (self.dialog != null) {
         const dw: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
@@ -673,6 +675,10 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
     }
     if (dlg.kind == .git_commit) {
         @import("app_git.zig").renderCommitDialog(self, cr);
+        return;
+    }
+    if (dlg.kind == .create_archive) {
+        @import("app_archive_create.zig").render(self, cr);
         return;
     }
     if (self.renameCard()) |card| {
