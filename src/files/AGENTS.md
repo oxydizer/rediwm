@@ -116,9 +116,10 @@ pinned library is compiled only into Files, RediTerm and tests.
 RediTerm (`src/rediterm/`, `rediwm-terminal`) is the same engine in its own
 window: `paint.zig` (cells, cursor, palette, metrics, selection text) serves
 both, and `engine.c`/`child.c` changes reach both. It starts the shell without
-the Bash plugin (no following), or `-e` argv through `ft_start_command`
-(`child.c --command`); it shows the OSC 0/2 title (`ft_title`), which Files
-ignores. `tests/terminal.py`.
+the Bash plugin (no following) or runs `-e` argv through `ft_start_rediterm`.
+Both set `KITTY_WINDOW_ID=0` for Kitty graphics detection and keep
+`TERM=xterm-256color`. RediTerm shows the OSC 0/2 title (`ft_title`), which
+Files ignores. `tests/terminal.py`.
 RediTerm repaints only what changed (`App.frameDamage`): rows from
 `ft_take_damage` (libvterm damage merged per row; the whole view while
 scrolled back), the caret's old and new boxes (so a glide repaints two

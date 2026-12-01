@@ -649,8 +649,9 @@ def main():
                 ipc.wait_for("window_geometry_settled", window_id=win["id"])
 
                 # The shell starts in the launch directory and reaches the PTY.
-                run("pwd > cwd.txt; printf '%s %s\\n' \"$TERM\" \"$COLORTERM\" > term.txt")
-                wait_for(lambda: read("term.txt") == "xterm-256color truecolor\n", "the shell did not run a command")
+                run("pwd > cwd.txt; printf '%s %s %s\\n' \"$TERM\" \"$COLORTERM\" \"$KITTY_WINDOW_ID\" > term.txt")
+                wait_for(lambda: read("term.txt") == "xterm-256color truecolor 0\n",
+                         "the shell did not report the expected terminal capabilities")
                 assert read("cwd.txt") == f"{work}\n", read("cwd.txt")
 
                 # OSC 2 becomes the window title.
@@ -774,8 +775,9 @@ def main():
                 assert app.wait(timeout=5) == 0
 
                 # -e runs a command on the PTY instead of the shell.
-                app = launch("-e", "sh", "-c", "tty > tty.txt; printf ok > e.txt")
-                wait_for(lambda: read("e.txt") == "ok", "-e did not run the command")
+                app = launch("-e", "sh", "-c", "tty > tty.txt; printf '%s' \"$KITTY_WINDOW_ID\" > e.txt",
+                             extra_env={"KITTY_WINDOW_ID": "12345"})
+                wait_for(lambda: read("e.txt") == "0", "-e did not advertise Kitty graphics")
                 assert read("tty.txt").startswith("/dev/pts/"), read("tty.txt")
                 assert app.wait(timeout=5) == 0
 

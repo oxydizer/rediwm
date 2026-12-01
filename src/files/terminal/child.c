@@ -39,9 +39,9 @@ static void place_scope(void) {
 
 int main(int argc, char **argv) {
     if (argc < 5) return 125;
-    /* scope, directory, then shell + plugin, --external + a terminal's argv
-     * (no PTY of ours), --run + executable argv, or --command + argv to run
-     * on our PTY (RediTerm -e). */
+    /* Launch mode ("1" places a scope, "--rediterm" sets up a standalone PTY),
+     * directory, then shell + plugin, --external + a terminal's argv,
+     * --run + executable argv, or --command + argv to run on our PTY. */
     int external = !strcmp(argv[3], "--external");
     int command = !strcmp(argv[3], "--command");
     if (!strcmp(argv[1], "1")) place_scope();
@@ -56,6 +56,9 @@ int main(int argc, char **argv) {
     signal(SIGTTIN, SIG_DFL); signal(SIGTTOU, SIG_DFL);
     setenv("TERM", "xterm-256color", 1);
     setenv("COLORTERM", "truecolor", 1);
+    /* Codex uses this marker to select direct Kitty graphics. Keep the
+     * existing terminfo entry for the rest of the terminal's capabilities. */
+    if (!strcmp(argv[1], "--rediterm")) setenv("KITTY_WINDOW_ID", "0", 1);
     /* No inherited multiplexer identity, activation token, or stale dimensions. */
     unsetenv("TMUX"); unsetenv("STY"); unsetenv("COLUMNS"); unsetenv("LINES");
     unsetenv("XDG_ACTIVATION_TOKEN"); unsetenv("DESKTOP_STARTUP_ID");

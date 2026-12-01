@@ -23,8 +23,8 @@ typedef struct {
 FT *ft_new_alloc(int rows, int cols, const FT_Allocator *allocator);
 void ft_free(FT *t);
 int ft_start(FT *t, const char *helper, const char *plugin, const char *directory, bool scope);
-/* Runs argv (NULL-terminated, searched in PATH) instead of the user's shell. */
-int ft_start_command(FT *t, const char *helper, const char *directory, char *const argv[]);
+/* RediTerm PTY. Run argv (NULL-terminated, searched in PATH) or the user's shell if NULL. */
+int ft_start_rediterm(FT *t, const char *helper, const char *directory, char *const argv[]);
 void ft_resize(FT *t, int rows, int cols);
 void ft_feed(FT *t, const char *bytes, size_t len);
 int ft_pty(const FT *t);

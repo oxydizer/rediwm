@@ -327,13 +327,13 @@ failed:
     if (pair[1]>=0) close(pair[1]);
     t->pid=0; t->error="Could not launch terminal"; return -1;
 }
-int ft_start(FT *t, const char *helper, const char *plugin, const char *directory, bool scope) {
+static int start_shell(FT *t, const char *helper, const char *plugin, const char *directory, const char *launch_mode) {
     if (t->pid) return -1;
 #ifndef __linux__
     /* The shell channel authenticates each message with SCM_CREDENTIALS and
      * teardown walks /proc; neither exists here yet, and a terminal without
      * them would be one the Files process cannot vouch for. */
-    (void)helper; (void)plugin; (void)directory; (void)scope;
+    (void)helper; (void)plugin; (void)directory; (void)launch_mode;
     t->error="The terminal is not available on this system yet";
     return -1;
 #endif
@@ -348,10 +348,14 @@ int ft_start(FT *t, const char *helper, const char *plugin, const char *director
         t->shell_device=st.st_dev;
         t->shell_inode=st.st_ino;
     }
-    char *const args[]={(char *)helper,scope ? "1" : "0",(char *)directory,(char *)shell,(char *)plugin,NULL};
+    char *const args[] = {(char *)helper, (char *)launch_mode, (char *)directory, (char *)shell, (char *)plugin, NULL};
     return spawn(t,helper,args);
 }
-int ft_start_command(FT *t, const char *helper, const char *directory, char *const argv[]) {
+int ft_start(FT *t, const char *helper, const char *plugin, const char *directory, bool scope) {
+    return start_shell(t, helper, plugin, directory, scope ? "1" : "0");
+}
+int ft_start_rediterm(FT *t, const char *helper, const char *directory, char *const argv[]) {
+    if (!argv) return start_shell(t, helper, "", directory, "--rediterm");
     if (t->pid) return -1;
 #ifndef __linux__
     (void)helper; (void)directory; (void)argv;
@@ -359,11 +363,11 @@ int ft_start_command(FT *t, const char *helper, const char *directory, char *con
     return -1;
 #endif
     size_t count=0;
-    while (argv && argv[count]) count++;
+    while (argv[count]) count++;
     if (!count || count>4096) { t->error="No command to run"; return -1; }
     char **args=calloc(count+5,sizeof *args);
     if (!args) { t->error="Could not launch terminal"; return -1; }
-    args[0]=(char *)helper; args[1]="0"; args[2]=(char *)directory; args[3]="--command";
+    args[0]=(char *)helper; args[1]="--rediterm"; args[2]=(char *)directory; args[3]="--command";
     memcpy(args+4,argv,count*sizeof *args);
     int rc=spawn(t,helper,args);
     free(args);

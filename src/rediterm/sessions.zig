@@ -67,11 +67,7 @@ pub const Tab = struct {
             self.failure = "The terminal helper is unavailable";
             return;
         };
-        if (command) |argv| {
-            _ = tc.ft_start_command(session, helper, app.directory, @ptrCast(argv));
-        } else {
-            _ = tc.ft_start(session, helper, "", app.directory, false);
-        }
+        _ = tc.ft_start_rediterm(session, helper, app.directory, if (command) |argv| @ptrCast(argv) else null);
     }
 
     fn needsConfirmation(self: Tab) bool {
