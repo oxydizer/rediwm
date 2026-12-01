@@ -220,8 +220,9 @@ composition silently stops after a window switch.
 
 ## Git
 
-Off unless built with `-Dgit-integration=true` (`install_paths.git_integration`;
-`git.detect` returns `none` without it, and the toolbar has no split button).
+On by default; `-Dgit-integration=false` builds Files without it
+(`install_paths.git_integration`: `git.detect` returns `none`, and the toolbar
+has no split button).
 Git View is a Details mode, chosen from the View menu on the Details split
 button's chevron (`header.chevronHit`, `MenuKind.details`): `repository()` is
 the repository only in list view with `git_view` on; `foundRepository()` is it
@@ -232,6 +233,19 @@ tells a folder outside any repository (`none`) from one inside a repository
 Files will not query (`unavailable`); only a `none` folder the listing found
 writable and on a local disk (`Snapshot.writable_local`) is offered
 "Initialize Git repository".
+
+Operations (`git_ops.zig`: init, create and switch branches, commit selected
+files) are `io_requests` `.git` requests run on service workers; `app_git.zig`
+sends them, finishes them from the reply and owns Git View's context menu
+(commit first; no cut, copy, paste, rename or trash), the branch-switch
+question (`git_switch`, when tracked files would come along) and the commit
+dialog (`git_commit_dialog.zig` model and geometry, its message an `Editor`
+with `multiline` laid out by `ui.text_area`). Committing builds the commit
+in a temporary index from HEAD plus the selected paths' working-tree state,
+uses `commit-tree --no-gpg-sign` and a compare-and-swap `update-ref`, then
+resets only those paths in the real index: other staged work stays staged.
+No hooks run. Tests: `git_ops_tests.zig` (real repositories),
+`app_git_tests.zig` (through the window, requests inline).
 
 `git.zig` never runs a repository's own programs: a folder's `.git` arrives
 with archives and USB sticks. Every command uses `safe_options` and `cleanEnv`

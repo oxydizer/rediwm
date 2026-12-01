@@ -227,7 +227,9 @@ pub fn updateDialogSurface(self: *App) void {
 
     var hit: ?interaction_surface.Hit = null;
 
-    if (self.renameCard()) |card| {
+    if (dlg.kind == .git_commit) {
+        if (@import("app_git.zig").commitButtonAt(self, self.mouse_x, self.mouse_y)) |button| hit = dialogSurfaceHit(button.id, button.rect);
+    } else if (self.renameCard()) |card| {
         if (card.confirm.contains(self.mouse_x, self.mouse_y)) {
             hit = dialogSurfaceHit(1, card.confirm);
         } else if (card.cancel.contains(self.mouse_x, self.mouse_y)) {

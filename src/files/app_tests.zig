@@ -674,6 +674,7 @@ test {
 
 test {
     _ = @import("app_views_tests.zig");
+    _ = @import("app_git_tests.zig");
 }
 
 test {

@@ -154,7 +154,7 @@ pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64)
         list.append(mem, item) catch continue;
     }
 
-    // Off unless built with -Dgit-integration=true (`git.detect` checks it).
+    // Off in builds with -Dgit-integration=false (`git.detect` checks it).
     switch (git.detect(mem, self.io, self.environ, dir_path)) {
         .none => {
             snap.git = .none;

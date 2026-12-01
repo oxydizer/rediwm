@@ -166,16 +166,15 @@ test "View menu offers to initialize only writable local folders outside reposit
     app.openDetailsMenu();
     try std.testing.expectEqual(@as(usize, 1), app.menuLabels().len);
     app.dismissMenu();
-    // A writable local folder: the row is there, set apart, and inert until
-    // the Git operations arrive.
+    // A writable local folder: the row is there, set apart, and offered
+    // (`app_git_tests.zig` runs it on a real folder).
     snap.git = .none;
     app.openDetailsMenu();
     try std.testing.expectEqual(@as(usize, 2), app.menuLabels().len);
     try std.testing.expectEqualStrings("Initialize Git repository", app.menuLabels()[1]);
     try std.testing.expect(app.menuSeparatorBefore(1));
-    try std.testing.expect(app.menuDisabled(1));
-    app.runMenu(1);
-    try std.testing.expect(app.list_view);
+    try std.testing.expect(!app.menuDisabled(1));
+    app.dismissMenu();
     // No New Branch outside a repository.
     app.openMenu(.new, 0, 0);
     for (app.menuLabels()) |label| try std.testing.expect(!std.mem.eql(u8, label, "New Branch…"));

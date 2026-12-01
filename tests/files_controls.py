@@ -148,9 +148,11 @@ def run():
                 def place_y(row):
                     return 121 + 32 * row + (8 if row >= 3 else 0) + 16
                 HOME, TRASH, RECENT, DOCUMENTS = place_y(0), place_y(1), place_y(2), place_y(4)
-                # Built with Git, the Details button is 20 px wider (a split
-                # button with a chevron), which moves Grid left with it.
-                split_details = "--git" in sys.argv
+                # Built with Git (the default), the Details button is 20 px
+                # wider (a split button with a chevron), which moves Grid left
+                # with it. Pass --no-git for a -Dgit-integration=false build.
+                git_enabled = "--no-git" not in sys.argv
+                split_details = git_enabled
                 GRID_X, LIST_X = (686, 714) if split_details else (704, 734)
 
                 def text(value):
@@ -677,9 +679,9 @@ def run():
                 if "--places-only" in sys.argv:
                     return
 
-                # Git is off by default; pass --git after building Files
-                # with -Dgit-integration=true.
-                if "--git" in sys.argv:
+                # Git is on by default; --no-git skips this for a Files built
+                # with -Dgit-integration=false.
+                if git_enabled:
                     # Git View is a Details mode: a repository in the grid stays
                     # a grid until Details is chosen. Changes remain live across
                     # index updates and branch switches.
@@ -932,7 +934,7 @@ def run():
                     print("Git badges, deleted rows, live commits/branches, worktrees and view restoration passed.")
 
                 else:
-                    print("SKIP: Git integration disabled in production")
+                    print("SKIP: Git integration (--no-git)")
 
                 # Archive browsing shares Files navigation, without unpacking on entry.
                 archive_dir = tmp / "archive-check"

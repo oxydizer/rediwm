@@ -102,6 +102,12 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   `stale` region catching up what it missed; never answer a glow change with
   `dirty` (a full, unpaced repaint at pointer rate). Hand-drawn content must
   stay inside the rects a damage helper adds for it.
+* **Multi-line fields** (`text_area.zig`, `text_area_paint.zig`): wrapping,
+  caret lines, vertical moves, hit testing and the Cairo painter, over text
+  and byte offsets the host stores (Files' `Editor` with `multiline`). Width
+  comes from a `Measure`, so wrapping matches the painter; the frame is the
+  caller's `field.paintFrame`. Built for Files' commit dialog and the editor.
+  `zig test src/ui/text_area.zig` runs its tests alone.
 * **The titlebar tab strip** (`widgets/title_tabs.zig`): model (`Tab`, `Strip`),
   `geometry`, `hit`, the damage `hash`/`layoutHash` and `Drag` (press, motion,
   release and the preview rectangle for a reorder). No painting: the compositor
