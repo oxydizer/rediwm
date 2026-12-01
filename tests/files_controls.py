@@ -747,10 +747,12 @@ def run():
                         return 512 - 32 * (rows - 1 - row)
 
                     def reveal_git_card():
-                        # The Git card is the last sidebar section; scroll it into view.
+                        # The Git card is the last sidebar section: scroll the
+                        # sidebar to the bottom, where git_row_y measures from.
+                        # A positive dy scrolls down (as in brave_input.py).
                         box = request({"version": 1, "command": 'get_window_debug', "params": {"id": win["id"]}})["WindowDebug"]["client_box"]
                         action('move_cursor', {"x": box["x"] + 100, "y": box["y"] + 300})
-                        action('scroll', {"dx": 0, "dy": -1200})
+                        action('scroll', {"dx": 0, "dy": 1200})
                         time.sleep(.8)
 
                     def badges(offset=190):
