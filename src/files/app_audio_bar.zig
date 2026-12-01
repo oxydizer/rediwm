@@ -36,7 +36,7 @@ pub fn extraHeight(self: *App) i32 {
 const single_row_min = 520;
 
 fn inlineWidth(self: *App) f64 {
-    const right = header.rect(self.w, self.inRepository(), if (self.inRepository()) .git_view else .grid);
+    const right = header.rect(self.w, .grid);
     return right.x - 292;
 }
 
@@ -50,7 +50,7 @@ pub fn rect(self: *App) ?header.Rect {
         return .{ .x = 284, .y = header.nav_height + (header.action_height - h) / 2, .w = w, .h = h };
     }
     const w: f64 = @floatFromInt(self.w - 32);
-    return .{ .x = 16, .y = @floatFromInt(header.height(self.w, self.inRepository())), .w = w, .h = if (w < single_row_min) 40 else 36 };
+    return .{ .x = 16, .y = @floatFromInt(header.height(self.w)), .w = w, .h = if (w < single_row_min) 40 else 36 };
 }
 
 /// Controls, in hit-test order; the value is the hover-key offset from 920.

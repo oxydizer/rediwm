@@ -1,4 +1,5 @@
-//! Shared UTF-8 single-line editor for paths, queries and filenames.
+//! Shared UTF-8 editor for paths, queries and filenames, and multi-line
+//! fields (`multiline`, laid out by `ui.text_area`).
 const std = @import("std");
 const c = @import("c.zig").api;
 
@@ -9,6 +10,11 @@ pub const Editor = struct {
     select_all: bool = false,
     scroll: f64 = 0,
     text_revision: usize = 0,
+    /// Line breaks may be typed and pasted (a commit message). Moving by
+    /// line needs the layout, so the dialog handles Up/Down/Home/End.
+    multiline: bool = false,
+    /// Longest text accepted, in bytes.
+    limit: usize = 16382,
 
     pub fn deinit(self: *Editor, a: std.mem.Allocator) void {
         self.text.deinit(a);
@@ -81,11 +87,12 @@ pub const Editor = struct {
         if (!extend) self.anchor = self.cursor;
     }
     pub fn insert(self: *Editor, a: std.mem.Allocator, bytes: []const u8) !void {
-        if (!std.unicode.utf8ValidateSlice(bytes) or std.mem.indexOfAny(u8, bytes, "\x00\r\n") != null) return error.InvalidText;
+        const refused: []const u8 = if (self.multiline) "\x00\r" else "\x00\r\n";
+        if (!std.unicode.utf8ValidateSlice(bytes) or std.mem.indexOfAny(u8, bytes, refused) != null) return error.InvalidText;
         self.normalize();
         const sel = self.selection();
         const size = self.text.items.len - (sel[1] - sel[0]) + bytes.len;
-        if (size > 16382) return error.TextTooLong;
+        if (size > self.limit) return error.TextTooLong;
         try self.text.ensureTotalCapacity(a, size);
         if (!std.mem.eql(u8, self.text.items[sel[0]..sel[1]], bytes)) self.text_revision +%= 1;
         std.mem.copyForwards(u8, self.text.items[sel[0]..], self.text.items[sel[1]..]);
@@ -133,6 +140,19 @@ test "UTF-8 selection, words, deletion and shortcut isolation" {
     try std.testing.expectEqualStrings("α", e.text.items[e.selection()[0]..e.selection()[1]]);
     e.key(a, c.XKB_KEY_c, "c", true, false, false);
     try std.testing.expectEqualStrings("αβ", e.text.items);
+}
+
+test "multi-line editors take line breaks, single-line ones refuse them" {
+    const a = std.testing.allocator;
+    var single: Editor = .{};
+    defer single.deinit(a);
+    try std.testing.expectError(error.InvalidText, single.insert(a, "a\nb"));
+    var multi: Editor = .{ .multiline = true, .limit = 8 };
+    defer multi.deinit(a);
+    try multi.insert(a, "a\nb");
+    try std.testing.expectEqualStrings("a\nb", multi.text.items);
+    try std.testing.expectError(error.InvalidText, multi.insert(a, "\r\n"));
+    try std.testing.expectError(error.TextTooLong, multi.insert(a, "123456"));
 }
 
 test "stem selection keeps the extension" {

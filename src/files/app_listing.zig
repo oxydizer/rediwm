@@ -324,7 +324,6 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     }
     if (self.snapshot) |old| old.destroy();
     self.snapshot = snap;
-    self.syncGitLayout();
     self.column_resize = null;
     self.clampSidebarScroll();
     self.loading = false;
@@ -377,23 +376,19 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     }
 }
 
-/// Repositories list as one Git column and ignore the grid, but the user's
-/// own grid/list choice returns as soon as the Git view is not in effect.
-pub fn syncGitLayout(self: *App) void {
-    if (self.repository() != null) {
-        if (self.non_git_list_view == null) self.non_git_list_view = self.list_view;
-        self.list_view = true;
-    } else if (self.non_git_list_view) |previous| {
-        self.list_view = previous;
-        self.non_git_list_view = null;
-    }
-}
-
+/// Switches Details between File View and a repository's Git View. Either
+/// choice shows Details: Git View exists only there.
 pub fn setGitView(self: *App, on: bool) void {
-    if (self.git_view == on) return;
-    self.git_view = on;
-    self.savePreferences();
-    self.syncGitLayout();
+    const was_list = self.list_view;
+    if (self.git_view == on and was_list) return;
+    if (self.git_view != on) {
+        self.git_view = on;
+        self.savePreferences();
+    }
+    if (!was_list and self.chooser == null) {
+        self.list_view = true;
+        self.recordFolderView();
+    }
     self.column_resize = null;
     self.scroll_y = 0;
     self.nav_hover = .{};

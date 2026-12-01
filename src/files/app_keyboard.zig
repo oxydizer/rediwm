@@ -24,7 +24,12 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
         c.XKB_KEY_BackSpace, c.XKB_KEY_Delete, c.XKB_KEY_Left, c.XKB_KEY_Right => true,
         else => false,
     }, utf8);
-    if (self.dialog) |dlg| return if (dlg.kind == .open_with) vertical or (dlg.applications.?.focus == .search and typing) else dlg.kind != .properties and dlg.kind != .trash_properties and dlg.kind != .trash_confirm and dlg.kind != .conflict and dlg.kind != .terminal_close and dlg.kind != .quit_jobs and typing;
+    if (self.dialog) |dlg| return if (dlg.kind == .open_with)
+        vertical or (dlg.applications.?.focus == .search and typing)
+    else if (dlg.kind == .git_commit)
+        typing or vertical or sym == c.XKB_KEY_Return
+    else
+        dlg.kind != .properties and dlg.kind != .trash_properties and dlg.kind != .trash_confirm and dlg.kind != .conflict and dlg.kind != .terminal_close and dlg.kind != .quit_jobs and dlg.kind != .git_switch and typing;
     if (self.menu != null) return vertical;
     if (self.focus == .search or self.focus == .location_bar or self.focus == .filename) return typing;
     return vertical or sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right or
@@ -359,6 +364,7 @@ pub fn activeEditor(self: *App) ?*Editor {
     if (self.dialog) |*dlg| return switch (dlg.kind) {
         .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .bookmark_label, .torrent_source, .torrent_destination => &dlg.edit,
         .open_with => if (dlg.applications.?.focus == .search and self.h >= open_with.minimumContentHeight()) &dlg.applications.?.search_edit else null,
+        .git_commit => if (dlg.git_commit.?.busy) null else &dlg.git_commit.?.message,
         else => null,
     };
     return switch (self.focus) {
@@ -402,7 +408,21 @@ pub fn pasteText(self: *App, bytes: []const u8) void {
     const edit = self.activeEditor() orelse return;
     if (self.focus == .filename) self.overwrite_pending = false;
     const revision = edit.text_revision;
-    edit.insert(self.allocator, bytes) catch {
+    // A multi-line field takes Windows and old Mac line breaks as '\n'.
+    var normalized: std.ArrayList(u8) = .empty;
+    defer normalized.deinit(self.allocator);
+    const text = if (edit.multiline and std.mem.indexOfScalar(u8, bytes, '\r') != null) lines: {
+        normalized.ensureTotalCapacity(self.allocator, bytes.len) catch return;
+        var i: usize = 0;
+        while (i < bytes.len) : (i += 1) {
+            if (bytes[i] == '\r') {
+                normalized.appendAssumeCapacity('\n');
+                if (i + 1 < bytes.len and bytes[i + 1] == '\n') i += 1;
+            } else normalized.appendAssumeCapacity(bytes[i]);
+        }
+        break :lines normalized.items;
+    } else bytes;
+    edit.insert(self.allocator, text) catch {
         self.setStatusNotice(@import("i18n").tr("Clipboard text is invalid or too long"), true);
         return;
     };

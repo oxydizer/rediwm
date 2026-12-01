@@ -131,6 +131,10 @@ pub fn handleScroll(self: *App, delta_px: f64) void {
         return;
     }
     if (self.dialog != null) {
+        if (self.dialog.?.kind == .git_commit) {
+            _ = @import("app_git.zig").commitDialogScroll(self, self.mouse_x, self.mouse_y, delta_px / 20);
+            return;
+        }
         self.handleWheel(delta_px, nowMs());
         return;
     }

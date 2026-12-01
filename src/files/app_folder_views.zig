@@ -33,26 +33,21 @@ fn stored(self: *const App) View {
     return store.get(self.history.current);
 }
 
-/// What the window shows now, as the user chose it: a repository's forced list
-/// view does not count.
+/// What the window shows now.
 fn current(self: *const App) Resolved {
     return .{
-        .list = self.non_git_list_view orelse self.list_view,
+        .list = self.list_view,
         .sort = self.effectiveSort(),
         .folders_first = self.folders_first,
     };
 }
 
 /// Takes the current folder's view. Called while entering a folder, before its
-/// listing arrives; the listing's `syncGitLayout` then forces a repository's
-/// list view on top. A file chooser keeps its own list view.
+/// listing arrives. A file chooser keeps its own list view.
 pub fn applyFolderView(self: *App) void {
     if (self.folder_views) |store| self.folder_views_seen = store.generation;
     const view = resolve(self, stored(self));
-    if (self.chooser == null) {
-        self.non_git_list_view = null;
-        self.list_view = view.list;
-    }
+    if (self.chooser == null) self.list_view = view.list;
     self.setSort(view.sort);
     self.folders_first = view.folders_first;
 }
@@ -105,7 +100,6 @@ pub fn setDefaultFoldersFirst(self: *App, on: bool) void {
 
 fn refreshFolderView(self: *App) void {
     applyFolderView(self);
-    self.syncGitLayout();
     self.last_click_index = null;
     self.rebuildView();
     self.clampScroll();

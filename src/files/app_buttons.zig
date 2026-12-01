@@ -6,10 +6,6 @@ const Dialog = @import("app_model.zig").Dialog;
 const scrollbar = @import("ui").widgets.scrollbar;
 const header = @import("header.zig");
 const nowMs = @import("app_draw.zig").nowMs;
-const git_header_h = App.git_header_h;
-const git_row_h = App.git_row_h;
-const gitBranchRowCount = App.gitBranchRowCount;
-const gitBranchRow = App.gitBranchRow;
 const openFolderTab = @import("app_pointer.zig").openFolderTab;
 
 pub fn handleButton(self: *App, button: u32, pressed: bool) void {
@@ -48,6 +44,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
                 .trash_properties => dlg.trash_properties.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 .open_with => dlg.applications.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 .trash_confirm => dlg.deletion.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
+                .git_commit => dlg.git_commit.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 else => false,
             };
             if (consumed) return;
@@ -188,6 +185,10 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         self.deleteAction(dlg.deletion.geometry(self.w, self.h).hit(x, y));
         return;
     }
+    if (dlg.kind == .git_commit) {
+        @import("app_git.zig").commitDialogClick(self, x, y);
+        return;
+    }
     if (self.renameCard()) |card| {
         if (card.confirm.contains(x, y)) {
             self.confirmDialog();
@@ -316,8 +317,10 @@ fn secondaryClick(self: *App, x: f64, y: f64) void {
 /// press landed there (or anywhere in the sidebar), so the file view is not
 /// asked.
 fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
-    if (header.hit(self.w, self.inRepository(), x, y)) |action| {
-        self.runHeader(action);
+    if (header.hit(self.w, x, y)) |action| {
+        if (action == .list and header.chevronHit(self.w, x, y) and self.toolbarButtonEnabled(.list)) {
+            self.openDetailsMenu();
+        } else self.runHeader(action);
         return true;
     }
     if (header.field(self.w).contains(x, y)) {
@@ -372,25 +375,9 @@ fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
         self.openPlace(index);
         return true;
     }
-    if (self.repository()) |repo| {
-        if (y >= @as(f64, @floatFromInt(self.contentTop())) and y < @as(f64, @floatFromInt(self.h - self.footerHeight())) and self.gitCard().contains(x, y)) {
-            const card = self.gitCard();
-            if (self.git_expanded and y >= card.y + git_header_h) {
-                const row: usize = @intFromFloat((y - card.y - git_header_h) / git_row_h);
-                const rows = gitBranchRowCount(repo);
-                if (row == rows) {
-                    self.openNewBranchDialog();
-                } else if (row < rows) {
-                    const branch = gitBranchRow(repo, row);
-                    if (!branch.current) self.switchBranch(repo, branch.name, false);
-                }
-            } else if (x >= card.x + card.w - 24) {
-                self.git_expanded = !self.git_expanded;
-                self.clampSidebarScroll();
-                self.invalidate();
-            } else self.navigate(repo.root);
-            return true;
-        }
+    if (self.gitRowAt(x, y)) |row| {
+        self.openGitRow(row);
+        return true;
     }
     if (x < @as(f64, @floatFromInt(self.sidebarWidth()))) return true;
 

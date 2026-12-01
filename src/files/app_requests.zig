@@ -49,6 +49,8 @@ pub const Pending = union(enum) {
     conflict_rename: struct { conflict_id: u64, dir: []u8 },
     /// The staging an archive job (`app_archives.zig`, by tag) handed over.
     archive_handoff: struct { tag: u64 },
+    /// A Git operation (`app_git.zig`).
+    git: @import("app_git.zig").Pending,
 
     fn deinit(self: *Pending, allocator: std.mem.Allocator) void {
         switch (self.*) {
@@ -61,6 +63,7 @@ pub const Pending = union(enum) {
             .chooser => |p| if (p.named) |path| allocator.free(path),
             .conflict_rename => |p| allocator.free(p.dir),
             .properties => |p| if (p.preview) |im| allocator.free(im.pixels),
+            .git => |*p| p.deinit(allocator),
             else => {},
         }
     }
@@ -219,6 +222,7 @@ fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
             reply.data.handoff = null;
             @import("app_archives.zig").finishHandoff(self, p.tag, handoff);
         },
+        .git => |*p| @import("app_git.zig").finish(self, p, reply.data.git),
     }
 }
 

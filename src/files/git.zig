@@ -13,7 +13,7 @@ const Allocator = std.mem.Allocator;
 const log = std.log.scoped(.git);
 
 /// Prepended to every Git command Files runs.
-const safe_options = [_][]const u8{ "git", "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null" };
+pub const safe_options = [_][]const u8{ "git", "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null" };
 
 pub const Status = enum {
     clean,
@@ -46,7 +46,13 @@ pub const LineCounts = struct {
         return .{ .added = left.added +| right.added, .removed = left.removed +| right.removed };
     }
 };
-pub const Change = struct { path: []const u8, status: Status, lines: ?LineCounts = null };
+pub const Change = struct {
+    path: []const u8,
+    status: Status,
+    lines: ?LineCounts = null,
+    /// A rename's old path: committing the rename takes both.
+    orig: ?[]const u8 = null,
+};
 pub const Repository = struct {
     root: []const u8 = "",
     directory: []const u8 = "",
@@ -183,7 +189,7 @@ fn line(bytes: []const u8) []const u8 {
 /// It never reaches a remote, not even for objects a partial clone lacks
 /// (a repository's own config could name the command that fetches them),
 /// and never prompts.
-fn cleanEnv(mem: Allocator, environ: std.process.Environ) !std.process.Environ.Map {
+pub fn cleanEnv(mem: Allocator, environ: std.process.Environ) !std.process.Environ.Map {
     var env = try environ.createMap(mem);
     errdefer env.deinit();
     var i: usize = 0;
@@ -218,7 +224,7 @@ fn runsProgram(key: []const u8) bool {
 /// configuration (.git/config, worktree config, and what they include) names
 /// a program. The user's and the system's configuration are trusted. Fails
 /// closed when Git cannot list the configuration.
-fn trustedRepository(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8) bool {
+pub fn trustedRepository(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8) bool {
     const listing = command(mem, io, env, dir, &.{ "config", "--list", "--show-scope", "--name-only", "-z" }) catch return false;
     defer mem.free(listing);
     // NUL-separated scope/key pairs.
@@ -248,83 +254,33 @@ fn listBranches(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map,
     return list.toOwnedSlice(mem) catch &.{};
 }
 
-pub const Outcome = struct {
-    ok: bool,
-    message: [160]u8 = undefined,
-    len: usize = 0,
-
-    pub fn text(self: *const Outcome) []const u8 {
-        return self.message[0..self.len];
-    }
+/// What a folder is to Git. `unavailable` is a folder inside a repository
+/// that Files cannot or will not query (its configuration runs programs, Git
+/// is missing or failed, the owner is not trusted): it is never mistaken for
+/// an ordinary folder, so nothing offers to create a repository inside it.
+pub const Found = union(enum) {
+    none,
+    repository: Repository,
+    unavailable,
 };
 
-/// Switches to `name`, creating it from HEAD when `create` is set. Git itself
-/// refuses a switch that would overwrite local changes; its first line of
-/// complaint is returned for display.
-pub fn switchBranch(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8, name: []const u8, create: bool) Outcome {
-    if (!@import("install_paths").git_integration) return .{ .ok = false };
-    var out: Outcome = .{ .ok = false };
-    const fail = struct {
-        fn set(o: *Outcome, msg: []const u8) Outcome {
-            const n = @min(msg.len, o.message.len);
-            @memcpy(o.message[0..n], msg[0..n]);
-            o.len = n;
-            return o.*;
-        }
-    }.set;
-    if (name.len == 0) return fail(&out, tr("Branch name cannot be empty"));
-    if (name[0] == '-') return fail(&out, tr("Invalid branch name"));
-    var env = cleanEnv(mem, environ) catch return fail(&out, tr("Out of memory"));
-    defer env.deinit();
-    if (!trustedRepository(mem, io, &env, dir)) return fail(&out, tr("This repository runs its own programs; switch branches in a terminal"));
-    var argv: std.ArrayList([]const u8) = .empty;
-    defer argv.deinit(mem);
-    argv.appendSlice(mem, &safe_options) catch return fail(&out, tr("Out of memory"));
-    argv.appendSlice(mem, &.{ "-C", dir, "switch", "--no-recurse-submodules" }) catch return fail(&out, tr("Out of memory"));
-    if (create) argv.append(mem, "-c") catch return fail(&out, tr("Out of memory"));
-    argv.append(mem, name) catch return fail(&out, tr("Out of memory"));
-    const result = std.process.run(mem, io, .{
-        .argv = argv.items,
-        .environ_map = &env,
-        .stdout_limit = .limited(64 * 1024),
-        .stderr_limit = .limited(64 * 1024),
-        // A checkout can rewrite many files; do not kill it half way.
-        .timeout = .{ .duration = .{ .raw = .fromSeconds(60), .clock = .awake } },
-    }) catch return fail(&out, tr("Could not run git"));
-    defer mem.free(result.stdout);
-    defer mem.free(result.stderr);
-    if (result.term == .exited and result.term.exited == 0) {
-        out.ok = true;
-        return out;
-    }
-    var lines = std.mem.splitScalar(u8, result.stderr, '\n');
-    while (lines.next()) |l| {
-        const trimmed = std.mem.trim(u8, l, " \t\r");
-        if (trimmed.len == 0) continue;
-        return fail(&out, std.mem.trimStart(u8, std.mem.trimStart(u8, trimmed, "fatal:"), " "));
-    }
-    return fail(&out, tr("git switch failed"));
+/// The folder's repository state. Always `none` when Files is built without
+/// Git integration.
+pub fn detect(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8) Found {
+    if (!@import("install_paths").git_integration) return .none;
+    return scan(mem, io, environ, dir) catch .unavailable;
 }
 
-pub fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8) !?Repository {
-    if (!@import("install_paths").git_integration) return null;
+fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8) !Found {
     var canonical: [std.fs.max_path_bytes]u8 = undefined;
     const zdir = try mem.dupeSentinel(u8, dir, 0);
     defer mem.free(zdir);
-    if (c.realpath(zdir, &canonical) == null) return null;
+    if (c.realpath(zdir, &canonical) == null) return .none;
     const directory = try mem.dupe(u8, std.mem.sliceTo(&canonical, 0));
-    // Avoid spawning Git for ordinary folders. This also recognizes worktree
-    // and submodule .git files; Git itself resolves their metadata location.
-    var ancestor: []const u8 = directory;
-    while (true) {
-        const marker = try std.fmt.allocPrintSentinel(mem, "{s}/.git", .{ancestor}, 0);
-        defer mem.free(marker);
-        if (c.access(marker, c.F_OK) == 0) break;
-        ancestor = std.fs.path.dirname(ancestor) orelse return null;
-    }
+    if (!try insideRepository(mem, directory)) return .none;
     var env = try cleanEnv(mem, environ);
     defer env.deinit();
-    if (!trustedRepository(mem, io, &env, directory)) return null;
+    if (!trustedRepository(mem, io, &env, directory)) return .unavailable;
     const root = line(try command(mem, io, &env, directory, &.{ "rev-parse", "--show-toplevel" }));
     // A submodule's status runs under the submodule's own configuration.
     const bytes = try command(mem, io, &env, directory, &.{ "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=all", "--", "." });
@@ -361,7 +317,20 @@ pub fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []con
         try paths.append(mem, std.fs.path.dirname(ref).?);
     }
     repo.watch_paths = try paths.toOwnedSlice(mem);
-    return repo;
+    return .{ .repository = repo };
+}
+
+/// Whether `directory` (canonical) or a folder above it holds a `.git`.
+/// Avoids spawning Git for ordinary folders. This also recognizes worktree
+/// and submodule .git files; Git itself resolves their metadata location.
+pub fn insideRepository(mem: Allocator, directory: []const u8) !bool {
+    var ancestor: []const u8 = directory;
+    while (true) {
+        const marker = try std.fmt.allocPrintSentinel(mem, "{s}/.git", .{ancestor}, 0);
+        defer mem.free(marker);
+        if (c.access(marker, c.F_OK) == 0) return true;
+        ancestor = std.fs.path.dirname(ancestor) orelse return false;
+    }
 }
 
 /// Porcelain v2's NUL records preserve spaces, newlines and non-UTF8 names.
@@ -391,8 +360,8 @@ pub fn parse(mem: Allocator, bytes: []const u8) !Repository {
             }
             const xy = record[2..4];
             const status: Status = if (record[0] == 'u') .conflict else if (std.mem.indexOfScalar(u8, xy, 'D') != null) .deleted else if (std.mem.indexOfScalar(u8, xy, 'R') != null) .renamed else if (std.mem.indexOfScalar(u8, xy, 'A') != null or std.mem.indexOfScalar(u8, xy, 'C') != null) .added else .modified;
-            try changes.append(mem, .{ .path = record[offset..], .status = status });
-            if (record[0] == '2') _ = records.next();
+            const orig = if (record[0] == '2') records.next() else null;
+            try changes.append(mem, .{ .path = record[offset..], .status = status, .orig = orig });
         }
     }
     repo.changes = try changes.toOwnedSlice(mem);

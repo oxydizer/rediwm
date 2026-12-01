@@ -134,7 +134,7 @@ pub fn sidebarLayout(self: *App) app_model.SidebarLayout {
     const old_places_top = self.contentTop() - self.sidebar_scroll;
     const places_body = @max(0, pin_bottom + 8 - old_places_top);
     const disks_body = @max(0, self.deviceBlock() - app_model.SidebarLayout.header_height);
-    const git_body: i32 = if (self.repository() != null)
+    const git_body: i32 = if (self.foundRepository() != null)
         @intFromFloat(self.gitCardHeight())
     else
         0;
@@ -142,7 +142,7 @@ pub fn sidebarLayout(self: *App) app_model.SidebarLayout {
     return app_model.SidebarLayout.init(
         top,
         .{ places_body, disks_body, git_body },
-        .{ true, self.device_list.items.len > 0, self.repository() != null },
+        .{ true, self.device_list.items.len > 0, self.foundRepository() != null },
         self.sidebar_expanded,
     );
 }

@@ -125,7 +125,7 @@ pub fn sidebarFooter(self: *const App) i32 {
 }
 
 pub fn contentTop(self: *App) i32 {
-    return header.height(self.w, self.inRepository()) + @import("app_audio_bar.zig").extraHeight(self);
+    return header.height(self.w) + @import("app_audio_bar.zig").extraHeight(self);
 }
 
 pub fn viewTop(self: *App) i32 {
@@ -194,7 +194,7 @@ pub fn damageSidebarDivider(self: *App) void {
 
 pub fn placeTargetStep(self: *App) i32 {
     // Keep the sidebar's window-height breakpoints when the toolbar gets shorter.
-    const threshold: i32 = if (header.isNarrow(self.w, self.inRepository())) 632 else 592;
+    const threshold: i32 = if (header.isNarrow(self.w)) 632 else 592;
     return if (self.h < threshold + @import("app_audio_bar.zig").extraHeight(self)) 32 else 40;
 }
 
@@ -265,9 +265,26 @@ pub fn foundRepository(self: *App) ?git.Repository {
     return if (self.snapshot) |snap| snap.repository else null;
 }
 
-/// The repository to present as such: none while Git View is off.
+/// The repository whose Git View is showing: Details mode with Git View
+/// chosen. File View and the grid show a repository like any other folder.
 pub fn repository(self: *App) ?git.Repository {
-    return if (self.git_view) self.foundRepository() else null;
+    return if (self.git_view and self.list_view) self.foundRepository() else null;
+}
+
+/// The current folder's relation to Git. `none` outside repositories (and
+/// always without Git integration, in choosers and virtual places); an
+/// `ordinary` folder may be offered "Initialize Git repository" when its
+/// listing found it writable and local.
+pub fn gitState(self: *App) enum { none, ordinary, repository, unavailable } {
+    if (self.chooser != null or self.isRecent() or self.history.archive_len > 0 or
+        self.history.torrent or self.transfer_browse_root != null or self.trashRelation() != .none) return .none;
+    const snap = self.snapshot orelse return .none;
+    if (!std.mem.eql(u8, snap.dir, self.history.current)) return .none;
+    return switch (snap.git) {
+        .none => if (snap.writable_local) .ordinary else .none,
+        .repository => if (snap.repository != null) .repository else .unavailable,
+        .unavailable => .unavailable,
+    };
 }
 
 pub fn inRepository(self: *App) bool {

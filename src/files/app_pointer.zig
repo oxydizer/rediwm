@@ -11,12 +11,8 @@ const header = @import("header.zig");
 const ui_theme = @import("ui").theme;
 const open_with = @import("open_with.zig");
 const properties = @import("properties.zig");
-const git_header_h = App.git_header_h;
-const git_row_h = App.git_row_h;
 const nowMs = @import("app_draw.zig").nowMs;
 const setSource = @import("app_draw.zig").setSource;
-const gitBranchRowCount = App.gitBranchRowCount;
-const gitBranchRow = App.gitBranchRow;
 
 /// Reserved for per-character permission hover keys: base + item * 9 + bit.
 /// Kept separate from the size-button range and transient transfer keys.
@@ -250,6 +246,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
             .trash_properties => dlg.trash_properties.?.motion(self.w, self.h, x, y),
             .open_with => dlg.applications.?.motion(self.w, self.h, x, y),
             .trash_confirm => dlg.deletion.motion(self.w, self.h, x, y),
+            .git_commit => dlg.git_commit.?.motion(self.w, self.h, x, y),
             else => false,
         };
         if (moved) self.invalidate();
