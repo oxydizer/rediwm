@@ -110,6 +110,8 @@ pub const Worker = struct {
     history_notice: ?HistoryNotice = null,
     /// Whether the shared Recent history contains any entries.
     recent_entries_available: std.atomic.Value(bool) = .init(true),
+    pending_auto_sizes: ?bool = null,
+    auto_sizes_saved: ?bool = null,
     /// Signalled after each request so the worker sleeps between them
     /// instead of polling on an 80 ms clock.
     wake: c_int = -1,
@@ -229,6 +231,26 @@ pub const Worker = struct {
         self.theme_notice = message;
         _ = c.pthread_mutex_unlock(&self.mutex);
         notify(self.wake_main);
+    }
+
+    pub fn saveAutoFolderSizes(self: *Worker, on: bool) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        self.pending_auto_sizes = on;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        self.signal();
+    }
+
+    fn writeAutoFolderSizes(self: *Worker, path: ?[]const u8) ?bool {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const pending = self.pending_auto_sizes;
+        self.pending_auto_sizes = null;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        const on = pending orelse return null;
+        @import("config").setting_save.saveFilesAutoFolderSizes(self.allocator, self.io, path orelse "", on) catch |err| {
+            std.log.warn("could not save Files automatic folder sizes: {}", .{err});
+            return false;
+        };
+        return true;
     }
 
     pub fn recordOpened(self: *Worker, path: []const u8) void {
@@ -414,15 +436,28 @@ pub const Worker = struct {
 
         while (true) {
             self.runQueued();
-            if (self.stop.load(.acquire)) {
+            const stopping = self.stop.load(.acquire);
+            const saved = self.writeAutoFolderSizes(settings.config_path);
+            if (stopping) {
                 // Admission is closed. Drain any history commands accepted
                 // after the previous batch was detached.
                 self.runHistoryQueued();
                 break;
             }
-            const update = if (theme_watcher.fd < 0) settings.poll(self.allocator, self.io) else if (theme_changed) settings.reload(self.allocator, self.io) else null;
+            const update = if (theme_changed or saved == true)
+                settings.reload(self.allocator, self.io)
+            else if (theme_watcher.fd < 0)
+                settings.poll(self.allocator, self.io)
+            else
+                null;
             theme_changed = false;
             if (update) |t| self.applyTheme(t, settings.animations);
+            if (saved) |ok| {
+                _ = c.pthread_mutex_lock(&self.mutex);
+                self.auto_sizes_saved = ok;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                notify(self.wake_main);
+            }
             // Check if directory to watch changed
             var cur_dir: []u8 = undefined;
             var cur_show_hidden: bool = false;

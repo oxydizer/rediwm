@@ -306,6 +306,17 @@ pub fn filesFoldersFirstChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     cc.server.config.compositor.files_folders_first = on;
 }
 
+pub fn filesAutoFolderSizesChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const cc: *ControlCenter = @ptrCast(@alignCast(owner orelse return));
+    @import("config").setting_save.saveFilesAutoFolderSizes(gpa, cc.server.io, cc.server.config.path, on) catch |err| {
+        std.log.warn("could not save Files automatic folder sizes: {}", .{err});
+        cc.default_apps.message = i18n.tr("Could not save the Files setting.");
+        cc.refresh();
+        return;
+    };
+    cc.server.config.compositor.files_auto_folder_sizes = on;
+}
+
 pub fn filesAudioPlayerChanged(owner: ?*anyopaque, _: usize, on: bool) void {
     const cc: *ControlCenter = @ptrCast(@alignCast(owner orelse return));
     @import("config").setting_save.saveCompositor(gpa, cc.server.io, cc.server.config.path, "files_audio_player", on) catch |err| {

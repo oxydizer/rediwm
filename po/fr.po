@@ -8028,3 +8028,15 @@ msgstr "Sens de défilement"
 #, fuzzy
 msgid "scrolling strip columns rows vertical horizontal portrait"
 msgstr "scrolling strip columns rows vertical horizontal portrait défilement bande colonnes lignes"
+
+#, fuzzy
+msgid "Automatic folder sizes"
+msgstr "Taille automatique des dossiers"
+
+#, fuzzy
+msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
+msgstr "Calculer la taille des dossiers visibles sur les disques locaux. Il est toujours possible de calculer manuellement la taille d’un dossier."
+
+#, fuzzy
+msgid "files measure directory disk usage"
+msgstr "fichiers mesurer dossier espace disque"

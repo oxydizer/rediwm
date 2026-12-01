@@ -259,11 +259,19 @@ pub fn sync(self: *App) void {
     const animation_settings = self.worker.animation_settings;
     const new_theme = self.worker.theme;
     self.worker.theme = null;
+    const auto_sizes_saved = self.worker.auto_sizes_saved;
+    self.worker.auto_sizes_saved = null;
     _ = c.pthread_mutex_unlock(&self.worker.mutex);
+    if (auto_sizes_saved) |ok| {
+        self.auto_sizes_save_pending = false;
+        if (!ok) self.setStatusNotice(tr("Could not save the Files setting."), true);
+        self.invalidate();
+    }
     if (new_theme) |t| {
         self.single_click_open = t.single_click_open;
         self.audio_player = t.audio_player;
         self.setDefaultFoldersFirst(t.folders_first);
+        self.setAutoFolderSizes(t.auto_folder_sizes);
         self.open_on_release = null;
         t.apply();
         self.theme_cfg.override_root = @import("app_kit").settings.iconRoot();

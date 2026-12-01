@@ -8041,3 +8041,15 @@ msgstr "Направление прокрутки"
 #, fuzzy
 msgid "scrolling strip columns rows vertical horizontal portrait"
 msgstr "scrolling strip columns rows vertical horizontal portrait прокрутка лента столбцы строки портрет вертикально горизонтально"
+
+#, fuzzy
+msgid "Automatic folder sizes"
+msgstr "Автоматический размер папок"
+
+#, fuzzy
+msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
+msgstr "Вычислять размер видимых папок на локальных дисках. Размер папки всегда можно вычислить вручную."
+
+#, fuzzy
+msgid "files measure directory disk usage"
+msgstr "файлы вычислить каталог место на диске"

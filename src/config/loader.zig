@@ -268,6 +268,8 @@ pub const CompositorConfig = struct {
     /// Files lists folders ahead of files in folders whose view was not
     /// changed in Files (`files/folder_views.zig`).
     files_folders_first: bool = true,
+    /// Files measures visible folders on supported local drives.
+    files_auto_folder_sizes: bool = false,
     inactive_opacity: f32 = 1.0,
     /// Background alpha handed to Foot, kitty, Alacritty, Ghostty and WezTerm at launch (`config/terminal_theme.zig`).
     /// Unset keeps the `alpha` of the user's own Foot configuration.

@@ -8028,3 +8028,15 @@ msgstr "Bildlaufrichtung"
 #, fuzzy
 msgid "scrolling strip columns rows vertical horizontal portrait"
 msgstr "scrolling strip columns rows vertical horizontal portrait scrollen streifen spalten zeilen hochformat"
+
+#, fuzzy
+msgid "Automatic folder sizes"
+msgstr "Automatische Ordnergrößen"
+
+#, fuzzy
+msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
+msgstr "Größen sichtbarer Ordner auf lokalen Laufwerken berechnen. Sie können die Größe eines Ordners jederzeit manuell berechnen."
+
+#, fuzzy
+msgid "files measure directory disk usage"
+msgstr "Dateien messen Verzeichnis Speicherplatz"

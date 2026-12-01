@@ -777,6 +777,10 @@ msgid "Automatic brightness"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "Automatic folder sizes"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "Automatic login"
 msgstr ""
 
@@ -1130,6 +1134,10 @@ msgstr ""
 
 #: src/files/app_model.zig
 msgid "Calculate size"
+msgstr ""
+
+#: src/control_center/tree.zig
+msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
 msgstr ""
 
 #: src/files/trash_properties.zig
@@ -9253,6 +9261,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "files folders directories sort order before"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "files measure directory disk usage"
 msgstr ""
 
 #: src/control_center/search_index.zig

@@ -248,6 +248,8 @@ pub const App = struct {
     /// The folder-size service to use instead of the process's (tests).
     size_service: ?*@import("sizetree.zig").Service = null,
     size_owner: ?@import("sizetree.zig").Owner = null,
+    auto_folder_sizes: bool = false,
+    auto_sizes_save_pending: bool = false,
     size_viewport: ?app_folder_size.Viewport = null,
     /// The service's generation when the sizes were last damaged.
     size_generation: u64 = 0,
@@ -415,6 +417,7 @@ pub const App = struct {
             .items_arena = std.heap.ArenaAllocator.init(allocator),
             .single_click_open = @import("app_kit").settings.singleClickOpen(),
             .audio_player = @import("app_kit").settings.audioPlayer(),
+            .auto_folder_sizes = @import("app_kit").settings.autoFolderSizes(),
         };
 
         self.theme_cfg.override_root = @import("app_kit").settings.iconRoot();
@@ -865,7 +868,8 @@ pub const App = struct {
     pub const syncVisibleFolderSizes = app_folder_size.syncVisibleFolderSizes;
     pub const syncFolderSizes = app_folder_size.syncFolderSizes;
     pub const startPropertiesSizes = app_folder_size.startPropertiesSizes;
-    pub const sizeService = app_folder_size.sizeService;
+    pub const setAutoFolderSizes = app_folder_size.setAutoFolderSizes;
+    pub const toggleAutoFolderSizes = app_folder_size.toggleAutoFolderSizes;
     pub const folderSizeInfo = app_folder_size.folderSizeInfo;
     pub const folderSizeClickable = app_folder_size.folderSizeClickable;
     pub const revalidateFolderSizes = app_folder_size.revalidateFolderSizes;

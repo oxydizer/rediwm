@@ -103,6 +103,11 @@ is shared by every window; a window shows another's change in `sync`. The
 store's own thread writes `$XDG_STATE_HOME/rediwm/files-folder-views`; the
 UI never waits for it.
 
+Automatic folder sizes use the global `files_auto_folder_sizes` setting
+from Settings and the Files application menu. It defaults to off. Turning it
+off withdraws each window's automatic viewport demand. Explicit size requests
+and Properties keep their own demand.
+
 ## Terminal drawer
 
 `app_terminal.zig` owns the per-window controller; `terminal/` owns libvterm,

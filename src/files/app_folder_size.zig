@@ -50,7 +50,7 @@ pub fn retireSharedService(reaper: *@import("reaper.zig").Reaper) void {
     @import("reaper.zig").retire(reaper, svc, sizetree.Service.destroy);
 }
 
-pub fn sizeService(self: *App) ?*sizetree.Service {
+fn sizeService(self: *App) ?*sizetree.Service {
     if (self.size_service) |svc| return svc;
     // Tests give an App its own; none runs behind their backs.
     if (@import("builtin").is_test) return null;
@@ -61,7 +61,7 @@ pub fn sizeService(self: *App) ?*sizetree.Service {
 
 fn sizeOwner(self: *App) ?*sizetree.Owner {
     if (self.size_owner == null) {
-        const svc = self.sizeService() orelse return null;
+        const svc = sizeService(self) orelse return null;
         self.size_owner = svc.registerOwner();
     }
     return &self.size_owner.?;
@@ -73,8 +73,28 @@ pub const Viewport = struct {
     last: usize,
 };
 
+pub fn toggleAutoFolderSizes(self: *App) void {
+    if (self.auto_sizes_save_pending) return;
+    self.auto_sizes_save_pending = true;
+    self.worker.saveAutoFolderSizes(!self.auto_folder_sizes);
+}
+
+pub fn setAutoFolderSizes(self: *App, on: bool) void {
+    if (self.auto_folder_sizes == on) return;
+    self.auto_folder_sizes = on;
+    self.size_viewport = null;
+    // An empty viewport drops automatic demand while explicit requests
+    // continue under the same owner.
+    if (!on) if (self.size_owner) |*owner| {
+        owner.beginViewport();
+        owner.endViewport();
+    };
+    self.invalidate();
+}
+
 /// Update demand from the actual viewport, independently of paint damage.
 pub fn syncVisibleFolderSizes(self: *App) void {
+    if (!self.auto_folder_sizes) return;
     const height = self.contentBottom() - self.viewTop();
     const row_h = @max(1, self.rowHeight());
     const cols: usize = @intCast(@max(1, self.columns()));
@@ -165,7 +185,7 @@ pub fn folderSizeClickable(self: *App, item: ViewItem) bool {
 
 pub fn folderSizeInfo(self: *App, item: ViewItem) sizetree.Info {
     if (!sizable(self, item)) return .{};
-    const svc = self.sizeService() orelse return .{};
+    const svc = self.size_service orelse sharedService() orelse return .{};
     return svc.lookupIdentity(if (self.size_owner) |*owner| owner else null, item.path, item.directory_key);
 }
 
@@ -240,8 +260,8 @@ fn damageVisibleSizes(self: *App) void {
     }
 }
 
-/// The size column of a folder: measured automatically on fast local disks,
-/// on a click elsewhere. A first scan displays its evolving subtotal;
+/// The size column of a folder: measured on demand or automatically on
+/// supported local disks when enabled. A first scan displays its evolving subtotal;
 /// "≈" identifies retained cached totals during revalidation or after
 /// stopping, and "≥" identifies a scan with unreadable directories.
 pub fn itemSizeDisplay(self: *App, item: ViewItem, buf: *[64]u8) ItemSizeDisplay {

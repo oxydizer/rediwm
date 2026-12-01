@@ -8025,3 +8025,15 @@ msgstr "Dirección de desplazamiento"
 #, fuzzy
 msgid "scrolling strip columns rows vertical horizontal portrait"
 msgstr "scrolling strip columns rows vertical horizontal portrait desplazamiento tira columnas filas retrato"
+
+#, fuzzy
+msgid "Automatic folder sizes"
+msgstr "Tamaño automático de carpetas"
+
+#, fuzzy
+msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
+msgstr "Calcula el tamaño de las carpetas visibles en unidades locales. Siempre puedes calcular el tamaño de una carpeta manualmente."
+
+#, fuzzy
+msgid "files measure directory disk usage"
+msgstr "archivos medir directorio espacio en disco"
