@@ -490,13 +490,26 @@ fn prepare(
                 entry.metadata.mode & 0o777
             else
                 null;
+            const source_identity: ?io_directory.SourceIdentity =
+                if (entry.metadata.device_id != null and
+                entry.metadata.inode_id != null)
+                    .{
+                        .device_id = entry.metadata.device_id.?,
+                        .inode_id = entry.metadata.inode_id.?,
+                    }
+                else
+                    null;
             break :blk if (details.kind == .create_directory)
-                try (if (defers_sync) &io_directory.makeDeferredInput else &io_directory.makeInput)(
+                try (if (defers_sync)
+                    &io_directory.makeDeferredInputWithIdentity
+                else
+                    &io_directory.makeInputWithIdentity)(
                     context.allocator,
                     source,
                     destination,
                     details.merge_existing_directory,
                     source_mode,
+                    source_identity,
                 )
             else if (details.replace_existing_file)
                 try io_copy.makeReplacementInput(

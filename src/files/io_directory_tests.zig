@@ -160,6 +160,69 @@ test "directory creation prefers the discovered source mode" {
     try std.testing.expectEqual(@as(u32, 0o700), permission.mode);
 }
 
+test "directory creation rejects a source replaced after discovery" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanupDirectory(temp);
+
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const displaced = try join(allocator, temp, "displaced");
+    defer allocator.free(displaced);
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    defer cleanupDirectory(source);
+    defer cleanupDirectory(displaced);
+    defer cleanupDirectory(destination);
+
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const displaced_z = try allocZ(allocator, displaced);
+    defer allocator.free(displaced_z);
+
+    try std.testing.expectEqual(@as(c_int, 0), c.mkdir(source_z, 0o700));
+    var discovered_stat: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.stat(source_z, &discovered_stat));
+
+    // Replace the discovered directory with a different inode at the same
+    // pathname before the operation opens it.
+    try std.testing.expectEqual(@as(c_int, 0), c.rename(source_z, displaced_z));
+    try std.testing.expectEqual(@as(c_int, 0), c.mkdir(source_z, 0o700));
+
+    const completion = directory.execute(allocator, .{
+        .token = .{ .job_id = 1, .operation_id = 1, .generation = 1 },
+        .operation_kind = .create_directory,
+        .input = try directory.makeInputWithIdentity(
+            allocator,
+            source,
+            destination,
+            false,
+            0o751,
+            .{
+                .device_id = @intCast(discovered_stat.st_dev),
+                .inode_id = @intCast(discovered_stat.st_ino),
+            },
+        ),
+    });
+    defer {
+        directory.discard(
+            null,
+            completion.operation_kind,
+            completion.input,
+            completion.continuation,
+            completion.result,
+        );
+    }
+
+    try std.testing.expectEqual(executor.WorkResult.failed, completion.outcome);
+
+    const destination_z = try allocZ(allocator, destination);
+    defer allocator.free(destination_z);
+    var destination_stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(destination_z, &destination_stat) != 0);
+}
+
 test "directory collision waits and preserves the existing destination" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
