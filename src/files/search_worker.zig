@@ -192,7 +192,18 @@ fn runTask(input: Task) Result {
             result.complete = true;
             return result;
         };
-        cursor.* = discovery.Cursor.open(path) catch {
+        // Resolve every component from the filesystem root with O_NOFOLLOW.
+        // The scheduler currently carries absolute paths, so trimming the
+        // leading slash gives openRelative() a root-relative component list.
+        // This deliberately rejects symlinks in ancestors as well as in the
+        // searched tree; no path component can redirect traversal elsewhere.
+        if (path.len == 0 or path[0] != '/') {
+            allocator.destroy(cursor);
+            result.failed = true;
+            result.complete = true;
+            return result;
+        }
+        cursor.* = discovery.Cursor.openRelative("/", path[1..]) catch {
             allocator.destroy(cursor);
             result.failed = true;
             result.complete = true;
@@ -210,6 +221,9 @@ fn runTask(input: Task) Result {
         allocator,
         batch_size,
     ) catch {
+        result.cursor.?.deinit();
+        allocator.destroy(result.cursor.?);
+        result.cursor = null;
         result.failed = true;
         result.complete = true;
         return result;
@@ -322,4 +336,77 @@ test "cancelled search task does not open its directory" {
     try std.testing.expect(result.complete);
     try std.testing.expect(!result.failed);
     try std.testing.expectEqual(@as(usize, 0), result.batch.entries.items.len);
+}
+
+test "search worker rejects a symlink in an ancestor path component" {
+    const c = @import("c.zig").api;
+    const allocator = std.testing.allocator;
+
+    var temp: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_symlink_XXXXXX\x00";
+    @memcpy(temp[0..template.len], template);
+    const base = std.mem.span(c.mkdtemp(@ptrCast(&temp)) orelse
+        return error.MkdtempFailed);
+
+    const real_parent = try std.fmt.allocPrintSentinel(
+        allocator,
+        "{s}/real-parent",
+        .{base},
+        0,
+    );
+    defer allocator.free(real_parent);
+
+    const real_child = try std.fmt.allocPrintSentinel(
+        allocator,
+        "{s}/child",
+        .{real_parent},
+        0,
+    );
+    defer allocator.free(real_child);
+
+    const linked_parent = try std.fmt.allocPrintSentinel(
+        allocator,
+        "{s}/linked-parent",
+        .{base},
+        0,
+    );
+    defer allocator.free(linked_parent);
+
+    const search_path = try std.fmt.allocPrintSentinel(
+        allocator,
+        "{s}/child",
+        .{linked_parent},
+        0,
+    );
+    defer allocator.free(search_path);
+
+    try std.testing.expectEqual(@as(c_int, 0), c.mkdir(real_parent, 0o700));
+    try std.testing.expectEqual(@as(c_int, 0), c.mkdir(real_child, 0o700));
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        c.symlink(real_parent, linked_parent),
+    );
+
+    defer {
+        _ = c.unlink(linked_parent);
+        _ = c.rmdir(real_child);
+        _ = c.rmdir(real_parent);
+        _ = c.rmdir(base);
+    }
+
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var task = try Task.initPath(allocator, lease, search_path);
+    var result = runTask(task);
+    task = undefined;
+    defer result.deinit();
+
+    try std.testing.expect(result.complete);
+    try std.testing.expect(result.failed);
+    try std.testing.expectEqual(@as(usize, 0), result.batch.entries.items.len);
+    try std.testing.expect(result.cursor == null);
 }

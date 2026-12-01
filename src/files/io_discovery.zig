@@ -163,6 +163,50 @@ pub const Cursor = struct {
         return fromOwnedFd(fd);
     }
 
+    /// Opens a descendant beneath a fixed search root. Every path component
+    /// is resolved relative to the preceding directory descriptor and cannot
+    /// follow a symlink.
+    pub fn openRelative(
+        root: [:0]const u8,
+        relative_path: []const u8,
+    ) !Cursor {
+        io_thread_guard.blocking("Cursor.openRelative");
+        const flags = c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC;
+        var current_fd = c.open(root, flags);
+        if (current_fd < 0) return error.DirectoryOpenFailed;
+
+        if (relative_path.len == 0) {
+            return fromOwnedFd(current_fd);
+        }
+
+        var components = std.mem.splitScalar(u8, relative_path, '/');
+        while (components.next()) |component| {
+            if (component.len == 0 or
+                std.mem.eql(u8, component, ".") or
+                std.mem.eql(u8, component, ".."))
+            {
+                _ = c.close(current_fd);
+                return error.InvalidRelativePath;
+            }
+
+            const name = std.heap.c_allocator.dupeSentinel(u8, component, 0) catch {
+                _ = c.close(current_fd);
+                return error.OutOfMemory;
+            };
+            const next_fd = c.openat(current_fd, name, flags);
+            std.heap.c_allocator.free(name);
+            if (next_fd < 0) {
+                _ = c.close(current_fd);
+                return error.DirectoryOpenFailed;
+            }
+
+            _ = c.close(current_fd);
+            current_fd = next_fd;
+        }
+
+        return fromOwnedFd(current_fd);
+    }
+
     /// Opens a discovered child relative to its already-open parent.
     pub fn openAt(parent_fd: c_int, name: [:0]const u8) !Cursor {
         io_thread_guard.blocking("Cursor.openAt");

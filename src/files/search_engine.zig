@@ -373,6 +373,72 @@ fn destroyTestTree(allocator: Allocator, root: [:0]const u8) void {
     allocator.free(root);
 }
 
+fn createWideTestTree(
+    allocator: Allocator,
+    child_count: usize,
+) ![:0]u8 {
+    const c = @import("c.zig").api;
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_wide_XXXXXX\x00";
+    @memcpy(buffer[0..template.len], template);
+
+    const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse
+        return error.MkdtempFailed;
+    const root = try allocator.dupeSentinel(u8, std.mem.span(root_ptr), 0);
+
+    var created: usize = 0;
+    errdefer {
+        for (0..created) |i| {
+            const path = std.fmt.allocPrintSentinel(
+                allocator,
+                "{s}/child-{d}",
+                .{ root, i },
+                0,
+            ) catch continue;
+            defer allocator.free(path);
+            _ = c.rmdir(path);
+        }
+        _ = c.rmdir(root);
+        allocator.free(root);
+    }
+
+    for (0..child_count) |i| {
+        const path = try std.fmt.allocPrintSentinel(
+            allocator,
+            "{s}/child-{d}",
+            .{ root, i },
+            0,
+        );
+        defer allocator.free(path);
+
+        if (c.mkdir(path, 0o700) != 0)
+            return error.DirectoryCreateFailed;
+        created += 1;
+    }
+
+    return root;
+}
+
+fn destroyWideTestTree(
+    allocator: Allocator,
+    root: [:0]const u8,
+    child_count: usize,
+) void {
+    const c = @import("c.zig").api;
+    for (0..child_count) |i| {
+        const path = std.fmt.allocPrintSentinel(
+            allocator,
+            "{s}/child-{d}",
+            .{ root, i },
+            0,
+        ) catch continue;
+        defer allocator.free(path);
+        _ = c.rmdir(path);
+    }
+    _ = c.rmdir(root);
+    allocator.free(root);
+}
+
 fn drainUntilIdle(
     engine: *Engine,
     context: *TestContext,
@@ -454,5 +520,145 @@ test "search engine cancellation discards late worker results" {
 
     try std.testing.expectEqual(@as(usize, 0), context.results);
     try std.testing.expectEqual(@as(usize, 0), context.entries);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine replacement delivers only the latest generation" {
+    const allocator = std.testing.allocator;
+    const old_root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, old_root);
+    const new_root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, new_root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    const old_generation = try engine.start(session_id, old_root);
+    const new_generation = try engine.start(session_id, new_root);
+
+    try std.testing.expect(new_generation > old_generation);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 2), context.results);
+    try std.testing.expectEqual(@as(usize, 3), context.entries);
+    try std.testing.expectEqual(@as(usize, 1), context.directories);
+    try std.testing.expectEqual(@as(usize, 2), context.other);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine reports an inaccessible root and becomes idle" {
+    const allocator = std.testing.allocator;
+    const c = @import("c.zig").api;
+
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_missing_XXXXXX\x00";
+    @memcpy(buffer[0..template.len], template);
+    const base = c.mkdtemp(@ptrCast(&buffer)) orelse
+        return error.MkdtempFailed;
+    defer _ = c.rmdir(base);
+
+    const missing = try std.fmt.allocPrintSentinel(
+        allocator,
+        "{s}/missing",
+        .{std.mem.span(base)},
+        0,
+    );
+    defer allocator.free(missing);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, missing);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(@as(usize, 0), context.entries);
+    try std.testing.expectEqual(@as(usize, 1), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine drains recursive work beyond pool capacity" {
+    const allocator = std.testing.allocator;
+    const child_count = 40;
+    const root = try createWideTestTree(allocator, child_count);
+    defer destroyWideTestTree(allocator, root, child_count);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    // One root batch plus one completion for every child directory.
+    try std.testing.expectEqual(child_count + 1, context.results);
+    try std.testing.expectEqual(child_count, context.entries);
+    try std.testing.expectEqual(child_count, context.directories);
+    try std.testing.expectEqual(@as(usize, 0), context.other);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine cancellation discards recursive work under load" {
+    const allocator = std.testing.allocator;
+    const child_count = 40;
+    const root = try createWideTestTree(allocator, child_count);
+    defer destroyWideTestTree(allocator, root, child_count);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+
+    // Wait until the root result has been accepted. Processing it schedules
+    // child directories and fills the bounded worker queue.
+    const started = blk: {
+        var timer: c_api.struct_timespec = undefined;
+        if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &timer) != 0)
+            return error.ClockFailed;
+        break :blk @as(u64, @intCast(timer.tv_sec)) * 1_000_000_000 +
+            @as(u64, @intCast(timer.tv_nsec));
+    };
+
+    while (context.results == 0) {
+        _ = engine.drainResults(1, @ptrCast(&context), collectTestResult);
+
+        if (context.results != 0) break;
+
+        var now: c_api.struct_timespec = undefined;
+        if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &now) != 0)
+            return error.ClockFailed;
+        const now_ns = @as(u64, @intCast(now.tv_sec)) * 1_000_000_000 +
+            @as(u64, @intCast(now.tv_nsec));
+        if (now_ns - started > 10_000_000_000)
+            return error.SearchTimedOut;
+
+        var delay: c_api.struct_timespec = .{
+            .tv_sec = 0,
+            .tv_nsec = 1_000_000,
+        };
+        _ = c_api.nanosleep(&delay, null);
+    }
+
+    // The root has fanned out into child work. Cancellation must discard
+    // both queued directories and any worker results that arrive later.
+    engine.cancel(session_id);
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(child_count, context.directories);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
     try std.testing.expect(engine.isIdle());
 }
