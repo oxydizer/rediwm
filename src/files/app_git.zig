@@ -221,7 +221,7 @@ pub fn commit(self: *App) void {
     const paths: []const []const u8 = @ptrCast(s.paths);
     s.error_len = 0;
     s.busy = true;
-    if (!send(self, .{ .commit = .{ .root = s.root, .paths = paths, .message = s.message.text.items } }, .commit)) {
+    if (!send(self, .{ .commit = .{ .root = s.root, .branch = s.branch, .paths = paths, .message = s.message.text.items } }, .commit)) {
         // Sending can finish inline (tests) and close the dialog.
         if (state(self)) |still| {
             still.busy = false;

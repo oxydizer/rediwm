@@ -758,9 +758,12 @@ test "sidebar rows sit where files_controls.py clicks them" {
     try std.testing.expectEqual(@as(?usize, 5), app.placeAt(70, place_y(4)));
     const sets = [_][]const []const u8{ &.{ "main", "upstream" }, &.{ "feature", "linked", "main", "upstream" }, &.{ "feature", "linked", "main", "topic", "upstream" } };
     for (sets) |branches| {
-        var snap: @import("worker.zig").Snapshot = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .items = &.{}, .repository = .{ .root = "/repo", .directory = "/repo", .branch = branches[0], .branches = branches }, .git = .repository };
+        var snap: @import("worker.zig").Snapshot = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .items = &.{} };
         app.snapshot = &snap;
         defer app.snapshot = null;
+        var git_result: @import("worker.zig").GitResult = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .state = .repository, .repository = .{ .root = "/repo", .directory = "/repo", .branch = branches[0], .branches = branches } };
+        app.git_result = &git_result;
+        defer app.git_result = null;
         app.sidebar_expanded[@backingInt(app_model.SidebarSection.git)] = false;
         app.sidebar_scroll = 0;
         try std.testing.expectEqual(@as(?app_model.SidebarSection, .git), app.sidebarHeaderAt(70, 450));

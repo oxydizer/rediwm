@@ -133,14 +133,33 @@ pub fn applyNumstat(repo: *Repository, mem: Allocator, bytes: []const u8) !void 
 
 /// New text files count as additions. Stream regular files only, with a
 /// bounded read; a FIFO, symlink or large/binary file has no line count.
-fn untrackedLines(mem: Allocator, root: []const u8, path: []const u8) ?LineCounts {
+/// What counting untracked files' lines may read in one scan: past it the
+/// rest get no count (their status still shows). A folder of build output or
+/// dependencies nobody ignored must not cost a read of every byte.
+pub const untracked_budget = struct {
+    pub const files: usize = 2000;
+    pub const bytes: u64 = 64 * 1024 * 1024;
+};
+
+fn countUntracked(mem: Allocator, root: []const u8, changes: []Change) void {
+    var files: usize = 0;
+    var bytes: u64 = 0;
+    for (changes) |*change| {
+        if (change.status != .untracked) continue;
+        if (files >= untracked_budget.files or bytes >= untracked_budget.bytes) return;
+        files += 1;
+        change.lines = untrackedLines(mem, root, change.path, untracked_budget.bytes - bytes, &bytes);
+    }
+}
+
+fn untrackedLines(mem: Allocator, root: []const u8, path: []const u8, allowance: u64, read: *u64) ?LineCounts {
     const full = std.fmt.allocPrintSentinel(mem, "{s}/{s}", .{ root, path }, 0) catch return null;
     defer mem.free(full);
     const fd = c.open(full, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
     if (fd < 0) return null;
     defer _ = c.close(fd);
     var stat: c.struct_stat = undefined;
-    const limit = 16 * 1024 * 1024;
+    const limit: usize = @intCast(@min(16 * 1024 * 1024, allowance));
     if (c.fstat(fd, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG or stat.st_size > limit) return null;
     var buf: [16 * 1024]u8 = undefined;
     var total: usize = 0;
@@ -152,6 +171,7 @@ fn untrackedLines(mem: Allocator, root: []const u8, path: []const u8) ?LineCount
         if (n == 0) break;
         const bytes = buf[0..@intCast(n)];
         total += bytes.len;
+        read.* += bytes.len;
         if (total > limit or std.mem.indexOfScalar(u8, bytes, 0) != null) return null;
         added += std.mem.count(u8, bytes, "\n");
         last = bytes[bytes.len - 1];
@@ -160,22 +180,60 @@ fn untrackedLines(mem: Allocator, root: []const u8, path: []const u8) ?LineCount
     return .{ .added = added };
 }
 
+/// Bounds on a scan: a deadline for the whole of it, so a slow repository
+/// costs one budget rather than a timeout per process, and a check the scan
+/// asks between processes so leaving a folder stops it (`worker_git.zig`).
+pub const Limits = struct {
+    /// Milliseconds on the monotonic clock (`nowMs`); none by default.
+    deadline_ms: ?i64 = null,
+    context: ?*anyopaque = null,
+    cancelled: ?*const fn (context: *anyopaque) bool = null,
+
+    /// No process may run longer than this, budget or not.
+    const per_process_ms: i64 = 5000;
+
+    fn check(self: *const Limits) !i64 {
+        if (self.cancelled) |f| if (f(self.context.?)) return error.Cancelled;
+        const deadline = self.deadline_ms orelse return per_process_ms;
+        const left = deadline - nowMs();
+        if (left <= 0) return error.TimedOut;
+        return @min(left, per_process_ms);
+    }
+};
+
+pub fn nowMs() i64 {
+    var ts: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
+    return @as(i64, ts.tv_sec) * 1000 + @divTrunc(@as(i64, ts.tv_nsec), 1_000_000);
+}
+
 fn command(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8, args: []const []const u8) ![]const u8 {
+    return commandWithin(mem, io, env, dir, args, &.{});
+}
+
+fn commandWithin(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8, args: []const []const u8, limits: *const Limits) ![]const u8 {
+    const budget_ms = try limits.check();
     var argv: std.ArrayList([]const u8) = .empty;
     defer argv.deinit(mem);
     try argv.appendSlice(mem, &safe_options);
     try argv.appendSlice(mem, &.{ "-C", dir });
     try argv.appendSlice(mem, args);
-    const result = try std.process.run(mem, io, .{
+    const result = std.process.run(mem, io, .{
         .argv = argv.items,
         .environ_map = env,
         .stdout_limit = .limited(16 * 1024 * 1024),
         .stderr_limit = .limited(64 * 1024),
-        .timeout = .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } },
-    });
+        .timeout = .{ .duration = .{ .raw = .fromMilliseconds(budget_ms), .clock = .awake } },
+    }) catch |err| return switch (err) {
+        error.Timeout => error.TimedOut,
+        error.FileNotFound => error.GitMissing,
+        else => err,
+    };
     defer mem.free(result.stderr);
     if (result.term != .exited or result.term.exited != 0) {
         mem.free(result.stdout);
+        // Git refuses a repository owned by someone else (`safe.directory`).
+        if (std.mem.indexOf(u8, result.stderr, "dubious ownership") != null) return error.DubiousOwnership;
         return error.GitUnavailable;
     }
     return result.stdout;
@@ -225,7 +283,13 @@ fn runsProgram(key: []const u8) bool {
 /// a program. The user's and the system's configuration are trusted. Fails
 /// closed when Git cannot list the configuration.
 pub fn trustedRepository(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8) bool {
-    const listing = command(mem, io, env, dir, &.{ "config", "--list", "--show-scope", "--name-only", "-z" }) catch return false;
+    return trustedWithin(mem, io, env, dir, &.{}) catch false;
+}
+
+/// False only when the repository's own configuration names a program;
+/// failing to read the configuration is an error, so the caller can say why.
+fn trustedWithin(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8, limits: *const Limits) !bool {
+    const listing = try commandWithin(mem, io, env, dir, &.{ "config", "--list", "--show-scope", "--name-only", "-z" }, limits);
     defer mem.free(listing);
     // NUL-separated scope/key pairs.
     var fields = std.mem.splitScalar(u8, listing, 0);
@@ -242,8 +306,11 @@ pub fn trustedRepository(mem: Allocator, io: std.Io, env: *const std.process.Env
 
 pub const max_branches = 200;
 
-fn listBranches(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8) []const []const u8 {
-    const bytes = command(mem, io, env, dir, &.{ "for-each-ref", "--sort=refname", "--format=%(refname:short)", "refs/heads" }) catch return &.{};
+fn listBranches(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8, limits: *const Limits) ![]const []const u8 {
+    const bytes = commandWithin(mem, io, env, dir, &.{ "for-each-ref", "--sort=refname", "--format=%(refname:short)", "refs/heads" }, limits) catch |err| switch (err) {
+        error.Cancelled, error.TimedOut => return err,
+        else => return &.{},
+    };
     var list: std.ArrayList([]const u8) = .empty;
     var names = std.mem.splitScalar(u8, bytes, '\n');
     while (names.next()) |name| {
@@ -261,17 +328,82 @@ fn listBranches(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map,
 pub const Found = union(enum) {
     none,
     repository: Repository,
-    unavailable,
+    unavailable: Unavailable,
+};
+
+/// Why a repository's state is not shown. The Git card says it in a line,
+/// and in a sentence with what to do when that line is clicked.
+pub const Unavailable = enum {
+    /// Its own configuration names a program (a filter, Git LFS).
+    untrusted,
+    /// Owned by another user; Git refuses it (`safe.directory`).
+    ownership,
+    /// No `git` on PATH.
+    missing_git,
+    /// The scan ran out of its time budget.
+    slow,
+    /// More output than Files reads.
+    too_large,
+    /// Git failed some other way.
+    failed,
+
+    pub fn short(self: Unavailable) []const u8 {
+        return switch (self) {
+            .untrusted => tr("Runs its own programs"),
+            .ownership => tr("Owned by another user"),
+            .missing_git => tr("Git is not installed"),
+            .slow => tr("Too slow to read"),
+            .too_large => tr("Too many changes"),
+            .failed => tr("Git could not read it"),
+        };
+    }
+
+    pub fn explanation(self: Unavailable) []const u8 {
+        return switch (self) {
+            .untrusted => tr("Git status is not shown: this repository's own settings run programs. Use Git in a terminal."),
+            .ownership => tr("Git status is not shown: the repository belongs to another user. Add it to safe.directory to trust it."),
+            .missing_git => tr("Git status is not shown: install Git to see it."),
+            .slow => tr("Git status is not shown: Git took too long. It is tried again when the folder changes."),
+            .too_large => tr("Git status is not shown: the repository has more changes than Files can list."),
+            .failed => tr("Git status is not shown: Git could not read this repository."),
+        };
+    }
 };
 
 /// The folder's repository state. Always `none` when Files is built without
 /// Git integration.
 pub fn detect(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8) Found {
-    if (!@import("install_paths").git_integration) return .none;
-    return scan(mem, io, environ, dir) catch .unavailable;
+    return detectWithin(mem, io, environ, dir, &.{}) catch .{ .unavailable = .failed };
 }
 
-fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8) !Found {
+/// `detect` within `limits`: error.Cancelled when the scan is no longer
+/// wanted. Running out of time is `unavailable`, never `none`.
+pub fn detectWithin(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8, limits: *const Limits) error{Cancelled}!Found {
+    if (!@import("install_paths").git_integration) return .none;
+    return scan(mem, io, environ, dir, limits) catch |err| switch (err) {
+        error.Cancelled => error.Cancelled,
+        error.TimedOut => .{ .unavailable = .slow },
+        error.GitMissing => .{ .unavailable = .missing_git },
+        error.DubiousOwnership => .{ .unavailable = .ownership },
+        error.StreamTooLong => .{ .unavailable = .too_large },
+        else => .{ .unavailable = .failed },
+    };
+}
+
+/// Where the repository holding `directory` (canonical) starts, found by its
+/// `.git` without running Git: the folder a provisional result names while
+/// the scan runs. Null outside repositories.
+pub fn markerRoot(mem: Allocator, directory: []const u8) !?[]const u8 {
+    var ancestor: []const u8 = directory;
+    while (true) {
+        const marker = try std.fmt.allocPrintSentinel(mem, "{s}/.git", .{ancestor}, 0);
+        defer mem.free(marker);
+        if (c.access(marker, c.F_OK) == 0) return ancestor;
+        ancestor = std.fs.path.dirname(ancestor) orelse return null;
+    }
+}
+
+fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8, limits: *const Limits) !Found {
     var canonical: [std.fs.max_path_bytes]u8 = undefined;
     const zdir = try mem.dupeSentinel(u8, dir, 0);
     defer mem.free(zdir);
@@ -280,32 +412,30 @@ fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u
     if (!try insideRepository(mem, directory)) return .none;
     var env = try cleanEnv(mem, environ);
     defer env.deinit();
-    if (!trustedRepository(mem, io, &env, directory)) return .unavailable;
-    const root = line(try command(mem, io, &env, directory, &.{ "rev-parse", "--show-toplevel" }));
+    if (!try trustedWithin(mem, io, &env, directory, limits)) return .{ .unavailable = .untrusted };
+    const root = line(try commandWithin(mem, io, &env, directory, &.{ "rev-parse", "--show-toplevel" }, limits));
     // A submodule's status runs under the submodule's own configuration.
-    const bytes = try command(mem, io, &env, directory, &.{ "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=all", "--", "." });
+    const bytes = try commandWithin(mem, io, &env, directory, &.{ "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=all", "--", "." }, limits);
     var repo = try parse(mem, bytes);
     repo.root = root;
-    repo.branches = listBranches(mem, io, &env, directory);
+    repo.branches = try listBranches(mem, io, &env, directory, limits);
     repo.directory = directory;
     if (repo.changes.len > 0) {
         // An unborn branch has no HEAD. Hashing the empty tree without -w is
         // read-only and works with either SHA-1 or SHA-256 repositories.
         const base = if (std.mem.eql(u8, repo.oid, "(initial)"))
-            line(command(mem, io, &env, root, &.{ "hash-object", "-t", "tree", "--stdin" }) catch "")
+            line(commandWithin(mem, io, &env, root, &.{ "hash-object", "-t", "tree", "--stdin" }, limits) catch "")
         else
             "HEAD";
         if (base.len > 0) {
-            const stats = command(mem, io, &env, root, &.{ "diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--find-renames", base, "--", directory }) catch "";
+            const stats = commandWithin(mem, io, &env, root, &.{ "diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--find-renames", base, "--", directory }, limits) catch "";
             try applyNumstat(&repo, mem, stats);
         }
-        for (repo.changes) |*change| {
-            if (change.status == .untracked) change.lines = untrackedLines(mem, root, change.path);
-        }
+        countUntracked(mem, root, repo.changes);
     }
     try repo.index(mem);
-    const git_dir = line(try command(mem, io, &env, root, &.{ "rev-parse", "--absolute-git-dir" }));
-    const common = line(try command(mem, io, &env, root, &.{ "rev-parse", "--path-format=absolute", "--git-common-dir" }));
+    const git_dir = line(try commandWithin(mem, io, &env, root, &.{ "rev-parse", "--absolute-git-dir" }, limits));
+    const common = line(try commandWithin(mem, io, &env, root, &.{ "rev-parse", "--path-format=absolute", "--git-common-dir" }, limits));
     var paths: std.ArrayList([]const u8) = .empty;
     try paths.appendSlice(mem, &.{ git_dir, common });
     // Watch both parent directories (atomic ref replacement) and refs/heads
@@ -324,13 +454,7 @@ fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u
 /// Avoids spawning Git for ordinary folders. This also recognizes worktree
 /// and submodule .git files; Git itself resolves their metadata location.
 pub fn insideRepository(mem: Allocator, directory: []const u8) !bool {
-    var ancestor: []const u8 = directory;
-    while (true) {
-        const marker = try std.fmt.allocPrintSentinel(mem, "{s}/.git", .{ancestor}, 0);
-        defer mem.free(marker);
-        if (c.access(marker, c.F_OK) == 0) return true;
-        ancestor = std.fs.path.dirname(ancestor) orelse return false;
-    }
+    return (try markerRoot(mem, directory)) != null;
 }
 
 /// Porcelain v2's NUL records preserve spaces, newlines and non-UTF8 names.

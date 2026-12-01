@@ -261,9 +261,24 @@ in any view and drives the Git sidebar card and New Branch in the New menu.
 The grid never shows Git. The card's rows (repository, then branches) share
 one rect for painting, light and hits (`gitRowRect`, `gitRowAt`). `detect`
 tells a folder outside any repository (`none`) from one inside a repository
-Files will not query (`unavailable`); only a `none` folder the listing found
-writable and on a local disk (`Snapshot.writable_local`) is offered
-"Initialize Git repository".
+Files will not query (`unavailable`); only a `none` folder found writable
+and on a local disk (`GitResult.writable_local`) is offered "Initialize Git
+repository".
+
+Git is scanned apart from the listing (`worker_git.zig`): the listing worker
+publishes a folder at once and hands its Git scan to a thread of the window's
+own, one job slot, latest wins. A scan asks between Git processes whether it
+is still wanted and has one time budget for all of them (`git.Limits`); one
+that is cancelled or runs out never reads as `none`. Results reach the window
+as a `GitResult` (`Worker.takeGit`), merged by name in `rebuildView`: badges
+from `Repository.status`, deleted files as rows unless the listing has the
+name, the flat changed list. Entering a folder in a repository publishes a
+provisional `loading` result with the listing (the root found by `.git`, no
+branches or changes), so the Git layout holds until the scan answers; a
+rescan of the same folder keeps the window's result until the next arrives.
+The thread only asks for watches (`git_watch_request`); the listing worker
+owns the watcher. Ordinary folders get their `none` with the listing and no
+Git process runs.
 
 Operations (`git_ops.zig`: init, create and switch branches, commit selected
 files) are `io_requests` `.git` requests run on service workers; `app_git.zig`
@@ -275,7 +290,14 @@ with `multiline` laid out by `ui.text_area`). Committing builds the commit
 in a temporary index from HEAD plus the selected paths' working-tree state,
 uses `commit-tree --no-gpg-sign` and a compare-and-swap `update-ref`, then
 resets only those paths in the real index: other staged work stays staged.
-No hooks run. Tests: `git_ops_tests.zig` (real repositories),
+No hooks run. One operation at a time per repository (`git_ops.Claim`); the
+root must be the top level; a commit names the branch its dialog showed and
+is refused if HEAD has gone elsewhere, or while another Git holds
+`index.lock`. Selected paths go through `--pathspec-from-file`, never argv,
+and may not lead through a symlinked folder, a submodule or a nested
+repository. A commit sweeps `rediwm-files-commit-*` folders over an hour
+old. Common Git failures (a lock, permissions, another owner) are reworded
+(`Output.failure`). Tests: `git_ops_tests.zig` (real repositories),
 `app_git_tests.zig` (through the window, requests inline).
 
 `git.zig` never runs a repository's own programs: a folder's `.git` arrives

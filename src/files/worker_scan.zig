@@ -1,6 +1,7 @@
 //! The listing worker's scanning: a folder or an archive's inside into a
-//! `Snapshot` (items, Git state, changed files), with collation keys. Runs on
-//! the worker thread; split from `worker.zig`, which owns the thread.
+//! `Snapshot`, with collation keys. Runs on the worker thread; split from
+//! `worker.zig`, which owns the thread. Git is scanned apart, on its own
+//! thread (`worker_git.zig`), with the row builders here.
 const std = @import("std");
 const tr = @import("i18n").tr;
 const archive = @import("archive.zig");
@@ -155,53 +156,13 @@ pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64)
         list.append(mem, item) catch continue;
     }
 
-    // Off in builds with -Dgit-integration=false (`git.detect` checks it).
-    switch (git.detect(mem, self.io, self.environ, dir_path)) {
-        .none => {
-            snap.git = .none;
-            snap.writable_local = writableLocal(mem, dir_path);
-        },
-        .repository => |repo| {
-            snap.git = .repository;
-            snap.repository = repo;
-        },
-        .unavailable => snap.git = .unavailable,
-    }
-    if (snap.repository) |repo| {
-        for (list.items) |*item| {
-            item.git_status = repo.status(item.name);
-            item.git_lines = repo.lines(item.name);
-        }
-        snap.changed = changedItems(mem, repo, dir_path, show_hidden, &owners, &associations, &snap.changed_truncated);
-        // Missing tracked files are informational rows, never file-operation targets.
-        const prefix = if (repo.directory.len > repo.root.len) repo.directory[repo.root.len + 1 ..] else "";
-        for (repo.changes) |change| {
-            if (change.status != .deleted) continue;
-            var name = change.path;
-            if (prefix.len > 0) {
-                if (!std.mem.startsWith(u8, name, prefix) or name.len <= prefix.len or name[prefix.len] != '/') continue;
-                name = name[prefix.len + 1 ..];
-            }
-            if (std.mem.indexOfScalar(u8, name, '/') != null or (!show_hidden and std.mem.startsWith(u8, name, "."))) continue;
-            var exists = false;
-            for (list.items) |item| {
-                if (std.mem.eql(u8, item.name, name)) {
-                    exists = true;
-                    break;
-                }
-            }
-            if (exists) continue;
-            list.append(mem, .{ .name = name, .path = std.fmt.allocPrint(mem, "{s}/{s}", .{ dir_path, name }) catch continue, .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = mimeIcon(name, false, false, false), .git_status = .deleted, .git_lines = repo.lines(name), .missing = true }) catch {};
-        }
-    }
-
     snap.items = list.toOwnedSlice(mem) catch &.{};
     return snap;
 }
 
 /// Writable by this user and on a local disk. Only asked outside repositories
 /// when Git integration is built in.
-fn writableLocal(mem: Allocator, dir_path: []const u8) bool {
+pub fn writableLocal(mem: Allocator, dir_path: []const u8) bool {
     if (!@import("install_paths").git_integration) return false;
     const zdir = mem.dupeSentinel(u8, dir_path, 0) catch return false;
     if (c.access(zdir, c.W_OK | c.X_OK) != 0) return false;
@@ -225,10 +186,7 @@ pub fn isHiddenEntry(contents: []const u8, name: []const u8) bool {
 pub fn prepareCollation(self: *Worker, snap: *Snapshot) !void {
     const mem = snap.arena.allocator();
     snap.collation_name = try mem.dupe(u8, self.collate.name());
-    for ([_][]Item{ snap.items, snap.changed }) |items| for (items) |*item| {
-        item.name_key = try self.collate.key(mem, item.name);
-        if (item.label.len > 0) item.label_key = try self.collate.key(mem, item.label);
-    };
+    try addKeys(&self.collate, mem, snap.items);
     // Freeze expensive libc transformations once, also for archive and
     // Recent listings. UI re-sorts compare these byte keys only.
     std.mem.sort(Item, snap.items, {}, struct {
@@ -237,6 +195,15 @@ pub fn prepareCollation(self: *Worker, snap: *Snapshot) !void {
             return collation.order(a.name_key.?, b.name_key.?, a.name, b.name, a.path, b.path) == .lt;
         }
     }.less);
+}
+
+/// Collation keys for `items`, in `mem`: the name, and the changed-file
+/// path when there is one.
+pub fn addKeys(locale: *const collation.Locale, mem: Allocator, items: []Item) !void {
+    for (items) |*item| {
+        item.name_key = try locale.key(mem, item.name);
+        if (item.label.len > 0) item.label_key = try locale.key(mem, item.label);
+    }
 }
 
 /// Describes one directory entry, or null when it vanished or cannot be read.
@@ -302,7 +269,7 @@ fn hasHiddenComponent(path: []const u8) bool {
 
 /// One row per changed file under the folder, however deep. `label` is the
 /// path from the folder, so identical names in different places stay apart.
-fn changedItems(
+pub fn changedItems(
     mem: Allocator,
     repo: git.Repository,
     dir_path: []const u8,
@@ -348,6 +315,28 @@ fn changedItems(
         item.git_lines = change.lines;
         seen.put(mem, rel, list.items.len) catch {};
         list.append(mem, item) catch continue;
+    }
+    return list.toOwnedSlice(mem) catch &.{};
+}
+
+/// One informational row per tracked file deleted from the folder itself
+/// (not below it). The window drops a row whose name its listing has: a file
+/// can be deleted in the index and recreated on disk.
+pub fn missingItems(mem: Allocator, repo: git.Repository, dir_path: []const u8, show_hidden: bool) []Item {
+    var list: std.ArrayList(Item) = .empty;
+    const prefix = if (repo.directory.len > repo.root.len) repo.directory[repo.root.len + 1 ..] else "";
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (repo.changes) |change| {
+        if (change.status != .deleted) continue;
+        var name = change.path;
+        if (prefix.len > 0) {
+            if (!std.mem.startsWith(u8, name, prefix) or name.len <= prefix.len or name[prefix.len] != '/') continue;
+            name = name[prefix.len + 1 ..];
+        }
+        if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or (!show_hidden and std.mem.startsWith(u8, name, "."))) continue;
+        if (seen.contains(name)) continue;
+        seen.put(mem, name, {}) catch continue;
+        list.append(mem, .{ .name = name, .path = std.fmt.allocPrint(mem, "{s}/{s}", .{ dir_path, name }) catch continue, .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = mimeIcon(name, false, false, false), .git_status = .deleted, .git_lines = repo.lines(name), .missing = true }) catch {};
     }
     return list.toOwnedSlice(mem) catch &.{};
 }

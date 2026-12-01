@@ -61,8 +61,8 @@ pub const Git = struct {
         init: struct { dir: []const u8 },
         create_branch: struct { root: []const u8, name: []const u8 },
         switch_branch: struct { root: []const u8, name: []const u8, confirmed: bool },
-        /// `paths` relative to `root`.
-        commit: struct { root: []const u8, paths: []const []const u8, message: []const u8 },
+        /// `paths` relative to `root`; `branch` as the dialog showed it.
+        commit: struct { root: []const u8, branch: []const u8, paths: []const []const u8, message: []const u8 },
     },
 
     fn place(self: Git) []const u8 {
@@ -265,7 +265,7 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
             .init => |o| .{ .init = .{ .dir = try a.dupe(u8, o.dir) } },
             .create_branch => |o| .{ .create_branch = .{ .root = try a.dupe(u8, o.root), .name = try a.dupe(u8, o.name) } },
             .switch_branch => |o| .{ .switch_branch = .{ .root = try a.dupe(u8, o.root), .name = try a.dupe(u8, o.name), .confirmed = o.confirmed } },
-            .commit => |o| .{ .commit = .{ .root = try a.dupe(u8, o.root), .paths = try dupeAll(a, o.paths), .message = try a.dupe(u8, o.message) } },
+            .commit => |o| .{ .commit = .{ .root = try a.dupe(u8, o.root), .branch = try a.dupe(u8, o.branch), .paths = try dupeAll(a, o.paths), .message = try a.dupe(u8, o.message) } },
         } } },
     };
     return owned;
@@ -315,7 +315,7 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
             .init => |o| git_ops.init(allocator, io, r.environ, o.dir),
             .create_branch => |o| git_ops.createBranch(allocator, io, r.environ, o.root, o.name),
             .switch_branch => |o| git_ops.switchBranch(allocator, io, r.environ, o.root, o.name, o.confirmed),
-            .commit => |o| git_ops.commitSelected(allocator, io, r.environ, o.root, o.paths, o.message),
+            .commit => |o| git_ops.commitSelected(allocator, io, r.environ, o.root, o.branch, o.paths, o.message),
         } },
     };
 }

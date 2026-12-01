@@ -12,9 +12,12 @@ const testItems = app_tests.testItems;
 test "Git layout has two columns, scrollable sidebar and display-only deleted rows" {
     var app = try testApp();
     defer app.deinit();
-    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .items = &.{}, .repository = .{ .root = "/repo", .directory = "/repo", .branch = "main" } };
+    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .items = &.{} };
     app.snapshot = &snap;
     defer app.snapshot = null;
+    var git_result: worker_mod.GitResult = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .state = .repository, .repository = .{ .root = "/repo", .directory = "/repo", .branch = "main" } };
+    app.git_result = &git_result;
+    defer app.git_result = null;
     app.list_view = true;
     try std.testing.expectEqual(@as(usize, 2), app.columnLabels().len);
     try std.testing.expectEqualStrings("Git", app.columnLabels()[1]);
@@ -109,9 +112,12 @@ test "Git layout has two columns, scrollable sidebar and display-only deleted ro
 test "Git View is a Details mode chosen from the View menu" {
     var app = try testApp();
     defer app.deinit();
-    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .items = &.{}, .repository = .{ .root = "/repo", .directory = "/repo", .branch = "main" }, .git = .repository };
+    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .items = &.{} };
     app.snapshot = &snap;
     defer app.snapshot = null;
+    var git_result: worker_mod.GitResult = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .state = .repository, .repository = .{ .root = "/repo", .directory = "/repo", .branch = "main" } };
+    app.git_result = &git_result;
+    defer app.git_result = null;
 
     // The grid shows a repository's files; there is no forced list view.
     app.list_view = false;
@@ -152,23 +158,26 @@ test "View menu offers to initialize only writable local folders outside reposit
     var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = app.history.current, .items = &.{} };
     app.snapshot = &snap;
     defer app.snapshot = null;
+    var git_result: worker_mod.GitResult = .{ .arena = undefined, .request_id = 1, .dir = app.history.current };
+    app.git_result = &git_result;
+    defer app.git_result = null;
     app.list_view = true;
 
     // An ordinary folder that may not be written: File View only.
-    snap.git = .none;
-    snap.writable_local = false;
+    git_result.state = .none;
+    git_result.writable_local = false;
     app.openDetailsMenu();
     try std.testing.expectEqual(@as(usize, 1), app.menuLabels().len);
     app.dismissMenu();
     // A repository Files will not query is never offered a nested one.
-    snap.git = .unavailable;
-    snap.writable_local = true;
+    git_result.state = .unavailable;
+    git_result.writable_local = true;
     app.openDetailsMenu();
     try std.testing.expectEqual(@as(usize, 1), app.menuLabels().len);
     app.dismissMenu();
     // A writable local folder: the row is there, set apart, and offered
     // (`app_git_tests.zig` runs it on a real folder).
-    snap.git = .none;
+    git_result.state = .none;
     app.openDetailsMenu();
     try std.testing.expectEqual(@as(usize, 2), app.menuLabels().len);
     try std.testing.expectEqualStrings("Initialize Git repository", app.menuLabels()[1]);
@@ -402,9 +411,12 @@ test "New Branch creates and switches from the grid, outside Git View" {
     // Creating the branch refreshes the listing through the window's worker.
     app.worker = try worker_mod.Worker.init(std.testing.allocator, io, std.process.Environ.empty, "/");
     defer app.worker.deinit();
-    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = dir, .items = &.{}, .repository = .{ .root = dir, .directory = dir, .branch = "main", .branches = &.{"main"} }, .git = .repository };
+    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = dir, .items = &.{} };
     app.snapshot = &snap;
     defer app.snapshot = null;
+    var git_result: worker_mod.GitResult = .{ .arena = undefined, .request_id = 1, .dir = dir, .state = .repository, .repository = .{ .root = dir, .directory = dir, .branch = "main", .branches = &.{"main"} } };
+    app.git_result = &git_result;
+    defer app.git_result = null;
     // The grid: Git View is a Details mode, so it is not showing.
     app.list_view = false;
     try std.testing.expect(app.repository() == null);

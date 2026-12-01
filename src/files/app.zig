@@ -192,6 +192,9 @@ pub const App = struct {
     // In the flat list of changed files: show each path from the folder.
     full_paths: bool = true,
     snapshot: ?*worker_mod.Snapshot = null,
+    /// The Git side of `snapshot`, published apart (`worker_git.zig`) and
+    /// merged by name in `rebuildView`. Kept across rescans of one folder.
+    git_result: ?*worker_mod.GitResult = null,
     /// Root of the virtual transfer-directory subtree currently being browsed.
     /// Null means the listing is backed by a real filesystem snapshot.
     transfer_browse_root: ?[]u8 = null,
@@ -499,6 +502,7 @@ pub const App = struct {
         if (self.status_notice) |sn| self.allocator.free(sn);
 
         if (self.snapshot) |snap| snap.destroy();
+        if (self.git_result) |g| g.destroy();
         self.preedit.deinit(self.allocator);
         self.search.deinit(self.allocator);
         self.clipboard_text.deinit(self.allocator);
@@ -827,6 +831,7 @@ pub const App = struct {
     pub const itemAt = app_layout.itemAt;
     pub const foundRepository = app_layout.foundRepository;
     pub const repository = app_layout.repository;
+    pub const awaitingGitView = app_layout.awaitingGitView;
     pub const inRepository = app_layout.inRepository;
     pub const gitState = app_layout.gitState;
     pub const changedOnly = app_layout.changedOnly;
