@@ -231,6 +231,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     if (self.chooser != null) self.renderChooser(cr) else self.renderStatusBar(cr, h_f);
     self.renderTerminal(cr);
 
+    self.filename_tip_rect = null;
     if (!self.audio_bar.playlist_open and self.menu == null and self.dialog == null and self.selection_band == null) self.renderFilenameTip(cr);
     self.renderPermissionTip(cr);
     if (self.menu != null) self.renderMenu(cr);
