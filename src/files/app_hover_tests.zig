@@ -184,6 +184,33 @@ test "retained hover repairs match complete Cairo rasters across isolated transi
     }
 }
 
+test "filename tooltip waits for a stable item hover and cancels on leave" {
+    var app = try testApp();
+    defer app.deinit();
+    app.loading = false;
+    try testItems(&app, 12);
+
+    const point = pointOnItem(&app, 0);
+    app.handleMotion(point[0], point[1]);
+    app.stepHover(1000);
+
+    try std.testing.expectEqual(@as(?usize, 0), app.filename_tip_index);
+    try std.testing.expectEqual(@as(?i64, 1450), app.filename_tip_deadline_ms);
+    try std.testing.expect(!app.filename_tip_visible);
+
+    app.stepHover(1449);
+    try std.testing.expect(!app.filename_tip_visible);
+    app.stepHover(1450);
+    try std.testing.expect(app.filename_tip_visible);
+    try std.testing.expect(app.filename_tip_deadline_ms == null);
+
+    app.handleMotion(-1, -1);
+    app.stepHover(1460);
+    try std.testing.expect(app.filename_tip_index == null);
+    try std.testing.expect(app.filename_tip_deadline_ms == null);
+    try std.testing.expect(!app.filename_tip_visible);
+}
+
 test "item hover glides between cells and rests without repaints or wakeups" {
     const before = anim.currentSettings();
     defer anim.applySettings(before);
