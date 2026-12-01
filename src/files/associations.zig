@@ -130,7 +130,33 @@ extern fn g_key_file_load_from_file(key_file: *anyopaque, filename: [*:0]const u
 extern fn g_key_file_get_keys(key_file: *anyopaque, group: [*:0]const u8, length: ?*usize, err: ?*?*anyopaque) ?[*:null]?[*:0]u8;
 extern fn g_strfreev(strings: ?[*:null]?[*:0]u8) void;
 extern fn g_file_new_for_path(path: [*:0]const u8) *anyopaque;
-extern fn g_app_info_launch(app: *anyopaque, files: ?*List, context: ?*anyopaque, err: ?*?*anyopaque) c_int;
+extern fn g_app_info_launch(app: *anyopaque, files: ?*List, context: ?*anyopaque, err: ?*?*GError) c_int;
+
+const GError = extern struct { domain: u32, code: c_int, message: ?[*:0]const u8 };
+extern fn g_error_free(err: *GError) void;
+
+const log = std.log.scoped(.files);
+
+/// Why a launch failed, in GLib's words ("Failed to execute child process
+/// …"), for the status bar and the log.
+pub const Why = struct {
+    buf: [240]u8 = undefined,
+    len: usize = 0,
+
+    pub fn text(self: *const Why) []const u8 {
+        return self.buf[0..self.len];
+    }
+
+    fn take(self: *Why, err: ?*GError) void {
+        const e = err orelse return;
+        defer g_error_free(e);
+        const message = std.mem.span(e.message orelse return);
+        var n = @min(message.len, self.buf.len);
+        while (n > 0 and n < message.len and message[n] & 0xc0 == 0x80) n -= 1;
+        @memcpy(self.buf[0..n], message[0..n]);
+        self.len = n;
+    }
+};
 
 /// A dialog-owned snapshot: directory rescans cannot change its launch targets.
 pub const Applications = struct {
@@ -244,7 +270,13 @@ pub const Applications = struct {
             .prev = if (i > 0) &files[i - 1] else null,
         };
         defer for (files) |file| g_object_unref(file.data);
-        if (g_app_info_launch(app, if (files.len > 0) &files[0] else null, null, null) == 0) return error.LaunchFailed;
+        var err: ?*GError = null;
+        if (g_app_info_launch(app, if (files.len > 0) &files[0] else null, null, &err) == 0) {
+            var why: Why = .{};
+            why.take(err);
+            log.warn("could not open with {s}: {s}", .{ std.mem.span(g_app_info_get_display_name(app)), why.text() });
+            return error.LaunchFailed;
+        }
         if (remember and self.same_type) self.saveDefault(app) catch return error.DefaultFailed;
     }
 };
@@ -282,7 +314,8 @@ pub fn hasExplicitDefault(path: []const u8, bundled_id: []const u8) bool {
 
 /// Launch through the same MIME default that Open With displays. A URI-based
 /// launch can pick the handler for file:// instead of the file's content type.
-pub fn launchDefault(path: []const u8) !void {
+/// A failed launch leaves GLib's reason in `why`.
+pub fn launchDefault(path: []const u8, why: *Why) !void {
     const filename = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
     defer std.heap.c_allocator.free(filename);
     var kind: TypeZ = undefined;
@@ -292,7 +325,11 @@ pub fn launchDefault(path: []const u8) !void {
     const file = g_file_new_for_path(filename);
     defer g_object_unref(file);
     var files: List = .{ .data = file };
-    if (g_app_info_launch(app, &files, null, null) == 0) return error.LaunchFailed;
+    var err: ?*GError = null;
+    if (g_app_info_launch(app, &files, null, &err) == 0) {
+        why.take(err);
+        return error.LaunchFailed;
+    }
 }
 
 /// Keep the bundled PDF viewer fallback, but honor an explicit alternative.

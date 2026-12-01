@@ -201,15 +201,28 @@ pub fn openFile(self: *App, path: []const u8) bool {
         self.setStatusNotice(tr("Could not play the file"), true);
         return false;
     }
+    // Text opens in the bundled editor, as audio plays in the bundled
+    // player, unless the user chose another app for its type themselves.
+    if (@import("../editor/formats.zig").opensByDefault(path) and !@import("associations.zig").hasExplicitDefault(path, "rediwm-editor.desktop")) {
+        if (self.editor_path != null) return false;
+        self.editor_path = self.allocator.dupeSentinel(u8, path, 0) catch return false;
+        return true;
+    }
     const pdf = isPdf(path) and !@import("associations.zig").hasAlternativeDefault(path, "rediwm-pdf.desktop");
     if (!pdf) {
-        @import("associations.zig").launchDefault(path) catch |err| {
+        var why: @import("associations.zig").Why = .{};
+        @import("associations.zig").launchDefault(path, &why) catch |err| {
             if (err == error.NoDefaultApplication) {
                 _ = self.openWithPaths(&.{path}, false);
                 return true;
             }
-            std.log.warn("failed to open '{s}': {}", .{ path, err });
-            self.setStatusNotice(tr("Could not open file"), true);
+            std.log.warn("failed to open '{s}': {s}", .{ path, if (why.len > 0) why.text() else @errorName(err) });
+            var buf: [320]u8 = undefined;
+            const notice = if (why.len > 0)
+                i18n.fmt(&buf, tr("Could not open file: {reason}"), .{ .reason = why.text() }) catch tr("Could not open file")
+            else
+                tr("Could not open file");
+            self.setStatusNotice(notice, true);
             return false;
         };
         self.worker.recordOpened(path);

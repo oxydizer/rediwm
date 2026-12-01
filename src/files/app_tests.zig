@@ -689,3 +689,15 @@ test {
     _ = @import("app_archives_tests.zig");
     _ = @import("app_torrent_browse_tests.zig");
 }
+
+test "Enter on a text file opens the bundled editor, like audio and the player" {
+    var app = try testApp();
+    defer app.deinit();
+    const associations = @import("associations.zig");
+    // A default the user chose for text wins; there is nothing to check then.
+    if (associations.hasExplicitDefault("/tmp/notes.txt", "rediwm-editor.desktop")) return error.SkipZigTest;
+    try std.testing.expect(app.openFile("/tmp/notes.txt"));
+    try std.testing.expectEqualStrings("/tmp/notes.txt", app.editor_path.?);
+    // One at a time: the window launches it when it has an activation token.
+    try std.testing.expect(!app.openFile("/tmp/other.md"));
+}
