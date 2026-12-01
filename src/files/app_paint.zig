@@ -42,7 +42,6 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
     c.cairo_move_to(cr, 0, @as(f64, @floatFromInt(self.contentTop())) - 0.5);
     c.cairo_line_to(cr, width, @as(f64, @floatFromInt(self.contentTop())) - 0.5);
     c.cairo_stroke(cr);
-    const in_repo = self.inRepository();
     const relief_enabled = app_hover.toolbarReliefEnabled();
     const Pass = enum { base, relief, content };
     for ([_]Pass{ .base, .relief, .content }) |pass| {
@@ -59,7 +58,7 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
             if (!self.toolbarButtonVisible(action)) continue;
             const relieved = relief_enabled and app_hover.toolbarReliefAction(action);
             if (pass != .content and relieved != (pass == .relief)) continue;
-            const bounds = buttonBox(header.rect(self.w, in_repo, action));
+            const bounds = buttonBox(header.rect(self.w, action));
             var button_layer: ?shell_ui.Layer = null;
             const layer = if (relief_layer) |*shared| shared else blk: {
                 button_layer = shell_ui.Layer.beginVisible(cr, bounds) orelse continue;
@@ -79,7 +78,12 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
                     .type, .type_desc => tr("Type"),
                 } },
                 .filter => .{ .leading_icon = .filter, .label = tr("Filter") },
-                .grid, .list => .{ .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
+                .list => if (header.split_details)
+                    // Split button: the chevron end opens the View menu.
+                    .{ .leading_icon = .view_list, .trailing_icon = .chevron_down, .label = "" }
+                else
+                    .{ .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
+                .grid => .{ .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
                 else => .{ .variant = .ghost, .icon = header.glyph(action), .icon_scale = 16.0 / 28.0, .label = @tagName(action) },
             };
             if (opts.leading_icon != null) {
@@ -87,7 +91,7 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
                 opts.font_size = 12;
                 opts.icon_gap = 6;
                 opts.alignment = .left;
-                opts.horizontal_padding = 10;
+                opts.horizontal_padding = if (action == .list) 8 else 10;
             }
             const proximity = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
             const reach = ui_theme.global.border_glow_reach;
@@ -112,7 +116,6 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
             } else ui_button.paintBackground(&layer.renderer, box, opts, state);
         }
     }
-    if (header.visible(self.w, in_repo, .git_view)) self.renderGitViewToggle(cr);
     @import("app_audio_bar.zig").paint(self, cr);
     const field = header.field(self.w);
     self.renderLocationBar(cr, field.x, field.y, field.w, field.h);
@@ -142,7 +145,7 @@ pub fn renderToolbarHover(self: *App, cr: *c.cairo_t) void {
     if (!ui_theme.global.button_hover_glow_enabled) return;
     for (std.meta.tags(header.Action)) |action| {
         if (!self.toolbarButtonVisible(action) or !self.toolbarButtonEnabled(action)) continue;
-        const r = header.rect(self.w, self.inRepository(), action);
+        const r = header.rect(self.w, action);
         const sample = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
         if (sample.distance >= std.math.inf(f32)) continue;
 
@@ -154,23 +157,6 @@ pub fn renderToolbarHover(self: *App, cr: *c.cairo_t) void {
         });
         layer.finish();
     }
-}
-
-/// "Git View" checkbox and the faint rule that sets it apart from the view buttons.
-pub fn renderGitViewToggle(self: *App, cr: *c.cairo_t) void {
-    const rule = header.gitSeparator(self.w);
-    setSource(cr, ui_theme.global.app_divider);
-    c.cairo_set_line_width(cr, 1);
-    c.cairo_move_to(cr, rule.x + 0.5, rule.y);
-    c.cairo_line_to(cr, rule.x + 0.5, rule.y + rule.h);
-    c.cairo_stroke(cr);
-    const r = header.rect(self.w, true, .git_view);
-    var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) }) orelse return;
-    ui_checkbox.paint(&layer.renderer, layer.local(), tr("Git View"), .{
-        .checked = self.git_view,
-        .focused = r.contains(self.mouse_x, self.mouse_y),
-    });
-    layer.finish();
 }
 
 // Cairo Rendering
@@ -198,8 +184,11 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     c.cairo_clip(cr);
 
     {
-        if (self.list_view) {
-            const column = self.listColumn(if (self.repository() != null) 0 else self.sortColumn());
+        // The sorted column is tinted in File View. Git View only ever sorts
+        // by name, across most of the width: tinting that would turn the whole
+        // pane into another surface, so it keeps the plain Details canvas.
+        if (self.list_view and self.repository() == null) {
+            const column = self.listColumn(self.sortColumn());
             setSource(cr, ui_theme.global.surface);
             c.cairo_rectangle(cr, column.x, @floatFromInt(self.viewTop()), column.w, @floatFromInt(viewport_h));
             c.cairo_fill(cr);

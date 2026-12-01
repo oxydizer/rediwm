@@ -176,11 +176,10 @@ pub const App = struct {
     folder_views: ?*folder_views_mod.Store = null,
     /// The store's generation this window last showed.
     folder_views_seen: u64 = 0,
-    non_git_list_view: ?bool = null,
     /// Drives and Git expand independently. Places is permanently expanded.
     sidebar_expanded: [app_model.sidebar_sections]bool = .{ true, false, false },
-    git_expanded: bool = true,
-    /// The "Git View" checkbox: off shows a repository like any other folder.
+    /// Details shows a repository's Git View rather than its File View. Only
+    /// list (Details) mode has a Git View; grid mode is always plain files.
     git_view: bool = true,
     column_widths: ?[5]f64 = null,
     git_column_widths: ?[5]f64 = null,
@@ -221,6 +220,8 @@ pub const App = struct {
     menu_label_text: [9][]const u8 = undefined,
     column_label_text: [5][]const u8 = undefined,
     place_menu_labels: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len][]const u8 = undefined,
+    /// Labels of the New and View (Details) menus, whose rows depend on the folder.
+    new_menu_labels: [4][]const u8 = undefined,
     place_menu_actions: [@typeInfo(app_model.PlaceAction).@"enum".field_names.len]app_model.PlaceAction = undefined,
     menu_place: usize = 0,
     unpinned_places: u8 = 0,
@@ -702,7 +703,6 @@ pub const App = struct {
     pub const applyHistoryNav = app_listing.applyHistoryNav;
     pub const isStaleSnapshot = app_listing.isStaleSnapshot;
     pub const sync = app_listing.sync;
-    pub const syncGitLayout = app_listing.syncGitLayout;
     pub const setGitView = app_listing.setGitView;
     pub const shownName = app_listing.shownName;
     pub const matches = app_listing.matches;
@@ -830,6 +830,7 @@ pub const App = struct {
     pub const foundRepository = app_layout.foundRepository;
     pub const repository = app_layout.repository;
     pub const inRepository = app_layout.inRepository;
+    pub const gitState = app_layout.gitState;
     pub const changedOnly = app_layout.changedOnly;
     pub const columnLabels = app_layout.columnLabels;
     pub const columnMinimums = app_layout.columnMinimums;
@@ -1025,11 +1026,15 @@ pub const App = struct {
     pub const gitBranchRow = app_git_sidebar.gitBranchRow;
     pub const gitCardHeight = app_git_sidebar.gitCardHeight;
     pub const gitCard = app_git_sidebar.gitCard;
+    pub const gitRowCount = app_git_sidebar.gitRowCount;
+    pub const gitRowRect = app_git_sidebar.gitRowRect;
+    pub const gitRowAt = app_git_sidebar.gitRowAt;
+    pub const gitRowLight = app_git_sidebar.gitRowLight;
+    pub const gitLightClip = app_git_sidebar.gitLightClip;
+    pub const openGitRow = app_git_sidebar.openGitRow;
     pub const renderGitSidebar = app_git_sidebar.renderGitSidebar;
     pub const renderGitStatus = app_git_sidebar.renderGitStatus;
 
-    pub const git_header_h: f64 = 32;
-    pub const git_row_h: f64 = 28;
 
     pub const GitBranchRow = struct { name: []const u8, current: bool };
 
@@ -1138,6 +1143,7 @@ pub const App = struct {
 
     // app_menu.zig
     pub const runHeader = app_menu.runHeader;
+    pub const openDetailsMenu = app_menu.openDetailsMenu;
     pub const menuRowHeight = app_menu.menuRowHeight;
     pub const isContextMenu = app_menu.isContextMenu;
     pub const menuWidth = app_menu.menuWidth;

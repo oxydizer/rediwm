@@ -49,6 +49,8 @@ const DirScan = struct {
     }
 };
 
+pub const GitState = enum { none, repository, unavailable };
+
 pub const Snapshot = struct {
     arena: std.heap.ArenaAllocator,
     request_id: u64,
@@ -56,6 +58,12 @@ pub const Snapshot = struct {
     items: []Item,
     err_msg: ?[]const u8 = null,
     repository: ?git.Repository = null,
+    /// Whether the folder is in a repository at all, including one Files
+    /// will not query (`repository` is null then).
+    git: GitState = .none,
+    /// The folder may be written and is on a local disk, not a network or
+    /// FUSE mount. Only such folders are offered "Initialize Git repository".
+    writable_local: bool = false,
     /// Every changed file below the folder, at any depth: the Git view's flat
     /// list. Empty outside repositories.
     changed: []Item = &.{},

@@ -49,7 +49,8 @@ test "Git layout has two columns, scrollable sidebar and display-only deleted ro
     app.git_view = false;
     try std.testing.expect(app.repository() == null and app.inRepository());
     try std.testing.expectEqual(@as(usize, 5), app.columnLabels().len);
-    try std.testing.expectEqual(@as(i32, 0), app.gitSidebarHeight());
+    // The Git card describes the repository in File View too.
+    try std.testing.expect(app.gitSidebarHeight() > 0);
     try std.testing.expect(!app.matches(gone));
     app.git_view = true;
     // Changed files list flat; search matches the path shown, and full paths can be turned off.
@@ -71,10 +72,26 @@ test "Git layout has two columns, scrollable sidebar and display-only deleted ro
         @as(f64, @floatFromInt(git_geometry.y + git_geometry.header_height)),
         app.gitCard().y,
     );
-    const expanded_extent = app.sidebarExtent();
-    app.git_expanded = false;
-    // Collapsing hides the current-branch row and the "New branch" row (28px each) and the 4px padding.
-    try std.testing.expectEqual(expanded_extent - 60, app.sidebarExtent());
+    // The repository row, then its one branch; no "New branch" row.
+    try std.testing.expectEqual(@as(usize, 2), app.gitRowCount());
+    const card = app.gitCard();
+    for (0..app.gitRowCount()) |i| {
+        const row = app.gitRowRect(i);
+        try std.testing.expect(row.y >= card.y and row.y + row.h <= card.y + card.h);
+        // Hits come from the painted rect: its middle and both edges.
+        try std.testing.expectEqual(@as(?usize, i), app.gitRowAt(row.x + row.w / 2, row.y + row.h / 2));
+        try std.testing.expectEqual(@as(?usize, i), app.gitRowAt(row.x + 1, row.y));
+        try std.testing.expectEqual(@as(?usize, i), app.gitRowAt(row.x + row.w - 1, row.y + row.h - 0.5));
+        // The light stays inside the row it belongs to.
+        const light = app.gitRowLight(i);
+        try std.testing.expect(light.y >= row.y and light.y + light.h <= row.y + row.h);
+    }
+    const last = app.gitRowRect(app.gitRowCount() - 1);
+    try std.testing.expectEqual(@as(?usize, null), app.gitRowAt(last.x + 4, last.y + last.h + 4.5));
+    // A collapsed card has no rows to hit.
+    app.sidebar_expanded[@backingInt(@import("app_model.zig").SidebarSection.git)] = false;
+    try std.testing.expectEqual(@as(?usize, null), app.gitRowAt(last.x + 4, last.y + 4));
+    app.sidebar_expanded[@backingInt(@import("app_model.zig").SidebarSection.git)] = true;
     try testItems(&app, 1);
     app.items.items[0].missing = true;
     app.items.items[0].selected = true;
@@ -87,6 +104,82 @@ test "Git layout has two columns, scrollable sidebar and display-only deleted ro
     try std.testing.expect(app.dialog == null);
     app.previewSelected();
     try std.testing.expect(app.editor_path == null);
+}
+
+test "Git View is a Details mode chosen from the View menu" {
+    var app = try testApp();
+    defer app.deinit();
+    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .items = &.{}, .repository = .{ .root = "/repo", .directory = "/repo", .branch = "main" }, .git = .repository };
+    app.snapshot = &snap;
+    defer app.snapshot = null;
+
+    // The grid shows a repository's files; there is no forced list view.
+    app.list_view = false;
+    app.git_view = true;
+    try std.testing.expect(app.inRepository() and app.repository() == null);
+    try std.testing.expect(app.gitSidebarHeight() > 0);
+    app.runHeader(.list);
+    try std.testing.expect(app.list_view and app.repository() != null);
+    app.runHeader(.grid);
+    try std.testing.expect(!app.list_view and app.repository() == null);
+
+    // Choosing either Details mode from the menu shows Details.
+    app.openDetailsMenu();
+    try std.testing.expectEqual(@as(?@import("app_model.zig").MenuKind, .details), app.menu);
+    try std.testing.expectEqual(@as(usize, 2), app.menuLabels().len);
+    try std.testing.expectEqualStrings("File View", app.menuLabels()[0]);
+    try std.testing.expectEqualStrings("Git View", app.menuLabels()[1]);
+    app.runMenu(0);
+    try std.testing.expect(app.list_view and !app.git_view and app.repository() == null);
+    try std.testing.expectEqual(@as(usize, 5), app.columnLabels().len);
+    app.runHeader(.grid);
+    app.openDetailsMenu();
+    app.runMenu(1);
+    try std.testing.expect(app.list_view and app.git_view and app.repository() != null);
+    try std.testing.expectEqual(@as(usize, 2), app.columnLabels().len);
+
+    // New Branch is in the New menu inside a repository, after the creators.
+    app.openMenu(.new, 0, 0);
+    const new_labels = app.menuLabels();
+    try std.testing.expectEqualStrings("New Branch…", new_labels[new_labels.len - 1]);
+    try std.testing.expect(app.menuSeparatorBefore(new_labels.len - 1));
+    app.dismissMenu();
+}
+
+test "View menu offers to initialize only writable local folders outside repositories" {
+    var app = try testApp();
+    defer app.deinit();
+    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = app.history.current, .items = &.{} };
+    app.snapshot = &snap;
+    defer app.snapshot = null;
+    app.list_view = true;
+
+    // An ordinary folder that may not be written: File View only.
+    snap.git = .none;
+    snap.writable_local = false;
+    app.openDetailsMenu();
+    try std.testing.expectEqual(@as(usize, 1), app.menuLabels().len);
+    app.dismissMenu();
+    // A repository Files will not query is never offered a nested one.
+    snap.git = .unavailable;
+    snap.writable_local = true;
+    app.openDetailsMenu();
+    try std.testing.expectEqual(@as(usize, 1), app.menuLabels().len);
+    app.dismissMenu();
+    // A writable local folder: the row is there, set apart, and inert until
+    // the Git operations arrive.
+    snap.git = .none;
+    app.openDetailsMenu();
+    try std.testing.expectEqual(@as(usize, 2), app.menuLabels().len);
+    try std.testing.expectEqualStrings("Initialize Git repository", app.menuLabels()[1]);
+    try std.testing.expect(app.menuSeparatorBefore(1));
+    try std.testing.expect(app.menuDisabled(1));
+    app.runMenu(1);
+    try std.testing.expect(app.list_view);
+    // No New Branch outside a repository.
+    app.openMenu(.new, 0, 0);
+    for (app.menuLabels()) |label| try std.testing.expect(!std.mem.eql(u8, label, "New Branch…"));
+    app.dismissMenu();
 }
 
 test "Details AutoFit measures rows outside the viewport" {

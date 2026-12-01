@@ -15,14 +15,13 @@ const app_tests = @import("app_tests.zig");
 const testApp = app_tests.testApp;
 const testItems = app_tests.testItems;
 
-test "sidebar accordion defaults to Places without changing Git branch expansion" {
+test "sidebar accordion defaults to Places" {
     var app = try testApp();
     defer app.deinit();
 
     try std.testing.expect(app.sidebar_expanded[0]);
     try std.testing.expect(!app.sidebar_expanded[1]);
     try std.testing.expect(!app.sidebar_expanded[2]);
-    try std.testing.expect(app.git_expanded);
 }
 
 test "sidebar layout stacks every independently expanded visible body" {

@@ -92,7 +92,7 @@ calls `recordFolderView`, which keeps only what differs from the defaults
 config's `files_folders_first`, set in Control Center). One store per process
 is shared by every window; a window shows another's change in `sync`. The
 store's own thread writes `$XDG_STATE_HOME/rediwm/files-folder-views`; the
-UI never waits for it. A repository's forced list view is not recorded.
+UI never waits for it.
 
 ## Terminal drawer
 
@@ -219,6 +219,19 @@ composition silently stops after a window switch.
   (keyboard driven, filesystem as ground truth, fake `gio`).
 
 ## Git
+
+Off unless built with `-Dgit-integration=true` (`install_paths.git_integration`;
+`git.detect` returns `none` without it, and the toolbar has no split button).
+Git View is a Details mode, chosen from the View menu on the Details split
+button's chevron (`header.chevronHit`, `MenuKind.details`): `repository()` is
+the repository only in list view with `git_view` on; `foundRepository()` is it
+in any view and drives the Git sidebar card and New Branch in the New menu.
+The grid never shows Git. The card's rows (repository, then branches) share
+one rect for painting, light and hits (`gitRowRect`, `gitRowAt`). `detect`
+tells a folder outside any repository (`none`) from one inside a repository
+Files will not query (`unavailable`); only a `none` folder the listing found
+writable and on a local disk (`Snapshot.writable_local`) is offered
+"Initialize Git repository".
 
 `git.zig` never runs a repository's own programs: a folder's `.git` arrives
 with archives and USB sticks. Every command uses `safe_options` and `cleanEnv`
