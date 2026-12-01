@@ -180,10 +180,14 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             .label = label,
             .path = path,
             .is_dir = entry.kind == .directory,
-            .is_symlink = false,
+            .is_symlink = entry.is_symlink,
             .is_broken = false,
-            .bytes = -1,
-            .mtime = 0,
+            .bytes = @intCast(@min(
+                entry.metadata.size,
+                @as(u64, @intCast(std.math.maxInt(i64))),
+            )),
+            .mtime = entry.metadata.mtime_sec,
+            .mode = @intCast(entry.metadata.mode),
             .icon_name = "",
         }) catch {
             self.allocator.free(name);
