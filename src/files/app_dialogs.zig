@@ -482,8 +482,10 @@ pub fn confirmDialog(self: *App) void {
         },
         .new_branch => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
-            // `name` borrows the dialog's text: use it before closing.
-            if (self.repository()) |repo| self.switchBranch(repo, name, true);
+            // `name` borrows the dialog's text: use it before closing. The New
+            // menu offers New Branch in any view of a repository, the grid
+            // included, so this must not wait for Git View.
+            if (self.foundRepository()) |repo| self.switchBranch(repo, name, true);
             self.closeDialog();
         },
         .new_file => {
