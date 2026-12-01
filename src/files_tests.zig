@@ -41,6 +41,8 @@ const linux = std.os.linux;
 test {
     _ = @import("files/thumb_decode.zig");
     _ = @import("files/search_scope.zig");
+    _ = @import("files/search_sessions.zig");
+    _ = @import("files/search_worker.zig");
     _ = io_manager_tests;
     _ = io_service_tests;
     _ = io_thread_guard;
