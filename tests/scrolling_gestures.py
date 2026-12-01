@@ -217,7 +217,7 @@ def check_resize(s, ids):
     x, y = begin_drag(s, b, 0.2, 0.3, 0x111)
     ipc.move_cursor(x - 60, y)
     end_drag(s, 0x111)
-    assert s.frame(b)[2] == before[2] + 60 and abs(s.frame(b)[0] + s.frame(b)[2] - right) <= 1, (s.frame(b), right)
+    assert s.frame(b)[2] == before[2] + 60 and abs(s.frame(b)[0] + s.frame(b)[2] - right) <= 1, (s.frame(b), right, before)
     s.chord("z")
     wait_for(lambda: width(b) == 0.5, "undo the leading-edge width")
     # Within a column, the edge across the strip sets the height.
