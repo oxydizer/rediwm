@@ -863,6 +863,10 @@ def run():
                     text(str(worktree / "nested"))
                     key(28)
                     title("nested")
+                    # A folder's view is its own (subfolders do not inherit
+                    # it), so this new folder opens in the default grid; Git
+                    # View, with its column, is a Details mode.
+                    details_body()
                     wait_for(lambda: (lambda pixel: pixel[1] > pixel[0] + 12)(badges()[0]),
                              "worktree subfolder did not show untracked status")
                     reveal_git_card()
