@@ -227,6 +227,7 @@ pub fn pollTimeout(self: *Client) c_int {
     };
     if (self.app.status_notice != null) deadline = earlier(deadline, self.app.status_notice_until);
     if (self.app.scanNoticeDeadline()) |at| deadline = earlier(deadline, at);
+    if (self.app.filename_tip_deadline_ms) |at| deadline = earlier(deadline, at);
     if (self.app.transferHoverPriorityDeadline()) |at| deadline = earlier(deadline, at);
     if (self.app.audioDeadline()) |at| deadline = earlier(deadline, at);
     if (self.app.serviceTimeout()) |wait| deadline = earlier(deadline, app_mod.nowMs() + wait);
