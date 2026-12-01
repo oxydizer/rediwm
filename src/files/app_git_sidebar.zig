@@ -21,11 +21,26 @@ const measureText = @import("app_draw.zig").measureText;
 const fontMetrics = @import("app_draw.zig").fontMetrics;
 
 pub fn gitSidebarHeight(self: *App) i32 {
-    return if (self.foundRepository() != null) @as(i32, @intFromFloat(self.gitCardHeight())) else 0;
+    return if (gitCardShown(self)) @as(i32, @intFromFloat(self.gitCardHeight())) else 0;
 }
 
-// HEAD is listed first when it is not a branch (detached or unborn).
+/// A repository Files will not query: why, and its root. Its card shows the
+/// repository and the reason, and nothing else works there.
+pub fn gitUnavailable(self: *App) ?struct { why: git.Unavailable, root: []const u8 } {
+    if (self.gitState() != .unavailable) return null;
+    const g = self.git_result orelse return null;
+    return .{ .why = g.unavailable orelse .failed, .root = g.root };
+}
+
+/// The Git card is there for a repository, queried or not.
+pub fn gitCardShown(self: *App) bool {
+    return self.foundRepository() != null or gitUnavailable(self) != null;
+}
+
+// HEAD is listed first when it is not a branch (detached or unborn). A
+// provisional repository, still being scanned, has no HEAD yet.
 pub fn gitHeadExtra(repo: git.Repository) usize {
+    if (repo.branch.len == 0) return 0;
     for (repo.branches) |name| {
         if (std.mem.eql(u8, name, repo.branch)) return 0;
     }
@@ -43,19 +58,22 @@ pub fn gitBranchRow(repo: git.Repository, i: usize) GitBranchRow {
     return .{ .name = name, .current = std.mem.eql(u8, name, repo.branch) };
 }
 
-/// What a row of the Git card is: the repository (it opens the root) or one
-/// of its branches.
-pub const GitRow = union(enum) { repository, branch: usize };
+/// What a row of the Git card is: the repository (it opens the root), one of
+/// its branches, or why Git is not shown for it.
+pub const GitRow = union(enum) { repository, branch: usize, reason };
 
-/// Rows of the card: the repository, then its branches. Creating a branch is
-/// in the New menu; the card is about where the repository stands.
+/// Rows of the card: the repository, then its branches, or the reason Files
+/// does not query it. Creating a branch is in the New menu; the card is about
+/// where the repository stands.
 pub fn gitRowCount(self: *App) usize {
+    if (gitUnavailable(self) != null) return 2;
     const repo = self.foundRepository() orelse return 0;
     return 1 + gitBranchRowCount(repo);
 }
 
-pub fn gitRowKind(i: usize) GitRow {
-    return if (i == 0) .repository else .{ .branch = i - 1 };
+pub fn gitRowKind(self: *App, i: usize) GitRow {
+    if (i == 0) return .repository;
+    return if (gitUnavailable(self) != null) .reason else .{ .branch = i - 1 };
 }
 
 /// Rows share the Places pitch, so the sections read as one list.
@@ -64,7 +82,7 @@ fn gitRowPitch(self: *App) f64 {
 }
 
 pub fn gitCardHeight(self: *App) f64 {
-    if (self.foundRepository() == null) return 0;
+    if (!gitCardShown(self)) return 0;
     return @as(f64, @floatFromInt(self.gitRowCount())) * gitRowPitch(self) + 2 * git_card_pad;
 }
 
@@ -109,7 +127,7 @@ fn gitBodyClip(self: *App) ?header.Rect {
 
 /// The Git row under the pointer, from the rects the rows are painted in.
 pub fn gitRowAt(self: *App, x: f64, y: f64) ?usize {
-    if (self.foundRepository() == null) return null;
+    if (!gitCardShown(self)) return null;
     const clip = gitBodyClip(self) orelse return null;
     if (!clip.contains(x, y)) return null;
     if (self.sidebarScrollbar()) |bar| {
@@ -135,19 +153,28 @@ pub fn gitLightClip(self: *App) ?header.Rect {
 }
 
 pub fn openGitRow(self: *App, i: usize) void {
+    if (gitUnavailable(self)) |off| {
+        switch (gitRowKind(self, i)) {
+            .repository => if (off.root.len > 0) self.navigate(off.root),
+            else => self.setStatusNotice(off.why.explanation(), true),
+        }
+        return;
+    }
     const repo = self.foundRepository() orelse return;
-    switch (gitRowKind(i)) {
+    switch (gitRowKind(self, i)) {
         .repository => self.navigate(repo.root),
         .branch => |b| {
             if (b >= gitBranchRowCount(repo)) return;
             const branch = gitBranchRow(repo, b);
             if (!branch.current) @import("app_git.zig").switchBranch(self, branch.name, false);
         },
+        .reason => {},
     }
 }
 
 pub fn renderGitSidebar(self: *App, cr: *c.cairo_t, content_width: f64) void {
-    const repo = self.foundRepository() orelse return;
+    const off = gitUnavailable(self);
+    const repo: git.Repository = self.foundRepository() orelse if (off) |o| git.Repository{ .root = o.root } else return;
     const clip = gitBodyClip(self) orelse return;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
@@ -173,7 +200,11 @@ pub fn renderGitSidebar(self: *App, cr: *c.cairo_t, content_width: f64) void {
             .{ .x = @floatCast(clip.x), .y = @floatCast(clip.y), .w = @floatCast(clip.w), .h = @floatCast(clip.h) },
         );
         setSource(cr, fg);
-        switch (gitRowKind(i)) {
+        switch (gitRowKind(self, i)) {
+            .reason => {
+                setSource(cr, withAlpha(fg, 0.7));
+                drawEllipsis(cr, off.?.why.short(), 50, baseline, @max(0, right - 50), shell_ui.statusSize(), false);
+            },
             .repository => {
                 if (shell_ui.Layer.begin(cr, .{ .x = 23, .y = @floatCast(row.y + (row.h - 20) / 2), .w = 20, .h = 20 })) |icon_layer| {
                     var layer = icon_layer;

@@ -262,7 +262,7 @@ pub fn itemAt(self: *App, x: f64, y: f64) ?usize {
 /// The repository the folder belongs to, whether or not Git View is on.
 pub fn foundRepository(self: *App) ?git.Repository {
     if (self.chooser != null) return null;
-    return if (self.snapshot) |snap| snap.repository else null;
+    return if (self.git_result) |g| g.repository else null;
 }
 
 /// The repository whose Git View is showing: Details mode with Git View
@@ -278,13 +278,25 @@ pub fn repository(self: *App) ?git.Repository {
 pub fn gitState(self: *App) enum { none, ordinary, repository, unavailable } {
     if (self.chooser != null or self.isRecent() or self.history.archive_len > 0 or
         self.history.torrent or self.transfer_browse_root != null or self.trashRelation() != .none) return .none;
-    const snap = self.snapshot orelse return .none;
-    if (!std.mem.eql(u8, snap.dir, self.history.current)) return .none;
-    return switch (snap.git) {
-        .none => if (snap.writable_local) .ordinary else .none,
-        .repository => if (snap.repository != null) .repository else .unavailable,
+    const g = self.git_result orelse return .none;
+    if (!std.mem.eql(u8, g.dir, self.history.current)) return .none;
+    return switch (g.state) {
+        .none => if (g.writable_local) .ordinary else .none,
+        // While the scan runs, the provisional repository holds the layout.
+        .loading, .repository => if (g.repository != null) .repository else .unavailable,
         .unavailable => .unavailable,
     };
+}
+
+/// Details is set to Git View and the window is waiting for the folder it
+/// entered: the content stays empty (no File View columns or sorted-column
+/// tint) until the listing says whether the folder is a repository, so
+/// entering one never flashes File View first.
+pub fn awaitingGitView(self: *App) bool {
+    if (!@import("install_paths").git_integration) return false;
+    if (!self.list_view or !self.git_view or self.chooser != null) return false;
+    if (self.transfer_browse_root != null or @import("app_torrent_browse.zig").active(self)) return false;
+    return self.snapshot == null;
 }
 
 pub fn inRepository(self: *App) bool {

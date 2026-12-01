@@ -290,6 +290,7 @@ pub fn sync(self: *App) void {
         return;
     }
     const snap = self.worker.takeSnapshot() orelse {
+        if (self.worker.takeGit()) |g| return applyGit(self, g);
         if (self.torrents.rows_changed or self.transfer_rows_dirty) {
             self.transfer_rows_dirty = false;
             self.rebuildView();
@@ -297,6 +298,24 @@ pub fn sync(self: *App) void {
         return;
     };
     applySnapshot(self, snap);
+    if (self.worker.takeGit()) |g| applyGit(self, g);
+}
+
+/// A Git result for the folder on screen replaces the window's; one for an
+/// earlier request or another folder is dropped.
+pub fn applyGit(self: *App, result: *worker_mod.GitResult) void {
+    const snap = self.snapshot orelse return result.destroy();
+    if (isStaleSnapshot(result.request_id, self.active_request_id) or !std.mem.eql(u8, result.dir, snap.dir)) {
+        result.destroy();
+        return;
+    }
+    replaceGit(self, result);
+    self.rebuildView();
+}
+
+fn replaceGit(self: *App, result: ?*worker_mod.GitResult) void {
+    if (self.git_result) |old| old.destroy();
+    self.git_result = result;
 }
 
 pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
@@ -316,6 +335,14 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     }
     if (self.snapshot) |old| old.destroy();
     self.snapshot = snap;
+    // A listing carries a Git result on entering a folder; a rescan keeps
+    // the window's until the Git thread publishes the next.
+    if (snap.git) |g| {
+        snap.git = null;
+        replaceGit(self, g);
+    } else if (self.git_result) |g| {
+        if (!std.mem.eql(u8, g.dir, snap.dir)) replaceGit(self, null);
+    }
     self.column_resize = null;
     self.clampSidebarScroll();
     self.loading = false;
@@ -494,8 +521,24 @@ pub fn rebuildView(self: *App) void {
             torrent_browse.appendRows(self, mem, &selected_paths);
         } else if (self.transfer_browse_root == null) {
             const snap = snap_opt.?;
-            for (if (self.changedOnly()) snap.changed else snap.items) |it| {
+            // Git comes apart from the listing (`worker_git.zig`): statuses
+            // by name, deleted files as extra rows, the flat changed list.
+            const git_result = self.git_result;
+            const repo: ?@import("git.zig").Repository = if (git_result) |g| g.repository else null;
+            const missing: []const worker_mod.Item = if (git_result) |g| g.missing else &.{};
+            var listed: std.StringHashMapUnmanaged(void) = .empty;
+            defer listed.deinit(self.allocator);
+            if (missing.len > 0) for (snap.items) |it| listed.put(self.allocator, it.name, {}) catch {};
+            const changed_only = self.changedOnly();
+            const sources: [2][]const worker_mod.Item = if (changed_only)
+                .{ if (git_result) |g| g.changed else &.{}, &.{} }
+            else
+                .{ snap.items, missing };
+            for (sources, 0..) |source, part| for (source) |it| {
+                // A file deleted in Git but present again on disk is a listing row.
+                if (part == 1 and listed.contains(it.name)) continue;
                 if (!self.matches(it)) continue;
+                const from_listing = part == 0 and !changed_only;
                 const previous = if (selected_paths.get(it.path)) |item| prev: {
                     break :prev if (std.meta.eql(item.entry_key, it.entry_key)) item else null;
                 } else null;
@@ -519,8 +562,8 @@ pub fn rebuildView(self: *App) void {
                     .is_broken = it.is_broken,
                     .entry_key = it.entry_key,
                     .directory_key = it.directory_key,
-                    .git_status = it.git_status,
-                    .git_lines = it.git_lines,
+                    .git_status = if (from_listing) (if (repo) |r| r.status(it.name) else it.git_status) else it.git_status,
+                    .git_lines = if (from_listing) (if (repo) |r| r.lines(it.name) else it.git_lines) else it.git_lines,
                     .missing = it.missing,
                     .bytes = bytes,
                     .mtime = it.mtime,
@@ -534,7 +577,7 @@ pub fn rebuildView(self: *App) void {
                     .selection_fill = if (previous) |item| item.selection_fill else .{},
                     .selection_border = if (previous) |item| item.selection_border else .{},
                 }) catch continue;
-            }
+            };
             self.appendTorrentRows(mem, &selected_paths);
         }
         if (!torrent) @import("app_ghosts.zig").appendRows(self, mem, &selected_paths);
@@ -632,7 +675,7 @@ pub fn sortByColumn(self: *App, column: usize) void {
 }
 
 pub fn renderColumns(self: *App, cr: *c.cairo_t) void {
-    if (!self.list_view) return;
+    if (!self.list_view or self.awaitingGitView()) return;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     c.cairo_rectangle(cr, @floatFromInt(self.sidebarWidth()), @floatFromInt(self.contentTop()), @floatFromInt(self.w - self.sidebarWidth() - self.scrollbarGutter()), 30);
