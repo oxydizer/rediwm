@@ -56,7 +56,11 @@ the parsers and renderers for ufw, firewalld, nftables and pf) and
 `platform` (`src/platform/`, std only): child-process handles, directory
 watching, the program's own path, system helper lookup (`tool.zig`) and
 syscall filters (`seccomp.zig`), the
-seam for other operating systems.
+seam for other operating systems. `src/diff/` (std only, `zig build
+test-diff`) is the text diff engine for Files' Git View and the editor:
+`lines.zig` (line hunks), `myers.zig` (the core), `slide.zig` (Git's hunk
+placement), `words.zig` (changed words in a line), `unified.zig` (context
+groups and the unified format).
 
 ## Compositor
 
