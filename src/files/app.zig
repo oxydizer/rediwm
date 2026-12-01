@@ -1216,6 +1216,7 @@ pub const App = struct {
     // app_items.zig
     pub const renderFileItems = app_items.renderFileItems;
     pub const renderFilenameTip = app_items.renderFilenameTip;
+    pub const renderFilenameTipSurface = app_items.renderFilenameTipSurface;
     pub const itemIconRect = app_items.itemIconRect;
     pub const thumbnailable = app_items.thumbnailable;
     pub const stepThumbs = app_items.stepThumbs;
