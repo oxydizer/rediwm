@@ -303,7 +303,7 @@ pub const App = struct {
     filename_tip_index: ?usize = null,
     filename_tip_deadline_ms: ?i64 = null,
     filename_tip_visible: bool = false,
-    /// Surface-local blur bounds, refreshed by renderFilenameTip.
+    /// Window-local bounds, refreshed by renderFilenameTip for the glass subsurface.
     filename_tip_rect: ?header.Rect = null,
     sort_feedback: SelectionFade = .{},
     drag_origin: ?struct { x: f64, y: f64 } = null,
