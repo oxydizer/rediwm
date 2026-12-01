@@ -109,6 +109,18 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
     }
 
     const bounds = rect.?;
+    if (!self.tooltip_debug_logged) {
+        self.tooltip_debug_logged = true;
+        std.log.info("rediwm-files glass-debug: filename tooltip visible at ({d},{d}) {d}x{d}; subsurface={s}, effect={s}, scale={d}", .{
+            @as(i32, @intFromFloat(@floor(bounds.x))),
+            @as(i32, @intFromFloat(@floor(bounds.y))) + titlebar_height,
+            @as(i32, @intFromFloat(@ceil(bounds.w))),
+            @as(i32, @intFromFloat(@ceil(bounds.h))),
+            if (self.tooltip_subsurface != null) "yes" else "no",
+            if (self.tooltip_effect != null) "yes" else "no",
+            self.scale,
+        });
+    }
     const logical_w: i32 = @intFromFloat(@ceil(bounds.w));
     const logical_h: i32 = @intFromFloat(@ceil(bounds.h));
     const pixel_w = logical_w * self.scale;
