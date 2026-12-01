@@ -114,3 +114,20 @@
   in the submenu whenever `sub_selected` is set). It overlaps the menu's edge so
   the pointer never crosses a gap. Menu rows are indexed by `Action`: the test
   helper `menu_action` in `tests/editor.py` mirrors the row and separator order.
+
+## Compare (side by side)
+
+* **A tab can be compared with another version of its text** (`compare.zig`,
+  Files' Git View "View changes"). The document stays the editable right
+  pane; `Tab.compare` holds the old text and label and keeps a line diff
+  (`src/diff`, cost-limited) current with `Document.revision`. Panes line up
+  by padding: the shorter side of each hunk gets the difference in height
+  (`gapFor`), as a gap on one right-pane line or blank space on the left.
+* **`--compare FILE [--compare-label LABEL] -- PATH`**, also over the instance
+  socket (`Request.compare`). Files hands over a private copy of the
+  committed version named `rediwm-files-compare-*`, which `openComparing`
+  removes once read; any other file is only read. The compare waits in
+  `pending_compares` until its file's tab loads.
+* Drawing the panes is not done yet (V2 of the plan in the project's Git View
+  notes); until then Files does not offer "View changes"
+  (`app_git.view_changes_ready`).

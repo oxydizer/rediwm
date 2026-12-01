@@ -76,6 +76,8 @@ pub const FileAction = enum {
     commit_selected,
     /// Git View: the folder holding a changed file listed from deeper down.
     open_containing_folder,
+    /// Git View: the file beside its committed version, in the editor.
+    view_changes,
     pub fn label(self: FileAction) []const u8 {
         return switch (self) {
             .open => tr("Open"),
@@ -98,6 +100,7 @@ pub const FileAction = enum {
             .properties => tr("Properties"),
             .commit_selected => tr("Commit selected files…"),
             .open_containing_folder => tr("Open containing folder"),
+            .view_changes => tr("View changes"),
         };
     }
     pub fn icon(self: FileAction) IconId {
@@ -116,6 +119,7 @@ pub const FileAction = enum {
             .size, .properties => .view_list,
             .commit_selected => .git_branch,
             .open_containing_folder => .folder,
+            .view_changes => .edit,
         };
     }
 };

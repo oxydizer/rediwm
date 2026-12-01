@@ -155,7 +155,10 @@ pub fn menuSeparatorBefore(self: *App, row: usize) bool {
         .file => switch (self.fileActions()[row]) {
             .cut, .extract, .extract_to, .restore, .remove_from_history, .properties => true,
             // Git View: the Git actions, then the opening ones.
-            .open, .open_containing_folder => row > 0 and self.fileActions()[row - 1] == .commit_selected,
+            .open, .open_containing_folder => row > 0 and switch (self.fileActions()[row - 1]) {
+                .commit_selected, .view_changes => true,
+                else => false,
+            },
             else => false,
         },
         .background => row == 2,
@@ -732,6 +735,7 @@ pub fn runMenu(self: *App, row: usize) void {
             .size => self.calculateSizeSelected(),
             .properties => self.openSelectedProperties(),
             .commit_selected => @import("app_git.zig").openCommitDialog(self),
+            .view_changes => @import("app_git.zig").viewChanges(self),
             .open_containing_folder => @import("app_git.zig").openContainingFolder(self),
         },
         .background => switch (self.backgroundMenu()) {

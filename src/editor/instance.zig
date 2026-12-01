@@ -2,7 +2,11 @@
 const std = @import("std");
 const c = @import("c");
 const a = std.heap.c_allocator;
-pub const Request = struct { path: []const u8 = "", token: []const u8 = "" };
+/// An open request. `compare` names a file to compare `path` with side by
+/// side (Files hands over a private copy of the committed version, which the
+/// editor removes once read: `app_files.openComparing`), `compare_label`
+/// what it is.
+pub const Request = struct { path: []const u8 = "", token: []const u8 = "", compare: []const u8 = "", compare_label: []const u8 = "" };
 pub const Instance = struct {
     fd: c_int,
     path: [:0]u8,

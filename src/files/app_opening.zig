@@ -110,14 +110,44 @@ pub fn previewSelected(self: *App) void {
     };
 }
 
+/// Opens `path` in the editor beside the old version in `file` (a private
+/// file the editor removes once read). False when an editor launch is
+/// already waiting; the caller keeps the file then.
+pub fn openInEditorComparing(self: *App, path: []const u8, file: []const u8, label: []const u8) bool {
+    if (self.editor_path != null) return false;
+    const owned_path = self.allocator.dupeSentinel(u8, path, 0) catch return false;
+    const owned_file = self.allocator.dupeSentinel(u8, file, 0) catch {
+        self.allocator.free(owned_path);
+        return false;
+    };
+    const owned_label = self.allocator.dupeSentinel(u8, label, 0) catch {
+        self.allocator.free(owned_path);
+        self.allocator.free(owned_file);
+        return false;
+    };
+    self.editor_path = owned_path;
+    self.editor_compare = .{ .file = owned_file, .label = owned_label };
+    return true;
+}
+
 pub fn launchEditor(self: *App, token: []const u8) void {
     const path = self.editor_path orelse return;
     self.editor_path = null;
     defer self.allocator.free(path);
+    const compare = self.editor_compare;
+    self.editor_compare = null;
+    defer if (compare) |cmp| {
+        self.allocator.free(cmp.file);
+        self.allocator.free(cmp.label);
+    };
     var exe: [platform.exe.max_path]u8 = undefined;
+    const program = platform.exe.siblingOrName(&exe, "rediwm-editor");
+    const plain = [_][]const u8{ program, "--activation-token", token, "--", path };
+    const comparing = if (compare) |cmp| [_][]const u8{ program, "--activation-token", token, "--compare", cmp.file, "--compare-label", cmp.label, "--", path } else undefined;
     var child = std.process.spawn(self.io, .{
-        .argv = &.{ platform.exe.siblingOrName(&exe, "rediwm-editor"), "--activation-token", token, "--", path },
+        .argv = if (compare != null) &comparing else &plain,
     }) catch {
+        if (compare) |cmp| _ = c.unlink(cmp.file);
         self.setStatusNotice(tr("Could not open Text Editor"), true);
         return;
     };

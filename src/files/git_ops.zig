@@ -44,12 +44,19 @@ pub const Outcome = struct {
     oid_len: usize = 0,
     message_buf: [200]u8 = undefined,
     message_len: usize = 0,
+    /// After `oldVersion`: the private file holding the old text, for the
+    /// editor to read and remove.
+    file_buf: [std.fs.max_path_bytes]u8 = undefined,
+    file_len: usize = 0,
 
     pub fn message(self: *const Outcome) []const u8 {
         return self.message_buf[0..self.message_len];
     }
     pub fn oid(self: *const Outcome) []const u8 {
         return self.oid_buf[0..self.oid_len];
+    }
+    pub fn file(self: *const Outcome) []const u8 {
+        return self.file_buf[0..self.file_len];
     }
 
     fn failed(text: []const u8) Outcome {
@@ -110,6 +117,10 @@ const Output = struct {
 };
 
 fn run(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8, args: []const []const u8, seconds: i64) !Output {
+    return runLimited(mem, io, env, dir, args, seconds, 1024 * 1024);
+}
+
+fn runLimited(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8, args: []const []const u8, seconds: i64, stdout_limit: usize) !Output {
     var argv: std.ArrayList([]const u8) = .empty;
     defer argv.deinit(mem);
     try argv.appendSlice(mem, &git.safe_options);
@@ -118,7 +129,7 @@ fn run(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []c
     const result = try std.process.run(mem, io, .{
         .argv = argv.items,
         .environ_map = env,
-        .stdout_limit = .limited(1024 * 1024),
+        .stdout_limit = .limited(stdout_limit),
         .stderr_limit = .limited(64 * 1024),
         .timeout = .{ .duration = .{ .raw = .fromSeconds(seconds), .clock = .awake } },
     });
@@ -336,11 +347,7 @@ pub fn cleanMessage(mem: Allocator, text: []const u8) !?[]u8 {
 pub fn commitSelected(mem: Allocator, io: std.Io, environ: std.process.Environ, root: []const u8, branch: []const u8, paths: []const []const u8, message_text: []const u8) Outcome {
     if (paths.len == 0) return Outcome.failed(tr("No files selected"));
     if (paths.len > max_paths) return Outcome.failed(tr("Too many files selected"));
-    for (paths) |path| {
-        if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, 0) != null) return Outcome.failed(tr("A selected file is outside the repository"));
-        var parts = std.mem.splitScalar(u8, path, '/');
-        while (parts.next()) |part| if (std.mem.eql(u8, part, "..") or std.mem.eql(u8, part, ".git")) return Outcome.failed(tr("A selected file is outside the repository"));
-    }
+    for (paths) |path| if (!relativeInside(path)) return Outcome.failed(tr("A selected file is outside the repository"));
     if (message_text.len > max_message) return Outcome.failed(tr("The commit message is too long"));
     const message_clean = (cleanMessage(mem, message_text) catch return Outcome.failed(tr("Out of memory"))) orelse
         return Outcome.failed(tr("Write a commit message"));
@@ -480,6 +487,88 @@ pub fn tempRoot() []const u8 {
     return "/tmp";
 }
 
+/// A path relative to the repository root that stays inside it.
+fn relativeInside(path: []const u8) bool {
+    if (path.len == 0 or path[0] == '/' or std.mem.indexOfScalar(u8, path, 0) != null) return false;
+    var parts = std.mem.splitScalar(u8, path, '/');
+    while (parts.next()) |part| if (std.mem.eql(u8, part, "..") or std.mem.eql(u8, part, ".git")) return false;
+    return true;
+}
+
+/// Largest old version the editor compares, as its own limit for a tab.
+pub const max_compare = 8 * 1024 * 1024;
+
+/// The committed version of `path` (relative to `root`; `orig` for a
+/// rename's old name), written to a private file for the editor's compare
+/// view: `Outcome.file()`, with HEAD's short id in `oid()`. A file HEAD does
+/// not have (new, untracked, an unborn branch) compares with nothing.
+/// Read-only: no claim, no index. `cat-file blob` applies no filters.
+pub fn oldVersion(mem: Allocator, io: std.Io, environ: std.process.Environ, root: []const u8, path: []const u8, orig: ?[]const u8) Outcome {
+    const committed = orig orelse path;
+    if (!relativeInside(path) or !relativeInside(committed)) return Outcome.failed(tr("A selected file is outside the repository"));
+    var env = prepare(mem, io, environ, root) catch |err| return prepareFailure(err);
+    defer env.deinit();
+    if (insideBoundary(mem, root, path)) |problem| return Outcome.failed(problem);
+
+    var result: Outcome = .{ .ok = true };
+    var text: []const u8 = "";
+    var owned: ?Output = null;
+    defer if (owned) |o| o.deinit(mem);
+    const head = run(mem, io, &env, root, &.{ "rev-parse", "--verify", "--quiet", "HEAD^{commit}" }, 5) catch return Outcome.failed(tr("Could not run git"));
+    defer head.deinit(mem);
+    if (head.ok) {
+        const short = trimmed(head.stdout)[0..@min(7, trimmed(head.stdout).len)];
+        @memcpy(result.oid_buf[0..short.len], short);
+        result.oid_len = short.len;
+        const spec = std.fmt.allocPrint(mem, "HEAD:{s}", .{committed}) catch return Outcome.failed(tr("Out of memory"));
+        defer mem.free(spec);
+        const present = run(mem, io, &env, root, &.{ "cat-file", "-e", spec }, 5) catch return Outcome.failed(tr("Could not run git"));
+        defer present.deinit(mem);
+        if (present.ok) {
+            const blob = runLimited(mem, io, &env, root, &.{ "cat-file", "blob", spec }, 30, max_compare) catch |err| return Outcome.failed(switch (err) {
+                error.StreamTooLong => tr("The file is too large to compare"),
+                else => tr("Could not run git"),
+            });
+            owned = blob;
+            if (!blob.ok) return Outcome.failed(blob.failure(tr("Could not read the committed version")));
+            text = blob.stdout;
+            // The editor's own rule for binary data.
+            if (std.mem.indexOfScalar(u8, text[0..@min(text.len, 64 * 1024)], 0) != null) return Outcome.failed(tr("Binary files cannot be compared"));
+        }
+    }
+    sweepStale(mem);
+    const name = writeCompare(mem, text) catch return Outcome.failed(tr("Could not create a temporary file"));
+    defer mem.free(name);
+    if (name.len > result.file_buf.len) return Outcome.failed(tr("Could not create a temporary file"));
+    @memcpy(result.file_buf[0..name.len], name);
+    result.file_len = name.len;
+    return result;
+}
+
+/// Prefix of the private files `oldVersion` hands the editor.
+pub const compare_prefix = "rediwm-files-compare-";
+
+fn writeCompare(mem: Allocator, text: []const u8) ![]u8 {
+    const template = try std.fmt.allocPrintSentinel(mem, "{s}/{s}XXXXXX", .{ tempRoot(), compare_prefix }, 0);
+    errdefer mem.free(template);
+    const fd = c.mkstemp(template.ptr);
+    if (fd < 0) return error.WriteFailed;
+    defer _ = c.close(fd);
+    _ = c.fchmod(fd, 0o600);
+    var written: usize = 0;
+    while (written < text.len) {
+        const n = c.write(fd, text.ptr + written, text.len - written);
+        if (n <= 0) {
+            _ = c.unlink(template.ptr);
+            return error.WriteFailed;
+        }
+        written += @intCast(n);
+    }
+    const name = try mem.dupe(u8, template);
+    mem.free(template);
+    return name;
+}
+
 /// Why `path` (relative to `root`) may not be committed from here, or null:
 /// a folder on its way that is a symbolic link (Git would stage what it
 /// points to, outside the repository), or a submodule or nested repository
@@ -526,8 +615,9 @@ fn writePathspec(mem: Allocator, dir: []const u8, paths: []const []const u8) ![]
 /// How old a commit's temporary folder must be before it counts as left over.
 pub const stale_after_s: i64 = 3600;
 
-/// Removes this user's commit folders that are over an hour old: a commit
-/// takes minutes at most, so these are from a Files that did not finish.
+/// Removes this user's commit folders and compare files that are over an
+/// hour old: a commit takes minutes at most and the editor removes a compare
+/// file once read, so these are from a run that did not finish.
 fn sweepStale(mem: Allocator) void {
     const root = tempRoot();
     const zroot = mem.dupeSentinel(u8, root, 0) catch return;
@@ -538,15 +628,18 @@ fn sweepStale(mem: Allocator) void {
     _ = c.clock_gettime(c.CLOCK_REALTIME, &now);
     while (c.readdir(dir)) |entry| {
         const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.*.d_name)), 0);
-        if (!std.mem.startsWith(u8, name, "rediwm-files-commit-")) continue;
+        const commit_dir = std.mem.startsWith(u8, name, "rediwm-files-commit-");
+        if (!commit_dir and !std.mem.startsWith(u8, name, compare_prefix)) continue;
         const path = std.fmt.allocPrint(mem, "{s}/{s}", .{ root, name }) catch continue;
         defer mem.free(path);
         const zpath = mem.dupeSentinel(u8, path, 0) catch continue;
         defer mem.free(zpath);
         var st: c.struct_stat = undefined;
-        if (c.lstat(zpath, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFDIR or st.st_uid != c.getuid()) continue;
+        if (c.lstat(zpath, &st) != 0 or st.st_uid != c.getuid()) continue;
+        if (st.st_mode & c.S_IFMT != (if (commit_dir) c.S_IFDIR else c.S_IFREG)) continue;
         if (now.tv_sec - st.st_mtim.tv_sec < stale_after_s) continue;
-        removeTemp(mem, path);
+        // A compare file the editor never read (it removes those it reads).
+        if (commit_dir) removeTemp(mem, path) else _ = c.unlink(zpath);
     }
 }
 
