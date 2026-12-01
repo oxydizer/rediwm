@@ -162,6 +162,15 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
     const run_transfers_tests = b.addRunArtifact(transfers_tests);
     test_step.dependOn(&run_transfers_tests.step);
     b.step("test-transfers", "Test the Transfers panel's job model").dependOn(&run_transfers_tests.step);
+    // The text diff engine (src/diff), shared by Files and the editor.
+    const diff_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/diff/mod.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    const run_diff_tests = b.addRunArtifact(diff_tests);
+    test_step.dependOn(&run_diff_tests.step);
+    b.step("test-diff", "Test the text diff engine").dependOn(&run_diff_tests.step);
     const printers_integration = b.addSystemCommand(&.{"python3"});
     printers_integration.addFileArg(b.path("tests/printers.py"));
     printers_integration.step.dependOn(b.getInstallStep());
