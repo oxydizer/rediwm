@@ -675,7 +675,7 @@ pub fn sortByColumn(self: *App, column: usize) void {
 }
 
 pub fn renderColumns(self: *App, cr: *c.cairo_t) void {
-    if (!self.list_view) return;
+    if (!self.list_view or self.awaitingGitView()) return;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     c.cairo_rectangle(cr, @floatFromInt(self.sidebarWidth()), @floatFromInt(self.contentTop()), @floatFromInt(self.w - self.sidebarWidth() - self.scrollbarGutter()), 30);

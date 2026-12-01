@@ -832,6 +832,7 @@ pub const App = struct {
     pub const itemAt = app_layout.itemAt;
     pub const foundRepository = app_layout.foundRepository;
     pub const repository = app_layout.repository;
+    pub const awaitingGitView = app_layout.awaitingGitView;
     pub const inRepository = app_layout.inRepository;
     pub const gitState = app_layout.gitState;
     pub const changedOnly = app_layout.changedOnly;

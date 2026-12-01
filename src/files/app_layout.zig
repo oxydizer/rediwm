@@ -288,6 +288,17 @@ pub fn gitState(self: *App) enum { none, ordinary, repository, unavailable } {
     };
 }
 
+/// Details is set to Git View and the window is waiting for the folder it
+/// entered: the content stays empty (no File View columns or sorted-column
+/// tint) until the listing says whether the folder is a repository, so
+/// entering one never flashes File View first.
+pub fn awaitingGitView(self: *App) bool {
+    if (!@import("install_paths").git_integration) return false;
+    if (!self.list_view or !self.git_view or self.chooser != null) return false;
+    if (self.transfer_browse_root != null or @import("app_torrent_browse.zig").active(self)) return false;
+    return self.snapshot == null;
+}
+
 pub fn inRepository(self: *App) bool {
     return self.foundRepository() != null;
 }

@@ -277,3 +277,47 @@ test "untracked line counts stop at their budget, statuses do not" {
     try std.testing.expectEqual(extra, untracked);
     try std.testing.expectEqual(git.untracked_budget.files, counted);
 }
+
+test "while Git View waits for a folder's listing, nothing of File View shows" {
+    if (!@import("install_paths").git_integration) return error.SkipZigTest;
+    var app = try testApp();
+    defer app.deinit();
+    app.w = 960;
+    app.h = 540;
+    app.list_view = true;
+    app.git_view = true;
+    app.loading = true;
+    // Entered a folder: its listing has not arrived, and the window still
+    // holds the last folder's (ordinary) Git result.
+    var previous: worker_mod.GitResult = .{ .arena = undefined, .request_id = 1, .dir = "/elsewhere", .state = .none };
+    app.git_result = &previous;
+    defer app.git_result = null;
+    try std.testing.expect(app.awaitingGitView());
+
+    const pixelAt = struct {
+        fn at(window: *@import("app.zig").App, x: usize, y: usize) !u32 {
+            const surf = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 960, 540);
+            defer c.cairo_surface_destroy(surf);
+            const cr = c.cairo_create(surf).?;
+            window.render(cr);
+            c.cairo_destroy(cr);
+            c.cairo_surface_flush(surf);
+            const data: [*]const u32 = @ptrCast(@alignCast(c.cairo_image_surface_get_data(surf)));
+            const stride: usize = @intCast(@divExact(c.cairo_image_surface_get_stride(surf), 4));
+            return data[y * stride + x];
+        }
+    }.at;
+    // Inside the Name column, below its header: the plain background, where
+    // File View would tint the sorted column.
+    const x: usize = @intCast(app.sidebarWidth() + 40);
+    const waiting = try pixelAt(&app, x, 300);
+    const background = try pixelAt(&app, 940, 300);
+    try std.testing.expectEqual(background, waiting);
+
+    // Once an ordinary folder's listing is there, File View shows as before.
+    var snap: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 1, .dir = app.history.current, .items = &.{} };
+    app.snapshot = &snap;
+    defer app.snapshot = null;
+    try std.testing.expect(!app.awaitingGitView());
+    try std.testing.expect(try pixelAt(&app, x, 300) != background);
+}

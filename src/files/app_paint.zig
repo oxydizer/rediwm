@@ -187,7 +187,8 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         // The sorted column is tinted in File View. Git View only ever sorts
         // by name, across most of the width: tinting that would turn the whole
         // pane into another surface, so it keeps the plain Details canvas.
-        if (self.list_view and self.repository() == null) {
+        const awaiting = self.awaitingGitView();
+        if (self.list_view and self.repository() == null and !awaiting) {
             const column = self.listColumn(self.sortColumn());
             setSource(cr, ui_theme.global.surface);
             c.cairo_rectangle(cr, column.x, @floatFromInt(self.viewTop()), column.w, @floatFromInt(viewport_h));
@@ -204,6 +205,8 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
                 setSource(cr, ui_theme.global.window_fg);
                 drawText(cr, tr("Scanning folder..."), @floatFromInt(self.sidebarWidth() + 24), @floatFromInt(self.viewTop() + 36), shell_ui.textSize(), false);
             }
+        } else if (awaiting) {
+            // Nothing until the listing decides between Git View and File View.
         } else if (self.items.items.len == 0) {
             setSource(cr, ui_theme.global.window_fg);
             drawText(cr, if (@import("app_torrent_browse.zig").emptyText(self)) |text| text else if (self.search.text.items.len > 0 or self.folders_only) tr("No matching items") else if (self.changedOnly()) tr("No changed files") else if (self.isRecent()) tr("No recent files") else tr("This folder is empty"), @floatFromInt(self.sidebarWidth() + 24), @floatFromInt(self.viewTop() + 36), shell_ui.textSize(), false);
