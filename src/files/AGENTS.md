@@ -259,7 +259,14 @@ with `multiline` laid out by `ui.text_area`). Committing builds the commit
 in a temporary index from HEAD plus the selected paths' working-tree state,
 uses `commit-tree --no-gpg-sign` and a compare-and-swap `update-ref`, then
 resets only those paths in the real index: other staged work stays staged.
-No hooks run. Tests: `git_ops_tests.zig` (real repositories),
+No hooks run. One operation at a time per repository (`git_ops.Claim`); the
+root must be the top level; a commit names the branch its dialog showed and
+is refused if HEAD has gone elsewhere, or while another Git holds
+`index.lock`. Selected paths go through `--pathspec-from-file`, never argv,
+and may not lead through a symlinked folder, a submodule or a nested
+repository. A commit sweeps `rediwm-files-commit-*` folders over an hour
+old. Common Git failures (a lock, permissions, another owner) are reworded
+(`Output.failure`). Tests: `git_ops_tests.zig` (real repositories),
 `app_git_tests.zig` (through the window, requests inline).
 
 `git.zig` never runs a repository's own programs: a folder's `.git` arrives

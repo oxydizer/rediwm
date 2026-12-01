@@ -15,6 +15,14 @@
 //! selected paths' entries in the real index follow the new commit. Every
 //! other staged change stays staged and uncommitted. A failure before HEAD
 //! moves leaves the repository as it was (an unreferenced object at most).
+//!
+//! One operation at a time per repository (`Claim`): a second one is refused
+//! rather than racing the first for Git's index lock. The root an operation
+//! names must be the repository's top level, and a commit takes the branch
+//! the dialog showed: if HEAD has gone to another branch since, nothing is
+//! committed. Selected paths reach Git through a file, never the command
+//! line, and may not lead through a symbolic link, a submodule or a nested
+//! repository.
 
 const std = @import("std");
 const tr = @import("i18n").tr;
@@ -73,6 +81,19 @@ const Output = struct {
         mem.free(self.stderr);
     }
 
+    /// What went wrong, in words a person can act on when Git's own are
+    /// about something common: a lock another Git holds, permissions, an
+    /// owner Git does not trust. Otherwise Git's first line, or `fallback`.
+    fn failure(self: Output, fallback: []const u8) []const u8 {
+        if (std.mem.indexOf(u8, self.stderr, "index.lock") != null or std.mem.indexOf(u8, self.stderr, ".lock': File exists") != null)
+            return tr("Another Git program is working in this repository; try again when it is done");
+        if (std.mem.indexOf(u8, self.stderr, "dubious ownership") != null)
+            return tr("This repository belongs to another user; add it to safe.directory to use it");
+        if (std.mem.indexOf(u8, self.stderr, "insufficient permission") != null or std.mem.indexOf(u8, self.stderr, "Permission denied") != null)
+            return tr("You do not have permission to change this repository");
+        return self.complaint() orelse fallback;
+    }
+
     /// Git's first line of complaint, without "fatal:"/"error:".
     fn complaint(self: Output) ?[]const u8 {
         var lines = std.mem.splitScalar(u8, self.stderr, '\n');
@@ -108,22 +129,77 @@ fn trimmed(bytes: []const u8) []const u8 {
     return std.mem.trimEnd(u8, bytes, "\n");
 }
 
-/// Sets up the environment and checks the repository may be used.
+/// Sets up the environment and checks the repository may be used: trusted,
+/// and `dir` its top level (paths are relative to it).
 fn prepare(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8) !std.process.Environ.Map {
     var env = try git.cleanEnv(mem, environ);
     errdefer env.deinit();
     // Paths are paths, never patterns.
     try env.put("GIT_LITERAL_PATHSPECS", "1");
     if (!git.trustedRepository(mem, io, &env, dir)) return error.Untrusted;
+    const top = try run(mem, io, &env, dir, &.{ "rev-parse", "--show-toplevel" }, 5);
+    defer top.deinit(mem);
+    if (!top.ok) {
+        if (std.mem.indexOf(u8, top.stderr, "dubious ownership") != null) return error.Ownership;
+        return error.NotRepository;
+    }
+    var canonical: [std.fs.max_path_bytes]u8 = undefined;
+    const zdir = try mem.dupeSentinel(u8, dir, 0);
+    defer mem.free(zdir);
+    if (c.realpath(zdir, &canonical) == null) return error.NotRepository;
+    if (!std.mem.eql(u8, trimmed(top.stdout), std.mem.sliceTo(&canonical, 0))) return error.NotTopLevel;
     return env;
 }
 
 fn prepareFailure(err: anyerror) Outcome {
     return Outcome.failed(switch (err) {
         error.Untrusted => tr("This repository runs its own programs; use a terminal for it"),
+        error.Ownership => tr("This repository belongs to another user; add it to safe.directory to use it"),
+        error.NotRepository, error.NotTopLevel => tr("The repository is no longer there"),
         error.OutOfMemory => tr("Out of memory"),
         else => tr("Could not run git"),
     });
+}
+
+/// The repositories an operation is running in, process-wide: Files runs
+/// one at a time per repository. Keys are canonical roots, owned.
+var claims_lock: std.atomic.Mutex = .unlocked;
+var claims: std.StringHashMapUnmanaged(void) = .empty;
+
+pub const Claim = struct {
+    key: []u8,
+
+    /// Null when another operation holds the repository.
+    pub fn take(dir: []const u8) ?Claim {
+        const a = std.heap.c_allocator;
+        const zdir = a.dupeSentinel(u8, dir, 0) catch return null;
+        defer a.free(zdir);
+        var canonical: [std.fs.max_path_bytes]u8 = undefined;
+        const real = if (c.realpath(zdir, &canonical) != null) std.mem.sliceTo(&canonical, 0) else dir;
+        const key = a.dupe(u8, real) catch return null;
+        while (!claims_lock.tryLock()) std.atomic.spinLoopHint();
+        defer claims_lock.unlock();
+        const entry = claims.getOrPut(a, key) catch {
+            a.free(key);
+            return null;
+        };
+        if (entry.found_existing) {
+            a.free(key);
+            return null;
+        }
+        return .{ .key = key };
+    }
+
+    pub fn release(self: Claim) void {
+        while (!claims_lock.tryLock()) std.atomic.spinLoopHint();
+        _ = claims.remove(self.key);
+        claims_lock.unlock();
+        std.heap.c_allocator.free(self.key);
+    }
+};
+
+fn busy() Outcome {
+    return Outcome.failed(tr("Another Git operation is running in this repository"));
 }
 
 /// `git init` in `dir`: no commit, no remote. Refused inside a repository
@@ -137,11 +213,13 @@ pub fn init(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []con
     const real = std.mem.sliceTo(&canonical, 0);
     if (git.insideRepository(mem, real) catch true) return Outcome.failed(tr("This folder is already in a Git repository"));
     if (c.access(zdir, c.W_OK | c.X_OK) != 0) return Outcome.failed(tr("Permission denied"));
+    const claim = Claim.take(real) orelse return busy();
+    defer claim.release();
     var env = git.cleanEnv(mem, environ) catch return Outcome.failed(tr("Out of memory"));
     defer env.deinit();
     const out = run(mem, io, &env, real, &.{ "init", "--quiet" }, 30) catch return Outcome.failed(tr("Could not run git"));
     defer out.deinit(mem);
-    if (!out.ok) return Outcome.failed(out.complaint() orelse tr("git init failed"));
+    if (!out.ok) return Outcome.failed(out.failure(tr("git init failed")));
     return .{ .ok = true };
 }
 
@@ -186,6 +264,8 @@ fn changedTracked(mem: Allocator, io: std.Io, env: *const std.process.Environ.Ma
 /// Creates branch `name` from HEAD and switches to it. Local changes come
 /// along, as with `git switch -c`.
 pub fn createBranch(mem: Allocator, io: std.Io, environ: std.process.Environ, root: []const u8, name: []const u8) Outcome {
+    const claim = Claim.take(root) orelse return busy();
+    defer claim.release();
     var env = prepare(mem, io, environ, root) catch |err| return prepareFailure(err);
     defer env.deinit();
     if (!validBranchName(mem, io, &env, root, name)) return Outcome.failed(tr("Invalid branch name"));
@@ -198,6 +278,8 @@ pub fn createBranch(mem: Allocator, io: std.Io, environ: std.process.Environ, ro
 /// `needs_confirmation` (they would come along to the other branch). Git
 /// itself still refuses a switch that would overwrite them.
 pub fn switchBranch(mem: Allocator, io: std.Io, environ: std.process.Environ, root: []const u8, name: []const u8, confirmed: bool) Outcome {
+    const claim = Claim.take(root) orelse return busy();
+    defer claim.release();
     var env = prepare(mem, io, environ, root) catch |err| return prepareFailure(err);
     defer env.deinit();
     if (name.len == 0 or name[0] == '-' or !branchExists(mem, io, &env, root, name)) return Outcome.failed(tr("That branch no longer exists"));
@@ -216,7 +298,7 @@ fn doSwitch(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, roo
     // A checkout can rewrite many files: do not kill it half way.
     const out = run(mem, io, env, root, args, 120) catch return Outcome.failed(tr("Could not run git"));
     defer out.deinit(mem);
-    if (!out.ok) return Outcome.failed(out.complaint() orelse tr("git switch failed"));
+    if (!out.ok) return Outcome.failed(out.failure(tr("git switch failed")));
     return .{ .ok = true };
 }
 
@@ -248,8 +330,10 @@ pub fn cleanMessage(mem: Allocator, text: []const u8) !?[]u8 {
 }
 
 /// Commits the working-tree state of `paths` (relative to `root`; a
-/// rename's old path included) and nothing else. See the file comment.
-pub fn commitSelected(mem: Allocator, io: std.Io, environ: std.process.Environ, root: []const u8, paths: []const []const u8, message_text: []const u8) Outcome {
+/// rename's old path included) and nothing else, on `branch`: the branch the
+/// commit dialog showed ("(detached)" for a detached HEAD; empty to skip the
+/// check). See the file comment.
+pub fn commitSelected(mem: Allocator, io: std.Io, environ: std.process.Environ, root: []const u8, branch: []const u8, paths: []const []const u8, message_text: []const u8) Outcome {
     if (paths.len == 0) return Outcome.failed(tr("No files selected"));
     if (paths.len > max_paths) return Outcome.failed(tr("Too many files selected"));
     for (paths) |path| {
@@ -262,15 +346,43 @@ pub fn commitSelected(mem: Allocator, io: std.Io, environ: std.process.Environ, 
         return Outcome.failed(tr("Write a commit message"));
     defer mem.free(message_clean);
 
+    const claim = Claim.take(root) orelse return busy();
+    defer claim.release();
     var env = prepare(mem, io, environ, root) catch |err| return prepareFailure(err);
     defer env.deinit();
+    for (paths) |path| {
+        if (insideBoundary(mem, root, path)) |problem| return Outcome.failed(problem);
+    }
+
+    // Still on the branch the dialog showed: a switch made meanwhile (in a
+    // terminal, another window) must not send the commit elsewhere.
+    if (branch.len > 0) {
+        const head_ref = run(mem, io, &env, root, &.{ "symbolic-ref", "--quiet", "--short", "HEAD" }, 5) catch return Outcome.failed(tr("Could not run git"));
+        defer head_ref.deinit(mem);
+        const now = if (head_ref.ok) trimmed(head_ref.stdout) else "(detached)";
+        if (!std.mem.eql(u8, now, branch)) return Outcome.failed(tr("The branch changed since this window was opened; nothing was committed"));
+    }
+
+    // Another Git program at work (its index.lock): the commit would land
+    // but the real index could not follow it. Refuse before touching anything.
+    {
+        const dir_out = run(mem, io, &env, root, &.{ "rev-parse", "--absolute-git-dir" }, 5) catch return Outcome.failed(tr("Could not run git"));
+        defer dir_out.deinit(mem);
+        if (dir_out.ok) {
+            const lock = std.fmt.allocPrintSentinel(mem, "{s}/index.lock", .{trimmed(dir_out.stdout)}, 0) catch return Outcome.failed(tr("Out of memory"));
+            defer mem.free(lock);
+            if (c.access(lock, c.F_OK) == 0) return Outcome.failed(tr("Another Git program is working in this repository; try again when it is done"));
+        }
+    }
 
     // Where HEAD is now; empty on an unborn branch.
     const head = run(mem, io, &env, root, &.{ "rev-parse", "--verify", "--quiet", "HEAD^{commit}" }, 5) catch return Outcome.failed(tr("Could not run git"));
     defer head.deinit(mem);
     const old = if (head.ok) trimmed(head.stdout) else "";
 
-    // A private temporary index.
+    // A private temporary index. Leftovers of a commit that never finished
+    // (Files was killed) go first.
+    sweepStale(mem);
     const dir_template = std.fmt.allocPrintSentinel(mem, "{s}/rediwm-files-commit-XXXXXX", .{tempRoot()}, 0) catch return Outcome.failed(tr("Out of memory"));
     defer mem.free(dir_template);
     const temp_dir = c.mkdtemp(dir_template.ptr) orelse return Outcome.failed(tr("Could not create a temporary index"));
@@ -278,6 +390,12 @@ pub fn commitSelected(mem: Allocator, io: std.Io, environ: std.process.Environ, 
     defer removeTemp(mem, temp);
     const index_path = std.fmt.allocPrint(mem, "{s}/index", .{temp}) catch return Outcome.failed(tr("Out of memory"));
     defer mem.free(index_path);
+    // The selected paths, NUL-separated, for --pathspec-from-file: a long
+    // selection could not fit on a command line.
+    const spec_path = writePathspec(mem, temp, paths) catch return Outcome.failed(tr("Could not create a temporary index"));
+    defer mem.free(spec_path);
+    const spec_arg = std.fmt.allocPrint(mem, "--pathspec-from-file={s}", .{spec_path}) catch return Outcome.failed(tr("Out of memory"));
+    defer mem.free(spec_arg);
 
     var temp_env = git.cleanEnv(mem, environ) catch return Outcome.failed(tr("Out of memory"));
     defer temp_env.deinit();
@@ -287,21 +405,17 @@ pub fn commitSelected(mem: Allocator, io: std.Io, environ: std.process.Environ, 
     {
         const read = run(mem, io, &temp_env, root, if (old.len > 0) &.{ "read-tree", old } else &.{ "read-tree", "--empty" }, 30) catch return Outcome.failed(tr("Could not run git"));
         defer read.deinit(mem);
-        if (!read.ok) return Outcome.failed(read.complaint() orelse tr("Could not read the current commit"));
+        if (!read.ok) return Outcome.failed(read.failure(tr("Could not read the current commit")));
     }
     {
-        var args: std.ArrayList([]const u8) = .empty;
-        defer args.deinit(mem);
-        args.appendSlice(mem, &.{ "add", "--all", "--" }) catch return Outcome.failed(tr("Out of memory"));
-        args.appendSlice(mem, paths) catch return Outcome.failed(tr("Out of memory"));
         // Hashing large files can take a while.
-        const add = run(mem, io, &temp_env, root, args.items, 120) catch return Outcome.failed(tr("Could not run git"));
+        const add = run(mem, io, &temp_env, root, &.{ "add", "--all", spec_arg, "--pathspec-file-nul" }, 120) catch return Outcome.failed(tr("Could not run git"));
         defer add.deinit(mem);
-        if (!add.ok) return Outcome.failed(add.complaint() orelse tr("Could not stage the selected files"));
+        if (!add.ok) return Outcome.failed(add.failure(tr("Could not stage the selected files")));
     }
     const tree_out = run(mem, io, &temp_env, root, &.{"write-tree"}, 30) catch return Outcome.failed(tr("Could not run git"));
     defer tree_out.deinit(mem);
-    if (!tree_out.ok) return Outcome.failed(tree_out.complaint() orelse tr("Could not write the commit tree"));
+    if (!tree_out.ok) return Outcome.failed(tree_out.failure(tr("Could not write the commit tree")));
     const tree = trimmed(tree_out.stdout);
 
     if (old.len > 0) {
@@ -317,7 +431,7 @@ pub fn commitSelected(mem: Allocator, io: std.Io, environ: std.process.Environ, 
     else
         run(mem, io, &env, root, &.{ "commit-tree", "--no-gpg-sign", tree, "-m", message_clean }, 30)) catch return Outcome.failed(tr("Could not run git"));
     defer commit_out.deinit(mem);
-    if (!commit_out.ok) return Outcome.failed(identityProblem(commit_out) orelse commit_out.complaint() orelse tr("Could not create the commit"));
+    if (!commit_out.ok) return Outcome.failed(identityProblem(commit_out) orelse commit_out.failure(tr("Could not create the commit")));
     const new = trimmed(commit_out.stdout);
 
     // Compare-and-swap: fails if HEAD moved since it was read.
@@ -329,7 +443,10 @@ pub fn commitSelected(mem: Allocator, io: std.Io, environ: std.process.Environ, 
         defer mem.free(reflog);
         const update = run(mem, io, &env, root, &.{ "update-ref", "-m", reflog, "HEAD", new, expected }, 10) catch return Outcome.failed(tr("Could not run git"));
         defer update.deinit(mem);
-        if (!update.ok) return Outcome.failed(tr("The repository changed meanwhile; nothing was committed"));
+        if (!update.ok) return Outcome.failed(if (std.mem.indexOf(u8, update.stderr, ".lock") != null and std.mem.indexOf(u8, update.stderr, "File exists") != null)
+            update.failure("")
+        else
+            tr("The repository changed meanwhile; nothing was committed"));
     }
 
     var result: Outcome = .{ .ok = true };
@@ -338,17 +455,7 @@ pub fn commitSelected(mem: Allocator, io: std.Io, environ: std.process.Environ, 
     result.oid_len = short.len;
 
     // The real index: only the committed paths follow the new commit.
-    var args: std.ArrayList([]const u8) = .empty;
-    defer args.deinit(mem);
-    args.appendSlice(mem, &.{ "reset", "--quiet", new, "--" }) catch {
-        result.setMessage(tr("Committed, but the index could not be updated"));
-        return result;
-    };
-    args.appendSlice(mem, paths) catch {
-        result.setMessage(tr("Committed, but the index could not be updated"));
-        return result;
-    };
-    const reset = run(mem, io, &env, root, args.items, 30) catch null;
+    const reset = run(mem, io, &env, root, &.{ "reset", "--quiet", new, spec_arg, "--pathspec-file-nul" }, 30) catch null;
     if (reset) |r| {
         defer r.deinit(mem);
         if (!r.ok) {
@@ -365,7 +472,7 @@ fn identityProblem(out: Output) ?[]const u8 {
     return null;
 }
 
-fn tempRoot() []const u8 {
+pub fn tempRoot() []const u8 {
     if (std.c.getenv("XDG_RUNTIME_DIR")) |dir| {
         const path = std.mem.span(dir);
         if (path.len > 0 and path[0] == '/') return path;
@@ -373,8 +480,78 @@ fn tempRoot() []const u8 {
     return "/tmp";
 }
 
+/// Why `path` (relative to `root`) may not be committed from here, or null:
+/// a folder on its way that is a symbolic link (Git would stage what it
+/// points to, outside the repository), or a submodule or nested repository
+/// (its files are not this repository's). A part that does not exist ends
+/// the walk: deleted files are committed too.
+fn insideBoundary(mem: Allocator, root: []const u8, path: []const u8) ?[]const u8 {
+    var end: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, path, end, '/')) |slash| : (end = slash + 1) {
+        const folder = std.fmt.allocPrintSentinel(mem, "{s}/{s}", .{ root, path[0..slash] }, 0) catch return tr("Out of memory");
+        defer mem.free(folder);
+        var st: c.struct_stat = undefined;
+        if (c.lstat(folder, &st) != 0) return null;
+        if (st.st_mode & c.S_IFMT == c.S_IFLNK) return tr("A selected file is behind a symbolic link");
+        const marker = std.fmt.allocPrintSentinel(mem, "{s}/.git", .{folder}, 0) catch return tr("Out of memory");
+        defer mem.free(marker);
+        if (c.lstat(marker, &st) == 0) return tr("A selected file belongs to a submodule or another repository");
+    }
+    return null;
+}
+
+fn writePathspec(mem: Allocator, dir: []const u8, paths: []const []const u8) ![]u8 {
+    const file = try std.fmt.allocPrint(mem, "{s}/paths", .{dir});
+    errdefer mem.free(file);
+    var data: std.ArrayList(u8) = .empty;
+    defer data.deinit(mem);
+    for (paths) |p| {
+        try data.appendSlice(mem, p);
+        try data.append(mem, 0);
+    }
+    const zfile = try mem.dupeSentinel(u8, file, 0);
+    defer mem.free(zfile);
+    const fd = c.open(zfile, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
+    if (fd < 0) return error.WriteFailed;
+    defer _ = c.close(fd);
+    var written: usize = 0;
+    while (written < data.items.len) {
+        const n = c.write(fd, data.items.ptr + written, data.items.len - written);
+        if (n <= 0) return error.WriteFailed;
+        written += @intCast(n);
+    }
+    return file;
+}
+
+/// How old a commit's temporary folder must be before it counts as left over.
+pub const stale_after_s: i64 = 3600;
+
+/// Removes this user's commit folders that are over an hour old: a commit
+/// takes minutes at most, so these are from a Files that did not finish.
+fn sweepStale(mem: Allocator) void {
+    const root = tempRoot();
+    const zroot = mem.dupeSentinel(u8, root, 0) catch return;
+    defer mem.free(zroot);
+    const dir = c.opendir(zroot) orelse return;
+    defer _ = c.closedir(dir);
+    var now: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_REALTIME, &now);
+    while (c.readdir(dir)) |entry| {
+        const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.*.d_name)), 0);
+        if (!std.mem.startsWith(u8, name, "rediwm-files-commit-")) continue;
+        const path = std.fmt.allocPrint(mem, "{s}/{s}", .{ root, name }) catch continue;
+        defer mem.free(path);
+        const zpath = mem.dupeSentinel(u8, path, 0) catch continue;
+        defer mem.free(zpath);
+        var st: c.struct_stat = undefined;
+        if (c.lstat(zpath, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFDIR or st.st_uid != c.getuid()) continue;
+        if (now.tv_sec - st.st_mtim.tv_sec < stale_after_s) continue;
+        removeTemp(mem, path);
+    }
+}
+
 fn removeTemp(mem: Allocator, dir: []const u8) void {
-    for ([_][]const u8{ "index", "index.lock" }) |name| {
+    for ([_][]const u8{ "index", "index.lock", "paths" }) |name| {
         const path = std.fmt.allocPrintSentinel(mem, "{s}/{s}", .{ dir, name }, 0) catch continue;
         defer mem.free(path);
         _ = c.unlink(path);
