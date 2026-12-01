@@ -30,6 +30,36 @@ pub const Batch = struct {
     }
 };
 
+/// Lightweight entry returned to recursive search. No full metadata or
+/// symlink target is collected. `unavailable` means the entry disappeared
+/// or could not be inspected when d_type was inconclusive.
+pub const SearchEntry = struct {
+    name: []u8,
+    kind: SearchEntryKind,
+
+    pub fn deinit(self: *SearchEntry, allocator: Allocator) void {
+        allocator.free(self.name);
+    }
+};
+
+pub const SearchEntryKind = enum {
+    directory,
+    other,
+    unavailable,
+};
+
+pub const SearchBatch = struct {
+    allocator: Allocator,
+    entries: std.ArrayList(SearchEntry) = .empty,
+    complete: bool = false,
+
+    pub fn deinit(self: *SearchBatch) void {
+        for (self.entries.items) |*entry| entry.deinit(self.allocator);
+        self.entries.deinit(self.allocator);
+        self.* = undefined;
+    }
+};
+
 /// Persistent FD-relative anchor for one discovered source tree.
 ///
 /// The Anchor outlives individual directory cursors. It lets discovery open
@@ -182,6 +212,79 @@ pub const Cursor = struct {
             try batch.records.ensureUnusedCapacity(allocator, 1);
             batch.records.appendAssumeCapacity(try inspectEntry(allocator, self.fd, name_z));
         }
+        return batch;
+    }
+
+    /// Reads a bounded batch for recursive name search.
+    ///
+    /// Unlike nextBatch(), this does not collect metadata or symlink targets.
+    /// Linux d_type identifies most entries without a syscall. Only
+    /// DT_UNKNOWN requires an FD-relative, no-follow metadata lookup to
+    /// determine whether the entry is a directory.
+    ///
+    /// A directory reported by d_type is still opened later with openAt(),
+    /// which uses O_NOFOLLOW and therefore remains safe against replacement
+    /// races between readdir() and traversal.
+    pub fn nextSearchBatch(
+        self: *Cursor,
+        allocator: Allocator,
+        max_entries: usize,
+    ) !SearchBatch {
+        io_thread_guard.blocking("Cursor.nextSearchBatch");
+        if (max_entries == 0) return error.InvalidBatchSize;
+
+        var batch: SearchBatch = .{
+            .allocator = allocator,
+            .complete = self.complete,
+        };
+        errdefer batch.deinit();
+        if (self.complete) return batch;
+
+        while (batch.entries.items.len < max_entries) {
+            std.c._errno().* = 0;
+            const entry = c.readdir(self.dir) orelse {
+                if (std.c._errno().* != 0) return error.DirectoryReadFailed;
+                self.complete = true;
+                batch.complete = true;
+                break;
+            };
+
+            const name_z: [*:0]const u8 = @ptrCast(&entry.*.d_name);
+            const name = std.mem.span(name_z);
+            if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, ".."))
+                continue;
+
+            // Linux dirent d_type values: DT_UNKNOWN = 0, DT_DIR = 4.
+            // All known non-directory types (including symlinks and special
+            // files) are represented as .other.
+            const kind: SearchEntryKind = if (entry.*.d_type == 4)
+                .directory
+            else if (entry.*.d_type != 0)
+                .other
+            else blk: {
+                var stat: c.struct_stat = undefined;
+                if (c.fstatat(
+                    self.fd,
+                    name_z,
+                    &stat,
+                    c.AT_SYMLINK_NOFOLLOW,
+                ) != 0) {
+                    break :blk .unavailable;
+                }
+
+                break :blk if ((stat.st_mode & c.S_IFMT) == c.S_IFDIR)
+                    .directory
+                else
+                    .other;
+            };
+
+            try batch.entries.ensureUnusedCapacity(allocator, 1);
+            batch.entries.appendAssumeCapacity(.{
+                .name = try allocator.dupe(u8, name),
+                .kind = kind,
+            });
+        }
+
         return batch;
     }
 };

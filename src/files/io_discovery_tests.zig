@@ -67,6 +67,77 @@ test "directory cursor yields bounded batches and resumes at the next entry" {
     try std.testing.expectEqual(@as(usize, 0), end.records.items.len);
 }
 
+test "search cursor yields lightweight entries without following directory symlinks" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const root = try makeTempDir(&temp_buffer);
+    defer cleanup(allocator, root);
+
+    const file = try join(allocator, root, "file");
+    defer allocator.free(file);
+    const nested = try join(allocator, root, "nested");
+    defer allocator.free(nested);
+    const folder_link = try join(allocator, root, "folder-link");
+    defer allocator.free(folder_link);
+
+    try createFile(file);
+    try std.testing.expectEqual(@as(c_int, 0), c.mkdir(nested, 0o700));
+    try std.testing.expectEqual(@as(c_int, 0), c.symlink("nested", folder_link));
+
+    var cursor = try discovery.Cursor.open(root);
+    defer cursor.deinit();
+
+    var first = try cursor.nextSearchBatch(allocator, 2);
+    defer first.deinit();
+    try std.testing.expectEqual(@as(usize, 2), first.entries.items.len);
+    try std.testing.expect(!first.complete);
+
+    var second = try cursor.nextSearchBatch(allocator, 2);
+    defer second.deinit();
+    try std.testing.expectEqual(@as(usize, 1), second.entries.items.len);
+    try std.testing.expect(second.complete);
+
+    var saw_file = false;
+    var saw_directory = false;
+    var saw_symlink = false;
+
+    for (0..first.entries.items.len + second.entries.items.len) |i| {
+        const entry = if (i < first.entries.items.len)
+            first.entries.items[i]
+        else
+            second.entries.items[i - first.entries.items.len];
+        if (std.mem.eql(u8, entry.name, "file")) {
+            saw_file = true;
+            try std.testing.expectEqual(discovery.SearchEntryKind.other, entry.kind);
+        } else if (std.mem.eql(u8, entry.name, "nested")) {
+            saw_directory = true;
+            try std.testing.expectEqual(discovery.SearchEntryKind.directory, entry.kind);
+        } else if (std.mem.eql(u8, entry.name, "folder-link")) {
+            saw_symlink = true;
+            try std.testing.expectEqual(discovery.SearchEntryKind.other, entry.kind);
+        }
+    }
+
+    try std.testing.expect(saw_file);
+    try std.testing.expect(saw_directory);
+    try std.testing.expect(saw_symlink);
+}
+
+test "search cursor rejects zero-sized batches" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const root = try makeTempDir(&temp_buffer);
+    defer cleanup(allocator, root);
+
+    var cursor = try discovery.Cursor.open(root);
+    defer cursor.deinit();
+
+    try std.testing.expectError(
+        error.InvalidBatchSize,
+        cursor.nextSearchBatch(allocator, 0),
+    );
+}
+
 test "discovery records literal symlink targets without following directory links" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
