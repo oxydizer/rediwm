@@ -8,12 +8,38 @@ const discovery = @import("io_discovery.zig");
 const sessions = @import("search_sessions.zig");
 const Allocator = std.mem.Allocator;
 
-pub const max_queued_directories = 4096;
-pub const max_session_directories = 1024;
+pub const max_queued_directories: usize = 4096;
+pub const max_session_directories: usize = 1024;
+
+/// Lower enum values have higher scheduling priority.
+pub const Priority = enum(u8) {
+    foreground_navigation = 0,
+    promoted_subtree = 1,
+    background_bfs = 2,
+};
+
+/// Describes what happened when a path was submitted.
+pub const EnqueueResult = enum {
+    added,
+    reprioritized,
+    already_queued,
+    already_dispatched,
+};
+
+/// Two foreground dispatches, one promoted dispatch, one background
+/// dispatch. Empty lanes are skipped without changing the weighting of
+/// the remaining lanes.
+const priority_cycle = [_]Priority{
+    .foreground_navigation,
+    .foreground_navigation,
+    .promoted_subtree,
+    .background_bfs,
+};
 
 pub const Directory = struct {
     session_id: u64,
     generation: u64,
+    priority: Priority,
     path: [:0]u8,
 
     pub fn deinit(self: *Directory, allocator: Allocator) void {
@@ -22,22 +48,116 @@ pub const Directory = struct {
     }
 };
 
+/// A FIFO with an advancing head. Dispatching normally costs O(1).
+/// Compaction happens occasionally rather than on every dispatch.
+const PathQueue = struct {
+    items: std.ArrayList([:0]u8) = .empty,
+    head: usize = 0,
+
+    fn deinit(self: *PathQueue, allocator: Allocator) void {
+        for (self.items.items[self.head..]) |path| {
+            allocator.free(path);
+        }
+        self.items.deinit(allocator);
+        self.* = undefined;
+    }
+
+    fn append(
+        self: *PathQueue,
+        allocator: Allocator,
+        path: [:0]u8,
+    ) !void {
+        // Reuse consumed capacity before growing the allocation.
+        if (self.head > 0 and self.items.items.len == self.items.capacity) {
+            self.compact();
+        }
+        try self.items.append(allocator, path);
+    }
+
+    fn pop(self: *PathQueue) ?[:0]u8 {
+        if (self.head >= self.items.items.len) return null;
+
+        const path = self.items.items[self.head];
+        self.head += 1;
+
+        if (self.head == self.items.items.len) {
+            self.items.clearRetainingCapacity();
+            self.head = 0;
+        } else if (self.head >= 64 and
+            self.head * 2 >= self.items.items.len)
+        {
+            self.compact();
+        }
+
+        return path;
+    }
+
+    fn remove(
+        self: *PathQueue,
+        path: []const u8,
+    ) ?[:0]u8 {
+        for (self.items.items[self.head..], self.head..) |candidate, index| {
+            if (!std.mem.eql(u8, candidate, path)) continue;
+
+            _ = self.items.orderedRemove(index);
+            if (self.head == self.items.items.len) {
+                self.items.clearRetainingCapacity();
+                self.head = 0;
+            }
+            return candidate;
+        }
+        return null;
+    }
+
+    fn count(self: *const PathQueue) usize {
+        return self.items.items.len - self.head;
+    }
+
+    fn compact(self: *PathQueue) void {
+        const remaining = self.items.items.len - self.head;
+        std.mem.copyForwards(
+            [:0]u8,
+            self.items.items[0..remaining],
+            self.items.items[self.head..],
+        );
+        self.items.items.len = remaining;
+        self.head = 0;
+    }
+};
+
 const SessionQueue = struct {
     id: u64,
     generation: u64,
-    paths: std.ArrayList([:0]u8) = .empty,
+    queues: [3]PathQueue = .{ .{}, .{}, .{} },
+
+    /// A present value means the directory is queued at that priority.
+    /// null means it has already been dispatched. Entries remain here
+    /// until the session generation is replaced or cancelled.
+    seen: std.StringHashMapUnmanaged(?Priority) = .empty,
 
     fn deinit(self: *SessionQueue, allocator: Allocator) void {
-        for (self.paths.items) |path| allocator.free(path);
-        self.paths.deinit(allocator);
+        for (&self.queues) |*queue| queue.deinit(allocator);
+
+        var iterator = self.seen.iterator();
+        while (iterator.next()) |entry| {
+            allocator.free(entry.key_ptr.*);
+        }
+        self.seen.deinit(allocator);
         self.* = undefined;
+    }
+
+    fn queuedCount(self: *const SessionQueue) usize {
+        var count: usize = 0;
+        for (&self.queues) |*queue| count += queue.count();
+        return count;
     }
 };
 
 pub const Scheduler = struct {
     allocator: Allocator,
     sessions: std.ArrayList(SessionQueue) = .empty,
-    next_session: usize = 0,
+    next_session: [3]usize = .{ 0, 0, 0 },
+    cycle_position: usize = 0,
     queued: usize = 0,
 
     pub fn init(allocator: Allocator) Scheduler {
@@ -53,15 +173,17 @@ pub const Scheduler = struct {
     }
 
     /// Registers or replaces a session generation.
-    /// Replacing a generation discards all pending paths from the old search.
+    /// Replacing a generation discards all pending paths and deduplication
+    /// state belonging to the previous search.
     pub fn begin(
         self: *Scheduler,
         lease: sessions.SessionLease,
     ) !void {
         if (lease.isCancelled()) return error.CancelledSession;
+
         if (self.find(lease.id)) |index| {
             var old = &self.sessions.items[index];
-            self.queued -= old.paths.items.len;
+            self.queued -= old.queuedCount();
             old.deinit(self.allocator);
             self.sessions.items[index] = .{
                 .id = lease.id,
@@ -77,43 +199,78 @@ pub const Scheduler = struct {
     }
 
     /// Cancels a session and releases every directory it has not dispatched.
-    /// Already-dispatched tasks retain their own session leases and are
-    /// rejected by the session service when their results return.
+    /// Already-dispatched tasks retain their own leases and are rejected
+    /// when their results return.
     pub fn cancel(self: *Scheduler, id: u64) void {
         const index = self.find(id) orelse return;
         var session = self.sessions.orderedRemove(index);
-        self.queued -= session.paths.items.len;
+        self.queued -= session.queuedCount();
         session.deinit(self.allocator);
-        if (self.sessions.items.len == 0) {
-            self.next_session = 0;
-        } else if (index < self.next_session) {
-            self.next_session -= 1;
-        } else if (self.next_session >= self.sessions.items.len) {
-            self.next_session = 0;
+
+        for (&self.next_session) |*next| {
+            if (self.sessions.items.len == 0) {
+                next.* = 0;
+            } else if (index < next.*) {
+                next.* -= 1;
+            } else if (next.* >= self.sessions.items.len) {
+                next.* = 0;
+            }
         }
     }
 
-    /// Adds the root directory of a search.
+    /// Adds the root directory at foreground priority.
     pub fn enqueueRoot(
         self: *Scheduler,
         lease: sessions.SessionLease,
         path: []const u8,
-    ) !void {
-        try self.enqueuePath(lease.id, lease.generation, path);
+    ) !EnqueueResult {
+        return self.enqueueRootAtPriority(
+            lease,
+            path,
+            .foreground_navigation,
+        );
     }
 
-    /// Adds discovered child directories from one worker batch.
-    ///
-    /// Only entries classified as real directories are considered.
-    /// Symlinks, regular files and unavailable entries are never traversed.
+    pub fn enqueueRootAtPriority(
+        self: *Scheduler,
+        lease: sessions.SessionLease,
+        path: []const u8,
+        priority: Priority,
+    ) !EnqueueResult {
+        return self.enqueuePath(
+            lease.id,
+            lease.generation,
+            path,
+            priority,
+        );
+    }
+
+    /// Adds discovered child directories at background BFS priority.
     pub fn enqueueChildren(
         self: *Scheduler,
         lease: sessions.SessionLease,
         parent_path: []const u8,
         batch: *const discovery.SearchBatch,
     ) !usize {
-        var added: usize = 0;
+        return self.enqueueChildrenAtPriority(
+            lease,
+            parent_path,
+            batch,
+            .background_bfs,
+        );
+    }
 
+    /// Adds discovered children at an explicitly selected priority.
+    pub fn enqueueChildrenAtPriority(
+        self: *Scheduler,
+        lease: sessions.SessionLease,
+        parent_path: []const u8,
+        batch: *const discovery.SearchBatch,
+        priority: Priority,
+    ) !usize {
+        if (lease.isCancelled()) return error.CancelledSession;
+
+        var added: usize = 0;
         for (batch.entries.items) |entry| {
             if (entry.kind != .directory) continue;
 
@@ -124,42 +281,88 @@ pub const Scheduler = struct {
             );
             defer self.allocator.free(path);
 
-            try self.enqueuePath(
+            const outcome = try self.enqueuePath(
                 lease.id,
                 lease.generation,
                 path,
+                priority,
             );
-            added += 1;
+            if (outcome == .added) added += 1;
         }
-
         return added;
     }
 
-    /// Takes one directory using round-robin session scheduling.
-    ///
-    /// The returned path belongs to the caller. The caller must eventually
-    /// release it with Directory.deinit().
+    /// Promotes a queued directory without losing its path or its position
+    /// in the deduplication history. Returns false if it is not queued.
+    pub fn promotePath(
+        self: *Scheduler,
+        lease: sessions.SessionLease,
+        path: []const u8,
+        priority: Priority,
+    ) !bool {
+        if (lease.isCancelled()) return error.CancelledSession;
+
+        const index = self.find(lease.id) orelse return error.UnknownSession;
+        var session = &self.sessions.items[index];
+        if (session.generation != lease.generation)
+            return error.StaleGeneration;
+
+        const old_priority = session.seen.get(path) orelse return false;
+        const old = old_priority orelse return false;
+        if (@backingInt(priority) >= @backingInt(old)) return false;
+
+        const owned = try self.allocator.dupeSentinel(u8, path, 0);
+        errdefer self.allocator.free(owned);
+
+        try session.queues[@backingInt(priority)].append(
+            self.allocator,
+            owned,
+        );
+
+        const removed_path = session.queues[@backingInt(old)].remove(path) orelse {
+            _ = session.queues[@backingInt(priority)].remove(path);
+            return error.SchedulerQueueCorrupt;
+        };
+        self.allocator.free(removed_path);
+
+        session.seen.getPtr(path).?.* = priority;
+        return true;
+    }
+
+    /// Takes one directory using weighted priority lanes and round-robin
+    /// scheduling between sessions within each lane.
     pub fn takeNext(self: *Scheduler) ?Directory {
         if (self.sessions.items.len == 0 or self.queued == 0) return null;
 
-        var examined: usize = 0;
-        while (examined < self.sessions.items.len) : (examined += 1) {
-            const index = self.next_session % self.sessions.items.len;
-            self.next_session = (index + 1) % self.sessions.items.len;
+        for (0..priority_cycle.len) |_| {
+            const priority = priority_cycle[self.cycle_position];
+            self.cycle_position =
+                (self.cycle_position + 1) % priority_cycle.len;
 
-            var session = &self.sessions.items[index];
-            if (session.paths.items.len == 0) continue;
+            const lane = @backingInt(priority);
+            var examined: usize = 0;
+            while (examined < self.sessions.items.len) : (examined += 1) {
+                const index = self.next_session[lane] %
+                    self.sessions.items.len;
+                self.next_session[lane] =
+                    (index + 1) % self.sessions.items.len;
 
-            const path = session.paths.orderedRemove(0);
-            self.queued -= 1;
+                var session = &self.sessions.items[index];
+                const path = session.queues[lane].pop() orelse continue;
 
-            return .{
-                .session_id = session.id,
-                .generation = session.generation,
-                .path = path,
-            };
+                self.queued -= 1;
+                if (session.seen.getPtr(path)) |state| {
+                    state.* = null;
+                }
+
+                return .{
+                    .session_id = session.id,
+                    .generation = session.generation,
+                    .priority = priority,
+                    .path = path,
+                };
+            }
         }
-
         return null;
     }
 
@@ -176,7 +379,7 @@ pub const Scheduler = struct {
         id: u64,
     ) usize {
         const index = self.find(id) orelse return 0;
-        return self.sessions.items[index].paths.items.len;
+        return self.sessions.items[index].queuedCount();
     }
 
     fn enqueuePath(
@@ -184,22 +387,67 @@ pub const Scheduler = struct {
         id: u64,
         generation: u64,
         path: []const u8,
-    ) !void {
+        priority: Priority,
+    ) !EnqueueResult {
         const index = self.find(id) orelse return error.UnknownSession;
         var session = &self.sessions.items[index];
 
         if (session.generation != generation)
             return error.StaleGeneration;
-        if (session.paths.items.len >= max_session_directories)
+
+        if (session.seen.get(path)) |previous| {
+            const old_priority = previous orelse {
+                return .already_dispatched;
+            };
+
+            if (@backingInt(priority) >= @backingInt(old_priority)) {
+                return .already_queued;
+            }
+
+            const promoted = try self.allocator.dupeSentinel(u8, path, 0);
+            errdefer self.allocator.free(promoted);
+            try session.queues[@backingInt(priority)].append(
+                self.allocator,
+                promoted,
+            );
+
+            const removed_path = session.queues[@backingInt(old_priority)].remove(path) orelse {
+                // Roll back the destination insertion. errdefer owns
+                // and frees the duplicated path on this error path.
+                _ = session.queues[@backingInt(priority)].remove(path);
+                return error.SchedulerQueueCorrupt;
+            };
+            self.allocator.free(removed_path);
+
+            session.seen.getPtr(path).?.* = priority;
+            return .reprioritized;
+        }
+
+        if (session.queuedCount() >= max_session_directories)
             return error.SessionQueueFull;
         if (self.queued >= max_queued_directories)
             return error.QueueFull;
 
-        const owned = try self.allocator.dupeSentinel(u8, path, 0);
-        errdefer self.allocator.free(owned);
+        const owned_key = try self.allocator.dupe(u8, path);
+        errdefer self.allocator.free(owned_key);
+        const owned_path = try self.allocator.dupeSentinel(u8, path, 0);
+        errdefer self.allocator.free(owned_path);
 
-        try session.paths.append(self.allocator, owned);
+        try session.queues[@backingInt(priority)].append(
+            self.allocator,
+            owned_path,
+        );
+        errdefer {
+            _ = session.queues[@backingInt(priority)].remove(path);
+        }
+
+        try session.seen.put(
+            self.allocator,
+            owned_key,
+            priority,
+        );
         self.queued += 1;
+        return .added;
     }
 
     fn find(self: *const Scheduler, id: u64) ?usize {
@@ -227,11 +475,11 @@ test "scheduler distributes directories fairly between sessions" {
     try scheduler.begin(first);
     try scheduler.begin(second);
 
-    try scheduler.enqueueRoot(first, "/first/a");
-    try scheduler.enqueueRoot(first, "/first/b");
-    try scheduler.enqueueRoot(first, "/first/c");
-    try scheduler.enqueueRoot(second, "/second/a");
-    try scheduler.enqueueRoot(second, "/second/b");
+    _ = try scheduler.enqueueRoot(first, "/first/a");
+    _ = try scheduler.enqueueRoot(first, "/first/b");
+    _ = try scheduler.enqueueRoot(first, "/first/c");
+    _ = try scheduler.enqueueRoot(second, "/second/a");
+    _ = try scheduler.enqueueRoot(second, "/second/b");
 
     const expected = [_][]const u8{
         "/first/a",
@@ -293,6 +541,133 @@ test "scheduler queues discovered children for recursive traversal" {
     var child = scheduler.takeNext().?;
     defer child.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("/root/nested", child.path);
+    try std.testing.expectEqual(Priority.background_bfs, child.priority);
+}
+
+test "scheduler applies weighted priority without starving background work" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var scheduler = Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+
+    _ = try scheduler.enqueueRoot(lease, "/root/a");
+    _ = try scheduler.enqueueRoot(lease, "/root/b");
+
+    var batch: discovery.SearchBatch = .{
+        .allocator = std.testing.allocator,
+        .complete = true,
+    };
+    defer batch.deinit();
+
+    try batch.entries.append(std.testing.allocator, .{
+        .name = try std.testing.allocator.dupe(u8, "promoted"),
+        .kind = .directory,
+    });
+    try batch.entries.append(std.testing.allocator, .{
+        .name = try std.testing.allocator.dupe(u8, "background"),
+        .kind = .directory,
+    });
+
+    _ = try scheduler.enqueueChildrenAtPriority(
+        lease,
+        "/root",
+        &batch,
+        .promoted_subtree,
+    );
+
+    // Add a separate background directory.
+    _ = try scheduler.enqueueRootAtPriority(
+        lease,
+        "/root/background",
+        .background_bfs,
+    );
+
+    const expected = [_][]const u8{
+        "/root/a",
+        "/root/b",
+        "/root/promoted",
+        "/root/background",
+    };
+
+    for (expected) |path| {
+        var directory = scheduler.takeNext().?;
+        defer directory.deinit(std.testing.allocator);
+        try std.testing.expectEqualStrings(path, directory.path);
+    }
+}
+
+test "scheduler deduplicates paths and remembers dispatched directories" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var scheduler = Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+
+    try std.testing.expectEqual(
+        EnqueueResult.added,
+        try scheduler.enqueueRoot(lease, "/root/child"),
+    );
+    try std.testing.expectEqual(
+        EnqueueResult.already_queued,
+        try scheduler.enqueueRoot(lease, "/root/child"),
+    );
+
+    var directory = scheduler.takeNext().?;
+    defer directory.deinit(std.testing.allocator);
+
+    try std.testing.expectEqual(
+        EnqueueResult.already_dispatched,
+        try scheduler.enqueueRoot(lease, "/root/child"),
+    );
+    try std.testing.expectEqual(@as(usize, 0), scheduler.queuedCount());
+}
+
+test "scheduler promotes queued work without losing its path" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var scheduler = Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+
+    _ = try scheduler.enqueueRootAtPriority(
+        lease,
+        "/root/subtree",
+        .background_bfs,
+    );
+
+    try std.testing.expect(try scheduler.promotePath(
+        lease,
+        "/root/subtree",
+        .promoted_subtree,
+    ));
+
+    try std.testing.expect(!try scheduler.promotePath(
+        lease,
+        "/root/subtree",
+        .background_bfs,
+    ));
+
+    var directory = scheduler.takeNext().?;
+    defer directory.deinit(std.testing.allocator);
+
+    try std.testing.expectEqualStrings("/root/subtree", directory.path);
+    try std.testing.expectEqual(Priority.promoted_subtree, directory.priority);
 }
 
 test "scheduler rejects stale generations and cancels pending paths" {
@@ -308,13 +683,14 @@ test "scheduler rejects stale generations and cancels pending paths" {
     var scheduler = Scheduler.init(std.testing.allocator);
     defer scheduler.deinit();
     try scheduler.begin(current);
+
     try std.testing.expectError(
         error.StaleGeneration,
         scheduler.enqueueRoot(old, "/stale"),
     );
 
-    try scheduler.enqueueRoot(current, "/current/a");
-    try scheduler.enqueueRoot(current, "/current/b");
+    _ = try scheduler.enqueueRoot(current, "/current/a");
+    _ = try scheduler.enqueueRoot(current, "/current/b");
     try std.testing.expectEqual(@as(usize, 2), scheduler.queuedCount());
 
     scheduler.cancel(id);
@@ -342,7 +718,7 @@ test "scheduler enforces per-session queue capacity" {
             .{i},
         );
         defer std.testing.allocator.free(path);
-        try scheduler.enqueueRoot(lease, path);
+        _ = try scheduler.enqueueRoot(lease, path);
     }
 
     try std.testing.expectError(
