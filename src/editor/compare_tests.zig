@@ -149,3 +149,18 @@ test "text in the old pane can be selected and copied, and keys go back to the d
     app.editKey(c.XKB_KEY_Right, "");
     try std.testing.expect(compare_view.oldSelectionText(&app) == null);
 }
+
+test "pointer and keys with no tab open do not touch a compare" {
+    var app = try App.init(io);
+    defer app.deinit();
+    // The last tab closing: events can still arrive before the window goes.
+    const tab = app.tabs.pop().?;
+    tab.deinit();
+    const compare_view = @import("compare_view.zig");
+    try std.testing.expect(!compare_view.overOld(&app, 10, 100));
+    try std.testing.expect(compare_view.headerHit(&app, 10, 10) == null);
+    try std.testing.expect(compare_view.oldSelectionText(&app) == null);
+    try std.testing.expect(compare_view.oldIndexAt(&app, 10, 100) == null);
+    compare_view.leaveOld(&app);
+    _ = app.cursorName();
+}

@@ -360,9 +360,16 @@ fn paintNumber(self: *App, cr: *c.cairo_t, l: view.Line, number: usize, y: f64) 
 
 // Selecting in the old pane -------------------------------------------------
 
+/// The current tab's compare. A window can be without tabs for a moment
+/// (its last one closing) while pointer and key events still arrive.
+fn currentCompare(self: *App) ?*Compare {
+    if (self.tabs.items.len == 0) return null;
+    return self.current().compare;
+}
+
 /// Whether (`x`, `y`) is over the old pane's text.
 pub fn overOld(self: *App, x: f64, y: f64) bool {
-    if (self.current().compare == null) return false;
+    if (currentCompare(self) == null) return false;
     const pane = self.editorLayout().old_view;
     return x >= pane.x and x < pane.x + pane.w and y >= pane.y and y < pane.y + pane.h;
 }
@@ -370,6 +377,7 @@ pub fn overOld(self: *App, x: f64, y: f64) bool {
 /// The byte of the old text under (`x`, `y`), from what the pane last drew.
 /// Above or below every drawn row, the nearest row's edge.
 pub fn oldIndexAt(self: *App, x: f64, y: f64) ?usize {
+    const cmp = currentCompare(self) orelse return null;
     const rows = self.old_rows.items;
     if (rows.len == 0) return null;
     var best = rows[0];
@@ -384,7 +392,7 @@ pub fn oldIndexAt(self: *App, x: f64, y: f64) ?usize {
     var trailing: c_int = 0;
     _ = p.pango_layout_xy_to_index(best.line.layout, @intFromFloat(std.math.clamp(local_x * 1024, -1e9, 1e9)), @intFromFloat(local_y * 1024), &idx, &trailing);
     var offset = best.seg.start + @as(usize, @intCast(@max(0, idx)));
-    const old = self.current().compare.?.old;
+    const old = cmp.old;
     while (trailing > 0 and offset < best.seg.text_end) : (trailing -= 1) offset += std.unicode.utf8ByteSequenceLength(old[offset]) catch 1;
     return @min(offset, best.seg.text_end);
 }
@@ -392,7 +400,7 @@ pub fn oldIndexAt(self: *App, x: f64, y: f64) ?usize {
 /// A press over the old pane: the old selection starts there. The document
 /// keeps its own selection; keys other than copy go back to it.
 pub fn pressOld(self: *App, x: f64, y: f64) void {
-    const cmp = self.current().compare orelse return;
+    const cmp = currentCompare(self) orelse return;
     const at = oldIndexAt(self, x, y) orelse return;
     if (self.shift and cmp.sel_anchor != null) {
         cmp.sel_head = at;
@@ -405,14 +413,14 @@ pub fn pressOld(self: *App, x: f64, y: f64) void {
 }
 
 pub fn dragOld(self: *App, x: f64, y: f64) void {
-    const cmp = self.current().compare orelse return;
+    const cmp = currentCompare(self) orelse return;
     if (oldIndexAt(self, x, y)) |at| cmp.sel_head = at;
     self.dirty = true;
 }
 
 /// Drops the old pane's selection: the document has the keyboard again.
 pub fn leaveOld(self: *App) void {
-    const cmp = self.current().compare orelse return;
+    const cmp = currentCompare(self) orelse return;
     if (cmp.sel_anchor == null) return;
     cmp.sel_anchor = null;
     self.dirty = true;
@@ -420,7 +428,7 @@ pub fn leaveOld(self: *App) void {
 
 /// The old pane's selected text, when it has one.
 pub fn oldSelectionText(self: *App) ?[]const u8 {
-    const cmp = self.current().compare orelse return null;
+    const cmp = currentCompare(self) orelse return null;
     const sel = cmp.oldSelection() orelse return null;
     return cmp.old[sel[0]..sel[1]];
 }
@@ -444,7 +452,7 @@ fn controls(self: *App) [3]field.Rect {
 }
 
 pub fn paintHeader(self: *App, cr: *c.cairo_t) void {
-    const cmp = self.current().compare orelse return;
+    const cmp = currentCompare(self) orelse return;
     const geometry = self.editorLayout();
     const header = geometry.compare_header;
     ui.setSource(cr, theme.global.app_bar);
@@ -477,7 +485,7 @@ fn clipped(cr: *c.cairo_t, text: []const u8, x: f64, baseline: f64, header: anyt
 }
 
 pub fn headerHit(self: *App, x: f64, y: f64) ?Control {
-    if (self.current().compare == null) return null;
+    if (currentCompare(self) == null) return null;
     for (controls(self), [_]Control{ .previous, .next, .close }) |r, control| {
         if (x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h) return control;
     }
