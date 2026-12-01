@@ -304,12 +304,48 @@ pub fn hasExplicitDefault(path: []const u8, bundled_id: []const u8) bool {
         if (!mime_db.equals(std.mem.span(key), content_type)) continue;
         const value = g_key_file_get_string(key_file, "Default Applications", key, null) orelse continue;
         defer g_free(value);
-        // A list of desktop ids, the first of which is the preferred one.
-        var ids = std.mem.tokenizeScalar(u8, std.mem.span(value), ';');
-        const first = ids.next() orelse continue;
-        if (!std.mem.eql(u8, first, bundled_id)) return true;
+        if (choosesOther(std.mem.span(value), bundled_id, installed)) return true;
     }
     return false;
+}
+
+/// Whether a `mimeapps.list` value (desktop ids, preferred first) picks an
+/// app other than `bundled_id`. Like GIO, it skips ids no longer installed:
+/// an app the user chose and then removed is no choice now, and with every
+/// listed app gone the bundled one keeps the file.
+pub fn choosesOther(value: []const u8, bundled_id: []const u8, isInstalled: *const fn ([]const u8) bool) bool {
+    var ids = std.mem.tokenizeScalar(u8, value, ';');
+    while (ids.next()) |raw| {
+        const id = std.mem.trim(u8, raw, " \t");
+        if (id.len == 0) continue;
+        if (std.mem.eql(u8, id, bundled_id)) return false;
+        if (isInstalled(id)) return true;
+    }
+    return false;
+}
+
+extern fn g_desktop_app_info_new(desktop_id: [*:0]const u8) ?*anyopaque;
+
+fn installed(id: []const u8) bool {
+    const z = std.heap.c_allocator.dupeSentinel(u8, id, 0) catch return false;
+    defer std.heap.c_allocator.free(z);
+    const app = g_desktop_app_info_new(z) orelse return false;
+    g_object_unref(app);
+    return true;
+}
+
+test "a removed app in mimeapps.list is no choice; the first installed one is" {
+    const fake = struct {
+        fn isInstalled(id: []const u8) bool {
+            return std.mem.eql(u8, id, "vim.desktop") or std.mem.eql(u8, id, "rediwm-editor.desktop");
+        }
+    }.isInstalled;
+    const bundled = "rediwm-editor.desktop";
+    try std.testing.expect(!choosesOther("org.gnome.TextEditor.desktop;", bundled, fake));
+    try std.testing.expect(!choosesOther("org.gnome.TextEditor.desktop;rediwm-editor.desktop;", bundled, fake));
+    try std.testing.expect(choosesOther("org.gnome.TextEditor.desktop;vim.desktop;", bundled, fake));
+    try std.testing.expect(!choosesOther("rediwm-editor.desktop;vim.desktop", bundled, fake));
+    try std.testing.expect(!choosesOther("", bundled, fake));
 }
 
 /// Launch through the same MIME default that Open With displays. A URI-based
