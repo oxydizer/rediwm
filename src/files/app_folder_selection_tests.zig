@@ -27,7 +27,7 @@ test "file menu suggests a selected name and excludes ineligible selections" {
     try std.testing.expect(app.dialog == null);
     app.items.items[1].selected = true;
     try std.testing.expectEqualSlices(Action, &.{
-        .new_folder_from_selection, .open, .open_with, .cut, .copy, .paste, .rename, .trash, .properties,
+        .new_folder_from_selection, .open, .open_with, .cut, .copy, .paste, .rename, .create_archive, .trash, .properties,
     }, app.fileActions());
     app.openMenu(.file, 0, 0);
     try std.testing.expectEqual(@as(usize, 0), app.menu_selected);

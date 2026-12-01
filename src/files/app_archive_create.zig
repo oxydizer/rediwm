@@ -125,7 +125,7 @@ fn compressionLabel(compression: archive_create.Compression) []const u8 {
     };
 }
 
-fn compressionAt(state: *const State, x: f64, y: f64, g: @import("archive_create_dialog.zig").Geometry) bool {
+fn compressionAt(state: *State, x: f64, y: f64, g: @import("archive_create_dialog.zig").Geometry) bool {
     for (g.compressions, 0..) |rect, index| {
         if (!rect.contains(x, y)) continue;
         state.compression = switch (index) {
@@ -255,7 +255,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
 }
 
 pub fn click(self: *App, x: f64, y: f64) void {
-    const state = if (self.dialog) |*dlg| dlg.archive_create orelse return else return;
+    const state = if (self.dialog) |*dlg| &dlg.archive_create.? else return;
     const g = @import("archive_create_dialog.zig").geometry(self.w, self.h, state.placement);
 
     if (g.close.contains(x, y) or g.cancel.contains(x, y)) return self.closeDialog();
@@ -266,7 +266,7 @@ pub fn click(self: *App, x: f64, y: f64) void {
         self.invalidate();
         return;
     }
-    if (compressionAt(&state, x, y, g)) self.invalidate();
+    if (compressionAt(state, x, y, g)) self.invalidate();
 }
 
 pub fn confirm(self: *App) void {

@@ -327,8 +327,26 @@ pub fn fileActions(self: *App) []const FileAction {
     if (run_first) self.file_menu_actions[offset] = .run;
     if (paste) |index| self.file_menu_actions[index + offset] = .paste_into_folder;
     const end = actions.len + offset;
-    if (create_archive) self.file_menu_actions[end] = .create_archive;
-    return self.file_menu_actions[0 .. end + @intFromBool(create_archive)];
+    if (!create_archive) return self.file_menu_actions[0..end];
+
+    // Create Archive belongs immediately before Trash. Properties must
+    // remain the final action in every file context menu.
+    const insert_at = std.mem.indexOfScalar(
+        FileAction,
+        self.file_menu_actions[0..end],
+        .trash,
+    ) orelse std.mem.indexOfScalar(
+        FileAction,
+        self.file_menu_actions[0..end],
+        .properties,
+    ) orelse end;
+    std.mem.copyBackwards(
+        FileAction,
+        self.file_menu_actions[insert_at + 1 .. end + 1],
+        self.file_menu_actions[insert_at..end],
+    );
+    self.file_menu_actions[insert_at] = .create_archive;
+    return self.file_menu_actions[0 .. end + 1];
 }
 
 fn selectedRecentPath(self: *App) ?[]const u8 {
