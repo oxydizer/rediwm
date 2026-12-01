@@ -56,7 +56,6 @@ pub fn module(b: *std.Build) *std.Build.Module {
     // the wlroots ABI used by the compositor.
     scanner.generate("wl_compositor", 5);
     scanner.generate("wl_subcompositor", 1);
-    scanner.generate("wl_subcompositor", 1);
     scanner.generate("wl_shm", 1);
     scanner.generate("wl_output", 4);
     scanner.generate("wl_seat", 8);
