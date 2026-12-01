@@ -30,12 +30,13 @@ pub const Batch = struct {
     }
 };
 
-/// Lightweight entry returned to recursive search. No full metadata or
-/// symlink target is collected. `unavailable` means the entry disappeared
-/// or could not be inspected when d_type was inconclusive.
+/// Entry returned to recursive search. Metadata is collected without
+/// following symlinks so thumbnail requests can validate their cache keys.
 pub const SearchEntry = struct {
     name: []u8,
     kind: SearchEntryKind,
+    metadata: tree.Metadata = .{},
+    is_symlink: bool = false,
 
     pub fn deinit(self: *SearchEntry, allocator: Allocator) void {
         allocator.free(self.name);
@@ -298,34 +299,39 @@ pub const Cursor = struct {
             if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, ".."))
                 continue;
 
-            // Linux dirent d_type values: DT_UNKNOWN = 0, DT_DIR = 4.
-            // All known non-directory types (including symlinks and special
-            // files) are represented as .other.
-            const kind: SearchEntryKind = if (entry.*.d_type == 4)
+            // Stat every result without following symlinks. Recursive
+            // results need the same size/mtime identity as normal listings:
+            // the thumbnail service uses both to reject stale cache entries.
+            var stat: c.struct_stat = undefined;
+            const inspected = c.fstatat(
+                self.fd,
+                name_z,
+                &stat,
+                c.AT_SYMLINK_NOFOLLOW,
+            ) == 0;
+            const file_type = if (inspected) stat.st_mode & c.S_IFMT else 0;
+            const kind: SearchEntryKind = if (!inspected)
+                .unavailable
+            else if (file_type == c.S_IFDIR)
                 .directory
-            else if (entry.*.d_type != 0)
-                .other
-            else blk: {
-                var stat: c.struct_stat = undefined;
-                if (c.fstatat(
-                    self.fd,
-                    name_z,
-                    &stat,
-                    c.AT_SYMLINK_NOFOLLOW,
-                ) != 0) {
-                    break :blk .unavailable;
-                }
-
-                break :blk if ((stat.st_mode & c.S_IFMT) == c.S_IFDIR)
-                    .directory
-                else
-                    .other;
-            };
+            else
+                .other;
 
             try batch.entries.ensureUnusedCapacity(allocator, 1);
             batch.entries.appendAssumeCapacity(.{
                 .name = try allocator.dupe(u8, name),
                 .kind = kind,
+                .metadata = if (inspected) .{
+                    .size = @intCast(@max(stat.st_size, 0)),
+                    .mode = @intCast(stat.st_mode),
+                    .device_id = @intCast(stat.st_dev),
+                    .inode_id = @intCast(stat.st_ino),
+                    .mtime_sec = @intCast(stat.st_mtim.tv_sec),
+                    .mtime_nsec = @intCast(stat.st_mtim.tv_nsec),
+                    .ctime_sec = @intCast(stat.st_ctim.tv_sec),
+                    .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
+                } else .{},
+                .is_symlink = inspected and file_type == c.S_IFLNK,
             });
         }
 
