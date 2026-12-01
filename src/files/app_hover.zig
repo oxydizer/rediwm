@@ -481,7 +481,7 @@ pub fn updateToolbarSurface(self: *App) void {
     if (action) |value| {
         const r = header.rect(self.w, value);
         _ = self.toolbar_surface.pointerMotion(.{
-            .id = @intCast(@intFromEnum(value)),
+            .id = @intCast(@backingInt(value)),
             .rect = .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) },
             .clip = .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.contentTop()) },
             .role = .button,

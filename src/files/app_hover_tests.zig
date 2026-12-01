@@ -145,7 +145,7 @@ test "retained hover repairs match complete Cairo rasters across isolated transi
                     var mismatch_offset: ?usize = null;
                     for (actual, expected, 0..) |a, b, i| {
                         const delta = @abs(@as(i16, a) - @as(i16, b));
-                if (delta > 0) {
+                        if (delta > 0) {
                             mismatch_offset = i;
                             break;
                         }
@@ -306,7 +306,7 @@ test "sidebar hover glides between places and leaves the current one to its own 
     defer app.deinit();
     app.loading = false;
     app.dirty = false;
-    const places_card = app.sidebarLayout().cards[@intFromEnum(@import("app_model.zig").SidebarSection.places)];
+    const places_card = app.sidebarLayout().cards[@backingInt(@import("app_model.zig").SidebarSection.places)];
     const places_source_top = app.contentTop() - app.sidebar_scroll;
     const places_screen_offset: f64 = @floatFromInt(places_card.y + places_card.header_height - places_source_top);
     // Home is the current place (history starts at home_dir).
@@ -367,7 +367,7 @@ test "sidebar surface owns place hover and clears modal and departed targets" {
     defer app.deinit();
     app.loading = false;
 
-    const places_card = app.sidebarLayout().cards[@intFromEnum(@import("app_model.zig").SidebarSection.places)];
+    const places_card = app.sidebarLayout().cards[@backingInt(@import("app_model.zig").SidebarSection.places)];
     const places_source_top = app.contentTop() - app.sidebar_scroll;
     const places_screen_offset: f64 = @floatFromInt(places_card.y + places_card.header_height - places_source_top);
     app.handleMotion(70, @as(f64, @floatFromInt(app.placeY(1))) + 10 + places_screen_offset);

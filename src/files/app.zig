@@ -1053,7 +1053,6 @@ pub const App = struct {
     pub const renderGitSidebar = app_git_sidebar.renderGitSidebar;
     pub const renderGitStatus = app_git_sidebar.renderGitStatus;
 
-
     pub const GitBranchRow = struct { name: []const u8, current: bool };
 
     // app_sidebar_paint.zig

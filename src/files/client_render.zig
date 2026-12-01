@@ -140,7 +140,7 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
     surface.setBufferScale(self.scale);
     self.tooltip_subsurface.?.setPosition(
         @intFromFloat(@floor(bounds.x)),
-        @intFromFloat(@floor(bounds.y)) + titlebar_height,
+        @as(i32, @intFromFloat(@floor(bounds.y))) + titlebar_height,
     );
     surface.attach(image.wl_buffer, 0, 0);
     surface.damageBuffer(0, 0, image.w, image.h);
@@ -160,7 +160,6 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
     self.tooltip_visible = true;
     return true;
 }
-
 
 pub fn render(self: *Client) !void {
     _ = self.app.validatedMenuCount();
