@@ -730,7 +730,6 @@ pub const App = struct {
     pub const openWithAction = app_dialogs.openWithAction;
     pub const openNewFolderDialog = app_dialogs.openNewFolderDialog;
     pub const openNewBranchDialog = app_dialogs.openNewBranchDialog;
-    pub const switchBranch = app_dialogs.switchBranch;
     pub const openNewFileDialog = app_dialogs.openNewFileDialog;
     pub const openRenameDialog = app_dialogs.openRenameDialog;
     pub const openBookmarkRename = app_dialogs.openBookmarkRename;

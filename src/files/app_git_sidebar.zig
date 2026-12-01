@@ -141,7 +141,7 @@ pub fn openGitRow(self: *App, i: usize) void {
         .branch => |b| {
             if (b >= gitBranchRowCount(repo)) return;
             const branch = gitBranchRow(repo, b);
-            if (!branch.current) self.switchBranch(repo, branch.name, false);
+            if (!branch.current) @import("app_git.zig").switchBranch(self, branch.name, false);
         },
     }
 }

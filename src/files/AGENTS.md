@@ -233,6 +233,19 @@ Files will not query (`unavailable`); only a `none` folder the listing found
 writable and on a local disk (`Snapshot.writable_local`) is offered
 "Initialize Git repository".
 
+Operations (`git_ops.zig`: init, create and switch branches, commit selected
+files) are `io_requests` `.git` requests run on service workers; `app_git.zig`
+sends them, finishes them from the reply and owns Git View's context menu
+(commit first; no cut, copy, paste, rename or trash), the branch-switch
+question (`git_switch`, when tracked files would come along) and the commit
+dialog (`git_commit_dialog.zig` model and geometry, its message an `Editor`
+with `multiline` laid out by `ui.text_area`). Committing builds the commit
+in a temporary index from HEAD plus the selected paths' working-tree state,
+uses `commit-tree --no-gpg-sign` and a compare-and-swap `update-ref`, then
+resets only those paths in the real index: other staged work stays staged.
+No hooks run. Tests: `git_ops_tests.zig` (real repositories),
+`app_git_tests.zig` (through the window, requests inline).
+
 `git.zig` never runs a repository's own programs: a folder's `.git` arrives
 with archives and USB sticks. Every command uses `safe_options` and `cleanEnv`
 (no fsmonitor, hooks, pager, transports or lazy fetches); `trustedRepository`

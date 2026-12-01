@@ -254,64 +254,6 @@ fn listBranches(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map,
     return list.toOwnedSlice(mem) catch &.{};
 }
 
-pub const Outcome = struct {
-    ok: bool,
-    message: [160]u8 = undefined,
-    len: usize = 0,
-
-    pub fn text(self: *const Outcome) []const u8 {
-        return self.message[0..self.len];
-    }
-};
-
-/// Switches to `name`, creating it from HEAD when `create` is set. Git itself
-/// refuses a switch that would overwrite local changes; its first line of
-/// complaint is returned for display.
-pub fn switchBranch(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u8, name: []const u8, create: bool) Outcome {
-    if (!@import("install_paths").git_integration) return .{ .ok = false };
-    var out: Outcome = .{ .ok = false };
-    const fail = struct {
-        fn set(o: *Outcome, msg: []const u8) Outcome {
-            const n = @min(msg.len, o.message.len);
-            @memcpy(o.message[0..n], msg[0..n]);
-            o.len = n;
-            return o.*;
-        }
-    }.set;
-    if (name.len == 0) return fail(&out, tr("Branch name cannot be empty"));
-    if (name[0] == '-') return fail(&out, tr("Invalid branch name"));
-    var env = cleanEnv(mem, environ) catch return fail(&out, tr("Out of memory"));
-    defer env.deinit();
-    if (!trustedRepository(mem, io, &env, dir)) return fail(&out, tr("This repository runs its own programs; switch branches in a terminal"));
-    var argv: std.ArrayList([]const u8) = .empty;
-    defer argv.deinit(mem);
-    argv.appendSlice(mem, &safe_options) catch return fail(&out, tr("Out of memory"));
-    argv.appendSlice(mem, &.{ "-C", dir, "switch", "--no-recurse-submodules" }) catch return fail(&out, tr("Out of memory"));
-    if (create) argv.append(mem, "-c") catch return fail(&out, tr("Out of memory"));
-    argv.append(mem, name) catch return fail(&out, tr("Out of memory"));
-    const result = std.process.run(mem, io, .{
-        .argv = argv.items,
-        .environ_map = &env,
-        .stdout_limit = .limited(64 * 1024),
-        .stderr_limit = .limited(64 * 1024),
-        // A checkout can rewrite many files; do not kill it half way.
-        .timeout = .{ .duration = .{ .raw = .fromSeconds(60), .clock = .awake } },
-    }) catch return fail(&out, tr("Could not run git"));
-    defer mem.free(result.stdout);
-    defer mem.free(result.stderr);
-    if (result.term == .exited and result.term.exited == 0) {
-        out.ok = true;
-        return out;
-    }
-    var lines = std.mem.splitScalar(u8, result.stderr, '\n');
-    while (lines.next()) |l| {
-        const trimmed = std.mem.trim(u8, l, " \t\r");
-        if (trimmed.len == 0) continue;
-        return fail(&out, std.mem.trimStart(u8, std.mem.trimStart(u8, trimmed, "fatal:"), " "));
-    }
-    return fail(&out, tr("git switch failed"));
-}
-
 /// What a folder is to Git. `unavailable` is a folder inside a repository
 /// that Files cannot or will not query (its configuration runs programs, Git
 /// is missing or failed, the owner is not trusted): it is never mistaken for

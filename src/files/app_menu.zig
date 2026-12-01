@@ -149,6 +149,8 @@ pub fn menuSeparatorBefore(self: *App, row: usize) bool {
     return switch (self.menu orelse return false) {
         .file => switch (self.fileActions()[row]) {
             .cut, .extract, .extract_to, .restore, .remove_from_history, .properties => true,
+            // Git View: the Git actions, then the opening ones.
+            .open, .open_containing_folder => row > 0 and self.fileActions()[row - 1] == .commit_selected,
             else => false,
         },
         .background => row == 2,
@@ -228,8 +230,8 @@ pub fn menuDisabled(self: *App, row: usize) bool {
         .sidebar => row < self.placeActions().len and self.placeActions()[row] == .paste_folder and !hasFileClipboard(self),
         // Grid or list, sort and folders-first back to the defaults.
         .sort => row == sort_options.len and self.folderViewIsDefault(),
-        // Creating the repository arrives with the Git operations (PR 2).
-        .details => detailsActions(self)[row] == .init_repository,
+        // One Git operation at a time.
+        .details => detailsActions(self)[row] == .init_repository and @import("app_requests.zig").waiting(self, .git),
         else => false,
     };
 }
@@ -361,6 +363,9 @@ fn baseFileActions(self: *App) []const FileAction {
     }
     if (!has_actionable_selection) return &.{};
     if (only_transfers) return &.{.open};
+    // Git View is for Git: version control first, then opening. Cut, copy,
+    // paste, rename and trash belong to File View.
+    if (self.repository() != null and self.chooser == null) return @import("app_git.zig").fileActions(self);
     if (self.history.archive_len > 0) {
         if (!self.hasSelectedArchiveMembers()) return &.{.open};
         for (self.items.items) |item| {
@@ -664,7 +669,7 @@ pub fn runMenu(self: *App, row: usize) void {
         .details => if (row < detailsActions(self).len) switch (detailsActions(self)[row]) {
             .file_view => self.setGitView(false),
             .git_view => self.setGitView(true),
-            .init_repository => {},
+            .init_repository => @import("app_git.zig").initRepository(self),
         },
         .sort => {
             if (row >= sort_options.len) {
@@ -718,6 +723,8 @@ pub fn runMenu(self: *App, row: usize) void {
             },
             .size => self.calculateSizeSelected(),
             .properties => self.openSelectedProperties(),
+            .commit_selected => @import("app_git.zig").openCommitDialog(self),
+            .open_containing_folder => @import("app_git.zig").openContainingFolder(self),
         },
         .background => switch (self.backgroundMenu()) {
             .refresh_only => self.refresh(),

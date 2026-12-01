@@ -184,6 +184,10 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         self.deleteAction(dlg.deletion.geometry(self.w, self.h).hit(x, y));
         return;
     }
+    if (dlg.kind == .git_commit) {
+        @import("app_git.zig").commitDialogClick(self, x, y);
+        return;
+    }
     if (self.renameCard()) |card| {
         if (card.confirm.contains(x, y)) {
             self.confirmDialog();

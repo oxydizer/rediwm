@@ -72,6 +72,10 @@ pub const FileAction = enum {
     remove_from_history,
     size,
     properties,
+    /// Git View: commit the selected files (`app_git.zig`).
+    commit_selected,
+    /// Git View: the folder holding a changed file listed from deeper down.
+    open_containing_folder,
     pub fn label(self: FileAction) []const u8 {
         return switch (self) {
             .open => tr("Open"),
@@ -92,6 +96,8 @@ pub const FileAction = enum {
             .remove_from_history => tr("Remove from History"),
             .size => tr("Calculate size"),
             .properties => tr("Properties"),
+            .commit_selected => tr("Commit selected files…"),
+            .open_containing_folder => tr("Open containing folder"),
         };
     }
     pub fn icon(self: FileAction) IconId {
@@ -108,6 +114,8 @@ pub const FileAction = enum {
             .trash, .delete_permanently, .remove_from_history => .trash,
             .restore => .undo,
             .size, .properties => .view_list,
+            .commit_selected => .git_branch,
+            .open_containing_folder => .folder,
         };
     }
 };
@@ -289,6 +297,10 @@ pub const DialogKind = enum {
     open_with,
     properties,
     trash_properties,
+    /// Switching branches would carry changed files along: ask first.
+    git_switch,
+    /// "Commit changes" (`git_commit_dialog.zig`).
+    git_commit,
 };
 
 pub const Dialog = struct {
@@ -312,6 +324,9 @@ pub const Dialog = struct {
     applications: ?open_with.State = null,
     properties: ?properties.State = null,
     trash_properties: ?trash_properties.State = null,
+    git_commit: ?@import("git_commit_dialog.zig").State = null,
+    /// `git_switch`: the files that would come along.
+    git_changed: usize = 0,
 };
 
 pub const RenameCard = struct { panel: header.Rect, field: header.Rect, confirm: header.Rect, cancel: header.Rect };

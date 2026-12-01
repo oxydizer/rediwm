@@ -70,6 +70,13 @@ pub fn closeDialog(self: *App) void {
         if (dlg.target_path) |tp| self.allocator.free(tp);
         if (dlg.conflict_name) |cn| self.allocator.free(cn);
         if (dlg.conflict_destination) |path| self.allocator.free(path);
+        if (dlg.git_commit) |*commit| {
+            if (self.preedit_editor == &commit.message) {
+                self.preedit.clearRetainingCapacity();
+                self.preedit_editor = null;
+            }
+            commit.deinit();
+        }
         self.dialog = null;
         self.open_with_archive_paths = false;
         self.invalidate();
@@ -277,17 +284,6 @@ pub fn openNewBranchDialog(self: *App) void {
     self.invalidate();
 }
 
-pub fn switchBranch(self: *App, repo: git.Repository, name: []const u8, create: bool) void {
-    const outcome = git.switchBranch(self.allocator, self.io, self.environ, repo.directory, name, create);
-    var buf: [256]u8 = undefined;
-    if (outcome.ok) {
-        const msg = i18n.fmt(&buf, if (create) tr("Created and switched to {name}") else tr("Switched to {name}"), .{ .name = name }) catch tr("Switched branch");
-        self.setStatusNotice(msg, false);
-    } else {
-        self.setStatusNotice(outcome.text(), true);
-    }
-    self.refresh();
-}
 
 pub fn openNewFileDialog(self: *App) void {
     if (self.isRecent() or self.history.archive_len > 0 or self.trashReadOnly()) return;
@@ -483,7 +479,7 @@ pub fn confirmDialog(self: *App) void {
         .new_branch => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
             // `name` borrows the dialog's text: use it before closing.
-            if (self.repository()) |repo| self.switchBranch(repo, name, true);
+            @import("app_git.zig").createBranch(self, name);
             self.closeDialog();
         },
         .new_file => {
@@ -505,6 +501,8 @@ pub fn confirmDialog(self: *App) void {
             self.resolveConflictDialog(.skip);
         },
         .quit_jobs => @import("app_quit.zig").choose(self, .keep),
+        .git_switch => @import("app_git.zig").confirmSwitch(self),
+        .git_commit => @import("app_git.zig").commit(self),
     }
 }
 
@@ -529,6 +527,10 @@ pub fn handleDialogKey(self: *App, sym: u32, utf8: []const u8) void {
     }
     if (dlg.kind == .trash_confirm) {
         self.deleteAction(self.dialog.?.deletion.key(sym));
+        return;
+    }
+    if (dlg.kind == .git_commit) {
+        @import("app_git.zig").commitDialogKey(self, sym, utf8);
         return;
     }
     if (dlg.kind == .quit_jobs) {
@@ -557,5 +559,5 @@ pub fn handleDialogKey(self: *App, sym: u32, utf8: []const u8) void {
         return;
     }
 
-    if (dlg.kind != .terminal_close) self.editKey(&dlg.edit, sym, utf8);
+    if (dlg.kind != .terminal_close and dlg.kind != .git_switch) self.editKey(&dlg.edit, sym, utf8);
 }

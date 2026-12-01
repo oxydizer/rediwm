@@ -495,6 +495,7 @@ pub fn placeCaret(self: *App, x: f64, extend: bool) void {
 /// The focused field's caret in app coordinates. text-input-v3 anchors the
 /// input method's candidate window on this rectangle.
 pub fn editorCaretRect(self: *App) ?header.Rect {
+    if (self.dialog) |dlg| if (dlg.kind == .git_commit) return @import("app_git.zig").caretRect(self);
     const edit = self.activeEditor() orelse return null;
     const area = self.editorTextArea();
     const surf = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1) orelse return null;
@@ -663,6 +664,10 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
         dlg.deletion.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, ui_theme.global.app_toolbar);
         return;
     }
+    if (dlg.kind == .git_commit) {
+        @import("app_git.zig").renderCommitDialog(self, cr);
+        return;
+    }
     if (self.renameCard()) |card| {
         self.renderRenameCard(cr, card);
         return;
@@ -697,6 +702,10 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
     if (dlg.kind == .terminal_close) {
         drawEllipsis(cr, tr("Closing ends this shell and its running jobs."), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
         self.renderButton(cr, dx + dw - 184, dy + 84, 80, 28, tr("Close"), true, 1);
+        self.renderButton(cr, dx + dw - 96, dy + 84, 80, 28, tr("Cancel"), true, 2);
+    } else if (dlg.kind == .git_switch) {
+        drawEllipsis(cr, @import("app_git.zig").switchMessage(self, &buf), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
+        self.renderButton(cr, dx + dw - 184, dy + 84, 80, 28, tr("Switch"), true, 1);
         self.renderButton(cr, dx + dw - 96, dy + 84, 80, 28, tr("Cancel"), true, 2);
     } else if (dlg.kind == .quit_jobs) {
         drawEllipsis(cr, @import("app_quit.zig").message(self, &buf), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
