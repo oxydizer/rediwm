@@ -334,14 +334,17 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     try views.start(init.io, views_path);
     defer views.deinit();
 
-    // Search scope is one process-wide preference, persisted independently
-    // from per-folder views and the legacy Files view-preferences file.
+    // Search scope is process-wide; preferences.zig owns its persistence.
+    const search_preferences_path = @import("preferences.zig").Preferences.path(a, init.minimal.environ) catch null;
+    defer if (search_preferences_path) |p| a.free(p);
+    const search_preferences = if (search_preferences_path) |p|
+        @import("preferences.zig").Preferences.load(a, init.io, p)
+    else
+        @import("preferences.zig").Preferences{};
     const search_scope_mod = @import("search_scope.zig");
-    var search_scope: search_scope_mod.Store = undefined;
-    const search_scope_path = search_scope_mod.statePath(a, init.minimal.environ) catch null;
-    defer if (search_scope_path) |p| a.free(p);
-    try search_scope.start(init.io, search_scope_path);
-    defer search_scope.deinit();
+    var search_scope: search_scope_mod.Store = .{
+        .scope = if (search_preferences.search_recursive) .recursive else .current_folder,
+    };
 
     // One connection for every window: the compositor sees one client, which
     // is what lets a tab move from one of its windows to another.
