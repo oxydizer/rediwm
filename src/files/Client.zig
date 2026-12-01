@@ -27,6 +27,8 @@ const DragIcon = main.DragIcon;
 const Buffer = main.Buffer;
 const Client = @This();
 
+pub const BlurRect = struct { x: i32, y: i32, w: i32, h: i32 };
+
 display: *wl.Display,
 compositor: ?*wl.Compositor = null,
 shm: ?*wl.Shm = null,
@@ -80,7 +82,7 @@ wm_base: ?*xdg.WmBase = null,
 activation: ?*xdg.ActivationV1 = null,
 background_effect_manager: ?*ext.BackgroundEffectManagerV1 = null,
 background_effect: ?*ext.BackgroundEffectSurfaceV1 = null,
-background_effect_rect: ?struct { x: i32, y: i32, w: i32, h: i32 } = null,
+background_effect_rect: ?BlurRect = null,
 background_effect_rect_known: bool = false,
 preview_token: [4096:0]u8 = @splat(0),
 preview_token_len: usize = 0,
