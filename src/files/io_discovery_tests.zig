@@ -109,12 +109,19 @@ test "search cursor yields lightweight entries without following directory symli
         if (std.mem.eql(u8, entry.name, "file")) {
             saw_file = true;
             try std.testing.expectEqual(discovery.SearchEntryKind.other, entry.kind);
+            try std.testing.expect(!entry.is_symlink);
+            try std.testing.expectEqual(@as(u64, 0), entry.metadata.size);
+            try std.testing.expect(entry.metadata.mtime_sec != 0);
         } else if (std.mem.eql(u8, entry.name, "nested")) {
             saw_directory = true;
             try std.testing.expectEqual(discovery.SearchEntryKind.directory, entry.kind);
+            try std.testing.expect(!entry.is_symlink);
+            try std.testing.expect(entry.metadata.mode != 0);
         } else if (std.mem.eql(u8, entry.name, "folder-link")) {
             saw_symlink = true;
             try std.testing.expectEqual(discovery.SearchEntryKind.other, entry.kind);
+            try std.testing.expect(entry.is_symlink);
+            try std.testing.expect(entry.metadata.mode != 0);
         }
     }
 
