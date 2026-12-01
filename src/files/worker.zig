@@ -49,18 +49,22 @@ const DirScan = struct {
     }
 };
 
-pub const GitState = enum { none, repository, unavailable };
+/// What a folder is to Git. `loading`: inside a repository whose scan has not
+/// answered yet; its result holds a provisional repository (the root, no
+/// branches or changes) so the window keeps its Git layout meanwhile.
+pub const GitState = enum { none, loading, repository, unavailable };
 
-pub const Snapshot = struct {
+/// The Git side of a listed folder. Published apart from the listing
+/// (`worker_git.zig` scans it on its own thread), so a slow repository never
+/// holds the folder back; the window merges the two by name.
+pub const GitResult = struct {
     arena: std.heap.ArenaAllocator,
     request_id: u64,
+    /// The listing's directory, spelled as the window asked for it.
     dir: []const u8,
-    items: []Item,
-    err_msg: ?[]const u8 = null,
+    state: GitState = .none,
+    /// Null for `none` and `unavailable`.
     repository: ?git.Repository = null,
-    /// Whether the folder is in a repository at all, including one Files
-    /// will not query (`repository` is null then).
-    git: GitState = .none,
     /// The folder may be written and is on a local disk, not a network or
     /// FUSE mount. Only such folders are offered "Initialize Git repository".
     writable_local: bool = false,
@@ -69,9 +73,39 @@ pub const Snapshot = struct {
     changed: []Item = &.{},
     /// More files changed than `max_changed_rows`; `changed` is cut short.
     changed_truncated: bool = false,
+    /// Tracked files gone from the folder itself, one informational row each.
+    /// The window drops a row whose name the listing has.
+    missing: []Item = &.{},
+
+    pub fn create(request_id: u64, dir: []const u8) !*GitResult {
+        const self = try std.heap.c_allocator.create(GitResult);
+        self.* = .{ .arena = std.heap.ArenaAllocator.init(std.heap.c_allocator), .request_id = request_id, .dir = "" };
+        errdefer self.destroy();
+        self.dir = try self.arena.allocator().dupe(u8, dir);
+        return self;
+    }
+
+    pub fn destroy(self: *GitResult) void {
+        self.arena.deinit();
+        std.heap.c_allocator.destroy(self);
+    }
+};
+
+pub const Snapshot = struct {
+    arena: std.heap.ArenaAllocator,
+    request_id: u64,
+    dir: []const u8,
+    items: []Item,
+    err_msg: ?[]const u8 = null,
+    /// Published with this listing, when the window should replace its Git
+    /// result: entering a folder (`none`, or `loading` inside a repository).
+    /// Null on a rescan of the same repository folder, whose result stays
+    /// until `worker_git.zig` publishes the next. Owned until applied.
+    git: ?*GitResult = null,
     collation_name: []const u8 = "C",
 
     pub fn destroy(self: *Snapshot) void {
+        if (self.git) |g| g.destroy();
         self.arena.deinit();
         std.heap.c_allocator.destroy(self);
     }
@@ -101,6 +135,15 @@ pub const Worker = struct {
     show_hidden: bool = false,
     request_id: u64 = 1,
     pending_snapshot: ?*Snapshot = null,
+    /// The Git thread (`worker_git.zig`): its job slot, latest wins, and
+    /// what it publishes. Under `mutex`.
+    git_thread: ?std.Thread = null,
+    git_job: ?@import("worker_git.zig").Job = null,
+    git_wake: c_int = -1,
+    pending_git: ?*GitResult = null,
+    /// Paths the Git thread asks the worker to watch for its repository; the
+    /// worker owns the watcher. Null when nothing changed.
+    git_watch_request: ?[][]u8 = null,
     history_actions: std.ArrayList(HistoryAction) = .empty,
     theme_installs: std.ArrayList([]u8) = .empty,
     theme_notice: ?[]u8 = null,
@@ -156,7 +199,18 @@ pub const Worker = struct {
         self.wake_main = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         if (self.wake_main < 0) return error.EventFdFailed;
         errdefer _ = c.close(self.wake_main);
+        self.git_wake = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
+        if (self.git_wake < 0) return error.EventFdFailed;
+        errdefer _ = c.close(self.git_wake);
 
+        if (@import("install_paths").git_integration) {
+            self.git_thread = try std.Thread.spawn(.{}, @import("worker_git.zig").run, .{self});
+        }
+        errdefer if (self.git_thread) |t| {
+            self.stop.store(true, .release);
+            notify(self.git_wake);
+            t.join();
+        };
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
     }
@@ -167,15 +221,21 @@ pub const Worker = struct {
         self.stop.store(true, .release);
         _ = c.pthread_mutex_unlock(&self.mutex);
         self.signal();
+        notify(self.git_wake);
     }
 
     pub fn deinit(self: *Worker) void {
         self.requestStop();
         if (self.thread) |t| t.join();
+        if (self.git_thread) |t| t.join();
         self.collate.deinit();
         _ = c.close(self.wake);
         _ = c.close(self.wake_main);
+        _ = c.close(self.git_wake);
         if (self.pending_snapshot) |s| s.destroy();
+        if (self.pending_git) |g| g.destroy();
+        if (self.git_job) |*job| job.deinit(self.allocator);
+        if (self.git_watch_request) |paths| freePaths(self.allocator, paths);
         if (self.theme) |t| t.deinit();
         for (self.history_actions.items) |action| switch (action) {
             .record, .forget => |p| self.allocator.free(p),
@@ -366,11 +426,11 @@ pub const Worker = struct {
         return self.request_id;
     }
 
-    fn signal(self: *Worker) void {
+    pub fn signal(self: *Worker) void {
         notify(self.wake);
     }
 
-    fn notify(fd: c_int) void {
+    pub fn notify(fd: c_int) void {
         const one: u64 = 1;
         _ = c.write(fd, &one, @sizeOf(u64));
     }
@@ -379,6 +439,20 @@ pub const Worker = struct {
     pub fn drainMain(self: *Worker) void {
         var count: u64 = 0;
         _ = c.read(self.wake_main, &count, @sizeOf(u64));
+    }
+
+    /// The Git thread's latest result, for the window to merge.
+    pub fn takeGit(self: *Worker) ?*GitResult {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.pending_git;
+        self.pending_git = null;
+        return result;
+    }
+
+    pub fn freePaths(allocator: Allocator, paths: [][]u8) void {
+        for (paths) |p| allocator.free(p);
+        allocator.free(paths);
     }
 
     pub fn takeSnapshot(self: *Worker) ?*Snapshot {
@@ -411,6 +485,9 @@ pub const Worker = struct {
         defer archive_cache.clear(self.allocator);
         var dir_watch = platform.watch.none;
         var git_watches: [4]platform.watch.Watch = @splat(platform.watch.none);
+        // The folder the window's Git result belongs to.
+        var git_dir: ?[]u8 = null;
+        defer if (git_dir) |d| self.allocator.free(d);
 
         while (true) {
             self.runQueued();
@@ -464,8 +541,9 @@ pub const Worker = struct {
             }
 
             if (dir_changed or self.rescan_requested.swap(false, .acq_rel)) {
-                self.publishScan(cur_dir, cur_show_hidden, cur_req_id, cur_archive_len, &archive_cache, &dir_watcher, &git_watches);
+                self.publishScan(cur_dir, cur_show_hidden, cur_req_id, cur_archive_len, &archive_cache, &dir_watcher, &git_watches, &git_dir);
             }
+            self.takeGitWatches(&dir_watcher, &git_watches);
 
             if (dir_watcher.fd >= 0) {
                 var fds = [3]c.struct_pollfd{
@@ -573,8 +651,10 @@ pub const Worker = struct {
         notify(self.wake_main);
     }
 
-    /// Scans the folder (or archive) and publishes the snapshot, moving the
-    /// Git watches to the repository it found.
+    /// Scans the folder (or archive) and publishes the snapshot at once. A
+    /// folder in a repository goes to the Git thread after it
+    /// (`worker_git.zig`); the window keeps its Git result on a rescan of the
+    /// same folder and gets a provisional one on entering it.
     fn publishScan(
         self: *Worker,
         cur_dir: []const u8,
@@ -584,35 +664,67 @@ pub const Worker = struct {
         cache: *ArchiveCache,
         dir_watcher: *platform.watch.Watcher,
         git_watches: *[4]platform.watch.Watch,
+        git_dir: *?[]u8,
     ) void {
         const snap = if (cur_archive_len > 0) self.scanArchive(cur_dir, cur_archive_len, cur_show_hidden, cur_req_id, cache) else self.scan(cur_dir, cur_show_hidden, cur_req_id);
         self.prepareCollation(snap) catch {
             snap.items = &.{};
-            snap.changed = &.{};
             snap.err_msg = tr("Could not sort folder names");
         };
-        // Register new watches before dropping old ones. Re-adding an
-        // existing path returns its descriptor and creates no events.
-        var next_watches: [4]platform.watch.Watch = @splat(platform.watch.none);
-        if (dir_watcher.fd >= 0) {
-            if (snap.repository) |repo| {
-                for (repo.watch_paths, 0..) |path, i| {
-                    next_watches[i] = dir_watcher.add(path, .{ .created = true, .deleted = true, .moved_from = true, .moved_to = true, .written = true }) orelse platform.watch.none;
-                }
-            }
-            for (git_watches.*) |watch| {
-                if (watch >= 0 and std.mem.indexOfScalar(platform.watch.Watch, &next_watches, watch) == null) dir_watcher.remove(watch);
-            }
+        const folder = cur_archive_len == 0 and !recent.isLocation(cur_dir);
+        const entering = git_dir.* == null or !std.mem.eql(u8, git_dir.*.?, cur_dir);
+        var scan_git = false;
+        if (!folder) {
+            // Archives and Recent have no Git; a fresh `none` clears the window's.
+            snap.git = GitResult.create(cur_req_id, cur_dir) catch null;
+        } else if (worker_git.initial(cur_dir, cur_req_id)) |first| {
+            scan_git = first.state == .loading;
+            if (!scan_git or entering) snap.git = first else first.destroy();
         }
-        git_watches.* = next_watches;
+        if (!scan_git) {
+            worker_git.cancel(self);
+            self.watchGit(dir_watcher, git_watches, &.{});
+        }
+        if (git_dir.*) |d| self.allocator.free(d);
+        git_dir.* = self.allocator.dupe(u8, cur_dir) catch null;
         _ = c.pthread_mutex_lock(&self.mutex);
         const old = self.pending_snapshot;
         self.pending_snapshot = snap;
         _ = c.pthread_mutex_unlock(&self.mutex);
         notify(self.wake_main);
         if (old) |o| o.destroy();
+        if (scan_git) worker_git.queue(self, cur_req_id, cur_dir, cur_show_hidden, snap.collation_name);
     }
 
+    /// Moves the Git watches to `paths`: a repository's metadata, or nothing.
+    /// New watches are added before old ones go; re-adding a path returns its
+    /// descriptor and creates no events.
+    fn watchGit(self: *Worker, dir_watcher: *platform.watch.Watcher, git_watches: *[4]platform.watch.Watch, paths: []const []const u8) void {
+        _ = self;
+        var next_watches: [4]platform.watch.Watch = @splat(platform.watch.none);
+        if (dir_watcher.fd >= 0) {
+            for (paths[0..@min(paths.len, next_watches.len)], 0..) |path, i| {
+                next_watches[i] = dir_watcher.add(path, .{ .created = true, .deleted = true, .moved_from = true, .moved_to = true, .written = true }) orelse platform.watch.none;
+            }
+            for (git_watches.*) |watch| {
+                if (watch >= 0 and std.mem.indexOfScalar(platform.watch.Watch, &next_watches, watch) == null) dir_watcher.remove(watch);
+            }
+        }
+        git_watches.* = next_watches;
+    }
+
+    /// Watches the Git thread asked for since the last pass.
+    fn takeGitWatches(self: *Worker, dir_watcher: *platform.watch.Watcher, git_watches: *[4]platform.watch.Watch) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        const request = self.git_watch_request;
+        self.git_watch_request = null;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+        const paths = request orelse return;
+        defer freePaths(self.allocator, paths);
+        self.watchGit(dir_watcher, git_watches, paths);
+    }
+
+    const worker_git = @import("worker_git.zig");
     const worker_scan = @import("worker_scan.zig");
     const ArchiveCache = worker_scan.ArchiveCache;
     const scanArchive = worker_scan.scanArchive;

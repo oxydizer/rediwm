@@ -262,7 +262,7 @@ pub fn itemAt(self: *App, x: f64, y: f64) ?usize {
 /// The repository the folder belongs to, whether or not Git View is on.
 pub fn foundRepository(self: *App) ?git.Repository {
     if (self.chooser != null) return null;
-    return if (self.snapshot) |snap| snap.repository else null;
+    return if (self.git_result) |g| g.repository else null;
 }
 
 /// The repository whose Git View is showing: Details mode with Git View
@@ -278,11 +278,12 @@ pub fn repository(self: *App) ?git.Repository {
 pub fn gitState(self: *App) enum { none, ordinary, repository, unavailable } {
     if (self.chooser != null or self.isRecent() or self.history.archive_len > 0 or
         self.history.torrent or self.transfer_browse_root != null or self.trashRelation() != .none) return .none;
-    const snap = self.snapshot orelse return .none;
-    if (!std.mem.eql(u8, snap.dir, self.history.current)) return .none;
-    return switch (snap.git) {
-        .none => if (snap.writable_local) .ordinary else .none,
-        .repository => if (snap.repository != null) .repository else .unavailable,
+    const g = self.git_result orelse return .none;
+    if (!std.mem.eql(u8, g.dir, self.history.current)) return .none;
+    return switch (g.state) {
+        .none => if (g.writable_local) .ordinary else .none,
+        // While the scan runs, the provisional repository holds the layout.
+        .loading, .repository => if (g.repository != null) .repository else .unavailable,
         .unavailable => .unavailable,
     };
 }

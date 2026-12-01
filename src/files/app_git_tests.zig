@@ -87,8 +87,13 @@ fn gitView(app: *App, snap: *worker_mod.Snapshot, folder: *const Folder, names: 
     app.environ = std.testing.environ;
     // A finished operation refreshes the listing through the window's worker.
     app.worker = try worker_mod.Worker.init(mem, io, std.process.Environ.empty, "/");
-    snap.* = .{ .arena = undefined, .request_id = 1, .dir = folder.path(), .items = &.{}, .repository = .{ .root = folder.path(), .directory = folder.path(), .branch = "main", .branches = &.{"main"} }, .git = .repository };
+    snap.* = .{ .arena = undefined, .request_id = 1, .dir = folder.path(), .items = &.{} };
     app.snapshot = snap;
+    // Owned by the App, which frees it.
+    const result = try worker_mod.GitResult.create(1, folder.path());
+    result.state = .repository;
+    result.repository = .{ .root = folder.path(), .directory = folder.path(), .branch = "main", .branches = &.{"main"} };
+    app.git_result = result;
     app.list_view = true;
     app.git_view = true;
     const arena = app.items_arena.allocator();
@@ -223,9 +228,13 @@ test "New Branch creates and switches; Initialize makes a repository" {
     defer plain.deinit();
     app.history.deinit();
     app.history = try @import("history.zig").History.init(mem, plain.path());
-    var ordinary: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 2, .dir = app.history.current, .items = &.{}, .git = .none, .writable_local = true };
+    var ordinary: worker_mod.Snapshot = .{ .arena = undefined, .request_id = 2, .dir = app.history.current, .items = &.{} };
     app.snapshot = &ordinary;
     defer app.snapshot = null;
+    if (app.git_result) |g| g.destroy();
+    var ordinary_git: worker_mod.GitResult = .{ .arena = undefined, .request_id = 2, .dir = app.history.current, .state = .none, .writable_local = true };
+    app.git_result = &ordinary_git;
+    defer app.git_result = null;
     try std.testing.expectEqual(.ordinary, app.gitState());
     app_git.initRepository(&app);
     try std.testing.expect(plain.exists(".git/HEAD"));

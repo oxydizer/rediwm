@@ -230,9 +230,24 @@ in any view and drives the Git sidebar card and New Branch in the New menu.
 The grid never shows Git. The card's rows (repository, then branches) share
 one rect for painting, light and hits (`gitRowRect`, `gitRowAt`). `detect`
 tells a folder outside any repository (`none`) from one inside a repository
-Files will not query (`unavailable`); only a `none` folder the listing found
-writable and on a local disk (`Snapshot.writable_local`) is offered
-"Initialize Git repository".
+Files will not query (`unavailable`); only a `none` folder found writable
+and on a local disk (`GitResult.writable_local`) is offered "Initialize Git
+repository".
+
+Git is scanned apart from the listing (`worker_git.zig`): the listing worker
+publishes a folder at once and hands its Git scan to a thread of the window's
+own, one job slot, latest wins. A scan asks between Git processes whether it
+is still wanted and has one time budget for all of them (`git.Limits`); one
+that is cancelled or runs out never reads as `none`. Results reach the window
+as a `GitResult` (`Worker.takeGit`), merged by name in `rebuildView`: badges
+from `Repository.status`, deleted files as rows unless the listing has the
+name, the flat changed list. Entering a folder in a repository publishes a
+provisional `loading` result with the listing (the root found by `.git`, no
+branches or changes), so the Git layout holds until the scan answers; a
+rescan of the same folder keeps the window's result until the next arrives.
+The thread only asks for watches (`git_watch_request`); the listing worker
+owns the watcher. Ordinary folders get their `none` with the listing and no
+Git process runs.
 
 Operations (`git_ops.zig`: init, create and switch branches, commit selected
 files) are `io_requests` `.git` requests run on service workers; `app_git.zig`

@@ -634,7 +634,7 @@ pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
             const sz = formatSize(sel_bytes, &size_buf);
             status_text = i18n.fmt(&status_buf, i18n.trn("{count} item selected  ·  {size}", "{count} items selected  ·  {size}", sel_count), .{ .count = sel_count, .size = sz }) catch tr("Selected items");
         } else {
-            const more = if (self.changedOnly() and self.snapshot != null and self.snapshot.?.changed_truncated) "+" else "";
+            const more = if (self.changedOnly() and self.git_result != null and self.git_result.?.changed_truncated) "+" else "";
             const count = self.items.items.len;
             status_text = i18n.fmt(&status_buf, i18n.trn("{count}{more} item", "{count}{more} items", if (more.len > 0) @max(2, count) else count), .{ .count = count, .more = more }) catch tr("Items");
         }
