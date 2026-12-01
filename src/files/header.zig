@@ -160,7 +160,7 @@ test "header controls do not overlap at narrow and wide widths" {
             const search = layoutRect(width, split, .search);
             try std.testing.expect(searchChevronHit(width, search.x + search.w - 1, search.y + 1));
             try std.testing.expect(!searchChevronHit(width, search.x + 1, search.y + 1));
-            try std.testing.expect(!searchChevronHit(width, search.x + search.w - chevron_w, search.y + 1));
+            try std.testing.expect(searchChevronHit(width, search.x + search.w - chevron_w, search.y + 1));
             try std.testing.expect(!searchChevronHit(width, search.x + search.w, search.y + 1));
         }
     }
