@@ -95,6 +95,7 @@ pub fn makeInputWithIdentity(
     const destination_start = source_path.len + 1;
     @memcpy(bytes[destination_start..][0..destination_path.len], destination_path);
     const trailer = bytes.len - trailer_size;
+    @memset(bytes[trailer..], 0);
     bytes[trailer] = 0;
     const mode = source_mode orelse 0;
     for (0..4) |index| {
