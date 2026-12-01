@@ -10,6 +10,8 @@ const io_resource_ledger = @import("io_resource_ledger.zig");
 const io_service = @import("io_service.zig");
 const io_runtime = @import("io_runtime.zig");
 const io_workers = @import("io_workers.zig");
+const ops = @import("ops.zig");
+const support = @import("io_coordinator_test_support.zig");
 const Coordinator = @import("io_coordinator.zig").Coordinator;
 const stalls = @import("io_coordinator_stalls.zig");
 const JobId = io_service.JobId;
@@ -590,6 +592,227 @@ test "successful staging cleanup releases ownership and forgets obligation" {
     );
     try std.testing.expectEqual(@as(usize, 0), coordinator.staging_cleanups.count());
     try std.testing.expectEqual(@as(usize, 0), runtime.resource_ledger.jobResourceCount(43));
+}
+
+test "staging cleanup retry is dispatched and releases its obligation" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+
+    const path = try support.join(allocator, temp, "staging");
+    defer allocator.free(path);
+    const child = try support.join(allocator, path, "payload");
+    defer allocator.free(child);
+    try support.makeDirectory(path);
+    try support.writeFile(child, "retry payload");
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var runtime = io_runtime.Runtime.init(allocator);
+    defer runtime.deinit();
+
+    var coordinator: Coordinator = .{
+        .allocator = allocator,
+        .service = &service,
+        .runtime = &runtime,
+    };
+    defer {
+        var iterator = coordinator.staging_cleanups.valueIterator();
+        while (iterator.next()) |entry| allocator.free(entry.path);
+        coordinator.staging_cleanups.deinit(allocator);
+        coordinator.task_backlog.deinit(allocator);
+        coordinator.prepare_backlog.deinit(allocator);
+        coordinator.staging_backlog.deinit(allocator);
+    }
+
+    var context: io_service_tasks.Context = .{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .on_discard_delete = discardDeleteResult,
+        .owner = &coordinator,
+    };
+    coordinator.tasks = try io_service_tasks.create(&context, .tasks);
+    defer coordinator.tasks.deinit();
+    coordinator.staging_tasks = try io_service_tasks.create(&context, .staging);
+    defer coordinator.staging_tasks.deinit();
+
+    const handle = try runtime.resource_ledger.register(
+        42,
+        .archive_staging,
+        .operation_worker,
+    );
+    try retainStagingCleanup(&coordinator, handle, path);
+    coordinator.staging_cleanups.getPtr(handle.id).?.in_flight = true;
+
+    // Model a completed worker failure, leaving the directory for the retry.
+    finishCleanupResult(&coordinator, handle, path, error.AccessDenied);
+    const retry_at = coordinator.staging_cleanups.get(handle.id).?.retry_at_ms;
+    try std.testing.expectEqual(
+        io_resource_ledger.Owner.coordinator,
+        runtime.resource_ledger.ownerOf(handle).?,
+    );
+    try std.testing.expect(!coordinator.staging_cleanups.get(handle.id).?.in_flight);
+
+    // A cleanup must not dispatch before its recorded deadline.
+    const early_deadline = pumpStagingCleanups(&coordinator, retry_at - 1);
+    try std.testing.expectEqual(retry_at, early_deadline.?);
+    try std.testing.expectEqual(
+        io_resource_ledger.Owner.coordinator,
+        runtime.resource_ledger.ownerOf(handle).?,
+    );
+
+    // Advancing to the deadline must dispatch the retained path.
+    try std.testing.expect(pumpStagingCleanups(&coordinator, retry_at) == null);
+    try std.testing.expectEqual(
+        io_resource_ledger.Owner.operation_worker,
+        runtime.resource_ledger.ownerOf(handle).?,
+    );
+    try std.testing.expect(coordinator.staging_cleanups.get(handle.id).?.in_flight);
+
+    for (0..2000) |_| {
+        pumpTasks(&coordinator);
+        if (!coordinator.staging_cleanups.contains(handle.id)) break;
+        _ = std.posix.system.poll(&.{}, 0, 1);
+    } else return error.StagingCleanupRetryTimedOut;
+
+    try std.testing.expect(!support.pathExists(path));
+    try std.testing.expectEqual(@as(?io_resource_ledger.Owner, null), runtime.resource_ledger.ownerOf(handle));
+    try std.testing.expectEqual(@as(usize, 0), runtime.resource_ledger.jobResourceCount(42));
+}
+
+test "staging cleanup backlog preserves ownership while the worker pool is full" {
+    const allocator = std.testing.allocator;
+    const Gate = struct {
+        allocator: std.mem.Allocator,
+        coordinator: *Coordinator,
+        started: std.atomic.Value(bool) = .init(false),
+        released: std.atomic.Value(bool) = .init(false),
+
+        fn execute(raw: ?*anyopaque, task: io_service_tasks.Task) io_service_tasks.Result {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            const deletion = task.delete_tree;
+            self.started.store(true, .release);
+            while (!self.released.load(.acquire)) {
+                _ = std.posix.system.poll(&.{}, 0, 1);
+            }
+            var failure: ?anyerror = null;
+            ops.deleteRecursive(self.allocator, deletion.path) catch |err| {
+                failure = err;
+            };
+            return .{ .deleted = .{
+                .handle = deletion.handle,
+                .path = deletion.path,
+                .failed = failure,
+            } };
+        }
+
+        fn discard(raw: ?*anyopaque, result: io_service_tasks.Result) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            if (result == .deleted) {
+                const deletion = result.deleted;
+                finishCleanupResult(
+                    self.coordinator,
+                    deletion.handle,
+                    deletion.path,
+                    deletion.failed,
+                );
+            }
+            var owned = result;
+            owned.deinit(self.allocator);
+        }
+    };
+
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+    const first_path = try support.join(allocator, temp, "first");
+    defer allocator.free(first_path);
+    const second_path = try support.join(allocator, temp, "second");
+    defer allocator.free(second_path);
+    try support.makeDirectory(first_path);
+    try support.makeDirectory(second_path);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var runtime = io_runtime.Runtime.init(allocator);
+    defer runtime.deinit();
+
+    var coordinator: Coordinator = .{
+        .allocator = allocator,
+        .service = &service,
+        .runtime = &runtime,
+    };
+    defer {
+        var iterator = coordinator.staging_cleanups.valueIterator();
+        while (iterator.next()) |entry| allocator.free(entry.path);
+        coordinator.staging_cleanups.deinit(allocator);
+        coordinator.task_backlog.deinit(allocator);
+        coordinator.prepare_backlog.deinit(allocator);
+        coordinator.staging_backlog.deinit(allocator);
+    }
+
+    var task_context: io_service_tasks.Context = .{
+        .allocator = allocator,
+        .io = std.testing.io,
+        .on_discard_delete = discardDeleteResult,
+        .owner = &coordinator,
+    };
+    coordinator.tasks = try io_service_tasks.create(&task_context, .tasks);
+    defer coordinator.tasks.deinit();
+
+    var gate: Gate = .{
+        .allocator = allocator,
+        .coordinator = &coordinator,
+    };
+    coordinator.staging_tasks = try io_service_tasks.Pool.initElastic(
+        allocator,
+        1,
+        1,
+        1,
+        @ptrCast(&gate),
+        Gate.execute,
+        Gate.discard,
+    );
+    defer coordinator.staging_tasks.deinit();
+    defer gate.released.store(true, .release);
+
+    const first = try runtime.resource_ledger.register(51, .archive_staging, .coordinator);
+    const second = try runtime.resource_ledger.register(52, .archive_staging, .coordinator);
+    try retainStagingCleanup(&coordinator, first, first_path);
+    try retainStagingCleanup(&coordinator, second, second_path);
+
+    try scheduleStagingCleanup(&coordinator, first, .coordinator);
+    for (0..2000) |_| {
+        if (gate.started.load(.acquire)) break;
+        _ = std.posix.system.poll(&.{}, 0, 1);
+    } else return error.StagingWorkerDidNotStart;
+
+    // The only worker and its single outstanding slot are occupied.
+    // The second obligation stays queued with its path and lease intact.
+    try scheduleStagingCleanup(&coordinator, second, .coordinator);
+    try std.testing.expectEqual(@as(usize, 1), coordinator.staging_backlog.items.len);
+    try std.testing.expect(coordinator.staging_cleanups.get(second.id).?.in_flight);
+    try std.testing.expectEqual(
+        io_resource_ledger.Owner.operation_worker,
+        runtime.resource_ledger.ownerOf(second).?,
+    );
+
+    gate.released.store(true, .release);
+    for (0..2000) |_| {
+        pumpTasks(&coordinator);
+        if (coordinator.staging_cleanups.count() == 0) break;
+        _ = std.posix.system.poll(&.{}, 0, 1);
+    } else return error.StagingBacklogDidNotDrain;
+
+    try std.testing.expect(!support.pathExists(first_path));
+    try std.testing.expect(!support.pathExists(second_path));
+    try std.testing.expectEqual(@as(?io_resource_ledger.Owner, null), runtime.resource_ledger.ownerOf(first));
+    try std.testing.expectEqual(@as(?io_resource_ledger.Owner, null), runtime.resource_ledger.ownerOf(second));
 }
 
 fn discardBacklog(self: *Coordinator, backlog: *std.ArrayList(io_service_tasks.Task)) void {
