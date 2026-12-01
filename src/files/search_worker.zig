@@ -314,7 +314,7 @@ test "search worker returns a bounded directory batch and continuation" {
     try std.testing.expect(result.cursor != null);
 
     // The cursor and lease move to the next task without reopening the root.
-    var continuation = result.takeContinuation().?;
+    var continuation = (try result.takeContinuation()) orelse return error.MissingContinuation;
     defer continuation.deinit(allocator);
     try std.testing.expect(continuation.cursor != null);
     try std.testing.expectEqual(lease.generation, continuation.lease.generation);
