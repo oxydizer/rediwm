@@ -78,8 +78,8 @@ fn retireTooltipBuffer(self: *Client, buffer: *Buffer) void {
     }
 }
 
-fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !void {
-    const surface = self.tooltip_surface orelse return;
+fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
+    const surface = self.tooltip_surface orelse return false;
     // Reap buffers whose wl_buffer.release arrived since the previous frame.
     var i: usize = 0;
     while (i < self.tooltip_retired.items.len) {
@@ -94,6 +94,7 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !void {
 
     const rect = self.app.filename_tip_rect;
     if (rect == null) {
+        const changed = self.tooltip_visible;
         if (self.tooltip_visible) {
             if (self.tooltip_effect) |effect| effect.setBlurRegion(null);
             surface.attach(null, 0, 0);
@@ -104,7 +105,7 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !void {
             self.tooltip_buffer = null;
             retireTooltipBuffer(self, buffer);
         }
-        return;
+        return changed;
     }
 
     const bounds = rect.?;
@@ -157,6 +158,7 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !void {
     surface.commit();
     image.busy = true;
     self.tooltip_visible = true;
+    return true;
 }
 
 
@@ -268,7 +270,7 @@ pub fn render(self: *Client) !void {
     c.cairo_restore(cr);
     // Publish the tooltip as its own synchronized subsurface so the compositor
     // can blur the file listing behind it, not the desktop behind the window.
-    try syncFilenameTooltip(self, tbh);
+    const tooltip_parent_commit = try syncFilenameTooltip(self, tbh);
 
     c.cairo_surface_flush(buffer.image);
 
@@ -392,6 +394,10 @@ pub fn render(self: *Client) !void {
     } else if (self.ack_uncommitted) {
         // Keep the attached buffer; the commit only applies the ack.
         self.xdg_surface.setWindowGeometry(0, 0, w, h);
+        self.surface.commit();
+    } else if (tooltip_parent_commit) {
+        // Synchronized subsurface state (including blur regions) latches only
+        // when the parent commits, even if its own pixels did not change.
         self.surface.commit();
     }
     // Committed or not, the buffer now holds exactly the published image.
