@@ -108,6 +108,8 @@ pub const Worker = struct {
     application_busy: bool = false,
     application_notice: ?appimage.Notice = null,
     history_notice: ?HistoryNotice = null,
+    /// Whether the shared Recent history contains any entries.
+    recent_entries_available: std.atomic.Value(bool) = .init(true),
     /// Signalled after each request so the worker sleeps between them
     /// instead of polling on an 80 ms clock.
     wake: c_int = -1,
@@ -269,6 +271,20 @@ pub const Worker = struct {
         return notice;
     }
 
+    pub fn recentEntriesAvailable(self: *Worker) bool {
+        return self.recent_entries_available.load(.acquire);
+    }
+
+    fn refreshRecentAvailability(self: *Worker) void {
+        const entries = recent.read(self.allocator, self.io, self.environ) catch return;
+        defer {
+            for (entries) |entry| self.allocator.free(entry.path);
+            self.allocator.free(entries);
+        }
+        self.recent_entries_available.store(entries.len != 0, .release);
+        notify(self.wake_main);
+    }
+
     fn finishHistory(self: *Worker, action: HistoryAction, failed: bool) void {
         _ = c.pthread_mutex_lock(&self.mutex);
         mergeHistoryNotice(&self.history_notice, .{
@@ -375,6 +391,7 @@ pub const Worker = struct {
     }
 
     fn run(self: *Worker) void {
+        self.refreshRecentAvailability();
         var settings: @import("app_kit").settings.Settings = @import("app_kit").settings.Settings.init(self.allocator, self.environ) catch .{};
         defer settings.deinit(self.allocator);
         // Without file watching the watchers keep fd -1 and the loop polls.
@@ -524,6 +541,9 @@ pub const Worker = struct {
                 .forget => |p| recent.forgetPath(self.allocator, self.io, self.environ, p),
                 .clear => recent.clear(self.allocator, self.io, self.environ),
             };
+            if (result) |_| {
+                self.refreshRecentAvailability();
+            } else |_| {}
             if (action != .record) {
                 self.finishHistory(action, if (result) |_| false else |_| true);
             }

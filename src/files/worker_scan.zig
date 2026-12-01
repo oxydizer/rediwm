@@ -105,6 +105,7 @@ pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64)
             snap.err_msg = tr("Could not read recent files");
             return snap;
         };
+        self.recent_entries_available.store(entries.len != 0, .release);
         var list: std.ArrayList(Item) = .empty;
         var owners: std.AutoHashMapUnmanaged(c.uid_t, []const u8) = .empty;
         var associations: @import("associations.zig").Resolver = .{ .allocator = mem };
