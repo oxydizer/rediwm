@@ -187,7 +187,6 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
                 self.primary.bind(registry, g.name, g.version);
             } else if (std.mem.eql(u8, iface, "ext_background_effect_manager_v1")) {
                 self.background_effect_manager = registry.bind(g.name, ext.BackgroundEffectManagerV1, 1) catch null;
-                if (self.background_effect_manager) |manager| manager.setListener(*Client, backgroundEffectManagerEvent, self);
             } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
                 self.activation = registry.bind(g.name, xdg.ActivationV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
