@@ -8,9 +8,23 @@ const io_transfer_plan = @import("io_transfer_plan.zig");
 const io_service_tasks = @import("io_service_tasks.zig");
 const io_resource_ledger = @import("io_resource_ledger.zig");
 const io_service = @import("io_service.zig");
+const io_runtime = @import("io_runtime.zig");
+const io_workers = @import("io_workers.zig");
 const Coordinator = @import("io_coordinator.zig").Coordinator;
 const stalls = @import("io_coordinator_stalls.zig");
 const JobId = io_service.JobId;
+
+const cleanup_retry_initial_ms: i64 = 1_000;
+const cleanup_retry_max_ms: i64 = 30_000;
+
+fn stagingCleanupRetryDelayMs(attempts: u8) i64 {
+    var delay = cleanup_retry_initial_ms;
+    var attempt: u8 = 1;
+    while (attempt < attempts and delay < cleanup_retry_max_ms) : (attempt += 1) {
+        delay = @min(delay * 2, cleanup_retry_max_ms);
+    }
+    return delay;
+}
 
 /// Retains a staging cleanup obligation independently of its worker task.
 /// The caller keeps ownership of `path`; the coordinator stores a copy.
@@ -42,6 +56,77 @@ pub fn forgetStagingCleanup(
         return false;
     self.allocator.free(removed.value.path);
     return true;
+}
+
+/// Transfers a retained staging cleanup to a worker.
+/// The task owns a separate path copy; the coordinator retains its record.
+/// Failed admission leaves both the record and ledger ownership unchanged.
+pub fn scheduleStagingCleanup(
+    self: *Coordinator,
+    handle: io_resource_ledger.Handle,
+    expected_owner: io_resource_ledger.Owner,
+) !void {
+    const record = self.staging_cleanups.getPtr(handle.id) orelse
+        return error.UnknownStagingCleanup;
+    if (record.in_flight) return error.StagingCleanupAlreadyInFlight;
+
+    const task_path = try self.allocator.dupe(u8, record.path);
+    errdefer self.allocator.free(task_path);
+
+    const task_index = self.staging_backlog.items.len;
+    try self.staging_backlog.append(self.allocator, .{
+        .delete_tree = .{
+            .handle = handle,
+            .path = task_path,
+        },
+    });
+    errdefer {
+        const removed = self.staging_backlog.orderedRemove(task_index);
+        std.debug.assert(removed == .delete_tree);
+    }
+
+    try self.runtime.resource_ledger.transfer(
+        handle,
+        expected_owner,
+        .operation_worker,
+    );
+
+    record.in_flight = true;
+    record.retry_at_ms = 0;
+    submitBacklogs(self);
+}
+
+/// Schedules every due cleanup and returns the next retry deadline.
+/// Admission failures remain coordinator-owned and are retried after a
+/// short delay rather than spinning on allocation or queue pressure.
+pub fn pumpStagingCleanups(self: *Coordinator, now_ms: i64) ?i64 {
+    var next_deadline: ?i64 = null;
+    var iterator = self.staging_cleanups.iterator();
+
+    while (iterator.next()) |entry| {
+        const record = entry.value_ptr;
+        if (record.in_flight) continue;
+
+        if (record.retry_at_ms > now_ms) {
+            next_deadline = if (next_deadline) |current|
+                @min(current, record.retry_at_ms)
+            else
+                record.retry_at_ms;
+            continue;
+        }
+
+        const handle = record.handle;
+        self.scheduleStagingCleanup(handle, .coordinator) catch |err| {
+            record.last_error = err;
+            record.retry_at_ms = now_ms + cleanup_retry_initial_ms;
+            next_deadline = if (next_deadline) |current|
+                @min(current, record.retry_at_ms)
+            else
+                record.retry_at_ms;
+        };
+    }
+
+    return next_deadline;
 }
 
 const Lane = struct { pool: *io_service_tasks.Pool, backlog: *std.ArrayList(io_service_tasks.Task) };
@@ -305,6 +390,21 @@ pub fn finishCleanupResult(
 ) void {
     const ledger = &self.runtime.resource_ledger;
 
+    // Window-owned staging uses ordinary disposal, not the archive retry
+    // scheduler. Preserve its original worker-release lifecycle.
+    const record = self.staging_cleanups.getPtr(handle.id) orelse {
+        self.finishCleanup(handle);
+        return;
+    };
+
+    if (!std.mem.eql(u8, record.path, path)) {
+        std.log.err(
+            "Files cleanup path mismatch for resource {d}",
+            .{handle.id},
+        );
+        return;
+    }
+
     if (failure) |err| {
         ledger.transfer(
             handle,
@@ -318,22 +418,11 @@ pub fn finishCleanupResult(
             return;
         };
 
-        if (!self.staging_cleanups.contains(handle.id)) {
-            self.retainStagingCleanup(handle, path) catch |retain_err| {
-                std.log.err(
-                    "Files could not retain cleanup path for resource {d}: {s}",
-                    .{ handle.id, @errorName(retain_err) },
-                );
-                return;
-            };
-        }
-
-        if (self.staging_cleanups.getPtr(handle.id)) |record| {
-            record.attempts +|= 1;
-            record.last_error = err;
-            record.in_flight = false;
-            record.retry_at_ms = 0;
-        }
+        record.attempts +|= 1;
+        record.last_error = err;
+        record.in_flight = false;
+        record.retry_at_ms = io_workers.monotonicMs() +
+            stagingCleanupRetryDelayMs(record.attempts);
         return;
     }
 
@@ -342,6 +431,22 @@ pub fn finishCleanupResult(
             "Files cleanup release of resource {d} failed: {s}",
             .{ handle.id, @errorName(err) },
         );
+        ledger.transfer(
+            handle,
+            .operation_worker,
+            .coordinator,
+        ) catch |transfer_err| {
+            std.log.err(
+                "Files cleanup ownership recovery for resource {d} failed: {s}",
+                .{ handle.id, @errorName(transfer_err) },
+            );
+            return;
+        };
+        record.attempts +|= 1;
+        record.last_error = err;
+        record.in_flight = false;
+        record.retry_at_ms = io_workers.monotonicMs() +
+            stagingCleanupRetryDelayMs(record.attempts);
         return;
     };
     _ = self.forgetStagingCleanup(handle);
@@ -396,6 +501,95 @@ test "coordinator retains and releases staging cleanup records" {
     try std.testing.expect(forgetStagingCleanup(&coordinator, handle));
     try std.testing.expect(!forgetStagingCleanup(&coordinator, handle));
     try std.testing.expectEqual(@as(usize, 0), coordinator.staging_cleanups.count());
+}
+
+test "staging cleanup retry delay grows exponentially and caps" {
+    try std.testing.expectEqual(@as(i64, 1_000), stagingCleanupRetryDelayMs(1));
+    try std.testing.expectEqual(@as(i64, 2_000), stagingCleanupRetryDelayMs(2));
+    try std.testing.expectEqual(@as(i64, 4_000), stagingCleanupRetryDelayMs(3));
+    try std.testing.expectEqual(@as(i64, 8_000), stagingCleanupRetryDelayMs(4));
+    try std.testing.expectEqual(@as(i64, 16_000), stagingCleanupRetryDelayMs(5));
+    try std.testing.expectEqual(@as(i64, 30_000), stagingCleanupRetryDelayMs(6));
+    try std.testing.expectEqual(@as(i64, 30_000), stagingCleanupRetryDelayMs(255));
+}
+
+test "failed staging cleanup returns ownership and schedules retry" {
+    const allocator = std.testing.allocator;
+    var runtime = io_runtime.Runtime.init(allocator);
+    defer runtime.deinit();
+
+    var coordinator: Coordinator = .{
+        .allocator = allocator,
+        .service = undefined,
+        .runtime = &runtime,
+    };
+    defer {
+        var iterator = coordinator.staging_cleanups.valueIterator();
+        while (iterator.next()) |entry| allocator.free(entry.path);
+        coordinator.staging_cleanups.deinit(allocator);
+    }
+
+    const handle = try runtime.resource_ledger.register(
+        42,
+        .archive_staging,
+        .operation_worker,
+    );
+    const path = "/tmp/rediwm-failed-staging-cleanup";
+    try retainStagingCleanup(&coordinator, handle, path);
+    coordinator.staging_cleanups.getPtr(handle.id).?.in_flight = true;
+
+    const before = io_workers.monotonicMs();
+    finishCleanupResult(&coordinator, handle, path, error.AccessDenied);
+
+    const record = coordinator.staging_cleanups.get(handle.id) orelse
+        return error.MissingCleanupRecord;
+    try std.testing.expectEqual(
+        io_resource_ledger.Owner.coordinator,
+        runtime.resource_ledger.ownerOf(handle).?,
+    );
+    try std.testing.expectEqual(@as(u8, 1), record.attempts);
+    try std.testing.expectEqual(error.AccessDenied, record.last_error.?);
+    try std.testing.expect(!record.in_flight);
+    try std.testing.expect(record.retry_at_ms >= before + cleanup_retry_initial_ms);
+    try std.testing.expectEqual(@as(usize, 1), runtime.resource_ledger.jobResourceCount(42));
+
+    try runtime.resource_ledger.release(handle, .coordinator);
+    try std.testing.expect(forgetStagingCleanup(&coordinator, handle));
+}
+
+test "successful staging cleanup releases ownership and forgets obligation" {
+    const allocator = std.testing.allocator;
+    var runtime = io_runtime.Runtime.init(allocator);
+    defer runtime.deinit();
+
+    var coordinator: Coordinator = .{
+        .allocator = allocator,
+        .service = undefined,
+        .runtime = &runtime,
+    };
+    defer {
+        var iterator = coordinator.staging_cleanups.valueIterator();
+        while (iterator.next()) |entry| allocator.free(entry.path);
+        coordinator.staging_cleanups.deinit(allocator);
+    }
+
+    const handle = try runtime.resource_ledger.register(
+        43,
+        .archive_staging,
+        .operation_worker,
+    );
+    const path = "/tmp/rediwm-successful-staging-cleanup";
+    try retainStagingCleanup(&coordinator, handle, path);
+    coordinator.staging_cleanups.getPtr(handle.id).?.in_flight = true;
+
+    finishCleanupResult(&coordinator, handle, path, null);
+
+    try std.testing.expectEqual(
+        @as(?io_resource_ledger.Owner, null),
+        runtime.resource_ledger.ownerOf(handle),
+    );
+    try std.testing.expectEqual(@as(usize, 0), coordinator.staging_cleanups.count());
+    try std.testing.expectEqual(@as(usize, 0), runtime.resource_ledger.jobResourceCount(43));
 }
 
 fn discardBacklog(self: *Coordinator, backlog: *std.ArrayList(io_service_tasks.Task)) void {

@@ -264,6 +264,8 @@ pub const Coordinator = struct {
 
             self.sweepClosedWindows();
             self.pumpTasks();
+            const staging_cleanup_deadline =
+                self.pumpStagingCleanups(monotonicMs());
             self.pumpDeletions();
             self.pumpExecutors();
             // Archive steps can give the executors work: dispatch it now.
@@ -279,6 +281,8 @@ pub const Coordinator = struct {
 
             const now = monotonicMs();
             var deadline = self.publishRecords(now);
+            if (staging_cleanup_deadline) |at|
+                deadline = earliest(deadline, at);
             if (self.publishDeletions(now)) |at| deadline = earliest(deadline, at);
             if (self.publishViews(now)) |at| deadline = earliest(deadline, at);
             if (self.watchStalls(now)) |at| deadline = earliest(deadline, at);
@@ -511,7 +515,9 @@ pub const Coordinator = struct {
     pub const submitStagingCleanup = coordinator_tasks.submitStagingCleanup;
     pub const retainStagingCleanup = coordinator_tasks.retainStagingCleanup;
     pub const forgetStagingCleanup = coordinator_tasks.forgetStagingCleanup;
+    pub const scheduleStagingCleanup = coordinator_tasks.scheduleStagingCleanup;
     pub const pumpTasks = coordinator_tasks.pumpTasks;
+    pub const pumpStagingCleanups = coordinator_tasks.pumpStagingCleanups;
     pub const finishCleanup = coordinator_tasks.finishCleanup;
     pub const finishCleanupResult = coordinator_tasks.finishCleanupResult;
     const discardDeleteResult = coordinator_tasks.discardDeleteResult;

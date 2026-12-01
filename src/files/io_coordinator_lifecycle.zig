@@ -75,6 +75,7 @@ pub fn isIdle(self: *Coordinator) bool {
         self.preparing.count() == 0 and
         self.deletions.count() == 0 and
         self.archives.count() == 0 and
+        self.staging_cleanups.count() == 0 and
         self.task_backlog.items.len == 0 and
         self.prepare_backlog.items.len == 0 and
         self.tasks.isIdle() and
