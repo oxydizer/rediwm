@@ -220,8 +220,9 @@ composition silently stops after a window switch.
 
 ## Git
 
-Off unless built with `-Dgit-integration=true` (`install_paths.git_integration`;
-`git.detect` returns `none` without it, and the toolbar has no split button).
+On by default; `-Dgit-integration=false` builds Files without it
+(`install_paths.git_integration`: `git.detect` returns `none`, and the toolbar
+has no split button).
 Git View is a Details mode, chosen from the View menu on the Details split
 button's chevron (`header.chevronHit`, `MenuKind.details`): `repository()` is
 the repository only in list view with `git_view` on; `foundRepository()` is it
