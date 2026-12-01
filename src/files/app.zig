@@ -299,6 +299,12 @@ pub const App = struct {
     /// A highlight was still in flight at the last `stepHover`: the loop keeps
     /// its frame clock only for that.
     hover_active: bool = false,
+    /// A truncated filename tooltip appears only after a stable hover.
+    filename_tip_index: ?usize = null,
+    filename_tip_deadline_ms: ?i64 = null,
+    filename_tip_visible: bool = false,
+    /// Surface-local blur bounds, refreshed by renderFilenameTip.
+    filename_tip_rect: ?header.Rect = null,
     sort_feedback: SelectionFade = .{},
     drag_origin: ?struct { x: f64, y: f64 } = null,
     drag_ready: bool = false,
