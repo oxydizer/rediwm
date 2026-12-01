@@ -200,6 +200,13 @@ composition silently stops after a window switch.
   Open With, `mimeapps.list`, launching), so `xdg-open`, browsers and portals
   agree with Files. Only the content type is ours; GIO calls take it as a
   C string through `TypeZ`.
+* **Bundled apps first.** Enter opens text (`editor/formats.opensByDefault`)
+  in the bundled editor and plays audio in the bundled player unless the
+  user's own `mimeapps.list` names another app for the type
+  (`hasExplicitDefault`: GIO's default alone is whatever was installed first,
+  not a choice). PDFs use the bundled viewer unless GIO's default is another
+  app (`hasAlternativeDefault`). A failed launch reports GLib's reason
+  (`associations.Why`) in the status bar and the log.
 
 * **AppImages:** `appimage.zig` reads type-2 metadata through bounded,
   timed `unsquashfs` calls on the directory worker; never run AppRun or the

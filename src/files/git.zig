@@ -234,9 +234,20 @@ fn commandWithin(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map
         mem.free(result.stdout);
         // Git refuses a repository owned by someone else (`safe.directory`).
         if (std.mem.indexOf(u8, result.stderr, "dubious ownership") != null) return error.DubiousOwnership;
+        log.info("git {s} failed in {s}: {s}", .{ args[0], dir, firstLine(result.stderr) });
         return error.GitUnavailable;
     }
     return result.stdout;
+}
+
+/// Git's first non-hint line of complaint, for the log.
+fn firstLine(stderr: []const u8) []const u8 {
+    var lines = std.mem.splitScalar(u8, stderr, '\n');
+    while (lines.next()) |l| {
+        const text = std.mem.trim(u8, l, " \t\r");
+        if (text.len > 0 and !std.mem.startsWith(u8, text, "hint:")) return text;
+    }
+    return "(no message)";
 }
 
 fn line(bytes: []const u8) []const u8 {
