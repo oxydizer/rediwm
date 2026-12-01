@@ -70,6 +70,28 @@ fn frameDone(callback: *wl.Callback, _: wl.Callback.Event, self: *Client) void {
     self.frame_callback = null;
 }
 
+fn syncBackgroundEffect(self: *Client, titlebar_height: i32) void {
+    const effect = self.background_effect orelse return;
+    const next: ?Client.BlurRect = if (self.app.filename_tip_rect) |rect| .{
+        .x = @intFromFloat(@floor(rect.x)),
+        .y = @as(i32, @intFromFloat(@floor(rect.y))) + titlebar_height,
+        .w = @intFromFloat(@ceil(rect.w)),
+        .h = @intFromFloat(@ceil(rect.h)),
+    } else null;
+    if (self.background_effect_rect_known and std.meta.eql(next, self.background_effect_rect)) return;
+
+    if (next) |bounds| {
+        const region = self.compositor.?.createRegion() catch return;
+        defer region.destroy();
+        region.add(bounds.x, bounds.y, bounds.w, bounds.h);
+        effect.setBlurRegion(region);
+    } else {
+        effect.setBlurRegion(null);
+    }
+    self.background_effect_rect = next;
+    self.background_effect_rect_known = true;
+}
+
 pub fn render(self: *Client) !void {
     _ = self.app.validatedMenuCount();
     if (!self.configured or !self.app.dirty or self.outstanding >= 2) return;
@@ -176,6 +198,8 @@ pub fn render(self: *Client) !void {
     // comparisons and the existing Wayland damage/commit behavior.
     self.app.render(cr);
     c.cairo_restore(cr);
+    // The blur region is double-buffered with the tooltip pixels below.
+    syncBackgroundEffect(self, tbh);
 
     c.cairo_surface_flush(buffer.image);
 
