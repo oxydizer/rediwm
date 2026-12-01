@@ -246,7 +246,9 @@ panel painting. The key rules:
   only in a private directory, umask 0177. Sandboxed callers need an explicit
   `[[sandbox_allow]]` `ipc` allowance, fail closed and are re-checked on
   reload; a connector that has exited or whose pid is not visible is refused
-  (a child may hold its socket). `scroll` is natural by default (negative dy pages down).
+  (a child may hold its socket). `scroll` sends its `dy` as the Wayland axis
+  value, uninverted: positive scrolls down (`handlers_input.zig`); only real
+  libinput devices follow natural scrolling.
 * **Security context** (`global_filter.zig`) hides privileged globals from
   `wp_security_context_v1` clients (guess-binds are protocol errors) unless
   `[[sandbox_allow]]` grants the group; nested contexts are fatal.
