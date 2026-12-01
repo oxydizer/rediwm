@@ -13,7 +13,7 @@ const Allocator = std.mem.Allocator;
 const log = std.log.scoped(.git);
 
 /// Prepended to every Git command Files runs.
-const safe_options = [_][]const u8{ "git", "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null" };
+pub const safe_options = [_][]const u8{ "git", "--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null" };
 
 pub const Status = enum {
     clean,
@@ -46,7 +46,13 @@ pub const LineCounts = struct {
         return .{ .added = left.added +| right.added, .removed = left.removed +| right.removed };
     }
 };
-pub const Change = struct { path: []const u8, status: Status, lines: ?LineCounts = null };
+pub const Change = struct {
+    path: []const u8,
+    status: Status,
+    lines: ?LineCounts = null,
+    /// A rename's old path: committing the rename takes both.
+    orig: ?[]const u8 = null,
+};
 pub const Repository = struct {
     root: []const u8 = "",
     directory: []const u8 = "",
@@ -183,7 +189,7 @@ fn line(bytes: []const u8) []const u8 {
 /// It never reaches a remote, not even for objects a partial clone lacks
 /// (a repository's own config could name the command that fetches them),
 /// and never prompts.
-fn cleanEnv(mem: Allocator, environ: std.process.Environ) !std.process.Environ.Map {
+pub fn cleanEnv(mem: Allocator, environ: std.process.Environ) !std.process.Environ.Map {
     var env = try environ.createMap(mem);
     errdefer env.deinit();
     var i: usize = 0;
@@ -218,7 +224,7 @@ fn runsProgram(key: []const u8) bool {
 /// configuration (.git/config, worktree config, and what they include) names
 /// a program. The user's and the system's configuration are trusted. Fails
 /// closed when Git cannot list the configuration.
-fn trustedRepository(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8) bool {
+pub fn trustedRepository(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8) bool {
     const listing = command(mem, io, env, dir, &.{ "config", "--list", "--show-scope", "--name-only", "-z" }) catch return false;
     defer mem.free(listing);
     // NUL-separated scope/key pairs.
@@ -375,7 +381,7 @@ fn scan(mem: Allocator, io: std.Io, environ: std.process.Environ, dir: []const u
 /// Whether `directory` (canonical) or a folder above it holds a `.git`.
 /// Avoids spawning Git for ordinary folders. This also recognizes worktree
 /// and submodule .git files; Git itself resolves their metadata location.
-fn insideRepository(mem: Allocator, directory: []const u8) !bool {
+pub fn insideRepository(mem: Allocator, directory: []const u8) !bool {
     var ancestor: []const u8 = directory;
     while (true) {
         const marker = try std.fmt.allocPrintSentinel(mem, "{s}/.git", .{ancestor}, 0);
@@ -412,8 +418,8 @@ pub fn parse(mem: Allocator, bytes: []const u8) !Repository {
             }
             const xy = record[2..4];
             const status: Status = if (record[0] == 'u') .conflict else if (std.mem.indexOfScalar(u8, xy, 'D') != null) .deleted else if (std.mem.indexOfScalar(u8, xy, 'R') != null) .renamed else if (std.mem.indexOfScalar(u8, xy, 'A') != null or std.mem.indexOfScalar(u8, xy, 'C') != null) .added else .modified;
-            try changes.append(mem, .{ .path = record[offset..], .status = status });
-            if (record[0] == '2') _ = records.next();
+            const orig = if (record[0] == '2') records.next() else null;
+            try changes.append(mem, .{ .path = record[offset..], .status = status, .orig = orig });
         }
     }
     repo.changes = try changes.toOwnedSlice(mem);
