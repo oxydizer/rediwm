@@ -70,33 +70,95 @@ fn frameDone(callback: *wl.Callback, _: wl.Callback.Event, self: *Client) void {
     self.frame_callback = null;
 }
 
-fn syncBackgroundEffect(self: *Client, titlebar_height: i32) void {
-    const effect = self.background_effect orelse return;
-    const next: ?Client.BlurRect = if (self.app.filename_tip_rect) |rect| .{
-        .x = @intFromFloat(@floor(rect.x)),
-        .y = @as(i32, @intFromFloat(@floor(rect.y))) + titlebar_height,
-        .w = @intFromFloat(@ceil(rect.w)),
-        .h = @intFromFloat(@ceil(rect.h)),
-    } else null;
-    if (self.background_effect_rect_known and std.meta.eql(next, self.background_effect_rect)) return;
-
-    if (next) |bounds| {
-        const region = self.compositor.?.createRegion() catch return;
-        defer region.destroy();
-        // Match the tooltip's six-pixel rounded corners with a compact
-        // stepped wl_region rather than blurring transparent corner pixels.
-        region.add(bounds.x + 4, bounds.y, bounds.w - 8, 2);
-        region.add(bounds.x + 2, bounds.y + 2, bounds.w - 4, 2);
-        region.add(bounds.x, bounds.y + 4, bounds.w, bounds.h - 8);
-        region.add(bounds.x + 2, bounds.y + bounds.h - 2, bounds.w - 4, 2);
-        region.add(bounds.x + 4, bounds.y + bounds.h - 4, bounds.w - 8, 2);
-        effect.setBlurRegion(region);
+fn retireTooltipBuffer(self: *Client, buffer: *Buffer) void {
+    if (buffer.busy) {
+        self.tooltip_retired.append(a, buffer) catch return;
     } else {
-        effect.setBlurRegion(null);
+        buffer.destroy();
     }
-    self.background_effect_rect = next;
-    self.background_effect_rect_known = true;
 }
+
+fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !void {
+    const surface = self.tooltip_surface orelse return;
+    // Reap buffers whose wl_buffer.release arrived since the previous frame.
+    var i: usize = 0;
+    while (i < self.tooltip_retired.items.len) {
+        const buffer = self.tooltip_retired.items[i];
+        if (buffer.busy) {
+            i += 1;
+        } else {
+            _ = self.tooltip_retired.swapRemove(i);
+            buffer.destroy();
+        }
+    }
+
+    const rect = self.app.filename_tip_rect;
+    if (rect == null) {
+        if (self.tooltip_visible) {
+            if (self.tooltip_effect) |effect| effect.setBlurRegion(null);
+            surface.attach(null, 0, 0);
+            surface.commit();
+            self.tooltip_visible = false;
+        }
+        if (self.tooltip_buffer) |buffer| {
+            self.tooltip_buffer = null;
+            retireTooltipBuffer(self, buffer);
+        }
+        return;
+    }
+
+    const bounds = rect.?;
+    const logical_w: i32 = @intFromFloat(@ceil(bounds.w));
+    const logical_h: i32 = @intFromFloat(@ceil(bounds.h));
+    const pixel_w = logical_w * self.scale;
+    const pixel_h = logical_h * self.scale;
+
+    var buffer = self.tooltip_buffer;
+    if (buffer) |current| {
+        if (current.busy or current.w != pixel_w or current.h != pixel_h) {
+            self.tooltip_buffer = null;
+            retireTooltipBuffer(self, current);
+            buffer = null;
+        }
+    }
+    if (buffer == null) {
+        buffer = try Buffer.create(self, pixel_w, pixel_h);
+        buffer.?.counts_frame = false;
+        self.tooltip_buffer = buffer;
+    }
+    const image = buffer.?;
+    const cr = c.cairo_create(image.image) orelse return error.CairoFailed;
+    defer c.cairo_destroy(cr);
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_CLEAR);
+    c.cairo_paint(cr);
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
+    c.cairo_scale(cr, @floatFromInt(self.scale), @floatFromInt(self.scale));
+    self.app.renderFilenameTipSurface(cr);
+    c.cairo_surface_flush(image.image);
+
+    surface.setBufferScale(self.scale);
+    self.tooltip_subsurface.?.setPosition(
+        @intFromFloat(@floor(bounds.x)),
+        @intFromFloat(@floor(bounds.y)) + titlebar_height,
+    );
+    surface.attach(image.wl_buffer, 0, 0);
+    surface.damageBuffer(0, 0, image.w, image.h);
+    if (self.tooltip_effect) |effect| {
+        const region = self.compositor.?.createRegion() catch return error.RegionFailed;
+        defer region.destroy();
+        // Region coordinates are surface-local logical pixels.
+        region.add(4, 0, logical_w - 8, 2);
+        region.add(2, 2, logical_w - 4, 2);
+        region.add(0, 4, logical_w, logical_h - 8);
+        region.add(2, logical_h - 2, logical_w - 4, 2);
+        region.add(4, logical_h - 4, logical_w - 8, 4);
+        effect.setBlurRegion(region);
+    }
+    surface.commit();
+    image.busy = true;
+    self.tooltip_visible = true;
+}
+
 
 pub fn render(self: *Client) !void {
     _ = self.app.validatedMenuCount();
@@ -204,8 +266,9 @@ pub fn render(self: *Client) !void {
     // comparisons and the existing Wayland damage/commit behavior.
     self.app.render(cr);
     c.cairo_restore(cr);
-    // The blur region is double-buffered with the tooltip pixels below.
-    syncBackgroundEffect(self, tbh);
+    // Publish the tooltip as its own synchronized subsurface so the compositor
+    // can blur the file listing behind it, not the desktop behind the window.
+    try syncFilenameTooltip(self, tbh);
 
     c.cairo_surface_flush(buffer.image);
 
