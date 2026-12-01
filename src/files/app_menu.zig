@@ -683,6 +683,7 @@ pub fn runMenu(self: *App, row: usize) void {
                     store.set(.recursive);
                 }
                 self.search_scope_seen = store.generation;
+                self.savePreferences();
             }
         },
         .sort => {
