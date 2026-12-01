@@ -83,7 +83,13 @@ fn syncBackgroundEffect(self: *Client, titlebar_height: i32) void {
     if (next) |bounds| {
         const region = self.compositor.?.createRegion() catch return;
         defer region.destroy();
-        region.add(bounds.x, bounds.y, bounds.w, bounds.h);
+        // Match the tooltip's six-pixel rounded corners with a compact
+        // stepped wl_region rather than blurring transparent corner pixels.
+        region.add(bounds.x + 4, bounds.y, bounds.w - 8, 2);
+        region.add(bounds.x + 2, bounds.y + 2, bounds.w - 4, 2);
+        region.add(bounds.x, bounds.y + 4, bounds.w, bounds.h - 8);
+        region.add(bounds.x + 2, bounds.y + bounds.h - 2, bounds.w - 4, 2);
+        region.add(bounds.x + 4, bounds.y + bounds.h - 4, bounds.w - 8, 2);
         effect.setBlurRegion(region);
     } else {
         effect.setBlurRegion(null);
