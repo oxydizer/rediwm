@@ -75,6 +75,11 @@
   click does, so a drop can land in another tab's view. Deadline-only timer;
   it keeps the window by id and re-checks the drag and tab when it fires.
   Window tabs (grouped windows) are not switched.
+* **Drag taskbar hover** (`drag_taskbar_hover.zig`): on a scrolling
+  workspace, a pointer drag resting `delay_ms` on a taskbar chip scrolls the
+  strip to that window (`scroll_tiling.reveal`). View only: no focus (the
+  drag's keyboard grab swallows it), and never a workspace switch, restore
+  or anything else that would cancel the drag.
 * **Touch/tablet** use their own protocol only when
   `directInputReachesClients()`; otherwise they emulate the pointer (send your
   own `pointerNotifyFrame`). Touchscreens map to `output_name` or the built-in
