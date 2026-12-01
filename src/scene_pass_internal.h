@@ -85,7 +85,7 @@ struct rediwm_scene_renderer {
     struct rediwm_linear_target *pane_targets[2];
     bool pane_linear[2];
     unsigned pane_current;
-    GLint pane_corners, pane_weights, pane_accent, pane_size, pane_sharpen, pane_border_growth, pane_sample_span;
+    GLint pane_corners, pane_weights, pane_accent, pane_size, pane_sharpen, pane_border_growth, pane_sample_rect;
     GLuint ribbon_vertices;
     GLint ribbon_fade;
     GLuint prefix_tex, prefix_fbo, small_tex, small_fbo;

@@ -150,7 +150,7 @@ pub const source =
     \\panorama_width = 22         # percent of output width for each side pane
     \\panorama_peripheral_height = 40 # outer side edges: 0 as tall as the center, 100 full perspective
     \\panorama_height = 90        # 50 to 100 percent overall vertical scale
-    \\panorama_zoom = 110         # 100 to 125 percent zoom in all three panes
+    \\panorama_zoom = 110         # 60 to 125 percent zoom in all three panes; below 100 shows more
     \\# Scrolling: the widths Super+W steps a column through (fractions of the
     \\# screen), a new column's width, and when focus centres a column:
     \\# never, on_overflow (one wider than the screen) or always.

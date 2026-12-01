@@ -281,7 +281,9 @@ def check_filled(s, window, zoom=110, side=False):
         output["x"], output["y"], output["logical_width"], output["logical_height"] - output["bottom_exclusion"])
     width = box_width * 100 // zoom
     height = box_height * 100 // zoom
-    expected = (x + box_width - width, y, width, height)
+    # Zoomed in, the pane keeps the top right; zoomed out, it grows around the center.
+    expected = (x + box_width - width, y, width, height) if zoom >= 100 else (
+        x - (width - box_width) // 2, y - (height - box_height) // 2, width, height)
     wait_for(lambda: all(abs(a - b) <= 2 for a, b in zip(s.frame(window), expected)),
              f"maximized client frame at {zoom}% zoom (expected {expected})")
 
@@ -481,7 +483,7 @@ def test_settings(s):
     ui.scroll_into_view("panorama_zoom")
     ui.click("panorama_zoom", fraction=0.2)
     s.ipc.wait_for_panel_settled("control_center")
-    assert tomllib.loads(path.read_text())["compositor"]["panorama_zoom"] == 105
+    assert tomllib.loads(path.read_text())["compositor"]["panorama_zoom"] == 73
     ui.scroll_into_view("panorama_height")
     ui.click("panorama_height", fraction=0.1)
     s.ipc.wait_for_panel_settled("control_center")
@@ -535,6 +537,21 @@ def test_maximize_zoom(s):
     s.settled(window)
     s.chord("p")
     s.ipc.fullscreen(window)
+    check_filled(s, window, zoom=100)
+
+    # Zoomed out, the window reaches past the output and still takes input there.
+    config.write_text(config.read_text().replace("panorama_zoom = 125", "panorama_zoom = 60"))
+    s.ipc.reload_config()
+    s.chord("p")
+    check_filled(s, window, zoom=60)
+    width, height = output["logical_width"], output["logical_height"]
+    assert s.window(window)["x"] < output["x"], s.window(window)
+    percent = tomllib.loads(config.read_text())["compositor"].get("panorama_width", 22)
+    side_span = width * percent / 100 + 2 * min(14, min(width, height) * .025)
+    # A tenth into the center pane shows layout left of the output.
+    for x in (round(side_span + (width - 2 * side_span) * .1), width // 2):
+        assert s.ipc.hit_test(x, height // 2)["window_id"] == window, x
+    s.chord("p")
     check_filled(s, window, zoom=100)
 
 

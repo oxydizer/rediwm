@@ -26,6 +26,17 @@ void rediwm_scene_damage_layout(struct rediwm_scene_output *out, const pixman_re
     pixman_region32_init(&device);
     pixman_region32_intersect_rect(&device, (pixman_region32_t *)region, v.logical.x, v.logical.y,
         v.logical.width, v.logical.height);
+    // A zoomed-out pane shows layout beyond the output: a change there warps
+    // the panes again too.
+    const struct rediwm_panorama *view = &out->panorama;
+    if (view->source.width) for (size_t i = 0; i < 3; i++) {
+        const struct wlr_box *c = &view->panes[i].capture;
+        const pixman_box32_t reach = {c->x, c->y, c->x + c->width, c->y + c->height};
+        if (pixman_region32_contains_rectangle((pixman_region32_t *)region, &reach) == PIXMAN_REGION_OUT) continue;
+        pixman_region32_union_rect(&device, &device, view->source.x, view->source.y,
+            (unsigned)view->source.width, (unsigned)view->source.height);
+        break;
+    }
     if (pixman_region32_not_empty(&device)) {
         output_view_region(&device, &v, true);
         pixman_region32_intersect_rect(&device, &device, 0, 0, v.width, v.height);

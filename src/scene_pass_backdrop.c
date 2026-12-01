@@ -218,12 +218,12 @@ static const char pane_vertex[] =
 static const char pane_fragment[] =
     "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
     "uniform sampler2D tex; uniform vec4 accent; uniform vec2 size; uniform vec3 borderGrowth;"
-    "uniform bool sharpen; uniform float sampleSpan; varying vec2 uv; varying vec3 steps;"
+    "uniform bool sharpen; uniform vec4 sampleRect; varying vec2 uv; varying vec3 steps;"
     "void main(){ float w=1./gl_FragCoord.w;"
     "vec2 dx=vec2(steps.x*w*w,(.5-uv.y)*steps.y*w),dy=vec2(0.,steps.z*w);"
     "vec2 pixel=vec2(dx.x,length(vec2(dx.y,dy.y)));"
-    "vec2 sampleUv=vec2(1.-sampleSpan,0.)+uv*sampleSpan;"
-    "dx*=sampleSpan; dy*=sampleSpan;"
+    "vec2 sampleUv=sampleRect.xy+uv*sampleRect.zw;"
+    "dx*=sampleRect.zw; dy*=sampleRect.zw;"
     "float nx=clamp(ceil(length(dx*size)),1.,8.),ny=clamp(ceil(length(dy*size)),1.,8.);"
     // An even column count puts equally many samples in each outer band.
     "if(sharpen) nx=2.*ceil(.5*nx);"
@@ -268,7 +268,7 @@ bool rediwm_scene_pass_begin_pane(struct wlr_render_pass *base, int width, int h
         r->pane_size = glGetUniformLocation(r->pane.id, "size");
         r->pane_sharpen = glGetUniformLocation(r->pane.id, "sharpen");
         r->pane_border_growth = glGetUniformLocation(r->pane.id, "borderGrowth");
-        r->pane_sample_span = glGetUniformLocation(r->pane.id, "sampleSpan");
+        r->pane_sample_rect = glGetUniformLocation(r->pane.id, "sampleRect");
     }
     const bool linear = p->linear != NULL;
     // Reuse the texture of this size, or replace the one the last pane didn't use.
@@ -315,7 +315,7 @@ bool rediwm_scene_pass_begin_pane(struct wlr_render_pass *base, int width, int h
 }
 
 void rediwm_scene_pass_end_pane(struct wlr_render_pass *base, const float corners[4][2],
-        const float weights[2], const float accent[4], const float border_growth[3], float sample_span,
+        const float weights[2], const float accent[4], const float border_growth[3], const float sample_rect[4],
         bool sharpen, const pixman_region32_t *damage) {
     struct pass *p = owned_pass(base);
     struct rediwm_scene_renderer *r = p->renderer;
@@ -334,7 +334,7 @@ void rediwm_scene_pass_end_pane(struct wlr_render_pass *base, const float corner
     glUniform2f(r->pane_size, t->width, t->height);
     glUniform1i(r->pane_sharpen, sharpen);
     glUniform3fv(r->pane_border_growth, 1, border_growth);
-    glUniform1f(r->pane_sample_span, sample_span);
+    glUniform4fv(r->pane_sample_rect, 1, sample_rect);
     if (p->linear)
         glUniform4f(r->pane_accent, powf(accent[0], 2.2f), powf(accent[1], 2.2f),
             powf(accent[2], 2.2f), accent[3]);

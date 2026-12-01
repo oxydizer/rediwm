@@ -115,7 +115,7 @@ pub const compositor_rules: std.enums.EnumFieldStruct(std.meta.FieldEnum(Composi
     .panorama_width = .{ .uint = .{ .min = 12, .max = 30 } },
     .panorama_peripheral_height = .{ .uint = .{ .min = 0, .max = 100 } },
     .panorama_height = .{ .uint = .{ .min = 50, .max = 100 } },
-    .panorama_zoom = .{ .uint = .{ .min = 100, .max = 125 } },
+    .panorama_zoom = .{ .uint = .{ .min = 60, .max = 125 } },
     .floating_apps = .json_string_list,
     .dock_enabled = .boolean,
     .dock_position = .enumeration,

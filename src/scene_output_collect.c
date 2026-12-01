@@ -65,7 +65,7 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
         struct collect_output *co = &collector->outputs[i];
         struct wlr_box part;
         if (pane && !co->out->panorama.source.width) continue;
-        const struct wlr_box *viewport = pane ? &co->out->panorama.panes[item->pane - 1].sample : &co->logical;
+        const struct wlr_box *viewport = pane ? &co->out->panorama.panes[item->pane - 1].capture : &co->logical;
         pixman_region32_t *covered = pane ? &co->panes[item->pane - 1] : &co->covered;
         if ((item->home_output && co->out->serial != item->home_output) ||
                 !wlr_box_intersection(&part, &box, viewport)) continue;

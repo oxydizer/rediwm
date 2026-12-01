@@ -199,7 +199,9 @@ center workspace. In **Settings → Desktop → Panorama Mode**, adjust **Perspe
 By default, the outer edges of the side panes grow 40% of the way to the full
 perspective height. The other defaults are 65% perspective, 22% of the available
 width per side, 90% overall vertical scale, and 110% zoom in all three panes.
-Zoom keeps the top and right edges in view for window controls.
+Zoom keeps the top and right edges in view for window controls. Below 100%,
+down to 60%, each pane shows more of its workspace: maximized and tiled
+windows grow to fill it.
 
 
 <a name="configuration"></a>
