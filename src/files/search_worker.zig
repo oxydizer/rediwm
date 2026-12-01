@@ -22,10 +22,12 @@ pub const Task = struct {
         lease: sessions.SessionLease,
         path: []const u8,
     ) !Task {
+        _ = allocator;
+        const owned_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
         return .{
             .lease = lease.retain(),
-            .path_allocator = allocator,
-            .path = try allocator.dupeSentinel(u8, path, 0),
+            .path_allocator = std.heap.c_allocator,
+            .path = owned_path,
         };
     }
 

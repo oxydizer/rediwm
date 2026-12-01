@@ -7,13 +7,13 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const Cancellation = struct {
-    allocator: Allocator,
     references: std.atomic.Value(usize) = .init(1),
     cancelled: std.atomic.Value(bool) = .init(false),
 
-    fn create(allocator: Allocator) !*Cancellation {
+    fn create() !*Cancellation {
+        const allocator = std.heap.c_allocator;
         const token = try allocator.create(Cancellation);
-        token.* = .{ .allocator = allocator };
+        token.* = .{};
         return token;
     }
 
@@ -25,7 +25,7 @@ const Cancellation = struct {
     fn release(self: *Cancellation) void {
         const previous = self.references.fetchSub(1, .acq_rel);
         std.debug.assert(previous > 0);
-        if (previous == 1) self.allocator.destroy(self);
+        if (previous == 1) std.heap.c_allocator.destroy(self);
     }
 
     fn cancel(self: *Cancellation) void {
@@ -109,7 +109,7 @@ pub const Service = struct {
 
         // Allocate first so an allocation failure leaves the current search
         // intact rather than cancelling work without a replacement.
-        const next_token = try Cancellation.create(self.allocator);
+        const next_token = try Cancellation.create();
         errdefer next_token.release();
 
         self.invalidateToken(session);
@@ -245,6 +245,41 @@ test "session service teardown cancels outstanding leases" {
 
     try std.testing.expect(lease.isCancelled());
     lease.release();
+}
+
+test "final cancellation lease can be released by a worker thread" {
+    const ThreadContext = struct {
+        fn release(lease: SessionLease) void {
+            var owned = lease;
+            owned.release();
+        }
+    };
+
+    var service = Service.init(std.testing.allocator);
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    var worker_lease = lease.retain();
+
+    service.cancel(id);
+    try std.testing.expect(lease.isCancelled());
+
+    // Leave the worker holding the final reference. Its release must be
+    // able to destroy the token without touching the UI allocator.
+    lease.release();
+
+    const thread = std.Thread.spawn(
+        .{},
+        ThreadContext.release,
+        .{worker_lease},
+    ) catch {
+        worker_lease.release();
+        service.deinit();
+        return error.ThreadSpawnFailed;
+    };
+    worker_lease = undefined;
+    thread.join();
+
+    service.deinit();
 }
 
 test "unknown and closed search sessions reject new searches" {
