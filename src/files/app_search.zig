@@ -48,7 +48,8 @@ pub fn sync(self: *App) void {
     if (self.recursive_search_active and
         self.recursive_query != null and self.recursive_root != null and
         std.mem.eql(u8, self.recursive_query.?, self.search.text.items) and
-        std.mem.eql(u8, self.recursive_root.?, root))
+        std.mem.eql(u8, self.recursive_root.?, root) and
+        self.recursive_search_hidden == self.show_hidden)
     {
         return;
     }
@@ -84,6 +85,7 @@ pub fn sync(self: *App) void {
     self.recursive_query = query;
     self.recursive_root = owned_root;
     self.recursive_generation = generation;
+    self.recursive_search_hidden = self.show_hidden;
     self.recursive_search_active = true;
     self.recursive_search_running = true;
     self.loading = true;
@@ -236,6 +238,7 @@ fn clearIdentity(self: *App) void {
     self.recursive_query = null;
     self.recursive_root = null;
     self.recursive_generation = 0;
+    self.recursive_search_hidden = false;
 }
 
 fn hasHiddenComponent(path: []const u8) bool {

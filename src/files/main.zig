@@ -502,7 +502,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
             return error.DisplayFailed;
         }
 
-        // The last three slots are the I/O service's update wake, shared by every
+        // The final slots are the I/O service, endpoint, transfer helper and search wakes, shared by every
         // window, the endpoint's open wake and the transfer helper.
         var fds: [1 + max_windows * Client.poll_slots + 4]c.struct_pollfd = undefined;
         fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };

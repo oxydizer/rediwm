@@ -417,7 +417,11 @@ pub fn matches(self: *App, item: worker_mod.Item) bool {
         }
     }
     if (self.folders_only and !item.is_dir) return false;
-    return fold.contains(self.shownName(item), self.search.text.items, .{ .turkish = @import("i18n").isTurkish() });
+    const searchable = if (self.recursive_search_active and item.label.len > 0)
+        item.label
+    else
+        self.shownName(item);
+    return fold.contains(searchable, self.search.text.items, .{ .turkish = @import("i18n").isTurkish() });
 }
 
 pub fn lessThan(mode: Sort, a: ViewItem, b: ViewItem) bool {
