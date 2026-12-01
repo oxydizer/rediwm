@@ -199,8 +199,11 @@ def run():
 
                     # The selected entry is the newest one in this fixture.
                     click(250, 130, 273)
-                    for _ in range(6):
-                        key(108)
+                    # Up wraps to Properties; Remove from History is just
+                    # above it. Counting Downs would depend on whether this
+                    # machine offers Open With for .bin files.
+                    key(103)
+                    key(103)
                     key(28)
 
                     wait_for(
@@ -468,8 +471,8 @@ def run():
                 # Remove from History forgets only the selected entry. It
                 # must preserve other entries and never delete the file.
                 click(250, 130, 273)
-                for _ in range(5):
-                    key(108)  # Remove from History.
+                key(103)  # Up wraps to Properties.
+                key(103)  # Remove from History, whether or not Open With is offered.
                 key(28)
                 wait_for(
                     lambda: recent_file.exists() and
