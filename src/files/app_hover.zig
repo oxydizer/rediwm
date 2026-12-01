@@ -692,7 +692,7 @@ pub fn stepHover(self: *App, now: i64) void {
     self.updateSidebarSurface();
     self.updateColumnSurface();
     self.updateDialogSurface();
-    const tip_index: ?usize = if (self.dialog == null and self.menu == null and !self.audio_bar.playlist_open) blk: {
+    const tip_index: ?usize = if (self.dialog == null and self.menu == null and !self.audio_bar.playlist_open and self.selection_band == null and self.drag_origin == null and !self.drag_ready and !self.scroll_drag.active and !self.sidebar_scroll_drag.active) blk: {
         if (self.item_surface.hovered) |target| {
             const index: usize = @intCast(target.id);
             if (index < self.items.items.len) break :blk index;
