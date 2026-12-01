@@ -151,7 +151,7 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !void {
         region.add(2, 2, logical_w - 4, 2);
         region.add(0, 4, logical_w, logical_h - 8);
         region.add(2, logical_h - 2, logical_w - 4, 2);
-        region.add(4, logical_h - 4, logical_w - 8, 4);
+        region.add(4, logical_h - 4, logical_w - 8, 2);
         effect.setBlurRegion(region);
     }
     surface.commit();
