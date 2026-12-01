@@ -156,6 +156,29 @@ fn waitForDiscovery(executor: *io_discovery_executor.Executor) !void {
     }
 }
 
+/// Waits up to `timeout_ms` for whichever executor finishes next. With more
+/// than one worker a pass can dispatch nothing while earlier work is still
+/// running; looping again without waiting spins, and a fast build spends its
+/// pass budget before that work completes.
+fn waitForEither(runtime: *operation_executor.Runtime, discovery: *io_discovery_executor.Executor, timeout_ms: i32) !void {
+    var descriptors = [_]std.posix.pollfd{
+        .{ .fd = runtime.wakeFd(), .events = std.posix.POLL.IN, .revents = 0 },
+        .{ .fd = discovery.wakeFd(), .events = std.posix.POLL.IN, .revents = 0 },
+    };
+    while (true) {
+        const rc = std.posix.system.poll(&descriptors, descriptors.len, timeout_ms);
+        switch (std.posix.errno(rc)) {
+            .SUCCESS => {
+                if (descriptors[0].revents != 0) _ = runtime.drainWake();
+                if (descriptors[1].revents != 0) _ = discovery.drainWake();
+                return;
+            },
+            .INTR => continue,
+            else => return error.ExecutorPollFailed,
+        }
+    }
+}
+
 fn writeArchiveFixture(path: []const u8) !void {
     const api = @import("c_archive");
     const writer = api.archive_write_new() orelse return error.OutOfMemory;
@@ -1855,9 +1878,11 @@ test "Manager Runtime falls back after a real cross-device directory rename" {
     );
     try std.testing.expectEqual(false, manager.discoveryComplete(job).?);
 
+    // A pass that dispatches nothing waits (up to 20 ms) for work still
+    // running, so the pass budget no longer depends on how fast the build loops.
     var iterations: usize = 0;
     while (!manager.jobState(job).?.isTerminal()) : (iterations += 1) {
-        if (iterations == 150) return error.DirectoryMoveFallbackDidNotComplete;
+        if (iterations == 1500) return error.DirectoryMoveFallbackDidNotComplete;
 
         const scans = try discovery.dispatchReady(&manager);
         const operations = try runtime.dispatchReady();
@@ -1870,10 +1895,13 @@ test "Manager Runtime falls back after a real cross-device directory rename" {
             try waitForOne(&runtime);
             _ = try runtime.drainCompletions();
         }
-        if (scans == 0 and operations == 0 and
-            manager.jobState(job) == .waiting)
-        {
-            return error.UnexpectedDirectoryMoveConflict;
+        if (scans == 0 and operations == 0) {
+            if (manager.jobState(job) == .waiting) return error.UnexpectedDirectoryMoveConflict;
+            if (manager.jobState(job).?.isTerminal()) break;
+            // Work dispatched earlier may still be running: wait for it.
+            try waitForEither(&runtime, &discovery, 20);
+            _ = try discovery.drainCompletions(&manager);
+            _ = try runtime.drainCompletions();
         }
     }
 
