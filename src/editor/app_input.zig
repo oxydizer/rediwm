@@ -51,6 +51,10 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         }
         return;
     }
+    if (self.old_dragging) {
+        if (y < self.viewTop()) self.port().scrollBy(-18) else if (y > self.viewTop() + self.viewHeight()) self.port().scrollBy(18);
+        @import("compare_view.zig").dragOld(self, x, y);
+    }
     if (self.dragging) {
         const t = self.current();
         if (y < self.viewTop()) self.port().scrollBy(-18) else if (y > self.viewTop() + self.viewHeight()) self.port().scrollBy(18);
@@ -135,7 +139,12 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
             return;
         }
         const text_y = self.py - self.viewTop();
+        if (@import("compare_view.zig").overOld(self, self.px, self.py)) {
+            @import("compare_view.zig").pressOld(self, self.px, self.py);
+            return;
+        }
         if (self.px < self.textOriginX()) return;
+        @import("compare_view.zig").leaveOld(self);
         self.find_open = false;
         const t = self.current();
         const text_x = self.px - self.textOriginX() + t.scroll_x;
