@@ -33,7 +33,7 @@ pub const Preferences = struct {
         const v5 = data.len == 11 and data[0] == '5';
         const current = data.len == 12 and data[0] == '6';
         if ((!legacy and !places and !v3 and !v4 and !v5 and !current) or data[1] > 1 or data[2] > 7 or data[data.len - 1] != '\n') return .{};
-        if ((places or v3 or v4 or current) and data[3] > 0x7f) return .{};
+        if ((places or v3 or v4 or v5 or current) and data[3] > 0x7f) return .{};
         if ((v3 or v4 or v5 or current) and data[4] > 1) return .{};
         if ((v5 or current) and data[9] > 1) return .{};
         if (current and data[10] > 1) return .{};
@@ -42,7 +42,7 @@ pub const Preferences = struct {
         return .{
             .list = data[1] == 1,
             .sort = data[2],
-            .unpinned_places = if (places or v3 or v4 or current) data[3] else 0,
+            .unpinned_places = if (places or v3 or v4 or v5 or current) data[3] else 0,
             .git_view = if (v3 or v4 or v5 or current) data[4] == 1 else true,
             .terminal_height = height,
             .search_recursive = current and data[10] == 1,
