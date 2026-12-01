@@ -52,9 +52,11 @@ pub const Result = struct {
     lease: sessions.SessionLease,
     owns_lease: bool = true,
     batch: discovery.SearchBatch,
+    directory_path: ?[:0]u8 = null,
     cursor: ?*discovery.Cursor = null,
     complete: bool = false,
     failed: bool = false,
+    truncated: bool = false,
 
     /// Moves the unfinished directory to another task. The caller must
     /// submit the returned task or deinit it if submission is rejected.
@@ -64,14 +66,19 @@ pub const Result = struct {
 
         const task: Task = .{
             .lease = self.lease,
+            .path = self.directory_path,
             .cursor = cursor,
         };
+        self.directory_path = null;
         self.owns_lease = false;
         return task;
     }
 
     pub fn deinit(self: *Result) void {
         self.batch.deinit();
+        if (self.directory_path) |path| {
+            self.allocator.free(path);
+        }
         if (self.cursor) |cursor| {
             cursor.deinit();
             self.allocator.destroy(cursor);
@@ -152,13 +159,13 @@ fn runTask(input: Task) Result {
     var result: Result = .{
         .allocator = allocator,
         .lease = task.lease,
+        .directory_path = task.path,
         .batch = .{ .allocator = allocator },
     };
     task.lease = undefined;
+    task.path = null;
 
     defer {
-        if (task.path) |path| task.path_allocator.free(path);
-        task.path = null;
         if (task.cursor) |cursor| {
             cursor.deinit();
             allocator.destroy(cursor);
