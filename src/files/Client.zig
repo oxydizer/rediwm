@@ -27,8 +27,6 @@ const DragIcon = main.DragIcon;
 const Buffer = main.Buffer;
 const Client = @This();
 
-pub const BlurRect = struct { x: i32, y: i32, w: i32, h: i32 };
-
 display: *wl.Display,
 compositor: ?*wl.Compositor = null,
 subcompositor: ?*wl.Subcompositor = null,
