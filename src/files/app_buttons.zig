@@ -44,6 +44,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
                 .trash_properties => dlg.trash_properties.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 .open_with => dlg.applications.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 .trash_confirm => dlg.deletion.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
+                .git_commit => dlg.git_commit.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 else => false,
             };
             if (consumed) return;

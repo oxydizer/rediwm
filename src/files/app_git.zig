@@ -281,7 +281,7 @@ fn relayout(self: *App, s: *commit_dialog.State, area: header.Rect, measure: tex
 
 pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
     const s = state(self) orelse return;
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len);
+    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
     const t = ui_theme.shellPalette();
     s.scale = shell_ui.scaleOf(cr);
     const size: f64 = shell_ui.textSize();
@@ -289,21 +289,30 @@ pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
     shell_ui.setSource(cr, ui_dialog.backdropColor());
     c.cairo_rectangle(cr, 0, 0, @floatFromInt(self.w), @floatFromInt(self.h));
     c.cairo_fill(cr);
+    // A window like Properties: title bar with the app's chrome and Close.
     if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(g.panel.x), .y = @floatCast(g.panel.y), .w = @floatCast(g.panel.w), .h = @floatCast(g.panel.h) })) |begun| {
         var layer = begun;
-        ui_dialog.paintFrameWithBackground(&layer.renderer, layer.local(), ui_theme.global.app_toolbar);
+        const r = &layer.renderer;
+        var palette = ui_theme.shellPalette();
+        palette.fg = ui_theme.global.window_fg;
+        palette.font_size = shell_ui.textSize();
+        palette.button_font_size = shell_ui.textSize();
+        r.palette = palette;
+        ui_dialog.paintWindowFrame(r, layer.local(), ui_theme.global.app_toolbar);
+        ui_dialog.paintWindowTitle(r, layer.local(), tr("Commit changes"), .git_branch, null);
+        const close_hovered = !s.busy and g.close.contains(self.mouse_x, self.mouse_y);
+        ui.widgets.button.paint(r, ui_dialog.closeBox(@floatCast(g.panel.w)), .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .pointer = if (s.busy) .disabled else if (close_hovered) .hover else .idle });
         layer.finish();
     }
     const x = g.list.x;
     const right = g.list.x + g.list.w;
-    app_draw.setSource(cr, t.fg);
-    app_draw.drawText(cr, tr("Commit changes"), x, g.title_y, shell_ui.headingSize() + 2, true);
     // The branch, accented like the prototype.
     if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(x), .y = @floatCast(g.branch_y - 13), .w = 16, .h = 16 })) |begun| {
         var layer = begun;
         layer.renderer.drawIcon(0, 0, 16, 16, .{ .id = .git_branch, .color = t.accent });
         layer.finish();
     }
+    app_draw.setSource(cr, t.fg);
     app_draw.drawEllipsis(cr, s.branch, x + 24, g.branch_y, g.list.w - 24, size, false);
     rule(cr, x, right, g.first_rule_y, t.fg);
 
@@ -388,7 +397,7 @@ pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
 /// The message caret in window coordinates, for the input method.
 pub fn caretRect(self: *App) ?header.Rect {
     const s = state(self) orelse return null;
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len);
+    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
     const area = fieldText(self, g);
     var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = s.scale };
     const measure = measurer.get();
@@ -404,21 +413,22 @@ fn rule(cr: *c.cairo_t, x0: f64, x1: f64, y: f64, fg: [4]f32) void {
     c.cairo_fill(cr);
 }
 
-/// The commit dialog's buttons for hover: 1 Commit, 2 Cancel.
+/// The commit dialog's buttons for hover: 1 Commit, 2 Cancel, 3 Close.
 pub fn commitButtonAt(self: *App, x: f64, y: f64) ?struct { id: usize, rect: header.Rect } {
     const s = state(self) orelse return null;
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len);
+    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
     if (g.commit.contains(x, y) and s.canCommit()) return .{ .id = 1, .rect = g.commit };
     if (g.cancel.contains(x, y) and !s.busy) return .{ .id = 2, .rect = g.cancel };
+    if (g.close.contains(x, y) and !s.busy) return .{ .id = 3, .rect = g.close };
     return null;
 }
 
 pub fn commitDialogClick(self: *App, x: f64, y: f64) void {
     const s = state(self) orelse return;
     if (s.busy) return;
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len);
+    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
     if (g.commit.contains(x, y)) return commit(self);
-    if (g.cancel.contains(x, y)) return self.closeDialog();
+    if (g.cancel.contains(x, y) or g.close.contains(x, y)) return self.closeDialog();
     if (g.field.contains(x, y)) {
         const area = fieldText(self, g);
         var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = s.scale };
@@ -436,7 +446,7 @@ pub fn commitDialogClick(self: *App, x: f64, y: f64) void {
 
 pub fn commitDialogScroll(self: *App, x: f64, y: f64, dy: f64) bool {
     const s = state(self) orelse return false;
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len);
+    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
     if (g.list.contains(x, y) and s.files.len > g.rows) {
         if (dy > 0) s.list_scroll = @min(s.list_scroll + 1, s.files.len - g.rows) else s.list_scroll -|= 1;
         self.invalidate();
@@ -467,7 +477,7 @@ pub fn commitDialogKey(self: *App, sym: u32, utf8: []const u8) void {
     }
     if (s.busy) return;
     if ((sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) and self.ctrl) return commit(self);
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len);
+    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
     const area = fieldText(self, g);
     var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = s.scale };
     const measure = measurer.get();

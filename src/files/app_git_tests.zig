@@ -230,3 +230,51 @@ test "New Branch creates and switches; Initialize makes a repository" {
     app_git.initRepository(&app);
     try std.testing.expect(plain.exists(".git/HEAD"));
 }
+
+test "the commit window moves by its title bar and Close cancels" {
+    var folder = try repository();
+    defer folder.deinit();
+    try folder.file("a.txt", "a2\n");
+    var app = try testApp();
+    defer app.deinit();
+    app.w = 960;
+    app.h = 540;
+    var snap: worker_mod.Snapshot = undefined;
+    try gitView(&app, &snap, &folder, &.{"a.txt"});
+    defer app.worker.deinit();
+    defer app.snapshot = null;
+    app.items.items[0].selected = true;
+    app_git.openCommitDialog(&app);
+    typeText(&app, "Draft");
+    const commit_dialog = @import("git_commit_dialog.zig");
+    const state = &app.dialog.?.git_commit.?;
+    const before = commit_dialog.geometry(app.w, app.h, state.files.len, state.placement);
+
+    // Drag the title bar.
+    const gx = before.panel.x + 60;
+    const gy = before.panel.y + before.titlebar / 2;
+    app.handleMotion(gx, gy);
+    app.handleButton(0x110, true);
+    app.handleMotion(gx - 100, gy + 40);
+    app.handleButton(0x110, false);
+    const after = commit_dialog.geometry(app.w, app.h, state.files.len, state.placement);
+    try std.testing.expectEqual(before.panel.x - 100, after.panel.x);
+    try std.testing.expectEqual(before.panel.y + 40, after.panel.y);
+    try std.testing.expect(app.dialog != null);
+    try std.testing.expectEqualStrings("Draft", state.message.text.items);
+
+    // Clicks land on the moved field.
+    app.handleMotion(after.field.x + 4, after.field.y + 4);
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+    try std.testing.expect(app.dialog != null);
+
+    // Close in the title bar closes it without committing.
+    app.handleMotion(after.close.x + after.close.w / 2, after.close.y + after.close.h / 2);
+    app.handleButton(0x110, true);
+    app.handleButton(0x110, false);
+    try std.testing.expect(app.dialog == null);
+    const status = try folder.git(&.{ "status", "--porcelain" });
+    defer mem.free(status);
+    try std.testing.expectEqualStrings(" M a.txt\n", status);
+}
