@@ -208,7 +208,10 @@ def check_resize(s, ids):
     x, y = begin_drag(s, b, 0.8, 0.3, 0x111)
     ipc.move_cursor(x + 90, y)
     end_drag(s, 0x111)
-    assert width(b) > 0.5 and s.frame(b)[2] == before[2] + 90, (width(b), s.frame(b))
+    # Settled means the compositor's animations, not the client's commit at
+    # the new size: wait for that, so a slow client is not a failure (#153).
+    wait_for(lambda: s.frame(b)[2] == before[2] + 90, f"trailing-edge width (at release {s.frame(b)}, from {before})")
+    assert width(b) > 0.5, width(b)
     s.chord("z")
     wait_for(lambda: width(b) == 0.5, "undo the dragged width")
     s.settle_all()
@@ -217,7 +220,10 @@ def check_resize(s, ids):
     x, y = begin_drag(s, b, 0.2, 0.3, 0x111)
     ipc.move_cursor(x - 60, y)
     end_drag(s, 0x111)
-    assert s.frame(b)[2] == before[2] + 60 and abs(s.frame(b)[0] + s.frame(b)[2] - right) <= 1, (s.frame(b), right, before)
+    def grown_left():
+        x, _, w, _ = s.frame(b)
+        return w == before[2] + 60 and abs(x + w - right) <= 1
+    wait_for(grown_left, f"leading-edge width (at release {s.frame(b)}, right edge {right}, from {before})")
     s.chord("z")
     wait_for(lambda: width(b) == 0.5, "undo the leading-edge width")
     # Within a column, the edge across the strip sets the height.
