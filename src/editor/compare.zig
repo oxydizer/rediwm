@@ -24,6 +24,11 @@ pub const Compare = struct {
     result: ?diff.Diff = null,
     revision: ?usize = null,
     allocator: std.mem.Allocator,
+    /// Each hunk's padding, as the view last measured it (`compare_view.zig`);
+    /// valid for `gaps_revision` and the layouts' `gaps_epoch`.
+    gaps: std.AutoHashMapUnmanaged(usize, Gap) = .empty,
+    gaps_revision: ?usize = null,
+    gaps_epoch: usize = 0,
 
     /// Most work one refresh may do (Myers' D): past it the diff is coarse
     /// but correct, and typing in a huge, very different file stays smooth.
@@ -39,6 +44,7 @@ pub const Compare = struct {
     }
 
     pub fn deinit(self: *Compare) void {
+        self.gaps.deinit(self.allocator);
         if (self.result) |*r| r.deinit(self.allocator);
         self.allocator.free(self.old);
         self.allocator.free(self.label);

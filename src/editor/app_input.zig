@@ -116,6 +116,8 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
     if (self.py < self.topInset()) {
         var storage: [@import("ui").tab_strip.max_tabs]@import("ui").client_tabs.Tab = undefined;
         self.stripAction(self.strip.press(@floatFromInt(self.w), self.stripTabs(&storage), @truncate(self.current().id), self.px, self.py));
+    } else if (@import("compare_view.zig").headerHit(self, self.px, self.py)) |control| {
+        @import("compare_view.zig").act(self, control);
     } else if (self.find_open and self.py < self.viewTop()) {
         if (self.searchHit(self.px, self.py)) |control| self.searchActivate(control);
     } else if (self.py < @as(f64, @floatFromInt(self.h)) - status_h) {

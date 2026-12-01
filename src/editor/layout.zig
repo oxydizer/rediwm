@@ -37,6 +37,10 @@ pub const Metrics = struct {
     viewport_leading_inset: f64 = 12,
     viewport_trailing_inset: f64 = 18,
     gutter_width: f64 = 0,
+    /// A compare's header (its label and buttons), and the space between
+    /// its two panes.
+    compare_header_height: f64 = 40,
+    compare_divider: f64 = 14,
 
     search_leading_inset: f64 = 12,
     search_trailing_inset: f64 = 12,
@@ -58,7 +62,21 @@ pub const Input = struct {
     height: f64,
     editor_owned_tabs: bool,
     search: SearchMode = .closed,
+    /// Side by side with another version (`compare.zig`): a header, then
+    /// the old text on the left and the document on the right.
+    compare: bool = false,
 };
+
+test "a compare splits the text area into two panes of one width" {
+    const metrics: Metrics = .{ .field = .{ .w = 0, .h = 32 }, .next = .{ .w = 0, .h = 0 }, .toggle = .{ .w = 0, .h = 0 }, .close = .{ .w = 0, .h = 0 }, .replace = .{ .w = 0, .h = 0 }, .replace_all = .{ .w = 0, .h = 0 }, .gutter_width = 40 };
+    const l = Layout.resolve(.{ .width = 1000, .height = 600, .editor_owned_tabs = false, .compare = true }, metrics);
+    try std.testing.expectEqual(l.old_view.w, l.viewport.w);
+    try std.testing.expectEqual(l.compare_header.y + l.compare_header.h, l.viewport.y);
+    try std.testing.expect(l.old_view.x + l.old_view.w < l.gutter.x);
+    try std.testing.expect(l.viewport.x + l.viewport.w <= 1000);
+    const plain = Layout.resolve(.{ .width = 1000, .height = 600, .editor_owned_tabs = false }, metrics);
+    try std.testing.expectEqual(@as(f64, 0), plain.old_view.w);
+}
 
 /// All rectangles are in client-local logical coordinates.
 pub const Layout = struct {
@@ -74,6 +92,12 @@ pub const Layout = struct {
     gutter: Rect = .{},
     viewport: Rect = .{},
     status: Rect = .{},
+    /// A compare's header, the old text's line numbers and the old text.
+    /// `old_view` is exactly as wide as `viewport`, so unchanged lines wrap
+    /// alike and stand level.
+    compare_header: Rect = .{},
+    old_gutter: Rect = .{},
+    old_view: Rect = .{},
 
     fn placeButton(
         x: f64,
@@ -108,7 +132,9 @@ pub const Layout = struct {
                 metrics.search_bottom_inset;
 
         const search_top = strip_height;
-        const content_top = @min(height, strip_height + search_height);
+        const header_height = if (input.compare) metrics.compare_header_height else 0;
+        const header_top = @min(height, strip_height + search_height);
+        const content_top = @min(height, header_top + header_height);
         const status_top = @max(0, height - metrics.status_height);
         const viewport_bottom = @max(
             content_top,
@@ -160,6 +186,20 @@ pub const Layout = struct {
                 .h = height - status_top,
             },
         };
+
+        if (input.compare) {
+            out.compare_header = .{ .x = 0, .y = header_top, .w = width, .h = content_top - header_top };
+            // Two panes, each a gutter (when shown) and text of one width.
+            const inner = @max(0, width - metrics.viewport_leading_inset - metrics.viewport_trailing_inset - metrics.compare_divider);
+            const pane_text = @max(0, @floor(inner / 2) - gutter_width);
+            const view_h = @max(0, viewport_bottom - content_top);
+            const left_x = metrics.viewport_leading_inset;
+            if (gutter_width > 0) out.old_gutter = .{ .x = left_x, .y = content_top, .w = gutter_width, .h = view_h };
+            out.old_view = .{ .x = left_x + gutter_width, .y = content_top, .w = pane_text, .h = view_h };
+            const right_x = out.old_view.x + pane_text + metrics.compare_divider;
+            if (gutter_width > 0) out.gutter = .{ .x = right_x, .y = content_top, .w = gutter_width, .h = view_h };
+            out.viewport = .{ .x = right_x + gutter_width, .y = content_top, .w = pane_text, .h = view_h };
+        }
 
         if (!has_search) return out;
 

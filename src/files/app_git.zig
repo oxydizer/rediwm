@@ -140,16 +140,11 @@ pub fn fileActions(self: *App) []const FileAction {
     if (count == 0) return &.{};
     // A deleted file has nothing to open.
     if (missing) return &.{.commit_selected};
-    if (count == 1 and view_changes_ready) {
-        if (deeper) return &.{ .commit_selected, .view_changes, .open_containing_folder, .open, .properties };
-        return &.{ .commit_selected, .view_changes, .open, .properties };
-    }
-    if (count == 1 and deeper) return &.{ .commit_selected, .open_containing_folder, .open, .properties };
+    // One file: it can be compared with its committed version.
+    if (count == 1 and deeper) return &.{ .commit_selected, .view_changes, .open_containing_folder, .open, .properties };
+    if (count == 1) return &.{ .commit_selected, .view_changes, .open, .properties };
     return &.{ .commit_selected, .open, .properties };
 }
-
-/// "View changes" shows once the editor can draw a compare (V2 of the plan).
-pub const view_changes_ready = false;
 
 /// The selected file beside its committed version, in the editor: Git
 /// gives the old text on a worker (`git_ops.oldVersion`), then the editor

@@ -75,7 +75,14 @@ pub fn port(self: *App) view.Port {
     const t = self.current();
     const text_width = @max(1, @as(i32, @intFromFloat(self.editorLayout().viewport.w)) - 10);
     self.layouts.configure(theme.global.mono_font, ui.textSize(), if (self.wrap) text_width else null, self.scale);
-    return .{ .doc = &t.doc, .layouts = &self.layouts, .height = self.viewHeight(), .dy = &t.dy };
+    var pt: view.Port = .{ .doc = &t.doc, .layouts = &self.layouts, .height = self.viewHeight(), .dy = &t.dy };
+    // A compare pads rows so the old pane lines up; the diff follows edits.
+    if (t.compare) |cmp| {
+        cmp.refresh(t.doc.text.items, t.doc.revision);
+        self.pad_context = .{ .cmp = cmp, .layouts = &self.layouts, .text = t.doc.text.items };
+        pt.pad = .{ .context = &self.pad_context, .padding = @import("compare_view.zig").padding };
+    }
+    return pt;
 }
 
 /// Advances the scrollbar's hover and scroll feedback.
@@ -121,7 +128,7 @@ pub fn caretRect(self: *App) p.Rectangle {
     const row = self.port().locate(d.cursor) orelse return .{ .x = 0, .y = if (d.cursor < d.top) -far else far, .width = 0, .height = 18 * 1024 };
     var r: p.Rectangle = undefined;
     p.pango_layout_get_cursor_pos(row.line.layout, row.line.index(d.cursor), &r, null);
-    r.y += @intFromFloat(row.y * 1024);
+    r.y += @intFromFloat((row.y + row.line.above) * 1024);
     return r;
 }
 
