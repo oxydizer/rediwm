@@ -12,7 +12,10 @@ const c_api = @import("c.zig").api;
 pub const default_workers = 2;
 pub const maximum_workers = 4;
 pub const work_capacity = 16;
-pub const max_results_per_drain = 32;
+pub const max_results_per_drain = 8;
+/// Total directory entries inspected by one search generation. The final
+/// worker batch is trimmed to this exact limit before it reaches the UI.
+pub const max_session_entries: usize = 250_000;
 
 pub const ResultCallback = *const fn (?*anyopaque, worker.Result) void;
 
@@ -23,6 +26,8 @@ pub const Engine = struct {
     pool: worker.Pool,
     leases: std.AutoHashMapUnmanaged(u64, sessions.SessionLease) = .empty,
     session_inflight: std.AutoHashMapUnmanaged(u64, usize) = .empty,
+    session_scanned_entries: std.AutoHashMapUnmanaged(u64, usize) = .empty,
+    entry_limit: usize = max_session_entries,
     pending_directory: ?scheduler_mod.Directory = null,
     pending_continuation: ?worker.Task = null,
     inflight: usize = 0,
@@ -68,6 +73,7 @@ pub const Engine = struct {
         }
         self.leases.deinit(self.allocator);
         self.session_inflight.deinit(self.allocator);
+        self.session_scanned_entries.deinit(self.allocator);
         self.sessions.deinit();
         self.* = undefined;
     }
@@ -76,6 +82,11 @@ pub const Engine = struct {
     pub fn createSession(self: *Engine) !u64 {
         const id = try self.sessions.createSession();
         self.session_inflight.put(self.allocator, id, 0) catch |err| {
+            self.sessions.closeSession(id);
+            return err;
+        };
+        self.session_scanned_entries.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_inflight.fetchRemove(id);
             self.sessions.closeSession(id);
             return err;
         };
@@ -97,6 +108,7 @@ pub const Engine = struct {
         errdefer self.cancel(session_id);
 
         try self.scheduler.begin(lease);
+        try self.session_scanned_entries.put(self.allocator, session_id, 0);
 
         if (self.leases.fetchRemove(session_id)) |previous| {
             var old = previous.value;
@@ -144,6 +156,7 @@ pub const Engine = struct {
         self.cancel(session_id);
         self.sessions.closeSession(session_id);
         _ = self.session_inflight.fetchRemove(session_id);
+        _ = self.session_scanned_entries.fetchRemove(session_id);
     }
 
     /// Dispatches queued directories while bounded worker capacity remains.
@@ -186,6 +199,7 @@ pub const Engine = struct {
                 self.allocator,
                 lease,
                 directory.path,
+                directory.depth,
             ) catch |err| {
                 // The scheduler has dispatched this path. Retain ownership
                 // locally so the next pump can retry without losing it.
@@ -231,31 +245,68 @@ pub const Engine = struct {
                 continue;
             }
 
+            // Enforce a per-generation entry budget before fanning out more
+            // work or handing a large batch to the UI. The final batch is
+            // trimmed so the limit is exact, not one batch-size approximate.
+            const scanned = self.session_scanned_entries.getPtr(result.lease.id) orelse {
+                result.failed = true;
+                self.cancel(result.lease.id);
+                callback(context, result);
+                continue;
+            };
+            const remaining = self.entry_limit -| scanned.*;
+            if (result.batch.entries.items.len > remaining) {
+                for (result.batch.entries.items[remaining..]) |*entry| {
+                    entry.deinit(self.allocator);
+                }
+                result.batch.entries.items.len = remaining;
+                result.truncated = true;
+                self.cancel(result.lease.id);
+            } else {
+                scanned.* += result.batch.entries.items.len;
+            }
+
             // Discover child directories before transferring the batch to
-            // the UI. The scheduler deduplicates paths across continuations.
-            if (result.directory_path) |directory_path| {
-                _ = self.scheduler.enqueueChildren(
-                    result.lease,
-                    directory_path,
-                    &result.batch,
-                ) catch blk: {
-                    result.truncated = true;
-                    break :blk 0;
-                };
+            // the UI. Directory count, depth and path limits are enforced by
+            // the scheduler. Any limit failure terminates this generation:
+            // partially enqueued work must never masquerade as a full search.
+            if (!result.truncated) {
+                if (result.directory_path) |directory_path| {
+                    self.scheduler.enqueueChildren(
+                        result.lease,
+                        directory_path,
+                        result.depth,
+                        &result.batch,
+                    ) catch |err| {
+                        switch (err) {
+                            error.SearchDepthLimit,
+                            error.SearchPathTooLong,
+                            error.SessionDirectoryLimit,
+                            error.SessionQueueFull,
+                            error.QueueFull,
+                            => result.truncated = true,
+                            else => result.failed = true,
+                        }
+                        self.cancel(result.lease.id);
+                    };
+                }
             }
 
             // Continue the current directory using its already-open cursor.
             // The just-collected completion has released a pool capacity slot.
-            const continuation = result.takeContinuation() catch blk: {
-                result.truncated = true;
-                break :blk null;
-            };
-            if (continuation) |task| {
-                if (self.pool.trySubmit(task)) {
-                    self.inflight += 1;
-                    self.markSubmitted(task.lease.id);
-                } else {
-                    self.pending_continuation = task;
+            if (!result.truncated and !result.failed) {
+                const continuation = result.takeContinuation() catch {
+                    result.failed = true;
+                    self.cancel(result.lease.id);
+                    null;
+                };
+                if (continuation) |task| {
+                    if (self.pool.trySubmit(task)) {
+                        self.inflight += 1;
+                        self.markSubmitted(task.lease.id);
+                    } else {
+                        self.pending_continuation = task;
+                    }
                 }
             }
 
