@@ -143,12 +143,16 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             continue;
 
         const label = if (relative_dir.len == 0)
-            self.allocator.dupe(u8, entry.name) catch continue
+            self.allocator.dupe(u8, entry.name) catch {
+                self.recursive_search_failed = true;
+                continue;
+            }
         else
-            std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ relative_dir, entry.name }) catch continue;
-        if (!fold.contains(entry.name, query, .{ .turkish = @import("i18n").isTurkish() }) and
-            !fold.contains(label, query, .{ .turkish = @import("i18n").isTurkish() }))
-        {
+            std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ relative_dir, entry.name }) catch {
+                self.recursive_search_failed = true;
+                continue;
+            };
+        if (!fold.contains(entry.name, query, .{ .turkish = @import("i18n").isTurkish() })) {
             self.allocator.free(label);
             continue;
         }
@@ -325,4 +329,50 @@ test "recursive search includes hidden entries and reports unavailable metadata"
     try std.testing.expectEqualStrings(".hidden/needle-child", app.recursive_results.items[1].label);
     try std.testing.expect(app.recursive_search_dirty);
     try std.testing.expect(app.recursive_search_failed);
+}
+
+
+test "recursive search matches entry names, not containing directory names" {
+    const allocator = std.testing.allocator;
+    var service = @import("search_sessions.zig").Service.init(allocator);
+    defer service.deinit();
+    const session_id = try service.createSession();
+    var lease = try service.begin(session_id);
+    defer lease.release();
+
+    var app: App = undefined;
+    app.allocator = allocator;
+    app.search_session_id = session_id;
+    app.recursive_generation = lease.generation;
+    app.recursive_search_active = true;
+    app.recursive_search_failed = false;
+    app.recursive_search_truncated = false;
+    app.recursive_search_dirty = false;
+    app.recursive_results = .empty;
+    app.recursive_query = try allocator.dupe(u8, "needle");
+    app.recursive_root = try allocator.dupe(u8, "/root");
+
+    defer {
+        clearResults(&app);
+        app.recursive_results.deinit(allocator);
+        clearIdentity(&app);
+    }
+
+    const discovery = @import("io_discovery.zig");
+    var batch: discovery.SearchBatch = .{ .allocator = allocator };
+    try batch.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "ordinary-file.txt"),
+        .kind = .other,
+    });
+
+    acceptResult(&app, .{
+        .allocator = allocator,
+        .lease = lease.retain(),
+        .batch = batch,
+        .directory_path = try allocator.dupeSentinel(u8, "/root/needle-folder", 0),
+    });
+
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
+    try std.testing.expect(!app.recursive_search_dirty);
+    try std.testing.expect(!app.recursive_search_failed);
 }
