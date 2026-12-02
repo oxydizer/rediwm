@@ -98,6 +98,8 @@ fn filenameTooltipSignature(
     signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&index));
     signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.app_toolbar));
     signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.app_divider));
+    const text_size = shell_ui.textSize();
+    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&text_size));
     return std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.window_fg));
 }
 
