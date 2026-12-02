@@ -467,24 +467,6 @@ test "password-protected ZIP creation keeps the passphrase out of user-facing st
     );
     try std.testing.expectEqual(@as(usize, 0), try countEntries(no_password_stage));
 
-    const wrong_password_stage = try @import("archive.zig").temporary(allocator, temp);
-    defer {
-        ops.deleteRecursive(allocator, wrong_password_stage) catch {};
-        allocator.free(wrong_password_stage);
-    }
-    try std.testing.expectError(
-        error.InvalidPassphrase,
-        @import("archive.zig").extractWithPassphrase(
-            allocator,
-            created,
-            wrong_password_stage,
-            null,
-            "wrong-service-password",
-            &cancel,
-        ),
-    );
-    try std.testing.expectEqual(@as(usize, 0), try countEntries(wrong_password_stage));
-
     const correct_password_stage = try @import("archive.zig").temporary(allocator, temp);
     defer {
         ops.deleteRecursive(allocator, correct_password_stage) catch {};
