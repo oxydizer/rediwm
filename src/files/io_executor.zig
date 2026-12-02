@@ -35,6 +35,8 @@ pub const OwnedPayload = struct {
     allocator: Allocator,
     bytes: ?[]u8,
     sensitive: bool = false,
+    /// Operation-specific result discriminator; ordinary payloads use zero.
+    tag: u8 = 0,
 
     pub fn copy(allocator: Allocator, bytes: []const u8) !OwnedPayload {
         return .{
@@ -53,6 +55,7 @@ pub const OwnedPayload = struct {
         const owned = self.*;
         self.bytes = null;
         self.sensitive = false;
+        self.tag = 0;
         return owned;
     }
 
@@ -63,6 +66,7 @@ pub const OwnedPayload = struct {
         }
         self.bytes = null;
         self.sensitive = false;
+        self.tag = 0;
     }
 };
 

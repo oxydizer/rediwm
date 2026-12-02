@@ -11,13 +11,14 @@ The hardening work is being prepared on `fix/files-archive-security-hardening`. 
 - Job snapshots and ordinary archive status messages contain archive paths and state, not passwords.
 - Archive errors are surfaced by error category/name; password values are not included in log formatting.
 - Extraction stages are private directories; extracted regular files are created with owner-only access before publication.
-- Worker-side extraction failure and cancellation paths remove their partial staging tree.
+- Worker-side extraction failures retain their staging path for coordinator-owned retryable cleanup; successful extraction transfers staging to the publication barrier.
 - Archive staging already has a coordinator-owned cleanup queue with retry/backoff for physical deletion.
 
 ## Changes in this hardening branch
 
-1. Reserve the archive staging ledger handle and map capacity before dispatch. Successful, stale and discarded worker results transfer staging ownership to the coordinator; completion callbacks no longer recursively delete trees on the coordinator thread.
-2. Add a regression test that drains a stale archive result while the thread guard marks the caller as the coordinator, then verifies staging can be handed to cleanup without blocking filesystem work.
+1. Reserve the archive staging ledger handle and map capacity before dispatch. Successful, failed, cancelled, stale and discarded worker results can transfer staging ownership to the coordinator.
+2. Keep failed extraction and archive-creation staging paths alive through completion instead of attempting best-effort recursive deletion on the worker and then forgetting the path. The coordinator's existing retryable cleanup queue now owns those trees, including partial plaintext.
+3. Add regression coverage that verifies a failed archive completion retains its staging path and ledger lease for coordinator cleanup.
 3. Enforce the 4096-byte passphrase limit consistently in the archive-create service, manager, worker payload and archive writer.
 4. Make manager-side password copying exception-safe so allocation failure cannot leave a partially registered operation or an uncleared temporary password copy.
 5. Reset keyboard focus to the archive name when switching to TAR.GZ, normalize focus on subsequent key events, and ignore password buffers for TAR.GZ submission.

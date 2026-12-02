@@ -1661,6 +1661,81 @@ test "archive shutdown requests cancellation for every active extraction" {
     releaseArchiveStagingHandle(&context, second_lease);
 }
 
+test "failed archive completion retains staging for coordinator cleanup" {
+    const allocator = std.testing.allocator;
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+
+    var ledger = io_resource_ledger.Ledger.init(allocator);
+    defer ledger.deinit();
+    var context: Context = .{
+        .allocator = allocator,
+        .manager = &manager,
+        .ledger = &ledger,
+    };
+    defer context.archive_cancellations.deinit(allocator);
+    defer context.archive_staging.deinit(allocator);
+
+    try context.archive_cancellations.ensureUnusedCapacity(allocator, 1);
+    try context.archive_staging.ensureUnusedCapacity(allocator, 1);
+
+    const job_id: io_manager.JobId = 42;
+    const token: io_manager.WorkToken = .{
+        .job_id = job_id,
+        .operation_id = 7,
+        .generation = 1,
+    };
+    const cancel = try allocator.create(archive.Cancel);
+    cancel.* = .init(false);
+    const cancel_handle = try ledger.register(
+        job_id,
+        .archive_cancellation,
+        .operation_executor,
+    );
+    const staging_handle = try ledger.register(
+        job_id,
+        .archive_staging,
+        .operation_executor,
+    );
+    context.archive_cancellations.putAssumeCapacity(job_id, .{
+        .cancel = cancel,
+        .ledger_handle = cancel_handle,
+        .staging_ledger_handle = staging_handle,
+        .token = token,
+    });
+
+    const stage_path = try allocator.dupe(
+        u8,
+        "/tmp/rediwm-failed-archive-stage-does-not-exist",
+    );
+    complete(
+        @ptrCast(&context),
+        token,
+        .archive_extract,
+        .failed,
+        .{ .allocator = allocator, .bytes = stage_path },
+    );
+
+    try std.testing.expect(!context.archive_cancellations.contains(job_id));
+    const key = io_executor.OperationKey.fromToken(token);
+    const retained = context.archive_staging.get(key) orelse
+        return error.MissingRetainedArchiveStage;
+    try std.testing.expectEqualStrings(stage_path, retained.path);
+    try std.testing.expectEqual(
+        staging_handle.id,
+        retained.ledger_handle.id,
+    );
+    try std.testing.expectEqual(
+        io_resource_ledger.Owner.operation_executor,
+        ledger.ownerOf(staging_handle).?,
+    );
+
+    const removed = context.archive_staging.fetchRemove(key).?;
+    var lease = removed.value;
+    lease.deinit(&ledger);
+    try std.testing.expect(ledger.isJobEmpty(job_id));
+}
+
 test "archive completion releases its cancellation handle" {
     const allocator = std.testing.allocator;
     var manager = io_manager.Manager.init(allocator);
