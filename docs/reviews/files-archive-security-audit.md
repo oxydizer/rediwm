@@ -19,10 +19,11 @@ The hardening work is being prepared on `fix/files-archive-security-hardening`. 
 1. Reserve the archive staging ledger handle and map capacity before dispatch. Successful, failed, cancelled, stale and discarded worker results can transfer staging ownership to the coordinator.
 2. Keep failed extraction and archive-creation staging paths alive through completion instead of attempting best-effort recursive deletion on the worker and then forgetting the path. The coordinator's existing retryable cleanup queue now owns those trees, including partial plaintext.
 3. Add regression coverage that verifies a failed archive completion retains its staging path and ledger lease for coordinator cleanup.
-3. Enforce the 4096-byte passphrase limit consistently in the archive-create service, manager, worker payload and archive writer.
-4. Make manager-side password copying exception-safe so allocation failure cannot leave a partially registered operation or an uncleared temporary password copy.
-5. Reset keyboard focus to the archive name when switching to TAR.GZ, normalize focus on subsequent key events, and ignore password buffers for TAR.GZ submission.
-6. Add regression tests for the passphrase boundary and disabled TAR.GZ password-field focus.
+4. Enforce the 4096-byte passphrase limit consistently in the archive-create service, manager, worker payload, archive reader and archive writer.
+5. Make manager-side password copying exception-safe so allocation failure cannot leave a partially registered operation or an uncleared temporary password copy.
+6. Match libarchive reader initialization-failure cleanup to normal close ordering: release libarchive while callback data and its file descriptor are still alive, then close and free those resources.
+7. Reset keyboard focus to the archive name when switching to TAR.GZ, normalize focus on subsequent key events, and ignore password buffers for TAR.GZ submission.
+8. Add regression tests for failed-stage retention, the passphrase boundary and disabled TAR.GZ password-field focus.
 
 ## Remaining release checks
 

@@ -155,12 +155,26 @@ const Reader = struct {
             mem.free(value);
         };
         if (passphrase) |value| {
-            if (value.len == 0 or std.mem.indexOfScalar(u8, value, 0) != null)
+            if (value.len == 0 or value.len > 4096 or
+                std.mem.indexOfScalar(u8, value, 0) != null)
                 return error.InvalidPassphrase;
             passphrase_z = try mem.dupeSentinel(u8, value, 0);
         }
         const handle = a.archive_read_new() orelse return error.OutOfMemory;
-        errdefer _ = a.archive_read_free(handle);
+        var fd: c_int = -1;
+        var input: ?*Input = null;
+        errdefer {
+            // Keep callback data and its descriptor alive until libarchive
+            // has released the reader and can no longer reference either.
+            _ = a.archive_read_free(handle);
+            if (passphrase_z) |value| {
+                std.crypto.secureZero(u8, value);
+                mem.free(value);
+                passphrase_z = null;
+            }
+            if (fd >= 0) _ = c.close(fd);
+            if (input) |value| mem.destroy(value);
+        }
         // Only built-in decoders; do not enable filters that spawn programs.
         _ = a.archive_read_support_filter_none(handle);
         _ = a.archive_read_support_filter_gzip(handle);
@@ -173,15 +187,13 @@ const Reader = struct {
         _ = a.archive_read_support_format_all(handle);
         const zpath = try mem.dupeSentinel(u8, path, 0);
         defer mem.free(zpath);
-        const fd = c.open(zpath, c.O_RDONLY | c.O_NONBLOCK | c.O_CLOEXEC);
+        fd = c.open(zpath, c.O_RDONLY | c.O_NONBLOCK | c.O_CLOEXEC);
         if (fd < 0) return error.OpenArchiveFailed;
-        errdefer _ = c.close(fd);
         var stat: c.struct_stat = undefined;
         if (c.fstat(fd, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG) return error.OpenArchiveFailed;
-        const input = try mem.create(Input);
-        errdefer mem.destroy(input);
-        input.* = .{ .fd = fd, .cancel = cancel };
-        _ = a.archive_read_set_callback_data(handle, input);
+        input = try mem.create(Input);
+        input.?.* = .{ .fd = fd, .cancel = cancel };
+        _ = a.archive_read_set_callback_data(handle, input.?);
         _ = a.archive_read_set_read_callback(handle, readCallback);
         _ = a.archive_read_set_seek_callback(handle, seekCallback);
         _ = a.archive_read_set_skip_callback(handle, skipCallback);
@@ -192,7 +204,7 @@ const Reader = struct {
         const result = a.archive_read_open1(handle);
         try check(cancel);
         if (result != a.ARCHIVE_OK) return error.OpenArchiveFailed;
-        return .{ .handle = handle, .input = input, .allocator = mem, .passphrase = passphrase_z };
+        return .{ .handle = handle, .input = input.?, .allocator = mem, .passphrase = passphrase_z };
     }
     fn close(self: Reader) void {
         _ = a.archive_read_free(self.handle);
