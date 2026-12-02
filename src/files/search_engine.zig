@@ -42,7 +42,7 @@ pub const Engine = struct {
     entry_limit: usize = max_session_entries,
     duration_limit_ms: u64 = max_session_duration_ms,
     pending_directory: ?scheduler_mod.Directory = null,
-    pending_continuation: ?worker.Task = null,
+    pending_continuations: std.ArrayListUnmanaged(worker.Task) = .empty,
     inflight: usize = 0,
     capacity: usize = work_capacity,
 
@@ -71,9 +71,8 @@ pub const Engine = struct {
         if (self.pending_directory) |*directory| {
             directory.deinit(self.allocator);
         }
-        if (self.pending_continuation) |*task| {
-            task.deinit(self.allocator);
-        }
+        for (self.pending_continuations.items) |*task| task.deinit(self.allocator);
+        self.pending_continuations.deinit(self.allocator);
 
         // Outstanding workers retain their own cancellation leases.
         // Joining here is safe: this is process shutdown, not window teardown.
@@ -188,10 +187,13 @@ pub const Engine = struct {
             }
         }
 
-        if (self.pending_continuation) |*task| {
-            if (task.lease.id == session_id) {
+        var pending_index: usize = 0;
+        while (pending_index < self.pending_continuations.items.len) {
+            if (self.pending_continuations.items[pending_index].lease.id == session_id) {
+                var task = self.pending_continuations.orderedRemove(pending_index);
                 task.deinit(self.allocator);
-                self.pending_continuation = null;
+            } else {
+                pending_index += 1;
             }
         }
 
@@ -239,25 +241,27 @@ pub const Engine = struct {
     /// it never loses a directory or waits for a worker.
     pub fn pump(self: *Engine) !void {
         while (self.inflight < self.capacity) {
-            if (self.pending_continuation) |task| {
+            var continuation_index: usize = 0;
+            var submitted_continuation = false;
+            while (continuation_index < self.pending_continuations.items.len) {
+                const task = self.pending_continuations.items[continuation_index];
                 if (!self.sessions.accepts(task.lease)) {
-                    var stale = task;
+                    var stale = self.pending_continuations.orderedRemove(continuation_index);
                     stale.deinit(self.allocator);
-                    self.pending_continuation = null;
                     continue;
                 }
-
-                // A continuation normally has a freed slot from its own
-                // completion, but another queued task may have consumed it.
-                // Do not let that pending continuation block other sessions.
-                if (sessionCanDispatch(@ptrCast(self), task.lease.id)) {
-                    if (!self.pool.trySubmit(task)) return;
-                    self.pending_continuation = null;
-                    self.inflight += 1;
-                    self.markSubmitted(task.lease.id);
+                if (!sessionCanDispatch(@ptrCast(self), task.lease.id)) {
+                    continuation_index += 1;
                     continue;
                 }
+                if (!self.pool.trySubmit(task)) break;
+                _ = self.pending_continuations.orderedRemove(continuation_index);
+                self.inflight += 1;
+                self.markSubmitted(task.lease.id);
+                submitted_continuation = true;
+                break;
             }
+            if (submitted_continuation) continue;
 
             var directory = if (self.pending_directory) |pending| blk: {
                 if (sessionCanDispatch(@ptrCast(self), pending.session_id)) {
@@ -407,11 +411,19 @@ pub const Engine = struct {
                     break :blk null;
                 };
                 if (continuation) |task| {
-                    if (self.pool.trySubmit(task)) {
+                    if (self.sessions.accepts(task.lease) and
+                        sessionCanDispatch(@ptrCast(self), task.lease.id) and
+                        self.pool.trySubmit(task))
+                    {
                         self.inflight += 1;
                         self.markSubmitted(task.lease.id);
                     } else {
-                        self.pending_continuation = task;
+                        self.pending_continuations.append(self.allocator, task) catch {
+                            var dropped = task;
+                            dropped.deinit(self.allocator);
+                            result.failed = true;
+                            self.cancel(result.lease.id);
+                        };
                     }
                 }
             }
@@ -430,7 +442,7 @@ pub const Engine = struct {
         return self.inflight == 0 and
             self.scheduler.queuedCount() == 0 and
             self.pending_directory == null and
-            self.pending_continuation == null and
+            self.pending_continuations.items.len == 0 and
             self.pool.isIdle();
     }
 
@@ -451,13 +463,20 @@ pub const Engine = struct {
         return inflight == 0 and
             self.scheduler.sessionQueuedCount(session_id) == 0 and
             (self.pending_directory == null or self.pending_directory.?.session_id != session_id) and
-            (self.pending_continuation == null or self.pending_continuation.?.lease.id != session_id);
+            !hasPendingContinuation(self, session_id);
     }
 
     fn markSubmitted(self: *Engine, session_id: u64) void {
         if (self.session_inflight.getPtr(session_id)) |count| count.* += 1;
     }
 };
+
+fn hasPendingContinuation(self: *const Engine, session_id: u64) bool {
+    for (self.pending_continuations.items) |task| {
+        if (task.lease.id == session_id) return true;
+    }
+    return false;
+}
 
 fn sessionCanDispatch(raw: ?*anyopaque, session_id: u64) bool {
     const self: *Engine = @ptrCast(@alignCast(raw.?));
