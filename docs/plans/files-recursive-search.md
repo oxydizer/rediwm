@@ -457,6 +457,7 @@ them.
 | Unique directories visited per search | 8,192 |
 | Queued directories per search | 1,024 |
 | Queued directories across the process | 4,096 |
+| Unique directory records retained across the process | 32,768 |
 | Directory-entry records inspected per search | 250,000 |
 | Search wall-clock budget | 120 seconds |
 | Retained matching results | 5,000 |
@@ -468,9 +469,11 @@ at most sixteen outstanding tasks/results. Result draining is capped at one
 full pool capacity so a coalesced eventfd notification cannot strand an
 already-completed backlog without another wake.
 
-Depth, path length, directory-count, queue, entry-count and elapsed-time
-limits terminate the generation as incomplete and preserve matches already
-published. The final entry batch is trimmed to the exact remaining entry
+Depth, path length, per-session and process-wide directory-count,
+queue, entry-count and elapsed-time limits terminate the generation as
+incomplete and preserve matches already published. The process-wide
+directory-record budget includes both queued and already-dispatched paths;
+records are reclaimed when a session generation is replaced or cancelled. The final entry batch is trimmed to the exact remaining entry
 budget. Directory discovery remains descriptor-relative and uses
 O_NOFOLLOW; symlink directories are not traversed.
 
