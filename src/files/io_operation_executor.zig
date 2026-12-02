@@ -3,7 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
-const archive_authentication_result = "RDAUTH1";
+const archive_authentication_result_tag: u8 = 1;
 const c = @import("c.zig").api;
 const io_manager = @import("io_manager.zig");
 const io_executor = @import("io_executor.zig");
@@ -1159,38 +1159,19 @@ fn executeArchive(
     allocator: Allocator,
     item_arg: io_executor.WorkItem,
 ) io_executor.WorkCompletion {
-    var item = item_arg;
+    const item = item_arg;
     const input = parseArchiveInput(&item.input) catch return failWork(item);
     const stage = archive.temporary(allocator, input.staging_parent) catch
         return failWork(item);
-
-    // The worker owns the staging directory until successful extraction
-    // transfers it to the coordinator's publication barrier.
-    var stage_transferred = false;
-    defer if (!stage_transferred) {
-        ops.deleteRecursive(allocator, stage) catch |err| {
-            std.log.err(
-                "Could not clean failed archive staging directory: {s}",
-                .{@errorName(err)},
-            );
-        };
-        allocator.free(stage);
-    };
 
     var selected_members: std.ArrayList([]const u8) = .empty;
     defer selected_members.deinit(allocator);
     var remaining = input.member_paths_bytes;
     for (0..input.member_count) |_| {
         const path_end = std.mem.indexOfScalar(u8, remaining, 0) orelse
-            return archiveCompletion(item, .failed, .{
-                .allocator = allocator,
-                .bytes = null,
-            });
+            return archiveStageCompletion(allocator, item, .failed, stage, false);
         selected_members.append(allocator, remaining[0..path_end]) catch
-            return archiveCompletion(item, .failed, .{
-                .allocator = allocator,
-                .bytes = null,
-            });
+            return archiveStageCompletion(allocator, item, .failed, stage, false);
         remaining = remaining[path_end + 1 ..];
     }
 
@@ -1234,24 +1215,22 @@ fn executeArchive(
             "Archive extraction worker failed: {s}",
             .{@errorName(err)},
         );
-        if (err == error.EncryptedArchive or err == error.InvalidPassphrase) {
-            // The deferred worker cleanup removes partial contents before
-            // the authentication result reaches the coordinator.
-            const marker = io_executor.OwnedPayload.copy(
-                allocator,
-                archive_authentication_result,
-            ) catch return failWork(item);
-            return archiveCompletion(item, .failed, marker);
-        }
+        const authentication_failed =
+            err == error.EncryptedArchive or err == error.InvalidPassphrase;
         const outcome: io_manager.WorkResult =
             if (err == error.Cancelled) .cancelled else .failed;
-        return archiveCompletion(item, outcome, .{
-            .allocator = allocator,
-            .bytes = null,
-        });
+        // Keep the staging path owned by the executor/coordinator even when
+        // cleanup cannot run here. The coordinator's retryable cleanup queue
+        // will remove partial plaintext without blocking this worker result.
+        return archiveStageCompletion(
+            allocator,
+            item,
+            outcome,
+            stage,
+            authentication_failed,
+        );
     };
 
-    stage_transferred = true;
     return archiveCompletion(
         item,
         .waiting,
@@ -1271,8 +1250,8 @@ fn executeArchiveCreate(
         return cancelled;
     }
 
-    // A private directory is the resource the executor retains. The ZIP
-    // itself remains inside it until publication or recursive cleanup.
+    // A private directory is the resource the executor retains. The archive
+    // itself remains inside it until publication or retryable cleanup.
     const stage = archive.temporary(allocator, input.destination) catch
         return failWork(item);
 
@@ -1280,16 +1259,10 @@ fn executeArchiveCreate(
     defer sources.deinit(allocator);
     var remaining = input.source_bytes;
     for (0..input.source_count) |_| {
-        const end = std.mem.indexOfScalar(u8, remaining, 0) orelse {
-            ops.deleteRecursive(allocator, stage) catch {};
-            allocator.free(stage);
-            return failWork(item);
-        };
-        sources.append(allocator, remaining[0..end]) catch {
-            ops.deleteRecursive(allocator, stage) catch {};
-            allocator.free(stage);
-            return failWork(item);
-        };
+        const end = std.mem.indexOfScalar(u8, remaining, 0) orelse
+            return archiveStageCompletion(allocator, item, .failed, stage, false);
+        sources.append(allocator, remaining[0..end]) catch
+            return archiveStageCompletion(allocator, item, .failed, stage, false);
         remaining = remaining[end + 1 ..];
     }
 
@@ -1303,11 +1276,9 @@ fn executeArchiveCreate(
         input.cancel,
         null,
     ) catch |err| {
-        ops.deleteRecursive(allocator, stage) catch {};
-        allocator.free(stage);
-        var failure = failWork(item);
-        if (err == error.Cancelled) failure.outcome = .cancelled;
-        return failure;
+        const outcome: io_manager.WorkResult =
+            if (err == error.Cancelled) .cancelled else .failed;
+        return archiveStageCompletion(allocator, item, outcome, stage, false);
     };
     allocator.free(archive_path);
 
@@ -1317,6 +1288,20 @@ fn executeArchiveCreate(
         .waiting,
         .{ .allocator = allocator, .bytes = stage },
     );
+}
+
+fn archiveStageCompletion(
+    allocator: Allocator,
+    item: io_executor.WorkItem,
+    outcome: io_manager.WorkResult,
+    stage: []u8,
+    authentication_failed: bool,
+) io_executor.WorkCompletion {
+    return archiveCompletion(item, outcome, .{
+        .allocator = allocator,
+        .bytes = stage,
+        .tag = if (authentication_failed) archive_authentication_result_tag else 0,
+    });
 }
 
 fn archiveCompletion(
@@ -1411,23 +1396,25 @@ fn complete(
                 owned.bytes = null;
                 owned.deinit();
                 retainArchiveStaging(context, resources, path);
-            } else if (outcome == .failed) {
-                if (result) |payload| {
-                    if (std.mem.eql(u8, payload.slice(), archive_authentication_result)) {
-                        _ = context.manager.setJobErrorCode(
-                            token.job_id,
-                            @backingInt(@import("io_coordinator_codes.zig").RejectionCode.archive_authentication_required),
-                        );
-                        var owned = payload;
-                        owned.deinit();
-                        releaseArchiveStagingHandle(context, resources);
-                        return;
-                    }
+            } else if (result) |payload| {
+                var owned = payload;
+                const path = owned.bytes orelse {
+                    owned.deinit();
+                    releaseArchiveStagingHandle(context, resources);
+                    return;
+                };
+                const authentication_failed =
+                    owned.tag == archive_authentication_result_tag;
+                owned.bytes = null;
+                owned.deinit();
+                retainArchiveStaging(context, resources, path);
+                if (authentication_failed) {
+                    _ = context.manager.setJobErrorCode(
+                        token.job_id,
+                        @backingInt(@import("io_coordinator_codes.zig").RejectionCode.archive_authentication_required),
+                    );
                 }
-                deinitOptional(result);
-                releaseArchiveStagingHandle(context, resources);
             } else {
-                deinitOptional(result);
                 releaseArchiveStagingHandle(context, resources);
             }
             return;
@@ -1580,10 +1567,7 @@ fn discard(
             if (resources) |lease| {
                 if (result) |payload| {
                     var owned = payload;
-                    if (std.mem.eql(u8, owned.slice(), archive_authentication_result)) {
-                        owned.deinit();
-                        releaseArchiveStagingHandle(context, lease);
-                    } else if (owned.bytes) |path| {
+                    if (owned.bytes) |path| {
                         owned.bytes = null;
                         owned.deinit();
                         retainArchiveStaging(context, lease, path);
