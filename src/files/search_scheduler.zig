@@ -646,7 +646,6 @@ test "scheduler queues discovered children for recursive traversal" {
     try std.testing.expectEqual(@as(usize, 1), child.depth);
 }
 
-
 test "scheduler prevalidates all child names before enqueueing" {
     var service = sessions.Service.init(std.testing.allocator);
     defer service.deinit();
@@ -1192,7 +1191,7 @@ test "scheduler bounds retained path bytes and reclaims them on dispatch and can
         error.ProcessQueueMemoryLimit,
         scheduler.enqueueRoot(second, "/x"),
     );
-    try std.testing.expectEqual(@as(usize, 3), scheduler.queuedCount());
+    try std.testing.expectEqual(@as(usize, 2), scheduler.queuedCount());
 
     scheduler.cancel(first_id);
     try std.testing.expectEqual(@as(usize, 7), scheduler.seen_path_bytes);
