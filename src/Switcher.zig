@@ -178,13 +178,19 @@ fn open(self: *Self, server: *Server) !void {
     const output = server.getDefaultOutput() orelse return;
     if (!output.isLogicallyEnabled() or output.idle_blanked) return;
     const box = output.usableBox();
-    if (box.width < 260 or box.height < height) return;
+    if (box.width < 260 or box.height < height) {
+        std.log.scoped(.switcher).info("{d}x{d} is too small for the switcher", .{ box.width, box.height });
+        return;
+    }
     self.output = output;
     self.last_cursor_x = server.input.cursor.x;
     self.last_cursor_y = server.input.cursor.y;
     self.style = server.config.compositor.switcher_style;
+    std.log.scoped(.switcher).info("opening, style {s}", .{@tagName(self.style)});
     self.circle.enabled = self.style == .circular and circular.layout.diameter(box.width, box.height) >= 360 and @import("chrome.zig").polygonsReady();
     self.cover.enabled = self.style == .cover_flow and cover_flow.fits(box);
+    if (self.style == .cover_flow and !self.cover.enabled)
+        std.log.scoped(.cover_flow).info("{d}x{d} is too small for cover flow; using the linear row", .{ box.width, box.height });
     self.width = expectedWidth(self, box);
     self.scale = output.wlr_output.scale;
     self.tree = try server.overlay_tree.createSceneTree();
