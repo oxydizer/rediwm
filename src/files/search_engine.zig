@@ -21,7 +21,7 @@ pub const max_session_inflight: usize = 2;
 pub const max_results_per_drain = work_capacity;
 /// Total directory entries inspected by one search generation. The final
 /// worker batch is trimmed to this exact limit before it reaches the UI.
-pub const max_session_entries: usize = 250_000;
+pub const max_session_entries: usize = 6_000_000;
 /// A search that actively discovers work for two minutes is stopped rather
 /// than monopolizing the shared worker pool indefinitely. Paused user time is excluded.
 pub const max_session_duration_ms: u64 = 120_000;
