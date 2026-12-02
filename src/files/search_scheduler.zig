@@ -178,7 +178,6 @@ const SessionQueue = struct {
     }
 };
 
-
 fn alwaysEligible(_: ?*anyopaque, _: u64) bool {
     return true;
 }
