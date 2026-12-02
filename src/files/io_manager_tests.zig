@@ -97,6 +97,50 @@ test "ZIP creation Manager copies inputs and rejects duplicate roots" {
     try std.testing.expect(manager.archiveCreateOperationDetails(token) == null);
 }
 
+test "archive creation Manager rejects invalid passphrases before registering work" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+
+    const job = try manager.createJob(null);
+    try std.testing.expectError(
+        error.InvalidPassphrase,
+        manager.addArchiveCreateOperation(job, .{
+            .destination = "/tmp",
+            .final_name = "Protected.zip",
+            .sources = &.{"/tmp/source.txt"},
+            .compression = .normal,
+            .format = .zip,
+            .passphrase = "",
+        }),
+    );
+    try std.testing.expectError(
+        error.InvalidPassphrase,
+        manager.addArchiveCreateOperation(job, .{
+            .destination = "/tmp",
+            .final_name = "Protected.zip",
+            .sources = &.{"/tmp/source.txt"},
+            .compression = .normal,
+            .format = .tar_gz,
+            .passphrase = "secret",
+        }),
+    );
+    const too_long = try std.testing.allocator.alloc(u8, 4097);
+    defer std.testing.allocator.free(too_long);
+    @memset(too_long, 'x');
+    try std.testing.expectError(
+        error.InvalidPassphrase,
+        manager.addArchiveCreateOperation(job, .{
+            .destination = "/tmp",
+            .final_name = "Protected.zip",
+            .sources = &.{"/tmp/source.txt"},
+            .compression = .normal,
+            .format = .zip,
+            .passphrase = too_long,
+        }),
+    );
+    try std.testing.expectEqual(@as(usize, 0), manager.findJob(job).?.operations.items.len);
+}
+
 test "discovery metadata retains device identity and Jobs retain destination device" {
     const allocator = std.testing.allocator;
     var manager = io_manager.Manager.init(allocator);

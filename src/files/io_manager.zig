@@ -1999,6 +1999,11 @@ pub const Manager = struct {
             std.mem.indexOfScalar(u8, request.destination, 0) != null or
             request.sources.len == 0)
             return error.InvalidArchiveInput;
+        if (request.passphrase) |value| {
+            if (request.format != .zip or value.len == 0 or value.len > 4096 or
+                std.mem.indexOfScalar(u8, value, 0) != null)
+                return error.InvalidPassphrase;
+        }
 
         const extension = request.format.extension();
         if (request.final_name.len <= extension.len or
@@ -2042,6 +2047,15 @@ pub const Manager = struct {
             count += 1;
         }
 
+        const passphrase = if (request.passphrase) |value|
+            try self.allocator.dupe(u8, value)
+        else
+            null;
+        errdefer if (passphrase) |value| {
+            std.crypto.secureZero(u8, value);
+            self.allocator.free(value);
+        };
+
         const operation_id = try self.addOperationInternal(job, .archive_create);
         const operation = &job.operations.items[job.operations.items.len - 1];
         operation.archive_create_request = .{
@@ -2050,10 +2064,7 @@ pub const Manager = struct {
             .sources = sources,
             .compression = request.compression,
             .format = request.format,
-            .passphrase = if (request.passphrase) |value|
-                try self.allocator.dupe(u8, value)
-            else
-                null,
+            .passphrase = passphrase,
         };
         return operation_id;
     }

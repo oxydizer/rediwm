@@ -448,7 +448,8 @@ pub fn createTemporaryFormatWithPassphrase(
         return error.InvalidArchiveInput;
     if (passphrase) |value| {
         if (format != .zip) return error.PasswordProtectionUnsupported;
-        if (value.len == 0 or std.mem.indexOfScalar(u8, value, 0) != null)
+        if (value.len == 0 or value.len > 4096 or
+            std.mem.indexOfScalar(u8, value, 0) != null)
             return error.InvalidPassphrase;
     }
 

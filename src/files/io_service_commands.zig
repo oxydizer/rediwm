@@ -377,7 +377,7 @@ pub const OwnedPayload = struct {
         const owned_name = try allocator.dupe(u8, final_name);
         errdefer allocator.free(owned_name);
         const owned_passphrase = if (passphrase) |value| blk: {
-            if (format != .zip or value.len == 0 or
+            if (format != .zip or value.len == 0 or value.len > 4096 or
                 std.mem.indexOfScalar(u8, value, 0) != null)
                 return error.InvalidPassphrase;
             break :blk try allocator.dupe(u8, value);

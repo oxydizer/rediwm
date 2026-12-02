@@ -171,6 +171,13 @@ fn filenameForFormat(
     });
 }
 
+fn keyboardFocus(
+    format: archive_create.Format,
+    focus: @import("archive_create_dialog.zig").InputFocus,
+) @import("archive_create_dialog.zig").InputFocus {
+    return if (format == .tar_gz and focus != .name) .name else focus;
+}
+
 fn compressionAt(state: *State, x: f64, y: f64, g: @import("archive_create_dialog.zig").Geometry) bool {
     for (g.compressions, 0..) |rect, index| {
         if (!rect.contains(x, y)) continue;
@@ -659,6 +666,7 @@ pub fn confirm(self: *App) void {
 pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     const dlg = self.dialog orelse return;
     const state = if (dlg.kind == .create_archive) &self.dialog.?.archive_create.? else return;
+    state.input_focus = keyboardFocus(state.format, state.input_focus);
     if (state.input_focus == .name) {
         if (sym == c.XKB_KEY_Tab) {
             if (state.format == .zip) state.input_focus = .password;
@@ -728,4 +736,13 @@ test "archive filename follows format without accumulating extensions" {
     const custom = try filenameForFormat(allocator, "Archive.custom", .tar_gz);
     defer allocator.free(custom);
     try std.testing.expectEqualStrings("Archive.custom.tar.gz", custom);
+}
+
+
+test "TAR.GZ cannot retain keyboard focus in disabled password fields" {
+    const InputFocus = @import("archive_create_dialog.zig").InputFocus;
+    try std.testing.expectEqual(InputFocus.name, keyboardFocus(.tar_gz, .password));
+    try std.testing.expectEqual(InputFocus.name, keyboardFocus(.tar_gz, .password_confirm));
+    try std.testing.expectEqual(InputFocus.name, keyboardFocus(.tar_gz, .name));
+    try std.testing.expectEqual(InputFocus.password, keyboardFocus(.zip, .password));
 }

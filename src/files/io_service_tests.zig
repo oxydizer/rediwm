@@ -89,6 +89,37 @@ test "ZIP create command rejects invalid names and duplicate source roots" {
     );
 }
 
+test "ZIP create command rejects oversized passwords and TAR.GZ passwords" {
+    const too_long = try std.testing.allocator.alloc(u8, 4097);
+    defer std.testing.allocator.free(too_long);
+    @memset(too_long, 'x');
+
+    try std.testing.expectError(
+        error.InvalidPassphrase,
+        service_mod.OwnedPayload.createArchiveCreateWithPassphrase(
+            std.testing.allocator,
+            "/tmp",
+            "Protected.zip",
+            &.{"/tmp/source.txt"},
+            .zip,
+            .normal,
+            too_long,
+        ),
+    );
+    try std.testing.expectError(
+        error.InvalidPassphrase,
+        service_mod.OwnedPayload.createArchiveCreateWithPassphrase(
+            std.testing.allocator,
+            "/tmp",
+            "Protected.tar.gz",
+            &.{"/tmp/source.txt"},
+            .tar_gz,
+            .normal,
+            "secret",
+        ),
+    );
+}
+
 fn normalCommand(job_id: u64) service_mod.Command {
     return .{ .kind = .submit_job, .job_id = job_id };
 }

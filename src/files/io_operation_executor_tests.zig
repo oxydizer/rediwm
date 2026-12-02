@@ -9,6 +9,7 @@ const operation_executor = @import("io_operation_executor.zig");
 const archive = @import("archive.zig");
 const ops = @import("ops.zig");
 const io_resource_ledger = @import("io_resource_ledger.zig");
+const io_thread_guard = @import("io_thread_guard.zig");
 const platform_fs = @import("platform").fs;
 
 fn allocZ(allocator: std.mem.Allocator, value: []const u8) ![:0]u8 {
@@ -926,6 +927,68 @@ test "Manager Runtime discards undrained archive results during shutdown" {
     // collected it. Pool shutdown must route it through the discard callback.
     runtime.deinit();
     runtime_alive = false;
+    try expectDirectoryEmpty(destination);
+}
+
+test "stale archive completion transfers staging without coordinator filesystem I/O" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "sample.zip");
+    defer allocator.free(source);
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    defer {
+        cleanup(source, false);
+        cleanup(destination, true);
+        cleanup(temp, true);
+    }
+
+    try writeArchiveFixture(source);
+    try makeDirectory(destination);
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const operation = try manager.addArchiveOperation(
+        job,
+        .archive_extract,
+        .{
+            .source_path = source,
+            .staging_parent = destination,
+        },
+    );
+    try manager.setDestinationDirectory(job, destination);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+
+    const token: io_manager.WorkToken = .{
+        .job_id = job,
+        .operation_id = operation,
+        .generation = 1,
+    };
+    try runtime.cancelJob(job);
+    try std.testing.expect(manager.completeWork(token, .cancelled));
+
+    // A stale worker result is reconciled on the coordinator. It must only
+    // transfer ownership; physical cleanup belongs to the staging worker.
+    io_thread_guard.markCurrent(.coordinator);
+    defer io_thread_guard.markCurrent(.none);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    io_thread_guard.markCurrent(.none);
+
+    const detached = runtime.detachArchiveStaging(job, operation) orelse
+        return error.MissingStaleArchiveStaging;
+    try ops.deleteRecursive(allocator, detached.path);
+    allocator.free(detached.path);
+    try runtime.context.ledger.release(
+        detached.handle,
+        .operation_executor,
+    );
     try expectDirectoryEmpty(destination);
 }
 

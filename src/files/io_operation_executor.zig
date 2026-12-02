@@ -56,6 +56,8 @@ const ArchiveStagingLease = struct {
 const ArchiveCancellationLease = struct {
     cancel: *archive.Cancel,
     ledger_handle: io_resource_ledger.Handle,
+    staging_ledger_handle: io_resource_ledger.Handle,
+    token: io_manager.WorkToken,
 };
 
 fn requestArchiveCancellation(context: *Context) void {
@@ -65,15 +67,45 @@ fn requestArchiveCancellation(context: *Context) void {
     }
 }
 
-/// The archive worker has returned before its completion callback runs, so
-/// its cancellation handle is no longer needed and can be reclaimed.
-fn releaseArchiveCancellation(context: *Context, job_id: io_manager.JobId) void {
-    const entry = context.archive_cancellations.fetchRemove(job_id) orelse return;
+/// Reclaims the cancellation handle and returns the staging reservation.
+/// The reservation transfers to a staging lease or is released if no stage
+/// was produced by the worker.
+fn takeArchiveCancellation(
+    context: *Context,
+    job_id: io_manager.JobId,
+) ?ArchiveCancellationLease {
+    const entry = context.archive_cancellations.fetchRemove(job_id) orelse return null;
     context.allocator.destroy(entry.value.cancel);
     context.ledger.release(
         entry.value.ledger_handle,
         .operation_executor,
     ) catch unreachable;
+    return entry.value;
+}
+
+fn releaseArchiveStagingHandle(
+    context: *Context,
+    lease: ArchiveCancellationLease,
+) void {
+    context.ledger.release(
+        lease.staging_ledger_handle,
+        .operation_executor,
+    ) catch unreachable;
+}
+
+fn retainArchiveStaging(
+    context: *Context,
+    lease: ArchiveCancellationLease,
+    path: []u8,
+) void {
+    const key = io_executor.OperationKey.fromToken(lease.token);
+    std.debug.assert(!context.archive_staging.contains(key));
+    context.archive_staging.putAssumeCapacity(key, .{
+        .allocator = context.allocator,
+        .token = lease.token,
+        .path = path,
+        .ledger_handle = lease.staging_ledger_handle,
+    });
 }
 
 pub const Runtime = struct {
@@ -660,6 +692,9 @@ fn makeArchiveCreateInput(
         size = try std.math.add(usize, size, source.len + 1);
     }
     if (details.passphrase) |value| {
+        if (value.len == 0 or value.len > 4096 or
+            std.mem.indexOfScalar(u8, value, 0) != null)
+            return error.InvalidPassphrase;
         size = try std.math.add(usize, size, value.len);
     }
 
@@ -797,6 +832,7 @@ fn prepareArchiveCreate(
         return error.ArchiveCancellationAlreadyActive;
 
     try context.archive_cancellations.ensureUnusedCapacity(context.allocator, 1);
+    try context.archive_staging.ensureUnusedCapacity(context.allocator, 1);
     const cancel = try context.allocator.create(archive.Cancel);
     errdefer context.allocator.destroy(cancel);
     cancel.* = .init(false);
@@ -823,10 +859,21 @@ fn prepareArchiveCreate(
         handle,
         .operation_executor,
     ) catch unreachable;
+    const staging_ledger_handle = try context.ledger.register(
+        token.job_id,
+        .archive_staging,
+        .operation_executor,
+    );
+    errdefer context.ledger.release(
+        staging_ledger_handle,
+        .operation_executor,
+    ) catch unreachable;
 
     context.archive_cancellations.putAssumeCapacity(token.job_id, .{
         .cancel = cancel,
         .ledger_handle = handle,
+        .staging_ledger_handle = staging_ledger_handle,
+        .token = token,
     });
     return .{ .operation_kind = .archive_create, .input = input };
 }
@@ -974,6 +1021,7 @@ fn prepareArchive(
         return error.ArchiveCancellationAlreadyActive;
 
     try context.archive_cancellations.ensureUnusedCapacity(context.allocator, 1);
+    try context.archive_staging.ensureUnusedCapacity(context.allocator, 1);
     const cancel = try context.allocator.create(archive.Cancel);
     errdefer context.allocator.destroy(cancel);
     cancel.* = .init(false);
@@ -1004,9 +1052,20 @@ fn prepareArchive(
         ledger_handle,
         .operation_executor,
     ) catch unreachable;
+    const staging_ledger_handle = try context.ledger.register(
+        token.job_id,
+        .archive_staging,
+        .operation_executor,
+    );
+    errdefer context.ledger.release(
+        staging_ledger_handle,
+        .operation_executor,
+    ) catch unreachable;
     context.archive_cancellations.putAssumeCapacity(token.job_id, .{
         .cancel = cancel,
         .ledger_handle = ledger_handle,
+        .staging_ledger_handle = staging_ledger_handle,
+        .token = token,
     });
 
     return .{
@@ -1331,46 +1390,27 @@ fn complete(
         if (kind == .archive_extract or kind == .archive_member_extract or
             kind == .archive_create)
         {
-            releaseArchiveCancellation(context, token.job_id);
+            const resources = takeArchiveCancellation(context, token.job_id) orelse {
+                deinitOptional(result);
+                context.manager.failWaiting(token.job_id, token.operation_id) catch {};
+                return;
+            };
             if (outcome == .waiting) {
                 const payload = result orelse {
+                    releaseArchiveStagingHandle(context, resources);
                     context.manager.failWaiting(token.job_id, token.operation_id) catch {};
                     return;
                 };
                 var owned = payload;
                 const path = owned.bytes orelse {
                     owned.deinit();
+                    releaseArchiveStagingHandle(context, resources);
                     context.manager.failWaiting(token.job_id, token.operation_id) catch {};
                     return;
                 };
                 owned.bytes = null;
-                const key = io_executor.OperationKey.fromToken(token);
-                context.archive_staging.ensureUnusedCapacity(
-                    context.allocator,
-                    1,
-                ) catch {
-                    ops.deleteRecursive(context.allocator, path) catch {};
-                    context.allocator.free(path);
-                    context.manager.failWaiting(token.job_id, token.operation_id) catch {};
-                    return;
-                };
-                const ledger_handle = context.ledger.register(
-                    token.job_id,
-                    .archive_staging,
-                    .operation_executor,
-                ) catch {
-                    ops.deleteRecursive(context.allocator, path) catch {};
-                    context.allocator.free(path);
-                    context.manager.failWaiting(token.job_id, token.operation_id) catch {};
-                    return;
-                };
-                const lease = ArchiveStagingLease{
-                    .allocator = context.allocator,
-                    .token = token,
-                    .path = path,
-                    .ledger_handle = ledger_handle,
-                };
-                context.archive_staging.putAssumeCapacity(key, lease);
+                owned.deinit();
+                retainArchiveStaging(context, resources, path);
             } else if (outcome == .failed) {
                 if (result) |payload| {
                     if (std.mem.eql(u8, payload.slice(), archive_authentication_result)) {
@@ -1380,12 +1420,15 @@ fn complete(
                         );
                         var owned = payload;
                         owned.deinit();
+                        releaseArchiveStagingHandle(context, resources);
                         return;
                     }
                 }
-                discardArchiveResult(context.allocator, result);
+                deinitOptional(result);
+                releaseArchiveStagingHandle(context, resources);
             } else {
-                discardArchiveResult(context.allocator, result);
+                deinitOptional(result);
+                releaseArchiveStagingHandle(context, resources);
             }
             return;
         }
@@ -1513,6 +1556,7 @@ fn discard(
         .move_entry => io_move.discard(null, operation_kind, input, continuation, result),
         .detach_source => io_detach.discard(null, operation_kind, input, continuation, result),
         .archive_extract, .archive_member_extract, .archive_create => {
+            var resources: ?ArchiveCancellationLease = null;
             if (input.bytes) |bytes| {
                 const header_size = @sizeOf(io_manager.JobId) + @sizeOf(usize);
                 if (bytes.len >= header_size) {
@@ -1525,21 +1569,36 @@ fn discard(
                         bytes[@sizeOf(io_manager.JobId)..header_size],
                     );
                     if (context.archive_cancellations.get(job_id)) |lease| {
-                        if (@intFromPtr(lease.cancel) == cancel_address) {
-                            _ = context.archive_cancellations.fetchRemove(job_id).?;
-                            context.allocator.destroy(lease.cancel);
-                            context.ledger.release(
-                                lease.ledger_handle,
-                                .operation_executor,
-                            ) catch unreachable;
-                        }
+                        if (@intFromPtr(lease.cancel) == cancel_address)
+                            resources = takeArchiveCancellation(context, job_id);
                     }
                 }
             }
             var owned_input = input;
             owned_input.deinit();
             deinitOptional(continuation);
-            discardArchiveResult(context.allocator, result);
+            if (resources) |lease| {
+                if (result) |payload| {
+                    var owned = payload;
+                    if (std.mem.eql(u8, owned.slice(), archive_authentication_result)) {
+                        owned.deinit();
+                        releaseArchiveStagingHandle(context, lease);
+                    } else if (owned.bytes) |path| {
+                        owned.bytes = null;
+                        owned.deinit();
+                        retainArchiveStaging(context, lease, path);
+                    } else {
+                        owned.deinit();
+                        releaseArchiveStagingHandle(context, lease);
+                    }
+                } else {
+                    releaseArchiveStagingHandle(context, lease);
+                }
+            } else if (result) |payload| {
+                std.log.err("Files archive result lost its staging reservation", .{});
+                var owned = payload;
+                owned.deinit();
+            }
         },
         else => {
             var owned_input = input;
@@ -1547,14 +1606,6 @@ fn discard(
             deinitOptional(continuation);
             deinitOptional(result);
         },
-    }
-}
-
-fn discardArchiveResult(allocator: Allocator, result: ?io_executor.OwnedPayload) void {
-    if (result) |payload| {
-        var owned = payload;
-        if (owned.bytes) |path| ops.deleteRecursive(allocator, path) catch {};
-        owned.deinit();
     }
 }
 
@@ -1582,24 +1633,32 @@ test "archive shutdown requests cancellation for every active extraction" {
     const first = try allocator.create(archive.Cancel);
     first.* = .init(false);
     const first_handle = try ledger.register(1, .archive_cancellation, .operation_executor);
+    const first_staging = try ledger.register(1, .archive_staging, .operation_executor);
     const second = try allocator.create(archive.Cancel);
     second.* = .init(false);
     const second_handle = try ledger.register(2, .archive_cancellation, .operation_executor);
+    const second_staging = try ledger.register(2, .archive_staging, .operation_executor);
     try context.archive_cancellations.put(allocator, 1, .{
         .cancel = first,
         .ledger_handle = first_handle,
+        .staging_ledger_handle = first_staging,
+        .token = .{ .job_id = 1, .operation_id = 1, .generation = 1 },
     });
     try context.archive_cancellations.put(allocator, 2, .{
         .cancel = second,
         .ledger_handle = second_handle,
+        .staging_ledger_handle = second_staging,
+        .token = .{ .job_id = 2, .operation_id = 1, .generation = 1 },
     });
 
     requestArchiveCancellation(&context);
 
     try std.testing.expect(first.load(.acquire));
     try std.testing.expect(second.load(.acquire));
-    releaseArchiveCancellation(&context, 1);
-    releaseArchiveCancellation(&context, 2);
+    const first_lease = takeArchiveCancellation(&context, 1).?;
+    const second_lease = takeArchiveCancellation(&context, 2).?;
+    releaseArchiveStagingHandle(&context, first_lease);
+    releaseArchiveStagingHandle(&context, second_lease);
 }
 
 test "archive completion releases its cancellation handle" {
@@ -1619,12 +1678,16 @@ test "archive completion releases its cancellation handle" {
     const cancel = try allocator.create(archive.Cancel);
     cancel.* = .init(false);
     const handle = try ledger.register(42, .archive_cancellation, .operation_executor);
+    const staging_handle = try ledger.register(42, .archive_staging, .operation_executor);
     try context.archive_cancellations.put(allocator, 42, .{
         .cancel = cancel,
         .ledger_handle = handle,
+        .staging_ledger_handle = staging_handle,
+        .token = .{ .job_id = 42, .operation_id = 7, .generation = 1 },
     });
 
-    releaseArchiveCancellation(&context, 42);
+    const lease = takeArchiveCancellation(&context, 42).?;
+    releaseArchiveStagingHandle(&context, lease);
 
     try std.testing.expect(!context.archive_cancellations.contains(42));
     try std.testing.expect(ledger.isJobEmpty(42));
