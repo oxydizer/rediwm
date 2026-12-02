@@ -326,10 +326,10 @@ pub const Engine = struct {
             // Continue the current directory using its already-open cursor.
             // The just-collected completion has released a pool capacity slot.
             if (!result.truncated and !result.failed) {
-                const continuation = result.takeContinuation() catch {
+                const continuation = result.takeContinuation() catch blk: {
                     result.failed = true;
                     self.cancel(result.lease.id);
-                    null
+                    break :blk null;
                 };
                 if (continuation) |task| {
                     if (self.pool.trySubmit(task)) {
