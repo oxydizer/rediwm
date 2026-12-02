@@ -136,7 +136,7 @@ fn paintRow(popup: *Popup, r: *paint.Renderer, job: *const Job, y: f32, h: f32, 
             buttons_left -= 112;
             const choose_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = 112, .h = 30 };
             button.paint(r, choose_box, .{ .variant = .primary, .size = .sm, .label = i18n.tr("Choose files…") }, popup.addHit(choose_box, .choose, job.id));
-        } else if (job.state != .planning and job.state != .finalizing and !job.state.isTerminal()) {
+        } else if (job.kind != .extract and job.state != .planning and job.state != .finalizing and !job.state.isTerminal()) {
             buttons_left -= 30;
             const pause_box: Rect = .{ .x = buttons_left, .y = y + 6, .w = 30, .h = 30 };
             const paused = job.state == .paused;

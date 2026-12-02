@@ -79,12 +79,90 @@ pub fn message(err: anyerror) []const u8 {
         error.UnsafeArchivePath => tr("Archive contains an unsafe path"),
         error.UnsupportedArchiveEntry => tr("Archive contains unsupported links or special files"),
         error.ArchiveTooLarge => tr("Archive has too many entries"),
+        error.InsufficientSpace => tr("Not enough free disk space to safely extract this archive"),
         error.OpenArchiveFailed => tr("Could not open archive"),
         error.InvalidArchive => tr("Archive is corrupt or unsupported"),
         error.WriteFailed => tr("Could not write extracted file (check space and permissions)"),
         error.MemberNotFound => tr("File no longer exists in the archive"),
         else => tr("Could not extract archive"),
     };
+}
+
+/// Keep free space available for the rest of the desktop while allowing
+/// arbitrarily large extractions when the destination has room.
+const min_space_reserve: u64 = 256 * 1024 * 1024;
+const max_space_reserve: u64 = 1024 * 1024 * 1024;
+const max_archive_entries: usize = 250_000;
+const max_archive_path_bytes: usize = 32 * 1024 * 1024;
+const metadata_reserve_per_component: u64 = 16 * 1024;
+
+/// Bounds metadata work independently of decompressed payload bytes. Empty
+/// files and directory-only archives still consume inodes and filesystem
+/// metadata, so the byte budget alone cannot bound their resource use.
+const ArchiveEntryBudget = struct {
+    entries: usize = 0,
+    path_bytes: usize = 0,
+
+    fn account(self: *ArchiveEntryBudget, path_len: usize) !void {
+        self.entries = std.math.add(usize, self.entries, 1) catch
+            return error.ArchiveTooLarge;
+        if (self.entries > max_archive_entries) return error.ArchiveTooLarge;
+        self.path_bytes = std.math.add(usize, self.path_bytes, path_len) catch
+            return error.ArchiveTooLarge;
+        if (self.path_bytes > max_archive_path_bytes) return error.ArchiveTooLarge;
+    }
+};
+
+pub fn reserveForAvailableBytes(available: u64) u64 {
+    return @min(max_space_reserve, @max(min_space_reserve, available / 10));
+}
+
+const ExtractionBudget = struct {
+    destination_fd: c_int,
+    reserve: u64,
+    remaining: u64,
+
+    fn init(destination_fd: c_int, test_limit: ?u64) !ExtractionBudget {
+        const available = try availableBytes(destination_fd);
+        const reserve = reserveForAvailableBytes(available);
+        if (available <= reserve) return error.InsufficientSpace;
+        return .{
+            .destination_fd = destination_fd,
+            .reserve = reserve,
+            .remaining = @min(available - reserve, test_limit orelse std.math.maxInt(u64)),
+        };
+    }
+
+    /// Recheck the destination filesystem before every write. This accounts
+    /// for unrelated processes consuming space during extraction as well as
+    /// our own cumulative decompressed output.
+    fn ensure(self: *ExtractionBudget, amount: u64) !void {
+        if (amount > self.remaining) return error.InsufficientSpace;
+        const available = try availableBytes(self.destination_fd);
+        if (available <= self.reserve or amount > available - self.reserve)
+            return error.InsufficientSpace;
+    }
+
+    fn consume(self: *ExtractionBudget, amount: u64) void {
+        std.debug.assert(amount <= self.remaining);
+        self.remaining -= amount;
+    }
+};
+
+fn metadataReservationBytes(path: []const u8) !u64 {
+    const separators: u64 = @intCast(std.mem.count(u8, path, "/"));
+    const components = std.math.add(u64, separators, 1) catch
+        return error.ArchiveTooLarge;
+    return std.math.mul(u64, components, metadata_reserve_per_component) catch
+        error.ArchiveTooLarge;
+}
+
+fn availableBytes(fd: c_int) !u64 {
+    var stats: c.struct_statvfs = undefined;
+    if (c.fstatvfs(fd, &stats) != 0) return error.DiskSpaceQueryFailed;
+    const blocks: u64 = @intCast(stats.f_bavail);
+    const fragment_size: u64 = @intCast(if (stats.f_frsize != 0) stats.f_frsize else stats.f_bsize);
+    return std.math.mul(u64, blocks, fragment_size) catch std.math.maxInt(u64);
 }
 
 fn check(cancel: *const Cancel) !void {
@@ -250,12 +328,12 @@ pub const Index = struct {
         defer reader.close();
         var entries: std.ArrayList(Entry) = .empty;
         var seen: std.StringHashMapUnmanaged(usize) = .empty;
-        var name_bytes: usize = 0;
+        var entry_budget: ArchiveEntryBudget = .{};
         while (try reader.next(cancel)) |entry| {
             const raw = a.archive_entry_pathname(entry) orelse return error.InvalidArchive;
-            name_bytes += std.mem.span(raw).len;
-            if (name_bytes > 32 * 1024 * 1024) return error.ArchiveTooLarge;
-            const name = try normalize(alloc, std.mem.span(raw));
+            const raw_name = std.mem.span(raw);
+            try entry_budget.account(raw_name.len);
+            const name = try normalize(alloc, raw_name);
             if (name.len == 0) {
                 if (a.archive_entry_filetype(entry) != c.S_IFDIR or a.archive_entry_hardlink(entry) != null) return error.UnsupportedArchiveEntry;
                 continue;
@@ -269,7 +347,7 @@ pub const Index = struct {
                 const directory = end < name.len or a.archive_entry_filetype(entry) == c.S_IFDIR;
                 const slot = try seen.getOrPut(alloc, key);
                 if (!slot.found_existing) {
-                    if (entries.items.len >= 250_000) return error.ArchiveTooLarge;
+                    if (entries.items.len >= max_archive_entries) return error.ArchiveTooLarge;
                     slot.value_ptr.* = entries.items.len;
                     try entries.append(alloc, .{ .path = key, .directory = directory });
                 } else if (entries.items[slot.value_ptr.*].directory != directory) return error.InvalidArchive;
@@ -288,7 +366,8 @@ pub const Index = struct {
 pub fn temporary(mem: Allocator, parent: []const u8) ![]u8 {
     const template = try std.fmt.allocPrintSentinel(mem, "{s}/.rediwm-extract-XXXXXX", .{parent}, 0);
     defer mem.free(template);
-    if (c.mkdtemp(template) == null) return error.WriteFailed;
+    if (c.mkdtemp(template) == null)
+        return if (std.c._errno().* == c.ENOSPC) error.InsufficientSpace else error.WriteFailed;
     return mem.dupe(u8, template) catch |err| {
         _ = c.rmdir(template);
         return err;
@@ -297,7 +376,7 @@ pub fn temporary(mem: Allocator, parent: []const u8) ![]u8 {
 
 fn openDirectory(root: c_int, path: []const u8, metrics: ?*ExtractMetrics) !c_int {
     var fd = c.fcntl(root, c.F_DUPFD_CLOEXEC, @as(c_int, 0));
-    if (fd < 0) return error.WriteFailed;
+    if (fd < 0) return if (std.c._errno().* == c.ENOSPC) error.InsufficientSpace else error.WriteFailed;
     errdefer _ = c.close(fd);
     var parts = std.mem.splitScalar(u8, path, '/');
     while (parts.next()) |part| {
@@ -310,12 +389,14 @@ fn openDirectory(root: c_int, path: []const u8, metrics: ?*ExtractMetrics) !c_in
             m.mkdir_calls += 1;
         }
         if (c.mkdirat(fd, name, @as(c_uint, 0o700)) != 0) {
-            if (std.c._errno().* != c.EEXIST) return error.WriteFailed;
+            const errno = std.c._errno().*;
+            if (errno == c.ENOSPC) return error.InsufficientSpace;
+            if (errno != c.EEXIST) return error.WriteFailed;
             if (metrics) |m| m.mkdir_existing += 1;
         }
         if (metrics) |m| m.directory_open_calls += 1;
         const next = c.openat(fd, name, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
-        if (next < 0) return error.UnsafeArchivePath;
+        if (next < 0) return if (std.c._errno().* == c.ENOSPC) error.InsufficientSpace else error.UnsafeArchivePath;
         if (metrics) |m| addElapsed(&m.directory_component_ns, component_started);
         _ = c.close(fd);
         fd = next;
@@ -437,7 +518,7 @@ fn resolveLink(mem: Allocator, links: *const Links, path: []const u8, resolved: 
 /// Destination must be a private, newly created staging directory. Publication
 /// into the user's folder is handled by the service's no-overwrite transfer path.
 pub fn extract(mem: Allocator, path: []const u8, destination: []const u8, member: ?[]const u8, cancel: *const Cancel) !void {
-    return extractSelected(mem, path, destination, null, member, cancel, null, null, directory_fd_cache_max);
+    return extractSelected(mem, path, destination, null, member, cancel, null, null, directory_fd_cache_max, null);
 }
 
 /// Extracts an archive with a caller-supplied passphrase. The reader owns and
@@ -450,7 +531,7 @@ pub fn extractWithPassphrase(
     passphrase: []const u8,
     cancel: *const Cancel,
 ) !void {
-    return extractSelected(mem, path, destination, null, member, cancel, passphrase, null, directory_fd_cache_max);
+    return extractSelected(mem, path, destination, null, member, cancel, passphrase, null, directory_fd_cache_max, null);
 }
 
 /// Benchmark-only entry point for comparing bounded directory cache sizes.
@@ -461,7 +542,7 @@ pub fn extractWithCacheCapacity(
     cancel: *const Cancel,
     capacity: usize,
 ) !void {
-    return extractSelected(mem, path, destination, null, null, cancel, null, null, capacity);
+    return extractSelected(mem, path, destination, null, null, cancel, null, null, capacity, null);
 }
 
 /// Benchmark-only entry point. Normal callers should use extract().
@@ -473,7 +554,7 @@ pub fn extractMeasured(
     metrics: *ExtractMetrics,
 ) !void {
     metrics.* = .{};
-    return extractSelected(mem, path, destination, null, null, cancel, null, metrics, directory_fd_cache_max);
+    return extractSelected(mem, path, destination, null, null, cancel, null, metrics, directory_fd_cache_max, null);
 }
 
 /// Benchmark-only measured extraction with an explicit directory cache size.
@@ -486,7 +567,7 @@ pub fn extractMeasuredWithCacheCapacity(
     capacity: usize,
 ) !void {
     metrics.* = .{};
-    return extractSelected(mem, path, destination, null, null, cancel, null, metrics, capacity);
+    return extractSelected(mem, path, destination, null, null, cancel, null, metrics, capacity, null);
 }
 
 /// Extract selected files and directory subtrees into a private staging
@@ -494,7 +575,7 @@ pub fn extractMeasuredWithCacheCapacity(
 /// special files inside selected subtrees are rejected.
 pub fn extractMembers(mem: Allocator, path: []const u8, destination: []const u8, members: []const []const u8, cancel: *const Cancel) !void {
     if (members.len == 0) return error.MemberNotFound;
-    return extractSelected(mem, path, destination, members, null, cancel, null, null, directory_fd_cache_max);
+    return extractSelected(mem, path, destination, members, null, cancel, null, null, directory_fd_cache_max, null);
 }
 
 /// Extracts selected archive members with a caller-supplied passphrase.
@@ -507,7 +588,19 @@ pub fn extractMembersWithPassphrase(
     cancel: *const Cancel,
 ) !void {
     if (members.len == 0) return error.MemberNotFound;
-    return extractSelected(mem, path, destination, members, null, cancel, passphrase, null, directory_fd_cache_max);
+    return extractSelected(mem, path, destination, members, null, cancel, passphrase, null, directory_fd_cache_max, null);
+}
+
+
+/// Deterministic byte-budget entry point for extraction regression tests.
+pub fn extractWithByteBudgetForTesting(
+    mem: Allocator,
+    path: []const u8,
+    destination: []const u8,
+    cancel: *const Cancel,
+    byte_limit: u64,
+) !void {
+    return extractSelected(mem, path, destination, null, null, cancel, null, null, directory_fd_cache_max, byte_limit);
 }
 
 fn extractSelected(
@@ -520,6 +613,7 @@ fn extractSelected(
     passphrase: ?[]const u8,
     metrics: ?*ExtractMetrics,
     cache_capacity: usize,
+    test_byte_limit: ?u64,
 ) !void {
     if (cache_capacity == 0 or cache_capacity > directory_fd_cache_max)
         return error.InvalidDirectoryCacheCapacity;
@@ -528,8 +622,9 @@ fn extractSelected(
     const zdest = try mem.dupeSentinel(u8, destination, 0);
     defer mem.free(zdest);
     const root = c.open(zdest, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
-    if (root < 0) return error.WriteFailed;
+    if (root < 0) return if (std.c._errno().* == c.ENOSPC) error.InsufficientSpace else error.WriteFailed;
     defer _ = c.close(root);
+    var budget = try ExtractionBudget.init(root, test_byte_limit);
     var directory_cache = DirectoryFdCache{
         .allocator = mem,
         .root = root,
@@ -558,6 +653,7 @@ fn extractSelected(
     } else null;
     var links: Links = .empty;
     var link_bytes: usize = 0;
+    var entry_budget: ArchiveEntryBudget = .{};
     var found = false;
     while (true) {
         const header_started = if (metrics != null) benchmarkNowNs() else 0;
@@ -573,7 +669,9 @@ fn extractSelected(
         if (a.archive_entry_is_encrypted(entry) > 0 and passphrase == null)
             return error.EncryptedArchive;
         const raw = a.archive_entry_pathname(entry) orelse return error.InvalidArchive;
-        const name = try normalize(mem, std.mem.span(raw));
+        const raw_name = std.mem.span(raw);
+        try entry_budget.account(raw_name.len);
+        const name = try normalize(mem, raw_name);
         defer mem.free(name);
         if (name.len == 0) {
             if (a.archive_entry_filetype(entry) != c.S_IFDIR or a.archive_entry_hardlink(entry) != null) return error.UnsupportedArchiveEntry;
@@ -598,6 +696,13 @@ fn extractSelected(
             }
         }
         if (!selected_entry) continue;
+        // Account conservatively for inode/directory metadata as well as
+        // payload bytes. Repeated path components are intentionally charged
+        // again: avoiding underestimation is more important than maximizing
+        // throughput for archives with very large numbers of tiny entries.
+        const metadata_bytes = try metadataReservationBytes(name);
+        try budget.ensure(metadata_bytes);
+        budget.consume(metadata_bytes);
         const kind = a.archive_entry_filetype(entry);
         if (members != null and kind != c.S_IFREG and kind != c.S_IFDIR)
             return error.UnsupportedArchiveEntry;
@@ -620,7 +725,7 @@ fn extractSelected(
         const create_started = if (metrics != null) benchmarkNowNs() else 0;
         if (metrics) |m| m.file_create_calls += 1;
         const fd = c.openat(parent, zname, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_NOFOLLOW | c.O_CLOEXEC, @as(c_uint, 0o600));
-        if (fd < 0) return error.WriteFailed;
+        if (fd < 0) return if (std.c._errno().* == c.ENOSPC) error.InsufficientSpace else error.WriteFailed;
         if (metrics) |m| addElapsed(&m.file_create_ns, create_started);
         defer _ = c.close(fd);
         var buffer: [65536]u8 = undefined;
@@ -637,9 +742,17 @@ fn extractSelected(
             var offset: usize = 0;
             while (offset < @as(usize, @intCast(n))) {
                 try check(cancel);
-                const written = c.write(fd, buffer[offset..].ptr, @as(usize, @intCast(n)) - offset);
-                if (written < 0 and std.posix.errno(written) == .INTR) continue;
-                if (written <= 0) return error.WriteFailed;
+                const pending: usize = @as(usize, @intCast(n)) - offset;
+                try budget.ensure(@intCast(pending));
+                const written = c.write(fd, buffer[offset..].ptr, pending);
+                if (written < 0) {
+                    const errno = std.c._errno().*;
+                    if (errno == c.EINTR) continue;
+                    if (errno == c.ENOSPC) return error.InsufficientSpace;
+                    return error.WriteFailed;
+                }
+                if (written == 0) return error.WriteFailed;
+                budget.consume(@intCast(written));
                 offset += @intCast(written);
             }
         }
@@ -678,6 +791,29 @@ fn extractSelected(
         defer mem.free(name);
         const target = try mem.dupeSentinel(u8, link.value_ptr.*, 0);
         defer mem.free(target);
-        if (c.symlinkat(target, parent, name) != 0) return error.WriteFailed;
+        if (c.symlinkat(target, parent, name) != 0)
+            return if (std.c._errno().* == c.ENOSPC) error.InsufficientSpace else error.WriteFailed;
     }
+}
+
+
+test "archive entry budget bounds empty entries and aggregate pathname bytes" {
+    var entries: ArchiveEntryBudget = .{};
+    for (0..max_archive_entries) |_| try entries.account(0);
+    try std.testing.expectError(error.ArchiveTooLarge, entries.account(0));
+
+    var names: ArchiveEntryBudget = .{};
+    try names.account(max_archive_path_bytes);
+    try std.testing.expectError(error.ArchiveTooLarge, names.account(1));
+}
+
+test "archive metadata reservation accounts for every path component" {
+    try std.testing.expectEqual(
+        metadata_reserve_per_component,
+        try metadataReservationBytes("file.bin"),
+    );
+    try std.testing.expectEqual(
+        metadata_reserve_per_component * 3,
+        try metadataReservationBytes("one/two/file.bin"),
+    );
 }

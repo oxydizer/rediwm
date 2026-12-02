@@ -59,11 +59,11 @@ pub const Model = struct {
     }
 };
 
-/// Pause, resume and cancel apply to copies, moves and extractions; a
-/// deletion can only be cancelled.
+/// Pause and resume apply to copy/move jobs. Archive operations are
+/// cancellation-only until their workers implement pause checkpoints.
 pub fn canPause(record: io_service.JobRecord) bool {
     return switch (record.kind) {
-        .copy, .move, .extract => record.state == .running or record.state == .queued or record.state == .paused or record.state == .waiting,
+        .copy, .move => record.state == .running or record.state == .queued or record.state == .paused or record.state == .waiting,
         else => false,
     };
 }
@@ -91,4 +91,10 @@ test "the model keeps live jobs, drops retired ones and lists the running oldest
     try std.testing.expectEqual(@as(usize, 1), model.active(&out).len);
     try std.testing.expectEqual(@as(?f64, 0.25), fraction(.{ .completed_bytes = 1, .total_bytes = 4 }));
     try std.testing.expectEqual(@as(?f64, null), fraction(.{}));
+}
+
+test "archive extraction jobs cannot be paused" {
+    try std.testing.expect(!canPause(.{ .kind = .extract, .state = .running }));
+    try std.testing.expect(canPause(.{ .kind = .copy, .state = .running }));
+    try std.testing.expect(canPause(.{ .kind = .move, .state = .queued }));
 }

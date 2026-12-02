@@ -2706,6 +2706,15 @@ pub const Manager = struct {
         {
             return error.InvalidJobState;
         }
+        // Archive extraction/creation currently run as one bounded worker
+        // operation and do not implement pause checkpoints. Reject pause at
+        // the manager boundary rather than pretending it took effect.
+        for (job.operations.items) |operation| {
+            if (operation.kind == .archive_extract or
+                operation.kind == .archive_member_extract or
+                operation.kind == .archive_create)
+                return error.InvalidJobState;
+        }
         if (job.operation_state_counts[@backingInt(OperationState.running)] != 0) {
             job.pause_requested = true;
             return;
@@ -4410,4 +4419,19 @@ test "dynamic dependency propagation grows its work queue" {
         );
     }
     try std.testing.expectEqual(JobState.failed, manager.jobState(job_id).?);
+}
+
+test "archive extraction operations reject pause requests" {
+    const allocator = std.testing.allocator;
+    var manager = Manager.init(allocator);
+    defer manager.deinit();
+
+    const job = try manager.createJob(null);
+    _ = try manager.addArchiveOperation(job, .archive_extract, .{
+        .source_path = "/tmp/archive.zip",
+        .staging_parent = "/tmp",
+    });
+    try manager.queueJob(job);
+
+    try std.testing.expectError(error.InvalidJobState, manager.pauseJob(job));
 }

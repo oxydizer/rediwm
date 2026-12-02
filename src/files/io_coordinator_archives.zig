@@ -226,11 +226,14 @@ pub fn pumpArchives(self: *Coordinator) bool {
         const archive = entry.value_ptr;
         const state = manager.jobState(job_id);
         if (state == null or state.?.isTerminal()) {
+            // A scan task still borrows the staging path. Let it return before
+            // detaching or deleting that tree; otherwise cleanup can race the
+            // directory walk on the staging worker lane.
+            if (archive.scanning) continue;
             // Cancelled or failed: whatever staging is left goes.
             if (executor.detachArchiveStaging(job_id, archive.operation_id)) |staging| {
                 if (!deleteStaging(self, executor, staging)) continue;
             }
-            if (archive.scanning) continue; // the scan result is still due
             if (ended_count < ended.len) {
                 ended[ended_count] = job_id;
                 ended_count += 1;
