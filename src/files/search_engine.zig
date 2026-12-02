@@ -210,18 +210,31 @@ pub const Engine = struct {
                     continue;
                 }
 
-                if (!self.pool.trySubmit(task)) return;
-                self.pending_continuation = null;
-                self.inflight += 1;
-                self.markSubmitted(task.lease.id);
-                continue;
+                // A continuation normally has a freed slot from its own
+                // completion, but another queued task may have consumed it.
+                // Do not let that pending continuation block other sessions.
+                if (sessionCanDispatch(@ptrCast(self), task.lease.id)) {
+                    if (!self.pool.trySubmit(task)) return;
+                    self.pending_continuation = null;
+                    self.inflight += 1;
+                    self.markSubmitted(task.lease.id);
+                    continue;
+                }
             }
 
-            var directory = if (self.pending_directory) |pending| pending else (self.scheduler.takeNextEligible(
+            var directory = if (self.pending_directory) |pending| blk: {
+                if (sessionCanDispatch(@ptrCast(self), pending.session_id)) {
+                    self.pending_directory = null;
+                    break :blk pending;
+                }
+                break :blk self.scheduler.takeNextEligible(
+                    @ptrCast(self),
+                    sessionCanDispatch,
+                ) orelse return;
+            } else self.scheduler.takeNextEligible(
                 @ptrCast(self),
                 sessionCanDispatch,
-            ) orelse return);
-            self.pending_directory = null;
+            ) orelse return;
 
             const lease = self.leases.get(directory.session_id) orelse {
                 directory.deinit(self.allocator);
@@ -403,7 +416,6 @@ pub const Engine = struct {
         if (self.session_inflight.getPtr(session_id)) |count| count.* += 1;
     }
 };
-
 
 fn sessionCanDispatch(raw: ?*anyopaque, session_id: u64) bool {
     const self: *Engine = @ptrCast(@alignCast(raw.?));
@@ -908,7 +920,6 @@ test "closing a search session discards in-flight recursive completions" {
     try std.testing.expectEqual(@as(usize, 1), context.results);
     try std.testing.expect(engine.isIdle());
 }
-
 
 test "search engine limits one session without starving another" {
     const allocator = std.testing.allocator;
