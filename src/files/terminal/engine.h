@@ -47,12 +47,16 @@ bool ft_changed(FT *t);
 bool ft_take_damage(FT *t, unsigned char *rows, int count);
 bool ft_running(const FT *t);
 bool ft_active(const FT *t);
+/* Foreground PTY process group, or 0 when there is none. */
+int ft_foreground_group(const FT *t);
 /* Identify whether a lone session leader is still the shell we launched. */
 int ft_leader_pid(const FT *t);
 bool ft_matches_shell(const FT *t, const char *executable);
 bool ft_exited(const FT *t);
 int ft_exit_status(const FT *t);
 const char *ft_error(const FT *t);
+/* Latest complete OSC 7 URI, or NULL. Borrowed until the next OSC 7. */
+const char *ft_directory_uri(const FT *t);
 void ft_close(FT *t, bool force);
 int ft_follow(FT *t, const char *directory);
 const struct ft_status *ft_status(const FT *t);

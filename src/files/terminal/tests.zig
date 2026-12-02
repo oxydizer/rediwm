@@ -171,6 +171,24 @@ test "patterned terminal underlines keep their pixels across runs and repaint cl
         }
     }
 }
+test "terminal collects only complete and bounded OSC 7 reports" {
+    const t = tc.ft_new(4, 20) orelse return error.OutOfMemory;
+    defer tc.ft_free(t);
+    feed(t, "\x1b]7;file://localhost/a%");
+    try std.testing.expect(tc.ft_directory_uri(t) == null);
+    feed(t, "20b\x1b\\");
+    try std.testing.expectEqualStrings("file://localhost/a%20b", std.mem.span(tc.ft_directory_uri(t)));
+
+    feed(t, "\x1b]7;file:///");
+    try std.testing.expectEqualStrings("file://localhost/a%20b", std.mem.span(tc.ft_directory_uri(t)));
+    const chunk: [1024]u8 = @splat('a');
+    for (0..16) |_| feed(t, &chunk);
+    feed(t, "\x07");
+    try std.testing.expect(tc.ft_directory_uri(t) == null);
+    feed(t, "\x1b]7;file:///next\x07");
+    try std.testing.expectEqualStrings("file:///next", std.mem.span(tc.ft_directory_uri(t)));
+}
+
 test "terminal progress belongs to each PTY and accepts fragmented OSC 9;4" {
     const t = tc.ft_new(4, 20) orelse return error.OutOfMemory;
     defer tc.ft_free(t);

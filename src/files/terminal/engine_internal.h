@@ -8,6 +8,8 @@
 
 enum { HISTORY_LINES=4096, HISTORY_BYTES=8*1024*1024, OUTPUT_BYTES=1024*1024, GRID_MAX=512 };
 enum { LINK_SLOTS=4096 };
+/* A percent-encoded Linux path, host name, file scheme and terminator. */
+enum { DIRECTORY_URI_BYTES=3*4096+256+8 };
 struct ft_history {
     void *cells;
     VTermLineInfo *info;
@@ -42,6 +44,8 @@ struct ft_terminal {
     /* OSC 0/2 window title, assembled from fragments; only RediTerm shows it. */
     char title[256], title_next[256];
     size_t title_len;
+    char directory_uri[DIRECTORY_URI_BYTES], directory_input[DIRECTORY_URI_BYTES];
+    size_t directory_len;
     FT_Progress progress;
     char progress_input[32];
     size_t progress_len;

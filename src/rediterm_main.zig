@@ -13,7 +13,7 @@ const usage =
     \\  --title TITLE              Set the window title
     \\  --app-id APP_ID            Set the Wayland application ID
     \\
-    \\Ctrl+Shift+T / Ctrl+Shift+W: open / close tab
+    \\Ctrl+Shift+T: open a tab in the current directory    Ctrl+Shift+W: close tab
     \\Ctrl+Page Up / Page Down or Ctrl+Shift+Tab / Ctrl+Tab: previous / next tab
     \\Alt+1 through Alt+9: select tab by position
     \\Ctrl+Shift+Page Up / Page Down: move tab left / right

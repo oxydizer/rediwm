@@ -191,7 +191,24 @@ static int osc_progress(FT *t, VTermStringFragment fragment) {
     return 1;
 }
 
+static int osc_directory(FT *t, VTermStringFragment fragment) {
+    if (fragment.initial) t->directory_len=0;
+    if (fragment.len>=sizeof t->directory_input-t->directory_len) {
+        t->directory_len=sizeof t->directory_input;
+    } else if (fragment.len) {
+        memcpy(t->directory_input+t->directory_len,fragment.str,fragment.len);
+        t->directory_len+=fragment.len;
+    }
+    if (!fragment.final) return 1;
+    t->directory_uri[0]=0;
+    if (t->directory_len==sizeof t->directory_input || memchr(t->directory_input,0,t->directory_len)) return 1;
+    memcpy(t->directory_uri,t->directory_input,t->directory_len);
+    t->directory_uri[t->directory_len]=0;
+    return 1;
+}
+
 static int osc_fallback(int command, VTermStringFragment fragment, void *user) {
+    if (command==7) return osc_directory(user,fragment);
     if (command==8) return ft_osc_link(user,fragment);
     if (command==9) return osc_progress(user,fragment);
     if (command!=4 && (command<10 || command>12)) return 0;
@@ -488,6 +505,11 @@ bool ft_take_damage(FT *t, unsigned char *rows, int count) {
     return all;
 }
 bool ft_running(const FT *t) { return t->pid>0 && !t->exited; }
+int ft_foreground_group(const FT *t) {
+    if (!ft_running(t) || t->master<0) return 0;
+    pid_t group=tcgetpgrp(t->master);
+    return group>0 ? group : 0;
+}
 /* Whether closing would end work: a foreground job on the PTY, or any other
  * process of the session (background jobs, nested shells, ssh). An idle shell
  * at its prompt is not work. Read from the kernel at the moment of asking, so
@@ -517,6 +539,7 @@ bool ft_matches_shell(const FT *t, const char *executable) {
 bool ft_exited(const FT *t) { return t->exited; }
 int ft_exit_status(const FT *t) { return t->exit_status; }
 const char *ft_error(const FT *t) { return t->error; }
+const char *ft_directory_uri(const FT *t) { return t->directory_uri[0] ? t->directory_uri : NULL; }
 void ft_close(FT *t, bool force) {
     if (t->pid>0 && !t->exited) {
         int signal=force ? SIGKILL : SIGHUP;

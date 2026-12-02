@@ -6,7 +6,9 @@ value, so no OCR or font-specific goldens are needed.
 """
 import os
 import re
+import shlex
 import shutil
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -299,6 +301,61 @@ def check_font_zoom(ipc, work, launch, windows, title, chord):
     got = wait_for(lambda: undo.read_bytes() if undo.exists() and undo.stat().st_size else None,
                    "Ctrl+Shift+- did not reach the shell")
     assert got == b"\x1f ", got
+    assert app.wait(timeout=5) == 0
+
+
+def check_tab_directories(ipc, work, launch, windows, title, chord, run):
+    shell_dir = work / "shell directory"
+    reported_dir = work / "reported # directory"
+    job_dir = work / "foreground job"
+    for path in (shell_dir, reported_dir, job_dir):
+        path.mkdir()
+
+    app = launch()
+    ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+    win = windows()[0]
+    ipc.focus_window(win["id"])
+
+    def open_and_check(expected, old_title):
+        chord(CTRL, SHIFT, KEY_T)
+        title("RediTerm")
+        marker = work / "new-tab-cwd.txt"
+        marker.unlink(missing_ok=True)
+        run(f"pwd -P > {shlex.quote(str(marker))}")
+        got = wait_for(lambda: marker.exists() and marker.read_text(), "the new tab did not print its directory")
+        assert got.rstrip("\n") == str(expected), (got, expected)
+        run("exit")
+        title(old_title)
+
+    run(f"cd {shlex.quote(str(shell_dir))} && printf '\\033]2;shell cwd ready\\007'")
+    title("shell cwd ready")
+    open_and_check(shell_dir, "shell cwd ready")
+
+    def report(uri, label):
+        run(f"printf '\\033]7;%s\\007\\033]2;%s\\007' {shlex.quote(uri)} {shlex.quote(label)}")
+        title(label)
+
+    local_uri = reported_dir.as_uri().replace("file://", f"file://{socket.gethostname()}", 1)
+    report(local_uri, "OSC cwd ready")
+    open_and_check(reported_dir, "OSC cwd ready")
+
+    report("file://localhost/invalid%00path", "invalid OSC cwd")
+    open_and_check(shell_dir, "invalid OSC cwd")
+
+    report(reported_dir.as_uri().replace("file://", "file://remote.invalid", 1), "remote OSC cwd")
+    open_and_check(shell_dir, "remote OSC cwd")
+
+    command = (f"import os,termios,tty; os.chdir({str(job_dir)!r}); old = termios.tcgetattr(0); "
+               "tty.setraw(0); os.write(1, b'\\x1b]2;foreground cwd ready\\x07'); os.read(0, 1); "
+               "termios.tcsetattr(0, termios.TCSANOW, old)")
+    run(f"{shlex.quote(sys.executable)} -c {shlex.quote(command)}; printf '\\033]2;foreground cwd done\\007'")
+    title("foreground cwd ready")
+    open_and_check(job_dir, "foreground cwd ready")
+
+    ipc.key_down_up(SPACE)
+    title("foreground cwd done")
+    run("exit")
+    ipc.wait_for("window_closed", window_id=win["id"])
     assert app.wait(timeout=5) == 0
 
 
@@ -954,12 +1011,13 @@ def main():
                 check_reflow(ipc, work, launch, windows, title)
                 check_image_placement(ipc, tmp, launch, windows, title)
                 check_font_zoom(ipc, work, launch, windows, title, chord)
+                check_tab_directories(ipc, work, launch, windows, title, chord, run)
                 for activation in ("shortcut", "mouse", "keyboard"):
                     check_scrollback_search(ipc, tmp, work, launch, windows, title, chord, activation)
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
                 check_links_and_scrollbar(ipc, work, launch, windows, title)
                 check_ime(ipc, tmp, work, launch, windows, app_env)
-                print("RediTerm: desktop integration, tabs, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, scrollback search, key encoding and input methods passed")
+                print("RediTerm: desktop integration, tabs, current directory, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, scrollback search, key encoding and input methods passed")
         finally:
             for app in apps:
                 if app.poll() is None:

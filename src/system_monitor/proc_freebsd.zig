@@ -65,6 +65,8 @@ pub const Process = struct {
             .start = @as(u64, @intCast(@max(start.tv_sec, 0))) * 1_000_000 + @as(u64, @intCast(@max(start.tv_usec, 0))),
             .rss = @intCast(@max(self.info.ki_rssize, 0)),
             .ppid = self.info.ki_ppid,
+            .group = self.info.ki_pgid,
+            .session = self.info.ki_sid,
         };
     }
 

@@ -6,6 +6,7 @@ const ui = @import("ui");
 const model = @import("../files/terminal/model.zig");
 const proc = @import("../system_monitor/proc.zig");
 const paint = @import("../files/terminal/paint.zig");
+const directory = @import("directory.zig");
 const App = @import("app.zig").App;
 const CloseTarget = @import("close_prompt.zig").Target;
 const tc = model.c;
@@ -23,6 +24,7 @@ pub const Tab = struct {
     session: ?*tc.FT = null,
     failure: ?[]const u8 = null,
     hold: bool = false,
+    launch_directory: ?[:0]u8 = null,
     fixed_title: ?[:0]const u8 = null,
     title: [256:0]u8 = @splat(0),
     selection: ?model.Selection = null,
@@ -33,6 +35,7 @@ pub const Tab = struct {
 
     pub fn deinit(self: Tab) void {
         if (self.session) |session| tc.ft_free(session);
+        if (self.launch_directory) |path| gpa.free(path);
     }
 
     pub fn name(self: *const Tab) [:0]const u8 {
@@ -67,7 +70,13 @@ pub const Tab = struct {
             self.failure = "The terminal helper is unavailable";
             return;
         };
-        _ = tc.ft_start_rediterm(session, helper, app.directory, if (command) |argv| @ptrCast(argv) else null);
+        _ = tc.ft_start_rediterm(session, helper, self.launch_directory orelse app.directory, if (command) |argv| @ptrCast(argv) else null);
+    }
+
+    fn workingDirectory(self: *const Tab, app: *const App, buf: *directory.Buffer) [:0]const u8 {
+        if (self.session) |session| if (directory.current(app.io, session, buf)) |path| return path;
+        if (self.launch_directory) |path| if (directory.usable(app.io, path)) return path;
+        return app.directory;
     }
 
     fn needsConfirmation(self: Tab) bool {
@@ -139,10 +148,13 @@ pub fn add(self: *App, command: App.Command, hold: bool, title: ?[:0]const u8) v
         if (self.tabs.items.len == 0) self.failure = "Could not allocate the terminal";
         return;
     };
+    var dir_buf: directory.Buffer = undefined;
+    const inherited = if (self.inputTab()) |active| active.workingDirectory(self, &dir_buf) else self.directory;
+    const launch_directory = if (std.mem.eql(u8, inherited, self.directory)) null else gpa.dupeSentinel(u8, inherited, 0) catch null;
     self.leaveTab();
     while (self.next_id == 0 or find(self, self.next_id) != null) self.next_id +%= 1;
     const tab = self.tabs.addOneAssumeCapacity();
-    tab.* = .{ .id = self.next_id, .hold = hold, .fixed_title = title };
+    tab.* = .{ .id = self.next_id, .hold = hold, .fixed_title = title, .launch_directory = launch_directory };
     self.next_id +%= 1;
     tab.start(self, command);
     self.failure = null;
