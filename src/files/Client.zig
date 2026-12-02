@@ -90,8 +90,8 @@ tooltip_signature: u64 = 0,
 tooltip_signature_valid: bool = false,
 /// A changed tooltip is waiting for a compositor buffer release.
 tooltip_pending: bool = false,
-/// At most two superseded tooltip buffers may await compositor release.
-tooltip_retired: std.ArrayList(*Buffer) = .empty,
+/// Superseded tooltip buffers remain owned until Wayland releases them.
+tooltip_retired: @import("tooltip_retirement.zig").Queue(Buffer, 2) = .{},
 preview_token: [4096:0]u8 = @splat(0),
 preview_token_len: usize = 0,
 editor_token_pending: bool = false,
