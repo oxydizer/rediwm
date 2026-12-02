@@ -45,7 +45,7 @@ pub fn clampScroll(self: *App) void {
     self.scroll_x = self.horizontalOffset();
     const max_scroll = self.maxScroll();
     self.scroll_y = std.math.clamp(self.scroll_y, 0, max_scroll);
-    @import("app_search.zig").requestMoreIfNearEnd(self);
+    self.requestMoreRecursiveSearch();
 }
 
 pub fn maxScroll(self: *App) i32 {
@@ -109,7 +109,7 @@ pub fn handleWheel(self: *App, delta_px: f64, now: i64) void {
     if (self.wheel_glide.settled(now)) {
         if (sidebar) self.sidebar_scroll = @intFromFloat(@round(target)) else self.scroll_y = @intFromFloat(@round(target));
         self.wheel_glide.cancel(target);
-        @import("app_search.zig").requestMoreIfNearEnd(self);
+        self.requestMoreRecursiveSearch();
         self.invalidate();
     } else self.stepWheel(now);
 }
@@ -121,7 +121,7 @@ pub fn stepWheel(self: *App, now: i64) void {
     const next: i32 = @intFromFloat(@round(value));
     if (offset.* != next) {
         offset.* = next;
-        if (!self.wheel_sidebar) @import("app_search.zig").requestMoreIfNearEnd(self);
+        if (!self.wheel_sidebar) self.requestMoreRecursiveSearch();
         self.invalidate();
     }
     if (self.wheel_glide.settled(now)) self.wheel_glide.cancel(value);
@@ -148,7 +148,7 @@ pub fn handleScroll(self: *App, delta_px: f64) void {
         return;
     }
     self.scroll_y = std.math.clamp(self.scroll_y + step, 0, self.maxScroll());
-    @import("app_search.zig").requestMoreIfNearEnd(self);
+    self.requestMoreRecursiveSearch();
     self.invalidate();
 }
 
