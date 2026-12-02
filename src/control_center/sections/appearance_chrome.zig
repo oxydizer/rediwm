@@ -268,7 +268,7 @@ pub fn onSwitcherStyleChanged(owner: ?*anyopaque, _: usize, index: usize) void {
     const s = section(owner);
     const server = s.cc.server;
     const Style = @TypeOf(server.config.compositor.switcher_style);
-    if (index >= std.meta.fields(Style).len) return;
+    if (index >= std.meta.fieldNames(Style).len) return;
     const style: Style = @fromBackingInt(@intCast(index));
     if (style == server.config.compositor.switcher_style) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "switcher_style", style) catch |err| {
