@@ -112,7 +112,7 @@ test "client teardown destroys every outstanding retired tooltip buffer" {
     try std.testing.expect(queue.retire(std.testing.allocator, &first));
     try std.testing.expect(queue.retire(std.testing.allocator, &second));
 
-    queue.destroyActive(&active);
+    Queue(FakeBuffer, 2).destroyActive(&active);
     queue.deinit(std.testing.allocator);
     try std.testing.expect(active.destroyed);
     try std.testing.expect(first.destroyed);
