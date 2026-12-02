@@ -195,7 +195,6 @@ pub const App = struct {
     recursive_search_dirty: bool = false,
     recursive_search_truncated: bool = false,
     recursive_search_failed: bool = false,
-    recursive_search_hidden: bool = false,
     /// Drives and Git expand independently. Places is permanently expanded.
     sidebar_expanded: [app_model.sidebar_sections]bool = .{ true, false, false },
     /// Details shows a repository's Git View rather than its File View. Only
