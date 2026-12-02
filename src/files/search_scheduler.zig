@@ -10,6 +10,8 @@ const Allocator = std.mem.Allocator;
 
 pub const max_queued_directories: usize = 4096;
 pub const max_session_queued_directories: usize = 1024;
+/// Bounds retained deduplication records across every live search session.
+pub const max_process_directories: usize = 32_768;
 /// Hard cap on unique directories visited in one search generation.
 pub const max_session_directories: usize = 8192;
 /// Descendants below the selected root; the root itself is depth zero.
@@ -172,6 +174,8 @@ pub const Scheduler = struct {
     next_session: [3]usize = .{ 0, 0, 0 },
     cycle_position: usize = 0,
     queued: usize = 0,
+    seen_directories: usize = 0,
+    process_directory_limit: usize = max_process_directories,
     session_directory_limit: usize = max_session_directories,
     session_queued_limit: usize = max_session_queued_directories,
     depth_limit: usize = max_search_depth,
@@ -201,6 +205,7 @@ pub const Scheduler = struct {
         if (self.find(lease.id)) |index| {
             var old = &self.sessions.items[index];
             self.queued -= old.queuedCount();
+            self.seen_directories -= old.seen.count();
             old.deinit(self.allocator);
             self.sessions.items[index] = .{
                 .id = lease.id,
@@ -222,6 +227,7 @@ pub const Scheduler = struct {
         const index = self.find(id) orelse return;
         var session = self.sessions.orderedRemove(index);
         self.queued -= session.queuedCount();
+        self.seen_directories -= session.seen.count();
         session.deinit(self.allocator);
 
         for (&self.next_session) |*next| {
@@ -453,6 +459,8 @@ pub const Scheduler = struct {
 
         if (session.seen.count() >= self.session_directory_limit)
             return error.SessionDirectoryLimit;
+        if (self.seen_directories >= self.process_directory_limit)
+            return error.ProcessDirectoryLimit;
         if (session.queuedCount() >= self.session_queued_limit)
             return error.SessionQueueFull;
         if (self.queued >= max_queued_directories)
@@ -477,6 +485,7 @@ pub const Scheduler = struct {
             .{ .priority = priority, .depth = depth },
         );
         self.queued += 1;
+        self.seen_directories += 1;
         return .added;
     }
 
@@ -789,6 +798,49 @@ test "scheduler bounds total unique directories after dispatch" {
         scheduler.enqueueRoot(lease, "/root/three"),
     );
     try std.testing.expectEqual(@as(usize, 0), scheduler.queuedCount());
+}
+
+test "scheduler bounds retained directory records across sessions and reclaims them" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const first_id = try service.createSession();
+    const second_id = try service.createSession();
+    var first = try service.begin(first_id);
+    defer first.release();
+    var second = try service.begin(second_id);
+    defer second.release();
+
+    var scheduler = Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    scheduler.process_directory_limit = 2;
+    try scheduler.begin(first);
+    try scheduler.begin(second);
+
+    _ = try scheduler.enqueueRoot(first, "/first/root");
+    _ = try scheduler.enqueueRoot(second, "/second/root");
+    var dispatched = scheduler.takeNext().?;
+    dispatched.deinit(std.testing.allocator);
+    dispatched = scheduler.takeNext().?;
+    dispatched.deinit(std.testing.allocator);
+
+    try std.testing.expectEqual(@as(usize, 2), scheduler.seen_directories);
+    try std.testing.expectError(
+        error.ProcessDirectoryLimit,
+        scheduler.enqueueRoot(second, "/second/overflow"),
+    );
+
+    // Closing/replacing a generation releases its deduplication records,
+    // allowing another live session to use the reclaimed process budget.
+    scheduler.cancel(first_id);
+    try std.testing.expectEqual(@as(usize, 1), scheduler.seen_directories);
+    _ = try scheduler.enqueueRoot(second, "/second/after-reclaim");
+    try std.testing.expectEqual(@as(usize, 2), scheduler.seen_directories);
+
+    try scheduler.begin(second);
+    try std.testing.expectEqual(@as(usize, 0), scheduler.seen_directories);
+    _ = try scheduler.enqueueRoot(second, "/second/new-generation");
+    try std.testing.expectEqual(@as(usize, 1), scheduler.seen_directories);
 }
 
 test "scheduler enforces search depth and path length" {
