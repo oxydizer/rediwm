@@ -85,7 +85,6 @@ tooltip_surface: ?*wl.Surface = null,
 tooltip_subsurface: ?*wl.Subsurface = null,
 tooltip_buffer: ?*Buffer = null,
 tooltip_visible: bool = false,
-    tooltip_debug_logged: bool = false,
 tooltip_retired: std.ArrayList(*Buffer) = .empty,
 preview_token: [4096:0]u8 = @splat(0),
 preview_token_len: usize = 0,
@@ -186,14 +185,7 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
             } else if (std.mem.eql(u8, iface, "zwp_primary_selection_device_manager_v1") and self.app.chooser == null) {
                 self.primary.bind(registry, g.name, g.version);
             } else if (std.mem.eql(u8, iface, "ext_background_effect_manager_v1")) {
-                std.log.info("rediwm-files glass-debug: compositor advertises ext_background_effect_manager_v1 (global={}, version={})", .{ g.name, g.version });
-                self.background_effect_manager = registry.bind(g.name, ext.BackgroundEffectManagerV1, 1) catch |err| blk: {
-                    std.log.err("rediwm-files glass-debug: failed to bind background-effect manager: {}", .{err});
-                    break :blk null;
-                };
-                if (self.background_effect_manager != null) {
-                    std.log.info("rediwm-files glass-debug: background-effect manager bound", .{});
-                }
+                self.background_effect_manager = registry.bind(g.name, ext.BackgroundEffectManagerV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
                 self.activation = registry.bind(g.name, xdg.ActivationV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
