@@ -22,8 +22,8 @@ pub const max_results_per_drain = work_capacity;
 /// Total directory entries inspected by one search generation. The final
 /// worker batch is trimmed to this exact limit before it reaches the UI.
 pub const max_session_entries: usize = 250_000;
-/// A search that keeps discovering work for two minutes is stopped rather
-/// than monopolizing the shared worker pool indefinitely.
+/// A search that actively discovers work for two minutes is stopped rather
+/// than monopolizing the shared worker pool indefinitely. Paused user time is excluded.
 pub const max_session_duration_ms: u64 = 120_000;
 
 pub const ResultCallback = *const fn (?*anyopaque, worker.Result) void;
@@ -534,7 +534,10 @@ const PauseTestContext = struct {
 
 fn pauseTestResult(raw: ?*anyopaque, result: worker.Result) void {
     const context: *PauseTestContext = @ptrCast(@alignCast(raw.?));
-    context.engine.pauseSession(context.session_id) catch return;
+    context.engine.pauseSession(context.session_id) catch {
+        collectTestResult(@ptrCast(&context.collected), result);
+        return;
+    };
     context.paused = true;
     collectTestResult(@ptrCast(&context.collected), result);
 }
