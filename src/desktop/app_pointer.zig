@@ -3,6 +3,7 @@
 const std = @import("std");
 const App = @import("app.zig").App;
 const grid = @import("grid.zig");
+const dnd = @import("dnd.zig");
 const text = @import("ui").text;
 const damage_mod = @import("damage.zig");
 const rename = @import("rename.zig");
@@ -216,13 +217,26 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
         if (button_code != 272) return;
         if (self.dragging) {
             if (self.pressed) |index| {
-                const target = self.geometry.snap(self.x, self.y);
-                const old = self.icons.items[index].cell;
-                for (self.icons.items, 0..) |*ic, i| {
-                    if (i != index and ic.cell.col == target.col and ic.cell.row == target.row) ic.cell = old;
+                const source = self.icons.items[index].item;
+                const target_index = self.hit(self.x, self.y);
+                const target = if (target_index) |i|
+                    dnd.destination(self.icons.items[i].item.builtin == .trash, self.icons.items[i].item.folder)
+                else
+                    dnd.Destination.link;
+                if (dnd.shouldTrashDesktopDrop(source.builtin != .none, target)) {
+                    // A Trash drop is an operation, not a grid placement. In
+                    // particular, never swap the real file with the virtual
+                    // Trash icon's cell.
+                    self.worker.enqueue(.{ .kind = .trash, .path = source.path });
+                } else {
+                    const cell = self.geometry.snap(self.x, self.y);
+                    const old = self.icons.items[index].cell;
+                    for (self.icons.items, 0..) |*ic, i| {
+                        if (i != index and ic.cell.col == cell.col and ic.cell.row == cell.row) ic.cell = old;
+                    }
+                    self.icons.items[index].cell = cell;
+                    self.persist();
                 }
-                self.icons.items[index].cell = target;
-                self.persist();
             }
             self.last_icon = null;
         }
