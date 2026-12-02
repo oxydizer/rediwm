@@ -330,7 +330,7 @@ test "recursive search includes hidden entries and reports unavailable metadata"
     app.recursive_search_dirty = false;
     app.recursive_result_limit = initial_result_limit;
     app.recursive_result_bytes = 0;
-    app.recursive_next_projection_count = 32;
+    app.recursive_next_projection_count = 2;
     app.loading = true;
     app.scan_notice_shown = true;
     app.show_hidden = false;
@@ -422,7 +422,6 @@ test "recursive search matches entry names, not containing directory names" {
     try std.testing.expect(!app.recursive_search_dirty);
     try std.testing.expect(!app.recursive_search_failed);
 }
-
 
 test "recursive search retains more than five thousand matches within its memory budget" {
     const allocator = std.testing.allocator;

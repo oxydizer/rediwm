@@ -376,8 +376,7 @@ pub const Engine = struct {
                 0;
             const active_elapsed = (now_ns -| started_ns) -| paused_total -| paused_current;
             const duration_ns = self.duration_limit_ms * std.time.ns_per_ms;
-            if (!result.truncated and started_ns != 0 and active_elapsed > duration_ns)
-            {
+            if (!result.truncated and started_ns != 0 and active_elapsed > duration_ns) {
                 result.truncated = true;
                 self.cancel(result.lease.id);
             }
