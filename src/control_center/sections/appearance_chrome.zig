@@ -265,10 +265,11 @@ pub fn onFocusZoomChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 }
 
 pub fn onSwitcherStyleChanged(owner: ?*anyopaque, _: usize, index: usize) void {
-    if (index > 1) return;
     const s = section(owner);
     const server = s.cc.server;
-    const style: @TypeOf(server.config.compositor.switcher_style) = @fromBackingInt(@intCast(index));
+    const Style = @TypeOf(server.config.compositor.switcher_style);
+    if (index >= std.meta.fieldNames(Style).len) return;
+    const style: Style = @fromBackingInt(@intCast(index));
     if (style == server.config.compositor.switcher_style) return;
     setting_save.saveCompositor(main.gpa, server.io, server.config.path, "switcher_style", style) catch |err| {
         std.log.warn("could not save switcher style: {}", .{err});

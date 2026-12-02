@@ -802,6 +802,74 @@ def taskbar_wheel_order():
     print("PASS: taskbar wheel follows five-window order, drag reorder, strip swap and undo", flush=True)
 
 
+def cover_flow_order():
+    """The cover-flow switcher's row on a scrolling desktop is the taskbar's:
+    Tab steps to the chip on the right of the focused window, not to the
+    previously focused one, and follows a custom chip order."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-cover-flow-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        # Alt+Tab and Alt+Shift+Tab come from the workspace keybind defaults.
+        config = BASE.format(mode="scrolling") + 'switcher_style = "cover_flow"\n' + MOTION_OFF
+        s = Session(tmp, config)
+        try:
+            ipc = s.ipc
+            ids = [s.launch(f"flow-{name}") for name in "abcde"]
+            s.settle_all()
+
+            def chips():
+                return ipc.get_shell_state()["taskbars"][0]["chips"]
+
+            def chip_ids():
+                return [chip["window_id"] for chip in chips()]
+
+            def focused():
+                return ipc.get_focused_window()["id"]
+
+            def switch(*keys, reverse=False):
+                ipc.key(56, True)
+                if reverse: ipc.key(42, True)
+                for key in keys: ipc.key_down_up(key)
+                if reverse: ipc.key(42, False)
+                ipc.key(56, False)
+
+            def drag_before(window, neighbor):
+                boxes = {chip["window_id"]: chip["box"] for chip in chips()}
+                source, target = boxes[window], boxes[neighbor]
+                y = source["y"] + source["height"] // 2
+                ipc.drag(source["x"] + source["width"] // 2, y, target["x"] + target["width"] // 4, y)
+
+            wait_for(lambda: chip_ids() == ids, "five taskbar chips in initial order")
+            drag_before(ids[2], ids[1])
+            drag_before(ids[4], ids[1])
+            order = [ids[0], ids[2], ids[4], ids[1], ids[3]]
+            wait_for(lambda: chip_ids() == order, "custom taskbar order")
+
+            # MRU would go back to D; the taskbar has C right of A.
+            ipc.focus_window(order[4])
+            ipc.focus_window(order[0])
+            switch(15)
+            wait_for(lambda: focused() == order[1], "Tab takes the chip to the right")
+            switch(15, 15)
+            wait_for(lambda: focused() == order[3], "two Tabs go two chips right")
+            switch(15, reverse=True)
+            wait_for(lambda: focused() == order[2], "Shift+Tab goes left")
+            switch(15, 105)  # Tab then Left: back where it started
+            wait_for(lambda: focused() == order[2], "Left undoes a step")
+            ipc.focus_window(order[4])
+            switch(15)
+            wait_for(lambda: focused() == order[0], "the row wraps")
+            switch(15, 1)  # Escape keeps focus
+            assert focused() == order[0]
+            assert s.process.poll() is None
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: cover-flow switcher follows the taskbar order on a scrolling desktop", flush=True)
+
+
 if __name__ == "__main__":
     only = sys.argv[1] if len(sys.argv) > 1 else None
     if only in (None, "memory"): mode_memory()
@@ -811,6 +879,7 @@ if __name__ == "__main__":
     if only in (None, "keyboard"): keyboard_strip()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()
+    if only in (None, "cover-flow"): cover_flow_order()
     if only in (None, "restart"): strip_restart()
     if only in (None, "outputs"):
         from scrolling_outputs import multi_output_strip

@@ -22,6 +22,9 @@ pub const SceneOutput = opaque {
     pub const asyncSwapchain = rediwm_scene_output_async_swapchain;
     extern fn rediwm_scene_output_set_panorama(output: *SceneOutput, view: ?*const @import("world/panorama.zig").View) void;
     pub const setPanorama = rediwm_scene_output_set_panorama;
+    extern fn rediwm_scene_output_set_cover_flow(output: *SceneOutput, flow: ?*const @import("switcher/cover_flow.zig").Flow) void;
+    /// The cover-flow switcher's cards on this output; null ends it.
+    pub const setCoverFlow = rediwm_scene_output_set_cover_flow;
     extern fn rediwm_scene_output_damage_whole(output: *SceneOutput) void;
     /// Repaints all of the output and asks for a frame.
     pub const damageWhole = rediwm_scene_output_damage_whole;

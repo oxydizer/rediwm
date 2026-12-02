@@ -23,6 +23,7 @@ bool rediwm_output_renderer_enable_polygons(struct rediwm_output_renderer *);
 // Glass in the pass (stage 5c); requires shapes. False: glass is the surface's own tint.
 bool rediwm_output_renderer_enable_backdrops(struct rediwm_output_renderer *);
 void rediwm_output_renderer_release_panorama(struct rediwm_output_renderer *);
+void rediwm_output_renderer_release_cover_flow(struct rediwm_output_renderer *);
 void rediwm_output_renderer_destroy(struct rediwm_output_renderer *);
 // Node-subset capture uses the same drawing backend with its own swapchain
 // and ReadFence; it must not inherit output culling or screen geometry.

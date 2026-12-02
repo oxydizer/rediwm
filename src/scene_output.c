@@ -79,6 +79,9 @@ static struct output_state *output_state_get(struct rediwm_output_renderer *r, s
 void rediwm_output_renderer_release_panorama(struct rediwm_output_renderer *r) {
     rediwm_scene_renderer_release_pane(r->pass);
 }
+void rediwm_output_renderer_release_cover_flow(struct rediwm_output_renderer *r) {
+    rediwm_scene_renderer_release_cards(r->pass);
+}
 void rediwm_output_renderer_destroy(struct rediwm_output_renderer *r) {
     if (!r) return;
     struct output_state *os, *next;
@@ -420,13 +423,26 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
             pixman_region32_fini(&redraw);
         }
     }
+    if (out->cover_flow.count) {
+        // The cards show windows composed elsewhere in the layout: anything
+        // changing over the area they are drawn in redraws them all.
+        const struct wlr_box area = scene_output_panorama_bounds(out->cover_flow.source, &v);
+        pixman_box32_t extent = {area.x, area.y, area.x + area.width, area.y + area.height};
+        if (pixman_region32_contains_rectangle(&out->pending_commit_damage, &extent) != PIXMAN_REGION_OUT) {
+            pixman_region32_t redraw;
+            pixman_region32_init_rect(&redraw, area.x, area.y, area.width, area.height);
+            wlr_damage_ring_add(&out->damage_ring, &redraw);
+            pixman_region32_union(&out->pending_commit_damage, &out->pending_commit_damage, &redraw);
+            pixman_region32_fini(&redraw);
+        }
+    }
     wlr_output_state_set_damage(state, &out->pending_commit_damage);
     // A night-light matrix runs in the PQ encode. A matching PQ surface
     // still needs composition while that adjustment is active.
     static const float neutral[9] = {0};
     const bool adjusted = veiled && veiled->encode.pq &&
         memcmp(veiled->encode.adjust, neutral, sizeof(neutral)) != 0;
-    bool scanout = !out->panorama.source.width && len == 1 && veil == 0 && !adjusted && try_scanout(&entries[0], out, state, &v);
+    bool scanout = !out->panorama.source.width && !out->cover_flow.count && len == 1 && veil == 0 && !adjusted && try_scanout(&entries[0], out, state, &v);
     // Scan-out bypasses the FP16 image, which then misses what changed.
     if (scanout && veiled) veiled->linear_valid = false;
     if (out->prev_scanout != scanout) {

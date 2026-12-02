@@ -312,3 +312,15 @@ chrome, capture, or retained panel painting. General rules remain in
   without extra locks, so mark long-held locks ignorable. v4
   `attach(buffer, 0, 0)` still sets OFFSET; only nonzero dx/dy remaps. Don't
   resend unchanged `set_buffer_scale`; prefer compositor v5.
+* **Cover-flow cards** (the switcher's `cover_flow` style, `scene_cover_flow.h`)
+  are panes by another name: subtree `i` has pane `REDIWM_PANE_CARD + i`, is laid
+  out flat in its card's `capture` box and is composed into one shared texture
+  (grown to the largest card, each card from its origin, sampling clamped to
+  the part composed) right before its quad is drawn, deepest card first, where
+  the `REDIWM_PANE_CARDS` shade is in the paint order. Card items neither hide
+  nor are hidden by other items, take no input, and any damage over the cover
+  flow's `source` redraws every card. The pane shader draws both: a card sets
+  `card.x`, which turns the fold border into coverage antialiasing of the
+  rounded outline (the quad reaches 1.5 device pixels past it) and mirrors the
+  card below its floor line; panes pass the defaults, and their output is
+  unchanged.

@@ -8,6 +8,7 @@
 // The output pass (scene_output.c) draws from the projection and asks this for
 // the damage to repaint; the frame loop asks `needs_frame`.
 #pragma once
+#include "scene_cover_flow.h"
 #include "scene_panorama.h"
 #include <pixman.h>
 #include <stdbool.h>
@@ -26,6 +27,7 @@ struct rediwm_scene_outputs;
 
 struct rediwm_scene_output {
     struct rediwm_panorama panorama;
+    struct rediwm_cover_flow cover_flow;
   struct wlr_output *output;
   struct wl_list link; // rediwm_scene_outputs.outputs, by index
   struct rediwm_scene_outputs *outputs;
@@ -100,6 +102,8 @@ void rediwm_scene_output_destroy(struct rediwm_scene_output *);
 struct rediwm_scene_output *rediwm_scene_outputs_get(struct rediwm_scene_outputs *, struct wlr_output *);
 
 void rediwm_scene_output_set_panorama(struct rediwm_scene_output *, const struct rediwm_panorama *);
+// Null or no cards ends the cover flow on this output.
+void rediwm_scene_output_set_cover_flow(struct rediwm_scene_output *, const struct rediwm_cover_flow *);
 
 // Damage in the output's device pixels (a frame is requested if any is on the buffer).
 void rediwm_scene_output_damage(struct rediwm_scene_output *, const pixman_region32_t *);
