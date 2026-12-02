@@ -171,7 +171,19 @@ pub const Cursor = struct {
         root: [:0]const u8,
         relative_path: []const u8,
     ) !Cursor {
-        io_thread_guard.blocking("Cursor.openRelative");
+        return openRelativeCancellable(root, relative_path, null);
+    }
+
+    /// Cancellable form used by recursive search while resolving a selected
+    /// root. Cancellation is checked before opening and between components.
+    /// Every component still uses O_NOFOLLOW.
+    pub fn openRelativeCancellable(
+        root: [:0]const u8,
+        relative_path: []const u8,
+        cancelled: ?*const std.atomic.Value(bool),
+    ) !Cursor {
+        io_thread_guard.blocking("Cursor.openRelativeCancellable");
+        if (isCancelled(cancelled)) return error.Cancelled;
         const flags = c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC;
         var current_fd = c.open(root, flags);
         if (current_fd < 0) return error.DirectoryOpenFailed;
@@ -186,6 +198,10 @@ pub const Cursor = struct {
 
         var components = std.mem.splitScalar(u8, relative_path, '/');
         while (components.next()) |component| {
+            if (isCancelled(cancelled)) {
+                _ = c.close(current_fd);
+                return error.Cancelled;
+            }
             if (component.len == 0 or
                 std.mem.eql(u8, component, ".") or
                 std.mem.eql(u8, component, ".."))
@@ -223,7 +239,18 @@ pub const Cursor = struct {
         root_fd: c_int,
         relative_path: []const u8,
     ) !Cursor {
-        io_thread_guard.blocking("openRelativeAt");
+        return openRelativeAtCancellable(root_fd, relative_path, null);
+    }
+
+    /// Cancellable form used when a queued directory path has many
+    /// components. The caller retains ownership of root_fd.
+    pub fn openRelativeAtCancellable(
+        root_fd: c_int,
+        relative_path: []const u8,
+        cancelled: ?*const std.atomic.Value(bool),
+    ) !Cursor {
+        io_thread_guard.blocking("openRelativeAtCancellable");
+        if (isCancelled(cancelled)) return error.Cancelled;
         const flags = c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC;
         var current_fd = c.openat(root_fd, ".", flags);
         if (current_fd < 0) return error.DirectoryOpenFailed;
@@ -238,6 +265,10 @@ pub const Cursor = struct {
 
         var components = std.mem.splitScalar(u8, relative_path, '/');
         while (components.next()) |component| {
+            if (isCancelled(cancelled)) {
+                _ = c.close(current_fd);
+                return error.Cancelled;
+            }
             if (component.len == 0 or
                 std.mem.eql(u8, component, ".") or
                 std.mem.eql(u8, component, ".."))
@@ -403,6 +434,11 @@ pub const Cursor = struct {
         return batch;
     }
 };
+
+fn isCancelled(cancelled: ?*const std.atomic.Value(bool)) bool {
+    const flag = cancelled orelse return false;
+    return flag.load(.acquire);
+}
 
 fn inspectEntry(allocator: Allocator, dir_fd: c_int, name_z: [*:0]const u8) !Record {
     var record: Record = .{
