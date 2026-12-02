@@ -827,7 +827,6 @@ test "Manager Runtime removes failed archive extraction staging" {
     try manager.queueJob(job);
 
     var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
-    defer runtime.deinit();
     try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
     try waitForOne(&runtime);
     try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
@@ -836,6 +835,9 @@ test "Manager Runtime removes failed archive extraction staging" {
         io_manager.OperationState.failed,
         manager.operationState(job, operation).?,
     );
+    // A failed result now transfers its private staging lease to the
+    // coordinator. A standalone Runtime reclaims that lease on shutdown.
+    runtime.deinit();
     try expectDirectoryEmpty(destination);
 }
 
@@ -871,7 +873,6 @@ test "Manager Runtime cancels outstanding archive extraction and cleans staging"
     try manager.queueJob(job);
 
     var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
-    defer runtime.deinit();
     try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
 
     try runtime.cancelJob(job);
@@ -882,6 +883,7 @@ test "Manager Runtime cancels outstanding archive extraction and cleans staging"
         io_manager.OperationState.cancelled,
         manager.operationState(job, operation).?,
     );
+    runtime.deinit();
     try expectDirectoryEmpty(destination);
 }
 
