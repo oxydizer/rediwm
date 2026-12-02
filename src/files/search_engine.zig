@@ -117,6 +117,10 @@ pub const Engine = struct {
         var lease = try self.sessions.begin(session_id);
         defer lease.release();
 
+        // Any failure after beginning a generation must leave the session
+        // cancelled rather than registered without runnable work.
+        errdefer self.cancel(session_id);
+
         // The root path is immutable for this generation. Workers establish
         // its filesystem identity once, then verify that identity whenever
         // they reopen the root for a new directory task.
@@ -124,10 +128,6 @@ pub const Engine = struct {
         const trimmed_root = std.mem.trimEnd(u8, root, "/");
         const normalized_root = if (trimmed_root.len == 0) "/" else trimmed_root;
         try lease.setRootPath(normalized_root);
-
-        // Any failure after beginning a generation must leave the session
-        // cancelled rather than registered without runnable work.
-        errdefer self.cancel(session_id);
 
         try self.scheduler.begin(lease);
         try self.session_scanned_entries.put(self.allocator, session_id, 0);
