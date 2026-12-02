@@ -16,6 +16,9 @@ pub const max_results_per_drain = 8;
 /// Total directory entries inspected by one search generation. The final
 /// worker batch is trimmed to this exact limit before it reaches the UI.
 pub const max_session_entries: usize = 250_000;
+/// A search that keeps discovering work for two minutes is stopped rather
+/// than monopolizing the shared worker pool indefinitely.
+pub const max_session_duration_ms: u64 = 120_000;
 
 pub const ResultCallback = *const fn (?*anyopaque, worker.Result) void;
 
@@ -27,7 +30,9 @@ pub const Engine = struct {
     leases: std.AutoHashMapUnmanaged(u64, sessions.SessionLease) = .empty,
     session_inflight: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     session_scanned_entries: std.AutoHashMapUnmanaged(u64, usize) = .empty,
+    session_started_ns: std.AutoHashMapUnmanaged(u64, u64) = .empty,
     entry_limit: usize = max_session_entries,
+    duration_limit_ms: u64 = max_session_duration_ms,
     pending_directory: ?scheduler_mod.Directory = null,
     pending_continuation: ?worker.Task = null,
     inflight: usize = 0,
@@ -74,6 +79,7 @@ pub const Engine = struct {
         self.leases.deinit(self.allocator);
         self.session_inflight.deinit(self.allocator);
         self.session_scanned_entries.deinit(self.allocator);
+        self.session_started_ns.deinit(self.allocator);
         self.sessions.deinit();
         self.* = undefined;
     }
@@ -86,6 +92,12 @@ pub const Engine = struct {
             return err;
         };
         self.session_scanned_entries.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_inflight.fetchRemove(id);
+            self.sessions.closeSession(id);
+            return err;
+        };
+        self.session_started_ns.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_scanned_entries.fetchRemove(id);
             _ = self.session_inflight.fetchRemove(id);
             self.sessions.closeSession(id);
             return err;
@@ -109,6 +121,11 @@ pub const Engine = struct {
 
         try self.scheduler.begin(lease);
         try self.session_scanned_entries.put(self.allocator, session_id, 0);
+        try self.session_started_ns.put(
+            self.allocator,
+            session_id,
+            monotonicNs() orelse 0,
+        );
 
         if (self.leases.fetchRemove(session_id)) |previous| {
             var old = previous.value;
@@ -157,6 +174,7 @@ pub const Engine = struct {
         self.sessions.closeSession(session_id);
         _ = self.session_inflight.fetchRemove(session_id);
         _ = self.session_scanned_entries.fetchRemove(session_id);
+        _ = self.session_started_ns.fetchRemove(session_id);
     }
 
     /// Dispatches queued directories while bounded worker capacity remains.
@@ -242,6 +260,19 @@ pub const Engine = struct {
 
             if (!self.sessions.accepts(result.lease)) {
                 result.deinit();
+                continue;
+            }
+
+            // Enforce a wall-clock budget as well as a per-generation entry
+            // budget. A slow or continuously productive tree cannot retain
+            // the shared search workers indefinitely.
+            const started_ns = self.session_started_ns.get(result.lease.id) orelse 0;
+            const now_ns = monotonicNs() orelse started_ns;
+            const duration_ns = self.duration_limit_ms * std.time.ns_per_ms;
+            if (started_ns != 0 and now_ns -| started_ns > duration_ns) {
+                result.truncated = true;
+                self.cancel(result.lease.id);
+                callback(context, result);
                 continue;
             }
 
@@ -351,6 +382,13 @@ pub const Engine = struct {
         if (self.session_inflight.getPtr(session_id)) |count| count.* += 1;
     }
 };
+
+fn monotonicNs() ?u64 {
+    var now: c_api.struct_timespec = undefined;
+    if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &now) != 0) return null;
+    return @as(u64, @intCast(now.tv_sec)) * std.time.ns_per_s +
+        @as(u64, @intCast(now.tv_nsec));
+}
 
 const TestContext = struct {
     results: usize = 0,
@@ -766,5 +804,27 @@ test "search engine trims the final batch at the per-session entry limit" {
     try std.testing.expectEqual(@as(usize, 1), context.entries);
     try std.testing.expect(context.truncated);
     try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+
+test "search engine stops a generation when its time budget expires" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    engine.duration_limit_ms = 0;
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(@as(usize, 0), context.entries);
+    try std.testing.expect(context.truncated);
     try std.testing.expect(engine.isIdle());
 }
