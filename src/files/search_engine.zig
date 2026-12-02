@@ -327,12 +327,7 @@ pub const Engine = struct {
                         // On failure, terminate the generation because some
                         // children may already have been queued.
                         switch (err) {
-                            error.SearchDepthLimit,
-                            error.SearchPathTooLong,
-                            error.SessionDirectoryLimit,
-                            error.ProcessDirectoryLimit,
-                            error.SessionQueueFull,
-                            error.QueueFull => result.truncated = true,
+                            error.SearchDepthLimit, error.SearchPathTooLong, error.SessionDirectoryLimit, error.ProcessDirectoryLimit, error.SessionQueueFull, error.QueueFull => result.truncated = true,
                             else => result.failed = true,
                         }
                         self.cancel(result.lease.id);
@@ -845,7 +840,6 @@ test "search engine stops a generation when its time budget expires" {
     try std.testing.expect(context.truncated);
     try std.testing.expect(engine.isIdle());
 }
-
 
 test "closing a search session discards in-flight recursive completions" {
     const allocator = std.testing.allocator;

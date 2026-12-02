@@ -169,7 +169,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         };
         const name = self.allocator.dupe(u8, entry.name) catch {
             self.allocator.free(label);
-            self.allocator.free(path);
+            freeSentinel(self.allocator, path);
             self.recursive_search_failed = true;
             continue;
         };
@@ -191,7 +191,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         }) catch {
             self.allocator.free(name);
             self.allocator.free(label);
-            self.allocator.free(path);
+            freeSentinel(self.allocator, path);
             self.recursive_search_failed = true;
             continue;
         };
@@ -244,9 +244,15 @@ fn clearResults(self: *App) void {
     for (self.recursive_results.items) |item| {
         self.allocator.free(item.name);
         self.allocator.free(item.label);
-        self.allocator.free(item.path);
+        freeSentinel(self.allocator, item.path);
     }
     self.recursive_results.clearRetainingCapacity();
+}
+
+/// allocPrintSentinel allocates one byte beyond the visible slice length.
+/// Preserve that allocation size when freeing paths stored as []const u8.
+fn freeSentinel(allocator: std.mem.Allocator, value: []const u8) void {
+    allocator.free(value.ptr[0 .. value.len + 1]);
 }
 
 fn clearIdentity(self: *App) void {
@@ -256,7 +262,6 @@ fn clearIdentity(self: *App) void {
     self.recursive_root = null;
     self.recursive_generation = 0;
 }
-
 
 test "recursive search includes hidden entries regardless of Files hidden-file setting" {
     const allocator = std.testing.allocator;

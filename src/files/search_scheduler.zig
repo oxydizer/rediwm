@@ -168,6 +168,20 @@ const SessionQueue = struct {
     }
 };
 
+/// A discovered directory name must remain exactly one filesystem component.
+/// readdir() normally guarantees this, but keep the scheduler's path boundary
+/// defensive against malformed batches and future callers.
+fn isValidChildName(name: []const u8) bool {
+    if (name.len == 0 or
+        std.mem.eql(u8, name, ".") or
+        std.mem.eql(u8, name, ".."))
+    {
+        return false;
+    }
+
+    return std.mem.indexOfAny(u8, name, "/\x00") == null;
+}
+
 pub const Scheduler = struct {
     allocator: Allocator,
     sessions: std.ArrayList(SessionQueue) = .empty,
@@ -300,6 +314,8 @@ pub const Scheduler = struct {
         var added: usize = 0;
         for (batch.entries.items) |entry| {
             if (entry.kind != .directory) continue;
+            if (!isValidChildName(entry.name))
+                return error.InvalidDirectoryName;
             if (parent_depth >= self.depth_limit) return error.SearchDepthLimit;
 
             const separator: []const u8 =
@@ -585,6 +601,54 @@ test "scheduler queues discovered children for recursive traversal" {
     try std.testing.expectEqual(@as(usize, 1), child.depth);
 }
 
+test "scheduler rejects malformed child names without queue mutation" {
+    const invalid_names = [_][]const u8{
+        "",
+        ".",
+        "..",
+        "../outside",
+        "nested/child",
+        "/absolute",
+        "nested\x00child",
+    };
+
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var scheduler = Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+
+    for (invalid_names) |name| {
+        var batch: discovery.SearchBatch = .{
+            .allocator = std.testing.allocator,
+            .complete = true,
+        };
+        defer batch.deinit();
+
+        try batch.entries.append(std.testing.allocator, .{
+            .name = try std.testing.allocator.dupe(u8, name),
+            .kind = .directory,
+        });
+
+        try std.testing.expectError(
+            error.InvalidDirectoryName,
+            scheduler.enqueueChildren(
+                lease,
+                "/root",
+                0,
+                &batch,
+            ),
+        );
+        try std.testing.expectEqual(@as(usize, 0), scheduler.queuedCount());
+        try std.testing.expectEqual(@as(usize, 0), scheduler.seen_directories);
+    }
+}
+
 test "scheduler applies weighted priority without starving background work" {
     var service = sessions.Service.init(std.testing.allocator);
     defer service.deinit();
@@ -710,6 +774,92 @@ test "scheduler promotes queued work without losing its path" {
 
     try std.testing.expectEqualStrings("/root/subtree", directory.path);
     try std.testing.expectEqual(Priority.promoted_subtree, directory.priority);
+}
+
+test "scheduler enqueue rolls back allocation failures" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    for (0..4) |offset| {
+        var failing = std.testing.FailingAllocator.init(
+            std.testing.allocator,
+            .{},
+        );
+        var scheduler = Scheduler.init(failing.allocator());
+        defer scheduler.deinit();
+        try scheduler.begin(lease);
+
+        failing.fail_index = failing.alloc_index + offset;
+        failing.resize_fail_index = failing.resize_index + offset;
+
+        try std.testing.expectError(
+            error.OutOfMemory,
+            scheduler.enqueueRoot(lease, "/root/child"),
+        );
+        try std.testing.expect(failing.has_induced_failure);
+        try std.testing.expectEqual(@as(usize, 0), scheduler.queued);
+        try std.testing.expectEqual(@as(usize, 0), scheduler.seen_directories);
+        try std.testing.expectEqual(@as(usize, 0), scheduler.sessionQueuedCount(id));
+        try std.testing.expectEqual(@as(usize, 0), scheduler.sessions.items[0].seen.count());
+        try std.testing.expect(scheduler.takeNext() == null);
+    }
+}
+
+test "scheduler promotion preserves original queue after allocation failure" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    for (0..2) |offset| {
+        var failing = std.testing.FailingAllocator.init(
+            std.testing.allocator,
+            .{},
+        );
+        var scheduler = Scheduler.init(failing.allocator());
+        defer scheduler.deinit();
+        try scheduler.begin(lease);
+
+        _ = try scheduler.enqueueRootAtPriority(
+            lease,
+            "/root/subtree",
+            .background_bfs,
+        );
+
+        failing.fail_index = failing.alloc_index + offset;
+        failing.resize_fail_index = failing.resize_index + offset;
+
+        try std.testing.expectError(
+            error.OutOfMemory,
+            scheduler.promotePath(
+                lease,
+                "/root/subtree",
+                .promoted_subtree,
+            ),
+        );
+        try std.testing.expect(failing.has_induced_failure);
+        try std.testing.expectEqual(@as(usize, 1), scheduler.queued);
+        try std.testing.expectEqual(@as(usize, 1), scheduler.seen_directories);
+        try std.testing.expectEqual(@as(usize, 1), scheduler.sessionQueuedCount(id));
+        try std.testing.expectEqual(@as(usize, 0), scheduler.sessions.items[0].queues[0].count());
+        try std.testing.expectEqual(@as(usize, 0), scheduler.sessions.items[0].queues[1].count());
+        try std.testing.expectEqual(@as(usize, 1), scheduler.sessions.items[0].queues[2].count());
+        try std.testing.expectEqual(
+            Priority.background_bfs,
+            scheduler.sessions.items[0].seen.get("/root/subtree").?.priority.?,
+        );
+
+        var directory = scheduler.takeNext().?;
+        defer directory.deinit(std.testing.allocator);
+        try std.testing.expectEqualStrings("/root/subtree", directory.path);
+        try std.testing.expectEqual(Priority.background_bfs, directory.priority);
+    }
 }
 
 test "scheduler rejects stale generations and cancels pending paths" {
