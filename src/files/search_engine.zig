@@ -390,7 +390,8 @@ pub const Engine = struct {
     }
 
     pub fn sessionIsIdle(self: *const Engine, session_id: u64) bool {
-        return (self.session_inflight.get(session_id) orelse 0) == 0 and
+        const inflight = self.session_inflight.get(session_id) orelse return false;
+        return inflight == 0 and
             self.scheduler.sessionQueuedCount(session_id) == 0 and
             (self.pending_directory == null or self.pending_directory.?.session_id != session_id) and
             (self.pending_continuation == null or self.pending_continuation.?.lease.id != session_id);
@@ -842,5 +843,60 @@ test "search engine stops a generation when its time budget expires" {
     try std.testing.expectEqual(@as(usize, 1), context.results);
     try std.testing.expectEqual(@as(usize, 2), context.entries);
     try std.testing.expect(context.truncated);
+    try std.testing.expect(engine.isIdle());
+}
+
+
+test "closing a search session discards in-flight recursive completions" {
+    const allocator = std.testing.allocator;
+    const child_count = 40;
+    const root = try createWideTestTree(allocator, child_count);
+    defer destroyWideTestTree(allocator, root, child_count);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+    const started = blk: {
+        var timer: c_api.struct_timespec = undefined;
+        if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &timer) != 0)
+            return error.ClockFailed;
+        break :blk @as(u64, @intCast(timer.tv_sec)) * 1_000_000_000 +
+            @as(u64, @intCast(timer.tv_nsec));
+    };
+
+    while (context.results == 0) {
+        _ = engine.drainResults(1, @ptrCast(&context), collectTestResult);
+
+        if (context.results != 0) break;
+
+        var now: c_api.struct_timespec = undefined;
+        if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &now) != 0)
+            return error.ClockFailed;
+        const now_ns = @as(u64, @intCast(now.tv_sec)) * 1_000_000_000 +
+            @as(u64, @intCast(now.tv_nsec));
+        if (now_ns - started > 10_000_000_000)
+            return error.SearchTimedOut;
+
+        var delay: c_api.struct_timespec = .{
+            .tv_sec = 0,
+            .tv_nsec = 1_000_000,
+        };
+        _ = c_api.nanosleep(&delay, null);
+    }
+
+    // The root completion has queued and submitted child work. Closing the
+    // window must invalidate the session without waiting for those workers.
+    engine.closeSession(session_id);
+    try std.testing.expect(!engine.sessionIsIdle(session_id));
+
+    try drainUntilIdle(&engine, &context);
+
+    // Only the root completion was delivered; all late child completions
+    // were rejected after the session identity was removed.
+    try std.testing.expectEqual(@as(usize, 1), context.results);
     try std.testing.expect(engine.isIdle());
 }
