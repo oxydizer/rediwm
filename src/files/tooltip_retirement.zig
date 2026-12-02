@@ -48,6 +48,9 @@ pub fn Queue(comptime BufferType: type, comptime capacity: usize) type {
         pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
             for (self.items.items) |buffer| buffer.destroy();
             self.items.deinit(allocator);
+            // ArrayList.deinit releases its allocation but does not reset the
+            // list's slice. Clear it so post-teardown state is safely empty.
+            self.items = .empty;
         }
     };
 }
