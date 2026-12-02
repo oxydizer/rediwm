@@ -124,7 +124,13 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
 
     var added = false;
     for (owned.batch.entries.items) |entry| {
-        if (entry.kind == .unavailable) continue;
+        if (entry.kind == .unavailable) {
+            // Metadata lookup can race with deletion or fail because of
+            // permissions. The entry cannot be matched or traversed safely,
+            // so report a partial search instead of silently claiming success.
+            self.recursive_search_failed = true;
+            continue;
+        }
         const relative_dir = if (std.mem.eql(u8, directory, root))
             ""
         else if (std.mem.eql(u8, root, "/"))
@@ -263,7 +269,7 @@ fn clearIdentity(self: *App) void {
     self.recursive_generation = 0;
 }
 
-test "recursive search includes hidden entries regardless of Files hidden-file setting" {
+test "recursive search includes hidden entries and reports unavailable metadata" {
     const allocator = std.testing.allocator;
     var service = @import("search_sessions.zig").Service.init(allocator);
     defer service.deinit();
@@ -302,6 +308,10 @@ test "recursive search includes hidden entries regardless of Files hidden-file s
         .name = try allocator.dupe(u8, "needle-child"),
         .kind = .other,
     });
+    try batch.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "needle-unavailable"),
+        .kind = .unavailable,
+    });
 
     acceptResult(&app, .{
         .allocator = allocator,
@@ -314,4 +324,5 @@ test "recursive search includes hidden entries regardless of Files hidden-file s
     try std.testing.expectEqualStrings(".hidden/.needle-file", app.recursive_results.items[0].label);
     try std.testing.expectEqualStrings(".hidden/needle-child", app.recursive_results.items[1].label);
     try std.testing.expect(app.recursive_search_dirty);
+    try std.testing.expect(app.recursive_search_failed);
 }

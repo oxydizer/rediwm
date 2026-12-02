@@ -311,12 +311,18 @@ pub const Scheduler = struct {
     ) !usize {
         if (lease.isCancelled()) return error.CancelledSession;
 
-        var added: usize = 0;
+        // Validate the complete batch before mutating scheduler state. A
+        // malformed later entry must not leave earlier children queued.
         for (batch.entries.items) |entry| {
             if (entry.kind != .directory) continue;
             if (!isValidChildName(entry.name))
                 return error.InvalidDirectoryName;
             if (parent_depth >= self.depth_limit) return error.SearchDepthLimit;
+        }
+
+        var added: usize = 0;
+        for (batch.entries.items) |entry| {
+            if (entry.kind != .directory) continue;
 
             const separator: []const u8 =
                 if (std.mem.endsWith(u8, parent_path, "/")) "" else "/";
@@ -599,6 +605,42 @@ test "scheduler queues discovered children for recursive traversal" {
     try std.testing.expectEqualStrings("/root/nested", child.path);
     try std.testing.expectEqual(Priority.background_bfs, child.priority);
     try std.testing.expectEqual(@as(usize, 1), child.depth);
+}
+
+
+test "scheduler prevalidates all child names before enqueueing" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var scheduler = Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+
+    var batch: discovery.SearchBatch = .{
+        .allocator = std.testing.allocator,
+        .complete = true,
+    };
+    defer batch.deinit();
+
+    try batch.entries.append(std.testing.allocator, .{
+        .name = try std.testing.allocator.dupe(u8, "valid-child"),
+        .kind = .directory,
+    });
+    try batch.entries.append(std.testing.allocator, .{
+        .name = try std.testing.allocator.dupe(u8, "../escape"),
+        .kind = .directory,
+    });
+
+    try std.testing.expectError(
+        error.InvalidDirectoryName,
+        scheduler.enqueueChildren(lease, "/root", 0, &batch),
+    );
+    try std.testing.expectEqual(@as(usize, 0), scheduler.queuedCount());
+    try std.testing.expectEqual(@as(usize, 0), scheduler.seen_directories);
 }
 
 test "scheduler rejects malformed child names without queue mutation" {
