@@ -113,17 +113,7 @@ pub fn create(
         self.tooltip_surface = tooltip_surface;
         self.tooltip_subsurface = subsurface;
         if (self.background_effect_manager) |manager| {
-            self.tooltip_effect = manager.getBackgroundEffect(tooltip_surface) catch |err| blk: {
-                std.log.err("rediwm-files glass-debug: get_background_effect failed: {}", .{err});
-                break :blk null;
-            };
-            if (self.tooltip_effect != null) {
-                std.log.info("rediwm-files glass-debug: tooltip background-effect object created", .{});
-            } else {
-                std.log.err("rediwm-files glass-debug: tooltip background-effect object unavailable", .{});
-            }
-        } else {
-            std.log.err("rediwm-files glass-debug: compositor did not advertise ext_background_effect_manager_v1; tooltip blur cannot work", .{});
+            self.tooltip_effect = manager.getBackgroundEffect(tooltip_surface) catch null;
         }
     }
     // The seat names the surface in its enter and leave events, and only this
