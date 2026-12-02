@@ -84,15 +84,12 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     if (self.close_dialog.target != null) return self.close_dialog.key(self, sym);
     if (takeZoom(self, sym)) return;
     if (self.menu_open) {
-        if (shortcutOf(self, sym) == .find) {
-            controls.dismissMenu(self);
-            return find.open(self);
-        }
+        if (shortcutOf(self, sym) == .find) return controls.activateMenu(self, .find);
         switch (sym) {
             c.XKB_KEY_Escape => controls.dismissMenu(self),
-            c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => controls.activateMenu(self),
-            c.XKB_KEY_Up, c.XKB_KEY_Down => controls.selectMenuRow(self, true),
-            else => if (shortcutOf(self, sym) == .new_tab) controls.activateMenu(self),
+            c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => controls.activateMenu(self, self.menu_selected orelse .new_tab),
+            c.XKB_KEY_Up, c.XKB_KEY_Down => controls.moveMenuSelection(self, sym == c.XKB_KEY_Up),
+            else => if (shortcutOf(self, sym) == .new_tab) controls.activateMenu(self, .new_tab),
         }
         return;
     }

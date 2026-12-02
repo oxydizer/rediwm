@@ -23,7 +23,7 @@ from terminal_ime import check_ime
 from xwayland_support import wait_for
 
 CTRL, SHIFT, ENTER, KEY_C, KEY_V, SPACE = 29, 42, 28, 46, 47, 57
-KEY_T, KEY_W = 20, 17
+KEY_F, KEY_T, KEY_W, DOWN = 33, 20, 17, 108
 ESCAPE, TAB = 1, 15
 CURSOR_RGB = (252, 203, 150)
 
@@ -300,10 +300,12 @@ def check_font_zoom(ipc, work, launch, windows, title, chord):
     assert app.wait(timeout=5) == 0
 
 
-def check_scrollback_search(ipc, tmp, work, launch, windows, title, chord):
+def check_scrollback_search(ipc, tmp, work, launch, windows, title, chord, activation):
     # The red cells sit on the matched line, past the match, so they stay a
     # solid fill once search scrolls that line into view.
     marker = (220, 30, 30)
+    received_keys = work / "search-key.txt"
+    received_keys.unlink(missing_ok=True)
     app = launch("-e", sys.executable, "-c", SEARCH_PROBE)
     ipc.wait_for("window_mapped", app_id="rediwm-terminal")
     title("search ready")
@@ -321,7 +323,21 @@ def check_scrollback_search(ipc, tmp, work, launch, windows, title, chord):
     background = (40, 25, 42)
     wait_for(lambda: color_count("search-before.png", background) > 100, "the terminal did not paint")
     assert color_count("search-before.png", marker) == 0, "the marker was already on screen"
-    chord(CTRL, SHIFT, 33)  # F
+    if activation == "shortcut":
+        chord(CTRL, SHIFT, KEY_F)
+    else:
+        ipc.wait_for("window_geometry_settled", window_id=win["id"])
+        debug = ipc.get_window_debug(win["id"])
+        chrome = debug["chrome_box"]
+        client = debug["client_box"]
+        ipc.click_at(chrome["x"] + 18, chrome["y"] + debug["titlebar_height"] // 2)
+        ipc.wait_for_frame()
+        if activation == "mouse":
+            ipc.click_at(client["x"] + 55, client["y"] + 60)  # Find, below New tab.
+        else:
+            ipc.key_down_up(DOWN)  # New tab.
+            ipc.key_down_up(DOWN)  # Find.
+            ipc.key_down_up(ENTER)
     for key in (49, 18, 18, 32, 38, 18):  # n e e d l e
         ipc.key_down_up(key)
     assert app.poll() is None, "search keys reached the probe"
@@ -331,7 +347,7 @@ def check_scrollback_search(ipc, tmp, work, launch, windows, title, chord):
     ipc.key_down_up(ESCAPE)
     ipc.key_down_up(44)  # Z
     ipc.key_down_up(SPACE)
-    got = wait_for(lambda: (work / "search-key.txt").read_bytes() if (work / "search-key.txt").exists() else None,
+    got = wait_for(lambda: received_keys.read_bytes() if received_keys.exists() else None,
                    "a key after closing search did not reach the probe")
     assert got == b"z ", got
     assert app.wait(timeout=5) == 0
@@ -907,7 +923,8 @@ def main():
                 check_reflow(ipc, work, launch, windows, title)
                 check_image_placement(ipc, tmp, launch, windows, title)
                 check_font_zoom(ipc, work, launch, windows, title, chord)
-                check_scrollback_search(ipc, tmp, work, launch, windows, title, chord)
+                for activation in ("shortcut", "mouse", "keyboard"):
+                    check_scrollback_search(ipc, tmp, work, launch, windows, title, chord, activation)
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
                 check_links_and_scrollbar(ipc, work, launch, windows, title)
                 check_ime(ipc, tmp, work, launch, windows, app_env)

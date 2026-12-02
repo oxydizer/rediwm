@@ -1,5 +1,5 @@
 //! RediTerm's tabs on the shared strips (the titlebar's, or `ui.tab_strip` in
-//! the window when the compositor cannot show them) and its New tab menu.
+//! the window when the compositor cannot show them) and its menu.
 const std = @import("std");
 const c = @import("c_gfx");
 const ui = @import("ui");
@@ -9,6 +9,8 @@ const tr = @import("i18n").tr;
 const shell = ui.cairo;
 const menu = ui.context_menu;
 const Rect = menu.Rect;
+pub const MenuItem = enum { new_tab, find };
+const menu_items = std.enums.values(MenuItem);
 
 fn selectedId(self: *const App) u32 {
     return if (self.selected < self.tabs.items.len) self.tabs.items[self.selected].id else 0;
@@ -80,13 +82,25 @@ fn menuBox(self: *const App) Rect {
         .x = std.math.clamp(self.menu_x, 6, @max(6, @as(f64, @floatFromInt(self.w - width - 6)))),
         .y = inset(self) + 6,
         .w = @floatFromInt(width),
-        .h = menu.row_height + 2 * menu.padding,
+        .h = menu_items.len * menu.row_height + 2 * menu.padding,
     };
 }
 
-fn menuRow(self: *const App) Rect {
+fn menuRow(self: *const App, item: MenuItem) Rect {
     const box = menuBox(self);
-    return .{ .x = box.x + menu.padding, .y = box.y + menu.padding, .w = box.w - 2 * menu.padding, .h = menu.row_height };
+    const offset: f64 = @floatFromInt(@backingInt(item));
+    return .{ .x = box.x + menu.padding, .y = box.y + menu.padding + offset * menu.row_height, .w = box.w - 2 * menu.padding, .h = menu.row_height };
+}
+
+fn menuItemAt(self: *const App) ?MenuItem {
+    for (menu_items) |item| {
+        if (menuRow(self, item).contains(self.mouse_x, self.mouse_y)) return item;
+    }
+    return null;
+}
+
+fn newTabDisabled(self: *const App) bool {
+    return self.tabs.items.len == sessions.max_tabs;
 }
 
 fn damageMenu(self: *App) void {
@@ -103,7 +117,7 @@ fn toggleMenu(self: *App, x: f64) void {
     self.repeat_tab = null;
     self.menu_x = x;
     self.menu_open = true;
-    self.menu_selected = false;
+    self.menu_selected = null;
     damageMenu(self);
     self.damageStrip();
 }
@@ -115,15 +129,26 @@ pub fn dismissMenu(self: *App) void {
     self.damageStrip();
 }
 
-pub fn activateMenu(self: *App) void {
+pub fn activateMenu(self: *App, item: MenuItem) void {
     dismissMenu(self);
-    self.newTab();
+    switch (item) {
+        .new_tab => if (!newTabDisabled(self)) self.newTab(),
+        .find => @import("find.zig").open(self),
+    }
 }
 
-pub fn selectMenuRow(self: *App, selected: bool) void {
+fn selectMenuRow(self: *App, selected: ?MenuItem) void {
     if (self.menu_selected == selected) return;
     self.menu_selected = selected;
     damageMenu(self);
+}
+
+pub fn moveMenuSelection(self: *App, backwards: bool) void {
+    const next: MenuItem = if (self.menu_selected) |current| switch (current) {
+        .new_tab => .find,
+        .find => if (newTabDisabled(self)) .find else .new_tab,
+    } else if (backwards or newTabDisabled(self)) .find else .new_tab;
+    selectMenuRow(self, next);
 }
 
 fn overStrip(self: *const App, y: f64) bool {
@@ -136,7 +161,7 @@ pub fn motion(self: *App, old_y: f64) void {
         const point: ?[2]f64 = if (self.pointer_hover and !self.menu_open and overStrip(self, self.mouse_y)) .{ self.mouse_x, self.mouse_y } else null;
         if (self.strip.motion(@floatFromInt(self.w), tabList(self, &storage), selectedId(self), point)) self.damageStrip();
     }
-    if (self.menu_open) selectMenuRow(self, self.pointer_hover and menuRow(self).contains(self.mouse_x, self.mouse_y));
+    if (self.menu_open) selectMenuRow(self, if (self.pointer_hover) menuItemAt(self) else null);
 }
 
 fn act(self: *App, action: ui.tab_strip.Action) void {
@@ -151,7 +176,8 @@ fn act(self: *App, action: ui.tab_strip.Action) void {
 
 pub fn press(self: *App, primary: bool) bool {
     if (self.menu_open) {
-        if (primary and menuRow(self).contains(self.mouse_x, self.mouse_y)) activateMenu(self) else dismissMenu(self);
+        const item = if (primary) menuItemAt(self) else null;
+        if (item) |selected| activateMenu(self, selected) else dismissMenu(self);
         return true;
     }
     if (!overStrip(self, self.mouse_y)) return self.mouse_y < 0;
@@ -178,12 +204,18 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         const box = menuBox(self);
         if (!shell.clipTouches(cr, .{ .x = @floatCast(box.x - 6), .y = @floatCast(box.y - 6), .w = @floatCast(box.w + 12), .h = @floatCast(box.h + 15) })) return;
         menu.frame(cr, box, true);
-        menu.row(cr, menuRow(self), .{
+        menu.row(cr, menuRow(self, .new_tab), .{
             .label = tr("New tab"),
             .hint = "CTRL+SHIFT+T",
             .icon = .plus,
-            .selected = self.menu_selected,
-            .disabled = self.tabs.items.len == sessions.max_tabs,
+            .selected = self.menu_selected == .new_tab,
+            .disabled = newTabDisabled(self),
+        }, true);
+        menu.row(cr, menuRow(self, .find), .{
+            .label = tr("Find"),
+            .hint = "CTRL+SHIFT+F",
+            .icon = .search,
+            .selected = self.menu_selected == .find,
         }, true);
     }
 }
