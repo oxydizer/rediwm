@@ -325,15 +325,36 @@ pub fn selectedAppImage(self: *App) ?[]const u8 {
 pub fn fileActions(self: *App) []const FileAction {
     const actions = baseFileActions(self);
     const group = @import("app_folder_selection.zig").eligible(self);
+    const create_archive = @import("app_archive_create.zig").eligible(self);
     const paste = if (pasteFolder(self) != null) std.mem.indexOfScalar(FileAction, actions, .paste) else null;
     const run_first = self.menu == .file and self.menu_run_first and actions.len != 0 and actions[0] == .open;
-    if (!group and paste == null and !run_first) return actions;
+    if (!group and paste == null and !run_first and !create_archive) return actions;
     const offset: usize = @intFromBool(group);
     if (group) self.file_menu_actions[0] = .new_folder_from_selection;
     @memcpy(self.file_menu_actions[offset .. actions.len + offset], actions);
     if (run_first) self.file_menu_actions[offset] = .run;
     if (paste) |index| self.file_menu_actions[index + offset] = .paste_into_folder;
-    return self.file_menu_actions[0 .. actions.len + offset];
+    const end = actions.len + offset;
+    if (!create_archive) return self.file_menu_actions[0..end];
+
+    // Create Archive belongs immediately before Trash. Properties must
+    // remain the final action in every file context menu.
+    const insert_at = std.mem.indexOfScalar(
+        FileAction,
+        self.file_menu_actions[0..end],
+        .trash,
+    ) orelse std.mem.indexOfScalar(
+        FileAction,
+        self.file_menu_actions[0..end],
+        .properties,
+    ) orelse end;
+    std.mem.copyBackwards(
+        FileAction,
+        self.file_menu_actions[insert_at + 1 .. end + 1],
+        self.file_menu_actions[insert_at..end],
+    );
+    self.file_menu_actions[insert_at] = .create_archive;
+    return self.file_menu_actions[0 .. end + 1];
 }
 
 fn selectedRecentPath(self: *App) ?[]const u8 {
@@ -757,6 +778,7 @@ pub fn runMenu(self: *App, row: usize) void {
             .commit_selected => @import("app_git.zig").openCommitDialog(self),
             .view_changes => @import("app_git.zig").viewChanges(self),
             .open_containing_folder => @import("app_git.zig").openContainingFolder(self),
+            .create_archive => self.openCreateArchiveDialog(),
         },
         .background => switch (self.backgroundMenu()) {
             .refresh_only => self.refresh(),

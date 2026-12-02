@@ -21,6 +21,8 @@ pub const RejectionCode = enum(u8) {
     folder_exists = 15,
     folder_create_failed = 16,
     atomic_rename_unavailable = 17,
+    /// The archive reader explicitly reported missing or invalid credentials.
+    archive_authentication_required = 18,
     other = 255,
 };
 
@@ -64,5 +66,3 @@ pub fn rejectionCode(err: anyerror) RejectionCode {
     else
         .other;
 }
-
-

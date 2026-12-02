@@ -20,6 +20,10 @@ pub const Use = union(enum) {
     extract: struct { destination: []u8 },
     member: struct { preview: bool, navigation: u32 },
     @"export": ExportUse,
+    create: struct {
+        destination: []u8,
+        final_path: []u8,
+    },
 };
 
 pub const max_archives = 4;
@@ -28,15 +32,27 @@ pub const Archive = struct {
     tag: u64,
     job_id: io_service.JobId = 0,
     use: Use,
+    /// Owned: the archive being read.
+    source: ?[]u8 = null,
     /// Owned: the members asked for, relative to the archive root.
     members: [][]u8,
     /// A drag that was let go of before its members were ready.
     abandoned: bool = false,
+    password_prompt_pending: bool = false,
+    password_attempts: u8 = 0,
 
     fn deinit(self: *Archive, allocator: std.mem.Allocator) void {
+        if (self.source) |source| allocator.free(source);
         for (self.members) |member| allocator.free(member);
         allocator.free(self.members);
-        if (self.use == .extract) allocator.free(self.use.extract.destination);
+        switch (self.use) {
+            .extract => |item| allocator.free(item.destination),
+            .create => |item| {
+                allocator.free(item.destination);
+                allocator.free(item.final_path);
+            },
+            else => {},
+        }
     }
 };
 
@@ -72,15 +88,21 @@ fn submit(self: *App, use: Use, source: []const u8, destination: []const u8, mem
         return null;
     }
     const owned = app_requests.dupeAll(self.allocator, members) catch return null;
+    const owned_source = self.allocator.dupe(u8, source) catch {
+        freeAll(self.allocator, owned);
+        return null;
+    };
     const purpose: io_service.ArchivePurpose = switch (use) {
         .extract => .extract,
         .member => .member,
         .@"export" => .@"export",
+        .create => unreachable,
     };
     var command: io_service.Command = .{
         .kind = .submit_job,
         .submit_tag = link.next_tag,
         .payload = io_service.OwnedPayload.createArchive(self.allocator, purpose, source, destination, members) catch {
+            self.allocator.free(owned_source);
             freeAll(self.allocator, owned);
             return null;
         },
@@ -88,14 +110,116 @@ fn submit(self: *App, use: Use, source: []const u8, destination: []const u8, mem
     defer command.deinitPayload();
     link.outbox.send(handle, &command) catch |err| {
         std.log.warn("Files archive job not submitted: {s}", .{@errorName(err)});
+        self.allocator.free(owned_source);
         freeAll(self.allocator, owned);
         return null;
     };
     const tag = link.next_tag;
     link.next_tag += 1;
-    list.items[list.len] = .{ .tag = tag, .use = use, .members = owned };
+    list.items[list.len] = .{ .tag = tag, .use = use, .source = owned_source, .members = owned };
     list.len += 1;
     return tag;
+}
+
+/// Creates a ZIP archive from the selected paths through the shared I/O
+/// service. The service owns the copied request paths after admission.
+pub fn startCreation(
+    self: *App,
+    destination: []const u8,
+    final_name: []const u8,
+    sources: []const []const u8,
+    format: @import("archive_create.zig").Format,
+    compression: @import("archive_create.zig").Compression,
+) bool {
+    return startCreationWithPassphrase(
+        self,
+        destination,
+        final_name,
+        sources,
+        format,
+        compression,
+        null,
+    );
+}
+
+pub fn startCreationWithPassphrase(
+    self: *App,
+    destination: []const u8,
+    final_name: []const u8,
+    sources: []const []const u8,
+    format: @import("archive_create.zig").Format,
+    compression: @import("archive_create.zig").Compression,
+    passphrase: ?[]const u8,
+) bool {
+    const link = &self.service;
+    const handle = link.handle orelse {
+        self.setStatusNotice(tr("Could not start archive creation"), true);
+        return false;
+    };
+    const list = &link.archives;
+    if (list.len == max_archives) {
+        self.setStatusNotice(tr("Too many archive jobs running"), true);
+        return false;
+    }
+
+    const owned_destination = self.allocator.dupe(u8, destination) catch {
+        self.setStatusNotice(tr("Could not start archive creation"), true);
+        return false;
+    };
+    errdefer self.allocator.free(owned_destination);
+
+    const owned_final_path = std.fs.path.join(
+        self.allocator,
+        &.{ destination, final_name },
+    ) catch {
+        self.setStatusNotice(tr("Could not prepare archive path"), true);
+        return false;
+    };
+    errdefer self.allocator.free(owned_final_path);
+
+    const empty_members = self.allocator.alloc([]u8, 0) catch {
+        self.setStatusNotice(tr("Could not start archive creation"), true);
+        return false;
+    };
+    errdefer self.allocator.free(empty_members);
+
+    var command: io_service.Command = .{
+        .kind = .submit_job,
+        .submit_tag = link.next_tag,
+        .payload = io_service.OwnedPayload.createArchiveCreateWithPassphrase(
+            self.allocator,
+            destination,
+            final_name,
+            sources,
+            format,
+            compression,
+            passphrase,
+        ) catch {
+            self.setStatusNotice(tr("Could not prepare archive creation"), true);
+            return false;
+        },
+    };
+    defer command.deinitPayload();
+    link.outbox.send(handle, &command) catch |err| {
+        std.log.warn("Files archive creation not submitted: {s}", .{@errorName(err)});
+        self.setStatusNotice(tr("Could not start archive creation"), true);
+        return false;
+    };
+
+    const tag = link.next_tag;
+    link.next_tag += 1;
+    list.items[list.len] = .{
+        .tag = tag,
+        .use = .{ .create = .{
+            .destination = owned_destination,
+            .final_path = owned_final_path,
+        } },
+        .members = empty_members,
+    };
+    list.len += 1;
+    self.setStatusNotice(tr("Creating archive…"), false);
+    self.invalidate();
+    return true;
 }
 
 fn freeAll(allocator: std.mem.Allocator, paths: [][]u8) void {
@@ -167,6 +291,76 @@ pub fn abandon(self: *App, tag: u64) void {
     link.outbox.send(handle, &command) catch {};
 }
 
+/// Retries an archive operation with a passphrase. The original request
+/// remains owned by the archive record until success or cancellation.
+pub fn retryWithPassphrase(self: *App, tag: u64, passphrase: []const u8) bool {
+    const archive = self.service.archives.find(tag) orelse return false;
+    const source = archive.source orelse return false;
+    const destination = switch (archive.use) {
+        .extract => |value| value.destination,
+        .member, .@"export" => "/tmp",
+        .create => return false,
+    };
+    const purpose: io_service.ArchivePurpose = switch (archive.use) {
+        .extract => .extract,
+        .member => .member,
+        .@"export" => .@"export",
+        .create => return false,
+    };
+    const link = &self.service;
+    const handle = link.handle orelse return false;
+    const new_tag = link.next_tag;
+    var command: io_service.Command = .{
+        .kind = .submit_job,
+        .submit_tag = new_tag,
+        .payload = io_service.OwnedPayload.createArchiveWithPassphrase(
+            self.allocator,
+            purpose,
+            source,
+            destination,
+            @ptrCast(archive.members),
+            passphrase,
+        ) catch {
+            self.setStatusNotice(tr("Could not prepare archive password retry"), true);
+            return false;
+        },
+    };
+    defer command.deinitPayload();
+    link.outbox.send(handle, &command) catch |err| {
+        std.log.warn("Files archive password retry not submitted: {s}", .{@errorName(err)});
+        self.setStatusNotice(tr("Could not retry archive extraction"), true);
+        return false;
+    };
+    link.next_tag += 1;
+    archive.tag = new_tag;
+    archive.job_id = 0;
+    archive.password_prompt_pending = false;
+    self.setStatusNotice(tr("Retrying archive extraction…"), false);
+    self.invalidate();
+    return true;
+}
+
+/// Opens the oldest pending password prompt once other modal work is closed.
+pub fn openPendingPasswordDialog(self: *App) void {
+    if (self.dialog != null) return;
+    for (self.service.archives.items[0..self.service.archives.len]) |archive| {
+        if (!archive.password_prompt_pending) continue;
+        @import("archive_password_dialog.zig").open(
+            self,
+            archive.tag,
+            archive.password_attempts > 1,
+        );
+        return;
+    }
+}
+
+/// Cancelling a password prompt abandons that failed operation.
+pub fn cancelPasswordPrompt(self: *App, tag: u64) void {
+    const archive = self.service.archives.find(tag) orelse return;
+    finishNotice(self, archive.use, .failed);
+    self.service.archives.remove(archive, self.allocator);
+}
+
 /// A record of one of this window's jobs changed. Whether it was an archive
 /// job.
 pub fn onRecord(self: *App, record: io_service.JobRecord) bool {
@@ -175,12 +369,39 @@ pub fn onRecord(self: *App, record: io_service.JobRecord) bool {
     archive.job_id = record.id;
     if (!record.state.isTerminal()) return true;
     switch (archive.use) {
+        .create => |created| {
+            finishNotice(self, archive.use, record.state);
+            if (record.state == .completed and
+                std.mem.eql(u8, self.history.current, created.destination))
+            {
+                if (self.archive_selection) |old|
+                    self.allocator.free(old);
+                self.archive_selection = self.allocator.dupe(
+                    u8,
+                    created.final_path,
+                ) catch null;
+                self.refresh();
+            }
+            list.remove(archive, self.allocator);
+        },
         .extract => |extract| {
+            if (record.state.isTerminal() and record.error_code == @intFromEnum(@import("io_coordinator_codes.zig").RejectionCode.archive_authentication_required)) {
+                archive.password_prompt_pending = true;
+                archive.password_attempts +|= 1;
+                self.setStatusNotice(tr("This archive requires a password."), true);
+                return true;
+            }
             finishNotice(self, archive.use, record.state);
             if (std.mem.eql(u8, self.history.current, extract.destination)) self.refresh();
             list.remove(archive, self.allocator);
         },
         .member, .@"export" => {
+            if (record.state.isTerminal() and record.error_code == @intFromEnum(@import("io_coordinator_codes.zig").RejectionCode.archive_authentication_required)) {
+                archive.password_prompt_pending = true;
+                archive.password_attempts +|= 1;
+                self.setStatusNotice(tr("This archive requires a password."), true);
+                return true;
+            }
             if (record.state != .completed) {
                 finishNotice(self, archive.use, record.state);
                 list.remove(archive, self.allocator);
@@ -200,6 +421,7 @@ fn finishNotice(self: *App, use: Use, state: io_service.JobState) void {
     const failed = state != .completed;
     const cancelled = state == .cancelled;
     self.setStatusNotice(switch (use) {
+        .create => if (cancelled) tr("Archive creation cancelled") else if (failed) tr("Could not create archive") else tr("Archive created"),
         .extract => if (cancelled) tr("Archive extraction cancelled") else if (failed) tr("Could not extract archive") else tr("Archive extracted"),
         .member => if (cancelled) tr("Archive member opening cancelled") else tr("Could not open archive member"),
         .@"export" => |purpose| switch (purpose) {
@@ -254,6 +476,7 @@ pub fn finishHandoff(self: *App, tag: u64, handoff_value: ?io_requests.Handoff) 
     }
 
     switch (archive.use) {
+        .create => unreachable,
         .extract => unreachable, // extractions publish; nothing is handed over
         .member => |member| {
             // Navigated away meanwhile: the member is no longer wanted.

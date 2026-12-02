@@ -8,6 +8,8 @@ const App = @import("app.zig").App;
 const ops = @import("ops.zig");
 const support = @import("io_coordinator_test_support.zig");
 const ServiceApp = @import("app_transfers_tests.zig").ServiceApp;
+const app_archives = @import("app_archives.zig");
+const archive_create = @import("archive_create.zig");
 
 const allocator = std.testing.allocator;
 
@@ -50,6 +52,10 @@ fn expectContents(path: []const u8, expected: []const u8) !void {
     const contents = try support.readFile(allocator, path);
     defer allocator.free(contents);
     try std.testing.expectEqualStrings(expected, contents);
+}
+
+fn passwordDialogShown(app: *App) bool {
+    return if (app.dialog) |dialog| dialog.kind == .archive_password else false;
 }
 
 /// Shows the archive and selects its `name` entry.
@@ -237,4 +243,127 @@ test "a drag of archive members waits for their staging; Open With holds it" {
     try s.until(idle);
     try std.testing.expectEqual(@as(usize, 1), s.app.archive_open_with_leases.items.len);
     if (s.app.dialog) |dialog| try std.testing.expectEqual(@import("app_model.zig").DialogKind.open_with, dialog.kind);
+}
+
+test "creating a TAR.GZ archive publishes it through the Files I/O service" {
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+
+    const source = try support.join(allocator, temp, "notes.txt");
+    defer allocator.free(source);
+    const destination = try support.join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    try support.writeFile(source, "created through the service");
+    try support.makeDirectory(destination);
+
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+
+    try std.testing.expect(@import("app_archives.zig").startCreation(
+        &s.app,
+        destination,
+        "bundle.tar.gz",
+        &.{source},
+        .tar_gz,
+        .normal,
+    ));
+    try s.until(idle);
+    try std.testing.expectEqualStrings("Archive created", s.app.status_notice.?);
+
+    const created = try support.join(allocator, destination, "bundle.tar.gz");
+    defer allocator.free(created);
+    try std.testing.expect(support.pathExists(created));
+
+    var cancel: @import("archive.zig").Cancel = .init(false);
+    const index = try @import("archive.zig").Index.read(allocator, created, &cancel);
+    defer {
+        var owned = index;
+        owned.deinit();
+    }
+    try std.testing.expectEqual(@as(usize, 1), index.entries.len);
+    try std.testing.expectEqualStrings("notes.txt", index.entries[0].path);
+}
+
+test "encrypted extraction prompts only for authentication and retries passwords" {
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+
+    const source = try support.join(allocator, temp, "secret.txt");
+    defer allocator.free(source);
+    try support.writeFile(source, "service encrypted payload");
+    const destination = try support.join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    try support.makeDirectory(destination);
+
+    var cancel: @import("archive.zig").Cancel = .init(false);
+    const encrypted = archive_create.createTemporaryFormatWithPassphrase(
+        allocator,
+        temp,
+        &.{source},
+        .zip,
+        .normal,
+        "correct horse battery staple",
+        &cancel,
+        null,
+    ) catch |err| {
+        if (err == error.EncryptionUnavailable) return error.SkipZigTest;
+        return err;
+    };
+    defer allocator.free(encrypted);
+
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+
+    try std.testing.expect(app_archives.startExtraction(&s.app, encrypted, destination, &.{}));
+    try s.until(passwordDialogShown);
+    try std.testing.expectEqual(@as(usize, 0), try countEntries(destination));
+    const first_tag = s.app.dialog.?.archive_password.?.archive_tag;
+    try std.testing.expect(app_archives.retryWithPassphrase(
+        &s.app,
+        first_tag,
+        "incorrect password",
+    ));
+    s.app.closeDialog();
+
+    try s.until(passwordDialogShown);
+    try std.testing.expectEqual(@as(usize, 0), try countEntries(destination));
+    try std.testing.expect(s.app.dialog.?.archive_password.?.retrying_wrong_password);
+    const second_tag = s.app.dialog.?.archive_password.?.archive_tag;
+    try std.testing.expect(app_archives.retryWithPassphrase(
+        &s.app,
+        second_tag,
+        "correct horse battery staple",
+    ));
+    s.app.closeDialog();
+    try s.until(idle);
+    try std.testing.expectEqualStrings("Archive extracted", s.app.status_notice.?);
+
+    const extracted = try support.join(allocator, destination, "secret.txt");
+    defer allocator.free(extracted);
+    try expectContents(extracted, "service encrypted payload");
+}
+
+test "ordinary corrupt archive failure does not open the password prompt" {
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+    const broken = try support.join(allocator, temp, "broken.zip");
+    defer allocator.free(broken);
+    const destination = try support.join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    try support.writeFile(broken, "not an archive");
+    try support.makeDirectory(destination);
+
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+
+    try std.testing.expect(app_archives.startExtraction(&s.app, broken, destination, &.{}));
+    try s.until(idle);
+    try std.testing.expect(s.app.dialog == null);
+    try std.testing.expectEqualStrings("Could not extract archive", s.app.status_notice.?);
 }

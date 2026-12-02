@@ -3,6 +3,7 @@ const io_coordinator = @import("io_coordinator.zig");
 const io_service = @import("io_service.zig");
 const io_manager = @import("io_manager.zig");
 const io_operation_executor = @import("io_operation_executor.zig");
+const archive = @import("archive.zig");
 const support = @import("io_coordinator_test_support.zig");
 const send = support.send;
 const sendOwned = support.sendOwned;
@@ -50,6 +51,182 @@ test "coordinator rejects transfer submissions without a payload" {
 }
 
 const c = @import("c.zig").api;
+
+test "coordinator creates and publishes a valid ZIP archive" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "payload.txt");
+    defer allocator.free(source);
+    defer cleanup(source, false);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    defer cleanup(destination_dir, true);
+    const output = try join(allocator, destination_dir, "bundle.zip");
+    defer allocator.free(output);
+    defer cleanup(output, false);
+
+    try writeFile(source, "archive creation integration test");
+    try makeDirectory(destination_dir);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+
+    var window = try service.registerWindow();
+    var view = support.View.init(window, &service);
+    defer window.close();
+    defer coordinator.deinit();
+
+    var command: io_service.Command = .{
+        .kind = .submit_job,
+        .payload = try io_service.OwnedPayload.createArchiveCreate(
+            allocator,
+            destination_dir,
+            "bundle.zip",
+            &.{source},
+            .zip,
+            .normal,
+        ),
+    };
+    try sendOwned(window, &command);
+
+    const submitted = try view.waitFor(support.PlannedJob{});
+    try view.waitState(submitted.id, .completed);
+    try waitForPath(output);
+
+    var cancel: archive.Cancel = .init(false);
+    var index = try archive.Index.read(allocator, output, &cancel);
+    defer index.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), index.entries.len);
+    try std.testing.expectEqualStrings("payload.txt", index.entries[0].path);
+    try std.testing.expect(index.entries[0].bytes > 0);
+    try std.testing.expect(pathExists(source));
+}
+
+test "coordinator archive publication preserves an existing destination" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "payload.txt");
+    defer allocator.free(source);
+    defer cleanup(source, false);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    defer cleanup(destination_dir, true);
+    const output = try join(allocator, destination_dir, "bundle.zip");
+    defer allocator.free(output);
+    defer cleanup(output, false);
+
+    try writeFile(source, "new archive contents");
+    try makeDirectory(destination_dir);
+    try writeFile(output, "keep existing destination");
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+
+    var window = try service.registerWindow();
+    var view = support.View.init(window, &service);
+    defer window.close();
+    defer coordinator.deinit();
+
+    var command: io_service.Command = .{
+        .kind = .submit_job,
+        .payload = try io_service.OwnedPayload.createArchiveCreate(
+            allocator,
+            destination_dir,
+            "bundle.zip",
+            &.{source},
+            .zip,
+            .normal,
+        ),
+    };
+    try sendOwned(window, &command);
+
+    const submitted = try view.waitFor(support.PlannedJob{});
+    _ = try view.waitFor(support.PendingConflict{ .id = submitted.id });
+
+    try waitForContents(output, "keep existing destination");
+    try resolveConflict(allocator, window, submitted.id, .skip);
+    try view.waitState(submitted.id, .completed);
+
+    try waitForContents(output, "keep existing destination");
+    try std.testing.expect(pathExists(source));
+}
+
+test "coordinator archive creation cancellation publishes no partial ZIP" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer cleanup(temp, true);
+
+    const source = try join(allocator, temp, "payload.txt");
+    defer allocator.free(source);
+    defer cleanup(source, false);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    defer cleanup(destination_dir, true);
+    const output = try join(allocator, destination_dir, "bundle.zip");
+    defer allocator.free(output);
+    defer cleanup(output, false);
+
+    try writeFile(source, "archive cancellation integration test");
+    try makeDirectory(destination_dir);
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(allocator, std.testing.io, &service);
+
+    var window = try service.registerWindow();
+    var view = support.View.init(window, &service);
+    defer window.close();
+    defer coordinator.deinit();
+
+    io_operation_executor.test_gate.arm();
+    defer io_operation_executor.test_gate.release();
+
+    var command: io_service.Command = .{
+        .kind = .submit_job,
+        .payload = try io_service.OwnedPayload.createArchiveCreate(
+            allocator,
+            destination_dir,
+            "bundle.zip",
+            &.{source},
+            .zip,
+            .normal,
+        ),
+    };
+    try sendOwned(window, &command);
+
+    const submitted = try view.waitFor(support.AnyLiveJob{});
+    for (0..1000) |_| {
+        if (io_operation_executor.test_gate.parked.load(.acquire)) break;
+        waitBriefly();
+    } else return error.ArchiveWorkerDidNotPark;
+
+    try send(window, .{ .kind = .cancel_job, .job_id = submitted.id });
+    _ = try view.waitFor(support.CancelRequested{ .id = submitted.id });
+    io_operation_executor.test_gate.release();
+
+    try view.waitState(submitted.id, .cancelled);
+    try std.testing.expect(!pathExists(output));
+    try waitForContents(source, "archive cancellation integration test");
+}
 
 test "coordinator shows conflicts to every window, and any window resolves them" {
     const allocator = std.testing.allocator;

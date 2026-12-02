@@ -89,6 +89,30 @@ pub fn hoverKey(self: *App) usize {
         if (dlg.kind == .trash_properties) return @backingInt(dlg.trash_properties.?.hit(self.w, self.h, x, y));
         if (dlg.kind == .open_with) return dlg.applications.?.hit(self.w, self.h, x, y);
         if (dlg.kind == .trash_confirm) return @backingInt(dlg.deletion.geometry(self.w, self.h).target(x, y));
+        if (dlg.kind == .create_archive) {
+            const state = dlg.archive_create.?;
+            const g = @import("archive_create_dialog.zig").geometry(
+                self.w,
+                self.h,
+                state.placement,
+            );
+            if (state.open_dropdown) |dropdown| {
+                switch (dropdown) {
+                    .format => {
+                        for (g.format_options, 0..) |rect, index| {
+                            if (rect.contains(x, y))
+                                return std.math.maxInt(usize) - 4100 - index;
+                        }
+                    },
+                    .compression => {
+                        for (g.compression_options, 0..) |rect, index| {
+                            if (rect.contains(x, y))
+                                return std.math.maxInt(usize) - 4200 - index;
+                        }
+                    },
+                }
+            }
+        }
         if (self.dialog_surface.hovered) |target| return @intCast(target.id);
         return 0;
     }
@@ -247,6 +271,8 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
             .open_with => dlg.applications.?.motion(self.w, self.h, x, y),
             .trash_confirm => dlg.deletion.motion(self.w, self.h, x, y),
             .git_commit => dlg.git_commit.?.motion(self.w, self.h, x, y),
+            .create_archive => dlg.archive_create.?.motion(self.w, self.h, x, y),
+            .archive_password => @import("archive_password_dialog.zig").motion(self, x, y),
             else => false,
         };
         if (moved) self.invalidate();

@@ -34,11 +34,13 @@ pub const OperationKey = struct {
 pub const OwnedPayload = struct {
     allocator: Allocator,
     bytes: ?[]u8,
+    sensitive: bool = false,
 
     pub fn copy(allocator: Allocator, bytes: []const u8) !OwnedPayload {
         return .{
             .allocator = allocator,
             .bytes = try allocator.dupe(u8, bytes),
+            .sensitive = false,
         };
     }
 
@@ -50,12 +52,17 @@ pub const OwnedPayload = struct {
     pub fn take(self: *OwnedPayload) OwnedPayload {
         const owned = self.*;
         self.bytes = null;
+        self.sensitive = false;
         return owned;
     }
 
     pub fn deinit(self: *OwnedPayload) void {
-        if (self.bytes) |bytes| self.allocator.free(bytes);
+        if (self.bytes) |bytes| {
+            if (self.sensitive) std.crypto.secureZero(u8, bytes);
+            self.allocator.free(bytes);
+        }
         self.bytes = null;
+        self.sensitive = false;
     }
 };
 

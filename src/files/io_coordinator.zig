@@ -30,6 +30,19 @@ pub const WindowHeld = struct {
     path: []u8,
 };
 
+/// A staging resource whose deletion must remain retryable independently
+/// of the archive job that originally created it.
+pub const StagingCleanup = struct {
+    handle: io_resource_ledger.Handle,
+    /// Owned path retained by the coordinator across worker attempts.
+    path: []u8,
+    attempts: u8 = 0,
+    /// CLOCK_MONOTONIC milliseconds; zero means immediately eligible.
+    retry_at_ms: i64 = 0,
+    last_error: ?anyerror = null,
+    in_flight: bool = false,
+};
+
 /// A submit whose plan is being prepared on a worker.
 const Preparing = struct {
     mode: io_service.TransferMode,
@@ -96,7 +109,7 @@ fn recordState(state: io_manager.JobState) io_service.JobState {
         for (a.field_names, b.field_names[0..a.field_names.len], a.field_values, b.field_values[0..a.field_values.len]) |x, y, xv, yv|
             std.debug.assert(std.mem.eql(u8, x, y) and xv == yv);
     }
-    return @enumFromInt(@intFromEnum(state));
+    return @fromBackingInt(@intCast(@backingInt(state)));
 }
 
 const codes = @import("io_coordinator_codes.zig");
@@ -137,6 +150,8 @@ pub const Coordinator = struct {
     /// The staging lane: scans and deletes of extraction staging.
     staging_tasks: *io_service_tasks.Pool = undefined,
     staging_backlog: std.ArrayList(io_service_tasks.Task) = .empty,
+    /// Failed or pending archive staging cleanup obligations.
+    staging_cleanups: std.AutoHashMapUnmanaged(u64, StagingCleanup) = .empty,
     /// Jobs whose submit is being prepared on a worker.
     preparing: std.AutoHashMapUnmanaged(JobId, Preparing) = .empty,
     /// Set once shutdown has begun: no new submits; accepted ordinary work
@@ -211,6 +226,9 @@ pub const Coordinator = struct {
         self.deletions.deinit(self.allocator);
         job_views.deinitWatching(self);
         archives.deinitArchives(self);
+        var cleanups = self.staging_cleanups.valueIterator();
+        while (cleanups.next()) |entry| self.allocator.free(entry.path);
+        self.staging_cleanups.deinit(self.allocator);
         var held = self.window_held.valueIterator();
         while (held.next()) |entry| self.allocator.free(entry.path);
         self.window_held.deinit(self.allocator);
@@ -246,6 +264,8 @@ pub const Coordinator = struct {
 
             self.sweepClosedWindows();
             self.pumpTasks();
+            const staging_cleanup_deadline =
+                self.pumpStagingCleanups(monotonicMs());
             self.pumpDeletions();
             self.pumpExecutors();
             // Archive steps can give the executors work: dispatch it now.
@@ -261,6 +281,8 @@ pub const Coordinator = struct {
 
             const now = monotonicMs();
             var deadline = self.publishRecords(now);
+            if (staging_cleanup_deadline) |at|
+                deadline = earliest(deadline, at);
             if (self.publishDeletions(now)) |at| deadline = earliest(deadline, at);
             if (self.publishViews(now)) |at| deadline = earliest(deadline, at);
             if (self.watchStalls(now)) |at| deadline = earliest(deadline, at);
@@ -295,6 +317,7 @@ pub const Coordinator = struct {
     const watchStalls = stalls_mod.watchStalls;
     const handleRequest = coordinator_requests.handleRequest;
     const submitArchive = archives.submitArchive;
+    const submitArchiveCreate = archives.submitArchiveCreate;
     const pumpArchives = archives.pumpArchives;
     pub const finishScan = archives.finishScan;
     pub const takeHandoff = archives.takeHandoff;
@@ -421,6 +444,8 @@ pub const Coordinator = struct {
             return self.failSubmit(&record, error.MissingTransferPayload);
         if (payload.data == .deletion) return self.submitDeletion(routed, record);
         if (payload.data == .archive) return self.submitArchive(routed, record);
+        if (payload.data == .archive_create)
+            return self.submitArchiveCreate(routed, record);
         const request = switch (payload.data) {
             .transfer => |*request| request,
             else => return self.failSubmit(&record, error.UnexpectedTransferPayload),
@@ -487,8 +512,14 @@ pub const Coordinator = struct {
 
     const coordinator_tasks = @import("io_coordinator_tasks.zig");
     pub const submitTask = coordinator_tasks.submitTask;
+    pub const submitStagingCleanup = coordinator_tasks.submitStagingCleanup;
+    pub const retainStagingCleanup = coordinator_tasks.retainStagingCleanup;
+    pub const forgetStagingCleanup = coordinator_tasks.forgetStagingCleanup;
+    pub const scheduleStagingCleanup = coordinator_tasks.scheduleStagingCleanup;
     pub const pumpTasks = coordinator_tasks.pumpTasks;
+    pub const pumpStagingCleanups = coordinator_tasks.pumpStagingCleanups;
     pub const finishCleanup = coordinator_tasks.finishCleanup;
+    pub const finishCleanupResult = coordinator_tasks.finishCleanupResult;
     const discardDeleteResult = coordinator_tasks.discardDeleteResult;
     const discardTaskBacklog = coordinator_tasks.discardTaskBacklog;
 
@@ -621,8 +652,10 @@ pub const Coordinator = struct {
             var next = entry.record;
             applySummary(&next, summary);
             if (next.state == .failed) {
-                if (manager.groupDestination(summary.id)) |state|
-                    next.error_code = state.error_code.load(.acquire);
+                if (manager.groupDestination(summary.id)) |state| {
+                    const code = state.error_code.load(.acquire);
+                    if (code != 0) next.error_code = code;
+                }
             }
             next.borrow_count = @intCast(@min(self.runtime.resource_ledger.jobBorrowCount(summary.id), 255));
             next.pending_conflict = if (head) |conflict|
@@ -649,6 +682,7 @@ pub const Coordinator = struct {
 
             const previous = entry.record;
             const structural = next.state != previous.state or
+                next.error_code != previous.error_code or
                 next.cancel_requested != previous.cancel_requested or
                 next.borrow_count != previous.borrow_count or
                 next.pending_conflict != previous.pending_conflict or
@@ -713,6 +747,7 @@ fn earliest(current: ?i64, candidate: i64) i64 {
 
 fn applySummary(record: *io_service.JobRecord, summary: io_manager.JobSummary) void {
     record.state = recordState(summary.state);
+    record.error_code = summary.error_code;
     // A cancel request never goes back; it may also come from the
     // coordinator for a job still being prepared.
     record.cancel_requested = record.cancel_requested or summary.cancel_requested;

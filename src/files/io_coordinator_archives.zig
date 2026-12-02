@@ -19,6 +19,7 @@ const io_service = @import("io_service.zig");
 const io_manager = @import("io_manager.zig");
 const io_requests = @import("io_requests.zig");
 const io_service_tasks = @import("io_service_tasks.zig");
+const io_resource_ledger = @import("io_resource_ledger.zig");
 const io_coordinator = @import("io_coordinator.zig");
 const Coordinator = io_coordinator.Coordinator;
 const JobId = io_service.JobId;
@@ -27,6 +28,9 @@ pub const Archive = struct {
     window_id: io_service.WindowId,
     operation_id: io_manager.OperationId,
     purpose: io_service.ArchivePurpose,
+    /// Present for ZIP creation: the staged temporary filename is published
+    /// under this user-requested name.
+    final_name: ?[]u8 = null,
     /// The worker's token, once the extraction waits at the barrier.
     token: ?io_manager.WorkToken = null,
     /// A scan task is out (extract only).
@@ -44,10 +48,99 @@ pub const Handoff = struct {
 };
 
 pub fn deinitArchives(self: *Coordinator) void {
+    var archives = self.archives.valueIterator();
+    while (archives.next()) |entry| {
+        if (entry.final_name) |name| self.allocator.free(name);
+    }
     self.archives.deinit(self.allocator);
     var handoffs = self.handoffs.valueIterator();
     while (handoffs.next()) |entry| self.allocator.free(entry.staging);
     self.handoffs.deinit(self.allocator);
+}
+
+/// Creates the Manager job for ZIP creation. The worker produces a private
+/// archive; publication is registered later through the ordinary copy path.
+pub fn submitArchiveCreate(
+    self: *Coordinator,
+    routed: *io_service.RoutedCommand,
+    record_value: io_service.JobRecord,
+) void {
+    var record = record_value;
+    const request = &routed.command.payload.?.data.archive_create;
+    record.kind = .extract;
+    record.source_count = @intCast(@min(
+        request.sources.len,
+        std.math.maxInt(u32),
+    ));
+    record.setLabel(request.final_name);
+    record.setDestination(request.destination);
+
+    const manager = &self.runtime.manager;
+    const job_id = manager.createJob(routed.window_id) catch |err|
+        return self.failSubmit(&record, err);
+    record.id = job_id;
+
+    const operation_id = manager.addArchiveCreateOperation(job_id, .{
+        .destination = request.destination,
+        .final_name = request.final_name,
+        .sources = @ptrCast(request.sources),
+        .compression = request.compression,
+        .format = request.format,
+        .passphrase = request.passphrase,
+    }) catch |err| {
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+
+    manager.setDestinationDirectory(job_id, request.destination) catch |err| {
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+    manager.setDeferredSync(job_id) catch |err| {
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+
+    const final_name = self.allocator.dupe(u8, request.final_name) catch |err| {
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+    self.archives.ensureUnusedCapacity(self.allocator, 1) catch |err| {
+        self.allocator.free(final_name);
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+    self.published.ensureUnusedCapacity(self.allocator, 1) catch |err| {
+        self.allocator.free(final_name);
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+    manager.queueJob(job_id) catch |err| {
+        self.allocator.free(final_name);
+        std.debug.assert(manager.discardPlanningJob(job_id));
+        return self.failSubmit(&record, err);
+    };
+
+    record.state = .queued;
+    self.service.createJobRecord(record, true) catch |err| {
+        std.log.err(
+            "Files job record for archive creation job {d} failed: {s}",
+            .{ job_id, @errorName(err) },
+        );
+        self.runtime.cancelJob(job_id) catch {};
+    };
+    self.published.putAssumeCapacity(job_id, .{ .record = record });
+    self.published.getPtr(job_id).?.setPaths(
+        self.allocator,
+        request.sources[0],
+        request.destination,
+    );
+    self.archives.putAssumeCapacity(job_id, .{
+        .window_id = routed.window_id,
+        .operation_id = operation_id,
+        .purpose = .extract,
+        .final_name = final_name,
+    });
 }
 
 /// Creates the Manager job for an archive submit and queues it. Accept is
@@ -75,6 +168,7 @@ pub fn submitArchive(self: *Coordinator, routed: *io_service.RoutedCommand, reco
                 .staging_parent = request.destination,
                 .member_path = member_path,
                 .member_paths = members,
+                .passphrase = request.passphrase,
             },
         ) catch |err| {
             std.debug.assert(manager.discardPlanningJob(job_id));
@@ -133,7 +227,9 @@ pub fn pumpArchives(self: *Coordinator) bool {
         const state = manager.jobState(job_id);
         if (state == null or state.?.isTerminal()) {
             // Cancelled or failed: whatever staging is left goes.
-            if (executor.detachArchiveStaging(job_id, archive.operation_id)) |staging| deleteStaging(self, staging);
+            if (executor.detachArchiveStaging(job_id, archive.operation_id)) |staging| {
+                if (!deleteStaging(self, executor, staging)) continue;
+            }
             if (archive.scanning) continue; // the scan result is still due
             if (ended_count < ended.len) {
                 ended[ended_count] = job_id;
@@ -175,10 +271,18 @@ pub fn pumpArchives(self: *Coordinator) bool {
         if (!archive.registration_closed or manager.archivePublicationReady(token) != true) continue;
 
         const staging = executor.detachArchiveStaging(job_id, archive.operation_id) orelse continue;
-        switch (archive.purpose) {
-            .extract => deleteStaging(self, staging),
-            .member, .@"export" => handToWindow(self, job_id, archive.window_id, staging),
-        }
+        const handed_off = switch (archive.purpose) {
+            .extract => deleteStaging(self, executor, staging),
+            .member, .@"export" => handToWindow(
+                self,
+                executor,
+                job_id,
+                archive.window_id,
+                staging,
+            ),
+        };
+        if (!handed_off) continue;
+
         if (!manager.completeArchivePublication(token)) {
             std.log.err("Files could not complete archive publication of job {d}", .{job_id});
         }
@@ -188,7 +292,10 @@ pub fn pumpArchives(self: *Coordinator) bool {
             ended_count += 1;
         }
     }
-    for (ended[0..ended_count]) |job_id| _ = self.archives.remove(job_id);
+    for (ended[0..ended_count]) |job_id| {
+        const removed = self.archives.fetchRemove(job_id) orelse continue;
+        if (removed.value.final_name) |name| self.allocator.free(name);
+    }
     return changed or ended_count > 0;
 }
 
@@ -206,13 +313,18 @@ pub fn finishScan(self: *Coordinator, token: io_manager.WorkToken, result: *anye
     };
     const executor = if (self.runtime.operation_executor) |*value| value else return failPublication(self, archive);
     const staging_path = executor.archiveStagingPath(token) orelse return failPublication(self, archive);
+    if (archive.final_name != null and scan.records.items.len != 1)
+        return failPublication(self, archive);
+
     for (scan.records.items) |record| {
         if (record.entry_error or record.kind == .other) return failPublication(self, archive);
+        if (archive.final_name != null and record.kind != .regular_file)
+            return failPublication(self, archive);
         const source_path = std.fs.path.join(self.allocator, &.{ staging_path, record.name }) catch
             return failPublication(self, archive);
         defer self.allocator.free(source_path);
         _ = manager.addArchivePublicationRoot(token, .{
-            .name = record.name,
+            .name = archive.final_name orelse record.name,
             .source_path = source_path,
             .kind = record.kind,
             .metadata = record.metadata,
@@ -233,26 +345,48 @@ fn failPublication(self: *Coordinator, archive: *Archive) void {
 }
 
 /// Moves staging to a worker, which deletes it and releases its entry.
-fn deleteStaging(self: *Coordinator, staging: anytype) void {
-    self.runtime.resource_ledger.transfer(staging.handle, .operation_executor, .operation_worker) catch |err| {
-        std.log.err("Files could not hand archive staging to a worker: {s}", .{@errorName(err)});
-        self.allocator.free(staging.path);
-        return;
+/// Returns false if ownership could not be transferred. In that case the
+/// executor reclaims the original lease and the archive remains retryable.
+fn deleteStaging(self: *Coordinator, executor: anytype, staging: anytype) bool {
+    // Record the cleanup obligation before transferring ownership.
+    self.retainStagingCleanup(staging.handle, staging.path) catch |err| {
+        std.log.err(
+            "Files could not retain archive staging cleanup: {s}",
+            .{@errorName(err)},
+        );
+        executor.restoreArchiveStaging(staging);
+        return false;
     };
-    self.submitTask(.{ .delete_tree = .{ .handle = staging.handle, .path = staging.path } });
+
+    self.scheduleStagingCleanup(staging.handle, .operation_executor) catch |err| {
+        std.log.err(
+            "Files could not schedule archive staging cleanup: {s}",
+            .{@errorName(err)},
+        );
+        _ = self.forgetStagingCleanup(staging.handle);
+        executor.restoreArchiveStaging(staging);
+        return false;
+    };
+
+    // The coordinator record and worker task now own independent copies.
+    // Release the original path detached from the executor.
+    self.allocator.free(staging.path);
+
+    return true;
 }
 
-fn handToWindow(self: *Coordinator, job_id: JobId, window_id: io_service.WindowId, staging: anytype) void {
-    const kept = self.allocator.dupe(u8, staging.path) catch return deleteStaging(self, staging);
+fn handToWindow(self: *Coordinator, executor: anytype, job_id: JobId, window_id: io_service.WindowId, staging: anytype) bool {
+    const kept = self.allocator.dupe(u8, staging.path) catch return deleteStaging(self, executor, staging);
     self.handoffs.ensureUnusedCapacity(self.allocator, 1) catch {
         self.allocator.free(kept);
-        return deleteStaging(self, staging);
+        return deleteStaging(self, executor, staging);
     };
     self.handResourceToWindow(staging.handle, .operation_executor, window_id, staging.path) catch {
         self.allocator.free(kept);
-        return deleteStaging(self, staging);
+        return deleteStaging(self, executor, staging);
     };
     self.handoffs.putAssumeCapacity(job_id, .{ .window_id = window_id, .resource_id = staging.handle.id, .staging = kept });
+    return true;
 }
 
 /// The `archive_handoff` reply: the staging, once, to the window it was

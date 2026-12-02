@@ -362,7 +362,7 @@ pub fn handleLocationKey(self: *App, sym: u32, utf8: []const u8) void {
 
 pub fn activeEditor(self: *App) ?*Editor {
     if (self.dialog) |*dlg| return switch (dlg.kind) {
-        .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .bookmark_label, .torrent_source, .torrent_destination => &dlg.edit,
+        .new_folder, .new_folder_from_selection, .new_file, .new_branch, .rename, .bookmark_label, .torrent_source, .torrent_destination, .create_archive => &dlg.edit,
         .open_with => if (dlg.applications.?.focus == .search and self.h >= open_with.minimumContentHeight()) &dlg.applications.?.search_edit else null,
         .git_commit => if (dlg.git_commit.?.busy) null else &dlg.git_commit.?.message,
         else => null,

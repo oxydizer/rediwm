@@ -77,6 +77,8 @@ pub fn closeDialog(self: *App) void {
             }
             commit.deinit();
         }
+        if (dlg.archive_create) |*archive| archive.deinit();
+        if (dlg.archive_password) |*password| password.deinit();
         self.dialog = null;
         self.open_with_archive_paths = false;
         self.invalidate();
@@ -283,7 +285,6 @@ pub fn openNewBranchDialog(self: *App) void {
     self.dialog = Dialog{ .kind = .new_branch, .title = tr("New Branch") };
     self.invalidate();
 }
-
 
 pub fn openNewFileDialog(self: *App) void {
     if (self.isRecent() or self.history.archive_len > 0 or self.trashReadOnly()) return;
@@ -504,6 +505,8 @@ pub fn confirmDialog(self: *App) void {
         .quit_jobs => @import("app_quit.zig").choose(self, .keep),
         .git_switch => @import("app_git.zig").confirmSwitch(self),
         .git_commit => @import("app_git.zig").commit(self),
+        .create_archive => @import("app_archive_create.zig").confirm(self),
+        .archive_password => @import("archive_password_dialog.zig").confirm(self),
     }
 }
 
@@ -532,6 +535,14 @@ pub fn handleDialogKey(self: *App, sym: u32, utf8: []const u8) void {
     }
     if (dlg.kind == .git_commit) {
         @import("app_git.zig").commitDialogKey(self, sym, utf8);
+        return;
+    }
+    if (dlg.kind == .create_archive) {
+        @import("app_archive_create.zig").handleKey(self, sym, utf8);
+        return;
+    }
+    if (dlg.kind == .archive_password) {
+        @import("archive_password_dialog.zig").handleKey(self, sym, utf8);
         return;
     }
     if (dlg.kind == .quit_jobs) {

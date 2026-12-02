@@ -3,6 +3,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
+const archive_authentication_result = "RDAUTH1";
 const c = @import("c.zig").api;
 const io_manager = @import("io_manager.zig");
 const io_executor = @import("io_executor.zig");
@@ -14,6 +15,7 @@ const io_move = @import("io_move.zig");
 const io_detach = @import("io_detach.zig");
 const io_finalize = @import("io_finalize.zig");
 const archive = @import("archive.zig");
+const archive_create = @import("archive_create.zig");
 const ops = @import("ops.zig");
 
 const Context = struct {
@@ -267,7 +269,9 @@ pub const Runtime = struct {
         self: *const Runtime,
         token: io_manager.WorkToken,
     ) ?[]const u8 {
-        if (self.context.manager.archiveOperationDetails(token) == null) return null;
+        if (self.context.manager.archiveOperationDetails(token) == null and
+            self.context.manager.archiveCreateOperationDetails(token) == null)
+            return null;
         const lease = self.context.archive_staging.get(
             io_executor.OperationKey.fromToken(token),
         ) orelse return null;
@@ -286,13 +290,15 @@ pub const Runtime = struct {
             .operation_id = operation_id,
         };
         const lease = self.context.archive_staging.get(key) orelse return null;
-        if (self.context.manager.archiveOperationDetails(lease.token) == null)
+        if (self.context.manager.archiveOperationDetails(lease.token) == null and
+            self.context.manager.archiveCreateOperationDetails(lease.token) == null)
             return null;
         return lease.token;
     }
 
     pub const DetachedStaging = struct {
         handle: io_resource_ledger.Handle,
+        token: io_manager.WorkToken,
         /// Owned by the caller now.
         path: []u8,
     };
@@ -311,7 +317,28 @@ pub const Runtime = struct {
         const ended = if (self.context.manager.jobState(job_id)) |state| state.isTerminal() else true;
         if (!ended and self.context.manager.archivePublicationReady(lease.token) != true) return null;
         const removed = self.context.archive_staging.fetchRemove(key) orelse return null;
-        return .{ .handle = removed.value.ledger_handle, .path = removed.value.path };
+        return .{
+            .handle = removed.value.ledger_handle,
+            .token = removed.value.token,
+            .path = removed.value.path,
+        };
+    }
+
+    /// Restores a detached staging lease when its ownership transfer fails.
+    /// fetchRemove retains the map capacity, so restoring the existing entry
+    /// cannot allocate or fail.
+    pub fn restoreArchiveStaging(
+        self: *Runtime,
+        staging: DetachedStaging,
+    ) void {
+        const key = io_executor.OperationKey.fromToken(staging.token);
+        std.debug.assert(!self.context.archive_staging.contains(key));
+        self.context.archive_staging.putAssumeCapacity(key, .{
+            .allocator = self.allocator,
+            .token = staging.token,
+            .path = staging.path,
+            .ledger_handle = staging.handle,
+        });
     }
 
     /// Releases a retained staging resource by its ledger handle. The
@@ -406,6 +433,9 @@ fn prepare(
     if (context.manager.archiveOperationDetails(token)) |archive_details| {
         return prepareArchive(context, token, archive_details);
     }
+    if (context.manager.archiveCreateOperationDetails(token)) |details| {
+        return prepareArchiveCreate(context, token, details);
+    }
     const operation_kind = context.manager.operationKind(token) orelse
         return error.StaleOperation;
     if (operation_kind == .create_transfer_destination) {
@@ -457,12 +487,30 @@ fn prepare(
             );
             defer context.allocator.free(source);
             const defers_sync = context.manager.jobDefersSync(token.job_id);
+            const source_mode: ?u32 = if (entry.metadata.mode != 0)
+                entry.metadata.mode & 0o777
+            else
+                null;
+            const source_identity: ?io_directory.SourceIdentity =
+                if (entry.metadata.device_id != null and
+                entry.metadata.inode_id != null)
+                    .{
+                        .device_id = entry.metadata.device_id.?,
+                        .inode_id = entry.metadata.inode_id.?,
+                    }
+                else
+                    null;
             break :blk if (details.kind == .create_directory)
-                try (if (defers_sync) &io_directory.makeDeferredInput else &io_directory.makeInput)(
+                try (if (defers_sync)
+                    &io_directory.makeDeferredInputWithIdentity
+                else
+                    &io_directory.makeInputWithIdentity)(
                     context.allocator,
                     source,
                     destination,
                     details.merge_existing_directory,
+                    source_mode,
+                    source_identity,
                 )
             else if (details.replace_existing_file)
                 try io_copy.makeReplacementInput(
@@ -567,6 +615,7 @@ const ArchiveInput = struct {
     member_path: ?[]const u8,
     member_count: usize,
     member_paths_bytes: []const u8,
+    passphrase: ?[]const u8,
 };
 
 fn writeArchiveUnsigned(comptime T: type, output: []u8, value: T) void {
@@ -585,6 +634,203 @@ fn readArchiveUnsigned(comptime T: type, input: []const u8) T {
     return value;
 }
 
+const ArchiveCreateInput = struct {
+    job_id: io_manager.JobId,
+    cancel: *archive.Cancel,
+    destination: []const u8,
+    final_name: []const u8,
+    format: archive_create.Format,
+    compression: archive_create.Compression,
+    source_count: usize,
+    source_bytes: []const u8,
+    passphrase: ?[]const u8,
+};
+
+fn makeArchiveCreateInput(
+    allocator: Allocator,
+    job_id: io_manager.JobId,
+    cancel: *archive.Cancel,
+    details: io_manager.ArchiveCreateOperationDetails,
+) !io_executor.OwnedPayload {
+    const header_size = @sizeOf(io_manager.JobId) + @sizeOf(usize) + 2 +
+        @sizeOf(usize) + @sizeOf(usize);
+    var size = try std.math.add(usize, header_size, details.destination.len + 1);
+    size = try std.math.add(usize, size, details.final_name.len + 1);
+    for (details.sources) |source| {
+        size = try std.math.add(usize, size, source.len + 1);
+    }
+    if (details.passphrase) |value| {
+        size = try std.math.add(usize, size, value.len);
+    }
+
+    const bytes = try allocator.alloc(u8, size);
+    errdefer allocator.free(bytes);
+
+    const job_end = @sizeOf(io_manager.JobId);
+    const cancel_end = job_end + @sizeOf(usize);
+    writeArchiveUnsigned(io_manager.JobId, bytes[0..job_end], job_id);
+    writeArchiveUnsigned(usize, bytes[job_end..cancel_end], @intFromPtr(cancel));
+    bytes[cancel_end] = @backingInt(details.format);
+    bytes[cancel_end + 1] = @backingInt(details.compression);
+
+    const count_end = cancel_end + 2 + @sizeOf(usize);
+    writeArchiveUnsigned(
+        usize,
+        bytes[cancel_end + 2 .. count_end],
+        details.sources.len,
+    );
+    const passphrase_len = if (details.passphrase) |value| value.len else 0;
+    const passphrase_end = count_end + @sizeOf(usize);
+    writeArchiveUnsigned(
+        usize,
+        bytes[count_end..passphrase_end],
+        passphrase_len,
+    );
+
+    var cursor: usize = passphrase_end;
+    for ([_][]const u8{ details.destination, details.final_name }) |value| {
+        @memcpy(bytes[cursor .. cursor + value.len], value);
+        cursor += value.len;
+        bytes[cursor] = 0;
+        cursor += 1;
+    }
+    for (details.sources) |source| {
+        @memcpy(bytes[cursor .. cursor + source.len], source);
+        cursor += source.len;
+        bytes[cursor] = 0;
+        cursor += 1;
+    }
+    if (details.passphrase) |value| {
+        @memcpy(bytes[cursor .. cursor + value.len], value);
+        cursor += value.len;
+    }
+    std.debug.assert(cursor == bytes.len);
+    return .{
+        .allocator = allocator,
+        .bytes = bytes,
+        .sensitive = details.passphrase != null,
+    };
+}
+
+fn parseArchiveCreateInput(
+    input: *const io_executor.OwnedPayload,
+) !ArchiveCreateInput {
+    const bytes = input.slice();
+    const job_end = @sizeOf(io_manager.JobId);
+    const cancel_end = job_end + @sizeOf(usize);
+    const count_end = cancel_end + 2 + @sizeOf(usize);
+    const passphrase_end = count_end + @sizeOf(usize);
+    if (bytes.len < passphrase_end + 3) return error.InvalidArchiveInput;
+
+    const cancel_address = readArchiveUnsigned(
+        usize,
+        bytes[job_end..cancel_end],
+    );
+    if (cancel_address == 0) return error.InvalidArchiveInput;
+    const format: archive_create.Format = switch (bytes[cancel_end]) {
+        0 => .zip,
+        1 => .tar_gz,
+        else => return error.InvalidArchiveInput,
+    };
+    const compression: archive_create.Compression = switch (bytes[cancel_end + 1]) {
+        0 => .store,
+        1 => .fast,
+        2 => .normal,
+        3 => .best,
+        else => return error.InvalidArchiveInput,
+    };
+    const source_count = readArchiveUnsigned(
+        usize,
+        bytes[cancel_end + 2 .. count_end],
+    );
+    if (source_count == 0 or source_count > 250_000)
+        return error.InvalidArchiveInput;
+    const passphrase_len = readArchiveUnsigned(
+        usize,
+        bytes[count_end..passphrase_end],
+    );
+    if (passphrase_len > 4096) return error.InvalidArchiveInput;
+
+    var remaining = bytes[passphrase_end..];
+    const destination_end = std.mem.indexOfScalar(u8, remaining, 0) orelse
+        return error.InvalidArchiveInput;
+    if (destination_end == 0) return error.InvalidArchiveInput;
+    const destination = remaining[0..destination_end];
+    remaining = remaining[destination_end + 1 ..];
+
+    const name_end = std.mem.indexOfScalar(u8, remaining, 0) orelse
+        return error.InvalidArchiveInput;
+    if (name_end == 0) return error.InvalidArchiveInput;
+    const final_name = remaining[0..name_end];
+    remaining = remaining[name_end + 1 ..];
+
+    const source_bytes = remaining;
+    for (0..source_count) |_| {
+        const end = std.mem.indexOfScalar(u8, remaining, 0) orelse
+            return error.InvalidArchiveInput;
+        if (end == 0) return error.InvalidArchiveInput;
+        remaining = remaining[end + 1 ..];
+    }
+    if (remaining.len != passphrase_len or
+        (passphrase_len > 0 and std.mem.indexOfScalar(u8, remaining, 0) != null))
+        return error.InvalidArchiveInput;
+
+    return .{
+        .job_id = readArchiveUnsigned(io_manager.JobId, bytes[0..job_end]),
+        .cancel = @ptrFromInt(cancel_address),
+        .destination = destination,
+        .final_name = final_name,
+        .format = format,
+        .compression = compression,
+        .source_count = source_count,
+        .source_bytes = source_bytes,
+        .passphrase = if (passphrase_len == 0) null else remaining,
+    };
+}
+
+fn prepareArchiveCreate(
+    context: *Context,
+    token: io_manager.WorkToken,
+    details: io_manager.ArchiveCreateOperationDetails,
+) !io_executor.PreparedWork {
+    if (context.archive_cancellations.contains(token.job_id))
+        return error.ArchiveCancellationAlreadyActive;
+
+    try context.archive_cancellations.ensureUnusedCapacity(context.allocator, 1);
+    const cancel = try context.allocator.create(archive.Cancel);
+    errdefer context.allocator.destroy(cancel);
+    cancel.* = .init(false);
+
+    const input = try makeArchiveCreateInput(
+        context.allocator,
+        token.job_id,
+        cancel,
+        details,
+    );
+    errdefer {
+        var owned = input;
+        owned.deinit();
+    }
+    // The executor payload is now the sole owner of the credential.
+    _ = context.manager.clearArchivePassphrase(token);
+
+    const handle = try context.ledger.register(
+        token.job_id,
+        .archive_cancellation,
+        .operation_executor,
+    );
+    errdefer context.ledger.release(
+        handle,
+        .operation_executor,
+    ) catch unreachable;
+
+    context.archive_cancellations.putAssumeCapacity(token.job_id, .{
+        .cancel = cancel,
+        .ledger_handle = handle,
+    });
+    return .{ .operation_kind = .archive_create, .input = input };
+}
+
 fn makeArchiveInput(
     allocator: Allocator,
     job_id: io_manager.JobId,
@@ -593,6 +839,7 @@ fn makeArchiveInput(
     staging_parent: []const u8,
     member_path: ?[]const u8,
     member_paths: []const []const u8,
+    passphrase: ?[]const u8,
 ) !io_executor.OwnedPayload {
     if (source_path.len == 0 or staging_parent.len == 0 or
         std.mem.indexOfScalar(u8, source_path, 0) != null or
@@ -620,11 +867,14 @@ fn makeArchiveInput(
     const member_end = try std.math.add(usize, member_start, member.len);
     const count_start = try std.math.add(usize, member_end, 1);
     const members_start = try std.math.add(usize, count_start, @sizeOf(usize));
-    var total_size = members_start;
+    const passphrase_len = if (passphrase) |value| value.len else 0;
+    const passphrase_len_end = try std.math.add(usize, members_start, @sizeOf(usize));
+    var total_size = passphrase_len_end;
     for (member_paths) |path| {
         total_size = try std.math.add(usize, total_size, path.len);
         total_size = try std.math.add(usize, total_size, 1);
     }
+    total_size = try std.math.add(usize, total_size, passphrase_len);
     const bytes = try allocator.alloc(u8, total_size);
     errdefer allocator.free(bytes);
 
@@ -641,15 +891,20 @@ fn makeArchiveInput(
     @memcpy(bytes[member_start..member_end], member);
     bytes[member_end] = 0;
     writeArchiveUnsigned(usize, bytes[count_start..members_start], member_paths.len);
-    var cursor = members_start;
+    writeArchiveUnsigned(usize, bytes[members_start..passphrase_len_end], passphrase_len);
+    var cursor = passphrase_len_end;
     for (member_paths) |path| {
         const path_end = cursor + path.len;
         @memcpy(bytes[cursor..path_end], path);
         bytes[path_end] = 0;
         cursor = path_end + 1;
     }
+    if (passphrase) |value| {
+        @memcpy(bytes[cursor .. cursor + value.len], value);
+        cursor += value.len;
+    }
 
-    return .{ .allocator = allocator, .bytes = bytes };
+    return .{ .allocator = allocator, .bytes = bytes, .sensitive = passphrase != null };
 }
 
 fn parseArchiveInput(input: *const io_executor.OwnedPayload) !ArchiveInput {
@@ -682,7 +937,11 @@ fn parseArchiveInput(input: *const io_executor.OwnedPayload) !ArchiveInput {
     const count_end = try std.math.add(usize, count_start, @sizeOf(usize));
     if (count_end > member_bytes.len) return error.InvalidArchiveInput;
     const member_count = readArchiveUnsigned(usize, member_bytes[count_start..count_end]);
-    const member_paths_bytes = member_bytes[count_end..];
+    const passphrase_len_end = try std.math.add(usize, count_end, @sizeOf(usize));
+    if (passphrase_len_end > member_bytes.len) return error.InvalidArchiveInput;
+    const passphrase_len = readArchiveUnsigned(usize, member_bytes[count_end..passphrase_len_end]);
+    if (passphrase_len > 4096) return error.InvalidArchiveInput;
+    const member_paths_bytes = member_bytes[passphrase_len_end..];
     var remaining = member_paths_bytes;
     for (0..member_count) |_| {
         const path_end = std.mem.indexOfScalar(u8, remaining, 0) orelse
@@ -690,7 +949,9 @@ fn parseArchiveInput(input: *const io_executor.OwnedPayload) !ArchiveInput {
         if (path_end == 0) return error.InvalidArchiveInput;
         remaining = remaining[path_end + 1 ..];
     }
-    if (remaining.len != 0) return error.InvalidArchiveInput;
+    if (remaining.len != passphrase_len or
+        (passphrase_len > 0 and std.mem.indexOfScalar(u8, remaining, 0) != null))
+        return error.InvalidArchiveInput;
 
     return .{
         .job_id = job_id,
@@ -700,6 +961,7 @@ fn parseArchiveInput(input: *const io_executor.OwnedPayload) !ArchiveInput {
         .member_path = if (member_end == 0) null else member_bytes[0..member_end],
         .member_count = member_count,
         .member_paths_bytes = member_paths_bytes,
+        .passphrase = if (passphrase_len == 0) null else remaining,
     };
 }
 
@@ -724,11 +986,14 @@ fn prepareArchive(
         details.staging_parent,
         details.member_path,
         details.member_paths,
+        details.passphrase,
     );
     errdefer {
         var owned_input = input;
         owned_input.deinit();
     }
+    // The executor payload is now the sole owner of the credential.
+    _ = context.manager.clearArchivePassphrase(token);
 
     const ledger_handle = try context.ledger.register(
         token.job_id,
@@ -755,7 +1020,11 @@ fn execute(
     item: io_executor.WorkItem,
 ) io_executor.WorkCompletion {
     const context: *Context = @ptrCast(@alignCast(raw_context.?));
-    if (builtin.is_test and (item.operation_kind == .copy_file or item.operation_kind == .create_transfer_destination)) test_gate.maybePark();
+    if (builtin.is_test and
+        (item.operation_kind == .copy_file or
+            item.operation_kind == .create_transfer_destination or
+            item.operation_kind == .archive_create))
+        test_gate.maybePark();
     return switch (item.operation_kind) {
         .create_directory => io_directory.execute(context.allocator, item),
         .create_transfer_destination => createTransferDestination(item),
@@ -765,6 +1034,7 @@ fn execute(
         .finalize_directories => executeDirectoryFinalization(context.allocator, item),
         .detach_source => io_detach.execute(context.allocator, item),
         .archive_extract, .archive_member_extract => executeArchive(context.allocator, item),
+        .archive_create => executeArchiveCreate(context.allocator, item),
         else => failWork(item),
     };
 }
@@ -835,31 +1105,61 @@ fn executeArchive(
     const stage = archive.temporary(allocator, input.staging_parent) catch
         return failWork(item);
 
+    // The worker owns the staging directory until successful extraction
+    // transfers it to the coordinator's publication barrier.
+    var stage_transferred = false;
+    defer if (!stage_transferred) {
+        ops.deleteRecursive(allocator, stage) catch |err| {
+            std.log.err(
+                "Could not clean failed archive staging directory: {s}",
+                .{@errorName(err)},
+            );
+        };
+        allocator.free(stage);
+    };
+
     var selected_members: std.ArrayList([]const u8) = .empty;
     defer selected_members.deinit(allocator);
     var remaining = input.member_paths_bytes;
     for (0..input.member_count) |_| {
         const path_end = std.mem.indexOfScalar(u8, remaining, 0) orelse
-            return archiveCompletion(
-                item,
-                .failed,
-                .{ .allocator = allocator, .bytes = stage },
-            );
+            return archiveCompletion(item, .failed, .{
+                .allocator = allocator,
+                .bytes = null,
+            });
         selected_members.append(allocator, remaining[0..path_end]) catch
-            return archiveCompletion(
-                item,
-                .failed,
-                .{ .allocator = allocator, .bytes = stage },
-            );
+            return archiveCompletion(item, .failed, .{
+                .allocator = allocator,
+                .bytes = null,
+            });
         remaining = remaining[path_end + 1 ..];
     }
 
     const extraction = if (input.member_count != 0)
-        archive.extractMembers(
+        if (input.passphrase) |passphrase|
+            archive.extractMembersWithPassphrase(
+                allocator,
+                input.source_path,
+                stage,
+                selected_members.items,
+                passphrase,
+                input.cancel,
+            )
+        else
+            archive.extractMembers(
+                allocator,
+                input.source_path,
+                stage,
+                selected_members.items,
+                input.cancel,
+            )
+    else if (input.passphrase) |passphrase|
+        archive.extractWithPassphrase(
             allocator,
             input.source_path,
             stage,
-            selected_members.items,
+            input.member_path,
+            passphrase,
             input.cancel,
         )
     else
@@ -871,15 +1171,88 @@ fn executeArchive(
             input.cancel,
         );
     extraction catch |err| {
+        std.log.warn(
+            "Archive extraction worker failed: {s}",
+            .{@errorName(err)},
+        );
+        if (err == error.EncryptedArchive or err == error.InvalidPassphrase) {
+            // The deferred worker cleanup removes partial contents before
+            // the authentication result reaches the coordinator.
+            const marker = io_executor.OwnedPayload.copy(
+                allocator,
+                archive_authentication_result,
+            ) catch return failWork(item);
+            return archiveCompletion(item, .failed, marker);
+        }
         const outcome: io_manager.WorkResult =
             if (err == error.Cancelled) .cancelled else .failed;
-        return archiveCompletion(
-            item,
-            outcome,
-            .{ .allocator = allocator, .bytes = stage },
-        );
+        return archiveCompletion(item, outcome, .{
+            .allocator = allocator,
+            .bytes = null,
+        });
     };
 
+    stage_transferred = true;
+    return archiveCompletion(
+        item,
+        .waiting,
+        .{ .allocator = allocator, .bytes = stage },
+    );
+}
+
+fn executeArchiveCreate(
+    allocator: Allocator,
+    item: io_executor.WorkItem,
+) io_executor.WorkCompletion {
+    const input = parseArchiveCreateInput(&item.input) catch
+        return failWork(item);
+    if (input.cancel.load(.acquire)) {
+        var cancelled = failWork(item);
+        cancelled.outcome = .cancelled;
+        return cancelled;
+    }
+
+    // A private directory is the resource the executor retains. The ZIP
+    // itself remains inside it until publication or recursive cleanup.
+    const stage = archive.temporary(allocator, input.destination) catch
+        return failWork(item);
+
+    var sources: std.ArrayList([]const u8) = .empty;
+    defer sources.deinit(allocator);
+    var remaining = input.source_bytes;
+    for (0..input.source_count) |_| {
+        const end = std.mem.indexOfScalar(u8, remaining, 0) orelse {
+            ops.deleteRecursive(allocator, stage) catch {};
+            allocator.free(stage);
+            return failWork(item);
+        };
+        sources.append(allocator, remaining[0..end]) catch {
+            ops.deleteRecursive(allocator, stage) catch {};
+            allocator.free(stage);
+            return failWork(item);
+        };
+        remaining = remaining[end + 1 ..];
+    }
+
+    const archive_path = archive_create.createTemporaryFormatWithPassphrase(
+        allocator,
+        stage,
+        sources.items,
+        input.format,
+        input.compression,
+        input.passphrase,
+        input.cancel,
+        null,
+    ) catch |err| {
+        ops.deleteRecursive(allocator, stage) catch {};
+        allocator.free(stage);
+        var failure = failWork(item);
+        if (err == error.Cancelled) failure.outcome = .cancelled;
+        return failure;
+    };
+    allocator.free(archive_path);
+
+    // The worker has finished writing, not publishing.
     return archiveCompletion(
         item,
         .waiting,
@@ -955,7 +1328,9 @@ fn complete(
 ) void {
     const context: *Context = @ptrCast(@alignCast(raw_context.?));
     if (operation_kind) |kind| {
-        if (kind == .archive_extract or kind == .archive_member_extract) {
+        if (kind == .archive_extract or kind == .archive_member_extract or
+            kind == .archive_create)
+        {
             releaseArchiveCancellation(context, token.job_id);
             if (outcome == .waiting) {
                 const payload = result orelse {
@@ -996,6 +1371,19 @@ fn complete(
                     .ledger_handle = ledger_handle,
                 };
                 context.archive_staging.putAssumeCapacity(key, lease);
+            } else if (outcome == .failed) {
+                if (result) |payload| {
+                    if (std.mem.eql(u8, payload.slice(), archive_authentication_result)) {
+                        _ = context.manager.setJobErrorCode(
+                            token.job_id,
+                            @backingInt(@import("io_coordinator_codes.zig").RejectionCode.archive_authentication_required),
+                        );
+                        var owned = payload;
+                        owned.deinit();
+                        return;
+                    }
+                }
+                discardArchiveResult(context.allocator, result);
             } else {
                 discardArchiveResult(context.allocator, result);
             }
@@ -1124,7 +1512,7 @@ fn discard(
         .copy_symlink => io_symlink.discard(null, operation_kind, input, continuation, result),
         .move_entry => io_move.discard(null, operation_kind, input, continuation, result),
         .detach_source => io_detach.discard(null, operation_kind, input, continuation, result),
-        .archive_extract, .archive_member_extract => {
+        .archive_extract, .archive_member_extract, .archive_create => {
             if (input.bytes) |bytes| {
                 const header_size = @sizeOf(io_manager.JobId) + @sizeOf(usize);
                 if (bytes.len >= header_size) {
@@ -1240,6 +1628,72 @@ test "archive completion releases its cancellation handle" {
 
     try std.testing.expect(!context.archive_cancellations.contains(42));
     try std.testing.expect(ledger.isJobEmpty(42));
+}
+
+test "detached archive staging can be restored without losing ownership" {
+    const allocator = std.testing.allocator;
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+
+    var ledger = io_resource_ledger.Ledger.init(allocator);
+    defer ledger.deinit();
+
+    var runtime = try Runtime.initWithLedger(
+        allocator,
+        &manager,
+        &ledger,
+        1,
+        1,
+    );
+    defer runtime.deinit();
+
+    const job_id = try manager.createJob(null);
+    try manager.queueJob(job_id);
+
+    const token: io_manager.WorkToken = .{
+        .job_id = job_id,
+        .operation_id = 7,
+        .generation = 1,
+    };
+    const handle = try ledger.register(
+        job_id,
+        .archive_staging,
+        .operation_executor,
+    );
+    const path = try allocator.dupe(u8, "/tmp/rediwm-restored-archive-stage");
+
+    try runtime.context.archive_staging.ensureUnusedCapacity(allocator, 1);
+    runtime.context.archive_staging.putAssumeCapacity(
+        io_executor.OperationKey.fromToken(token),
+        .{
+            .allocator = allocator,
+            .token = token,
+            .path = path,
+            .ledger_handle = handle,
+        },
+    );
+
+    const detached = runtime.detachArchiveStaging(
+        job_id,
+        token.operation_id,
+    ) orelse return error.ArchiveStagingDidNotDetach;
+
+    try std.testing.expectEqual(handle.id, detached.handle.id);
+    try std.testing.expectEqualStrings(path, detached.path);
+
+    runtime.restoreArchiveStaging(detached);
+
+    const key = io_executor.OperationKey.fromToken(token);
+    const restored = runtime.context.archive_staging.get(key) orelse
+        return error.MissingRestoredStaging;
+
+    try std.testing.expectEqual(handle.id, restored.ledger_handle.id);
+    try std.testing.expectEqualStrings(path, restored.path);
+    try std.testing.expectEqual(
+        io_resource_ledger.Owner.operation_executor,
+        ledger.ownerOf(handle).?,
+    );
+    try std.testing.expect(!runtime.isJobQuiescent(job_id));
 }
 
 test "operation executor physically deletes released archive staging" {

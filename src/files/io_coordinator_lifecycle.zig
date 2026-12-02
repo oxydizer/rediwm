@@ -3,7 +3,11 @@
 //! Methods of `Coordinator`, aliased there.
 const std = @import("std");
 const io_manager = @import("io_manager.zig");
+const io_resource_ledger = @import("io_resource_ledger.zig");
 const io_coordinator = @import("io_coordinator.zig");
+const io_runtime = @import("io_runtime.zig");
+const io_service = @import("io_service.zig");
+const io_service_tasks = @import("io_service_tasks.zig");
 const Coordinator = io_coordinator.Coordinator;
 const JobId = io_manager.JobId;
 
@@ -51,6 +55,69 @@ pub fn cancelForShutdown(self: *Coordinator, job_id: JobId) void {
     };
 }
 
+test "staging cleanup obligations prevent idle during drain and abort" {
+    const allocator = std.testing.allocator;
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var runtime = io_runtime.Runtime.init(allocator);
+    defer runtime.deinit();
+
+    var coordinator: Coordinator = .{
+        .allocator = allocator,
+        .service = &service,
+        .runtime = &runtime,
+    };
+    defer {
+        var iterator = coordinator.staging_cleanups.valueIterator();
+        while (iterator.next()) |entry| allocator.free(entry.path);
+        coordinator.staging_cleanups.deinit(allocator);
+        coordinator.task_backlog.deinit(allocator);
+        coordinator.prepare_backlog.deinit(allocator);
+        coordinator.staging_backlog.deinit(allocator);
+    }
+
+    var context: io_service_tasks.Context = .{
+        .allocator = allocator,
+        .io = std.testing.io,
+    };
+    coordinator.tasks = try io_service_tasks.create(&context, .tasks);
+    defer coordinator.tasks.deinit();
+    coordinator.staging_tasks = try io_service_tasks.create(&context, .staging);
+    defer coordinator.staging_tasks.deinit();
+
+    const handle = try runtime.resource_ledger.register(
+        99,
+        .archive_staging,
+        .coordinator,
+    );
+    try coordinator.retainStagingCleanup(
+        handle,
+        "/tmp/rediwm-pending-staging-cleanup",
+    );
+
+    beginDraining(&coordinator);
+    try std.testing.expect(coordinator.draining);
+    try std.testing.expect(!isIdle(&coordinator));
+
+    abortAll(&coordinator);
+    try std.testing.expect(coordinator.aborting);
+    try std.testing.expect(coordinator.staging_cleanups.contains(handle.id));
+    try std.testing.expectEqual(
+        io_resource_ledger.Owner.coordinator,
+        runtime.resource_ledger.ownerOf(handle).?,
+    );
+    try std.testing.expect(!isIdle(&coordinator));
+
+    // Once the independent cleanup obligation is resolved, normal idle
+    // detection can complete.
+    try runtime.resource_ledger.release(handle, .coordinator);
+    try std.testing.expect(coordinator.forgetStagingCleanup(handle));
+    try runtime.resource_ledger.releaseJob(99);
+    try std.testing.expect(isIdle(&coordinator));
+}
+
 /// With no window to answer, a conflict cancels its job. It can never
 /// overwrite data unasked, nor leave the process waiting forever.
 pub fn cancelUnanswerableConflicts(self: *Coordinator) void {
@@ -75,6 +142,7 @@ pub fn isIdle(self: *Coordinator) bool {
         self.preparing.count() == 0 and
         self.deletions.count() == 0 and
         self.archives.count() == 0 and
+        self.staging_cleanups.count() == 0 and
         self.task_backlog.items.len == 0 and
         self.prepare_backlog.items.len == 0 and
         self.tasks.isIdle() and

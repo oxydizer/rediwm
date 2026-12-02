@@ -8,6 +8,7 @@ const c = @import("c.zig").api;
 const io_tree = @import("io_tree.zig");
 const io_discovery = @import("io_discovery.zig");
 const archive = @import("archive.zig");
+const archive_create = @import("archive_create.zig");
 
 pub const JobId = u64;
 pub const OperationId = u64;
@@ -152,6 +153,7 @@ pub const OperationKind = enum {
     purge_source,
     archive_extract,
     archive_member_extract,
+    archive_create,
     create_transfer_destination,
 };
 
@@ -162,6 +164,7 @@ pub const ArchiveOperationRequest = struct {
     staging_parent: []const u8,
     member_path: ?[]const u8 = null,
     member_paths: []const []const u8 = &.{},
+    passphrase: ?[]const u8 = null,
 };
 
 /// One top-level entry produced by archive extraction. The Manager copies
@@ -182,6 +185,44 @@ pub const ArchiveOperationDetails = struct {
     staging_parent: []const u8,
     member_path: ?[]const u8,
     member_paths: []const []const u8,
+    passphrase: ?[]const u8 = null,
+};
+
+/// Borrowed input for a single ZIP creation operation. The Manager copies
+/// every path and the requested final name.
+pub const ArchiveCreateOperationRequest = struct {
+    destination: []const u8,
+    final_name: []const u8,
+    sources: []const []const u8,
+    compression: archive_create.Compression,
+    format: archive_create.Format = .zip,
+    passphrase: ?[]const u8 = null,
+};
+
+/// Immutable Manager-owned input, available only to the current work token.
+pub const ArchiveCreateOperationDetails = ArchiveCreateOperationRequest;
+
+const OwnedArchiveCreateOperationRequest = struct {
+    destination: []u8,
+    final_name: []u8,
+    sources: [][]u8,
+    compression: archive_create.Compression,
+    format: archive_create.Format,
+    passphrase: ?[]u8 = null,
+
+    fn deinit(
+        self: *OwnedArchiveCreateOperationRequest,
+        allocator: Allocator,
+    ) void {
+        allocator.free(self.destination);
+        allocator.free(self.final_name);
+        for (self.sources) |source| allocator.free(source);
+        allocator.free(self.sources);
+        if (self.passphrase) |value| {
+            std.crypto.secureZero(u8, value);
+            allocator.free(value);
+        }
+    }
 };
 
 const OwnedArchiveOperationRequest = struct {
@@ -189,6 +230,7 @@ const OwnedArchiveOperationRequest = struct {
     staging_parent: []const u8,
     member_path: ?[]const u8,
     member_paths: []const []const u8,
+    passphrase: ?[]u8 = null,
 
     fn deinit(self: *OwnedArchiveOperationRequest, allocator: Allocator) void {
         allocator.free(self.source_path);
@@ -196,6 +238,10 @@ const OwnedArchiveOperationRequest = struct {
         if (self.member_path) |path| allocator.free(path);
         for (self.member_paths) |path| allocator.free(path);
         allocator.free(self.member_paths);
+        if (self.passphrase) |value| {
+            std.crypto.secureZero(u8, value);
+            allocator.free(value);
+        }
     }
 };
 
@@ -288,6 +334,7 @@ const Operation = struct {
     population_accounted: bool = false,
     destination_override: ?[]u8 = null,
     archive_request: ?OwnedArchiveOperationRequest = null,
+    archive_create_request: ?OwnedArchiveCreateOperationRequest = null,
     finalization_queued: bool = false,
     merge_existing_directory: bool = false,
     replace_existing_file: bool = false,
@@ -310,9 +357,27 @@ const Operation = struct {
     ready_next: ?usize = null,
     ready_queued: bool = false,
 
+    fn clearArchivePassphrases(self: *Operation, allocator: Allocator) void {
+        if (self.archive_request) |*request| {
+            if (request.passphrase) |value| {
+                std.crypto.secureZero(u8, value);
+                allocator.free(value);
+                request.passphrase = null;
+            }
+        }
+        if (self.archive_create_request) |*request| {
+            if (request.passphrase) |value| {
+                std.crypto.secureZero(u8, value);
+                allocator.free(value);
+                request.passphrase = null;
+            }
+        }
+    }
+
     fn deinit(self: *Operation, allocator: Allocator) void {
         if (self.destination_override) |path| allocator.free(path);
         if (self.archive_request) |*request| request.deinit(allocator);
+        if (self.archive_create_request) |*request| request.deinit(allocator);
         self.dependencies.deinit(allocator);
         self.dependency_indices.deinit(allocator);
         self.dependents.deinit(allocator);
@@ -382,6 +447,7 @@ fn summaryOf(job: *const Job) JobSummary {
         .rate_bytes_per_second = job.rate_bytes_per_second,
         .completed_items = job.summary_completed_items,
         .total_items = job.summary_total_items,
+        .error_code = job.error_code,
     };
 }
 
@@ -441,6 +507,8 @@ const Job = struct {
     id: JobId,
     origin_window_id: ?WindowId,
     state: JobState = .planning,
+    /// Operation-specific failure detail surfaced to the originating window.
+    error_code: u8 = 0,
     tree: io_tree.TreeIndex,
     source_root_paths: std.AutoHashMapUnmanaged(io_tree.EntryId, []u8) = .empty,
     discovery_started: bool = false,
@@ -556,6 +624,7 @@ pub const JobSummary = struct {
     rate_bytes_per_second: u64,
     completed_items: u64,
     total_items: u64,
+    error_code: u8 = 0,
 };
 
 pub const JobSnapshot = struct {
@@ -760,7 +829,8 @@ pub const Manager = struct {
             var has_archive_operation = false;
             for (job.operations.items) |operation| {
                 if (operation.kind == .archive_extract or
-                    operation.kind == .archive_member_extract)
+                    operation.kind == .archive_member_extract or
+                    operation.kind == .archive_create)
                 {
                     has_archive_operation = true;
                     break;
@@ -1719,6 +1789,17 @@ pub const Manager = struct {
 
     /// Returns the Manager-owned request for a current archive operation.
     /// Job-level archive work deliberately has no TreeIndex entry.
+    /// Scrubs the Manager-owned archive credential once a worker has
+    /// copied it into its own sensitive work payload.
+    pub fn clearArchivePassphrase(self: *Manager, token: WorkToken) bool {
+        const job = self.findJob(token.job_id) orelse return false;
+        const operation = findOperation(job, token.operation_id) orelse return false;
+        if (operation.state != .running or operation.generation != token.generation)
+            return false;
+        operation.clearArchivePassphrases(self.allocator);
+        return true;
+    }
+
     pub fn archiveOperationDetails(
         self: *const Manager,
         token: WorkToken,
@@ -1738,6 +1819,30 @@ pub const Manager = struct {
             .staging_parent = request.staging_parent,
             .member_path = request.member_path,
             .member_paths = request.member_paths,
+            .passphrase = request.passphrase,
+        };
+    }
+
+    /// Returns borrowed creation inputs only while the operation's token
+    /// identifies its current running or waiting generation.
+    pub fn archiveCreateOperationDetails(
+        self: *const Manager,
+        token: WorkToken,
+    ) ?ArchiveCreateOperationDetails {
+        const job = self.findJobConst(token.job_id) orelse return null;
+        const operation = findOperationConst(job, token.operation_id) orelse return null;
+        if ((operation.state != .running and operation.state != .waiting) or
+            operation.generation != token.generation or
+            operation.kind != .archive_create)
+            return null;
+        const request = operation.archive_create_request orelse return null;
+        return .{
+            .destination = request.destination,
+            .final_name = request.final_name,
+            .sources = request.sources,
+            .compression = request.compression,
+            .format = request.format,
+            .passphrase = request.passphrase,
         };
     }
 
@@ -1750,7 +1855,8 @@ pub const Manager = struct {
         if (operation.state != .waiting) return error.InvalidOperationState;
         if (operation.generation != token.generation) return error.StaleWorkToken;
         if (operation.kind != .archive_extract and
-            operation.kind != .archive_member_extract)
+            operation.kind != .archive_member_extract and
+            operation.kind != .archive_create)
             return error.InvalidOperationKind;
         if (job.archive_publication_closed)
             return error.ArchivePublicationAlreadyClosed;
@@ -1768,7 +1874,8 @@ pub const Manager = struct {
         if (operation.state != .waiting) return error.InvalidOperationState;
         if (operation.generation != token.generation) return error.StaleWorkToken;
         if (operation.kind != .archive_extract and
-            operation.kind != .archive_member_extract)
+            operation.kind != .archive_member_extract and
+            operation.kind != .archive_create)
             return error.InvalidOperationKind;
         if (job.archive_publication_closed)
             return error.ArchivePublicationAlreadyClosed;
@@ -1788,7 +1895,8 @@ pub const Manager = struct {
         if (barrier.state != .waiting or barrier.generation != token.generation)
             return null;
         if (barrier.kind != .archive_extract and
-            barrier.kind != .archive_member_extract)
+            barrier.kind != .archive_member_extract and
+            barrier.kind != .archive_create)
             return null;
         if (!job.archive_publication_closed) return false;
         if (job.discovery_pending_count != 0 or job.discovery_in_flight != null)
@@ -1868,9 +1976,86 @@ pub const Manager = struct {
     pub fn addOperation(self: *Manager, job_id: JobId, kind: OperationKind) !OperationId {
         const job = self.findJob(job_id) orelse return error.UnknownJob;
         if (job.state != .planning) return error.InvalidJobState;
-        if (kind == .archive_extract or kind == .archive_member_extract)
+        if (kind == .archive_extract or kind == .archive_member_extract or
+            kind == .archive_create)
             return error.ArchiveRequestRequired;
         return self.addOperationInternal(job, kind);
+    }
+
+    /// Registers one ZIP creation operation without a TreeIndex root.
+    /// No filesystem access occurs here; the worker validates actual
+    /// sources and the destination at execution time.
+    pub fn addArchiveCreateOperation(
+        self: *Manager,
+        job_id: JobId,
+        request: ArchiveCreateOperationRequest,
+    ) !OperationId {
+        const job = self.findJob(job_id) orelse return error.UnknownJob;
+        if (job.state != .planning) return error.InvalidJobState;
+        if (job.operations.items.len != 0 or job.auto_move_discovered_entries)
+            return error.ArchiveOperationAlreadyRegistered;
+
+        if (!std.fs.path.isAbsolute(request.destination) or
+            std.mem.indexOfScalar(u8, request.destination, 0) != null or
+            request.sources.len == 0)
+            return error.InvalidArchiveInput;
+
+        const extension = request.format.extension();
+        if (request.final_name.len <= extension.len or
+            request.final_name.len > 255 or
+            !std.ascii.eqlIgnoreCase(request.final_name[request.final_name.len - extension.len ..], extension) or
+            std.mem.indexOfAny(u8, request.final_name, "/\\\x00:") != null or
+            !std.unicode.utf8ValidateSlice(request.final_name))
+            return error.InvalidArchiveName;
+
+        var names: std.StringHashMapUnmanaged(void) = .empty;
+        defer names.deinit(self.allocator);
+        for (request.sources) |source| {
+            if (!std.fs.path.isAbsolute(source) or
+                std.mem.indexOfScalar(u8, source, 0) != null)
+                return error.InvalidArchiveInput;
+            const basename = std.fs.path.basename(source);
+            if (basename.len == 0 or basename.len > 255 or
+                std.mem.eql(u8, basename, "/") or
+                std.mem.eql(u8, basename, ".") or
+                std.mem.eql(u8, basename, "..") or
+                std.mem.indexOfAny(u8, basename, "\\:") != null or
+                !std.unicode.utf8ValidateSlice(basename))
+                return error.InvalidArchiveInput;
+            const slot = try names.getOrPut(self.allocator, basename);
+            if (slot.found_existing) return error.DuplicateArchiveMember;
+            slot.value_ptr.* = {};
+        }
+
+        const destination = try self.allocator.dupe(u8, request.destination);
+        errdefer self.allocator.free(destination);
+        const final_name = try self.allocator.dupe(u8, request.final_name);
+        errdefer self.allocator.free(final_name);
+        const sources = try self.allocator.alloc([]u8, request.sources.len);
+        var count: usize = 0;
+        errdefer {
+            for (sources[0..count]) |source| self.allocator.free(source);
+            self.allocator.free(sources);
+        }
+        for (request.sources, 0..) |source, index| {
+            sources[index] = try self.allocator.dupe(u8, source);
+            count += 1;
+        }
+
+        const operation_id = try self.addOperationInternal(job, .archive_create);
+        const operation = &job.operations.items[job.operations.items.len - 1];
+        operation.archive_create_request = .{
+            .destination = destination,
+            .final_name = final_name,
+            .sources = sources,
+            .compression = request.compression,
+            .format = request.format,
+            .passphrase = if (request.passphrase) |value|
+                try self.allocator.dupe(u8, value)
+            else
+                null,
+        };
+        return operation_id;
     }
 
     /// Registers a job-level archive extraction operation. Archive paths are
@@ -1944,6 +2129,15 @@ pub const Manager = struct {
         errdefer self.allocator.free(source_copy);
         const staging_copy = try self.allocator.dupe(u8, request.staging_parent);
         errdefer self.allocator.free(staging_copy);
+        const passphrase_copy = if (request.passphrase) |value| blk: {
+            if (value.len == 0 or value.len > 4096 or std.mem.indexOfScalar(u8, value, 0) != null)
+                return error.InvalidPassphrase;
+            break :blk try self.allocator.dupe(u8, value);
+        } else null;
+        errdefer if (passphrase_copy) |value| {
+            std.crypto.secureZero(u8, value);
+            self.allocator.free(value);
+        };
 
         const operation_id = try self.addOperationInternal(job, kind);
         const operation = &job.operations.items[job.operations.items.len - 1];
@@ -1952,6 +2146,7 @@ pub const Manager = struct {
             .staging_parent = staging_copy,
             .member_path = owned_member,
             .member_paths = owned_members,
+            .passphrase = passphrase_copy,
         };
         owned_member = null;
         job.auto_plan_discovered_entries = true;
@@ -1971,7 +2166,8 @@ pub const Manager = struct {
         if (barrier.state != .waiting) return error.InvalidOperationState;
         if (barrier.generation != token.generation) return error.StaleWorkToken;
         if (barrier.kind != .archive_extract and
-            barrier.kind != .archive_member_extract)
+            barrier.kind != .archive_member_extract and
+            barrier.kind != .archive_create)
             return error.InvalidOperationKind;
         if (job.archive_publication_closed)
             return error.ArchivePublicationAlreadyClosed;
@@ -2315,6 +2511,7 @@ pub const Manager = struct {
         if (operation.state != .pending) return;
         _ = dequeueReadyIndex(job, operation_index);
         transitionOperation(job, operation, .failed);
+        operation.clearArchivePassphrases(self.allocator);
         self.propagateUnmetDependencies(job, operation_index);
     }
 
@@ -2744,7 +2941,9 @@ pub const Manager = struct {
     pub fn jobHasArchiveOperation(self: *const Manager, job_id: JobId) bool {
         const job = self.findJobConst(job_id) orelse return false;
         for (job.operations.items) |operation| {
-            if (operation.kind == .archive_extract or operation.kind == .archive_member_extract) return true;
+            if (operation.kind == .archive_extract or
+                operation.kind == .archive_member_extract or
+                operation.kind == .archive_create) return true;
         }
         return false;
     }
@@ -2909,6 +3108,7 @@ pub const Manager = struct {
                 !operation.state.isTerminal())
             {
                 transitionOperation(job, operation, .cancelled);
+                operation.clearArchivePassphrases(self.allocator);
             }
             operation.ready_previous = null;
             operation.ready_next = null;
@@ -3306,6 +3506,7 @@ pub const Manager = struct {
                 operation,
                 if (result == .completed) .completed else .cancelled,
             );
+            operation.clearArchivePassphrases(self.allocator);
             // Other workers still own their Operations. Keep the Job
             // nonterminal until every in-flight result has been reconciled.
             if (job.operation_state_counts[@backingInt(OperationState.running)] == 0) {
@@ -3327,6 +3528,10 @@ pub const Manager = struct {
             .cancelled => .cancelled,
         };
         transitionOperation(job, operation, next_state);
+        // Archive credentials are needed only while a worker may still be
+        // executing or yielding. Waiting publication barriers and terminal
+        // operations never need the password again.
+        if (next_state != .pending) operation.clearArchivePassphrases(self.allocator);
         if (result == .completed and operation.kind == .copy_file) {
             setOperationBytes(job, operation, operation.progress_total_bytes);
         }
@@ -3405,6 +3610,13 @@ pub const Manager = struct {
     pub fn jobState(self: *const Manager, job_id: JobId) ?JobState {
         const job = self.findJobConst(job_id) orelse return null;
         return job.state;
+    }
+
+    /// Stores a classified worker failure for the job's published record.
+    pub fn setJobErrorCode(self: *Manager, job_id: JobId, code: u8) bool {
+        const job = self.findJob(job_id) orelse return false;
+        job.error_code = code;
+        return true;
     }
 
     pub fn jobHasSkippedOperations(self: *const Manager, job_id: JobId) bool {
@@ -3610,7 +3822,6 @@ pub const Manager = struct {
     }
 
     fn propagateUnmetDependencies(self: *Manager, job: *Job, failed_index: usize) void {
-        _ = self;
         job.dependency_work_queue.clearRetainingCapacity();
         for (job.operations.items[failed_index].dependents.items) |dependent_index| {
             job.dependency_work_queue.appendAssumeCapacity(dependent_index);
@@ -3623,6 +3834,7 @@ pub const Manager = struct {
             if (operation.state != .pending) continue;
 
             transitionOperation(job, operation, .skipped);
+            operation.clearArchivePassphrases(self.allocator);
             for (operation.dependents.items) |dependent_index| {
                 job.dependency_work_queue.appendAssumeCapacity(dependent_index);
             }
@@ -3739,7 +3951,7 @@ fn updateFlushingOperationCount(
 fn isPopulationOperation(kind: OperationKind) bool {
     return switch (kind) {
         .create_directory, .copy_file, .copy_symlink, .move_entry => true,
-        .finalize_directories, .publish, .detach_source, .purge_source, .archive_extract, .archive_member_extract, .create_transfer_destination => false,
+        .finalize_directories, .publish, .detach_source, .purge_source, .archive_extract, .archive_member_extract, .archive_create, .create_transfer_destination => false,
     };
 }
 

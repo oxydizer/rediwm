@@ -87,6 +87,7 @@ pub const TransferRequest = commands.TransferRequest;
 pub const DeletionKind = commands.DeletionKind;
 pub const ArchivePurpose = commands.ArchivePurpose;
 pub const ArchiveRequest = commands.ArchiveRequest;
+pub const ArchiveCreateRequest = commands.ArchiveCreateRequest;
 pub const DeletionRequest = commands.DeletionRequest;
 pub const DiscoveryRequest = commands.DiscoveryRequest;
 pub const ConflictAction = commands.ConflictAction;

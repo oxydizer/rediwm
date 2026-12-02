@@ -2,6 +2,93 @@ const std = @import("std");
 const service_mod = @import("io_service.zig");
 const c = @import("c.zig").api;
 
+test "ZIP create command owns every input independently" {
+    const allocator = std.testing.allocator;
+    const destination = try allocator.dupe(u8, "/tmp/output");
+    defer allocator.free(destination);
+    const name = try allocator.dupe(u8, "Archive.zip");
+    defer allocator.free(name);
+    const source = try allocator.dupe(u8, "/tmp/source.txt");
+    defer allocator.free(source);
+
+    const owned = try service_mod.OwnedPayload.createArchiveCreate(
+        allocator,
+        destination,
+        name,
+        &.{source},
+        .zip,
+        .best,
+    );
+    defer owned.deinit();
+    try std.testing.expectEqual(
+        service_mod.ArchiveCreateRequest,
+        @TypeOf(owned.data.archive_create),
+    );
+
+    @memset(destination, 'x');
+    @memset(name, 'x');
+    @memset(source, 'x');
+
+    const request = owned.data.archive_create;
+    try std.testing.expectEqualStrings("/tmp/output", request.destination);
+    try std.testing.expectEqualStrings("Archive.zip", request.final_name);
+    try std.testing.expectEqual(@as(usize, 1), request.sources.len);
+    try std.testing.expectEqualStrings("/tmp/source.txt", request.sources[0]);
+    try std.testing.expectEqual(
+        @import("archive_create.zig").Compression.best,
+        request.compression,
+    );
+}
+
+test "ZIP create command rejects invalid names and duplicate source roots" {
+    const allocator = std.testing.allocator;
+    for ([_][]const u8{
+        "",
+        ".zip",
+        "../bad.zip",
+        "bad/name.zip",
+        "bad\\name.zip",
+        "bad:archive.zip",
+        "archive.tar",
+    }) |name| {
+        try std.testing.expectError(
+            error.InvalidArchiveName,
+            service_mod.OwnedPayload.createArchiveCreate(
+                allocator,
+                "/tmp",
+                name,
+                &.{"/tmp/source.txt"},
+                .zip,
+                .normal,
+            ),
+        );
+    }
+
+    try std.testing.expectError(
+        error.DuplicateArchiveMember,
+        service_mod.OwnedPayload.createArchiveCreate(
+            allocator,
+            "/tmp",
+            "output.zip",
+            &.{ "/a/same.txt", "/b/same.txt" },
+            .zip,
+            .normal,
+        ),
+    );
+
+    try std.testing.expectError(
+        error.InvalidArchiveInput,
+        service_mod.OwnedPayload.createArchiveCreate(
+            allocator,
+            "/tmp",
+            "output.zip",
+            &.{},
+            .zip,
+            .normal,
+        ),
+    );
+}
+
 fn normalCommand(job_id: u64) service_mod.Command {
     return .{ .kind = .submit_job, .job_id = job_id };
 }

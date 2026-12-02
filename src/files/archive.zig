@@ -41,7 +41,31 @@ fn addElapsed(target: *u64, started: u64) void {
 }
 
 pub fn candidate(path: []const u8) bool {
-    inline for (.{ ".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".7z" }) |suffix| {
+    inline for (.{
+        ".zip",
+        ".tar",
+        ".tar.gz",
+        ".tgz",
+        ".tar.bz2",
+        ".tbz2",
+        ".tar.xz",
+        ".txz",
+        ".tar.zst",
+        ".7z",
+        ".iso",
+        ".rar",
+        ".cbr",
+        ".cab",
+        ".lha",
+        ".lzh",
+        ".cpio",
+        ".ar",
+        ".a",
+        ".deb",
+        ".xar",
+        ".warc",
+        ".mtree",
+    }) |suffix| {
         if (std.ascii.endsWithIgnoreCase(path, suffix)) return true;
     }
     return false;
@@ -50,7 +74,8 @@ pub fn candidate(path: []const u8) bool {
 pub fn message(err: anyerror) []const u8 {
     return switch (err) {
         error.Cancelled => tr("Extraction cancelled"),
-        error.EncryptedArchive => tr("Password-protected archives are not supported yet"),
+        error.EncryptedArchive => tr("Archive requires a password"),
+        error.InvalidPassphrase => tr("Incorrect archive password"),
         error.UnsafeArchivePath => tr("Archive contains an unsafe path"),
         error.UnsupportedArchiveEntry => tr("Archive contains unsupported links or special files"),
         error.ArchiveTooLarge => tr("Archive has too many entries"),
@@ -86,6 +111,7 @@ const Reader = struct {
     handle: *a.struct_archive,
     input: *Input,
     allocator: Allocator,
+    passphrase: ?[:0]u8 = null,
     const Input = struct { fd: c_int, cancel: *const Cancel, buffer: [65536]u8 = undefined };
 
     fn readCallback(handle: ?*a.struct_archive, data: ?*anyopaque, output: [*c]?*const anyopaque) callconv(.c) isize {
@@ -114,6 +140,25 @@ const Reader = struct {
     }
 
     fn open(mem: Allocator, path: []const u8, cancel: *const Cancel) !Reader {
+        return openWithPassphrase(mem, path, cancel, null);
+    }
+
+    fn openWithPassphrase(
+        mem: Allocator,
+        path: []const u8,
+        cancel: *const Cancel,
+        passphrase: ?[]const u8,
+    ) !Reader {
+        var passphrase_z: ?[:0]u8 = null;
+        errdefer if (passphrase_z) |value| {
+            std.crypto.secureZero(u8, value);
+            mem.free(value);
+        };
+        if (passphrase) |value| {
+            if (value.len == 0 or std.mem.indexOfScalar(u8, value, 0) != null)
+                return error.InvalidPassphrase;
+            passphrase_z = try mem.dupeSentinel(u8, value, 0);
+        }
         const handle = a.archive_read_new() orelse return error.OutOfMemory;
         errdefer _ = a.archive_read_free(handle);
         // Only built-in decoders; do not enable filters that spawn programs.
@@ -122,9 +167,10 @@ const Reader = struct {
         _ = a.archive_read_support_filter_bzip2(handle);
         _ = a.archive_read_support_filter_xz(handle);
         _ = a.archive_read_support_filter_zstd(handle);
-        _ = a.archive_read_support_format_zip(handle);
-        _ = a.archive_read_support_format_tar(handle);
-        _ = a.archive_read_support_format_7zip(handle);
+        // Enable every format provided by the linked libarchive build.
+        // Raw data is deliberately excluded: arbitrary files must not
+        // become one-entry archives merely because they can be read.
+        _ = a.archive_read_support_format_all(handle);
         const zpath = try mem.dupeSentinel(u8, path, 0);
         defer mem.free(zpath);
         const fd = c.open(zpath, c.O_RDONLY | c.O_NONBLOCK | c.O_CLOEXEC);
@@ -139,13 +185,21 @@ const Reader = struct {
         _ = a.archive_read_set_read_callback(handle, readCallback);
         _ = a.archive_read_set_seek_callback(handle, seekCallback);
         _ = a.archive_read_set_skip_callback(handle, skipCallback);
+        if (passphrase_z) |value| {
+            if (a.archive_read_add_passphrase(handle, value.ptr) != a.ARCHIVE_OK)
+                return error.PassphraseUnsupported;
+        }
         const result = a.archive_read_open1(handle);
         try check(cancel);
         if (result != a.ARCHIVE_OK) return error.OpenArchiveFailed;
-        return .{ .handle = handle, .input = input, .allocator = mem };
+        return .{ .handle = handle, .input = input, .allocator = mem, .passphrase = passphrase_z };
     }
     fn close(self: Reader) void {
         _ = a.archive_read_free(self.handle);
+        if (self.passphrase) |value| {
+            std.crypto.secureZero(u8, value);
+            self.allocator.free(value);
+        }
         _ = c.close(self.input.fd);
         self.allocator.destroy(self.input);
     }
@@ -156,7 +210,6 @@ const Reader = struct {
         try check(cancel);
         if (result == a.ARCHIVE_EOF) return null;
         if (result != a.ARCHIVE_OK) return if (a.archive_read_has_encrypted_entries(self.handle) > 0) error.EncryptedArchive else error.InvalidArchive;
-        if (a.archive_entry_is_encrypted(entry) > 0) return error.EncryptedArchive;
         return entry orelse error.InvalidArchive;
     }
 };
@@ -372,7 +425,20 @@ fn resolveLink(mem: Allocator, links: *const Links, path: []const u8, resolved: 
 /// Destination must be a private, newly created staging directory. Publication
 /// into the user's folder is handled by the service's no-overwrite transfer path.
 pub fn extract(mem: Allocator, path: []const u8, destination: []const u8, member: ?[]const u8, cancel: *const Cancel) !void {
-    return extractSelected(mem, path, destination, null, member, cancel, null, directory_fd_cache_max);
+    return extractSelected(mem, path, destination, null, member, cancel, null, null, directory_fd_cache_max);
+}
+
+/// Extracts an archive with a caller-supplied passphrase. The reader owns and
+/// scrubs its private passphrase copy after libarchive has been closed.
+pub fn extractWithPassphrase(
+    mem: Allocator,
+    path: []const u8,
+    destination: []const u8,
+    member: ?[]const u8,
+    passphrase: []const u8,
+    cancel: *const Cancel,
+) !void {
+    return extractSelected(mem, path, destination, null, member, cancel, passphrase, null, directory_fd_cache_max);
 }
 
 /// Benchmark-only entry point for comparing bounded directory cache sizes.
@@ -383,7 +449,7 @@ pub fn extractWithCacheCapacity(
     cancel: *const Cancel,
     capacity: usize,
 ) !void {
-    return extractSelected(mem, path, destination, null, null, cancel, null, capacity);
+    return extractSelected(mem, path, destination, null, null, cancel, null, null, capacity);
 }
 
 /// Benchmark-only entry point. Normal callers should use extract().
@@ -395,7 +461,7 @@ pub fn extractMeasured(
     metrics: *ExtractMetrics,
 ) !void {
     metrics.* = .{};
-    return extractSelected(mem, path, destination, null, null, cancel, metrics, directory_fd_cache_max);
+    return extractSelected(mem, path, destination, null, null, cancel, null, metrics, directory_fd_cache_max);
 }
 
 /// Benchmark-only measured extraction with an explicit directory cache size.
@@ -408,7 +474,7 @@ pub fn extractMeasuredWithCacheCapacity(
     capacity: usize,
 ) !void {
     metrics.* = .{};
-    return extractSelected(mem, path, destination, null, null, cancel, metrics, capacity);
+    return extractSelected(mem, path, destination, null, null, cancel, null, metrics, capacity);
 }
 
 /// Extract selected files and directory subtrees into a private staging
@@ -416,7 +482,20 @@ pub fn extractMeasuredWithCacheCapacity(
 /// special files inside selected subtrees are rejected.
 pub fn extractMembers(mem: Allocator, path: []const u8, destination: []const u8, members: []const []const u8, cancel: *const Cancel) !void {
     if (members.len == 0) return error.MemberNotFound;
-    return extractSelected(mem, path, destination, members, null, cancel, null, directory_fd_cache_max);
+    return extractSelected(mem, path, destination, members, null, cancel, null, null, directory_fd_cache_max);
+}
+
+/// Extracts selected archive members with a caller-supplied passphrase.
+pub fn extractMembersWithPassphrase(
+    mem: Allocator,
+    path: []const u8,
+    destination: []const u8,
+    members: []const []const u8,
+    passphrase: []const u8,
+    cancel: *const Cancel,
+) !void {
+    if (members.len == 0) return error.MemberNotFound;
+    return extractSelected(mem, path, destination, members, null, cancel, passphrase, null, directory_fd_cache_max);
 }
 
 fn extractSelected(
@@ -426,12 +505,13 @@ fn extractSelected(
     members: ?[]const []const u8,
     member: ?[]const u8,
     cancel: *const Cancel,
+    passphrase: ?[]const u8,
     metrics: ?*ExtractMetrics,
     cache_capacity: usize,
 ) !void {
     if (cache_capacity == 0 or cache_capacity > directory_fd_cache_max)
         return error.InvalidDirectoryCacheCapacity;
-    const reader = try Reader.open(mem, path, cancel);
+    const reader = try Reader.openWithPassphrase(mem, path, cancel, passphrase);
     defer reader.close();
     const zdest = try mem.dupeSentinel(u8, destination, 0);
     defer mem.free(zdest);
@@ -478,6 +558,8 @@ fn extractSelected(
             addElapsed(&m.header_ns, header_started);
         }
         const entry = next_entry orelse break;
+        if (a.archive_entry_is_encrypted(entry) > 0 and passphrase == null)
+            return error.EncryptedArchive;
         const raw = a.archive_entry_pathname(entry) orelse return error.InvalidArchive;
         const name = try normalize(mem, std.mem.span(raw));
         defer mem.free(name);
@@ -535,7 +617,10 @@ fn extractSelected(
             const n = a.archive_read_data(reader.handle, &buffer, buffer.len);
             try check(cancel);
             if (n == 0) break;
-            if (n < 0) return error.InvalidArchive;
+            if (n < 0) return if (a.archive_read_has_encrypted_entries(reader.handle) > 0)
+                error.InvalidPassphrase
+            else
+                error.InvalidArchive;
             if (metrics) |m| m.extracted_bytes += @intCast(n);
             var offset: usize = 0;
             while (offset < @as(usize, @intCast(n))) {

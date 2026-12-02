@@ -37,6 +37,7 @@ const app_listing = @import("app_listing.zig");
 const app_folder_views = @import("app_folder_views.zig");
 const app_dialogs = @import("app_dialogs.zig");
 const app_fileops = @import("app_fileops.zig");
+const app_archive_create = @import("app_archive_create.zig");
 const app_trash = @import("app_trash.zig");
 const app_chooser = @import("app_chooser.zig");
 const app_layout = @import("app_layout.zig");
@@ -166,6 +167,8 @@ pub const App = struct {
     scan_notice_shown: bool = false,
     /// A file passed at startup is selected once its parent folder is listed.
     initial_selection: ?[]const u8 = null,
+    /// Newly created archive awaiting its refreshed listing.
+    archive_selection: ?[]u8 = null,
     grouped_folder_selection: ?[:0]u8 = null,
     error_message: ?[]const u8 = null,
     show_hidden: bool = false,
@@ -531,6 +534,7 @@ pub const App = struct {
         self.clipboard_paths.deinit(self.allocator);
         if (self.paste_folder_requested) |path| self.allocator.free(path);
         self.closeDialog();
+        if (self.archive_selection) |path| self.allocator.free(path);
         if (self.grouped_folder_selection) |path| self.allocator.free(path);
         if (self.status_notice) |sn| self.allocator.free(sn);
 
@@ -765,6 +769,7 @@ pub const App = struct {
     pub const openWithDialog = app_dialogs.openWithDialog;
     pub const openWithPaths = app_dialogs.openWithPaths;
     pub const openWithAction = app_dialogs.openWithAction;
+    pub const openCreateArchiveDialog = app_archive_create.open;
     pub const openNewFolderDialog = app_dialogs.openNewFolderDialog;
     pub const openNewBranchDialog = app_dialogs.openNewBranchDialog;
     pub const openNewFileDialog = app_dialogs.openNewFileDialog;

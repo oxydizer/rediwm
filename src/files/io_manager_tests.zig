@@ -3,6 +3,100 @@ const io_manager = @import("io_manager.zig");
 const io_discovery = @import("io_discovery.zig");
 const io_tree = @import("io_tree.zig");
 
+test "ZIP creation is a distinct scheduled job without a TreeIndex root" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+
+    const job_id = try manager.createJob(17);
+    try std.testing.expectError(
+        error.ArchiveRequestRequired,
+        manager.addOperation(job_id, .archive_create),
+    );
+
+    const operation_id = try manager.addArchiveCreateOperation(job_id, .{
+        .destination = "/tmp/output",
+        .final_name = "Archive.zip",
+        .sources = &.{ "/tmp/a.txt", "/tmp/folder" },
+        .compression = .best,
+    });
+    try manager.setDestinationDirectory(job_id, "/tmp/output");
+    try manager.queueJob(job_id);
+
+    const token = manager.dispatchNext().?;
+    try std.testing.expectEqual(job_id, token.job_id);
+    try std.testing.expectEqual(operation_id, token.operation_id);
+    try std.testing.expectEqual(
+        io_manager.OperationKind.archive_create,
+        manager.operationKind(token).?,
+    );
+
+    const request = manager.archiveCreateOperationDetails(token).?;
+    try std.testing.expectEqualStrings("/tmp/output", request.destination);
+    try std.testing.expectEqualStrings("Archive.zip", request.final_name);
+    try std.testing.expectEqual(@as(usize, 2), request.sources.len);
+    try std.testing.expectEqualStrings("/tmp/a.txt", request.sources[0]);
+    try std.testing.expectEqualStrings("/tmp/folder", request.sources[1]);
+    try std.testing.expectEqual(
+        @import("archive_create.zig").Compression.best,
+        request.compression,
+    );
+    try std.testing.expect(manager.archiveOperationDetails(token) == null);
+    try std.testing.expect(manager.jobHasArchiveOperation(job_id));
+
+    try std.testing.expect(manager.completeWork(token, .completed));
+    try std.testing.expectEqual(
+        io_manager.JobState.completed,
+        manager.jobState(job_id).?,
+    );
+    try std.testing.expect(manager.archiveCreateOperationDetails(token) == null);
+}
+
+test "ZIP creation Manager copies inputs and rejects duplicate roots" {
+    const allocator = std.testing.allocator;
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+
+    const job_id = try manager.createJob(null);
+    try std.testing.expectError(
+        error.DuplicateArchiveMember,
+        manager.addArchiveCreateOperation(job_id, .{
+            .destination = "/tmp/output",
+            .final_name = "Archive.zip",
+            .sources = &.{ "/a/same", "/b/same" },
+            .compression = .normal,
+        }),
+    );
+
+    const destination = try allocator.dupe(u8, "/tmp/output");
+    defer allocator.free(destination);
+    const name = try allocator.dupe(u8, "Archive.zip");
+    defer allocator.free(name);
+    const source = try allocator.dupe(u8, "/tmp/a.txt");
+    defer allocator.free(source);
+
+    const operation_id = try manager.addArchiveCreateOperation(job_id, .{
+        .destination = destination,
+        .final_name = name,
+        .sources = &.{source},
+        .compression = .fast,
+    });
+
+    @memset(destination, 'x');
+    @memset(name, 'x');
+    @memset(source, 'x');
+    try manager.setDestinationDirectory(job_id, "/tmp/output");
+    try manager.queueJob(job_id);
+
+    const token = manager.dispatchNext().?;
+    try std.testing.expectEqual(operation_id, token.operation_id);
+    const request = manager.archiveCreateOperationDetails(token).?;
+    try std.testing.expectEqualStrings("/tmp/output", request.destination);
+    try std.testing.expectEqualStrings("Archive.zip", request.final_name);
+    try std.testing.expectEqualStrings("/tmp/a.txt", request.sources[0]);
+    try std.testing.expect(manager.completeWork(token, .failed));
+    try std.testing.expect(manager.archiveCreateOperationDetails(token) == null);
+}
+
 test "discovery metadata retains device identity and Jobs retain destination device" {
     const allocator = std.testing.allocator;
     var manager = io_manager.Manager.init(allocator);
@@ -423,6 +517,88 @@ test "archive operations own request paths and expose current job-level details"
     try std.testing.expect(manager.archiveOperationDetails(stale) == null);
     try std.testing.expect(manager.completeWork(token, .completed));
     try std.testing.expect(manager.archiveOperationDetails(token) == null);
+}
+
+test "archive passphrases survive yields but are scrubbed at the waiting barrier" {
+    const allocator = std.testing.allocator;
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+
+    const extract_job = try manager.createJob(null);
+    _ = try manager.addArchiveOperation(extract_job, .archive_extract, .{
+        .source_path = "/tmp/encrypted.zip",
+        .staging_parent = "/tmp",
+        .passphrase = "extract-secret",
+    });
+    try manager.queueJob(extract_job);
+    const first = manager.dispatchNext().?;
+    try std.testing.expectEqualStrings(
+        "extract-secret",
+        manager.archiveOperationDetails(first).?.passphrase.?,
+    );
+    try std.testing.expect(manager.completeWork(first, .yielded));
+    const resumed = manager.dispatchNext().?;
+    try std.testing.expectEqual(first.operation_id, resumed.operation_id);
+    try std.testing.expectEqualStrings(
+        "extract-secret",
+        manager.archiveOperationDetails(resumed).?.passphrase.?,
+    );
+    try std.testing.expect(manager.completeWork(resumed, .waiting));
+    try std.testing.expect(manager.archiveOperationDetails(resumed) != null);
+    try std.testing.expect(manager.archiveOperationDetails(resumed).?.passphrase == null);
+
+    const create_job = try manager.createJob(null);
+    _ = try manager.addArchiveCreateOperation(create_job, .{
+        .destination = "/tmp",
+        .final_name = "Protected.zip",
+        .sources = &.{"/tmp/source.txt"},
+        .compression = .normal,
+        .format = .zip,
+        .passphrase = "create-secret",
+    });
+    try manager.setDestinationDirectory(create_job, "/tmp");
+    try manager.queueJob(create_job);
+    const create_token = manager.dispatchNext().?;
+    try std.testing.expectEqualStrings(
+        "create-secret",
+        manager.archiveCreateOperationDetails(create_token).?.passphrase.?,
+    );
+    try std.testing.expect(manager.completeWork(create_token, .waiting));
+    try std.testing.expect(manager.archiveCreateOperationDetails(create_token) != null);
+    try std.testing.expect(manager.archiveCreateOperationDetails(create_token).?.passphrase == null);
+}
+
+test "archive credentials can be cleared after sensitive worker input is prepared" {
+    var manager = io_manager.Manager.init(std.testing.allocator);
+    defer manager.deinit();
+
+    const extract_job = try manager.createJob(null);
+    _ = try manager.addArchiveOperation(extract_job, .archive_extract, .{
+        .source_path = "/tmp/encrypted.zip",
+        .staging_parent = "/tmp",
+        .passphrase = "extract-worker-secret",
+    });
+    try manager.queueJob(extract_job);
+    const extract_token = manager.dispatchNext().?;
+    try std.testing.expect(manager.clearArchivePassphrase(extract_token));
+    try std.testing.expect(manager.archiveOperationDetails(extract_token).?.passphrase == null);
+    try std.testing.expect(manager.completeWork(extract_token, .waiting));
+
+    const create_job = try manager.createJob(null);
+    _ = try manager.addArchiveCreateOperation(create_job, .{
+        .destination = "/tmp",
+        .final_name = "Protected.zip",
+        .sources = &.{"/tmp/source.txt"},
+        .compression = .normal,
+        .format = .zip,
+        .passphrase = "create-worker-secret",
+    });
+    try manager.setDestinationDirectory(create_job, "/tmp");
+    try manager.queueJob(create_job);
+    const create_token = manager.dispatchNext().?;
+    try std.testing.expect(manager.clearArchivePassphrase(create_token));
+    try std.testing.expect(manager.archiveCreateOperationDetails(create_token).?.passphrase == null);
+    try std.testing.expect(manager.completeWork(create_token, .waiting));
 }
 
 test "archive operations own and normalize selected member paths" {
