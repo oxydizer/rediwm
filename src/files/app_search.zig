@@ -226,12 +226,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         if (!self.recursive_search_paused and self.recursive_search_running and
             self.recursive_results.items.len >= self.recursive_result_limit)
         {
-            if (self.search_engine.?.pauseSession(self.search_session_id)) |_| {
-                self.recursive_search_paused = true;
-            } else |_| {
-                // If pause bookkeeping cannot be allocated, keep searching;
-                // the engine's independent scan and path budgets still apply.
-            }
+            self.search_engine.?.pauseSession(self.search_session_id) catch return;
+            self.recursive_search_paused = true;
         }
     }
 }
