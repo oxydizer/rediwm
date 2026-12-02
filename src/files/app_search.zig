@@ -55,16 +55,11 @@ pub fn sync(self: *App) void {
     }
 
     const engine = self.search_engine.?;
-    const query = self.allocator.dupe(u8, self.search.text.items) catch {
-        self.setStatusNotice(tr("Could not start recursive search"), true);
-        return;
-    };
-    const owned_root = self.allocator.dupe(u8, root) catch {
-        self.allocator.free(query);
-        self.setStatusNotice(tr("Could not start recursive search"), true);
-        return;
-    };
 
+    // Invalidate the previous generation before allocating replacement
+    // state. If either allocation fails, the old query must not continue
+    // publishing results for text that is no longer in the search field.
+    engine.cancel(self.search_session_id);
     clearResults(self);
     clearIdentity(self);
     self.recursive_search_active = false;
@@ -72,18 +67,27 @@ pub fn sync(self: *App) void {
     self.recursive_search_dirty = false;
     self.recursive_search_truncated = false;
     self.recursive_search_failed = false;
+    self.loading = false;
+    self.scan_notice_shown = false;
+
+    const query = self.allocator.dupe(u8, self.search.text.items) catch {
+        self.setStatusNotice(tr("Could not start recursive search"), true);
+        rebuildCurrentListing(self);
+        return;
+    };
+    const owned_root = self.allocator.dupe(u8, root) catch {
+        self.allocator.free(query);
+        self.setStatusNotice(tr("Could not start recursive search"), true);
+        rebuildCurrentListing(self);
+        return;
+    };
 
     const generation = engine.start(self.search_session_id, root) catch {
         self.allocator.free(query);
         self.allocator.free(owned_root);
         self.loading = false;
         self.setStatusNotice(tr("Could not start recursive search"), true);
-        if (self.snapshot != null) {
-            self.rebuildView();
-        } else {
-            self.items.clearRetainingCapacity();
-            self.invalidate();
-        }
+        rebuildCurrentListing(self);
         return;
     };
 
@@ -231,6 +235,15 @@ pub fn deinit(self: *App) void {
     clearIdentity(self);
     self.recursive_search_active = false;
     self.recursive_search_running = false;
+}
+
+fn rebuildCurrentListing(self: *App) void {
+    if (self.snapshot != null) {
+        self.rebuildView();
+    } else {
+        self.items.clearRetainingCapacity();
+        self.invalidate();
+    }
 }
 
 fn clearResults(self: *App) void {
