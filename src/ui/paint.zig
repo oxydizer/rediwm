@@ -399,6 +399,8 @@ pub const Renderer = struct {
             const pal = r.palette orelse theme.global;
             // Use the same face, scale and hinted advances as the label. Keep
             // highlights inside its box, including when the label ellipsizes.
+            const fractional = !style.sensitive and text_mod.rendering.usesQuarterPixels(text_mod.size26(style.font_size, r.scale));
+            const label_x = if (fractional) x else @as(f32, @floatFromInt(rect.x));
             const limit = text_mod.measureWidthF(style.content, font, style.font_size, r.scale) catch 0;
             const ellipsis = if (limit > w) text_mod.measureWidthF("…", font, style.font_size, r.scale) catch 0 else 0;
             const metrics = text_mod.verticalMetrics(font, style.font_size, r.scale) catch text_mod.VMetrics{ .ascent = style.font_size, .descent = 0 };
@@ -414,7 +416,7 @@ pub const Renderer = struct {
                     const left = text_mod.measureWidthF(style.content[0..start], font, style.font_size, r.scale) catch continue;
                     const right = text_mod.measureWidthF(style.content[0..end], font, style.font_size, r.scale) catch continue;
                     const clipped_right = @min(right, w - ellipsis);
-                    if (clipped_right > left) r.fillRect(@as(f32, @floatFromInt(rect.x)) + left, y + (h - line_h) / 2, clipped_right - left, line_h, .{
+                    if (clipped_right > left) r.fillRect(label_x + left, y + (h - line_h) / 2, clipped_right - left, line_h, .{
                         .color = .{ pal.accent[0], pal.accent[1], pal.accent[2], 0.25 },
                         .radius = 2,
                     });
@@ -423,6 +425,8 @@ pub const Renderer = struct {
         }
         var text_options: text_mod.DrawOptions = .{
             .rect = rect,
+            .device_pen_x = x * r.scale,
+            .device_right_x = (x + w) * r.scale,
             .sensitive = style.sensitive,
             .device_clip = r.textClip(r.effectiveClip()),
         };
@@ -492,6 +496,7 @@ pub const Renderer = struct {
                     .w = @intFromFloat(@ceil(clip.w)),
                     .h = @intFromFloat(@ceil(clip.h)),
                 },
+                .device_pen_x = (args.x - args.scroll_x) * r.scale,
                 .device_clip = r.textDamageClip(),
                 .ellipsize = false,
                 .sensitive = args.style.sensitive,

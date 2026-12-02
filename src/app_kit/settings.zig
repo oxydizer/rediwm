@@ -23,6 +23,7 @@ pub const ThemeUpdate = struct {
     single_click_open: bool = true,
     audio_player: bool = true,
     folders_first: bool = true,
+    auto_folder_sizes: bool = false,
     terminal_opacity: ?f32 = null,
 
     fn init(a: std.mem.Allocator, t: theme.Theme, prefs: config.RegionConfig, root: []const u8, icon_name: []const u8, io: std.Io) !ThemeUpdate {
@@ -62,7 +63,7 @@ pub const ThemeUpdate = struct {
         @import("ui").shell_icons.configure(self.io, self.pack_root);
         theme.global = self.value.forApp();
         region = self.region;
-        text.setPreferredFamilies(self.value.font, self.value.mono_font);
+        text.setFontPreferences(self.value.font, self.value.mono_font, self.value.font_rendering);
         if (applied_theme) |old| old.deinit();
         applied_theme = self;
     }
@@ -159,6 +160,7 @@ pub const Settings = struct {
         var single_click_open = true;
         var audio_player = true;
         var folders_first = true;
+        var auto_folder_sizes = false;
         var terminal_opacity: ?f32 = null;
         self.animations = .{};
         self.caret_motion_ms = (config.InputConfig{}).caret_motion_ms;
@@ -181,6 +183,7 @@ pub const Settings = struct {
                     single_click_open = value.compositor.files_single_click_open;
                     audio_player = value.compositor.files_audio_player;
                     folders_first = value.compositor.files_folders_first;
+                    auto_folder_sizes = value.compositor.files_auto_folder_sizes;
                     terminal_opacity = value.compositor.terminal_opacity;
                     if (value.theme_pack) |pack| root = arena.allocator().dupe(u8, pack.root) catch return null;
                     inline for (.{ "font", "mono_font", "start_button_icon" }) |field| @field(t, field) = arena.allocator().dupe(u8, @field(t, field)) catch return null;
@@ -201,6 +204,7 @@ pub const Settings = struct {
         update.single_click_open = single_click_open;
         update.audio_player = audio_player;
         update.folders_first = folders_first;
+        update.auto_folder_sizes = auto_folder_sizes;
         update.terminal_opacity = terminal_opacity;
         return update;
     }
@@ -259,6 +263,7 @@ test "Files follows config edits, theme overrides and file removal" {
     try std.testing.expectEqualStrings("Noto Sans Mono", update0.value.mono_font);
     try std.testing.expect(!update0.region.clock_24h);
     try std.testing.expect(update0.single_click_open);
+    try std.testing.expect(!update0.auto_folder_sizes);
     settings.last_second = -1;
     try std.testing.expect(settings.poll(a, io) == null);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = &theme_path, .data = "[theme]\nscrollbar_width = 24\nfont = \"Liberation Sans\"\n" });
@@ -274,7 +279,7 @@ test "Files follows config edits, theme overrides and file removal" {
     defer update2.deinit();
     try std.testing.expectEqual(@as(f32, 12), update2.value.scrollbar_width);
     try std.testing.expectEqualStrings("Noto Sans", update2.value.font);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = &config_path, .data = "[compositor]\nfiles_single_click_open = false\n[theme]\nscrollbar_width = 4\n[region]\nclock_24h = true\ntimezone = \"Pacific/Auckland\"\nlanguage = \"C.utf8\"\nformats = \"en_NZ.utf8\"\n" });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = &config_path, .data = "[compositor]\nfiles_single_click_open = false\nfiles_auto_folder_sizes = true\n[theme]\nscrollbar_width = 4\n[region]\nclock_24h = true\ntimezone = \"Pacific/Auckland\"\nlanguage = \"C.utf8\"\nformats = \"en_NZ.utf8\"\n" });
     settings.last_second = -1;
     const update3 = settings.poll(a, io).?;
     defer update3.deinit();
@@ -282,11 +287,13 @@ test "Files follows config edits, theme overrides and file removal" {
     try std.testing.expectEqualStrings((theme.Theme{}).font, update3.value.font);
     try std.testing.expect(update3.region.clock_24h);
     try std.testing.expect(!update3.single_click_open);
+    try std.testing.expect(update3.auto_folder_sizes);
     _ = c.unlink(&config_path);
     settings.last_second = -1;
     const update4 = settings.poll(a, io).?;
     defer update4.deinit();
     try std.testing.expect(update4.single_click_open);
+    try std.testing.expect(!update4.auto_folder_sizes);
     // The config's preference travels with the worker update, independently
     // of theme overrides; verify both clock formats in local time.
     var tm: c.struct_tm = std.mem.zeroes(c.struct_tm);
@@ -376,6 +383,10 @@ pub fn audioPlayer() bool {
 
 pub fn foldersFirst() bool {
     return if (applied_theme) |t| t.folders_first else true;
+}
+
+pub fn autoFolderSizes() bool {
+    return if (applied_theme) |t| t.auto_folder_sizes else false;
 }
 
 pub fn singleClickOpen() bool {

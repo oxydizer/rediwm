@@ -44,6 +44,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
                 .trash_properties => dlg.trash_properties.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 .open_with => dlg.applications.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 .trash_confirm => dlg.deletion.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
+                .git_commit => dlg.git_commit.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 else => false,
             };
             if (consumed) return;
@@ -182,6 +183,10 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
     }
     if (dlg.kind == .trash_confirm) {
         self.deleteAction(dlg.deletion.geometry(self.w, self.h).hit(x, y));
+        return;
+    }
+    if (dlg.kind == .git_commit) {
+        @import("app_git.zig").commitDialogClick(self, x, y);
         return;
     }
     if (self.renameCard()) |card| {

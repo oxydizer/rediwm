@@ -17,10 +17,14 @@ pub fn module(b: *std.Build) *std.Build.Module {
     scanner.generate("zwp_text_input_manager_v1", 1);
     scanner.addSystemProtocol("unstable/text-input/text-input-unstable-v3.xml");
     scanner.generate("zwp_text_input_manager_v3", 1);
+    scanner.addSystemProtocol("unstable/primary-selection/primary-selection-unstable-v1.xml");
+    scanner.generate("zwp_primary_selection_device_manager_v1", 1);
     scanner.addSystemProtocol("staging/xdg-activation/xdg-activation-v1.xml");
+    scanner.addSystemProtocol("staging/xdg-system-bell/xdg-system-bell-v1.xml");
     scanner.addSystemProtocol("staging/security-context/security-context-v1.xml");
     scanner.generate("wp_security_context_manager_v1", 1);
     scanner.generate("xdg_activation_v1", 1);
+    scanner.generate("xdg_system_bell_v1", 1);
     scanner.addCustomProtocol(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     scanner.generate("zwlr_layer_shell_v1", 5);
     scanner.addSystemProtocol("stable/tablet/tablet-v2.xml");
@@ -69,7 +73,7 @@ pub fn module(b: *std.Build) *std.Build.Module {
     scanner.generate("wp_color_manager_v1", 2);
     scanner.generate("zxdg_decoration_manager_v1", 1);
     scanner.generate("org_kde_kwin_server_decoration_manager", 1);
-    scanner.generate("rediwm_titlebar_tabs_manager_v1", 2);
+    scanner.generate("rediwm_titlebar_tabs_manager_v1", 4);
     scanner.generate("zwp_virtual_keyboard_manager_v1", 1);
     scanner.generate("zwp_pointer_gestures_v1", 3);
     scanner.generate("zxdg_output_manager_v1", 3);
@@ -99,14 +103,16 @@ pub fn addCaptureSdr(b: *std.Build, target: *std.Build.Module) void {
     target.addCSourceFile(.{ .file = b.path("src/capture_sdr.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }
 
-/// C bindings for the surface state and glass adapter in background_effect.c.
-pub fn addBackgroundEffect(b: *std.Build, target: *std.Build.Module) void {
+/// An XML file of the installed wayland-protocols, e.g. "staging/fifo/fifo-v1.xml".
+pub fn systemProtocol(b: *std.Build, path: []const u8) std.Build.LazyPath {
     const pkg_config = b.graph.environ_map.get("PKG_CONFIG") orelse "pkg-config";
     const dir = b.run(&.{ pkg_config, "--variable=pkgdatadir", "wayland-protocols" });
-    const xml: std.Build.LazyPath = .{ .cwd_relative = b.pathJoin(&.{
-        std.mem.trim(u8, dir, &std.ascii.whitespace),
-        "staging/ext-background-effect/ext-background-effect-v1.xml",
-    }) };
+    return .{ .cwd_relative = b.pathJoin(&.{ std.mem.trim(u8, dir, &std.ascii.whitespace), path }) };
+}
+
+/// C bindings for the surface state and glass adapter in background_effect.c.
+pub fn addBackgroundEffect(b: *std.Build, target: *std.Build.Module) void {
+    const xml = systemProtocol(b, "staging/ext-background-effect/ext-background-effect-v1.xml");
     const header = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
     header.addFileArg(xml);
     target.addIncludePath(header.addOutputFileArg("ext-background-effect-v1-protocol.h").dirname());

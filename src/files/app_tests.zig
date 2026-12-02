@@ -674,6 +674,7 @@ test {
 
 test {
     _ = @import("app_views_tests.zig");
+    _ = @import("app_git_tests.zig");
 }
 
 test {
@@ -687,4 +688,28 @@ test {
 test {
     _ = @import("app_archives_tests.zig");
     _ = @import("app_torrent_browse_tests.zig");
+}
+
+test "Enter on a text file opens the bundled editor, like audio and the player" {
+    var app = try testApp();
+    defer app.deinit();
+    const associations = @import("associations.zig");
+    // A default the user chose for text wins; there is nothing to check then.
+    if (associations.hasExplicitDefault("/tmp/notes.txt", "rediwm-editor.desktop")) return error.SkipZigTest;
+    try std.testing.expect(app.openFile("/tmp/notes.txt"));
+    try std.testing.expectEqualStrings("/tmp/notes.txt", app.editor_path.?);
+    // One at a time: the window launches it when it has an activation token.
+    try std.testing.expect(!app.openFile("/tmp/other.md"));
+}
+
+test "View changes hands the editor the file and its committed version" {
+    var app = try testApp();
+    defer app.deinit();
+    const opening = @import("app_opening.zig");
+    try std.testing.expect(opening.openInEditorComparing(&app, "/repo/a.txt", "/run/user/1/rediwm-files-compare-x", "main (abc1234)"));
+    try std.testing.expectEqualStrings("/repo/a.txt", app.editor_path.?);
+    try std.testing.expectEqualStrings("/run/user/1/rediwm-files-compare-x", app.editor_compare.?.file);
+    try std.testing.expectEqualStrings("main (abc1234)", app.editor_compare.?.label);
+    // One launch at a time: the caller keeps (and removes) the second file.
+    try std.testing.expect(!opening.openInEditorComparing(&app, "/repo/b.txt", "/run/user/1/rediwm-files-compare-y", "main"));
 }

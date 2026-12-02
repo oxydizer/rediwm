@@ -140,6 +140,9 @@ pub const App = struct {
     // Read end for a preview's user-authorized return-focus token.
     preview_return_fd: ?c_int = null,
     editor_path: ?[:0]u8 = null,
+    /// With `editor_path`: the old version the editor compares it with (a
+    /// private file it removes once read) and its label. Owned.
+    editor_compare: ?struct { file: [:0]u8, label: [:0]u8 } = null,
 
     // Window dimensions
     w: i32 = 960,
@@ -216,6 +219,9 @@ pub const App = struct {
     // In the flat list of changed files: show each path from the folder.
     full_paths: bool = true,
     snapshot: ?*worker_mod.Snapshot = null,
+    /// The Git side of `snapshot`, published apart (`worker_git.zig`) and
+    /// merged by name in `rebuildView`. Kept across rescans of one folder.
+    git_result: ?*worker_mod.GitResult = null,
     /// Root of the virtual transfer-directory subtree currently being browsed.
     /// Null means the listing is backed by a real filesystem snapshot.
     transfer_browse_root: ?[]u8 = null,
@@ -272,6 +278,8 @@ pub const App = struct {
     /// The folder-size service to use instead of the process's (tests).
     size_service: ?*@import("sizetree.zig").Service = null,
     size_owner: ?@import("sizetree.zig").Owner = null,
+    auto_folder_sizes: bool = false,
+    auto_sizes_save_pending: bool = false,
     size_viewport: ?app_folder_size.Viewport = null,
     /// The service's generation when the sizes were last damaged.
     size_generation: u64 = 0,
@@ -280,15 +288,13 @@ pub const App = struct {
     /// there, off the UI thread. Null in tests that build an App alone.
     reaper: ?*reaper_mod.Reaper = null,
 
-    // Image thumbnails, made on worker threads (see thumbs.zig). The service
-    // is created when a folder first shows an image.
-    thumbs: ?*thumbs_mod.Service = null,
-    thumbs_enabled: bool = true,
+    // Shared thumbnail service and this window's current demand.
+    thumbs: ?*thumbs_mod.Shared = null,
+    thumb_viewport: thumbs_mod.Viewport = .{},
     /// Bumped whenever `items` is rebuilt, so the visible files are re-asked.
     view_revision: u64 = 0,
     thumb_request: ThumbRequest = .{},
-    thumb_wants: std.ArrayList(thumbs_mod.Want) = .empty,
-    thumb_arrived: std.ArrayList(u64) = .empty,
+    thumb_wants: std.ArrayList(thumbs_mod.File) = .empty,
 
     // Selection & scroll
     selection_anchor: ?usize = null,
@@ -439,9 +445,9 @@ pub const App = struct {
             .history = hist,
             .home_dir = home_dir,
             .items_arena = std.heap.ArenaAllocator.init(allocator),
-            .thumbs_enabled = !thumb_decode.disabled(environ),
             .single_click_open = @import("app_kit").settings.singleClickOpen(),
             .audio_player = @import("app_kit").settings.audioPlayer(),
+            .auto_folder_sizes = @import("app_kit").settings.autoFolderSizes(),
         };
 
         self.theme_cfg.override_root = @import("app_kit").settings.iconRoot();
@@ -510,14 +516,18 @@ pub const App = struct {
         self.pins.deinit(self.allocator);
         if (self.preview_return_fd) |fd| _ = c.close(fd);
         if (self.editor_path) |path| self.allocator.free(path);
+        if (self.editor_compare) |cmp| {
+            _ = c.unlink(cmp.file);
+            self.allocator.free(cmp.file);
+            self.allocator.free(cmp.label);
+        }
         if (self.size_owner) |*owner| owner.deinit();
         if (self.dirsize_pool) |p| reaper_mod.retire(self.reaper, p, dirsize.Pool.deinit);
-        if (self.thumbs) |t| reaper_mod.retire(self.reaper, t, thumbs_mod.Service.deinit);
+        if (self.thumbs) |shared| if (shared.service) |service| service.removeView(&self.thumb_viewport);
         if (self.devices) |monitor| monitor.stop();
         self.device_list.deinit();
         if (self.device_op) |op| self.allocator.free(op.id);
         self.thumb_wants.deinit(self.allocator);
-        self.thumb_arrived.deinit(self.allocator);
         self.clipboard_paths.deinit(self.allocator);
         if (self.paste_folder_requested) |path| self.allocator.free(path);
         self.closeDialog();
@@ -525,12 +535,13 @@ pub const App = struct {
         if (self.status_notice) |sn| self.allocator.free(sn);
 
         if (self.snapshot) |snap| snap.destroy();
+        if (self.git_result) |g| g.destroy();
         self.preedit.deinit(self.allocator);
         self.search.deinit(self.allocator);
         self.clipboard_text.deinit(self.allocator);
         self.deinitTabs();
         self.history.deinit();
-        self.items.deinit(self.allocator);
+        self.items.deinit(self.listingAllocator());
         self.items_arena.deinit();
         self.location.deinit(self.allocator);
     }
@@ -623,6 +634,7 @@ pub const App = struct {
     pub const toolbarButtonProximity = app_hover.toolbarButtonProximity;
     pub const damageToolbarProximity = app_hover.damageToolbarProximity;
     pub const damageSidebarProximity = app_hover.damageSidebarProximity;
+    pub const damageItemProximity = app_hover.damageItemProximity;
     pub const stepHover = app_hover.stepHover;
     pub const damageHighlight = app_hover.damageHighlight;
     pub const unionRect = app_hover.unionRect;
@@ -725,6 +737,7 @@ pub const App = struct {
     pub const up = app_listing.up;
     pub const home = app_listing.home;
     pub const applyHistoryNav = app_listing.applyHistoryNav;
+    pub const listingAllocator = app_listing.listingAllocator;
     pub const isStaleSnapshot = app_listing.isStaleSnapshot;
     pub const sync = app_listing.sync;
     pub const setGitView = app_listing.setGitView;
@@ -754,7 +767,6 @@ pub const App = struct {
     pub const openWithAction = app_dialogs.openWithAction;
     pub const openNewFolderDialog = app_dialogs.openNewFolderDialog;
     pub const openNewBranchDialog = app_dialogs.openNewBranchDialog;
-    pub const switchBranch = app_dialogs.switchBranch;
     pub const openNewFileDialog = app_dialogs.openNewFileDialog;
     pub const openRenameDialog = app_dialogs.openRenameDialog;
     pub const openBookmarkRename = app_dialogs.openBookmarkRename;
@@ -853,6 +865,7 @@ pub const App = struct {
     pub const itemAt = app_layout.itemAt;
     pub const foundRepository = app_layout.foundRepository;
     pub const repository = app_layout.repository;
+    pub const awaitingGitView = app_layout.awaitingGitView;
     pub const inRepository = app_layout.inRepository;
     pub const gitState = app_layout.gitState;
     pub const changedOnly = app_layout.changedOnly;
@@ -894,7 +907,8 @@ pub const App = struct {
     pub const syncVisibleFolderSizes = app_folder_size.syncVisibleFolderSizes;
     pub const syncFolderSizes = app_folder_size.syncFolderSizes;
     pub const startPropertiesSizes = app_folder_size.startPropertiesSizes;
-    pub const sizeService = app_folder_size.sizeService;
+    pub const setAutoFolderSizes = app_folder_size.setAutoFolderSizes;
+    pub const toggleAutoFolderSizes = app_folder_size.toggleAutoFolderSizes;
     pub const folderSizeInfo = app_folder_size.folderSizeInfo;
     pub const folderSizeClickable = app_folder_size.folderSizeClickable;
     pub const revalidateFolderSizes = app_folder_size.revalidateFolderSizes;
@@ -1230,11 +1244,8 @@ pub const App = struct {
     pub const renderFilenameTip = app_items.renderFilenameTip;
     pub const itemIconRect = app_items.itemIconRect;
     pub const thumbnailable = app_items.thumbnailable;
-    pub const thumbService = app_items.thumbService;
-    pub const thumbWakeFd = app_items.thumbWakeFd;
-    pub const collectThumbRow = app_items.collectThumbRow;
     pub const stepThumbs = app_items.stepThumbs;
-    pub const drainThumbs = app_items.drainThumbs;
+    pub const damageThumbs = app_items.damageThumbs;
     pub const drawThumb = app_items.drawThumb;
     pub const itemIcon = app_items.itemIcon;
     pub const drawItemIcon = app_items.drawItemIcon;

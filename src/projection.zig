@@ -135,6 +135,12 @@ pub const setTreeInert = rediwm_projection_set_tree_inert;
 extern fn rediwm_projection_set_tree_pane(target: *node.Node, pane: @import("world/panorama.zig").Pane) bool;
 pub const setTreePane = rediwm_projection_set_tree_pane;
 
+extern fn rediwm_projection_set_tree_card(target: *node.Node, card: c_int) bool;
+/// Draw this subtree as cover-flow card `card` (the switcher's cover-flow
+/// style), or as the shade behind the cards when it is negative. Card subtrees
+/// show only on outputs whose cover flow has that card.
+pub const setTreeCard = rediwm_projection_set_tree_card;
+
 extern fn rediwm_projection_set_tree_output(target: *node.Node, output: ?*@import("scene_outputs.zig").SceneOutput) bool;
 /// Confine this group's pixels, damage, input and surface feedback to its
 /// workspace output. Canvas groups have no restriction.

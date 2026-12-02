@@ -16,6 +16,7 @@ const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
 const worker_mod = @import("worker.zig");
 const transfer = @import("transfer.zig");
+const thumbs_mod = @import("thumbs.zig");
 const clipboard_mod = @import("clipboard.zig");
 const theme = @import("../icon_theme.zig");
 const Allocator = std.mem.Allocator;
@@ -220,6 +221,7 @@ pub const Setup = struct {
     search_scope: *@import("search_scope.zig").Store,
     /// Process-owned recursive-search workers shared by every window.
     search_engine: *search_engine_mod.Engine,
+    thumbs: *thumbs_mod.Shared,
 };
 
 /// What one window opens with. Only the first window has more than a folder.
@@ -359,6 +361,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     const display = try wl.Display.connect(null);
     defer display.disconnect();
 
+    var thumbs: thumbs_mod.Shared = .{ .enabled = !@import("thumb_decode.zig").disabled(init.minimal.environ) };
     const setup: Setup = .{
         .io = init.io,
         .environ = init.minimal.environ,
@@ -368,6 +371,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         .folder_views = &views,
         .search_scope = &search_scope,
         .search_engine = &search_engine,
+        .thumbs = &thumbs,
     };
 
     const windows = &open_windows;
@@ -375,6 +379,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         for (windows.items) |window| window.destroy();
         windows.deinit(a);
         @import("app_folder_size.zig").retireSharedService(&reaper);
+        if (thumbs.service) |shared| @import("reaper.zig").retire(&reaper, shared, thumbs_mod.Service.deinit);
     }
 
     // Downloads as jobs, for every window and the shell's panel; a chooser
@@ -415,6 +420,8 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
             if (window.finished()) ended = true;
             index += 1;
         }
+        if (thumbs.service) |shared| damageThumbnails(windows.items, shared.refresh());
+        for (windows.items) |window| if (!window.finished()) try window.render();
         if (downloads) {
             // A window that reached the helper means it runs: follow it too.
             if (!torrent_bridge.connected()) if (runtime) |dir| for (windows.items) |window| {
@@ -492,65 +499,15 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         }
         if (opened) continue;
 
-        while (!display.prepareRead()) {
-            if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
-        }
-
-        const flushed = display.flush();
-        if (flushed != .SUCCESS and flushed != .AGAIN) {
-            display.cancelRead();
-            return error.DisplayFailed;
-        }
-
-        // The final slots are the I/O service, endpoint, transfer helper and search wakes, shared by every
-        // window, the endpoint's open wake and the transfer helper.
-        var fds: [1 + max_windows * Client.poll_slots + 4]c.struct_pollfd = undefined;
-        fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
-        var timeout: c_int = -1;
-        for (windows.items, 0..) |window, i| {
-            window.pollFill(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
-            const wait = window.pollTimeout();
-            if (wait >= 0) timeout = if (timeout < 0) wait else @min(timeout, wait);
-        }
-
-        const service_slot = 1 + windows.items.len * Client.poll_slots;
-        fds[service_slot] = .{ .fd = service.updateWakeFd(), .events = c.POLLIN, .revents = 0 };
-        // Launches handed over by the endpoint; drained by `openRequested`.
-        const endpoint_fd: c_int = if (endpoint) |e| (if (e.serving()) e.openWakeFd() else -1) else -1;
-        fds[service_slot + 1] = .{ .fd = endpoint_fd, .events = c.POLLIN, .revents = 0 };
-        // The transfer helper's snapshots, for the torrent bridge.
-        fds[service_slot + 2] = .{ .fd = if (downloads) torrent_bridge.fd() else -1, .events = c.POLLIN, .revents = 0 };
-        const search_slot = service_slot + 3;
-        fds[search_slot] = .{ .fd = search_engine.wakeFd(), .events = c.POLLIN, .revents = 0 };
-        const result = c.poll(&fds, @intCast(service_slot + 4), timeout);
-        if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
-            if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
-        } else {
-            display.cancelRead();
-        }
-
-        if ((fds[0].revents & (c.POLLERR | c.POLLHUP)) != 0) return error.DisplayFailed;
-        for (windows.items, 0..) |window, i| window.pollDrain(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
-        if (fds[service_slot].revents & c.POLLIN != 0) {
-            _ = service.drainUpdateWake();
-            for (windows.items) |window| window.app.serviceUpdated();
-        }
-        if (fds[search_slot].revents & c.POLLIN != 0) {
-            _ = search_engine.drainWake();
-            _ = search_engine.drainResults(
-                search_engine_mod.max_results_per_drain,
-                @ptrCast(windows),
-                dispatchSearchResult,
-            );
-            for (windows.items) |window| {
-                if (window.app.recursive_search_active and
-                    search_engine.sessionIsIdle(window.app.search_session_id))
-                    window.app.finishRecursiveSearch();
-            }
-        }
-        if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
-        // After dispatch: a release read by this poll ends the repeat first.
-        for (windows.items) |window| window.repeatDue();
+        try pollWindows(
+            display,
+            windows,
+            &service,
+            endpoint,
+            if (downloads) torrent_bridge.fd() else -1,
+            thumbs.service,
+            &search_engine,
+        );
     }
 
     if (chooser != null) {
@@ -576,6 +533,87 @@ fn dispatchSearchResult(raw: ?*anyopaque, result: @import("search_worker.zig").R
     }
     var discarded = result;
     discarded.deinit();
+}
+
+fn pollWindows(
+    display: *wl.Display,
+    windows: *std.ArrayList(*Client),
+    service: *io_service_mod.Service,
+    endpoint: ?*io_endpoint.Endpoint,
+    torrent_fd: c_int,
+    thumbs: ?*thumbs_mod.Service,
+    search_engine: *search_engine_mod.Engine,
+) !void {
+    while (!display.prepareRead()) {
+        if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
+    }
+
+    const flushed = display.flush();
+    if (flushed != .SUCCESS and flushed != .AGAIN) {
+        display.cancelRead();
+        return error.DisplayFailed;
+    }
+
+    // Five process-wide wakes: service, endpoint, transfer, search and thumbnails.
+    var fds: [1 + max_windows * Client.poll_slots + 5]c.struct_pollfd = undefined;
+    fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
+    var timeout: c_int = -1;
+    for (windows.items, 0..) |window, i| {
+        window.pollFill(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
+        const wait = window.pollTimeout();
+        if (wait >= 0) timeout = if (timeout < 0) wait else @min(timeout, wait);
+    }
+
+    const service_slot = 1 + windows.items.len * Client.poll_slots;
+    fds[service_slot] = .{ .fd = service.updateWakeFd(), .events = c.POLLIN, .revents = 0 };
+    // Launches handed over by the endpoint; drained by `openRequested`.
+    const endpoint_fd: c_int = if (endpoint) |e| (if (e.serving()) e.openWakeFd() else -1) else -1;
+    fds[service_slot + 1] = .{ .fd = endpoint_fd, .events = c.POLLIN, .revents = 0 };
+    // The transfer helper's snapshots, for the torrent bridge.
+    fds[service_slot + 2] = .{ .fd = torrent_fd, .events = c.POLLIN, .revents = 0 };
+    const search_slot = service_slot + 3;
+    fds[search_slot] = .{ .fd = search_engine.wakeFd(), .events = c.POLLIN, .revents = 0 };
+    const thumbs_slot = service_slot + 4;
+    fds[thumbs_slot] = .{ .fd = if (thumbs) |shared| shared.wakeFd() else -1, .events = c.POLLIN, .revents = 0 };
+    const result = c.poll(&fds, @intCast(service_slot + 5), timeout);
+    if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
+        if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
+    } else {
+        display.cancelRead();
+    }
+
+    if ((fds[0].revents & (c.POLLERR | c.POLLHUP)) != 0) return error.DisplayFailed;
+    for (windows.items, 0..) |window, i| window.pollDrain(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
+    if (fds[service_slot].revents & c.POLLIN != 0) {
+        _ = service.drainUpdateWake();
+        for (windows.items) |window| window.app.serviceUpdated();
+    }
+    if (fds[search_slot].revents & c.POLLIN != 0) {
+        _ = search_engine.drainWake();
+        _ = search_engine.drainResults(
+            search_engine_mod.max_results_per_drain,
+            @ptrCast(windows),
+            dispatchSearchResult,
+        );
+        for (windows.items) |window| {
+            if (window.app.recursive_search_active and
+                search_engine.sessionIsIdle(window.app.search_session_id))
+            {
+                window.app.finishRecursiveSearch();
+            }
+        }
+    }
+    if (fds[thumbs_slot].revents & c.POLLIN != 0) {
+        if (thumbs) |shared| damageThumbnails(windows.items, shared.drain());
+    }
+    if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
+    // After dispatch: a release read by this poll ends the repeat first.
+    for (windows.items) |window| window.repeatDue();
+}
+
+fn damageThumbnails(windows: []const *Client, changes: []const u64) void {
+    if (changes.len == 0) return;
+    for (windows) |window| window.app.damageThumbs(changes);
 }
 
 /// The open window that submitted `job`, if the job is still live.

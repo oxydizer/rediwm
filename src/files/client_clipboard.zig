@@ -141,6 +141,42 @@ pub fn receiveClipboard(self: *Client) void {
     }
 }
 
+/// Called from the triggering pointer event while its seat serial is current.
+pub fn syncPrimary(self: *Client) void {
+    const terminal = &self.app.terminal;
+    if (terminal.primary_copy_requested) {
+        terminal.primary_copy_requested = false;
+        const session = terminal.session orelse return;
+        const selection = terminal.selection orelse return;
+        const bytes = @import("terminal/paint.zig").selectionText(a, session, selection) catch return;
+        defer a.free(bytes);
+        if (bytes.len > 0) {
+            self.primary.publish(bytes, self.input_serial) catch {};
+        } else self.primary.clear(self.input_serial);
+    }
+    if (terminal.primary_paste_requested) {
+        terminal.primary_paste_requested = false;
+        self.primary_paste_revision = self.app.edit_revision;
+        if (self.primary.paste() catch null) |own| pastePrimary(self, own);
+    }
+}
+
+pub fn drainPrimary(self: *Client) void {
+    if (self.primary.dispatch()) |value| {
+        var received = value;
+        defer received.deinit();
+        pastePrimary(self, received.bytes.items);
+    }
+}
+
+fn pastePrimary(self: *Client, bytes: []const u8) void {
+    const revision = self.primary_paste_revision;
+    self.primary_paste_revision = null;
+    if (self.focused and revision == self.app.edit_revision and self.app.focus == .terminal and
+        self.app.terminal.visible and self.app.dialog == null and self.app.menu == null)
+        self.app.pasteText(bytes);
+}
+
 pub fn handleClipboard(self: *Client) !void {
     if (self.app.clipboard_revision != self.clipboard_revision) {
         try self.publishClipboard();

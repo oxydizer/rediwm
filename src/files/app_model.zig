@@ -72,6 +72,12 @@ pub const FileAction = enum {
     remove_from_history,
     size,
     properties,
+    /// Git View: commit the selected files (`app_git.zig`).
+    commit_selected,
+    /// Git View: the folder holding a changed file listed from deeper down.
+    open_containing_folder,
+    /// Git View: the file beside its committed version, in the editor.
+    view_changes,
     pub fn label(self: FileAction) []const u8 {
         return switch (self) {
             .open => tr("Open"),
@@ -92,6 +98,9 @@ pub const FileAction = enum {
             .remove_from_history => tr("Remove from History"),
             .size => tr("Calculate size"),
             .properties => tr("Properties"),
+            .commit_selected => tr("Commit selected files…"),
+            .open_containing_folder => tr("Open containing folder"),
+            .view_changes => tr("View changes"),
         };
     }
     pub fn icon(self: FileAction) IconId {
@@ -108,6 +117,9 @@ pub const FileAction = enum {
             .trash, .delete_permanently, .remove_from_history => .trash,
             .restore => .undo,
             .size, .properties => .view_list,
+            .commit_selected => .git_branch,
+            .open_containing_folder => .folder,
+            .view_changes => .edit,
         };
     }
 };
@@ -186,7 +198,7 @@ pub const ToolbarHover = struct {
             const values = [4]f32{ @floatCast(r.x), @floatCast(r.y), @floatCast(r.w), @floatCast(r.h) };
             for (&self.geometry, values) |*a, value| {
                 if (self.alpha.value(now) <= 0.01) a.cancel(value) else if (a.to != value)
-                    a.retargetTo(now, value, anim.curveFor(.titlebar_chip));
+                    a.retargetTo(now, value, anim.curveFor(.hover_glide));
             }
         }
         const opacity: f32 = if (target != null) 1 else 0;
@@ -258,6 +270,7 @@ pub const ThumbRequest = struct {
     row0: i32 = 0,
     row1: i32 = 0,
     cols: i32 = 0,
+    size: @import("thumbs.zig").RasterSize = .compact,
 };
 
 pub const Focus = enum {
@@ -289,6 +302,10 @@ pub const DialogKind = enum {
     open_with,
     properties,
     trash_properties,
+    /// Switching branches would carry changed files along: ask first.
+    git_switch,
+    /// "Commit changes" (`git_commit_dialog.zig`).
+    git_commit,
 };
 
 pub const Dialog = struct {
@@ -312,6 +329,9 @@ pub const Dialog = struct {
     applications: ?open_with.State = null,
     properties: ?properties.State = null,
     trash_properties: ?trash_properties.State = null,
+    git_commit: ?@import("git_commit_dialog.zig").State = null,
+    /// `git_switch`: the files that would come along.
+    git_changed: usize = 0,
 };
 
 pub const RenameCard = struct { panel: header.Rect, field: header.Rect, confirm: header.Rect, cancel: header.Rect };

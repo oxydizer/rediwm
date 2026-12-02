@@ -31,6 +31,12 @@ and only that much is damaged). Without `frameDamage` every frame repaints
 and damages the whole window. An `animating: bool` field, set while an
 animation needs another frame, steps it on the compositor's frame callbacks
 instead of a timer. The title is resent whenever `getTitle` changes.
+Input methods (Fcitx5, IBus) work through text-input-v3 when the App says
+where composition goes (`composition`, returning a `window.Composition`
+with a target and the caret, or null) and takes what they produce
+(`commitComposition` for committed text, `setPreedit` for the text shown
+at the caret until then). The host enables, disables and resets the input
+for focus and target changes; it advertises no surrounding text.
 RediTerm (`src/rediterm/app.zig`) uses all of them.
 
 ## Setting up the package

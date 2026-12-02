@@ -737,3 +737,48 @@ test "Recent sidebar clear action is available outside Recent" {
     );
     try std.testing.expect(app.menuSeparatorBefore(2));
 }
+
+test "sidebar rows sit where files_controls.py clicks them" {
+    // tests/files_controls.py drives Files by pixel at the default 960 px
+    // width and scale 1. When this fails, the layout moved: update the
+    // numbers there (place_y, GIT_HEADER, git_row_y, GRID_X, LIST_X) too.
+    var app = try app_tests.testApp();
+    defer app.deinit();
+    app.w = 960;
+    app.h = 540;
+    const place_y = struct {
+        fn at(row: usize) f64 {
+            return @floatFromInt(121 + 32 * row + @as(usize, if (row >= 3) 8 else 0) + 16);
+        }
+    }.at;
+    for ([_]usize{ 0, 1, 2, 4 }) |row| try std.testing.expectEqual(@as(?usize, row), app.placeAt(70, place_y(row)));
+
+    // Documents removed, as the script does before its Git section.
+    app.unpinned_places = 0b10;
+    try std.testing.expectEqual(@as(?usize, 5), app.placeAt(70, place_y(4)));
+    const sets = [_][]const []const u8{ &.{ "main", "upstream" }, &.{ "feature", "linked", "main", "upstream" }, &.{ "feature", "linked", "main", "topic", "upstream" } };
+    for (sets) |branches| {
+        var snap: @import("worker.zig").Snapshot = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .items = &.{} };
+        app.snapshot = &snap;
+        defer app.snapshot = null;
+        var git_result: @import("worker.zig").GitResult = .{ .arena = undefined, .request_id = 1, .dir = "/repo", .state = .repository, .repository = .{ .root = "/repo", .directory = "/repo", .branch = branches[0], .branches = branches } };
+        app.git_result = &git_result;
+        defer app.git_result = null;
+        app.sidebar_expanded[@backingInt(app_model.SidebarSection.git)] = false;
+        app.sidebar_scroll = 0;
+        try std.testing.expectEqual(@as(?app_model.SidebarSection, .git), app.sidebarHeaderAt(70, 450));
+        app.sidebar_expanded[@backingInt(app_model.SidebarSection.git)] = true;
+        app.sidebar_scroll = 1 << 20;
+        app.clampSidebarScroll();
+        const rows = app.gitRowCount();
+        for (0..rows) |row| {
+            const y: f64 = @floatFromInt(512 - 32 * (rows - 1 - row));
+            try std.testing.expectEqual(@as(?usize, row), app.gitRowAt(75, y));
+        }
+    }
+
+    const header = @import("header.zig");
+    try std.testing.expect(header.rect(960, .grid).contains(if (header.split_details) 686 else 704, 62));
+    try std.testing.expect(header.rect(960, .list).contains(if (header.split_details) 714 else 734, 62));
+    try std.testing.expect(!header.chevronHit(960, if (header.split_details) 714 else 734, 62));
+}

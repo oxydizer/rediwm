@@ -246,6 +246,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
             .trash_properties => dlg.trash_properties.?.motion(self.w, self.h, x, y),
             .open_with => dlg.applications.?.motion(self.w, self.h, x, y),
             .trash_confirm => dlg.deletion.motion(self.w, self.h, x, y),
+            .git_commit => dlg.git_commit.?.motion(self.w, self.h, x, y),
             else => false,
         };
         if (moved) self.invalidate();
@@ -288,6 +289,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.updateItemSurface();
     self.damageToolbarProximity(old_x, old_y, x, y);
     self.damageSidebarProximity(old_x, old_y, x, y);
+    self.damageItemProximity(old_x, old_y, x, y);
     if (self.selection_band != null) self.updateSelectionBand();
     if (self.text_dragging) {
         self.placeCaret(x, true);
@@ -345,7 +347,6 @@ pub fn cancelDrag(self: *App) void {
     self.audio_bar.drag.end();
     self.terminalCancelPointer();
     self.terminal.resize = null;
-    self.terminal.selecting = false;
     self.terminal.scroll_drag.end();
     if (self.dialog) |*dlg| {
         dlg.deletion.placement.grab = null;

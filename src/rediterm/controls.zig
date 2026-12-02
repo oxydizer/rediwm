@@ -1,14 +1,10 @@
 //! RediTerm's tabs on the shared strips (the titlebar's, or `ui.tab_strip` in
-//! the window when the compositor cannot show them) and its New tab menu.
-const std = @import("std");
+//! the window when the compositor cannot show them).
 const c = @import("c_gfx");
 const ui = @import("ui");
 const App = @import("app.zig").App;
 const sessions = @import("sessions.zig");
-const tr = @import("i18n").tr;
-const shell = ui.cairo;
-const menu = ui.context_menu;
-const Rect = menu.Rect;
+const menus = @import("menus.zig");
 
 fn selectedId(self: *const App) u32 {
     return if (self.selected < self.tabs.items.len) self.tabs.items[self.selected].id else 0;
@@ -16,22 +12,24 @@ fn selectedId(self: *const App) u32 {
 
 /// The tabs as both strips list them: the titlebar's and the window's own.
 fn tabList(self: *const App, storage: *[sessions.max_tabs]ui.client_tabs.Tab) []const ui.client_tabs.Tab {
-    for (self.tabs.items, 0..) |*tab, i| storage[i] = .{ .id = tab.id, .title = tab.name() };
+    for (self.tabs.items, 0..) |*tab, i| storage[i] = .{ .id = tab.id, .title = tab.name(), .progress = tab.progress };
     return storage[0..self.tabs.items.len];
 }
 
 pub fn titlebarTabHandler(self: *App) ui.client_tabs.Handler {
+    // Ctrl+Tab is reserved from the compositor's switcher only while there are
+    // tabs to cycle (publishTitlebarTabs).
     return ui.client_tabs.handlerFor(self, TitlebarTabs);
 }
 
 const TitlebarTabs = struct {
     pub fn select(self: *App, id: u32) void {
-        dismissMenu(self);
+        menus.dismiss(self);
         self.selectTab(id);
     }
 
     pub fn close(self: *App, id: u32) void {
-        dismissMenu(self);
+        menus.dismiss(self);
         self.closeTab(id);
     }
 
@@ -44,11 +42,12 @@ const TitlebarTabs = struct {
     }
 
     pub fn leading(self: *App, x: f64) void {
-        toggleMenu(self, x);
+        menus.toggleTitlebar(self, x);
     }
 };
 
 pub fn publishTitlebarTabs(self: *App, tabs: *ui.client_tabs) void {
+    tabs.reserveCycleShortcut(self.tabs.items.len >= 2);
     if (!self.strip_in_titlebar or selectedId(self) == 0) return tabs.publish(&.{}, 0, false);
     var storage: [sessions.max_tabs]ui.client_tabs.Tab = undefined;
     tabs.publish(tabList(self, &storage), selectedId(self), true);
@@ -58,62 +57,20 @@ pub fn inset(self: *const App) f64 {
     return if (self.strip_in_titlebar) 0 else ui.tab_strip.height();
 }
 
+pub fn hasSpinner(self: *App) bool {
+    if (self.strip_in_titlebar) return false;
+    for (self.tabs.items) |tab| {
+        if (tab.progress.state != .indeterminate) continue;
+        var storage: [sessions.max_tabs]ui.client_tabs.Tab = undefined;
+        return self.strip.hasSpinner(@floatFromInt(self.w), tabList(self, &storage), selectedId(self));
+    }
+    return false;
+}
+
 pub fn damageStrip(self: *App) void {
     if (self.strip_in_titlebar) return;
     self.damage.add(.{ .x = 0, .y = 0, .w = self.w, .h = @intFromFloat(@ceil(inset(self))) });
     self.dirty = true;
-}
-
-fn menuBox(self: *const App) Rect {
-    const width = @min(menu.width, @max(1, self.w - 12));
-    return .{
-        .x = std.math.clamp(self.menu_x, 6, @max(6, @as(f64, @floatFromInt(self.w - width - 6)))),
-        .y = inset(self) + 6,
-        .w = @floatFromInt(width),
-        .h = menu.row_height + 2 * menu.padding,
-    };
-}
-
-fn menuRow(self: *const App) Rect {
-    const box = menuBox(self);
-    return .{ .x = box.x + menu.padding, .y = box.y + menu.padding, .w = box.w - 2 * menu.padding, .h = menu.row_height };
-}
-
-fn damageMenu(self: *App) void {
-    const box = menuBox(self);
-    // Include the shared menu frame's shadow.
-    self.damage.add(.around(box.x - 6, box.y - 6, box.w + 12, box.h + 15));
-    self.dirty = true;
-}
-
-fn toggleMenu(self: *App, x: f64) void {
-    if (self.closing) return;
-    if (self.menu_open) return dismissMenu(self);
-    self.cancelDrag();
-    self.repeat_tab = null;
-    self.menu_x = x;
-    self.menu_open = true;
-    self.menu_selected = false;
-    damageMenu(self);
-    self.damageStrip();
-}
-
-pub fn dismissMenu(self: *App) void {
-    if (!self.menu_open) return;
-    self.menu_open = false;
-    damageMenu(self);
-    self.damageStrip();
-}
-
-pub fn activateMenu(self: *App) void {
-    dismissMenu(self);
-    self.newTab();
-}
-
-pub fn selectMenuRow(self: *App, selected: bool) void {
-    if (self.menu_selected == selected) return;
-    self.menu_selected = selected;
-    damageMenu(self);
 }
 
 fn overStrip(self: *const App, y: f64) bool {
@@ -123,10 +80,9 @@ fn overStrip(self: *const App, y: f64) bool {
 pub fn motion(self: *App, old_y: f64) void {
     if (!self.strip_in_titlebar and (overStrip(self, old_y) or overStrip(self, self.mouse_y))) {
         var storage: [sessions.max_tabs]ui.client_tabs.Tab = undefined;
-        const point: ?[2]f64 = if (self.pointer_hover and !self.menu_open and overStrip(self, self.mouse_y)) .{ self.mouse_x, self.mouse_y } else null;
+        const point: ?[2]f64 = if (self.pointer_hover and !self.menu.isOpen() and overStrip(self, self.mouse_y)) .{ self.mouse_x, self.mouse_y } else null;
         if (self.strip.motion(@floatFromInt(self.w), tabList(self, &storage), selectedId(self), point)) self.damageStrip();
     }
-    if (self.menu_open) selectMenuRow(self, self.pointer_hover and menuRow(self).contains(self.mouse_x, self.mouse_y));
 }
 
 fn act(self: *App, action: ui.tab_strip.Action) void {
@@ -135,15 +91,11 @@ fn act(self: *App, action: ui.tab_strip.Action) void {
         .select => |id| self.selectTab(id),
         .close => |id| self.closeTab(id),
         .new_tab => self.newTab(),
-        .leading => |r| toggleMenu(self, r.x),
+        .leading => |r| menus.toggleTitlebar(self, r.x),
     }
 }
 
 pub fn press(self: *App, primary: bool) bool {
-    if (self.menu_open) {
-        if (primary and menuRow(self).contains(self.mouse_x, self.mouse_y)) activateMenu(self) else dismissMenu(self);
-        return true;
-    }
     if (!overStrip(self, self.mouse_y)) return self.mouse_y < 0;
     if (!primary) return true;
     var storage: [sessions.max_tabs]ui.client_tabs.Tab = undefined;
@@ -152,7 +104,6 @@ pub fn press(self: *App, primary: bool) bool {
 }
 
 pub fn axis(self: *App, dy: f64) bool {
-    if (self.menu_open) return true;
     if (!overStrip(self, self.mouse_y)) return self.mouse_y < 0;
     var storage: [sessions.max_tabs]ui.client_tabs.Tab = undefined;
     act(self, self.strip.scroll(@floatFromInt(self.w), tabList(self, &storage), selectedId(self), dy));
@@ -163,17 +114,5 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     if (!self.strip_in_titlebar) {
         var storage: [sessions.max_tabs]ui.client_tabs.Tab = undefined;
         self.strip.paint(cr, @floatFromInt(self.w), tabList(self, &storage), selectedId(self), .{ .icon = .more });
-    }
-    if (self.menu_open) {
-        const box = menuBox(self);
-        if (!shell.clipTouches(cr, .{ .x = @floatCast(box.x - 6), .y = @floatCast(box.y - 6), .w = @floatCast(box.w + 12), .h = @floatCast(box.h + 15) })) return;
-        menu.frame(cr, box, true);
-        menu.row(cr, menuRow(self), .{
-            .label = tr("New tab"),
-            .hint = "CTRL+SHIFT+T",
-            .icon = .plus,
-            .selected = self.menu_selected,
-            .disabled = self.tabs.items.len == sessions.max_tabs,
-        }, true);
     }
 }

@@ -765,7 +765,7 @@ msgid "Automatic"
 msgstr ""
 
 #: src/control_center/sections/default_apps.zig
-msgid "Automatic ($TERMINAL / Foot)"
+msgid "Automatic ($TERMINAL / RediTerm)"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -774,6 +774,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Automatic brightness"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Automatic folder sizes"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -836,7 +840,7 @@ msgstr ""
 msgid "Balance"
 msgstr ""
 
-#: src/control_center/sections/power.zig
+#: src/control_center/sections/appearance_rows.zig
 msgid "Balanced"
 msgstr ""
 
@@ -1130,6 +1134,10 @@ msgstr ""
 
 #: src/files/app_model.zig
 msgid "Calculate size"
+msgstr ""
+
+#: src/control_center/tree.zig
+msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
 msgstr ""
 
 #: src/files/trash_properties.zig
@@ -2090,6 +2098,34 @@ msgstr ""
 msgid "Could not read the connection settings."
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Cover flow"
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Could not read {path}."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Accounts may be missing or shown as read only."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Administrator roles and group memberships may be wrong."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Some accounts may be missing."
+msgstr ""
+
+#: src/control_center/sections/users.zig
+msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
+msgstr ""
+
 #: src/files/client_dnd.zig
 msgid "Could not read the dropped items"
 msgstr ""
@@ -2340,6 +2376,10 @@ msgstr ""
 
 #: src/files/app_dialogs.zig
 msgid "Created and switched to {name}"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Crisp"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -3518,6 +3558,10 @@ msgstr ""
 
 #: src/control_center/sections/appearance_colors.zig
 msgid "Following the main theme. Choose GTK in Brave or Chrome, System theme in Firefox, or Linux in Falkon. Restart apps once if needed; apps with their own styles may differ."
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Font rendering"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -4956,6 +5000,10 @@ msgstr ""
 msgid "Next account"
 msgstr ""
 
+#: src/rediterm/find.zig
+msgid "Next match"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Night light"
 msgstr ""
@@ -5957,6 +6005,10 @@ msgstr ""
 msgid "Previous account"
 msgstr ""
 
+#: src/rediterm/find.zig
+msgid "Previous match"
+msgstr ""
+
 #: src/pdf/app_paint.zig
 msgid "Print"
 msgstr ""
@@ -6667,6 +6719,10 @@ msgstr ""
 msgid "Running"
 msgstr ""
 
+#: src/rediterm/close_prompt.zig
+msgid "Running jobs will end."
+msgstr ""
+
 #: src/control_center/sections/display.zig
 msgid "SDR brightness"
 msgstr ""
@@ -7253,6 +7309,10 @@ msgstr ""
 
 #: src/files/app_menu.zig
 msgid "Smallest first"
+msgstr ""
+
+#: src/control_center/sections/appearance_rows.zig
+msgid "Smooth"
 msgstr ""
 
 #: src/control_center/sections/shortcuts.zig
@@ -9024,7 +9084,7 @@ msgid "allows outgoing"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "alt tab linear circular applications"
+msgid "alt tab linear circular cover flow applications"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
@@ -9136,6 +9196,10 @@ msgid "copy public permissions label comment delete trash"
 msgstr ""
 
 #: src/control_center/search_index.zig
+msgid "crisp balanced smooth subpixel hinting"
+msgstr ""
+
+#: src/control_center/search_index.zig
 msgid "date weekday"
 msgstr ""
 
@@ -9201,6 +9265,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "files folders directories sort order before"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "files measure directory disk usage"
 msgstr ""
 
 #: src/control_center/search_index.zig

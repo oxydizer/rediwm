@@ -1,20 +1,84 @@
 //! RediTerm, the terminal (`rediwm-terminal`). `src/rediterm/`.
 const std = @import("std");
 const App = @import("rediterm/app.zig").App;
+const font_preference = @import("rediterm/font_preference.zig");
 const gpa = @import("memory").gpa;
 
 const usage =
-    \\Usage: rediwm-terminal [-e COMMAND [ARGUMENT...]]
+    \\Usage: rediwm-terminal [OPTIONS] [-e COMMAND [ARGUMENT...]]
     \\
-    \\RediTerm, a terminal for RediWM. Starts your shell in the current
-    \\directory, or runs COMMAND in the first tab. The window closes when
-    \\its last tab exits.
+    \\Starts your shell in the current directory, or runs COMMAND in the first tab.
     \\
-    \\Ctrl+Shift+T / Ctrl+Shift+W: open / close tab
+    \\  --hold                     Keep the first tab open after its process exits
+    \\  --working-directory DIR    Start in DIR
+    \\  --title TITLE              Set the window title
+    \\  --app-id APP_ID            Set the Wayland application ID
+    \\  --osc52-copy               Allow the focused tab to copy to the clipboard via OSC 52
+    \\
+    \\Ctrl+Shift+T: open a tab in the current directory    Ctrl+Shift+W: close tab
+    \\Ctrl+Page Up / Page Down or Ctrl+Shift+Tab / Ctrl+Tab: previous / next tab
+    \\Alt+1 through Alt+9: select tab by position
+    \\Ctrl+Shift+Page Up / Page Down: move tab left / right
+    \\  (with one tab, these tab keys go to the program)
     \\Ctrl+Shift+C / Ctrl+Shift+V: copy / paste    Shift+Insert: paste
     \\Shift+Page Up / Page Down: scroll history    Shift: select over mouse-aware programs
+    \\Ctrl+Shift+Up / Down: previous / next shell prompt in the history
+    \\Ctrl+= / Ctrl+- / Ctrl+0: larger / smaller / UI text size (keypad + - 0 too)
+    \\Ctrl+Shift+F: search the scrollback (Enter next, Shift+Enter previous)
+    \\Ctrl+click: open a web link
+    \\Shell integration (fish built in; Bash and zsh loaded unless REDITERM_SHELL_INTEGRATION=0):
+    \\  prompt jumps, new tabs in the shell's directory, and a notice when a command
+    \\  of 10 s or longer finishes out of view
     \\
 ;
+
+const Options = struct {
+    directory: ?[:0]const u8 = null,
+    title: ?[:0]const u8 = null,
+    app_id: [:0]const u8 = "rediwm-terminal",
+    hold: bool = false,
+    osc52_copy: bool = false,
+    command: []const [*:0]const u8 = &.{},
+
+    const Value = enum { @"working-directory", title, @"app-id" };
+
+    fn parse(args: []const [*:0]const u8) !?Options {
+        var options: Options = .{};
+        var i: usize = 0;
+        while (i < args.len) : (i += 1) {
+            const arg = std.mem.span(args[i]);
+            if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return null;
+            if (std.mem.eql(u8, arg, "-e")) {
+                if (i + 1 == args.len) return error.MissingCommand;
+                options.command = args[i + 1 ..];
+                break;
+            }
+            if (std.mem.eql(u8, arg, "--hold")) {
+                options.hold = true;
+                continue;
+            }
+            if (std.mem.eql(u8, arg, "--osc52-copy")) {
+                options.osc52_copy = true;
+                continue;
+            }
+            if (!std.mem.startsWith(u8, arg, "--")) return error.UnexpectedArgument;
+            const end = std.mem.indexOfScalar(u8, arg, '=') orelse arg.len;
+            const option = std.meta.stringToEnum(Value, arg[2..end]) orelse return error.UnexpectedArgument;
+            const value = if (end < arg.len) arg[end + 1 ..] else blk: {
+                i += 1;
+                if (i == args.len) return error.MissingOptionValue;
+                break :blk std.mem.span(args[i]);
+            };
+            if (value.len == 0 and option != .title) return error.EmptyOptionValue;
+            switch (option) {
+                .@"working-directory" => options.directory = value,
+                .title => options.title = value,
+                .@"app-id" => options.app_id = value,
+            }
+        }
+        return options;
+    }
+};
 
 pub fn main(init: std.process.Init) !void {
     defer {
@@ -24,36 +88,43 @@ pub fn main(init: std.process.Init) !void {
     defer @import("ui").shell_icons.deinit();
     @import("i18n").init(init.minimal.environ);
 
-    const args = init.minimal.args.vector;
-    var command: ?[]?[*:0]const u8 = null;
+    const options = (Options.parse(init.minimal.args.vector[1..]) catch |err| {
+        std.debug.print("{s}", .{usage});
+        return err;
+    }) orelse {
+        std.debug.print("{s}", .{usage});
+        return;
+    };
+
+    // NULL-terminated for the helper's execvp.
+    const command = if (options.command.len == 0) null else try gpa.allocSentinel(?[*:0]const u8, options.command.len, null);
     defer if (command) |argv| gpa.free(argv);
-    if (args.len > 1) {
-        const first = std.mem.span(args[1]);
-        if (std.mem.eql(u8, first, "--help") or std.mem.eql(u8, first, "-h")) {
-            std.debug.print("{s}", .{usage});
-            return;
-        }
-        if (!std.mem.eql(u8, first, "-e") or args.len < 3) {
-            std.debug.print("{s}", .{usage});
-            return error.UnexpectedArgument;
-        }
-        // NULL-terminated for the helper's execvp.
-        const argv = try gpa.alloc(?[*:0]const u8, args.len - 1);
-        for (args[2..], 0..) |arg, i| argv[i] = arg;
-        argv[argv.len - 1] = null;
-        command = argv;
-    }
+    if (command) |argv| for (options.command, argv) |arg, *slot| {
+        slot.* = arg;
+    };
 
     var cwd_buf: [4096]u8 = undefined;
-    const directory: [:0]const u8 = if (std.c.getcwd(&cwd_buf, cwd_buf.len)) |cwd|
+    const directory = options.directory orelse if (std.c.getcwd(&cwd_buf, cwd_buf.len)) |cwd|
         std.mem.span(@as([*:0]const u8, @ptrCast(cwd)))
     else
         init.minimal.environ.getPosix("HOME") orelse "/";
 
-    var app: App = .{ .directory = directory, .command = if (command) |argv| @ptrCast(argv.ptr) else null };
+    const font_path = font_preference.path(gpa, init.minimal.environ) catch null;
+    defer if (font_path) |file| gpa.free(file);
+    var app: App = .{
+        .directory = directory,
+        .io = init.io,
+        .environ = init.minimal.environ,
+        .command = if (command) |argv| argv.ptr else null,
+        .title = options.title,
+        .hold = options.hold,
+        .osc52_copy = options.osc52_copy,
+        .font_path = font_path,
+        .font_delta = if (font_path) |file| font_preference.load(init.io, file) else 0,
+    };
     defer app.deinit();
     try @import("app_kit").window.run(App, &app, init, .{
-        .app_id = "rediwm-terminal",
+        .app_id = options.app_id,
         .default_width = 760,
         .default_height = 460,
         .min_width = 240,

@@ -373,7 +373,7 @@ pub fn appendRows(self: *App, mem: std.mem.Allocator, old: *const std.StringHash
             .selection_border = if (previous) |p| p.selection_border else .{},
         };
         fillItem(&item, row);
-        self.items.append(self.allocator, item) catch continue;
+        self.items.append(self.listingAllocator(), item) catch continue;
     }
 }
 

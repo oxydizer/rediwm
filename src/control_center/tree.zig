@@ -414,6 +414,18 @@ pub fn buildGeneral(cc: *ControlCenter) void {
     folders_card.direction = .row;
     folders_card.@"align" = .center;
     cc.append(folders_card);
+    cc.general_folder_sizes_text = .{
+        label(i18n.tr("Automatic folder sizes"), 14, false),
+        label(i18n.tr("Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."), 12, true),
+    };
+    cc.general_folder_sizes = .{
+        .{ .kind = .container, .direction = .column, .gap = 5, .width = .{ .flex = 1 }, .children = &cc.general_folder_sizes_text },
+        .{ .name = "files_auto_folder_sizes", .kind = .{ .toggle = .{ .on = cc.server.config.compositor.files_auto_folder_sizes, .owner = cc, .on_change = panel.filesAutoFolderSizesChanged } } },
+    };
+    var folder_sizes_card = card(&cc.general_folder_sizes);
+    folder_sizes_card.direction = .row;
+    folder_sizes_card.@"align" = .center;
+    cc.append(folder_sizes_card);
     cc.general_audio_text = .{
         label(i18n.tr("Built-in audio player"), 14, false),
         label(i18n.tr("In Files, show a play button on audio files and play them in the background player. A default application chosen in Open With still takes over."), 12, true),

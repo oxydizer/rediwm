@@ -71,6 +71,10 @@ pub const springs = struct {
     // same feel as the window-button chip.
     pub const start_glide = titlebar_chip;
     pub const start_glide_fade = titlebar_chip_fade;
+    // The hover highlight following the pointer in app lists and grids
+    // (`ui/hover_glide.zig`, Files' toolbar chip): twice as fast as the
+    // start menu's (four times the stiffness, half the settle time).
+    pub const hover_glide = Spring{ .damping_ratio = 1.0, .stiffness = 1800, .epsilon = 1e-3 };
     pub const taskbar_flip = Spring{ .damping_ratio = 0.9, .stiffness = 700, .epsilon = 1e-3 };
     pub const toast_flip = taskbar_flip;
     pub const switcher_scroll = Spring{ .damping_ratio = 1.0, .stiffness = 1000, .epsilon = 1e-3 };
@@ -121,6 +125,7 @@ pub const Target = enum {
     titlebar_chip_fade,
     start_glide,
     start_glide_fade,
+    hover_glide,
     window_open,
     window_launch,
     window_close,
@@ -180,6 +185,7 @@ pub fn defaultSpec(target: Target) TargetSpec {
         .titlebar_chip_fade => .{ .curve = .{ .spring = springs.titlebar_chip_fade } },
         .start_glide => .{ .curve = .{ .spring = springs.start_glide } },
         .start_glide_fade => .{ .curve = .{ .spring = springs.start_glide_fade } },
+        .hover_glide => .{ .curve = .{ .spring = springs.hover_glide } },
         .taskbar_press => .{ .curve = .{ .duration = .{ .ms = 90, .ease = .out_cubic } } },
         .taskbar_flip, .toast_flip => .{ .curve = .{ .spring = springs.taskbar_flip } },
         .switcher_scroll => .{ .curve = .{ .spring = springs.switcher_scroll } },

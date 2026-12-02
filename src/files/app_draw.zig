@@ -77,14 +77,8 @@ pub fn drawProgressBar(
 }
 
 pub fn drawSpinner(cr: *c.cairo_t, cx: f64, cy: f64, r: f64) void {
-    const angle = @as(f64, @floatFromInt(@mod(nowMs(), 1000))) / 1000.0 * 2.0 * std.math.pi;
-    c.cairo_save(cr);
-    defer c.cairo_restore(cr);
-    setSource(cr, ui_theme.global.file_spinner);
-    c.cairo_set_line_width(cr, 1.5);
-    c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
-    c.cairo_arc(cr, cx, cy, r, angle, angle + 1.5 * std.math.pi);
-    c.cairo_stroke(cr);
+    const ring = @import("ui").widgets.progress_ring;
+    ring.paintCairo(cr, cx, cy, r, 1, .{ .state = .indeterminate }, ring.angle(nowMs()));
 }
 
 /// A damage scissor must cover whole device pixels. Fractional clip edges

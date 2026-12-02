@@ -17,7 +17,7 @@ struct wlr_box scene_output_panorama_bounds(struct wlr_box source, const struct 
     return bounds;
 }
 
-static void output_point(const struct output_view *v, double x, double y, float point[2]) {
+void scene_output_point(const struct output_view *v, double x, double y, float point[2]) {
     x = output_x(v, x);
     y = (y - v->logical.y) * v->scale;
     // Transform the basis with the same output transform used for every box.
@@ -42,14 +42,20 @@ static bool render_panes(struct rediwm_output_renderer *r, struct rediwm_scene_o
     bool ok = true;
     for (unsigned index = REDIWM_PANE_LEFT; index <= REDIWM_PANE_RIGHT; index++) {
         const struct rediwm_pane *p = &view->panes[index - 1];
-        if (p->right <= p->left) continue;
+        if (p->right <= p->left || p->capture.width <= 0 || p->capture.height <= 0) continue;
         float corners[4][2];
-        output_point(v, p->left, mid - p->left_height * .5, corners[0]);
-        output_point(v, p->right, mid - p->right_height * .5, corners[1]);
-        output_point(v, p->left, mid + p->left_height * .5, corners[2]);
-        output_point(v, p->right, mid + p->right_height * .5, corners[3]);
+        scene_output_point(v, p->left, mid - p->left_height * .5, corners[0]);
+        scene_output_point(v, p->right, mid - p->right_height * .5, corners[1]);
+        scene_output_point(v, p->left, mid + p->left_height * .5, corners[2]);
+        scene_output_point(v, p->right, mid + p->right_height * .5, corners[3]);
         const float weights[2] = {1, p->left_height / p->right_height};
-        struct output_view source = {.logical = p->sample, .scale = v->scale};
+        // Where the shown part lies in the captured texture.
+        const struct wlr_box *c = &p->capture;
+        double shown[4];
+        rediwm_pane_shown(view, index, shown);
+        const float sample_rect[4] = {(shown[0] - c->x) / c->width, (shown[1] - c->y) / c->height,
+            shown[2] / c->width, shown[3] / c->height};
+        struct output_view source = {.logical = *c, .scale = v->scale};
         source.width = source.trans_width = (int)round(source.logical.width * source.scale);
         source.height = source.trans_height = (int)round(source.logical.height * source.scale);
         if (!rediwm_scene_pass_begin_pane(pass, source.width, source.height)) {
@@ -68,7 +74,7 @@ static bool render_panes(struct rediwm_output_renderer *r, struct rediwm_scene_o
         const float border_growth[3] = {index == REDIWM_PANE_LEFT ? growth : growth * .5f,
             index == REDIWM_PANE_RIGHT ? growth : growth * .5f, growth};
         rediwm_scene_pass_end_pane(pass, corners, weights, view->accent, border_growth,
-            view->sample_span, index != REDIWM_PANE_CENTER, damage);
+            sample_rect, index != REDIWM_PANE_CENTER, damage);
     }
     return ok;
 }
@@ -79,9 +85,13 @@ bool scene_output_render_frame(struct rediwm_output_renderer *r, struct rediwm_s
     bool ok = true;
     for (size_t i = r->entries.size / sizeof(*entries); i > 0; i--) {
         struct entry *e = &entries[i - 1];
-        if (rediwm_pane_is_view(e->item.pane)) continue;
+        if (rediwm_pane_is_view(e->item.pane) || rediwm_pane_is_card(e->item.pane)) continue;
         if (e->item.pane == REDIWM_PANE_BACKGROUND) {
             if (out->panorama.source.width && !render_panes(r, out, pass, v, damage)) ok = false;
+        } else if (e->item.pane == REDIWM_PANE_CARDS) {
+            // The cover flow's shade, then the cards over it.
+            if (!scene_output_render_entry(r, e, out, pass, v, damage, false)) ok = false;
+            if (!scene_output_render_cards(r, out, pass, v, damage)) ok = false;
         } else if (!scene_output_render_entry(r, e, out, pass, v, damage, false)) {
             ok = false;
         }

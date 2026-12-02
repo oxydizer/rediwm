@@ -59,7 +59,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (pack_changed or !std.mem.eql(u8, old.compositor.icon_theme, new.compositor.icon_theme)) @import("theme_pack.zig").configureIcons(server);
     theme_mod.global = new.theme;
     theme_mod.taskbar_override = if (new.taskbar_theme) |chosen| theme_mod.taskbarTokens(chosen) else null;
-    @import("ui").text.setPreferredFamilies(theme_mod.global.font, theme_mod.global.mono_font);
+    @import("ui").text.setFontPreferences(theme_mod.global.font, theme_mod.global.mono_font, theme_mod.global.font_rendering);
     camera_mod.zoom_levels = new.compositor.zoom_percents;
 
     // Clamp zoom indices to the new table without creating undo entries.

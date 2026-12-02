@@ -335,6 +335,10 @@ test {
     _ = @import("files/thumb_decode.zig");
     _ = @import("files/thumbs.zig");
     _ = @import("files/reaper.zig");
+    // Not from reaper.zig's own test block: the desktop reaches reaper.zig
+    // (trash_properties.zig), and these tests build a Files Worker, which
+    // only this build can compile (#153).
+    _ = @import("files/reaper_tests.zig");
     _ = @import("files/io_bench_tests.zig");
     _ = @import("files/volumes.zig");
     _ = @import("files/pins.zig");
@@ -348,4 +352,5 @@ test {
 
 test {
     _ = @import("files/archive_tests.zig");
+    _ = @import("files/git_ops.zig");
 }

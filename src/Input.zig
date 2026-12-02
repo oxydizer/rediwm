@@ -31,6 +31,7 @@ const Tablet = @import("input/tablet.zig");
 const Lid = @import("input/lid.zig");
 const DragDodge = @import("input/drag_dodge.zig");
 const DragTabHover = @import("input/drag_tab_hover.zig");
+const DragTaskbarHover = @import("input/drag_taskbar_hover.zig");
 const cursor_theme = @import("cursor_theme.zig");
 const gpa = @import("main.zig").gpa;
 const input_targets = @import("input/targets.zig");
@@ -143,6 +144,8 @@ shortcuts_inhibit: ShortcutsInhibit = undefined,
 drag_dodge: DragDodge = undefined,
 /// A drag resting on a titlebar tab switches to that tab.
 drag_tab_hover: DragTabHover = undefined,
+/// A drag resting on a taskbar chip scrolls the strip to that window.
+drag_taskbar_hover: DragTaskbarHover = undefined,
 /// Touchscreens: wl_touch, or pointer emulation.
 touch: Touch = undefined,
 /// Drawing tablets: tablet-v2, or pointer emulation.
@@ -419,6 +422,8 @@ pub fn init(input: *Input, server: *Server) Server.CompositorError!void {
     errdefer input.drag_dodge.deinit();
     input.drag_tab_hover.init(input);
     errdefer input.drag_tab_hover.deinit();
+    input.drag_taskbar_hover.init(input);
+    errdefer input.drag_taskbar_hover.deinit();
     input.touch.init(input);
     errdefer input.touch.deinit();
     input.tablet.init(input);
@@ -463,6 +468,7 @@ pub fn deinit(input: *Input) void {
     input.shortcuts_inhibit.deinit();
     input.drag_dodge.deinit();
     input.drag_tab_hover.deinit();
+    input.drag_taskbar_hover.deinit();
     input.trash_drop.deinit();
     input.lid.deinit();
     input.tablet.deinit();
@@ -571,6 +577,7 @@ pub fn detachToplevel(input: *Input, toplevel: *Toplevel) void {
     if (input.glow_toplevel == toplevel) input.glow_toplevel = null;
     input.drag_dodge.detach(toplevel);
     input.drag_tab_hover.detach(toplevel);
+    input.drag_taskbar_hover.detach(toplevel);
     if (input.grabbed_toplevel == toplevel) input.clearGrab();
     if (input.resize_session) |session| {
         if (session.includes(toplevel)) input.cancelResize();

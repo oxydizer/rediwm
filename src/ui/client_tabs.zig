@@ -15,7 +15,13 @@ pub const flag_modified: u32 = 1;
 pub const flag_attention: u32 = 2;
 
 /// Ids are the app's own and must not be zero.
-pub const Tab = struct { id: u32, title: []const u8, modified: bool = false, attention: bool = false };
+pub const Tab = struct {
+    id: u32,
+    title: []const u8,
+    modified: bool = false,
+    attention: bool = false,
+    progress: @import("widgets/progress_ring.zig").Progress = .{},
+};
 
 /// What the user did in the strip. The app changes its state and publishes the
 /// result; the compositor never changes the selection itself.
@@ -34,6 +40,8 @@ pub const Handler = struct {
     tear_off: ?*const fn (ctx: *anyopaque, id: u32, x: i32, y: i32) void = null,
     /// The tab was dropped on `target`, another strip of this client, at `index`.
     drop_on: ?*const fn (ctx: *anyopaque, id: u32, target: ?*rediwm.TitlebarTabsV1, index: u32) void = null,
+    /// The app handles Ctrl+Tab and Ctrl+Shift+Tab. Needs version 4.
+    cycle_shortcut: bool = false,
 };
 
 /// A handler calling `ops`' functions with `ctx` first, so an app writes plain
@@ -93,10 +101,12 @@ strip: ?*rediwm.TitlebarTabsV1 = null,
 handler: ?Handler = null,
 /// Hash of what was last committed, so an unchanged strip sends nothing.
 last: ?u64 = null,
+/// Whether Ctrl+Tab and Ctrl+Shift+Tab are reserved for this window.
+cycle_reserved: bool = false,
 
 pub fn bind(self: *Self, registry: *wl.Registry, name: u32, interface: []const u8, version: u32) void {
     if (std.mem.eql(u8, interface, "rediwm_titlebar_tabs_manager_v1") and self.manager == null) {
-        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 2)) catch null;
+        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 4)) catch null;
     }
 }
 
@@ -115,7 +125,19 @@ pub fn attach(self: *Self, surface: *wl.Surface, handler: Handler) void {
     self.strip = strip;
     self.handler = handler;
     if (strip.getVersion() >= 2 and (handler.tear_off != null or handler.drop_on != null)) strip.setDetachable(1);
+    self.cycle_reserved = false;
+    if (handler.cycle_shortcut) self.reserveCycleShortcut(true);
     self.last = null;
+}
+
+/// Reserves Ctrl+Tab and Ctrl+Shift+Tab for this window, or gives them back
+/// to the compositor's window switcher. Effective at once; sends nothing when
+/// unchanged or when the compositor is older than version 4.
+pub fn reserveCycleShortcut(self: *Self, enabled: bool) void {
+    const strip = self.strip orelse return;
+    if (strip.getVersion() < 4 or self.cycle_reserved == enabled) return;
+    strip.setCycleShortcut(@intFromBool(enabled));
+    self.cycle_reserved = enabled;
 }
 
 /// Replaces the strip. Sends nothing when it equals the last one published.
@@ -132,6 +154,9 @@ pub fn publish(self: *Self, tabs: []const Tab, selected: u32, leading: bool) voi
         if (tab.modified) flags |= flag_modified;
         if (tab.attention) flags |= flag_attention;
         strip.addTab(tab.id, title, null, flags);
+        if (strip.getVersion() >= 3 and tab.progress.state != .hidden) {
+            strip.setTabProgress(tab.id, @backingInt(tab.progress.state), tab.progress.percent);
+        }
     }
     if (tabs.len > 0) strip.setSelected(selected);
     strip.setLeadingButton(@intFromBool(leading));
@@ -176,6 +201,7 @@ fn signature(tabs: []const Tab, selected: u32, leading: bool) u64 {
         h.update(std.mem.asBytes(&tab.id));
         h.update(std.mem.asBytes(&tab.modified));
         h.update(std.mem.asBytes(&tab.attention));
+        h.update(std.mem.asBytes(&tab.progress));
         // Titles are length-prefixed so "ab","c" differs from "a","bc".
         const n: u32 = @intCast(tab.title.len);
         h.update(std.mem.asBytes(&n));
@@ -202,8 +228,8 @@ test "an interior NUL ends the title" {
 }
 
 test "the signature changes with any visible field" {
-    const a = [_]Tab{.{ .id = 1, .title = "ab" }, .{ .id = 2, .title = "c" }};
-    const b = [_]Tab{.{ .id = 1, .title = "a" }, .{ .id = 2, .title = "bc" }};
+    const a = [_]Tab{ .{ .id = 1, .title = "ab" }, .{ .id = 2, .title = "c" } };
+    const b = [_]Tab{ .{ .id = 1, .title = "a" }, .{ .id = 2, .title = "bc" } };
     try std.testing.expect(signature(&a, 1, false) != signature(&b, 1, false));
     try std.testing.expect(signature(&a, 1, false) != signature(&a, 2, false));
     try std.testing.expect(signature(&a, 1, false) != signature(&a, 1, true));

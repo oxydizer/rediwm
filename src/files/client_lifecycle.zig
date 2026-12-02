@@ -1,8 +1,7 @@
 //! A window's life on the process's one Wayland connection: creating it, one
 //! step of its loop, the descriptors it waits on, and taking it down. Every
 //! window is a `Client` with its own registry bindings, surface, `App` and
-//! listing worker; the windows share the display and the process's I/O
-//! service and nothing else, so
+//! listing worker; the windows share the display and process-level services, so
 //! the compositor sees one client, which is what lets a tab move between them.
 
 const std = @import("std");
@@ -24,7 +23,9 @@ const a = std.heap.c_allocator;
 
 /// Poll entries one window owns. Entry 0 of the block is unused: the display
 /// is polled once for all windows, ahead of them.
-pub const poll_slots = 26;
+const primary_poll_start = 24;
+const primary_slots = @import("app_kit").primary_selection_slots;
+pub const poll_slots = primary_poll_start + primary_slots;
 
 /// Opens a window. A failed creation leaks what it had made: the first window
 /// failing ends the process, and a later one failing is rare enough to cost a
@@ -65,6 +66,7 @@ pub fn create(
     };
     self.ime = .{ .app = &self.app };
     self.app.reaper = setup.reaper;
+    self.app.thumbs = setup.thumbs;
     self.app.folder_views = setup.folder_views;
     self.app.search_engine = setup.search_engine;
     self.app.search_session_id = search_session_id;
@@ -89,7 +91,10 @@ pub fn create(
     registry.setListener(*Client, Client.registryEvent, self);
 
     if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
-    if (self.seat) |seat| try self.ime.setup(seat);
+    if (self.seat) |seat| {
+        try self.ime.setup(seat);
+        self.primary.setup(seat);
+    }
     if (self.compositor == null or self.shm == null or self.wm_base == null) {
         return error.MissingWaylandGlobals;
     }
@@ -147,11 +152,11 @@ pub fn create(
     return self;
 }
 
-/// One turn of this window's part of the loop: its background work, the tab
-/// strip, the cursor, and a frame.
+/// Update this window before the process schedules thumbnails and paints.
 pub fn step(self: *Client) !void {
     self.openEditor();
     try self.handleClipboard();
+    self.drainPrimary();
     self.app.stepTorrents();
     @import("app_torrent_browse.zig").stepPending(&self.app);
     @import("app_torrent_browse.zig").step(&self.app);
@@ -159,7 +164,6 @@ pub fn step(self: *Client) !void {
     self.app.stepService();
     self.app.syncBookmarkGeneration();
     self.stepArchiveDrag();
-    self.app.stepThumbs();
     client_tabs.sync(self);
     self.app.stepWheel(app_mod.nowMs());
     self.app.stepSelection(app_mod.nowMs());
@@ -179,7 +183,7 @@ pub fn step(self: *Client) !void {
         self.app.title_changed = false;
     }
 
-    try self.render();
+    self.app.stepThumbs();
 }
 
 /// Whether the window has ended: closed by the user, or a chooser's answer given.
@@ -194,7 +198,7 @@ pub fn pollFill(self: *Client, fds: *[poll_slots]c.struct_pollfd) void {
     fds[2].fd = if (self.receiving) |receive| receive.fd else -1;
     fds[3].fd = self.app.worker.wake_main;
     fds[4].fd = if (self.app.dirsize_pool) |p| p.done_fd else -1;
-    fds[5].fd = self.app.thumbWakeFd();
+    // Slot 5 is free: thumbnails use a single process-wide wake fd.
     // Slots 6..13 belong to the clipboard sends (at most eight).
     // Slot 18 is free: it held the retired JobRunner wake fd.
     fds[14].fd = self.app.devicesWakeFd();
@@ -208,7 +212,7 @@ pub fn pollFill(self: *Client, fds: *[poll_slots]c.struct_pollfd) void {
     }
     fds[22].fd = self.app.torrents.fd;
     fds[23].fd = self.app.audioWakeFd();
-    // Slots 24 and 25 are free: they held the window Runtime's wake fds.
+    self.primary.pollFds(fds[primary_poll_start..][0..primary_slots]);
     for (self.sends.items, 0..) |send, i| fds[i + 6] = .{ .fd = send.fd, .events = c.POLLOUT, .revents = 0 };
 }
 
@@ -224,7 +228,6 @@ pub fn pollDrain(self: *Client, fds: *const [poll_slots]c.struct_pollfd) void {
     if (fds[4].revents & c.POLLIN != 0) {
         if (self.app.dirsize_pool) |p| p.drainDone();
     }
-    if (fds[5].revents & c.POLLIN != 0) self.app.drainThumbs();
     if (fds[14].revents & c.POLLIN != 0) self.app.drainDevices();
     if (fds[23].revents & c.POLLIN != 0) self.app.drainAudio();
     if (fds[16].revents != 0) while (self.app.children.next() != null) {};
@@ -249,6 +252,7 @@ pub fn destroy(self: *Client) void {
     // Every object bound here has a listener that points at this window. The
     // connection outlives it, so each one goes first, or the next event for it
     // lands in freed memory.
+    self.primary.deinit();
     if (self.keyboard) |k| if (k.getVersion() >= 3) k.release() else k.destroy();
     if (self.pointer) |p| if (p.getVersion() >= 3) p.release() else p.destroy();
     if (self.seat) |seat| if (seat.getVersion() >= 5) seat.release() else seat.destroy();

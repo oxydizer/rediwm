@@ -9,11 +9,27 @@ const theme = @import("../theme.zig");
 const window_chrome = @import("../window_chrome.zig");
 const button = @import("button.zig");
 const Rect = button.Rect;
+const ring = @import("progress_ring.zig");
 
 /// What the strip says about a "+" that is still being served.
 pub const Notice = enum { none, opening, failed };
 
-pub const Tab = struct { id: u64, title: []const u8, active: bool, attention: bool, modified: bool = false };
+pub const Tab = struct {
+    id: u64,
+    title: []const u8,
+    active: bool,
+    attention: bool,
+    modified: bool = false,
+    progress: ring.Progress = .{},
+
+    pub fn contentHash(tab: Tab, phase: u5) u64 {
+        var h = std.hash.Wyhash.init(0);
+        h.update(tab.title);
+        h.update(std.mem.asBytes(&tab.progress));
+        if (tab.progress.state == .indeterminate) h.update(&.{phase});
+        return h.final();
+    }
+};
 pub const Strip = struct {
     tabs: []const Tab = &.{},
     /// Window controls sit right of the strip (the titlebar). An app's own
@@ -29,6 +45,14 @@ pub const Strip = struct {
     /// Another window's tab is being dragged over this strip: the gap opens
     /// before this tab index (0..tabs.len) and a marker shows it.
     drop_index: ?usize = null,
+    spinner_phase: u5 = 0,
+
+    pub fn hasSpinner(strip: Strip, g: Geometry) bool {
+        for (strip.tabs[g.first..][0..g.count]) |tab| {
+            if (tab.progress.state == .indeterminate) return true;
+        }
+        return false;
+    }
 };
 pub const Hit = union(enum) { none, tab: u64, close: u64, plus, previous, next, leading };
 pub fn key(target: Hit) u64 {
@@ -149,13 +173,16 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
     h.update(std.mem.asBytes(&drop));
     for (strip.tabs) |t| {
         h.update(std.mem.asBytes(&t.id));
-        if (include_titles) h.update(t.title);
+        if (include_titles) {
+            const content = t.contentHash(strip.spinner_phase);
+            h.update(std.mem.asBytes(&content));
+        }
         h.update(std.mem.asBytes(&t.active));
         h.update(std.mem.asBytes(&t.attention));
         h.update(std.mem.asBytes(&t.modified));
     }
     // The shared painter's palette is independent of the chrome palette.
-    inline for (.{ "taskbar_surface", "taskbar_hover", "app_bg", "window_dim", "shell_accent", "start_menu_selected_marker", "taskbar_border", "surface_hover", "danger", "window_fg", "radius", "taskbar_title_size", "chrome_round_buttons" }) |field| h.update(std.mem.asBytes(&@field(theme.global, field)));
+    inline for (.{ "taskbar_surface", "taskbar_hover", "app_bg", "window_dim", "shell_accent", "start_menu_selected_marker", "taskbar_border", "surface_hover", "danger", "window_fg", "file_spinner", "radius", "taskbar_title_size", "chrome_round_buttons" }) |field| h.update(std.mem.asBytes(&@field(theme.global, field)));
     return h.final();
 }
 

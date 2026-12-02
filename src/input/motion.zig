@@ -261,6 +261,7 @@ fn processMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void 
     input.positionDragIcon();
     input.drag_dodge.motion();
     input.drag_tab_hover.motion();
+    input.drag_taskbar_hover.motion();
     input.updateDockReveal();
     if (input.server.screenshot_selector.output != null) {
         input.server.screenshot_selector.motion(input.cursor.x, input.cursor.y);
@@ -482,7 +483,9 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             } else {
                 input.setDefaultCursor();
             }
-            input.seat.pointerClearFocus();
+            // As over the dock: a drag must leave the client it was over, or a
+            // release on the taskbar would still drop on it.
+            if (input.seat.drag != null) input.seat.pointerNotifyClearFocus() else input.seat.pointerClearFocus();
         },
         .chrome => |hit_chrome| {
             input.clearTaskbarHover();

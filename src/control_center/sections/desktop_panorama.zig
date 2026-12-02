@@ -29,7 +29,7 @@ pub fn build(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             try slider(cc, a, .panorama_width, i18n.tr("Peripheral width"), 12, 30),
             try slider(cc, a, .panorama_peripheral_height, i18n.tr("Peripheral height"), 0, 100),
             try slider(cc, a, .panorama_height, i18n.tr("Overall height"), 50, 100),
-            try slider(cc, a, .panorama_zoom, i18n.tr("Pane zoom"), 100, 125),
+            try slider(cc, a, .panorama_zoom, i18n.tr("Pane zoom"), 60, 125),
         }),
     };
 }

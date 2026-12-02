@@ -14,6 +14,7 @@ const properties = @import("properties.zig");
 const pins = @import("pins.zig");
 const pins_store = @import("pins_store.zig");
 const c = @import("c.zig").api;
+const git_ops = @import("git_ops.zig");
 
 pub const Request = union(enum) {
     /// Puts Trash entries back (`trash.restoreMany`): `names`, or every
@@ -49,6 +50,33 @@ pub const Request = union(enum) {
     /// its staging, now the window's (`dispose_resource` when done with it).
     /// Answered by the coordinator.
     archive_handoff: struct { job_id: u64 },
+    /// A Git operation (`git_ops.zig`) on a worker.
+    git: Git,
+};
+
+pub const Git = struct {
+    /// The process environment, read-only, for `git.cleanEnv`.
+    environ: std.process.Environ,
+    op: union(enum) {
+        init: struct { dir: []const u8 },
+        create_branch: struct { root: []const u8, name: []const u8 },
+        switch_branch: struct { root: []const u8, name: []const u8, confirmed: bool },
+        /// `paths` relative to `root`; `branch` as the dialog showed it.
+        commit: struct { root: []const u8, branch: []const u8, paths: []const []const u8, message: []const u8 },
+        /// The committed version of `path` for the editor's compare view;
+        /// `orig` is a rename's old path.
+        old_version: struct { root: []const u8, path: []const u8, orig: ?[]const u8 },
+    },
+
+    fn place(self: Git) []const u8 {
+        return switch (self.op) {
+            .init => |o| o.dir,
+            .create_branch => |o| o.root,
+            .switch_branch => |o| o.root,
+            .commit => |o| o.root,
+            .old_version => |o| o.root,
+        };
+    }
 };
 
 /// Whether any path used for stall protection matches (worker-pools §4.2).
@@ -74,6 +102,7 @@ pub fn anyPathMatches(request: *const Request, context: anytype, comptime matche
         .chooser => |r| r.named orelse r.parent,
         .unique_name => |r| r.dir,
         .conflict_details, .archive_handoff => null,
+        .git => |r| r.place(),
     };
     return if (path) |p| matches(context, p) else false;
 }
@@ -169,6 +198,7 @@ pub const ReplyData = union(enum) {
     conflict: ?ConflictDetails,
     /// Null when the job left nothing (it failed, or was taken already).
     handoff: ?Handoff,
+    git: git_ops.Outcome,
 };
 
 pub const Reply = struct {
@@ -235,6 +265,13 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
         .unique_name => |r| .{ .unique_name = .{ .dir = try a.dupe(u8, r.dir), .name = try a.dupe(u8, r.name) } },
         .conflict_details => |r| .{ .conflict_details = r },
         .archive_handoff => |r| .{ .archive_handoff = r },
+        .git => |r| .{ .git = .{ .environ = r.environ, .op = switch (r.op) {
+            .init => |o| .{ .init = .{ .dir = try a.dupe(u8, o.dir) } },
+            .create_branch => |o| .{ .create_branch = .{ .root = try a.dupe(u8, o.root), .name = try a.dupe(u8, o.name) } },
+            .switch_branch => |o| .{ .switch_branch = .{ .root = try a.dupe(u8, o.root), .name = try a.dupe(u8, o.name), .confirmed = o.confirmed } },
+            .commit => |o| .{ .commit = .{ .root = try a.dupe(u8, o.root), .branch = try a.dupe(u8, o.branch), .paths = try dupeAll(a, o.paths), .message = try a.dupe(u8, o.message) } },
+            .old_version => |o| .{ .old_version = .{ .root = try a.dupe(u8, o.root), .path = try a.dupe(u8, o.path), .orig = if (o.orig) |p| try a.dupe(u8, p) else null } },
+        } } },
     };
     return owned;
 }
@@ -279,6 +316,13 @@ fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
         // Never reaches a worker (`answeredByCoordinator`).
         .conflict_details => .{ .conflict = null },
         .archive_handoff => .{ .handoff = null },
+        .git => |r| .{ .git = switch (r.op) {
+            .init => |o| git_ops.init(allocator, io, r.environ, o.dir),
+            .create_branch => |o| git_ops.createBranch(allocator, io, r.environ, o.root, o.name),
+            .switch_branch => |o| git_ops.switchBranch(allocator, io, r.environ, o.root, o.name, o.confirmed),
+            .commit => |o| git_ops.commitSelected(allocator, io, r.environ, o.root, o.branch, o.paths, o.message),
+            .old_version => |o| git_ops.oldVersion(allocator, io, r.environ, o.root, o.path, o.orig),
+        } },
     };
 }
 

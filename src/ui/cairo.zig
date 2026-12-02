@@ -339,24 +339,23 @@ fn drawStyledTextRaster(
     const pixels = allocator.alloc(u32, @intCast(w_dev * h_dev)) catch return;
     defer allocator.free(pixels);
     @memset(pixels, 0);
+    var dx = x;
+    var dy = y;
+    c.cairo_user_to_device(cr, &dx, &dy);
+    const pad_px: f64 = @round(@as(f32, @floatFromInt(pad)) * s);
+    const surface_x = @round(dx) - pad_px;
     const options: text.DrawOptions = .{
         .rect = .{ .x = pad, .y = 0, .w = w_logical - pad, .h = h_logical },
         .clip = .{ .x = 0, .y = 0, .w = w_logical, .h = h_logical },
         .ellipsize = false,
         .baseline = baseline,
+        .device_pen_x = @floatCast(dx - surface_x),
         .italic = italic,
     };
     text.drawOpts(pixels, w_dev, h_dev, str, .{ .r = @floatCast(red), .g = @floatCast(green), .b = @floatCast(blue), .a = @floatCast(alpha) }, s, font, size_f, options) catch return;
 
-    // Pen and baseline onto whole device pixels, so the raster lands 1:1.
-    // drawOpts started the pen at the rounded device pad (`text.devicePixels`),
-    // so the offset stays whole: a fractional one resamples every glyph
-    // through pixman's slow filtered path and blurs it.
-    var dx = x;
-    var dy = y;
-    c.cairo_user_to_device(cr, &dx, &dy);
-    const pen: f64 = @round(@as(f32, @floatFromInt(pad)) * s);
-    composite(cr, pixels, w_dev, h_dev, @round(dx) - pen, @round(dy) - @as(f64, @floatFromInt(baseline)));
+    // The glyph mask carries the fractional X. Composite its surface 1:1.
+    composite(cr, pixels, w_dev, h_dev, surface_x, @round(dy) - @as(f64, @floatFromInt(baseline)));
 }
 
 /// Adds the box from (`x0`, `y0`) to (`x1`, `y1`) in user space to the path,
@@ -738,4 +737,26 @@ pub fn drawProgressRing(cr_any: *anyopaque, box: ItemBox, fraction: f64, color: 
         c.cairo_arc(cr, x, y, radius, -std.math.pi / 2.0, -std.math.pi / 2.0 + 2 * std.math.pi * amount);
         c.cairo_stroke(cr);
     }
+}
+
+test "fractional Cairo pen uses the shared glyph mask on an integer-aligned surface" {
+    const w = 120;
+    const h = 50;
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, w, h).?;
+    defer c.cairo_surface_destroy(surface);
+    const cr = c.cairo_create(surface).?;
+    defer c.cairo_destroy(cr);
+    c.cairo_scale(cr, 1.5, 1.5);
+    c.cairo_set_source_rgb(cr, 1, 1, 1);
+    // The transformed pen lands at 15.75 and the baseline at 30.
+    drawText(cr, "Av", 10.5, 20, 14, false);
+    c.cairo_surface_flush(surface);
+    const data: [*]const u32 = @ptrCast(@alignCast(c.cairo_image_surface_get_data(surface)));
+    var expected: [w * h]u32 = @splat(0);
+    try text.drawOpts(&expected, w, h, "Av", .{ .r = 1, .g = 1, .b = 1, .a = 1 }, 1.5, .manrope, 14, .{
+        .rect = .{ .x = 0, .y = 0, .w = 80, .h = 33 },
+        .device_pen_x = 15.75,
+        .baseline = 30,
+    });
+    try std.testing.expectEqualSlices(u32, &expected, data[0..expected.len]);
 }

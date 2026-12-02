@@ -372,6 +372,9 @@ fn writeAutologin(io: std.Io, user: ?[]const u8, session: ?[]const u8) !void {
         _ = c.close(fd);
         if (!ok) _ = c.unlink(temp.ptr);
     }
+    // pkexec passes on the caller's umask (the session's 077), and Settings
+    // reads this file unprivileged: a masked mode would show it as Off.
+    if (c.fchmod(fd, 0o644) != 0) return error.ConfigModeFailed;
     var offset: usize = 0;
     while (offset < new.len) {
         const n = c.write(fd, new.ptr + offset, new.len - offset);

@@ -12,6 +12,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const layout = @import("layout.zig");
 pub const Relief = layout.Relief;
+pub const FontRendering = @import("text.zig").FontRendering;
 
 const log = std.log.scoped(.theme);
 
@@ -21,6 +22,7 @@ const log = std.log.scoped(.theme);
 // comptime-cheap division instead of `parseColor(...) catch unreachable`.
 pub const Theme = struct {
     font: []const u8 = "Manrope",
+    font_rendering: FontRendering = .balanced,
     mono_font: []const u8 = "JetBrains Mono",
     // Empty uses the bundled Redi SVG; otherwise an absolute icon path.
     start_button_icon: []const u8 = "",

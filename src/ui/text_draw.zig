@@ -16,12 +16,31 @@ const Run = text.Run;
 const shapedRun = text.shapedRun;
 const uncachedRun = text.uncachedRun;
 const clearSensitiveRun = text.clearSensitiveRun;
-const glyphBitmap = text.glyphBitmap;
+const glyphBitmapAt = @import("text_raster.zig").glyphBitmapAt;
 const snap26_6 = text.snap26_6;
 const blendBitmap = text.blendBitmap;
 const blendColorBitmap = text.blendColorBitmap;
 const blendPixel = text.blendPixel;
 const devicePixels = text.devicePixels;
+
+const Placement = struct {
+    pixel: i32,
+    phase: u2,
+
+    fn snapped(x: i32) Placement {
+        return .{ .pixel = snap26_6(x), .phase = 0 };
+    }
+
+    fn at(face: *const text.Face, x: i32, subpixel: bool) Placement {
+        if (!subpixel or face.color or
+            face.ft_face.*.face_flags & c.FT_FACE_FLAG_SCALABLE == 0)
+            return snapped(x);
+        // Floor division carries a rounded-up phase into the next pixel and
+        // gives negative positions (scrolled text and marks) the same grid.
+        const quarter = @divFloor(x + 8, 16);
+        return .{ .pixel = @divFloor(quarter, 4), .phase = @intCast(@mod(quarter, 4)) };
+    }
+};
 
 /// Prepare common UI glyphs without drawing. Call on the compositor thread:
 /// FreeType slots and these caches are shared with normal rendering.
@@ -29,10 +48,13 @@ pub fn warmGlyphs(font: Font, size_px: f32, scale: f32, chars: []const u8) !void
     const size = size26(size_px, scale);
     _ = try setSize(font, size_px, scale);
     const run = try shapedRun(font, size, chars);
+    const subpixel = text.rendering.usesQuarterPixels(size);
+    var pen_x: i32 = 0;
     for (run.glyphs) |glyph| {
+        defer pen_x += glyph.x_advance;
         const face = ensureLoaded(glyph.face) catch continue;
         applySize(face, size) catch continue;
-        _ = glyphBitmap(face, glyph.face, glyph.index, false);
+        _ = glyphBitmapAt(face, glyph.face, glyph.index, false, Placement.at(face, pen_x + glyph.x_offset, subpixel).phase);
     }
 }
 
@@ -164,6 +186,12 @@ pub fn draw(
 /// the text back to the clip's left edge and show its beginning again.
 pub const DrawOptions = struct {
     rect: Rect,
+    /// Unrounded buffer-local pen X in device pixels, when the caller has
+    /// finer placement than rect.x. Small fully hinted text uses rect.x.
+    device_pen_x: ?f32 = null,
+    /// With an unrounded widget pen, this gives its matching right edge
+    /// for fitting and the default horizontal clip. Explicit clips win.
+    device_right_x: ?f32 = null,
     clip: ?Rect = null,
     /// Additional buffer-pixel scissor, independent of pen layout and logical
     /// clipping. Damage edges use floor/ceil, not text placement's rounding.
@@ -207,7 +235,13 @@ pub fn drawOpts(
     const size = size26(size_px, scale);
     _ = try setSize(font, size_px, scale);
 
-    const x0 = devicePixels(rect.x, scale);
+    // Password rendering must not cache phase variants derived from the
+    // advances of preceding secret glyphs.
+    const subpixel = text.rendering.usesQuarterPixels(size) and !options.sensitive;
+    const start_x: i32 = if (subpixel)
+        @intFromFloat(@round((options.device_pen_x orelse (@as(f32, @floatFromInt(rect.x)) * scale)) * 64))
+    else
+        devicePixels(rect.x, scale) * 64;
     const y0 = devicePixels(rect.y, scale);
     // Clamped to the buffer, as it always was: the baseline is centred in
     // `y0..y1`, and changing that would move every existing caller's text.
@@ -215,9 +249,13 @@ pub fn drawOpts(
 
     const clip = options.clip orelse rect;
     if (clip.w <= 0 or clip.h <= 0) return;
-    var clip_x0 = devicePixels(clip.x, scale);
+    const precise_box = subpixel and options.device_right_x != null;
+    var clip_x0 = if (precise_box and options.clip == null) snap26_6(start_x) else devicePixels(clip.x, scale);
     var clip_y0 = devicePixels(clip.y, scale);
-    var clip_x1 = @min(width, devicePixels(clip.x + clip.w, scale));
+    var clip_x1 = @min(width, if (precise_box and options.clip == null)
+        @as(i32, @intFromFloat(@round(options.device_right_x.?)))
+    else
+        devicePixels(clip.x + clip.w, scale));
     var clip_y1 = @min(height, devicePixels(clip.y + clip.h, scale));
     if (options.device_clip) |damage| {
         clip_x0 = @max(clip_x0, damage.x);
@@ -231,7 +269,11 @@ pub fn drawOpts(
     var run = if (options.sensitive) try uncachedRun(font, size, utf8) else try shapedRun(font, size, utf8);
     defer if (options.sensitive) clearSensitiveRun(run);
     if (options.ellipsize and !options.sensitive) {
-        const available = (@min(width, devicePixels(rect.x + rect.w, scale)) - x0) * 64;
+        const end_x = if (precise_box)
+            @as(i32, @intFromFloat(@round(options.device_right_x.? * 64)))
+        else
+            devicePixels(rect.x + rect.w, scale) * 64;
+        const available = @min(width * 64, end_x) - start_x;
         const tolerance: i32 = @as(i32, @intFromFloat(@ceil(scale * 2.0))) * 64;
         if (run.width > available + tolerance) {
             const fitted = try fitWithEllipsis(font, size, utf8, available, &fitted_storage);
@@ -248,10 +290,10 @@ pub fn drawOpts(
     const ink_height = metrics.ascender - metrics.descender;
     var baseline = snap26_6(y0 * 64 + @divTrunc((y1 - y0) * 64 - ink_height, 2) + metrics.ascender) * 64;
     if (options.center_ink) {
-        if (inkCenteredBaseline(run, size, y0, y1)) |row| baseline = row * 64;
+        if (inkCenteredBaseline(run, size, y0, y1, start_x, options.italic, subpixel)) |row| baseline = row * 64;
     }
     if (options.baseline) |row| baseline = row * 64;
-    var pen_x = x0 * 64;
+    var pen_x = start_x;
     var pen_y = baseline;
     var accelerator_left: ?i32 = null;
     var accelerator_right: i32 = 0;
@@ -276,10 +318,9 @@ pub fn drawOpts(
             pen_y += glyph.y_advance;
             continue;
         };
-        if (glyphBitmap(face, glyph.face, glyph.index, options.italic)) |bitmap| {
-            // Keep the accumulated pen fractional to avoid spacing drift;
-            // snap only the final bitmap placement to the nearest pixel.
-            const origin_x = snap26_6(pen_x + glyph.x_offset) + bitmap.left;
+        const placement = Placement.at(face, pen_x + glyph.x_offset, subpixel);
+        if (glyphBitmapAt(face, glyph.face, glyph.index, options.italic, placement.phase)) |bitmap| {
+            const origin_x = placement.pixel + bitmap.left;
             const origin_y = snap26_6(pen_y - glyph.y_offset) - bitmap.top;
             if (bitmap.cols > 0) {
                 if (bitmap.color) {
@@ -315,15 +356,18 @@ pub fn drawOpts(
 
 /// Buffer-pixel baseline row that centres the visible glyph bounds of `run`
 /// between rows `y0` and `y1`; null when nothing in it has ink.
-pub fn inkCenteredBaseline(run: Run, size: c.FT_F26Dot6, y0: i32, y1: i32) ?i32 {
+fn inkCenteredBaseline(run: Run, size: c.FT_F26Dot6, y0: i32, y1: i32, start_x: i32, italic: bool, subpixel: bool) ?i32 {
     var top: i32 = std.math.maxInt(i32);
     var bottom: i32 = std.math.minInt(i32);
+    var pen_x = start_x;
     var offset_y: c.FT_Pos = 0;
     for (run.glyphs) |glyph| {
+        defer pen_x += glyph.x_advance;
         defer offset_y += glyph.y_advance;
         const face = ensureLoaded(glyph.face) catch continue;
         applySize(face, size) catch continue;
-        if (glyphBitmap(face, glyph.face, glyph.index, false)) |bitmap| {
+        const phase = Placement.at(face, pen_x + glyph.x_offset, subpixel).phase;
+        if (glyphBitmapAt(face, glyph.face, glyph.index, italic, phase)) |bitmap| {
             if (bitmap.cols == 0 or bitmap.rows == 0) continue;
             const origin_y = snap26_6(offset_y - glyph.y_offset) - bitmap.top;
             top = @min(top, origin_y);
@@ -343,5 +387,6 @@ pub fn inkBaseline(sample: []const u8, font: Font, size_px: f32, scale: f32, rec
     const size = size26(size_px, scale);
     _ = try setSize(font, size_px, scale);
     const run = try shapedRun(font, size, sample);
-    return inkCenteredBaseline(run, size, devicePixels(rect.y, scale), devicePixels(rect.y + rect.h, scale)) orelse error.NoInk;
+    const pen_x: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(rect.x)) * scale * 64));
+    return inkCenteredBaseline(run, size, devicePixels(rect.y, scale), devicePixels(rect.y + rect.h, scale), pen_x, false, text.rendering.usesQuarterPixels(size)) orelse error.NoInk;
 }

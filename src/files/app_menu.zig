@@ -19,6 +19,8 @@ const Sort = @import("app_model.zig").Sort;
 const nowMs = @import("app_draw.zig").nowMs;
 const placePinnable = App.placePinnable;
 
+const AppAction = enum { new_tab, new_window, show_hidden, folders_first, auto_sizes, terminal };
+
 /// Rows of the New menu. New Branch appears inside a repository.
 const NewAction = enum { folder, file, torrent, branch };
 
@@ -130,11 +132,13 @@ pub fn runHeader(self: *App, action: header.Action) void {
 pub fn menuRowHeight(self: *App) usize {
     const count = self.menuLabels().len;
     if (count == 0) return 0;
-    if (self.isContextMenu()) {
+    const context = self.isContextMenu();
+    if (context or self.menu == .app) {
         // Keep all actions reachable at the client's minimum height.
         const available: usize = @intCast(@max(0, self.h - 8));
         const spacing = 2 * self.menuPadding() + self.menuSeparatorSpace();
-        return @min(context_menu.row_height, (available -| spacing) / count);
+        const maximum: usize = if (context) context_menu.row_height else 30;
+        return @min(maximum, (available -| spacing) / count);
     }
     return if (self.menu == .sort) 24 else 30;
 }
@@ -146,6 +150,7 @@ pub fn isContextMenu(self: *App) bool {
 pub fn menuWidth(self: *App) f64 {
     if (self.menu == .file and @import("app_folder_selection.zig").eligible(self))
         return 300;
+    if (self.menu == .app) return 252;
     return if (self.isContextMenu()) context_menu.width else 220;
 }
 
@@ -157,6 +162,11 @@ pub fn menuSeparatorBefore(self: *App, row: usize) bool {
     return switch (self.menu orelse return false) {
         .file => switch (self.fileActions()[row]) {
             .cut, .extract, .extract_to, .restore, .remove_from_history, .properties => true,
+            // Git View: the Git actions, then the opening ones.
+            .open, .open_containing_folder => row > 0 and switch (self.fileActions()[row - 1]) {
+                .commit_selected, .view_changes => true,
+                else => false,
+            },
             else => false,
         },
         .background => row == 2,
@@ -167,7 +177,7 @@ pub fn menuSeparatorBefore(self: *App, row: usize) bool {
         .sort => row == 2 or row == 4 or row == 6 or row == sort_options.len,
         .new => newActions(self)[row] == .branch,
         .details => detailsActions(self)[row] == .init_repository,
-        .app => row == 2 or row == 4,
+        .app => row == @backingInt(AppAction.show_hidden) or row == @backingInt(AppAction.terminal),
         else => false,
     };
 }
@@ -236,8 +246,9 @@ pub fn menuDisabled(self: *App, row: usize) bool {
         .sidebar => row < self.placeActions().len and self.placeActions()[row] == .paste_folder and !hasFileClipboard(self),
         // Grid or list, sort and folders-first back to the defaults.
         .sort => row == sort_options.len and self.folderViewIsDefault(),
-        // Creating the repository arrives with the Git operations (PR 2).
-        .details => detailsActions(self)[row] == .init_repository,
+        // One Git operation at a time.
+        .details => detailsActions(self)[row] == .init_repository and @import("app_requests.zig").waiting(self, .git),
+        .app => row == @backingInt(AppAction.auto_sizes) and self.auto_sizes_save_pending,
         else => false,
     };
 }
@@ -369,6 +380,9 @@ fn baseFileActions(self: *App) []const FileAction {
     }
     if (!has_actionable_selection) return &.{};
     if (only_transfers) return &.{.open};
+    // Git View is for Git: version control first, then opening. Cut, copy,
+    // paste, rename and trash belong to File View.
+    if (self.repository() != null and self.chooser == null) return @import("app_git.zig").fileActions(self);
     if (self.history.archive_len > 0) {
         if (!self.hasSelectedArchiveMembers()) return &.{.open};
         for (self.items.items) |item| {
@@ -386,6 +400,8 @@ fn baseFileActions(self: *App) []const FileAction {
         .none => {},
     }
     if (self.isRecent()) {
+        // Remove from History stays just above Properties, the last entry:
+        // tests/files_controls.py reaches it with Up, Up.
         const forget = selectedRecentPath(self) != null;
         if (self.selectedAppImage() != null) return if (forget)
             &.{ .open, .open_with, .add_application, .cut, .copy, .rename, .trash, .remove_from_history, .properties }
@@ -514,7 +530,7 @@ pub fn menuLabels(self: *App) []const []const u8 {
             .normal => &.{ i18n.msg("New Folder"), i18n.msg("New File"), i18n.msg("Paste"), i18n.msg("Refresh") },
         },
         .chooser_filter => return if (self.chooser != null) self.chooser_filter_labels.items else &.{},
-        .app => &.{ i18n.msg("New Tab"), i18n.msg("New Window"), i18n.msg("Show hidden files"), i18n.msg("Folders first"), i18n.msg("Terminal") },
+        .app => &.{ i18n.msg("New Tab"), i18n.msg("New Window"), i18n.msg("Show hidden files"), i18n.msg("Folders first"), i18n.msg("Automatic folder sizes"), i18n.msg("Terminal") },
     };
     for (messages, 0..) |message, i| self.menu_label_text[i] = message.get();
     return self.menu_label_text[0..messages.len];
@@ -604,7 +620,7 @@ pub fn menuHit(self: *App, x: f64, y: f64) ?usize {
 
 pub fn runMenu(self: *App, row: usize) void {
     if (row >= self.validatedMenuCount()) return;
-    if ((self.menu == .sidebar or self.menu == .details) and self.menuDisabled(row)) return;
+    if ((self.menu == .sidebar or self.menu == .details or self.menu == .app) and self.menuDisabled(row)) return;
     const kind = self.menu orelse return;
     const place_action: ?PlaceAction = if (kind == .sidebar or kind == .device) self.placeActions()[row] else null;
     const file_action: ?FileAction = if (kind == .file) self.fileActions()[row] else null;
@@ -648,17 +664,17 @@ pub fn runMenu(self: *App, row: usize) void {
             .mount => self.activateDevice(self.menu_place - self.deviceBase()),
             .eject => self.ejectDevice(self.menu_place - self.deviceBase()),
         },
-        .app => switch (row) {
-            0 => self.newTab(),
-            1 => self.openWindowAt(self.tabStart(self.tab_selected)),
-            2 => self.toggleHidden(),
-            3 => {
+        .app => switch (@as(AppAction, @fromBackingInt(@intCast(row)))) {
+            .new_tab => self.newTab(),
+            .new_window => self.openWindowAt(self.tabStart(self.tab_selected)),
+            .show_hidden => self.toggleHidden(),
+            .folders_first => {
                 self.folders_first = !self.folders_first;
                 self.rebuildView();
                 self.recordFolderView();
             },
-            4 => self.terminalToggle(),
-            else => {},
+            .auto_sizes => self.toggleAutoFolderSizes(),
+            .terminal => self.terminalToggle(),
         },
         .chooser_filter => {
             if (row < self.chooser.?.filters.len) self.chooser.?.filter_index = row;
@@ -673,7 +689,7 @@ pub fn runMenu(self: *App, row: usize) void {
         .details => if (row < detailsActions(self).len) switch (detailsActions(self)[row]) {
             .file_view => self.setGitView(false),
             .git_view => self.setGitView(true),
-            .init_repository => {},
+            .init_repository => @import("app_git.zig").initRepository(self),
         },
         .search_scope => {
             if (self.search_scope) |store| {
@@ -738,6 +754,9 @@ pub fn runMenu(self: *App, row: usize) void {
             },
             .size => self.calculateSizeSelected(),
             .properties => self.openSelectedProperties(),
+            .commit_selected => @import("app_git.zig").openCommitDialog(self),
+            .view_changes => @import("app_git.zig").viewChanges(self),
+            .open_containing_folder => @import("app_git.zig").openContainingFolder(self),
         },
         .background => switch (self.backgroundMenu()) {
             .refresh_only => self.refresh(),
@@ -769,7 +788,12 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
     for (labels, 0..) |label, i| {
         const row = self.menuRowRect(i);
         const checked = (self.menu == .sort and i < sort_options.len and sort_options[i] == self.effectiveSort()) or
-            (self.menu == .app and ((i == 2 and self.show_hidden) or (i == 3 and self.folders_first))) or
+            (self.menu == .app and switch (@as(AppAction, @fromBackingInt(@intCast(i)))) {
+                .show_hidden => self.show_hidden,
+                .folders_first => self.folders_first,
+                .auto_sizes => self.auto_folder_sizes,
+                else => false,
+            }) or
             (self.menu == .details and self.list_view and switch (detailsActions(self)[i]) {
                 .file_view => self.repository() == null,
                 .git_view => self.repository() != null,

@@ -368,7 +368,7 @@ test "App folder size calculation and display lifecycle" {
     try std.testing.expectEqualStrings("22 B", disp.text);
 }
 
-test "App folder sizes are measured automatically on a fast local disk" {
+test "App folder sizes are off by default and can be enabled on a local disk" {
     const a = std.testing.allocator;
     var tmp_buf: [256]u8 = undefined;
     const tmp = try makeTestDir(&tmp_buf);
@@ -402,10 +402,13 @@ test "App folder sizes are measured automatically on a fast local disk" {
     defer app.snapshot = null;
     app.rebuildView();
 
-    // Painting the folder asks for its size.
     var buf: [64]u8 = undefined;
     app.syncVisibleFolderSizes();
-    _ = app.itemSizeDisplay(app.items.items[0], &buf);
+    try std.testing.expectEqualStrings("—", app.itemSizeDisplay(app.items.items[0], &buf).text);
+    try std.testing.expect(app.size_owner == null and !svc.busy());
+
+    app.setAutoFolderSizes(true);
+    app.syncVisibleFolderSizes();
     settle(svc);
     try std.testing.expectEqualStrings("5 B", app.itemSizeDisplay(app.items.items[0], &buf).text);
     try std.testing.expect(!app.folderSizeClickable(app.items.items[0]));
@@ -437,6 +440,7 @@ test "App leaving a folder drops its queued sizes until they are painted again" 
         .items_arena = std.heap.ArenaAllocator.init(a),
         .snapshot = &snap,
         .size_service = svc,
+        .auto_folder_sizes = true,
     };
     defer app.deinit();
     defer app.snapshot = null;
@@ -669,6 +673,7 @@ test "Files viewport, navigation and destruction release their own folder-size d
         .home_dir = "/root",
         .items_arena = std.heap.ArenaAllocator.init(a),
         .size_service = svc,
+        .auto_folder_sizes = true,
         .list_view = true,
     };
     var open = true;
@@ -685,6 +690,13 @@ test "Files viewport, navigation and destruction release their own folder-size d
     app.scroll_y = app.rowHeight();
     app.syncVisibleFolderSizes();
     try std.testing.expectEqual(sizetree.Status.measuring, svc.lookup("/root/one").status);
+    try std.testing.expectEqual(sizetree.Status.measuring, svc.lookup("/root/two").status);
+    app.setAutoFolderSizes(false);
+    app.syncVisibleFolderSizes();
+    try std.testing.expectEqual(sizetree.Status.measuring, svc.lookup("/root/one").status);
+    try std.testing.expectEqual(sizetree.Status.unknown, svc.lookup("/root/two").status);
+    app.setAutoFolderSizes(true);
+    app.syncVisibleFolderSizes();
     try std.testing.expectEqual(sizetree.Status.measuring, svc.lookup("/root/two").status);
     app.items.items.len = 1;
     app.view_revision += 1;

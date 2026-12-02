@@ -575,6 +575,8 @@ pub const taskbarOrderLessThan = taskbar_reconcile.taskbarOrderLessThan;
 pub const chipOrderIndex = taskbar_reconcile.chipOrderIndex;
 pub const moveChipOrder = taskbar_reconcile.moveChipOrder;
 pub const reconcile = taskbar_reconcile.reconcile;
+pub const lists = taskbar_reconcile.lists;
+pub const sortWindows = taskbar_reconcile.sortWindows;
 
 // taskbar/tick.zig
 pub const tick = taskbar_tick.tick;

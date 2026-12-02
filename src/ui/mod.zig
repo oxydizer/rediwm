@@ -31,6 +31,7 @@ pub const widgets = struct {
     pub const swatch = @import("widgets/swatch.zig");
     pub const stepper = @import("widgets/stepper.zig");
     pub const arrangement = @import("widgets/arrangement.zig");
+    pub const progress_ring = @import("widgets/progress_ring.zig");
     pub const title_tabs = @import("widgets/title_tabs.zig");
 };
 pub const anim = @import("anim.zig");
@@ -49,6 +50,8 @@ pub const relief = @import("relief.zig");
 pub const sdf = @import("sdf.zig");
 pub const shell_icons = @import("shell_icons.zig");
 pub const text = @import("text.zig");
+pub const text_area = @import("text_area.zig");
+pub const text_area_paint = @import("text_area_paint.zig");
 pub const theme_presets = @import("theme_presets.zig");
 pub const wheel = @import("wheel.zig");
 pub const window_shape = @import("window_shape.zig");

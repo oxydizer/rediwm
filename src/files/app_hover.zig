@@ -227,7 +227,9 @@ pub fn updateDialogSurface(self: *App) void {
 
     var hit: ?interaction_surface.Hit = null;
 
-    if (self.renameCard()) |card| {
+    if (dlg.kind == .git_commit) {
+        if (@import("app_git.zig").commitButtonAt(self, self.mouse_x, self.mouse_y)) |button| hit = dialogSurfaceHit(button.id, button.rect);
+    } else if (self.renameCard()) |card| {
         if (card.confirm.contains(self.mouse_x, self.mouse_y)) {
             hit = dialogSurfaceHit(1, card.confirm);
         } else if (card.cancel.contains(self.mouse_x, self.mouse_y)) {
@@ -678,6 +680,16 @@ pub fn damageSidebarProximity(self: *App, old_x: f64, old_y: f64, new_x: f64, ne
         damage = if (damage) |current| unionRect(current, header_damage) else header_damage;
     }
     if (damage) |rect| self.addDamage(rect);
+}
+
+/// Repaint the item hover chip when the pointer moves: its light follows
+/// the pointer even while the chip itself stays on one cell.
+pub fn damageItemProximity(self: *App, old_x: f64, old_y: f64, new_x: f64, new_y: f64) void {
+    if (old_x == new_x and old_y == new_y) return;
+    const frame = self.item_hover.frame;
+    if (frame.alpha <= 0 or !button_widget.proximityGlowVisible(ui_theme.global)) return;
+    const view: header.Rect = self.clipToViewport(.{ .x = @floatFromInt(self.sidebarWidth()), .y = 0, .w = @floatFromInt(self.w - self.sidebarWidth()), .h = @floatFromInt(self.h) });
+    self.damageHighlight(view, self.itemHighlight(frame), null);
 }
 
 /// Samples the hover highlights and queues damage for what moved or

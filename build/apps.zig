@@ -199,6 +199,17 @@ pub fn add(ctx: Context, video_install_step: *std.Build.Step) Apps {
         b.getInstallStep().dependOn(step);
         rediterm_step.dependOn(step);
     }
+    // Shell integration for Bash and zsh, found through $ORIGIN/../share/rediwm.
+    // zsh reads it through ZDOTDIR, so its entry file is named .zshenv there.
+    inline for (.{
+        .{ "bash/rediterm.bash", "bash/rediterm.bash" },
+        .{ "zsh/zshenv", "zsh/.zshenv" },
+        .{ "zsh/rediterm.zsh", "zsh/rediterm.zsh" },
+    }) |file| {
+        const install = b.addInstallFileWithDir(b.path("data/shell-integration/" ++ file[0]), .prefix, "share/rediwm/shell-integration/" ++ file[1]);
+        b.getInstallStep().dependOn(&install.step);
+        rediterm_step.dependOn(&install.step);
+    }
 
     const editor = b.addExecutable(.{
         .name = "rediwm-editor",

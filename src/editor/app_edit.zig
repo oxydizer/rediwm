@@ -6,6 +6,21 @@ const App = @import("app.zig").App;
 const a = std.heap.c_allocator;
 
 pub fn editKey(self: *App, sym: u32, utf8: []const u8) void {
+    // A selection in a compare's old pane only copies; any other key goes
+    // back to the document.
+    if (@import("compare_view.zig").oldSelectionText(self)) |old| {
+        if (self.ctrl and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C)) {
+            if (old.len > @import("../files/transfer.zig").limit) {
+                self.message(tr("Clipboard selections are limited to 1 MiB."));
+                return;
+            }
+            self.clipboard.clearRetainingCapacity();
+            self.clipboard.appendSlice(a, old) catch return;
+            self.clipboard_revision += 1;
+            return;
+        }
+        @import("compare_view.zig").leaveOld(self);
+    }
     const d = self.document();
     const sel = d.selection();
     if (self.ctrl) switch (sym) {

@@ -531,8 +531,8 @@ msgid "Automatic"
 msgstr "Automático"
 
 #: src/control_center/sections/default_apps.zig
-msgid "Automatic ($TERMINAL / Foot)"
-msgstr "Automático ($TERMINAL / Foot)"
+msgid "Automatic ($TERMINAL / RediTerm)"
+msgstr "Automático ($TERMINAL / RediTerm)"
 
 #: src/control_center/search_index.zig
 msgid "Automatic login"
@@ -1511,6 +1511,30 @@ msgstr "Não foi possível ler o resultado do seletor de pastas"
 #: src/control_center/sections/users.zig
 msgid "Could not read login accounts."
 msgstr "Não foi possível ler as contas de usuário."
+
+#: src/control_center/sections/users.zig
+msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
+msgstr "Sua conta não consegue ler {path}. Ele deveria poder ser lido por todos os usuários (modo 644)."
+
+#: src/control_center/sections/users.zig
+msgid "Could not read {path}."
+msgstr "Não foi possível ler {path}."
+
+#: src/control_center/sections/users.zig
+msgid "Accounts may be missing or shown as read only."
+msgstr "Algumas contas podem estar faltando ou aparecer como somente leitura."
+
+#: src/control_center/sections/users.zig
+msgid "Administrator roles and group memberships may be wrong."
+msgstr "As funções de administrador e a participação em grupos podem estar incorretas."
+
+#: src/control_center/sections/users.zig
+msgid "Some accounts may be missing."
+msgstr "Algumas contas podem estar faltando."
+
+#: src/control_center/sections/users.zig
+msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
+msgstr "O login automático pode não mostrar sua configuração real. Escolher um usuário reescreve o arquivo."
 
 #: src/files/properties.zig
 msgid "Could not read permissions"
@@ -4876,6 +4900,10 @@ msgstr "Arredondado"
 msgid "Running"
 msgstr "Em execução"
 
+#: src/rediterm/close_prompt.zig
+msgid "Running jobs will end."
+msgstr "As tarefas em execução serão encerradas."
+
 #: src/control_center/sections/display.zig
 msgid "SDR brightness"
 msgstr "Brilho SDR"
@@ -7407,10 +7435,20 @@ msgctxt "desktop:Comment"
 msgid "View images with RediWM"
 msgstr "Visualize imagens com o RediWM"
 
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Comment"
+msgid "Use the command line"
+msgstr "Use a linha de comando"
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:GenericName"
 msgid "File Manager"
 msgstr "Gerenciador de arquivos"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:GenericName"
+msgid "Terminal"
+msgstr "Terminal"
 
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Keywords"
@@ -7426,6 +7464,11 @@ msgstr "arquivos;pasta;navegador;explorador;gerenciador;"
 msgctxt "desktop:Keywords"
 msgid "process;task;CPU;memory;performance;"
 msgstr "processo;tarefa;CPU;memória;desempenho;"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Keywords"
+msgid "shell;prompt;command;commandline;console;"
+msgstr "shell;prompt;comando;linha de comando;console;"
 
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Name"
@@ -7471,6 +7514,11 @@ msgstr "Monitor do sistema"
 msgctxt "desktop:Name"
 msgid "Text Editor"
 msgstr "Editor de texto"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Name"
+msgid "RediTerm"
+msgstr "RediTerm"
 
 #: data/org.rediwm.accounts.policy
 msgctxt "polkit"
@@ -7997,3 +8045,15 @@ msgstr "Direção da rolagem"
 #, fuzzy
 msgid "scrolling strip columns rows vertical horizontal portrait"
 msgstr "scrolling strip columns rows vertical horizontal portrait rolagem faixa colunas linhas retrato"
+
+#, fuzzy
+msgid "Automatic folder sizes"
+msgstr "Tamanho automático das pastas"
+
+#, fuzzy
+msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
+msgstr "Calcule o tamanho das pastas visíveis nas unidades locais. Você sempre pode calcular o tamanho de uma pasta manualmente."
+
+#, fuzzy
+msgid "files measure directory disk usage"
+msgstr "arquivos medir diretório uso do disco"

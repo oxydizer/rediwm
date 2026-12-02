@@ -11,6 +11,7 @@ const icons = @import("../icon_cache.zig");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
+const button_widget = @import("ui").widgets.button;
 const Editor = @import("editor.zig").Editor;
 const GridCard = App.GridCard;
 const ViewItem = @import("app_model.zig").ViewItem;
@@ -54,6 +55,57 @@ fn currentTransferBytes(item: ViewItem) ?i64 {
     return null;
 }
 
+/// Corner radius of the item cards (`ui/widgets/highlight.zig` path).
+const item_radius: f32 = 6;
+
+/// Strength of the always-lit rim, as a fraction of the theme's glow; the
+/// pointer-facing light brightens it from here.
+const rim_strength: f32 = 0.7;
+
+/// The whole chip edge lit in the theme's glow colour: a 1 px ring inside
+/// the card and a softer inward bleed `border_glow_depth` deep, both kept
+/// inside the card so its damage covers them.
+fn drawHoverRim(cr: *c.cairo_t, box: header.Rect) void {
+    const t = &ui_theme.global;
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    roundedRect(cr, box.x, box.y, box.w, box.h, item_radius);
+    c.cairo_clip_preserve(cr);
+    // Strokes are centred on the path; the clip keeps their inner half.
+    setSource(cr, withAlpha(t.border_glow, rim_strength * 0.35));
+    c.cairo_set_line_width(cr, 2 * @as(f64, t.border_glow_depth));
+    c.cairo_stroke_preserve(cr);
+    setSource(cr, withAlpha(t.border_glow, rim_strength));
+    c.cairo_set_line_width(cr, 2);
+    c.cairo_stroke(cr);
+}
+
+/// The hover chip: a lit rim round the gliding card with the theme's pointer
+/// light brightening the edges nearest the pointer,
+/// faded by the glide's `alpha`, like the sidebar rows. A theme without the
+/// light keeps the plain hover fill so hover stays visible.
+fn drawHoverLight(self: *App, cr: *c.cairo_t, box: header.Rect, alpha: f32) void {
+    if (!button_widget.proximityGlowVisible(ui_theme.global)) {
+        shell_ui.drawItemHighlight(cr, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, false, alpha, alpha);
+        return;
+    }
+    const clip = self.clipToViewport(box);
+    const fade = alpha < 1;
+    if (fade) c.cairo_push_group(cr);
+    drawHoverRim(cr, box);
+    shell_ui.drawProximityGlow(
+        cr,
+        .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
+        item_radius,
+        .{ .x = self.mouse_x, .y = self.mouse_y },
+        .{ .x = @floatCast(clip.x), .y = @floatCast(clip.y), .w = @floatCast(clip.w), .h = @floatCast(clip.h) },
+    );
+    if (fade) {
+        c.cairo_pop_group_to_source(cr);
+        c.cairo_paint_with_alpha(cr, alpha);
+    }
+}
+
 pub fn renderFileItems(self: *App, cr: *c.cairo_t, viewport_h: i32) void {
     const accent = ui_theme.shellPalette().accent;
     const cols = self.columns();
@@ -62,10 +114,7 @@ pub fn renderFileItems(self: *App, cr: *c.cairo_t, viewport_h: i32) void {
     const last = @min(@as(i32, @intCast(self.items.items.len)), (@divTrunc(self.scroll_y + viewport_h, self.rowHeight()) + 1) * cols);
     // The hover glide sits under every item, since mid-glide it straddles two.
     const glide = self.item_hover.frame;
-    if (glide.alpha > 0) {
-        const box = self.itemHighlight(glide);
-        shell_ui.drawItemHighlight(cr, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, false, glide.alpha, glide.alpha);
-    }
+    if (glide.alpha > 0) drawHoverLight(self, cr, self.itemHighlight(glide), glide.alpha);
     var index = first;
     while (index < last) : (index += 1) {
         const idx: usize = @intCast(index);
@@ -470,79 +519,73 @@ test "directories and broken links never request thumbnails" {
     }
 }
 
-pub fn thumbService(self: *App) ?*thumbs_mod.Service {
-    if (!self.thumbs_enabled) return null;
-    if (self.thumbs) |service| return service;
-    const cache_dir = thumb_decode.cacheDir(self.allocator, self.environ);
-    defer if (cache_dir) |dir| self.allocator.free(dir);
-    self.thumbs = thumbs_mod.Service.createWithIo(cache_dir, self.io) catch {
-        self.thumbs_enabled = false;
-        return null;
-    };
-    return self.thumbs;
+fn thumbFile(item: ViewItem) thumbs_mod.File {
+    return .{ .path = item.path, .mtime = item.mtime, .bytes = item.bytes, .is_symlink = item.is_symlink };
 }
 
-/// Readable when finished thumbnails wait in `drainThumbs`; -1 before any.
-pub fn thumbWakeFd(self: *const App) c_int {
-    return if (self.thumbs) |service| service.wakeFd() else -1;
-}
-
-pub fn collectThumbRow(self: *App, row: i32, cols: i32) void {
+fn collectThumbRow(self: *App, row: i32, cols: i32) void {
     const limit = 192;
     var col: i32 = 0;
     while (col < cols and self.thumb_wants.items.len < limit) : (col += 1) {
         const index = row * cols + col;
         if (index >= self.items.items.len) return;
         const item = self.items.items[@intCast(index)];
-        if (!thumbnailable(item)) continue;
-        self.thumb_wants.append(self.allocator, .{ .path = item.path, .mtime = item.mtime, .bytes = item.bytes, .is_symlink = item.is_symlink }) catch return;
+        if (thumbnailable(item)) self.thumb_wants.append(self.allocator, thumbFile(item)) catch return;
     }
 }
 
-/// Asks for thumbnails of the visible files, then of a screenful on each
-/// side, whenever the visible rows or the listing change. Cheap otherwise:
-/// one comparison per loop.
+/// Request visible rows and a screenful on each side. Archive views and
+/// empty viewports release the previous request.
 pub fn stepThumbs(self: *App) void {
-    if (self.history.archive_len > 0) return;
-    if (!self.thumbs_enabled) return;
+    const shared = self.thumbs orelse return;
+    if (!shared.enabled) return;
     const cols = self.columns();
     const row_h = self.rowHeight();
-    const viewport_h = @max(0, self.contentBottom() - self.viewTop());
-    const row0 = @divTrunc(self.scroll_y, row_h);
-    const row1 = @divTrunc(self.scroll_y + viewport_h, row_h);
-    const request: ThumbRequest = .{ .revision = self.view_revision, .row0 = row0, .row1 = row1, .cols = cols };
+    const height = self.contentBottom() - self.viewTop();
+    const top = self.scroll_y - self.itemInset();
+    const row0 = @max(0, @divFloor(top - self.cardHeight(), row_h) + 1);
+    const show_items = self.history.archive_len == 0 and self.items.items.len > 0 and height > 0;
+    const row1 = if (show_items) @max(row0, -@divFloor(-(top + height), row_h)) else row0;
+    const request: ThumbRequest = .{
+        .revision = self.view_revision,
+        .row0 = row0,
+        .row1 = row1,
+        .cols = cols,
+        .size = if (self.scale == 1) .compact else .normal,
+    };
     if (std.meta.eql(request, self.thumb_request)) return;
-    self.thumb_request = request;
 
     self.thumb_wants.clearRetainingCapacity();
-    const margin = row1 - row0 + 1;
     var row = row0;
-    while (row <= row1 + margin) : (row += 1) self.collectThumbRow(row, cols);
-    row = row0 - 1;
-    while (row >= @max(0, row0 - margin)) : (row -= 1) self.collectThumbRow(row, cols);
-    // Nothing to show and no service to tell: do not start the workers.
-    if (self.thumb_wants.items.len == 0 and self.thumbs == null) return;
-    const service = self.thumbService() orelse return;
-    service.request(self.thumb_wants.items);
+    while (row < row1) : (row += 1) collectThumbRow(self, row, cols);
+    const visible = self.thumb_wants.items.len;
+    const margin = row1 - row0;
+    while (row < row1 + margin) : (row += 1) collectThumbRow(self, row, cols);
+    row = row0;
+    const prefetch_start = row0 - @min(row0, margin);
+    while (row > prefetch_start) {
+        row -= 1;
+        collectThumbRow(self, row, cols);
+    }
+
+    if (self.thumb_wants.items.len > 0 or shared.service != null) {
+        const service = shared.getOrStart(self.environ, self.io) orelse return;
+        service.request(&self.thumb_viewport, self.thumb_wants.items, visible, request.size) catch return;
+    }
+    self.thumb_request = request;
 }
 
-/// Takes finished thumbnails and repaints only the icons they fill.
-pub fn drainThumbs(self: *App) void {
-    const service = self.thumbs orelse return;
-    self.thumb_arrived.clearRetainingCapacity();
-    service.drain(&self.thumb_arrived);
-    if (self.thumb_arrived.items.len == 0) return;
-    const cols = self.columns();
-    const row_h = self.rowHeight();
-    const viewport_h = @max(0, self.contentBottom() - self.viewTop());
-    const first = @divTrunc(self.scroll_y, row_h) * cols;
-    const last = @min(@as(i32, @intCast(self.items.items.len)), (@divTrunc(self.scroll_y + viewport_h, row_h) + 1) * cols);
+/// Repaint just the changed thumbnails in this window's viewport.
+pub fn damageThumbs(self: *App, changes: []const u64) void {
+    if (self.history.archive_len > 0) return;
+    const view = self.thumb_request;
+    const first = view.row0 * view.cols;
+    const last = @min(@as(i32, @intCast(self.items.items.len)), view.row1 * view.cols);
     var index = first;
     while (index < last) : (index += 1) {
         const item = self.items.items[@intCast(index)];
         if (!thumbnailable(item)) continue;
-        const hash = thumbs_mod.pathHash(item.path);
-        if (std.mem.indexOfScalar(u64, self.thumb_arrived.items, hash) == null) continue;
+        if (std.mem.indexOfScalar(u64, changes, thumbFile(item).hash()) == null) continue;
         var rect = self.itemIconRect(index);
         rect.x -= 1;
         rect.y -= 1;
@@ -595,9 +638,10 @@ pub fn itemIcon(self: *App, item: ViewItem, raster_size: i32) ?icons.Entry {
 }
 
 pub fn drawItemIcon(self: *App, cr: *c.cairo_t, item: ViewItem, x: f64, y: f64, size: f64) void {
-    if (self.thumbs) |service| {
-        if (thumbnailable(item)) {
-            if (service.lookup(item.path, item.mtime, item.bytes)) |thumb| {
+    const thumbs = if (self.thumbs) |shared| shared.service else null;
+    if (thumbs) |service| {
+        if (self.history.archive_len == 0 and thumbnailable(item)) {
+            if (service.lookup(thumbFile(item))) |thumb| {
                 drawThumb(cr, thumb, x, y, size);
                 if (item.is_symlink) {
                     c.cairo_save(cr);

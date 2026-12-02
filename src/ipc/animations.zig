@@ -172,7 +172,7 @@ fn captureLive(server: *Server, allocator: std.mem.Allocator, now_ms: i64) ![]an
 
     if (server.input.open_control_center) |cc| {
         try anim.captureIfLive(allocator, &list, &cc.nav_selection, .start_glide, now_ms);
-        try anim.captureIfLive(allocator, &list, &cc.nav_hover.row, .start_glide, now_ms);
+        try anim.captureIfLive(allocator, &list, &cc.nav_hover.row, .hover_glide, now_ms);
         try anim.captureIfLive(allocator, &list, &cc.nav_hover.alpha, .start_glide_fade, now_ms);
     }
 

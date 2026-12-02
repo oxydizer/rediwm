@@ -10,6 +10,7 @@ const p = @import("pango.zig");
 const Document = @import("document.zig").Document;
 const lines = @import("lines.zig");
 const a = std.heap.c_allocator;
+const ui = @import("ui");
 
 /// Documents up to this size are measured exactly, so their scrollbar and
 /// scrolling behave as if the whole text were one layout. Larger ones
@@ -22,7 +23,16 @@ const reach_views = 3;
 pub const Line = struct {
     seg: lines.Segment,
     layout: *p.Layout,
+    /// The row's whole height: the text's, plus any padding.
     height: f64,
+    /// Padding above and below the text (a compare lining two panes up:
+    /// `Port.pad`); the text is drawn `above` into the row.
+    above: f64 = 0,
+    below: f64 = 0,
+
+    pub fn textHeight(l: Line) f64 {
+        return l.height - l.above - l.below;
+    }
 
     /// The text laid out, for translating Pango indices.
     pub fn textLen(l: Line) usize {
@@ -45,6 +55,8 @@ pub const Layouts = struct {
     cr: ?*c.cairo_t = null,
     font: ?*p.Font = null,
     family: u64 = 0,
+    rendering: ui.text.FontRendering = .balanced,
+    fractional: bool = false,
     size: f64 = 0,
     width: i32 = 0,
     scale: i32 = 0,
@@ -83,12 +95,16 @@ pub const Layouts = struct {
     pub fn configure(l: *Layouts, family: []const u8, size: f64, wrap_width: ?i32, scale: i32) void {
         const hash = std.hash.Wyhash.hash(0, family);
         const width: i32 = if (wrap_width) |w| @max(1, w) * 1024 else -1;
-        if (l.font != null and l.family == hash and l.size == size and l.width == width and l.scale == scale) return;
+        const rendering = ui.theme.global.font_rendering;
+        if (l.font != null and l.family == hash and l.size == size and l.width == width and l.scale == scale and l.rendering == rendering) return;
         l.flush();
         l.family = hash;
         l.size = size;
         l.width = width;
         l.scale = scale;
+        l.rendering = rendering;
+        const physical_size = ui.text.size26(@floatCast(size), @floatFromInt(scale));
+        l.fractional = rendering.usesQuarterPixels(physical_size);
         var buf: [256:0]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{family}, 0) catch "monospace";
         if (l.font) |f| p.pango_font_description_free(f);
@@ -99,6 +115,11 @@ pub const Layouts = struct {
         l.surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1);
         l.cr = c.cairo_create(l.surface);
         c.cairo_scale(l.cr, @floatFromInt(scale), @floatFromInt(scale));
+        const options = c.cairo_font_options_create();
+        defer c.cairo_font_options_destroy(options);
+        c.cairo_font_options_set_antialias(options, c.CAIRO_ANTIALIAS_GRAY);
+        c.cairo_font_options_set_hint_style(options, if (rendering.usesLightHinting(physical_size)) c.CAIRO_HINT_STYLE_SLIGHT else c.CAIRO_HINT_STYLE_FULL);
+        c.cairo_set_font_options(l.cr, options);
     }
 
     pub fn beginFrame(l: *Layouts) void {
@@ -140,6 +161,7 @@ pub const Layouts = struct {
             l.trim_bytes = @max(max_bytes, l.bytes * 2);
         }
         const layout = p.pango_cairo_create_layout(cr) orelse return null;
+        p.pango_context_set_round_glyph_positions(p.pango_layout_get_context(layout), @intFromBool(!l.fractional));
         p.pango_layout_set_font_description(layout, font);
         p.pango_layout_set_width(layout, l.width);
         p.pango_layout_set_wrap(layout, 2);
@@ -181,6 +203,17 @@ pub const Measure = struct {
 /// a drag in progress must not see its units change under it).
 pub const Extent = struct { content: f64, viewport: f64, offset: f64 };
 
+/// Space a row gets above and below its text.
+pub const Padding = struct { above: f64 = 0, below: f64 = 0 };
+
+/// Pads rows: a compare tab lines its two panes up this way
+/// (`compare_view.zig`). Everything that walks rows sees padded heights, so
+/// scrolling, hit tests and the scrollbar need nothing else.
+pub const Pad = struct {
+    context: *anyopaque,
+    padding: *const fn (context: *anyopaque, seg: lines.Segment) Padding,
+};
+
 /// The view of one document: where it is scrolled to and how tall it is.
 pub const Port = struct {
     doc: *Document,
@@ -189,18 +222,28 @@ pub const Port = struct {
     height: f64,
     /// Pixels of the top line scrolled out of view.
     dy: *f64,
+    pad: ?Pad = null,
 
     fn text(s: Port) []const u8 {
         return s.doc.text.items;
     }
+    fn padded(s: Port, line: ?Line) ?Line {
+        var l = line orelse return null;
+        const pad = s.pad orelse return l;
+        const extra = pad.padding(pad.context, l.seg);
+        l.above = extra.above;
+        l.below = extra.below;
+        l.height += extra.above + extra.below;
+        return l;
+    }
     fn lineAt(s: Port, pos: usize) ?Line {
-        return s.layouts.line(s.text(), s.doc.segmentAt(pos));
+        return s.padded(s.layouts.line(s.text(), s.doc.segmentAt(pos)));
     }
     fn nextLine(s: Port, l: Line) ?Line {
-        return s.layouts.line(s.text(), lines.after(s.text(), l.seg, lines.fold) orelse return null);
+        return s.padded(s.layouts.line(s.text(), lines.after(s.text(), l.seg, lines.fold) orelse return null));
     }
     fn prevLine(s: Port, l: Line) ?Line {
-        return s.layouts.line(s.text(), lines.before(s.text(), l.seg, lines.fold) orelse return null);
+        return s.padded(s.layouts.line(s.text(), lines.before(s.text(), l.seg, lines.fold) orelse return null));
     }
     /// The first visible line, snapping `doc.top` onto a segment start.
     fn topLine(s: Port) ?Line {
@@ -337,7 +380,8 @@ pub const Port = struct {
             top += cur.height;
             cur = next;
         }
-        const local = std.math.clamp(y - top, 0, cur.height - 0.01);
+        // Padding answers like the edge of the text it pads.
+        const local = std.math.clamp(y - top - cur.above, 0, @max(0, cur.textHeight() - 0.01));
         var idx: c_int = 0;
         var trailing: c_int = 0;
         _ = p.pango_layout_xy_to_index(cur.layout, @intFromFloat(std.math.clamp(x * 1024, -1e9, 1e9)), @intFromFloat(local * 1024), &idx, &trailing);

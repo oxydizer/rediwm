@@ -100,7 +100,7 @@ pub fn refreshTheme(server: *@import("../../Server.zig"), taskbar_geometry: bool
     @import("../../config_runtime/app_colors.zig").sync(server);
     server.saveLoginTheme();
     if (server.desktop) |desktop| desktop.themeChanged();
-    @import("ui").text.setPreferredFamilies(theme.global.font, theme.global.mono_font);
+    @import("ui").text.setFontPreferences(theme.global.font, theme.global.mono_font, theme.global.font_rendering);
     if (taskbar_geometry) server.refreshTaskbarsGeometry() else server.refreshTaskbars();
     var it = server.world.toplevels.iterator(.forward);
     while (it.next()) |toplevel| {

@@ -14,6 +14,22 @@ const log = std.log.scoped(.text);
 pub const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
 pub const Color = struct { r: f32, g: f32, b: f32, a: f32 };
 
+pub const FontRendering = enum {
+    crisp,
+    balanced,
+    smooth,
+
+    pub fn usesQuarterPixels(mode: FontRendering, size: c.FT_F26Dot6) bool {
+        return mode == .smooth or (mode == .balanced and size > 13 * 64);
+    }
+
+    pub fn usesLightHinting(mode: FontRendering, size: c.FT_F26Dot6) bool {
+        return mode == .smooth or (mode == .balanced and size > 13 * 64 and size < 18 * 64);
+    }
+};
+
+pub var rendering: FontRendering = .balanced;
+
 pub const Font = enum {
     manrope,
     manrope_bold,
@@ -45,6 +61,7 @@ pub const Face = struct {
     // Physical pixels in 26.6 units, including fractional sizes (13px at
     // 1.5x is 19.5px). Cache the full size, not just the rounded ppem.
     set_size: c.FT_F26Dot6 = 0,
+    flags: c_int = load_flags,
     weight: u32 = 400,
     dead: bool = false,
     /// Prepared FreeType sizes, each with its own HarfBuzz font. Re-sizing
@@ -57,10 +74,10 @@ pub const Face = struct {
 };
 
 pub const size_slots = 8;
-const SizeSlot = struct { size: c.FT_F26Dot6, ft_size: c.FT_Size, hb_font: *c.hb_font_t, used: u64 };
+const SizeSlot = struct { size: c.FT_F26Dot6, flags: c_int, ft_size: c.FT_Size, hb_font: *c.hb_font_t, used: u64 };
 pub var size_clock: u64 = 0;
 
-// Full hinting: the chrome's 12-13.5px text is small enough that grid-fitting
+// Full hinting for the Crisp policy: the chrome's 12-13.5px text is small enough that grid-fitting
 // both axes measurably wins over FT_LOAD_TARGET_LIGHT's Y-only snapping. At
 // 13.5px it cuts the share of ink pixels sitting at intermediate coverage from
 // 40% to 27% and raises edge acutance from 110 to 117; the cost is the usual
@@ -68,6 +85,11 @@ pub var size_clock: u64 = 0;
 // metrics policy so HarfBuzz's advances match the bitmaps we place.
 pub const load_flags: c_int = c.FT_LOAD_DEFAULT | c.FT_LOAD_NO_BITMAP;
 pub const color_load_flags: c_int = c.FT_LOAD_DEFAULT | c.FT_LOAD_COLOR;
+
+pub fn faceLoadFlags(face: *const Face, size: c.FT_F26Dot6) c_int {
+    if (face.color) return color_load_flags;
+    return if (rendering.usesLightHinting(size)) load_flags | c.FT_LOAD_TARGET_LIGHT else load_flags;
+}
 
 pub var ft_library: c.FT_Library = null;
 pub var faces: std.ArrayListUnmanaged(Face) = .empty;
@@ -111,9 +133,23 @@ pub fn coverageKey(cp: u32, color: bool) u64 {
     return @as(u64, cp) | (@as(u64, @intFromBool(color)) << 32);
 }
 
-/// Bumped whenever the preferred families change, so callers caching a
+/// Bumped whenever the preferred families or rendering policy change, so callers caching a
 /// measured width know it is stale.
 pub var font_generation: u32 = 0;
+
+/// Apply both preferences on the rendering thread. Keep open font files
+/// (some app clients are sandboxed) and reuse prepared sizes with matching
+/// hinting. Shaped widths and grayscale masks depend on the old policy.
+pub fn setFontPreferences(sans: []const u8, mono: []const u8, mode: FontRendering) void {
+    if (rendering != mode) {
+        rendering = mode;
+        for (faces.items) |*face| face.set_size = 0;
+        clearGlyphCache();
+        clearRunCache();
+        font_generation +%= 1;
+    }
+    setPreferredFamilies(sans, mono);
+}
 
 /// Use `theme.font` / `theme.mono_font` as the primary face when Fontconfig
 /// can resolve them. Bundled names, empty names, and unknown families keep
@@ -138,8 +174,7 @@ pub fn deinit() void {
     clearRunCache();
     run_cache.deinit(gpa);
     run_cache = .empty;
-    var glyphs = glyph_cache.valueIterator();
-    while (glyphs.next()) |glyph| if (glyph.pixels.len > 0) gpa.free(glyph.pixels);
+    clearGlyphCache();
     glyph_cache.deinit(gpa);
     glyph_cache = .empty;
     coverage.deinit(gpa);
@@ -261,7 +296,7 @@ pub var run_cache: std.HashMapUnmanaged(RunKey, Run, RunKeyContext, std.hash_map
 /// `fitWithEllipsis` is done with its run before it shapes candidates).
 const max_cached_runs = 4096;
 
-pub const GlyphKey = struct { face: u32, size: c.FT_F26Dot6, index: u32, italic: bool };
+pub const GlyphKey = struct { face: u32, size: c.FT_F26Dot6, index: u32, italic: bool, phase: u2 = 0 };
 
 /// A rendered glyph, copied out of FreeType's own slot (which the next
 /// FT_Load_Glyph would overwrite). `pixels` is 8-bit coverage, `cols` wide,
@@ -277,6 +312,12 @@ pub const CachedGlyph = struct {
 };
 
 pub var glyph_cache: std.AutoHashMapUnmanaged(GlyphKey, CachedGlyph) = .empty;
+
+fn clearGlyphCache() void {
+    var glyphs = glyph_cache.valueIterator();
+    while (glyphs.next()) |glyph| if (glyph.pixels.len > 0) gpa.free(glyph.pixels);
+    glyph_cache.clearRetainingCapacity();
+}
 
 fn clearRunCache() void {
     var it = run_cache.iterator();

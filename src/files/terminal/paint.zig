@@ -7,22 +7,56 @@ const theme = ui.theme;
 const shell = ui.cairo;
 const c = @import("c_gfx");
 const model = @import("model.zig");
+const search = @import("search.zig");
 const tc = model.c;
+const gpa = @import("memory").gpa;
+
+/// Readable range for a terminal grid, in points. The UI text size is the
+/// baseline; RediTerm's zoom is a point delta inside this range.
+pub const font_min: f32 = 4;
+pub const font_max: f32 = 72;
+pub const font_zoom_step: f32 = 1;
+
+pub fn zoomedFontSize(base: f32, delta: f32) f32 {
+    return std.math.clamp(base + delta, font_min, font_max);
+}
+
+/// Delta after adding `step` points. A zero step returns to the UI text size.
+pub fn zoomDelta(base: f32, delta: f32, step: f32) f32 {
+    if (step == 0) return 0;
+    return std.math.clamp(zoomedFontSize(base, delta) + step, font_min, font_max) - base;
+}
 
 pub const Metrics = struct {
     cell_w: f64 = 9,
     cell_h: f64 = 20,
     ascent: f64 = 15,
+    /// Point size these cells were measured at. 0 paints at the current UI
+    /// text size, which is what the Files drawer passes.
+    size: f32 = 0,
+
+    pub fn fontSize(self: Metrics) f32 {
+        return if (self.size > 0) self.size else shell.textSize();
+    }
 
     /// The exact shared mono advance and line height at the UI text size.
     pub fn measure(scale: f32) Metrics {
-        const size = shell.textSize();
+        return measureAt(scale, shell.textSize());
+    }
+
+    /// Same measurement at an explicit point size (RediTerm's zoom).
+    pub fn measureAt(scale: f32, size: f32) Metrics {
         const vertical = ui.text.verticalMetrics(.mono, size, scale) catch null;
         return .{
+            .size = size,
             .cell_w = @max(1, ui.text.measureWidthF("M", .mono, size, scale) catch 9),
             .ascent = if (vertical) |m| m.ascent else size,
             .cell_h = @ceil(if (vertical) |m| m.ascent + m.descent + 2 else size + 5),
         };
+    }
+
+    pub fn reportCellPixels(self: Metrics, session: *tc.FT, density: f64) void {
+        tc.ft_cell_pixels(session, @intFromFloat(@max(1, @round(self.cell_w * density))), @intFromFloat(@max(1, @round(self.cell_h * density))));
     }
 };
 
@@ -39,7 +73,20 @@ pub const View = struct {
     hollow_cursor: bool = false,
     /// Animated cursor position within the grid, in logical pixels.
     cursor_position: ?CursorPosition = null,
+    /// Input-method composition, drawn over the cells from the cursor in
+    /// place of it; `preedit_caret` is the input method's caret as byte
+    /// offsets [begin, end] (null: hidden).
     preedit: []const u8 = "",
+    preedit_caret: ?[2]usize = null,
+    /// The caller already painted the translucent default background.
+    transparent_default_bg: bool = false,
+    /// That background's alpha, which the preedit box keeps.
+    background_alpha: f32 = 1,
+    /// Scrollback search. Empty unless RediTerm's find bar is open; the
+    /// Files drawer leaves these unset. Matches are painted under a selection.
+    find_query: []const u8 = "",
+    find_current: ?search.Span = null,
+    find_scratch: ?*search.Scratch = null,
 };
 
 pub const CursorPosition = struct { x: f64, y: f64 };
@@ -122,17 +169,28 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
     const cw = view.metrics.cell_w;
     const ch = view.metrics.cell_h;
     const ascent = view.metrics.ascent;
+    const font_size = view.metrics.fontSize();
     const rows = @min(tc.ft_rows(session), @as(i32, @intFromFloat(@ceil(view.h / ch))));
+    if (view.find_scratch) |scratch| scratch.invalidate();
     var row: i32 = 0;
     while (row < rows) : (row += 1) {
         const top = view.y + @as(f64, @floatFromInt(row)) * ch;
         const bottom = view.y + @as(f64, @floatFromInt(row + 1)) * ch;
         if (!clip.touches(view.x, top, view.w, bottom - top)) continue;
+        var row_marks: [512]u2 = @splat(0);
+        const col_count: usize = @intCast(std.math.clamp(tc.ft_cols(session), 0, row_marks.len));
+        if (view.find_scratch) |scratch| if (view.find_query.len > 0 and col_count > 0) {
+            const line = tc.ft_line(session) - @as(i64, tc.ft_offset(session)) + @as(i64, row);
+            search.markRow(gpa, session, view.find_query, line, view.find_current, scratch, row_marks[0..col_count]) catch {};
+        };
+        var inherit: tc.FT_PlaceholderPrev = std.mem.zeroes(tc.FT_PlaceholderPrev);
         var col: i32 = 0;
         while (col < tc.ft_cols(session)) {
+            const pictured = imageAt(session, row, col, &inherit);
             var cell: tc.FT_Cell = undefined;
             if (!tc.ft_cell(session, row, col, &cell)) break;
             if (cell.width == 0) {
+                if (pictured) |image| paintImage(cr, view, row, col, image);
                 col += 1;
                 continue;
             }
@@ -141,10 +199,18 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             const fg = if (reverse) cell.bg else cell.fg;
             const bg = if (reverse) cell.fg else cell.bg;
             const first_col = col;
+            const mark = rowMark(row_marks[0..col_count], first_col);
             var bytes: [16384]u8 = undefined;
             var len: usize = 0;
-            const ascii_run = cell.width == 1 and cell.chars[0] >= 32 and cell.chars[0] < 127 and cell.chars[1] == 0;
+            const ascii_run = pictured == null and cell.width == 1 and cell.chars[0] >= 32 and cell.chars[0] < 127 and cell.chars[1] == 0;
             while (col < tc.ft_cols(session)) {
+                if (col != first_col) {
+                    const saved = inherit;
+                    if (imageAt(session, row, col, &inherit)) |_| {
+                        inherit = saved;
+                        break;
+                    }
+                }
                 var next: tc.FT_Cell = undefined;
                 if (!tc.ft_cell(session, row, col, &next)) break;
                 if (next.width == 0) {
@@ -152,49 +218,277 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
                     continue;
                 }
                 const next_selected = if (view.selection) |selection| selection.contains(tc.ft_line(session) - tc.ft_offset(session) + row, col) else false;
-                if (next.attrs != cell.attrs or !std.mem.eql(u8, &next.fg, &cell.fg) or !std.mem.eql(u8, &next.bg, &cell.bg) or selected != next_selected) break;
+                const next_mark = rowMark(row_marks[0..col_count], col);
+                if (next.attrs != cell.attrs or !std.mem.eql(u8, &next.fg, &cell.fg) or !std.mem.eql(u8, &next.bg, &cell.bg) or !std.mem.eql(u8, &next.ul, &cell.ul) or selected != next_selected or next_mark != mark) break;
                 if (col != first_col and (!ascii_run or next.width != 1 or next.chars[0] < 32 or next.chars[0] >= 127 or next.chars[1] != 0)) break;
                 const chunk = cellBytes(next, bytes[len..]);
                 len += chunk.len;
                 col += @max(1, next.width);
                 if (!ascii_run) break;
             }
+            const trailing_image = if (cell.width == 2 and first_col + 1 < tc.ft_cols(session))
+                imageAt(session, row, first_col + 1, &inherit)
+            else
+                null;
             const x = view.x + @as(f64, @floatFromInt(first_col)) * cw;
             const right = view.x + @as(f64, @floatFromInt(col)) * cw;
             const y = top;
             const width = right - x;
             if (!clip.touches(x, y, width, bottom - top)) continue;
-            shell.setSource(cr, rgb(bg));
-            shell.pixelRect(cr, x, top, right, bottom);
-            c.cairo_fill(cr);
+            if (!view.transparent_default_bg or reverse or cell.attrs & tc.FT_BG_DEFAULT == 0) {
+                shell.setSource(cr, rgb(bg));
+                shell.pixelRect(cr, x, top, right, bottom);
+                c.cairo_fill(cr);
+            }
+            if (mark != 0) {
+                shell.setSource(cr, if (mark == 2) theme.shellPalette().selectionColor() else findMatchColor());
+                shell.pixelRect(cr, x, top, right, bottom);
+                c.cairo_fill(cr);
+            }
             if (selected) {
                 shell.setSource(cr, theme.shellPalette().selectionColor());
                 shell.pixelRect(cr, x, top, right, bottom);
                 c.cairo_fill(cr);
             }
+            if (pictured) |image| if (!image.above) paintImage(cr, view, row, first_col, image);
+            if (trailing_image) |image| if (!image.above) paintImage(cr, view, row, first_col + 1, image);
             const blank = std.mem.indexOfNone(u8, bytes[0..len], " ") == null;
-            if (cell.attrs & tc.FT_CONCEAL == 0) {
+            // Unicode placeholders contribute a tile without painting a glyph.
+            const placeholder = pictured != null and cell.chars[0] == 0x10eeee;
+            if (!placeholder and cell.attrs & tc.FT_CONCEAL == 0) {
                 shell.setSource(cr, rgb(fg));
                 if (!blank) {
                     c.cairo_save(cr);
                     shell.pixelRect(cr, x, top, right, bottom);
                     c.cairo_clip(cr);
-                    shell.drawStyledText(cr, bytes[0..len], x, y + ascent, shell.textSize(), if (cell.attrs & tc.FT_BOLD != 0) .mono_bold else .mono, cell.attrs & tc.FT_ITALIC != 0);
+                    shell.drawStyledText(cr, bytes[0..len], x, y + ascent, font_size, if (cell.attrs & tc.FT_BOLD != 0) .mono_bold else .mono, cell.attrs & tc.FT_ITALIC != 0);
                     c.cairo_restore(cr);
                 }
                 if (cell.attrs & tc.FT_UNDERLINE != 0) {
-                    c.cairo_rectangle(cr, x, y + ascent + 1, width, 1);
-                    c.cairo_fill(cr);
+                    paintUnderline(cr, view, cell.attrs, if (cell.attrs & tc.FT_UNDERLINE_COLOR != 0) rgb(cell.ul) else rgb(fg), x, right, top, bottom);
                 }
                 if (cell.attrs & tc.FT_STRIKE != 0) {
                     c.cairo_rectangle(cr, x, y + ascent * 0.6, width, 1);
                     c.cairo_fill(cr);
                 }
             }
+            if (pictured) |image| if (image.above) paintImage(cr, view, row, first_col, image);
+            if (trailing_image) |image| if (image.above) paintImage(cr, view, row, first_col + 1, image);
         }
     }
-    if (Cursor.get(session)) |cursor| paintCursor(cr, session, view, cursor);
+    if (!paintPreedit(cr, session, view)) if (Cursor.get(session)) |cursor| paintCursor(cr, session, view, cursor);
     c.cairo_restore(cr);
+}
+
+/// Draw a run's underline in device pixels, within its cells. Curls have
+/// one wave per cell. Curls, dots and dashes take their phase from the grid
+/// so neighbouring runs and partial repaints join without a seam.
+fn paintUnderline(cr: *c.cairo_t, view: View, attrs: u16, color: [4]f32, x: f64, right: f64, top: f64, bottom: f64) void {
+    const s: f64 = shell.scaleOf(cr);
+    var left = x;
+    var upper = top;
+    var end = right;
+    var lower = bottom;
+    var origin = view.x;
+    var baseline = top + view.metrics.ascent;
+    c.cairo_user_to_device(cr, &left, &upper);
+    c.cairo_user_to_device(cr, &end, &lower);
+    c.cairo_user_to_device(cr, &origin, &baseline);
+    left = @round(left);
+    end = @round(end);
+    upper = @round(upper);
+    lower = @round(lower);
+    if (end <= left or lower <= upper) return;
+    const size: f64 = view.metrics.fontSize();
+    const thickness = @max(1, @round(s * @max(1, size / 14)));
+    const curly = attrs & tc.FT_UNDERLINE_CURLY != 0;
+    const period = view.metrics.cell_w * s;
+    // Peak to peak of the curl's centre line.
+    const wave = @max(2 * thickness, @round(period / 3));
+    const height = if (curly) wave + thickness else if (attrs & tc.FT_UNDERLINE_DOUBLE != 0) 3 * thickness else thickness;
+    // One logical pixel under the baseline, raised where the cell is too short.
+    const y = @max(upper, @min(@round(baseline) + @max(1, @round(s)), lower - height));
+
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_identity_matrix(cr);
+    shell.setSource(cr, color);
+    if (attrs & (tc.FT_UNDERLINE_DOTTED | tc.FT_UNDERLINE_DASHED) != 0) {
+        const length = if (attrs & tc.FT_UNDERLINE_DASHED != 0) 3 * thickness else thickness;
+        const step = length + thickness;
+        const anchor = @round(origin);
+        var mark = anchor + @floor((left - anchor) / step) * step;
+        while (mark < end) : (mark += step) {
+            const start = @max(left, mark);
+            const stop = @min(end, mark + length);
+            if (start < stop) c.cairo_rectangle(cr, start, y, stop - start, thickness);
+        }
+        c.cairo_fill(cr);
+        return;
+    }
+    if (!curly) {
+        c.cairo_rectangle(cr, left, y, end - left, thickness);
+        if (attrs & tc.FT_UNDERLINE_DOUBLE != 0) c.cairo_rectangle(cr, left, y + 2 * thickness, end - left, thickness);
+        c.cairo_fill(cr);
+        return;
+    }
+    c.cairo_rectangle(cr, left, upper, end - left, lower - upper);
+    c.cairo_clip(cr);
+    const crest = y + thickness / 2;
+    const trough = crest + wave;
+    const half = period / 2;
+    // Bezier handles for a half cosine: 1 - 2/pi of the half period.
+    const handle = half * (1 - 2.0 / std.math.pi);
+    var cell = @floor((left - origin) / period) - 1;
+    const last = @ceil((end - origin) / period) + 1;
+    c.cairo_move_to(cr, origin + cell * period, crest);
+    while (cell < last) : (cell += 1) {
+        const start = origin + cell * period;
+        c.cairo_curve_to(cr, start + handle, crest, start + half - handle, trough, start + half, trough);
+        c.cairo_curve_to(cr, start + half + handle, trough, start + period - handle, crest, start + period, crest);
+    }
+    c.cairo_set_line_width(cr, thickness);
+    c.cairo_stroke(cr);
+}
+
+fn rowMark(marks: []const u2, col: i32) u2 {
+    if (col < 0 or col >= marks.len) return 0;
+    return marks[@intCast(col)];
+}
+
+fn findMatchColor() [4]f32 {
+    const accent = theme.shellPalette().accent;
+    return .{ accent[0], accent[1], accent[2], 0.22 };
+}
+
+/// The cell [row, col] a preedit starts at: the cursor's, even hidden,
+/// while the view is at the bottom of the history.
+pub fn preeditCell(session: *tc.FT) ?[2]c_int {
+    if (tc.ft_offset(session) != 0) return null;
+    var row: c_int = 0;
+    var col: c_int = 0;
+    var shape: c_int = 0;
+    _ = tc.ft_cursor(session, &row, &col, &shape);
+    return .{ row, col };
+}
+
+/// The composition at the cursor's cell on one row: a box of whole cells
+/// over the grid, moved left so its end stays in the grid. A hidden cursor
+/// still has a place, so programs that hide it compose too.
+fn paintPreedit(cr: *c.cairo_t, session: *tc.FT, view: View) bool {
+    if (view.preedit.len == 0 or !view.focused) return false;
+    const row, const col = preeditCell(session) orelse return false;
+    const cw = view.metrics.cell_w;
+    const ch = view.metrics.cell_h;
+    const size = view.metrics.fontSize();
+    const scale = shell.scaleOf(cr);
+    const width = ui.text.measureWidthF(view.preedit, .mono, @floatCast(size), scale) catch return false;
+    // Room for a caret after the last character.
+    const room: f64 = if (view.preedit_caret != null) 2 else 0;
+    const cells = @max(1, @ceil((width + room) / cw));
+    const box_w = @min(view.w, cells * cw);
+    const x = @max(view.x, @min(view.x + @as(f64, @floatFromInt(col)) * cw, view.x + view.w - box_w));
+    const y = view.y + @as(f64, @floatFromInt(row)) * ch;
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    shell.pixelRect(cr, x, y, x + box_w, y + ch);
+    c.cairo_clip(cr);
+    var fill = background();
+    fill[3] = view.background_alpha;
+    shell.setSource(cr, fill);
+    shell.pixelRect(cr, x, y, x + box_w, y + ch);
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
+    c.cairo_fill(cr);
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
+    const foreground = theme.global.terminal_fg orelse theme.global.window_fg;
+    shell.setSource(cr, foreground);
+    shell.drawTextFont(cr, view.preedit, x, y + view.metrics.ascent, size, .mono);
+    const underline = y + view.metrics.ascent + 1;
+    c.cairo_rectangle(cr, x, underline, width, 1);
+    c.cairo_fill(cr);
+    const caret = view.preedit_caret orelse return true;
+    if (caret[0] > caret[1] or caret[1] > view.preedit.len) return true;
+    const begin = x + (ui.text.measureWidthF(view.preedit[0..caret[0]], .mono, @floatCast(size), scale) catch return true);
+    shell.setSource(cr, cursorColor());
+    if (caret[0] == caret[1]) {
+        c.cairo_rectangle(cr, begin, y, 2, ch);
+    } else {
+        // The segment being converted, as a heavier underline.
+        const end = x + (ui.text.measureWidthF(view.preedit[0..caret[1]], .mono, @floatCast(size), scale) catch return true);
+        c.cairo_rectangle(cr, begin, underline, end - begin, 2);
+    }
+    c.cairo_fill(cr);
+    return true;
+}
+
+fn imageAt(session: *tc.FT, row: i32, col: i32, prev: *tc.FT_PlaceholderPrev) ?tc.FT_ImageCell {
+    var next: tc.FT_PlaceholderPrev = std.mem.zeroes(tc.FT_PlaceholderPrev);
+    var image: tc.FT_ImageCell = undefined;
+    if (!tc.ft_image_cell(session, row, col, prev, &next, &image)) {
+        prev.* = next;
+        return null;
+    }
+    prev.* = next;
+    return image;
+}
+
+fn paintImage(cr: *c.cairo_t, view: View, row: i32, col: i32, image: tc.FT_ImageCell) void {
+    const cw = view.metrics.cell_w;
+    const ch = view.metrics.cell_h;
+    const x = view.x + @as(f64, @floatFromInt(col)) * cw;
+    const y = view.y + @as(f64, @floatFromInt(row)) * ch;
+    // Use one transform for the whole placement, including when painting a
+    // single damaged cell. Direct placements use one device pixel per pixel.
+    var left = view.x + @as(f64, @floatFromInt(col - image.tile_col)) * cw;
+    var top = view.y + @as(f64, @floatFromInt(row - image.tile_row)) * ch;
+    var right = view.x + @as(f64, @floatFromInt(col - image.tile_col + image.columns)) * cw;
+    var bottom = view.y + @as(f64, @floatFromInt(row - image.tile_row + image.rows)) * ch;
+    c.cairo_user_to_device(cr, &left, &top);
+    c.cairo_user_to_device(cr, &right, &bottom);
+    left = @round(left);
+    top = @round(top);
+    const sw: f64 = @floatFromInt(image.src_w);
+    const sh: f64 = @floatFromInt(image.src_h);
+    const box_w = @round(right) - left;
+    const box_h = @round(bottom) - top;
+    const scale = if (image.fit) @min(box_w / sw, box_h / sh) else 1;
+    const dw = @max(1, @round(sw * scale));
+    const dh = @max(1, @round(sh * scale));
+    if (image.fit) {
+        left += @floor((box_w - dw) / 2);
+        top += @floor((box_h - dh) / 2);
+    }
+    left += @as(f64, @floatFromInt(image.offset_x));
+    top += @as(f64, @floatFromInt(image.offset_y));
+
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    shell.pixelRect(cr, x, y, view.x + @as(f64, @floatFromInt(col + 1)) * cw, view.y + @as(f64, @floatFromInt(row + 1)) * ch);
+    c.cairo_clip(cr);
+    c.cairo_identity_matrix(cr);
+    c.cairo_rectangle(cr, left, top, dw, dh);
+    c.cairo_clip(cr);
+    var x0: f64 = undefined;
+    var y0: f64 = undefined;
+    var x1: f64 = undefined;
+    var y1: f64 = undefined;
+    c.cairo_clip_extents(cr, &x0, &y0, &x1, &y1);
+    if (x0 >= x1 or y0 >= y1) return;
+    const surface = c.cairo_image_surface_create_for_data(@ptrCast(@constCast(image.pixels)), c.CAIRO_FORMAT_ARGB32, image.width, image.height, image.width * 4) orelse return;
+    defer c.cairo_surface_destroy(surface);
+    const crop = if (image.src_x == 0 and image.src_y == 0 and image.src_w == image.width and image.src_h == image.height)
+        surface
+    else
+        c.cairo_surface_create_for_rectangle(surface, @floatFromInt(image.src_x), @floatFromInt(image.src_y), sw, sh) orelse return;
+    defer if (crop != surface) c.cairo_surface_destroy(crop);
+    c.cairo_translate(cr, left, top);
+    c.cairo_scale(cr, dw / sw, dh / sh);
+    c.cairo_set_source_surface(cr, crop, 0, 0);
+    if (c.cairo_get_source(cr)) |pattern| {
+        c.cairo_pattern_set_extend(pattern, c.CAIRO_EXTEND_PAD);
+        c.cairo_pattern_set_filter(pattern, if (dw == sw and dh == sh) c.CAIRO_FILTER_NEAREST else c.CAIRO_FILTER_BILINEAR);
+    }
+    c.cairo_paint(cr);
 }
 
 fn paintCursor(cr: *c.cairo_t, session: *tc.FT, view: View, cursor: Cursor) void {
@@ -220,10 +514,6 @@ fn paintCursor(cr: *c.cairo_t, session: *tc.FT, view: View, cursor: Cursor) void
     c.cairo_rectangle(cr, x, y + if (underline) ch - 2 else 0, if (cursor.shape == 3) 2 else cw, if (underline) 2 else ch);
     c.cairo_fill(cr);
     if (cursor.shape == 1) paintBlockGlyphs(cr, session, view, position);
-    if (view.preedit.len > 0) {
-        shell.setSource(cr, theme.global.terminal_fg orelse theme.global.window_fg);
-        shell.drawTextFont(cr, view.preedit, view.x + rest.x, view.y + rest.y + view.metrics.ascent, shell.textSize(), .mono);
-    }
 }
 
 fn paintBlockGlyphs(cr: *c.cairo_t, session: *tc.FT, view: View, position: CursorPosition) void {
@@ -252,7 +542,7 @@ fn paintBlockGlyphs(cr: *c.cairo_t, session: *tc.FT, view: View, position: Curso
             if (!tc.ft_cell(session, row, col, &cell) or cell.width == 0 or cell.chars[0] == 0 or cell.attrs & tc.FT_CONCEAL != 0) continue;
             var text: [24]u8 = undefined;
             const pen = view.x + @as(f64, @floatFromInt(col)) * cw;
-            shell.drawStyledText(cr, cellBytes(cell, &text), pen, top + view.metrics.ascent, shell.textSize(), if (cell.attrs & tc.FT_BOLD != 0) .mono_bold else .mono, cell.attrs & tc.FT_ITALIC != 0);
+            shell.drawStyledText(cr, cellBytes(cell, &text), pen, top + view.metrics.ascent, view.metrics.fontSize(), if (cell.attrs & tc.FT_BOLD != 0) .mono_bold else .mono, cell.attrs & tc.FT_ITALIC != 0);
         }
         c.cairo_restore(cr);
     }
@@ -270,22 +560,28 @@ pub fn selectionText(allocator: std.mem.Allocator, session: *tc.FT, selection: m
         const start = if (line == ends[0].line) ends[0].col else 0;
         const end = if (line == ends[1].line) ends[1].col else tc.ft_cols(session);
         const begin = bytes.items.len;
+        var text_end = begin;
         var col = start;
         while (col < end) : (col += 1) {
             var cell: tc.FT_Cell = undefined;
             if (!tc.ft_cell_at(session, line, col, &cell) or cell.width == 0) continue;
-            if (cell.chars[0] == 0) try bytes.append(allocator, ' ') else for (cell.chars) |ch| {
-                if (ch == 0 or ch == std.math.maxInt(u32)) break;
-                var encoded: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(@intCast(ch), &encoded) catch continue;
-                try bytes.appendSlice(allocator, encoded[0..len]);
+            if (cell.chars[0] == 0) {
+                try bytes.append(allocator, ' ');
+            } else {
+                for (cell.chars) |ch| {
+                    if (ch == 0 or ch == std.math.maxInt(u32)) break;
+                    var encoded: [4]u8 = undefined;
+                    const len = std.unicode.utf8Encode(@intCast(ch), &encoded) catch continue;
+                    try bytes.appendSlice(allocator, encoded[0..len]);
+                }
+                text_end = bytes.items.len;
             }
             if (bytes.items.len > 1024 * 1024 - 32) return error.TooLarge;
         }
         if (!tc.ft_wrapped_at(session, line)) {
             while (bytes.items.len > begin and bytes.items[bytes.items.len - 1] == ' ') _ = bytes.pop();
             if (line < last_line) try bytes.append(allocator, '\n');
-        }
+        } else if (line < last_line) bytes.shrinkRetainingCapacity(text_end);
     }
     return bytes.toOwnedSlice(allocator);
 }

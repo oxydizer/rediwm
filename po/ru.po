@@ -534,8 +534,8 @@ msgid "Automatic"
 msgstr "Автоматически"
 
 #: src/control_center/sections/default_apps.zig
-msgid "Automatic ($TERMINAL / Foot)"
-msgstr "Автоматически ($TERMINAL / Foot)"
+msgid "Automatic ($TERMINAL / RediTerm)"
+msgstr "Автоматически ($TERMINAL / RediTerm)"
 
 #: src/control_center/search_index.zig
 msgid "Automatic login"
@@ -1515,6 +1515,30 @@ msgstr "Не удалось прочитать результат выбора �
 #: src/control_center/sections/users.zig
 msgid "Could not read login accounts."
 msgstr "Не удалось прочитать учётные записи."
+
+#: src/control_center/sections/users.zig
+msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
+msgstr "Ваша учётная запись не может прочитать {path}. Файл должен быть доступен для чтения всем пользователям (режим 644)."
+
+#: src/control_center/sections/users.zig
+msgid "Could not read {path}."
+msgstr "Не удалось прочитать {path}."
+
+#: src/control_center/sections/users.zig
+msgid "Accounts may be missing or shown as read only."
+msgstr "Некоторые учётные записи могут отсутствовать или отображаться только для чтения."
+
+#: src/control_center/sections/users.zig
+msgid "Administrator roles and group memberships may be wrong."
+msgstr "Роли администратора и членство в группах могут быть указаны неверно."
+
+#: src/control_center/sections/users.zig
+msgid "Some accounts may be missing."
+msgstr "Некоторые учётные записи могут отсутствовать."
+
+#: src/control_center/sections/users.zig
+msgid "Automatic login may not show its real setting. Choosing a user rewrites the file."
+msgstr "Автоматический вход может показывать не ту настройку, что действует на самом деле. Выбор пользователя перезапишет файл."
 
 #: src/files/properties.zig
 msgid "Could not read permissions"
@@ -4882,6 +4906,10 @@ msgstr "Закруглённый"
 msgid "Running"
 msgstr "Работает"
 
+#: src/rediterm/close_prompt.zig
+msgid "Running jobs will end."
+msgstr "Выполняющиеся задачи будут завершены."
+
 #: src/control_center/sections/display.zig
 msgid "SDR brightness"
 msgstr "Яркость SDR"
@@ -7423,10 +7451,20 @@ msgctxt "desktop:Comment"
 msgid "View images with RediWM"
 msgstr "Просмотр изображений в RediWM"
 
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Comment"
+msgid "Use the command line"
+msgstr "Работа с командной строкой"
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:GenericName"
 msgid "File Manager"
 msgstr "Файловый менеджер"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:GenericName"
+msgid "Terminal"
+msgstr "Терминал"
 
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Keywords"
@@ -7442,6 +7480,11 @@ msgstr "файлы;папка;обзор;проводник;менеджер;"
 msgctxt "desktop:Keywords"
 msgid "process;task;CPU;memory;performance;"
 msgstr "процесс;задача;ЦП;память;производительность;"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Keywords"
+msgid "shell;prompt;command;commandline;console;"
+msgstr "оболочка;приглашение;команда;командная строка;консоль;"
 
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Name"
@@ -7487,6 +7530,11 @@ msgstr "Системный монитор"
 msgctxt "desktop:Name"
 msgid "Text Editor"
 msgstr "Текстовый редактор"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Name"
+msgid "RediTerm"
+msgstr "RediTerm"
 
 #: data/org.rediwm.accounts.policy
 msgctxt "polkit"
@@ -8013,3 +8061,15 @@ msgstr "Направление прокрутки"
 #, fuzzy
 msgid "scrolling strip columns rows vertical horizontal portrait"
 msgstr "scrolling strip columns rows vertical horizontal portrait прокрутка лента столбцы строки портрет вертикально горизонтально"
+
+#, fuzzy
+msgid "Automatic folder sizes"
+msgstr "Автоматический размер папок"
+
+#, fuzzy
+msgid "Calculate sizes for visible folders on local drives. You can always calculate a folder's size manually."
+msgstr "Вычислять размер видимых папок на локальных дисках. Размер папки всегда можно вычислить вручную."
+
+#, fuzzy
+msgid "files measure directory disk usage"
+msgstr "файлы вычислить каталог место на диске"

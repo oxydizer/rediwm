@@ -20,7 +20,16 @@ pub const Identity = struct {
     }
 };
 /// CPU is in `ticksPerSecond()` units and RSS in `pageSize()` units.
-pub const Stat = struct { name: []const u8, state: u8, cpu: u64, start: u64, rss: u64, ppid: i32 = 0 };
+pub const Stat = struct {
+    name: []const u8,
+    state: u8,
+    cpu: u64,
+    start: u64,
+    rss: u64,
+    ppid: i32 = 0,
+    group: i32 = 0,
+    session: i32 = 0,
+};
 
 pub const Uids = [4]u32;
 

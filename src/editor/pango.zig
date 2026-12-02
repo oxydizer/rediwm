@@ -1,12 +1,15 @@
 //! Hand-declared Pango ABI: never translate glib headers into Zig.
 pub const Layout = opaque {};
 pub const Font = opaque {};
+pub const Context = opaque {};
 pub const Iter = opaque {};
 pub const Line = opaque {};
 pub const Rectangle = extern struct { x: c_int, y: c_int, width: c_int, height: c_int };
 pub extern fn pango_cairo_create_layout(*anyopaque) ?*Layout;
 pub extern fn pango_cairo_update_layout(*anyopaque, *Layout) void;
 pub extern fn pango_cairo_show_layout_line(*anyopaque, *Line) void;
+pub extern fn pango_layout_get_context(*Layout) *Context;
+pub extern fn pango_context_set_round_glyph_positions(*Context, c_int) void;
 pub extern fn pango_layout_set_text(*Layout, [*]const u8, c_int) void;
 pub extern fn pango_layout_set_width(*Layout, c_int) void;
 pub extern fn pango_layout_set_wrap(*Layout, c_int) void;

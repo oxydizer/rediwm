@@ -188,7 +188,8 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         // The sorted column is tinted in File View. Git View only ever sorts
         // by name, across most of the width: tinting that would turn the whole
         // pane into another surface, so it keeps the plain Details canvas.
-        if (self.list_view and self.repository() == null) {
+        const awaiting = self.awaitingGitView();
+        if (self.list_view and self.repository() == null and !awaiting) {
             const column = self.listColumn(self.sortColumn());
             setSource(cr, ui_theme.global.surface);
             c.cairo_rectangle(cr, column.x, @floatFromInt(self.viewTop()), column.w, @floatFromInt(viewport_h));
@@ -205,6 +206,8 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
                 setSource(cr, ui_theme.global.window_fg);
                 drawText(cr, if (self.recursive_search_active) tr("Searching subfolders…") else tr("Scanning folder..."), @floatFromInt(self.sidebarWidth() + 24), @floatFromInt(self.viewTop() + 36), shell_ui.textSize(), false);
             }
+        } else if (awaiting) {
+            // Nothing until the listing decides between Git View and File View.
         } else if (self.items.items.len == 0) {
             setSource(cr, ui_theme.global.window_fg);
             drawText(cr, if (@import("app_torrent_browse.zig").emptyText(self)) |text| text else if (self.search.text.items.len > 0 or self.folders_only) tr("No matching items") else if (self.changedOnly()) tr("No changed files") else if (self.isRecent()) tr("No recent files") else tr("This folder is empty"), @floatFromInt(self.sidebarWidth() + 24), @floatFromInt(self.viewTop() + 36), shell_ui.textSize(), false);
@@ -380,7 +383,11 @@ pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
     if (self.terminal.resize != null or self.overTerminalDivider(x, y)) return "row-resize";
     if (self.dialog == null and self.menu == null) {
         if (self.terminalHit(x, y) != null) return "pointer";
-        if (self.terminalHeight() > 0 and self.terminalBody().contains(x, y)) return "text";
+        if (self.terminalHeight() > 0 and self.terminalBody().contains(x, y)) {
+            const links = @import("terminal/links.zig");
+            var buffer: [links.buffer_size]u8 = undefined;
+            return if (@import("app_terminal.zig").terminalLink(self, x, y, &buffer) != null) "pointer" else "text";
+        }
     }
     if (self.sidebar_resize != null) return "col-resize";
     if (self.text_dragging) return "text";
@@ -505,6 +512,7 @@ pub fn placeCaret(self: *App, x: f64, extend: bool) void {
 /// The focused field's caret in app coordinates. text-input-v3 anchors the
 /// input method's candidate window on this rectangle.
 pub fn editorCaretRect(self: *App) ?header.Rect {
+    if (self.dialog) |dlg| if (dlg.kind == .git_commit) return @import("app_git.zig").caretRect(self);
     const edit = self.activeEditor() orelse return null;
     const area = self.editorTextArea();
     const surf = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1) orelse return null;
@@ -643,7 +651,7 @@ pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
             const sz = formatSize(sel_bytes, &size_buf);
             status_text = i18n.fmt(&status_buf, i18n.trn("{count} item selected  ·  {size}", "{count} items selected  ·  {size}", sel_count), .{ .count = sel_count, .size = sz }) catch tr("Selected items");
         } else {
-            const more = if (self.changedOnly() and self.snapshot != null and self.snapshot.?.changed_truncated) "+" else "";
+            const more = if (self.changedOnly() and self.git_result != null and self.git_result.?.changed_truncated) "+" else "";
             const count = self.items.items.len;
             status_text = i18n.fmt(&status_buf, i18n.trn("{count}{more} item", "{count}{more} items", if (more.len > 0) @max(2, count) else count), .{ .count = count, .more = more }) catch tr("Items");
         }
@@ -671,6 +679,10 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
     }
     if (dlg.kind == .trash_confirm) {
         dlg.deletion.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, ui_theme.global.app_toolbar);
+        return;
+    }
+    if (dlg.kind == .git_commit) {
+        @import("app_git.zig").renderCommitDialog(self, cr);
         return;
     }
     if (self.renameCard()) |card| {
@@ -707,6 +719,10 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
     if (dlg.kind == .terminal_close) {
         drawEllipsis(cr, tr("Closing ends this shell and its running jobs."), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
         self.renderButton(cr, dx + dw - 184, dy + 84, 80, 28, tr("Close"), true, 1);
+        self.renderButton(cr, dx + dw - 96, dy + 84, 80, 28, tr("Cancel"), true, 2);
+    } else if (dlg.kind == .git_switch) {
+        drawEllipsis(cr, @import("app_git.zig").switchMessage(self, &buf), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
+        self.renderButton(cr, dx + dw - 184, dy + 84, 80, 28, tr("Switch"), true, 1);
         self.renderButton(cr, dx + dw - 96, dy + 84, 80, 28, tr("Cancel"), true, 2);
     } else if (dlg.kind == .quit_jobs) {
         drawEllipsis(cr, @import("app_quit.zig").message(self, &buf), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);

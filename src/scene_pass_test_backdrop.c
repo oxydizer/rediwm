@@ -33,7 +33,7 @@ static void pane_strokes(struct rediwm_scene_renderer *r, struct wlr_buffer *buf
             wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
                 .box = {x, 0, 1, 32}, .color = {1, 1, 1, 1}});
         }
-        rediwm_scene_pass_end_pane(pass, corners, (float[2]){1, 1}, (float[4]){0}, (float[3]){0}, 1, sharpen, NULL);
+        rediwm_scene_pass_end_pane(pass, corners, (float[2]){1, 1}, (float[4]){0}, (float[3]){0}, (float[4]){0, 0, 1, 1}, sharpen, NULL);
         assert(wlr_render_pass_submit(pass));
         uint8_t pixels[WIDTH * HEIGHT * 4];
         read_pixels(r, buf, pixels);
@@ -45,6 +45,47 @@ static void pane_strokes(struct rediwm_scene_renderer *r, struct wlr_buffer *buf
     }
     rediwm_scene_renderer_release_pane(r);
     puts("PASS: pane reduction preserves thin strokes and filters repeating detail");
+}
+// A white card turned away to the right over black, with its reflection: the
+// sloped top edge and the far side are antialiased (some pixels between black
+// and white), the inside is white, and the reflection is dimmer than the card.
+static void card_edges(struct rediwm_scene_renderer *r, struct wlr_buffer *buf) {
+    struct wlr_render_pass *pass = rediwm_scene_pass_begin(r, buf, NULL);
+    assert(pass);
+    fill(pass, (float[4]){0, 0, 0, 1});
+    assert(rediwm_scene_pass_begin_card(pass, 64, 64));
+    fill(pass, (float[4]){1, 1, 1, 1});
+    // The card spans x 4..28; its left side is 16 px tall, its right side 10,
+    // both centred on y 12. Its reflection reaches down to about y 28.
+    const double left = 4, right = 28.5, lh = 16, rh = 10, mid = 12, pad = .2, low = 1.9;
+    struct rediwm_pass_card card = {.uv_rect = {-pad, -pad, 1 + pad, low}, .vanish = .5f,
+        .radius = {.1f, .1f}, .reflection = {.5f, .05f, .8f}, .opacity = 1};
+    double side[2];
+    for (int i = 0; i < 4; i++) {
+        const double u = i % 2 ? 1 + pad : -pad, v = i < 2 ? -pad : low;
+        const double t = u * lh / (rh + (lh - rh) * u), h = lh + (rh - lh) * t;
+        card.corners[i][0] = (float)(left + t * (right - left));
+        card.corners[i][1] = (float)(mid + (v - .5) * h);
+        side[i % 2] = h;
+    }
+    card.weights[0] = 1;
+    card.weights[1] = (float)(side[0] / side[1]);
+    rediwm_scene_pass_end_card(pass, &card, NULL);
+    assert(wlr_render_pass_submit(pass));
+    uint8_t pixels[WIDTH * HEIGHT * 4];
+    read_pixels(r, buf, pixels);
+    const uint8_t *px = pixels;
+#define AT(x, y) px[((y) * WIDTH + (x)) * 4]
+    assert(AT(12, 12) > 250 && AT(24, 12) > 250);
+    assert(AT(1, 12) == 0 && AT(31, 12) == 0 && AT(12, 1) == 0);
+    int partial = 0;
+    for (int y = 0; y < 12; y++) for (int x = 6; x < 28; x++) partial += AT(x, y) > 8 && AT(x, y) < 247;
+    assert(partial >= 10);
+    const int mirrored = AT(12, 21);
+    assert(mirrored > 20 && mirrored < 200);
+#undef AT
+    rediwm_scene_renderer_release_cards(r);
+    puts("PASS: cover-flow cards have antialiased edges and a fading reflection");
 }
 // Vertical bands 40 px wide, then a backdrop of `region` composited over `box`.
 static float backdrop_factor = 4;

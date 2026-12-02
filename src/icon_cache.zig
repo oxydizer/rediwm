@@ -1,7 +1,6 @@
-// Rasterizes and memoizes real app icons found via icon_theme.zig, for
-// Taskbar.zig to blit in place of its hand-drawn SDF tile. Process-wide
-// cache, global state, no `@This()` instance — same shape as text.zig's
-// font slots.
+// Rasterizes real app icons found via icon_theme.zig. Synchronous callers
+// borrow from this process-wide cache. IconService decodes its own rasters
+// through lookup and manages their lifetime independently.
 //
 // SVG goes through librsvg straight into a cairo ARGB32 surface, which is
 // premultiplied, native-endian 0xAARRGGBB — byte-identical to this
@@ -55,17 +54,20 @@ pub const Entry = struct {
 
 const pthread = std.posix.system;
 var cache_mutex: pthread.pthread_mutex_t = pthread.PTHREAD_MUTEX_INITIALIZER;
-var cache: std.StringHashMapUnmanaged(?Entry) = .empty;
+const Cache = std.StringHashMapUnmanaged(?Entry);
+var cache: Cache = .empty;
 
-// Generation, lookup scope and raster size are part of the key: a pack-only
-// miss must not hide an installed icon, or a small sidebar raster replace a
-// larger desktop one. Missing icons are cached too, avoiding filesystem work
-// on every repaint.
+/// Pixels are borrowed from the cache and remain valid until deinit.
+///
+/// Generation, lookup scope and raster size are part of the key: a pack-only
+/// miss must not hide an installed icon, or a small sidebar raster replace a
+/// larger desktop one. Missing icons are cached too, avoiding filesystem work
+/// on every repaint.
 pub fn get(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32) ?Entry {
     return getScoped(cfg, io, icon_name, size_px, false);
 }
 
-/// Pack artwork for places that otherwise keep their built-in glyphs.
+/// Borrowed pack artwork for places that otherwise use built-in glyphs.
 pub fn getPack(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32) ?Entry {
     if (cfg.override_root.len == 0) return null;
     return getScoped(cfg, io, icon_name, size_px, true);
@@ -74,28 +76,34 @@ pub fn getPack(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i
 fn getScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32, pack_only: bool) ?Entry {
     _ = pthread.pthread_mutex_lock(&cache_mutex);
     defer _ = pthread.pthread_mutex_unlock(&cache_mutex);
+    return getCached(&cache, gpa, cfg, io, icon_name, size_px, pack_only);
+}
+
+fn getCached(memo: *Cache, allocator: std.mem.Allocator, cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32, pack_only: bool) ?Entry {
     if (icon_name.len == 0) return null;
-
+    const format = "{d}:{}:{d}:{s}";
+    const args = .{ cfg.generation, pack_only, size_px, icon_name };
     var key_buf: [512]u8 = undefined;
-    const key = std.fmt.bufPrint(&key_buf, "{d}:{}:{d}:{s}", .{ cfg.generation, pack_only, size_px, icon_name }) catch
-        return lookupScoped(cfg, io, icon_name, size_px, pack_only) catch null;
-    if (cache.get(key)) |entry| return entry;
-
-    const entry = lookupScoped(cfg, io, icon_name, size_px, pack_only) catch |err| blk: {
-        log.warn("get: icon lookup failed for '{s}': {}", .{ icon_name, err });
-        break :blk null;
+    var owned_key: ?[]u8 = null;
+    defer if (owned_key) |key| allocator.free(key);
+    const key = std.fmt.bufPrint(&key_buf, format, args) catch blk: {
+        owned_key = std.fmt.allocPrint(allocator, format, args) catch return null;
+        break :blk owned_key.?;
     };
+    if (memo.get(key)) |entry| return entry;
 
-    const owned_key = gpa.dupe(u8, key) catch return entry;
-    cache.put(gpa, owned_key, entry) catch gpa.free(owned_key);
+    if (owned_key == null) owned_key = allocator.dupe(u8, key) catch return null;
+    memo.ensureUnusedCapacity(allocator, 1) catch return null;
+    const entry = lookupScoped(cfg, io, icon_name, size_px, pack_only) catch |err| {
+        log.warn("get: icon lookup failed for '{s}': {}", .{ icon_name, err });
+        return null;
+    };
+    memo.putAssumeCapacityNoClobber(owned_key.?, entry);
+    owned_key = null;
     return entry;
 }
 
-// `pub`: icon_service.zig's worker thread calls this directly instead of
-// `get()`, bypassing this module's own memoizing `cache` below. Once
-// icon_service owns publishing/eviction (see its module comment), letting
-// `cache` also hold the same pixel buffers would leave it handing out a
-// dangling pointer the moment icon_service frees an evicted raster.
+/// Decode a raster that the caller owns. Free its pixels with gpa.
 pub fn lookup(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: i32) !?Entry {
     return lookupScoped(cfg, io, icon_name, size_px, false);
 }
@@ -453,12 +461,56 @@ fn rasterizePackSvg(path: [:0]const u8, io: Io, size: i32) ?[]u32 {
 }
 
 pub fn deinit() void {
-    var it = cache.iterator();
+    freeCache(&cache, gpa);
+    icon_theme.forgetParsedThemes(gpa);
+}
+
+fn freeCache(memo: *Cache, allocator: std.mem.Allocator) void {
+    var it = memo.iterator();
     while (it.next()) |entry| {
         if (entry.value_ptr.*) |value| gpa.free(value.pixels);
-        gpa.free(entry.key_ptr.*);
+        allocator.free(entry.key_ptr.*);
     }
-    cache.deinit(gpa);
-    cache = .empty;
-    icon_theme.forgetParsedThemes(gpa);
+    memo.deinit(allocator);
+    memo.* = .empty;
+}
+
+test "icon lifecycle owns long absolute paths and returns the cached raster" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const name: [190]u8 = @splat('a');
+    const directory = name ++ "/" ++ name ++ "/" ++ name;
+    const file = directory ++ "/icon.png";
+    try tmp.dir.createDirPath(io, directory);
+    try tmp.dir.writeFile(io, .{ .sub_path = file, .data = ui.shell_icons.settings_icon_png });
+    const path = try tmp.dir.realPathFileAlloc(io, file, a);
+    defer a.free(path);
+    try std.testing.expect(path.len > 512);
+
+    var memo: Cache = .empty;
+    defer freeCache(&memo, a);
+    const cfg: icon_theme.Config = .{ .theme_name = "", .base_dirs = &.{} };
+    const first = getCached(&memo, a, cfg, io, path, 32, false) orelse return error.MissingIcon;
+    const second = getCached(&memo, a, cfg, io, path, 32, false) orelse return error.MissingIcon;
+    try std.testing.expectEqual(first.pixels.ptr, second.pixels.ptr);
+    try std.testing.expectEqual(@as(usize, 1), memo.count());
+}
+
+test "icon lifecycle never returns a borrowed raster without key and map capacity" {
+    for (0..2) |fail_index| {
+        var failing: std.testing.FailingAllocator = .init(std.testing.allocator, .{ .fail_index = fail_index });
+        const a = failing.allocator();
+        var memo: Cache = .empty;
+        defer freeCache(&memo, a);
+        const cfg: icon_theme.Config = .{ .theme_name = "", .base_dirs = &.{} };
+        try std.testing.expect(getCached(&memo, a, cfg, std.testing.io, "builtin:redi-logo", 32, false) == null);
+        try std.testing.expect(failing.has_induced_failure);
+        try std.testing.expectEqual(@as(usize, 0), memo.count());
+
+        failing.fail_index = std.math.maxInt(usize);
+        try std.testing.expect(getCached(&memo, a, cfg, std.testing.io, "builtin:redi-logo", 32, false) != null);
+        try std.testing.expectEqual(@as(usize, 1), memo.count());
+    }
 }

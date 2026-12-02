@@ -150,7 +150,7 @@ pub const source =
     \\panorama_width = 22         # percent of output width for each side pane
     \\panorama_peripheral_height = 40 # outer side edges: 0 as tall as the center, 100 full perspective
     \\panorama_height = 90        # 50 to 100 percent overall vertical scale
-    \\panorama_zoom = 110         # 100 to 125 percent zoom in all three panes
+    \\panorama_zoom = 110         # 60 to 125 percent zoom in all three panes; below 100 shows more
     \\# Scrolling: the widths Super+W steps a column through (fractions of the
     \\# screen), a new column's width, and when focus centres a column:
     \\# never, on_overflow (one wider than the screen) or always.
@@ -169,7 +169,7 @@ pub const source =
     \\late_render_margin_ms = 2.0
     \\# Only windows launched with the chrome + join that window’s tabs.
     \\window_tab_apps = []       # app IDs; Appearance provides a checkbox list
-    \\# Desktop application IDs; empty keeps Files and the automatic terminal.
+    \\# Desktop application IDs; empty keeps Files and $TERMINAL or RediTerm.
     \\default_file_manager = ""
     \\default_terminal = ""
     \\dock_enabled = false # compact launcher alongside the taskbar
@@ -212,11 +212,12 @@ pub const source =
     \\files_single_click_open = true # Files: one click on an icon opens the file or folder
     \\files_audio_player    = true # Files: play audio files in the built-in player, with a play button on each row
     \\files_folders_first   = true # Files: folders before files, unless changed for a folder in Files
-    \\switcher_style        = "linear" # linear or circular; circular stacks windows from the same app
+    \\files_auto_folder_sizes = false # Files: calculate sizes for visible folders on local drives
+    \\switcher_style        = "linear" # linear, circular or cover_flow; circular stacks windows from the same app, cover_flow follows the taskbar in scrolling mode
     \\switcher_opacity      = 1.0   # 0.0-1.0, background only; previews stay opaque
     \\switcher_circle_bg    = false # circular style only: paint a disc behind it, using window chrome's opacity/darkness
     \\inactive_opacity      = 1.0   # 0.0-1.0, 1.0 = no change
-    \\# terminal_opacity   = 0.9   # 0.0-1.0 terminal background (Foot, kitty, Alacritty, Ghostty, WezTerm); new windows only. Unset keeps their own
+    \\# terminal_opacity   = 0.9   # 0.0-1.0 terminal background (RediTerm, Foot, kitty, Alacritty, Ghostty, WezTerm); new windows only. Unset keeps their own
     \\inactive_dim          = true  # windows that are not the focus lose a little brightness and colour
     \\inactive_dim_amount   = 0.08  # 0.0-0.5, how much they lose (fullscreen windows never dim)
     \\border_radius         = 10    # window corner radius

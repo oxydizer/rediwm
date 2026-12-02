@@ -13,8 +13,9 @@ const Vec = @import("../camera.zig").Vec;
 const Self = @This();
 
 pub const Pane = enum(c_uint) { none, left, center, right, background, desktop };
-/// A pane's displayed edges, and the box of the layout it shows (`sample`).
-const Edges = extern struct { left: f64, right: f64, left_height: f64, right_height: f64, sample: wlr.Box };
+/// A pane's displayed edges, the box of the layout it shows (`sample`), and
+/// the part its texture holds (`capture`, larger when zoomed out).
+const Edges = extern struct { left: f64, right: f64, left_height: f64, right_height: f64, sample: wlr.Box, capture: wlr.Box };
 pub const View = extern struct {
     source: wlr.Box,
     panes: [3]Edges,
@@ -24,6 +25,22 @@ pub const View = extern struct {
 
     fn edges(view: View, pane: Pane) Edges {
         return view.panes[@backingInt(pane) - 1];
+    }
+
+    /// The part of the layout `pane` shows. Zoomed in, it is anchored at the
+    /// top right for window controls; zoomed out, centered. Matches
+    /// `rediwm_pane_shown`.
+    fn shown(view: View, pane: Pane) struct { x: f64, y: f64, width: f64, height: f64 } {
+        const s = view.edges(pane).sample;
+        const span: f64 = view.sample_span;
+        const ax: f64 = if (span > 1) 0.5 else 1;
+        const ay: f64 = if (span > 1) 0.5 else 0;
+        return .{
+            .x = f(s.x) + f(s.width) * ax * (1 - span),
+            .y = f(s.y) + f(s.height) * ay * (1 - span),
+            .width = f(s.width) * span,
+            .height = f(s.height) * span,
+        };
     }
 
     fn inverse(view: View, pane: Pane, x: f64, y: f64) Vec {
@@ -37,22 +54,17 @@ pub const View = extern struct {
         const beyond = (x - edge_x) / @max(span, 1);
         const u = edge * p.right_height / h + beyond * (p.left_height * p.right_height) / (h * h);
         const v = 0.5 + (y - view.mid()) / h;
-        const sample: f64 = view.sample_span;
-        const s = p.sample;
-        return .{
-            .x = f(s.x + s.width) + f(s.width) * (u - 1) * sample,
-            .y = f(s.y) + f(s.height) * v * sample,
-        };
+        const s = view.shown(pane);
+        return .{ .x = s.x + s.width * u, .y = s.y + s.height * v };
     }
 
     fn forward(view: View, pane: Pane, point: Vec) Vec {
         const p = view.edges(pane);
         const span = p.right - p.left;
         if (span <= 0) return point;
-        const sample: f64 = view.sample_span;
-        const s = p.sample;
-        const u = 1 + (point.x - f(s.x + s.width)) / (f(s.width) * sample);
-        const v = (point.y - f(s.y)) / (f(s.height) * sample);
+        const s = view.shown(pane);
+        const u = (point.x - s.x) / s.width;
+        const v = (point.y - s.y) / s.height;
         const edge = std.math.clamp(u, 0, 1);
         const t = edge * p.left_height / (p.right_height + (p.left_height - p.right_height) * edge);
         const h = p.left_height + (p.right_height - p.left_height) * t;
@@ -348,12 +360,13 @@ pub fn sync(self: *Self, server: *Server) void {
         const reach = @import("../effects/border.zig").glowReach(effects.find(effects.window_move.preset) orelse .{}, 1);
         break :blk 0.2 * reach * @as(f32, @floatCast(4 * progress * (1 - progress)));
     } else 0;
+    const side_capture = capture(side_box, config.panorama_zoom);
     const view: View = .{
         .source = area,
         .panes = .{
-            .{ .left = x1, .right = s.b, .left_height = s.left_outer, .right_height = s.left_fold, .sample = side_box },
-            .{ .left = s.b, .right = s.c, .left_height = s.left_fold, .right_height = s.right_fold, .sample = area },
-            .{ .left = s.c, .right = x2, .left_height = s.right_fold, .right_height = s.right_outer, .sample = side_box },
+            .{ .left = x1, .right = s.b, .left_height = s.left_outer, .right_height = s.left_fold, .sample = side_box, .capture = side_capture },
+            .{ .left = s.b, .right = s.c, .left_height = s.left_fold, .right_height = s.right_fold, .sample = area, .capture = capture(area, config.panorama_zoom) },
+            .{ .left = s.c, .right = x2, .left_height = s.right_fold, .right_height = s.right_outer, .sample = side_box, .capture = side_capture },
         },
         .accent = .{ accent[0], accent[1], accent[2], @floatCast(progress) },
         .border_growth = border_growth,
@@ -372,12 +385,13 @@ pub fn sync(self: *Self, server: *Server) void {
         !std.meta.eql(self.view.?.panes[0].sample, side_box);
     const source_changed = self.view == null or !std.meta.eql(self.view.?.source, area);
     if (self.view == null or !std.meta.eql(self.view.?, view)) {
+        const cover_changed = self.view == null or !std.meta.eql(self.view.?.panes[1].capture, view.panes[1].capture);
         self.view = view;
         if (source_changed) {
             self.mat.?.node.setPosition(area.x, area.y);
             self.anchor.?.setSize(area.width, area.height);
-            self.syncWallpaper(server);
         }
+        if (cover_changed) self.syncWallpaper(server);
         self.wallpaper.?.buffer.setOpacity(@floatCast(progress));
         out.setPanorama(&view);
         server.world.presented = null;
@@ -389,11 +403,35 @@ pub fn sync(self: *Self, server: *Server) void {
     refitCovers(server, output, previous, zoom_changed or (source_changed and config.panorama_zoom != 100));
 }
 
+/// The center pane's wallpaper covers everything it can show.
 pub fn syncWallpaper(self: *Self, server: *const Server) void {
     const wallpaper = self.wallpaper orelse return;
     const view = self.view orelse return;
     const image = server.wallpaper orelse return;
-    image.attachCover(wallpaper.buffer, view.source);
+    image.attachCover(wallpaper.buffer, view.panes[1].capture);
+}
+
+/// The layout a pane zoomed out to `zoom` percent shows of `box` once fully
+/// open: `box` grown around its center. Zoomed in, `box` itself; the pane
+/// then crops it (`maximizeBox`).
+fn paneReach(box: wlr.Box, zoom: u32) wlr.Box {
+    if (zoom >= 100 or box.width <= 0 or box.height <= 0) return box;
+    const width: i32 = @intFromFloat(@floor(f(box.width) * 100 / f(zoom)));
+    const height: i32 = @intFromFloat(@floor(f(box.height) * 100 / f(zoom)));
+    return .{ .x = box.x - @divTrunc(width - box.width, 2), .y = box.y - @divTrunc(height - box.height, 2), .width = width, .height = height };
+}
+
+/// What a pane's texture holds: its sample, or a little more than its reach
+/// when zoomed out, so rounding never samples past the edge. It stays the same
+/// while the panes fold, so the texture is not reallocated each frame.
+fn capture(sample: wlr.Box, zoom: u32) wlr.Box {
+    if (zoom >= 100) return sample;
+    const r = paneReach(sample, zoom);
+    return .{ .x = r.x - 1, .y = r.y - 1, .width = r.width + 2, .height = r.height + 2 };
+}
+
+fn zoomOn(output: *const Output) u32 {
+    return output.server.config.compositor.panorama_zoom;
 }
 
 fn neighbors(manager: *const workspaces, output: *Output) [3]u8 {
@@ -549,53 +587,75 @@ pub fn layoutBoxFor(top: *const Top, box: wlr.Box) wlr.Box {
 
 /// Maximize in the part of `box` sampled by a fully opened pane. Keep
 /// this size steady while the panes fold or turn to avoid per-frame configures.
+/// Zoomed out, callers already pass the pane's reach, which it shows whole.
 pub fn maximizeBox(output: *const Output, box: wlr.Box) wlr.Box {
-    if (output.server.world.panorama.output != output or box.width <= 0 or box.height <= 0) return box;
-    const span = 100 / f(output.server.config.compositor.panorama_zoom);
+    if (output.server.world.panorama.output != output or box.width <= 0 or box.height <= 0 or zoomOn(output) <= 100) return box;
+    const span = 100 / f(zoomOn(output));
     const width: i32 = @intFromFloat(@floor(f(box.width) * span));
     const height: i32 = @intFromFloat(@floor(f(box.height) * span));
     return .{ .x = box.x + box.width - width, .y = box.y, .width = width, .height = height };
 }
 
-/// Whether Panorama on `output` shows workspace `id` in a side pane.
-pub fn showsAtSide(output: *const Output, id: u8) bool {
+/// The pane Panorama on `output` shows tiled workspace `id` in.
+fn paneOf(output: *const Output, id: u8) Pane {
     const self = &output.server.world.panorama;
-    if (self.output != output or self.view == null or id == 0 or !output.server.world.workspaces.active) return false;
-    return id == self.ids[0] or id == self.ids[2];
+    if (self.output != output or self.view == null or id == 0 or !output.server.world.workspaces.active) return .none;
+    for (self.ids, [_]Pane{ .left, .center, .right }) |candidate, pane| if (id == candidate) return pane;
+    return .none;
 }
 
-/// The box workspace `id` is laid out in on `output`: its usable box, or the
-/// narrower box of a side pane.
+/// The box of the layout `pane` lays its windows out in on `output`: the
+/// usable box, or the narrower box of a side pane, grown when zoomed out.
+fn paneBox(output: *Output, pane: Pane) wlr.Box {
+    const view = output.server.world.panorama.view orelse return output.usableBox();
+    if (pane == .none) return output.usableBox();
+    return paneReach(if (side(pane)) view.panes[0].sample else output.usableBox(), zoomOn(output));
+}
+
+/// The box workspace `id` is laid out in on `output`.
 pub fn workspaceBox(output: *Output, id: u8) wlr.Box {
-    if (showsAtSide(output, id)) return output.server.world.panorama.view.?.panes[0].sample;
-    return output.usableBox();
+    return paneBox(output, paneOf(output, id));
 }
 
 /// The usable box `top` is maximized in on `output`.
 pub fn usableFor(top: *const Top, output: *Output) wlr.Box {
-    const self = &top.server.world.panorama;
-    if (self.output == output and side(membership(top))) if (self.view) |view| return view.panes[0].sample;
-    return output.usableBox();
+    if (top.server.world.panorama.output != output) return output.usableBox();
+    return paneBox(output, membership(top));
 }
 
-/// A fullscreen window in a side pane covers what the pane shows instead of
-/// the whole output. Elsewhere `box` is unchanged.
+/// What a fullscreen window covers when its workspace shows in `pane` on
+/// `output`: what a side pane shows instead of the whole output, and in a
+/// zoomed-out center the output grown like the pane. Elsewhere `box`.
+fn coverIn(output: *const Output, pane: Pane, box: wlr.Box) wlr.Box {
+    const self = &output.server.world.panorama;
+    if (self.output != output) return box;
+    const view = self.view orelse return box;
+    if (side(pane)) return maximizeBox(output, paneReach(view.panes[0].sample, zoomOn(output)));
+    return if (pane == .center) paneReach(box, zoomOn(output)) else box;
+}
+
 pub fn fullscreenBox(top: *const Top, output: *const Output, box: wlr.Box) wlr.Box {
-    const self = &top.server.world.panorama;
-    if (self.output != output or !side(membership(top))) return box;
-    return maximizeBox(output, (self.view orelse return box).panes[0].sample);
+    return coverIn(output, membership(top), box);
+}
+
+/// The box a fullscreen window on tiled workspace `id` covers on `output`.
+pub fn workspaceCover(output: *const Output, id: u8) wlr.Box {
+    return coverIn(output, paneOf(output, id), output.cached_box);
 }
 
 /// Refits maximized and fullscreen windows that are in a side pane now or
-/// were in one with `previous`, or with `all` every maximized window.
+/// were in one with `previous`, or changed pane, or with `all` every one.
 fn refitCovers(server: *Server, output: *Output, previous: [3]u8, all: bool) void {
     if (server.shutting_down or !output.isLogicallyEnabled() or Output.fromWlr(output.wlr_output) != output) return;
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |top| {
         if ((!top.maximized and !top.fullscreen) or top.currentOutput() != output) continue;
-        const moved = side(membership(top)) or side(paneIn(top, output, previous));
+        const now = membership(top);
+        const before = paneIn(top, output, previous);
+        // Zoomed out, the center pane has a box of its own too.
+        const moved = side(now) or side(before) or (now != before and zoomOn(output) < 100);
         if (top.fullscreen) {
-            if (moved) top.setFullscreenOn(output);
+            if (all or moved) top.setFullscreenOn(output);
         } else if (all or moved) top.setMaximizedOn(output);
     }
 }

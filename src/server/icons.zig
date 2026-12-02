@@ -129,10 +129,8 @@ pub fn iconCancelSpeculative(server: *Server) void {
     if (server.icon_service) |svc| svc.cancelSpeculative();
 }
 
-/// Forces every titlebar/chip/logo icon to redecode on its next repaint;
-/// see `IconService.invalidateAll`. Nothing calls this automatically today
-/// (no runtime icon-theme reload path exists in this compositor) — it's
-/// available for a future explicit-refresh trigger.
+/// Forget published lookups. Held rasters remain valid until their last
+/// release. Theme changes normally go through IconService.reconfigure.
 pub fn iconInvalidateAll(server: *Server) void {
     if (server.icon_service) |svc| svc.invalidateAll();
 }

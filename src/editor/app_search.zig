@@ -74,6 +74,7 @@ pub fn editorLayout(self: *App) layout.Layout {
         .height = @floatFromInt(self.h),
         .editor_owned_tabs = !self.strip_in_titlebar,
         .search = if (!self.find_open) .closed else if (self.replace_open) .replace else .find,
+        .compare = self.tabs.items.len > 0 and self.current().compare != null,
     };
     const field_height = @as(f64, @floatCast(field.metrics(.md, theme.global).height));
 

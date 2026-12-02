@@ -19,9 +19,8 @@ const gpa = @import("main.zig").gpa;
 pub fn options(server: *Server, id: u8) scroll.Options {
     const full: ?scroll.Box = blk: {
         const output = server.world.workspaces.slots[id - 1].output orelse break :blk null;
-        const panorama = @import("world/panorama.zig");
         // A side pane shows only its own box, so fullscreen covers that.
-        const box = if (panorama.showsAtSide(output, id)) panorama.maximizeBox(output, panorama.workspaceBox(output, id)) else output.cached_box;
+        const box = @import("world/panorama.zig").workspaceCover(output, id);
         if (box.width <= 0 or box.height <= 0) break :blk null;
         break :blk .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height };
     };

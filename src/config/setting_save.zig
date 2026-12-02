@@ -25,6 +25,26 @@ pub fn saveCompositor(allocator: std.mem.Allocator, io: Io, path: []const u8, co
     } else try save(allocator, io, path, "compositor", key, value);
 }
 
+/// Files can run before RediWM creates its config. Publish a minimal file
+/// only if the path is still absent, preserving any competing first save.
+pub fn saveFilesAutoFolderSizes(a: std.mem.Allocator, io: Io, path: []const u8, on: bool) !void {
+    if (saveCompositor(a, io, path, "files_auto_folder_sizes", on)) {
+        return;
+    } else |err| if (err != error.FileNotFound) return err;
+    if (std.fs.path.dirname(path)) |dir| try Io.Dir.cwd().createDirPath(io, dir);
+    var file = try Io.Dir.cwd().createFileAtomic(io, path, .{});
+    defer file.deinit(io);
+    try file.file.writeStreamingAll(io, if (on)
+        "[compositor]\nfiles_auto_folder_sizes = true\n"
+    else
+        "[compositor]\nfiles_auto_folder_sizes = false\n");
+    try file.file.sync(io);
+    file.link(io) catch |err| switch (err) {
+        error.PathAlreadyExists => return saveCompositor(a, io, path, "files_auto_folder_sizes", on),
+        else => return err,
+    };
+}
+
 /// Switching changes only the base: explicit preferences keep winning over
 /// the new pack. Reset drops appearance overrides so defaults remain inherited,
 /// rather than writing the current pack's defaults as personal preferences.
@@ -150,7 +170,7 @@ fn save(allocator: std.mem.Allocator, io: Io, path: []const u8, comptime section
     defer old.deinit();
     const result = try patch(allocator, original, section, key, value);
     defer allocator.free(result);
-    try writeValidated(allocator, io, path, result);
+    try writeChecked(allocator, io, path, result, original);
 }
 
 pub fn saveCanvas(allocator: std.mem.Allocator, io: Io, path: []const u8, columns: u32, rows: u32) !void {
@@ -182,6 +202,10 @@ pub fn saveInputSources(allocator: std.mem.Allocator, io: Io, path: []const u8, 
 }
 
 pub fn writeValidated(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8) !void {
+    try writeChecked(allocator, io, path, result, null);
+}
+
+fn writeChecked(allocator: std.mem.Allocator, io: Io, path: []const u8, result: []const u8, expected: ?[]const u8) !void {
     var checked = try loader.parse(allocator, result, path);
     defer checked.deinit();
     const stat = try Io.Dir.cwd().statFile(io, path, .{});
@@ -189,9 +213,16 @@ pub fn writeValidated(allocator: std.mem.Allocator, io: Io, path: []const u8, re
     defer allocator.free(temporary);
     const file = try Io.Dir.cwd().createFile(io, temporary, .{ .exclusive = true, .permissions = stat.permissions });
     defer file.close(io);
-    defer Io.Dir.cwd().deleteFile(io, temporary) catch {};
+    errdefer Io.Dir.cwd().deleteFile(io, temporary) catch {};
     try file.writeStreamingAll(io, result);
     try file.sync(io);
+    // Check the read-modify-write source while holding the exclusive
+    // temporary path. A concurrent Settings or Files save may have won.
+    if (expected) |original| {
+        const current = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
+        defer allocator.free(current);
+        if (!std.mem.eql(u8, current, original)) return error.ConfigChanged;
+    }
     try Io.Dir.rename(.cwd(), temporary, .cwd(), path, io);
 }
 
@@ -507,4 +538,40 @@ test "effect toggles are independent and read back as they were running" {
     var only_cfg = try loader.parse(a, only, "test");
     defer only_cfg.deinit();
     try std.testing.expect(!only_cfg.effects.window_move.enabled and !only_cfg.effects.minimize().enabled and only_cfg.effects.resize().enabled);
+}
+
+test "Files auto folder sizes saves to a new and an existing configuration" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root: [std.fs.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(io, &root);
+    const path = try std.fs.path.join(a, &.{ root[0..len], "settings/config.toml" });
+    defer a.free(path);
+    try saveFilesAutoFolderSizes(a, io, path, true);
+    try saveCompositor(a, io, path, "files_folders_first", false);
+    try saveFilesAutoFolderSizes(a, io, path, false);
+    const contents = try tmp.dir.readFileAlloc(io, "settings/config.toml", a, .limited(4096));
+    defer a.free(contents);
+    var cfg = try loader.parse(a, contents, path);
+    defer cfg.deinit();
+    try std.testing.expect(!cfg.compositor.files_auto_folder_sizes);
+    try std.testing.expect(!cfg.compositor.files_folders_first);
+    try std.testing.expect(cfg.compositor.files_single_click_open);
+}
+
+test "setting saves leave a concurrently updated configuration intact" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.toml", .data = "[compositor]\nfiles_folders_first = false\n" });
+    const path = try tmp.dir.realPathFileAlloc(io, "config.toml", a);
+    defer a.free(path);
+    try std.testing.expectError(error.ConfigChanged, writeChecked(a, io, path, "[compositor]\nfiles_auto_folder_sizes = true\n", ""));
+    const contents = try tmp.dir.readFileAlloc(io, "config.toml", a, .limited(4096));
+    defer a.free(contents);
+    try std.testing.expectEqualStrings("[compositor]\nfiles_folders_first = false\n", contents);
+    try saveFilesAutoFolderSizes(a, io, path, true);
 }

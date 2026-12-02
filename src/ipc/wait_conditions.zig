@@ -191,10 +191,10 @@ pub fn isConditionMet(mgr: *WaitManager, cond: protocol.WaitCondition, now: i64)
             var count: usize = 0;
             for (notif_mgr.toasts.items) |t| {
                 if (p.app_name) |app| {
-                    if (!std.mem.eql(u8, t.app_name, app)) continue;
+                    if (!std.mem.eql(u8, t.content.app_name, app)) continue;
                 }
                 if (p.summary) |sum| {
-                    if (!std.mem.eql(u8, t.summary, sum)) continue;
+                    if (!std.mem.eql(u8, t.content.summary, sum)) continue;
                 }
                 count += 1;
             }

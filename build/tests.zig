@@ -522,6 +522,25 @@ pub fn addC(ctx: Context, test_step: *std.Build.Step) void {
     test_step.dependOn(&run_projection_tests.step);
     b.step("test-projection", "Test projected damage with headless scene outputs").dependOn(&run_projection_tests.step);
 
+    const color_output_tests = b.addExecutable(.{
+        .name = "color-output-tests",
+        .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),
+    });
+    const color_xml = @import("protocols.zig").systemProtocol(b, "staging/color-management/color-management-v1.xml");
+    const color_header = b.addSystemCommand(&.{ "wayland-scanner", "client-header" });
+    color_header.addFileArg(color_xml);
+    color_output_tests.root_module.addIncludePath(color_header.addOutputFileArg("color-management-v1-client-protocol.h").dirname());
+    const color_code = b.addSystemCommand(&.{ "wayland-scanner", "private-code" });
+    color_code.addFileArg(color_xml);
+    color_output_tests.root_module.addCSourceFile(.{ .file = color_code.addOutputFileArg("color-management-v1-protocol.c") });
+    color_output_tests.root_module.addCSourceFiles(.{ .files = &.{ "src/scene_outputs_test.c", "src/scene_outputs.c" }, .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    inline for (.{ "wlroots-0.20", "wayland-server", "wayland-client", "pixman-1" }) |lib| {
+        color_output_tests.root_module.linkSystemLibrary(lib, .{});
+    }
+    const run_color_output_tests = b.addRunArtifact(color_output_tests);
+    test_step.dependOn(&run_color_output_tests.step);
+    b.step("test-color-output", "Test that clients hear of output image description changes").dependOn(&run_color_output_tests.step);
+
     const glass_tests = b.addExecutable(.{
         .name = "glass-tests",
         .root_module = b.createModule(.{ .target = target, .optimize = .debug, .link_libc = true }),

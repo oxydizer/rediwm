@@ -101,6 +101,11 @@ fn reflowKey(self: *App) reflow_mod.Key {
 pub fn stepReflow(self: *App, now: i64) void {
     self.frame_ms = now;
     if (self.document().takeChange()) |change| {
+        // A compare's rows grow and shrink with the diff: they snap.
+        if (self.current().compare != null) {
+            self.reflow.forget();
+            return;
+        }
         const pt = self.port();
         pt.clamp();
         pt.visible(&self.rows);
@@ -236,6 +241,11 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     pt.clamp();
     pt.visible(&self.rows);
     const tab = self.current();
+    if (tab.compare != null) {
+        const compare_view = @import("compare_view.zig");
+        compare_view.paintHeader(self, cr);
+        compare_view.paintBehind(self, cr);
+    }
     const sel = tab.doc.selection();
     if (self.line_numbers and geometry.gutter.w > 0) {
         fill(cr, geometry.gutter.x, geometry.gutter.y, geometry.gutter.w, geometry.gutter.h, t.app_bar);
@@ -316,7 +326,8 @@ pub fn paintLine(self: *App, cr: *c.cairo_t, tab: *Tab, row: view.Row, sel: [2]u
     defer p.pango_layout_iter_free(iter);
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
-    const row_y = row.y + shift.dy;
+    // Padding (a compare lining panes up) sits above the text.
+    const row_y = row.y + shift.dy + l.above;
     c.cairo_translate(cr, self.textOriginX() - tab.scroll_x + shift.dx, self.viewTop() + row_y);
     const text_len = l.textLen();
     // The selection as indices into this layout, which holds the text
@@ -382,7 +393,7 @@ pub fn paintLineNumber(self: *App, cr: *c.cairo_t, row: view.Row, number: usize,
     const iter = p.pango_layout_get_iter(row.line.layout) orelse return;
     defer p.pango_layout_iter_free(iter);
     const baseline = @as(f64, @floatFromInt(p.pango_layout_iter_get_baseline(iter))) / 1024;
-    const y = self.viewTop() + row.y + shift.dy + baseline;
+    const y = self.viewTop() + row.y + row.line.above + shift.dy + baseline;
     var buf: [32]u8 = undefined;
     const label = std.fmt.bufPrint(&buf, "{d}", .{number}) catch return;
     const width = ui_text.measureWidthF(label, .mono, ui.textSize(), @floatFromInt(@max(self.scale, 1))) catch 0;

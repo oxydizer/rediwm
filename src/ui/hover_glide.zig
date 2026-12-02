@@ -1,7 +1,7 @@
 //! The hover highlight of a list or grid in a retained-Cairo client (Files):
 //! it fades in where the pointer lands and, while it is still visible,
-//! glides to the next cell instead of hopping. The start menu's result list
-//! has the same feel, on the same springs (`start_glide`).
+//! glides to the next cell instead of hopping. It fades like the start
+//! menu's result list (`start_glide_fade`) and glides on `hover_glide`.
 //!
 //! Positions are fractional cells of the caller's grid, not pixels, so the
 //! highlight follows its rows through scrolling and rebuilds; the caller maps
@@ -59,7 +59,7 @@ pub const Glide = struct {
             self.col.cancel(col);
             self.row.cancel(row);
         } else {
-            const glide = anim.curveFor(.start_glide);
+            const glide = anim.curveFor(.hover_glide);
             self.col.retargetTo(now_ms, col, glide);
             self.row.retargetTo(now_ms, row, glide);
         }

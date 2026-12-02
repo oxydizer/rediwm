@@ -113,7 +113,7 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     if (!greeter) @import("ui").shell_icons.configure(io, if (loaded.theme_pack) |p| p.root else "");
     ui_theme.global = loaded.theme;
     ui_theme.taskbar_override = if (loaded.taskbar_theme) |chosen| ui_theme.taskbarTokens(chosen) else null;
-    @import("ui").text.setPreferredFamilies(ui_theme.global.font, ui_theme.global.mono_font);
+    @import("ui").text.setFontPreferences(ui_theme.global.font, ui_theme.global.mono_font, ui_theme.global.font_rendering);
     // Caret timings are process-wide UI-engine state, like the theme, and the
     // panels paint before any input device exists to carry them in.
     @import("ui").input.caret_config = .{

@@ -29,13 +29,38 @@ pub const Snapshot = struct {
     sessions: []const ws.Session,
     autologin_user: ?[]const u8 = null,
     autologin_session: ?[]const u8 = null,
+    /// Files that exist but could not be read: what they hold is unknown,
+    /// not absent, and the page says so.
+    problems: std.EnumArray(File, ReadProblem) = .initFill(.none),
 };
 
+/// The system files the Users page is built from.
+pub const File = enum {
+    passwd,
+    group,
+    login_defs,
+    dm_conf,
+
+    pub fn path(file: File) []const u8 {
+        return switch (file) {
+            .passwd => "/etc/passwd",
+            .group => "/etc/group",
+            .login_defs => "/etc/login.defs",
+            .dm_conf => @import("install_paths").sysconfdir ++ "/rediwm/dm.conf",
+        };
+    }
+};
+
+pub const ReadProblem = enum { none, denied, failed };
+
 pub fn load(a: std.mem.Allocator, io: std.Io) !Snapshot {
+    var problems: std.EnumArray(File, ReadProblem) = .initFill(.none);
+    // readLoginDefs falls back to the default range on any error.
     const range = ws.readLoginDefs(io);
-    const local_passwd = std.Io.Dir.cwd().readFileAlloc(io, "/etc/passwd", a, .limited(1024 * 1024)) catch "";
+    if (std.Io.Dir.cwd().openFile(io, File.login_defs.path(), .{})) |file| file.close(io) else |err| problems.set(.login_defs, classify(err));
+    const local_passwd = readSystemFile(a, io, .passwd, 1024 * 1024, &problems);
     defer if (local_passwd.len > 0) a.free(local_passwd);
-    const local_group_file = std.Io.Dir.cwd().readFileAlloc(io, "/etc/group", a, .limited(1024 * 1024)) catch "";
+    const local_group_file = readSystemFile(a, io, .group, 1024 * 1024, &problems);
     defer if (local_group_file.len > 0) a.free(local_group_file);
     var users: std.ArrayList(User) = .empty;
     var groups: std.ArrayList(Group) = .empty;
@@ -99,11 +124,34 @@ pub fn load(a: std.mem.Allocator, io: std.Io) !Snapshot {
         user.groups = try memberships.toOwnedSlice(a);
     }
 
-    const config = std.Io.Dir.cwd().readFileAlloc(io, @import("install_paths").sysconfdir ++ "/rediwm/dm.conf", a, .limited(64 * 1024)) catch "";
+    const config = readSystemFile(a, io, .dm_conf, 64 * 1024, &problems);
     defer if (config.len > 0) a.free(config);
     const auto = try parseAutologin(a, config);
     const sessions = ws.loadSessions(a, io, @import("install_paths").data_dirs, @import("install_paths").search_path) catch &.{};
-    return .{ .users = users.items, .groups = groups.items, .sessions = sessions, .autologin_user = auto.user, .autologin_session = auto.session };
+    return .{
+        .users = users.items,
+        .groups = groups.items,
+        .sessions = sessions,
+        .autologin_user = auto.user,
+        .autologin_session = auto.session,
+        .problems = problems,
+    };
+}
+
+/// A missing file reads as empty; any other failure is recorded.
+fn readSystemFile(a: std.mem.Allocator, io: std.Io, file: File, limit: usize, problems: *std.EnumArray(File, ReadProblem)) []const u8 {
+    return std.Io.Dir.cwd().readFileAlloc(io, file.path(), a, .limited(limit)) catch |err| {
+        problems.set(file, classify(err));
+        return "";
+    };
+}
+
+fn classify(err: anyerror) ReadProblem {
+    return switch (err) {
+        error.FileNotFound => .none,
+        error.AccessDenied, error.PermissionDenied => .denied,
+        else => .failed,
+    };
 }
 
 fn localPasswdContains(bytes: []const u8, name: []const u8) bool {

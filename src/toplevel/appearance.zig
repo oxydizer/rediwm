@@ -209,12 +209,18 @@ pub fn tickHover(toplevel: *Toplevel, now_ms: i64) bool {
     const border = toplevel.hover_anim.sampleChanged(now_ms, anim.rasterAlphaQuantum());
     const glide = toplevel.chip_pos.sampleChanged(now_ms, anim.rasterPixelQuantum(toplevel.render_scale) / chip_slot_px);
     const fade = toplevel.chip_alpha.sampleChanged(now_ms, anim.rasterAlphaQuantum());
-    if (border or glide or fade) {
+    const ring = @import("ui").widgets.progress_ring;
+    const spinner = if (toplevel.cached_titlebar) |buffer|
+        buffer.tabs_spinning and toplevel.frame_tree.node.enabled and anim.enabled() and !anim.reducedMotion()
+    else
+        false;
+    const spinner_changed = spinner and toplevel.cached_titlebar.?.state.tabs.spinner_phase != ring.frame(now_ms);
+    if (border or glide or fade or spinner_changed) {
         toplevel.syncChrome(false, now_ms) catch |err| {
             log.err("tickHover: could not update window decoration: {}", .{err});
         };
     }
-    return corners or !toplevel.hover_anim.settled(now_ms) or !toplevel.chip_pos.settled(now_ms) or !toplevel.chip_alpha.settled(now_ms);
+    return spinner or corners or !toplevel.hover_anim.settled(now_ms) or !toplevel.chip_pos.settled(now_ms) or !toplevel.chip_alpha.settled(now_ms);
 }
 
 pub fn nowMs() i64 {

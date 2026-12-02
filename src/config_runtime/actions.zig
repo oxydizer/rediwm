@@ -715,6 +715,7 @@ const IoDir = std.Io.Dir;
 
 // Preserve existing generated shortcuts while allowing explicit default actions.
 fn launchPreferred(server: *Server, cmd: []const u8) void {
+    const defaults = @import("default_apps.zig");
     const file_manager = std.mem.eql(u8, cmd, "rediwm-files") or std.mem.eql(u8, cmd, "default-file-manager");
     const id = if (file_manager)
         server.config.compositor.default_file_manager
@@ -725,7 +726,7 @@ fn launchPreferred(server: *Server, cmd: []const u8) void {
     if (id.len > 0) {
         const snapshot = server.start_menu_catalog.retainSnapshot();
         defer snapshot.release();
-        if (@import("default_apps.zig").find(snapshot.entries, id)) |entry| {
+        if (defaults.find(snapshot.entries, id)) |entry| {
             @import("../start_menu/launch.zig").launch(gpa, server, entry) catch |err| {
                 log.warn("could not launch preferred application '{s}': {}", .{ id, err });
             };
@@ -734,7 +735,10 @@ fn launchPreferred(server: *Server, cmd: []const u8) void {
         log.warn("preferred application '{s}' is no longer installed; using fallback", .{id});
     }
     if (file_manager) return spawnProcess(server, "rediwm-files");
-    const command = server.environ.getPosix("TERMINAL") orelse "foot";
+    const command = defaults.terminalOverride(server.environ) orelse {
+        var buf: [@import("platform").exe.max_path]u8 = undefined;
+        return spawnArgv(server, &.{defaults.builtinTerminal(&buf)});
+    };
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const args = @import("../start_menu/launch.zig").parseExec(arena.allocator(), command, null) catch return;

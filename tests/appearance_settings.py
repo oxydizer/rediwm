@@ -216,8 +216,8 @@ def test_appearance_settings():
                     assert ui.scroll_into_view("focus_zoom").get("selected_index") == index
 
                 assert ui.scroll_into_view("switcher_style").get("selected_index") == 0
-                for index, style in ((1, "circular"), (0, "linear"), (1, "circular")):
-                    click_widget(ui.scroll_into_view("switcher_style"), fraction=(index + 0.5) / 2)
+                for index, style in ((2, "cover_flow"), (0, "linear"), (1, "circular")):
+                    click_widget(ui.scroll_into_view("switcher_style"), fraction=(index + 0.5) / 3)
                     assert read_config()["compositor"]["switcher_style"] == style
                     ipc.reload_config()
                     ipc.wait_for_panel_settled("control_center")

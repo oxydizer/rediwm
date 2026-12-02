@@ -110,14 +110,44 @@ pub fn previewSelected(self: *App) void {
     };
 }
 
+/// Opens `path` in the editor beside the old version in `file` (a private
+/// file the editor removes once read). False when an editor launch is
+/// already waiting; the caller keeps the file then.
+pub fn openInEditorComparing(self: *App, path: []const u8, file: []const u8, label: []const u8) bool {
+    if (self.editor_path != null) return false;
+    const owned_path = self.allocator.dupeSentinel(u8, path, 0) catch return false;
+    const owned_file = self.allocator.dupeSentinel(u8, file, 0) catch {
+        self.allocator.free(owned_path);
+        return false;
+    };
+    const owned_label = self.allocator.dupeSentinel(u8, label, 0) catch {
+        self.allocator.free(owned_path);
+        self.allocator.free(owned_file);
+        return false;
+    };
+    self.editor_path = owned_path;
+    self.editor_compare = .{ .file = owned_file, .label = owned_label };
+    return true;
+}
+
 pub fn launchEditor(self: *App, token: []const u8) void {
     const path = self.editor_path orelse return;
     self.editor_path = null;
     defer self.allocator.free(path);
+    const compare = self.editor_compare;
+    self.editor_compare = null;
+    defer if (compare) |cmp| {
+        self.allocator.free(cmp.file);
+        self.allocator.free(cmp.label);
+    };
     var exe: [platform.exe.max_path]u8 = undefined;
+    const program = platform.exe.siblingOrName(&exe, "rediwm-editor");
+    const plain = [_][]const u8{ program, "--activation-token", token, "--", path };
+    const comparing = if (compare) |cmp| [_][]const u8{ program, "--activation-token", token, "--compare", cmp.file, "--compare-label", cmp.label, "--", path } else undefined;
     var child = std.process.spawn(self.io, .{
-        .argv = &.{ platform.exe.siblingOrName(&exe, "rediwm-editor"), "--activation-token", token, "--", path },
+        .argv = if (compare != null) &comparing else &plain,
     }) catch {
+        if (compare) |cmp| _ = c.unlink(cmp.file);
         self.setStatusNotice(tr("Could not open Text Editor"), true);
         return;
     };
@@ -201,15 +231,28 @@ pub fn openFile(self: *App, path: []const u8) bool {
         self.setStatusNotice(tr("Could not play the file"), true);
         return false;
     }
+    // Text opens in the bundled editor, as audio plays in the bundled
+    // player, unless the user chose another app for its type themselves.
+    if (@import("../editor/formats.zig").opensByDefault(path) and !@import("associations.zig").hasExplicitDefault(path, "rediwm-editor.desktop")) {
+        if (self.editor_path != null) return false;
+        self.editor_path = self.allocator.dupeSentinel(u8, path, 0) catch return false;
+        return true;
+    }
     const pdf = isPdf(path) and !@import("associations.zig").hasAlternativeDefault(path, "rediwm-pdf.desktop");
     if (!pdf) {
-        @import("associations.zig").launchDefault(path) catch |err| {
+        var why: @import("associations.zig").Why = .{};
+        @import("associations.zig").launchDefault(path, &why) catch |err| {
             if (err == error.NoDefaultApplication) {
                 _ = self.openWithPaths(&.{path}, false);
                 return true;
             }
-            std.log.warn("failed to open '{s}': {}", .{ path, err });
-            self.setStatusNotice(tr("Could not open file"), true);
+            std.log.warn("failed to open '{s}': {s}", .{ path, if (why.len > 0) why.text() else @errorName(err) });
+            var buf: [320]u8 = undefined;
+            const notice = if (why.len > 0)
+                i18n.fmt(&buf, tr("Could not open file: {reason}"), .{ .reason = why.text() }) catch tr("Could not open file")
+            else
+                tr("Could not open file");
+            self.setStatusNotice(notice, true);
             return false;
         };
         self.worker.recordOpened(path);

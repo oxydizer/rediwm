@@ -196,7 +196,10 @@ pub var open_windows: std.ArrayList(*Client) = .empty;
 
 pub const Setup = struct { io: std.Io, environ: std.process.Environ, force_csd: bool };
 
-pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@import("instance.zig").Instance, initial_token: []const u8) !void {
+/// The first file is opened side by side with `other` (`--compare`).
+pub const Comparing = struct { other: []const u8, label: []const u8 };
+
+pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@import("instance.zig").Instance, initial_token: []const u8, comparing: ?Comparing) !void {
     platform.process.ignoreBrokenPipes();
     const force_csd = init.minimal.environ.getPosix("REDIWM_EDITOR_FORCE_CSD") != null;
     @import("app_kit").settings.loadTheme(init.gpa, init.io, init.minimal.environ);
@@ -225,7 +228,13 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
     }
     // The first window owns the drafts; it is also where the instance socket's
     // requests and the activation token go.
-    try windows.append(a, try Client.create(display, setup, true, paths));
+    if (comparing) |cmp| {
+        // The compare's file is opened by the compare itself, after the rest.
+        try windows.append(a, try Client.create(display, setup, true, paths[1..]));
+        const first = std.Io.Dir.cwd().realPathFileAlloc(init.io, paths[0], a) catch try a.dupe(u8, paths[0]);
+        defer a.free(first);
+        windows.items[0].app.openComparing(first, cmp.other, if (cmp.label.len > 0) cmp.label else std.fs.path.basename(cmp.other));
+    } else try windows.append(a, try Client.create(display, setup, true, paths));
 
     var pending_token = try a.dupeSentinel(u8, initial_token, 0);
     defer a.free(pending_token);
@@ -342,7 +351,9 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, instance: *@impo
                     for (windows.items) |window| {
                         if (window.app.focused) target = window;
                     }
-                    if (req.path.len == 0) target.app.newTab() catch {} else if (std.fs.path.isAbsolute(req.path) and std.mem.indexOfScalar(u8, req.path, 0) == null) target.app.open(req.path);
+                    const valid = std.fs.path.isAbsolute(req.path) and std.mem.indexOfScalar(u8, req.path, 0) == null;
+                    const compares = req.compare.len > 0 and std.fs.path.isAbsolute(req.compare) and std.mem.indexOfScalar(u8, req.compare, 0) == null;
+                    if (req.path.len == 0) target.app.newTab() catch {} else if (valid and compares) target.app.openComparing(req.path, req.compare, if (req.compare_label.len > 0) req.compare_label else std.fs.path.basename(req.compare)) else if (valid) target.app.open(req.path);
                     if (req.token.len > 0 and std.mem.indexOfScalar(u8, req.token, 0) == null) {
                         const owned = try a.dupeSentinel(u8, req.token, 0);
                         a.free(pending_token);

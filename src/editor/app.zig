@@ -58,7 +58,10 @@ pub const Tab = struct {
     /// text it holds; null while the tab has none (see `drafts.zig`).
     draft_name: ?u64 = null,
     draft_rev: ?usize = null,
+    /// Shown side by side with another version of its text (`compare.zig`).
+    compare: ?*@import("compare.zig").Compare = null,
     pub fn deinit(t: *Tab) void {
+        if (t.compare) |cmp| cmp.deinit();
         t.doc.deinit();
         if (t.path) |path| a.free(path);
         a.destroy(t);
@@ -118,6 +121,10 @@ pub const App = struct {
     strip_in_titlebar: bool = false,
     dragging: bool = false,
     drag_word: ?[2]usize = null,
+    /// A compare's old pane: a drag selecting in it, and the segments it
+    /// last drew (for clicks: `compare_view.oldIndexAt`).
+    old_dragging: bool = false,
+    old_rows: std.ArrayList(@import("compare_view.zig").OldRow) = .empty,
     last_text_click: ?struct { time: i64, x: f64, y: f64, tab: usize } = null,
     scroll_drag: scrollbar.Drag = .{},
     bar_appearance: scrollbar.Appearance = .{},
@@ -134,6 +141,10 @@ pub const App = struct {
     io: std.Io,
     operation: ?*op.Operation = null,
     queue: std.ArrayList([:0]u8) = .empty,
+    /// What the current tab's compare pads rows with (`App.port`).
+    pad_context: @import("compare_view.zig").PadContext = undefined,
+    /// Compares waiting for their file's tab to load (`openComparing`).
+    pending_compares: std.ArrayList(@import("app_files.zig").PendingCompare) = .empty,
     close_tab: ?usize = null,
     close_all: bool = false,
     close_choice: usize = 2,
@@ -180,6 +191,9 @@ pub const App = struct {
         self.tabs.deinit(a);
         for (self.queue.items) |path| a.free(path);
         self.queue.deinit(a);
+        for (self.pending_compares.items) |*pending| pending.deinit();
+        self.pending_compares.deinit(a);
+        self.old_rows.deinit(a);
         self.query.deinit(a);
         self.replacement.deinit(a);
         self.clipboard.deinit(a);
@@ -261,6 +275,7 @@ pub const App = struct {
     pub const message = app_files.message;
     pub const failure = app_files.failure;
     pub const open = app_files.open;
+    pub const openComparing = app_files.openComparing;
     pub const sync = app_files.sync;
     pub const choose = app_files.choose;
     pub const startSave = app_files.startSave;

@@ -10,6 +10,7 @@ const c = @import("c_gfx");
 const cairo = @import("cairo.zig");
 const theme = @import("theme.zig");
 const title_tabs = @import("widgets/title_tabs.zig");
+const ring = @import("widgets/progress_ring.zig");
 const window_chrome = @import("window_chrome.zig");
 const Tab = @import("client_tabs.zig").Tab;
 const Self = @This();
@@ -42,7 +43,7 @@ fn strip(self: *Self, width: f64, tabs: []const Tab, selected: u32, storage: *St
     const count = @min(tabs.len, max_tabs);
     var index: usize = 0;
     for (tabs[0..count], 0..) |t, i| {
-        storage[i] = .{ .id = t.id, .title = t.title, .active = t.id == selected, .attention = t.attention, .modified = t.modified };
+        storage[i] = .{ .id = t.id, .title = t.title, .active = t.id == selected, .attention = t.attention, .modified = t.modified, .progress = t.progress };
         if (t.id == selected) index = i;
     }
     var s: title_tabs.Strip = .{ .tabs = storage[0..count], .controls = false, .leading = self.leading, .first = self.first, .hover = self.hover };
@@ -52,6 +53,12 @@ fn strip(self: *Self, width: f64, tabs: []const Tab, selected: u32, storage: *St
     s.first = @min(s.first, count -| @max(1, g.count));
     self.first = s.first;
     return s;
+}
+
+pub fn hasSpinner(self: *Self, width: f64, tabs: []const Tab, selected: u32) bool {
+    var storage: Storage = undefined;
+    const s = self.strip(width, tabs, selected, &storage);
+    return s.hasSpinner(title_tabs.geometry(logical(width), 1, s));
 }
 
 fn logical(width: f64) i32 {
@@ -67,7 +74,8 @@ pub fn paint(self: *Self, cr: *anyopaque, width: f64, tabs: []const Tab, selecte
     c.cairo_rectangle(context, 0, 0, band.w, band.h);
     c.cairo_fill(context);
     var storage: Storage = undefined;
-    const s = self.strip(width, tabs, selected, &storage);
+    var s = self.strip(width, tabs, selected, &storage);
+    s.spinner_phase = ring.frame(@import("anim.zig").nowMs());
     var layer = cairo.Layer.begin(cr, band) orelse return;
     defer layer.finish();
     title_tabs.paint(&layer.renderer, logical(width), 1, s, leading);

@@ -162,7 +162,8 @@ pub fn restyle(widget: *Widget) void {
     switch (widget.kind) {
         .slider => |*data| data.style = .settings,
         .toggle => |*data| data.style = .settings,
-        .text => |*t| {
+        // Warnings keep their colour.
+        .text => |*t| if (!std.meta.eql(t.color, pal.danger)) {
             const is_bright = t.weight >= 600 or (t.color[0] >= 0.75 and t.color[1] >= 0.75 and t.color[2] >= 0.75);
             t.color = if (is_bright) pal.fg else pal.dim;
         },
@@ -303,6 +304,17 @@ pub fn filesFoldersFirstChanged(owner: ?*anyopaque, _: usize, on: bool) void {
         return;
     };
     cc.server.config.compositor.files_folders_first = on;
+}
+
+pub fn filesAutoFolderSizesChanged(owner: ?*anyopaque, _: usize, on: bool) void {
+    const cc: *ControlCenter = @ptrCast(@alignCast(owner orelse return));
+    @import("config").setting_save.saveFilesAutoFolderSizes(gpa, cc.server.io, cc.server.config.path, on) catch |err| {
+        std.log.warn("could not save Files automatic folder sizes: {}", .{err});
+        cc.default_apps.message = i18n.tr("Could not save the Files setting.");
+        cc.refresh();
+        return;
+    };
+    cc.server.config.compositor.files_auto_folder_sizes = on;
 }
 
 pub fn filesAudioPlayerChanged(owner: ?*anyopaque, _: usize, on: bool) void {

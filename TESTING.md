@@ -93,7 +93,9 @@ and rendering with blur disabled. `python3 tests/night_light.py` uses wlsunset
 or gammastep when installed to test gamma ownership, rejection and restoration
 against simulated per-output gamma tables.
 
-App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.py),
+App checks include [calculator](tests/calculator.py), [RediTerm](tests/terminal.py)
+(its Bash and zsh integration alone, no compositor:
+[shell integration](tests/terminal_shell_integration.py)),
 [editor](tests/editor.py),
 [editor visuals](tests/editor_visuals.py) and
 [Files input methods](tests/files_ime.py). Run `python3 tests/text_input_v1.py`
@@ -244,6 +246,13 @@ consumed input, client teardown, config reload and reduced motion in a private h
 `REDIWM_TEST_SCALE=1.5 REDIWM_TEST_OUTPUTS=2`. Also run `focus_zoom.py`,
 `desktop_zoom.py`, `keyboard_shortcuts.py`, `shortcuts_inhibit.py`,
 `pointer_constraints.py` and `switcher_ime.py` after changing its input routing.
+
+The cover-flow switcher draws its cards through the pane shader
+(`scene_output_cover_flow.c`): after changing either, run `zig build
+test-scene-pass` (its `card_edges` case checks antialiased card edges and the
+reflection, `pane_strokes` the panes), `python3 tests/switcher.py` (cover-flow
+thumbnails) and `python3 tests/scrolling.py cover-flow` (the row follows the
+taskbar order on a scrolling desktop).
 
 Run `python3 tests/panorama.py` to check live side panes, pointer-driven perspective, projected input,
 client input and focus without switching workspaces, pane-filling drops and undo

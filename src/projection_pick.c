@@ -31,6 +31,9 @@ static bool pick_leaf(struct rediwm_projection *p, const struct group *only,
     struct group *g = wl_container_of(gl, g, paint);
     if (!g->enabled || (only && g != only)) continue;
     double gx = lx, gy = ly;
+    // Cover-flow cards and their shade take no input: the switcher hit-tests
+    // its cards itself.
+    if (g->pane == REDIWM_PANE_CARDS || rediwm_pane_is_card(g->pane)) continue;
     if (g->pane == REDIWM_PANE_DESKTOP) {
       if (!checked_output) {
         picked_output = pick_output(p->outputs, floor(lx), floor(ly));

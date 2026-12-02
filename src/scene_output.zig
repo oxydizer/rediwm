@@ -33,6 +33,9 @@ pub const Renderer = opaque {
     pub const enableBackdrops = rediwm_output_renderer_enable_backdrops;
     extern fn rediwm_output_renderer_release_panorama(renderer: *Renderer) void;
     pub const releasePanorama = rediwm_output_renderer_release_panorama;
+    extern fn rediwm_output_renderer_release_cover_flow(renderer: *Renderer) void;
+    /// Frees the cover-flow card texture once the switcher has closed.
+    pub const releaseCoverFlow = rediwm_output_renderer_release_cover_flow;
     extern fn rediwm_output_renderer_destroy(renderer: ?*Renderer) void;
     pub const destroy = rediwm_output_renderer_destroy;
     extern fn rediwm_scene_output_build_state(renderer: *Renderer, projection: *Projection, output: *SceneOutput, state: *wlr.Output.State) bool;
