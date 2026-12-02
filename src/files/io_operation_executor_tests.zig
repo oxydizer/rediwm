@@ -2966,7 +2966,6 @@ test "Manager Runtime preserves an in-place modified source before detach" {
     try std.testing.expectEqualStrings("original source contents", copied_contents);
 }
 
-
 test "Manager Runtime removes partial staging after encrypted extraction rejects a wrong password" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;

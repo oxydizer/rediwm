@@ -379,7 +379,6 @@ test "ordinary corrupt archive failure does not open the password prompt" {
     try std.testing.expectEqualStrings("Could not extract archive", s.app.status_notice.?);
 }
 
-
 test "Create Archive rejects mismatched password confirmation before job submission" {
     var s: ServiceApp = .{};
     try s.start();

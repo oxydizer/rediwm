@@ -4550,7 +4550,6 @@ test "flushing operation count tracks phase changes, yields, and completion" {
     try std.testing.expect(!manager.jobHasFlushingOperation(job));
 }
 
-
 test "ZIP creation passphrase is operation-scoped and copied before submission returns" {
     const allocator = std.testing.allocator;
     var manager = io_manager.Manager.init(allocator);
@@ -4590,7 +4589,6 @@ test "ZIP creation passphrase is operation-scoped and copied before submission r
     try std.testing.expect(manager.archiveCreateOperationDetails(token) == null);
     try std.testing.expectEqual(io_manager.JobState.failed, manager.jobState(job_id).?);
 }
-
 
 test "persistent job records do not contain archive credentials" {
     const Record = @import("io_job_table.zig").Record;
