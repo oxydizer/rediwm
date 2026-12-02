@@ -25,7 +25,7 @@ pub const nav_height = 2 * row_pad_y + field_height;
 pub const action_height = 2 * row_pad_y + button_side;
 const field_left = row_pad + 2 * button_pitch + button_side + cluster_gap;
 const search_gap = 2;
-const field_right = row_pad + button_pitch + button_side + 20 + search_gap;
+const field_right = row_pad + button_side + search_gap;
 /// With Git integration built in, the Details (list) button is a split
 /// button: its chevron opens the View menu (File View, Git View, Initialize
 /// Git repository). The layout never depends on the folder, so the toolbar
@@ -62,8 +62,8 @@ fn layoutRect(width: i32, split: bool, action: Action) Rect {
     const new_w = 92;
     return switch (action) {
         .back, .forward, .up => .{ .x = row_pad + @as(f64, @floatFromInt(@backingInt(action))) * button_pitch, .y = nav_y, .w = button_side, .h = button_side },
-        .refresh => .{ .x = w - row_pad - button_pitch - button_side - 20, .y = nav_y, .w = button_side, .h = button_side },
-        .search => .{ .x = w - row_pad - button_pitch - button_side - 20 - search_gap - search_w_split, .y = nav_y, .w = search_w_split, .h = button_side },
+        .refresh => .{ .x = w - row_pad - button_side, .y = nav_y, .w = button_side, .h = button_side },
+        .search => .{ .x = w - row_pad - button_side - search_gap - search_w_split, .y = nav_y, .w = search_w_split, .h = button_side },
         .new => .{ .x = row_pad, .y = action_y, .w = new_w, .h = button_side },
         .cut, .copy, .paste, .trash => .{ .x = row_pad + new_w + cluster_gap + @as(f64, @floatFromInt(@backingInt(action) - @backingInt(Action.cut))) * button_pitch, .y = action_y, .w = button_side, .h = button_side },
         .grid => .{ .x = grid_x, .y = controls_y, .w = button_side, .h = button_side },
@@ -166,6 +166,7 @@ test "header controls do not overlap at narrow and wide widths" {
             const search = layoutRect(width, split, .search);
             const refresh = layoutRect(width, split, .refresh);
             try std.testing.expectEqual(search.x + search.w + search_gap, refresh.x);
+            try std.testing.expectEqual(@as(f64, @floatFromInt(width - row_pad)), refresh.x + refresh.w);
             try std.testing.expectEqual(search.x + search.w, f.x + f.w);
             try std.testing.expect(searchChevronHit(width, search.x + search.w - 1, search.y + 1));
             try std.testing.expect(!searchChevronHit(width, search.x + 1, search.y + 1));
