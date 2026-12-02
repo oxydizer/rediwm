@@ -37,6 +37,7 @@ pub const Engine = struct {
     session_inflight: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     session_scanned_entries: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     session_started_ns: std.AutoHashMapUnmanaged(u64, u64) = .empty,
+    paused_sessions: std.AutoHashMapUnmanaged(u64, void) = .empty,
     entry_limit: usize = max_session_entries,
     duration_limit_ms: u64 = max_session_duration_ms,
     pending_directory: ?scheduler_mod.Directory = null,
@@ -86,6 +87,7 @@ pub const Engine = struct {
         self.session_inflight.deinit(self.allocator);
         self.session_scanned_entries.deinit(self.allocator);
         self.session_started_ns.deinit(self.allocator);
+        self.paused_sessions.deinit(self.allocator);
         self.sessions.deinit();
         self.* = undefined;
     }
@@ -133,6 +135,7 @@ pub const Engine = struct {
         const normalized_root = if (trimmed_root.len == 0) "/" else trimmed_root;
         try lease.setRootPath(normalized_root);
 
+        _ = self.paused_sessions.remove(session_id);
         try self.scheduler.begin(lease);
         try self.session_scanned_entries.put(self.allocator, session_id, 0);
         try self.session_started_ns.put(
@@ -164,6 +167,7 @@ pub const Engine = struct {
 
     /// Invalidates the active generation without waiting for workers.
     pub fn cancel(self: *Engine, session_id: u64) void {
+        _ = self.paused_sessions.remove(session_id);
         self.sessions.cancel(session_id);
         self.scheduler.cancel(session_id);
 
@@ -184,6 +188,21 @@ pub const Engine = struct {
         if (self.leases.fetchRemove(session_id)) |previous| {
             var lease = previous.value;
             lease.release();
+        }
+    }
+
+    /// Stops dispatching new work for a session without discarding queued
+    /// directories or worker continuations. Already-running workers finish
+    /// their bounded batches; their results remain available to the UI.
+    pub fn pauseSession(self: *Engine, session_id: u64) !void {
+        if (!self.sessions.isOpen(session_id)) return error.UnknownSession;
+        try self.paused_sessions.put(self.allocator, session_id, {});
+    }
+
+    /// Resumes a paused session and immediately fills available worker slots.
+    pub fn resumeSession(self: *Engine, session_id: u64) void {
+        if (self.paused_sessions.remove(session_id)) {
+            self.pump() catch {};
         }
     }
 
@@ -419,6 +438,7 @@ pub const Engine = struct {
 
 fn sessionCanDispatch(raw: ?*anyopaque, session_id: u64) bool {
     const self: *Engine = @ptrCast(@alignCast(raw.?));
+    if (self.paused_sessions.contains(session_id)) return false;
     const count = self.session_inflight.get(session_id) orelse return false;
     return count < max_session_inflight;
 }
