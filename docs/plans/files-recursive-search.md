@@ -442,3 +442,46 @@ Not included:
 
 These can be considered independently after live recursive search is
 implemented and measured.
+
+
+## Initial hardening limits
+
+The first live-search hardening pass uses explicit per-generation and
+process-wide ceilings. These are safety limits, not performance targets;
+measure representative SSD, HDD, network and FUSE workloads before tuning
+them.
+
+| Resource | Limit |
+| --- | ---: |
+| Directory depth below the selected root | 64 |
+| Unique directories visited per search | 8,192 |
+| Queued directories per search | 1,024 |
+| Queued directories across the process | 4,096 |
+| Directory-entry records inspected per search | 250,000 |
+| Search wall-clock budget | 120 seconds |
+| Retained matching results | 5,000 |
+| Entries per worker batch | 128 |
+| Completions processed per event-loop wake | 16 |
+
+The worker pool starts with two workers, grows to at most four, and accepts
+at most sixteen outstanding tasks/results. Result draining is capped at one
+full pool capacity so a coalesced eventfd notification cannot strand an
+already-completed backlog without another wake.
+
+Depth, path length, directory-count, queue, entry-count and elapsed-time
+limits terminate the generation as incomplete and preserve matches already
+published. The final entry batch is trimmed to the exact remaining entry
+budget. Directory discovery remains descriptor-relative and uses
+O_NOFOLLOW; symlink directories are not traversed.
+
+The wall-clock budget is checked when a worker completion reaches the UI
+thread. It cannot preempt a filesystem syscall already in progress; worker
+units remain bounded to one directory batch, and cancellation is checked
+before and after each batch.
+
+Search-oriented discovery currently collects no-follow metadata for every
+entry so recursive results carry the size and modification-time identity
+required by the existing thumbnail cache. This restores thumbnail behavior
+but adds one fstatat per entry. Benchmark this cost before replacing it with
+a match-aware metadata handoff; do not regress thumbnail cache correctness
+to avoid the syscall.
