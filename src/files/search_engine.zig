@@ -12,7 +12,9 @@ const c_api = @import("c.zig").api;
 pub const default_workers = 2;
 pub const maximum_workers = 4;
 pub const work_capacity = 16;
-pub const max_results_per_drain = 8;
+/// Drain at least one full pool capacity so coalesced eventfd wakes cannot
+/// leave already-completed results stranded without another notification.
+pub const max_results_per_drain = work_capacity;
 /// Total directory entries inspected by one search generation. The final
 /// worker batch is trimmed to this exact limit before it reaches the UI.
 pub const max_session_entries: usize = 250_000;
