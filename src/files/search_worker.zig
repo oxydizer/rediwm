@@ -280,6 +280,7 @@ fn runTask(input: Task) Result {
     result.batch = result.cursor.?.nextSearchBatch(
         allocator,
         batch_size,
+        result.lease.cancellationFlag(),
     ) catch {
         result.cursor.?.deinit();
         allocator.destroy(result.cursor.?);

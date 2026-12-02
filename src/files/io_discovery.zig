@@ -316,6 +316,7 @@ pub const Cursor = struct {
         self: *Cursor,
         allocator: Allocator,
         max_entries: usize,
+        cancelled: *const std.atomic.Value(bool),
     ) !SearchBatch {
         io_thread_guard.blocking("Cursor.nextSearchBatch");
         if (max_entries == 0) return error.InvalidBatchSize;
@@ -328,6 +329,10 @@ pub const Cursor = struct {
         if (self.complete) return batch;
 
         while (batch.entries.items.len < max_entries) {
+            // A batch is deliberately small, but cancellation should not
+            // force a superseded query to finish every remaining stat call.
+            if (cancelled.load(.acquire)) break;
+
             std.c._errno().* = 0;
             const entry = c.readdir(self.dir) orelse {
                 if (std.c._errno().* != 0) return error.DirectoryReadFailed;
@@ -427,4 +432,24 @@ fn inspectEntry(allocator: Allocator, dir_fd: c_int, name_z: [*:0]const u8) !Rec
         }
     }
     return record;
+}
+
+test "search batch observes cancellation before reading entries" {
+    const allocator = std.testing.allocator;
+    var temp: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_cancel_batch_XXXXXX\x00";
+    @memcpy(temp[0..template.len], template);
+    const root = std.mem.span(c.mkdtemp(@ptrCast(&temp)) orelse
+        return error.MkdtempFailed);
+    defer _ = c.rmdir(root);
+
+    var cursor = try Cursor.openRelative("/", root[1..]);
+    defer cursor.deinit();
+
+    var cancelled = std.atomic.Value(bool).init(true);
+    var batch = try cursor.nextSearchBatch(allocator, 16, &cancelled);
+    defer batch.deinit();
+
+    try std.testing.expectEqual(@as(usize, 0), batch.entries.items.len);
+    try std.testing.expect(!batch.complete);
 }

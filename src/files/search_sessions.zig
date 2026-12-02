@@ -65,6 +65,12 @@ pub const SessionLease = struct {
         return self.token.isCancelled();
     }
 
+    /// Read-only cancellation flag for bounded worker operations. The lease
+    /// keeps the token alive for the entire operation.
+    pub fn cancellationFlag(self: SessionLease) *const std.atomic.Value(bool) {
+        return &self.token.cancelled;
+    }
+
     /// Stores the immutable root path before the first worker is submitted.
     /// The cancellation token owns it until the final task lease is released.
     pub fn setRootPath(self: SessionLease, path: []const u8) !void {
