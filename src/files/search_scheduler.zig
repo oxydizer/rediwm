@@ -741,7 +741,7 @@ test "scheduler enforces per-session queue capacity" {
     defer scheduler.deinit();
     try scheduler.begin(lease);
 
-    for (0..max_session_directories) |i| {
+    for (0..max_session_queued_directories) |i| {
         const path = try std.fmt.allocPrint(
             std.testing.allocator,
             "/root/{d}",
@@ -756,7 +756,71 @@ test "scheduler enforces per-session queue capacity" {
         scheduler.enqueueRoot(lease, "/root/overflow"),
     );
     try std.testing.expectEqual(
-        max_session_directories,
+        max_session_queued_directories,
         scheduler.sessionQueuedCount(id),
+    );
+}
+
+
+test "scheduler bounds total unique directories after dispatch" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var scheduler = Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    scheduler.session_directory_limit = 2;
+    try scheduler.begin(lease);
+
+    _ = try scheduler.enqueueRoot(lease, "/root/one");
+    var first = scheduler.takeNext().?;
+    defer first.deinit(std.testing.allocator);
+    _ = try scheduler.enqueueRoot(lease, "/root/two");
+    var second = scheduler.takeNext().?;
+    defer second.deinit(std.testing.allocator);
+
+    try std.testing.expectError(
+        error.SessionDirectoryLimit,
+        scheduler.enqueueRoot(lease, "/root/three"),
+    );
+    try std.testing.expectEqual(@as(usize, 0), scheduler.queuedCount());
+}
+
+test "scheduler enforces search depth and path length" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var scheduler = Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+
+    var batch: discovery.SearchBatch = .{
+        .allocator = std.testing.allocator,
+        .complete = true,
+    };
+    defer batch.deinit();
+    try batch.entries.append(std.testing.allocator, .{
+        .name = try std.testing.allocator.dupe(u8, "child"),
+        .kind = .directory,
+    });
+
+    scheduler.depth_limit = 0;
+    try std.testing.expectError(
+        error.SearchDepthLimit,
+        scheduler.enqueueChildren(lease, "/root", 0, &batch),
+    );
+
+    scheduler.depth_limit = 1;
+    scheduler.path_limit = 8;
+    try std.testing.expectError(
+        error.SearchPathTooLong,
+        scheduler.enqueueChildren(lease, "/root", 0, &batch),
     );
 }
