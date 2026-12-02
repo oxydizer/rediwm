@@ -142,11 +142,16 @@ pub const Engine = struct {
             old.release();
         }
 
-        try self.leases.put(
-            self.allocator,
-            session_id,
-            lease.retain(),
-        );
+        {
+            var retained_lease = lease.retain();
+            errdefer retained_lease.release();
+            try self.leases.put(
+                self.allocator,
+                session_id,
+                retained_lease,
+            );
+            retained_lease = undefined;
+        }
 
         _ = try self.scheduler.enqueueRoot(lease, normalized_root);
         try self.pump();
@@ -285,7 +290,7 @@ pub const Engine = struct {
             const remaining = self.entry_limit -| scanned.*;
             if (result.batch.entries.items.len > remaining) {
                 for (result.batch.entries.items[remaining..]) |*entry| {
-                    entry.deinit(self.allocator);
+                    entry.deinit(result.batch.allocator);
                 }
                 result.batch.entries.items.len = remaining;
                 result.truncated = true;
