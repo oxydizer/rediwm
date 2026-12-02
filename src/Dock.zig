@@ -93,6 +93,7 @@ node: ?*sn.Buffer = null,
 glass_anchor: ?*sn.Buffer = null,
 tooltip: ?*sn.Buffer = null,
 glass_effect: ?*glass.Effect = null,
+tooltip_glass_effect: ?*glass.Effect = null,
 /// The glass corner radius of the last paint; its opacity follows `reveal`.
 glass_radius: f32 = 0,
 data: SceneData = undefined,
@@ -159,6 +160,8 @@ pub fn deinit(self: *Self) void {
     if (self.tip_timer) |timer| timer.remove();
     if (self.output) |output| if (output.server.input.window_menu.dock == self) output.server.input.window_menu.close();
     self.dispatcher.reset();
+    glass.Effect.detach(self.tooltip_glass_effect);
+    self.tooltip_glass_effect = null;
     if (self.tree) |tree| tree.node.destroy();
     self.arena.deinit();
     self.pin_arena.deinit();
@@ -188,6 +191,7 @@ fn ensureNodes(self: *Self, output: *Output) !void {
     self.glass_anchor = anchor;
     self.tooltip = tooltip;
     self.glass_effect = glass.Engine.attach(output.server.glass_engine, anchor, &anchor.node, .taskbar);
+    self.tooltip_glass_effect = glass.Engine.attach(output.server.glass_engine, tooltip, &tooltip.node, .taskbar);
     // A dock that auto-hides starts away; one that does not, in place.
     self.reveal.cancel(if (output.server.config.compositor.dock_auto_hide) 0 else 1);
 }
