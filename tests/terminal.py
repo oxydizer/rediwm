@@ -21,6 +21,7 @@ from dead_keys import Keyboard, compile_client
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from terminal_desktop import check_desktop_integration
 from terminal_drop import check_file_drop
+from terminal_font import check_font_zoom
 from terminal_sync import check_sync_output
 from terminal_graphics import check_image_placement
 from terminal_ime import check_ime
@@ -50,38 +51,6 @@ for batch in range(3):
             raise SystemExit("PTY closed before the end of the key batch")
         data += chunk
     Path(f"keys-{batch}.bin").write_bytes(data)
-"""
-
-FONT_ZOOM_PROBE = r"""
-import os
-import signal
-import tty
-from pathlib import Path
-
-signal.signal(signal.SIGWINCH, signal.SIG_IGN)
-tty.setraw(0)
-os.write(1, b"\x1b]2;font zoom ready\x07")
-
-def read_until(marker):
-    data = b""
-    while marker not in data:
-        chunk = os.read(0, 256)
-        if not chunk:
-            raise SystemExit("PTY closed")
-        data += chunk
-    return data
-
-def query(index):
-    os.write(1, b"\x1b[16t")
-    Path(f"cell-{index}.txt").write_bytes(read_until(b"t"))
-
-for index in range(5):
-    query(index)
-    if index < 4:
-        got = read_until(b" ")
-        if got != b" ":
-            Path(f"leak-{index}.txt").write_bytes(got)
-Path("undo.txt").write_bytes(read_until(b" "))
 """
 
 SEARCH_PROBE = r"""
@@ -214,62 +183,6 @@ def check_caret(ipc, window_id, caret_shot, windows):
     end = capture()
     assert start and middle and end, (start, middle, end)
     assert end[0] < middle[0] < start[0] and start[1] < middle[1] < end[1], (start, middle, end)
-
-
-def check_font_zoom(ipc, work, launch, windows, title, chord):
-    # Cell size comes from CSI 16 t. Zoom keys must not reach the PTY; Ctrl+Shift+- still does.
-    key_equal, key_minus, key_0 = 13, 12, 11
-    key_kpplus, key_kpminus = 78, 74
-    app = launch("-e", sys.executable, "-c", FONT_ZOOM_PROBE)
-    ipc.wait_for("window_mapped", app_id="rediwm-terminal")
-    title("font zoom ready")
-    ipc.focus_window(windows()[0]["id"])
-
-    def cell_size(index):
-        path = work / f"cell-{index}.txt"
-        data = wait_for(lambda: path.read_bytes() if path.exists() and path.stat().st_size else None,
-                        f"no cell-size reply {index}")
-        match = re.fullmatch(rb"\x1b\[6;(\d+);(\d+)t", data)
-        assert match, data
-        return int(match.group(1)), int(match.group(2))
-
-    def leaked(index):
-        path = work / f"leak-{index}.txt"
-        assert not path.exists(), path.read_bytes()
-
-    def step(*chords):
-        for keys in chords:
-            chord(*keys)
-        ipc.key_down_up(SPACE)
-
-    base = cell_size(0)
-    step((CTRL, key_equal), (CTRL, SHIFT, key_equal), (CTRL, key_kpplus), (CTRL, key_equal))
-    leaked(0)
-    larger = cell_size(1)
-    assert larger[0] > base[0] and larger[1] > base[1], (base, larger)
-
-    step((CTRL, key_minus), (CTRL, key_kpminus), (CTRL, key_minus), (CTRL, key_minus))
-    leaked(1)
-    restored = cell_size(2)
-    assert restored == base, (base, restored)
-
-    step((CTRL, key_minus),)
-    leaked(2)
-    smaller = cell_size(3)
-    assert smaller[0] < base[0] and smaller[1] < base[1], (base, smaller)
-
-    step((CTRL, key_0),)
-    leaked(3)
-    reset = cell_size(4)
-    assert reset == base, (base, reset)
-
-    chord(CTRL, SHIFT, key_minus)
-    ipc.key_down_up(SPACE)
-    undo = work / "undo.txt"
-    got = wait_for(lambda: undo.read_bytes() if undo.exists() and undo.stat().st_size else None,
-                   "Ctrl+Shift+- did not reach the shell")
-    assert got == b"\x1f ", got
-    assert app.wait(timeout=5) == 0
 
 
 def check_tab_directories(ipc, work, launch, windows, title, chord, run):

@@ -1,6 +1,7 @@
 //! RediTerm, the terminal (`rediwm-terminal`). `src/rediterm/`.
 const std = @import("std");
 const App = @import("rediterm/app.zig").App;
+const font_preference = @import("rediterm/font_preference.zig");
 const gpa = @import("memory").gpa;
 
 const usage =
@@ -104,6 +105,8 @@ pub fn main(init: std.process.Init) !void {
     else
         init.minimal.environ.getPosix("HOME") orelse "/";
 
+    const font_path = font_preference.path(gpa, init.minimal.environ) catch null;
+    defer if (font_path) |file| gpa.free(file);
     var app: App = .{
         .directory = directory,
         .io = init.io,
@@ -112,6 +115,8 @@ pub fn main(init: std.process.Init) !void {
         .title = options.title,
         .hold = options.hold,
         .osc52_copy = options.osc52_copy,
+        .font_path = font_path,
+        .font_delta = if (font_path) |file| font_preference.load(init.io, file) else 0,
     };
     defer app.deinit();
     try @import("app_kit").window.run(App, &app, init, .{

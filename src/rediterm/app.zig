@@ -6,6 +6,7 @@ const shell = ui.cairo;
 const c = @import("c_gfx");
 const sessions = @import("sessions.zig");
 const controls = @import("controls.zig");
+const font_preference = @import("font_preference.zig");
 const menus = @import("menus.zig");
 const close_prompt = @import("close_prompt.zig");
 const osc52 = @import("osc52.zig");
@@ -79,6 +80,7 @@ pub const App = struct {
     measured_size: f32 = 0,
     /// Points added to the UI text size. Ctrl+0 clears it.
     font_delta: f32 = 0,
+    font_path: ?[]const u8 = null,
     /// Scrollback search (Ctrl+Shift+F). The query is kept while the bar is closed.
     find_open: bool = false,
     find_query: Editor = .{},
@@ -270,11 +272,16 @@ pub const App = struct {
             else => 0,
         };
         const next = paint.zoomDelta(shell.textSize(), self.font_delta, step);
-        if (next == self.font_delta) return;
-        self.font_delta = next;
-        self.layout();
-        self.damage = .whole;
-        self.dirty = true;
+        if (next != self.font_delta) {
+            self.font_delta = next;
+            self.layout();
+            self.damage = .whole;
+            self.dirty = true;
+        } else if (direction != 0) return;
+        // Ctrl+0 also resets the saved default if another window changed it.
+        if (self.font_path) |file| font_preference.save(self.io, file, next) catch |err| {
+            std.log.warn("could not save terminal font preference: {s}", .{@errorName(err)});
+        };
     }
 
     pub fn gridTop(self: *const App) f64 {

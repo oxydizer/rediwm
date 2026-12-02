@@ -158,8 +158,9 @@ signal and asks the compositor to ring its themed system bell.
   session members have been signaled through pidfds and it can be reaped.
 * Cell metrics use the exact shared mono advance at the UI text size. RediTerm
   adds a window zoom in points on that size (Ctrl+= / Ctrl+- / Ctrl+0, one
-  point per step, held with key repeat, reset by Ctrl+0). A theme text-size
-  change keeps the delta. The Files drawer does not zoom. Ctrl+Shift+F searches
+  point per step, held with key repeat, reset by Ctrl+0). New windows restore
+  the saved delta from the RediWM state directory's `terminal-font` file. A theme
+  text-size change keeps the delta. The Files drawer does not zoom. Ctrl+Shift+F searches
   RediTerm's scrollback from a bar over the grid (Enter the next match,
   Shift+Enter the previous); the Files drawer has no find bar, and the bar
   does not resize the grid. Paint non-ASCII/wide cells
