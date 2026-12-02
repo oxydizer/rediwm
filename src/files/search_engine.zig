@@ -37,7 +37,8 @@ pub const Engine = struct {
     session_inflight: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     session_scanned_entries: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     session_started_ns: std.AutoHashMapUnmanaged(u64, u64) = .empty,
-    paused_sessions: std.AutoHashMapUnmanaged(u64, void) = .empty,
+    session_paused_started_ns: std.AutoHashMapUnmanaged(u64, u64) = .empty,
+    session_paused_total_ns: std.AutoHashMapUnmanaged(u64, u64) = .empty,
     entry_limit: usize = max_session_entries,
     duration_limit_ms: u64 = max_session_duration_ms,
     pending_directory: ?scheduler_mod.Directory = null,
@@ -87,7 +88,8 @@ pub const Engine = struct {
         self.session_inflight.deinit(self.allocator);
         self.session_scanned_entries.deinit(self.allocator);
         self.session_started_ns.deinit(self.allocator);
-        self.paused_sessions.deinit(self.allocator);
+        self.session_paused_started_ns.deinit(self.allocator);
+        self.session_paused_total_ns.deinit(self.allocator);
         self.sessions.deinit();
         self.* = undefined;
     }
@@ -105,6 +107,13 @@ pub const Engine = struct {
             return err;
         };
         self.session_started_ns.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_scanned_entries.fetchRemove(id);
+            _ = self.session_inflight.fetchRemove(id);
+            self.sessions.closeSession(id);
+            return err;
+        };
+        self.session_paused_total_ns.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_started_ns.fetchRemove(id);
             _ = self.session_scanned_entries.fetchRemove(id);
             _ = self.session_inflight.fetchRemove(id);
             self.sessions.closeSession(id);
@@ -135,7 +144,7 @@ pub const Engine = struct {
         const normalized_root = if (trimmed_root.len == 0) "/" else trimmed_root;
         try lease.setRootPath(normalized_root);
 
-        _ = self.paused_sessions.remove(session_id);
+        _ = self.session_paused_started_ns.fetchRemove(session_id);
         try self.scheduler.begin(lease);
         try self.session_scanned_entries.put(self.allocator, session_id, 0);
         try self.session_started_ns.put(
@@ -167,7 +176,7 @@ pub const Engine = struct {
 
     /// Invalidates the active generation without waiting for workers.
     pub fn cancel(self: *Engine, session_id: u64) void {
-        _ = self.paused_sessions.remove(session_id);
+        _ = self.session_paused_started_ns.fetchRemove(session_id);
         self.sessions.cancel(session_id);
         self.scheduler.cancel(session_id);
 
@@ -196,14 +205,20 @@ pub const Engine = struct {
     /// their bounded batches; their results remain available to the UI.
     pub fn pauseSession(self: *Engine, session_id: u64) !void {
         if (!self.session_inflight.contains(session_id)) return error.UnknownSession;
-        try self.paused_sessions.put(self.allocator, session_id, {});
+        if (self.session_paused_started_ns.contains(session_id)) return;
+        const now_ns = monotonicNs() orelse return error.ClockFailed;
+        try self.session_paused_started_ns.put(self.allocator, session_id, now_ns);
     }
 
     /// Resumes a paused session and immediately fills available worker slots.
+    /// Paused time is excluded from the session's active-work time budget.
     pub fn resumeSession(self: *Engine, session_id: u64) void {
-        if (self.paused_sessions.remove(session_id)) {
-            self.pump() catch {};
+        const paused_at = self.session_paused_started_ns.fetchRemove(session_id) orelse return;
+        const now_ns = monotonicNs() orelse paused_at.value;
+        if (self.session_paused_total_ns.getPtr(session_id)) |total| {
+            total.* +%= now_ns -| paused_at.value;
         }
+        self.pump() catch {};
     }
 
     /// Closes a window and removes its session identity.
@@ -213,6 +228,8 @@ pub const Engine = struct {
         _ = self.session_inflight.fetchRemove(session_id);
         _ = self.session_scanned_entries.fetchRemove(session_id);
         _ = self.session_started_ns.fetchRemove(session_id);
+        _ = self.session_paused_total_ns.fetchRemove(session_id);
+        _ = self.session_paused_started_ns.fetchRemove(session_id);
     }
 
     /// Dispatches queued directories while bounded worker capacity remains.
@@ -342,9 +359,14 @@ pub const Engine = struct {
             // the already discovered batch, but do not fan out any more work.
             const started_ns = self.session_started_ns.get(result.lease.id) orelse 0;
             const now_ns = monotonicNs() orelse started_ns;
+            const paused_total = self.session_paused_total_ns.get(result.lease.id) orelse 0;
+            const paused_current = if (self.session_paused_started_ns.get(result.lease.id)) |paused_at|
+                now_ns -| paused_at
+            else
+                0;
+            const active_elapsed = (now_ns -| started_ns) -| paused_total -| paused_current;
             const duration_ns = self.duration_limit_ms * std.time.ns_per_ms;
-            if (!result.truncated and started_ns != 0 and
-                now_ns -| started_ns > duration_ns)
+            if (!result.truncated and started_ns != 0 and active_elapsed > duration_ns)
             {
                 result.truncated = true;
                 self.cancel(result.lease.id);
@@ -438,7 +460,7 @@ pub const Engine = struct {
 
 fn sessionCanDispatch(raw: ?*anyopaque, session_id: u64) bool {
     const self: *Engine = @ptrCast(@alignCast(raw.?));
-    if (self.paused_sessions.contains(session_id)) return false;
+    if (self.session_paused_started_ns.contains(session_id)) return false;
     const count = self.session_inflight.get(session_id) orelse return false;
     return count < max_session_inflight;
 }
