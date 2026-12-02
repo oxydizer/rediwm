@@ -25,15 +25,15 @@ test "the selected card faces the viewer, centred at eye level" {
     try testing.expectEqual(@as(f32, 0), q.depth);
 }
 
-test "neighbours turn toward the selection, mirrored on each side" {
+test "neighbours turn their inner side away, mirrored on each side" {
     const s = layout.stage(area);
     const size = layout.fit(s, 1200, 800);
     for ([_]f64{ 0.25, 0.5, 1, 1.5, 3 }) |offset| {
         const r = layout.place(s, offset, size, s.card_width);
         const l = layout.place(s, -offset, size, s.card_width);
-        // The side nearer the selection is the nearer one, so the taller.
-        try testing.expect(height(r, .left) > height(r, .right));
-        try testing.expect(height(l, .right) > height(l, .left));
+        // The side nearer the selection turns away, so it is the shorter.
+        try testing.expect(height(r, .left) < height(r, .right));
+        try testing.expect(height(l, .right) < height(l, .left));
         try testing.expectApproxEqAbs(s.center_x - r.right, l.left - s.center_x, 1e-6);
         try testing.expectApproxEqAbs(height(r, .left), height(l, .right), 1e-6);
         try testing.expectApproxEqAbs(r.vanish, l.vanish, 1e-6);
@@ -72,19 +72,30 @@ test "the row opens around the selected card's own width" {
     const wide = layout.place(s, 1, size, s.card_width);
     const narrow = layout.place(s, 1, size, portrait.width);
     try testing.expect(narrow.left < wide.left);
-    // The neighbour tucks just behind the selected card's side, whatever its width.
+    // The neighbour tucks just behind the selected card's side, whatever its
+    // width, and its outer side stands about as tall as the selected card.
+    const selected = layout.place(s, 0, size, s.card_width);
     for ([_]f64{ portrait.width, s.card_width }) |focus| {
         const q = layout.place(s, 1, size, focus);
         try testing.expect(q.left < s.center_x + focus / 2);
-        try testing.expect(q.left > s.center_x + focus / 2 - 0.2 * s.card_width);
+        try testing.expect(q.left > s.center_x + focus / 2 - 0.05 * s.card_width);
+        try testing.expectApproxEqRel(height(selected, .right), height(q, .right), 0.05);
+    }
+    // A narrow neighbour meets the selection too, and the row stays continuous.
+    const tucked = layout.place(s, 1, portrait, s.card_width);
+    try testing.expect(tucked.left < s.center_x + s.card_width / 2);
+    try testing.expect(tucked.left > s.center_x + s.card_width / 2 - 0.08 * s.card_width);
+    for ([_]f64{ 1, 2 }) |edge| {
+        const a = layout.place(s, edge - 1e-7, portrait, s.card_width);
+        const b = layout.place(s, edge + 1e-7, portrait, s.card_width);
+        try testing.expectApproxEqAbs(a.left, b.left, 1e-3);
     }
 }
 
-test "cards past the ends of the row fade out" {
+test "three neighbours a side fit, and cards past the ends fade out" {
     const s = layout.stage(area);
     const size = layout.fit(s, 16, 9);
-    try testing.expectEqual(@as(f32, 1), layout.place(s, 1, size, s.card_width).opacity);
-    try testing.expectEqual(@as(f32, 1), layout.place(s, -2, size, s.card_width).opacity);
+    for ([_]f64{ 1, 2, 3, -1, -2, -3 }) |offset| try testing.expectEqual(@as(f32, 1), layout.place(s, offset, size, s.card_width).opacity);
     try testing.expectEqual(@as(f32, 0), layout.place(s, 40, size, s.card_width).opacity);
     try testing.expectEqual(@as(f32, 0), layout.place(s, -40, size, s.card_width).opacity);
     // Fading is monotonic toward the edge.
@@ -118,8 +129,9 @@ test "hits fall on the drawn quad" {
     try testing.expect(q.contains(mid_x, mid_y));
     try testing.expect(!q.contains(q.left - 1, mid_y));
     try testing.expect(!q.contains(q.right, mid_y));
-    // Above the far side's top, though below the near side's.
-    try testing.expect(!q.contains(q.right - 0.5, q.left_top + 0.1));
+    // Above the far (inner) side's top, though below the near side's.
+    try testing.expect(!q.contains(q.left + 0.5, q.right_top + 0.1));
+    try testing.expect(q.contains(q.right - 0.5, q.right_top + 0.1));
 }
 
 test "the row fits portrait and small areas" {

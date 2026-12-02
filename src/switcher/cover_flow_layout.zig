@@ -1,6 +1,8 @@
 //! Cover-flow geometry: where each window's card is drawn for a scroll
 //! position. A card is a flat rectangle standing on a floor, turned about its
-//! vertical axis and seen through a pinhole camera at eye level; the
+//! vertical axis and seen through a pinhole camera at eye level. Neighbours
+//! turn their side nearer the selection away from the viewer, so their outer
+//! sides stand tall and the row narrows toward the middle, as in iTunes; the
 //! projection is a quad whose left and right sides stay vertical, which is
 //! what the output pass draws (`scene_cover_flow.h`). Pure: no compositor
 //! imports, so `zig test` runs it alone.
@@ -21,24 +23,26 @@ pub const Stage = struct {
     max_x: f64,
 };
 
-/// The selected card faces the viewer; neighbours turn by `angle` toward it
-/// and sit `recess` further back, the first `side_gap` beyond the selected
-/// card's side and each next one `stride` further, overlapping like records
-/// in a crate. All lengths in card widths.
-const angle = 62.0 * std.math.pi / 180.0;
-const side_gap = 0.14;
-const stride = 0.19;
-const recess = 0.52;
+/// The selected card faces the viewer. Neighbours turn by `angle`, their
+/// middles `recess` further back, which brings their outer sides level with
+/// the selected card. The first tucks its inner side `tuck` behind the
+/// selected card's side and each next one stands `stride` further out,
+/// overlapping like records in a crate. All lengths in card widths.
+const angle = 65.0 * std.math.pi / 180.0;
+const tuck = 0.02;
+const stride = 0.2;
+const recess = 0.45;
 const camera_distance = 2.6;
 
-/// Over most of an output: the selected card about 46% of the height, the
-/// eye a little above the middle so the reflections have room below.
+/// Across an output: the selected card about a third of the width, which
+/// leaves room for three neighbours a side, and the eye a little above the
+/// middle so the reflections and the label have room below.
 pub fn stage(area: Box) Stage {
-    const card_height = area.height * 0.46;
+    const card_height = area.height * 0.42;
     return .{
         .center_x = area.x + area.width / 2,
         .eye_y = area.y + area.height * 0.42,
-        .card_width = @min(area.width * 0.40, card_height * 1.78),
+        .card_width = @min(area.width * 0.32, card_height * 1.78),
         .card_height = card_height,
         .min_x = area.x + area.width * 0.02,
         .max_x = area.x + area.width * 0.98,
@@ -88,10 +92,19 @@ pub fn place(s: Stage, offset: f64, size: Size, focus_width: f64) Quad {
     const distance = camera_distance * cw;
     const t = @min(@abs(offset), 1);
     const side: f64 = if (offset < 0) -1 else 1;
-    // Turned toward the middle: a card on the right brings its left side
-    // nearer and its right side away, a card on the left the reverse.
-    const turn = side * angle * t;
-    const center = side * (t * (focus_width / 2 + side_gap * cw) + @max(@abs(offset) - 1, 0) * stride * cw);
+    // A card on the right turns its left side away and its right side
+    // toward the viewer; a card on the left the reverse.
+    const turn = -side * angle * t;
+    // Every neighbour's middle is where a full-width card's would be, so the
+    // steps along the row stay even whatever the windows' shapes. The first
+    // one's inner side, far back, lands just behind the selected card's side.
+    const target = focus_width / 2 - tuck * cw;
+    const first = firstMiddle(target, cw / 2, cw, distance);
+    // A narrower first neighbour moves in by what it lacks, so its inner side
+    // still meets the selection; by the second card the steps are even again.
+    const blend = if (@abs(offset) <= 1) t else @max(0, 2 - @abs(offset));
+    const inward = (first - firstMiddle(target, size.width / 2, cw, distance)) * blend;
+    const center = side * (t * first + @max(@abs(offset) - 1, 0) * stride * cw - inward);
     const back = cw * recess * t;
     // Every card stands on the floor, eye level halfway up the largest.
     const floor = s.card_height / 2;
@@ -119,6 +132,12 @@ pub fn place(s: Stage, offset: f64, size: Size, focus_width: f64) Quad {
         .depth = @floatCast(@abs(offset)),
         .opacity = @floatCast(opacity),
     };
+}
+
+/// Where the first neighbour's middle goes, for a card `half` wide on each
+/// side, so that its inner side, turned away, lands at `target` on screen.
+fn firstMiddle(target: f64, half: f64, cw: f64, distance: f64) f64 {
+    return target * (distance + recess * cw + half * @sin(angle)) / distance + half * @cos(angle);
 }
 
 test {
