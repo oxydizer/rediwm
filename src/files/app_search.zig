@@ -7,7 +7,7 @@ const search_worker = @import("search_worker.zig");
 
 pub const initial_result_limit: usize = 512;
 pub const additional_result_limit: usize = 512;
-pub const max_result_memory_bytes: usize = 32 * 1024 * 1024;
+pub const max_result_memory_bytes: usize = 64 * 1024 * 1024;
 
 pub fn sync(self: *App) void {
     const recursive_scope = if (self.search_scope) |store|
