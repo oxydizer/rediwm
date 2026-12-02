@@ -16,11 +16,13 @@ pub const Task = struct {
     path_allocator: Allocator = std.heap.c_allocator,
     path: ?[:0]u8 = null,
     cursor: ?*discovery.Cursor = null,
+    depth: usize = 0,
 
     pub fn initPath(
         allocator: Allocator,
         lease: sessions.SessionLease,
         path: []const u8,
+        depth: usize,
     ) !Task {
         _ = allocator;
         const owned_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
@@ -28,6 +30,7 @@ pub const Task = struct {
             .lease = lease.retain(),
             .path_allocator = std.heap.c_allocator,
             .path = owned_path,
+            .depth = depth,
         };
     }
 
@@ -54,6 +57,7 @@ pub const Result = struct {
     batch: discovery.SearchBatch,
     directory_path: ?[:0]u8 = null,
     cursor: ?*discovery.Cursor = null,
+    depth: usize = 0,
     complete: bool = false,
     failed: bool = false,
     truncated: bool = false,
@@ -71,6 +75,7 @@ pub const Result = struct {
             .path_allocator = std.heap.c_allocator,
             .path = path,
             .cursor = cursor,
+            .depth = self.depth,
         };
         self.owns_lease = false;
         return task;
@@ -162,6 +167,7 @@ fn runTask(input: Task) Result {
         .allocator = allocator,
         .lease = task.lease,
         .directory_path = task.path,
+        .depth = task.depth,
         .batch = .{ .allocator = allocator },
     };
     task.lease = undefined;
@@ -303,7 +309,7 @@ test "search worker returns a bounded directory batch and continuation" {
     var lease = try service.begin(id);
     defer lease.release();
 
-    var task = try Task.initPath(allocator, lease, root);
+    var task = try Task.initPath(allocator, lease, root, 0);
     var result = runTask(task);
     task = undefined;
     defer result.deinit();
@@ -328,7 +334,7 @@ test "cancelled search task does not open its directory" {
     var lease = try service.begin(id);
     defer lease.release();
 
-    var task = try Task.initPath(allocator, lease, "/path/that/does/not/exist");
+    var task = try Task.initPath(allocator, lease, "/path/that/does/not/exist", 0);
     service.cancel(id);
 
     var result = runTask(task);
@@ -402,7 +408,7 @@ test "search worker rejects a symlink in an ancestor path component" {
     var lease = try service.begin(id);
     defer lease.release();
 
-    var task = try Task.initPath(allocator, lease, search_path);
+    var task = try Task.initPath(allocator, lease, search_path, 1);
     var result = runTask(task);
     task = undefined;
     defer result.deinit();
