@@ -121,6 +121,16 @@ fn countEntries(path: []const u8) !usize {
     return names;
 }
 
+/// Failed archive attempts hand staging to the coordinator's asynchronous
+/// cleanup lane. Wait for that owned cleanup instead of racing the worker.
+fn waitForEmptyDirectory(path: []const u8) !void {
+    for (0..2000) |_| {
+        if (try countEntries(path) == 0) return;
+        support.waitBriefly();
+    }
+    return error.StagingLeftBehind;
+}
+
 test "an extraction onto taken names asks, and Skip keeps what was there" {
     var temp_buffer: [256]u8 = undefined;
     const temp = try support.makeTempDir(&temp_buffer);
@@ -320,7 +330,7 @@ test "encrypted extraction prompts only for authentication and retries passwords
 
     try std.testing.expect(app_archives.startExtraction(&s.app, encrypted, destination, &.{}));
     try s.until(passwordDialogShown);
-    try std.testing.expectEqual(@as(usize, 0), try countEntries(destination));
+    try waitForEmptyDirectory(destination);
     const first_tag = s.app.dialog.?.archive_password.?.archive_tag;
     try std.testing.expect(app_archives.retryWithPassphrase(
         &s.app,
@@ -330,7 +340,7 @@ test "encrypted extraction prompts only for authentication and retries passwords
     s.app.closeDialog();
 
     try s.until(passwordDialogShown);
-    try std.testing.expectEqual(@as(usize, 0), try countEntries(destination));
+    try waitForEmptyDirectory(destination);
     try std.testing.expect(s.app.dialog.?.archive_password.?.retrying_wrong_password);
     const second_tag = s.app.dialog.?.archive_password.?.archive_tag;
     try std.testing.expect(app_archives.retryWithPassphrase(
