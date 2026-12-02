@@ -8,8 +8,8 @@ const discovery = @import("io_discovery.zig");
 const sessions = @import("search_sessions.zig");
 const Allocator = std.mem.Allocator;
 
-pub const max_queued_directories: usize = 16_384;
-pub const max_session_queued_directories: usize = 4096;
+pub const max_queued_directories: usize = 65_536;
+pub const max_session_queued_directories: usize = 16_384;
 /// Directory-count limits are disabled; retained path memory remains bounded.
 pub const max_process_directories: usize = std.math.maxInt(usize);
 /// Bounds memory retained by deduplication keys, including their NUL bytes.
