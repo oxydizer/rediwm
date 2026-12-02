@@ -557,6 +557,7 @@ pub fn click(self: *App, x: f64, y: f64) void {
                                 state.password_confirm.clear();
                                 state.password_revealed = false;
                                 state.password_confirm_revealed = false;
+                                state.input_focus = .name;
                             }
                             state.format = selected;
                         },
@@ -643,8 +644,8 @@ pub fn confirm(self: *App) void {
     const final_name = std.fmt.allocPrint(self.allocator, "{s}{s}", .{ stem, selected_extension }) catch return;
     defer self.allocator.free(final_name);
 
-    const password = state.password.value();
-    const confirmation = state.password_confirm.value();
+    const password = if (state.format == .zip) state.password.value() else "";
+    const confirmation = if (state.format == .zip) state.password_confirm.value() else "";
     if (password.len != confirmation.len or !std.mem.eql(u8, password, confirmation)) {
         state.input_focus = if (password.len == 0) .password else .password_confirm;
         self.setStatusNotice(tr("Passwords do not match"), true);

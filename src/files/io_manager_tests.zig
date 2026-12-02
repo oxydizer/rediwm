@@ -138,7 +138,7 @@ test "archive creation Manager rejects invalid passphrases before registering wo
             .passphrase = too_long,
         }),
     );
-    try std.testing.expectEqual(@as(usize, 0), manager.findJob(job).?.operations.items.len);
+    try std.testing.expect(!manager.jobHasArchiveOperation(job));
 }
 
 test "discovery metadata retains device identity and Jobs retain destination device" {

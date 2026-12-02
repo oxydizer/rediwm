@@ -96,6 +96,27 @@ fn verifyMembers(
     }
 }
 
+test "ZIP creation rejects oversized passphrases before opening sources" {
+    const passphrase = try allocator.alloc(u8, 4097);
+    defer allocator.free(passphrase);
+    @memset(passphrase, 'x');
+    var cancel: archive.Cancel = .init(false);
+
+    try std.testing.expectError(
+        error.InvalidPassphrase,
+        create.createTemporaryFormatWithPassphrase(
+            allocator,
+            "/tmp",
+            &.{"/tmp/missing-source"},
+            .zip,
+            .normal,
+            passphrase,
+            &cancel,
+            null,
+        ),
+    );
+}
+
 test "ZIP creation preserves paths, empty directories and file contents" {
     var buf: [256]u8 = undefined;
     const root = try files_tests.makeTestDir(&buf);
