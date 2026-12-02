@@ -9,11 +9,23 @@ pub fn destination(is_trash: bool, is_folder: bool) Destination {
     return if (is_folder) .folder else .link;
 }
 
+/// Internal desktop drags may trash ordinary entries, never virtual built-ins.
+pub fn shouldTrashDesktopDrop(source_is_builtin: bool, target: Destination) bool {
+    return !source_is_builtin and target == .trash;
+}
+
 test "desktop drop destination gives Trash precedence over folders" {
     try std.testing.expectEqual(Destination.trash, destination(true, true));
     try std.testing.expectEqual(Destination.trash, destination(true, false));
     try std.testing.expectEqual(Destination.folder, destination(false, true));
     try std.testing.expectEqual(Destination.link, destination(false, false));
+}
+
+test "desktop icon dropped on Trash is trashed but built-ins are protected" {
+    try std.testing.expect(shouldTrashDesktopDrop(false, .trash));
+    try std.testing.expect(!shouldTrashDesktopDrop(true, .trash));
+    try std.testing.expect(!shouldTrashDesktopDrop(false, .folder));
+    try std.testing.expect(!shouldTrashDesktopDrop(false, .link));
 }
 pub fn localPath(a: std.mem.Allocator, uri: []const u8) ![]const u8 {
     var raw = uri;
