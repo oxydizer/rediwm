@@ -3036,16 +3036,21 @@ test "Manager Runtime removes partial staging after encrypted extraction rejects
     // Failed extraction retains its private staging lease so the coordinator
     // can hand cleanup to a worker without blocking completion delivery.
     // This standalone Runtime test performs that cleanup explicitly.
-    const staging = runtime.detachArchiveStaging(job, operation) orelse
+    var staging_iter = runtime.context.archive_staging.iterator();
+    const staging_entry = staging_iter.next() orelse
         return error.MissingArchiveStagingLease;
-    defer allocator.free(staging.path);
-    try std.testing.expect(staging.path.len != 0);
+    const staging_handle = staging_entry.value_ptr.ledger_handle;
 
-    // The failed job is terminal, so ownership can move to the cleanup worker.
+    // Use the same ownership-transfer API as production cleanup. This removes
+    // the lease and transfers its ledger entry from the executor to a worker.
+    const staging_path = try runtime.takeStagingForCleanup(staging_handle);
+    defer allocator.free(staging_path);
+    try std.testing.expect(staging_path.len != 0);
+
     // Delete the entire staging tree, including any partial plaintext
     // libarchive produced before it rejected the passphrase.
-    try ops.deleteRecursive(allocator, staging.path);
-    runtime.finishStagingCleanup(staging.handle);
+    try ops.deleteRecursive(allocator, staging_path);
+    runtime.finishStagingCleanup(staging_handle);
     try std.testing.expect(runtime.archiveStagingToken(job, operation) == null);
     try expectDirectoryEmpty(destination);
 }
