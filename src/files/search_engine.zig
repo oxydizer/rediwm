@@ -309,7 +309,7 @@ pub const Engine = struct {
                         directory_path,
                         result.depth,
                         &result.batch,
-                    ) catch blk: {
+                    ) catch |err| blk: {
                         // enqueueChildren returns the number added on success.
                         // On failure, terminate the generation because some
                         // children may already have been queued.
