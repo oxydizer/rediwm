@@ -11,7 +11,6 @@ const ServiceApp = @import("app_transfers_tests.zig").ServiceApp;
 const app_archives = @import("app_archives.zig");
 const archive_create = @import("archive_create.zig");
 const archive_create_dialog = @import("archive_create_dialog.zig");
-const secret_input = @import("ui").widgets.secret_input;
 
 const allocator = std.testing.allocator;
 
