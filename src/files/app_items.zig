@@ -407,8 +407,11 @@ fn gridLabelWidth(self: *App, card_w: f64) f64 {
 }
 
 pub fn renderFilenameTip(self: *App, cr: *c.cairo_t) void {
+    self.filename_tip_rect = null;
+    if (!self.filename_tip_visible) return;
     if (self.inlineTorrentHit(self.mouse_x, self.mouse_y) != null or self.audioButtonHit(self.mouse_x, self.mouse_y) != null) return;
     const index = self.itemAt(self.mouse_x, self.mouse_y) orelse return;
+    if (self.filename_tip_index != index) return;
     const name = self.items.items[index].text();
     const available: f64 = if (self.list_view) self.listColumn(0).w - 46 - self.inlineTorrentWidth(index) - self.audioButtonWidth(index) else gridLabelWidth(self, @floatFromInt(self.cellWidth() - 20));
     if (measureText(cr, name, shell_ui.textSize(), false) <= available) return;
@@ -428,15 +431,42 @@ pub fn renderFilenameTip(self: *App, cr: *c.cairo_t) void {
         start = end;
     }
     const height: f64 = @floatFromInt(count * 17 + 10);
-    // Anchor to the item, so motion within it does not require a repaint.
     const row = @divTrunc(@as(i32, @intCast(index)), self.columns());
     const y = std.math.clamp(@as(f64, @floatFromInt(self.viewTop() + self.itemInset() + row * self.rowHeight() - self.scroll_y + self.cardHeight())), 4, @max(4, @as(f64, @floatFromInt(self.h - self.footerHeight())) - height));
     const x: f64 = @floatFromInt(@min(self.sidebarWidth() + self.itemLeftInset(), self.w - @as(i32, @intFromFloat(width)) - 12));
-    roundedRect(cr, x, y, width, height, 4);
-    setSource(cr, ui_theme.global.app_divider);
+    self.filename_tip_rect = .{ .x = x, .y = y, .w = width, .h = height };
+}
+
+/// Paint the tooltip into its own compact Wayland subsurface buffer. Coordinates
+/// are surface-local, so the parent window's listing is never painted over it.
+pub fn renderFilenameTipSurface(self: *App, cr: *c.cairo_t) void {
+    const rect = self.filename_tip_rect orelse return;
+    const index = self.filename_tip_index orelse return;
+    if (index >= self.items.items.len) return;
+    const name = self.items.items[index].text();
+    var lines: [32][]const u8 = undefined;
+    var count: usize = 0;
+    var start: usize = 0;
+    while (start < name.len and count < lines.len) {
+        var end = Editor.next(name, start);
+        while (end < name.len) {
+            const next = Editor.next(name, end);
+            if (measureText(cr, name[start..next], shell_ui.textSize(), false) > rect.w - 20) break;
+            end = next;
+        }
+        lines[count] = name[start..end];
+        count += 1;
+        start = end;
+    }
+    roundedRect(cr, 0, 0, rect.w, rect.h, 6);
+    setSource(cr, withAlpha(ui_theme.global.app_toolbar, 0.78));
     c.cairo_fill(cr);
+    roundedRect(cr, 0.5, 0.5, rect.w - 1, rect.h - 1, 5.5);
+    c.cairo_set_line_width(cr, 1);
+    setSource(cr, withAlpha(ui_theme.global.app_divider, 0.9));
+    c.cairo_stroke(cr);
     setSource(cr, ui_theme.global.window_fg);
-    for (lines[0..count], 0..) |line, i| drawText(cr, line, x + 10, y + 17 + @as(f64, @floatFromInt(i * 17)), shell_ui.textSize(), false);
+    for (lines[0..count], 0..) |line, i| drawText(cr, line, 10, 17 + @as(f64, @floatFromInt(i * 17)), shell_ui.textSize(), false);
 }
 
 /// Where an item's icon (or thumbnail) is drawn, in window coordinates.

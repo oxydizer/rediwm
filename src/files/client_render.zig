@@ -70,6 +70,114 @@ fn frameDone(callback: *wl.Callback, _: wl.Callback.Event, self: *Client) void {
     self.frame_callback = null;
 }
 
+fn retireTooltipBuffer(self: *Client, buffer: *Buffer) bool {
+    if (buffer.busy) {
+        // Keep ownership with the caller if allocation fails. The caller must
+        // leave the buffer in tooltip_buffer and retry after the next release.
+        self.tooltip_retired.append(a, buffer) catch return false;
+    } else {
+        buffer.destroy();
+    }
+    return true;
+}
+
+fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
+    const surface = self.tooltip_surface orelse return false;
+    // Reap buffers whose wl_buffer.release arrived since the previous frame.
+    var i: usize = 0;
+    while (i < self.tooltip_retired.items.len) {
+        const buffer = self.tooltip_retired.items[i];
+        if (buffer.busy) {
+            i += 1;
+        } else {
+            _ = self.tooltip_retired.swapRemove(i);
+            buffer.destroy();
+        }
+    }
+
+    const rect = self.app.filename_tip_rect;
+    if (rect == null) {
+        const changed = self.tooltip_visible;
+        if (self.tooltip_visible) {
+            if (self.tooltip_effect) |effect| effect.setBlurRegion(null);
+            surface.attach(null, 0, 0);
+            surface.commit();
+            self.tooltip_visible = false;
+        }
+        if (self.tooltip_buffer) |buffer| {
+            if (retireTooltipBuffer(self, buffer)) self.tooltip_buffer = null;
+        }
+        return changed;
+    }
+
+    const bounds = rect.?;
+    const logical_w: i32 = @intFromFloat(@ceil(bounds.w));
+    const logical_h: i32 = @intFromFloat(@ceil(bounds.h));
+    const pixel_w = logical_w * self.scale;
+    const pixel_h = logical_h * self.scale;
+
+    var buffer = self.tooltip_buffer;
+    if (buffer) |current| {
+        if (current.busy or current.w != pixel_w or current.h != pixel_h) {
+            if (!retireTooltipBuffer(self, current)) {
+                // Under memory pressure, hide the stale tooltip and retain the
+                // busy buffer here until release lets us retire it safely.
+                if (self.tooltip_visible) {
+                    if (self.tooltip_effect) |effect| effect.setBlurRegion(null);
+                    surface.attach(null, 0, 0);
+                    surface.commit();
+                    self.tooltip_visible = false;
+                }
+                return true;
+            }
+            self.tooltip_buffer = null;
+            buffer = null;
+        }
+    }
+    if (buffer == null) {
+        buffer = try Buffer.create(self, pixel_w, pixel_h);
+        buffer.?.counts_frame = false;
+        self.tooltip_buffer = buffer;
+    }
+    const image = buffer.?;
+    const cr = c.cairo_create(image.image) orelse return error.CairoFailed;
+    defer c.cairo_destroy(cr);
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_CLEAR);
+    c.cairo_paint(cr);
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
+    c.cairo_scale(cr, @floatFromInt(self.scale), @floatFromInt(self.scale));
+    self.app.renderFilenameTipSurface(cr);
+    c.cairo_surface_flush(image.image);
+
+    surface.setBufferScale(self.scale);
+    self.tooltip_subsurface.?.setPosition(
+        @intFromFloat(@floor(bounds.x)),
+        @as(i32, @intFromFloat(@floor(bounds.y))) + titlebar_height,
+    );
+    surface.attach(image.wl_buffer, 0, 0);
+    surface.damageBuffer(0, 0, image.w, image.h);
+    if (self.tooltip_effect) |effect| {
+        if (self.compositor.?.createRegion()) |region| {
+            defer region.destroy();
+            // Region coordinates are surface-local logical pixels.
+            region.add(4, 0, logical_w - 8, 2);
+            region.add(2, 2, logical_w - 4, 2);
+            region.add(0, 4, logical_w, logical_h - 8);
+            region.add(2, logical_h - 2, logical_w - 4, 2);
+            region.add(4, logical_h - 4, logical_w - 8, 2);
+            effect.setBlurRegion(region);
+        } else |_| {
+            // Blur is an enhancement: region allocation failure must not
+            // prevent the filename tooltip itself from being committed.
+            effect.setBlurRegion(null);
+        }
+    }
+    surface.commit();
+    image.busy = true;
+    self.tooltip_visible = true;
+    return true;
+}
+
 pub fn render(self: *Client) !void {
     _ = self.app.validatedMenuCount();
     if (!self.configured or !self.app.dirty or self.outstanding >= 2) return;
@@ -175,7 +283,20 @@ pub fn render(self: *Client) !void {
     // layers, while preserving independent damage regions, retained-buffer
     // comparisons and the existing Wayland damage/commit behavior.
     self.app.render(cr);
+    // Without wl_subcompositor, keep the tooltip as part of the main surface.
+    // Glass is optional; the filename-help affordance must still work.
+    if (self.tooltip_surface == null) {
+        if (self.app.filename_tip_rect) |rect| {
+            c.cairo_save(cr);
+            c.cairo_translate(cr, rect.x, rect.y);
+            self.app.renderFilenameTipSurface(cr);
+            c.cairo_restore(cr);
+        }
+    }
     c.cairo_restore(cr);
+    // Publish the tooltip as its own synchronized subsurface so the compositor
+    // can blur the file listing behind it, not the desktop behind the window.
+    const tooltip_parent_commit = try syncFilenameTooltip(self, tbh);
 
     c.cairo_surface_flush(buffer.image);
 
@@ -299,6 +420,10 @@ pub fn render(self: *Client) !void {
     } else if (self.ack_uncommitted) {
         // Keep the attached buffer; the commit only applies the ack.
         self.xdg_surface.setWindowGeometry(0, 0, w, h);
+        self.surface.commit();
+    } else if (tooltip_parent_commit) {
+        // Synchronized subsurface state (including blur regions) latches only
+        // when the parent commits, even if its own pixels did not change.
         self.surface.commit();
     }
     // Committed or not, the buffer now holds exactly the published image.

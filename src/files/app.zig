@@ -299,6 +299,12 @@ pub const App = struct {
     /// A highlight was still in flight at the last `stepHover`: the loop keeps
     /// its frame clock only for that.
     hover_active: bool = false,
+    /// A truncated filename tooltip appears only after a stable hover.
+    filename_tip_index: ?usize = null,
+    filename_tip_deadline_ms: ?i64 = null,
+    filename_tip_visible: bool = false,
+    /// Window-local bounds, refreshed by renderFilenameTip for the glass subsurface.
+    filename_tip_rect: ?header.Rect = null,
     sort_feedback: SelectionFade = .{},
     drag_origin: ?struct { x: f64, y: f64 } = null,
     drag_ready: bool = false,
@@ -1048,7 +1054,6 @@ pub const App = struct {
     pub const renderGitSidebar = app_git_sidebar.renderGitSidebar;
     pub const renderGitStatus = app_git_sidebar.renderGitStatus;
 
-
     pub const GitBranchRow = struct { name: []const u8, current: bool };
 
     // app_sidebar_paint.zig
@@ -1211,6 +1216,7 @@ pub const App = struct {
     // app_items.zig
     pub const renderFileItems = app_items.renderFileItems;
     pub const renderFilenameTip = app_items.renderFilenameTip;
+    pub const renderFilenameTipSurface = app_items.renderFilenameTipSurface;
     pub const itemIconRect = app_items.itemIconRect;
     pub const thumbnailable = app_items.thumbnailable;
     pub const stepThumbs = app_items.stepThumbs;

@@ -7,6 +7,7 @@ const ClientCursor = @import("ui").client_cursor;
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
+const ext = @import("wayland").client.ext;
 const c = @import("c.zig").api;
 const app_mod = @import("app.zig");
 const key_repeat_mod = @import("ui").key_repeat;
@@ -28,6 +29,7 @@ const Client = @This();
 
 display: *wl.Display,
 compositor: ?*wl.Compositor = null,
+subcompositor: ?*wl.Subcompositor = null,
 shm: ?*wl.Shm = null,
 outputs: std.ArrayList(*OutputInfo) = .empty,
 entered_outputs: std.ArrayList(*OutputInfo) = .empty,
@@ -77,6 +79,13 @@ offers: std.ArrayList(*Offer) = .empty,
 input_serial: u32 = 0,
 wm_base: ?*xdg.WmBase = null,
 activation: ?*xdg.ActivationV1 = null,
+background_effect_manager: ?*ext.BackgroundEffectManagerV1 = null,
+tooltip_effect: ?*ext.BackgroundEffectSurfaceV1 = null,
+tooltip_surface: ?*wl.Surface = null,
+tooltip_subsurface: ?*wl.Subsurface = null,
+tooltip_buffer: ?*Buffer = null,
+tooltip_visible: bool = false,
+tooltip_retired: std.ArrayList(*Buffer) = .empty,
 preview_token: [4096:0]u8 = @splat(0),
 preview_token_len: usize = 0,
 editor_token_pending: bool = false,
@@ -150,6 +159,8 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
             if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(g.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
             if (std.mem.eql(u8, iface, "wl_compositor")) {
                 self.compositor = registry.bind(g.name, wl.Compositor, @min(g.version, 5)) catch null;
+            } else if (std.mem.eql(u8, iface, "wl_subcompositor")) {
+                self.subcompositor = registry.bind(g.name, wl.Subcompositor, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_shm")) {
                 self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_output")) {
@@ -173,6 +184,8 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
                 self.data_manager = registry.bind(g.name, wl.DataDeviceManager, @min(g.version, 3)) catch null;
             } else if (std.mem.eql(u8, iface, "zwp_primary_selection_device_manager_v1") and self.app.chooser == null) {
                 self.primary.bind(registry, g.name, g.version);
+            } else if (std.mem.eql(u8, iface, "ext_background_effect_manager_v1")) {
+                self.background_effect_manager = registry.bind(g.name, ext.BackgroundEffectManagerV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
                 self.activation = registry.bind(g.name, xdg.ActivationV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
@@ -217,6 +230,7 @@ pub fn pollTimeout(self: *Client) c_int {
     };
     if (self.app.status_notice != null) deadline = earlier(deadline, self.app.status_notice_until);
     if (self.app.scanNoticeDeadline()) |at| deadline = earlier(deadline, at);
+    if (self.app.filename_tip_deadline_ms) |at| deadline = earlier(deadline, at);
     if (self.app.transferHoverPriorityDeadline()) |at| deadline = earlier(deadline, at);
     if (self.app.audioDeadline()) |at| deadline = earlier(deadline, at);
     if (self.app.serviceTimeout()) |wait| deadline = earlier(deadline, app_mod.nowMs() + wait);
