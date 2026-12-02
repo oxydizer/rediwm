@@ -45,6 +45,7 @@ pub fn clampScroll(self: *App) void {
     self.scroll_x = self.horizontalOffset();
     const max_scroll = self.maxScroll();
     self.scroll_y = std.math.clamp(self.scroll_y, 0, max_scroll);
+    @import("app_search.zig").requestMoreIfNearEnd(self);
 }
 
 pub fn maxScroll(self: *App) i32 {
