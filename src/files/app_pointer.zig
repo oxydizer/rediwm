@@ -328,6 +328,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     if (self.scroll_drag.active) {
         if (self.scrollbarGeometry()) |bar| {
             self.scroll_y = std.math.clamp(@as(i32, @intFromFloat(@round(self.scroll_drag.offsetAt(bar, @floatCast(x), @floatCast(y))))), 0, self.maxScroll());
+            @import("app_search.zig").requestMoreIfNearEnd(self);
             self.invalidate();
         }
     }
@@ -408,6 +409,7 @@ pub fn stepSelection(self: *App, now: i64) void {
     const direction = self.bandScrollDirection();
     if (direction == 0 or elapsed == 0) return;
     self.scroll_y = std.math.clamp(self.scroll_y + direction * @as(i32, @intCast(@max(1, @divTrunc(elapsed * 600, 1000)))), 0, self.maxScroll());
+    @import("app_search.zig").requestMoreIfNearEnd(self);
     self.updateSelectionBand();
 }
 
