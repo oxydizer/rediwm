@@ -809,8 +809,8 @@ def cover_flow_order():
     with tempfile.TemporaryDirectory(prefix="rediwm-cover-flow-") as directory:
         tmp = Path(directory)
         build_client(tmp)
-        config = BASE.format(mode="scrolling") + 'switcher_style = "cover_flow"\n' + MOTION_OFF + \
-            '[keybinds]\n"alt+tab" = "focus_next"\n"alt+shift+tab" = "focus_prev"\n'
+        # Alt+Tab and Alt+Shift+Tab come from the workspace keybind defaults.
+        config = BASE.format(mode="scrolling") + 'switcher_style = "cover_flow"\n' + MOTION_OFF
         s = Session(tmp, config)
         try:
             ipc = s.ipc
