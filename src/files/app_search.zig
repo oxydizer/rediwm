@@ -204,9 +204,9 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
     }
 
     if (added) {
-        self.loading = false;
-        self.scan_notice_shown = false;
         if (self.recursive_results.items.len >= self.recursive_next_projection_count) {
+            self.loading = false;
+            self.scan_notice_shown = false;
             self.recursive_search_dirty = true;
         }
         if (!self.recursive_search_paused and self.recursive_search_running and
