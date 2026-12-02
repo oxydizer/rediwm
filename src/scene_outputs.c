@@ -390,3 +390,12 @@ void rediwm_scene_output_set_panorama(struct rediwm_scene_output *out,
     out->panorama = *panorama;
     rediwm_scene_output_damage_whole(out);
 }
+
+void rediwm_scene_output_set_cover_flow(struct rediwm_scene_output *out,
+        const struct rediwm_cover_flow *flow) {
+    static const struct rediwm_cover_flow empty = {0};
+    if (!flow || !flow->count) flow = &empty;
+    if (!memcmp(&out->cover_flow, flow, sizeof(*flow))) return;
+    out->cover_flow = *flow;
+    rediwm_scene_output_damage_whole(out);
+}

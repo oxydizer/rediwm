@@ -40,6 +40,9 @@ const onDodgeFileDragsChanged = appearance_chrome.onDodgeFileDragsChanged;
 const EffectToggle = appearance_chrome.EffectToggle;
 const appearance = @import("appearance.zig");
 const segmented_width = appearance.segmented_width;
+/// Three styles, the longest "Cover flow", need more than the usual control's
+/// third of 180 px each, in English and the translations alike.
+const switcher_style_width: f32 = 300;
 const font_values = appearance.font_values;
 const font_labels = appearance.font_labels;
 const radius_labels = appearance.radius_labels;
@@ -229,8 +232,8 @@ pub fn buildBehaviorRows(out: *Section, pal: theme.Theme) void {
         labelWidget(i18n.tr("Window switcher")),
         .{
             .name = "switcher_style",
-            .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Linear"), i18n.msg("Circular") }), .selected = @backingInt(out.cc.server.config.compositor.switcher_style), .owner = out, .on_change = &appearance_chrome.onSwitcherStyleChanged } },
-            .width = .{ .fixed = segmented_width },
+            .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Linear"), i18n.msg("Circular"), i18n.msg("Cover flow") }), .selected = @backingInt(out.cc.server.config.compositor.switcher_style), .owner = out, .on_change = &appearance_chrome.onSwitcherStyleChanged } },
+            .width = .{ .fixed = switcher_style_width },
         },
     };
 

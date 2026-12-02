@@ -223,3 +223,21 @@ bool rediwm_scene_pass_begin_pane(struct wlr_render_pass *, int width, int heigh
 void rediwm_scene_pass_end_pane(struct wlr_render_pass *, const float corners[4][2],
     const float weights[2], const float accent[4], const float border_growth[3], const float sample_rect[4],
     bool sharpen, const pixman_region32_t *damage);
+
+// A cover-flow card: compose its window from the origin of a shared texture,
+// then draw it as a perspective quad with antialiased, rounded edges and an
+// optional reflection below it (scene_cover_flow.h).
+struct rediwm_pass_card {
+    float corners[4][2]; // device pixels of the drawn quad: top left, top right, bottom left, bottom right
+    float weights[2];    // homogeneous weights of its left and right sides
+    float uv_rect[4];    // card coordinates at its corners: u0, v0, u1, v1; the card is [0, 1]²
+    float vanish;        // card row at eye level
+    float radius[2];     // corner radii in card coordinates
+    float reflection[3]; // opacity at the floor (0: none), gap and fade depth in card heights
+    float opacity;
+    float accent[4];     // hover ring, straight colour; alpha is its strength
+};
+void rediwm_scene_renderer_release_cards(struct rediwm_scene_renderer *);
+bool rediwm_scene_pass_begin_card(struct wlr_render_pass *, int width, int height);
+void rediwm_scene_pass_end_card(struct wlr_render_pass *, const struct rediwm_pass_card *,
+    const pixman_region32_t *damage);

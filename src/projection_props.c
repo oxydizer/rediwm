@@ -187,7 +187,8 @@ bool rediwm_projection_set_tree_output(struct rediwm_node *node, struct rediwm_s
 }
 
 bool rediwm_projection_set_tree_pane(struct rediwm_node *node, unsigned pane) {
-  if (pane > REDIWM_PANE_DESKTOP ||
+  const bool cover_flow = pane == REDIWM_PANE_CARDS || rediwm_pane_is_card(pane);
+  if ((pane > REDIWM_PANE_DESKTOP && !cover_flow) ||
       (node->type != REDIWM_NODE_TREE && pane && pane != REDIWM_PANE_DESKTOP)) return false;
   struct tree_props *props = node->props;
   if (!props && !pane) return true;
@@ -197,4 +198,9 @@ bool rediwm_projection_set_tree_pane(struct rediwm_node *node, unsigned pane) {
   props->pane = pane;
   rediwm_node_touch(node);
   return true;
+}
+
+bool rediwm_projection_set_tree_card(struct rediwm_node *node, int card) {
+  if (card >= REDIWM_CARDS_MAX) return false;
+  return rediwm_projection_set_tree_pane(node, card < 0 ? REDIWM_PANE_CARDS : REDIWM_PANE_CARD + (unsigned)card);
 }

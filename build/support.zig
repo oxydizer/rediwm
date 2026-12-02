@@ -85,7 +85,7 @@ pub fn addBassDsp(b: *std.Build, target: std.Build.ResolvedTarget) void {
 pub const projection_sources = [_][]const u8{ "src/projection.c", "src/projection_props.c", "src/projection_resolve.c", "src/projection_present.c", "src/projection_pass.c", "src/projection_pick.c" };
 
 /// scene_output.c and its parts (scene_output_internal.h).
-pub const scene_output_sources = [_][]const u8{ "src/scene_output.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_draw.c", "src/scene_output_panorama.c", "src/scene_output_ribbon.c", "src/scene_output_snapshot.c", "src/scene_output_async.c" };
+pub const scene_output_sources = [_][]const u8{ "src/scene_output.c", "src/scene_output_collect.c", "src/scene_output_effects.c", "src/scene_output_draw.c", "src/scene_output_panorama.c", "src/scene_output_cover_flow.c", "src/scene_output_ribbon.c", "src/scene_output_snapshot.c", "src/scene_output_async.c" };
 
 pub fn addGlass(b: *std.Build, module: *std.Build.Module, damage_audit: bool) void {
     module.linkSystemLibrary("wlroots-0.20", .{});

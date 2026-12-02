@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linear/circular Alt/Ctrl+Tab MRU switching and pixels on an isolated compositor."""
+"""Linear/circular Alt/Ctrl+Tab MRU switching and pixels on an isolated compositor; cover flow's content and pointer (its taskbar order is in scrolling.py)."""
 import os
 from pathlib import Path
 import subprocess
@@ -455,5 +455,5 @@ if __name__ == '__main__':
             for scale in ('1', '1.5'): run(scale, modifier, style)
     for scale in ('1', '1.5'): run_pagination(scale)
     for scale in ('1', '1.5'): run_group_cycle(scale)
-    for style in ('linear', 'circular'):
+    for style in ('linear', 'circular', 'cover_flow'):
         for scale in ('1', '1.5'): run_content_and_pointer(scale, style)

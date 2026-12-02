@@ -247,6 +247,13 @@ consumed input, client teardown, config reload and reduced motion in a private h
 `desktop_zoom.py`, `keyboard_shortcuts.py`, `shortcuts_inhibit.py`,
 `pointer_constraints.py` and `switcher_ime.py` after changing its input routing.
 
+The cover-flow switcher draws its cards through the pane shader
+(`scene_output_cover_flow.c`): after changing either, run `zig build
+test-scene-pass` (its `card_edges` case checks antialiased card edges and the
+reflection, `pane_strokes` the panes), `python3 tests/switcher.py` (cover-flow
+thumbnails) and `python3 tests/scrolling.py cover-flow` (the row follows the
+taskbar order on a scrolling desktop).
+
 Run `python3 tests/panorama.py` to check live side panes, pointer-driven perspective, projected input,
 client input and focus without switching workspaces, pane-filling drops and undo
 in all four Desktop modes, and saved Desktop preferences. Repeat with

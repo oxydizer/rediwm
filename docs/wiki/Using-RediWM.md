@@ -157,6 +157,20 @@ With only one app open, Tab steps through its windows. Small outputs and rendere
 use the horizontal strip. Set `switcher_style = "linear"` to use the default
 horizontal strip.
 
+### Cover flow
+
+Choose **Cover flow** in the same setting, or `switcher_style = "cover_flow"`.
+Windows stand as live cards in a row on a glossy floor: the selected one faces
+you, and its neighbours turn their inner sides away, three to a side, each with
+a fading reflection. Card edges are antialiased at every angle. Tab and
+Shift+Tab, or ← and → while Alt is held, move along the row; click a card to
+pick it.
+
+On a scrolling desktop the row is the taskbar's: the same windows in the order
+of its chips, including chips you have dragged, and it starts on the focused
+window, so Tab moves to the chip on its right. Elsewhere the row is most
+recently used first, like the strip. Outputs smaller than 480×360 use the strip.
+
 ## Window switching zoom
 
 Settings > Appearance, or `[compositor] focus_zoom`. Controls what Alt+Tab,

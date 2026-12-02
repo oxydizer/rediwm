@@ -92,6 +92,9 @@ bool rediwm_projection_set_tree_unclipped(struct rediwm_node *, bool);
 bool rediwm_projection_set_tree_inert(struct rediwm_node *, bool);
 // Tags a top-level group for one of the three viewports (or its background).
 bool rediwm_projection_set_tree_pane(struct rediwm_node *, unsigned);
+// A cover-flow card's subtree (scene_cover_flow.h), or the shade the cards are
+// drawn over when `card` is negative.
+bool rediwm_projection_set_tree_card(struct rediwm_node *, int card);
 
 // Confines a subtree (including unclipped descendants) to the given scene
 // output. NULL restores normal placement across outputs.

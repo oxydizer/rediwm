@@ -2098,6 +2098,10 @@ msgstr ""
 msgid "Could not read the connection settings."
 msgstr ""
 
+#: src/control_center/sections/appearance_rows.zig
+msgid "Cover flow"
+msgstr ""
+
 #: src/control_center/sections/users.zig
 msgid "Your account cannot read {path}. It should be readable by every user (mode 644)."
 msgstr ""
@@ -9080,7 +9084,7 @@ msgid "allows outgoing"
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "alt tab linear circular applications"
+msgid "alt tab linear circular cover flow applications"
 msgstr ""
 
 #: src/control_center/sections/firewall.zig
