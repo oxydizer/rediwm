@@ -85,6 +85,12 @@ tooltip_surface: ?*wl.Surface = null,
 tooltip_subsurface: ?*wl.Subsurface = null,
 tooltip_buffer: ?*Buffer = null,
 tooltip_visible: bool = false,
+/// Signature of the last tooltip frame successfully published.
+tooltip_signature: u64 = 0,
+tooltip_signature_valid: bool = false,
+/// A changed tooltip is waiting for a compositor buffer release.
+tooltip_pending: bool = false,
+/// At most two superseded tooltip buffers may await compositor release.
 tooltip_retired: std.ArrayList(*Buffer) = .empty,
 preview_token: [4096:0]u8 = @splat(0),
 preview_token_len: usize = 0,
