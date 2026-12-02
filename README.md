@@ -185,25 +185,6 @@ For custom prefixes and distribution packages, see [Installation layouts and pac
 
 Canvas bindings live in `[keybinds]`; set one to `"noop"` to disable it.
 
-Panorama works with every Desktop mode and opens on the focused display. Side
-workspaces are laid out in a narrower box with the proportions of their pane,
-so their windows are not squeezed: tiled and maximized windows there are resized
-to fit it, and resized back when they return to the center. Floating windows keep
-their size. Move the pointer toward the outside edge of a side pane to turn it
-toward you for reading: it grows to the full height in the same proportions. At
-the edge, the pane becomes rectangular and stays that way until the pointer
-leaves it. Use windows directly in all three panes. Drag a window by its
-titlebar into a side pane to maximize it there. **Super+Left/Right** changes the
-center workspace. In **Settings → Desktop → Panorama Mode**, adjust **Perspective angle**,
-**Peripheral width**, **Peripheral height**, **Overall height**, and **Pane zoom**.
-By default, the outer edges of the side panes grow 40% of the way to the full
-perspective height. The other defaults are 65% perspective, 22% of the available
-width per side, 90% overall vertical scale, and 110% zoom in all three panes.
-Zoom keeps the top and right edges in view for window controls. Below 100%,
-down to 60%, each pane shows more of its workspace: maximized and tiled
-windows grow to fill it.
-
-
 <a name="configuration"></a>
 ## 🎛️ Configuration
 
