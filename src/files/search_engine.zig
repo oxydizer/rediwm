@@ -317,6 +317,7 @@ pub const Engine = struct {
                             error.SearchDepthLimit,
                             error.SearchPathTooLong,
                             error.SessionDirectoryLimit,
+                            error.ProcessDirectoryLimit,
                             error.SessionQueueFull,
                             error.QueueFull => result.truncated = true,
                             else => result.failed = true,
