@@ -9,7 +9,13 @@ const sessions = @import("search_sessions.zig");
 const Allocator = std.mem.Allocator;
 
 pub const max_queued_directories: usize = 4096;
-pub const max_session_directories: usize = 1024;
+pub const max_session_queued_directories: usize = 1024;
+/// Hard cap on unique directories visited in one search generation.
+pub const max_session_directories: usize = 8192;
+/// Descendants below the selected root; the root itself is depth zero.
+pub const max_search_depth: usize = 64;
+/// Linux PATH_MAX, including room for the terminating NUL.
+pub const max_search_path_bytes: usize = 4095;
 
 /// Lower enum values have higher scheduling priority.
 pub const Priority = enum(u8) {
@@ -40,6 +46,7 @@ pub const Directory = struct {
     session_id: u64,
     generation: u64,
     priority: Priority,
+    depth: usize,
     path: [:0]u8,
 
     pub fn deinit(self: *Directory, allocator: Allocator) void {
@@ -125,15 +132,21 @@ const PathQueue = struct {
     }
 };
 
+const SeenDirectory = struct {
+    priority: ?Priority,
+    depth: usize,
+};
+
 const SessionQueue = struct {
     id: u64,
     generation: u64,
     queues: [3]PathQueue = .{ .{}, .{}, .{} },
 
     /// A present value means the directory is queued at that priority.
-    /// null means it has already been dispatched. Entries remain here
-    /// until the session generation is replaced or cancelled.
-    seen: std.StringHashMapUnmanaged(?Priority) = .empty,
+    /// null priority means it has already been dispatched. Entries remain here
+    /// until the session generation is replaced or cancelled. Depth is kept
+    /// alongside the deduplication record so queue entries stay compact.
+    seen: std.StringHashMapUnmanaged(SeenDirectory) = .empty,
 
     fn deinit(self: *SessionQueue, allocator: Allocator) void {
         for (&self.queues) |*queue| queue.deinit(allocator);
@@ -159,6 +172,10 @@ pub const Scheduler = struct {
     next_session: [3]usize = .{ 0, 0, 0 },
     cycle_position: usize = 0,
     queued: usize = 0,
+    session_directory_limit: usize = max_session_directories,
+    session_queued_limit: usize = max_session_queued_directories,
+    depth_limit: usize = max_search_depth,
+    path_limit: usize = max_search_path_bytes,
 
     pub fn init(allocator: Allocator) Scheduler {
         return .{ .allocator = allocator };
@@ -242,6 +259,7 @@ pub const Scheduler = struct {
             lease.generation,
             path,
             priority,
+            0,
         );
     }
 
@@ -250,11 +268,13 @@ pub const Scheduler = struct {
         self: *Scheduler,
         lease: sessions.SessionLease,
         parent_path: []const u8,
+        parent_depth: usize,
         batch: *const discovery.SearchBatch,
     ) !usize {
         return self.enqueueChildrenAtPriority(
             lease,
             parent_path,
+            parent_depth,
             batch,
             .background_bfs,
         );
@@ -265,6 +285,7 @@ pub const Scheduler = struct {
         self: *Scheduler,
         lease: sessions.SessionLease,
         parent_path: []const u8,
+        parent_depth: usize,
         batch: *const discovery.SearchBatch,
         priority: Priority,
     ) !usize {
@@ -273,6 +294,7 @@ pub const Scheduler = struct {
         var added: usize = 0;
         for (batch.entries.items) |entry| {
             if (entry.kind != .directory) continue;
+            if (parent_depth >= self.depth_limit) return error.SearchDepthLimit;
 
             const path = try std.fmt.allocPrint(
                 self.allocator,
@@ -280,12 +302,14 @@ pub const Scheduler = struct {
                 .{ parent_path, entry.name },
             );
             defer self.allocator.free(path);
+            if (path.len > self.path_limit) return error.SearchPathTooLong;
 
             const outcome = try self.enqueuePath(
                 lease.id,
                 lease.generation,
                 path,
                 priority,
+                parent_depth + 1,
             );
             if (outcome == .added) added += 1;
         }
@@ -308,7 +332,7 @@ pub const Scheduler = struct {
             return error.StaleGeneration;
 
         const old_priority = session.seen.get(path) orelse return false;
-        const old = old_priority orelse return false;
+        const old = old_priority.priority orelse return false;
         if (@backingInt(priority) >= @backingInt(old)) return false;
 
         const owned = try self.allocator.dupeSentinel(u8, path, 0);
@@ -325,7 +349,7 @@ pub const Scheduler = struct {
         };
         self.allocator.free(removed_path);
 
-        session.seen.getPtr(path).?.* = priority;
+        session.seen.getPtr(path).?.priority = priority;
         return true;
     }
 
@@ -351,14 +375,14 @@ pub const Scheduler = struct {
                 const path = session.queues[lane].pop() orelse continue;
 
                 self.queued -= 1;
-                if (session.seen.getPtr(path)) |state| {
-                    state.* = null;
-                }
+                const seen = session.seen.getPtr(path) orelse unreachable;
+                seen.priority = null;
 
                 return .{
                     .session_id = session.id,
                     .generation = session.generation,
                     .priority = priority,
+                    .depth = seen.depth,
                     .path = path,
                 };
             }
@@ -388,7 +412,9 @@ pub const Scheduler = struct {
         generation: u64,
         path: []const u8,
         priority: Priority,
+        depth: usize,
     ) !EnqueueResult {
+        if (path.len > self.path_limit) return error.SearchPathTooLong;
         const index = self.find(id) orelse return error.UnknownSession;
         var session = &self.sessions.items[index];
 
@@ -396,7 +422,7 @@ pub const Scheduler = struct {
             return error.StaleGeneration;
 
         if (session.seen.get(path)) |previous| {
-            const old_priority = previous orelse {
+            const old_priority = previous.priority orelse {
                 return .already_dispatched;
             };
 
@@ -419,11 +445,13 @@ pub const Scheduler = struct {
             };
             self.allocator.free(removed_path);
 
-            session.seen.getPtr(path).?.* = priority;
+            session.seen.getPtr(path).?.priority = priority;
             return .reprioritized;
         }
 
-        if (session.queuedCount() >= max_session_directories)
+        if (session.seen.count() >= self.session_directory_limit)
+            return error.SessionDirectoryLimit;
+        if (session.queuedCount() >= self.session_queued_limit)
             return error.SessionQueueFull;
         if (self.queued >= max_queued_directories)
             return error.QueueFull;
@@ -444,7 +472,7 @@ pub const Scheduler = struct {
         try session.seen.put(
             self.allocator,
             owned_key,
-            priority,
+            .{ .priority = priority, .depth = depth },
         );
         self.queued += 1;
         return .added;
@@ -532,6 +560,7 @@ test "scheduler queues discovered children for recursive traversal" {
     const added = try scheduler.enqueueChildren(
         lease,
         "/root",
+        0,
         &batch,
     );
 
@@ -577,6 +606,7 @@ test "scheduler applies weighted priority without starving background work" {
     _ = try scheduler.enqueueChildrenAtPriority(
         lease,
         "/root",
+        0,
         &batch,
         .promoted_subtree,
     );
