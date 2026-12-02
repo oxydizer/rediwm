@@ -274,7 +274,7 @@ test "terminal encodes controls, application cursors, bracketed paste and mouse 
     try std.testing.expect(tc.ft_mouse_mode(t) != 0);
     tc.ft_mouse(t, 1, 2, 1, true, 0);
     try std.testing.expectEqualStrings("\x1b[<0;3;2M", bytes[0..tc.ft_take_output(t, &bytes, bytes.len)]);
-    // OSC 52 cannot touch the Wayland clipboard or emit a clipboard response.
+    // Without an opt-in receiver OSC 52 is ignored, including queries.
     feed(t, "\x1b]52;c;?\x07\x1b]52;c;YmFk\x07");
     try std.testing.expectEqual(@as(usize, 0), tc.ft_take_output(t, &bytes, bytes.len));
     const large = try std.testing.allocator.alloc(u8, 1024 * 1024);

@@ -127,6 +127,9 @@ Both set `KITTY_WINDOW_ID=0` for Kitty graphics detection and keep
 Files ignores. `tests/terminal.py`.
 New RediTerm tabs use the active tab's OSC 7 local directory, falling back to
 the foreground PTY process group's directory via `system_monitor/proc.zig`.
+OSC 52 forwards raw fragments only to an explicitly installed receiver.
+RediTerm's `--osc52-copy` decodes bounded UTF-8 writes from the focused active
+tab and publishes the clipboard. The Files drawer installs no receiver.
 RediTerm repaints only what changed (`App.frameDamage`): rows from
 `ft_take_damage` (libvterm damage merged per row; the whole view while
 scrolled back), the caret's old and new boxes (so a glide repaints two

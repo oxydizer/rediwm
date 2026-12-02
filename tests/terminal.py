@@ -22,6 +22,7 @@ from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from terminal_desktop import check_desktop_integration
 from terminal_graphics import check_image_placement
 from terminal_ime import check_ime
+from terminal_osc52 import check_osc52
 from xwayland_support import wait_for
 
 CTRL, SHIFT, ENTER, KEY_C, KEY_V, SPACE = 29, 42, 28, 46, 47, 57
@@ -1012,6 +1013,7 @@ def main():
                 check_image_placement(ipc, tmp, launch, windows, title)
                 check_font_zoom(ipc, work, launch, windows, title, chord)
                 check_tab_directories(ipc, work, launch, windows, title, chord, run)
+                check_osc52(ipc, work, launch, windows, title, chord, run, app_env)
                 for activation in ("shortcut", "mouse", "keyboard"):
                     check_scrollback_search(ipc, tmp, work, launch, windows, title, chord, activation)
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)

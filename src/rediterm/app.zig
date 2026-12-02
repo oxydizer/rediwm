@@ -7,6 +7,7 @@ const c = @import("c_gfx");
 const sessions = @import("sessions.zig");
 const controls = @import("controls.zig");
 const close_prompt = @import("close_prompt.zig");
+const osc52 = @import("osc52.zig");
 const model = @import("../files/terminal/model.zig");
 const links = @import("../files/terminal/links.zig");
 const history_bar = @import("../files/terminal/history_bar.zig");
@@ -109,6 +110,8 @@ pub const App = struct {
     preedit_changed: bool = false,
     painted_preedit: ?[2]c_int = null,
     clipboard: std.ArrayList(u8) = .empty,
+    osc52_copy: bool = false,
+    osc52: osc52.Copy = .{},
     paste_tab: ?u32 = null,
     repeat_tab: ?u32 = null,
     selection_drag: selection_input.Drag = .{},
@@ -142,6 +145,7 @@ pub const App = struct {
         for (self.tabs.items) |tab| tab.deinit();
         self.tabs.deinit(gpa);
         self.clipboard.deinit(gpa);
+        self.osc52.deinit();
         self.preedit.deinit(gpa);
         self.find_query.deinit(gpa);
         self.find_scratch.deinit(gpa);
@@ -168,6 +172,7 @@ pub const App = struct {
     /// Release the old PTY's pointer grab and focus before changing selection.
     pub fn leaveTab(self: *App) void {
         self.cancelDrag();
+        self.osc52.reset();
         if (self.reported_focus) {
             if (self.current()) |tab| if (tab.session) |session| tc.ft_focus(session, false);
             self.reported_focus = false;

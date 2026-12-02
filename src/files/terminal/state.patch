@@ -12,20 +12,23 @@
 +        void *user = vterm_screen_get_cbdata(state->vt->screen);
 +        if(user) ft_graphics_clear_screen(user);
 +      }
-@@ -2027 +2037,3 @@
+@@ -1797,0 +1807,2 @@
++      else if(state->fallbacks && state->fallbacks->osc)
++        return (*state->fallbacks->osc)(command, frag, state->fbdata);
+@@ -2027 +2039,3 @@
 -  if(state->at_phantom && state->pos.col < cols-1) {
 +  /* Primary reflow has already positioned the insertion point. */
 +  bool stock_resize = !state->vt->screen || state->mode.alt_screen;
 +  if(stock_resize && state->at_phantom && state->pos.col < cols-1) {
-@@ -2041 +2053 @@
+@@ -2041 +2055 @@
 -  updatecursor(state, &oldpos, 1);
 +  updatecursor(state, &oldpos, stock_resize);
-@@ -2136,0 +2149,4 @@
+@@ -2136,0 +2151,4 @@
 +  if(state->vt->screen) {
 +    void *user = vterm_screen_get_cbdata(state->vt->screen);
 +    if(user) ft_graphics_clear_screen(user);
 +  }
-@@ -2347,0 +2365,19 @@
+@@ -2347,0 +2367,19 @@
 +
 +/* Move right by `right` columns and down by `down` rows, scrolling at the
 + * bottom the way a newline does. A column past the row stops on the last cell. */

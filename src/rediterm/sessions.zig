@@ -57,12 +57,13 @@ pub const Tab = struct {
         return true;
     }
 
-    fn start(self: *Tab, app: *const App, command: App.Command) void {
+    fn start(self: *Tab, app: *App, command: App.Command) void {
         const session = tc.ft_new(app.rows, app.cols) orelse {
             self.failure = "Could not allocate the terminal";
             return;
         };
         self.session = session;
+        if (app.osc52_copy) tc.ft_set_osc52(session, @import("osc52.zig").receive, app);
         app.metrics.reportCellPixels(session, app.density);
         paint.applyPalette(session);
         var helper_buf: [4096]u8 = undefined;

@@ -62,6 +62,7 @@ const Pool = @import("window_buffer.zig").Pool;
 const clipboard = @import("window_clipboard.zig");
 const Clipboard = clipboard.Clipboard;
 const clipboard_slots = clipboard.slots;
+pub const clipboard_limit = clipboard.limit;
 const text_input = @import("window_text_input.zig");
 pub const Composition = text_input.Composition;
 pub const Preedit = text_input.Preedit;

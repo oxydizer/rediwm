@@ -52,7 +52,8 @@ pub fn Keyboard(comptime Client: type) type {
 
         pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) void {
             switch (event) {
-                .enter => {
+                .enter => |ev| {
+                    self.input_serial = ev.serial;
                     self.app.focused = true;
                     self.app.dirty = true;
                 },

@@ -57,6 +57,9 @@ int ft_exit_status(const FT *t);
 const char *ft_error(const FT *t);
 /* Latest complete OSC 7 URI, or NULL. Borrowed until the next OSC 7. */
 const char *ft_directory_uri(const FT *t);
+/* Optional receiver for raw OSC 52 fragments. No clipboard reads or replies. */
+typedef void (*FT_Osc52)(FT *t, void *user, const char *bytes, size_t len, bool initial, bool final);
+void ft_set_osc52(FT *t, FT_Osc52 receiver, void *user);
 void ft_close(FT *t, bool force);
 int ft_follow(FT *t, const char *directory);
 const struct ft_status *ft_status(const FT *t);
