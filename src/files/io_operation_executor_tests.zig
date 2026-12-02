@@ -7,6 +7,7 @@ const io_discovery = @import("io_discovery.zig");
 const io_discovery_executor = @import("io_discovery_executor.zig");
 const operation_executor = @import("io_operation_executor.zig");
 const archive = @import("archive.zig");
+const archive_create = @import("archive_create.zig");
 const ops = @import("ops.zig");
 const io_resource_ledger = @import("io_resource_ledger.zig");
 const io_thread_guard = @import("io_thread_guard.zig");
@@ -2963,4 +2964,78 @@ test "Manager Runtime preserves an in-place modified source before detach" {
     const copied_contents = try readFile(allocator, destination);
     defer allocator.free(copied_contents);
     try std.testing.expectEqualStrings("original source contents", copied_contents);
+}
+
+
+test "Manager Runtime removes partial staging after encrypted extraction rejects a wrong password" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source_file = try join(allocator, temp, "secret.txt");
+    defer allocator.free(source_file);
+    const source = try join(allocator, temp, "protected.zip");
+    defer allocator.free(source);
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    defer {
+        cleanup(source, false);
+        cleanup(destination, true);
+        cleanup(temp, true);
+    }
+
+    try writeFile(source_file, "plaintext must never survive a failed decrypt");
+    var create_cancel: archive.Cancel = .init(false);
+    const encrypted = archive_create.createTemporaryFormatWithPassphrase(
+        allocator,
+        temp,
+        &.{source_file},
+        .zip,
+        .normal,
+        "correct archive password",
+        &create_cancel,
+        null,
+    ) catch |err| {
+        if (err == error.EncryptionUnavailable) return error.SkipZigTest;
+        return err;
+    };
+    defer allocator.free(encrypted);
+    // The creator returns a private temporary path; move it to the stable
+    // fixture name so the extraction operation sees an ordinary ZIP source.
+    const encrypted_z = try allocZ(allocator, encrypted);
+    defer allocator.free(encrypted_z);
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    try std.testing.expectEqual(@as(c_int, 0), c.rename(encrypted_z, source_z));
+
+    try makeDirectory(destination);
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const operation = try manager.addArchiveOperation(
+        job,
+        .archive_extract,
+        .{
+            .source_path = source,
+            .staging_parent = destination,
+            .passphrase = "incorrect archive password",
+        },
+    );
+    try manager.setDestinationDirectory(job, destination);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    try std.testing.expectEqual(
+        io_manager.OperationState.failed,
+        manager.operationState(job, operation).?,
+    );
+    // libarchive can create the destination file before it discovers a bad
+    // password. The executor owns the private staging lease and must remove
+    // that entire tree before exposing the failed operation.
+    try expectDirectoryEmpty(destination);
 }
