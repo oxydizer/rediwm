@@ -516,6 +516,8 @@ pub const Executor = struct {
             }
 
             const result = takeOptional(&completion.result);
+            var abandoned_input: ?OwnedPayload = null;
+            var abandoned_continuation: ?OwnedPayload = null;
 
             if (retain_payloads) {
                 const key = OperationKey.fromToken(completion.token);
@@ -526,15 +528,12 @@ pub const Executor = struct {
                     .ledger_handle = pool_completion.ledger_handle,
                 });
             } else {
-                // Terminal input and continuation are abandoned; the
-                // result alone transfers to complete().
-                discardPayloads(
-                    self.callback_context,
-                    completion.operation_kind,
-                    completion.input.take(),
-                    takeOptional(&completion.continuation),
-                    null,
-                );
+                // Keep the prepared input alive until complete() has consumed
+                // operation-specific completion resources. Some discard
+                // handlers also reclaim per-operation reservations, so
+                // discarding input first can invalidate the completion.
+                abandoned_input = completion.input.take();
+                abandoned_continuation = takeOptional(&completion.continuation);
             }
 
             // The fields transferred above are now empty in completion.
@@ -547,6 +546,13 @@ pub const Executor = struct {
                 result,
             );
             if (!retain_payloads) {
+                discardPayloads(
+                    self.callback_context,
+                    completion.operation_kind,
+                    abandoned_input.?,
+                    abandoned_continuation,
+                    null,
+                );
                 self.ledger.release(
                     pool_completion.ledger_handle,
                     .operation_executor,
