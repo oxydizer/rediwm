@@ -70,12 +70,15 @@ fn frameDone(callback: *wl.Callback, _: wl.Callback.Event, self: *Client) void {
     self.frame_callback = null;
 }
 
-fn retireTooltipBuffer(self: *Client, buffer: *Buffer) void {
+fn retireTooltipBuffer(self: *Client, buffer: *Buffer) bool {
     if (buffer.busy) {
-        self.tooltip_retired.append(a, buffer) catch return;
+        // Keep ownership with the caller if allocation fails. The caller must
+        // leave the buffer in tooltip_buffer and retry after the next release.
+        self.tooltip_retired.append(a, buffer) catch return false;
     } else {
         buffer.destroy();
     }
+    return true;
 }
 
 fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
@@ -102,8 +105,7 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
             self.tooltip_visible = false;
         }
         if (self.tooltip_buffer) |buffer| {
-            self.tooltip_buffer = null;
-            retireTooltipBuffer(self, buffer);
+            if (retireTooltipBuffer(self, buffer)) self.tooltip_buffer = null;
         }
         return changed;
     }
@@ -117,8 +119,18 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
     var buffer = self.tooltip_buffer;
     if (buffer) |current| {
         if (current.busy or current.w != pixel_w or current.h != pixel_h) {
+            if (!retireTooltipBuffer(self, current)) {
+                // Under memory pressure, hide the stale tooltip and retain the
+                // busy buffer here until release lets us retire it safely.
+                if (self.tooltip_visible) {
+                    if (self.tooltip_effect) |effect| effect.setBlurRegion(null);
+                    surface.attach(null, 0, 0);
+                    surface.commit();
+                    self.tooltip_visible = false;
+                }
+                return true;
+            }
             self.tooltip_buffer = null;
-            retireTooltipBuffer(self, current);
             buffer = null;
         }
     }
@@ -266,6 +278,16 @@ pub fn render(self: *Client) !void {
     // layers, while preserving independent damage regions, retained-buffer
     // comparisons and the existing Wayland damage/commit behavior.
     self.app.render(cr);
+    // Without wl_subcompositor, keep the tooltip as part of the main surface.
+    // Glass is optional; the filename-help affordance must still work.
+    if (self.tooltip_surface == null) {
+        if (self.app.filename_tip_rect) |rect| {
+            c.cairo_save(cr);
+            c.cairo_translate(cr, rect.x, rect.y);
+            self.app.renderFilenameTipSurface(cr);
+            c.cairo_restore(cr);
+        }
+    }
     c.cairo_restore(cr);
     // Publish the tooltip as its own synchronized subsurface so the compositor
     // can blur the file listing behind it, not the desktop behind the window.
