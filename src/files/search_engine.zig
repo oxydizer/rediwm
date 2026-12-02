@@ -407,33 +407,37 @@ pub const Engine = struct {
                 }
             }
 
-            // Continue the current directory using its already-open cursor.
-            // The just-collected completion has released a pool capacity slot.
+            // Detach the current directory cursor before transferring the
+            // result to the UI. The callback may pause or cancel this session,
+            // so dispatch the continuation only after it has run.
+            var continuation: ?worker.Task = null;
             if (!result.truncated and !result.failed) {
-                const continuation = result.takeContinuation() catch blk: {
+                continuation = result.takeContinuation() catch {
                     result.failed = true;
                     self.cancel(result.lease.id);
-                    break :blk null;
+                    null
                 };
-                if (continuation) |task| {
-                    if (self.sessions.accepts(task.lease) and
-                        sessionCanDispatch(@ptrCast(self), task.lease.id) and
-                        self.pool.trySubmit(task))
-                    {
-                        self.inflight += 1;
-                        self.markSubmitted(task.lease.id);
-                    } else {
-                        self.pending_continuations.append(self.allocator, task) catch {
-                            var dropped = task;
-                            dropped.deinit(self.allocator);
-                            result.failed = true;
-                            self.cancel(result.lease.id);
-                        };
-                    }
-                }
             }
 
             callback(context, result);
+
+            if (continuation) |task| {
+                if (!self.sessions.accepts(task.lease)) {
+                    var stale = task;
+                    stale.deinit(self.allocator);
+                } else if (sessionCanDispatch(@ptrCast(self), task.lease.id) and
+                    self.pool.trySubmit(task))
+                {
+                    self.inflight += 1;
+                    self.markSubmitted(task.lease.id);
+                } else {
+                    self.pending_continuations.append(self.allocator, task) catch {
+                        var dropped = task;
+                        dropped.deinit(self.allocator);
+                        self.cancel(task.lease.id);
+                    };
+                }
+            }
             self.pump() catch {};
         }
 
