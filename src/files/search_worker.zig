@@ -307,7 +307,6 @@ fn runTask(input: Task) Result {
 }
 
 test "search worker returns a bounded directory batch and continuation" {
-    const c = @import("c.zig").api;
     const allocator = std.testing.allocator;
     var temp: [256]u8 = undefined;
     const template = "/tmp/rediwm_search_worker_XXXXXX\x00";
@@ -462,7 +461,6 @@ test "cancelled search task does not open its directory" {
 }
 
 test "search worker rejects a symlink in an ancestor path component" {
-    const c = @import("c.zig").api;
     const allocator = std.testing.allocator;
 
     var temp: [256]u8 = undefined;
