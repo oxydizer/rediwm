@@ -196,7 +196,14 @@ pub const Buffer = struct {
 
     fn released(_: *wl.Buffer, _: wl.Buffer.Event, self: *Buffer) void {
         self.busy = false;
-        if (self.counts_frame) self.client.outstanding -= 1;
+        if (self.counts_frame) {
+            self.client.outstanding -= 1;
+        } else if (self.client.tooltip_pending) {
+            // A tooltip update was deferred because all bounded retirement
+            // slots were occupied. Wake the window to retry after this release.
+            self.client.tooltip_pending = false;
+            self.client.app.invalidate();
+        }
     }
     pub fn destroy(self: *Buffer) void {
         self.wl_buffer.destroy();
