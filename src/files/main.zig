@@ -197,7 +197,16 @@ pub const Buffer = struct {
 
     fn released(_: *wl.Buffer, _: wl.Buffer.Event, self: *Buffer) void {
         self.busy = false;
-        if (self.counts_frame) self.client.outstanding -= 1;
+        switch (@import("tooltip_retirement.zig").releaseAction(self.counts_frame, self.client.tooltip_pending)) {
+            .frame => self.client.outstanding -= 1,
+            .wake_tooltip => {
+                // A tooltip update was deferred because all bounded retirement
+                // slots were occupied. Retry after this buffer is released.
+                self.client.tooltip_pending = false;
+                self.client.app.invalidate();
+            },
+            .none => {},
+        }
     }
     pub fn destroy(self: *Buffer) void {
         self.wl_buffer.destroy();

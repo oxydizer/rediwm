@@ -481,7 +481,7 @@ pub fn updateToolbarSurface(self: *App) void {
     if (action) |value| {
         const r = header.rect(self.w, value);
         _ = self.toolbar_surface.pointerMotion(.{
-            .id = @intCast(@intFromEnum(value)),
+            .id = @intCast(@backingInt(value)),
             .rect = .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) },
             .clip = .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.contentTop()) },
             .role = .button,
@@ -702,6 +702,30 @@ pub fn stepHover(self: *App, now: i64) void {
     self.updateSidebarSurface();
     self.updateColumnSurface();
     self.updateDialogSurface();
+    const tip_index: ?usize = if (self.dialog == null and self.menu == null and !self.audio_bar.playlist_open and self.selection_band == null and self.drag_origin == null and !self.drag_ready and !self.scroll_drag.active and !self.sidebar_scroll_drag.active) blk: {
+        if (self.item_surface.hovered) |target| {
+            const index: usize = @intCast(target.id);
+            if (index < self.items.items.len) break :blk index;
+        }
+        break :blk null;
+    } else null;
+    if (tip_index != self.filename_tip_index) {
+        const was_visible = self.filename_tip_visible;
+        self.filename_tip_index = tip_index;
+        self.filename_tip_deadline_ms = if (tip_index != null) now + 450 else null;
+        self.filename_tip_visible = false;
+        self.filename_tip_rect = null;
+        if (was_visible) self.invalidate();
+    }
+    if (!self.filename_tip_visible) {
+        if (self.filename_tip_deadline_ms) |deadline| {
+            if (now >= deadline) {
+                self.filename_tip_deadline_ms = null;
+                self.filename_tip_visible = true;
+                self.invalidate();
+            }
+        }
+    }
     if (self.sidebarWidth() > 0) {
         const before = self.nav_hover.frame;
         self.nav_hover.setTarget(now, if (self.hoveredPlace()) |i| .{ .col = 0, .row = @intCast(i) } else null);

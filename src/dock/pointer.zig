@@ -3,6 +3,7 @@
 const std = @import("std");
 const wlr = @import("wlroots");
 const ui = @import("ui");
+const glass = @import("../glass.zig");
 const Server = @import("../Server.zig");
 const PanelBuffer = @import("../panel_buffer.zig").PanelBuffer;
 const default_apps = @import("../config_runtime/default_apps.zig");
@@ -78,11 +79,14 @@ pub fn paintTooltip(self: *Self) !void {
     var r = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
     r.palette = pal;
     var bg = pal.window_bg;
-    bg[3] = 0.98;
-    r.fillRect(0, 0, @floatFromInt(width), 30, .{ .color = bg, .radius = 8, .border_width = 1, .border_color = pal.accent });
+    bg[3] = 0.72;
+    var border = pal.accent;
+    border[3] = 0.65;
+    r.fillRect(0, 0, @floatFromInt(width), 30, .{ .color = bg, .radius = 8, .border_width = 1, .border_color = border });
     r.drawText(10, 0, @floatFromInt(width - 20), 30, .{ .content = value, .font_size = pal.font_size, .color = pal.window_fg });
     self.tooltip.?.setBuffer(&image.base);
     self.tooltip.?.setDestSize(width, 30);
+    glass.Effect.configure(self.tooltip_glass_effect, 8, 1);
     self.placeTooltip(hovered, width, area);
     self.tooltip.?.node.setEnabled(true);
     self.tip_drawn = key;
