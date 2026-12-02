@@ -310,7 +310,6 @@ pub fn destroy(self: *Client) void {
     self.surface.destroy();
     if (self.tooltip_buffer) |buffer| buffer.destroy();
     self.tooltip_buffer = null;
-    for (self.tooltip_retired.items) |buffer| buffer.destroy();
     self.tooltip_retired.deinit(a);
     if (self.subcompositor) |subcompositor| subcompositor.destroy();
     self.subcompositor = null;
