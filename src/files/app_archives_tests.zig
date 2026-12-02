@@ -10,6 +10,8 @@ const support = @import("io_coordinator_test_support.zig");
 const ServiceApp = @import("app_transfers_tests.zig").ServiceApp;
 const app_archives = @import("app_archives.zig");
 const archive_create = @import("archive_create.zig");
+const archive_create_dialog = @import("archive_create_dialog.zig");
+const secret_input = @import("ui").widgets.secret_input;
 
 const allocator = std.testing.allocator;
 
@@ -376,4 +378,128 @@ test "ordinary corrupt archive failure does not open the password prompt" {
     try s.until(idle);
     try std.testing.expect(s.app.dialog == null);
     try std.testing.expectEqualStrings("Could not extract archive", s.app.status_notice.?);
+}
+
+
+test "Create Archive rejects mismatched password confirmation before job submission" {
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+
+    const password_storage = try allocator.alloc(u8, 128);
+    const confirmation_storage = try allocator.alloc(u8, 128);
+    const paths = try allocator.alloc([]u8, 0);
+    s.app.dialog = .{
+        .kind = .create_archive,
+        .title = "Create Archive",
+        .archive_create = .{
+            .allocator = allocator,
+            .paths = paths,
+            .navigation = s.app.navigation_count,
+            .password = .{ .storage = password_storage },
+            .password_confirm = .{ .storage = confirmation_storage },
+        },
+    };
+    try s.app.dialog.?.edit.text.appendSlice(allocator, "bundle.zip");
+    s.app.dialog.?.edit.cursor = s.app.dialog.?.edit.text.items.len;
+
+    const state = &s.app.dialog.?.archive_create.?;
+    try std.testing.expect(state.password.insert("first-secret"));
+    try std.testing.expect(state.password_confirm.insert("different-secret"));
+
+    @import("app_archive_create.zig").confirm(&s.app);
+
+    try std.testing.expectEqual(@as(usize, 0), s.app.service.archives.len);
+    try std.testing.expectEqualStrings("Passwords do not match", s.app.status_notice.?);
+    try std.testing.expectEqual(archive_create_dialog.InputFocus.password_confirm, state.input_focus);
+    try std.testing.expectEqualStrings("first-secret", state.password.value());
+    try std.testing.expectEqualStrings("different-secret", state.password_confirm.value());
+}
+
+test "password-protected ZIP creation keeps the passphrase out of user-facing status" {
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try support.makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+
+    const source = try support.join(allocator, temp, "secret.txt");
+    defer allocator.free(source);
+    const destination = try support.join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    try support.writeFile(source, "service encrypted payload");
+    try support.makeDirectory(destination);
+
+    const passphrase = "service-only-archive-secret";
+    var s: ServiceApp = .{};
+    try s.start();
+    defer s.stop();
+
+    try std.testing.expect(app_archives.startCreationWithPassphrase(
+        &s.app,
+        destination,
+        "protected.zip",
+        &.{source},
+        .zip,
+        .normal,
+        passphrase,
+    ));
+    try s.until(idle);
+    try std.testing.expectEqualStrings("Archive created", s.app.status_notice.?);
+    try std.testing.expect(std.mem.indexOf(u8, s.app.status_notice.?, passphrase) == null);
+
+    const created = try support.join(allocator, destination, "protected.zip");
+    defer allocator.free(created);
+    try std.testing.expect(support.pathExists(created));
+
+    // ZIP directory metadata is visible, but payload bytes and the password
+    // are not stored as plaintext in the published archive.
+    const archive_bytes = try support.readFile(allocator, created);
+    defer allocator.free(archive_bytes);
+    try std.testing.expect(std.mem.indexOf(u8, archive_bytes, passphrase) == null);
+
+    var cancel: @import("archive.zig").Cancel = .init(false);
+    const no_password_stage = try @import("archive.zig").temporary(allocator, temp);
+    defer {
+        ops.deleteRecursive(allocator, no_password_stage) catch {};
+        allocator.free(no_password_stage);
+    }
+    try std.testing.expectError(
+        error.EncryptedArchive,
+        @import("archive.zig").extract(allocator, created, no_password_stage, null, &cancel),
+    );
+    try std.testing.expectEqual(@as(usize, 0), try countEntries(no_password_stage));
+
+    const wrong_password_stage = try @import("archive.zig").temporary(allocator, temp);
+    defer {
+        ops.deleteRecursive(allocator, wrong_password_stage) catch {};
+        allocator.free(wrong_password_stage);
+    }
+    try std.testing.expectError(
+        error.InvalidPassphrase,
+        @import("archive.zig").extractWithPassphrase(
+            allocator,
+            created,
+            wrong_password_stage,
+            null,
+            "wrong-service-password",
+            &cancel,
+        ),
+    );
+    try std.testing.expectEqual(@as(usize, 0), try countEntries(wrong_password_stage));
+
+    const correct_password_stage = try @import("archive.zig").temporary(allocator, temp);
+    defer {
+        ops.deleteRecursive(allocator, correct_password_stage) catch {};
+        allocator.free(correct_password_stage);
+    }
+    try @import("archive.zig").extractWithPassphrase(
+        allocator,
+        created,
+        correct_password_stage,
+        null,
+        passphrase,
+        &cancel,
+    );
+    const restored = try support.join(allocator, correct_password_stage, "secret.txt");
+    defer allocator.free(restored);
+    try expectContents(restored, "service encrypted payload");
 }
