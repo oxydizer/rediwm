@@ -571,6 +571,7 @@ test "scheduler queues discovered children for recursive traversal" {
     defer child.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("/root/nested", child.path);
     try std.testing.expectEqual(Priority.background_bfs, child.priority);
+    try std.testing.expectEqual(@as(usize, 1), child.depth);
 }
 
 test "scheduler applies weighted priority without starving background work" {
