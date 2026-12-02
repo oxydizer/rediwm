@@ -178,6 +178,11 @@ const SessionQueue = struct {
     }
 };
 
+
+fn alwaysEligible(_: ?*anyopaque, _: u64) bool {
+    return true;
+}
+
 /// A discovered directory name must remain exactly one filesystem component.
 /// readdir() normally guarantees this, but keep the scheduler's path boundary
 /// defensive against malformed batches and future callers.
@@ -404,8 +409,19 @@ pub const Scheduler = struct {
     }
 
     /// Takes one directory using weighted priority lanes and round-robin
-    /// scheduling between sessions within each lane.
+    /// scheduling between eligible sessions within each lane.
     pub fn takeNext(self: *Scheduler) ?Directory {
+        return self.takeNextEligible(null, alwaysEligible);
+    }
+
+    /// Like takeNext(), but skips sessions that cannot currently consume
+    /// worker capacity. Skipped queues remain untouched and eligible sessions
+    /// retain the normal weighted/round-robin ordering.
+    pub fn takeNextEligible(
+        self: *Scheduler,
+        context: ?*anyopaque,
+        eligible: *const fn (?*anyopaque, u64) bool,
+    ) ?Directory {
         if (self.sessions.items.len == 0 or self.queued == 0) return null;
 
         for (0..priority_cycle.len) |_| {
@@ -422,6 +438,7 @@ pub const Scheduler = struct {
                     (index + 1) % self.sessions.items.len;
 
                 var session = &self.sessions.items[index];
+                if (!eligible(context, session.id)) continue;
                 const path = session.queues[lane].pop() orelse continue;
 
                 self.queued -= 1;
