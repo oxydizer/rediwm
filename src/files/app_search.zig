@@ -114,7 +114,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         owned.lease.generation != self.recursive_generation)
         return;
 
-    if (owned.failed or owned.truncated) self.recursive_search_failed = true;
+    if (owned.failed) self.recursive_search_failed = true;
+    if (owned.truncated) self.recursive_search_truncated = true;
     const directory = owned.directory_path orelse return;
     const root = self.recursive_root orelse return;
     const query = self.recursive_query orelse return;
@@ -213,7 +214,7 @@ pub fn finish(self: *App) void {
     self.loading = false;
     self.scan_notice_shown = false;
     if (self.recursive_search_truncated) {
-        self.setStatusNotice(tr("Showing the first 5000 matches; search was stopped"), true);
+        self.setStatusNotice(tr("Search reached a safety limit; results may be incomplete"), true);
     } else if (self.recursive_search_failed) {
         self.setStatusNotice(tr("Some folders could not be searched"), true);
     }
