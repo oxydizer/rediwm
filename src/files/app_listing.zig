@@ -254,6 +254,19 @@ pub fn sync(self: *App) void {
     }
     self.syncFolderSizes();
     self.syncFolderView();
+    if (self.search_scope) |store| {
+        if (store.generation != self.search_scope_seen) {
+            self.search_scope_seen = store.generation;
+            self.invalidate();
+        }
+    }
+    self.syncRecursiveSearch();
+    if (self.recursive_search_dirty and self.selection_band == null and
+        self.drag_origin == null and !self.wheel_glide.active())
+    {
+        self.recursive_search_dirty = false;
+        self.rebuildView();
+    }
     if (self.dialog) |*dlg| if (dlg.trash_properties) |*props| if (props.poll()) self.invalidate();
     _ = c.pthread_mutex_lock(&self.worker.mutex);
     const animation_settings = self.worker.animation_settings;
@@ -361,7 +374,7 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     }
     self.column_resize = null;
     self.clampSidebarScroll();
-    self.loading = false;
+    if (!self.recursive_search_active) self.loading = false;
     // The new folder may have a different name from the items a search matched.
     if (self.grouped_folder_selection) |path| {
         if (!self.changedOnly() and self.search.text.items.len > 0) {
@@ -447,7 +460,11 @@ pub fn matches(self: *App, item: worker_mod.Item) bool {
         }
     }
     if (self.folders_only and !item.is_dir) return false;
-    return fold.contains(self.shownName(item), self.search.text.items, .{ .turkish = @import("i18n").isTurkish() });
+    const searchable = if (self.recursive_search_active and item.label.len > 0)
+        item.label
+    else
+        self.shownName(item);
+    return fold.contains(searchable, self.search.text.items, .{ .turkish = @import("i18n").isTurkish() });
 }
 
 pub fn lessThan(mode: Sort, a: ViewItem, b: ViewItem) bool {
@@ -497,7 +514,7 @@ pub fn rebuildView(self: *App) void {
     const torrent = torrent_browse.active(self);
     // A torrent's rows need no listing; a window opened straight into one
     // may have none yet.
-    if (self.snapshot == null and !torrent) return;
+    if (self.snapshot == null and !torrent and !self.recursive_search_active) return;
     const snap_opt = self.snapshot;
     const profile_started = ui_profile.start();
     defer ui_profile.finish(profile_started, "listing_rebuild", self.items.items.len);
@@ -529,12 +546,36 @@ pub fn rebuildView(self: *App) void {
     self.items_arena = std.heap.ArenaAllocator.init(allocator);
     const mem = self.items_arena.allocator();
     self.items = .empty;
-    self.error_message = if (self.transfer_browse_root != null or torrent) null else snap_opt.?.err_msg;
+    self.error_message = if (self.recursive_search_active or self.transfer_browse_root != null or torrent) null else snap_opt.?.err_msg;
     self.focused_index = null;
     self.selection_anchor = null;
     self.last_click_index = null;
     if (self.error_message == null) {
-        if (torrent) {
+        if (self.recursive_search_active) {
+            for (self.recursive_results.items) |it| {
+                if (!self.matches(it)) continue;
+                const previous = if (selected_paths.get(it.path)) |item| prev: {
+                    break :prev if (std.meta.eql(item.entry_key, it.entry_key)) item else null;
+                } else null;
+                self.items.append(self.allocator, .{
+                    .name = mem.dupe(u8, it.name) catch continue,
+                    .label = mem.dupe(u8, it.label) catch continue,
+                    .path = mem.dupe(u8, it.path) catch continue,
+                    .is_dir = it.is_dir,
+                    .is_symlink = it.is_symlink,
+                    .is_broken = it.is_broken,
+                    .bytes = it.bytes,
+                    .mtime = it.mtime,
+                    .mode = it.mode,
+                    .owner_uid = it.owner_uid,
+                    .permissions_text = mem.dupe(u8, "") catch continue,
+                    .icon_name = mem.dupe(u8, it.icon_name) catch continue,
+                    .selected = if (previous) |item| item.selected else false,
+                    .selection_fill = if (previous) |item| item.selection_fill else .{},
+                    .selection_border = if (previous) |item| item.selection_border else .{},
+                }) catch continue;
+            }
+        } else if (torrent) {
             torrent_browse.appendRows(self, mem, &selected_paths);
         } else if (self.transfer_browse_root == null) {
             const snap = snap_opt.?;
@@ -597,7 +638,7 @@ pub fn rebuildView(self: *App) void {
             };
             self.appendTorrentRows(mem, &selected_paths);
         }
-        if (!torrent) @import("app_ghosts.zig").appendRows(self, mem, &selected_paths);
+        if (!torrent and !self.recursive_search_active) @import("app_ghosts.zig").appendRows(self, mem, &selected_paths);
         // Transfer placeholders and synthetic snapshots have no worker key.
         // Give those rows keys from the same locale before sorting so every
         // comparison uses one collation, including mixed real/stub folders.
@@ -643,6 +684,10 @@ pub fn rebuildView(self: *App) void {
         (old_focus != null and self.focused_index == null))) self.dismissMenu();
     _ = self.validatedMenuCount();
     self.clampScroll();
+    if (self.recursive_search_active) {
+        const projected = self.recursive_results.items.len;
+        self.recursive_next_projection_count = @max(32, projected * 2);
+    }
     self.invalidate();
 }
 

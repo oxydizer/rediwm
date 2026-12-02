@@ -17,6 +17,10 @@ const dirsize = @import("dirsize.zig");
 const thumbs_mod = @import("thumbs.zig");
 const reaper_mod = @import("reaper.zig");
 const folder_views_mod = @import("folder_views.zig");
+const search_scope_mod = @import("search_scope.zig");
+const search_engine_mod = @import("search_engine.zig");
+const app_search = @import("app_search.zig");
+const thumb_decode = @import("thumb_decode.zig");
 const volumes_mod = @import("volumes.zig");
 const player_link = @import("player_link.zig");
 const theme = @import("../icon_theme.zig");
@@ -178,6 +182,26 @@ pub const App = struct {
     folder_views: ?*folder_views_mod.Store = null,
     /// The store's generation this window last showed.
     folder_views_seen: u64 = 0,
+    /// Process-wide search preference; null only in isolated App tests.
+    search_scope: ?*search_scope_mod.Store = null,
+    /// Generation of the shared search preference last observed by this window.
+    search_scope_seen: u64 = 0,
+    /// Process-owned recursive-search engine and this window's independent session.
+    search_engine: ?*search_engine_mod.Engine = null,
+    search_session_id: u64 = 0,
+    recursive_results: std.ArrayList(worker_mod.Item) = .empty,
+    recursive_query: ?[]u8 = null,
+    recursive_root: ?[]u8 = null,
+    recursive_generation: u64 = 0,
+    recursive_search_active: bool = false,
+    recursive_search_running: bool = false,
+    recursive_search_dirty: bool = false,
+    recursive_search_truncated: bool = false,
+    recursive_search_failed: bool = false,
+    recursive_search_paused: bool = false,
+    recursive_result_limit: usize = 512,
+    recursive_result_bytes: usize = 0,
+    recursive_next_projection_count: usize = 32,
     /// Drives and Git expand independently. Places is permanently expanded.
     sidebar_expanded: [app_model.sidebar_sections]bool = .{ true, false, false },
     /// Details shows a repository's Git View rather than its File View. Only
@@ -458,6 +482,7 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
+        app_search.deinit(self);
         // Leases give their staging back through the service link: first.
         if (self.archive_drag_export) |*drag_export| drag_export.deinit();
         self.archive_drag_export = null;
@@ -633,7 +658,7 @@ pub const App = struct {
 
     pub fn savePreferences(self: *App) void {
         const path = self.preferences_path orelse return;
-        (Preferences{ .list = self.default_list_view, .sort = @backingInt(self.default_sort), .unpinned_places = self.unpinned_places, .git_view = self.git_view, .terminal_height = @intCast(self.terminal.requested_height) }).save(self.allocator, self.io, path) catch {
+        (Preferences{ .list = self.default_list_view, .sort = @backingInt(self.default_sort), .unpinned_places = self.unpinned_places, .git_view = self.git_view, .terminal_height = @intCast(self.terminal.requested_height), .search_recursive = if (self.search_scope) |store| store.get() == .recursive else false }).save(self.allocator, self.io, path) catch {
             self.setStatusNotice(tr("Could not save view preferences"), true);
         };
     }
@@ -1048,7 +1073,6 @@ pub const App = struct {
     pub const renderGitSidebar = app_git_sidebar.renderGitSidebar;
     pub const renderGitStatus = app_git_sidebar.renderGitStatus;
 
-
     pub const GitBranchRow = struct { name: []const u8, current: bool };
 
     // app_sidebar_paint.zig
@@ -1143,6 +1167,12 @@ pub const App = struct {
     pub const terminalExternal = app_terminal.terminalExternal;
     pub const renderTerminal = app_terminal.renderTerminal;
 
+    // app_search.zig
+    pub const syncRecursiveSearch = app_search.sync;
+    pub const acceptRecursiveSearchResult = app_search.acceptResult;
+    pub const finishRecursiveSearch = app_search.finish;
+    pub const requestMoreRecursiveSearch = app_search.requestMoreIfNearEnd;
+
     // app_keyboard.zig
     pub const keyRepeats = app_keyboard.keyRepeats;
     pub const handleKey = app_keyboard.handleKey;
@@ -1157,6 +1187,7 @@ pub const App = struct {
     // app_menu.zig
     pub const runHeader = app_menu.runHeader;
     pub const openDetailsMenu = app_menu.openDetailsMenu;
+    pub const openSearchScopeMenu = app_menu.openSearchScopeMenu;
     pub const menuRowHeight = app_menu.menuRowHeight;
     pub const isContextMenu = app_menu.isContextMenu;
     pub const menuWidth = app_menu.menuWidth;

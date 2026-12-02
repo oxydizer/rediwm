@@ -318,7 +318,9 @@ fn secondaryClick(self: *App, x: f64, y: f64) void {
 /// asked.
 fn chromeClick(self: *App, button: u32, x: f64, y: f64) bool {
     if (header.hit(self.w, x, y)) |action| {
-        if (action == .list and header.chevronHit(self.w, x, y) and self.toolbarButtonEnabled(.list)) {
+        if (action == .search and header.searchChevronHit(self.w, x, y) and self.toolbarButtonEnabled(.search)) {
+            self.openSearchScopeMenu();
+        } else if (action == .list and header.chevronHit(self.w, x, y) and self.toolbarButtonEnabled(.list)) {
             self.openDetailsMenu();
         } else self.runHeader(action);
         return true;

@@ -10,6 +10,7 @@ const io_service_mod = @import("io_service.zig");
 const io_coordinator_mod = @import("io_coordinator.zig");
 const io_endpoint = @import("io_endpoint.zig");
 const io_torrent_bridge = @import("io_torrent_bridge.zig");
+const search_engine_mod = @import("search_engine.zig");
 const key_repeat = @import("ui").key_repeat;
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
@@ -216,6 +217,10 @@ pub const Setup = struct {
     reaper: *@import("reaper.zig").Reaper,
     /// Each folder's remembered view (`folder_views.zig`).
     folder_views: *@import("folder_views.zig").Store,
+    /// Process-wide search scope, shared by every Files window.
+    search_scope: *@import("search_scope.zig").Store,
+    /// Process-owned recursive-search workers shared by every window.
+    search_engine: *search_engine_mod.Engine,
     thumbs: *thumbs_mod.Shared,
 };
 
@@ -334,6 +339,23 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     try views.start(init.io, views_path);
     defer views.deinit();
 
+    // Search scope is process-wide; preferences.zig owns its persistence.
+    const search_preferences_path = @import("preferences.zig").Preferences.path(a, init.minimal.environ) catch null;
+    defer if (search_preferences_path) |p| a.free(p);
+    const search_preferences = if (search_preferences_path) |p|
+        @import("preferences.zig").Preferences.load(a, init.io, p)
+    else
+        @import("preferences.zig").Preferences{};
+    const search_scope_mod = @import("search_scope.zig");
+    var search_scope: search_scope_mod.Store = .{
+        .scope = if (search_preferences.search_recursive) .recursive else .current_folder,
+    };
+
+    // One bounded worker pool serves every Files window. Window teardown only
+    // cancels its session; the process joins workers after all windows close.
+    var search_engine = try search_engine_mod.Engine.init(a);
+    defer search_engine.deinit();
+
     // One connection for every window: the compositor sees one client, which
     // is what lets a tab move from one of its windows to another.
     const display = try wl.Display.connect(null);
@@ -347,6 +369,8 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         .force_csd = force_csd,
         .reaper = &reaper,
         .folder_views = &views,
+        .search_scope = &search_scope,
+        .search_engine = &search_engine,
         .thumbs = &thumbs,
     };
 
@@ -475,7 +499,15 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         }
         if (opened) continue;
 
-        try pollWindows(display, windows.items, &service, endpoint, if (downloads) torrent_bridge.fd() else -1, thumbs.service);
+        try pollWindows(
+            display,
+            windows,
+            &service,
+            endpoint,
+            if (downloads) torrent_bridge.fd() else -1,
+            thumbs.service,
+            &search_engine,
+        );
     }
 
     if (chooser != null) {
@@ -491,13 +523,26 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     }
 }
 
+/// Routes a search completion to its live window. Workers never retain App pointers.
+fn dispatchSearchResult(raw: ?*anyopaque, result: @import("search_worker.zig").Result) void {
+    const windows: *std.ArrayList(*Client) = @ptrCast(@alignCast(raw.?));
+    for (windows.items) |window| {
+        if (window.app.search_session_id != result.lease.id) continue;
+        window.app.acceptRecursiveSearchResult(result);
+        return;
+    }
+    var discarded = result;
+    discarded.deinit();
+}
+
 fn pollWindows(
     display: *wl.Display,
-    windows: []const *Client,
+    windows: *std.ArrayList(*Client),
     service: *io_service_mod.Service,
     endpoint: ?*io_endpoint.Endpoint,
     torrent_fd: c_int,
     thumbs: ?*thumbs_mod.Service,
+    search_engine: *search_engine_mod.Engine,
 ) !void {
     while (!display.prepareRead()) {
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
@@ -509,25 +554,28 @@ fn pollWindows(
         return error.DisplayFailed;
     }
 
-    // The last four slots are process-wide wakes.
-    var fds: [1 + max_windows * Client.poll_slots + 4]c.struct_pollfd = undefined;
+    // Five process-wide wakes: service, endpoint, transfer, search and thumbnails.
+    var fds: [1 + max_windows * Client.poll_slots + 5]c.struct_pollfd = undefined;
     fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
     var timeout: c_int = -1;
-    for (windows, 0..) |window, i| {
+    for (windows.items, 0..) |window, i| {
         window.pollFill(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
         const wait = window.pollTimeout();
         if (wait >= 0) timeout = if (timeout < 0) wait else @min(timeout, wait);
     }
 
-    const service_slot = 1 + windows.len * Client.poll_slots;
+    const service_slot = 1 + windows.items.len * Client.poll_slots;
     fds[service_slot] = .{ .fd = service.updateWakeFd(), .events = c.POLLIN, .revents = 0 };
     // Launches handed over by the endpoint; drained by `openRequested`.
     const endpoint_fd: c_int = if (endpoint) |e| (if (e.serving()) e.openWakeFd() else -1) else -1;
     fds[service_slot + 1] = .{ .fd = endpoint_fd, .events = c.POLLIN, .revents = 0 };
     // The transfer helper's snapshots, for the torrent bridge.
     fds[service_slot + 2] = .{ .fd = torrent_fd, .events = c.POLLIN, .revents = 0 };
-    fds[service_slot + 3] = .{ .fd = if (thumbs) |shared| shared.wakeFd() else -1, .events = c.POLLIN, .revents = 0 };
-    const result = c.poll(&fds, @intCast(service_slot + 4), timeout);
+    const search_slot = service_slot + 3;
+    fds[search_slot] = .{ .fd = search_engine.wakeFd(), .events = c.POLLIN, .revents = 0 };
+    const thumbs_slot = service_slot + 4;
+    fds[thumbs_slot] = .{ .fd = if (thumbs) |shared| shared.wakeFd() else -1, .events = c.POLLIN, .revents = 0 };
+    const result = c.poll(&fds, @intCast(service_slot + 5), timeout);
     if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
         if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
     } else {
@@ -535,17 +583,32 @@ fn pollWindows(
     }
 
     if ((fds[0].revents & (c.POLLERR | c.POLLHUP)) != 0) return error.DisplayFailed;
-    for (windows, 0..) |window, i| window.pollDrain(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
+    for (windows.items, 0..) |window, i| window.pollDrain(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
     if (fds[service_slot].revents & c.POLLIN != 0) {
         _ = service.drainUpdateWake();
-        for (windows) |window| window.app.serviceUpdated();
+        for (windows.items) |window| window.app.serviceUpdated();
     }
-    if (fds[service_slot + 3].revents & c.POLLIN != 0) {
-        if (thumbs) |shared| damageThumbnails(windows, shared.drain());
+    if (fds[search_slot].revents & c.POLLIN != 0) {
+        _ = search_engine.drainWake();
+        _ = search_engine.drainResults(
+            search_engine_mod.max_results_per_drain,
+            @ptrCast(windows),
+            dispatchSearchResult,
+        );
+        for (windows.items) |window| {
+            if (window.app.recursive_search_active and
+                search_engine.sessionIsIdle(window.app.search_session_id))
+            {
+                window.app.finishRecursiveSearch();
+            }
+        }
+    }
+    if (fds[thumbs_slot].revents & c.POLLIN != 0) {
+        if (thumbs) |shared| damageThumbnails(windows.items, shared.drain());
     }
     if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
     // After dispatch: a release read by this poll ends the repeat first.
-    for (windows) |window| window.repeatDue();
+    for (windows.items) |window| window.repeatDue();
 }
 
 fn damageThumbnails(windows: []const *Client, changes: []const u64) void {
