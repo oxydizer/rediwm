@@ -9,6 +9,10 @@ const Allocator = std.mem.Allocator;
 const Cancellation = struct {
     references: std.atomic.Value(usize) = .init(1),
     cancelled: std.atomic.Value(bool) = .init(false),
+    root_path: ?[:0]u8 = null,
+    root_device: std.atomic.Value(u64) = .init(0),
+    root_inode: std.atomic.Value(u64) = .init(0),
+    root_identity_state: std.atomic.Value(u8) = .init(0),
 
     fn create() !*Cancellation {
         const allocator = std.heap.c_allocator;
@@ -25,7 +29,10 @@ const Cancellation = struct {
     fn release(self: *Cancellation) void {
         const previous = self.references.fetchSub(1, .acq_rel);
         std.debug.assert(previous > 0);
-        if (previous == 1) std.heap.c_allocator.destroy(self);
+        if (previous == 1) {
+            if (self.root_path) |path| std.heap.c_allocator.free(path);
+            std.heap.c_allocator.destroy(self);
+        }
     }
 
     fn cancel(self: *Cancellation) void {
@@ -56,6 +63,45 @@ pub const SessionLease = struct {
 
     pub fn isCancelled(self: SessionLease) bool {
         return self.token.isCancelled();
+    }
+
+    /// Stores the immutable root path before the first worker is submitted.
+    /// The cancellation token owns it until the final task lease is released.
+    pub fn setRootPath(self: SessionLease, path: []const u8) !void {
+        if (self.token.root_path != null) return error.RootPathAlreadySet;
+        if (path.len == 0 or path[0] != '/') return error.InvalidSearchRoot;
+        self.token.root_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
+    }
+
+    pub fn rootPath(self: SessionLease) ?[:0]const u8 {
+        const path = self.token.root_path orelse return null;
+        return path;
+    }
+
+    /// The first root task publishes the root's device/inode identity.
+    /// Later tasks must match it before resolving any descendant beneath it.
+    /// A concurrent initializer fails closed; the engine submits only one
+    /// root task before any child work can be scheduled.
+    pub fn setOrCheckRootIdentity(
+        self: SessionLease,
+        device: u64,
+        inode: u64,
+    ) bool {
+        if (self.token.root_identity_state.cmpxchgStrong(
+            0,
+            1,
+            .acq_rel,
+            .acquire,
+        ) == null) {
+            self.token.root_device.store(device, .monotonic);
+            self.token.root_inode.store(inode, .monotonic);
+            self.token.root_identity_state.store(2, .release);
+            return true;
+        }
+
+        if (self.token.root_identity_state.load(.acquire) != 2) return false;
+        return self.token.root_device.load(.monotonic) == device and
+            self.token.root_inode.load(.monotonic) == inode;
     }
 };
 
