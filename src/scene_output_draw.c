@@ -237,7 +237,7 @@ static void cut_to_damage(pixman_region32_t *layout, const struct output_view *v
 }
 bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e, struct rediwm_scene_output *out,
         struct wlr_render_pass *pass, const struct output_view *v, pixman_region32_t *damage, bool backdrop) {
-    if (backdrop && rediwm_pane_is_view(e->item.pane)) return true;
+    if (backdrop && (rediwm_pane_is_view(e->item.pane) || rediwm_pane_is_card(e->item.pane))) return true;
     struct wlr_box dst = device_box(e->box, v);
     if (misses_damage(&dst, damage)) return true;
     pixman_region32_t clip, blend, core;

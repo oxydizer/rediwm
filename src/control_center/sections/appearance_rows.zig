@@ -229,7 +229,7 @@ pub fn buildBehaviorRows(out: *Section, pal: theme.Theme) void {
         labelWidget(i18n.tr("Window switcher")),
         .{
             .name = "switcher_style",
-            .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Linear"), i18n.msg("Circular") }), .selected = @backingInt(out.cc.server.config.compositor.switcher_style), .owner = out, .on_change = &appearance_chrome.onSwitcherStyleChanged } },
+            .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Linear"), i18n.msg("Circular"), i18n.msg("Cover flow") }), .selected = @backingInt(out.cc.server.config.compositor.switcher_style), .owner = out, .on_change = &appearance_chrome.onSwitcherStyleChanged } },
             .width = .{ .fixed = segmented_width },
         },
     };

@@ -37,6 +37,17 @@ void rediwm_scene_damage_layout(struct rediwm_scene_output *out, const pixman_re
             (unsigned)view->source.width, (unsigned)view->source.height);
         break;
     }
+    // A card's window is composed in its capture box: a change there redraws
+    // the cards.
+    const struct rediwm_cover_flow *flow = &out->cover_flow;
+    for (uint32_t i = 0; i < flow->count && i < REDIWM_CARDS_MAX; i++) {
+        const struct wlr_box *c = &flow->cards[i].capture;
+        const pixman_box32_t reach = {c->x, c->y, c->x + c->width, c->y + c->height};
+        if (pixman_region32_contains_rectangle((pixman_region32_t *)region, &reach) == PIXMAN_REGION_OUT) continue;
+        pixman_region32_union_rect(&device, &device, flow->source.x, flow->source.y,
+            (unsigned)flow->source.width, (unsigned)flow->source.height);
+        break;
+    }
     if (pixman_region32_not_empty(&device)) {
         output_view_region(&device, &v, true);
         pixman_region32_intersect_rect(&device, &device, 0, 0, v.width, v.height);

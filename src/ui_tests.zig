@@ -67,6 +67,7 @@ test {
     _ = @import("world/overview_layout.zig");
     _ = @import("mini_map_geometry.zig");
     _ = @import("switcher/layout.zig");
+    _ = @import("switcher/cover_flow_layout.zig");
     _ = @import("calendar.zig");
     _ = @import("start_menu/applications.zig");
     _ = @import("start_menu/catalog_cache.zig");

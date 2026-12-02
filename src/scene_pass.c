@@ -401,6 +401,11 @@ void rediwm_scene_renderer_destroy(struct rediwm_scene_renderer *r) {
             glDeleteFramebuffers(1, &t->fbo);
             free(t);
         }
+        if (r->card_target) {
+            glDeleteTextures(1, &r->card_target->tex);
+            glDeleteFramebuffers(1, &r->card_target->fbo);
+            free(r->card_target);
+        }
         glDeleteTextures(1, &r->prefix_tex);
         glDeleteFramebuffers(1, &r->prefix_fbo);
         glDeleteTextures(1, &r->small_tex);

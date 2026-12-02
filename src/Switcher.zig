@@ -14,6 +14,7 @@ const Self = @This();
 const theme = @import("ui").theme;
 const circular = @import("switcher/circular.zig");
 const preview_binding = @import("switcher/preview.zig");
+const cover_flow = @import("switcher/cover_flow.zig");
 const card_w = 224;
 const card_h = 220;
 const stride = 244;
@@ -58,6 +59,7 @@ width: i32 = 0,
 scale: f32 = 1,
 style: @import("config").types.SwitcherStyle = .linear,
 circle: circular.State = .{},
+cover: cover_flow.State = .{},
 /// The card under the pointer, recomputed every tick from the last known
 /// cursor position so it tracks reflow (scroll offset, Tab) even when the
 /// mouse itself hasn't moved since.
@@ -106,6 +108,12 @@ pub fn step(self: *Self, server: *Server, reverse: bool, trigger: Trigger) void 
         if (self.active()) takePointer(server);
     }
     if (self.cards.items.len == 0) return;
+    if (self.cover.enabled) {
+        // The gesture opens on its first card and slides to the next.
+        cover_flow.step(self, reverse);
+        self.output.?.wlr_output.scheduleFrame();
+        return;
+    }
     if (self.circle.enabled) {
         circular.advance(self, reverse);
         circular.select(self, opening);
@@ -147,6 +155,13 @@ pub fn close(self: *Self, server: *Server) void {
     server.input.refreshPointer();
 }
 
+/// Left and Right while the switcher is held: the row's neighbour, for the
+/// linear and cover-flow styles.
+pub fn stepRow(self: *Self, server: *Server, reverse: bool) void {
+    if (!self.active() or self.circle.enabled or self.cards.items.len == 0) return;
+    self.step(server, reverse, self.trigger);
+}
+
 /// Circular style only: the key above Tab or Up/Down steps through the
 /// selected app's own windows while the switcher is held open.
 pub fn stepWindow(self: *Self, reverse: bool) void {
@@ -169,9 +184,19 @@ fn open(self: *Self, server: *Server) !void {
     self.last_cursor_y = server.input.cursor.y;
     self.style = server.config.compositor.switcher_style;
     self.circle.enabled = self.style == .circular and circular.layout.diameter(box.width, box.height) >= 360 and @import("chrome.zig").polygonsReady();
-    self.width = if (self.circle.enabled) circular.layout.diameter(box.width, box.height) else @min(1500, box.width - 32);
+    self.cover.enabled = self.style == .cover_flow and cover_flow.fits(box);
+    self.width = expectedWidth(self, box);
     self.scale = output.wlr_output.scale;
     self.tree = try server.overlay_tree.createSceneTree();
+    if (self.cover.enabled) {
+        try cover_flow.open(self, server, output);
+        if (self.cards.items.len == 0) {
+            self.cancel();
+            return;
+        }
+        _ = self.tick(output, @import("Taskbar.zig").nowMs());
+        return;
+    }
     if (self.circle.enabled) {
         try circular.open(self, server);
         if (self.cards.items.len == 0) self.cancel();
@@ -227,6 +252,12 @@ fn open(self: *Self, server: *Server) !void {
     self.hover_outline = try self.makeNode(&hover.base, card_w + 8, 164);
     self.hover_outline.?.node.setEnabled(false);
     _ = self.tick(output, @import("Taskbar.zig").nowMs());
+}
+
+fn expectedWidth(self: *const Self, box: wlr.Box) i32 {
+    if (self.cover.enabled) return box.width;
+    if (self.circle.enabled) return circular.layout.diameter(box.width, box.height);
+    return @min(1500, box.width - 32);
 }
 
 pub fn makeNode(self: *Self, buffer: *wlr.Buffer, w: i32, h: i32) !*sn.Buffer {
@@ -290,8 +321,9 @@ fn placeContent(card: *Card, x: i32, y: i32, viewport: i32) void {
 pub fn tick(self: *Self, output: *Output, now: i64) bool {
     if (!self.active() or self.output != output) return false;
     const box = output.usableBox();
-    const expected_width = if (self.circle.enabled) circular.layout.diameter(box.width, box.height) else @min(1500, box.width - 32);
-    if (output.server.locker != null or !output.isLogicallyEnabled() or output.idle_blanked or self.scale != output.wlr_output.scale or self.width != expected_width or box.height < height or self.style != output.server.config.compositor.switcher_style) {
+    const expected_width = expectedWidth(self, box);
+    const too_small = if (self.cover.enabled) !cover_flow.fits(box) or !std.meta.eql(box, self.cover.area) else box.height < height;
+    if (output.server.locker != null or !output.isLogicallyEnabled() or output.idle_blanked or self.scale != output.wlr_output.scale or self.width != expected_width or too_small or self.style != output.server.config.compositor.switcher_style) {
         self.close(output.server);
         return false;
     }
@@ -310,6 +342,7 @@ pub fn tick(self: *Self, output: *Output, now: i64) bool {
     // the layout under a stationary mouse still tracks the right card.
     // Suppressed while closing: nothing should light up as it collapses.
     self.hovered = if (self.circle.closing) null else self.hit(output, now, self.last_cursor_x, self.last_cursor_y);
+    if (self.cover.enabled) return cover_flow.tick(self, output, now);
     if (self.circle.enabled) return circular.tick(self, output, now);
     self.background.?.setOpacity(output.server.config.compositor.switcher_opacity);
     self.tree.?.node.setPosition(box.x + @divTrunc(box.width - self.width, 2), box.y + @divTrunc(box.height - height, 2));
@@ -449,6 +482,7 @@ pub fn press(self: *Self, server: *Server, x: f64, y: f64, button: u32) void {
 }
 
 fn hit(self: *Self, output: *Output, now: i64, x: f64, y: f64) ?usize {
+    if (self.cover.enabled) return cover_flow.hit(self, now, x, y);
     const box = output.usableBox();
     const lx = x - @as(f64, @floatFromInt(box.x + @divTrunc(box.width - self.width, 2)));
     if (self.circle.enabled) {
@@ -506,6 +540,7 @@ pub fn dismiss(self: *Self) void {
 }
 
 pub fn cancel(self: *Self) void {
+    cover_flow.deinit(self);
     if (self.tree) |tree| tree.node.destroy();
     self.circle.deinit();
     for (self.buffers.items) |buffer| buffer.unlock();

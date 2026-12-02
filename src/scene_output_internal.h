@@ -145,5 +145,11 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
 bool scene_output_render_frame(struct rediwm_output_renderer *, struct rediwm_scene_output *,
     struct wlr_render_pass *, const struct output_view *, pixman_region32_t *damage);
 struct wlr_box scene_output_panorama_bounds(struct wlr_box source, const struct output_view *);
+// A layout point in the output's device pixels, transform included (scene_output_panorama.c).
+void scene_output_point(const struct output_view *v, double x, double y, float point[2]);
+// The cover flow's cards, deepest first, at the place of the shade behind them
+// in the paint order (scene_output_cover_flow.c).
+bool scene_output_render_cards(struct rediwm_output_renderer *, struct rediwm_scene_output *,
+    struct wlr_render_pass *, const struct output_view *, pixman_region32_t *damage);
 
 #endif

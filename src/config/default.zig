@@ -213,7 +213,7 @@ pub const source =
     \\files_audio_player    = true # Files: play audio files in the built-in player, with a play button on each row
     \\files_folders_first   = true # Files: folders before files, unless changed for a folder in Files
     \\files_auto_folder_sizes = false # Files: calculate sizes for visible folders on local drives
-    \\switcher_style        = "linear" # linear or circular; circular stacks windows from the same app
+    \\switcher_style        = "linear" # linear, circular or cover_flow; circular stacks windows from the same app, cover_flow follows the taskbar in scrolling mode
     \\switcher_opacity      = 1.0   # 0.0-1.0, background only; previews stay opaque
     \\switcher_circle_bg    = false # circular style only: paint a disc behind it, using window chrome's opacity/darkness
     \\inactive_opacity      = 1.0   # 0.0-1.0, 1.0 = no change

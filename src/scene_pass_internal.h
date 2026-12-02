@@ -85,7 +85,15 @@ struct rediwm_scene_renderer {
     struct rediwm_linear_target *pane_targets[2];
     bool pane_linear[2];
     unsigned pane_current;
+    // Cover-flow cards are composed one after another into one texture, grown
+    // to the largest card so far, each from its origin.
+    struct rediwm_linear_target *card_target;
+    bool card_linear;
+    // What the last begin_pane or begin_card redirected into, and how much of it.
+    struct rediwm_linear_target *pane_source;
+    int pane_used_w, pane_used_h;
     GLint pane_corners, pane_weights, pane_accent, pane_size, pane_sharpen, pane_border_growth, pane_sample_rect;
+    GLint pane_clamp_rect, pane_uv_rect, pane_vanish, pane_card, pane_radius, pane_opacity;
     GLuint ribbon_vertices;
     GLint ribbon_fade;
     GLuint prefix_tex, prefix_fbo, small_tex, small_fbo;

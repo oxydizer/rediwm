@@ -125,6 +125,34 @@ fn stripOrderLessThan(order: StripOrder, a: *Toplevel, b: *Toplevel) bool {
     return a.id < b.id;
 }
 
+/// Whether the bar has a chip for `toplevel` (when it shows windows at all).
+pub fn lists(bar: *const Taskbar, toplevel: *Toplevel) bool {
+    return @import("../workspaces.zig").visible(toplevel) and
+        !(bar.server.world.workspaces.active and toplevel.currentOutput() != Output.fromWlr(bar.wlr_output)) and
+        !toplevel.tab_hidden and !(toplevel.live_rules.skip_taskbar orelse false);
+}
+
+/// Puts windows in chip order, left to right: a scrolling workspace's strip
+/// order, else the order the user dragged chips into. Whatever else lists
+/// windows by the taskbar (the cover-flow switcher in scrolling mode) sorts
+/// with this too, so the two always agree. `by_chip_order` is false while the
+/// saved order could not take every window.
+pub fn sortWindows(bar: *const Taskbar, items: []*Toplevel, by_chip_order: bool) void {
+    std.mem.sort(*Toplevel, items, {}, taskbarOrderLessThan);
+    const strip = if (Output.fromWlr(bar.wlr_output)) |out|
+        if (@import("../scroll_tiling.zig").scrolling(bar.server, out.workspace_id))
+            &bar.server.world.workspaces.tiler.strips[out.workspace_id - 1]
+        else
+            null
+    else
+        null;
+    if (strip) |s| {
+        std.mem.sort(*Toplevel, items, StripOrder{ .strip = s, .chips = bar.chip_order.items }, stripOrderLessThan);
+    } else if (by_chip_order) {
+        std.mem.sort(*Toplevel, items, bar.chip_order.items, chipOrderLessThan);
+    }
+}
+
 fn discardChip(bar: *Taskbar, chip: *ChipState) void {
     if (bar.hover_target == .chip and bar.hover_target.chip == chip.toplevel) bar.hover_target = .none;
     if (chip.buffer_node) |node| node.node.destroy();
@@ -164,7 +192,7 @@ fn reconcileAlloc(bar: *Taskbar, now_ms: i64, allocator: std.mem.Allocator) bool
     defer visible.deinit(allocator);
     var it = bar.server.world.toplevels.iterator(.forward);
     while (it.next()) |toplevel| {
-        if (!bar.itemShown(.windows) or !@import("../workspaces.zig").visible(toplevel) or (bar.server.world.workspaces.active and toplevel.currentOutput() != Output.fromWlr(bar.wlr_output)) or toplevel.tab_hidden or (toplevel.live_rules.skip_taskbar orelse false)) continue;
+        if (!bar.itemShown(.windows) or !lists(bar, toplevel)) continue;
         visible.append(allocator, toplevel) catch return discardClosedChips(bar);
     }
 
@@ -207,18 +235,7 @@ fn reconcileAlloc(bar: *Taskbar, now_ms: i64, allocator: std.mem.Allocator) bool
             }
         }
     }
-    const strip = if (Output.fromWlr(bar.wlr_output)) |out|
-        if (@import("../scroll_tiling.zig").scrolling(bar.server, out.workspace_id))
-            &bar.server.world.workspaces.tiler.strips[out.workspace_id - 1]
-        else
-            null
-    else
-        null;
-    if (strip) |s| {
-        std.mem.sort(*Toplevel, visible.items, StripOrder{ .strip = s, .chips = bar.chip_order.items }, stripOrderLessThan);
-    } else if (custom_order_ready) {
-        std.mem.sort(*Toplevel, visible.items, bar.chip_order.items, chipOrderLessThan);
-    }
+    sortWindows(bar, visible.items, custom_order_ready);
 
     const layout = bar.calculateLayout(visible.items.len);
     if (!std.meta.eql(layout, bar.item_layout)) {
