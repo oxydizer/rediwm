@@ -523,6 +523,7 @@ test "search worker rejects a symlink in an ancestor path component" {
     var lease = try service.begin(id);
     defer lease.release();
 
+    try lease.setRootPath(search_path);
     var task = try Task.initPath(allocator, lease, search_path, 1);
     var result = runTask(task);
     task = undefined;
