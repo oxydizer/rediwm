@@ -827,3 +827,32 @@ test "scheduler enforces search depth and path length" {
         scheduler.enqueueChildren(lease, "/root", 0, &batch),
     );
 }
+
+
+test "scheduler joins child paths correctly beneath filesystem root" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var scheduler = Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+
+    var batch: discovery.SearchBatch = .{
+        .allocator = std.testing.allocator,
+        .complete = true,
+    };
+    defer batch.deinit();
+    try batch.entries.append(std.testing.allocator, .{
+        .name = try std.testing.allocator.dupe(u8, "nested"),
+        .kind = .directory,
+    });
+
+    _ = try scheduler.enqueueChildren(lease, "/", 0, &batch);
+    var child = scheduler.takeNext().?;
+    defer child.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("/nested", child.path);
+}
