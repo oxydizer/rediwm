@@ -543,3 +543,22 @@ test "selected archive members extract with relative paths and reject invalid se
         );
     }
 }
+
+test "archive reader rejects oversized passphrases before opening the archive" {
+    const passphrase = try std.testing.allocator.alloc(u8, 4097);
+    defer std.testing.allocator.free(passphrase);
+    @memset(passphrase, 'x');
+    var cancel: archive.Cancel = .init(false);
+
+    try std.testing.expectError(
+        error.InvalidPassphrase,
+        archive.extractWithPassphrase(
+            std.testing.allocator,
+            "/tmp/archive-that-does-not-exist.zip",
+            "/tmp",
+            null,
+            passphrase,
+            &cancel,
+        ),
+    );
+}
