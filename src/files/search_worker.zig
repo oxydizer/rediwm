@@ -8,6 +8,7 @@ const discovery = @import("io_discovery.zig");
 const sessions = @import("search_sessions.zig");
 const workers = @import("io_workers.zig");
 const Allocator = std.mem.Allocator;
+const c = @import("c.zig").api;
 
 pub const batch_size: usize = 128;
 
@@ -159,6 +160,19 @@ pub const Pool = struct {
     }
 };
 
+fn relativeToRoot(root: []const u8, path: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, root, path)) return "";
+
+    if (std.mem.eql(u8, root, "/")) {
+        if (!std.mem.startsWith(u8, path, "/")) return null;
+        return path[1..];
+    }
+
+    if (!std.mem.startsWith(u8, path, root)) return null;
+    if (path.len <= root.len or path[root.len] != '/') return null;
+    return path[root.len + 1 ..];
+}
+
 fn runTask(input: Task) Result {
     var task = input;
     const allocator = std.heap.c_allocator;
@@ -200,23 +214,61 @@ fn runTask(input: Task) Result {
             result.complete = true;
             return result;
         };
-        // Resolve every component from the filesystem root with O_NOFOLLOW.
-        // The scheduler currently carries absolute paths, so trimming the
-        // leading slash gives openRelative() a root-relative component list.
-        // This deliberately rejects symlinks in ancestors as well as in the
-        // searched tree; no path component can redirect traversal elsewhere.
-        if (path.len == 0 or path[0] != '/') {
-            allocator.destroy(cursor);
-            result.failed = true;
-            result.complete = true;
-            return result;
-        }
-        cursor.* = discovery.Cursor.openRelative("/", path[1..]) catch {
+        const root_path = result.lease.rootPath() orelse {
             allocator.destroy(cursor);
             result.failed = true;
             result.complete = true;
             return result;
         };
+        const relative_path = relativeToRoot(root_path, path) orelse {
+            allocator.destroy(cursor);
+            result.failed = true;
+            result.complete = true;
+            return result;
+        };
+
+        // Open the selected root without following symlinks in any ancestor
+        // component. The first worker pins its device/inode identity in the
+        // generation lease; every later directory task must reopen that same
+        // root before resolving its relative path beneath the root FD.
+        var root_cursor = discovery.Cursor.openRelative(
+            "/",
+            root_path[1..],
+        ) catch {
+            allocator.destroy(cursor);
+            result.failed = true;
+            result.complete = true;
+            return result;
+        };
+        var root_stat: c.struct_stat = undefined;
+        if (c.fstat(root_cursor.fd, &root_stat) != 0 or
+            !result.lease.setOrCheckRootIdentity(
+                @intCast(root_stat.st_dev),
+                @intCast(root_stat.st_ino),
+            ))
+        {
+            root_cursor.deinit();
+            allocator.destroy(cursor);
+            result.failed = true;
+            result.complete = true;
+            return result;
+        }
+
+        if (relative_path.len == 0) {
+            cursor.* = root_cursor;
+        } else {
+            cursor.* = discovery.Cursor.openRelativeAt(
+                root_cursor.fd,
+                relative_path,
+            ) catch {
+                root_cursor.deinit();
+                allocator.destroy(cursor);
+                result.failed = true;
+                result.complete = true;
+                return result;
+            };
+            root_cursor.deinit();
+        }
         result.cursor = cursor;
     }
 
@@ -309,6 +361,7 @@ test "search worker returns a bounded directory batch and continuation" {
     var lease = try service.begin(id);
     defer lease.release();
 
+    try lease.setRootPath(root);
     var task = try Task.initPath(allocator, lease, root, 7);
     var result = runTask(task);
     task = undefined;
