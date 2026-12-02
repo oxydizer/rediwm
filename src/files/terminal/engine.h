@@ -48,6 +48,27 @@ void ft_sync_enable(FT *t);
 int64_t ft_sync_deadline(const FT *t);
 void ft_sync_expire(FT *t, int64_t now_ms);
 void ft_sync_presented(FT *t);
+/* The kitty keyboard protocol, opt-in per session: once enabled, programs can
+ * query and push flags (CSI ? u, > u, < u, = u). */
+enum { FT_KEY_SHIFT=1, FT_KEY_ALT=2, FT_KEY_CTRL=4, FT_KEY_SUPER=8, FT_KEY_HYPER=16, FT_KEY_META=32,
+       FT_KEY_CAPS_LOCK=64, FT_KEY_NUM_LOCK=128 };
+enum { FT_KEY_PRESS=1, FT_KEY_REPEAT=2, FT_KEY_RELEASE=3 };
+typedef struct {
+    uint32_t sym;         /* the keysym typed (Ctrl may have mapped it to Latin) */
+    uint32_t base;        /* the key's unshifted keysym in the active layout */
+    uint32_t shifted;     /* the key's keysym with Shift in the active layout */
+    uint32_t base_layout; /* the key's keysym in the US layout, 0 when unknown */
+    const char *text;     /* what a press or repeat types (UTF-8), may be empty */
+    size_t len;
+    int mods;             /* FT_KEY_* held when the key changed */
+    int kind;             /* FT_KEY_PRESS, FT_KEY_REPEAT or FT_KEY_RELEASE */
+} FT_KeyEvent;
+void ft_keyboard_protocol_enable(FT *t);
+/* The flags the program set on the current screen; 0 is the legacy encoding. */
+int ft_keyboard_flags(const FT *t);
+/* Sends `ev` under the current flags. False when the key keeps its legacy
+ * form: then the caller sends a press or repeat with ft_key. */
+bool ft_key_event(FT *t, const FT_KeyEvent *ev);
 /* View rows changed since the last call (cells, colours, cursor): sets
  * rows[row] to 1 for each of the first `count` rows, 0 for the rest. Returns
  * true when the whole view must be repainted instead (scrolling through

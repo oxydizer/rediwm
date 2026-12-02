@@ -244,3 +244,80 @@ def check_links_and_scrollbar(ipc, work, launch, windows, title, env):
     finally:
         if app.poll() is None:
             stop_process(app)
+
+
+HINT_PROBE = r"""
+import os
+from pathlib import Path
+import tty
+
+tty.setraw(0)
+os.write(1, b"\x1b[?25lhttps://example.test/top and (https://example.test/paren)\r\n")
+os.write(1, b"\x1b]8;;https://example.test/osc\x1b\\click here\x1b]8;;\x1b\\ and http-ish text\r\n")
+os.write(1, b"nothttps://example.test/glued\r\n\x1b]2;hint probe ready\x07")
+data = b""
+while not data.endswith(b" "):
+    data += os.read(0, 64)
+Path("hint-keys.bin").write_bytes(data)
+"""
+
+
+def check_link_hints(ipc, work, launch, windows, title, chord, env):
+    """Ctrl+Shift+O labels the links on screen, newest first; a label opens
+    its link, Shift copies it, and nothing typed in the mode reaches the PTY."""
+    opener = work / "xdg-open"
+    opener.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> hinted-links.txt\n")
+    opener.chmod(0o700)
+    app = launch("-e", sys.executable, "-c", HINT_PROBE,
+                 extra_env={"PATH": str(work) + os.pathsep + os.environ.get("PATH", os.defpath)})
+    ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+    title("hint probe ready")
+    wid = windows()[0]["id"]
+    ipc.focus_window(wid)
+    ipc.wait_for("window_geometry_settled", window_id=wid)
+    box = ipc.get_window_debug(wid)["client_box"]
+    out = ipc.get_outputs()[0]
+    O, A, S, D, X = 24, 30, 31, 32, 45
+    log = work / "hinted-links.txt"
+
+    def pixel():  # The first cell of the top row, where its link's label goes.
+        return ipc.sample_pixels(round((box["x"] + 9 - out["x"]) * out["scale"]),
+                                 round((box["y"] + 13 - out["y"]) * out["scale"]))["pixels"][0] & 0xffffff
+
+    def opened(*expected):
+        wait_for(lambda: (log.read_text().splitlines() if log.exists() else []) == list(expected),
+                 lambda: f"expected {expected!r}, opened {log.read_text() if log.exists() else ''!r}")
+
+    ipc.wait_for_frame()
+    plain = pixel()
+    # Bottom up: the OSC 8 link is a, then the row above left to right; the
+    # glued URL and http-ish are not links.
+    chord(CTRL, SHIFT, O)
+    wait_for(lambda: pixel() != plain, "no label appeared over the top link")
+    ipc.key_down_up(S)
+    opened("https://example.test/top")
+    wait_for(lambda: pixel() == plain, "the labels stayed after a link opened")
+    chord(CTRL, SHIFT, O)
+    ipc.key_down_up(A)
+    opened("https://example.test/top", "https://example.test/osc")
+    if shutil.which("wl-paste"):
+        chord(CTRL, SHIFT, O)
+        chord(SHIFT, D)
+
+        def clipboard():
+            return subprocess.run(["wl-paste", "--no-newline"], env=env, capture_output=True, timeout=3).stdout
+
+        wait_for(lambda: clipboard() == b"https://example.test/paren", "Shift and a label did not copy its link")
+        opened("https://example.test/top", "https://example.test/osc")
+    # A letter no label has is ignored, Escape leaves, then keys reach the program.
+    chord(CTRL, SHIFT, O)
+    ipc.key_down_up(X)
+    ipc.key_down_up(ESCAPE)
+    ipc.key_down_up(A)
+    ipc.key_down_up(SPACE)
+    keys = work / "hint-keys.bin"
+    got = wait_for(lambda: keys.exists() and keys.read_bytes(), "keys after the hints did not reach the probe")
+    assert got == b"a ", got
+    ipc.wait_for("window_closed", window_id=wid)
+    assert app.wait(timeout=5) == 0
+    print("PASS: Ctrl+Shift+O labels links, opens or copies the typed one and keeps its keys from the program")

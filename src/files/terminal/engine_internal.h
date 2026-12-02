@@ -8,6 +8,8 @@
 
 enum { HISTORY_LINES=4096, HISTORY_BYTES=8*1024*1024, OUTPUT_BYTES=1024*1024, GRID_MAX=512 };
 enum { LINK_SLOTS=4096 };
+/* Kitty keyboard flags per screen: a base entry and up to 15 pushed ones. */
+enum { KEY_STACK=16 };
 /* A percent-encoded Linux path, host name, file scheme and terminator. */
 enum { DIRECTORY_URI_BYTES=3*4096+256+8 };
 struct ft_history {
@@ -54,6 +56,9 @@ struct ft_terminal {
     char osc133_head[2];
     size_t osc133_len;
     bool prompt_pending, prompts_seen;
+    /* Kitty keyboard protocol: opted in, and each screen's flag stack. */
+    bool key_protocol;
+    uint8_t key_flags[2][KEY_STACK], key_depth[2];
     FT_Progress progress;
     char progress_input[32];
     size_t progress_len;
@@ -115,6 +120,7 @@ static inline VTermColor indexed_color(const FT *t, unsigned index) {
 }
 
 extern const VTermStateFallbacks ft_sequence_fallbacks;
+int ft_keyboard_csi(FT *t, char leader, const long args[], int argcount);
 void ft_mark_rows(FT *t, int start, int end);
 void ft_reply(FT *t, const char *bytes, size_t len);
 int ft_graphics_apc(FT *t, VTermStringFragment fragment);

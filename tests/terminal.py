@@ -27,8 +27,9 @@ from terminal_graphics import check_image_placement
 from terminal_ime import check_ime
 from terminal_osc52 import check_osc52
 from terminal_prompts import check_prompt_jumps
+from terminal_kitty_keys import check_kitty_keys
 from terminal_shell_integration import check_rediterm_shells
-from terminal_selection import check_links_and_scrollbar, check_primary_selection
+from terminal_selection import check_link_hints, check_links_and_scrollbar, check_primary_selection
 from xwayland_support import wait_for
 
 CTRL, SHIFT, ENTER, KEY_C, KEY_V, SPACE = 29, 42, 28, 46, 47, 57
@@ -779,10 +780,13 @@ def main():
                 check_osc52(ipc, work, launch, windows, title, chord, run, app_env)
                 for activation in ("shortcut", "mouse", "keyboard", "context"):
                     check_scrollback_search(ipc, tmp, work, launch, windows, title, chord, activation)
+                # These two precede the virtual-keyboard check: IPC keys miss windows opened after it.
+                check_kitty_keys(ipc, work, launch, windows, title, chord)
+                check_link_hints(ipc, work, launch, windows, title, chord, app_env)
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
                 check_links_and_scrollbar(ipc, work, launch, windows, title, app_env)
                 check_ime(ipc, tmp, work, launch, windows, app_env)
-                print("RediTerm: desktop integration, tabs, current directory, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, prompt jumps, shell integration, scrollback search, key encoding and input methods passed")
+                print("RediTerm: desktop integration, tabs, current directory, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, prompt jumps, shell integration, scrollback search, key encoding, kitty keys, link hints and input methods passed")
         finally:
             for app in apps:
                 if app.poll() is None:

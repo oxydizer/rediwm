@@ -1,6 +1,7 @@
 /* Sequences libvterm leaves to the embedder: colour queries, progress,
- * working directory, hyperlinks, clipboard, prompt marks, graphics and
- * window-size reports (engine.c installs `ft_sequence_fallbacks`). */
+ * working directory, hyperlinks, clipboard, prompt marks, graphics,
+ * keyboard-protocol flags (engine_keys.c) and window-size reports
+ * (engine.c installs `ft_sequence_fallbacks`). */
 #define _GNU_SOURCE
 #include "engine_internal.h"
 #include <stdio.h>
@@ -123,8 +124,10 @@ static int apc_fallback(VTermStringFragment fragment, void *user) {
     return ft_graphics_apc(user, fragment);
 }
 static int csi_fallback(const char *leader, const long args[], int argcount, const char *intermed, char command, void *user) {
-    if (command!='t' || leader || (intermed && *intermed) || argcount<1) return 0;
     FT *t=user;
+    if (command=='u' && leader && leader[0] && !leader[1] && !(intermed && *intermed))
+        return ft_keyboard_csi(t,leader[0],args,argcount);
+    if (command!='t' || leader || (intermed && *intermed) || argcount<1) return 0;
     if (!t->cell_px_w || !t->cell_px_h) return 0;
     long op=CSI_ARG(args[0]);
     char buf[64];

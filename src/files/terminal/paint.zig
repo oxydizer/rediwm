@@ -8,6 +8,7 @@ const shell = ui.cairo;
 const c = @import("c_gfx");
 const model = @import("model.zig");
 const search = @import("search.zig");
+const glyphs = @import("glyphs.zig");
 const tc = model.c;
 const gpa = @import("memory").gpa;
 
@@ -257,7 +258,10 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             const placeholder = pictured != null and cell.chars[0] == 0x10eeee;
             if (!placeholder and cell.attrs & tc.FT_CONCEAL == 0) {
                 shell.setSource(cr, rgb(fg));
-                if (!blank) {
+                const shape = cell.width == 1 and cell.chars[1] == 0 and glyphs.handles(cell.chars[0]);
+                if (shape) {
+                    _ = glyphs.draw(cr, cell.chars[0], x, top, right, bottom, rgb(fg));
+                } else if (!blank) {
                     c.cairo_save(cr);
                     shell.pixelRect(cr, x, top, right, bottom);
                     c.cairo_clip(cr);
@@ -542,6 +546,7 @@ fn paintBlockGlyphs(cr: *c.cairo_t, session: *tc.FT, view: View, position: Curso
             if (!tc.ft_cell(session, row, col, &cell) or cell.width == 0 or cell.chars[0] == 0 or cell.attrs & tc.FT_CONCEAL != 0) continue;
             var text: [24]u8 = undefined;
             const pen = view.x + @as(f64, @floatFromInt(col)) * cw;
+            if (cell.width == 1 and cell.chars[1] == 0 and glyphs.draw(cr, cell.chars[0], pen, top, pen + cw, top + ch, background())) continue;
             shell.drawStyledText(cr, cellBytes(cell, &text), pen, top + view.metrics.ascent, view.metrics.fontSize(), if (cell.attrs & tc.FT_BOLD != 0) .mono_bold else .mono, cell.attrs & tc.FT_ITALIC != 0);
         }
         c.cairo_restore(cr);

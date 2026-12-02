@@ -66,6 +66,7 @@ pub const Tab = struct {
         };
         self.session = session;
         tc.ft_sync_enable(session);
+        tc.ft_keyboard_protocol_enable(session);
         if (app.osc52_copy) tc.ft_set_osc52(session, @import("osc52.zig").receive, app);
         tc.ft_set_osc133(session, command_notice.receive, app);
         app.metrics.reportCellPixels(session, app.density);

@@ -25,6 +25,7 @@ const usage =
     \\Ctrl+Shift+Up / Down: previous / next shell prompt in the history
     \\Ctrl+= / Ctrl+- / Ctrl+0: larger / smaller / UI text size (keypad + - 0 too)
     \\Ctrl+Shift+F: search the scrollback (Enter next, Shift+Enter previous)
+    \\Ctrl+Shift+O: label the links on screen; type a label to open it, with Shift to copy it
     \\Ctrl+click: open a web link
     \\Shell integration (fish built in; Bash and zsh loaded unless REDITERM_SHELL_INTEGRATION=0):
     \\  prompt jumps, new tabs in the shell's directory, and a notice when a command

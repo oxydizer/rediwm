@@ -47,6 +47,7 @@
 //!   and publishTitlebarTabs(*App, *ui.client_tabs) for a client-owned tab strip;
 //!   composition(*App) ?Composition, commitComposition(*App, []const u8) and
 //!   setPreedit(*App, Preedit) for input methods (window_text_input.zig).
+//!   keyEvent(*App, KeyEvent): each press, repeat and release, before handleKey.
 //! getTitle is read every loop iteration and the title resent when it changes.
 //! Set `dirty` to get a frame; set `closed` to quit.
 const std = @import("std");
@@ -70,6 +71,7 @@ pub const clipboard_limit = clipboard.limit;
 const text_input = @import("window_text_input.zig");
 pub const Composition = text_input.Composition;
 pub const Preedit = text_input.Preedit;
+pub const KeyEvent = @import("window_keyboard.zig").KeyEvent;
 /// Descriptors an App may add through `pollFds`.
 pub const app_poll_slots = 8;
 const a = std.heap.c_allocator;

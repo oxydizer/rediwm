@@ -241,6 +241,7 @@ pub fn onKey(self: *App, sym: u32, text: []const u8) void {
     const action = @import("input.zig").shortcutOf(self, sym);
     if (action) |a| switch (a) {
         .find => return step(self, false),
+        .hints => return @import("hints.zig").open(self),
         .new_tab => return self.newTab(),
         .close_tab => {
             const tab = self.inputTab() orelse return;

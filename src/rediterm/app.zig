@@ -9,6 +9,8 @@ const controls = @import("controls.zig");
 const font_preference = @import("font_preference.zig");
 const menus = @import("menus.zig");
 const close_prompt = @import("close_prompt.zig");
+const kitty_keys = @import("kitty_keys.zig");
+const hints = @import("hints.zig");
 const osc52 = @import("osc52.zig");
 const model = @import("../files/terminal/model.zig");
 const links = @import("../files/terminal/links.zig");
@@ -83,6 +85,10 @@ pub const App = struct {
     font_path: ?[]const u8 = null,
     /// Scrollback search (Ctrl+Shift+F). The query is kept while the bar is closed.
     find_open: bool = false,
+    /// The kitty keyboard protocol's key state (`kitty_keys.zig`).
+    kitty: kitty_keys.State = .{},
+    /// Keyboard link hints (Ctrl+Shift+O, `hints.zig`).
+    hints: hints.State = .{},
     find_query: Editor = .{},
     find_span: ?search.Span = null,
     find_index: u32 = 0,
@@ -154,6 +160,8 @@ pub const App = struct {
         self.find_query.deinit(gpa);
         self.find_scratch.deinit(gpa);
         self.children.deinit(gpa);
+        self.kitty.deinit();
+        self.hints.deinit();
     }
 
     pub const requestClose = sessions.requestClose;
@@ -338,6 +346,7 @@ pub const App = struct {
 
     pub const translateKeysym = @import("input.zig").translateKeysym;
     pub const handleKey = @import("input.zig").handleKey;
+    pub const keyEvent = kitty_keys.keyEvent;
     pub const keyRepeats = @import("input.zig").keyRepeats;
     pub const handleMotion = @import("input.zig").handleMotion;
     pub const handleButton = @import("input.zig").handleButton;
@@ -521,7 +530,10 @@ pub const App = struct {
     /// new grid size is in it.
     pub fn frameDamage(self: *App) Region {
         self.layout();
+        hints.check(self);
         var region = self.damage;
+        // Labels sit over any rows; while they show every frame is whole.
+        if (self.hints.active) region = .whole;
         self.damage = .{};
         if (self.find_open) {
             const before_span = self.find_span;
@@ -651,6 +663,7 @@ pub const App = struct {
             if (self.scrollbarGeometry(session)) |bar|
                 shell.drawScrollbar(cr, scrollbar.look(bar, self.scrollbar_appearance, ui.theme.global.scrollbar_width, ui.theme.shellPalette()));
         };
+        hints.paint(self, cr);
         self.renderFind(cr);
         if (self.message()) |text| {
             shell.setSource(cr, ui.theme.global.window_fg);

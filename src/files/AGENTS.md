@@ -163,6 +163,21 @@ RediTerm's tab keys (Alt+1–9, Ctrl+(Shift+)Tab, Ctrl+(Shift+)Page Up/Down)
 belong to the tabs only with two or more; a single tab passes them to its
 program, and Ctrl+Tab is reserved from the compositor's window switcher
 (`client_tabs.reserveCycleShortcut`) only then.
+RediTerm speaks the kitty keyboard protocol (`engine_keys.c`); Files does
+not (`ft_keyboard_protocol_enable` is per session, and without it `CSI ? u`
+goes unanswered, so programs keep the legacy keys). Each screen has its own
+flag stack; `state.patch` hands `CSI < u` and `CSI = u` to the CSI fallback
+and clears the stacks on RIS. The app kit's optional `App.keyEvent` hook
+gives keycodes, releases and repeats; `rediterm/kitty_keys.zig` builds the
+event from XKB (unshifted and Shift levels, the US layout's key for
+alternate keys) and sends a release only for a press that reached that tab.
+Expected bytes in `keys_tests.zig` are kitty 0.51's own encoder output
+(`kitty +runpy` on `kitty.fast_data_types.encode_key_for_tty`). On purpose
+unlike kitty: an Escape release under event types alone is `CSI 27;1:3u`,
+not a bare ESC, and legacy Ctrl+digit presses keep libvterm's form.
+Ctrl+Shift+O (`rediterm/hints.zig`) labels the links on screen
+(`links.startingAt`), newest first; a label opens its link as Ctrl+click
+does, with Shift copies it.
 
 * Poll slots 19–21 are PTY, integration socket and pidfd. Parsing/writes have a
   64 KiB budget per loop; POLLOUT is enabled only with queued work. Hidden
@@ -190,6 +205,12 @@ program, and Ctrl+Tab is reserved from the compositor's window switcher
   (`ClipRects`) and snaps cell fills and clips to device pixels
   (`pixelRect`), which keeps the clip a pixel region (a fractional one is a
   slow mask). The test encoder drain exists only with FT_TEST.
+* Box drawing, block elements, shades, braille and Powerline separators
+  (U+2500–259F, U+2800–28FF, U+E0B0–E0BF) are shapes from `glyphs.zig`, not
+  font glyphs, in both terminals and under the block cursor. They work on
+  the cell's snapped device edges; line thickness comes from the unrounded
+  cell width, which every cell shares, so lines join without jogs at
+  fractional scales (`glyphs_tests.zig`).
 * Underlines: libvterm keeps single, double and curly styles. `pen.patch`
   adds dotted and dashed (SGR 4:4 and 4:5) and underline colour (58/59),
   stored in `FT.underline` and saved by DECSC. Putglyph copies these into

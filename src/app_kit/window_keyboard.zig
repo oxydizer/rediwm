@@ -7,8 +7,27 @@ const wl = @import("wayland").client.wl;
 const c = @import("c_gfx");
 const key_repeat = ui.key_repeat;
 
+/// What the optional `App.keyEvent` receives for each press, repeat and
+/// release, before `handleKey` sees a press or repeat: what a terminal needs
+/// to report keys by their keycode (the kitty keyboard protocol). `state` is
+/// the XKB state from before the key, since Wayland sends modifiers after it.
+pub const KeyEvent = struct {
+    kind: Kind,
+    /// The XKB keycode (evdev + 8).
+    keycode: u32,
+    state: *c.xkb_state,
+
+    pub const Kind = enum { press, repeat, release };
+};
+
 pub fn Keyboard(comptime Client: type) type {
     return struct {
+        fn notifyKey(self: *Client, key: u32, kind: KeyEvent.Kind) void {
+            if (!@hasDecl(@TypeOf(self.app.*), "keyEvent")) return;
+            const state = self.xkb_state orelse return;
+            self.app.keyEvent(.{ .kind = kind, .keycode = key + 8, .state = state });
+        }
+
         fn keysym(self: *Client, state: *c.xkb_state, keycode: u32) u32 {
             const sym = c.xkb_state_key_get_one_sym(state, keycode);
             if (@hasDecl(@TypeOf(self.app.*), "translateKeysym"))
@@ -47,6 +66,7 @@ pub fn Keyboard(comptime Client: type) type {
         pub fn repeatDue(self: *Client) void {
             const key = self.key_repeat.due(key_repeat.nowMs()) orelse return;
             if (!self.appRepeats(key)) return self.key_repeat.stop();
+            notifyKey(self, key, .repeat);
             self.deliverKey(key);
         }
 
@@ -105,12 +125,16 @@ pub fn Keyboard(comptime Client: type) type {
                     self.input_serial = ev.serial;
                     if (ev.state == .pressed) {
                         const state = self.xkb_state orelse return;
+                        notifyKey(self, ev.key, .press);
                         self.deliverKey(ev.key);
                         // Asked after the key, of the state it left: the repeats
                         // go wherever this press put focus.
                         const keymap_repeats = c.xkb_keymap_key_repeats(c.xkb_state_get_keymap(state), ev.key + 8) != 0;
                         self.key_repeat.press(ev.key, keymap_repeats, self.appRepeats(ev.key), key_repeat.nowMs());
-                    } else self.key_repeat.release(ev.key);
+                    } else {
+                        notifyKey(self, ev.key, .release);
+                        self.key_repeat.release(ev.key);
+                    }
                 },
                 .repeat_info => |ev| self.key_repeat.setInfo(ev.rate, ev.delay),
             }

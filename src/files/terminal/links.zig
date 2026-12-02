@@ -43,6 +43,27 @@ pub fn at(session: *tc.FT, point: Point, buffer: *[buffer_size]u8) ?[]const u8 {
     return null;
 }
 
+/// The link whose first cell is `point`, to list every link on screen. A
+/// plain URL starts with `http` after a cell that may precede one, so most
+/// cells are rejected without reading the run around them.
+pub fn startingAt(session: *tc.FT, point: Point, buffer: *[buffer_size]u8) ?[]const u8 {
+    if (tc.ft_link_at(session, point.line, point.col)) |raw| {
+        const uri = webUri(std.mem.span(raw)) orelse return null;
+        const before = previous(session, point) orelse return uri;
+        const earlier = tc.ft_link_at(session, before.line, before.col) orelse return uri;
+        return if (std.mem.eql(u8, std.mem.span(earlier), std.mem.span(raw))) null else uri;
+    }
+    var p = point;
+    for ("http") |expected| {
+        if (byteAt(session, p) != expected) return null;
+        p = next(session, p) orelse return null;
+    }
+    if (previous(session, point)) |before| if (byteAt(session, before)) |ch|
+        if (std.mem.indexOfScalar(u8, "([{,;=", ch) == null) return null;
+    const uri = at(session, point, buffer) orelse return null;
+    return if (uri.ptr == buffer[buffer.len / 2 ..].ptr) uri else null;
+}
+
 fn trimEnd(input: []const u8) []const u8 {
     var uri = input;
     while (uri.len > 0) {

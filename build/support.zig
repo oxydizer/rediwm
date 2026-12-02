@@ -142,6 +142,7 @@ pub fn addFilesTerminal(b: *std.Build, module: *std.Build.Module, for_tests: boo
     const flags: []const []const u8 = if (for_tests) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DFT_TEST" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" };
     module.addCSourceFile(.{ .file = b.path("src/files/terminal/engine.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/files/terminal/engine_sequences.c"), .flags = flags });
+    module.addCSourceFile(.{ .file = b.path("src/files/terminal/engine_keys.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/files/terminal/sync_output.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/files/terminal/links.c"), .flags = flags });
     module.addCSourceFile(.{ .file = b.path("src/files/terminal/graphics.c"), .flags = flags });

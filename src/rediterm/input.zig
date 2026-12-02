@@ -3,6 +3,7 @@
 const controls = @import("controls.zig");
 const menus = @import("menus.zig");
 const find = @import("find.zig");
+const hints = @import("hints.zig");
 const sessions = @import("sessions.zig");
 const c = @import("c_gfx");
 const App = @import("app.zig").App;
@@ -43,7 +44,7 @@ fn isModifier(sym: u32) bool {
     };
 }
 
-pub const Shortcut = enum { copy, paste, page_up, page_down, previous_prompt, next_prompt, new_tab, close_tab, zoom_in, zoom_out, zoom_reset, find };
+pub const Shortcut = enum { copy, paste, page_up, page_down, previous_prompt, next_prompt, new_tab, close_tab, zoom_in, zoom_out, zoom_reset, find, hints };
 
 const TabShortcut = union(enum) {
     cycle: bool,
@@ -79,6 +80,7 @@ pub fn shortcutOf(self: *const App, sym: u32) ?Shortcut {
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_t or sym == c.XKB_KEY_T)) return .new_tab;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_w or sym == c.XKB_KEY_W)) return .close_tab;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_f or sym == c.XKB_KEY_F)) return .find;
+    if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_o or sym == c.XKB_KEY_O)) return .hints;
     if (self.ctrl and self.shift and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C)) return .copy;
     if (self.ctrl and self.shift and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) return .paste;
     if (self.shift and !self.ctrl and sym == c.XKB_KEY_Insert) return .paste;
@@ -145,10 +147,12 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
         }
         return;
     }
+    if (self.hints.active) return hints.onKey(self, sym, text);
     if (self.find_open) return find.onKey(self, sym, text);
     var action = shortcutOf(self, sym);
     if (action == .new_tab) return self.newTab();
     if (action == .find) return find.open(self);
+    if (action == .hints) return hints.open(self);
     const tab = self.inputTab() orelse return;
     if (action == .close_tab) return self.closeTab(tab.id);
     const session = tab.session orelse return;
@@ -168,23 +172,23 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
             tc.ft_scroll(session, if (a == .page_up) page else -page);
             self.dirty = true;
         },
-        .previous_prompt, .next_prompt, .new_tab, .close_tab, .zoom_in, .zoom_out, .zoom_reset, .find => unreachable,
+        .previous_prompt, .next_prompt, .new_tab, .close_tab, .zoom_in, .zoom_out, .zoom_reset, .find, .hints => unreachable,
     } else if (running) {
         if (tab.selection != null) self.dirty = true;
         tab.selection = null;
         self.selection_drag.cancel();
-        tc.ft_key(session, sym, text.ptr, text.len, modifiers(self));
+        @import("kitty_keys.zig").send(self, tab.id, session, sym, text, modifiers(self));
     }
 }
 
 pub fn keyRepeats(self: *App, sym: u32, text: []const u8) bool {
-    if (isModifier(sym) or self.closing or self.close_dialog.target != null) return false;
+    if (isModifier(sym) or self.closing or self.close_dialog.target != null or self.hints.active) return false;
     if (tabShortcutOf(self, sym) != null) return false;
     if (shortcutOf(self, sym)) |action| switch (action) {
         .zoom_in, .zoom_out => return true,
         .find => return self.find_open,
         .page_up, .page_down, .previous_prompt, .next_prompt => if (self.find_open) return true,
-        .zoom_reset, .copy, .paste, .new_tab, .close_tab => return false,
+        .zoom_reset, .copy, .paste, .new_tab, .close_tab, .hints => return false,
     } else if (self.find_open) {
         switch (sym) {
             c.XKB_KEY_Return,
@@ -249,6 +253,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         if (button == 0x110) self.close_dialog.handleButton(self, pressed);
         return;
     }
+    if (pressed) hints.close(self);
     if (pressed and menus.press(self, button == 0x110)) return;
     if (pressed and controls.press(self, button == 0x110)) return;
     if (pressed and find.press(self, button)) return;
