@@ -35,7 +35,7 @@ test "parseColor rgba" {
 }
 
 test "notification blur is enabled by default but remains explicitly disableable" {
-    try std.testing.expect(Theme{}.notification_blur);
+    try std.testing.expect((Theme{}).notification_blur);
 
     var disabled: Theme = .{};
     try applyKey(std.testing.allocator, &disabled, "notification_blur", "false");
