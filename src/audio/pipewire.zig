@@ -158,8 +158,10 @@ pub const AudioManager = struct {
     /// loop; one that is not running yet is waited for. Returns an error
     /// (never crashes) only if libpulse itself cannot start — callers log a
     /// warning and leave audio support disabled, matching every other
-    /// optional subsystem in this compositor.
-    pub fn createAsync(allocator: Allocator) !*AudioManager {
+    /// optional subsystem in this compositor. `bass_filter` is
+    /// `launch_policy.wantsBassFilter`; without it bass and treble read as
+    /// unavailable and mute acts on the sink at once.
+    pub fn createAsync(allocator: Allocator, bass_filter: bool) !*AudioManager {
         const mainloop = pa.pa_threaded_mainloop_new() orelse return error.MainloopCreateFailed;
         errdefer pa.pa_threaded_mainloop_free(mainloop);
 
@@ -184,7 +186,7 @@ pub const AudioManager = struct {
         // PA's thread is not running yet, so no lock is needed.
         if (pa.pa_context_connect(context, null, pa.PA_CONTEXT_NOFAIL, null) < 0) self.connectionLostLocked();
         if (pa.pa_threaded_mainloop_start(mainloop) < 0) return error.MainloopStartFailed;
-        self.bass = rediwm_bass_create(bassChanged, self);
+        if (bass_filter) self.bass = rediwm_bass_create(bassChanged, self);
         return self;
     }
 

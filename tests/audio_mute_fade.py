@@ -4,6 +4,7 @@
 Requires PipeWire, WirePlumber (smart filters), dbus-run-session, pactl,
 pw-dump, pw-record, pw-link and paplay. A tone plays through the filter into a
 null sink whose monitor is recorded; no host devices or settings are touched.
+Also checks that a second, nested compositor adds no filter of its own.
 """
 import array
 import json
@@ -48,6 +49,27 @@ def transition(values, start_ms, falling):
     return i * WINDOW_MS, (j - i) * WINDOW_MS
 
 
+def check_nested_adds_no_filter(tmp, extra, config, bass_nodes):
+    """A nested compositor shares the sound server. Its filter would join the
+    host's audio path, and removing it on exit would make WirePlumber pause the
+    host's players (#155)."""
+    host = bass_nodes()
+    directory = tmp / "nested"
+    directory.mkdir(mode=0o700)
+    process, log = spawn_compositor(directory, env_extra=extra, config_content=config)
+    try:
+        with IPCClient(directory, timeout=15) as ipc:
+            ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+            wait(lambda: ipc.action("get_audio_state")["default_sink"], "nested audio state")
+            time.sleep(1)  # A filter's node would be listed by now.
+            assert bass_nodes() == host, f"the nested compositor added a filter: {bass_nodes() - host}"
+    finally:
+        stop_process(process)
+        log.close()
+    assert bass_nodes() == host, "the host's filter changed when the nested compositor left"
+    print("PASS: a nested compositor leaves the audio path alone")
+
+
 def run(tmp):
     runtime = tmp / "audio"
     runtime.mkdir(mode=0o700)
@@ -82,16 +104,18 @@ def run(tmp):
         procs.extend(start_audio())
         extra = {key: env[key] for key in ("PIPEWIRE_RUNTIME_DIR", "PULSE_SERVER", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS")}
         config = '[compositor]\nxwayland = false\n[keybinds]\n"F12" = "quit"\n'
-        process, log = spawn_compositor(tmp, env_extra=extra, config_content=config)
+        # Headless is nested as far as audio goes: ask for the filter.
+        process, log = spawn_compositor(tmp, env_extra={**extra, "REDIWM_BASS_FILTER": "1"}, config_content=config)
         try:
             with IPCClient(tmp, timeout=15) as ipc:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
 
                 def bass_node():
-                    return any(n["type"] == "PipeWire:Interface:Node" and
-                               n["info"]["props"].get("node.name", "").startswith("rediwm.bass.")
-                               for n in json.loads(command("pw-dump")))
+                    return {n["info"]["props"]["node.name"] for n in json.loads(command("pw-dump"))
+                            if n["type"] == "PipeWire:Interface:Node" and
+                            n["info"]["props"].get("node.name", "").startswith("rediwm.bass.")}
                 wait(bass_node, "bass filter")
+                check_nested_adds_no_filter(tmp, extra, config, bass_node)
 
                 def muted():
                     return ipc.action('get_audio_state')["master_muted"]

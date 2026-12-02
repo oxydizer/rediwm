@@ -156,6 +156,13 @@ On a real session each app you launch is moved into its own
 your whole session. Off in nested and headless sessions unless
 `REDIWM_APP_SCOPES=1`.
 
+## Bass and treble
+
+Both sliders run through a PipeWire filter that applies to everything the sound
+server plays. A nested or headless RediWM shares its host's sound server, so it
+adds none and shows the sliders as Unavailable (`REDIWM_BASS_FILTER=1` forces
+the filter).
+
 ## Startup
 
 The desktop renders before autostart runs, and audio and session environment
