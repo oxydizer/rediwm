@@ -49,7 +49,7 @@ pub fn sync(self: *App) void {
         self.recursive_query != null and self.recursive_root != null and
         std.mem.eql(u8, self.recursive_query.?, self.search.text.items) and
         std.mem.eql(u8, self.recursive_root.?, root) and
-        self.recursive_search_hidden == self.show_hidden)
+        true)
     {
         return;
     }
@@ -94,7 +94,6 @@ pub fn sync(self: *App) void {
     self.recursive_query = query;
     self.recursive_root = owned_root;
     self.recursive_generation = generation;
-    self.recursive_search_hidden = self.show_hidden;
     self.recursive_search_active = true;
     self.recursive_search_running = true;
     self.loading = true;
@@ -136,10 +135,6 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             directory[root.len] == '/')
             directory[root.len + 1 ..]
         else
-            continue;
-
-        if (!self.show_hidden and
-            (std.mem.startsWith(u8, entry.name, ".") or hasHiddenComponent(relative_dir)))
             continue;
 
         const label = if (relative_dir.len == 0)
@@ -261,13 +256,58 @@ fn clearIdentity(self: *App) void {
     self.recursive_query = null;
     self.recursive_root = null;
     self.recursive_generation = 0;
-    self.recursive_search_hidden = false;
 }
 
-fn hasHiddenComponent(path: []const u8) bool {
-    var components = std.mem.splitScalar(u8, path, '/');
-    while (components.next()) |component| {
-        if (std.mem.startsWith(u8, component, ".")) return true;
+
+test "recursive search includes hidden entries regardless of Files hidden-file setting" {
+    const allocator = std.testing.allocator;
+    var service = @import("search_sessions.zig").Service.init(allocator);
+    defer service.deinit();
+    const session_id = try service.createSession();
+    var lease = try service.begin(session_id);
+    defer lease.release();
+
+    var app: App = undefined;
+    app.allocator = allocator;
+    app.search_session_id = session_id;
+    app.recursive_generation = lease.generation;
+    app.recursive_search_active = true;
+    app.recursive_search_failed = false;
+    app.recursive_search_truncated = false;
+    app.recursive_search_dirty = false;
+    app.loading = true;
+    app.scan_notice_shown = true;
+    app.show_hidden = false;
+    app.recursive_results = .empty;
+    app.recursive_query = try allocator.dupe(u8, "needle");
+    app.recursive_root = try allocator.dupe(u8, "/root");
+
+    defer {
+        clearResults(&app);
+        app.recursive_results.deinit(allocator);
+        clearIdentity(&app);
     }
-    return false;
+
+    const discovery = @import("io_discovery.zig");
+    var batch: discovery.SearchBatch = .{ .allocator = allocator };
+    try batch.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, ".needle-file"),
+        .kind = .other,
+    });
+    try batch.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "needle-child"),
+        .kind = .other,
+    });
+
+    acceptResult(&app, .{
+        .allocator = allocator,
+        .lease = lease.retain(),
+        .batch = batch,
+        .directory_path = try allocator.dupeSentinel(u8, "/root/.hidden", 0),
+    });
+
+    try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
+    try std.testing.expectEqualStrings(".hidden/.needle-file", app.recursive_results.items[0].label);
+    try std.testing.expectEqualStrings(".hidden/needle-child", app.recursive_results.items[1].label);
+    try std.testing.expect(app.recursive_search_dirty);
 }
