@@ -4549,3 +4549,44 @@ test "flushing operation count tracks phase changes, yields, and completion" {
     try std.testing.expect(manager.completeWork(retry, .completed));
     try std.testing.expect(!manager.jobHasFlushingOperation(job));
 }
+
+
+test "ZIP creation passphrase is operation-scoped and copied before submission returns" {
+    const allocator = std.testing.allocator;
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+
+    const passphrase = try allocator.dupe(u8, "manager-owned-archive-secret");
+    defer allocator.free(passphrase);
+
+    const job_id = try manager.createJob(null);
+    const operation_id = try manager.addArchiveCreateOperation(job_id, .{
+        .destination = "/tmp/output",
+        .final_name = "Protected.zip",
+        .sources = &.{"/tmp/payload.txt"},
+        .compression = .normal,
+        .passphrase = passphrase,
+    });
+
+    // The Manager owns an independent copy; callers may immediately discard
+    // or reuse their input buffer after admission.
+    @memset(passphrase, 'x');
+    try manager.setDestinationDirectory(job_id, "/tmp/output");
+    try manager.queueJob(job_id);
+
+    const token = manager.dispatchNext().?;
+    try std.testing.expectEqual(job_id, token.job_id);
+    try std.testing.expectEqual(operation_id, token.operation_id);
+    const request = manager.archiveCreateOperationDetails(token) orelse
+        return error.MissingArchiveCreateDetails;
+    try std.testing.expectEqualStrings(
+        "manager-owned-archive-secret",
+        request.passphrase orelse return error.MissingArchivePassphrase,
+    );
+
+    // The secret is not retained as a job result: completing the operation
+    // retires its Manager-owned request and its secure deinit path.
+    try std.testing.expect(manager.completeWork(token, .failed));
+    try std.testing.expect(manager.archiveCreateOperationDetails(token) == null);
+    try std.testing.expectEqual(io_manager.JobState.failed, manager.jobState(job_id).?);
+}
