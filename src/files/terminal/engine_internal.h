@@ -69,6 +69,7 @@ struct ft_terminal {
     /* View rows to repaint since ft_take_damage, or all of them. */
     unsigned char dirty_rows[GRID_MAX];
     bool dirty_all;
+    bool bell_pending;
     /* The first unpresented batch sets a fixed mode-2026 deadline. */
     bool sync_enabled, sync_active;
     int64_t sync_until;

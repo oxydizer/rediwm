@@ -293,6 +293,7 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
             const pty = fds[index].revents;
             tc.ft_io(session, pty & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0, pty & c.POLLOUT != 0, fds[index + 1].revents != 0, fds[index + 2].revents != 0);
         }
+        if (tc.ft_take_bell(session)) self.bell_pending = true;
         const report = tc.ft_progress(session);
         const progress: ui.widgets.progress_ring.Progress = if (tc.ft_exited(session))
             .{}

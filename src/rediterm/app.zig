@@ -110,6 +110,7 @@ pub const App = struct {
     preedit_changed: bool = false,
     painted_preedit: ?[2]c_int = null,
     clipboard: std.ArrayList(u8) = .empty,
+    bell_pending: bool = false,
     osc52_copy: bool = false,
     osc52: osc52.Copy = .{},
     paste_tab: ?u32 = null,
@@ -429,6 +430,11 @@ pub const App = struct {
     }
     pub fn clipboardText(self: *App) []const u8 {
         return self.clipboard.items;
+    }
+    pub fn takeBell(self: *App) bool {
+        const pending = self.bell_pending;
+        self.bell_pending = false;
+        return pending;
     }
     pub fn primarySelectionText(self: *App, allocator: std.mem.Allocator) ![]u8 {
         const tab = self.inputTab() orelse return &.{};

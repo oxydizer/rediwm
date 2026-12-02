@@ -189,6 +189,19 @@ test "terminal collects only complete and bounded OSC 7 reports" {
     try std.testing.expectEqualStrings("file:///next", std.mem.span(tc.ft_directory_uri(t)));
 }
 
+test "terminal coalesces BEL without redrawing or ringing for an OSC terminator" {
+    const t = tc.ft_new(4, 20) orelse return error.OutOfMemory;
+    defer tc.ft_free(t);
+    try std.testing.expect(!tc.ft_take_bell(t));
+    feed(t, "\x1b]2;quiet title\x07");
+    try std.testing.expect(!tc.ft_take_bell(t));
+    _ = tc.ft_changed(t);
+    feed(t, "\x07\x07");
+    try std.testing.expect(tc.ft_take_bell(t));
+    try std.testing.expect(!tc.ft_take_bell(t));
+    try std.testing.expect(!tc.ft_changed(t));
+}
+
 test "terminal reports synchronized output and retains damage through a bounded hold" {
     const t = tc.ft_new(4, 20) orelse return error.OutOfMemory;
     defer tc.ft_free(t);

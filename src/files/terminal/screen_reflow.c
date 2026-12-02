@@ -435,9 +435,22 @@ void ft_screen_used_links(FT *t, unsigned char used[LINK_SLOTS]) {
         mark_link_ids(row_cells(h,history_index(h,row),screen->cols),screen->cols,used);
 }
 
+bool ft_take_bell(FT *t) {
+    const bool pending=t->bell_pending;
+    t->bell_pending=false;
+    return pending;
+}
+
+static int record_bell(void *user) {
+    VTermScreen *screen=user;
+    FT *t=screen->cbdata;
+    if (t) t->bell_pending=true;
+    return bell(user);
+}
+
 static const VTermStateCallbacks reflow_callbacks={
     .putglyph=putglyph_with_link,.movecursor=movecursor,.scrollrect=scrollrect,.erase=erase,
-    .setpenattr=setpenattr,.settermprop=settermprop,.bell=bell,
+    .setpenattr=setpenattr,.settermprop=settermprop,.bell=record_bell,
     .resize=resize_with_history,.setlineinfo=setlineinfo,.sb_clear=sb_clear,
 };
 

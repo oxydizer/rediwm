@@ -140,6 +140,8 @@ RediTerm opts in to DEC mode 2026. The app kit retains the last surface
 buffer while the active tab holds a batch. PTY parsing and replies continue.
 The first unpresented batch starts a 200 ms deadline, even when later batches
 arrive before the host presents.
+BEL is recorded separately from screen damage. RediTerm consumes that
+signal and asks the compositor to ring its themed system bell.
 
 * Poll slots 19–21 are PTY, integration socket and pidfd. Parsing/writes have a
   64 KiB budget per loop; POLLOUT is enabled only with queued work. Hidden

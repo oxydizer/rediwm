@@ -39,6 +39,8 @@ bool ft_wants_write(const FT *t);
 bool ft_wants_request(const FT *t);
 void ft_io(FT *t, bool read_pty, bool write_pty, bool channel, bool exited);
 bool ft_changed(FT *t);
+/* Consume the bell signal. Several BELs read together become one request. */
+bool ft_take_bell(FT *t);
 /* The host retains its last frame until mode 2026 ends or reaches its deadline.
  * Deadlines are monotonic milliseconds, zero outside a hold. */
 void ft_sync_enable(FT *t);

@@ -17,6 +17,7 @@
 //! Optional: handleAxis(*App, dx: f64, dy: f64) for wheel and touchpad scrolling
 //! (surface units, positive dy is down);
 //!   holdFrame(*App) bool to retain the last frame while still polling input;
+//!   takeBell(*App) bool to consume one request for the compositor's bell;
 //!   translateKeysym(*App, *c.xkb_state, u32 keycode, u32 keysym) u32
 //!   for app-specific shortcut lookup on key presses and repeats;
 //!   themeChanged(*App) after a live theme reload (a frame follows anyway);
@@ -147,6 +148,7 @@ pub fn Host(comptime App: type) type {
         close_button: ui.layout.Widget = .{ .kind = .{ .button = .{ .variant = .chrome, .icon = .close, .label = "" } } },
         chrome_input: ui.input.Dispatcher = .{},
         clipboard: Clipboard = .{},
+        system_bell: ?*xdg.SystemBellV1 = null,
         primary: if (has_primary) clipboard.PrimarySelection else void = if (has_primary) .{} else {},
         text_input: if (has_text_input) text_input.TextInput(App) else void = if (has_text_input) .{} else {},
         clipboard_revision: u64 = 0,
@@ -159,6 +161,7 @@ pub fn Host(comptime App: type) type {
         frame_callback: ?*wl.Callback = null,
 
         const has_clipboard = @hasDecl(App, "pasteText");
+        const has_bell = @hasDecl(App, "takeBell");
         const has_file_drop = @hasDecl(App, "fileDropTarget") and @hasDecl(App, "receiveFileDrop");
         const has_primary = @hasDecl(App, "primarySelectionText");
         const primary_slots = if (has_primary) clipboard.slots else 0;
@@ -198,6 +201,7 @@ pub fn Host(comptime App: type) type {
                     const iface = std.mem.span(g.interface);
                     self.cursor_shape.bind(registry, g.name, iface, g.version);
                     if (has_tabs) self.tabs.bind(registry, g.name, iface, g.version);
+                    if (has_bell and std.mem.eql(u8, iface, "xdg_system_bell_v1")) self.system_bell = registry.bind(g.name, xdg.SystemBellV1, 1) catch null;
                     if (std.mem.eql(u8, iface, "wl_compositor")) {
                         self.compositor = registry.bind(g.name, wl.Compositor, @min(g.version, 5)) catch null;
                     } else if (std.mem.eql(u8, iface, "wl_shm")) {
@@ -596,6 +600,7 @@ pub fn Host(comptime App: type) type {
             if (self.frame_callback) |callback| callback.destroy();
             if (self.title) |title| a.free(title);
             self.clipboard.deinit();
+            if (self.system_bell) |bell| bell.destroy();
             if (has_primary) self.primary.deinit();
             if (has_text_input) self.text_input.deinit();
             if (has_tabs) self.tabs.deinit();
@@ -783,6 +788,10 @@ pub fn Host(comptime App: type) type {
                     self.app.pastePrimary(received.bytes.items);
                 };
                 if (@hasDecl(App, "pollReady")) self.app.pollReady(app_fds[0..app_count]);
+                if (has_bell and self.app.takeBell()) if (self.system_bell) |bell| {
+                    bell.ring(self.surface);
+                    if (self.app.closed) _ = display.flush();
+                };
                 if (has_file_drop) self.clipboard.dispatchDrop();
                 self.repeatDue();
             }
