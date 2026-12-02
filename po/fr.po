@@ -7438,10 +7438,20 @@ msgctxt "desktop:Comment"
 msgid "View images with RediWM"
 msgstr "Afficher des images avec RediWM"
 
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Comment"
+msgid "Use the command line"
+msgstr "Utiliser la ligne de commande"
+
 #: data/rediwm-files.desktop
 msgctxt "desktop:GenericName"
 msgid "File Manager"
 msgstr "Gestionnaire de fichiers"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:GenericName"
+msgid "Terminal"
+msgstr "Terminal"
 
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Keywords"
@@ -7457,6 +7467,11 @@ msgstr "fichiers;dossier;navigateur;explorateur;gestionnaire;"
 msgctxt "desktop:Keywords"
 msgid "process;task;CPU;memory;performance;"
 msgstr "processus;tâche;CPU;mémoire;performances;"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Keywords"
+msgid "shell;prompt;command;commandline;console;"
+msgstr "shell;invite;commande;ligne de commande;console;"
 
 #: data/rediwm-calculator.desktop
 msgctxt "desktop:Name"
@@ -7502,6 +7517,11 @@ msgstr "Moniteur système"
 msgctxt "desktop:Name"
 msgid "Text Editor"
 msgstr "Éditeur de texte"
+
+#: data/rediwm-terminal.desktop
+msgctxt "desktop:Name"
+msgid "RediTerm"
+msgstr "RediTerm"
 
 #: data/org.rediwm.accounts.policy
 msgctxt "polkit"
