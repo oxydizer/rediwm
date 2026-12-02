@@ -8,20 +8,20 @@ const discovery = @import("io_discovery.zig");
 const sessions = @import("search_sessions.zig");
 const Allocator = std.mem.Allocator;
 
-pub const max_queued_directories: usize = 4096;
-pub const max_session_queued_directories: usize = 1024;
-/// Bounds retained deduplication records across every live search session.
-pub const max_process_directories: usize = 32_768;
+pub const max_queued_directories: usize = 16_384;
+pub const max_session_queued_directories: usize = 4096;
+/// Directory-count limits are disabled; retained path memory remains bounded.
+pub const max_process_directories: usize = std.math.maxInt(usize);
 /// Bounds memory retained by deduplication keys, including their NUL bytes.
-pub const max_process_seen_path_bytes: usize = 32 * 1024 * 1024;
+pub const max_process_seen_path_bytes: usize = 256 * 1024 * 1024;
 /// Prevents one generation from retaining an unusually large set of long paths.
-pub const max_session_seen_path_bytes: usize = 8 * 1024 * 1024;
+pub const max_session_seen_path_bytes: usize = 64 * 1024 * 1024;
 /// Bounds duplicate path storage held by queued scheduler entries.
-pub const max_process_queued_path_bytes: usize = 16 * 1024 * 1024;
+pub const max_process_queued_path_bytes: usize = 64 * 1024 * 1024;
 /// Prevents one search from monopolizing the queued-path memory budget.
-pub const max_session_queued_path_bytes: usize = 4 * 1024 * 1024;
-/// Hard cap on unique directories visited in one search generation.
-pub const max_session_directories: usize = 8192;
+pub const max_session_queued_path_bytes: usize = 16 * 1024 * 1024;
+/// Directory-count limits are disabled; path-memory budgets bound retained state.
+pub const max_session_directories: usize = std.math.maxInt(usize);
 /// Descendants below the selected root; the root itself is depth zero.
 pub const max_search_depth: usize = 64;
 /// Linux PATH_MAX, including room for the terminating NUL.
