@@ -42,6 +42,8 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
     c.cairo_move_to(cr, 0, @as(f64, @floatFromInt(self.contentTop())) - 0.5);
     c.cairo_line_to(cr, width, @as(f64, @floatFromInt(self.contentTop())) - 0.5);
     c.cairo_stroke(cr);
+    const field = header.field(self.w);
+    self.renderLocationBar(cr, field.x, field.y, field.w, field.h);
     const relief_enabled = app_hover.toolbarReliefEnabled();
     const Pass = enum { base, relief, content };
     for ([_]Pass{ .base, .relief, .content }) |pass| {
@@ -118,8 +120,6 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
         }
     }
     @import("app_audio_bar.zig").paint(self, cr);
-    const field = header.field(self.w);
-    self.renderLocationBar(cr, field.x, field.y, field.w, field.h);
 }
 
 fn buttonBox(rect: header.Rect) ui_button.Rect {
@@ -349,10 +349,13 @@ pub fn renderLocationBar(self: *App, cr: *c.cairo_t, x: f64, y: f64, w: f64, h: 
     self.renderEditor(cr, if (self.search_visible) &self.search else &self.location, .{ .x = x, .y = y, .w = w, .h = h }, is_focused, self.search_visible);
 }
 
-/// The shared field look: the search box carries the search icon.
+/// Header fields reserve the trailing slot for the search split button.
 pub fn fieldOptions(search: bool, compact: bool) ui_field.Options {
     return .{
-        .leading_icon = if (search) .search else null,
+        // Dialog search fields keep their leading icon; the header's search
+        // control is now the button embedded at the right end of the bar.
+        .leading_icon = if (search and !compact) .search else null,
+        .trailing = if (compact) .accessory else .none,
         .horizontal_padding = if (compact) header.field_pad_x else null,
     };
 }
@@ -360,7 +363,10 @@ pub fn fieldOptions(search: bool, compact: bool) ui_field.Options {
 /// Where an editor's text runs inside its field.
 pub fn textArea(rect: header.Rect, search: bool, compact: bool) header.Rect {
     const area = ui_field.arrange(.{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) }, fieldOptions(search, compact), ui_theme.shellPalette()).text;
-    return .{ .x = area.x, .y = area.y, .w = area.w, .h = area.h };
+    // The widget's accessory slot is 30 px wide; the split button is 48 px.
+    // Keep a 4 px gap between the text and the embedded button.
+    const extra: f32 = if (compact) @floatFromInt(header.search_w_split - header.field_height) else 0;
+    return .{ .x = area.x, .y = area.y, .w = @max(0, area.w - extra), .h = area.h };
 }
 
 /// The active editor's text area, for pointer hit testing.
@@ -385,6 +391,9 @@ pub fn pointerCursor(self: *App, x: f64, y: f64) [*:0]const u8 {
     if (self.column_resize != null or self.columnBoundary(x, y) != null) return "col-resize";
     if (self.overSidebarDivider(x, y)) return "col-resize";
     if (self.chooser != null and self.chooserRect(0).contains(x, y)) return "text";
+    if (header.hit(self.w, x, y)) |action| {
+        if (action == .search) return "pointer";
+    }
     if (self.focus != .location_bar and !self.search_visible and header.field(self.w).contains(x, y)) return "pointer";
     if (self.permissionHit(x, y) != null) return "pointer";
     if (@import("app_audio_bar.zig").hit(self, x, y) != null or self.inlineTorrentHit(x, y) != null or self.audioButtonHit(x, y) != null or @import("app_torrent_browse.zig").checkHit(self, x, y) != null) return "pointer";
