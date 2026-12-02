@@ -482,6 +482,14 @@ thread. It cannot preempt a filesystem syscall already in progress; worker
 units remain bounded to one directory batch, and cancellation is checked
 before and after each batch.
 
+Each search generation retains its selected root path and pins the root's
+device/inode identity when its first worker opens it. Every later directory
+task reopens that path without following symlinks, verifies the pinned
+identity, and resolves the descendant relative to the verified root FD.
+Replacing the directory at the same pathname therefore fails closed rather
+than silently switching the search to a different tree. Continuations keep
+their already-open directory cursor and do not reopen the path.
+
 Search-oriented discovery currently collects no-follow metadata for every
 entry so recursive results carry the size and modification-time identity
 required by the existing thumbnail cache. This restores thumbnail behavior
