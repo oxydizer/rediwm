@@ -308,7 +308,7 @@ pub fn destroy(self: *Client) void {
     self.cursor_shape.deinit();
     self.cursor_surface.destroy();
     self.surface.destroy();
-    @import("tooltip_retirement.zig").Queue(Buffer, 2).destroyActive(self.tooltip_buffer);
+    @import("tooltip_retirement.zig").Queue(main.Buffer, 2).destroyActive(self.tooltip_buffer);
     self.tooltip_buffer = null;
     self.tooltip_retired.deinit(a);
     if (self.subcompositor) |subcompositor| subcompositor.destroy();
