@@ -22,8 +22,8 @@ pub const max_process_queued_path_bytes: usize = 64 * 1024 * 1024;
 pub const max_session_queued_path_bytes: usize = 16 * 1024 * 1024;
 /// Directory-count limits are disabled; path-memory budgets bound retained state.
 pub const max_session_directories: usize = std.math.maxInt(usize);
-/// Descendants below the selected root; the root itself is depth zero.
-pub const max_search_depth: usize = 64;
+/// No artificial depth ceiling; the Linux path-length limit remains authoritative.
+pub const max_search_depth: usize = std.math.maxInt(usize);
 /// Linux PATH_MAX, including room for the terminating NUL.
 pub const max_search_path_bytes: usize = 4095;
 
