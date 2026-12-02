@@ -412,10 +412,10 @@ pub const Engine = struct {
             // so dispatch the continuation only after it has run.
             var continuation: ?worker.Task = null;
             if (!result.truncated and !result.failed) {
-                continuation = result.takeContinuation() catch {
+                continuation = result.takeContinuation() catch blk: {
                     result.failed = true;
                     self.cancel(result.lease.id);
-                    null
+                    break :blk null;
                 };
             }
 
