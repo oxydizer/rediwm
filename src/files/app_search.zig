@@ -5,7 +5,8 @@ const tr = @import("i18n").tr;
 const App = @import("app.zig").App;
 const search_worker = @import("search_worker.zig");
 
-pub const max_results: usize = 5000;
+pub const initial_result_limit: usize = 512;
+pub const additional_result_limit: usize = 512;
 
 pub fn sync(self: *App) void {
     const recursive_scope = if (self.search_scope) |store|
@@ -33,6 +34,7 @@ pub fn sync(self: *App) void {
             self.recursive_search_dirty = false;
             self.recursive_search_truncated = false;
             self.recursive_search_failed = false;
+            self.recursive_search_paused = false;
             self.loading = false;
             self.scan_notice_shown = false;
             if (self.snapshot != null or @import("app_torrent_browse.zig").active(self)) {
@@ -66,6 +68,9 @@ pub fn sync(self: *App) void {
     self.recursive_search_dirty = false;
     self.recursive_search_truncated = false;
     self.recursive_search_failed = false;
+    self.recursive_search_paused = false;
+    self.recursive_result_limit = initial_result_limit;
+    self.recursive_next_projection_count = 32;
     self.loading = false;
     self.scan_notice_shown = false;
 
@@ -156,15 +161,6 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 continue;
             };
 
-        if (self.recursive_results.items.len >= max_results) {
-            self.allocator.free(label);
-            self.recursive_search_truncated = true;
-            self.search_engine.?.cancel(self.search_session_id);
-            self.recursive_search_running = false;
-            self.loading = false;
-            break;
-        }
-
         const separator: []const u8 = if (std.mem.endsWith(u8, directory, "/")) "" else "/";
         const path = std.fmt.allocPrintSentinel(
             self.allocator,
@@ -210,7 +206,19 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
     if (added) {
         self.loading = false;
         self.scan_notice_shown = false;
-        self.recursive_search_dirty = true;
+        if (self.recursive_results.items.len >= self.recursive_next_projection_count) {
+            self.recursive_search_dirty = true;
+        }
+        if (!self.recursive_search_paused and self.recursive_search_running and
+            self.recursive_results.items.len >= self.recursive_result_limit)
+        {
+            if (self.search_engine.?.pauseSession(self.search_session_id)) |_| {
+                self.recursive_search_paused = true;
+            } else |_| {
+                // If pause bookkeeping cannot be allocated, keep searching;
+                // the engine's independent scan and path budgets still apply.
+            }
+        }
     }
 }
 
@@ -218,6 +226,7 @@ pub fn finish(self: *App) void {
     if (!self.recursive_search_active) return;
     if (!self.recursive_search_running and !self.recursive_search_truncated) return;
     self.recursive_search_running = false;
+    self.recursive_search_paused = false;
     self.loading = false;
     self.scan_notice_shown = false;
     if (self.recursive_search_truncated) {
@@ -238,6 +247,24 @@ pub fn deinit(self: *App) void {
     clearIdentity(self);
     self.recursive_search_active = false;
     self.recursive_search_running = false;
+    self.recursive_search_paused = false;
+}
+
+/// Resume recursive traversal when the user approaches the end of the
+/// currently projected results. The engine retains queued directories and
+/// open worker continuations while paused.
+pub fn requestMoreIfNearEnd(self: *App) void {
+    if (!self.recursive_search_active or !self.recursive_search_running or
+        !self.recursive_search_paused)
+        return;
+
+    const viewport = @max(1, self.contentBottom() - self.viewTop());
+    const lookahead = @max(viewport * 2, self.rowHeight() * 32);
+    if (self.maxScroll() - self.scroll_y > lookahead) return;
+
+    self.recursive_result_limit = self.recursive_results.items.len + additional_result_limit;
+    self.recursive_search_paused = false;
+    if (self.search_engine) |engine| engine.resumeSession(self.search_session_id);
 }
 
 fn rebuildCurrentListing(self: *App) void {
