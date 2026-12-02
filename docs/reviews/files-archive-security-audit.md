@@ -35,4 +35,6 @@ The hardening work is being prepared on `fix/files-archive-security-hardening`. 
 
 ## Current assessment
 
-Core archive functionality is implemented and manually exercised. Password ownership and the normal extraction cleanup lifecycle have strong coverage. The hardening branch addresses the coordinator-thread cleanup path and password-boundary/UI issues, but the disk-space/expansion policy and external compatibility checks remain open. This is not yet a final security sign-off.
+This branch closes the identified staging-ownership gap: extraction and archive-creation failures after staging exists now transfer the path to coordinator-owned cleanup instead of discarding it after a best-effort worker deletion. It also aligns libarchive reader initialization-failure teardown with normal close ordering and enforces the password boundary at the reader API.
+
+The new code and regression tests still require formatting, the complete Files and project test suites, Debug/ReleaseSafe builds, and manual encrypted-ZIP interoperability checks on the target Arch environment. The aggregate decompressed-byte/free-space policy remains unimplemented, so this work must not be described as zip-bomb resistant or as a final security sign-off.
