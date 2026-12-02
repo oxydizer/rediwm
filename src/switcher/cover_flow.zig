@@ -25,7 +25,6 @@ const theme = ui.theme;
 const Anim = ui.anim.Anim;
 const gpa = @import("../main.zig").gpa;
 pub const layout = @import("cover_flow_layout.zig");
-const log = std.log.scoped(.cover_flow);
 
 /// `REDIWM_CARDS_MAX`: windows past it are left out of the row.
 pub const max_cards = 64;
@@ -99,7 +98,6 @@ pub fn open(self: *Switcher, server: *Server, output: *Output) !void {
     var windows: std.ArrayList(*Toplevel) = .empty;
     defer windows.deinit(gpa);
     const start = try collect(server, output, &windows);
-    log.info("open: {d} windows, area {d}x{d}, scrolling {}", .{ windows.items.len, box.width, box.height, @import("../scroll_tiling.zig").scrolling(server, output.workspace_id) });
     if (windows.items.len == 0) return;
 
     const shade_tree = try server.overlay_tree.createSceneTree();
