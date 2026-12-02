@@ -296,10 +296,12 @@ pub const Scheduler = struct {
             if (entry.kind != .directory) continue;
             if (parent_depth >= self.depth_limit) return error.SearchDepthLimit;
 
+            const separator: []const u8 =
+                if (std.mem.endsWith(u8, parent_path, "/")) "" else "/";
             const path = try std.fmt.allocPrint(
                 self.allocator,
-                "{s}/{s}",
-                .{ parent_path, entry.name },
+                "{s}{s}{s}",
+                .{ parent_path, separator, entry.name },
             );
             defer self.allocator.free(path);
             if (path.len > self.path_limit) return error.SearchPathTooLong;
