@@ -34,6 +34,14 @@ test "parseColor rgba" {
     try std.testing.expectApproxEqAbs(@as(f32, 0.045), c[3], 1e-6);
 }
 
+test "notification blur is enabled by default but remains explicitly disableable" {
+    try std.testing.expect((Theme{}).notification_blur);
+
+    var disabled: Theme = .{};
+    try applyKey(std.testing.allocator, &disabled, "notification_blur", "false");
+    try std.testing.expect(!disabled.notification_blur);
+}
+
 test "parse reads the spec's example theme file" {
     const sample =
         \\[theme]

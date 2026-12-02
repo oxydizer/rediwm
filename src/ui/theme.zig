@@ -152,7 +152,7 @@ pub const Theme = struct {
     notification_border: ?[4]f32 = null,
     notification_icon_bg: ?[4]f32 = null,
     notification_radius: f32 = 12,
-    notification_blur: bool = false,
+    notification_blur: bool = true,
     // Optional Foot launch palette. Unset entries keep the terminal's config.
     terminal_bg: ?[4]f32 = null,
     terminal_fg: ?[4]f32 = null,
