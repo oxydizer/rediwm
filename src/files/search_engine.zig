@@ -784,7 +784,6 @@ test "search engine cancellation discards recursive work under load" {
     try std.testing.expect(engine.isIdle());
 }
 
-
 test "search engine trims the final batch at the per-session entry limit" {
     const allocator = std.testing.allocator;
     const root = try createTestTree(allocator);
@@ -806,7 +805,6 @@ test "search engine trims the final batch at the per-session entry limit" {
     try std.testing.expectEqual(@as(usize, 0), context.failures);
     try std.testing.expect(engine.isIdle());
 }
-
 
 test "search engine stops a generation when its time budget expires" {
     const allocator = std.testing.allocator;
