@@ -231,15 +231,26 @@ fn runTask(input: Task) Result {
         // component. The first worker pins its device/inode identity in the
         // generation lease; every later directory task must reopen that same
         // root before resolving its relative path beneath the root FD.
-        var root_cursor = discovery.Cursor.openRelative(
+        var root_cursor = discovery.Cursor.openRelativeCancellable(
             "/",
             root_path[1..],
-        ) catch {
+            result.lease.cancellationFlag(),
+        ) catch |err| {
             allocator.destroy(cursor);
-            result.failed = true;
-            result.complete = true;
+            if (err == error.Cancelled) {
+                result.complete = true;
+            } else {
+                result.failed = true;
+                result.complete = true;
+            }
             return result;
         };
+        if (result.lease.isCancelled()) {
+            root_cursor.deinit();
+            allocator.destroy(cursor);
+            result.complete = true;
+            return result;
+        }
         var root_stat: c.struct_stat = undefined;
         if (c.fstat(root_cursor.fd, &root_stat) != 0 or
             !result.lease.setOrCheckRootIdentity(
@@ -257,14 +268,19 @@ fn runTask(input: Task) Result {
         if (relative_path.len == 0) {
             cursor.* = root_cursor;
         } else {
-            cursor.* = discovery.Cursor.openRelativeAt(
+            cursor.* = discovery.Cursor.openRelativeAtCancellable(
                 root_cursor.fd,
                 relative_path,
-            ) catch {
+                result.lease.cancellationFlag(),
+            ) catch |err| {
                 root_cursor.deinit();
                 allocator.destroy(cursor);
-                result.failed = true;
-                result.complete = true;
+                if (err == error.Cancelled) {
+                    result.complete = true;
+                } else {
+                    result.failed = true;
+                    result.complete = true;
+                }
                 return result;
             };
             root_cursor.deinit();

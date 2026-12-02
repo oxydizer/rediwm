@@ -131,6 +131,26 @@ test "search cursor yields lightweight entries without following directory symli
     try std.testing.expect(saw_symlink);
 }
 
+test "search path resolution stops immediately when cancelled" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const root = try makeTempDir(&temp_buffer);
+    defer cleanup(allocator, root);
+
+    var root_cursor = try discovery.Cursor.open(root);
+    defer root_cursor.deinit();
+
+    var cancelled = std.atomic.Value(bool).init(true);
+    try std.testing.expectError(
+        error.Cancelled,
+        discovery.Cursor.openRelativeCancellable("/", root[1..], &cancelled),
+    );
+    try std.testing.expectError(
+        error.Cancelled,
+        discovery.Cursor.openRelativeAtCancellable(root_cursor.fd, "nested/child", &cancelled),
+    );
+}
+
 test "search cursor rejects zero-sized batches" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;

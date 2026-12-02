@@ -177,6 +177,10 @@ pub const Cursor = struct {
         if (current_fd < 0) return error.DirectoryOpenFailed;
 
         if (relative_path.len == 0) {
+            if (isCancelled(cancelled)) {
+                _ = c.close(current_fd);
+                return error.Cancelled;
+            }
             return fromOwnedFd(current_fd);
         }
 
@@ -205,6 +209,10 @@ pub const Cursor = struct {
             current_fd = next_fd;
         }
 
+        if (isCancelled(cancelled)) {
+            _ = c.close(current_fd);
+            return error.Cancelled;
+        }
         return fromOwnedFd(current_fd);
     }
 
@@ -220,7 +228,13 @@ pub const Cursor = struct {
         var current_fd = c.openat(root_fd, ".", flags);
         if (current_fd < 0) return error.DirectoryOpenFailed;
 
-        if (relative_path.len == 0) return fromOwnedFd(current_fd);
+        if (relative_path.len == 0) {
+            if (isCancelled(cancelled)) {
+                _ = c.close(current_fd);
+                return error.Cancelled;
+            }
+            return fromOwnedFd(current_fd);
+        }
 
         var components = std.mem.splitScalar(u8, relative_path, '/');
         while (components.next()) |component| {
@@ -247,6 +261,10 @@ pub const Cursor = struct {
             current_fd = next_fd;
         }
 
+        if (isCancelled(cancelled)) {
+            _ = c.close(current_fd);
+            return error.Cancelled;
+        }
         return fromOwnedFd(current_fd);
     }
 
