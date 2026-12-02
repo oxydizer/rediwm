@@ -219,7 +219,7 @@ pub const Engine = struct {
         const paused_at = self.session_paused_started_ns.fetchRemove(session_id) orelse return;
         const now_ns = monotonicNs() orelse paused_at.value;
         if (self.session_paused_total_ns.getPtr(session_id)) |total| {
-            total.* +%= now_ns -| paused_at.value;
+            total.* +|= now_ns -| paused_at.value;
         }
         self.pump() catch {};
     }
@@ -303,7 +303,11 @@ pub const Engine = struct {
             directory.deinit(self.allocator);
 
             if (!self.pool.trySubmit(task)) {
-                self.pending_continuation = task;
+                self.pending_continuations.append(self.allocator, task) catch {
+                    var dropped = task;
+                    dropped.deinit(self.allocator);
+                    return error.OutOfMemory;
+                };
                 return;
             }
 
@@ -360,7 +364,8 @@ pub const Engine = struct {
                 scanned.* += result.batch.entries.items.len;
             }
 
-            // Enforce a wall-clock budget as well as the entry budget. Keep
+            // Enforce an active-work time budget as well as the entry budget.
+            // User think time while results are paused does not consume it. Keep
             // the already discovered batch, but do not fan out any more work.
             const started_ns = self.session_started_ns.get(result.lease.id) orelse 0;
             const now_ns = monotonicNs() orelse started_ns;
