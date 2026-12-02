@@ -263,19 +263,6 @@ pub const Engine = struct {
                 continue;
             }
 
-            // Enforce a wall-clock budget as well as a per-generation entry
-            // budget. A slow or continuously productive tree cannot retain
-            // the shared search workers indefinitely.
-            const started_ns = self.session_started_ns.get(result.lease.id) orelse 0;
-            const now_ns = monotonicNs() orelse started_ns;
-            const duration_ns = self.duration_limit_ms * std.time.ns_per_ms;
-            if (started_ns != 0 and now_ns -| started_ns > duration_ns) {
-                result.truncated = true;
-                self.cancel(result.lease.id);
-                callback(context, result);
-                continue;
-            }
-
             // Enforce a per-generation entry budget before fanning out more
             // work or handing a large batch to the UI. The final batch is
             // trimmed so the limit is exact, not one batch-size approximate.
@@ -295,6 +282,18 @@ pub const Engine = struct {
                 self.cancel(result.lease.id);
             } else {
                 scanned.* += result.batch.entries.items.len;
+            }
+
+            // Enforce a wall-clock budget as well as the entry budget. Keep
+            // the already discovered batch, but do not fan out any more work.
+            const started_ns = self.session_started_ns.get(result.lease.id) orelse 0;
+            const now_ns = monotonicNs() orelse started_ns;
+            const duration_ns = self.duration_limit_ms * std.time.ns_per_ms;
+            if (!result.truncated and started_ns != 0 and
+                now_ns -| started_ns > duration_ns)
+            {
+                result.truncated = true;
+                self.cancel(result.lease.id);
             }
 
             // Discover child directories before transferring the batch to
