@@ -358,12 +358,14 @@ const TestContext = struct {
     directories: usize = 0,
     other: usize = 0,
     failures: usize = 0,
+    truncated: bool = false,
 };
 
 fn collectTestResult(raw: ?*anyopaque, result: worker.Result) void {
     const context: *TestContext = @ptrCast(@alignCast(raw.?));
     context.results += 1;
     if (result.failed) context.failures += 1;
+    if (result.truncated) context.truncated = true;
 
     for (result.batch.entries.items) |entry| {
         context.entries += 1;
@@ -740,6 +742,29 @@ test "search engine cancellation discards recursive work under load" {
 
     try std.testing.expectEqual(@as(usize, 1), context.results);
     try std.testing.expectEqual(child_count, context.directories);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+
+test "search engine trims the final batch at the per-session entry limit" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    engine.entry_limit = 1;
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(@as(usize, 1), context.entries);
+    try std.testing.expect(context.truncated);
     try std.testing.expectEqual(@as(usize, 0), context.failures);
     try std.testing.expect(engine.isIdle());
 }
