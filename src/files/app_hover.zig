@@ -682,6 +682,16 @@ pub fn damageSidebarProximity(self: *App, old_x: f64, old_y: f64, new_x: f64, ne
     if (damage) |rect| self.addDamage(rect);
 }
 
+/// Repaint the item hover chip when the pointer moves: its light follows
+/// the pointer even while the chip itself stays on one cell.
+pub fn damageItemProximity(self: *App, old_x: f64, old_y: f64, new_x: f64, new_y: f64) void {
+    if (old_x == new_x and old_y == new_y) return;
+    const frame = self.item_hover.frame;
+    if (frame.alpha <= 0 or !button_widget.proximityGlowVisible(ui_theme.global)) return;
+    const view: header.Rect = self.clipToViewport(.{ .x = @floatFromInt(self.sidebarWidth()), .y = 0, .w = @floatFromInt(self.w - self.sidebarWidth()), .h = @floatFromInt(self.h) });
+    self.damageHighlight(view, self.itemHighlight(frame), null);
+}
+
 /// Samples the hover highlights and queues damage for what moved or
 /// faded. Once per loop, before painting: the painters draw the sampled
 /// `frame`, so a partial repaint and a complete one agree.

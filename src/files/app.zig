@@ -609,6 +609,7 @@ pub const App = struct {
     pub const toolbarButtonProximity = app_hover.toolbarButtonProximity;
     pub const damageToolbarProximity = app_hover.damageToolbarProximity;
     pub const damageSidebarProximity = app_hover.damageSidebarProximity;
+    pub const damageItemProximity = app_hover.damageItemProximity;
     pub const stepHover = app_hover.stepHover;
     pub const damageHighlight = app_hover.damageHighlight;
     pub const unionRect = app_hover.unionRect;

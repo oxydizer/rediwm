@@ -198,7 +198,7 @@ pub const ToolbarHover = struct {
             const values = [4]f32{ @floatCast(r.x), @floatCast(r.y), @floatCast(r.w), @floatCast(r.h) };
             for (&self.geometry, values) |*a, value| {
                 if (self.alpha.value(now) <= 0.01) a.cancel(value) else if (a.to != value)
-                    a.retargetTo(now, value, anim.curveFor(.titlebar_chip));
+                    a.retargetTo(now, value, anim.curveFor(.hover_glide));
             }
         }
         const opacity: f32 = if (target != null) 1 else 0;

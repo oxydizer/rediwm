@@ -11,6 +11,7 @@ const icons = @import("../icon_cache.zig");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
+const button_widget = @import("ui").widgets.button;
 const Editor = @import("editor.zig").Editor;
 const GridCard = App.GridCard;
 const ViewItem = @import("app_model.zig").ViewItem;
@@ -54,6 +55,57 @@ fn currentTransferBytes(item: ViewItem) ?i64 {
     return null;
 }
 
+/// Corner radius of the item cards (`ui/widgets/highlight.zig` path).
+const item_radius: f32 = 6;
+
+/// Strength of the always-lit rim, as a fraction of the theme's glow; the
+/// pointer-facing light brightens it from here.
+const rim_strength: f32 = 0.7;
+
+/// The whole chip edge lit in the theme's glow colour: a 1 px ring inside
+/// the card and a softer inward bleed `border_glow_depth` deep, both kept
+/// inside the card so its damage covers them.
+fn drawHoverRim(cr: *c.cairo_t, box: header.Rect) void {
+    const t = &ui_theme.global;
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    roundedRect(cr, box.x, box.y, box.w, box.h, item_radius);
+    c.cairo_clip_preserve(cr);
+    // Strokes are centred on the path; the clip keeps their inner half.
+    setSource(cr, withAlpha(t.border_glow, rim_strength * 0.35));
+    c.cairo_set_line_width(cr, 2 * @as(f64, t.border_glow_depth));
+    c.cairo_stroke_preserve(cr);
+    setSource(cr, withAlpha(t.border_glow, rim_strength));
+    c.cairo_set_line_width(cr, 2);
+    c.cairo_stroke(cr);
+}
+
+/// The hover chip: a lit rim round the gliding card with the theme's pointer
+/// light brightening the edges nearest the pointer,
+/// faded by the glide's `alpha`, like the sidebar rows. A theme without the
+/// light keeps the plain hover fill so hover stays visible.
+fn drawHoverLight(self: *App, cr: *c.cairo_t, box: header.Rect, alpha: f32) void {
+    if (!button_widget.proximityGlowVisible(ui_theme.global)) {
+        shell_ui.drawItemHighlight(cr, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, false, alpha, alpha);
+        return;
+    }
+    const clip = self.clipToViewport(box);
+    const fade = alpha < 1;
+    if (fade) c.cairo_push_group(cr);
+    drawHoverRim(cr, box);
+    shell_ui.drawProximityGlow(
+        cr,
+        .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
+        item_radius,
+        .{ .x = self.mouse_x, .y = self.mouse_y },
+        .{ .x = @floatCast(clip.x), .y = @floatCast(clip.y), .w = @floatCast(clip.w), .h = @floatCast(clip.h) },
+    );
+    if (fade) {
+        c.cairo_pop_group_to_source(cr);
+        c.cairo_paint_with_alpha(cr, alpha);
+    }
+}
+
 pub fn renderFileItems(self: *App, cr: *c.cairo_t, viewport_h: i32) void {
     const accent = ui_theme.shellPalette().accent;
     const cols = self.columns();
@@ -62,10 +114,7 @@ pub fn renderFileItems(self: *App, cr: *c.cairo_t, viewport_h: i32) void {
     const last = @min(@as(i32, @intCast(self.items.items.len)), (@divTrunc(self.scroll_y + viewport_h, self.rowHeight()) + 1) * cols);
     // The hover glide sits under every item, since mid-glide it straddles two.
     const glide = self.item_hover.frame;
-    if (glide.alpha > 0) {
-        const box = self.itemHighlight(glide);
-        shell_ui.drawItemHighlight(cr, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, false, glide.alpha, glide.alpha);
-    }
+    if (glide.alpha > 0) drawHoverLight(self, cr, self.itemHighlight(glide), glide.alpha);
     var index = first;
     while (index < last) : (index += 1) {
         const idx: usize = @intCast(index);
