@@ -764,7 +764,6 @@ test "scheduler enforces per-session queue capacity" {
     );
 }
 
-
 test "scheduler bounds total unique directories after dispatch" {
     var service = sessions.Service.init(std.testing.allocator);
     defer service.deinit();
@@ -827,7 +826,6 @@ test "scheduler enforces search depth and path length" {
         scheduler.enqueueChildren(lease, "/root", 0, &batch),
     );
 }
-
 
 test "scheduler joins child paths correctly beneath filesystem root" {
     var service = sessions.Service.init(std.testing.allocator);
