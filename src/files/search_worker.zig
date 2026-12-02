@@ -385,7 +385,7 @@ test "search worker rejects a replaced search root" {
     const allocator = std.testing.allocator;
 
     var temp: [256]u8 = undefined;
-    const template = "/tmp/rediwm_search_root_identity_XXXXXX\\x00";
+    const template = "/tmp/rediwm_search_root_identity_XXXXXX\x00";
     @memcpy(temp[0..template.len], template);
     const base = std.mem.span(c_api.mkdtemp(@ptrCast(&temp)) orelse
         return error.MkdtempFailed);
