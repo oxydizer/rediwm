@@ -142,6 +142,9 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         else
             continue;
 
+        if (!fold.contains(entry.name, query, .{ .turkish = @import("i18n").isTurkish() }))
+            continue;
+
         const label = if (relative_dir.len == 0)
             self.allocator.dupe(u8, entry.name) catch {
                 self.recursive_search_failed = true;
@@ -152,10 +155,6 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 self.recursive_search_failed = true;
                 continue;
             };
-        if (!fold.contains(entry.name, query, .{ .turkish = @import("i18n").isTurkish() })) {
-            self.allocator.free(label);
-            continue;
-        }
 
         if (self.recursive_results.items.len >= max_results) {
             self.allocator.free(label);
@@ -330,7 +329,6 @@ test "recursive search includes hidden entries and reports unavailable metadata"
     try std.testing.expect(app.recursive_search_dirty);
     try std.testing.expect(app.recursive_search_failed);
 }
-
 
 test "recursive search matches entry names, not containing directory names" {
     const allocator = std.testing.allocator;
