@@ -572,7 +572,7 @@ pub fn rebuildView(self: *App) void {
                 const previous = if (selected_paths.get(it.path)) |item| prev: {
                     break :prev if (std.meta.eql(item.entry_key, it.entry_key)) item else null;
                 } else null;
-                self.items.append(self.allocator, .{
+                self.items.append(allocator, .{
                     .name = mem.dupe(u8, it.name) catch continue,
                     .label = mem.dupe(u8, it.label) catch continue,
                     .path = mem.dupe(u8, it.path) catch continue,
