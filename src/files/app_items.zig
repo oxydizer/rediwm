@@ -11,6 +11,7 @@ const icons = @import("../icon_cache.zig");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
+const button_widget = @import("ui").widgets.button;
 const Editor = @import("editor.zig").Editor;
 const GridCard = App.GridCard;
 const ViewItem = @import("app_model.zig").ViewItem;
@@ -54,6 +55,33 @@ fn currentTransferBytes(item: ViewItem) ?i64 {
     return null;
 }
 
+/// Corner radius of the item cards (`ui/widgets/highlight.zig` path).
+const item_radius: f32 = 6;
+
+/// The hover chip: the theme's pointer light on the gliding card's edges,
+/// faded by the glide's `alpha`, like the sidebar rows. A theme without the
+/// light keeps the plain hover fill so hover stays visible.
+fn drawHoverLight(self: *App, cr: *c.cairo_t, box: header.Rect, alpha: f32) void {
+    if (!button_widget.proximityGlowVisible(ui_theme.global)) {
+        shell_ui.drawItemHighlight(cr, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, false, alpha, alpha);
+        return;
+    }
+    const clip = self.clipToViewport(box);
+    const fade = alpha < 1;
+    if (fade) c.cairo_push_group(cr);
+    shell_ui.drawProximityGlow(
+        cr,
+        .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
+        item_radius,
+        .{ .x = self.mouse_x, .y = self.mouse_y },
+        .{ .x = @floatCast(clip.x), .y = @floatCast(clip.y), .w = @floatCast(clip.w), .h = @floatCast(clip.h) },
+    );
+    if (fade) {
+        c.cairo_pop_group_to_source(cr);
+        c.cairo_paint_with_alpha(cr, alpha);
+    }
+}
+
 pub fn renderFileItems(self: *App, cr: *c.cairo_t, viewport_h: i32) void {
     const accent = ui_theme.shellPalette().accent;
     const cols = self.columns();
@@ -62,10 +90,7 @@ pub fn renderFileItems(self: *App, cr: *c.cairo_t, viewport_h: i32) void {
     const last = @min(@as(i32, @intCast(self.items.items.len)), (@divTrunc(self.scroll_y + viewport_h, self.rowHeight()) + 1) * cols);
     // The hover glide sits under every item, since mid-glide it straddles two.
     const glide = self.item_hover.frame;
-    if (glide.alpha > 0) {
-        const box = self.itemHighlight(glide);
-        shell_ui.drawItemHighlight(cr, .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h }, false, glide.alpha, glide.alpha);
-    }
+    if (glide.alpha > 0) drawHoverLight(self, cr, self.itemHighlight(glide), glide.alpha);
     var index = first;
     while (index < last) : (index += 1) {
         const idx: usize = @intCast(index);
