@@ -416,3 +416,59 @@ test "recursive search matches entry names, not containing directory names" {
     try std.testing.expect(!app.recursive_search_dirty);
     try std.testing.expect(!app.recursive_search_failed);
 }
+
+
+test "recursive search retains more than five thousand matches within its memory budget" {
+    const allocator = std.testing.allocator;
+    var service = @import("search_sessions.zig").Service.init(allocator);
+    defer service.deinit();
+    const session_id = try service.createSession();
+    var lease = try service.begin(session_id);
+    defer lease.release();
+
+    var app: App = undefined;
+    app.allocator = allocator;
+    app.search_session_id = session_id;
+    app.recursive_generation = lease.generation;
+    app.recursive_search_active = true;
+    app.recursive_search_running = false;
+    app.recursive_search_paused = false;
+    app.recursive_search_failed = false;
+    app.recursive_search_truncated = false;
+    app.recursive_search_dirty = false;
+    app.recursive_result_limit = initial_result_limit;
+    app.recursive_result_bytes = 0;
+    app.recursive_next_projection_count = 32;
+    app.loading = true;
+    app.scan_notice_shown = true;
+    app.recursive_results = .empty;
+    app.recursive_query = try allocator.dupe(u8, "needle");
+    app.recursive_root = try allocator.dupe(u8, "/root");
+
+    defer {
+        clearResults(&app);
+        app.recursive_results.deinit(allocator);
+        clearIdentity(&app);
+    }
+
+    var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
+    for (0..5001) |index| {
+        const name = try std.fmt.allocPrint(allocator, "needle-{d}.txt", .{index});
+        try batch.entries.append(allocator, .{
+            .name = name,
+            .kind = .other,
+        });
+    }
+
+    acceptResult(&app, .{
+        .allocator = allocator,
+        .lease = lease.retain(),
+        .batch = batch,
+        .directory_path = try allocator.dupeSentinel(u8, "/root", 0),
+    });
+
+    try std.testing.expectEqual(@as(usize, 5001), app.recursive_results.items.len);
+    try std.testing.expect(app.recursive_result_bytes < max_result_memory_bytes);
+    try std.testing.expect(!app.recursive_search_truncated);
+    try std.testing.expect(app.recursive_search_dirty);
+}
