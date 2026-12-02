@@ -101,6 +101,8 @@ strip: ?*rediwm.TitlebarTabsV1 = null,
 handler: ?Handler = null,
 /// Hash of what was last committed, so an unchanged strip sends nothing.
 last: ?u64 = null,
+/// Whether Ctrl+Tab and Ctrl+Shift+Tab are reserved for this window.
+cycle_reserved: bool = false,
 
 pub fn bind(self: *Self, registry: *wl.Registry, name: u32, interface: []const u8, version: u32) void {
     if (std.mem.eql(u8, interface, "rediwm_titlebar_tabs_manager_v1") and self.manager == null) {
@@ -123,8 +125,19 @@ pub fn attach(self: *Self, surface: *wl.Surface, handler: Handler) void {
     self.strip = strip;
     self.handler = handler;
     if (strip.getVersion() >= 2 and (handler.tear_off != null or handler.drop_on != null)) strip.setDetachable(1);
-    if (strip.getVersion() >= 4 and handler.cycle_shortcut) strip.setCycleShortcut(1);
+    self.cycle_reserved = false;
+    if (handler.cycle_shortcut) self.reserveCycleShortcut(true);
     self.last = null;
+}
+
+/// Reserves Ctrl+Tab and Ctrl+Shift+Tab for this window, or gives them back
+/// to the compositor's window switcher. Effective at once; sends nothing when
+/// unchanged or when the compositor is older than version 4.
+pub fn reserveCycleShortcut(self: *Self, enabled: bool) void {
+    const strip = self.strip orelse return;
+    if (strip.getVersion() < 4 or self.cycle_reserved == enabled) return;
+    strip.setCycleShortcut(@intFromBool(enabled));
+    self.cycle_reserved = enabled;
 }
 
 /// Replaces the strip. Sends nothing when it equals the last one published.

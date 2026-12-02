@@ -43,7 +43,7 @@ fn isModifier(sym: u32) bool {
     };
 }
 
-pub const Shortcut = enum { copy, paste, page_up, page_down, new_tab, close_tab, zoom_in, zoom_out, zoom_reset, find };
+pub const Shortcut = enum { copy, paste, page_up, page_down, previous_prompt, next_prompt, new_tab, close_tab, zoom_in, zoom_out, zoom_reset, find };
 
 const TabShortcut = union(enum) {
     cycle: bool,
@@ -51,7 +51,11 @@ const TabShortcut = union(enum) {
     select: usize,
 };
 
+/// Tab keys belong to the tabs only while there is more than one: a single
+/// tab passes Alt+1–9, Ctrl+Tab and Ctrl+(Shift+)Page Up/Down to its program
+/// (Readline's numeric argument, IRC window switching, Vim's tab pages).
 fn tabShortcutOf(self: *const App, sym: u32) ?TabShortcut {
+    if (self.tabs.items.len < 2) return null;
     if (self.alt and !self.ctrl and sym >= c.XKB_KEY_1 and sym <= c.XKB_KEY_9)
         return .{ .select = sym - c.XKB_KEY_1 };
     if (!self.ctrl or self.alt) return null;
@@ -78,9 +82,28 @@ pub fn shortcutOf(self: *const App, sym: u32) ?Shortcut {
     if (self.ctrl and self.shift and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C)) return .copy;
     if (self.ctrl and self.shift and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) return .paste;
     if (self.shift and !self.ctrl and sym == c.XKB_KEY_Insert) return .paste;
-    if (self.shift and sym == c.XKB_KEY_Page_Up) return .page_up;
-    if (self.shift and sym == c.XKB_KEY_Page_Down) return .page_down;
+    // Ctrl+Shift+Page Up/Down move tabs, or reach the program of a single tab.
+    if (self.shift and !self.ctrl and sym == c.XKB_KEY_Page_Up) return .page_up;
+    if (self.shift and !self.ctrl and sym == c.XKB_KEY_Page_Down) return .page_down;
+    if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_Up or sym == c.XKB_KEY_KP_Up)) return .previous_prompt;
+    if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_Down or sym == c.XKB_KEY_KP_Down)) return .next_prompt;
     return null;
+}
+
+/// Prompt jumps need shell-integration marks and the normal screen. Without
+/// them the keys go to the program.
+fn jumpsPrompts(action: ?Shortcut, session: *tc.FT) bool {
+    return (action == .previous_prompt or action == .next_prompt) and tc.ft_prompt_jumps(session);
+}
+
+/// Scrolls the active tab to its previous or next prompt. False when the tab
+/// has no prompt marks (the key then goes elsewhere).
+pub fn jumpToPrompt(self: *App, previous: bool) bool {
+    const tab = self.inputTab() orelse return false;
+    const session = tab.session orelse return false;
+    if (!tc.ft_prompt_jumps(session)) return false;
+    if (tc.ft_scroll_to_prompt(session, previous)) self.dirty = true;
+    return true;
 }
 
 fn takeZoom(self: *App, sym: u32) bool {
@@ -123,7 +146,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
         return;
     }
     if (self.find_open) return find.onKey(self, sym, text);
-    const action = shortcutOf(self, sym);
+    var action = shortcutOf(self, sym);
     if (action == .new_tab) return self.newTab();
     if (action == .find) return find.open(self);
     const tab = self.inputTab() orelse return;
@@ -132,6 +155,10 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     const running = tc.ft_running(session);
 
     self.repeat_tab = tab.id;
+    if (action == .previous_prompt or action == .next_prompt) {
+        if (jumpToPrompt(self, action == .previous_prompt)) return;
+        action = null;
+    }
     // The echo (or anything else the key changes in the engine) asks for a frame.
     if (action) |a| switch (a) {
         .copy => self.copySelection(),
@@ -141,7 +168,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
             tc.ft_scroll(session, if (a == .page_up) page else -page);
             self.dirty = true;
         },
-        .new_tab, .close_tab, .zoom_in, .zoom_out, .zoom_reset, .find => unreachable,
+        .previous_prompt, .next_prompt, .new_tab, .close_tab, .zoom_in, .zoom_out, .zoom_reset, .find => unreachable,
     } else if (running) {
         if (tab.selection != null) self.dirty = true;
         tab.selection = null;
@@ -156,7 +183,7 @@ pub fn keyRepeats(self: *App, sym: u32, text: []const u8) bool {
     if (shortcutOf(self, sym)) |action| switch (action) {
         .zoom_in, .zoom_out => return true,
         .find => return self.find_open,
-        .page_up, .page_down => if (self.find_open) return true,
+        .page_up, .page_down, .previous_prompt, .next_prompt => if (self.find_open) return true,
         .zoom_reset, .copy, .paste, .new_tab, .close_tab => return false,
     } else if (self.find_open) {
         switch (sym) {
@@ -178,8 +205,11 @@ pub fn keyRepeats(self: *App, sym: u32, text: []const u8) bool {
     if (self.menu.isOpen()) return false;
     const tab = self.inputTab() orelse return false;
     if (self.repeat_tab != tab.id) return false;
-    if (shortcutOf(self, sym)) |action| return action == .page_up or action == .page_down;
-    return tc.ft_running(tab.session orelse return false);
+    const session = tab.session orelse return false;
+    const action = shortcutOf(self, sym);
+    if (jumpsPrompts(action, session)) return true;
+    if (action) |a| if (a != .previous_prompt and a != .next_prompt) return a == .page_up or a == .page_down;
+    return tc.ft_running(session);
 }
 
 fn row(session: *tc.FT, p: model.Point) c_int {

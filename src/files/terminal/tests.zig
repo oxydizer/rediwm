@@ -448,5 +448,6 @@ test {
     _ = @import("reflow_tests.zig");
     _ = @import("selection_tests.zig");
     _ = @import("link_tests.zig");
+    _ = @import("prompt_tests.zig");
     _ = @import("search.zig");
 }

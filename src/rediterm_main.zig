@@ -19,12 +19,16 @@ const usage =
     \\Ctrl+Page Up / Page Down or Ctrl+Shift+Tab / Ctrl+Tab: previous / next tab
     \\Alt+1 through Alt+9: select tab by position
     \\Ctrl+Shift+Page Up / Page Down: move tab left / right
+    \\  (with one tab, these tab keys go to the program)
     \\Ctrl+Shift+C / Ctrl+Shift+V: copy / paste    Shift+Insert: paste
     \\Shift+Page Up / Page Down: scroll history    Shift: select over mouse-aware programs
+    \\Ctrl+Shift+Up / Down: previous / next shell prompt in the history
     \\Ctrl+= / Ctrl+- / Ctrl+0: larger / smaller / UI text size (keypad + - 0 too)
     \\Ctrl+Shift+F: search the scrollback (Enter next, Shift+Enter previous)
     \\Ctrl+click: open a web link
-    \\OSC 133 shell integration: notify when a command of 10 s or longer finishes out of view
+    \\Shell integration (fish built in; Bash and zsh loaded unless REDITERM_SHELL_INTEGRATION=0):
+    \\  prompt jumps, new tabs in the shell's directory, and a notice when a command
+    \\  of 10 s or longer finishes out of view
     \\
 ;
 

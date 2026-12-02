@@ -75,7 +75,9 @@ pub const Tab = struct {
             self.failure = "The terminal helper is unavailable";
             return;
         };
-        _ = tc.ft_start_rediterm(session, helper, self.launch_directory orelse app.directory, if (command) |argv| @ptrCast(argv) else null);
+        var integration_buf: [4096]u8 = undefined;
+        const integration = shellIntegration(&integration_buf);
+        _ = tc.ft_start_rediterm(session, helper, self.launch_directory orelse app.directory, if (integration) |dir| dir.ptr else null, if (command) |argv| @ptrCast(argv) else null);
     }
 
     fn workingDirectory(self: *const Tab, app: *const App, buf: *directory.Buffer) [:0]const u8 {
@@ -130,6 +132,15 @@ pub const Tab = struct {
         tc.ft_resize(session, rows, cols);
     }
 };
+
+/// `<prefix>/share/rediwm/shell-integration` for the prefix this executable
+/// runs from: the Bash and zsh scripts the PTY helper starts those shells with.
+fn shellIntegration(buf: []u8) ?[:0]const u8 {
+    var exe: [platform.exe.max_path]u8 = undefined;
+    const bin = std.fs.path.dirname(platform.exe.path(&exe) orelse return null) orelse return null;
+    const prefix = std.fs.path.dirname(bin) orelse return null;
+    return std.fmt.bufPrintSentinel(buf, "{s}/share/rediwm/shell-integration", .{prefix}, 0) catch null;
+}
 
 pub fn current(self: *App) ?*Tab {
     if (self.tabs.items.len == 0) return null;

@@ -37,10 +37,38 @@ static void place_scope(void) {
     g_object_unref(bus);
 }
 
+/* RediTerm's Bash and zsh read its integration (OSC 133 prompt marks, OSC 7
+ * directory) from `dir`; fish reports both itself. Returns only when the
+ * shell runs without it: no scripts, another shell, or
+ * REDITERM_SHELL_INTEGRATION=0. */
+static void exec_integrated_shell(const char *shell, const char *base, const char *dir) {
+    const char *choice = getenv("REDITERM_SHELL_INTEGRATION");
+    char path[4096];
+    if (!dir[0] || (choice && !strcmp(choice, "0"))) return;
+    if (!strcmp(base, "bash")) {
+        /* The script reads ~/.bashrc first, so it stands in for it. */
+        if (snprintf(path, sizeof path, "%s/bash/rediterm.bash", dir) >= (int)sizeof path || access(path, R_OK)) return;
+        execl(shell, base, "--rcfile", path, "-i", (char *)NULL);
+    } else if (!strcmp(base, "zsh")) {
+        /* Its .zshenv restores the user's ZDOTDIR before reading their files. */
+        if (snprintf(path, sizeof path, "%s/zsh/.zshenv", dir) >= (int)sizeof path || access(path, R_OK)) return;
+        const char *own = getenv("ZDOTDIR");
+        if (own) setenv("REDITERM_ZDOTDIR", own, 1);
+        else unsetenv("REDITERM_ZDOTDIR");
+        snprintf(path, sizeof path, "%s/zsh", dir);
+        setenv("ZDOTDIR", path, 1);
+        execl(shell, base, "-i", (char *)NULL);
+        if (own) setenv("ZDOTDIR", own, 1);
+        else unsetenv("ZDOTDIR");
+        unsetenv("REDITERM_ZDOTDIR");
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc < 5) return 125;
     /* Launch mode ("1" places a scope, "--rediterm" sets up a standalone PTY),
-     * directory, then shell + plugin, --external + a terminal's argv,
+     * directory, then shell + plugin (RediTerm: its shell-integration
+     * directory), --external + a terminal's argv,
      * --run + executable argv, or --command + argv to run on our PTY. */
     int external = !strcmp(argv[3], "--external");
     int command = !strcmp(argv[3], "--command");
@@ -70,7 +98,12 @@ int main(int argc, char **argv) {
     const char *shell = argv[3];
     setenv("SHELL",shell,1);
     const char *base = strrchr(shell, '/'); base = base ? base + 1 : shell;
-    if (!strcmp(base, "bash") && argv[4][0]) {
+    if (!strcmp(argv[1], "--rediterm")) {
+        /* argv[4] is RediTerm's shell-integration directory, or empty. */
+        close(3);
+        exec_integrated_shell(shell, base, argv[4]);
+        execl(shell, base, "-i", (char *)NULL);
+    } else if (!strcmp(base, "bash") && argv[4][0]) {
         /* Anonymous rcfile: startup config remains on disk untouched. fd 3 is
          * private until the builtin duplicates it with CLOEXEC. */
         int rc = memfd_create("files-terminal-rc", 0);

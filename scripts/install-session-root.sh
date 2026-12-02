@@ -96,6 +96,12 @@ cp -R "$release_dir/share/rediwm/wallpapers" "${datadir}/rediwm/.wallpapers-new"
 chmod -R u=rwX,go=rX "${datadir}/rediwm/.wallpapers-new"
 rm -rf "${datadir}/rediwm/wallpapers"
 mv -T "${datadir}/rediwm/.wallpapers-new" "${datadir}/rediwm/wallpapers"
+# RediTerm's Bash and zsh integration, found through $ORIGIN/../share/rediwm.
+rm -rf "${datadir}/rediwm/.shell-integration-new"
+cp -R "$release_dir/share/rediwm/shell-integration" "${datadir}/rediwm/.shell-integration-new"
+chmod -R u=rwX,go=rX "${datadir}/rediwm/.shell-integration-new"
+rm -rf "${datadir}/rediwm/shell-integration"
+mv -T "${datadir}/rediwm/.shell-integration-new" "${datadir}/rediwm/shell-integration"
 # Packs carry artwork as well as the palettes embedded in the executables.
 # Replace bundled packs individually, preserving any other installed packs.
 for pack in "$release_dir"/share/rediwm/themes/*/; do

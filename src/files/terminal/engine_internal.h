@@ -49,6 +49,11 @@ struct ft_terminal {
     FT_OscFragment osc52, osc133;
     void *osc52_user;
     void *osc133_user;
+    /* The OSC 133 marker letter and separator, and whether the next primary
+     * glyph starts a prompt. Prompt jumps work once any prompt was marked. */
+    char osc133_head[2];
+    size_t osc133_len;
+    bool prompt_pending, prompts_seen;
     FT_Progress progress;
     char progress_input[32];
     size_t progress_len;
@@ -92,6 +97,24 @@ void ft_free_links(FT *t);
 void ft_vterm_sync_set(VTermState *state, int enabled);
 int ft_vterm_sync_status(VTermState *state);
 
+/* xterm-256color's table; the 16 named colours follow the theme's palette. */
+static inline VTermColor indexed_color(const FT *t, unsigned index) {
+    VTermColor color;
+    if (index<16) {
+        vterm_state_get_palette_color(t->state,(int)index,&color);
+    } else if (index<232) {
+        /* libvterm's built-in table differs from xterm-256color. */
+        static const uint8_t levels[]={0,95,135,175,215,255};
+        index-=16;
+        vterm_color_rgb(&color,levels[index/36],levels[index/6%6],levels[index%6]);
+    } else {
+        uint8_t gray=8+10*(index-232);
+        vterm_color_rgb(&color,gray,gray,gray);
+    }
+    return color;
+}
+
+extern const VTermStateFallbacks ft_sequence_fallbacks;
 void ft_mark_rows(FT *t, int start, int end);
 void ft_reply(FT *t, const char *bytes, size_t len);
 int ft_graphics_apc(FT *t, VTermStringFragment fragment);

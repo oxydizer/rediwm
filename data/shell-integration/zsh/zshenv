@@ -1,0 +1,19 @@
+# RediTerm shell integration for zsh, installed as .zshenv. RediTerm points
+# ZDOTDIR here: restore the user's own, read their .zshenv, then load the
+# integration. zsh reads .zprofile and .zshrc from the restored ZDOTDIR.
+# REDITERM_SHELL_INTEGRATION=0 starts zsh without it.
+if [[ -n ${REDITERM_ZDOTDIR+set} ]]; then
+    ZDOTDIR=$REDITERM_ZDOTDIR
+else
+    builtin unset ZDOTDIR
+fi
+builtin unset REDITERM_ZDOTDIR
+# This directory, found before the user's .zshenv can change options.
+typeset -g __rediterm_integration=${${(%):-%x}:A:h}/rediterm.zsh
+if [[ -r ${ZDOTDIR:-$HOME}/.zshenv ]]; then
+    builtin source -- ${ZDOTDIR:-$HOME}/.zshenv
+fi
+if [[ -o interactive && -r $__rediterm_integration ]]; then
+    builtin source -- $__rediterm_integration
+fi
+builtin unset __rediterm_integration

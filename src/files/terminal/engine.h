@@ -28,8 +28,9 @@ typedef struct {
 FT *ft_new_alloc(int rows, int cols, const FT_Allocator *allocator);
 void ft_free(FT *t);
 int ft_start(FT *t, const char *helper, const char *plugin, const char *directory, bool scope);
-/* RediTerm PTY. Run argv (NULL-terminated, searched in PATH) or the user's shell if NULL. */
-int ft_start_rediterm(FT *t, const char *helper, const char *directory, char *const argv[]);
+/* RediTerm PTY. Run argv (NULL-terminated, searched in PATH) or the user's shell if NULL.
+ * `integration` (NULL for none) holds the Bash and zsh scripts the shell starts with. */
+int ft_start_rediterm(FT *t, const char *helper, const char *directory, const char *integration, char *const argv[]);
 void ft_resize(FT *t, int rows, int cols);
 void ft_feed(FT *t, const char *bytes, size_t len);
 int ft_pty(const FT *t);
@@ -70,6 +71,12 @@ typedef void (*FT_OscFragment)(FT *t, void *user, const char *bytes, size_t len,
 void ft_set_osc52(FT *t, FT_OscFragment receiver, void *user);
 /* Optional receiver for OSC 133 shell-integration markers. */
 void ft_set_osc133(FT *t, FT_OscFragment receiver, void *user);
+/* OSC 133 prompt starts mark the prompt's first glyph, so marks follow
+ * reflow and scrollback. Jumps need a marked prompt and the normal screen. */
+bool ft_prompt_jumps(const FT *t);
+/* Scrolls so the previous or next marked prompt is the top view row; past
+ * the last one, back to the live screen. False when the view did not move. */
+bool ft_scroll_to_prompt(FT *t, bool previous);
 void ft_close(FT *t, bool force);
 int ft_follow(FT *t, const char *directory);
 const struct ft_status *ft_status(const FT *t);

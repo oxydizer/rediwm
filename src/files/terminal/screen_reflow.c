@@ -354,12 +354,19 @@ static int resize_with_history(int rows, int cols, VTermStateFields *fields, voi
 static int putglyph_with_link(VTermGlyphInfo *info, VTermPos pos, void *user) {
     VTermScreen *screen=user;
     if (!putglyph(info,pos,user)) return 0;
-    const FT *t=screen->cbdata;
+    FT *t=screen->cbdata;
     ScreenCell *cell=getcell(screen,pos.row,pos.col);
     cell->pen.hyperlink=t->active_link;
     cell->pen.underline_color=t->underline.color;
     cell->pen.underline_color_set=t->underline.color_set;
     cell->pen.underline_pattern=t->underline.pattern;
+    /* A wide glyph's tail keeps its old pen in libvterm: drop a stale mark. */
+    for (int col=0;col<info->width && pos.col+col<screen->cols;col++)
+        getcell(screen,pos.row,pos.col+col)->pen.prompt=0;
+    if (t->prompt_pending && screen->buffer==screen->buffers[BUFIDX_PRIMARY]) {
+        cell->pen.prompt=1;
+        t->prompt_pending=false;
+    }
     return 1;
 }
 
@@ -409,6 +416,33 @@ struct ft_underline ft_screen_underline(const FT *t, int64_t line, int col) {
     return (struct ft_underline){
         .color=pen->underline_color,.color_set=pen->underline_color_set,.pattern=pen->underline_pattern,
     };
+}
+
+static bool line_has_prompt(const FT *t, int64_t line) {
+    const ScreenCell *cells=line_cells(t,line);
+    if (!cells) return false;
+    for (int col=0;col<t->cols;col++) if (cells[col].pen.prompt) return true;
+    return false;
+}
+
+bool ft_scroll_to_prompt(FT *t, bool previous) {
+    if (!t->vt || t->alternate) return false;
+    const int64_t top=t->line-t->offset;
+    int64_t found=t->line;
+    if (previous) {
+        int64_t line=top-1;
+        while (line>=t->line-t->history.count && !line_has_prompt(t,line)) line--;
+        if (line<t->line-t->history.count) return false;
+        found=line;
+    } else {
+        /* A prompt on the live screen cannot reach the top row: stop there. */
+        for (int64_t line=top+1;line<t->line;line++)
+            if (line_has_prompt(t,line)) { found=line; break; }
+    }
+    const int offset=(int)(t->line-found);
+    if (offset==t->offset) return false;
+    ft_scroll(t,offset-t->offset);
+    return true;
 }
 
 const char *ft_link_at(FT *t, int64_t line, int col) {

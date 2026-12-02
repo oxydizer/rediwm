@@ -26,6 +26,8 @@ from terminal_sync import check_sync_output
 from terminal_graphics import check_image_placement
 from terminal_ime import check_ime
 from terminal_osc52 import check_osc52
+from terminal_prompts import check_prompt_jumps
+from terminal_shell_integration import check_rediterm_shells
 from terminal_selection import check_links_and_scrollbar, check_primary_selection
 from xwayland_support import wait_for
 
@@ -321,8 +323,14 @@ def check_key_encoding(ipc, tmp, work, launch, windows, title, chord):
     ipc.key_down_up(69)  # NumLock
     ipc.key_down_up(72)
     ipc.key_down_up(69)
+    # With a single tab, the tab keys belong to the program.
+    chord(ALT, KEY_1)
+    chord(CTRL, PAGE_UP)
+    chord(CTRL, PAGE_DOWN)
+    chord(CTRL, SHIFT, PAGE_UP)
     ipc.key_down_up(SPACE)
-    expect_keys(0, b"\t\r\n\x1b\x1f\x1b\x7f\x1b[A\x1b[B\x1b[D\x1b[C\x1b[H\x1b[F\x1b[3~8")
+    expect_keys(0, b"\t\r\n\x1b\x1f\x1b\x7f\x1b[A\x1b[B\x1b[D\x1b[C\x1b[H\x1b[F\x1b[3~8"
+                   b"\x1b1\x1b[5;5~\x1b[6;5~\x1b[5;6~")
 
     compile_client(tmp)
     # IPC injection uses a fixed US keymap. Use the virtual-keyboard protocol
@@ -766,13 +774,15 @@ def main():
                 check_tab_directories(ipc, work, launch, windows, title, chord, run)
                 check_file_drop(ipc, tmp, work, launch, windows, title, chord, run, app_env)
                 check_sync_output(ipc, work, launch, windows, title)
+                check_prompt_jumps(ipc, work, launch, windows, title, chord)
+                check_rediterm_shells(ipc, work, launch, windows, run)
                 check_osc52(ipc, work, launch, windows, title, chord, run, app_env)
                 for activation in ("shortcut", "mouse", "keyboard", "context"):
                     check_scrollback_search(ipc, tmp, work, launch, windows, title, chord, activation)
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
                 check_links_and_scrollbar(ipc, work, launch, windows, title, app_env)
                 check_ime(ipc, tmp, work, launch, windows, app_env)
-                print("RediTerm: desktop integration, tabs, current directory, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, scrollback search, key encoding and input methods passed")
+                print("RediTerm: desktop integration, tabs, current directory, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, prompt jumps, shell integration, scrollback search, key encoding and input methods passed")
         finally:
             for app in apps:
                 if app.poll() is None:

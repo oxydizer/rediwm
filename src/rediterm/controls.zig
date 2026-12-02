@@ -17,9 +17,9 @@ fn tabList(self: *const App, storage: *[sessions.max_tabs]ui.client_tabs.Tab) []
 }
 
 pub fn titlebarTabHandler(self: *App) ui.client_tabs.Handler {
-    var handler = ui.client_tabs.handlerFor(self, TitlebarTabs);
-    handler.cycle_shortcut = true;
-    return handler;
+    // Ctrl+Tab is reserved from the compositor's switcher only while there are
+    // tabs to cycle (publishTitlebarTabs).
+    return ui.client_tabs.handlerFor(self, TitlebarTabs);
 }
 
 const TitlebarTabs = struct {
@@ -47,6 +47,7 @@ const TitlebarTabs = struct {
 };
 
 pub fn publishTitlebarTabs(self: *App, tabs: *ui.client_tabs) void {
+    tabs.reserveCycleShortcut(self.tabs.items.len >= 2);
     if (!self.strip_in_titlebar or selectedId(self) == 0) return tabs.publish(&.{}, 0, false);
     var storage: [sessions.max_tabs]ui.client_tabs.Tab = undefined;
     tabs.publish(tabList(self, &storage), selectedId(self), true);
