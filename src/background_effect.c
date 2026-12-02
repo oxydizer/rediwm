@@ -8,8 +8,6 @@
 #include "glass.h"
 #include "node_surface.h"
 
-#include <stdio.h>
-
 struct region_state {
   pixman_region32_t region;
   bool set;
@@ -21,7 +19,6 @@ struct background_effect {
   struct wlr_addon addon;
   struct wlr_surface_synced synced;
   struct region_state pending, current;
-  bool debug_region_logged;
 };
 
 static void state_init(void *data) {
@@ -89,11 +86,6 @@ static void set_region(struct wl_client *client, struct wl_resource *resource,
                            "wl_surface has been destroyed");
     return;
   }
-  if (!effect->debug_region_logged) {
-    effect->debug_region_logged = true;
-    fprintf(stderr, "rediwm glass-debug: first blur-region request has %d rectangles\\n",
-            region ? pixman_region32_n_rects(wlr_region_from_resource(region)) : 0);
-  }
   if (region) {
     if (!pixman_region32_copy(&effect->pending.region, wlr_region_from_resource(region))) {
       wl_client_post_no_memory(client);
@@ -112,7 +104,6 @@ static const struct ext_background_effect_surface_v1_interface surface_impl = {
 static void get_effect(struct wl_client *client, struct wl_resource *manager,
                        uint32_t id, struct wl_resource *surface_resource) {
   struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
-  fprintf(stderr, "rediwm glass-debug: get_background_effect requested for surface %p\\n", (void *)surface);
   struct background_effect *effect = effect_for(surface);
   if (effect && effect->resource) {
     wl_resource_post_error(manager, EXT_BACKGROUND_EFFECT_MANAGER_V1_ERROR_BACKGROUND_EFFECT_EXISTS,
