@@ -30,6 +30,8 @@
 //!   primarySelectionText(*App, Allocator) ![]u8 and pastePrimary(*App, []const u8)
 //!   for primary selection. Pointer handlers set primary_copy_requested or
 //!   primary_paste_requested to publish or paste with that input event;
+//!   fileDropTarget(*App, f64, f64) ?u64 and receiveFileDrop(*App, u64, []const u8) bool
+//!   to accept copy-only URI-list drops at a content position, with a token kept until delivery;
 //!   frameDamage(*App) ui.repaint.Region, called right before each render,
 //!   for partial repaints: what the App draws differently since its previous
 //!   frame (content coordinates, logical pixels; focus changes included;
@@ -61,7 +63,7 @@ const Outputs = @import("window_outputs.zig").Outputs;
 const Pool = @import("window_buffer.zig").Pool;
 const clipboard = @import("window_clipboard.zig");
 const Clipboard = clipboard.Clipboard;
-const clipboard_slots = clipboard.slots;
+const clipboard_slots = clipboard.clipboard_slots;
 pub const clipboard_limit = clipboard.limit;
 const text_input = @import("window_text_input.zig");
 pub const Composition = text_input.Composition;
@@ -156,8 +158,9 @@ pub fn Host(comptime App: type) type {
         frame_callback: ?*wl.Callback = null,
 
         const has_clipboard = @hasDecl(App, "pasteText");
+        const has_file_drop = @hasDecl(App, "fileDropTarget") and @hasDecl(App, "receiveFileDrop");
         const has_primary = @hasDecl(App, "primarySelectionText");
-        const primary_slots = if (has_primary) clipboard_slots else 0;
+        const primary_slots = if (has_primary) clipboard.slots else 0;
         const has_tabs = @hasDecl(App, "titlebarTabHandler");
         const has_text_input = @hasDecl(App, "composition");
         const poll_slots = if (@hasDecl(App, "poll_slots")) App.poll_slots else app_poll_slots;
@@ -539,6 +542,16 @@ pub fn Host(comptime App: type) type {
         }
 
         /// Resends the App's title when it changed; a drawn titlebar repaints.
+        fn fileDropTarget(owner: *anyopaque, x: f64, y: f64) ?u64 {
+            const self: *Client = @ptrCast(@alignCast(owner));
+            return self.app.fileDropTarget(x, y - @as(f64, @floatFromInt(self.titlebarHeight())));
+        }
+
+        fn receiveFileDrop(owner: *anyopaque, token: u64, bytes: []const u8) bool {
+            const self: *Client = @ptrCast(@alignCast(owner));
+            return self.app.receiveFileDrop(token, bytes);
+        }
+
         fn syncTitle(self: *Client) void {
             const title = std.mem.span(self.app.getTitle());
             if (self.title) |old| if (std.mem.eql(u8, old, title)) return;
@@ -658,6 +671,12 @@ pub fn Host(comptime App: type) type {
             self.xdg_toplevel.setAppId(options.app_id);
             self.syncTitle();
             if (self.seat) |seat| {
+                if (has_file_drop) self.clipboard.drop_handler = .{
+                    .surface = self.surface,
+                    .owner = &self,
+                    .target = fileDropTarget,
+                    .receive = receiveFileDrop,
+                };
                 self.clipboard.setup(seat);
                 if (has_primary) self.primary.setup(seat);
                 if (has_text_input) self.text_input.setup(app, seat, self.surface);
@@ -763,6 +782,7 @@ pub fn Host(comptime App: type) type {
                     self.app.pastePrimary(received.bytes.items);
                 };
                 if (@hasDecl(App, "pollReady")) self.app.pollReady(app_fds[0..app_count]);
+                if (has_file_drop) self.clipboard.dispatchDrop();
                 self.repeatDue();
             }
         }

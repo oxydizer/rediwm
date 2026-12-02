@@ -113,6 +113,7 @@ pub const App = struct {
     osc52_copy: bool = false,
     osc52: osc52.Copy = .{},
     paste_tab: ?u32 = null,
+    drop_revision: u64 = 0,
     repeat_tab: ?u32 = null,
     selection_drag: selection_input.Drag = .{},
     primary_copy_requested: bool = false,
@@ -172,6 +173,7 @@ pub const App = struct {
     /// Release the old PTY's pointer grab and focus before changing selection.
     pub fn leaveTab(self: *App) void {
         self.cancelDrag();
+        self.drop_revision +%= 1;
         self.osc52.reset();
         if (self.reported_focus) {
             if (self.current()) |tab| if (tab.session) |session| tc.ft_focus(session, false);
@@ -443,23 +445,48 @@ pub const App = struct {
         }
         const target = self.paste_tab;
         self.paste_tab = null;
-        self.pasteIntoTab(target, bytes);
+        _ = self.pasteIntoTab(target, bytes);
     }
     pub fn pastePrimary(self: *App, bytes: []const u8) void {
         const target = self.primary_paste_tab;
         self.primary_paste_tab = null;
-        if (self.focused) self.pasteIntoTab(target, bytes);
+        if (self.focused) _ = self.pasteIntoTab(target, bytes);
     }
-    fn pasteIntoTab(self: *App, target: ?u32, bytes: []const u8) void {
-        const tab = self.inputTab() orelse return;
-        if (tab.id != target) return;
-        const session = tab.session orelse return;
-        if (!tc.ft_running(session)) return;
+    fn pasteIntoTab(self: *App, target: ?u32, bytes: []const u8) bool {
+        const tab = self.inputTab() orelse return false;
+        if (tab.id != target) return false;
+        const session = tab.session orelse return false;
+        if (!tc.ft_running(session)) return false;
         // Bracketed paste; control bytes and ESC are dropped by the engine.
-        _ = tc.ft_paste(session, bytes.ptr, bytes.len);
+        const accepted = tc.ft_paste(session, bytes.ptr, bytes.len);
         self.selection_drag.cancel();
         tab.selection = null;
         self.dirty = true;
+        return accepted;
+    }
+
+    fn dropTab(self: *App) ?*sessions.Tab {
+        if (self.closed or self.closing or self.suspended or self.menu.isOpen()) return null;
+        const tab = self.inputTab() orelse return null;
+        if (!tc.ft_running(tab.session orelse return null)) return null;
+        return tab;
+    }
+
+    pub fn fileDropTarget(self: *App, x: f64, y: f64) ?u64 {
+        if (x < 0 or y < 0 or x >= @as(f64, @floatFromInt(self.w)) or y >= @as(f64, @floatFromInt(self.h))) return null;
+        _ = self.dropTab() orelse return null;
+        return self.drop_revision;
+    }
+
+    pub fn receiveFileDrop(self: *App, token: u64, data: []const u8) bool {
+        if (token != self.drop_revision) return false;
+        const tab = self.dropTab() orelse return false;
+        const decoded = @import("../files/clipboard.zig").decodeUris(gpa, data) catch return false;
+        defer decoded.deinit(gpa);
+        if (decoded.paths.len == 0) return false;
+        const quoted = @import("../files/terminal/paths.zig").quotePaths(gpa, decoded.paths) catch return false;
+        defer gpa.free(quoted);
+        return self.pasteIntoTab(tab.id, quoted);
     }
 
     /// The rows the engine changed, the caret's old and new boxes and a

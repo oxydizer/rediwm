@@ -1,4 +1,4 @@
-//! Plain-text clipboard and primary selection for Wayland windows. Pollable
+//! Clipboard, primary selection and optional file drops for Wayland windows. Pollable
 //! transfers have a size bound and a deadline.
 const std = @import("std");
 const wayland = @import("wayland").client;
@@ -13,6 +13,15 @@ pub const timeout_ms = 10_000;
 /// Poll slots: one receive and this many concurrent sends.
 pub const max_sends = 8;
 pub const slots = 1 + max_sends;
+pub const clipboard_slots = slots + 1;
+const uri_list = "text/uri-list";
+
+pub const DropHandler = struct {
+    surface: *wl.Surface,
+    owner: *anyopaque,
+    target: *const fn (*anyopaque, f64, f64) ?u64,
+    receive: *const fn (*anyopaque, u64, []const u8) bool,
+};
 
 const Send = struct { fd: c_int, bytes: []u8, offset: usize = 0, started: i64 };
 
@@ -23,7 +32,26 @@ pub const Received = struct {
         self.bytes.deinit(a);
     }
 };
-const Receive = struct { fd: c_int, started: i64, bytes: std.ArrayList(u8) = .empty };
+const Receive = struct {
+    fd: c_int,
+    started: i64,
+    bytes: std.ArrayList(u8) = .empty,
+
+    fn start(proxy: anytype, mime: [:0]const u8) !Receive {
+        var fds: [2]c_int = undefined;
+        if (c.pipe2(&fds, c.O_CLOEXEC) != 0) return error.PipeFailed;
+        defer _ = c.close(fds[1]);
+        errdefer _ = c.close(fds[0]);
+        if (c.fcntl(fds[0], c.F_SETFL, @as(c_int, c.O_NONBLOCK)) < 0) return error.NonblockingFailed;
+        proxy.receive(mime, fds[1]);
+        return .{ .fd = fds[0], .started = now() };
+    }
+
+    fn deinit(self: *Receive) void {
+        _ = c.close(self.fd);
+        self.bytes.deinit(a);
+    }
+};
 
 pub const Clipboard = Channel(false);
 pub const PrimarySelection = Channel(true);
@@ -36,8 +64,17 @@ fn Channel(comptime primary: bool) type {
 
     return struct {
         const Self = @This();
-        const Offer = struct { proxy: *OfferProxy, utf8: bool = false, text: bool = false, utf8_string: bool = false };
+        const Offer = struct {
+            proxy: *OfferProxy,
+            utf8: bool = false,
+            text: bool = false,
+            utf8_string: bool = false,
+            uri: bool = false,
+            copy: bool = false,
+        };
         const Source = struct { owner: *Self, proxy: *SourceProxy, bytes: []u8 };
+        const Drag = struct { offer: *Offer, serial: u32, x: f64, y: f64, accepting: bool = false };
+        const Drop = struct { offer: *Offer, token: u64, receive: Receive };
 
         manager: ?*Manager = null,
         device: ?*Device = null,
@@ -46,6 +83,9 @@ fn Channel(comptime primary: bool) type {
         source: ?*Source = null,
         sends: std.ArrayList(Send) = .empty,
         receive: ?Receive = null,
+        drop_handler: ?DropHandler = null,
+        drag: ?Drag = null,
+        drop: ?Drop = null,
 
         pub fn bind(self: *Self, registry: *wl.Registry, name: u32, version: u32) void {
             if (self.manager == null) self.manager = registry.bind(name, Manager, @min(version, if (primary) 1 else 3)) catch null;
@@ -58,10 +98,13 @@ fn Channel(comptime primary: bool) type {
         }
         pub fn deinit(self: *Self) void {
             self.cancelPaste();
+            self.finishDrop(false);
+            self.leaveDrag();
             for (self.sends.items) |*s| endSend(s);
             self.sends.deinit(a);
             if (self.source) |s| destroySource(s);
             self.source = null;
+            if (self.selection) |o| destroyOffer(o);
             for (self.offers.items) |o| destroyOffer(o);
             self.offers.deinit(a);
             if (self.device) |d| {
@@ -99,24 +142,20 @@ fn Channel(comptime primary: bool) type {
             if (self.source) |s| return s.bytes;
             const offer = self.selection orelse return null;
             const mime: [:0]const u8 = if (offer.utf8) "text/plain;charset=utf-8" else if (offer.text) "text/plain" else if (primary and offer.utf8_string) "UTF8_STRING" else return null;
-            var fds: [2]c_int = undefined;
-            if (c.pipe2(&fds, c.O_CLOEXEC) != 0) return error.PipeFailed;
-            defer _ = c.close(fds[1]);
-            errdefer _ = c.close(fds[0]);
-            if (c.fcntl(fds[0], c.F_SETFL, @as(c_int, c.O_NONBLOCK)) < 0) return error.PipeFailed;
-            offer.proxy.receive(mime, fds[1]);
-            self.receive = .{ .fd = fds[0], .started = now() };
+            self.receive = try Receive.start(offer.proxy, mime);
             return null;
         }
 
-        pub fn pollFds(self: *const Self, fds: *[slots]c.struct_pollfd) void {
+        pub fn pollFds(self: *const Self, fds: *[if (primary) slots else clipboard_slots]c.struct_pollfd) void {
             fds[0] = .{ .fd = if (self.receive) |r| r.fd else -1, .events = c.POLLIN, .revents = 0 };
-            for (fds[1..], 0..) |*fd, i| fd.* = .{ .fd = if (i < self.sends.items.len) self.sends.items[i].fd else -1, .events = c.POLLOUT, .revents = 0 };
+            for (fds[1..][0..max_sends], 0..) |*fd, i| fd.* = .{ .fd = if (i < self.sends.items.len) self.sends.items[i].fd else -1, .events = c.POLLOUT, .revents = 0 };
+            if (!primary) fds[slots] = .{ .fd = if (self.drop) |drop| drop.receive.fd else -1, .events = c.POLLIN, .revents = 0 };
         }
 
         /// Milliseconds until the oldest transfer's deadline, if any is running.
         pub fn timeoutMs(self: *const Self, at: i64) ?i64 {
             var started: ?i64 = if (self.receive) |r| r.started else null;
+            if (self.drop) |drop| started = @min(started orelse drop.receive.started, drop.receive.started);
             for (self.sends.items) |s| started = if (started) |old| @min(old, s.started) else s.started;
             return if (started) |first| @max(0, first + timeout_ms - at) else null;
         }
@@ -152,11 +191,56 @@ fn Channel(comptime primary: bool) type {
         }
 
         pub fn cancelPaste(self: *Self) void {
-            if (self.receive) |*r| {
-                _ = c.close(r.fd);
-                r.bytes.deinit(a);
-            }
+            if (self.receive) |*r| r.deinit();
             self.receive = null;
+        }
+
+        pub fn dispatchDrop(self: *Self) void {
+            const drop = if (self.drop) |*d| d else return;
+            if (now() - drop.receive.started >= timeout_ms) return self.finishDrop(false);
+            if (!(readChunk(&drop.receive) catch return self.finishDrop(false))) return;
+            const handler = self.drop_handler.?;
+            const accepted = handler.receive(handler.owner, drop.token, drop.receive.bytes.items);
+            self.finishDrop(accepted);
+        }
+
+        fn finishDrop(self: *Self, accepted: bool) void {
+            if (!primary) if (self.drop) |*drop| {
+                const proxy = drop.offer.proxy;
+                if (accepted and proxy.getVersion() >= 3) proxy.finish();
+                destroyOffer(drop.offer);
+                drop.receive.deinit();
+                self.drop = null;
+            };
+        }
+
+        fn leaveDrag(self: *Self) void {
+            if (self.drag) |drag| destroyOffer(drag.offer);
+            self.drag = null;
+        }
+
+        fn updateDrag(self: *Self, x: f64, y: f64, entered: bool) void {
+            const drag = if (self.drag) |*d| d else return;
+            drag.x = x;
+            drag.y = y;
+            const handler = self.drop_handler.?;
+            const accept = self.drop == null and handler.target(handler.owner, x, y) != null;
+            if (!entered and accept == drag.accepting) return;
+            drag.accepting = accept;
+            const proxy = drag.offer.proxy;
+            proxy.accept(drag.serial, if (accept) uri_list else null);
+            if (proxy.getVersion() >= 3) proxy.setActions(.{ .copy = accept }, .{ .copy = accept });
+        }
+
+        fn startDrop(self: *Self) void {
+            const drag = self.drag orelse return;
+            self.drag = null;
+            const proxy = drag.offer.proxy;
+            if (!drag.accepting or self.drop != null or (proxy.getVersion() >= 3 and !drag.offer.copy)) return destroyOffer(drag.offer);
+            const handler = self.drop_handler.?;
+            const token = handler.target(handler.owner, drag.x, drag.y) orelse return destroyOffer(drag.offer);
+            const receive = Receive.start(proxy, uri_list) catch return destroyOffer(drag.offer);
+            self.drop = .{ .offer = drag.offer, .token = token, .receive = receive };
         }
         fn readChunk(r: *Receive) !bool {
             var buf: [65536]u8 = undefined;
@@ -202,6 +286,14 @@ fn Channel(comptime primary: bool) type {
             a.destroy(o);
         }
 
+        fn takeOffer(self: *Self, proxy: ?*OfferProxy) ?*Offer {
+            const id = proxy orelse return null;
+            for (self.offers.items, 0..) |offer, i| {
+                if (offer.proxy == id) return self.offers.swapRemove(i);
+            }
+            return null;
+        }
+
         pub fn clear(self: *Self, serial: u32) void {
             const source = self.source orelse return;
             self.device.?.setSelection(null, serial);
@@ -215,7 +307,9 @@ fn Channel(comptime primary: bool) type {
                 if (std.mem.eql(u8, mime, "text/plain;charset=utf-8")) offer.utf8 = true;
                 if (std.mem.eql(u8, mime, "text/plain")) offer.text = true;
                 if (primary and std.mem.eql(u8, mime, "UTF8_STRING")) offer.utf8_string = true;
+                if (!primary and std.mem.eql(u8, mime, uri_list)) offer.uri = true;
             }
+            if (!primary and event == .action) offer.copy = event.action.dnd_action.copy;
         }
         fn deviceEvent(_: *Device, event: Device.Event, self: *Self) void {
             if (event == .data_offer) {
@@ -230,22 +324,27 @@ fn Channel(comptime primary: bool) type {
                 };
                 proxy.setListener(*Offer, offerEvent, offer);
             } else if (event == .selection) {
-                // Only the current selection is kept; drag offers are refused.
-                self.selection = null;
-                var i: usize = 0;
-                while (i < self.offers.items.len) {
-                    const offer = self.offers.items[i];
-                    if (offer.proxy == event.selection.id) {
-                        self.selection = offer;
-                        i += 1;
-                    } else {
-                        _ = self.offers.swapRemove(i);
-                        destroyOffer(offer);
-                    }
+                if (self.selection) |old| {
+                    if (old.proxy == event.selection.id) return;
+                    destroyOffer(old);
                 }
-            } else if (!primary and event == .enter) {
-                if (event.enter.id) |offer| offer.accept(event.enter.serial, null);
-            }
+                self.selection = self.takeOffer(event.selection.id);
+            } else if (!primary) switch (event) {
+                .enter => |e| {
+                    self.leaveDrag();
+                    const offer = self.takeOffer(e.id) orelse return;
+                    if (!offer.uri or self.drop_handler == null or self.drop_handler.?.surface != e.surface) {
+                        offer.proxy.accept(e.serial, null);
+                        return destroyOffer(offer);
+                    }
+                    self.drag = .{ .offer = offer, .serial = e.serial, .x = e.x.toDouble(), .y = e.y.toDouble() };
+                    self.updateDrag(e.x.toDouble(), e.y.toDouble(), true);
+                },
+                .motion => |m| self.updateDrag(m.x.toDouble(), m.y.toDouble(), false),
+                .leave => self.leaveDrag(),
+                .drop => self.startDrop(),
+                else => {},
+            };
         }
         fn sourceEvent(_: *SourceProxy, event: SourceProxy.Event, source: *Source) void {
             const self = source.owner;
