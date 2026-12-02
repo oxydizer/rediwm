@@ -4590,3 +4590,11 @@ test "ZIP creation passphrase is operation-scoped and copied before submission r
     try std.testing.expect(manager.archiveCreateOperationDetails(token) == null);
     try std.testing.expectEqual(io_manager.JobState.failed, manager.jobState(job_id).?);
 }
+
+
+test "persistent job records do not contain archive credentials" {
+    inline for (@typeInfo(@import("io_job_table.zig").Record).@"struct".fields) |field| {
+        try std.testing.expect(!std.mem.eql(u8, field.name, "passphrase"));
+        try std.testing.expect(!std.mem.eql(u8, field.name, "password"));
+    }
+}
