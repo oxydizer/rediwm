@@ -31,11 +31,22 @@ const Paths = struct {
     destination: []const u8,
     merge_existing_directory: bool,
     deferred_sync: bool,
+    source_mode: ?u32,
+    source_identity: ?SourceIdentity,
 };
 
-/// The input's last byte: bit 0 merge, bit 1 deferred sync.
+pub const SourceIdentity = struct {
+    device_id: u64,
+    inode_id: u64,
+};
+
+/// Input flags: bit 0 merge, bit 1 deferred sync, bit 2 source mode,
+/// bit 3 source identity present.
 const flag_merge: u8 = 1;
 const flag_deferred_sync: u8 = 2;
+const flag_source_mode: u8 = 4;
+const flag_source_identity: u8 = 8;
+const trailer_size: usize = 22;
 
 /// Build immutable operation input.
 pub fn makeInput(
@@ -43,6 +54,25 @@ pub fn makeInput(
     source_path: []const u8,
     destination_path: []const u8,
     merge_existing_directory: bool,
+    source_mode: ?u32,
+) !executor.OwnedPayload {
+    return makeInputWithIdentity(
+        allocator,
+        source_path,
+        destination_path,
+        merge_existing_directory,
+        source_mode,
+        null,
+    );
+}
+
+pub fn makeInputWithIdentity(
+    allocator: Allocator,
+    source_path: []const u8,
+    destination_path: []const u8,
+    merge_existing_directory: bool,
+    source_mode: ?u32,
+    source_identity: ?SourceIdentity,
 ) !executor.OwnedPayload {
     if (source_path.len == 0 or destination_path.len == 0) return error.InvalidPath;
     if (std.mem.indexOfScalar(u8, source_path, 0) != null or
@@ -51,18 +81,39 @@ pub fn makeInput(
         return error.InvalidPath;
     }
     if (destination_path[0] != '/') return error.InvalidPath;
+    if (source_mode) |mode| {
+        if (mode > 0o777) return error.InvalidMode;
+    }
 
     const bytes = try allocator.alloc(
         u8,
-        source_path.len + 1 + destination_path.len + 2,
+        source_path.len + 1 + destination_path.len + trailer_size,
     );
     errdefer allocator.free(bytes);
     @memcpy(bytes[0..source_path.len], source_path);
     bytes[source_path.len] = 0;
     const destination_start = source_path.len + 1;
     @memcpy(bytes[destination_start..][0..destination_path.len], destination_path);
-    bytes[bytes.len - 2] = 0;
-    bytes[bytes.len - 1] = if (merge_existing_directory) flag_merge else 0;
+    const trailer = bytes.len - trailer_size;
+    @memset(bytes[trailer..], 0);
+    bytes[trailer] = 0;
+    const mode = source_mode orelse 0;
+    for (0..4) |index| {
+        bytes[trailer + 1 + index] =
+            @truncate(mode >> @as(u5, @intCast(index * 8)));
+    }
+    if (source_identity) |identity| {
+        for (0..8) |index| {
+            bytes[trailer + 5 + index] =
+                @truncate(identity.device_id >> @as(u6, @intCast(index * 8)));
+            bytes[trailer + 13 + index] =
+                @truncate(identity.inode_id >> @as(u6, @intCast(index * 8)));
+        }
+    }
+    bytes[bytes.len - 1] =
+        (if (merge_existing_directory) flag_merge else 0) |
+        (if (source_mode != null) flag_source_mode else 0) |
+        (if (source_identity != null) flag_source_identity else 0);
     return .{ .allocator = allocator, .bytes = bytes };
 }
 
@@ -73,8 +124,34 @@ pub fn makeDeferredInput(
     source_path: []const u8,
     destination_path: []const u8,
     merge_existing_directory: bool,
+    source_mode: ?u32,
 ) !executor.OwnedPayload {
-    const input = try makeInput(allocator, source_path, destination_path, merge_existing_directory);
+    return makeDeferredInputWithIdentity(
+        allocator,
+        source_path,
+        destination_path,
+        merge_existing_directory,
+        source_mode,
+        null,
+    );
+}
+
+pub fn makeDeferredInputWithIdentity(
+    allocator: Allocator,
+    source_path: []const u8,
+    destination_path: []const u8,
+    merge_existing_directory: bool,
+    source_mode: ?u32,
+    source_identity: ?SourceIdentity,
+) !executor.OwnedPayload {
+    const input = try makeInputWithIdentity(
+        allocator,
+        source_path,
+        destination_path,
+        merge_existing_directory,
+        source_mode,
+        source_identity,
+    );
     input.bytes.?[input.bytes.?.len - 1] |= flag_deferred_sync;
     return input;
 }
@@ -82,22 +159,58 @@ pub fn makeDeferredInput(
 fn parsePaths(input: *const executor.OwnedPayload) !Paths {
     const bytes = input.slice();
     const separator = std.mem.indexOfScalar(u8, bytes, 0) orelse return error.InvalidInput;
-    if (separator == 0 or bytes.len < separator + 4 or
-        bytes[bytes.len - 2] != 0 or bytes[bytes.len - 1] > flag_merge | flag_deferred_sync)
+    if (separator == 0 or bytes.len < separator + 1 + trailer_size or
+        bytes[bytes.len - trailer_size] != 0 or
+        bytes[bytes.len - 1] & ~(flag_merge | flag_deferred_sync |
+            flag_source_mode | flag_source_identity) != 0)
     {
         return error.InvalidInput;
     }
-    const destination = bytes[separator + 1 .. bytes.len - 2];
+    const trailer = bytes.len - trailer_size;
+    const destination = bytes[separator + 1 .. trailer];
     if (destination.len == 0 or destination[0] != '/' or
         std.mem.indexOfScalar(u8, destination, 0) != null)
     {
         return error.InvalidInput;
     }
+    var source_mode: u32 = 0;
+    for (0..4) |index| {
+        source_mode |= @as(u32, bytes[trailer + 1 + index]) <<
+            @as(u5, @intCast(index * 8));
+    }
+    const has_source_mode = bytes[bytes.len - 1] & flag_source_mode != 0;
+    const has_source_identity = bytes[bytes.len - 1] & flag_source_identity != 0;
+    if ((has_source_mode and source_mode > 0o777) or
+        (!has_source_mode and source_mode != 0))
+        return error.InvalidInput;
+
+    var source_identity: ?SourceIdentity = null;
+    if (has_source_identity) {
+        var device_id: u64 = 0;
+        var inode_id: u64 = 0;
+        for (0..8) |index| {
+            device_id |= @as(u64, bytes[trailer + 5 + index]) <<
+                @as(u6, @intCast(index * 8));
+            inode_id |= @as(u64, bytes[trailer + 13 + index]) <<
+                @as(u6, @intCast(index * 8));
+        }
+        source_identity = .{
+            .device_id = device_id,
+            .inode_id = inode_id,
+        };
+    } else {
+        for (bytes[trailer + 5 .. trailer + 21]) |byte| {
+            if (byte != 0) return error.InvalidInput;
+        }
+    }
+
     return .{
         .source = @ptrCast(bytes.ptr),
         .destination = destination,
         .merge_existing_directory = bytes[bytes.len - 1] & flag_merge != 0,
         .deferred_sync = bytes[bytes.len - 1] & flag_deferred_sync != 0,
+        .source_mode = if (has_source_mode) source_mode else null,
+        .source_identity = source_identity,
     };
 }
 
@@ -230,7 +343,11 @@ pub fn execute(
     item_arg: executor.WorkItem,
 ) executor.WorkCompletion {
     var item = item_arg;
-    const operation_paths = parsePaths(&item.input) catch {
+    const operation_paths = parsePaths(&item.input) catch |err| {
+        std.log.warn(
+            "Directory operation input parsing failed: {s}, payload_size={d}",
+            .{ @errorName(err), item.input.slice().len },
+        );
         return completion(item, .failed, null);
     };
 
@@ -245,23 +362,46 @@ pub fn execute(
         operation_paths.source,
         c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW,
     );
-    if (source_fd < 0) return completion(item, .failed, null);
+    if (source_fd < 0) {
+        std.log.warn(
+            "Directory source open failed: errno={d}",
+            .{std.c._errno().*},
+        );
+        return completion(item, .failed, null);
+    }
+    defer _ = c.close(source_fd);
+
+    // Always inspect the opened object. Discovery metadata may only be
+    // applied when the pathname still identifies the discovered directory.
     var source_stat: c.struct_stat = undefined;
     if (c.fstat(source_fd, &source_stat) != 0 or
         (source_stat.st_mode & c.S_IFMT) != c.S_IFDIR)
     {
-        _ = c.close(source_fd);
+        std.log.warn("Directory source descriptor validation failed", .{});
         return completion(item, .failed, null);
     }
-    const source_mode: u32 = @intCast(source_stat.st_mode & 0o777);
-    _ = c.close(source_fd);
+
+    if (operation_paths.source_identity) |identity| {
+        if (@as(u64, @intCast(source_stat.st_dev)) != identity.device_id or
+            @as(u64, @intCast(source_stat.st_ino)) != identity.inode_id)
+            return completion(item, .failed, null);
+    }
+
+    const source_mode = operation_paths.source_mode orelse
+        @as(u32, @intCast(source_stat.st_mode & 0o777));
 
     // Anchor creation and stale-result cleanup to the opened parent.
     const parent_fd = c.open(
         split.parent,
         c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW,
     );
-    if (parent_fd < 0) return completion(item, .failed, null);
+    if (parent_fd < 0) {
+        std.log.warn(
+            "Directory destination parent open failed: errno={d}",
+            .{std.c._errno().*},
+        );
+        return completion(item, .failed, null);
+    }
 
     if (c.mkdirat(parent_fd, split.name, 0o755) != 0) {
         const failure_errno = std.c._errno().*;

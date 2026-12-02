@@ -11,6 +11,9 @@ const TestContext = struct {
 
     mode: ExecutionMode = .staged,
     fail_accept: bool = false,
+    require_complete_before_discard: bool = false,
+    complete_called: bool = false,
+    complete_before_discard: bool = true,
     prepared: usize = 0,
     accepted: usize = 0,
     accepted_at_last_complete: usize = 0,
@@ -109,6 +112,7 @@ fn completeWork(
 ) void {
     const context: *TestContext = @ptrCast(@alignCast(raw_context.?));
     context.completed += 1;
+    context.complete_called = true;
     context.accepted_at_last_complete = context.accepted;
     context.last_completed_kind = operation_kind;
     if (result) |owned_result| {
@@ -141,6 +145,8 @@ fn discardWork(
 ) void {
     const context: *TestContext = @ptrCast(@alignCast(raw_context.?));
     context.discard_calls += 1;
+    if (context.require_complete_before_discard and !context.complete_called)
+        context.complete_before_discard = false;
 
     var owned_input = input;
     if (owned_input.bytes != null) context.discarded_payloads += 1;
@@ -308,6 +314,7 @@ test "executor retains prepared work when the pool applies backpressure" {
 
     var context = TestContext{};
     context.mode = .immediate;
+    context.require_complete_before_discard = true;
     var executor = try initExecutor(&context, 1);
     defer executor.deinit();
 
@@ -338,6 +345,7 @@ test "executor retains prepared work when the pool applies backpressure" {
     try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(second_job, second_operation).?);
     try std.testing.expectEqual(@as(usize, 2), context.prepared);
     try std.testing.expectEqual(@as(usize, 2), context.completed);
+    try std.testing.expect(context.complete_before_discard);
     try std.testing.expectEqual(@as(usize, 2), context.executions.load(.monotonic));
 }
 

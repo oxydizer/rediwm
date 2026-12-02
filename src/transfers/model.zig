@@ -185,7 +185,8 @@ pub const Summary = struct {
     seeding: usize = 0,
     upload_rate: u64 = 0,
     paused: usize = 0,
-    /// Every active job is paused.
+    pausable: usize = 0,
+    /// Every active job that supports pause is paused.
     all_paused: bool = false,
     /// Aggregate progress of the active jobs, when any has a total.
     fraction: ?f32 = null,
@@ -242,7 +243,10 @@ pub const Model = struct {
             if (job.state.isTerminal()) continue;
             s.active += 1;
             s.rate +|= job.rate;
-            if (job.state == .paused) s.paused += 1;
+            if (job.kind != .extract and !job.choose_files) {
+                s.pausable += 1;
+                if (job.state == .paused) s.paused += 1;
+            }
             if (!countsItems(job.kind) and job.total_bytes > 0) {
                 done_bytes +|= @min(job.completed_bytes, job.total_bytes);
                 total_bytes +|= job.total_bytes;
@@ -254,7 +258,7 @@ pub const Model = struct {
         for (self.done[0..self.done_len]) |*job| {
             if (job.state == .failed or job.state == .completed_with_errors) s.failed += 1;
         }
-        s.all_paused = s.active > 0 and s.paused == s.active;
+        s.all_paused = s.pausable > 0 and s.paused == s.pausable;
         // Bytes weigh by size; item-counted jobs count as one job's worth each.
         if (total_bytes > 0 or fraction_count > 0) {
             const byte_part: f32 = if (total_bytes > 0) clampFraction(done_bytes, total_bytes) else 0;
@@ -465,4 +469,14 @@ pub fn shortPath(buf: []u8, path: []const u8, home: []const u8) []const u8 {
 
 test {
     _ = @import("model_tests.zig");
+}
+
+test "pause summary excludes archive and choose-files jobs" {
+    var model: Model = .{};
+    model.apply(.{ .id = 1, .kind = .extract, .state = .running });
+    model.apply(.{ .id = 2, .kind = .download, .state = .running, .choose_files = true });
+    const summary = model.summary();
+    try std.testing.expectEqual(@as(usize, 2), summary.active);
+    try std.testing.expectEqual(@as(usize, 0), summary.pausable);
+    try std.testing.expect(!summary.all_paused);
 }

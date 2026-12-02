@@ -6,8 +6,11 @@ const io_tree = @import("io_tree.zig");
 const io_discovery = @import("io_discovery.zig");
 const io_discovery_executor = @import("io_discovery_executor.zig");
 const operation_executor = @import("io_operation_executor.zig");
+const archive = @import("archive.zig");
+const archive_create = @import("archive_create.zig");
 const ops = @import("ops.zig");
 const io_resource_ledger = @import("io_resource_ledger.zig");
+const io_thread_guard = @import("io_thread_guard.zig");
 const platform_fs = @import("platform").fs;
 
 fn allocZ(allocator: std.mem.Allocator, value: []const u8) ![:0]u8 {
@@ -86,6 +89,37 @@ fn readFile(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
     const count = c.read(fd, &buffer, buffer.len);
     if (count < 0) return error.ReadFailed;
     return allocator.dupe(u8, buffer[0..@intCast(count)]);
+}
+
+fn singleStagedFile(
+    allocator: std.mem.Allocator,
+    directory_path: []const u8,
+) ![]u8 {
+    const zpath = try allocZ(allocator, directory_path);
+    defer allocator.free(zpath);
+    const directory = c.opendir(zpath) orelse return error.OpenDirectoryFailed;
+    defer _ = c.closedir(directory);
+
+    var filename: ?[]u8 = null;
+    defer if (filename) |value| allocator.free(value);
+
+    while (true) {
+        const entry = c.readdir(directory) orelse break;
+        const name = std.mem.span(
+            @as([*:0]const u8, @ptrCast(&entry.*.d_name)),
+        );
+        if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, ".."))
+            continue;
+        if (filename != null) return error.MultipleStagedFiles;
+        if (!std.mem.startsWith(u8, name, ".rediwm-create-"))
+            return error.UnexpectedStagedFile;
+        filename = try allocator.dupe(u8, name);
+    }
+
+    return std.fs.path.join(
+        allocator,
+        &.{ directory_path, filename orelse return error.MissingStagedFile },
+    );
 }
 
 fn metadataForPath(path: []const u8) !io_tree.Metadata {
@@ -510,6 +544,123 @@ test "Manager Runtime extracts archives into owned staging leases" {
     try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job).?);
 }
 
+test "Manager Runtime creates ZIP archives into owned staging leases" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    defer ops.deleteRecursive(allocator, temp) catch {};
+
+    const source = try join(allocator, temp, "payload.txt");
+    defer allocator.free(source);
+    try writeFile(source, "archive creation worker payload");
+
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    try makeDirectory(destination);
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const operation = try manager.addArchiveCreateOperation(job, .{
+        .destination = destination,
+        .final_name = "Created.zip",
+        .sources = &.{source},
+        .compression = .normal,
+    });
+    try manager.setDestinationDirectory(job, destination);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(
+        allocator,
+        &manager,
+        1,
+        2,
+    );
+    defer runtime.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    try std.testing.expectEqual(
+        io_manager.OperationState.waiting,
+        manager.operationState(job, operation).?,
+    );
+    try std.testing.expectEqual(
+        io_manager.JobState.waiting,
+        manager.jobState(job).?,
+    );
+
+    const token = runtime.archiveStagingToken(job, operation) orelse
+        return error.MissingArchiveStagingToken;
+    try std.testing.expectEqual(job, token.job_id);
+    try std.testing.expectEqual(operation, token.operation_id);
+    try std.testing.expectEqual(@as(u64, 1), token.generation);
+
+    const staging_path = try allocator.dupe(
+        u8,
+        runtime.archiveStagingPath(token) orelse return error.MissingArchiveStaging,
+    );
+    defer allocator.free(staging_path);
+
+    const staged_archive = try singleStagedFile(allocator, staging_path);
+    defer allocator.free(staged_archive);
+    var verify_cancel: archive.Cancel = .init(false);
+    const verify_dir = try join(allocator, temp, "verify");
+    defer allocator.free(verify_dir);
+    try makeDirectory(verify_dir);
+
+    try archive.extract(
+        allocator,
+        staged_archive,
+        verify_dir,
+        null,
+        &verify_cancel,
+    );
+
+    const verified_file = try join(allocator, verify_dir, "payload.txt");
+    defer allocator.free(verified_file);
+    const verified_contents = try readFile(allocator, verified_file);
+    defer allocator.free(verified_contents);
+
+    try std.testing.expectEqualStrings(
+        "archive creation worker payload",
+        verified_contents,
+    );
+
+    // The worker has released its cancellation lease. Only the retained
+    // staging directory remains owned by the executor.
+    try std.testing.expectEqual(@as(usize, 0), runtime.context.archive_cancellations.count());
+    try std.testing.expectEqual(@as(usize, 1), runtime.context.ledger.jobResourceCount(job));
+    try std.testing.expect(runtime.archiveStagingPath(token) != null);
+    try std.testing.expect(!runtime.isJobQuiescent(job));
+
+    // The staging directory cannot be detached before publication closes.
+    try std.testing.expect(runtime.detachArchiveStaging(job, operation) == null);
+    try manager.closeArchivePublication(token);
+    try std.testing.expectEqual(
+        @as(?bool, true),
+        manager.archivePublicationReady(token),
+    );
+
+    const detached = runtime.detachArchiveStaging(job, operation) orelse
+        return error.MissingArchiveStaging;
+    try ops.deleteRecursive(allocator, detached.path);
+    allocator.free(detached.path);
+    try runtime.context.ledger.release(
+        detached.handle,
+        .operation_executor,
+    );
+
+    try std.testing.expect(runtime.isJobQuiescent(job));
+    try std.testing.expectEqual(@as(usize, 0), runtime.context.ledger.jobResourceCount(job));
+    try std.testing.expect(manager.completeArchivePublication(token));
+    try std.testing.expectEqual(
+        io_manager.JobState.completed,
+        manager.jobState(job).?,
+    );
+}
+
 test "Manager Runtime extracts only selected archive members into staging" {
     const allocator = std.testing.allocator;
     var temp_buffer: [256]u8 = undefined;
@@ -677,7 +828,6 @@ test "Manager Runtime removes failed archive extraction staging" {
     try manager.queueJob(job);
 
     var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
-    defer runtime.deinit();
     try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
     try waitForOne(&runtime);
     try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
@@ -686,6 +836,9 @@ test "Manager Runtime removes failed archive extraction staging" {
         io_manager.OperationState.failed,
         manager.operationState(job, operation).?,
     );
+    // A failed result now transfers its private staging lease to the
+    // coordinator. A standalone Runtime reclaims that lease on shutdown.
+    runtime.deinit();
     try expectDirectoryEmpty(destination);
 }
 
@@ -721,7 +874,6 @@ test "Manager Runtime cancels outstanding archive extraction and cleans staging"
     try manager.queueJob(job);
 
     var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
-    defer runtime.deinit();
     try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
 
     try runtime.cancelJob(job);
@@ -732,6 +884,7 @@ test "Manager Runtime cancels outstanding archive extraction and cleans staging"
         io_manager.OperationState.cancelled,
         manager.operationState(job, operation).?,
     );
+    runtime.deinit();
     try expectDirectoryEmpty(destination);
 }
 
@@ -777,6 +930,68 @@ test "Manager Runtime discards undrained archive results during shutdown" {
     // collected it. Pool shutdown must route it through the discard callback.
     runtime.deinit();
     runtime_alive = false;
+    try expectDirectoryEmpty(destination);
+}
+
+test "stale archive completion transfers staging without coordinator filesystem I/O" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "sample.zip");
+    defer allocator.free(source);
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    defer {
+        cleanup(source, false);
+        cleanup(destination, true);
+        cleanup(temp, true);
+    }
+
+    try writeArchiveFixture(source);
+    try makeDirectory(destination);
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const operation = try manager.addArchiveOperation(
+        job,
+        .archive_extract,
+        .{
+            .source_path = source,
+            .staging_parent = destination,
+        },
+    );
+    try manager.setDestinationDirectory(job, destination);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+
+    const token: io_manager.WorkToken = .{
+        .job_id = job,
+        .operation_id = operation,
+        .generation = 1,
+    };
+    try runtime.cancelJob(job);
+    try std.testing.expect(manager.completeWork(token, .cancelled));
+
+    // A stale worker result is reconciled on the coordinator. It must only
+    // transfer ownership; physical cleanup belongs to the staging worker.
+    io_thread_guard.markCurrent(.coordinator);
+    defer io_thread_guard.markCurrent(.none);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    io_thread_guard.markCurrent(.none);
+
+    const detached = runtime.detachArchiveStaging(job, operation) orelse
+        return error.MissingStaleArchiveStaging;
+    try ops.deleteRecursive(allocator, detached.path);
+    allocator.free(detached.path);
+    try runtime.context.ledger.release(
+        detached.handle,
+        .operation_executor,
+    );
     try expectDirectoryEmpty(destination);
 }
 
@@ -2749,4 +2964,93 @@ test "Manager Runtime preserves an in-place modified source before detach" {
     const copied_contents = try readFile(allocator, destination);
     defer allocator.free(copied_contents);
     try std.testing.expectEqualStrings("original source contents", copied_contents);
+}
+
+test "Manager Runtime removes partial staging after encrypted extraction rejects a wrong password" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source_file = try join(allocator, temp, "secret.txt");
+    defer allocator.free(source_file);
+    const source = try join(allocator, temp, "protected.zip");
+    defer allocator.free(source);
+    const destination = try join(allocator, temp, "destination");
+    defer allocator.free(destination);
+    defer {
+        cleanup(source, false);
+        cleanup(destination, true);
+        cleanup(temp, true);
+    }
+
+    try writeFile(source_file, "plaintext must never survive a failed decrypt");
+    var create_cancel: archive.Cancel = .init(false);
+    const encrypted = archive_create.createTemporaryFormatWithPassphrase(
+        allocator,
+        temp,
+        &.{source_file},
+        .zip,
+        .normal,
+        "correct archive password",
+        &create_cancel,
+        null,
+    ) catch |err| {
+        if (err == error.EncryptionUnavailable) return error.SkipZigTest;
+        return err;
+    };
+    defer allocator.free(encrypted);
+    // The creator returns a private temporary path; move it to the stable
+    // fixture name so the extraction operation sees an ordinary ZIP source.
+    const encrypted_z = try allocZ(allocator, encrypted);
+    defer allocator.free(encrypted_z);
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    try std.testing.expectEqual(@as(c_int, 0), c.rename(encrypted_z, source_z));
+
+    try makeDirectory(destination);
+
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const operation = try manager.addArchiveOperation(
+        job,
+        .archive_extract,
+        .{
+            .source_path = source,
+            .staging_parent = destination,
+            .passphrase = "incorrect archive password",
+        },
+    );
+    try manager.setDestinationDirectory(job, destination);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+
+    try std.testing.expectEqual(
+        io_manager.OperationState.failed,
+        manager.operationState(job, operation).?,
+    );
+    // Failed extraction retains its private staging lease so the coordinator
+    // can hand cleanup to a worker without blocking completion delivery.
+    // This standalone Runtime test performs that cleanup explicitly.
+    var staging_iter = runtime.context.archive_staging.iterator();
+    const staging_entry = staging_iter.next() orelse
+        return error.MissingArchiveStagingLease;
+    const staging_handle = staging_entry.value_ptr.ledger_handle;
+
+    // Use the same ownership-transfer API as production cleanup. This removes
+    // the lease and transfers its ledger entry from the executor to a worker.
+    const staging_path = try runtime.takeStagingForCleanup(staging_handle);
+    defer allocator.free(staging_path);
+    try std.testing.expect(staging_path.len != 0);
+
+    // Delete the entire staging tree, including any partial plaintext
+    // libarchive produced before it rejected the passphrase.
+    try ops.deleteRecursive(allocator, staging_path);
+    runtime.finishStagingCleanup(staging_handle);
+    try std.testing.expect(runtime.archiveStagingToken(job, operation) == null);
+    try expectDirectoryEmpty(destination);
 }

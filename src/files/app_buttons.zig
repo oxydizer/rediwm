@@ -45,6 +45,8 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
                 .open_with => dlg.applications.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 .trash_confirm => dlg.deletion.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
                 .git_commit => dlg.git_commit.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
+                .create_archive => dlg.archive_create.?.pointerButton(self.w, self.h, self.mouse_x, self.mouse_y, pressed),
+                .archive_password => @import("archive_password_dialog.zig").pointerButton(self, self.mouse_x, self.mouse_y, pressed),
                 else => false,
             };
             if (consumed) return;
@@ -187,6 +189,14 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
     }
     if (dlg.kind == .git_commit) {
         @import("app_git.zig").commitDialogClick(self, x, y);
+        return;
+    }
+    if (dlg.kind == .create_archive) {
+        @import("app_archive_create.zig").click(self, x, y);
+        return;
+    }
+    if (dlg.kind == .archive_password) {
+        @import("archive_password_dialog.zig").click(self, x, y);
         return;
     }
     if (self.renameCard()) |card| {

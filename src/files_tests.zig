@@ -353,4 +353,6 @@ test {
 test {
     _ = @import("files/archive_tests.zig");
     _ = @import("files/git_ops.zig");
+    _ = @import("files/archive_create_tests.zig");
+    _ = @import("files/archive_create_dialog.zig");
 }

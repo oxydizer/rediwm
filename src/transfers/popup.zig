@@ -197,7 +197,7 @@ pub const Popup = struct {
                 const s = c.model.summary();
                 const resuming = s.all_paused;
                 for (c.model.liveJobs()) |job| {
-                    if (job.state.isTerminal() or job.state == .seeding or job.choose_files) continue;
+                    if (job.state.isTerminal() or job.state == .seeding or job.choose_files or job.kind == .extract) continue;
                     if (resuming and job.state == .paused) c.control(.@"resume", job.id);
                     if (!resuming and job.state != .paused) c.control(.pause, job.id);
                 }
@@ -316,7 +316,7 @@ pub const Popup = struct {
         else
             i18n.fmt(&count_buf, i18n.tr("{count} active"), .{ .count = s.active }) catch "";
         r.drawText(24 + title_w + 10, 17, 140, 34, .{ .content = count, .font_size = 12, .color = t.window_dim, .family = .mono });
-        if (s.active > 0) {
+        if (s.pausable > 0) {
             const resume_all = s.all_paused;
             const box: Rect = .{ .x = width - 24 - 120, .y = 16, .w = 120, .h = 32 };
             button.paint(r, box, .{ .variant = .ghost, .size = .sm, .label = if (resume_all) i18n.tr("Resume all") else i18n.tr("Pause all"), .leading_icon = if (resume_all) .play else .pause }, self.addHit(box, .pause_all, 0));

@@ -136,7 +136,12 @@ pub const Context = struct {
     io: std.Io,
     /// Called for a `deleted` result that is discarded, so its ledger entry
     /// does not outlive the resource.
-    on_discard_delete: ?*const fn (?*anyopaque, io_resource_ledger.Handle) void = null,
+    on_discard_delete: ?*const fn (
+        ?*anyopaque,
+        io_resource_ledger.Handle,
+        []const u8,
+        ?anyerror,
+    ) void = null,
     owner: ?*anyopaque = null,
 };
 
@@ -227,7 +232,14 @@ fn discard(raw_context: ?*anyopaque, result_value: Result) void {
     const context: *Context = @ptrCast(@alignCast(raw_context.?));
     var result = result_value;
     if (result == .deleted) {
-        if (context.on_discard_delete) |callback| callback(context.owner, result.deleted.handle);
+        if (context.on_discard_delete) |callback| {
+            callback(
+                context.owner,
+                result.deleted.handle,
+                result.deleted.path,
+                result.deleted.failed,
+            );
+        }
     }
     if (result == .replied) if (result.replied.reply) |reply| reply.destroy();
     result.deinit(context.allocator);

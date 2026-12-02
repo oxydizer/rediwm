@@ -23,6 +23,7 @@ pub const ResourceKind = enum {
 pub const Owner = enum {
     operation_executor,
     operation_worker,
+    coordinator,
     discovery_executor,
     discovery_worker,
     /// Until S4: the archive publication cursor of the per-window Runtime.
@@ -381,6 +382,30 @@ test "ledger transfers ownership without changing job resource count" {
     try std.testing.expectEqual(Owner.operation_executor, ledger.ownerOf(handle).?);
     try ledger.release(handle, .operation_executor);
     try std.testing.expect(ledger.isJobEmpty(7));
+}
+
+test "failed cleanup returns ownership to coordinator for retry" {
+    var ledger = Ledger.init(std.testing.allocator);
+    defer ledger.deinit();
+
+    const handle = try ledger.register(12, .archive_staging, .operation_executor);
+    try ledger.transfer(handle, .operation_executor, .operation_worker);
+
+    // Failed deletion retains the resource obligation.
+    try ledger.transfer(handle, .operation_worker, .coordinator);
+    try std.testing.expectEqual(Owner.coordinator, ledger.ownerOf(handle).?);
+    try std.testing.expectEqual(@as(usize, 1), ledger.jobResourceCount(12));
+    try std.testing.expect(!ledger.isEmpty());
+
+    // A subsequent cleanup attempt can be assigned to a worker.
+    try ledger.transfer(handle, .coordinator, .operation_worker);
+    try std.testing.expectEqual(Owner.operation_worker, ledger.ownerOf(handle).?);
+    try std.testing.expectEqual(@as(usize, 1), ledger.jobResourceCount(12));
+
+    // Successful destruction finally releases the obligation.
+    try ledger.release(handle, .operation_worker);
+    try std.testing.expect(ledger.isEmpty());
+    try std.testing.expect(ledger.isJobEmpty(12));
 }
 
 test "ledger rejects unknown handles and incorrect ownership transitions" {

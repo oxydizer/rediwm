@@ -124,6 +124,7 @@ pub fn stepService(self: *App) void {
     };
     app_ghosts.updateWatches(self);
     app_transfers.checkConflicts(self);
+    @import("app_archives.zig").openPendingPasswordDialog(self);
     if (!link.dirty and !link.reader.pending) return;
     link.dirty = false;
     var records: [16]io_service.JobRecord = undefined;
@@ -144,6 +145,7 @@ pub fn stepService(self: *App) void {
         finishDeletion(self, deletion.kind, record);
     }
     app_requests.takeReplies(self);
+    @import("app_archives.zig").openPendingPasswordDialog(self);
     app_ghosts.updateWatches(self);
     app_ghosts.takeViews(self);
     app_transfers.checkConflicts(self);
