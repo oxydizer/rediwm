@@ -157,15 +157,20 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
     surface.attach(image.wl_buffer, 0, 0);
     surface.damageBuffer(0, 0, image.w, image.h);
     if (self.tooltip_effect) |effect| {
-        const region = self.compositor.?.createRegion() catch return error.RegionFailed;
-        defer region.destroy();
-        // Region coordinates are surface-local logical pixels.
-        region.add(4, 0, logical_w - 8, 2);
-        region.add(2, 2, logical_w - 4, 2);
-        region.add(0, 4, logical_w, logical_h - 8);
-        region.add(2, logical_h - 2, logical_w - 4, 2);
-        region.add(4, logical_h - 4, logical_w - 8, 2);
-        effect.setBlurRegion(region);
+        if (self.compositor.?.createRegion()) |region| {
+            defer region.destroy();
+            // Region coordinates are surface-local logical pixels.
+            region.add(4, 0, logical_w - 8, 2);
+            region.add(2, 2, logical_w - 4, 2);
+            region.add(0, 4, logical_w, logical_h - 8);
+            region.add(2, logical_h - 2, logical_w - 4, 2);
+            region.add(4, logical_h - 4, logical_w - 8, 2);
+            effect.setBlurRegion(region);
+        } else |_| {
+            // Blur is an enhancement: region allocation failure must not
+            // prevent the filename tooltip itself from being committed.
+            effect.setBlurRegion(null);
+        }
     }
     surface.commit();
     image.busy = true;
