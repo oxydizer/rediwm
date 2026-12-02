@@ -87,12 +87,13 @@ test "search cursor yields lightweight entries without following directory symli
     var cursor = try discovery.Cursor.open(root);
     defer cursor.deinit();
 
-    var first = try cursor.nextSearchBatch(allocator, 2);
+    var cancelled = std.atomic.Value(bool).init(false);
+    var first = try cursor.nextSearchBatch(allocator, 2, &cancelled);
     defer first.deinit();
     try std.testing.expectEqual(@as(usize, 2), first.entries.items.len);
     try std.testing.expect(!first.complete);
 
-    var second = try cursor.nextSearchBatch(allocator, 2);
+    var second = try cursor.nextSearchBatch(allocator, 2, &cancelled);
     defer second.deinit();
     try std.testing.expectEqual(@as(usize, 1), second.entries.items.len);
     try std.testing.expect(second.complete);
@@ -139,9 +140,10 @@ test "search cursor rejects zero-sized batches" {
     var cursor = try discovery.Cursor.open(root);
     defer cursor.deinit();
 
+    var cancelled = std.atomic.Value(bool).init(false);
     try std.testing.expectError(
         error.InvalidBatchSize,
-        cursor.nextSearchBatch(allocator, 0),
+        cursor.nextSearchBatch(allocator, 0, &cancelled),
     );
 }
 
