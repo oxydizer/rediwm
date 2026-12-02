@@ -1731,8 +1731,12 @@ test "failed archive completion retains staging for coordinator cleanup" {
     );
 
     const removed = context.archive_staging.fetchRemove(key).?;
-    var lease = removed.value;
-    lease.deinit(&ledger);
+    const lease = removed.value;
+    allocator.free(lease.path);
+    try ledger.release(
+        lease.ledger_handle,
+        .operation_executor,
+    );
     try std.testing.expect(ledger.isJobEmpty(job_id));
 }
 
