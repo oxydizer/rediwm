@@ -23,6 +23,7 @@ from terminal_desktop import check_desktop_integration
 from terminal_graphics import check_image_placement
 from terminal_ime import check_ime
 from terminal_osc52 import check_osc52
+from terminal_selection import check_links_and_scrollbar, check_primary_selection
 from xwayland_support import wait_for
 
 CTRL, SHIFT, ENTER, KEY_C, KEY_V, SPACE = 29, 42, 28, 46, 47, 57
@@ -48,26 +49,6 @@ for batch in range(3):
         data += chunk
     Path(f"keys-{batch}.bin").write_bytes(data)
 """
-
-SELECTION_PROBE = r"""
-import os
-from pathlib import Path
-import tty
-
-tty.setraw(0)
-for i in range(100):
-    os.write(1, f"HISTORY_{i:03}\r\n".encode())
-os.write(1, b"\x1b[2J\x1b[H\x1b[48;2;38;154;94mone\x1b[0m "
-            b"\x1b[48;2;211;81;112mtwo\x1b[0m \x1b[48;2;93;130;201mt\x1b[0mhree"
-            b"\x1b]2;selection probe ready\x07")
-with Path("selection-paste.bin").open("wb", buffering=0) as output:
-    while data := os.read(0, 4096):
-        if data == b"\t":
-            os.write(1, b"\x1b[?1000h\x1b[?1006h\x1b]2;mouse reporting ready\x07")
-        else:
-            output.write(data)
-"""
-
 
 FONT_ZOOM_PROBE = r"""
 import os
@@ -121,22 +102,6 @@ while b" " not in data:
     data += chunk
 Path("search-key.txt").write_bytes(data)
 """
-
-LINK_PROBE = r"""
-import os
-import tty
-
-tty.setraw(0)
-os.write(1, b"\x1b]8;;https://example.test/history\x07History site\x1b]8;;\x07\r\n")
-for i in range(240):
-    os.write(1, f"history {i}\r\n".encode())
-os.write(1, b"\x1b[2J\x1b[Hhttps://example.test/printed\x1b]2;printed link ready\x07")
-os.read(0, 1)
-os.write(1, b"\x1b[2J\x1b[H\x1b]8;;https://example.test/osc\x07Labelled site"
-            b"\x1b]8;;\x07\x1b]2;OSC link ready\x07")
-os.read(0, 1)
-"""
-
 
 RESIZE_PROBE = r"""
 import os
@@ -385,6 +350,14 @@ def check_scrollback_search(ipc, tmp, work, launch, windows, title, chord, activ
     assert color_count("search-before.png", marker) == 0, "the marker was already on screen"
     if activation == "shortcut":
         chord(CTRL, SHIFT, KEY_F)
+    elif activation == "context":
+        ipc.wait_for("window_geometry_settled", window_id=win["id"])
+        debug = ipc.get_window_debug(win["id"])
+        client = debug["client_box"]
+        x, y = client["x"] + 80, client["y"] + 80
+        ipc.click_at(x, y, button=0x111)
+        ipc.wait_for_frame()
+        ipc.click_at(x + 40, y + 118)
     else:
         ipc.wait_for("window_geometry_settled", window_id=win["id"])
         debug = ipc.get_window_debug(win["id"])
@@ -491,143 +464,6 @@ def check_reflow(ipc, work, launch, windows, title):
         assert reply == f"\x1b[{row + 1};{col}R".encode(), (length, cols, reply)
     assert widths[1] < length < widths[0] == widths[2], widths
     assert app.wait(timeout=5) == 0
-
-
-def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
-    if not (shutil.which("wl-copy") and shutil.which("wl-paste")):
-        return
-    app = launch("-e", sys.executable, "-c", SELECTION_PROBE)
-    sources = []
-    try:
-        ipc.wait_for("window_mapped", app_id="rediwm-terminal")
-        title("selection probe ready")
-        wid = windows()[0]["id"]
-        ipc.focus_window(wid)
-        ipc.wait_for("window_geometry_settled", window_id=wid)
-        ipc.wait_for_frame()
-        shot = tmp / "selection.png"
-        ipc.screenshot(path=str(shot))
-        swatches = [(38, 154, 94), (211, 81, 112), (93, 130, 201)]
-        client = ipc.get_window_debug(wid)["client_box"]
-        with Image.open(shot) as image:
-            pixels = image.convert("RGB").load()
-            scale = image.width / ipc.get_outputs()[0]["logical_width"]
-            left, top = round(client["x"] * scale), round(client["y"] * scale)
-            right = round((client["x"] + client["width"]) * scale)
-            # Use the colour swatches to hit glyphs without depending on the font.
-            bounds = {color: [right, image.height, -1, -1] for color in swatches}
-            for y in range(top, min(top + round(90 * scale), image.height)):
-                for x in range(left, right):
-                    if (pixel := pixels[x, y]) in bounds:
-                        box = bounds[pixel]
-                        box[:] = [min(x, box[0]), min(y, box[1]), max(x, box[2]), max(y, box[3])]
-        assert all(box[2] >= 0 for box in bounds.values()), bounds
-        one, two, three = [(round((x1 + x2) / (2 * scale)), round((y1 + y2) / (2 * scale)))
-                           for x1, y1, x2, y2 in bounds.values()]
-
-        def read_selection(primary):
-            args = ["wl-paste", "--no-newline"] + (["--primary"] if primary else [])
-            return subprocess.run(args, env=env, capture_output=True, timeout=3).stdout
-
-        def own_selection(text, primary=False):
-            args = ["wl-copy", "--foreground"] + (["--primary"] if primary else []) + [text]
-            sources.append(subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-            wait_for(lambda: read_selection(primary) == text.encode(), "wl-copy did not take selection ownership")
-
-        own_selection("ordinary clipboard")
-        for _ in range(2):
-            ipc.click_at(*two)
-        wait_for(lambda: read_selection(True) == b"two", "double click did not publish the word")
-        assert read_selection(False) == b"ordinary clipboard"
-        log = work / "selection-paste.bin"
-
-        def pasted():
-            return log.read_bytes() if log.exists() else b""
-
-        ipc.click_at(*two, button=0x112)
-        wait_for(lambda: pasted() == b"two", "middle click did not paste the selected word")
-
-        for _ in range(3):
-            ipc.click_at(*two)
-        wait_for(lambda: read_selection(True) == b"one two three", "triple click did not select the line")
-
-        for _ in range(2):
-            ipc.click_at(*one)
-        ipc.key(SHIFT, True)
-        ipc.click_at(*three)
-        ipc.key(SHIFT, False)
-        wait_for(lambda: read_selection(True) == b"one two", "Shift+click did not extend the selection")
-
-        ipc.move_cursor(*two)
-        ipc.pointer_button(0x110, True)
-        ipc.move_cursor(two[0], client["y"] - 20)
-        time.sleep(0.25)
-        ipc.pointer_button(0x110, False)
-        wait_for(lambda: b"HISTORY_" in read_selection(True), "selection drag did not scroll past the grid edge")
-
-        own_selection("other client", primary=True)
-        ipc.click_at(*two, button=0x112)
-        wait_for(lambda: pasted() == b"twoother client", "middle click did not paste another client's selection")
-
-        ipc.key_down_up(15)  # Tab enables xterm mouse reporting in the probe.
-        title("mouse reporting ready")
-        ipc.click_at(*two, button=0x112)
-        wait_for(lambda: b"\x1b[<1;" in pasted(), "middle click did not reach the mouse-aware program")
-        ipc.key(SHIFT, True)
-        ipc.click_at(*two, button=0x112)
-        ipc.key(SHIFT, False)
-        wait_for(lambda: pasted().endswith(b"other client"), "Shift+middle click did not override mouse reporting")
-    finally:
-        for source in sources:
-            if source.poll() is None:
-                stop_process(source)
-        stop_process(app)
-
-
-def check_links_and_scrollbar(ipc, work, launch, windows, title):
-    opener = work / "xdg-open"
-    opener.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> opened-links.txt\n")
-    opener.chmod(0o700)
-    app = launch("-e", sys.executable, "-c", LINK_PROBE,
-                 extra_env={"PATH": str(work) + os.pathsep + os.environ.get("PATH", os.defpath)})
-    try:
-        ipc.wait_for("window_mapped", app_id="rediwm-terminal")
-        title("printed link ready")
-        wid = windows()[0]["id"]
-        ipc.focus_window(wid)
-        ipc.wait_for("window_geometry_settled", window_id=wid)
-        box = ipc.get_window_debug(wid)["client_box"]
-        point = box["x"] + 22, box["y"] + 15
-        log = work / "opened-links.txt"
-
-        def opened():
-            return log.read_text().splitlines() if log.exists() else []
-
-        def open_link(*expected):
-            ipc.key(CTRL, True)
-            ipc.click_at(*point)
-            ipc.key(CTRL, False)
-            wait_for(lambda: opened() == list(expected),
-                     lambda: f"expected links {expected!r}, opened {opened()!r}")
-
-        ipc.click_at(*point)
-        assert not opened(), opened()
-        first = "https://example.test/printed"
-        open_link(first)
-        ipc.key_down_up(SPACE)
-        title("OSC link ready")
-        second = "https://example.test/osc"
-        open_link(first, second)
-
-        # The thumb starts at the live end. Drag it to the oldest history row.
-        gutter = box["x"] + box["width"] - 12
-        ipc.drag(gutter, box["y"] + box["height"] - 28, gutter, box["y"] - 24)
-        open_link(first, second, "https://example.test/history")
-        ipc.key_down_up(SPACE)
-        assert app.wait(timeout=5) == 0
-    finally:
-        if app.poll() is None:
-            stop_process(app)
 
 
 def main():
@@ -1014,10 +850,10 @@ def main():
                 check_font_zoom(ipc, work, launch, windows, title, chord)
                 check_tab_directories(ipc, work, launch, windows, title, chord, run)
                 check_osc52(ipc, work, launch, windows, title, chord, run, app_env)
-                for activation in ("shortcut", "mouse", "keyboard"):
+                for activation in ("shortcut", "mouse", "keyboard", "context"):
                     check_scrollback_search(ipc, tmp, work, launch, windows, title, chord, activation)
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
-                check_links_and_scrollbar(ipc, work, launch, windows, title)
+                check_links_and_scrollbar(ipc, work, launch, windows, title, app_env)
                 check_ime(ipc, tmp, work, launch, windows, app_env)
                 print("RediTerm: desktop integration, tabs, current directory, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, scrollback search, key encoding and input methods passed")
         finally:

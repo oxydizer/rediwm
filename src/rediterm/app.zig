@@ -6,6 +6,7 @@ const shell = ui.cairo;
 const c = @import("c_gfx");
 const sessions = @import("sessions.zig");
 const controls = @import("controls.zig");
+const menus = @import("menus.zig");
 const close_prompt = @import("close_prompt.zig");
 const osc52 = @import("osc52.zig");
 const model = @import("../files/terminal/model.zig");
@@ -69,9 +70,8 @@ pub const App = struct {
     strip_in_titlebar: bool = false,
     strip: ui.tab_strip = .{},
     spinner_phase: u5 = 0,
-    menu_open: bool = false,
-    menu_x: f64 = 0,
-    menu_selected: ?controls.MenuItem = null,
+    menu: menus.Menu = .{},
+    auto_copy_selection: bool = true,
     rows: i32 = 0,
     cols: i32 = 0,
     metrics: paint.Metrics = .{},
@@ -185,7 +185,7 @@ pub const App = struct {
     }
 
     pub fn viewChanged(self: *App) void {
-        self.menu_open = false;
+        menus.dismiss(self);
         self.wheel = 0;
         self.find_span = null;
         self.find_index = 0;
@@ -207,7 +207,7 @@ pub const App = struct {
         self.suspended = suspended;
         if (suspended) {
             self.cancelDrag();
-            self.menu_open = false;
+            menus.dismiss(self);
             self.resetCaret();
         }
         self.damage = .whole;
@@ -341,14 +341,14 @@ pub const App = struct {
     pub const setPreedit = @import("ime.zig").setPreedit;
 
     pub fn cursorName(self: *App) [*:0]const u8 {
-        if (self.close_dialog.target != null or self.menu_open or self.mouse_y < controls.inset(self) or self.overScrollbar()) return "default";
+        if (self.close_dialog.target != null or self.menu.isOpen() or self.mouse_y < controls.inset(self) or self.overScrollbar()) return "default";
         if (@import("find.zig").cursor(self)) |name| return name;
         var buffer: [links.buffer_size]u8 = undefined;
-        return if (self.linkAt(&buffer) != null) "pointer" else "text";
+        return if (self.ctrl and self.linkAt(&buffer) != null) "pointer" else "text";
     }
 
     pub fn linkAt(self: *App, buffer: *[links.buffer_size]u8) ?[]const u8 {
-        if (!self.ctrl or self.menu_open or !self.pointer_hover or self.mouse_y < self.gridTop() or
+        if (!self.pointer_hover or self.mouse_y < self.gridTop() or
             self.mouse_x < pad or self.mouse_x >= @as(f64, @floatFromInt(self.w - pad - self.scrollbarGutter()))) return null;
         const tab = self.inputTab() orelse return null;
         const session = tab.session orelse return null;
@@ -393,7 +393,7 @@ pub const App = struct {
         const geometry = self.scrollbarGeometry(session);
         const history = if (geometry == null) 0 else tc.ft_history(session);
         const offset = tc.ft_offset(session);
-        const hovered = if (geometry) |bar| self.pointer_hover and !self.menu_open and bar.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
+        const hovered = if (geometry) |bar| self.pointer_hover and !self.menu.isOpen() and bar.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
         const visual = self.scrollbar_appearance.step(now, offset != self.scrollbar_offset, hovered, self.scrollbar_drag.active, geometry != null);
         if (visual or offset != self.scrollbar_offset or history != self.scrollbar_history) {
             const track = self.scrollbarTrack();
@@ -405,15 +405,25 @@ pub const App = struct {
     }
 
     pub fn copySelection(self: *App) void {
-        const tab = self.inputTab() orelse return;
-        const session = tab.session orelse return;
-        const selection = tab.selection orelse return;
-        const bytes = paint.selectionText(gpa, session, selection) catch return;
+        const bytes = self.primarySelectionText(gpa) catch return;
         defer gpa.free(bytes);
+        self.copyText(bytes);
+    }
+
+    pub fn copyText(self: *App, bytes: []const u8) void {
         if (bytes.len == 0) return;
+        self.clipboard.ensureTotalCapacity(gpa, bytes.len) catch return;
         self.clipboard.clearRetainingCapacity();
-        self.clipboard.appendSlice(gpa, bytes) catch return;
-        self.clipboard_revision += 1;
+        self.clipboard.appendSliceAssumeCapacity(bytes);
+        self.clipboard_revision +%= 1;
+    }
+
+    pub fn requestPaste(self: *App) void {
+        const tab = self.inputTab() orelse return;
+        if (!tc.ft_running(tab.session orelse return)) return;
+        self.find_paste = false;
+        self.paste_tab = tab.id;
+        self.paste_requested = true;
     }
     pub fn clipboardText(self: *App) []const u8 {
         return self.clipboard.items;
@@ -598,6 +608,7 @@ pub const App = struct {
             shell.drawText(cr, text, pad + 8, self.gridTop() + 8 + shell.textSize(), shell.textSize(), true);
         }
         controls.render(self, cr);
+        menus.render(self, cr);
         self.close_dialog.render(self, cr);
     }
 

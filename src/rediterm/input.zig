@@ -1,6 +1,7 @@
 //! RediTerm keyboard, pointer and wheel input. Programs that ask for the
 //! mouse get it unless Shift is held; otherwise the left button selects.
 const controls = @import("controls.zig");
+const menus = @import("menus.zig");
 const find = @import("find.zig");
 const sessions = @import("sessions.zig");
 const c = @import("c_gfx");
@@ -102,7 +103,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     if (isModifier(sym) or self.closing) return;
     if (self.close_dialog.target != null) return self.close_dialog.key(self, sym);
     if (tabShortcutOf(self, sym)) |shortcut| {
-        controls.dismissMenu(self);
+        menus.dismiss(self);
         switch (shortcut) {
             .cycle => |backwards| sessions.cycleTab(self, backwards),
             .move => |backwards| sessions.moveSelectedTab(self, backwards),
@@ -111,13 +112,13 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
         return;
     }
     if (takeZoom(self, sym)) return;
-    if (self.menu_open) {
-        if (shortcutOf(self, sym) == .find) return controls.activateMenu(self, .find);
+    if (self.menu.isOpen()) {
+        if (shortcutOf(self, sym) == .find) return menus.activate(self, .find);
         switch (sym) {
-            c.XKB_KEY_Escape => controls.dismissMenu(self),
-            c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => controls.activateMenu(self, self.menu_selected orelse .new_tab),
-            c.XKB_KEY_Up, c.XKB_KEY_Down => controls.moveMenuSelection(self, sym == c.XKB_KEY_Up),
-            else => if (shortcutOf(self, sym) == .new_tab) controls.activateMenu(self, .new_tab),
+            c.XKB_KEY_Escape => menus.dismiss(self),
+            c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => menus.activateSelected(self),
+            c.XKB_KEY_Up, c.XKB_KEY_Down => menus.moveSelection(self, sym == c.XKB_KEY_Up),
+            else => if (shortcutOf(self, sym) == .new_tab) menus.activate(self, .new_tab),
         }
         return;
     }
@@ -134,12 +135,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     // The echo (or anything else the key changes in the engine) asks for a frame.
     if (action) |a| switch (a) {
         .copy => self.copySelection(),
-        .paste => {
-            if (!running) return;
-            self.find_paste = false;
-            self.paste_tab = tab.id;
-            self.paste_requested = true;
-        },
+        .paste => self.requestPaste(),
         .page_up, .page_down => {
             const page: c_int = @max(1, tc.ft_rows(session) - 1);
             tc.ft_scroll(session, if (a == .page_up) page else -page);
@@ -179,7 +175,7 @@ pub fn keyRepeats(self: *App, sym: u32, text: []const u8) bool {
             else => return text.len > 0 and text[0] >= 32 and !self.ctrl and !self.alt,
         }
     }
-    if (self.menu_open) return false;
+    if (self.menu.isOpen()) return false;
     const tab = self.inputTab() orelse return false;
     if (self.repeat_tab != tab.id) return false;
     if (shortcutOf(self, sym)) |action| return action == .page_up or action == .page_down;
@@ -201,6 +197,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.pointer_hover = true;
     if (self.close_dialog.target != null) return self.close_dialog.motion(self);
     controls.motion(self, old_y);
+    if (self.menu.isOpen()) return menus.motion(self);
     find.motion(self);
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
@@ -210,7 +207,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     } else if (self.selection_drag.active) {
         tab.selection = self.selection_drag.move(session, self.selectionGrid(), x, y, nowMs());
         self.dirty = true;
-    } else if (self.mouse_buttons != 0 or (!self.menu_open and !self.overScrollbar() and y >= controls.inset(self) and reportsMouse(self, session))) {
+    } else if (self.mouse_buttons != 0 or (!self.overScrollbar() and y >= controls.inset(self) and reportsMouse(self, session))) {
         const p = self.pointAt(session, x, y);
         tc.ft_mouse(session, row(session, p), p.col, 0, false, modifiers(self));
     }
@@ -222,6 +219,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         if (button == 0x110) self.close_dialog.handleButton(self, pressed);
         return;
     }
+    if (pressed and menus.press(self, button == 0x110)) return;
     if (pressed and controls.press(self, button == 0x110)) return;
     if (pressed and find.press(self, button)) return;
     const tab = self.inputTab() orelse return;
@@ -245,6 +243,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         } else if (button == 0x110 and self.selection_drag.active) {
             self.selection_drag.finish();
             self.primary_copy_requested = true;
+            if (self.auto_copy_selection) self.copySelection();
         }
         return;
     }
@@ -259,7 +258,7 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
             return;
         }
     }
-    if (button == 0x110) {
+    if (button == 0x110 and self.ctrl) {
         var buffer: [links.buffer_size]u8 = undefined;
         if (self.linkAt(&buffer)) |uri| {
             self.openLink(uri);
@@ -276,6 +275,8 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         } else if (button == 0x112) {
             self.primary_paste_tab = tab.id;
             self.primary_paste_requested = true;
+        } else if (button == 0x111) {
+            menus.openTerminal(self);
         }
     }
 }
@@ -295,6 +296,7 @@ pub fn cancelDrag(self: *App) void {
     self.pointer_hover = false;
     self.close_dialog.cancelPointer(self);
     controls.motion(self, self.mouse_y);
+    menus.motion(self);
 }
 
 pub fn stepSelection(self: *App, now: i64) void {
@@ -309,7 +311,7 @@ pub fn stepSelection(self: *App, now: i64) void {
 /// Positive dy is down. History scrolls on the normal screen; full-screen
 /// programs get wheel buttons when they take the mouse, else arrow keys.
 pub fn handleAxis(self: *App, _: f64, dy: f64) void {
-    if (self.closing or self.close_dialog.target != null or controls.axis(self, dy) or find.over(self)) return;
+    if (self.closing or self.close_dialog.target != null or self.menu.isOpen() or controls.axis(self, dy) or find.over(self)) return;
     const tab = self.inputTab() orelse return;
     const session = tab.session orelse return;
     self.wheel += dy;

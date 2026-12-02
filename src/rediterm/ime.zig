@@ -11,7 +11,7 @@ const gpa = @import("memory").gpa;
 /// The tab that takes typing, while its program runs and no menu or
 /// dialog has the keyboard; the caret is its cursor cell.
 pub fn composition(self: *App) ?window.Composition {
-    if (!self.focused or self.closing or self.menu_open or self.find_open) return null;
+    if (!self.focused or self.closing or self.menu.isOpen() or self.find_open) return null;
     const tab = self.inputTab() orelse return null;
     const session = tab.session orelse return null;
     if (!tc.ft_running(session)) return null;

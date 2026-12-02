@@ -22,7 +22,7 @@ pub const Prompt = struct {
 
     pub fn show(self: *Prompt, app: *App, target: Target) void {
         app.cancelDrag();
-        @import("controls.zig").dismissMenu(app);
+        @import("menus.zig").dismiss(app);
         app.repeat_tab = null;
         self.target = target;
         self.buttons = .{

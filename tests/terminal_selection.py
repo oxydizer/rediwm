@@ -1,0 +1,246 @@
+"""RediTerm clipboard, terminal mouse, and scrollback link checks."""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+from PIL import Image
+
+from ipc_client import stop_process
+from xwayland_support import wait_for
+
+CTRL, SHIFT, SPACE, ESCAPE = 29, 42, 57, 1
+
+
+SELECTION_PROBE = r"""
+import os
+from pathlib import Path
+import tty
+
+tty.setraw(0)
+for i in range(100):
+    os.write(1, f"HISTORY_{i:03}\r\n".encode())
+os.write(1, b"\x1b[2J\x1b[H\x1b[48;2;38;154;94mone\x1b[0m "
+            b"\x1b[48;2;211;81;112mtwo\x1b[0m \x1b[48;2;93;130;201mt\x1b[0mhree"
+            b"\x1b]2;selection probe ready\x07")
+with Path("selection-paste.bin").open("wb", buffering=0) as output:
+    while data := os.read(0, 4096):
+        if data == b"\t":
+            os.write(1, b"\x1b[?1000h\x1b[?1006h\x1b]2;mouse reporting ready\x07")
+        else:
+            output.write(data)
+"""
+
+
+LINK_PROBE = r"""
+import os
+import tty
+
+tty.setraw(0)
+os.write(1, b"\x1b]8;;https://example.test/history\x07History site\x1b]8;;\x07\r\n")
+for i in range(240):
+    os.write(1, f"history {i}\r\n".encode())
+os.write(1, b"\x1b[2J\x1b[Hhttps://example.test/printed\x1b]2;printed link ready\x07")
+os.read(0, 1)
+os.write(1, b"\x1b[2J\x1b[H\x1b]8;;https://example.test/osc\x07Labelled site"
+            b"\x1b]8;;\x07\x1b]2;OSC link ready\x07")
+os.read(0, 1)
+"""
+
+
+def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
+    if not (shutil.which("wl-copy") and shutil.which("wl-paste")):
+        return
+    app = launch("-e", sys.executable, "-c", SELECTION_PROBE)
+    sources = []
+    try:
+        ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+        title("selection probe ready")
+        wid = windows()[0]["id"]
+        ipc.focus_window(wid)
+        ipc.wait_for("window_geometry_settled", window_id=wid)
+        ipc.wait_for_frame()
+        shot = tmp / "selection.png"
+        ipc.screenshot(path=str(shot))
+        swatches = [(38, 154, 94), (211, 81, 112), (93, 130, 201)]
+        client = ipc.get_window_debug(wid)["client_box"]
+        with Image.open(shot) as image:
+            pixels = image.convert("RGB").load()
+            scale = image.width / ipc.get_outputs()[0]["logical_width"]
+            left, top = round(client["x"] * scale), round(client["y"] * scale)
+            right = round((client["x"] + client["width"]) * scale)
+            # Use the colour swatches to hit glyphs without depending on the font.
+            bounds = {color: [right, image.height, -1, -1] for color in swatches}
+            for y in range(top, min(top + round(90 * scale), image.height)):
+                for x in range(left, right):
+                    if (pixel := pixels[x, y]) in bounds:
+                        box = bounds[pixel]
+                        box[:] = [min(x, box[0]), min(y, box[1]), max(x, box[2]), max(y, box[3])]
+        assert all(box[2] >= 0 for box in bounds.values()), bounds
+        one, two, three = [(round((x1 + x2) / (2 * scale)), round((y1 + y2) / (2 * scale)))
+                           for x1, y1, x2, y2 in bounds.values()]
+
+        def read_selection(primary):
+            args = ["wl-paste", "--no-newline"] + (["--primary"] if primary else [])
+            return subprocess.run(args, env=env, capture_output=True, timeout=3).stdout
+
+        def own_selection(text, primary=False):
+            args = ["wl-copy", "--foreground"] + (["--primary"] if primary else []) + [text]
+            sources.append(subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            wait_for(lambda: read_selection(primary) == text.encode(), "wl-copy did not take selection ownership")
+
+        own_selection("ordinary clipboard")
+        ipc.click_at(*two)
+        ipc.pointer_button(0x110, True)
+        assert read_selection(False) == b"ordinary clipboard", "selection copied before release"
+        ipc.pointer_button(0x110, False)
+        wait_for(lambda: read_selection(True) == b"two", "double click did not publish the word")
+        wait_for(lambda: read_selection(False) == b"two", "new windows should copy selections on release")
+        log = work / "selection-paste.bin"
+
+        def pasted():
+            return log.read_bytes() if log.exists() else b""
+
+        ipc.click_at(*two, button=0x112)
+        wait_for(lambda: pasted() == b"two", "middle click did not paste the selected word")
+
+        for _ in range(3):
+            ipc.click_at(*two)
+        wait_for(lambda: read_selection(True) == b"one two three", "triple click did not select the line")
+
+        for _ in range(2):
+            ipc.click_at(*one)
+        ipc.key(SHIFT, True)
+        ipc.click_at(*three)
+        ipc.key(SHIFT, False)
+        wait_for(lambda: read_selection(True) == b"one two", "Shift+click did not extend the selection")
+
+        ipc.move_cursor(*two)
+        ipc.pointer_button(0x110, True)
+        ipc.move_cursor(two[0], client["y"] - 20)
+        time.sleep(0.25)
+        ipc.pointer_button(0x110, False)
+        wait_for(lambda: b"HISTORY_" in read_selection(True), "selection drag did not scroll past the grid edge")
+
+        own_selection("other client", primary=True)
+        ipc.click_at(*two, button=0x112)
+        wait_for(lambda: pasted() == b"twoother client", "middle click did not paste another client's selection")
+
+        debug = ipc.get_window_debug(wid)
+        chrome = debug["chrome_box"]
+        ipc.click_at(chrome["x"] + 18, chrome["y"] + debug["titlebar_height"] // 2)
+        ipc.wait_for_frame()
+        ipc.click_at(client["x"] + 55, client["y"] + 92)  # Auto copy selection.
+
+        own_selection("kept clipboard")
+        ipc.click_at(*three)
+        ipc.click_at(*three)
+        wait_for(lambda: read_selection(True) == b"three", "turning auto copy off changed primary selection")
+        assert read_selection(False) == b"kept clipboard", "auto copy stayed enabled"
+
+        x, y = client["x"] + 160, client["y"] + 66
+        ipc.click_at(x, y, button=0x111)
+        ipc.wait_for_frame()
+        ipc.click_at(x + 40, y + 22)  # Copy.
+        wait_for(lambda: read_selection(False) == b"three", "context menu did not copy the selection")
+
+        before = pasted()
+        ipc.click_at(x, y, button=0x111)
+        ipc.wait_for_frame()
+        ipc.click_at(x + 40, y + 54)  # Paste.
+        wait_for(lambda: pasted() == before + b"three", "context menu did not paste into the PTY")
+
+        own_selection("other client", primary=True)
+        ipc.key_down_up(15)  # Tab enables xterm mouse reporting in the probe.
+        title("mouse reporting ready")
+        ipc.click_at(*two, button=0x112)
+        wait_for(lambda: b"\x1b[<1;" in pasted(), "middle click did not reach the mouse-aware program")
+        ipc.key(SHIFT, True)
+        ipc.click_at(*two, button=0x112)
+        ipc.key(SHIFT, False)
+        wait_for(lambda: pasted().endswith(b"other client"), "Shift+middle click did not override mouse reporting")
+
+        ipc.click_at(*two, button=0x111)
+        wait_for(lambda: re.search(rb"\x1b\[<2;\d+;\d+m$", pasted()), "right-click release did not reach the mouse-aware program")
+        before = pasted()
+        ipc.key(SHIFT, True)
+        ipc.click_at(x, y, button=0x111)
+        ipc.key(SHIFT, False)
+        ipc.key_down_up(ESCAPE)
+        ipc.key_down_up(SPACE)
+        wait_for(lambda: pasted().endswith(b" "), "Escape did not close the context menu")
+        assert pasted() == before + b" ", (before, pasted())
+    finally:
+        for source in sources:
+            if source.poll() is None:
+                stop_process(source)
+        stop_process(app)
+
+
+def check_links_and_scrollbar(ipc, work, launch, windows, title, env):
+    opener = work / "xdg-open"
+    opener.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> opened-links.txt\n")
+    opener.chmod(0o700)
+    app = launch("-e", sys.executable, "-c", LINK_PROBE,
+                 extra_env={"PATH": str(work) + os.pathsep + os.environ.get("PATH", os.defpath)})
+    try:
+        ipc.wait_for("window_mapped", app_id="rediwm-terminal")
+        title("printed link ready")
+        wid = windows()[0]["id"]
+        ipc.focus_window(wid)
+        ipc.wait_for("window_geometry_settled", window_id=wid)
+        box = ipc.get_window_debug(wid)["client_box"]
+        point = box["x"] + 22, box["y"] + 15
+        # Attach the IPC keyboard before using Escape to dismiss the menu.
+        ipc.key_down_up(CTRL)
+        ipc.wait_for_frame()
+        log = work / "opened-links.txt"
+
+        def opened():
+            return log.read_text().splitlines() if log.exists() else []
+
+        def open_link(*expected):
+            ipc.key(CTRL, True)
+            ipc.click_at(*point)
+            ipc.key(CTRL, False)
+            wait_for(lambda: opened() == list(expected),
+                     lambda: f"expected links {expected!r}, opened {opened()!r}")
+
+        def copy_link(uri):
+            if not shutil.which("wl-paste"):
+                return
+            ipc.click_at(*point, button=0x111)
+            ipc.wait_for_frame()
+            ipc.key_down_up(ESCAPE)
+            ipc.wait_for_frame()
+            ipc.click(button=0x111)  # Reopen without moving off the link.
+            ipc.wait_for_frame()
+            ipc.click_at(point[0] + 40, point[1] + 86)
+
+            def clipboard():
+                return subprocess.run(["wl-paste", "--no-newline"], env=env, capture_output=True, timeout=3).stdout
+
+            wait_for(lambda: clipboard() == uri.encode(), "context menu did not copy the clicked link")
+
+        ipc.click_at(*point)
+        assert not opened(), opened()
+        first = "https://example.test/printed"
+        copy_link(first)
+        open_link(first)
+        ipc.key_down_up(SPACE)
+        title("OSC link ready")
+        second = "https://example.test/osc"
+        copy_link(second)
+        open_link(first, second)
+
+        # The thumb starts at the live end. Drag it to the oldest history row.
+        gutter = box["x"] + box["width"] - 12
+        ipc.drag(gutter, box["y"] + box["height"] - 28, gutter, box["y"] - 24)
+        open_link(first, second, "https://example.test/history")
+        ipc.key_down_up(SPACE)
+        assert app.wait(timeout=5) == 0
+    finally:
+        if app.poll() is None:
+            stop_process(app)
