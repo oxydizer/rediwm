@@ -624,6 +624,10 @@ pub fn rebuildView(self: *App) void {
         (old_focus != null and self.focused_index == null))) self.dismissMenu();
     _ = self.validatedMenuCount();
     self.clampScroll();
+    if (self.recursive_search_active) {
+        const projected = self.recursive_results.items.len;
+        self.recursive_next_projection_count = @max(32, projected * 2);
+    }
     self.invalidate();
 }
 
