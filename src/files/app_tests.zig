@@ -89,6 +89,61 @@ test "grid hit testing respects gutters, scrolling and responsive columns" {
     try std.testing.expectEqual(@as(i32, 32), app.rowHeight());
 }
 
+test "large recursive search projections preserve listing allocator ownership" {
+    const allocator = std.heap.c_allocator;
+    var source = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer source.deinit();
+    const mem = source.allocator();
+
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/" },
+        .home_dir = "/",
+        .items_arena = std.heap.ArenaAllocator.init(allocator),
+        .recursive_search_active = true,
+    };
+    defer app.items_arena.deinit();
+    defer app.items.deinit(app.listingAllocator());
+    defer app.search.text.deinit(allocator);
+    defer app.recursive_results.deinit(allocator);
+
+    for (0..5001) |i| {
+        const name = try std.fmt.allocPrint(mem, "needle-{d}.txt", .{i});
+        const path = try std.fmt.allocPrint(mem, "/root/{s}", .{name});
+        try app.recursive_results.append(allocator, .{
+            .name = name,
+            .label = name,
+            .path = path,
+            .is_dir = false,
+            .is_symlink = false,
+            .is_broken = false,
+            .bytes = 0,
+            .mtime = 0,
+            .icon_name = "",
+        });
+    }
+
+    for ([_][]const u8{ "n", "ne", "needle", "needle-1", "needle" }) |query| {
+        app.search.text.clearRetainingCapacity();
+        try app.search.text.appendSlice(allocator, query);
+        app.rebuildView();
+        if (!std.mem.eql(u8, query, "needle-1")) {
+            try std.testing.expectEqual(@as(usize, 5001), app.items.items.len);
+            try std.testing.expect(app.items.capacity * @sizeOf(ViewItem) >= 256 * 1024);
+        } else {
+            try std.testing.expectEqual(@as(usize, 1111), app.items.items.len);
+        }
+    }
+
+    app.recursive_results.clearRetainingCapacity();
+    app.rebuildView();
+    try std.testing.expectEqual(@as(usize, 0), app.items.items.len);
+}
+
 test "search and sorting preserve visible selection across snapshot rebuilds" {
     const allocator = std.testing.allocator;
     var source = [_]worker_mod.Item{
