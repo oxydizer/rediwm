@@ -195,7 +195,7 @@ pub const Engine = struct {
     /// directories or worker continuations. Already-running workers finish
     /// their bounded batches; their results remain available to the UI.
     pub fn pauseSession(self: *Engine, session_id: u64) !void {
-        if (!self.sessions.isOpen(session_id)) return error.UnknownSession;
+        if (!self.session_inflight.contains(session_id)) return error.UnknownSession;
         try self.paused_sessions.put(self.allocator, session_id, {});
     }
 
