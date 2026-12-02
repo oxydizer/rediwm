@@ -14,6 +14,9 @@ const usage =
     \\  --app-id APP_ID            Set the Wayland application ID
     \\
     \\Ctrl+Shift+T / Ctrl+Shift+W: open / close tab
+    \\Ctrl+Page Up / Page Down or Ctrl+Shift+Tab / Ctrl+Tab: previous / next tab
+    \\Alt+1 through Alt+9: select tab by position
+    \\Ctrl+Shift+Page Up / Page Down: move tab left / right
     \\Ctrl+Shift+C / Ctrl+Shift+V: copy / paste    Shift+Insert: paste
     \\Shift+Page Up / Page Down: scroll history    Shift: select over mouse-aware programs
     \\Ctrl+= / Ctrl+- / Ctrl+0: larger / smaller / UI text size (keypad + - 0 too)

@@ -25,6 +25,8 @@ from xwayland_support import wait_for
 CTRL, SHIFT, ENTER, KEY_C, KEY_V, SPACE = 29, 42, 28, 46, 47, 57
 KEY_F, KEY_T, KEY_W, DOWN = 33, 20, 17, 108
 ESCAPE, TAB = 1, 15
+ALT, PAGE_UP, PAGE_DOWN = 56, 104, 109
+KEY_1, KEY_3, KEY_4, KEY_9 = 2, 4, 5, 10
 CURSOR_RGB = (252, 203, 150)
 
 KEY_PROBE = r"""
@@ -770,9 +772,38 @@ def main():
                 title("RediTerm")
                 run("printf '\\033]2;fourth tab\\007'")
                 title("fourth tab")
+                # Ctrl+Tab reaches the client even with its own tab strip.
+                chord(CTRL, TAB)
+                title("first tab drained")
+                chord(CTRL, SHIFT, TAB)
+                title("fourth tab")
                 ipc.fullscreen(win["id"])
                 wait_for(lambda: not ipc.get_window_debug(win["id"])["fullscreen"], "terminal did not leave fullscreen")
                 ipc.wait_for("window_geometry_settled", window_id=win["id"])
+
+                # Cycle in both directions, jump by position, and move the active tab.
+                chord(CTRL, PAGE_DOWN)
+                title("first tab drained")
+                chord(CTRL, PAGE_UP)
+                title("fourth tab")
+                chord(CTRL, SHIFT, PAGE_DOWN)  # Already at the right edge.
+                chord(ALT, KEY_1)
+                title("first tab drained")
+                chord(ALT, KEY_9)  # No ninth tab.
+                chord(CTRL, SHIFT, PAGE_UP)  # Already at the left edge.
+                chord(ALT, KEY_4)
+                title("fourth tab")
+                chord(CTRL, SHIFT, PAGE_UP)
+                title("fourth tab")
+                chord(ALT, KEY_4)
+                title("third tab")
+                chord(ALT, KEY_3)
+                title("fourth tab")
+                chord(CTRL, SHIFT, PAGE_DOWN)
+                chord(ALT, KEY_3)
+                title("third tab")
+                chord(ALT, KEY_4)
+                title("fourth tab")
 
                 click_tab_widget("tab/1")
                 title("first tab drained")

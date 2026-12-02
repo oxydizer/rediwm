@@ -23,7 +23,9 @@ fn tabList(self: *const App, storage: *[sessions.max_tabs]ui.client_tabs.Tab) []
 }
 
 pub fn titlebarTabHandler(self: *App) ui.client_tabs.Handler {
-    return ui.client_tabs.handlerFor(self, TitlebarTabs);
+    var handler = ui.client_tabs.handlerFor(self, TitlebarTabs);
+    handler.cycle_shortcut = true;
+    return handler;
 }
 
 const TitlebarTabs = struct {

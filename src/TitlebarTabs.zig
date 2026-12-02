@@ -46,6 +46,8 @@ selected: u32 = 0,
 leading: bool = false,
 /// The client handles tear_off and drop_on (set_detachable).
 detachable: bool = false,
+/// The focused client handles Ctrl+Tab and Ctrl+Shift+Tab.
+cycle_shortcut: bool = false,
 
 /// Where the compositor put the pointer when it asked a client to tear a tab
 /// off, so the window that follows opens there.
@@ -58,7 +60,7 @@ pub const Manager = struct {
     strips: wl.list.Head(TitlebarTabs, .link) = undefined,
 
     pub fn init(self: *Manager, server: *Server) !void {
-        self.* = .{ .global = try wl.Global.create(server.wl_server, ManagerResource, 3, *Manager, self, bind) };
+        self.* = .{ .global = try wl.Global.create(server.wl_server, ManagerResource, 4, *Manager, self, bind) };
         self.strips.init();
     }
 
@@ -232,6 +234,7 @@ fn handleStripRequest(resource: *Resource, request: Resource.Request, self: *Tit
         .set_selected => |args| self.pending_selected = args.id,
         .set_leading_button => |args| self.pending_leading = args.enabled != 0,
         .set_detachable => |args| self.detachable = args.enabled != 0,
+        .set_cycle_shortcut => |args| self.cycle_shortcut = args.enabled != 0,
         .commit => self.commit(),
         .set_tab_progress => |args| {
             const progress = chrome_tabs.Progress.fromReport(args.state, args.percent) orelse return;

@@ -238,13 +238,14 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         }
     }
 
+    const client_tab_cycle = state == .pressed and clientWantsTabCycle(keyboard, wlr_keyboard.getModifiers(), xkb_state.keyGetOneSym(keycode));
     if (state == .pressed) {
         const mods = wlr_keyboard.getModifiers();
         for (keyboard.bindingSyms(keycode)) |sym| {
             const action = keyboard.server.config.lookupKeybind(mods, sym);
             const cycle = if (action) |a| a == .focus_next or a == .focus_prev else false;
             // Only a switcher already open keeps cycling under an inhibitor.
-            if ((mods.alt or mods.ctrl) and cycle and (!inhibited or keyboard.server.switcher.active())) {
+            if ((mods.alt or mods.ctrl) and cycle and ((!inhibited and !client_tab_cycle) or keyboard.server.switcher.active())) {
                 const input = &keyboard.server.input;
                 if (input.cursor_mode == .pan) {
                     input.endPan();
@@ -513,6 +514,10 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     if (state == .pressed and !inhibited) {
         const mods = wlr_keyboard.getModifiers();
         for (keyboard.bindingSyms(keycode)) |sym| {
+            if (client_tab_cycle) {
+                const action = server.config.lookupKeybind(mods, sym) orelse continue;
+                if (action == .focus_next or action == .focus_prev) continue;
+            }
             if (keyboard.server.input.handleKeybind(mods, sym)) {
                 handled = true;
                 if (event_keycode < keyboard.shortcut_consumed.len) keyboard.shortcut_consumed[event_keycode] = true;
@@ -550,6 +555,16 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                 keyboard.client_pressed[event_keycode] = true;
         }
     }
+}
+
+fn clientWantsTabCycle(keyboard: *Keyboard, mods: wlr.Keyboard.ModifierMask, sym: xkb.Keysym) bool {
+    if (!mods.ctrl or mods.alt or mods.logo or (sym != xkb.Keysym.Tab and sym != xkb.Keysym.ISO_Left_Tab)) return false;
+    const input = &keyboard.server.input;
+    if (input.open_start_menu != null or input.open_power_menu != null) return false;
+    const surface = input.seat.keyboard_state.focused_surface orelse return false;
+    const top = @import("../Toplevel.zig").fromSurface(keyboard.server, surface) orelse return false;
+    const tabs = top.titlebar_tabs orelse return false;
+    return tabs.cycle_shortcut;
 }
 
 fn isLoneSuper(keyboard: *Keyboard, sym: xkb.Keysym) bool {

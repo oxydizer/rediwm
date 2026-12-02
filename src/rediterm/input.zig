@@ -2,6 +2,7 @@
 //! mouse get it unless Shift is held; otherwise the left button selects.
 const controls = @import("controls.zig");
 const find = @import("find.zig");
+const sessions = @import("sessions.zig");
 const c = @import("c_gfx");
 const App = @import("app.zig").App;
 const model = @import("../files/terminal/model.zig");
@@ -43,6 +44,24 @@ fn isModifier(sym: u32) bool {
 
 pub const Shortcut = enum { copy, paste, page_up, page_down, new_tab, close_tab, zoom_in, zoom_out, zoom_reset, find };
 
+const TabShortcut = union(enum) {
+    cycle: bool,
+    move: bool,
+    select: usize,
+};
+
+fn tabShortcutOf(self: *const App, sym: u32) ?TabShortcut {
+    if (self.alt and !self.ctrl and sym >= c.XKB_KEY_1 and sym <= c.XKB_KEY_9)
+        return .{ .select = sym - c.XKB_KEY_1 };
+    if (!self.ctrl or self.alt) return null;
+    return switch (sym) {
+        c.XKB_KEY_Tab, c.XKB_KEY_ISO_Left_Tab => .{ .cycle = self.shift or sym == c.XKB_KEY_ISO_Left_Tab },
+        c.XKB_KEY_Page_Up, c.XKB_KEY_KP_Page_Up => if (self.shift) .{ .move = true } else .{ .cycle = true },
+        c.XKB_KEY_Page_Down, c.XKB_KEY_KP_Page_Down => if (self.shift) .{ .move = false } else .{ .cycle = false },
+        else => null,
+    };
+}
+
 pub fn shortcutOf(self: *const App, sym: u32) ?Shortcut {
     // Ctrl+= and Ctrl++ both grow the font; Ctrl+- shrinks it. Ctrl+_ stays
     // the shell's undo. Keypad + − 0 do the same.
@@ -82,6 +101,15 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
     // selection until the copy key arrives.
     if (isModifier(sym) or self.closing) return;
     if (self.close_dialog.target != null) return self.close_dialog.key(self, sym);
+    if (tabShortcutOf(self, sym)) |shortcut| {
+        controls.dismissMenu(self);
+        switch (shortcut) {
+            .cycle => |backwards| sessions.cycleTab(self, backwards),
+            .move => |backwards| sessions.moveSelectedTab(self, backwards),
+            .select => |index| if (index < self.tabs.items.len) self.selectTab(self.tabs.items[index].id),
+        }
+        return;
+    }
     if (takeZoom(self, sym)) return;
     if (self.menu_open) {
         if (shortcutOf(self, sym) == .find) return controls.activateMenu(self, .find);
@@ -128,6 +156,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
 
 pub fn keyRepeats(self: *App, sym: u32, text: []const u8) bool {
     if (isModifier(sym) or self.closing or self.close_dialog.target != null) return false;
+    if (tabShortcutOf(self, sym) != null) return false;
     if (shortcutOf(self, sym)) |action| switch (action) {
         .zoom_in, .zoom_out => return true,
         .find => return self.find_open,

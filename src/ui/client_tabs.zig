@@ -40,6 +40,8 @@ pub const Handler = struct {
     tear_off: ?*const fn (ctx: *anyopaque, id: u32, x: i32, y: i32) void = null,
     /// The tab was dropped on `target`, another strip of this client, at `index`.
     drop_on: ?*const fn (ctx: *anyopaque, id: u32, target: ?*rediwm.TitlebarTabsV1, index: u32) void = null,
+    /// The app handles Ctrl+Tab and Ctrl+Shift+Tab. Needs version 4.
+    cycle_shortcut: bool = false,
 };
 
 /// A handler calling `ops`' functions with `ctx` first, so an app writes plain
@@ -102,7 +104,7 @@ last: ?u64 = null,
 
 pub fn bind(self: *Self, registry: *wl.Registry, name: u32, interface: []const u8, version: u32) void {
     if (std.mem.eql(u8, interface, "rediwm_titlebar_tabs_manager_v1") and self.manager == null) {
-        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 3)) catch null;
+        self.manager = registry.bind(name, rediwm.TitlebarTabsManagerV1, @min(version, 4)) catch null;
     }
 }
 
@@ -121,6 +123,7 @@ pub fn attach(self: *Self, surface: *wl.Surface, handler: Handler) void {
     self.strip = strip;
     self.handler = handler;
     if (strip.getVersion() >= 2 and (handler.tear_off != null or handler.drop_on != null)) strip.setDetachable(1);
+    if (strip.getVersion() >= 4 and handler.cycle_shortcut) strip.setCycleShortcut(1);
     self.last = null;
 }
 
