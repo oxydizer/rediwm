@@ -16,6 +16,7 @@
 //!   render(*App, *cairo_t)
 //! Optional: handleAxis(*App, dx: f64, dy: f64) for wheel and touchpad scrolling
 //! (surface units, positive dy is down);
+//!   holdFrame(*App) bool to retain the last frame while still polling input;
 //!   translateKeysym(*App, *c.xkb_state, u32 keycode, u32 keysym) u32
 //!   for app-specific shortcut lookup on key presses and repeats;
 //!   themeChanged(*App) after a live theme reload (a frame follows anyway);

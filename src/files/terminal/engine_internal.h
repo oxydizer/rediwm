@@ -69,6 +69,9 @@ struct ft_terminal {
     /* View rows to repaint since ft_take_damage, or all of them. */
     unsigned char dirty_rows[GRID_MAX];
     bool dirty_all;
+    /* The first unpresented batch sets a fixed mode-2026 deadline. */
+    bool sync_enabled, sync_active;
+    int64_t sync_until;
     /* Kitty graphics. NULL until the first graphics APC. */
     struct ft_graphics *graphics;
     /* Cell size in device pixels for TIOCSWINSZ. 0 until the host measures. */
@@ -85,6 +88,8 @@ void ft_screen_used_links(FT *t, unsigned char used[LINK_SLOTS]);
 struct ft_underline ft_screen_underline(const FT *t, int64_t line, int col);
 int ft_osc_link(FT *t, VTermStringFragment fragment);
 void ft_free_links(FT *t);
+void ft_vterm_sync_set(VTermState *state, int enabled);
+int ft_vterm_sync_status(VTermState *state);
 
 void ft_mark_rows(FT *t, int start, int end);
 void ft_reply(FT *t, const char *bytes, size_t len);

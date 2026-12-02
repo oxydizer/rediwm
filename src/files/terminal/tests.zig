@@ -189,6 +189,49 @@ test "terminal collects only complete and bounded OSC 7 reports" {
     try std.testing.expectEqualStrings("file:///next", std.mem.span(tc.ft_directory_uri(t)));
 }
 
+test "terminal reports synchronized output and retains damage through a bounded hold" {
+    const t = tc.ft_new(4, 20) orelse return error.OutOfMemory;
+    defer tc.ft_free(t);
+    var reply: [64]u8 = undefined;
+    feed(t, "\x1b[?2026$p");
+    try std.testing.expectEqualStrings("\x1b[?2026;0$y", reply[0..tc.ft_take_output(t, &reply, reply.len)]);
+    tc.ft_sync_enable(t);
+    _ = tc.ft_changed(t);
+    var rows: [4]u8 = undefined;
+    _ = tc.ft_take_damage(t, &rows, rows.len);
+    feed(t, "\x1b[?2026$p");
+    try std.testing.expectEqualStrings("\x1b[?2026;2$y", reply[0..tc.ft_take_output(t, &reply, reply.len)]);
+
+    feed(t, "\x1b[?25;20");
+    try std.testing.expectEqual(@as(i64, 0), tc.ft_sync_deadline(t));
+    feed(t, "26hhello\x1b[?2026$p");
+    const deadline = tc.ft_sync_deadline(t);
+    try std.testing.expect(deadline > 0);
+    try std.testing.expectEqualStrings("\x1b[?2026;1$y", reply[0..tc.ft_take_output(t, &reply, reply.len)]);
+    try std.testing.expect(!tc.ft_changed(t));
+    try std.testing.expectEqual(@as(u32, 'h'), (try cell(t, 0, 0)).chars[0]);
+    feed(t, "\x1b[?2026h");
+    try std.testing.expectEqual(deadline, tc.ft_sync_deadline(t));
+    feed(t, "\x1b[?2026l");
+    try std.testing.expectEqual(@as(i64, 0), tc.ft_sync_deadline(t));
+    try std.testing.expect(tc.ft_changed(t));
+    try std.testing.expect(!tc.ft_take_damage(t, &rows, rows.len));
+    try std.testing.expect(rows[0] != 0);
+
+    // Adjacent batches before any display frame share the first deadline.
+    feed(t, "\x1b[?2026hworld");
+    try std.testing.expectEqual(deadline, tc.ft_sync_deadline(t));
+    tc.ft_sync_expire(t, deadline - 1);
+    try std.testing.expect(!tc.ft_changed(t));
+    tc.ft_sync_expire(t, deadline);
+    try std.testing.expectEqual(@as(i64, 0), tc.ft_sync_deadline(t));
+    try std.testing.expect(tc.ft_changed(t));
+    tc.ft_sync_presented(t);
+    feed(t, "\x1b[?2026h\x1bc\x1b[?2026$p");
+    try std.testing.expectEqual(@as(i64, 0), tc.ft_sync_deadline(t));
+    try std.testing.expectEqualStrings("\x1b[?2026;2$y", reply[0..tc.ft_take_output(t, &reply, reply.len)]);
+}
+
 test "terminal progress belongs to each PTY and accepts fragmented OSC 9;4" {
     const t = tc.ft_new(4, 20) orelse return error.OutOfMemory;
     defer tc.ft_free(t);

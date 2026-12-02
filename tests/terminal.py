@@ -21,6 +21,7 @@ from dead_keys import Keyboard, compile_client
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 from terminal_desktop import check_desktop_integration
 from terminal_drop import check_file_drop
+from terminal_sync import check_sync_output
 from terminal_graphics import check_image_placement
 from terminal_ime import check_ime
 from terminal_osc52 import check_osc52
@@ -851,6 +852,7 @@ def main():
                 check_font_zoom(ipc, work, launch, windows, title, chord)
                 check_tab_directories(ipc, work, launch, windows, title, chord, run)
                 check_file_drop(ipc, tmp, work, launch, windows, title, chord, run, app_env)
+                check_sync_output(ipc, work, launch, windows, title)
                 check_osc52(ipc, work, launch, windows, title, chord, run, app_env)
                 for activation in ("shortcut", "mouse", "keyboard", "context"):
                     check_scrollback_search(ipc, tmp, work, launch, windows, title, chord, activation)

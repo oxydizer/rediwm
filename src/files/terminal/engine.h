@@ -39,6 +39,12 @@ bool ft_wants_write(const FT *t);
 bool ft_wants_request(const FT *t);
 void ft_io(FT *t, bool read_pty, bool write_pty, bool channel, bool exited);
 bool ft_changed(FT *t);
+/* The host retains its last frame until mode 2026 ends or reaches its deadline.
+ * Deadlines are monotonic milliseconds, zero outside a hold. */
+void ft_sync_enable(FT *t);
+int64_t ft_sync_deadline(const FT *t);
+void ft_sync_expire(FT *t, int64_t now_ms);
+void ft_sync_presented(FT *t);
 /* View rows changed since the last call (cells, colours, cursor): sets
  * rows[row] to 1 for each of the first `count` rows, 0 for the rest. Returns
  * true when the whole view must be repainted instead (scrolling through

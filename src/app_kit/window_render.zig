@@ -27,7 +27,9 @@ pub fn Render(comptime Client: type) type {
         }
 
         pub fn wantsFrame(self: *const Client) bool {
-            return self.configured and self.app.dirty and !self.app.suspended and self.buffers.outstanding < 2;
+            if (!self.configured or !self.app.dirty or self.app.suspended or self.buffers.outstanding >= 2) return false;
+            if (@hasDecl(@TypeOf(self.app.*), "holdFrame")) return !self.app.holdFrame();
+            return true;
         }
 
         pub fn render(self: *Client) !void {

@@ -65,6 +65,7 @@ pub const Tab = struct {
             return;
         };
         self.session = session;
+        tc.ft_sync_enable(session);
         if (app.osc52_copy) tc.ft_set_osc52(session, @import("osc52.zig").receive, app);
         tc.ft_set_osc133(session, command_notice.receive, app);
         app.metrics.reportCellPixels(session, app.density);
@@ -281,10 +282,13 @@ pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
 
 pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
     if (fds[0].revents != 0) while (self.children.next() != null) {};
+    const now = nowMs();
+    self.reportTerminalFocus();
     // Wayland may add or move tabs after pollFds. Each session keeps its
     // descriptor offset, and all removals wait until after readiness is read.
     for (self.tabs.items, 0..) |*tab, i| {
         const session = tab.session orelse continue;
+        tc.ft_sync_expire(session, now);
         if (tab.poll_index) |index| {
             const pty = fds[index].revents;
             tc.ft_io(session, pty & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0, pty & c.POLLOUT != 0, fds[index + 1].revents != 0, fds[index + 2].revents != 0);
@@ -298,14 +302,17 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
             tab.progress = progress;
             self.damageStrip();
         }
-        if (!tc.ft_changed(session)) continue;
+        if (!tc.ft_changed(session)) {
+            // A completed batch with no damage needs no presentation.
+            if (i == self.selected and !self.dirty) tc.ft_sync_presented(session);
+            continue;
+        }
         if (i == self.selected) {
             self.dirty = true;
             if (self.find_open) self.find_stale = true;
         }
         if (tab.refreshTitle(session)) self.damageStrip();
     }
-    const now = nowMs();
     const phase = ui.widgets.progress_ring.frame(now);
     if (self.spinner_phase != phase) {
         self.spinner_phase = phase;
@@ -322,6 +329,10 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
 
 pub fn timeoutMs(self: *App, now: i64) ?i64 {
     var next = self.selection_drag.deadline;
+    if (self.current()) |tab| if (tab.session) |session| {
+        const deadline = tc.ft_sync_deadline(session);
+        if (deadline != 0) next = @min(next orelse deadline, deadline);
+    };
     if (self.scrollbar_appearance.deadline) |at| next = @min(next orelse at, at);
     if (self.scrollbar_appearance.active) next = @min(next orelse now + 16, now + 16);
     for (self.tabs.items) |tab| if (tab.hangup_at) |at| {

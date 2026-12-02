@@ -39,7 +39,8 @@ def build_engine(tmp):
                         str(terminal / (name + '.patch')), str(vterm / 'src' / (name + '.c'))], check=True)
     codecs = shlex.split(subprocess.check_output(
         ['pkg-config', '--cflags', '--libs', 'libjpeg', 'libpng16', 'libwebp', 'zlib'], text=True))
-    engine_sources = ('engine.c', 'links.c', 'screen_reflow.c', 'graphics.c', 'graphics_cell.c', 'graphics_decode.c')
+    engine_sources = ('engine.c', 'sync_output.c', 'links.c', 'screen_reflow.c',
+                      'graphics.c', 'graphics_cell.c', 'graphics_decode.c')
     subprocess.run(['cc', '-shared', '-fPIC', '-O2', '-std=c99', '-Wl,-z,defs',
                     '-I' + str(tmp), '-I' + str(vterm / 'include'), '-I' + str(vterm / 'src'), '-I' + str(src),
                     *[str(terminal / name) for name in engine_sources], str(state), str(src / 'wallpaper_codec.c'),

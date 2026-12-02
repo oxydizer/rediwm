@@ -127,6 +127,7 @@ static void allocation_failed(FT *t) {
     while (t->allocations) terminal_free(t->allocations+1,t);
     t->vt=NULL; t->state=NULL; t->screen=NULL;
     t->history=(struct ft_history){0}; t->offset=0;
+    t->sync_active=false;
     t->error="Terminal ran out of memory"; mark_all(t);
     ft_close(t,true);
 }
@@ -485,7 +486,7 @@ void ft_io(FT *t, bool read_pty, bool write_pty, bool channel, bool exited) {
             ssize_t n=read(t->master,bytes,sizeof bytes);
             if (n<0 && errno==EINTR) continue;
             if (n<0 && errno==EAGAIN) break;
-            if (n<=0) { close(t->master); t->master=-1; t->eof=true; t->out_len=0; t->changed=true; break; }
+            if (n<=0) { close(t->master); t->master=-1; t->eof=true; t->out_len=0; t->changed=true; t->sync_active=false; break; }
             used+=(size_t)n; ft_feed(t,bytes,(size_t)n);
         }
     }
@@ -502,10 +503,16 @@ void ft_io(FT *t, bool read_pty, bool write_pty, bool channel, bool exited) {
             if (t->process>=0) rediwm_child_close(t->process);
             t->process=-1;
             t->changed=true;
+            t->sync_active=false;
         }
     }
 }
-bool ft_changed(FT *t) { bool changed=t->changed; t->changed=false; return changed; }
+bool ft_changed(FT *t) {
+    if (t->sync_active) return false;
+    bool changed=t->changed;
+    t->changed=false;
+    return changed;
+}
 bool ft_take_damage(FT *t, unsigned char *rows, int count) {
     bool all=t->dirty_all;
     for (int row=0;row<count;row++) rows[row]=row<t->rows && row<GRID_MAX && t->dirty_rows[row];

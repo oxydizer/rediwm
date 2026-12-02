@@ -489,6 +489,20 @@ pub const App = struct {
         return self.pasteIntoTab(tab.id, quoted);
     }
 
+    pub fn reportTerminalFocus(self: *App) void {
+        const tab = self.current() orelse return;
+        const session = tab.session orelse return;
+        const focus = self.focused and self.inputTab() != null;
+        if (focus == self.reported_focus) return;
+        self.reported_focus = focus;
+        tc.ft_focus(session, focus);
+    }
+
+    pub fn holdFrame(self: *App) bool {
+        const tab = self.current() orelse return false;
+        return tc.ft_sync_deadline(tab.session orelse return false) != 0;
+    }
+
     /// The rows the engine changed, the caret's old and new boxes and a
     /// changed selection; the frame repaints only those. Lays out first, so a
     /// new grid size is in it.
@@ -512,6 +526,7 @@ pub const App = struct {
             self.frame_caret = null;
             return self.withFindBar(region);
         };
+        tc.ft_sync_presented(session);
         var rows: [512]u8 = undefined;
         const count: usize = @intCast(std.math.clamp(tc.ft_rows(session), 0, rows.len));
         if (tc.ft_take_damage(session, &rows, @intCast(count))) region = .whole;
@@ -590,14 +605,8 @@ pub const App = struct {
     }
 
     pub fn render(self: *App, cr: *c.cairo_t) void {
+        self.reportTerminalFocus();
         const tab = self.current();
-        const focus = self.focused and self.inputTab() != null;
-        if (tab) |active| if (active.session) |session| {
-            if (focus != self.reported_focus) {
-                self.reported_focus = focus;
-                tc.ft_focus(session, focus);
-            }
-        };
         var background = paint.background();
         if (self.terminal_opacity) |alpha| background[3] = alpha;
         // Replace pixels inside the damage clip so reused buffers keep the same alpha.
