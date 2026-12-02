@@ -147,6 +147,7 @@ pub const Engine = struct {
         _ = self.session_paused_started_ns.fetchRemove(session_id);
         try self.scheduler.begin(lease);
         try self.session_scanned_entries.put(self.allocator, session_id, 0);
+        try self.session_paused_total_ns.put(self.allocator, session_id, 0);
         try self.session_started_ns.put(
             self.allocator,
             session_id,
