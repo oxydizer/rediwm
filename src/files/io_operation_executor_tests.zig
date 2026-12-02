@@ -3033,8 +3033,21 @@ test "Manager Runtime removes partial staging after encrypted extraction rejects
         io_manager.OperationState.failed,
         manager.operationState(job, operation).?,
     );
-    // libarchive can create the destination file before it discovers a bad
-    // password. The executor owns the private staging lease and must remove
-    // that entire tree before exposing the failed operation.
+    // Failed extraction retains its private staging lease so the coordinator
+    // can hand cleanup to a worker without blocking completion delivery.
+    // This standalone Runtime test performs that cleanup explicitly.
+    const key: io_executor.OperationKey = .{
+        .job_id = job,
+        .operation_id = operation,
+    };
+    const staging = runtime.context.archive_staging.get(key) orelse
+        return error.MissingArchiveStagingLease;
+    try std.testing.expect(staging.path.len != 0);
+
+    // The failed job is terminal, so the Runtime may now release the lease.
+    // This removes the entire staging tree, including any partial plaintext
+    // libarchive produced before it rejected the passphrase.
+    try runtime.releaseResource(staging.ledger_handle);
+    try std.testing.expect(runtime.context.archive_staging.get(key) == null);
     try expectDirectoryEmpty(destination);
 }
