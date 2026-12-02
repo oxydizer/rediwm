@@ -70,18 +70,8 @@ fn frameDone(callback: *wl.Callback, _: wl.Callback.Event, self: *Client) void {
     self.frame_callback = null;
 }
 
-const max_retired_tooltip_buffers = 2;
-
 fn retireTooltipBuffer(self: *Client, buffer: *Buffer) bool {
-    if (buffer.busy) {
-        // Bound compositor-held memory. If full, retain the current buffer and
-        // retry after a release rather than allocating another buffer.
-        if (self.tooltip_retired.items.len >= max_retired_tooltip_buffers) return false;
-        self.tooltip_retired.append(a, buffer) catch return false;
-    } else {
-        buffer.destroy();
-    }
-    return true;
+    return self.tooltip_retired.retire(a, buffer);
 }
 
 fn filenameTooltipSignature(
@@ -106,16 +96,7 @@ fn filenameTooltipSignature(
 fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
     const surface = self.tooltip_surface orelse return false;
     // Reap buffers whose wl_buffer.release arrived since the previous frame.
-    var i: usize = 0;
-    while (i < self.tooltip_retired.items.len) {
-        const buffer = self.tooltip_retired.items[i];
-        if (buffer.busy) {
-            i += 1;
-        } else {
-            _ = self.tooltip_retired.swapRemove(i);
-            buffer.destroy();
-        }
-    }
+    self.tooltip_retired.reap();
 
     const rect = self.app.filename_tip_rect;
     if (rect == null) {
