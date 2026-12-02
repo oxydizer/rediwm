@@ -12,6 +12,14 @@ pub const max_queued_directories: usize = 4096;
 pub const max_session_queued_directories: usize = 1024;
 /// Bounds retained deduplication records across every live search session.
 pub const max_process_directories: usize = 32_768;
+/// Bounds memory retained by deduplication keys, including their NUL bytes.
+pub const max_process_seen_path_bytes: usize = 32 * 1024 * 1024;
+/// Prevents one generation from retaining an unusually large set of long paths.
+pub const max_session_seen_path_bytes: usize = 8 * 1024 * 1024;
+/// Bounds duplicate path storage held by queued scheduler entries.
+pub const max_process_queued_path_bytes: usize = 16 * 1024 * 1024;
+/// Prevents one search from monopolizing the queued-path memory budget.
+pub const max_session_queued_path_bytes: usize = 4 * 1024 * 1024;
 /// Hard cap on unique directories visited in one search generation.
 pub const max_session_directories: usize = 8192;
 /// Descendants below the selected root; the root itself is depth zero.
@@ -149,6 +157,8 @@ const SessionQueue = struct {
     /// until the session generation is replaced or cancelled. Depth is kept
     /// alongside the deduplication record so queue entries stay compact.
     seen: std.StringHashMapUnmanaged(SeenDirectory) = .empty,
+    seen_path_bytes: usize = 0,
+    queued_path_bytes: usize = 0,
 
     fn deinit(self: *SessionQueue, allocator: Allocator) void {
         for (&self.queues) |*queue| queue.deinit(allocator);
@@ -189,7 +199,13 @@ pub const Scheduler = struct {
     cycle_position: usize = 0,
     queued: usize = 0,
     seen_directories: usize = 0,
+    seen_path_bytes: usize = 0,
+    queued_path_bytes: usize = 0,
     process_directory_limit: usize = max_process_directories,
+    process_seen_path_bytes_limit: usize = max_process_seen_path_bytes,
+    session_seen_path_bytes_limit: usize = max_session_seen_path_bytes,
+    process_queued_path_bytes_limit: usize = max_process_queued_path_bytes,
+    session_queued_path_bytes_limit: usize = max_session_queued_path_bytes,
     session_directory_limit: usize = max_session_directories,
     session_queued_limit: usize = max_session_queued_directories,
     depth_limit: usize = max_search_depth,
@@ -220,6 +236,8 @@ pub const Scheduler = struct {
             var old = &self.sessions.items[index];
             self.queued -= old.queuedCount();
             self.seen_directories -= old.seen.count();
+            self.seen_path_bytes -= old.seen_path_bytes;
+            self.queued_path_bytes -= old.queued_path_bytes;
             old.deinit(self.allocator);
             self.sessions.items[index] = .{
                 .id = lease.id,
@@ -242,6 +260,8 @@ pub const Scheduler = struct {
         var session = self.sessions.orderedRemove(index);
         self.queued -= session.queuedCount();
         self.seen_directories -= session.seen.count();
+        self.seen_path_bytes -= session.seen_path_bytes;
+        self.queued_path_bytes -= session.queued_path_bytes;
         session.deinit(self.allocator);
 
         for (&self.next_session) |*next| {
@@ -405,6 +425,9 @@ pub const Scheduler = struct {
                 const path = session.queues[lane].pop() orelse continue;
 
                 self.queued -= 1;
+                const path_bytes = path.len + 1;
+                self.queued_path_bytes -= path_bytes;
+                session.queued_path_bytes -= path_bytes;
                 const seen = session.seen.getPtr(path) orelse unreachable;
                 seen.priority = null;
 
@@ -483,10 +506,22 @@ pub const Scheduler = struct {
             return error.SessionDirectoryLimit;
         if (self.seen_directories >= self.process_directory_limit)
             return error.ProcessDirectoryLimit;
+
+        // Count the terminating NUL too: both the hash key and queued path
+        // are separately allocated sentinel strings.
+        const path_bytes = path.len + 1;
+        if (path_bytes > self.session_seen_path_bytes_limit -| session.seen_path_bytes)
+            return error.SessionPathMemoryLimit;
+        if (path_bytes > self.process_seen_path_bytes_limit -| self.seen_path_bytes)
+            return error.ProcessPathMemoryLimit;
         if (session.queuedCount() >= self.session_queued_limit)
             return error.SessionQueueFull;
         if (self.queued >= max_queued_directories)
             return error.QueueFull;
+        if (path_bytes > self.session_queued_path_bytes_limit -| session.queued_path_bytes)
+            return error.SessionQueueMemoryLimit;
+        if (path_bytes > self.process_queued_path_bytes_limit -| self.queued_path_bytes)
+            return error.ProcessQueueMemoryLimit;
 
         const owned_key = try self.allocator.dupe(u8, path);
         errdefer self.allocator.free(owned_key);
@@ -508,6 +543,10 @@ pub const Scheduler = struct {
         );
         self.queued += 1;
         self.seen_directories += 1;
+        session.seen_path_bytes += path_bytes;
+        session.queued_path_bytes += path_bytes;
+        self.seen_path_bytes += path_bytes;
+        self.queued_path_bytes += path_bytes;
         return .added;
     }
 
@@ -1097,4 +1136,71 @@ test "scheduler joins child paths correctly beneath filesystem root" {
     var child = scheduler.takeNext().?;
     defer child.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("/nested", child.path);
+}
+
+test "scheduler bounds retained path bytes and reclaims them on dispatch and cancellation" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+
+    const first_id = try service.createSession();
+    const second_id = try service.createSession();
+    var first = try service.begin(first_id);
+    defer first.release();
+    var second = try service.begin(second_id);
+    defer second.release();
+
+    var scheduler = Scheduler.init(std.testing.allocator);
+    defer scheduler.deinit();
+    scheduler.process_seen_path_bytes_limit = 20;
+    scheduler.session_seen_path_bytes_limit = 14;
+    scheduler.process_queued_path_bytes_limit = 14;
+    scheduler.session_queued_path_bytes_limit = 10;
+    try scheduler.begin(first);
+    try scheduler.begin(second);
+
+    // "/a" consumes three bytes including its sentinel.
+    _ = try scheduler.enqueueRoot(first, "/a");
+    try std.testing.expectEqual(@as(usize, 3), scheduler.seen_path_bytes);
+    try std.testing.expectEqual(@as(usize, 3), scheduler.queued_path_bytes);
+
+    // Dispatch releases the queue copy budget, but retains the dedup key.
+    var dispatched = scheduler.takeNext().?;
+    try std.testing.expectEqualStrings("/a", dispatched.path);
+    try std.testing.expectEqual(@as(usize, 0), scheduler.queued_path_bytes);
+    try std.testing.expectEqual(@as(usize, 3), scheduler.seen_path_bytes);
+    dispatched.deinit(std.testing.allocator);
+
+    _ = try scheduler.enqueueRoot(first, "/bbbb");
+    try std.testing.expectEqual(@as(usize, 8), scheduler.seen_path_bytes);
+    try std.testing.expectEqual(@as(usize, 6), scheduler.queued_path_bytes);
+
+    // The session budget is checked before allocation or scheduler mutation.
+    try std.testing.expectError(
+        error.SessionPathMemoryLimit,
+        scheduler.enqueueRoot(first, "/long-path"),
+    );
+    try std.testing.expectEqual(@as(usize, 2), scheduler.seen_directories);
+    try std.testing.expectEqual(@as(usize, 1), scheduler.queuedCount());
+
+    // A different session can still use its independent session allowance.
+    _ = try scheduler.enqueueRoot(second, "/other");
+    try std.testing.expectEqual(@as(usize, 14), scheduler.seen_path_bytes);
+    try std.testing.expectEqual(@as(usize, 12), scheduler.queued_path_bytes);
+
+    // Queue bytes have a separate cap, even while dedup-key capacity remains.
+    try std.testing.expectError(
+        error.ProcessQueueMemoryLimit,
+        scheduler.enqueueRoot(second, "/x"),
+    );
+    try std.testing.expectEqual(@as(usize, 3), scheduler.queuedCount());
+
+    scheduler.cancel(first_id);
+    try std.testing.expectEqual(@as(usize, 6), scheduler.seen_path_bytes);
+    try std.testing.expectEqual(@as(usize, 6), scheduler.queued_path_bytes);
+    try std.testing.expectEqual(@as(usize, 1), scheduler.seen_directories);
+
+    try scheduler.begin(second);
+    try std.testing.expectEqual(@as(usize, 0), scheduler.seen_path_bytes);
+    try std.testing.expectEqual(@as(usize, 0), scheduler.queued_path_bytes);
+    try std.testing.expectEqual(@as(usize, 0), scheduler.seen_directories);
 }
