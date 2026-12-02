@@ -39,6 +39,27 @@ fn countPrivate(parent: []const u8) !usize {
     return count;
 }
 
+fn countEntries(parent: []const u8) !usize {
+    const z = try allocator.dupeSentinel(u8, parent, 0);
+    defer allocator.free(z);
+    const dir = c.opendir(z) orelse return error.OpenDirectoryFailed;
+    defer _ = c.closedir(dir);
+    var count: usize = 0;
+    while (true) {
+        std.c._errno().* = 0;
+        const item = c.readdir(dir) orelse {
+            if (std.c._errno().* != 0) return error.ReadDirectoryFailed;
+            break;
+        };
+        const name = std.mem.span(
+            @as([*:0]const u8, @ptrCast(&item.*.d_name)),
+        );
+        if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+        count += 1;
+    }
+    return count;
+}
+
 fn verifyMembers(
     filename: []const u8,
     expected: []const []const u8,
@@ -229,6 +250,7 @@ test "AES-256 ZIP creation indexes metadata and extracts only with the right pas
         error.EncryptedArchive,
         archive.extract(allocator, filename, no_password_stage, null, &cancel),
     );
+    try std.testing.expectEqual(@as(usize, 0), try countEntries(no_password_stage));
 
     const wrong_password_stage = try archive.temporary(allocator, root);
     defer {
@@ -246,6 +268,9 @@ test "AES-256 ZIP creation indexes metadata and extracts only with the right pas
             &cancel,
         ),
     );
+    // A failed authentication attempt must not leave even an empty member
+    // or partially written plaintext behind in the caller-owned staging dir.
+    try std.testing.expectEqual(@as(usize, 0), try countEntries(wrong_password_stage));
 
     const restored_stage = try archive.temporary(allocator, root);
     defer {
@@ -364,6 +389,21 @@ test "ZIP cancellation and missing sources leave no temporary archive" {
             root,
             &.{note},
             .normal,
+            &cancel,
+            null,
+        ),
+    );
+    try std.testing.expectEqual(@as(usize, 0), try countPrivate(root));
+
+    try std.testing.expectError(
+        error.Cancelled,
+        create.createTemporaryFormatWithPassphrase(
+            allocator,
+            root,
+            &.{note},
+            .zip,
+            .normal,
+            "archive-cancellation-secret",
             &cancel,
             null,
         ),
