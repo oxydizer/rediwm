@@ -452,12 +452,16 @@ test "recursive search retains more than five thousand matches within its memory
     }
 
     var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
+    errdefer batch.deinit();
     for (0..5001) |index| {
         const name = try std.fmt.allocPrint(allocator, "needle-{d}.txt", .{index});
-        try batch.entries.append(allocator, .{
+        batch.entries.append(allocator, .{
             .name = name,
             .kind = .other,
-        });
+        }) catch |err| {
+            allocator.free(name);
+            return err;
+        };
     }
 
     acceptResult(&app, .{
