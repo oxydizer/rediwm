@@ -1156,6 +1156,7 @@ pub const App = struct {
     pub const syncRecursiveSearch = app_search.sync;
     pub const acceptRecursiveSearchResult = app_search.acceptResult;
     pub const finishRecursiveSearch = app_search.finish;
+    pub const requestMoreRecursiveSearch = app_search.requestMoreIfNearEnd;
 
     // app_keyboard.zig
     pub const keyRepeats = app_keyboard.keyRepeats;
