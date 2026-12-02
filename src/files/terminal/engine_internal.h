@@ -49,6 +49,12 @@ struct ft_terminal {
     char color_query[1536];
     size_t color_query_len;
     VTermColor cursor_color;
+    /* Extended SGR underline attributes and their DECSC copy. */
+    struct ft_underline {
+        VTermColor color;
+        bool color_set;
+        uint8_t pattern; /* SGR 4:4 or 4:5, zero for libvterm's native styles. */
+    } underline, saved_underline;
     char **links;
     char link_input[4097];
     size_t link_len, link_bytes;
@@ -69,6 +75,7 @@ bool ft_screen_history_cell(FT *t, int row, int col, VTermScreenCell *cell);
 bool ft_screen_history_continuation(const FT *t, int row);
 
 void ft_screen_used_links(FT *t, unsigned char used[LINK_SLOTS]);
+struct ft_underline ft_screen_underline(const FT *t, int64_t line, int col);
 int ft_osc_link(FT *t, VTermStringFragment fragment);
 void ft_free_links(FT *t);
 

@@ -1,6 +1,9 @@
 --- screen.c
 +++ screen.c
-@@ -31,2 +31,3 @@
-   /* Extra state storage that isn't strictly pen-related */
+@@ -18,0 +19,2 @@
++  /* SGR 58, valid with underline_color_set; RediWM fills both in putglyph. */
++  VTermColor   underline_color;
+@@ -31,0 +34,3 @@
 +  unsigned int hyperlink     : 12;
-   unsigned int protected_cell : 1;
++  unsigned int underline_color_set : 1;
++  unsigned int underline_pattern : 3;

@@ -7,10 +7,15 @@
 typedef struct ft_terminal FT;
 typedef struct {
     uint32_t chars[6];
-    uint8_t fg[3], bg[3], width;
+    /* ul is the SGR 58 underline colour, set with FT_UNDERLINE_COLOR. */
+    uint8_t fg[3], bg[3], ul[3], width;
     uint16_t attrs;
 } FT_Cell;
-enum { FT_BOLD=1, FT_ITALIC=2, FT_UNDERLINE=4, FT_STRIKE=8, FT_REVERSE=16, FT_CONCEAL=32, FT_BG_DEFAULT=64 };
+/* FT_UNDERLINE marks every underline. Style flags distinguish SGR 4:2
+ * (also SGR 21), 4:3, 4:4 and 4:5 from a single underline. */
+enum { FT_BOLD=1, FT_ITALIC=2, FT_UNDERLINE=4, FT_STRIKE=8, FT_REVERSE=16, FT_CONCEAL=32, FT_BG_DEFAULT=64,
+       FT_UNDERLINE_DOUBLE=128, FT_UNDERLINE_CURLY=256, FT_UNDERLINE_COLOR=512,
+       FT_UNDERLINE_DOTTED=1024, FT_UNDERLINE_DASHED=2048 };
 FT *ft_new(int rows, int cols);
 /* Optional allocator for the engine and libvterm, with max_align_t alignment.
  * Library allocation failure tears down the emulator and reports a failed

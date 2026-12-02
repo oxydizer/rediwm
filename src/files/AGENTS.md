@@ -157,6 +157,13 @@ checked against a forced full repaint by screenshot, at 1, 1.6 and 2.
   (`ClipRects`) and snaps cell fills and clips to device pixels
   (`pixelRect`), which keeps the clip a pixel region (a fractional one is a
   slow mask). The test encoder drain exists only with FT_TEST.
+* Underlines: libvterm keeps single, double and curly styles. `pen.patch`
+  adds dotted and dashed (SGR 4:4 and 4:5) and underline colour (58/59),
+  stored in `FT.underline` and saved by DECSC. Putglyph copies these into
+  the patched `ScreenPen`, and `ft_cell` reports the style and optional
+  colour. Neovim sends undercurl and 58 only after DECRQSS `m` answers
+  `4:3`. `paintUnderline` draws in device pixels and anchors each pattern
+  to the grid so split runs and partial repaints keep the same phase.
 * Kitty graphics (`graphics.c`) are the same store in Files and RediTerm.
   Direct `a=T`/`a=p` placements anchor to an absolute line and move the cursor
   unless `C=1`. Native placements use device pixels. Fitted placements use

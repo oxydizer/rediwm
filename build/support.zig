@@ -134,8 +134,9 @@ pub fn addFilesTerminal(b: *std.Build, module: *std.Build.Module, for_tests: boo
     module.addIncludePath(patchVterm(b, vterm, "screen").dirname());
     module.addIncludePath(vterm.path("src"));
     const vterm_flags = &.{ "-std=c99", "-DNDEBUG" };
-    module.addCSourceFiles(.{ .root = vterm.path("src"), .files = &.{ "encoding.c", "keyboard.c", "mouse.c", "parser.c", "pen.c", "unicode.c", "vterm.c" }, .flags = vterm_flags });
+    module.addCSourceFiles(.{ .root = vterm.path("src"), .files = &.{ "encoding.c", "keyboard.c", "mouse.c", "parser.c", "unicode.c", "vterm.c" }, .flags = vterm_flags });
     module.addCSourceFile(.{ .file = patchVterm(b, vterm, "state"), .flags = vterm_flags });
+    module.addCSourceFile(.{ .file = patchVterm(b, vterm, "pen"), .flags = vterm_flags });
     module.addCSourceFile(.{ .file = b.path("src/files/terminal/screen_reflow.c"), .flags = vterm_flags });
     module.addIncludePath(b.path("src/files/terminal"));
     const flags: []const []const u8 = if (for_tests) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DFT_TEST" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" };

@@ -575,6 +575,19 @@ bool ft_cell_at(FT *t, int64_t line_number, int col, FT_Cell *cell) {
     cell->attrs=(source.attrs.bold ? FT_BOLD : 0) | (source.attrs.italic ? FT_ITALIC : 0) |
         (source.attrs.underline ? FT_UNDERLINE : 0) | (source.attrs.strike ? FT_STRIKE : 0) |
         (source.attrs.reverse ? FT_REVERSE : 0) | (source.attrs.conceal ? FT_CONCEAL : 0);
+    if (source.attrs.underline==VTERM_UNDERLINE_DOUBLE) cell->attrs|=FT_UNDERLINE_DOUBLE;
+    else if (source.attrs.underline==VTERM_UNDERLINE_CURLY) cell->attrs|=FT_UNDERLINE_CURLY;
+    if (source.attrs.underline) {
+        struct ft_underline underline=ft_screen_underline(t,line_number,col);
+        if (underline.pattern==4) cell->attrs|=FT_UNDERLINE_DOTTED;
+        else if (underline.pattern==5) cell->attrs|=FT_UNDERLINE_DASHED;
+        if (underline.color_set) {
+            VTermColor color=underline.color;
+            if (VTERM_COLOR_IS_INDEXED(&color)) color=indexed_color(t,color.indexed.idx);
+            cell->attrs|=FT_UNDERLINE_COLOR;
+            cell->ul[0]=color.rgb.red; cell->ul[1]=color.rgb.green; cell->ul[2]=color.rgb.blue;
+        }
+    }
     VTermColor default_fg,default_bg;
     vterm_state_get_default_colors(t->state,&default_fg,&default_bg);
     if (VTERM_COLOR_IS_DEFAULT_FG(&source.fg)) source.fg=default_fg;

@@ -219,7 +219,7 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
                 }
                 const next_selected = if (view.selection) |selection| selection.contains(tc.ft_line(session) - tc.ft_offset(session) + row, col) else false;
                 const next_mark = rowMark(row_marks[0..col_count], col);
-                if (next.attrs != cell.attrs or !std.mem.eql(u8, &next.fg, &cell.fg) or !std.mem.eql(u8, &next.bg, &cell.bg) or selected != next_selected or next_mark != mark) break;
+                if (next.attrs != cell.attrs or !std.mem.eql(u8, &next.fg, &cell.fg) or !std.mem.eql(u8, &next.bg, &cell.bg) or !std.mem.eql(u8, &next.ul, &cell.ul) or selected != next_selected or next_mark != mark) break;
                 if (col != first_col and (!ascii_run or next.width != 1 or next.chars[0] < 32 or next.chars[0] >= 127 or next.chars[1] != 0)) break;
                 const chunk = cellBytes(next, bytes[len..]);
                 len += chunk.len;
@@ -265,8 +265,7 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
                     c.cairo_restore(cr);
                 }
                 if (cell.attrs & tc.FT_UNDERLINE != 0) {
-                    c.cairo_rectangle(cr, x, y + ascent + 1, width, 1);
-                    c.cairo_fill(cr);
+                    paintUnderline(cr, view, cell.attrs, if (cell.attrs & tc.FT_UNDERLINE_COLOR != 0) rgb(cell.ul) else rgb(fg), x, right, top, bottom);
                 }
                 if (cell.attrs & tc.FT_STRIKE != 0) {
                     c.cairo_rectangle(cr, x, y + ascent * 0.6, width, 1);
@@ -279,6 +278,77 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
     }
     if (!paintPreedit(cr, session, view)) if (Cursor.get(session)) |cursor| paintCursor(cr, session, view, cursor);
     c.cairo_restore(cr);
+}
+
+/// Draw a run's underline in device pixels, within its cells. Curls have
+/// one wave per cell. Curls, dots and dashes take their phase from the grid
+/// so neighbouring runs and partial repaints join without a seam.
+fn paintUnderline(cr: *c.cairo_t, view: View, attrs: u16, color: [4]f32, x: f64, right: f64, top: f64, bottom: f64) void {
+    const s: f64 = shell.scaleOf(cr);
+    var left = x;
+    var upper = top;
+    var end = right;
+    var lower = bottom;
+    var origin = view.x;
+    var baseline = top + view.metrics.ascent;
+    c.cairo_user_to_device(cr, &left, &upper);
+    c.cairo_user_to_device(cr, &end, &lower);
+    c.cairo_user_to_device(cr, &origin, &baseline);
+    left = @round(left);
+    end = @round(end);
+    upper = @round(upper);
+    lower = @round(lower);
+    if (end <= left or lower <= upper) return;
+    const size: f64 = view.metrics.fontSize();
+    const thickness = @max(1, @round(s * @max(1, size / 14)));
+    const curly = attrs & tc.FT_UNDERLINE_CURLY != 0;
+    const period = view.metrics.cell_w * s;
+    // Peak to peak of the curl's centre line.
+    const wave = @max(2 * thickness, @round(period / 3));
+    const height = if (curly) wave + thickness else if (attrs & tc.FT_UNDERLINE_DOUBLE != 0) 3 * thickness else thickness;
+    // One logical pixel under the baseline, raised where the cell is too short.
+    const y = @max(upper, @min(@round(baseline) + @max(1, @round(s)), lower - height));
+
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_identity_matrix(cr);
+    shell.setSource(cr, color);
+    if (attrs & (tc.FT_UNDERLINE_DOTTED | tc.FT_UNDERLINE_DASHED) != 0) {
+        const length = if (attrs & tc.FT_UNDERLINE_DASHED != 0) 3 * thickness else thickness;
+        const step = length + thickness;
+        const anchor = @round(origin);
+        var mark = anchor + @floor((left - anchor) / step) * step;
+        while (mark < end) : (mark += step) {
+            const start = @max(left, mark);
+            const stop = @min(end, mark + length);
+            if (start < stop) c.cairo_rectangle(cr, start, y, stop - start, thickness);
+        }
+        c.cairo_fill(cr);
+        return;
+    }
+    if (!curly) {
+        c.cairo_rectangle(cr, left, y, end - left, thickness);
+        if (attrs & tc.FT_UNDERLINE_DOUBLE != 0) c.cairo_rectangle(cr, left, y + 2 * thickness, end - left, thickness);
+        c.cairo_fill(cr);
+        return;
+    }
+    c.cairo_rectangle(cr, left, upper, end - left, lower - upper);
+    c.cairo_clip(cr);
+    const crest = y + thickness / 2;
+    const trough = crest + wave;
+    const half = period / 2;
+    // Bezier handles for a half cosine: 1 - 2/pi of the half period.
+    const handle = half * (1 - 2.0 / std.math.pi);
+    var cell = @floor((left - origin) / period) - 1;
+    const last = @ceil((end - origin) / period) + 1;
+    c.cairo_move_to(cr, origin + cell * period, crest);
+    while (cell < last) : (cell += 1) {
+        const start = origin + cell * period;
+        c.cairo_curve_to(cr, start + handle, crest, start + half - handle, trough, start + half, trough);
+        c.cairo_curve_to(cr, start + half + handle, trough, start + period - handle, crest, start + period, crest);
+    }
+    c.cairo_set_line_width(cr, thickness);
+    c.cairo_stroke(cr);
 }
 
 fn rowMark(marks: []const u2, col: i32) u2 {

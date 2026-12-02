@@ -40,6 +40,137 @@ test "terminal accepts chunked Unicode and escape sequences, attributes and alte
     tc.ft_resize(t, 0, 0);
     try std.testing.expectEqual(@as(i32, 30), tc.ft_cols(t));
 }
+test "terminal keeps underline styles and SGR 58 colours, as Neovim sends them" {
+    const t = tc.ft_new(4, 40) orelse return error.OutOfMemory;
+    defer tc.ft_free(t);
+    const styled = tc.FT_UNDERLINE | tc.FT_UNDERLINE_DOUBLE | tc.FT_UNDERLINE_CURLY |
+        tc.FT_UNDERLINE_DOTTED | tc.FT_UNDERLINE_DASHED;
+    feed(t, "\x1b[4ma\x1b[4:2mb\x1b[4:4mc\x1b[21md\x1b[4:3me\x1b[4:5mf\x1b[4mg\x1b[4:4;4:0mh\x1b[4:5;24mi\x1b[4:4;0mj");
+    const expected = [_]u16{
+        tc.FT_UNDERLINE,
+        tc.FT_UNDERLINE | tc.FT_UNDERLINE_DOUBLE,
+        tc.FT_UNDERLINE | tc.FT_UNDERLINE_DOTTED,
+        tc.FT_UNDERLINE | tc.FT_UNDERLINE_DOUBLE,
+        tc.FT_UNDERLINE | tc.FT_UNDERLINE_CURLY,
+        tc.FT_UNDERLINE | tc.FT_UNDERLINE_DASHED,
+        tc.FT_UNDERLINE,
+        0,
+        0,
+        0,
+    };
+    for (expected, 0..) |attrs, col| try std.testing.expectEqual(attrs, (try cell(t, 0, @intCast(col))).attrs & styled);
+
+    // Neovim's colon form with an empty colour space, the plain colon form,
+    // the semicolon forms (whose arguments must not read as SGR 2, 5 or 0),
+    // and 59 back to the text colour.
+    feed(t, "\r\n\x1b[4:3;58:2::200:10:20mg\x1b[58:2:1:2:3mh\x1b[58;2;4;0;6mi\x1b[58;5;196mj\x1b[59mk\x1b[58:5:1;1ml");
+    const colored = [_]?[3]u8{ .{ 200, 10, 20 }, .{ 1, 2, 3 }, .{ 4, 0, 6 }, .{ 255, 0, 0 }, null };
+    for (colored, 0..) |rgb, col| {
+        const got = try cell(t, 1, @intCast(col));
+        try std.testing.expectEqual(tc.FT_UNDERLINE | tc.FT_UNDERLINE_CURLY, got.attrs & styled);
+        if (rgb) |value| {
+            try std.testing.expect(got.attrs & tc.FT_UNDERLINE_COLOR != 0);
+            try std.testing.expectEqualSlices(u8, &value, &got.ul);
+        } else try std.testing.expect(got.attrs & tc.FT_UNDERLINE_COLOR == 0);
+    }
+    // 58:5:1 follows the palette; the bold after it is still applied.
+    tc.ft_palette(t, 1, 11, 22, 33);
+    const indexed = try cell(t, 1, 5);
+    try std.testing.expectEqualSlices(u8, &.{ 11, 22, 33 }, &indexed.ul);
+    try std.testing.expect(indexed.attrs & tc.FT_BOLD != 0);
+
+    // SGR 0 and a later underline without 58 drop the colour; DECSC/DECRC
+    // keep the colour and dotted style; a non-underlined cell reports neither.
+    feed(t, "\r\n\x1b[4:4;58:2::9:9:9m\x1b7\x1b[0;4mmm\x1b8\x1b[2Cn\x1b[24mo");
+    for ([_]i32{ 0, 1, 3 }) |col| try std.testing.expect((try cell(t, 2, col)).attrs & tc.FT_UNDERLINE_COLOR == 0);
+    try std.testing.expect((try cell(t, 2, 0)).attrs & tc.FT_UNDERLINE != 0);
+    try std.testing.expectEqual(tc.FT_UNDERLINE | tc.FT_UNDERLINE_DOTTED, (try cell(t, 2, 2)).attrs & styled);
+    try std.testing.expectEqualSlices(u8, &.{ 9, 9, 9 }, &(try cell(t, 2, 2)).ul);
+
+    // The colour scrolls into the history with its cell.
+    for (0..6) |_| feed(t, "\r\n");
+    tc.ft_resize(t, 4, 36);
+    tc.ft_scroll(t, tc.ft_history(t));
+    try std.testing.expectEqual(tc.FT_UNDERLINE | tc.FT_UNDERLINE_DASHED, (try cell(t, 0, 5)).attrs & styled);
+    const scrolled = try cell(t, 1, 0);
+    try std.testing.expectEqual(@as(u32, 'g'), scrolled.chars[0]);
+    try std.testing.expectEqualSlices(u8, &.{ 200, 10, 20 }, &scrolled.ul);
+    tc.ft_scroll(t, -tc.ft_history(t));
+
+    // Neovim turns undercurl and SGR 58 on when DECRQSS echoes 4:3.
+    var bytes: [64]u8 = undefined;
+    _ = tc.ft_take_output(t, &bytes, bytes.len);
+    for ([_][]const u8{ "4:3", "4:4", "4:5" }) |style| {
+        feed(t, "\x1b[0m\x1b[");
+        feed(t, style);
+        feed(t, "m\x1bP$qm\x1b\\");
+        const output = bytes[0..tc.ft_take_output(t, &bytes, bytes.len)];
+        var expected_reply: [16]u8 = undefined;
+        try std.testing.expectEqualStrings(try std.fmt.bufPrint(&expected_reply, "\x1bP1$r{s}m\x1b\\", .{style}), output);
+    }
+}
+
+test "patterned terminal underlines keep their pixels across runs and repaint clips" {
+    const gfx = @import("c_gfx");
+    const paint = @import("paint.zig");
+    const cairo = @import("ui").cairo;
+    const t = tc.ft_new(2, 10) orelse return error.OutOfMemory;
+    defer tc.ft_free(t);
+    // An explicit underline colour draws the same ink through each foreground change.
+    feed(t, "\x1b[4:4;58:2::255:0:0m   \x1b[32m     \x1b[0m\r\n");
+    feed(t, "\x1b[4:5;58:2::255:0:0m   \x1b[32m     \x1b[0m");
+    const view: paint.View = .{
+        .x = 2.3,
+        .y = 1.5,
+        .w = 72.5,
+        .h = 28,
+        .metrics = .{ .cell_w = 7.25, .cell_h = 14, .ascent = 9, .size = 12 },
+        .focused = false,
+    };
+    for ([_]f64{ 1, 1.6, 2 }) |scale| {
+        const width = 160;
+        const height = 64;
+        const full = gfx.cairo_image_surface_create(gfx.CAIRO_FORMAT_ARGB32, width, height).?;
+        defer gfx.cairo_surface_destroy(full);
+        const clipped = gfx.cairo_image_surface_create(gfx.CAIRO_FORMAT_ARGB32, width, height).?;
+        defer gfx.cairo_surface_destroy(clipped);
+        const full_cr = gfx.cairo_create(full).?;
+        defer gfx.cairo_destroy(full_cr);
+        const clipped_cr = gfx.cairo_create(clipped).?;
+        defer gfx.cairo_destroy(clipped_cr);
+        gfx.cairo_scale(full_cr, scale, scale);
+        gfx.cairo_scale(clipped_cr, scale, scale);
+        paint.paintCells(full_cr, t, view);
+
+        const cut = view.x + 4.5 * view.metrics.cell_w;
+        for ([_][2]f64{ .{ view.x, cut }, .{ cut, view.x + view.w } }) |range| {
+            gfx.cairo_save(clipped_cr);
+            cairo.pixelRect(clipped_cr, range[0], view.y, range[1], view.y + view.h);
+            gfx.cairo_clip(clipped_cr);
+            paint.paintCells(clipped_cr, t, view);
+            gfx.cairo_restore(clipped_cr);
+        }
+        gfx.cairo_surface_flush(full);
+        gfx.cairo_surface_flush(clipped);
+        const stride: usize = @intCast(@divExact(gfx.cairo_image_surface_get_stride(full), 4));
+        const pixels: [*]const u32 = @ptrCast(@alignCast(gfx.cairo_image_surface_get_data(full)));
+        const repainted: [*]const u32 = @ptrCast(@alignCast(gfx.cairo_image_surface_get_data(clipped)));
+        try std.testing.expectEqualSlices(u32, pixels[0 .. stride * height], repainted[0 .. stride * height]);
+
+        const left: usize = @intFromFloat(@round(view.x * scale));
+        const right: usize = @intFromFloat(@round((view.x + 8 * view.metrics.cell_w) * scale));
+        const thickness: usize = @intFromFloat(@round(scale));
+        for ([_]usize{ 1, 3 }, 0..) |mark_length, row| {
+            const baseline = view.y + @as(f64, @floatFromInt(row)) * view.metrics.cell_h + view.metrics.ascent;
+            const y = @as(usize, @intFromFloat(@round(baseline * scale))) + thickness;
+            for (left..right) |x| {
+                const in_mark = (x - left) / thickness % (mark_length + 1) < mark_length;
+                try std.testing.expectEqual(in_mark, pixels[y * stride + x] == 0xffff0000);
+            }
+            try std.testing.expect(pixels[y * stride + right] != 0xffff0000);
+        }
+    }
+}
 test "terminal progress belongs to each PTY and accepts fragmented OSC 9;4" {
     const t = tc.ft_new(4, 20) orelse return error.OutOfMemory;
     defer tc.ft_free(t);
