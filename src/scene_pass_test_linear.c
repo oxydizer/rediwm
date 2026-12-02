@@ -201,9 +201,11 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
     pixman_region32_init_rect(&whole, 0, 0, WIDTH, HEIGHT);
 
     // Opaque content, plain and shaped, comes back as the plain pass draws it.
-    // A saturated colour can lose up to three levels in a channel near zero: the
-    // BT.2020-to-sRGB conversion reaches it by cancellation, FP16 leaves a few
-    // 1e-5 of residue, and gamma 2.2 is steep near black.
+    // A saturated colour can lose a few levels in a channel near zero: the
+    // BT.2020-to-sRGB conversion reaches it by cancellation, FP16 leaves a
+    // residue in proportion to the other channels, and gamma 2.2 is steep near
+    // black. The driver's rounding decides how many: with this texture, 2 on
+    // Intel Iris Xe and 4 on a Radeon RX 6700 XT.
     struct wlr_texture *opaque = texture_create(r->renderer, true);
     const struct rediwm_pass_shape shape = {.box = {0, 0, WIDTH, HEIGHT}};
     for (int shaped = 0; shaped < 2; shaped++) {
@@ -222,8 +224,8 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
         rediwm_scene_pass_encode(pass, &whole, NULL);
         assert(wlr_render_pass_submit(pass));
         const int worst = compare(r, a, b);
-        if (worst > 3) fprintf(stderr, "linear opaque round trip (shaped %d): worst %d\n", shaped, worst);
-        assert(worst <= 3);
+        if (worst > 4) fprintf(stderr, "linear opaque round trip (shaped %d): worst %d\n", shaped, worst);
+        assert(worst <= 4);
     }
     wlr_texture_destroy(opaque);
 
