@@ -7,6 +7,7 @@ const model = @import("../files/terminal/model.zig");
 const proc = @import("../system_monitor/proc.zig");
 const paint = @import("../files/terminal/paint.zig");
 const directory = @import("directory.zig");
+const command_notice = @import("command_notice.zig");
 const App = @import("app.zig").App;
 const CloseTarget = @import("close_prompt.zig").Target;
 const tc = model.c;
@@ -29,6 +30,7 @@ pub const Tab = struct {
     title: [256:0]u8 = @splat(0),
     selection: ?model.Selection = null,
     progress: ui.widgets.progress_ring.Progress = .{},
+    command_notice: command_notice.Tracker = .{},
     hangup_at: ?i64 = null,
     forced: bool = false,
     poll_index: ?usize = null,
@@ -64,6 +66,7 @@ pub const Tab = struct {
         };
         self.session = session;
         if (app.osc52_copy) tc.ft_set_osc52(session, @import("osc52.zig").receive, app);
+        tc.ft_set_osc133(session, command_notice.receive, app);
         app.metrics.reportCellPixels(session, app.density);
         paint.applyPalette(session);
         var helper_buf: [4096]u8 = undefined;

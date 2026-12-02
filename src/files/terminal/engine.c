@@ -216,6 +216,10 @@ static int osc_fallback(int command, VTermStringFragment fragment, void *user) {
         if (t->osc52) t->osc52(t,t->osc52_user,fragment.str,fragment.len,fragment.initial,fragment.final);
         return 1;
     }
+    if (command==133) {
+        if (t->osc133) t->osc133(t,t->osc133_user,fragment.str,fragment.len,fragment.initial,fragment.final);
+        return 1;
+    }
     if (command!=4 && (command<10 || command>12)) return 0;
     if (fragment.initial) t->color_query_len=0;
     if (t->color_query_len>=sizeof t->color_query ||
@@ -544,9 +548,13 @@ bool ft_exited(const FT *t) { return t->exited; }
 int ft_exit_status(const FT *t) { return t->exit_status; }
 const char *ft_error(const FT *t) { return t->error; }
 const char *ft_directory_uri(const FT *t) { return t->directory_uri[0] ? t->directory_uri : NULL; }
-void ft_set_osc52(FT *t, FT_Osc52 receiver, void *user) {
+void ft_set_osc52(FT *t, FT_OscFragment receiver, void *user) {
     t->osc52=receiver;
     t->osc52_user=user;
+}
+void ft_set_osc133(FT *t, FT_OscFragment receiver, void *user) {
+    t->osc133=receiver;
+    t->osc133_user=user;
 }
 void ft_close(FT *t, bool force) {
     if (t->pid>0 && !t->exited) {

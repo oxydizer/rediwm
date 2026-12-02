@@ -23,6 +23,7 @@ const usage =
     \\Ctrl+= / Ctrl+- / Ctrl+0: larger / smaller / UI text size (keypad + - 0 too)
     \\Ctrl+Shift+F: search the scrollback (Enter next, Shift+Enter previous)
     \\Ctrl+click: open a web link
+    \\OSC 133 shell integration: notify when a command of 10 s or longer finishes out of view
     \\
 ;
 

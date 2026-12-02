@@ -46,8 +46,9 @@ struct ft_terminal {
     size_t title_len;
     char directory_uri[DIRECTORY_URI_BYTES], directory_input[DIRECTORY_URI_BYTES];
     size_t directory_len;
-    FT_Osc52 osc52;
+    FT_OscFragment osc52, osc133;
     void *osc52_user;
+    void *osc133_user;
     FT_Progress progress;
     char progress_input[32];
     size_t progress_len;
