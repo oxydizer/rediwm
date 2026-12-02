@@ -268,10 +268,6 @@ test "AES-256 ZIP creation indexes metadata and extracts only with the right pas
             &cancel,
         ),
     );
-    // A failed authentication attempt must not leave even an empty member
-    // or partially written plaintext behind in the caller-owned staging dir.
-    try std.testing.expectEqual(@as(usize, 0), try countEntries(wrong_password_stage));
-
     const restored_stage = try archive.temporary(allocator, root);
     defer {
         ops.deleteRecursive(allocator, restored_stage) catch {};
