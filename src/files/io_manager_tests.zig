@@ -4593,8 +4593,7 @@ test "ZIP creation passphrase is operation-scoped and copied before submission r
 
 
 test "persistent job records do not contain archive credentials" {
-    inline for (@typeInfo(@import("io_job_table.zig").Record).@"struct".fields) |field| {
-        try std.testing.expect(!std.mem.eql(u8, field.name, "passphrase"));
-        try std.testing.expect(!std.mem.eql(u8, field.name, "password"));
-    }
+    const Record = @import("io_job_table.zig").Record;
+    try std.testing.expect(!@hasField(Record, "passphrase"));
+    try std.testing.expect(!@hasField(Record, "password"));
 }
