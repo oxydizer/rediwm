@@ -304,12 +304,15 @@ pub const Engine = struct {
             // partially enqueued work must never masquerade as a full search.
             if (!result.truncated) {
                 if (result.directory_path) |directory_path| {
-                    self.scheduler.enqueueChildren(
+                    _ = self.scheduler.enqueueChildren(
                         result.lease,
                         directory_path,
                         result.depth,
                         &result.batch,
-                    ) catch |err| {
+                    ) catch blk: {
+                        // enqueueChildren returns the number added on success.
+                        // On failure, terminate the generation because some
+                        // children may already have been queued.
                         switch (err) {
                             error.SearchDepthLimit,
                             error.SearchPathTooLong,
@@ -319,6 +322,7 @@ pub const Engine = struct {
                             else => result.failed = true,
                         }
                         self.cancel(result.lease.id);
+                        break :blk 0;
                     };
                 }
             }
