@@ -41,6 +41,10 @@ pub fn Queue(comptime BufferType: type, comptime capacity: usize) type {
         }
 
         /// Called only after the tooltip surface/client is being torn down.
+        pub fn destroyActive(buffer: ?*BufferType) void {
+            if (buffer) |owned| owned.destroy();
+        }
+
         pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
             for (self.items.items) |buffer| buffer.destroy();
             self.items.deinit(allocator);
@@ -48,7 +52,7 @@ pub fn Queue(comptime BufferType: type, comptime capacity: usize) type {
     };
 }
 
-test "retired tooltip buffers are bounded until release" {
+test "hiding a tooltip retires its busy buffer until release" {
     const FakeBuffer = struct {
         busy: bool = true,
         destroyed: bool = false,
@@ -102,12 +106,15 @@ test "client teardown destroys every outstanding retired tooltip buffer" {
         fn destroy(self: *@This()) void { self.destroyed = true; }
     };
     var queue: Queue(FakeBuffer, 2) = .{};
+    var active: FakeBuffer = .{};
     var first: FakeBuffer = .{};
     var second: FakeBuffer = .{};
     try std.testing.expect(queue.retire(std.testing.allocator, &first));
     try std.testing.expect(queue.retire(std.testing.allocator, &second));
 
+    queue.destroyActive(&active);
     queue.deinit(std.testing.allocator);
+    try std.testing.expect(active.destroyed);
     try std.testing.expect(first.destroyed);
     try std.testing.expect(second.destroyed);
     try std.testing.expectEqual(@as(usize, 0), queue.items.items.len);
