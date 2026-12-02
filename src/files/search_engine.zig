@@ -478,6 +478,20 @@ fn collectTestResult(raw: ?*anyopaque, result: worker.Result) void {
     owned.deinit();
 }
 
+const PauseTestContext = struct {
+    engine: *Engine,
+    session_id: u64,
+    collected: TestContext = .{},
+    paused: bool = false,
+};
+
+fn pauseTestResult(raw: ?*anyopaque, result: worker.Result) void {
+    const context: *PauseTestContext = @ptrCast(@alignCast(raw.?));
+    context.engine.pauseSession(context.session_id) catch return;
+    context.paused = true;
+    collectTestResult(@ptrCast(&context.collected), result);
+}
+
 fn createTestTree(allocator: Allocator) ![:0]u8 {
     const c = @import("c.zig").api;
     var buffer: [256]u8 = undefined;
@@ -992,5 +1006,51 @@ test "search engine limits one session without starving another" {
     try std.testing.expectEqual(@as(usize, 43), context.results);
     try std.testing.expectEqual(@as(usize, 43), context.entries);
     try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.isIdle());
+}
+
+test "search engine pauses queued work and resumes it on demand" {
+    const allocator = std.testing.allocator;
+    const child_count = 40;
+    const root = try createWideTestTree(allocator, child_count);
+    defer destroyWideTestTree(allocator, root, child_count);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: PauseTestContext = .{
+        .engine = &engine,
+        .session_id = session_id,
+    };
+    const started = monotonicNs() orelse return error.ClockFailed;
+    while (!context.paused) {
+        _ = engine.drainResults(1, @ptrCast(&context), pauseTestResult);
+        if (context.paused) break;
+        const now = monotonicNs() orelse return error.ClockFailed;
+        if (now -| started > 10 * std.time.ns_per_s)
+            return error.SearchTimedOut;
+        var delay: c_api.struct_timespec = .{
+            .tv_sec = 0,
+            .tv_nsec = 1_000_000,
+        };
+        _ = c_api.nanosleep(&delay, null);
+    }
+
+    // The root result has queued child directories. Pausing prevents those
+    // queued tasks from consuming worker capacity.
+    try std.testing.expect(context.paused);
+    try std.testing.expectEqual(@as(usize, 0), engine.session_inflight.get(session_id).?);
+    try std.testing.expect(engine.scheduler.sessionQueuedCount(session_id) > 0);
+    try std.testing.expect(!engine.sessionIsIdle(session_id));
+
+    engine.resumeSession(session_id);
+    try drainUntilIdle(&engine, &context.collected);
+
+    try std.testing.expectEqual(child_count + 1, context.collected.results);
+    try std.testing.expectEqual(child_count, context.collected.entries);
+    try std.testing.expectEqual(@as(usize, 0), context.collected.failures);
     try std.testing.expect(engine.isIdle());
 }
