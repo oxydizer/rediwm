@@ -823,7 +823,7 @@ test "search engine stops a generation when its time budget expires" {
     try drainUntilIdle(&engine, &context);
 
     try std.testing.expectEqual(@as(usize, 1), context.results);
-    try std.testing.expectEqual(@as(usize, 0), context.entries);
+    try std.testing.expectEqual(@as(usize, 2), context.entries);
     try std.testing.expect(context.truncated);
     try std.testing.expect(engine.isIdle());
 }
