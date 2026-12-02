@@ -70,15 +70,35 @@ fn frameDone(callback: *wl.Callback, _: wl.Callback.Event, self: *Client) void {
     self.frame_callback = null;
 }
 
+const max_retired_tooltip_buffers = 2;
+
 fn retireTooltipBuffer(self: *Client, buffer: *Buffer) bool {
     if (buffer.busy) {
-        // Keep ownership with the caller if allocation fails. The caller must
-        // leave the buffer in tooltip_buffer and retry after the next release.
+        // Bound compositor-held memory. If full, retain the current buffer and
+        // retry after a release rather than allocating another buffer.
+        if (self.tooltip_retired.items.len >= max_retired_tooltip_buffers) return false;
         self.tooltip_retired.append(a, buffer) catch return false;
     } else {
         buffer.destroy();
     }
     return true;
+}
+
+fn filenameTooltipSignature(
+    self: *Client,
+    bounds: header.Rect,
+    titlebar_height: i32,
+    index: usize,
+    name: []const u8,
+) u64 {
+    var signature = std.hash.Wyhash.hash(0, name);
+    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&bounds));
+    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&self.scale));
+    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&titlebar_height));
+    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&index));
+    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.app_toolbar));
+    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.app_divider));
+    return std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.window_fg));
 }
 
 fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
@@ -104,13 +124,27 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
             surface.commit();
             self.tooltip_visible = false;
         }
+        self.tooltip_signature_valid = false;
         if (self.tooltip_buffer) |buffer| {
-            if (retireTooltipBuffer(self, buffer)) self.tooltip_buffer = null;
+            if (retireTooltipBuffer(self, buffer)) {
+                self.tooltip_buffer = null;
+                self.tooltip_pending = false;
+            } else {
+                self.tooltip_pending = true;
+            }
         }
         return changed;
     }
 
     const bounds = rect.?;
+    const index = self.app.filename_tip_index orelse return false;
+    if (index >= self.app.items.items.len) return false;
+    const name = self.app.items.items[index].text();
+    const signature = filenameTooltipSignature(self, bounds, titlebar_height, index, name);
+    // Parent-window repaints are common while a tooltip is stationary. Do not
+    // redraw or reattach an identical busy buffer on every such frame.
+    if (self.tooltip_visible and self.tooltip_signature_valid and self.tooltip_signature == signature) return false;
+
     const logical_w: i32 = @intFromFloat(@ceil(bounds.w));
     const logical_h: i32 = @intFromFloat(@ceil(bounds.h));
     const pixel_w = logical_w * self.scale;
@@ -121,13 +155,15 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
         if (current.busy or current.w != pixel_w or current.h != pixel_h) {
             if (!retireTooltipBuffer(self, current)) {
                 // Under memory pressure, hide the stale tooltip and retain the
-                // busy buffer here until release lets us retire it safely.
+                // buffer here until release makes it safe to reuse.
                 if (self.tooltip_visible) {
                     if (self.tooltip_effect) |effect| effect.setBlurRegion(null);
                     surface.attach(null, 0, 0);
                     surface.commit();
                     self.tooltip_visible = false;
                 }
+                self.tooltip_signature_valid = false;
+                self.tooltip_pending = true;
                 return true;
             }
             self.tooltip_buffer = null;
@@ -175,6 +211,9 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
     surface.commit();
     image.busy = true;
     self.tooltip_visible = true;
+    self.tooltip_signature = signature;
+    self.tooltip_signature_valid = true;
+    self.tooltip_pending = false;
     return true;
 }
 
