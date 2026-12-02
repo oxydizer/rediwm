@@ -48,8 +48,7 @@ pub fn sync(self: *App) void {
     if (self.recursive_search_active and
         self.recursive_query != null and self.recursive_root != null and
         std.mem.eql(u8, self.recursive_query.?, self.search.text.items) and
-        std.mem.eql(u8, self.recursive_root.?, root) and
-        true)
+        std.mem.eql(u8, self.recursive_root.?, root))
     {
         return;
     }
