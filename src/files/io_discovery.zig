@@ -304,14 +304,14 @@ pub const Cursor = struct {
 
     /// Reads a bounded batch for recursive name search.
     ///
-    /// Unlike nextBatch(), this does not collect metadata or symlink targets.
-    /// Linux d_type identifies most entries without a syscall. Only
-    /// DT_UNKNOWN requires an FD-relative, no-follow metadata lookup to
-    /// determine whether the entry is a directory.
+    /// Unlike nextBatch(), this does not collect symlink targets. It does
+    /// collect no-follow metadata for every entry so recursive results retain
+    /// the size and modification-time identity required by thumbnail caching.
     ///
-    /// A directory reported by d_type is still opened later with openAt(),
-    /// which uses O_NOFOLLOW and therefore remains safe against replacement
-    /// races between readdir() and traversal.
+    /// Directory classification and metadata inspection use fstatat() with
+    /// AT_SYMLINK_NOFOLLOW. A directory is still opened later with openAt(),
+    /// which uses O_NOFOLLOW and remains safe against replacement races
+    /// between readdir() and traversal.
     pub fn nextSearchBatch(
         self: *Cursor,
         allocator: Allocator,
