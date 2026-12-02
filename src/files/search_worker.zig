@@ -309,7 +309,7 @@ test "search worker returns a bounded directory batch and continuation" {
     var lease = try service.begin(id);
     defer lease.release();
 
-    var task = try Task.initPath(allocator, lease, root, 0);
+    var task = try Task.initPath(allocator, lease, root, 7);
     var result = runTask(task);
     task = undefined;
     defer result.deinit();
@@ -324,6 +324,7 @@ test "search worker returns a bounded directory batch and continuation" {
     defer continuation.deinit(allocator);
     try std.testing.expect(continuation.cursor != null);
     try std.testing.expectEqual(lease.generation, continuation.lease.generation);
+    try std.testing.expectEqual(@as(usize, 7), continuation.depth);
 }
 
 test "cancelled search task does not open its directory" {
