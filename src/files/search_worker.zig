@@ -380,6 +380,67 @@ test "search worker returns a bounded directory batch and continuation" {
     try std.testing.expectEqual(@as(usize, 7), continuation.depth);
 }
 
+test "search worker rejects a replaced search root" {
+    const c_api = @import("c.zig").api;
+    const allocator = std.testing.allocator;
+
+    var temp: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_root_identity_XXXXXX\\x00";
+    @memcpy(temp[0..template.len], template);
+    const base = std.mem.span(c_api.mkdtemp(@ptrCast(&temp)) orelse
+        return error.MkdtempFailed);
+
+    const root = try std.fmt.allocPrintSentinel(
+        allocator,
+        "{s}/root",
+        .{base},
+        0,
+    );
+    defer allocator.free(root);
+    const moved = try std.fmt.allocPrintSentinel(
+        allocator,
+        "{s}/moved",
+        .{base},
+        0,
+    );
+    defer allocator.free(moved);
+
+    try std.testing.expectEqual(@as(c_int, 0), c_api.mkdir(root, 0o700));
+    defer {
+        _ = c_api.rmdir(root);
+        _ = c_api.rmdir(moved);
+        _ = c_api.rmdir(base);
+    }
+
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+    try lease.setRootPath(root);
+
+    var first_task = try Task.initPath(allocator, lease, root, 0);
+    var first_result = runTask(first_task);
+    first_task = undefined;
+    defer first_result.deinit();
+    try std.testing.expect(!first_result.failed);
+    try std.testing.expect(first_result.complete);
+
+    // Replace the selected root at the same pathname. A later directory
+    // task must not silently switch to the replacement tree.
+    try std.testing.expectEqual(@as(c_int, 0), c_api.rename(root, moved));
+    try std.testing.expectEqual(@as(c_int, 0), c_api.mkdir(root, 0o700));
+
+    var second_task = try Task.initPath(allocator, lease, root, 0);
+    var second_result = runTask(second_task);
+    second_task = undefined;
+    defer second_result.deinit();
+
+    try std.testing.expect(second_result.failed);
+    try std.testing.expect(second_result.complete);
+    try std.testing.expectEqual(@as(usize, 0), second_result.batch.entries.items.len);
+}
+
 test "cancelled search task does not open its directory" {
     const allocator = std.testing.allocator;
     var service = sessions.Service.init(allocator);
