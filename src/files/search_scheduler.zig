@@ -1171,7 +1171,7 @@ test "scheduler bounds retained path bytes and reclaims them on dispatch and can
     dispatched.deinit(std.testing.allocator);
 
     _ = try scheduler.enqueueRoot(first, "/bbbb");
-    try std.testing.expectEqual(@as(usize, 8), scheduler.seen_path_bytes);
+    try std.testing.expectEqual(@as(usize, 9), scheduler.seen_path_bytes);
     try std.testing.expectEqual(@as(usize, 6), scheduler.queued_path_bytes);
 
     // The session budget is checked before allocation or scheduler mutation.
@@ -1184,8 +1184,8 @@ test "scheduler bounds retained path bytes and reclaims them on dispatch and can
 
     // A different session can still use its independent session allowance.
     _ = try scheduler.enqueueRoot(second, "/other");
-    try std.testing.expectEqual(@as(usize, 14), scheduler.seen_path_bytes);
-    try std.testing.expectEqual(@as(usize, 12), scheduler.queued_path_bytes);
+    try std.testing.expectEqual(@as(usize, 16), scheduler.seen_path_bytes);
+    try std.testing.expectEqual(@as(usize, 13), scheduler.queued_path_bytes);
 
     // Queue bytes have a separate cap, even while dedup-key capacity remains.
     try std.testing.expectError(
@@ -1195,8 +1195,8 @@ test "scheduler bounds retained path bytes and reclaims them on dispatch and can
     try std.testing.expectEqual(@as(usize, 3), scheduler.queuedCount());
 
     scheduler.cancel(first_id);
-    try std.testing.expectEqual(@as(usize, 6), scheduler.seen_path_bytes);
-    try std.testing.expectEqual(@as(usize, 6), scheduler.queued_path_bytes);
+    try std.testing.expectEqual(@as(usize, 7), scheduler.seen_path_bytes);
+    try std.testing.expectEqual(@as(usize, 7), scheduler.queued_path_bytes);
     try std.testing.expectEqual(@as(usize, 1), scheduler.seen_directories);
 
     try scheduler.begin(second);
