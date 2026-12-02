@@ -12,6 +12,10 @@ const c_api = @import("c.zig").api;
 pub const default_workers = 2;
 pub const maximum_workers = 4;
 pub const work_capacity = 16;
+/// One Files window may use at most half the default worker count. This
+/// leaves capacity for another active window while still allowing a search
+/// to keep both default workers busy.
+pub const max_session_inflight: usize = 2;
 /// Drain at least one full pool capacity so coalesced eventfd wakes cannot
 /// leave already-completed results stranded without another notification.
 pub const max_results_per_drain = work_capacity;
@@ -213,7 +217,10 @@ pub const Engine = struct {
                 continue;
             }
 
-            var directory = if (self.pending_directory) |pending| pending else (self.scheduler.takeNext() orelse return);
+            var directory = if (self.pending_directory) |pending| pending else (self.scheduler.takeNextEligible(
+                @ptrCast(self),
+                sessionCanDispatch,
+            ) orelse return);
             self.pending_directory = null;
 
             const lease = self.leases.get(directory.session_id) orelse {
@@ -396,6 +403,13 @@ pub const Engine = struct {
         if (self.session_inflight.getPtr(session_id)) |count| count.* += 1;
     }
 };
+
+
+fn sessionCanDispatch(raw: ?*anyopaque, session_id: u64) bool {
+    const self: *Engine = @ptrCast(@alignCast(raw.?));
+    const count = self.session_inflight.get(session_id) orelse return false;
+    return count < max_session_inflight;
+}
 
 fn monotonicNs() ?u64 {
     var now: c_api.struct_timespec = undefined;
@@ -892,5 +906,60 @@ test "closing a search session discards in-flight recursive completions" {
     // Only the root completion was delivered; all late child completions
     // were rejected after the session identity was removed.
     try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expect(engine.isIdle());
+}
+
+
+test "search engine limits one session without starving another" {
+    const allocator = std.testing.allocator;
+    const first_root = try createWideTestTree(allocator, 40);
+    defer destroyWideTestTree(allocator, first_root, 40);
+    const second_root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, second_root);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+
+    const first_id = try engine.createSession();
+    const second_id = try engine.createSession();
+    _ = try engine.start(first_id, first_root);
+
+    var context: TestContext = .{};
+    const started = monotonicNs() orelse return error.ClockFailed;
+    while (context.results == 0) {
+        _ = engine.drainResults(1, @ptrCast(&context), collectTestResult);
+        if (context.results != 0) break;
+        const now = monotonicNs() orelse return error.ClockFailed;
+        if (now -| started > 10 * std.time.ns_per_s)
+            return error.SearchTimedOut;
+        var delay: c_api.struct_timespec = .{
+            .tv_sec = 0,
+            .tv_nsec = 1_000_000,
+        };
+        _ = c_api.nanosleep(&delay, null);
+    }
+
+    // The first search has many queued child directories, but may occupy no
+    // more than its two in-flight slots.
+    try std.testing.expectEqual(
+        max_session_inflight,
+        engine.session_inflight.get(first_id).?,
+    );
+
+    _ = try engine.start(second_id, second_root);
+
+    // The scheduler skips the saturated first session and dispatches the
+    // second session's root instead of letting the first fill the whole pool.
+    try std.testing.expectEqual(
+        max_session_inflight,
+        engine.session_inflight.get(first_id).?,
+    );
+    try std.testing.expectEqual(@as(usize, 1), engine.session_inflight.get(second_id).?);
+
+    try drainUntilIdle(&engine, &context);
+
+    try std.testing.expectEqual(@as(usize, 43), context.results);
+    try std.testing.expectEqual(@as(usize, 43), context.entries);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
     try std.testing.expect(engine.isIdle());
 }
