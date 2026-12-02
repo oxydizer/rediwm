@@ -314,8 +314,7 @@ pub const Engine = struct {
                             error.SearchPathTooLong,
                             error.SessionDirectoryLimit,
                             error.SessionQueueFull,
-                            error.QueueFull,
-                            => result.truncated = true,
+                            error.QueueFull => result.truncated = true,
                             else => result.failed = true,
                         }
                         self.cancel(result.lease.id);
@@ -329,7 +328,7 @@ pub const Engine = struct {
                 const continuation = result.takeContinuation() catch {
                     result.failed = true;
                     self.cancel(result.lease.id);
-                    null;
+                    null
                 };
                 if (continuation) |task| {
                     if (self.pool.trySubmit(task)) {
@@ -386,7 +385,7 @@ pub const Engine = struct {
 fn monotonicNs() ?u64 {
     var now: c_api.struct_timespec = undefined;
     if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &now) != 0) return null;
-    return @as(u64, @intCast(now.tv_sec)) * std.time.ns_per_s +
+    return @as(u64, @intCast(now.tv_sec)) * 1_000_000_000 +
         @as(u64, @intCast(now.tv_nsec));
 }
 
