@@ -193,7 +193,7 @@ entries as local traversal errors, not reasons to abandon the entire search.
 #### Scheduling, cancellation and delivery
 
 - Use bounded directory batches. A worker checks the session cancellation
-  token between entries and before publishing a completion.
+  token before and after each batch and before publishing a completion.
 - Tag every task and result with a stable session ID and monotonically
   increasing generation. The UI accepts a result only for the live session
   and current generation.
