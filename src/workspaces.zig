@@ -1,6 +1,7 @@
 //! Conventional workspace ownership. Stack/focus order is deliberately separate
 //! from membership; IDs and insertion order survive focus, minimize and remap.
 const std = @import("std");
+const gpa = @import("main.zig").gpa;
 const Server = @import("Server.zig");
 const Top = @import("Toplevel.zig");
 const Output = @import("Output.zig");
@@ -67,6 +68,7 @@ next_order: u64 = 1,
 generation: u64 = 0,
 
 pub fn deinit(self: *Self) void {
+    for (self.slots) |slot| if (slot.zones) |pair| pair.deinit(gpa);
     self.tiler.deinit();
     if (self.memory) |*memory| memory.deinit();
     self.memory = null;
@@ -351,6 +353,7 @@ fn leave(self: *Self, server: *Server, mode: DesktopMode) void {
         xw.pointer_queue.reset(xw);
         xw.preferWorkspace(0);
     }
+    for (self.slots) |slot| if (slot.zones) |pair| pair.deinit(gpa);
     self.slots = @splat(.{});
     var outputs = server.outputs.iterator(.forward);
     while (outputs.next()) |output| {

@@ -15,16 +15,74 @@ from ui_driver import UIDriver
 BINARY = os.environ.get("REDIWM_TEST_BINARY")
 
 
+DESKTOP_COLOR = (56, 71, 91)
+ZONE_A_COLOR = (206, 32, 58)
+ZONE_B_COLOR = (37, 94, 202)
+
+
+def check_wallpapers(s, samples):
+    def visible():
+        shot = screenshot(s, "zone-wallpaper")
+        return all(max(abs(v - ref) for v, ref in zip(shot.getpixel(point), color)) <= 1
+                   for point, color in samples)
+    wait_for(visible, "independent zone wallpaper pixels")
+
+
+def zone_wallpapers(s, w, top, seam):
+    ipc = s.ipc
+    ui = UIDriver(ipc)
+    home = s.tmp / "HOME"
+    home.mkdir(exist_ok=True)
+
+    def open_zone(first):
+        ipc.click_at(w - 144, (top if first else seam + 4) + 16)
+        ipc.wait_for_panel_settled("control_center")
+        return next(win["id"] for win in ipc.get_windows() if win["backend"] == "shell")
+
+    def choose(first, color):
+        label = "a" if first else "b"
+        path = home / f"zone-{label}.png"
+        Image.new("RGB", (24, 16), color).save(path)
+        settings = open_zone(first)
+        target = f"zone_{label}_wallpaper"
+        assert ui.find(target, panel="control_center")["visible"]
+        ui.click(target, panel="control_center")
+        chooser = wait_for(lambda: next((win for win in ipc.get_windows()
+                          if win["app_id"] == "rediwm-file-chooser"), None), "wallpaper chooser")
+        s.settled(chooser["id"])
+        ipc.focus_window(chooser["id"])
+        ipc.key_press("Tab")  # From the list to the filename field.
+        ipc.type_text(path.name)
+        ipc.key_press("Return")
+        key = "first" if first else "second"
+        wait_for(lambda: s.workspace(1)["zones"][key].get("wallpaper") == str(path), "selected wallpaper")
+        ipc.close_window(settings)
+
+    def check(a, b):
+        check_wallpapers(s, [((w // 2, top + 67), a), ((w // 2, seam + 80), b)])
+
+    check(DESKTOP_COLOR, DESKTOP_COLOR)
+    choose(True, ZONE_A_COLOR)
+    check(ZONE_A_COLOR, DESKTOP_COLOR)
+    choose(False, ZONE_B_COLOR)
+    check(ZONE_A_COLOR, ZONE_B_COLOR)
+    settings = open_zone(False)
+    ui.click("zone_b_wallpaper_reset", panel="control_center")
+    wait_for(lambda: not s.workspace(1)["zones"]["second"].get("wallpaper"), "reset only B")
+    ipc.close_window(settings)
+    check(ZONE_A_COLOR, DESKTOP_COLOR)
+
+
 def run(tmp):
     build_client(tmp)
     config = BASE.format(mode="tiling") + MOTION_OFF + "[desktop]\nenabled = true\n"
     # A desktop wallpaper gives every desktop tile pixels and a pointer target.
     # The zone controls must win the pick across the whole header and divider.
     wallpaper = tmp / "desktop.png"
-    Image.new("RGB", (8, 8), "#38475b").save(wallpaper)
-    settings = tmp / "XDG_CONFIG_HOME"
-    settings.mkdir()
-    (settings / "rediwm-desktop").write_text(f'wallpaper = "{wallpaper}"\n')
+    Image.new("RGB", (8, 8), DESKTOP_COLOR).save(wallpaper)
+    settings = tmp / "XDG_CONFIG_HOME" / "rediwm-desktop"
+    settings.mkdir(parents=True)
+    (settings / "config.toml").write_text(f'wallpaper = "{wallpaper}"\n')
     desktop_env = {"REDIWM_DESKTOP_DIR": str(tmp / "Desktop"), "REDIWM_DESKTOP_BUILTINS": "1"}
     state = tmp / "state"
     s = Session(tmp, config, state=state, binary=BINARY, env_extra=desktop_env)
@@ -40,13 +98,14 @@ def run(tmp):
         pair = wait_for(lambda: s.workspace(1).get("zones"), "split into rows")
         assert pair["first"]["zoom"] == 70 and pair["second"]["zoom"] == 100
         ipc.close_window(next(w["id"] for w in ipc.get_windows() if w["backend"] == "shell"))
-        lower = s.launch("zone-editor")
-        s.settled(lower)
         output = ipc.get_outputs()[0]
         w = output["logical_width"]
         top = output.get("top_exclusion", 0)
         h = output["logical_height"] - top - output["bottom_exclusion"]
         seam = top + h * 30 // 100
+        zone_wallpapers(s, w, top, seam)
+        lower = s.launch("zone-editor")
+        s.settled(lower)
         ipc.wait_for_frame()
         assert ipc.hit_test(w // 2, seam + 75).get("window_id") == lower
         assert ipc.hit_test(w - 15, top + 16)["target_type"] == "zone_header"
@@ -174,7 +233,11 @@ def run(tmp):
     try:
         pair = wait_for(lambda: s.workspace(1).get("zones"), "restore arrangement")
         assert pair["first_percent"] == 42 and pair["first"]["zoom"] == 75 and pair["second"]["mode"] == "master_stack"
+        assert pair["first"]["wallpaper"] == str(tmp / "HOME" / "zone-a.png")
+        assert not pair["second"].get("wallpaper")
         assert pair["first"]["pan_x"] == pan_x
+        check_wallpapers(s, [((w // 2, top + 70), ZONE_A_COLOR),
+                             ((w // 2, seam + 80), DESKTOP_COLOR)])
         sidebar = s.launch("zone-notes")
         editor = s.launch("zone-editor")
         assert s.window(sidebar)["zone"] == "first" and s.window(editor)["zone"] == "second"
@@ -196,6 +259,14 @@ def run(tmp):
         s.ipc.key_press("Escape")
         s.ipc.pointer_button(272, False)
         assert s.workspace(2)["zones"]["first_percent"] == 30
+        # With Settings already open in B, A’s cog retargets it to this workspace’s A.
+        a_width = divider_x - 4
+        cog_x = a_width - min(122, a_width / 2) - 22
+        s.ipc.click_at(round(cog_x), top + 16)
+        s.ipc.wait_for_panel_settled("control_center")
+        assert ui.find("zone_a_wallpaper_reset", panel="control_center")["is_disabled"]
+        check_wallpapers(s, [((divider_x // 2, top + 80), DESKTOP_COLOR)])
+        ui.click("Desktop settings", panel="control_center")
         s.ipc.wait_for_panel_settled("control_center")
         ui.scroll_into_view("zone_arrangement")
         ui.click("zone_arrangement", fraction=.1)

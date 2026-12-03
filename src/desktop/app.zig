@@ -51,6 +51,8 @@ pub const App = struct {
     host: Host = .none,
     /// Embedded hosts present prompts above windows in a separate scene layer.
     separate_overlays: bool = false,
+    /// The embedded desktop layers zone wallpapers between the background and icons.
+    separate_wallpaper: bool = false,
     wallpaper: ?@import("wallpaper.zig").Image = null,
     /// Bumped whenever `wallpaper` changes to a different image.
     wallpaper_revision: u64 = 0,

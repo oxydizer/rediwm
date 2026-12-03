@@ -178,7 +178,11 @@ pub const Restore = struct {
             }
             slot.exists = true;
             slot.layout = workspace.layout;
-            slot.zones = workspace.zones;
+            if (workspace.zones) |saved_pair| {
+                const pair = saved_pair.clone(gpa) catch continue;
+                if (slot.zones) |old| old.deinit(gpa);
+                slot.zones = pair;
+            }
             const named = server.findOutputByName(workspace.output);
             const home = if (named != null and named.?.isLogicallyEnabled()) named else null;
             const out = home orelse server.getDefaultOutput();

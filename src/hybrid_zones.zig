@@ -173,7 +173,9 @@ pub fn merge(server: *Server, id: u8) void {
     ws.tiler.trees[companion - 1].deinit(gpa);
     ws.tiler.strips[companion - 1].deinit(gpa);
     ws.tiler.motions[companion - 1] = .{};
+    if (ws.slots[id - 1].zones) |pair| pair.deinit(gpa);
     ws.slots[id - 1].zones = null;
+    if (server.input.open_control_center) |cc| @import("control_center/sections/zone_wallpaper.zig").workspaceMerged(cc, id);
 }
 
 /// Fit a newly mapped floating window, or a Classic window whose header

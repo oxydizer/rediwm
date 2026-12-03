@@ -29,6 +29,8 @@ pub const Section = struct {
     root: W = undefined,
     message: []const u8 = "",
     selected_workspace: u8 = 0,
+    header_zone: ?u8 = null,
+    picking_zone: ?u8 = null,
     floating_choices: []const []const u8 = &.{},
 };
 
@@ -81,6 +83,18 @@ pub fn build(s: *Section, cc: *panel.ControlCenter) void {
 }
 
 fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+    if (s.header_zone) |id| {
+        if (@import("../../hybrid_zones.zig").settings(&cc.server.world.workspaces, id) != null) {
+            const section = @import("zone_wallpaper.zig");
+            const items = [_]W{
+                try section.controls(cc, a, id),
+                .{ .kind = .{ .button = .{ .label = i18n.tr("Desktop settings"), .variant = .ghost, .on_click = section.back, .owner = cc } } },
+                text(s.message, 12, true),
+            };
+            return card(a, items[0..if (s.message.len > 0) items.len else items.len - 1]);
+        }
+        s.header_zone = null;
+    }
     const cfg = cc.server.config.compositor;
     const mode_card = try card(a, &.{
         panel.sectionTitle(i18n.tr("Desktop mode")),
@@ -192,11 +206,14 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
 fn zoneCard(cc: *panel.ControlCenter, a: std.mem.Allocator, id: u8) !W {
     const pair = cc.server.world.workspaces.slots[id - 1].zones;
     const orientation: usize = if (pair) |p| if (p.orientation == .rows) @as(usize, 1) else 2 else 0;
-    return card(a, &.{
+    const items = [_]W{
         panel.sectionTitle(i18n.tr("Hybrid zones")),
         .{ .name = "zone_arrangement", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Single"), i18n.msg("Top / bottom"), i18n.msg("Left / right") }), .selected = orientation, .owner = cc, .id = id, .on_change = zoneArrangement } }, .width = .{ .percent = 1 } },
         text(i18n.tr("Choose each zone’s layout and zoom in its header. Drag the divider to resize the zones."), 12, true),
-    });
+        if (pair != null) try @import("zone_wallpaper.zig").controls(cc, a, id + @import("../../workspaces.zig").count) else undefined,
+        if (pair != null) try @import("zone_wallpaper.zig").controls(cc, a, id) else undefined,
+    };
+    return card(a, items[0..if (pair != null) items.len else items.len - 2]);
 }
 fn zoneArrangement(raw: ?*anyopaque, id: usize, choice: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(raw orelse return));

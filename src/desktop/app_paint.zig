@@ -118,7 +118,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
     c.cairo_set_source_rgba(cr, 0, 0, 0, 0);
     c.cairo_paint(cr);
     c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
-    if (self.wallpaper) |im| @import("wallpaper.zig").render(im, cr, self.geometry.w, self.geometry.h);
+    if (!self.separate_wallpaper) if (self.wallpaper) |im| @import("wallpaper.zig").render(im, cr, self.geometry.w, self.geometry.h);
     // Keep pointer-dependent lighting out of IconRaster: the cached icon,
     // label and hover/selection decoration remain independent of pointer motion.
     if (self.pointer_present and button.proximityGlowVisible(appearance_theme.global)) {

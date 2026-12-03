@@ -32,6 +32,7 @@ const Header = struct {
     data: SceneData = undefined,
     key: ?Key = null,
     mode: W = .{ .kind = .container },
+    settings: W = .{ .kind = .container },
     zoom: W = .{ .kind = .container },
 };
 const Key = struct {
@@ -43,6 +44,7 @@ const Key = struct {
     id: u8,
 };
 tree: ?*sn.Tree = null,
+wallpapers: @import("zone_wallpapers.zig") = .{},
 divider_data: SceneData = undefined,
 headers: [2]Header = .{ .{}, .{} },
 divider: ?*sn.Rect = null,
@@ -50,6 +52,7 @@ hit_strip: ?*sn.Rect = null,
 grab: ?struct { id: u8, initial: u8 } = null,
 
 pub fn deinit(self: *Self) void {
+    self.wallpapers.deinit();
     if (self.tree) |tree| tree.node.destroy();
     self.* = .{};
 }
@@ -82,6 +85,7 @@ pub fn sync(self: *Self, out: *Output) void {
         const slot: u8 = if (first) id + format.workspace_count else id;
         const z = if (first) pair.first else pair.second;
         const v = zones.View.geometry(area, pair, first);
+        self.wallpapers.sync(out, slot, z.wallpaper, v.content);
         if (v.header.width <= 0 or v.header.height <= 0) {
             if (h.node) |n| n.node.setEnabled(false);
             h.key = null;
@@ -105,12 +109,20 @@ pub fn sync(self: *Self, out: *Output) void {
         @memset(buf.pixels, 0);
         r.fillRect(0, 0, w, height, .{ .color = palette.surface });
         const zw = @min(122, w / 2);
-        const mw = @min(410, @max(0, w - zw - 38));
-        r.drawTextCentered(0, 0, 28, height, .{ .content = if (first) "A" else "B", .font_size = 14, .color = if (key.active) palette.accent else palette.fg });
-        h.mode = .{ .kind = .{ .button = .{ .label = labels[@backingInt(z.mode)].get(), .selected = key.active, .owner = out, .id = slot, .on_click = cycleMode } }, .computed_x = 28, .computed_y = 2, .computed_width = mw, .computed_height = height - 4 };
+        const cog_width = @min(32, @max(0, w - zw - 26));
+        const cog_x = w - zw - 6 - cog_width;
+        // On a narrow split the zone letter doubles as the mode button.
+        const compact = cog_x < 88;
+        const mode_x: f32 = if (compact) 2 else 28;
+        const mw = @min(410, @max(0, cog_x - mode_x - 2));
+        const letter: []const u8 = if (first) "A" else "B";
+        if (!compact) r.drawTextCentered(0, 0, 28, height, .{ .content = letter, .font_size = 14, .color = if (key.active) palette.accent else palette.fg });
+        h.mode = .{ .kind = .{ .button = .{ .label = if (compact) letter else labels[@backingInt(z.mode)].get(), .selected = key.active, .owner = out, .id = slot, .on_click = cycleMode } }, .computed_x = mode_x, .computed_y = 2, .computed_width = mw, .computed_height = height - 4 };
         if (mw >= 350) h.mode.kind = .{ .segmented = .{ .labels = @import("control_center/panel.zig").translatedLabels(&labels), .selected = @backingInt(z.mode), .owner = out, .id = slot, .on_change = selectMode } };
+        h.settings = .{ .kind = .{ .button = .{ .variant = .ghost, .icon = .settings, .icon_scale = 0.56, .label = i18n.tr("Zone settings"), .owner = out, .id = slot, .on_click = openSettings } }, .computed_x = cog_x, .computed_y = 2, .computed_width = cog_width, .computed_height = height - 4 };
         h.zoom = .{ .kind = .{ .stepper = .{ .min = 50, .max = 150, .step = 5, .unit = "%", .value = @floatFromInt(z.zoom), .owner = out, .id = slot, .on_change = zoomChanged } }, .computed_x = w - zw - 4, .computed_y = 2, .computed_width = zw, .computed_height = height - 4 };
         ui.paint.paint(&h.mode, &r);
+        ui.paint.paint(&h.settings, &r);
         ui.paint.paint(&h.zoom, &r);
         if (key.active) r.fillRect(0, height - 1, w, 1, .{ .color = palette.accent });
         node.setDestSize(v.header.width, v.header.height);
@@ -135,6 +147,11 @@ pub fn sync(self: *Self, out: *Output) void {
     @import("color.zig").setRect(divider, color);
     divider.setSize(@intFromFloat(line.w), @intFromFloat(line.h));
     divider.node.setPosition(@intFromFloat(line.x), @intFromFloat(line.y));
+}
+
+fn openSettings(raw: ?*anyopaque, id: usize) void {
+    const out: *Output = @ptrCast(@alignCast(raw orelse return));
+    @import("control_center/sections/zone_wallpaper.zig").open(out, @intCast(id));
 }
 
 fn cycleMode(raw: ?*anyopaque, id: usize) void {
@@ -187,6 +204,8 @@ pub fn press(target: Target, x: f64, y: f64) void {
     const ly: f32 = @floatCast(y - zones.f(key.box.y));
     if (ui.input.hitTest(&h.zoom, lx, ly) != null) {
         ui.widgets.stepper.clickAt(&h.zoom, lx);
+    } else if (ui.input.hitTest(&h.settings, lx, ly) != null) {
+        ui.widgets.button.press(&h.settings);
     } else if (ui.input.hitTest(&h.mode, lx, ly) != null) {
         if (h.mode.kind == .segmented) ui.widgets.segmented.selectAt(&h.mode, lx) else ui.widgets.button.press(&h.mode);
     }

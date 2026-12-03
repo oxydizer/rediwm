@@ -256,7 +256,8 @@ taskbar order on a scrolling desktop).
 
 Run `python3 tests/hybrid_zones.py` for split and merge through Settings,
 header clicks over an enabled desktop, both divider orientations, scaled
-window-edge drags, independent zoom, popup boundaries, fullscreen, Canvas
+window-edge drags, independent zoom, the per-zone wallpaper chooser and reset,
+popup boundaries, fullscreen, Canvas
 panning and restoring the zones across a restart. Repeat with
 `REDIWM_TEST_SCALE=1.5` for fractional scale. The `--x11` case checks GTK's
 first button event and client coordinates in each zone. The `--outputs` case

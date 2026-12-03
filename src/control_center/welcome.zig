@@ -14,7 +14,7 @@ pub const State = struct {
     arena: std.heap.ArenaAllocator = .init(gpa),
     idle: ?*wl.EventSource = null,
     footer: W = .{ .kind = .container },
-    action: union(enum) { layout: LayoutChoice, scale, finish, settings } = .finish,
+    action: union(enum) { layout: LayoutChoice, scale, finish, settings: ?u8 } = .finish,
     scale: ?f32 = null,
     browsers: []const []const u8 = &.{},
     terminals: []const []const u8 = &.{},
@@ -264,9 +264,14 @@ fn layoutClicked(owner: ?*anyopaque, id: usize) void {
 }
 fn finishClicked(owner: ?*anyopaque, id: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(owner orelse return));
-    cc.welcome.action = if (id == 0) .finish else .settings;
+    cc.welcome.action = if (id == 0) .finish else .{ .settings = null };
     schedule(cc);
 }
+pub fn openZoneSettings(cc: *panel.ControlCenter, zone: u8) void {
+    cc.welcome.action = .{ .settings = zone };
+    schedule(cc);
+}
+
 fn schedule(cc: *panel.ControlCenter) void {
     if (cc.welcome.idle != null) return;
     cc.welcome.idle = cc.server.wl_server.getEventLoop().addIdle(*panel.ControlCenter, apply, cc) catch {
@@ -280,12 +285,17 @@ fn apply(cc: *panel.ControlCenter) void {
     switch (cc.welcome.action) {
         .finish, .settings => {
             const settings = cc.welcome.action == .settings;
+            const zone = if (settings) cc.welcome.action.settings else null;
             const server = cc.server;
             const output = cc.wlr_output;
             cc.close();
-            if (settings) _ = panel.ControlCenter.create(server, output) catch |err| {
-                std.log.warn("could not open Settings: {}", .{err});
-            };
+            if (settings) {
+                const next = panel.ControlCenter.create(server, output) catch |err| {
+                    std.log.warn("could not open Settings: {}", .{err});
+                    return;
+                };
+                if (zone) |id| @import("sections/zone_wallpaper.zig").show(next, id);
+            }
             return;
         },
         .layout => |layout| @import("../config_runtime/workspace_controls.zig").mode(cc.server, switch (layout) {

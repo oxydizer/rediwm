@@ -72,6 +72,7 @@ pub const slot_count = 2 * workspace_count;
 pub const ZoneMode = enum { classic, canvas, tiling, scrolling, master_stack };
 pub const Zone = struct {
     mode: ZoneMode,
+    wallpaper: ?[]const u8 = null,
     zoom: u8 = 100,
     pan_x: i32 = 0,
     pan_y: i32 = 0,
@@ -82,6 +83,20 @@ pub const Zones = struct {
     first_active: bool = false,
     first: Zone = .{ .mode = .scrolling, .zoom = 70 },
     second: Zone = .{ .mode = .tiling },
+
+    /// Live workspaces own their paths independently of the parsed snapshot.
+    pub fn clone(pair: Zones, a: std.mem.Allocator) !Zones {
+        var copy = pair;
+        if (pair.first.wallpaper) |path| copy.first.wallpaper = try a.dupe(u8, path);
+        errdefer if (copy.first.wallpaper) |path| a.free(path);
+        if (pair.second.wallpaper) |path| copy.second.wallpaper = try a.dupe(u8, path);
+        return copy;
+    }
+
+    pub fn deinit(pair: Zones, a: std.mem.Allocator) void {
+        if (pair.first.wallpaper) |path| a.free(path);
+        if (pair.second.wallpaper) |path| a.free(path);
+    }
 };
 pub const Workspace = struct {
     zones: ?Zones = null,
@@ -135,6 +150,7 @@ pub fn parse(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
             if (s.version != 4 or w.id > workspace_count or pair.first_percent < 15 or pair.first_percent > 85) return error.InvalidLayout;
             paired[w.id - 1] = true;
             for ([_]Zone{ pair.first, pair.second }) |z| {
+                if (z.wallpaper) |path| if (!std.fs.path.isAbsolute(path) or path.len > std.fs.max_path_bytes or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidLayout;
                 if (z.zoom < 50 or z.zoom > 150 or @abs(z.pan_x) > 1 << 20 or @abs(z.pan_y) > 1 << 20) return error.InvalidLayout;
             }
         }
