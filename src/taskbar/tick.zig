@@ -99,9 +99,12 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
             animating = true;
         }
         if (chip.buffer_node) |node| {
-            node.node.setPosition(@as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - 2, 0);
+            node.node.setPosition(@as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - Taskbar.chipRasterPad(), 0);
         }
     }
+    // Chips that slid under a resting pointer (FLIP, a new window) light up
+    // where it now is; a pointer that left clears them.
+    if (bar.syncProximity(now_ms)) causes |= paint_chips | paint_hover;
     for (&bar.tray, 0..) |*t, i| {
         const hover_moved = t.hover.sampleChanged(now_ms, anim.rasterAlphaQuantum());
         const press_moved = t.press.sampleChanged(now_ms, press_quantum / @as(f32, @floatFromInt(trayHit())));
