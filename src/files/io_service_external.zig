@@ -91,6 +91,29 @@ pub fn sendTorrentControl(
     Service.signalWake(self.update_wake_fd);
 }
 
+/// Admits a submit from endpoint client `handle`: `command` is a
+/// `submit_job` with an owned payload. On success the queue owns the payload
+/// (`command.payload` is cleared) and the job's id is returned at once; the
+/// job is routed with the client's consumer id as its origin, which is never
+/// a window, so any window may answer its conflicts. On failure the caller
+/// keeps the payload.
+pub fn submitExternal(self: *Service, handle: ExternalHandle, command: *io_service.Command) error{ QueueFull, TooManyJobs, ServiceStopping, NotASubmit, ConsumerClosed }!JobId {
+    if (command.kind != .submit_job or command.payload == null) return error.NotASubmit;
+    self.lock();
+    defer self.unlock();
+    if (self.stopping.load(.acquire)) return error.ServiceStopping;
+    if (self.external_ids[handle.index] != handle.id) return error.ConsumerClosed;
+    if (self.external_submits.count == io_service.external_submit_capacity) return error.QueueFull;
+    self.table.reserveSubmit(io_service.max_windows + handle.index) catch return error.TooManyJobs;
+    command.job_id = self.takeJobId();
+    std.debug.assert(self.external_submits.push(.{ .window_id = handle.id, .command = command.* }));
+    command.payload = null;
+    // Busy until the coordinator says otherwise (as for a window's submit).
+    self.work_idle.store(false, .release);
+    Service.signalWake(self.command_wake_fd);
+    return command.job_id;
+}
+
 /// A subscriber's capability on the job table.
 pub const ExternalHandle = struct {
     service: *Service,
@@ -109,6 +132,11 @@ pub const ExternalHandle = struct {
         self.service.lock();
         defer self.service.unlock();
         return self.service.table.copyRateHistory(job_id, out);
+    }
+
+    /// See `submitExternal`.
+    pub fn submit(self: ExternalHandle, command: *io_service.Command) !JobId {
+        return submitExternal(self.service, self, command);
     }
 
     pub fn close(self: *ExternalHandle) void {

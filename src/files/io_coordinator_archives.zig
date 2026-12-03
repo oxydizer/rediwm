@@ -76,7 +76,7 @@ pub fn submitArchiveCreate(
     record.setDestination(request.destination);
 
     const manager = &self.runtime.manager;
-    const job_id = manager.createJob(routed.window_id) catch |err|
+    const job_id = self.createManagerJob(routed) catch |err|
         return self.failSubmit(&record, err);
     record.id = job_id;
 
@@ -155,7 +155,7 @@ pub fn submitArchive(self: *Coordinator, routed: *io_service.RoutedCommand, reco
     if (request.purpose == .extract) record.setDestination(request.destination);
 
     const manager = &self.runtime.manager;
-    const job_id = manager.createJob(routed.window_id) catch |err| return self.failSubmit(&record, err);
+    const job_id = self.createManagerJob(routed) catch |err| return self.failSubmit(&record, err);
     record.id = job_id;
     const operation_id = blk: {
         const member_path: ?[]const u8 = if (request.purpose == .member) request.members[0] else null;

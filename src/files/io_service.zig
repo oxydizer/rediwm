@@ -39,6 +39,8 @@ pub const tombstone_capacity = io_job_table.tombstone_capacity;
 pub const max_external_consumers = 4;
 /// Control commands from every external subscriber waiting at once.
 pub const external_control_capacity = 16;
+/// Submits from every endpoint client waiting at once (`SubmitJob`).
+pub const external_submit_capacity = 8;
 /// Job ids from here up to `torrent_job_limit` are downloads
 /// (`io_torrent_bridge.zig`), far above anything the Manager hands out.
 pub const torrent_job_base: JobId = 1 << 48;
@@ -94,6 +96,7 @@ pub const ArchiveCreateRequest = commands.ArchiveCreateRequest;
 pub const DeletionRequest = commands.DeletionRequest;
 pub const DiscoveryRequest = commands.DiscoveryRequest;
 pub const ConflictAction = commands.ConflictAction;
+pub const ConflictPolicy = commands.ConflictPolicy;
 pub const ConflictResolutionRequest = commands.ConflictResolutionRequest;
 pub const OwnedPayload = commands.OwnedPayload;
 pub const Command = commands.Command;
@@ -220,6 +223,16 @@ pub const Service = struct {
     /// Download controls from windows and subscribers: the coordinator has
     /// no such jobs; the UI thread's bridge takes them (`takeTorrentControl`).
     torrent_controls: Ring(TorrentControl, external_control_capacity) = .{},
+    /// Submits from endpoint clients, routed with their consumer id as the
+    /// origin. Guarded by the mutex; drained in turn with the windows.
+    external_submits: Ring(RoutedCommand, external_submit_capacity) = .{},
+    /// Whether the next drain starts with an external submit, so endpoint
+    /// clients and windows take turns.
+    external_turn: bool = false,
+    /// The next job id, assigned at admission so a submitter learns it at
+    /// once. Guarded by the mutex. Downloads have their own range
+    /// (`torrent_job_base`), far above.
+    next_job_id: JobId = 1,
     stopping: std.atomic.Value(bool) = .init(false),
 
     /// Initialize in place: an initialized pthread mutex must not be copied.
@@ -252,6 +265,12 @@ pub const Service = struct {
         for (&self.windows) |*slot| std.debug.assert(slot.word.load(.acquire) == 0);
         for (self.external_ids) |id| std.debug.assert(id == 0);
         std.debug.assert(self.pending_normal_commands == 0);
+        // Submits the coordinator never took (it did not run): their
+        // payloads are still owned here.
+        while (self.external_submits.pop()) |routed| {
+            var command = routed.command;
+            command.deinitPayload();
+        }
         self.unlock();
         std.debug.assert(c.pthread_mutex_destroy(&self.mutex) == 0);
         _ = std.posix.system.close(self.command_wake_fd);
@@ -366,6 +385,21 @@ pub const Service = struct {
         // External controls carry no window: pause, resume and cancel act on
         // the job alone.
         if (self.external_controls.pop()) |command| return .{ .window_id = 0, .command = command };
+        // Endpoint submits and windows take turns, so neither starves the
+        // other.
+        if (self.external_turn) {
+            self.external_turn = false;
+            if (self.external_submits.pop()) |routed| return routed;
+        }
+        if (self.popWindowCommand()) |routed| {
+            self.external_turn = true;
+            return routed;
+        }
+        return self.external_submits.pop();
+    }
+
+    /// Caller holds the lock.
+    fn popWindowCommand(self: *Service) ?RoutedCommand {
         for (0..max_windows) |_| {
             const index = self.next_drain_slot;
             self.next_drain_slot = (self.next_drain_slot + 1) % max_windows;
@@ -430,6 +464,7 @@ pub const Service = struct {
                 if (command.kind == .submit_job) {
                     const index = self.ensureConsumer(slot, window_id);
                     try self.table.reserveSubmit(index);
+                    command.job_id = self.takeJobId();
                 }
                 // An accepted request always has a slot for its reply.
                 if (command.kind == .request) {
@@ -448,6 +483,14 @@ pub const Service = struct {
         // copy and closes at once must not leave a process that looks idle.
         self.work_idle.store(false, .release);
         signalWake(self.command_wake_fd);
+    }
+
+    /// Caller holds the lock. Ids are never reused.
+    pub fn takeJobId(self: *Service) JobId {
+        const id = self.next_job_id;
+        std.debug.assert(id < torrent_job_base);
+        self.next_job_id += 1;
+        return id;
     }
 
     // ---- request replies ----
@@ -530,6 +573,7 @@ pub const Service = struct {
     pub const drainExternalWake = external.drainExternalWake;
     pub const sendControl = external.sendControl;
     pub const sendTorrentControl = external.sendTorrentControl;
+    pub const submitExternal = external.submitExternal;
 
     // ---- job table: writer (coordinator only) ----
 
@@ -646,7 +690,7 @@ pub const Service = struct {
     pub fn hasQueuedCommands(self: *Service) bool {
         self.lock();
         defer self.unlock();
-        if (self.external_controls.count != 0) return true;
+        if (self.external_controls.count != 0 or self.external_submits.count != 0) return true;
         for (&self.windows) |*slot| {
             if (slot.normal_commands.count != 0 or slot.control_commands.count != 0) return true;
         }

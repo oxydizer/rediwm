@@ -441,12 +441,16 @@ pub const Coordinator = struct {
     /// task. `applyPrepared` finishes the submit when the plan returns.
     fn handleSubmit(self: *Coordinator, routed: *io_service.RoutedCommand) void {
         var record: io_service.JobRecord = .{
+            // Assigned at admission (`Service.takeJobId`); 0 only for
+            // commands built without the Service, in tests.
+            .id = routed.command.job_id,
             .origin_window_id = routed.window_id,
             .submit_tag = routed.command.submit_tag,
             .started_at_ms = wallClockMs(),
         };
         const payload = routed.command.payload orelse
             return self.failSubmit(&record, error.MissingTransferPayload);
+        record.setClientTag(payload.clientTag());
         if (payload.data == .deletion) return self.submitDeletion(routed, record);
         if (payload.data == .archive) return self.submitArchive(routed, record);
         if (payload.data == .archive_create)
@@ -461,7 +465,7 @@ pub const Coordinator = struct {
         record.setDestination(request.destination_path);
 
         const manager = &self.runtime.manager;
-        const job_id = manager.createJob(routed.window_id) catch |err|
+        const job_id = self.createManagerJob(routed) catch |err|
             return self.failSubmit(&record, err);
         record.id = job_id;
         record.state = .planning;
@@ -488,9 +492,20 @@ pub const Coordinator = struct {
     }
 
     /// A submit that failed before any Manager job existed.
+    /// The Manager job of a submit, under the id it was admitted with.
+    pub fn createManagerJob(self: *Coordinator, routed: *const io_service.RoutedCommand) !JobId {
+        const manager = &self.runtime.manager;
+        const given = routed.command.job_id;
+        return if (given != 0) manager.createJobWithId(given, routed.window_id) else manager.createJob(routed.window_id);
+    }
+
     pub fn failSubmit(self: *Coordinator, record: *io_service.JobRecord, err: anyerror) void {
-        record.id = self.next_failed_submit_id;
-        self.next_failed_submit_id += 1;
+        // The submitter was told its admission id: the failure is reported
+        // under it.
+        if (record.id == 0) {
+            record.id = self.next_failed_submit_id;
+            self.next_failed_submit_id += 1;
+        }
         record.state = .failed;
         record.error_code = @backingInt(rejectionCode(err));
         record.finished_at_ms = record.started_at_ms;

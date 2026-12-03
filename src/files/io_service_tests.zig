@@ -120,8 +120,9 @@ test "ZIP create command rejects oversized passwords and TAR.GZ passwords" {
     );
 }
 
-fn normalCommand(job_id: u64) service_mod.Command {
-    return .{ .kind = .submit_job, .job_id = job_id };
+/// A submit marked by its tag: the Service assigns its job id.
+fn normalCommand(tag: u64) service_mod.Command {
+    return .{ .kind = .submit_job, .submit_tag = tag };
 }
 
 fn controlCommand(job_id: u64) service_mod.Command {
@@ -323,7 +324,7 @@ test "window operations fail fast under mutex contention and remain retryable" {
 
     // A command queued before close is still delivered, and draining
     // recycles both closed slots.
-    try std.testing.expectEqual(@as(u64, 2), service.tryReceiveCommand().?.command.job_id);
+    try std.testing.expectEqual(@as(u64, 2), service.tryReceiveCommand().?.command.submit_tag);
     try std.testing.expect(service.tryReceiveCommand() == null);
     var handles: [service_mod.max_windows]service_mod.Handle = undefined;
     for (&handles) |*h| h.* = try service.registerWindow();
@@ -358,7 +359,10 @@ test "command admission and record changes wake their process consumers" {
     try std.testing.expect(isReadable(service.commandWakeFd()));
     try std.testing.expect(service.drainCommandWake() > 0);
     try std.testing.expect(!isReadable(service.commandWakeFd()));
-    try std.testing.expectEqual(@as(u64, 41), service.tryReceiveCommand().?.command.job_id);
+    const admitted = service.tryReceiveCommand().?.command;
+    try std.testing.expectEqual(@as(u64, 41), admitted.submit_tag);
+    // Assigned at admission, the first id the Service hands out.
+    try std.testing.expectEqual(@as(u64, 1), admitted.job_id);
 
     // A record written after the consumer drained the wake leaves the
     // counter readable, and the read that follows sees the record.
@@ -409,7 +413,7 @@ test "accepted commands survive window closure and retain their origin ID" {
     const second = service.tryReceiveCommand().?;
     try std.testing.expectEqual(origin_id, second.window_id);
     try std.testing.expectEqual(service_mod.CommandKind.submit_job, second.command.kind);
-    try std.testing.expectEqual(@as(u64, 73), second.command.job_id);
+    try std.testing.expectEqual(@as(u64, 73), second.command.submit_tag);
 
     try std.testing.expect(service.tryReceiveCommand() == null);
 

@@ -4,6 +4,7 @@ const std = @import("std");
 const io_requests = @import("io_requests.zig");
 const io_job_views = @import("io_job_views.zig");
 const archive_create = @import("archive_create.zig");
+const io_job_table = @import("io_job_table.zig");
 
 pub const WindowId = u64;
 pub const JobId = u64;
@@ -49,12 +50,24 @@ pub const TransferSource = struct {
     path: []u8,
 };
 
+/// How a job's conflicts are answered. Windows always `ask`: the dialog
+/// answers. An endpoint client may choose an answer up front, which the
+/// coordinator gives for it (`io_coordinator_policy.zig`). There is no
+/// standing replace or merge: overwriting is a person's answer in the dialog.
+pub const ConflictPolicy = enum {
+    ask,
+    skip,
+    rename,
+    cancel,
+};
+
 pub const TransferRequest = struct {
     mode: TransferMode,
     destination_path: []u8,
     sources: []TransferSource,
     create_destination: bool = false,
     resolve_destination: bool = false,
+    conflict_policy: ConflictPolicy = .ask,
 
     fn deinit(self: *TransferRequest, allocator: std.mem.Allocator) void {
         allocator.free(self.destination_path);
@@ -182,6 +195,10 @@ pub const ConflictResolutionRequest = struct {
 /// consumer can release it without depending on the originating window.
 pub const OwnedPayload = struct {
     allocator: std.mem.Allocator,
+    /// For a submit from an endpoint client: its `tag`, copied into the
+    /// job's record (`io_job_table.Record.client_tag_buf`).
+    client_tag_len: u8 = 0,
+    client_tag_buf: [io_job_table.client_tag_capacity]u8 = @splat(0),
     data: union(enum) {
         transfer: TransferRequest,
         deletion: DeletionRequest,
@@ -481,6 +498,16 @@ pub const OwnedPayload = struct {
             } },
         };
         return payload;
+    }
+
+    pub fn clientTag(self: *const OwnedPayload) []const u8 {
+        return self.client_tag_buf[0..self.client_tag_len];
+    }
+
+    pub fn setClientTag(self: *OwnedPayload, tag: []const u8) error{TagTooLong}!void {
+        if (tag.len > io_job_table.client_tag_capacity) return error.TagTooLong;
+        @memcpy(self.client_tag_buf[0..tag.len], tag);
+        self.client_tag_len = @intCast(tag.len);
     }
 
     pub fn deinit(self: *OwnedPayload) void {
