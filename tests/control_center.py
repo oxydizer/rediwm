@@ -14,7 +14,7 @@ import tomllib
 
 from PIL import Image, ImageChops
 from hardware_keys import private_audio, wait
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 from ui_driver import UIDriver
 
 
@@ -280,9 +280,12 @@ print(f'fixture,backlight,{value},{value}%,100')
                             for axis in ("width", "height"):
                                 pixels = round(expected[axis] * float(scale))
                                 assert raster[axis] == pixels, (axis, delta, raster[axis], pixels)
-                        # Release before another frame applies the final motion.
+                        # Release before another frame applies the final motion:
+                        # the next one must, which the panel's settled state
+                        # does not wait for.
                         ipc.move_cursor(x, y)
                         ipc.pointer_button(272, False)
+                        ipc.wait_for_frame()
                         ui.wait_settled("control_center")
                         assert ipc.get_shell_state()["control_center"]["box"] == box
                     body = capture("opaque-body").getpixel((round((box["x"] + box["width"] - 30) * float(scale)), round((box["y"] + box["height"] - 12) * float(scale))))
@@ -462,6 +465,14 @@ def unavailable_services(scale):
         })
         try:
             with IPCClient(tmp, timeout=15) as ipc:
+                def audio_started():
+                    try:
+                        return ipc.action('get_audio_state')
+                    except IPCError:
+                        return None
+                # Audio control starts after the first frame and waits for a
+                # server: that must still read as unavailable.
+                wait(audio_started, "audio manager")
                 ipc.action('open_control_center')
                 wait(lambda: any(w["label"] == "No supported backlight"
                                  for w in ipc.get_widget_tree("control_center")["widgets"]), "unavailable backlight")

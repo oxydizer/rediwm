@@ -275,6 +275,14 @@ pub const AudioManager = struct {
         pa.pa_threaded_mainloop_unlock(self.mainloop);
     }
 
+    /// Whether a sound server answers. Without one the manager stays, waiting
+    /// for it. A change either way wakes the compositor.
+    pub fn connected(self: *AudioManager) bool {
+        self.lock();
+        defer self.unlock();
+        return pa.pa_context_get_state(self.context) == pa.PA_CONTEXT_READY;
+    }
+
     /// Do not call while holding the PA lock: native notifications take it.
     pub fn getBass(self: *AudioManager) BassState {
         var gain: f32 = 0;
