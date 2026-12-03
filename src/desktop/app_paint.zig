@@ -123,6 +123,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
     // label and hover/selection decoration remain independent of pointer motion.
     if (self.pointer_present and button.proximityGlowVisible(appearance_theme.global)) {
         for (self.icons.items, 0..) |_, i| {
+            if (self.dragging and self.dragMember(i)) continue;
             const r = self.iconRect(i);
             if (r.contains(self.x, self.y) or !damage.intersects(r)) continue;
             shell_cairo.drawProximityGlowWithPalette(
@@ -227,9 +228,11 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
             const badge_x = ox + 84 - badge_w;
             const badge_y = r.y + 52;
             rounded(cr, badge_x, badge_y, badge_w, 24, 12);
-            shell_cairo.setSource(cr, t.shell_accent orelse t.start_menu_selected_marker);
+            var accent = t.shell_accent orelse t.start_menu_selected_marker;
+            accent[3] = 1;
+            shell_cairo.setSource(cr, accent);
             c.cairo_fill(cr);
-            @import("app_draw.zig").labelWithColor(cr, count, badge_x, badge_y, badge_w, 24, false, t.shell_on_accent orelse t.window_fg);
+            @import("app_draw.zig").labelWithColor(cr, count, badge_x, badge_y, badge_w, 24, false, badgeForeground(accent));
             c.cairo_restore(cr);
         }
     }
@@ -385,4 +388,25 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
         c.cairo_fill(cr);
         label(cr, self.notice[0..self.notice_len], 32, y, w - 16, 36, false);
     }
+}
+
+fn linearChannel(channel: f32) f32 {
+    const v = std.math.clamp(channel, 0, 1);
+    return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
+}
+
+fn badgeForeground(background: [4]f32) [4]f32 {
+    const luminance = 0.2126 * linearChannel(background[0]) +
+        0.7152 * linearChannel(background[1]) +
+        0.0722 * linearChannel(background[2]);
+    const black_contrast = (luminance + 0.05) / 0.05;
+    const white_contrast = 1.05 / (luminance + 0.05);
+    return if (black_contrast >= white_contrast) .{ 0, 0, 0, 1 } else .{ 1, 1, 1, 1 };
+}
+
+test "desktop drag badge chooses the higher contrast foreground" {
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 1 }, badgeForeground(.{ 1, 0.75, 0, 1 }));
+    try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, badgeForeground(.{ 0, 0, 0.5, 1 }));
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 1 }, badgeForeground(.{ 1, 1, 1, 1 }));
+    try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, badgeForeground(.{ 0, 0, 0, 1 }));
 }
