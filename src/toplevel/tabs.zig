@@ -112,7 +112,9 @@ pub fn tabMotion(toplevel: *Toplevel, lx: f64, ly: f64) bool {
     var changed = toplevel.tab_drag.motion(@floatCast(lx), toplevel.chromeDensity());
     if (toplevel.titlebar_tabs.?.detachable) {
         const band: f32 = @floatFromInt(toplevel.titlebarHeight());
-        if (toplevel.tab_drag.pointerY(@floatCast(ly), band)) changed = true;
+        const width: f64 = @floatFromInt(toplevel.chrome_width);
+        const outside_x = lx < 0 or lx >= width;
+        if (toplevel.tab_drag.pointerBounds(@floatCast(ly), band, outside_x)) changed = true;
     }
     if (changed) toplevel.syncChrome(false, nowMs()) catch {};
     return toplevel.tab_drag.dragging();
