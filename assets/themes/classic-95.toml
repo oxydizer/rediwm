@@ -1,0 +1,130 @@
+[meta]
+format = 1
+id = "classic-95"
+name = "Classic 95"
+version = "1.0"
+author = "Local"
+description = "Silver-gray chrome, navy highlights and crisp beveled controls, in the spirit of pre-XP Windows"
+[theme]
+# Classic 95 - RediWM shell overlay
+# Palette: silver #c0c0c0, white #ffffff, shadow #808080, navy #000080, teal #008080
+
+# Typography and core palette
+fg = "rgba(0,0,0,1.000)"
+dim = "rgba(64,64,64,1.000)"
+faint = "rgba(128,128,128,1.000)"
+text_secondary = "rgba(64,64,64,1.000)"
+bg = "rgba(192,192,192,1.000)"
+accent = "rgba(112,146,214,1.000)"
+accent_2 = "rgba(104,176,176,1.000)"
+accent_3 = "rgba(204,128,128,1.000)"
+danger = "rgba(200,0,0,1.000)"
+on_accent = "rgba(0,0,0,1.000)"
+
+# Flat silver surfaces
+surface = "rgba(255,255,255,0.200)"
+surface_hover = "rgba(255,255,255,0.400)"
+border = "rgba(128,128,128,1.000)"
+border_soft = "rgba(223,223,223,1.000)"
+border_hover = "rgba(64,64,64,1.000)"
+border_focus = "rgba(0,0,128,1.000)"
+border_glow = "rgba(0,0,128,0.500)"
+border_glow_enabled = false
+shadow = "rgba(0,0,0,0.350)"
+shadow_size = 6
+shadow_offset_y = 3
+glass = "rgba(192,192,192,1.000)"
+glass_strong = "rgba(192,192,192,1.000)"
+
+# Neumorphic relief
+# Crisp bevels: white highlight from the upper left, dark gray shadow lower right.
+relief_depth = 2.0
+relief_softness = 0.6
+relief_light_angle = 135.0
+relief_dark = "rgba(64,64,64,0.850)"
+relief_light = "rgba(255,255,255,1.000)"
+button_relief = "raised"
+button_pressed_relief = "inset"
+field_relief = "inset"
+checkbox_relief = "inset"
+toggle_track_relief = "inset"
+toggle_thumb_relief = "raised"
+slider_track_relief = "inset"
+slider_thumb_relief = "raised"
+# Scrollbar
+scrollbar_track_relief = "inset"
+scrollbar_thumb_relief = "raised"
+scrollbar_thumb = "rgba(192,192,192,1.000)"
+scrollbar_rest_width = 0.90
+scrollbar_active_width = 1.125
+select_relief = "raised"
+select_popup_relief = "raised"
+dialog_inset_relief = "inset"
+segmented_relief = "inset"
+dialog_frame_relief = "raised"
+settings_card_relief = "inset"
+taskbar_chip_relief = "raised"
+taskbar_chip_active_relief = "inset"
+segmented_selected_relief = "raised"
+stepper_relief = "raised"
+pill_relief = "raised"
+row_selected_relief = "inset"
+row_hover_relief = "inset"
+
+# Window chrome
+window_bg = "rgba(192,192,192,1.000)"
+window_fg = "rgba(0,0,0,1.000)"
+window_dim = "rgba(64,64,64,1.000)"
+window_border = "rgba(64,64,64,1.000)"
+window_border_hover = "rgba(0,0,0,1.000)"
+window_divider = "rgba(128,128,128,1.000)"
+window_close_hover = "rgba(200,0,0,1.000)"
+workspace_active_border = "rgba(0,0,128,1.000)"
+
+# RediWM app surfaces
+app_bg = "rgba(192,192,192,1.000)"
+app_fg = "rgba(0,0,0,1.000)"
+app_toolbar = "rgba(192,192,192,1.000)"
+app_sidebar = "rgba(192,192,192,1.000)"
+app_bar = "rgba(192,192,192,1.000)"
+app_item = "rgba(255,255,255,1.000)"
+app_item_hover = "rgba(232,232,236,1.000)"
+app_item_border = "rgba(128,128,128,1.000)"
+app_item_selected = "rgba(176,184,228,1.000)"
+app_nav_selected = "rgba(160,170,222,1.000)"
+app_divider = "rgba(128,128,128,1.000)"
+app_icon = "rgba(32,32,32,1.000)"
+app_surface_hover = "rgba(212,208,200,1.000)"
+app_field_bg = "rgba(255,255,255,1.000)"
+app_field_border = "rgba(128,128,128,1.000)"
+app_sidebar_selected = "rgba(176,184,228,1.000)"
+app_sidebar_selected_marker = "rgba(0,0,128,1.000)"
+
+# Taskbar
+taskbar_bg = "rgba(192,192,192,1.000)"
+taskbar_surface = "rgba(255,255,255,0.200)"
+taskbar_hover = "rgba(255,255,255,0.450)"
+taskbar_border = "rgba(255,255,255,0.900)"
+
+# Inputs and controls
+field_bg = "rgba(255,255,255,1.000)"
+field_border = "rgba(128,128,128,1.000)"
+field_border_focus = "rgba(0,0,128,1.000)"
+toggle_track = "rgba(128,128,128,1.000)"
+toggle_on = "rgba(112,146,214,1.000)"
+toggle_thumb = "rgba(192,192,192,1.000)"
+toggle_shaded = true
+slider_track = "rgba(128,128,128,1.000)"
+slider_highlight = "rgba(112,146,214,1.000)"
+slider_shaded = true
+
+# Start menu
+start_menu_bg = "rgba(192,192,192,1.000)"
+start_menu_border = "rgba(64,64,64,1.000)"
+start_menu_search_bg = "rgba(255,255,255,1.000)"
+start_menu_selected_bg = "rgba(0,0,128,0.150)"
+start_menu_selected_border = "rgba(0,0,128,0.600)"
+start_menu_selected_marker = "rgba(0,0,128,1.000)"
+
+# Settings surfaces
+settings_card_bg = "rgba(255,255,255,0.200)"
