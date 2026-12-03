@@ -265,6 +265,10 @@ pub fn themeInk(color: [4]f32) text.Color {
 }
 
 pub fn label(cr: *c.cairo_t, s: []const u8, x: i32, y: i32, w: i32, h: i32, shadow: bool) void {
+    labelWithColor(cr, s, x, y, w, h, shadow, appearance_theme.global.desktop_fg);
+}
+
+pub fn labelWithColor(cr: *c.cairo_t, s: []const u8, x: i32, y: i32, w: i32, h: i32, shadow: bool, color: [4]f32) void {
     if (w <= 0 or h <= 0) return;
     const raster = RasterScale.of(cr);
     const scale: f32 = @floatCast(raster.value);
@@ -280,7 +284,7 @@ pub fn label(cr: *c.cairo_t, s: []const u8, x: i32, y: i32, w: i32, h: i32, shad
             text.draw(pixels, pw, ph, .{ .x = @max(0, tx + dx), .y = dy, .w = w - @max(0, tx + dx), .h = h }, s, themeInk(appearance_theme.global.desktop_text_shadow), scale, .manrope_bold, appearance_theme.global.desktop_text_size) catch {};
         };
     }
-    text.draw(pixels, pw, ph, .{ .x = tx, .y = 0, .w = w - tx, .h = h }, s, themeInk(appearance_theme.global.desktop_fg), scale, .manrope_bold, appearance_theme.global.desktop_text_size) catch {};
+    text.draw(pixels, pw, ph, .{ .x = tx, .y = 0, .w = w - tx, .h = h }, s, themeInk(color), scale, .manrope_bold, appearance_theme.global.desktop_text_size) catch {};
     const surface = c.cairo_image_surface_create_for_data(@ptrCast(pixels.ptr), c.CAIRO_FORMAT_ARGB32, pw, ph, pw * 4) orelse return;
     defer c.cairo_surface_destroy(surface);
     paintRaster(cr, surface, x, y, raster);
