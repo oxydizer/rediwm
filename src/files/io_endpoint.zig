@@ -202,13 +202,19 @@ fn nowMs() i64 {
 
 const Connection = struct {
     fd: std.posix.fd_t = -1,
-    lines: wire.Lines = .{},
+    lines: wire.RequestLines = .{},
     output: std.ArrayList(u8) = .empty,
     last_request_ms: i64 = 0,
     /// When the client last took output, or had none waiting.
     last_drain_ms: i64 = 0,
+    /// The connection's external consumer slot, taken by its first
+    /// `Subscribe` or `SubmitJob`. Its id is the origin of the jobs it
+    /// submits; closing the connection detaches it and touches no job.
+    consumer: ?io_service.ExternalHandle = null,
     /// Set once it subscribed: it then stays, without a request timeout.
     subscriber: ?subscribers.Subscriber = null,
+    /// Whether its peer may change files (`SubmitJob`): looked up once.
+    trust: enum { unknown, local, refused } = .unknown,
 
     fn active(self: *const Connection) bool {
         return self.fd >= 0;
@@ -389,7 +395,7 @@ pub const Endpoint = struct {
 
     /// Reads what arrived and answers up to `requests_per_pass` requests.
     fn serve(self: *Endpoint, conn: *Connection, now: i64) void {
-        const room = conn.lines.free();
+        const room = conn.lines.free(self.allocator) catch return self.closeConnection(conn);
         if (room.len > 0) {
             const n = c.recv(conn.fd, room.ptr, room.len, 0);
             if (n == 0) return self.closeConnection(conn);
@@ -398,10 +404,9 @@ pub const Endpoint = struct {
                 if (err != .AGAIN and err != .INTR) return self.closeConnection(conn);
             } else conn.lines.commit(@intCast(n));
         }
-        var line_buf: [wire.max_line]u8 = undefined;
         var served: usize = 0;
         while (served < requests_per_pass) : (served += 1) {
-            const line = conn.lines.next(&line_buf) catch {
+            const line = conn.lines.next() catch {
                 // No framing past an overlong line: answer and hang up.
                 self.reply(conn, "", .INVALID_REQUEST, "Request too long");
                 self.flush(conn, now);
@@ -431,15 +436,19 @@ pub const Endpoint = struct {
                         }
                         self.replyOk(conn, parsed.id);
                     },
-                    .subscribe => {
-                        const service = self.service orelse
+                    .hello => {
+                        const line_out = wire.formatHello(self.allocator, parsed.id) catch return self.closeConnection(conn);
+                        defer self.allocator.free(line_out);
+                        self.queue(conn, line_out);
+                    },
+                    .submit => |submit| self.submitJob(conn, parsed.id, submit),
+                    .subscribe => |scope| {
+                        if (self.service == null)
                             return self.reply(conn, parsed.id, .INTERNAL_ERROR, "No job service");
                         if (conn.subscriber != null)
                             return self.reply(conn, parsed.id, .INVALID_STATE, "Already subscribed");
-                        conn.subscriber = subscribers.Subscriber.init(service) catch |err| return switch (err) {
-                            error.TooManyConsumers => self.reply(conn, parsed.id, .RESOURCE_LIMIT, "Too many subscribers"),
-                            else => self.reply(conn, parsed.id, .SERVICE_BUSY, "The job service is stopping"),
-                        };
+                        const consumer = self.ensureConsumer(conn, parsed.id) orelse return;
+                        conn.subscriber = subscribers.Subscriber.init(consumer, scope);
                         // The answer first, then the snapshot.
                         self.replyOk(conn, parsed.id);
                         if (conn.active()) self.pumpSubscriber(conn, now);
@@ -467,6 +476,48 @@ pub const Endpoint = struct {
                 }
             },
         }
+    }
+
+    /// The connection's consumer slot, registered on first use. Null after
+    /// answering the request with why there is none.
+    fn ensureConsumer(self: *Endpoint, conn: *Connection, id: []const u8) ?io_service.ExternalHandle {
+        if (conn.consumer) |existing| return existing;
+        const service = self.service orelse {
+            self.reply(conn, id, .INTERNAL_ERROR, "No job service");
+            return null;
+        };
+        conn.consumer = service.registerExternal() catch |err| {
+            switch (err) {
+                error.TooManyConsumers => self.reply(conn, id, .RESOURCE_LIMIT, "Too many clients"),
+                else => self.reply(conn, id, .SERVICE_BUSY, "The job service is stopping"),
+            }
+            return null;
+        };
+        return conn.consumer;
+    }
+
+    /// `SubmitJob`: an owned payload for the Service, admitted with an id
+    /// that is the answer. Nothing here touches the filesystem: the planner
+    /// checks the paths when the job runs.
+    fn submitJob(self: *Endpoint, conn: *Connection, id: []const u8, submit: wire.Submit) void {
+        if (conn.trust == .unknown) {
+            const sandboxed = platform.peer.sandboxed(conn.fd) catch true;
+            conn.trust = if (sandboxed) .refused else .local;
+        }
+        if (conn.trust == .refused) return self.reply(conn, id, .NOT_ALLOWED, "Sandboxed apps cannot change files through Files");
+        const consumer = self.ensureConsumer(conn, id) orelse return;
+        const payload = buildPayload(self.allocator, submit) catch
+            return self.reply(conn, id, .INTERNAL_ERROR, "Out of memory");
+        var command: io_service.Command = .{ .kind = .submit_job, .payload = payload };
+        defer command.deinitPayload();
+        const job_id = consumer.submit(&command) catch |err| return switch (err) {
+            error.TooManyJobs => self.reply(conn, id, .RESOURCE_LIMIT, "Too many jobs at once"),
+            error.QueueFull, error.ServiceStopping, error.ConsumerClosed => self.reply(conn, id, .SERVICE_BUSY, "Try again"),
+            error.NotASubmit => self.reply(conn, id, .INTERNAL_ERROR, "Not a submit"),
+        };
+        const line = wire.formatSubmitted(self.allocator, id, job_id) catch return self.closeConnection(conn);
+        defer self.allocator.free(line);
+        self.queue(conn, line);
     }
 
     fn pumpSubscriber(self: *Endpoint, conn: *Connection, now: i64) void {
@@ -513,11 +564,29 @@ pub const Endpoint = struct {
 
     fn closeConnection(self: *Endpoint, conn: *Connection) void {
         if (conn.subscriber) |*subscriber| subscriber.deinit(self.allocator);
+        if (conn.consumer) |*consumer| consumer.close();
+        conn.lines.deinit(self.allocator);
         conn.output.deinit(self.allocator);
         _ = sys.close(conn.fd);
         conn.* = .{};
     }
 };
+
+/// The engine request a `SubmitJob` stands for (contract §3.4).
+fn buildPayload(allocator: Allocator, submit: wire.Submit) !*io_service.OwnedPayload {
+    const payload = switch (submit.operation) {
+        .copy, .move => try io_service.OwnedPayload.createTransfer(allocator, if (submit.operation == .move) .move else .copy, submit.destination.?, submit.sources),
+        // A copy into the sources' own folder gets free names: a duplicate.
+        .duplicate => try io_service.OwnedPayload.createTransfer(allocator, .copy, std.fs.path.dirname(submit.sources[0]).?, submit.sources),
+        .trash, .delete => try io_service.OwnedPayload.createDeletion(allocator, if (submit.operation == .trash) .trash else .delete, submit.sources, null),
+    };
+    switch (payload.data) {
+        .transfer => |*transfer| transfer.conflict_policy = submit.conflicts,
+        else => {},
+    }
+    if (submit.tag) |tag| payload.setClientTag(tag) catch unreachable; // checked by the parser
+    return payload;
+}
 
 fn signal(fd: std.posix.fd_t) void {
     const one: u64 = 1;

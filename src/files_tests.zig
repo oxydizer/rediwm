@@ -22,6 +22,7 @@ const io_job_view_tests = @import("files/io_job_view_tests.zig");
 const io_endpoint_tests = @import("files/io_endpoint_tests.zig");
 const io_copy_bench_tests = @import("files/io_copy_bench_tests.zig");
 const io_endpoint_subscribe_tests = @import("files/io_endpoint_subscribe_tests.zig");
+const io_endpoint_submit_tests = @import("files/io_endpoint_submit_tests.zig");
 const io_torrent_bridge = @import("files/io_torrent_bridge.zig");
 const io_torrent_bridge_tests = @import("files/io_torrent_bridge_tests.zig");
 const torrent_tree = @import("files/torrent_tree.zig");
@@ -65,6 +66,7 @@ test {
     _ = io_endpoint_tests;
     _ = io_copy_bench_tests;
     _ = io_endpoint_subscribe_tests;
+    _ = io_endpoint_submit_tests;
     _ = io_torrent_bridge;
     _ = io_torrent_bridge_tests;
     _ = torrent_tree;

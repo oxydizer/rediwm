@@ -79,6 +79,23 @@ The same socket serves the shell's Transfers panel (S6b):
   `Service.sendControl` into a small external control queue, taken before the
   windows' queues, routed with window id 0. They answer `JOB_NOT_FOUND` or
   `INVALID_STATE` (ended) at once; otherwise the record shows the outcome.
+* Other RediWM components submit jobs here (contract:
+  `docs/plans/files-io-api.md` §3). `Hello` lists the operations, conflict
+  policies and limits. `SubmitJob` (copy, move, duplicate, trash, delete;
+  at most 1024 sources, lines up to 256 KiB in a buffer that grows on
+  demand) is checked in `io_endpoint_wire.zig` without touching the
+  filesystem and answered with the job id, which the Service assigns at
+  admission (`Service.takeJobId`, for windows' submits too). A connection
+  takes one external consumer slot on its first `Subscribe` or `SubmitJob`;
+  its id is the origin of the jobs it submits, never a window, so any
+  window may answer their conflicts. `Subscribe` with `scope: own` follows
+  only those jobs. Sandboxed peers may not submit (`platform.peer.sandboxed`,
+  fail closed).
+* A submitted transfer may carry a conflict policy (`skip`, `rename`,
+  `cancel`; windows always `ask`). The coordinator answers those conflicts
+  itself (`io_coordinator_policy.zig`); a rename asks a worker for a free
+  name with a `unique_name` request addressed to `policy_window_id`. Such a
+  conflict is never shown to a window and never cancelled for want of one.
 * The endpoint thread reaches only the Service: never the Manager, a window
   or the display.
 

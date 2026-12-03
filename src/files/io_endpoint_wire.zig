@@ -6,9 +6,17 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 pub const version = 1;
-/// The longest line accepted, newline excluded. A longer one closes the
-/// connection: framing cannot be trusted past it.
+/// The longest response line a launcher reads (`claim`), newline excluded.
 pub const max_line = 16 * 1024;
+/// The longest request line a connection accepts, newline excluded: a
+/// `SubmitJob` with `max_sources` long paths. A longer one closes the
+/// connection: framing cannot be trusted past it. The buffer grows to it on
+/// demand (`RequestLines`).
+pub const max_request_line = 256 * 1024;
+/// Sources in one `SubmitJob`. A client splits a larger selection.
+pub const max_sources = 1024;
+/// A client's own name for a job (`SubmitJob` `tag`).
+pub const max_tag = @import("io_job_table.zig").client_tag_capacity;
 /// A path in a request: what the kernel accepts, and no more.
 pub const max_path = 4096;
 /// Activation tokens are short; this bounds a hostile one.
@@ -26,6 +34,35 @@ pub const ErrorCode = enum {
     RESOURCE_LIMIT,
     SERVICE_BUSY,
     INTERNAL_ERROR,
+    UNSUPPORTED_OPERATION,
+    /// The caller may not change files through Files (a sandboxed app).
+    NOT_ALLOWED,
+};
+
+/// What `SubmitJob` can do. `Hello` lists them; a new one is an addition
+/// there, not a new protocol version.
+pub const Operation = enum { copy, move, duplicate, trash, delete };
+
+pub const ConflictPolicy = @import("io_service_commands.zig").ConflictPolicy;
+
+/// `SubmitJob`, checked: absolute paths without NUL, at most `max_path`;
+/// 1 to `max_sources` sources, none repeated; `destination` for copy and
+/// move only, and not among the sources; duplicate's sources in one folder.
+/// The filesystem is the planner's to check, never the endpoint's.
+pub const Submit = struct {
+    operation: Operation,
+    sources: []const []const u8,
+    destination: ?[]const u8 = null,
+    conflicts: ConflictPolicy = .ask,
+    tag: ?[]const u8 = null,
+};
+
+/// Which jobs a subscription follows.
+pub const Scope = enum {
+    /// Every job: the Transfers panel.
+    all,
+    /// The jobs this connection submitted.
+    own,
 };
 
 /// `OpenWindow`: a launch of Files handed to the running process.
@@ -48,9 +85,12 @@ pub const Control = @import("io_service_external.zig").Control;
 pub const TorrentControlKind = @import("io_service.zig").TorrentControlKind;
 
 pub const Request = union(enum) {
+    /// What this Files supports and its limits.
+    hello,
     open_window: OpenWindow,
-    /// A snapshot of every job, then each change (contract §8).
-    subscribe,
+    /// A snapshot of the jobs in scope, then each change.
+    subscribe: Scope,
+    submit: Submit,
     /// `PauseJob`, `ResumeJob`, `CancelJob`.
     control: struct { control: Control, job_id: u64 },
     /// Explicit torrent deletion operations.
@@ -140,9 +180,28 @@ pub fn parse(allocator: Allocator, line: []const u8) error{OutOfMemory}!ParseRes
         rejection.message = "Unsupported protocol version";
         return .{ .rejected = rejection };
     }
-    if (std.mem.eql(u8, envelope.command, "Subscribe")) {
+    if (std.mem.eql(u8, envelope.command, "Hello")) {
         keep = true;
-        return .{ .request = .{ .id = envelope.id, .request = .subscribe, .arena = arena } };
+        return .{ .request = .{ .id = envelope.id, .request = .hello, .arena = arena } };
+    }
+    if (std.mem.eql(u8, envelope.command, "Subscribe")) {
+        const SubscribeParams = struct { scope: Scope = .all };
+        const params = if (envelope.params == .null) SubscribeParams{} else std.json.parseFromValueLeaky(SubscribeParams, a, envelope.params, .{ .ignore_unknown_fields = true }) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            rejection.code = .INVALID_ARGUMENT;
+            rejection.message = "scope is \"all\" or \"own\"";
+            return .{ .rejected = rejection };
+        };
+        keep = true;
+        return .{ .request = .{ .id = envelope.id, .request = .{ .subscribe = params.scope }, .arena = arena } };
+    }
+    if (std.mem.eql(u8, envelope.command, "SubmitJob")) {
+        const submit = parseSubmit(a, envelope.params, &rejection) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Rejected => return .{ .rejected = rejection },
+        };
+        keep = true;
+        return .{ .request = .{ .id = envelope.id, .request = .{ .submit = submit }, .arena = arena } };
     }
     for (commands) |command| if (std.mem.eql(u8, envelope.command, command.name)) {
         const params = std.json.parseFromValueLeaky(JobParams, a, envelope.params, .{ .ignore_unknown_fields = true }) catch |err| {
@@ -196,6 +255,97 @@ pub fn parse(allocator: Allocator, line: []const u8) error{OutOfMemory}!ParseRes
     return .{ .request = .{ .id = envelope.id, .request = .{ .open_window = open }, .arena = arena } };
 }
 
+const SubmitParams = struct {
+    operation: []const u8,
+    sources: []const []const u8,
+    destination: ?[]const u8 = null,
+    conflicts: ?[]const u8 = null,
+    tag: ?[]const u8 = null,
+};
+
+/// Checks a `SubmitJob`'s params; on `error.Rejected`, `rejection` says why.
+fn parseSubmit(a: Allocator, value: std.json.Value, rejection: *Rejection) error{ OutOfMemory, Rejected }!Submit {
+    rejection.code = .INVALID_ARGUMENT;
+    const params = std.json.parseFromValueLeaky(SubmitParams, a, value, .{ .ignore_unknown_fields = true }) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        rejection.message = "SubmitJob needs an operation and sources";
+        return error.Rejected;
+    };
+    const operation = std.meta.stringToEnum(Operation, params.operation) orelse {
+        rejection.code = .UNSUPPORTED_OPERATION;
+        rejection.message = "Unsupported operation";
+        return error.Rejected;
+    };
+    var submit: Submit = .{ .operation = operation, .sources = params.sources, .destination = params.destination, .tag = params.tag };
+    if (params.sources.len == 0 or params.sources.len > max_sources) {
+        rejection.message = "Between 1 and 1024 sources";
+        return error.Rejected;
+    }
+    for (params.sources) |source| if (!validPath(source)) {
+        rejection.message = "Paths must be absolute, without NUL, at most 4096 bytes";
+        return error.Rejected;
+    };
+    // Repeats, by sorting a copy: n log n for a thousand paths.
+    const sorted = try a.dupe([]const u8, params.sources);
+    std.mem.sort([]const u8, sorted, {}, struct {
+        fn less(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.less);
+    for (sorted[1..], sorted[0 .. sorted.len - 1]) |next, previous| if (std.mem.eql(u8, next, previous)) {
+        rejection.message = "A source is named twice";
+        return error.Rejected;
+    };
+    switch (operation) {
+        .copy, .move => {
+            const destination = params.destination orelse {
+                rejection.message = "Copy and move need a destination";
+                return error.Rejected;
+            };
+            if (!validPath(destination)) {
+                rejection.message = "Paths must be absolute, without NUL, at most 4096 bytes";
+                return error.Rejected;
+            }
+            for (params.sources) |source| if (std.mem.eql(u8, source, destination)) {
+                rejection.message = "The destination is one of the sources";
+                return error.Rejected;
+            };
+        },
+        .duplicate, .trash, .delete => if (params.destination != null) {
+            rejection.message = "Only copy and move take a destination";
+            return error.Rejected;
+        },
+    }
+    if (operation == .duplicate) {
+        const parent = std.fs.path.dirname(params.sources[0]) orelse {
+            rejection.message = "Duplicate needs sources inside a folder";
+            return error.Rejected;
+        };
+        for (params.sources) |source| {
+            const other = std.fs.path.dirname(source) orelse "";
+            if (!std.mem.eql(u8, other, parent)) {
+                rejection.message = "Duplicate needs every source in one folder";
+                return error.Rejected;
+            }
+        }
+    }
+    if (params.conflicts) |name| {
+        if (operation == .trash or operation == .delete) {
+            rejection.message = "Trash and delete have no conflicts";
+            return error.Rejected;
+        }
+        submit.conflicts = std.meta.stringToEnum(ConflictPolicy, name) orelse {
+            rejection.message = "conflicts is ask, skip, rename or cancel";
+            return error.Rejected;
+        };
+    }
+    if (params.tag) |tag| if (tag.len > max_tag) {
+        rejection.message = "tag is at most 64 bytes";
+        return error.Rejected;
+    };
+    return submit;
+}
+
 fn validPath(path: []const u8) bool {
     return path.len > 0 and path.len <= max_path and path[0] == '/' and
         std.mem.indexOfScalar(u8, path, 0) == null;
@@ -204,6 +354,27 @@ fn validPath(path: []const u8) bool {
 /// `{"version":1,"id":…,"result":{}}` and a newline.
 pub fn formatOk(allocator: Allocator, id: []const u8) ![]u8 {
     return formatLine(allocator, .{ .version = version, .id = id, .result = .{} });
+}
+
+/// The answer to `Hello`.
+pub fn formatHello(allocator: Allocator, id: []const u8) ![]u8 {
+    return formatLine(allocator, .{ .version = version, .id = id, .result = .{
+        .protocol = version,
+        .operations = std.meta.fieldNames(Operation),
+        .conflict_policies = std.meta.fieldNames(ConflictPolicy),
+        .limits = .{
+            .max_line = max_request_line,
+            .max_sources = max_sources,
+            .max_path = max_path,
+            .max_tag = max_tag,
+            .max_live_jobs = @import("io_job_table.zig").max_live_jobs,
+        },
+    } });
+}
+
+/// The answer to an accepted `SubmitJob`: the job's id.
+pub fn formatSubmitted(allocator: Allocator, id: []const u8, job_id: u64) ![]u8 {
+    return formatLine(allocator, .{ .version = version, .id = id, .result = .{ .job_id = job_id } });
 }
 
 /// `{"version":1,"id":…,"error":{"code":…,"message":…}}` and a newline.
@@ -245,6 +416,11 @@ const Job = struct {
     peers: u32,
     choose_files: bool,
     error_code: u8,
+    /// Why it failed or was refused, by name (`io_coordinator_codes.zig`);
+    /// absent when it did not.
+    @"error": ?[]const u8 = null,
+    /// The submitter's own name for the job (`SubmitJob` `tag`).
+    tag: ?[]const u8 = null,
     /// Retired: the record is final and the job leaves the list.
     removed: bool,
     revision: u64,
@@ -274,12 +450,20 @@ const Job = struct {
             .peers = record.peers,
             .choose_files = record.choose_files,
             .error_code = record.error_code,
+            .@"error" = errorName(record.error_code),
+            .tag = if (record.client_tag_len > 0) record.clientTag() else null,
             .removed = record.removed,
             .revision = record.revision,
             .rate_history = history,
         };
     }
 };
+
+fn errorName(code: u8) ?[]const u8 {
+    if (code == 0) return null;
+    const RejectionCode = @import("io_coordinator_codes.zig").RejectionCode;
+    return if (std.enums.fromInt(RejectionCode, code)) |known| @tagName(known) else "other";
+}
 
 pub const Event = enum { snapshot, jobs };
 
@@ -322,6 +506,54 @@ pub fn isOk(allocator: Allocator, line: []const u8, id: []const u8) bool {
     defer parsed.deinit();
     return parsed.value.version == version and std.mem.eql(u8, parsed.value.id, id) and parsed.value.result != null;
 }
+
+/// Splits complete request lines off the front of a connection's receive
+/// buffer, which grows on demand up to `max_request_line`. A returned line
+/// is valid until the next call.
+pub const RequestLines = struct {
+    buf: std.ArrayList(u8) = .empty,
+    /// The line `next` returned, still at the front, dropped on the next call.
+    taken: usize = 0,
+
+    pub fn deinit(self: *RequestLines, allocator: Allocator) void {
+        self.buf.deinit(allocator);
+        self.* = .{};
+    }
+
+    /// Room for the next read: at least 4 KiB while under the limit, empty
+    /// when a line has overrun it.
+    pub fn free(self: *RequestLines, allocator: Allocator) error{OutOfMemory}![]u8 {
+        self.dropTaken();
+        const limit = max_request_line + 1;
+        if (self.buf.items.len >= limit) return &.{};
+        const want = @min(self.buf.items.len + 4096, limit);
+        try self.buf.ensureTotalCapacity(allocator, want);
+        return self.buf.unusedCapacitySlice()[0 .. @min(self.buf.capacity, limit) - self.buf.items.len];
+    }
+
+    pub fn commit(self: *RequestLines, n: usize) void {
+        self.buf.items.len += n;
+    }
+
+    /// The next complete line, without its newline, or null.
+    /// `error.TooLong` when the limit is reached without a newline.
+    pub fn next(self: *RequestLines) error{TooLong}!?[]const u8 {
+        self.dropTaken();
+        const end = std.mem.indexOfScalar(u8, self.buf.items, '\n') orelse {
+            if (self.buf.items.len > max_request_line) return error.TooLong;
+            return null;
+        };
+        if (end > max_request_line) return error.TooLong;
+        self.taken = end + 1;
+        return self.buf.items[0..end];
+    }
+
+    fn dropTaken(self: *RequestLines) void {
+        if (self.taken == 0) return;
+        self.buf.replaceRangeAssumeCapacity(0, self.taken, &.{});
+        self.taken = 0;
+    }
+};
 
 /// Splits complete lines off the front of a receive buffer.
 pub const Lines = struct {

@@ -28,20 +28,27 @@ pub const stall_ms = 30_000;
 const batch = 32;
 
 pub const Subscriber = struct {
+    /// The connection's consumer slot; the connection owns and closes it.
     handle: io_service.ExternalHandle,
+    /// `own`: only the jobs this connection submitted, whose origin is the
+    /// connection's consumer id.
+    scope: wire.Scope = .all,
     /// Collecting a snapshot: every record of the sweep, newest per job.
     in_snapshot: bool = true,
     snapshot: std.ArrayList(JobRecord) = .empty,
     /// The highest revision delivered or collected.
     sequence: u64 = 0,
 
-    pub fn init(service: *io_service.Service) !Subscriber {
-        return .{ .handle = try service.registerExternal() };
+    pub fn init(handle: io_service.ExternalHandle, scope: wire.Scope) Subscriber {
+        return .{ .handle = handle, .scope = scope };
     }
 
     pub fn deinit(self: *Subscriber, allocator: Allocator) void {
         self.snapshot.deinit(allocator);
-        self.handle.close();
+    }
+
+    fn inScope(self: *const Subscriber, record: *const JobRecord) bool {
+        return self.scope == .all or record.origin_window_id == self.handle.id;
     }
 
     /// Fetches what changed and appends the events to `output`, while it
@@ -51,7 +58,12 @@ pub const Subscriber = struct {
         var records: [batch]JobRecord = undefined;
         while (output.items.len < low_water) {
             const result = self.handle.fetchChanges(&records);
-            const got = records[0..result.count];
+            var kept: usize = 0;
+            for (records[0..result.count]) |record| if (self.inScope(&record)) {
+                records[kept] = record;
+                kept += 1;
+            };
+            const got = records[0..kept];
             if (result.resync) {
                 self.in_snapshot = true;
                 self.snapshot.clearRetainingCapacity();

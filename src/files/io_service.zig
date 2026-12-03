@@ -493,60 +493,14 @@ pub const Service = struct {
         return id;
     }
 
-    // ---- request replies ----
+    // ---- request replies and views ----
 
-    /// Called by the coordinator: hands a reply to its window's reserved
-    /// slot, or frees it when the window is gone.
-    pub fn deliverReply(self: *Service, window_id: WindowId, reply: *Reply) void {
-        self.lock();
-        defer self.unlock();
-        const slot = self.findSlot(window_id) orelse return reply.destroy();
-        std.debug.assert(slot.reserved_replies > 0);
-        slot.reserved_replies -= 1;
-        std.debug.assert(slot.replies.push(reply));
-        signalWake(self.update_wake_fd);
-    }
-
-    /// Called by the coordinator for a request that will never reply.
-    pub fn cancelReplyReservation(self: *Service, window_id: WindowId) void {
-        self.lock();
-        defer self.unlock();
-        const slot = self.findSlot(window_id) orelse return;
-        if (slot.reserved_replies > 0) slot.reserved_replies -= 1;
-    }
-
-    /// Called by the coordinator: the newest snapshot of a watched view
-    /// replaces one the window has not taken (latest wins), or is freed
-    /// when the window is gone. False in that case.
-    pub fn deliverView(self: *Service, window_id: WindowId, snapshot: *ViewSnapshot) bool {
-        self.lock();
-        defer self.unlock();
-        const slot = self.findSlot(window_id) orelse {
-            snapshot.destroy();
-            return false;
-        };
-        const view = &slot.views[snapshot.slot];
-        if (view.*) |old| old.destroy();
-        view.* = snapshot;
-        signalWake(self.update_wake_fd);
-        return true;
-    }
-
-    fn takeView(self: *Service, window_id: WindowId, view_slot: u8) !?*ViewSnapshot {
-        if (!self.tryLock()) return error.ServiceBusy;
-        defer self.unlock();
-        const slot = self.findSlot(window_id) orelse return error.WindowClosed;
-        const snapshot = slot.views[view_slot];
-        slot.views[view_slot] = null;
-        return snapshot;
-    }
-
-    fn takeReply(self: *Service, window_id: WindowId) !?*Reply {
-        if (!self.tryLock()) return error.ServiceBusy;
-        defer self.unlock();
-        const slot = self.findSlot(window_id) orelse return error.WindowClosed;
-        return slot.replies.pop();
-    }
+    const replies = @import("io_service_replies.zig");
+    pub const deliverReply = replies.deliverReply;
+    pub const cancelReplyReservation = replies.cancelReplyReservation;
+    pub const deliverView = replies.deliverView;
+    const takeView = replies.takeView;
+    const takeReply = replies.takeReply;
 
     // ---- job table: consumers ----
 
@@ -577,45 +531,12 @@ pub const Service = struct {
 
     // ---- job table: writer (coordinator only) ----
 
-    /// Creates a job's record. `from_reservation` consumes the live slot that
-    /// `submit_job` admission reserved.
-    pub fn createJobRecord(self: *Service, record: JobRecord, from_reservation: bool) !void {
-        self.lock();
-        defer self.unlock();
-        try self.table.create(record, from_reservation);
-        signalWake(self.update_wake_fd);
-        signalWake(self.external_wake_fd);
-    }
-
-    pub fn updateJobRecord(self: *Service, record: JobRecord) !void {
-        self.lock();
-        defer self.unlock();
-        try self.table.update(record);
-        signalWake(self.update_wake_fd);
-        signalWake(self.external_wake_fd);
-    }
-
-    pub fn retireJobRecord(self: *Service, job_id: JobId) !void {
-        self.lock();
-        defer self.unlock();
-        try self.table.retire(job_id);
-        signalWake(self.update_wake_fd);
-        signalWake(self.external_wake_fd);
-    }
-
-    /// A live job's record, from any thread.
-    pub fn getJobRecord(self: *Service, job_id: JobId) ?JobRecord {
-        self.lock();
-        defer self.unlock();
-        return self.table.get(job_id);
-    }
-
-    pub fn appendRateSample(self: *Service, job_id: JobId, bytes_per_second: u64) void {
-        self.lock();
-        defer self.unlock();
-        self.table.appendRateSample(job_id, bytes_per_second);
-        signalWake(self.external_wake_fd);
-    }
+    const records = @import("io_service_records.zig");
+    pub const createJobRecord = records.createJobRecord;
+    pub const updateJobRecord = records.updateJobRecord;
+    pub const retireJobRecord = records.retireJobRecord;
+    pub const getJobRecord = records.getJobRecord;
+    pub const appendRateSample = records.appendRateSample;
 
     /// Marks the window closing with one compare-and-swap. Takes no lock,
     /// cannot fail and never waits, so window teardown cannot stall the UI
@@ -720,7 +641,7 @@ pub const Service = struct {
     }
 
     /// Called under the mutex. Finds an open (not closing) window.
-    fn findSlot(self: *Service, window_id: WindowId) ?*WindowSlot {
+    pub fn findSlot(self: *Service, window_id: WindowId) ?*WindowSlot {
         const active = packSlot(window_id, .active);
         for (&self.windows) |*slot| {
             if (slot.word.load(.acquire) == active) return slot;
@@ -738,7 +659,7 @@ pub const Service = struct {
     }
 
     /// Fail-fast acquisition for UI-side calls.
-    fn tryLock(self: *Service) bool {
+    pub fn tryLock(self: *Service) bool {
         assertNotHolding();
         const rc = c.pthread_mutex_trylock(&self.mutex);
         if (rc == c.EBUSY) return false;

@@ -68,7 +68,9 @@ test "subscriber: a snapshot with speed history, then changes, then the retireme
     service.appendRateSample(1, 5000);
     service.appendRateSample(1, 7000);
 
-    var subscriber = try subscribers.Subscriber.init(&service);
+    var consumer = try service.registerExternal();
+    defer consumer.close();
+    var subscriber = subscribers.Subscriber.init(consumer, .all);
     defer subscriber.deinit(allocator);
     var output: std.ArrayList(u8) = .empty;
     defer output.deinit(allocator);
@@ -107,7 +109,9 @@ test "subscriber: falling behind the retired jobs it missed brings a new snapsho
     try service.init();
     defer service.deinit();
 
-    var subscriber = try subscribers.Subscriber.init(&service);
+    var consumer = try service.registerExternal();
+    defer consumer.close();
+    var subscriber = subscribers.Subscriber.init(consumer, .all);
     defer subscriber.deinit(allocator);
     var output: std.ArrayList(u8) = .empty;
     defer output.deinit(allocator);

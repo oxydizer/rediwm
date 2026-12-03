@@ -1,0 +1,363 @@
+//! `Hello`, `SubmitJob` and scoped `Subscribe` (docs/plans/files-io-api.md
+//! §3): the wire rules, then whole jobs through a real endpoint, Service and
+//! coordinator with no window open.
+const std = @import("std");
+const c = @import("c.zig").api;
+const wire = @import("io_endpoint_wire.zig");
+const io_endpoint = @import("io_endpoint.zig");
+const io_service = @import("io_service.zig");
+const io_coordinator = @import("io_coordinator.zig");
+const support = @import("io_coordinator_test_support.zig");
+
+const allocator = std.testing.allocator;
+
+fn parseSubmit(line: []const u8) !wire.Submit {
+    var result = try wire.parse(allocator, line);
+    switch (result) {
+        .rejected => |rejection| {
+            std.debug.print("rejected: {s}\n", .{rejection.message});
+            return error.TestUnexpectedResult;
+        },
+        .request => |*parsed| {
+            defer parsed.deinit();
+            const submit = parsed.request.submit;
+            // The strings live in the parse arena: keep only what is checked.
+            return .{ .operation = submit.operation, .sources = &.{}, .destination = null, .conflicts = submit.conflicts, .tag = null };
+        },
+    }
+}
+
+test "endpoint wire: SubmitJob parses each operation, with ask as the default policy" {
+    const copy = try parseSubmit(
+        \\{"version":1,"id":"1","command":"SubmitJob","params":{"operation":"copy","sources":["/a/x","/a/y"],"destination":"/b","tag":"drop-1","extra":true}}
+    );
+    try std.testing.expectEqual(wire.Operation.copy, copy.operation);
+    try std.testing.expectEqual(wire.ConflictPolicy.ask, copy.conflicts);
+    const move = try parseSubmit(
+        \\{"version":1,"id":"2","command":"SubmitJob","params":{"operation":"move","sources":["/a/x"],"destination":"/b","conflicts":"rename"}}
+    );
+    try std.testing.expectEqual(wire.ConflictPolicy.rename, move.conflicts);
+    _ = try parseSubmit(
+        \\{"version":1,"id":"3","command":"SubmitJob","params":{"operation":"duplicate","sources":["/a/x","/a/y"]}}
+    );
+    _ = try parseSubmit(
+        \\{"version":1,"id":"4","command":"SubmitJob","params":{"operation":"trash","sources":["/a/x"]}}
+    );
+    _ = try parseSubmit(
+        \\{"version":1,"id":"5","command":"SubmitJob","params":{"operation":"delete","sources":["/a/x"]}}
+    );
+}
+
+const long_tag: [65]u8 = @splat('t');
+
+test "endpoint wire: bad SubmitJobs are refused with a reason" {
+    const cases = [_]struct { params: []const u8, code: wire.ErrorCode }{
+        .{ .params = "{}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"shred\",\"sources\":[\"/a\"]}", .code = .UNSUPPORTED_OPERATION },
+        .{ .params = "{\"operation\":\"copy\",\"sources\":[],\"destination\":\"/b\"}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"copy\",\"sources\":[\"relative\"],\"destination\":\"/b\"}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"copy\",\"sources\":[\"/a\",\"/a\"],\"destination\":\"/b\"}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"copy\",\"sources\":[\"/a\"]}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"copy\",\"sources\":[\"/a\"],\"destination\":\"b\"}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"move\",\"sources\":[\"/a\",\"/b\"],\"destination\":\"/b\"}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"trash\",\"sources\":[\"/a\"],\"destination\":\"/b\"}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"trash\",\"sources\":[\"/a\"],\"conflicts\":\"skip\"}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"copy\",\"sources\":[\"/a\"],\"destination\":\"/b\",\"conflicts\":\"replace\"}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"duplicate\",\"sources\":[\"/a/x\",\"/b/y\"]}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"duplicate\",\"sources\":[\"/\"]}", .code = .INVALID_ARGUMENT },
+        .{ .params = "{\"operation\":\"copy\",\"sources\":[\"/a\"],\"destination\":\"/b\",\"tag\":\"" ++ long_tag ++ "\"}", .code = .INVALID_ARGUMENT },
+    };
+    for (cases) |case| {
+        const line = try std.fmt.allocPrint(allocator, "{{\"version\":1,\"id\":\"x\",\"command\":\"SubmitJob\",\"params\":{s}}}", .{case.params});
+        defer allocator.free(line);
+        switch (try wire.parse(allocator, line)) {
+            .request => |parsed| {
+                var owned = parsed;
+                owned.deinit();
+                std.debug.print("accepted: {s}\n", .{case.params});
+                return error.TestUnexpectedResult;
+            },
+            .rejected => |rejection| {
+                try std.testing.expectEqual(case.code, rejection.code);
+                try std.testing.expectEqualStrings("x", rejection.id());
+            },
+        }
+    }
+}
+
+test "endpoint wire: too many sources are refused" {
+    var line: std.ArrayList(u8) = .empty;
+    defer line.deinit(allocator);
+    try line.appendSlice(allocator, "{\"version\":1,\"id\":\"x\",\"command\":\"SubmitJob\",\"params\":{\"operation\":\"delete\",\"sources\":[");
+    for (0..wire.max_sources + 1) |i| {
+        if (i > 0) try line.append(allocator, ',');
+        try line.print(allocator, "\"/f{d}\"", .{i});
+    }
+    try line.appendSlice(allocator, "]}}");
+    switch (try wire.parse(allocator, line.items)) {
+        .request => |parsed| {
+            var owned = parsed;
+            owned.deinit();
+            return error.TestUnexpectedResult;
+        },
+        .rejected => |rejection| try std.testing.expectEqual(wire.ErrorCode.INVALID_ARGUMENT, rejection.code),
+    }
+}
+
+test "endpoint wire: Subscribe takes a scope, all by default" {
+    const cases = [_]struct { line: []const u8, scope: wire.Scope }{
+        .{ .line = "{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\"}", .scope = .all },
+        .{ .line = "{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{}}", .scope = .all },
+        .{ .line = "{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}", .scope = .own },
+    };
+    for (cases) |case| {
+        var result = try wire.parse(allocator, case.line);
+        switch (result) {
+            .rejected => return error.TestUnexpectedResult,
+            .request => |*parsed| {
+                defer parsed.deinit();
+                try std.testing.expectEqual(case.scope, parsed.request.subscribe);
+            },
+        }
+    }
+    switch (try wire.parse(allocator, "{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"mine\"}}")) {
+        .request => |parsed| {
+            var owned = parsed;
+            owned.deinit();
+            return error.TestUnexpectedResult;
+        },
+        .rejected => |rejection| try std.testing.expectEqual(wire.ErrorCode.INVALID_ARGUMENT, rejection.code),
+    }
+}
+
+test "endpoint wire: a request buffer grows to the request limit, and no further" {
+    var lines: wire.RequestLines = .{};
+    defer lines.deinit(allocator);
+    const first = "{\"a\":1}\n{\"b\"";
+    var room = try lines.free(allocator);
+    @memcpy(room[0..first.len], first);
+    lines.commit(first.len);
+    try std.testing.expectEqualStrings("{\"a\":1}", (try lines.next()).?);
+    try std.testing.expect((try lines.next()) == null);
+    room = try lines.free(allocator);
+    @memcpy(room[0..4], ":2}\n");
+    lines.commit(4);
+    try std.testing.expectEqualStrings("{\"b\":2}", (try lines.next()).?);
+
+    var long: wire.RequestLines = .{};
+    defer long.deinit(allocator);
+    while (true) {
+        room = try long.free(allocator);
+        if (room.len == 0) break;
+        @memset(room, 'x');
+        long.commit(room.len);
+    }
+    try std.testing.expectEqual(@as(usize, wire.max_request_line + 1), long.buf.items.len);
+    try std.testing.expectError(error.TooLong, long.next());
+}
+
+/// A Files process's job side with no window: Service, coordinator and
+/// endpoint, and a scratch folder.
+const Instance = struct {
+    service: io_service.Service = .{},
+    coordinator: io_coordinator.Coordinator = undefined,
+    endpoint: io_endpoint.Endpoint = undefined,
+    runtime_buf: [64]u8 = undefined,
+    runtime: []const u8 = "",
+    paths: io_endpoint.Paths = undefined,
+    scratch_buf: [256]u8 = undefined,
+    scratch: []const u8 = "",
+
+    fn start(self: *Instance) !void {
+        const template = "/tmp/rediwm_submit_XXXXXX";
+        @memcpy(self.runtime_buf[0..template.len], template);
+        self.runtime_buf[template.len] = 0;
+        self.runtime = std.mem.span(@as([*:0]const u8, @ptrCast(c.mkdtemp(@ptrCast(&self.runtime_buf)) orelse return error.MkdtempFailed)));
+        self.scratch = try support.makeTempDir(&self.scratch_buf);
+        self.paths = try io_endpoint.Paths.init(allocator, self.runtime, "wayland-test");
+        try self.service.init();
+        try self.coordinator.init(allocator, std.testing.io, &self.service);
+        switch (io_endpoint.claim(allocator, &self.paths, .{ .path = "/" })) {
+            .instance => |fd| try self.endpoint.start(allocator, fd, self.paths.socket, &self.service),
+            else => return error.TestUnexpectedResult,
+        }
+    }
+
+    /// In `main.zig`'s order: the endpoint first, then the drain.
+    fn stop(self: *Instance) void {
+        self.endpoint.deinit();
+        self.coordinator.deinit();
+        self.service.deinit();
+        _ = c.unlink(self.paths.lock);
+        self.paths.deinit(allocator);
+        _ = c.rmdir(@ptrCast(&self.runtime_buf));
+    }
+
+    fn path(self: *const Instance, name: []const u8) ![]u8 {
+        return support.join(allocator, self.scratch, name);
+    }
+
+    fn connect(self: *const Instance) !Client {
+        const fd = c.socket(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0);
+        var address: c.struct_sockaddr_un = std.mem.zeroes(c.struct_sockaddr_un);
+        address.sun_family = c.AF_UNIX;
+        @memcpy(address.sun_path[0..self.paths.socket.len], self.paths.socket);
+        if (std.c.connect(fd, @ptrCast(&address), @sizeOf(c.struct_sockaddr_un)) != 0) return error.ConnectFailed;
+        return .{ .fd = fd };
+    }
+};
+
+const Client = struct {
+    fd: c_int,
+    received: std.ArrayList(u8) = .empty,
+
+    fn close(self: *Client) void {
+        _ = c.close(self.fd);
+        self.received.deinit(allocator);
+    }
+
+    fn send(self: *Client, line: []const u8) void {
+        _ = c.send(self.fd, line.ptr, line.len, c.MSG_NOSIGNAL);
+        _ = c.send(self.fd, "\n", 1, c.MSG_NOSIGNAL);
+    }
+
+    /// Reads until `needle` arrived, or five seconds passed.
+    fn waitFor(self: *Client, needle: []const u8) !void {
+        var waited: usize = 0;
+        while (std.mem.indexOf(u8, self.received.items, needle) == null) {
+            var pfd = [_]c.struct_pollfd{.{ .fd = self.fd, .events = c.POLLIN, .revents = 0 }};
+            if (c.poll(&pfd, 1, 100) <= 0) {
+                waited += 1;
+                if (waited == 50) {
+                    std.debug.print("waited for {s}, got:\n{s}\n", .{ needle, self.received.items });
+                    return error.Timeout;
+                }
+                continue;
+            }
+            var buf: [4096]u8 = undefined;
+            const n = c.recv(self.fd, &buf, buf.len, 0);
+            if (n <= 0) return error.Closed;
+            try self.received.appendSlice(allocator, buf[0..@intCast(n)]);
+        }
+    }
+};
+
+test "endpoint: Hello names the operations and limits" {
+    var instance: Instance = .{};
+    try instance.start();
+    defer instance.stop();
+    var client = try instance.connect();
+    defer client.close();
+    client.send("{\"version\":1,\"id\":\"h\",\"command\":\"Hello\"}");
+    try client.waitFor("\"id\":\"h\",\"result\"");
+    try client.waitFor("\"operations\":[\"copy\",\"move\",\"duplicate\",\"trash\",\"delete\"]");
+    try client.waitFor("\"conflict_policies\":[\"ask\",\"skip\",\"rename\",\"cancel\"]");
+    try client.waitFor("\"max_sources\":1024");
+}
+
+test "endpoint: a client submits with no window open, learns the id at once and follows only its own jobs" {
+    var instance: Instance = .{};
+    try instance.start();
+    defer instance.stop();
+
+    const source = try instance.path("photo.txt");
+    defer allocator.free(source);
+    const destination = try instance.path("into");
+    defer allocator.free(destination);
+    const copied = try support.join(allocator, destination, "photo.txt");
+    defer allocator.free(copied);
+    const duplicated = try instance.path("photo (1).txt");
+    defer allocator.free(duplicated);
+    const doomed = try instance.path("doomed.txt");
+    defer allocator.free(doomed);
+    defer {
+        support.cleanup(copied, false);
+        support.cleanup(duplicated, false);
+        support.cleanup(source, false);
+        support.cleanup(doomed, false);
+        support.cleanup(destination, true);
+        support.cleanup(instance.scratch, true);
+    }
+    try support.writeFile(source, "pixels");
+    try support.writeFile(doomed, "bye");
+    try support.makeDirectory(destination);
+
+    var desktop = try instance.connect();
+    defer desktop.close();
+    var panel = try instance.connect();
+    defer panel.close();
+    var other = try instance.connect();
+    defer other.close();
+
+    // The panel sees every job, another client only its own (none).
+    panel.send("{\"version\":1,\"id\":\"all\",\"command\":\"Subscribe\"}");
+    try panel.waitFor("\"event\":\"snapshot\"");
+    other.send("{\"version\":1,\"id\":\"own\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}");
+    try other.waitFor("\"event\":\"snapshot\"");
+
+    desktop.send("{\"version\":1,\"id\":\"o\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}");
+    try desktop.waitFor("\"event\":\"snapshot\"");
+    const copy = try std.fmt.allocPrint(allocator,
+        \\{{"version":1,"id":"c","command":"SubmitJob","params":{{"operation":"copy","sources":["{s}"],"destination":"{s}","tag":"drop-1"}}}}
+    , .{ source, destination });
+    defer allocator.free(copy);
+    desktop.send(copy);
+    // The first id the Service hands out, in the answer itself.
+    try desktop.waitFor("\"id\":\"c\",\"result\":{\"job_id\":1}");
+    try desktop.waitFor("\"tag\":\"drop-1\"");
+    try desktop.waitFor("\"state\":\"completed\"");
+    try support.waitForContents(copied, "pixels");
+
+    const duplicate = try std.fmt.allocPrint(allocator,
+        \\{{"version":1,"id":"d","command":"SubmitJob","params":{{"operation":"duplicate","sources":["{s}"]}}}}
+    , .{source});
+    defer allocator.free(duplicate);
+    desktop.send(duplicate);
+    try desktop.waitFor("\"id\":\"d\",\"result\":{\"job_id\":2}");
+    try support.waitForContents(duplicated, "pixels");
+
+    const delete = try std.fmt.allocPrint(allocator,
+        \\{{"version":1,"id":"x","command":"SubmitJob","params":{{"operation":"delete","sources":["{s}"],"tag":"bin"}}}}
+    , .{doomed});
+    defer allocator.free(delete);
+    desktop.send(delete);
+    try desktop.waitFor("\"id\":\"x\",\"result\":{\"job_id\":3}");
+    try desktop.waitFor("\"tag\":\"bin\"");
+    try support.waitForRemoval(doomed);
+    try std.testing.expectEqualStrings("pixels", try readSmall(source));
+
+    // The panel saw the desktop's jobs; the other client saw none of them.
+    try panel.waitFor("\"tag\":\"drop-1\"");
+    try panel.waitFor("\"tag\":\"bin\"");
+    // A request of its own, answered after anything queued before it.
+    other.send("{\"version\":1,\"id\":\"ping\",\"command\":\"Hello\"}");
+    try other.waitFor("\"id\":\"ping\"");
+    try std.testing.expect(std.mem.indexOf(u8, other.received.items, "drop-1") == null);
+    try std.testing.expect(std.mem.indexOf(u8, other.received.items, "\"id\":1,") == null);
+}
+
+var small_buf: [64]u8 = undefined;
+
+fn readSmall(path: []const u8) ![]const u8 {
+    const content = try support.readFile(allocator, path);
+    defer allocator.free(content);
+    @memcpy(small_buf[0..content.len], content);
+    return small_buf[0..content.len];
+}
+
+test "endpoint: a submit the planner refuses ends failed, with its reason by name" {
+    var instance: Instance = .{};
+    try instance.start();
+    defer instance.stop();
+    defer support.cleanup(instance.scratch, true);
+    var client = try instance.connect();
+    defer client.close();
+    // Unknown source: admitted (the endpoint never stats), then failed by
+    // the planner with its reason on the record.
+    client.send("{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}");
+    try client.waitFor("\"event\":\"snapshot\"");
+    client.send("{\"version\":1,\"id\":\"m\",\"command\":\"SubmitJob\",\"params\":{\"operation\":\"copy\",\"sources\":[\"/nonexistent/rediwm-missing\"],\"destination\":\"/tmp\"}}");
+    try client.waitFor("\"id\":\"m\",\"result\":{\"job_id\":1}");
+    try client.waitFor("\"state\":\"failed\"");
+    try client.waitFor("\"error\":\"");
+}
