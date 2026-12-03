@@ -11,7 +11,7 @@ const menu = ui.context_menu;
 const Rect = menu.Rect;
 
 const Kind = enum { titlebar, terminal };
-pub const Item = enum { new_tab, find, auto_copy, copy, paste, copy_link };
+pub const Item = enum { new_tab, find, auto_copy, ctrl_v_paste, copy, paste, copy_link };
 
 pub const Menu = struct {
     kind: ?Kind = null,
@@ -28,7 +28,7 @@ pub const Menu = struct {
 
 fn items(kind: Kind) []const Item {
     return switch (kind) {
-        .titlebar => &.{ .new_tab, .find, .auto_copy },
+        .titlebar => &.{ .new_tab, .find, .auto_copy, .ctrl_v_paste },
         .terminal => &.{ .copy, .paste, .copy_link, .find },
     };
 }
@@ -115,7 +115,7 @@ fn disabled(self: *App, item: Item) bool {
             break :blk if (tab.session) |session| !tc.ft_running(session) else true;
         },
         .copy_link => self.menu.link_len == 0,
-        .auto_copy, .find => false,
+        .auto_copy, .ctrl_v_paste, .find => false,
     };
 }
 
@@ -127,6 +127,7 @@ pub fn activate(self: *App, item: Item) void {
         .new_tab => self.newTab(),
         .find => @import("find.zig").open(self),
         .auto_copy => self.auto_copy_selection = !self.auto_copy_selection,
+        .ctrl_v_paste => self.paste_preference.toggle(self.io),
         .copy => self.copySelection(),
         .paste => self.requestPaste(),
         .copy_link => self.copyText(link),
@@ -185,8 +186,9 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
             .new_tab => .{ .label = tr("New tab"), .hint = "CTRL+SHIFT+T", .icon = .plus },
             .find => .{ .label = tr("Find"), .hint = "CTRL+SHIFT+F", .icon = .search },
             .auto_copy => .{ .label = tr("Auto copy selection"), .icon = if (self.auto_copy_selection) .checkmark else null },
+            .ctrl_v_paste => .{ .label = tr("Paste with Ctrl+V"), .icon = if (self.paste_preference.ctrl_v) .checkmark else null },
             .copy => .{ .label = tr("Copy"), .hint = "CTRL+SHIFT+C", .icon = .copy },
-            .paste => .{ .label = tr("Paste"), .hint = "CTRL+SHIFT+V", .icon = .paste },
+            .paste => .{ .label = tr("Paste"), .hint = if (self.paste_preference.ctrl_v) "CTRL+V" else "CTRL+SHIFT+V", .icon = .paste },
             .copy_link => .{ .label = tr("Copy link"), .icon = .globe },
         };
         row.selected = self.menu.selected == i;

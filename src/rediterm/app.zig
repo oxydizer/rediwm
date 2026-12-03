@@ -6,7 +6,7 @@ const shell = ui.cairo;
 const c = @import("c_gfx");
 const sessions = @import("sessions.zig");
 const controls = @import("controls.zig");
-const font_preference = @import("font_preference.zig");
+const preferences = @import("preferences.zig");
 const menus = @import("menus.zig");
 const close_prompt = @import("close_prompt.zig");
 const kitty_keys = @import("kitty_keys.zig");
@@ -67,6 +67,7 @@ pub const App = struct {
     failure: ?[]const u8 = null,
     tabs: std.ArrayList(sessions.Tab) = .empty,
     next_id: u32 = 1,
+    tab_transfer: ?@import("app_kit").window.TabTransfer = null,
     selected: usize = 0,
     closing: bool = false,
     close_dialog: close_prompt.Prompt = .{},
@@ -75,6 +76,7 @@ pub const App = struct {
     spinner_phase: u5 = 0,
     menu: menus.Menu = .{},
     auto_copy_selection: bool = true,
+    paste_preference: *preferences.Paste,
     rows: i32 = 0,
     cols: i32 = 0,
     metrics: paint.Metrics = .{},
@@ -173,6 +175,26 @@ pub const App = struct {
     pub const newTab = sessions.newTab;
     pub const selectTab = sessions.selectTab;
     pub const closeTab = sessions.closeTab;
+    pub const canTransferTab = sessions.canTransferTab;
+    pub const transferTab = sessions.transferTab;
+
+    pub fn initDetached(self: *const App) App {
+        return .{
+            .w = self.w,
+            .h = self.h,
+            .directory = self.directory,
+            .io = self.io,
+            .environ = self.environ,
+            .started = true,
+            .terminal_opacity = self.terminal_opacity,
+            .auto_copy_selection = self.auto_copy_selection,
+            .paste_preference = self.paste_preference,
+            .font_delta = self.font_delta,
+            .font_path = self.font_path,
+            .osc52_copy = self.osc52_copy,
+        };
+    }
+
     pub const titlebarTabHandler = controls.titlebarTabHandler;
     pub const publishTitlebarTabs = controls.publishTitlebarTabs;
     pub const damageStrip = controls.damageStrip;
@@ -287,7 +309,7 @@ pub const App = struct {
             self.dirty = true;
         } else if (direction != 0) return;
         // Ctrl+0 also resets the saved default if another window changed it.
-        if (self.font_path) |file| font_preference.save(self.io, file, next) catch |err| {
+        if (self.font_path) |file| preferences.saveFont(self.io, file, next) catch |err| {
             std.log.warn("could not save terminal font preference: {s}", .{@errorName(err)});
         };
     }

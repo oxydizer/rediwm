@@ -17,10 +17,14 @@ pub const clipboard_slots = slots + 1;
 const uri_list = "text/uri-list";
 
 pub const DropHandler = struct {
-    surface: *wl.Surface,
     owner: *anyopaque,
     target: *const fn (*anyopaque, f64, f64) ?u64,
     receive: *const fn (*anyopaque, u64, []const u8) bool,
+};
+
+pub const DropRouter = struct {
+    owner: *anyopaque,
+    handlerFor: *const fn (*anyopaque, *wl.Surface) ?DropHandler,
 };
 
 const Send = struct { fd: c_int, bytes: []u8, offset: usize = 0, started: i64 };
@@ -73,8 +77,8 @@ fn Channel(comptime primary: bool) type {
             copy: bool = false,
         };
         const Source = struct { owner: *Self, proxy: *SourceProxy, bytes: []u8 };
-        const Drag = struct { offer: *Offer, serial: u32, x: f64, y: f64, accepting: bool = false };
-        const Drop = struct { offer: *Offer, token: u64, receive: Receive };
+        const Drag = struct { handler: DropHandler, offer: *Offer, serial: u32, x: f64, y: f64, accepting: bool = false };
+        const Drop = struct { handler: DropHandler, offer: *Offer, token: u64, receive: Receive };
 
         manager: ?*Manager = null,
         device: ?*Device = null,
@@ -83,7 +87,7 @@ fn Channel(comptime primary: bool) type {
         source: ?*Source = null,
         sends: std.ArrayList(Send) = .empty,
         receive: ?Receive = null,
-        drop_handler: ?DropHandler = null,
+        drop_router: ?DropRouter = null,
         drag: ?Drag = null,
         drop: ?Drop = null,
 
@@ -199,7 +203,7 @@ fn Channel(comptime primary: bool) type {
             const drop = if (self.drop) |*d| d else return;
             if (now() - drop.receive.started >= timeout_ms) return self.finishDrop(false);
             if (!(readChunk(&drop.receive) catch return self.finishDrop(false))) return;
-            const handler = self.drop_handler.?;
+            const handler = drop.handler;
             const accepted = handler.receive(handler.owner, drop.token, drop.receive.bytes.items);
             self.finishDrop(accepted);
         }
@@ -214,6 +218,11 @@ fn Channel(comptime primary: bool) type {
             };
         }
 
+        pub fn cancelDropFor(self: *Self, owner: *anyopaque) void {
+            if (self.drag) |drag| if (drag.handler.owner == owner) self.leaveDrag();
+            if (self.drop) |drop| if (drop.handler.owner == owner) self.finishDrop(false);
+        }
+
         fn leaveDrag(self: *Self) void {
             if (self.drag) |drag| destroyOffer(drag.offer);
             self.drag = null;
@@ -223,7 +232,7 @@ fn Channel(comptime primary: bool) type {
             const drag = if (self.drag) |*d| d else return;
             drag.x = x;
             drag.y = y;
-            const handler = self.drop_handler.?;
+            const handler = drag.handler;
             const accept = self.drop == null and handler.target(handler.owner, x, y) != null;
             if (!entered and accept == drag.accepting) return;
             drag.accepting = accept;
@@ -237,10 +246,10 @@ fn Channel(comptime primary: bool) type {
             self.drag = null;
             const proxy = drag.offer.proxy;
             if (!drag.accepting or self.drop != null or (proxy.getVersion() >= 3 and !drag.offer.copy)) return destroyOffer(drag.offer);
-            const handler = self.drop_handler.?;
+            const handler = drag.handler;
             const token = handler.target(handler.owner, drag.x, drag.y) orelse return destroyOffer(drag.offer);
             const receive = Receive.start(proxy, uri_list) catch return destroyOffer(drag.offer);
-            self.drop = .{ .offer = drag.offer, .token = token, .receive = receive };
+            self.drop = .{ .handler = handler, .offer = drag.offer, .token = token, .receive = receive };
         }
         fn readChunk(r: *Receive) !bool {
             var buf: [65536]u8 = undefined;
@@ -333,11 +342,12 @@ fn Channel(comptime primary: bool) type {
                 .enter => |e| {
                     self.leaveDrag();
                     const offer = self.takeOffer(e.id) orelse return;
-                    if (!offer.uri or self.drop_handler == null or self.drop_handler.?.surface != e.surface) {
+                    const handler = if (self.drop_router) |router| router.handlerFor(router.owner, e.surface orelse return destroyOffer(offer)) else null;
+                    if (!offer.uri or handler == null) {
                         offer.proxy.accept(e.serial, null);
                         return destroyOffer(offer);
                     }
-                    self.drag = .{ .offer = offer, .serial = e.serial, .x = e.x.toDouble(), .y = e.y.toDouble() };
+                    self.drag = .{ .handler = handler.?, .offer = offer, .serial = e.serial, .x = e.x.toDouble(), .y = e.y.toDouble() };
                     self.updateDrag(e.x.toDouble(), e.y.toDouble(), true);
                 },
                 .motion => |m| self.updateDrag(m.x.toDouble(), m.y.toDouble(), false),

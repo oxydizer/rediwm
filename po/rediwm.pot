@@ -5733,6 +5733,10 @@ msgstr ""
 msgid "Paste a magnet link (magnet:?…)"
 msgstr ""
 
+#: src/rediterm/menus.zig
+msgid "Paste with Ctrl+V"
+msgstr ""
+
 #: src/files/app_audio.zig
 msgid "Pause"
 msgstr ""
