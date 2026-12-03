@@ -12,6 +12,7 @@ import time
 
 from PIL import Image, ImageChops
 
+from desktop_zoom import build_client
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -828,6 +829,96 @@ def run_launcher():
                 log.close()
 
 
+def run_windows():
+    """A running app opens to its windows: focus, close one, back, close all."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-start-windows-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        applications = tmp / "data" / "applications"
+        applications.mkdir(parents=True)
+        (applications / "start-windows.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Window Fixture\nStartupWMClass=start.windows\n"
+            f"Exec={tmp / 'client'} --app-id start.windows\n")
+        env = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "empty"),
+               "XDG_CACHE_HOME": str(tmp / "cache"), "XDG_STATE_HOME": str(tmp / "state"), "REDIWM_FILES_DEVICES": "0"}
+        process, log = spawn_compositor(tmp, config_content="[compositor]\nxwayland = false\n[animations]\nenabled = false\n",
+                                        env_extra=env)
+        clients = []
+        try:
+            with IPCClient(tmp) as client:
+                client.wait_for("catalog_published", timeout_ms=10000)
+                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+                for title in ("Fixture A", "Fixture B"):
+                    previous = {w["id"] for w in client.get_windows()}
+                    clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", "start.windows", "--title", title],
+                                                    env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display),
+                                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                    wait_for(lambda: any(w["id"] not in previous for w in client.get_windows()), "fixture window")
+
+                def widgets():
+                    return client.get_widget_tree("start_menu")["widgets"]
+
+                def named(name):
+                    return [w for w in widgets() if w.get("name") == name]
+
+                def centre(w):
+                    b = w["global_box"]
+                    return round(b["x"] + b["width"] / 2), round(b["y"] + b["height"] / 2)
+
+                def open_app():
+                    if not client.get_shell_state()["start_menu"]:
+                        client.open_start_menu()
+                    client.wait_for_panel_settled("start_menu")
+                    tree = widgets()
+                    text = next(w for w in tree if w["role"] == "text" and w["label"] == "Window Fixture")
+                    x, y = centre(text)
+                    row = next(w for w in tree if w["role"] == "row" and w["global_box"]["x"] <= x < w["global_box"]["x"] + w["global_box"]["width"]
+                               and w["global_box"]["y"] <= y < w["global_box"]["y"] + w["global_box"]["height"])
+                    client.click_at(*centre(row))
+                    wait_for(lambda: named("drill_back"), "a running app did not open to its windows")
+
+                def titles():
+                    return [w["label"] for w in widgets() if w["role"] == "text" and w["label"] in ("Fixture A", "Fixture B")]
+
+                open_app()
+                assert len(named("drill_window")) == 2, named("drill_window")
+                assert any(w.get("label") == "Close All Windows" for w in widgets())
+                first = titles()[0]
+                client.key_down_up(28)  # Enter focuses the first window, which is preselected.
+                client.wait_for("menu_closed", timeout_ms=5000)
+                wait_for(lambda: next((w for w in client.get_windows() if w["is_focused"]), {}).get("title") == first,
+                         "Enter did not focus the first window")
+
+                open_app()
+                second = titles()[1]
+                client.click_at(*centre(named("window_close")[1]))
+                wait_for(lambda: len(client.get_windows()) == 1, "Close did not close the window")
+                wait_for(lambda: len(named("drill_window")) == 1 and titles() == [first], "the closed window stayed listed")
+                assert second not in titles()
+
+                client.key_down_up(1)  # Escape goes back to the list...
+                wait_for(lambda: not named("drill_back"), "Escape did not go back")
+                assert client.get_shell_state()["start_menu"]["state"] == "open"
+                client.key_down_up(1)  # ...and closes the menu from there.
+                client.wait_for("menu_closed", timeout_ms=5000)
+
+                open_app()
+                close_all = next(w for w in widgets() if w.get("label") == "Close All Windows")
+                row = next(w for w in widgets() if w["role"] == "row" and w["global_box"]["y"] <= centre(close_all)[1] < w["global_box"]["y"] + w["global_box"]["height"])
+                client.click_at(*centre(row))
+                wait_for(lambda: not client.get_windows(), "Close All Windows left windows")
+                wait_for(lambda: not named("drill_back"), "the menu stayed on a closed app")
+                print("Running apps open to their windows: focus, close, back and close all")
+        except Exception:
+            print((tmp / "compositor.log").read_text())
+            raise
+        finally:
+            for c in clients:
+                c.kill()
+            stop_process(process)
+            log.close()
+
+
 if __name__ == "__main__":
     import sys
     if "--launcher-only" not in sys.argv:
@@ -836,4 +927,5 @@ if __name__ == "__main__":
         run_reopen()
         run_selection()
         run_highlight_reload()
+        run_windows()
     run_launcher()

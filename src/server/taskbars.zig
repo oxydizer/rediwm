@@ -33,6 +33,8 @@ pub fn refreshTaskbars(server: *Server) void {
     server.taskbar_tree.node.placeBelow(&server.overlay_tree.node);
     server.updateTaskbarFullscreenVisibility();
     if (strip_moved) server.applyTaskbarPosition();
+    // Its tiles and an open app's window list show the windows too.
+    if (server.input.open_start_menu) |menu| menu.windowsChanged();
 }
 
 // Coalesces taskbar refreshes until the matching `releaseTaskbars`, which

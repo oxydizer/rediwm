@@ -13,6 +13,7 @@ const panel = @import("panel.zig");
 const view = @import("menu_view.zig");
 const search = @import("search.zig");
 const StartMenu = @import("StartMenu.zig");
+const menu_windows = @import("menu_windows.zig");
 
 pub const View = enum { home, all };
 
@@ -44,7 +45,19 @@ pub fn build(menu: *StartMenu) void {
 
     menu.tile_indices = &.{};
     menu.pinned_count = 0;
-    if (showingHome(menu)) {
+    menu.drill_windows = &.{};
+    menu.drill_actions = &.{};
+    if (menu.drill != null) spec.windows = menu_windows.spec(menu, a, .{
+        .back = menu_windows.onBack,
+        .focus = menu_windows.onFocus,
+        .toggle_float = menu_windows.onToggleFloat,
+        .close = menu_windows.onClose,
+        .action = menu_windows.onAction,
+    });
+    if (spec.windows != null) {
+        menu.card_selection = null;
+        menu.hover_item = null;
+    } else if (showingHome(menu)) {
         const history = &menu.server.launcher_history;
         const indices = a.alloc(usize, results.len) catch return;
         menu.pinned_count = history.resolve(results, true, indices);
@@ -208,8 +221,9 @@ pub fn syncCategory(menu: *StartMenu) void {
 }
 
 pub fn setView(menu: *StartMenu, next: View) void {
-    if (menu.view == next) return;
+    if (menu.view == next and menu.drill == null) return;
     menu.view = next;
+    menu.drill = null;
     menu.card_selection = null;
     menu.hover_item = null;
     syncCategory(menu);

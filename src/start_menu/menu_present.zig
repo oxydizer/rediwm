@@ -114,7 +114,9 @@ fn loadStartIcons(menu: *StartMenu) bool {
     var first_visible: ?usize = null;
     var last_visible: usize = 0;
     for (viewport.children) |*child| {
-        if (std.mem.eql(u8, child.name orelse "", "app_row")) {
+        if (std.mem.eql(u8, child.name orelse "", "drill_back")) {
+            changed = loadItemIcon(menu, viewport, child, &child.children[1], 32) or changed;
+        } else if (std.mem.eql(u8, child.name orelse "", "app_row")) {
             changed = loadItemIcon(menu, viewport, child, &child.children[0], menu_view.row_icon) or changed;
             if (visible(viewport, child)) {
                 if (first_visible == null) first_visible = child.kind.row.id;

@@ -15,6 +15,7 @@ const ui = @import("ui");
 const layout = ui.layout;
 const Widget = layout.Widget;
 const Theme = ui.theme.Theme;
+pub const windows_view = @import("menu_view_windows.zig");
 
 pub const View = enum { home, all, search };
 
@@ -73,6 +74,8 @@ pub const Spec = struct {
     selected_row: ?usize = null,
     loading: bool = false,
     error_msg: ?[]const u8 = null,
+    /// One running app's windows and actions, shown instead of the lists.
+    windows: ?windows_view.Spec = null,
     callbacks: Callbacks,
 };
 
@@ -175,7 +178,9 @@ fn banner(a: Allocator, msg: []const u8, t: Theme) !Widget {
 
 fn body(a: Allocator, spec: Spec, t: Theme) !Widget {
     var kids: std.ArrayList(Widget) = .empty;
-    if (showsList(spec)) {
+    if (spec.windows) |windows| {
+        try kids.appendSlice(a, try windows_view.build(a, spec.callbacks.owner, windows, t));
+    } else if (showsList(spec)) {
         for (spec.rows, 0..) |item, i| try kids.append(a, try row(a, spec, item, spec.selected_row == i, t));
         if (spec.rows.len == 0) try kids.append(a, try note(a, if (spec.query.len > 0) i18n.tr("No applications found") else i18n.tr("No applications installed"), t));
     } else {
@@ -193,9 +198,9 @@ fn body(a: Allocator, spec: Spec, t: Theme) !Widget {
     }
     return .{
         .name = "results",
-        .kind = .{ .scroll_container = .{ .underlay = if (showsList(spec)) if (spec.callbacks.highlights) |paint| .{ .owner = spec.callbacks.owner, .paint = paint } else null else null } },
+        .kind = .{ .scroll_container = .{ .underlay = if (spec.windows == null and showsList(spec)) if (spec.callbacks.highlights) |paint| .{ .owner = spec.callbacks.owner, .paint = paint } else null else null } },
         .direction = .column,
-        .gap = if (showsList(spec)) 2 else 0,
+        .gap = if (spec.windows != null or showsList(spec)) 2 else 0,
         .padding = .{ .top = 8, .bottom = 8, .left = body_pad_x, .right = body_pad_x },
         .width = .{ .percent = 1 },
         .height = .{ .flex = 1 },
