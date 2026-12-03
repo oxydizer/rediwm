@@ -92,8 +92,19 @@ pub fn drawProximityGlow(
     pointer: ?Point,
     clip: ?Rect,
 ) void {
+    drawProximityGlowWithPalette(cr_any, box, radius, pointer, clip, theme.global);
+}
+
+pub fn drawProximityGlowWithPalette(
+    cr_any: *anyopaque,
+    box: Rect,
+    radius: f32,
+    pointer: ?Point,
+    clip: ?Rect,
+    palette: theme.Theme,
+) void {
     const p = pointer orelse return;
-    const t = &theme.global;
+    const t = &palette;
     // Callers paint this for every card or row on every repaint, so every
     // reason it would paint nothing is settled before a layer is allocated.
     if (!button.proximityGlowVisible(t.*)) return;
@@ -133,6 +144,7 @@ pub fn drawProximityGlow(
         .w = visible.w,
         .h = visible.h,
     };
+    layer.renderer.palette = palette;
     button.paintProximityGlowAt(
         &layer.renderer,
         .{ .x = 0, .y = 0, .w = box.w, .h = box.h },
