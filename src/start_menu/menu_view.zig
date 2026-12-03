@@ -1,4 +1,4 @@
-//! The start menu's widget tree (`mode == .start`): search on top, then
+//! The menu's widget tree (start menu and centred launcher): search on top, then
 //! "Pinned & Recent" tiles, the A-Z "All" list or search results, and a
 //! footer with the view switch, Settings and Power. Pure: it builds widgets
 //! from a `Spec` and knows nothing of the compositor, so the same tree is
@@ -38,6 +38,8 @@ pub const Item = struct {
     pinnable: bool = true,
     running: Running = .{},
     fallback_icon: layout.IconId = .generic,
+    /// A keyboard shortcut (commands), drawn faint on the right of a row.
+    hint: []const u8 = "",
 };
 
 pub const Callback = *const fn (owner: ?*anyopaque, id: usize) void;
@@ -76,6 +78,11 @@ pub const Spec = struct {
     error_msg: ?[]const u8 = null,
     /// One running app's windows and actions, shown instead of the lists.
     windows: ?windows_view.Spec = null,
+    /// The centred launcher's All list: rows two by two.
+    two_column_rows: bool = false,
+    /// The centred launcher names the key that switches views.
+    tab_hint: bool = false,
+    placeholder: ?[]const u8 = null,
     callbacks: Callbacks,
 };
 
@@ -148,7 +155,7 @@ fn header(a: Allocator, spec: Spec, t: Theme) !Widget {
     const field = try a.dupe(Widget, &.{.{
         .name = "search_input",
         .kind = .{ .text_input = .{
-            .placeholder = i18n.tr("Search apps…"),
+            .placeholder = spec.placeholder orelse i18n.tr("Search apps…"),
             .field = .{ .leading_icon = .search, .leading_icon_size = 20, .leading_icon_color = t.accent },
             .value = value,
             .cursor_pos = @min(spec.cursor, value.len),
@@ -181,7 +188,16 @@ fn body(a: Allocator, spec: Spec, t: Theme) !Widget {
     if (spec.windows) |windows| {
         try kids.appendSlice(a, try windows_view.build(a, spec.callbacks.owner, windows, t));
     } else if (showsList(spec)) {
-        for (spec.rows, 0..) |item, i| try kids.append(a, try row(a, spec, item, spec.selected_row == i, t));
+        if (spec.two_column_rows) {
+            var start: usize = 0;
+            while (start < spec.rows.len) : (start += 2) {
+                const pair = try a.alloc(Widget, @min(2, spec.rows.len - start));
+                for (pair, 0..) |*cell, i| {
+                    cell.* = try row(a, spec, spec.rows[start + i], spec.selected_row == start + i, true, t);
+                }
+                try kids.append(a, .{ .name = "row_pair", .kind = .container, .direction = .row, .gap = tile_gap, .width = .{ .percent = 1 }, .children = pair });
+            }
+        } else for (spec.rows, 0..) |item, i| try kids.append(a, try row(a, spec, item, spec.selected_row == i, false, t));
         if (spec.rows.len == 0) try kids.append(a, try note(a, if (spec.query.len > 0) i18n.tr("No applications found") else i18n.tr("No applications installed"), t));
     } else {
         try kids.append(a, try sectionHeading(a, i18n.tr("Pinned"), spec.pinned.len, t));
@@ -198,7 +214,7 @@ fn body(a: Allocator, spec: Spec, t: Theme) !Widget {
     }
     return .{
         .name = "results",
-        .kind = .{ .scroll_container = .{ .underlay = if (spec.windows == null and showsList(spec)) if (spec.callbacks.highlights) |paint| .{ .owner = spec.callbacks.owner, .paint = paint } else null else null } },
+        .kind = .{ .scroll_container = .{ .underlay = if (spec.windows == null and !spec.two_column_rows and showsList(spec)) if (spec.callbacks.highlights) |paint| .{ .owner = spec.callbacks.owner, .paint = paint } else null else null } },
         .direction = .column,
         .gap = if (spec.windows != null or showsList(spec)) 2 else 0,
         .padding = .{ .top = 8, .bottom = 8, .left = body_pad_x, .right = body_pad_x },
@@ -330,7 +346,9 @@ fn tile(a: Allocator, item: Item, width: f32, selected: bool, cb: Callbacks, t: 
     };
 }
 
-fn row(a: Allocator, spec: Spec, item: Item, selected: bool, t: Theme) !Widget {
+/// A list row. `paired` rows sit two to a line and draw their own fills; the
+/// single column's highlight glides underneath (`underlay`).
+fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, t: Theme) !Widget {
     var kids: std.ArrayList(Widget) = .empty;
     try kids.append(a, .{
         .kind = .{ .image = .{ .radius = 6, .fallback_icon = item.fallback_icon } },
@@ -353,6 +371,7 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, t: Theme) !Widget {
         try kids.append(a, .{ .kind = .{ .icon = .{ .id = .layers, .color = t.accent } }, .width = .{ .fixed = 13 }, .height = .{ .fixed = 13 } });
         try kids.append(a, .{ .kind = .{ .text = .{ .content = try a.dupe(u8, badge(&buf, item.running)), .font_size = 10.5, .family = .mono, .color = t.accent } } });
     }
+    if (item.hint.len > 0) try kids.append(a, .{ .kind = .{ .text = .{ .content = item.hint, .font_size = 10.5, .family = .mono, .color = t.faint } } });
     try kids.append(a, emptySlot("slot_right"));
     return .{
         .name = "app_row",
@@ -361,13 +380,15 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, t: Theme) !Widget {
             .id = item.index,
             .on_click = spec.callbacks.open_row,
             .selected = selected,
-            .underlay = true,
+            .underlay = !paired,
+            .background = if (paired) .{ .color = .{ 0, 0, 0, 0 }, .radius = t.radius } else null,
+            .hover_background = if (paired) tileStyle(t, selected) else null,
         } },
         .direction = .row,
         .@"align" = .center,
         .gap = 10,
         .padding = .{ .left = 10, .right = 6 },
-        .width = .{ .percent = 1 },
+        .width = if (paired) .{ .flex = 1 } else .{ .percent = 1 },
         .height = .{ .fixed = row_height },
         .children = try kids.toOwnedSlice(a),
     };
@@ -461,6 +482,17 @@ pub fn itemOf(widget: *Widget) ?*Widget {
 
 fn footer(a: Allocator, spec: Spec, t: Theme) !Widget {
     const home = spec.view == .home;
+    const hint: Widget = .{
+        .kind = .{
+            .text = .{
+                // i18n: raw — the key's name, as printed on it.
+                .content = "Tab",
+                .font_size = 10.5,
+                .family = .mono,
+                .color = t.faint,
+            },
+        },
+    };
     const switcher = try a.dupe(Widget, &.{
         viewButton("view_home", i18n.tr("Pinned & Recent"), home, spec.callbacks.show_home, spec.callbacks.owner),
         viewButton("view_all", i18n.tr("All"), !home, spec.callbacks.show_all, spec.callbacks.owner),
@@ -479,17 +511,21 @@ fn footer(a: Allocator, spec: Spec, t: Theme) !Widget {
         .width = .{ .percent = 1 },
         .height = .{ .fixed = 50 },
         .children = try a.dupe(Widget, &.{
-            .{
-                .name = "views",
-                .kind = .{ .rect = .{ .color = t.start_menu_search_bg, .radius = t.radius + 2, .border_width = 1, .border_color = t.border_soft } },
-                .direction = .row,
-                .@"align" = .center,
-                .gap = 2,
-                .padding = layout.Edges.all(2),
-                .children = switcher,
-            },
+            .{ .kind = .container, .direction = .row, .@"align" = .center, .gap = 10, .children = try a.dupe(Widget, if (spec.tab_hint) &.{ views(switcher, t), hint } else &.{views(switcher, t)}) },
             .{ .kind = .container, .direction = .row, .@"align" = .center, .gap = 4, .children = actions },
         }),
+    };
+}
+
+fn views(switcher: []Widget, t: Theme) Widget {
+    return .{
+        .name = "views",
+        .kind = .{ .rect = .{ .color = t.start_menu_search_bg, .radius = t.radius + 2, .border_width = 1, .border_color = t.border_soft } },
+        .direction = .row,
+        .@"align" = .center,
+        .gap = 2,
+        .padding = layout.Edges.all(2),
+        .children = switcher,
     };
 }
 

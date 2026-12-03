@@ -162,25 +162,6 @@ pub const History = struct {
         return count;
     }
 
-    /// Resolve against current results; removed/hidden apps are never offered.
-    pub fn cards(h: *const History, results: anytype, out: []usize) usize {
-        var count: usize = 0;
-        for ([_]bool{ true, false }) |pin| {
-            for (h.entries[0..h.len]) |*entry| {
-                if (entry.pinned != pin) continue;
-                for (results, 0..) |result, i| {
-                    if (result.app_entry != null and std.mem.eql(u8, result.id, entry.id())) {
-                        if (count == out.len) return count;
-                        out[count] = i;
-                        count += 1;
-                        break;
-                    }
-                }
-            }
-        }
-        return count;
-    }
-
     fn save(h: *const History, server: *Server) void {
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();

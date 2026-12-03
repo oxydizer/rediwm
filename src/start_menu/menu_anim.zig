@@ -137,10 +137,8 @@ pub fn paintHighlights(owner: ?*anyopaque, scroll: *const Widget, renderer: *ui.
     const t = renderer.palette orelse theme.global;
     if (scroll.children.len == 0) return;
     // The start menu's rows are the results, one each; a note stands in for none.
-    if (menu.mode == .start and (menu.drill != null or scroll.children.len != menu.model.results.len)) return;
-    if (menu.mode == .launcher) {
-        for (scroll.children) |*row| renderer.fillRect(row.computed_x + 8, row.computed_y + row.computed_height + 1, @max(0, row.computed_width - 16), 1, .{ .color = t.border_soft });
-    }
+    // The single-column list's rows are its children, one per entry.
+    if (menu.drill != null or scroll.children.len != menu.list.len) return;
     // Fades out as it reaches the selected row, which draws its own fill.
     const apart = std.math.clamp(@abs(menu.hl.hover - menu.hl.sel), 0, 1);
     const hover_alpha = std.math.clamp(menu.hl.hover_alpha, 0, 1) * apart;
@@ -153,7 +151,7 @@ pub fn paintHighlights(owner: ?*anyopaque, scroll: *const Widget, renderer: *ui.
             .border_color = scaleAlpha(t.border_soft, hover_alpha),
         });
     }
-    if (menu.model.results.len == 0 or menu.card_selection != null) return;
+    if (menu.list.len == 0 or menu.card_selection != null) return;
     const box = rowBox(scroll, menu.hl.sel);
     renderer.fillRect(box.x, box.y, box.w, box.h, .{
         .color = t.start_menu_selected_bg,
