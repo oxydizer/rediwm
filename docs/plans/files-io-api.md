@@ -1,9 +1,9 @@
 # Files I/O API: external job submission
 
-**Status:** Phase 0 (audit) done; nothing implemented. Audited against
-upstream `master` at `0712a5475fb3e8e2bd53751e6fca7533cd013a21`
-(2026-12-03). Source inspection only: no build or runtime check backs
-anything below yet.
+**Status:** Phase 0 (audit and contract) done; nothing implemented.
+Audited against upstream `master` at
+`0712a5475fb3e8e2bd53751e6fca7533cd013a21` (2026-12-03). Source inspection
+only: no build or runtime check backs anything below yet.
 
 **Goal:** Desktop (and later other RediWM components) submit copy, move,
 duplicate, trash and delete to the Files I/O service instead of running
@@ -11,11 +11,19 @@ their own transfers. One filesystem operation engine for the session.
 Desktop drag and drop (`docs/plans/desktop-dnd.md`, branch
 `feat/desktop-dnd`) is the first consumer and resumes once this lands.
 
+**Decisions taken (2026-12-03):**
+
+* Conflicts are always answered in Files' own conflict dialog. With no Files
+  window open, Files shows that dialog alone, without its browser window
+  (§4).
+* Desktop submits everything with `conflicts: "ask"`.
+* `files-io-ipc-contract-deferred.md` is a draft, not a constraint. §3 below
+  replaces it as the endpoint's contract; what it drops and why is in §3.9.
+
 ## 1. What exists (audit)
 
-Read with `files-io-service-architecture.md` §2–§6 and §12–§14,
-`files-io-threading-and-ownership.md` §10–§11 and
-`files-io-ipc-contract-deferred.md`.
+Read with `files-io-service-architecture.md` §2–§6 and §12–§14 and
+`files-io-threading-and-ownership.md` §10–§11.
 
 **Service.** One Service and one Coordinator per Files process
 (`files/main.zig` `run`), created before the first window and drained after
@@ -24,247 +32,355 @@ rings; the coordinator owns the Manager, Runtime, ledger and executors;
 state comes back as copied `JobRecord`s in the job table, read by cursor.
 
 **Submission path today (window).** `app_transfers.submitTransfer` builds an
-owned `TransferRequest` (`io_service_commands.zig`: mode, destination,
-sources, `create_destination`, `resolve_destination`) with a `submit_tag`
-and sends `submit_job`. The Service reserves a live slot and, for a window,
-an outcome slot (`io_job_table` `reserveSubmit`). The coordinator's
-`handleSubmit` (`io_coordinator.zig`) creates the record at once in
-`planning` with `origin_window_id = routed.window_id`, then plans on a task
-(`io_transfer_plan.zig`) and executes on the operation pool. Deletion,
-trash and empty-trash are `.deletion` payloads (`io_coordinator_deletions.zig`).
-Every admitted submit ends as a record (a `failed` one carries the
-rejection), so the submitter learns the outcome through its `submit_tag`.
+owned `TransferRequest` (`io_service_commands.zig`) with a `submit_tag` and
+sends `submit_job`. The Service reserves a live slot and, for a window, an
+outcome slot (`io_job_table` `reserveSubmit`). The coordinator's
+`handleSubmit` creates the record at once in `planning` with
+`origin_window_id`, plans on a task (`io_transfer_plan.zig`) and executes
+on the operation pool. Delete, trash and empty-trash are `.deletion`
+payloads (`io_coordinator_deletions.zig`). Every admitted submit ends as a
+record (a `failed` one carries the rejection).
+
+**Job ids come from three counters:** `Manager.createJob` for transfers and
+archives, the coordinator's `next_deletion_id` from `deletions.id_base`,
+and `torrent_job_base` (1 << 48) for downloads. All are assigned on the
+coordinator thread, after admission.
 
 **Duplicate already exists.** A copy whose source lands on itself gets a
-unique name from `ops.generateUniqueName` (`io_transfer_plan.zig`): "copy
-into the source's own folder" is a duplicate. No new operation is needed.
+unique name (`ops.generateUniqueName` in `io_transfer_plan.zig`): copying
+into the source's own folder is a duplicate.
 
 **Endpoint (S6).** `io_endpoint.zig` serves
 `$XDG_RUNTIME_DIR/files-io-<hash of WAYLAND_DISPLAY>.sock`: NDJSON,
-version 1, the deferred contract's envelopes (`io_endpoint_wire.zig`).
-Private directory checked, socket created under umask 0177, peer uid
-checked on accept. Commands: `OpenWindow` (path, select, activation token,
-`job_id`, torrent), `Subscribe` (snapshot, then changed records by cursor,
-`io_endpoint_subscribers.zig`), `PauseJob`, `ResumeJob`, `CancelJob`,
-`MoveTorrentToTrash`, `DeleteTorrentPermanently`. Limits: 8 connections,
-16 KiB lines, 4096-byte paths, 4 external consumers, 16 queued external
-controls, 1 MiB/30 s subscriber backpressure, 10 s idle timeout for
-non-subscribers. **There is no submit command.** External controls are
-routed with window id 0 (`io_service_external.zig`).
-
-**Existing client in the compositor.** `src/transfers/client.zig` (shell
-Transfers panel) connects on the compositor event loop, finds the socket by
-inotify on the runtime directory, and subscribes.
+version 1 (`io_endpoint_wire.zig`). Private directory checked, umask 0177,
+peer uid checked on accept. Commands: `OpenWindow`, `Subscribe`,
+`PauseJob`, `ResumeJob`, `CancelJob`, `MoveTorrentToTrash`,
+`DeleteTorrentPermanently`. Limits: 8 connections, 16 KiB lines, 4 external
+consumers, 16 queued external controls, 1 MiB / 30 s subscriber
+backpressure, 10 s idle timeout for non-subscribers. **No submit command.**
+The compositor's `src/transfers/client.zig` (Transfers panel) is its one
+client today.
 
 **Lifetime.** With no window the process stays while
-`Service.isWorkIdle()` is false (or a torrent is active); once idle it stops
-serving, opens any launch accepted before that, then exits (`main.zig`
-around the `windows.items.len == 0` branch). Closing the last window during
-a transfer therefore does not stop it (headless drain). **There is no way to
-start Files without a window:** `run` always opens one for `target_dir`.
+`Service.isWorkIdle()` is false or a torrent is active, then exits
+(`main.zig`, the `windows.items.len == 0` branch). Closing the last window
+during a transfer does not stop it. **Files cannot start without a
+window:** `run` always opens one.
 
-**Jobs and clients.** Jobs are service-owned; `origin_window_id` is metadata,
-not ownership (architecture §4). Any window may control any job. A window
-closing never touches a job. An external subscriber disconnecting only
-detaches its consumer slot.
+**Conflicts.** One FIFO conflict queue in the Manager; its head shows on its
+record as `pending_conflict`. Once the origin window is gone the record has
+`conflict_orphaned` and any open window adopts the dialog
+(`app_transfers.zig`). "Apply to all" is window-side. **With no window open,
+`cancelUnanswerableConflicts` cancels the conflict on the next coordinator
+pass.** The dialog itself is painted by `App` methods
+(`app_paint.zig`, `app_dialogs.zig` `openServiceConflictDialog`) inside a
+Files window, with details from the `conflict_details` request
+(`io_requests.ConflictDetails`: conflict id, job id, destination path,
+`can_merge`).
 
-**Conflicts.** The Manager keeps one FIFO conflict queue; the head shows on
-its record as `pending_conflict`. When the origin window is gone the record
-gets `conflict_orphaned` and any open window adopts the dialog
-(`app_transfers.zig`). "Apply to all" is window-side (`app_transfers.zig`
-keeps the job's answer and replies to later conflicts itself). **When no
-window is open, `cancelUnanswerableConflicts` cancels the job's conflict on
-the next coordinator pass** (`io_coordinator.zig`,
-`io_coordinator_lifecycle.zig`). `OpenWindow` with a `job_id` raises the
-origin window, or opens a new one at `path`.
+**Desktop today.** `desktop/watcher.zig` (worker thread) copies with
+`cp -R -n`, moves with `renameNoReplace`, trashes with `gio trash`, links
+with `symlink`, deletes through `files/ops.deleteItems`. The worker already
+spawns programs and hands pids to the main loop for `app_scope.place`.
+`desktop/AGENTS.md`: App and worker never depend on the compositor.
 
-**Desktop today.** `desktop/watcher.zig` (worker thread) runs copy as
-`cp -R -n`, move as `renameNoReplace`, trash as `gio trash`, link as
-`symlink`, delete through `files/ops.deleteItems`. The worker already spawns
-programs and hands pids to the main loop for `app_scope.place`
-(`Worker.takeStarted`). `desktop/AGENTS.md`: App and worker never depend on
-the compositor.
+## 2. Direction
 
-## 2. Decision: extend the S6 endpoint, do not revive the separate process
+Architecture §12 names "a second program needs to submit jobs" as a trigger
+for the deferred out-of-process service. Desktop is that program, but it
+needs only what the in-process service already gives: jobs that outlive
+every window, any client can watch and control them, one engine. A separate
+process would add surviving a Files crash, a journal and restart recovery,
+which nobody needs here. So the work is: a submit command on the existing
+endpoint, a windowless start, and a standalone conflict dialog. The Manager,
+planner, executors and job table stay as they are.
 
-Architecture §12 lists "a second program needs to submit jobs" as a trigger
-for the deferred out-of-process service. Desktop is that program, but what
-it needs is already given by the in-process service plus the endpoint:
-jobs outlive every window (headless drain), any client can watch and
-control them, and the Files process is the one engine. What the separate
-process would add (surviving a Files crash, a journal, restart recovery) is
-not a Desktop requirement. So: **one new endpoint command, `SubmitJob`, a
-way to start Files headless, and a job-level conflict policy.** The
-Manager, executors, planner and job table are reused unchanged.
-Architecture §12 and §13 get a paragraph saying so when this lands.
+## 3. The endpoint contract, version 1
 
-## 3. The API
+The endpoint already speaks version 1 with the Transfers panel. Everything
+below is additive: the panel keeps working unchanged.
 
-### 3.1 `SubmitJob`
+### 3.1 Principles
+
+1. **Clients state intent; Files owns every decision.** A client says what
+   should happen and how conflicts are to be handled. It never answers a
+   conflict, never sees conflict internals and never picks a destination
+   name. Anything that needs a person goes to Files' own dialog.
+2. **Jobs belong to the Files process.** Not to a window, not to a
+   connection. Disconnecting, or closing every window, changes nothing for
+   accepted work.
+3. **Answers are immediate.** A request is answered on the next endpoint
+   pass with a final result, never "wait for an event to learn your id".
+4. **Bounded everywhere.** Every buffer, queue and list has a stated limit,
+   and the limits are told to the client (`Hello`).
+
+### 3.2 Framing and envelope
+
+Unchanged from what is deployed: one JSON object per line, `version`, `id`
+(the client's correlation string, at most 128 bytes), `command`, `params`;
+answers carry `result` or `error {code, message}`; events carry `event` and
+no `id`. Unknown fields are ignored in both directions, which is what lets
+the contract grow without a version bump.
+
+### 3.3 `Hello` (new)
+
+Optional, first request on a connection. Answers what this Files supports:
+
+```json
+{"result":{"protocol":1,
+  "operations":["copy","move","duplicate","trash","delete"],
+  "conflict_policies":["ask","skip","rename","cancel"],
+  "limits":{"max_line":262144,"max_sources":1024,"max_path":4096,"max_live_jobs":64}}}
+```
+
+A client checks `operations` instead of guessing from a version number. A
+later addition (archive extraction, `link`) is a new entry here, not a new
+protocol version. A version bump is kept for changes that break a client.
+
+### 3.4 `SubmitJob` (new)
 
 ```json
 {"version":1,"id":"7","command":"SubmitJob","params":{
-  "operation":"copy",
+  "operation":"move",
   "sources":["/home/u/Desktop/a.png","/home/u/Desktop/b"],
   "destination":"/home/u/Pictures",
-  "conflicts":"ask"}}
+  "conflicts":"ask",
+  "tag":"desktop-drop-41"}}
 ```
 
-| `operation` | Maps to | `destination` |
+| `operation` | Engine request | `destination` |
 | --- | --- | --- |
-| `copy` | `TransferRequest{ .mode = .copy }` | required, a directory |
-| `move` | `TransferRequest{ .mode = .move }` | required, a directory |
-| `duplicate` | `copy` into the sources' common parent | absent; all sources share one parent, else `INVALID_ARGUMENT` |
-| `trash` | `DeletionRequest{ .kind = .trash }` | absent |
-| `delete` | `DeletionRequest{ .kind = .delete }` | absent |
+| `copy` | `TransferRequest{ .mode = .copy }` | required, a folder |
+| `move` | `TransferRequest{ .mode = .move }` | required, a folder |
+| `duplicate` | `copy` into the sources' common parent | none; all sources share one parent |
+| `trash` | `DeletionRequest{ .kind = .trash }` | none |
+| `delete` | `DeletionRequest{ .kind = .delete }` | none |
 
-`conflicts`: `ask` (default), `skip`, `rename` (keep both), `cancel`. Not
-for `trash`/`delete`, which have no conflicts. `replace` and `merge` are
-deliberately not offered as a standing policy: overwriting must be a
-decision on a dialog that shows both sides.
+* `conflicts` (copy, move, duplicate): `ask` (default), `skip`, `rename`
+  (keep both), `cancel` (end the job at the first conflict). There is no
+  standing `replace` or `merge`: overwriting is always a person's answer in
+  the dialog.
+* `tag`: optional, at most 64 bytes, echoed in the job's events. It lets a
+  client that lost its connection find its job again in a snapshot, which
+  is all the draft's idempotency keys were for.
+* Checked in the parser, before the Service: absolute paths without NUL, at
+  most `max_path`; 1 to `max_sources` sources, no repeats; `destination`
+  not among them. Filesystem checks (existence, a folder into itself,
+  permissions, symlinks) stay in the planner: the endpoint never stats.
 
-Validation in the wire parser, before anything reaches the Service: every
-path absolute, without NUL, at most `max_path`; at least one source; at
-most `max_submit_sources`; no duplicates; `destination` not a source.
-Filesystem checks (existence, folder into itself, permissions, symlinks)
-stay where they are, in the planner: the endpoint never stats a path.
+**Answer:** `{"result":{"job_id":1234}}`. The id is assigned at admission
+(§5.1), so the answer needs no wait for the coordinator. Later failures
+(the planner rejecting a source, an I/O error) are the job's outcome, seen
+in events, never a request error.
 
-**Answer.** `{"result":{"job_id":N}}` once the record exists, or the error.
-The record is created at accept (`handleSubmit`), so the endpoint finds it
-through its consumer cursor by `submit_tag` within a pass; a submit
-rejected by the planner later still leaves a `failed` record the client
-sees by subscribing. Rejections at admission map to `RESOURCE_LIMIT`
-(`TooManyJobs`, queue full) or `SERVICE_BUSY` (draining). The submitter
-watches progress, completion and errors with the existing `Subscribe`; no
-new event types.
+Request errors: `INVALID_ARGUMENT` (bad params), `UNSUPPORTED_OPERATION`,
+`NOT_ALLOWED` (sandboxed caller, §3.8), `RESOURCE_LIMIT` (live table or
+queue full), `SERVICE_BUSY` (draining).
 
-### 3.2 Routing and ownership
+### 3.5 Events: `Subscribe` with a scope
 
-* `SubmitJob` makes the connection an external consumer (as `Subscribe`
-  does, one slot covers both) and routes its submits with the consumer's
-  id as the window id, so `origin_window_id` names the client. That id is
-  never a window, so its conflicts are orphaned from the start, which is
-  what lets any Files window answer them.
+`Subscribe` stays as deployed (snapshot, then `jobs` events with changed
+records; `removed` marks retirement). One optional parameter:
+
+* `{"scope":"all"}` (default): every job, as the Transfers panel uses.
+* `{"scope":"own"}`: only jobs this connection submitted. Desktop needs
+  nothing else, and a quiet desktop pays for nothing else.
+
+Records gain, additively: `tag`; `error` as a string code
+(`not_found`, `permission_denied`, `no_space`, `read_only`, `cancelled`,
+`into_itself`, `io_error`, …) beside today's numeric `error_code`; and, on
+the final record of a transfer, `results`:
+
+```json
+"results":[
+  {"source":"/home/u/Desktop/a.png","status":"done","path":"/home/u/Pictures/a (2).png"},
+  {"source":"/home/u/Desktop/b","status":"skipped"}]
+```
+
+One entry per source (bounded by `max_sources`), `status` one of `done`,
+`skipped`, `failed`, `cancelled`, with the final path when the item landed.
+Without this a client cannot tell where a renamed copy went. Desktop needs
+it to place dropped icons at the drop point and select them. The roots and
+their destination names are in the job tree (`job.tree.roots()`); whether
+each root's final state is kept until retirement is to be verified in
+phase 1.
+
+### 3.6 Controls
+
+`PauseJob`, `ResumeJob`, `CancelJob` as deployed, for any job. No
+`ResolveConflict` over the wire (principle 1). A client that wants the
+dialog in front, for example after the user clicks a waiting job in the
+Transfers panel, sends `OpenWindow` with `job_id`; that keeps its present
+meaning.
+
+### 3.7 Guarantees a client may rely on
+
+These are the engine's existing rules, written down as part of the contract
+and covered by the phase 3 tests:
+
+* Nothing is overwritten without a person answering Replace or Merge in the
+  dialog.
+* No partial item appears under its final name: staging, then publication.
+* A move between filesystems copies, publishes, and only then removes each
+  source item. A failed or cancelled move leaves every source that was not
+  published where it was.
+* Cancelling keeps what was published and removes what was not.
+* A job survives its client disconnecting and every Files window closing.
+  It does not survive the Files process dying: a client sees the hangup,
+  and the job is gone from the next snapshot. There is no journal.
+
+### 3.8 Who may call
+
+* Same uid and a private runtime directory, as now.
+* **Mutating commands (`SubmitJob`) refuse sandboxed peers** with
+  `NOT_ALLOWED`, failing closed when the peer has exited or cannot be seen,
+  exactly as compositor IPC does. `detectSandbox` (`ipc/server.zig`) moves
+  to a shared module so both use one check. Reading and pause/resume/cancel
+  stay as deployed.
+
+### 3.9 What the draft had that this drops
+
+| Draft | Here | Why |
+| --- | --- | --- |
+| `ResolveConflict` over IPC with conflict ids | Policy at submit; Files' dialog answers `ask` | A client would need conflict details, a dialog of its own and race handling with Files windows answering the same conflict |
+| Idempotency keys, durable journal | `tag` echoed in records | Only a retry after a lost answer needs them; a tag in the snapshot answers that without storage |
+| `Interrupted`, crash recovery | Jobs die with the process (§3.7) | No journal, so nothing to recover; stated instead of half-promised |
+| Its own job states (`AwaitingInput`, …) | The Manager's states, as already sent | One state model |
+| `ListJobs`, `GetJob` | The `Subscribe` snapshot | Same data; the snapshot is already bounded and consistent |
+| UUID job ids chosen by the service | Integers, assigned at admission | Already used by the panel; admission-time ids make answers immediate |
+| Version bumps for new commands | `Hello` capabilities | New operations without breaking clients |
+
+## 4. The standalone conflict dialog
+
+When a conflict with `ask` reaches the head of the queue and no Files window
+is open, Files opens **the conflict dialog as a window of its own**: a small
+xdg-toplevel on the process's existing Wayland connection, drawn with
+`ui.widgets.dialog` chrome, with no browser, sidebar or toolbar.
+
+* **One dialog, two hosts.** The conflict body (message, Skip / Merge /
+  Rename / Cancel, Apply to all, keyboard shortcuts from `conflictShortcut`)
+  moves out of `App` into `conflict_dialog.zig`: model, layout, paint, hit
+  testing and keys. The in-window modal and the standalone window both use
+  it, so they cannot drift, as `properties_card.zig` does for Properties.
+* **It is a service window.** It registers a `Handle` like a browser window,
+  so the coordinator sees a window open and does not cancel the conflict.
+  It asks for `conflict_details`, sends `resolve_conflict`, and holds the
+  job's "Apply to all" answer the way a window does today.
+* **It follows the queue.** While the job has another conflict it shows the
+  next one; it closes when the job has none left or ends. A second job's
+  conflict reuses the open dialog after the first is answered (the queue is
+  FIFO, one head at a time).
+* **It defers to browser windows.** If a Files browser window is open, that
+  window adopts the conflict as today, and no standalone dialog opens. If a
+  browser window opens while the standalone dialog shows, the dialog stays
+  until answered (no flicker between hosts).
+* **Placement:** centred on the focused output, raised with the submitter's
+  activation token when one was passed (`SubmitJob` gains optional
+  `activation_token`, as `OpenWindow` has), so the dialog appears in front
+  of the drop that caused it.
+* **Draining** still cancels open conflicts, so the process can always end.
+* It counts toward `max_windows` and takes one window block of the poll
+  array.
+
+Change in `cancelUnanswerableConflicts`: it skips conflicts of `ask` jobs
+while the process is not draining; `main.zig` opens the standalone dialog
+for the head conflict when no window of either kind is open.
+
+## 5. Engine-side changes
+
+### 5.1 Admission-time job ids
+
+The Service hands out ids at admission from the ranges that exist today
+(transfer and deletion counters move from the coordinator to the Service;
+torrents keep theirs), and passes the id in the command. `Manager.createJob`
+and `submitDeletion` take the given id instead of counting. Windows gain
+the same immediate id; their `submit_tag` matching keeps working unchanged.
+
+### 5.2 External submits
+
+* A `SubmitJob` connection takes an external consumer slot (one slot covers
+  submit and subscribe); its consumer id is the job's `origin_window_id`.
+  That id is never a window, so the job's conflicts are orphaned from the
+  start, which is what lets any browser window or the standalone dialog
+  answer them.
 * External consumers keep `has_outcomes = false`: a submit reserves only a
-  live slot. The client keeps its own copy of the final record, as the
-  shell panel does.
-* A new bounded ring for external submits beside `external_controls`
-  (`external_submit_capacity`, e.g. 8), drained like the window rings so
-  an external client cannot starve windows or the reverse. Owned payloads
-  as for windows.
-* Disconnecting detaches the consumer and nothing else: accepted jobs run
-  on. Commands already queued are processed (as for a closed window).
-* No new resource classes: transfers and deletions hand nothing out of the
-  service.
+  live slot.
+* A bounded ring for external submits (`external_submit_capacity` 8) beside
+  `external_controls`, drained in turn with the window rings.
+* The job keeps its conflict policy; `skip`, `rename` and `cancel` are
+  answered by the coordinator through the `resolve_conflict` path before
+  `cancelUnanswerableConflicts` runs. Windows submit `ask`.
+* Disconnecting detaches the consumer and nothing else.
 
-### 3.3 Conflicts without a Files window
+### 5.3 Windowless start
 
-The job carries its policy (`Job.conflict_policy` on the coordinator side,
-set from the submit; windows keep sending `ask`, so nothing changes for
-them):
+`rediwm-files --service` claims the endpoint like any launch (a running
+process makes it exit at once) and runs with no window. The no-window exit
+rule gains two conditions: stay while an endpoint connection holds an
+external consumer, and for 10 s after a `--service` start so the submitter
+can connect. Then the usual rule applies.
 
-* `skip`, `rename`, `cancel`: the coordinator answers the head conflict
-  itself through the same `resolve_conflict` path a window uses, before
-  `cancelUnanswerableConflicts` runs. This also lets "Apply to all" move
-  from the window into the job later (not part of this work).
-* `ask`: the conflict needs a person. If a Files window is open it adopts
-  the orphaned conflict as today. **If none is, the Files process opens one
-  itself** on the destination with the job (the `OpenWindow{ job_id }`
-  path, run by `main.zig` instead of the endpoint), and
-  `cancelUnanswerableConflicts` skips `ask` jobs of external origin while
-  the process is not draining. The dialog stays in Files (architecture
-  §13). Draining still cancels them, so the process can always end.
+### 5.4 Limits
 
-Opening a window unasked is a UI decision; see §6, question 1.
+Request lines up to 256 KiB, the line buffer growing on demand (not a fixed
+256 KiB per connection); `max_sources` 1024. A larger selection is split by
+the client into several jobs.
 
-### 3.4 Starting Files for a submit
+## 6. Clients
 
-`rediwm-files --service`: claims the endpoint like any launch (handing
-over to a running process is a no-op, it just exits) and then runs with no
-window. The no-window exit rule gains one condition: stay while any
-endpoint connection holds an external consumer slot, and for
-`service_start_grace_ms` (10 s, the endpoint's idle timeout) after a
-`--service` start, so the submitter has time to connect. After that the
-usual rule (work idle and no torrent) applies.
+* **`src/files_link/`**, a small non-compositor module: the wire types and
+  a non-blocking connection (`Hello`, `SubmitJob`, `Subscribe` with
+  `own`), bounded buffers. `transfers/client.zig` keeps its event-loop glue
+  and moves to the shared wire helpers.
+* **Desktop** uses it from its worker thread, keeping `desktop/AGENTS.md`'s
+  rule. With no socket, the worker spawns `rediwm-files --service`, hands
+  the pid to `app_scope.place`, waits for the socket (inotify, bounded),
+  then connects. Its `cp -R -n`, `gio trash` and rename-based move go;
+  `link` stays (a symlink is not a transfer).
 
-### 3.5 Authorisation and limits
+## 7. Phases
 
-* Same uid, private runtime directory, umask 0177: unchanged.
-* **`SubmitJob` refuses sandboxed peers** (`INVALID_REQUEST`,
-  "Not allowed"), fail closed: a peer that exited or cannot be seen is
-  refused, as the compositor IPC does. `detectSandbox` in `ipc/server.zig`
-  moves to a shared module (e.g. `platform` or `system_monitor`) so both
-  use one check. Pause, resume, cancel and subscribe stay open to the
-  shell as today.
-* Lines: today 16 KiB, which a Desktop multi-selection exceeds. Raise the
-  limit for requests to 256 KiB with the line buffer grown on demand up to
-  it (not a fixed 256 KiB per connection), and cap `max_submit_sources` at
-  1024. A longer selection is the client's to split into several jobs.
-* At most `external_submit_capacity` submits queued at once, and the live
-  table's 64 jobs as for windows.
+Each phase is one PR from `feat/files-io-api`, checked on the user's machine
+before the next.
 
-### 3.6 Clients
-
-* A small shared client module (`src/files_link/`, not compositor code):
-  connect, `SubmitJob`, `Subscribe` and filter own job ids, bounded
-  buffers, non-blocking. `transfers/client.zig` keeps its own event-loop
-  glue and uses the module's wire helpers.
-* Desktop uses it from its worker thread, which keeps `desktop/AGENTS.md`'s
-  rule (no compositor dependency) and already spawns programs: when the
-  socket is missing it spawns `rediwm-files --service` and hands the pid
-  to `app_scope.place` like any launch, then connects.
-* Desktop's own `cp -R -n`, `gio trash` and move code go once Desktop
-  submits; `link` stays (a symlink is not a transfer) and `delete` already
-  uses the Files helper.
-
-## 4. Phases
-
-Each phase is one PR from `feat/files-io-api`, checked on the user's
-machine before the next.
-
-1. **Submit.** Wire parsing and validation (`SubmitJob`, all five
-   operations, `conflicts`), the external submit ring, routing with the
-   consumer id, the `job_id` answer, sandbox refusal and limits. Tests:
-   wire tests in `io_endpoint_tests.zig`; Service tests for routing,
-   reservation and the ring; an endpoint test submitting a copy with no
-   window registered.
-2. **Lifetime and conflicts.** `--service` start and the exit rule;
-   coordinator-side `skip`/`rename`/`cancel`; `ask` opening a window with
-   no window open; draining still cancelling. Tests: coordinator tests for
-   each policy, headless `ask`; a `tests/files_io_api.py` integration run
-   (headless session, `REDIWM_FILES_DEVICES=0`, scratch XDG dirs) that
-   starts Files with `--service`, submits, closes the client mid-copy,
-   opens and closes a window mid-copy, and checks the filesystem.
+1. **Submit.** Admission-time ids; `Hello`; `SubmitJob` with all five
+   operations and policies; the external ring and routing; `scope: own`;
+   `tag`, string `error` and `results` in records; sandbox refusal and the
+   new limits. Tests: wire tests, Service routing and id tests, coordinator
+   policy tests, an endpoint test submitting with no window registered.
+2. **Windowless operation.** `--service` and the exit rule;
+   `conflict_dialog.zig` extracted (the in-window dialog unchanged in look
+   and keys); the standalone dialog window; activation token. Tests:
+   `app_tests` for the extracted dialog; `tests/files_io_api.py` (headless
+   session, `REDIWM_FILES_DEVICES=0`, scratch XDG dirs): start with
+   `--service`, submit, close the client mid-copy, answer a conflict in the
+   standalone dialog, open and close a browser window mid-copy, check the
+   filesystem.
 3. **Hardening.** Malformed, oversized and many-source requests,
-   connection floods, two clients submitting at once, cross-filesystem
-   move (tmpfs to the test dir), duplicate naming and no-overwrite,
-   cancellation with partial results, and the existing Files suites.
-   Architecture §12/§13 and Files `AGENTS.md` updated. Then the PR to
-   `oxydizer/rediwm`.
+   connection floods, two clients at once, a cross-filesystem move (tmpfs
+   to the test directory), duplicate naming, no-overwrite, cancellation with
+   partial results, the existing Files suites. Architecture §12–§13, the
+   deferred contract's status line and Files `AGENTS.md` updated. Then the
+   PR to `oxydizer/rediwm`.
 4. **Desktop.** `files_link` in the Desktop worker; Ctrl+drag duplicate,
-   folder and Home drops, Trash through the service (desktop-dnd plan
-   phases 4–6 continue from there).
+   folder and Home drops, Trash through the service. The desktop-dnd plan
+   continues from there.
 
-## 5. Validation (to fill in as phases land)
+## 8. Validation (filled in as phases land)
 
 Required each phase: `git diff --check`, `zig build test-files`,
 `zig build test`, `zig build`, `zig build -Doptimize=ReleaseSafe`, plus the
-integration tests touched. Record actual results here, and compare
-failures against a worktree of the base commit before calling them
-regressions.
+integration tests touched. Record actual results here; compare failures
+with a worktree of the base commit before calling them regressions.
 
 | Phase | Checks run | Result |
 | --- | --- | --- |
 | 0 (this plan) | `git diff --check` | clean; docs only, nothing built |
 
-## 6. Open questions for the user
+## 9. Open points
 
-1. **`ask` with no window open:** is it right that Files opens a window on
-   the job by itself? The alternative is that Desktop shows the conflict
-   (it would need the conflict details request over the endpoint and a
-   `ResolveConflict` command), which is more API for a second dialog.
-2. **Default policy for Desktop drops:** `ask` everywhere, or `rename` for
-   Ctrl+drag duplicate (where a conflict cannot happen anyway) and `ask`
-   for drops onto folders?
-3. **Third-party move semantics** (a client that deletes after a `move`
+1. **Third-party move semantics** (a client that deletes after a `move`
    drop) stay with the desktop-dnd plan; this API does not change them.
+2. **`results` retention:** if the Manager drops per-root state before the
+   final record is written, phase 1 keeps a bounded per-job outcome list on
+   the coordinator instead. Decided when the code is read, not assumed.
