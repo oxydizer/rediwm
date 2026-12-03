@@ -125,7 +125,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         for (self.icons.items, 0..) |_, i| {
             const r = self.iconRect(i);
             if (r.contains(self.x, self.y) or !damage.intersects(r)) continue;
-            shell_cairo.drawProximityGlow(
+            shell_cairo.drawProximityGlowWithPalette(
                 @ptrCast(cr),
                 .{
                     .x = @floatFromInt(r.x),
@@ -136,6 +136,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
                 8,
                 .{ .x = self.x, .y = self.y },
                 null,
+                appearance_theme.global.desktopGlowPalette(),
             );
         }
     }
@@ -162,7 +163,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
     if (self.dragging) {
         const r = self.geometry.rect(self.geometry.snap(self.x, self.y));
         rounded(cr, r.x, r.y, r.w, r.h, 8);
-        shell_cairo.setSource(cr, appearance_theme.global.desktop_drop_border);
+        shell_cairo.setSource(cr, appearance_theme.global.desktopDropBorder());
         c.cairo_set_line_width(cr, 1);
         c.cairo_stroke(cr);
     }
