@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Shortcut recording, conflict/cancel handling and persistence in an isolated session."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import tempfile
@@ -15,6 +16,17 @@ def desktop_mode():
         mode = "tiling" if os.getenv("REDIWM_TEST_WORKSPACES") == "1" else "canvas"
     assert mode in ("classic", "canvas", "tiling", "scrolling"), mode
     return mode
+
+
+@contextmanager
+def writes_blocked(directory):
+    """Config saves fail: nothing can be created beside the file (the writer's
+    temporary name is random, so no single file can stand in its way)."""
+    directory.chmod(0o500)
+    try:
+        yield
+    finally:
+        directory.chmod(0o700)
 
 
 def run():
@@ -241,15 +253,13 @@ def run():
                 click("Cancel")
                 # A failed atomic write keeps both the old config and the editor.
                 before_failure = (tmp / "rediwm-config.toml").read_text()
-                blocked = tmp / "rediwm-config.toml.shortcuts.tmp"
-                blocked.write_text("occupied")
                 click("Super+q")
                 chord("F12")
                 time.sleep(.15)
-                click("Save shortcut")
-                assert has("Could not save. Check the configuration file and try again.")
-                assert (tmp / "rediwm-config.toml").read_text() == before_failure
-                blocked.unlink()
+                with writes_blocked(tmp):
+                    click("Save shortcut")
+                    assert has("Could not save. Check the configuration file and try again.")
+                    assert (tmp / "rediwm-config.toml").read_text() == before_failure
                 click("Cancel")
                 # Reloading while recording cancels stale edits.
                 click("Super+q")
@@ -387,12 +397,10 @@ def run():
                 before_command = config_path.read_text()
                 time.sleep(2.2)
                 assert config_path.read_text() == before_command
-                blocked = tmp / "rediwm-config.toml.shortcuts.tmp"
-                blocked.write_text("occupied")
-                replace_command(managed, focused=True)
-                wait_until(lambda: has("Could not save command"), "command write failure not reported")
-                assert config_path.read_text() == before_command
-                blocked.unlink()
+                with writes_blocked(tmp):
+                    replace_command(managed, focused=True)
+                    wait_until(lambda: has("Could not save command"), "command write failure not reported")
+                    assert config_path.read_text() == before_command
                 replace_command(managed + " ", focused=True)
                 replace_command(managed, focused=True)
                 wait_until(lambda: list(commands().values()) == [managed], "command autosave failed")
