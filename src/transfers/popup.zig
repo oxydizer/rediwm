@@ -33,6 +33,19 @@ pub const header: f32 = 64;
 pub const graph_height: f32 = 108;
 pub const footer: f32 = 60;
 const slide_distance: f32 = 20;
+const popup_tail: f32 = 12;
+
+// The bottom pointer occupies buffer space, not usable panel space.
+fn footerHeight(blur: bool, top: bool) f32 {
+    return footer + (if (!blur and !top) popup_tail else 0);
+}
+
+test "footer reserves the bottom pointer outside the controls" {
+    try std.testing.expectEqual(footer + popup_tail, footerHeight(false, false));
+    try std.testing.expectEqual(footer, footerHeight(false, true));
+    try std.testing.expectEqual(footer, footerHeight(true, false));
+    try std.testing.expectEqual(footer, footerHeight(true, true));
+}
 
 pub const Focus = enum { pause_all, row, pause, cancel, resolve, choose, stop_seeding, destination, done_row, show, open_files, clear_done };
 pub const Hit = struct { box: Rect, focus: Focus, id: u64 = 0 };
@@ -44,6 +57,7 @@ pub const Popup = struct {
     glass_effect: ?*glass.Effect = null,
     factor: f32 = 1,
     height: f32 = 300,
+    footer_height: f32 = footer,
     panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     slide: anim.Anim = .{},
     hits: [256]Hit = undefined,
@@ -128,7 +142,7 @@ pub const Popup = struct {
         while (i > 0) {
             i -= 1;
             const h = self.hits[i];
-            if (!fixed(h.focus) and (y < self.list_top or y >= self.height - footer)) continue;
+            if (!fixed(h.focus) and (y < self.list_top or y >= self.height - self.footer_height)) continue;
             if (x >= h.box.x and x < h.box.x + h.box.w and y >= h.box.y and y < h.box.y + h.box.h) return i;
         }
         return null;
@@ -160,7 +174,7 @@ pub const Popup = struct {
     }
 
     fn maxScroll(self: *const Popup) f32 {
-        return @max(0, self.content_height - (self.height - self.list_top - footer));
+        return @max(0, self.content_height - (self.height - self.list_top - self.footer_height));
     }
 
     /// Tab and the arrows walk the controls in paint order.
@@ -176,7 +190,7 @@ pub const Popup = struct {
         self.focus = next.focus;
         self.focus_id = next.id;
         if (!fixed(next.focus)) {
-            const bottom = self.height - footer;
+            const bottom = self.height - self.footer_height;
             if (next.box.y < self.list_top) self.scroll += next.box.y - self.list_top;
             if (next.box.y + next.box.h > bottom) self.scroll += next.box.y + next.box.h - bottom;
             self.scroll = std.math.clamp(self.scroll, 0, self.maxScroll());
@@ -270,7 +284,10 @@ pub const Popup = struct {
         const live = model.liveJobs();
         self.list_top = header + (if (live.len > 0) graph_height else 0);
         self.content_height = rows.contentHeight(self, model);
-        self.height = @min(self.list_top + self.content_height + footer, @max(240, room / self.factor));
+        const t = theme.shellPalette();
+        const top = self.output.server.config.compositor.taskbar_position == .top;
+        self.footer_height = footerHeight(t.popup_blur, top);
+        self.height = @min(self.list_top + self.content_height + self.footer_height, @max(240, room / self.factor));
         self.scroll = std.math.clamp(self.scroll, 0, self.maxScroll());
         const w: i32 = @intFromFloat(@round(width * self.factor));
         const h: i32 = @intFromFloat(@round(self.height * self.factor));
@@ -280,18 +297,17 @@ pub const Popup = struct {
         const buf = PanelBuffer.create(w, h, scale) catch return;
         defer buf.base.drop();
         var r: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
-        const t = theme.shellPalette();
         r.palette = t;
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
-        popup_style.background(&r, buf, width, self.height, 12, tip, self.output.server.config.compositor.taskbar_position == .top);
+        popup_style.background(&r, buf, width, self.height, popup_tail, tip, top);
         self.hit_count = 0;
         const summary = model.summary();
         self.paintHeader(&r, summary);
         if (live.len > 0) rows.paintTotal(&r, model);
-        r.clip = .{ .x = 8, .y = self.list_top, .w = width - 16, .h = self.height - self.list_top - footer };
+        r.clip = .{ .x = 8, .y = self.list_top, .w = width - 16, .h = self.height - self.list_top - self.footer_height };
         rows.paintList(self, &r, model);
         r.clip = null;
-        const viewport = self.height - self.list_top - footer;
+        const viewport = self.height - self.list_top - self.footer_height;
         const strip = scrollbar.gutter(theme.global.scrollbar_width);
         if (scrollbar.Geometry.compute(.vertical, .{ .x = width - strip, .y = self.list_top, .w = strip, .h = viewport }, viewport, self.content_height, self.scroll)) |geometry|
             scrollbar.paint(&r, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, t));
@@ -326,7 +342,7 @@ pub const Popup = struct {
 
     pub fn paintFooter(self: *Popup, r: *paint.Renderer, model: *const model_mod.Model) void {
         const t = r.palette.?;
-        const top = self.height - footer;
+        const top = self.height - self.footer_height;
         r.fillRect(20, top + 2, width - 40, 1, .{ .color = t.border });
         const files_box: Rect = .{ .x = 22, .y = top + 10, .w = 150, .h = 40 };
         button.paint(r, files_box, .{ .variant = .ghost, .leading_icon = .folder, .label = i18n.tr("Open Files"), .alignment = .left }, self.addHit(files_box, .open_files, 0));
