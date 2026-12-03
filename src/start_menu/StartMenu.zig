@@ -53,6 +53,14 @@ tile_indices: []usize = &.{},
 pinned_count: usize = 0,
 /// The result whose tile or row shows its hover buttons.
 hover_item: ?usize = null,
+/// A running app opened to its windows (`menu_windows.zig`), and the window
+/// ids and actions its rows stand for (tree arena).
+drill: ?menu_windows.Drill = null,
+drill_windows: []u64 = &.{},
+drill_actions: []menu_view_windows.ActionRow = &.{},
+/// Windows changed since the tree was built (`menu_windows.windowsChanged`).
+windows_dirty: bool = false,
+windows_signature: u64 = 0,
 card_indices: [5]usize = undefined,
 card_count: usize = 0,
 card_icons: [5]?u64 = @splat(null),
@@ -130,6 +138,7 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
         .tree_arena = std.heap.ArenaAllocator.init(gpa),
     };
     menu.node_data = .{ .role = .{ .start_menu = menu } };
+    menu.windows_signature = menu_windows.signature(server);
     scene_data.SceneData.attach(&menu.node_data, &buffer_node.node);
 
     const snap = server.start_menu_catalog.retainSnapshot();
@@ -203,6 +212,9 @@ pub fn finishedClosing(menu: *StartMenu, now_ms: i64) bool {
 }
 
 const menu_start = @import("menu_start.zig");
+const menu_windows = @import("menu_windows.zig");
+const menu_view_windows = @import("menu_view_windows.zig");
+pub const windowsChanged = menu_windows.windowsChanged;
 pub const syncHoverItem = menu_start.syncHoverItem;
 pub const clearHoverItem = menu_start.clearHoverItem;
 
@@ -245,6 +257,7 @@ pub const applyPresentation = menu_present.applyPresentation;
 const menu_keys = @import("menu_keys.zig");
 pub const activateSelected = menu_keys.activateSelected;
 pub const activateResult = menu_keys.activateResult;
+pub const launchResult = menu_keys.launchResult;
 pub const handleKey = menu_keys.handleKey;
 pub const keyRepeats = menu_keys.keyRepeats;
 pub const editKey = menu_keys.editKey;

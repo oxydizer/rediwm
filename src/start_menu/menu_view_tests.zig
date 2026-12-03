@@ -142,6 +142,29 @@ test "start menu views lay out and paint" {
     try render("home-no-pins", empty, "rediwm-light", null);
 }
 
+const windows_callbacks: view.windows_view.Callbacks = .{ .back = noop, .focus = noop, .toggle_float = noop, .close = noop, .action = noop };
+
+test "a running app's windows and actions lay out and paint" {
+    const windows = [_]view.windows_view.Window{
+        .{ .title = "rediwm — ~/Projects/rediwm-start-menu", .detail = "WS 1 · Tiled · Focused", .focused = true, .floating = false },
+        .{ .title = "Downloads", .detail = "WS 1 · Floating", .floating = true },
+        .{ .title = "A window with a very long title that has to be shortened to fit", .detail = "WS 3 · Tiled" },
+    };
+    const actions = [_]view.windows_view.ActionRow{
+        .{ .action = .new_window, .label = "Open New Window" },
+        .{ .action = .move_here, .label = "Move to Workspace 1" },
+        .{ .action = .toggle_split, .label = "Toggle Split", .hint = "Super+J" },
+        .{ .action = .close_all, .label = "Close All Windows" },
+    };
+    var s = spec(.home, "");
+    s.windows = .{ .app_index = 1, .app_name = "Files", .fallback_icon = .folder, .windows = &windows, .actions = &actions, .selected = 0, .callbacks = windows_callbacks };
+    try render("windows", s, "amber-dusk", null);
+    s.windows.?.selected = 4;
+    try render("windows-action", s, "rediwm-light", null);
+    try std.testing.expectEqual(@as(?usize, 6), view.windows_view.moveSelection(s.windows.?, 10));
+    try std.testing.expectEqual(@as(?usize, 3), view.windows_view.moveSelection(s.windows.?, -1));
+}
+
 test "hover reveals the right buttons for pinned and recent tiles" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

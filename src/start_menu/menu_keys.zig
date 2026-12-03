@@ -16,6 +16,7 @@ const Category = model_mod.Category;
 const log = std.log.scoped(.start_menu);
 const StartMenu = @import("StartMenu.zig");
 const menu_start = @import("menu_start.zig");
+const menu_windows = @import("menu_windows.zig");
 
 pub fn activateSelected(menu: *StartMenu) void {
     if (menu.mode == .start and menu_start.activateTile(menu)) return;
@@ -29,6 +30,12 @@ pub fn activateSelected(menu: *StartMenu) void {
 }
 
 pub fn activateResult(menu: *StartMenu, index: usize) void {
+    // A running app opens to its windows rather than launching another.
+    if (menu.mode == .start and !menu.model.launching and menu_windows.open(menu, index)) return;
+    menu.launchResult(index);
+}
+
+pub fn launchResult(menu: *StartMenu, index: usize) void {
     if (index >= menu.model.results.len or menu.model.launching) return;
     const result = menu.model.results[index];
 
@@ -151,6 +158,7 @@ pub fn handleKey(
 /// arrows move over the tiles, and Escape clears a search before closing.
 fn startKey(menu: *StartMenu, keysym: xkb.Keysym, mods: wlr.Keyboard.ModifierMask) bool {
     if (mods.ctrl or mods.alt or mods.logo) return false;
+    if (menu.drill != null and !mods.shift and menu_windows.key(menu, keysym)) return true;
     switch (keysym) {
         xkb.Keysym.Tab, xkb.Keysym.ISO_Left_Tab => {
             menu.syncQueryState();
@@ -247,6 +255,7 @@ pub fn ensureSelectedVisible(menu: *StartMenu) void {
 
 pub fn onQueryEdited(menu: *StartMenu) void {
     menu.card_selection = null;
+    menu.drill = null;
     menu.hover_item = null;
     // Read text input value back into model
     if (menu.dispatcher.focused) |focused| {

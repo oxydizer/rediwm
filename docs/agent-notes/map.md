@@ -113,7 +113,10 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
   is built by `menu_view.zig`, which knows nothing of the compositor and is
   painted off screen by `menu_view_tests.zig` (`zig build
   test-start-menu-view`, `REDIWM_START_MENU_PREVIEW=<dir>` keeps the pictures); `menu_start.zig` feeds it pins,
-  recents (`history.zig`) and open windows. The centred launcher keeps
+  recents (`history.zig`) and open windows. Opening a running app shows its
+  windows and window manager actions (`menu_view_windows.zig`, fed by
+  `menu_windows.zig`); `refreshTaskbars` tells the open menu when windows
+  change. The centred launcher keeps
   `menu_tree.zig` and `menu_cards.zig`.
 * **Settings** (`control_center/`, `AGENTS.md` there): the window is
   `ControlCenter.zig` (+ `tree`, `keys`, `relayout`, `paint.zig`); `panel.zig`
