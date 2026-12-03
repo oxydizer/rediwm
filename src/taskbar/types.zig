@@ -15,6 +15,7 @@ const taskbar_metrics = @import("metrics.zig");
 const taskbar_classify = @import("classify.zig");
 const taskbar_paint_util = @import("paint_util.zig");
 const Anim = anim.Anim;
+const chip_button = @import("chip_button.zig");
 const chipSize = taskbar_metrics.chipSize;
 const tileSize = taskbar_metrics.tileSize;
 const chipPad = taskbar_metrics.chipPad;
@@ -63,6 +64,9 @@ pub const ChipState = struct {
     flip: Anim = .{},
     hover: Anim = .{},
     press: Anim = .{ .to = 1 },
+    // The pointer as this chip's proximity glow last saw it
+    // (`taskbar/pointer.zig` `syncProximity`); part of the raster key.
+    proximity: chip_button.Proximity = .none,
     // What the raster on screen was painted from; see `ChipMemo`.
     painted: ?ChipMemo = null,
     // That raster, still referenced here, and the sampled paint and placement
@@ -120,11 +124,9 @@ pub const ChipMemo = struct {
     radius: f32,
     title_size: f32,
     font: []const u8,
-    colors: [6][4]f32,
-    // Inside-edge relief: kind plus the theme values `relief.Spec` reads.
-    relief: ui_theme.Relief,
-    relief_look: [3]f32,
-    relief_colors: [2][4]f32,
+    minimized: bool,
+    // The button palette's colours, relief and glow (`chip_button.Look`).
+    look: chip_button.Look,
 
     pub fn capture(bar: *Taskbar, chip: *const ChipState, now_ms: i64) ChipMemo {
         const t = ui_theme.global;
@@ -145,24 +147,22 @@ pub const ChipMemo = struct {
             .radius = t.radius,
             .title_size = t.taskbar_title_size,
             .font = t.font,
-            .colors = .{ ui_theme.taskbar(.taskbar_surface), ui_theme.taskbar(.taskbar_hover), ui_theme.taskbar(.surface_hover), ui_theme.taskbar(.taskbar_border), ui_theme.taskbar(.border_soft), ui_theme.taskbar(.window_fg) },
-            .relief = if (chip.toplevel == bar.server.world.toplevels.first()) t.taskbar_chip_active_relief else t.taskbar_chip_relief,
-            .relief_look = .{ t.relief_depth, t.relief_softness, t.relief_light_angle },
-            .relief_colors = .{ t.relief_dark, t.relief_light },
+            .minimized = chip.toplevel.minimized,
+            .look = .of(chip_button.palette()),
         };
     }
 };
 
-// Chip raster inputs that `ChipMemo` leaves to the hover/press curves and
-// FLIP offset, sampled as `ChipPaint` does, plus the buffer placement. Chips
-// without an icon draw a monogram taken from the title into their tile.
+// Chip raster inputs that `ChipMemo` leaves to the hover/press curves, the
+// pointer's glow and the FLIP offset, sampled as `ChipPaint` does, plus the
+// buffer placement. Chips without an icon draw a monogram taken from the
+// title into their tile.
 pub const ChipRasterKey = struct {
     left: i32,
     width: i32,
     scale: f32,
     x: f32,
-    fill: Color,
-    border: Color,
+    sample: chip_button.Sample,
     monogram: [4]u8 = @splat(0),
     monogram_len: usize = 0,
 
@@ -173,8 +173,7 @@ pub const ChipRasterKey = struct {
             .width = width,
             .scale = bar.wlr_output.scale,
             .x = paint.x,
-            .fill = paint.fill,
-            .border = paint.border,
+            .sample = paint.sample,
         };
         if (chip.icon == null and chip.kind == .other) {
             var storage: [4]u8 = undefined;
@@ -339,78 +338,41 @@ pub const BarBuffer = struct {
     pub fn endDataPtrAccess(_: *wlr.Buffer) callconv(.c) void {}
 };
 
+/// One chip raster's inputs, sampled once: the chip, where it is, the button
+/// palette and the button state its curves and the pointer stand for.
 pub const ChipPaint = struct {
     chip: *const ChipState,
     x: f32,
-    fill: Color,
-    border: Color,
     bar_height: i32,
-    relief: ui_theme.Relief = .flat,
-    flat: ChipFlat = .{},
+    palette: ui_theme.Theme,
+    sample: chip_button.Sample,
 
     pub fn init(bar: *Taskbar, now_ms: i64, chip: *const ChipState) ChipPaint {
-        const active = chip.toplevel == bar.server.world.toplevels.first();
-        const hover = chip.hover.value(now_ms);
         const press_strength = std.math.clamp((1 - chip.press.value(now_ms)) / (1 - press_scale), 0, 1);
-        const style = @import("chip_style.zig").lookFrom(Color, .taskbar, active, chip.toplevel.needs_attention, hover, press_strength);
-        var paint: ChipPaint = .{
+        return .{
             .chip = chip,
             .x = chip.renderX(now_ms),
-            .fill = style.fill,
-            .border = style.border,
             .bar_height = bar.box.height,
-            .relief = if (active) ui_theme.global.taskbar_chip_active_relief else ui_theme.global.taskbar_chip_relief,
+            .palette = chip_button.palette(),
+            .sample = .{
+                .active = chip.toplevel == bar.server.world.toplevels.first(),
+                .attention = chip.toplevel.needs_attention,
+                .hover = chip.hover.value(now_ms),
+                .press = press_strength,
+                .proximity = chip.proximity,
+            },
         };
-        paint.flat = .init(&paint, bar.wlr_output.scale);
-        return paint;
     }
-};
 
-// Most of a chip is empty or flat fill. Pixels at least one logical pixel
-// from every edge and from the icon tile get exactly what `paintChipPixel`
-// computes there, without its three SDFs, which were most of the raster
-// time. One pixel of distance saturates coverage only from scale 0.75 up.
-pub const ChipFlat = struct {
-    enabled: bool = false,
-    outer: Rect = undefined,
-    // The inner rounded box, shrunk by the margin, minus its corners.
-    band_h: Rect = undefined,
-    band_v: Rect = undefined,
-    tile: Rect = undefined,
-    fill: u32 = 0,
-
-    pub const Rect = struct {
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
-
-        pub fn contains(r: Rect, x: f32, y: f32) bool {
-            return x >= r.x0 and x <= r.x1 and y >= r.y0 and y <= r.y1;
-        }
-    };
-
-    pub fn init(paint: *const ChipPaint, scale: f32) ChipFlat {
-        const x = paint.x;
-        const y: f32 = @floatFromInt(@divTrunc(paint.bar_height - chipSize(), 2));
-        const w = paint.chip.width;
-        const h: f32 = @floatFromInt(chipSize());
-        // `paintChipPixel`'s inner box, with sdRoundedBox's radius clamp.
-        const iw = w - 2;
-        const ih = h - 2;
-        const corner = @max(1, @min(@max(0, ui_theme.global.radius - 1), @min(iw, ih) / 2));
-        const tile_x = x + @as(f32, @floatFromInt(chipPad()));
-        const tile_y = y + @as(f32, @floatFromInt(chipPad()));
-        const tile: f32 = @floatFromInt(tileSize());
-        const clear: Color = .{ .r = 0, .g = 0, .b = 0, .a = 0 };
+    /// The chip's button box in the logical coordinates of a raster whose
+    /// origin is (`origin_x`, `origin_y`).
+    pub fn box(paint: *const ChipPaint, origin_x: i32, origin_y: i32) @import("ui").widgets.button.Rect {
+        const chip_y: f32 = @floatFromInt(@divTrunc(paint.bar_height - chipSize(), 2));
         return .{
-            .enabled = scale >= 0.75 and paint.relief == .flat,
-            .outer = .{ .x0 = x - 1, .y0 = y - 1, .x1 = x + w + 1, .y1 = y + h + 1 },
-            .band_h = .{ .x0 = x + 1 + corner, .y0 = y + 2, .x1 = x + 1 + iw - corner, .y1 = y + ih },
-            .band_v = .{ .x0 = x + 2, .y0 = y + 1 + corner, .x1 = x + iw, .y1 = y + 1 + ih - corner },
-            .tile = .{ .x0 = tile_x - 1, .y0 = tile_y - 1, .x1 = tile_x + tile + 1, .y1 = tile_y + tile + 1 },
-            // The same expression `paintChipPixel` evaluates at full coverage.
-            .fill = Color.lerp(paint.border, paint.fill, 1).scaled(1).over(clear).argb(),
+            .x = paint.x - @as(f32, @floatFromInt(origin_x)),
+            .y = chip_y - @as(f32, @floatFromInt(origin_y)),
+            .w = paint.chip.width,
+            .h = @floatFromInt(chipSize()),
         };
     }
 };

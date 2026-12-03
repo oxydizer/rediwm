@@ -31,9 +31,7 @@ const startButtonLeft = Taskbar.startButtonLeft;
 const startIconSize = Taskbar.startIconSize;
 const firstChipX = Taskbar.firstChipX;
 const paintBatteryPixel = Taskbar.paintBatteryPixel;
-const chipPixelArgb = Taskbar.chipPixelArgb;
-const paintChipPixel = Taskbar.paintChipPixel;
-const fillChipColumns = Taskbar.fillChipColumns;
+const chip_button = @import("chip_button.zig");
 const chipTitleRect = Taskbar.chipTitleRect;
 const drawChipTitle = Taskbar.drawChipTitle;
 const paintChipTitleColumns = Taskbar.paintChipTitleColumns;
@@ -215,53 +213,33 @@ test "start button gap and icon size are theme-driven and icon is capped to the 
     try std.testing.expect(startIconSize() <= buttonSize());
 }
 
-test "chip flat-fill fast path is bit-identical to the full SDF raster" {
+fn testChipPaint(chip: *const ChipState, x: f32, sample: chip_button.Sample) ChipPaint {
+    return .{ .chip = chip, .x = x, .bar_height = default_bar_height, .palette = chip_button.palette(), .sample = sample };
+}
+
+test "chip rasters keep the icon tile over the button body" {
     const saved = ui_theme.global;
     defer ui_theme.global = saved;
     ui_theme.global = .{};
-
-    var icon_pixels: [64 * 64]u32 = undefined;
-    for (&icon_pixels, 0..) |*p, i| p.* = if (i % 7 == 0) 0x80402010 else 0xff3366cc;
-    const icon: icon_service.Entry = .{ .id = 1, .pixels = &icon_pixels, .size = 64 };
-
-    var fast: usize = 0;
-    var total: usize = 0;
-    for ([_]f32{ 0, 0.5, 1, 5, 12 }) |radius| {
-        ui_theme.global.radius = radius;
-        for ([_]f32{ 0.75, 1, 1.25, 1.5, 2, 3 }) |scale| {
-            for ([_]f32{ 78, 78.3, 366.5 }) |x| {
-                for ([_]?icon_service.Entry{ null, icon }) |chip_icon| {
-                    for ([_]AppKind{ .terminal, .browser }) |kind| {
-                        const chip: ChipState = .{ .toplevel = undefined, .kind = kind, .icon = chip_icon, .width = 280.25 };
-                        var paint: ChipPaint = .{
-                            .chip = &chip,
-                            .x = x,
-                            .fill = Color.fromRgba(ui_theme.global.taskbar_hover),
-                            .border = Color.fromRgba(ui_theme.global.taskbar_border).scaled(1.6),
-                            .bar_height = default_bar_height,
-                        };
-                        paint.flat = .init(&paint, scale);
-                        const origin_x = @round(x) - 2;
-                        const width = geometry.devicePixels(@as(i32, @intFromFloat(@ceil(chip.width))) + 4, scale);
-                        const height = geometry.devicePixels(default_bar_height, scale);
-                        for (0..@intCast(height)) |dy| {
-                            const py = (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
-                            for (0..@intCast(width)) |dx| {
-                                const px = origin_x + (@as(f32, @floatFromInt(dx)) + 0.5) / scale;
-                                const want = paintChipPixel(&paint, px, py, scale).argb();
-                                try std.testing.expectEqual(want, chipPixelArgb(&paint, px, py, scale));
-                                total += 1;
-                                if (!paint.flat.tile.contains(px, py) and (!paint.flat.outer.contains(px, py) or
-                                    paint.flat.band_h.contains(px, py) or paint.flat.band_v.contains(px, py))) fast += 1;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // Guards against the fast path silently switching itself off.
-    try std.testing.expect(fast * 10 > total * 8);
+    const scale: f32 = 1.5;
+    const chip: ChipState = .{ .toplevel = undefined, .kind = .browser, .width = 180 };
+    const paint = testChipPaint(&chip, 78.3, .{ .active = false, .attention = false, .hover = 0, .press = 0 });
+    const origin_x: i32 = 78 - Taskbar.chipRasterPad();
+    const width = geometry.devicePixels(180 + 2 * Taskbar.chipRasterPad(), scale);
+    const height = geometry.devicePixels(default_bar_height, scale);
+    const body = try std.testing.allocator.alloc(u32, @intCast(width * height));
+    defer std.testing.allocator.free(body);
+    const chip_raster = try std.testing.allocator.alloc(u32, @intCast(width * height));
+    defer std.testing.allocator.free(chip_raster);
+    chip_button.paintBody(body, width, height, scale, paint.box(origin_x, 0), paint.palette, paint.sample);
+    Taskbar.paintChip(&paint, chip_raster, width, height, origin_x, 0, scale);
+    // The tile's centre differs from the bare button; its far end does not.
+    const stride: usize = @intCast(width);
+    const chip_y = @divTrunc(default_bar_height - chipSize(), 2);
+    const tile_cx: usize = @intFromFloat((78.3 + @as(f32, @floatFromInt(chipPad() + @divTrunc(tileSize(), 2))) - @as(f32, @floatFromInt(origin_x))) * scale);
+    const tile_cy: usize = @intFromFloat(@as(f32, @floatFromInt(chip_y + chipPad() + @divTrunc(tileSize(), 2))) * scale);
+    try std.testing.expect(body[tile_cy * stride + tile_cx] != chip_raster[tile_cy * stride + tile_cx]);
+    try std.testing.expectEqual(body[tile_cy * stride + stride - 10], chip_raster[tile_cy * stride + stride - 10]);
 }
 
 test "title-only chip repaints exactly match complete chip rasters" {
@@ -287,17 +265,13 @@ test "title-only chip repaints exactly match complete chip rasters" {
         for ([_]f32{ 78, 78.3, 366.5 }) |x| {
             for ([_]f32{ 152, 280.25 }) |chip_width| {
                 const chip: ChipState = .{ .toplevel = undefined, .kind = .browser, .icon = icon, .width = chip_width };
-                var paint: ChipPaint = .{
-                    .chip = &chip,
-                    .x = x,
-                    .fill = Color.fromRgba(ui_theme.global.taskbar_hover),
-                    .border = Color.fromRgba(ui_theme.global.taskbar_border).scaled(1.6),
-                    .bar_height = default_bar_height,
-                };
-                paint.flat = .init(&paint, scale);
+                // Hovered with the pointer's glow on it: the title-only path
+                // must carry the glow under a changing title too.
+                const paint = testChipPaint(&chip, x, .{ .active = false, .attention = false, .hover = 1, .press = 0, .proximity = .{ .distance = 0, .x = 30, .y = 4 } });
                 const cx: i32 = @intFromFloat(@round(x));
-                const origin_x = cx - 2;
-                const width = geometry.devicePixels(@as(i32, @intFromFloat(@ceil(chip_width))) + 4, scale);
+                const pad = Taskbar.chipRasterPad();
+                const origin_x = cx - pad;
+                const width = geometry.devicePixels(@as(i32, @intFromFloat(@ceil(chip_width))) + 2 * pad, scale);
                 const height = geometry.devicePixels(default_bar_height, scale);
                 const len: usize = @intCast(width * height);
                 const rect = chipTitleRect(cx, default_bar_height, chip_width, origin_x, 0).?;
@@ -310,9 +284,9 @@ test "title-only chip repaints exactly match complete chip rasters" {
                 for (titles, 0..) |before, i| {
                     const after = titles[(i + 1) % titles.len];
                     // Full rasters, as renderPart paints a chip with an icon.
-                    fillChipColumns(&paint, previous, width, height, origin_x, 0, 0, @intCast(width), scale);
+                    Taskbar.paintChip(&paint, previous, width, height, origin_x, 0, scale);
                     drawChipTitle(previous, width, height, rect, before, color, scale);
-                    fillChipColumns(&paint, expected, width, height, origin_x, 0, 0, @intCast(width), scale);
+                    Taskbar.paintChip(&paint, expected, width, height, origin_x, 0, scale);
                     drawChipTitle(expected, width, height, rect, after, color, scale);
                     @memcpy(updated, previous);
                     try paintChipTitleColumns(&paint, updated, width, height, origin_x, rect, after, color, scale);

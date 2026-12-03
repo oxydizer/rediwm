@@ -310,10 +310,10 @@ pub const Theme = struct {
     /// The cards around Settings entries. The page scrolls in a clipped
     /// container, so a raised card's shadow is cut at its edge: prefer `inset`.
     settings_card_relief: Relief = .flat,
-    /// Taskbar window chips, idle and active (focused). The chip raster ends a
-    /// few px past the chip, so both shade inside the edge: `inset` is a
-    /// groove, `raised` the same shading with light and dark swapped. Main
-    /// theme only; `[taskbar_theme]` does not carry them.
+    /// Taskbar window chips, idle and active (focused, or pressed): the chip
+    /// button's `button_relief` and `button_pressed_relief`
+    /// (`taskbar/chip_button.zig`). A raised chip's raster grows to hold its
+    /// shadows. Main theme only; `[taskbar_theme]` does not carry them.
     taskbar_chip_relief: Relief = .flat,
     taskbar_chip_active_relief: Relief = .flat,
     select_relief: Relief = .flat,

@@ -74,6 +74,7 @@ pub const rightPad = taskbar_metrics.rightPad;
 pub const startButtonBox = taskbar_metrics.startButtonBox;
 pub const startIconSize = taskbar_metrics.startIconSize;
 pub const firstChipX = taskbar_metrics.firstChipX;
+pub const chipRasterPad = taskbar_metrics.chipRasterPad;
 
 /// Logical px between the bar and the output edge it sits on, kept small
 /// enough that a bad theme can't push the bar off the screen.
@@ -172,6 +173,9 @@ source_scroll: f32 = 0,
 capture_hover: Anim = .{},
 capture_press: Anim = .{ .to = 1 },
 hover_target: Target = .none,
+// Where the pointer is over the bar (bar-local logical px), null when it is
+// elsewhere: the chips' proximity glow follows it (`syncProximity`).
+pointer: ?[2]f32 = null,
 
 // Auto-hide. `pointer_near` is where the pointer wants the bar (at the edge,
 // or on it once shown); `shown` is what the reveal heads for, which follows
@@ -236,7 +240,6 @@ pub const TileStyle = taskbar_types.TileStyle;
 pub const BarBuffer = taskbar_types.BarBuffer;
 pub const TitleBackground = taskbar_types.TitleBackground;
 pub const ChipPaint = taskbar_types.ChipPaint;
-pub const ChipFlat = taskbar_types.ChipFlat;
 
 // New kinds come last so the IPC tray indices of the others stay put.
 pub const TrayKind = enum { volume, wifi, power, wired, input_source, desktop_mode, transfers };
@@ -598,6 +601,7 @@ pub const ChipSlot = taskbar_pointer.ChipSlot;
 pub const InsertionTarget = taskbar_pointer.InsertionTarget;
 pub const insertionTarget = taskbar_pointer.insertionTarget;
 pub const scrollVolume = taskbar_pointer.scrollVolume;
+pub const syncProximity = taskbar_pointer.syncProximity;
 
 // taskbar/reveal.zig
 pub const syncReveal = taskbar_reveal.syncReveal;
@@ -631,12 +635,10 @@ pub const sampleIcon = taskbar_paint.sampleIcon;
 pub const paintPartPixel = taskbar_paint.paintPartPixel;
 pub const paintBatteryPixel = taskbar_paint.paintBatteryPixel;
 pub const paintCapturePixel = taskbar_paint.paintCapturePixel;
-pub const chipPixelArgb = taskbar_paint.chipPixelArgb;
-pub const paintChipPixel = taskbar_paint.paintChipPixel;
+pub const paintChip = taskbar_paint.paintChip;
 pub const paintTrayPixel = taskbar_paint.paintTrayPixel;
 
 // taskbar/chip_text.zig
-pub const fillChipColumns = taskbar_chip_text.fillChipColumns;
 pub const chipTitleRect = taskbar_chip_text.chipTitleRect;
 pub const chipTitleColor = taskbar_chip_text.chipTitleColor;
 pub const drawChipTitle = taskbar_chip_text.drawChipTitle;
@@ -659,4 +661,5 @@ pub const renderAppTray = taskbar_app_tray.renderAppTray;
 
 test {
     _ = @import("taskbar/tests.zig");
+    _ = @import("taskbar/chip_button.zig");
 }

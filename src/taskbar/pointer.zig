@@ -7,6 +7,8 @@ const anim = @import("ui").anim;
 const battery = @import("../taskbar/battery.zig");
 const start_button = @import("../taskbar/start_button.zig");
 const Output = @import("../Output.zig");
+const chip_button = @import("../taskbar/chip_button.zig");
+const ButtonRect = @import("ui").widgets.button.Rect;
 const nowMs = Taskbar.nowMs;
 const paint_start = Taskbar.paint_start;
 const paint_chips = Taskbar.paint_chips;
@@ -183,9 +185,20 @@ pub fn hitTest(bar: *Taskbar, sx: f64, sy: f64) Target {
 }
 
 pub fn pointerMotion(bar: *Taskbar, sx: f64, sy: f64) void {
-    const target = bar.hitTest(sx, sy);
-    if (targetEql(target, bar.hover_target)) return;
     const now_ms = nowMs();
+    const inside = sx >= 0 and sy >= 0 and sx < @as(f64, @floatFromInt(bar.box.width)) and sy < @as(f64, @floatFromInt(bar.box.height));
+    bar.pointer = if (inside) @as([2]f32, .{ @floatCast(sx), @floatCast(sy) }) else null;
+    // The glow follows the pointer inside a chip too, but only the hover
+    // target's changes below touch hover curves or the peek target.
+    const glow_moved = syncProximity(bar, now_ms);
+    const target = bar.hitTest(sx, sy);
+    if (targetEql(target, bar.hover_target)) {
+        if (glow_moved) {
+            bar.markDirty(paint_chips | paint_hover);
+            bar.wlr_output.scheduleFrame();
+        }
+        return;
+    }
     const old = markPaintCauseFromTarget(bar.hover_target);
     bar.setHover(bar.hover_target, 0, now_ms);
     bar.setHover(target, 1, now_ms);
@@ -195,6 +208,32 @@ pub fn pointerMotion(bar: *Taskbar, sx: f64, sy: f64) void {
     bar.server.scheduleFrames();
     bar.markDirty(old | next | paint_hover);
     bar.wlr_output.scheduleFrame();
+}
+
+/// Brings every chip's proximity sample up to date with `bar.pointer` and the
+/// chips' current places, marking the chips whose glow changed dirty. True
+/// when any did. Samples snap to device pixels (`chip_button.sampleProximity`),
+/// so motion that cannot move the glow repaints nothing, and chips out of the
+/// glow's reach keep the same inactive sample.
+pub fn syncProximity(bar: *Taskbar, now_ms: i64) bool {
+    const t = @import("ui").theme.global;
+    const scale = bar.wlr_output.scale;
+    const chip_y: f32 = @floatFromInt(@divTrunc(bar.box.height - Taskbar.chipSize(), 2));
+    const bar_box: ButtonRect = .{ .x = 0, .y = 0, .w = @floatFromInt(bar.box.width), .h = @floatFromInt(bar.box.height) };
+    var changed = false;
+    for (bar.chips.items) |*chip| {
+        const sample: chip_button.Proximity = if (bar.pointer) |p| chip_button.sampleProximity(.{
+            .x = chip.renderX(now_ms),
+            .y = chip_y,
+            .w = chip.width,
+            .h = @floatFromInt(Taskbar.chipSize()),
+        }, bar_box, p[0], p[1], scale, t) else .none;
+        if (std.meta.eql(sample, chip.proximity)) continue;
+        chip.proximity = sample;
+        chip.dirty = true;
+        changed = true;
+    }
+    return changed;
 }
 
 pub fn pointerLeave(bar: *Taskbar) void {
