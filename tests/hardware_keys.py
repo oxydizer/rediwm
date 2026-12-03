@@ -11,7 +11,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from PIL import Image, ImageChops
-from ipc_client import IPCClient, spawn_compositor, stop_process
+from ipc_client import IPCClient, IPCError, spawn_compositor, stop_process
 
 
 def wait(check, message, timeout=5):
@@ -86,7 +86,10 @@ print('fixture,backlight,700,70%,1000')
             helper.chmod(0o755)
             env = {key: audio_env[key] for key in ('PIPEWIRE_RUNTIME_DIR', 'PULSE_SERVER', 'DBUS_SESSION_BUS_ADDRESS')}
             env.update(PATH=str(bin_dir) + os.pathsep + os.environ['PATH'], OSD_TEST_DIR=str(tmp))
-            config = '[keybinds]\n"F12" = "quit"\n"super+space" = "toggle_start_menu"\n'
+            # The OSD is judged by counting red pixels: the default wallpaper has its own.
+            Image.new('RGB', (8, 8)).save(tmp / 'black.png')
+            config = (f'[compositor]\nwallpaper = "{tmp / "black.png"}"\n'
+                      '[keybinds]\n"F12" = "quit"\n"super+space" = "toggle_start_menu"\n')
             process, log = spawn_compositor(tmp, scale=scale, outputs='2' if scale == '1.5' else '1', config_content=config, env_extra=env)
             try:
                 with IPCClient(tmp) as client:
@@ -110,7 +113,12 @@ print('fixture,backlight,700,70%,1000')
                     def red_count(image):
                         pixels = lower(image).tobytes()
                         return sum(r > 170 and r > g * 2 and r > b * 2 for r, g, b in zip(pixels[0::3], pixels[1::3], pixels[2::3]))
-                    wait(lambda: abs(audio()['master_volume'] - .5) < .002, 'audio initialized')
+                    def audio_ready():
+                        try:
+                            return abs(audio()['master_volume'] - .5) < .002
+                        except IPCError:
+                            return False  # The audio service starts after the first frame.
+                    wait(audio_ready, 'audio initialized')
                     baseline = capture('baseline')
                     client.key_press('XF86AudioRaiseVolume')
                     wait(lambda: abs(audio()['master_volume'] - .55) < .002, 'volume up')
