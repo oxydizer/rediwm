@@ -10,11 +10,26 @@ const sn = @import("node.zig");
 const Box = @import("wlroots").Box;
 const i18n = @import("i18n");
 const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
+const SceneData = @import("scene_data.zig").SceneData;
 const Self = @This();
+
+pub const Target = struct {
+    output: *Output,
+    part: enum { first, second, row_divider, column_divider },
+
+    pub fn resizeCursor(target: Target) ?[*:0]const u8 {
+        return switch (target.part) {
+            .row_divider => "row-resize",
+            .column_divider => "col-resize",
+            .first, .second => null,
+        };
+    }
+};
 
 const labels = [_]i18n.Message{ i18n.msg("Classic"), i18n.msg("Canvas"), i18n.msg("Tiling"), i18n.msg("Scrolling"), i18n.msg("Master–stack") };
 const Header = struct {
     node: ?*sn.Buffer = null,
+    data: SceneData = undefined,
     key: ?Key = null,
     mode: W = .{ .kind = .container },
     zoom: W = .{ .kind = .container },
@@ -27,15 +42,15 @@ const Key = struct {
     active: bool,
     id: u8,
 };
+tree: ?*sn.Tree = null,
+divider_data: SceneData = undefined,
 headers: [2]Header = .{ .{}, .{} },
 divider: ?*sn.Rect = null,
 hit_strip: ?*sn.Rect = null,
 grab: ?struct { id: u8, initial: u8 } = null,
 
 pub fn deinit(self: *Self) void {
-    for (&self.headers) |*h| if (h.node) |n| n.node.destroy();
-    if (self.divider) |r| r.node.destroy();
-    if (self.hit_strip) |r| r.node.destroy();
+    if (self.tree) |tree| tree.node.destroy();
     self.* = .{};
 }
 
@@ -44,9 +59,21 @@ pub fn sync(self: *Self, out: *Output) void {
     const id = out.workspace_id;
     if (id == 0 or !ws.active or ws.slots[id - 1].zones == null or out.server.world.panorama.output == out or out.server.world.overview.active()) {
         if (out.server.input.zone_divider == out) out.server.input.zone_divider = null;
-        if (self.headers[0].node != null or self.headers[1].node != null or self.divider != null) self.deinit();
+        if (self.tree != null) self.deinit();
         return;
     }
+    // The desktop tiles own input even over transparent pixels. Keep both
+    // paint and picking above them and below the window frames.
+    const tree = self.tree orelse blk: {
+        const tree = out.server.world.tree.createSceneTree() catch return;
+        if (!@import("projection.zig").setTreeOutput(&tree.node, out)) {
+            tree.node.destroy();
+            return;
+        }
+        tree.node.placeAbove(&out.server.world_desktop_tree.node);
+        self.tree = tree;
+        break :blk tree;
+    };
     const pair = ws.slots[id - 1].zones.?;
     const area = out.usableBox();
     const palette = ui.theme.shellPalette();
@@ -62,8 +89,13 @@ pub fn sync(self: *Self, out: *Output) void {
         }
         const key: Key = .{ .box = v.header, .scale = out.wlr_output.scale, .mode = z.mode, .percent = z.zoom, .active = pair.first_active == first, .id = slot };
         if (h.key) |old| if (std.meta.eql(old, key)) continue;
-        const node = h.node orelse out.server.desktop_tree.createSceneBuffer(null) catch continue;
-        h.node = node;
+        const node = h.node orelse blk: {
+            const node = tree.createSceneBuffer(null) catch continue;
+            h.data = .{ .role = .{ .zone_control = .{ .output = out, .part = if (first) .first else .second } } };
+            h.data.attach(&node.node);
+            h.node = node;
+            break :blk node;
+        };
         const buf = PanelBuffer.create(v.header.width, v.header.height, key.scale) catch continue;
         defer buf.base.drop();
         const w: f32 = @floatFromInt(v.header.width);
@@ -89,14 +121,17 @@ pub fn sync(self: *Self, out: *Output) void {
     }
     const geometry = splitter(out, pair);
     const rows = pair.orientation == .rows;
-    const strip = self.hit_strip orelse @import("color.zig").createRect(out.server.desktop_tree, 1, 1, .transparent) catch return;
+    self.divider_data = .{ .role = .{ .zone_control = .{ .output = out, .part = if (rows) .row_divider else .column_divider } } };
+    const strip = self.hit_strip orelse @import("color.zig").createRect(tree, 1, 1, .transparent) catch return;
     self.hit_strip = strip;
+    self.divider_data.attach(&strip.node);
     strip.node.setPosition(@as(i32, @intFromFloat(geometry.x)) - @as(i32, if (rows) 0 else 4), @as(i32, @intFromFloat(geometry.y)) - @as(i32, if (rows) 4 else 0));
     strip.setSize(if (rows) area.width else 8, if (rows) 8 else area.height);
     const line = geometry.line(self.grab != null);
     const color = @import("color.zig").Straight.fromRgba(ui.widgets.splitter.color(self.grab != null)).premultiply();
-    const divider = self.divider orelse @import("color.zig").createRect(out.server.desktop_tree, 1, 1, color) catch return;
+    const divider = self.divider orelse @import("color.zig").createRect(tree, 1, 1, color) catch return;
     self.divider = divider;
+    self.divider_data.attach(&divider.node);
     @import("color.zig").setRect(divider, color);
     divider.setSize(@intFromFloat(line.w), @intFromFloat(line.h));
     divider.node.setPosition(@intFromFloat(line.x), @intFromFloat(line.y));
@@ -130,41 +165,33 @@ fn splitter(out: *Output, pair: format.Zones) ui.widgets.splitter.Geometry {
     return .{ .axis = if (pair.orientation == .rows) .horizontal else .vertical, .x = zones.f(if (pair.orientation == .columns) b.x - 4 else b.x), .y = zones.f(if (pair.orientation == .rows) b.y - 4 else b.y), .w = zones.f(a.width), .h = zones.f(a.height) };
 }
 
-/// Check the topmost projected node before dispatch so popups and fullscreen
-/// windows retain their normal priority.
-pub fn press(out: *Output, x: f64, y: f64) bool {
+pub fn press(target: Target, x: f64, y: f64) void {
+    const out = target.output;
     const self = &out.zone_headers;
     const ws = &out.server.world.workspaces;
     const id = out.workspace_id;
-    if (id == 0 or !ws.active) return false;
-    const pair = ws.slots[id - 1].zones orelse return false;
-    const hit = out.server.world.projection.nodeAt(x, y) orelse return false;
-    const on_divider = (if (self.divider) |r| hit.own == &r.node else false) or (if (self.hit_strip) |r| hit.own == &r.node else false);
-    for (&self.headers) |*h| {
-        const key = h.key orelse continue;
-        const on_header = if (h.node) |node| hit.own == &node.node else false;
-        if (!on_header and !on_divider) continue;
-        if (splitter(out, pair).contains(x, y)) {
-            self.grab = .{ .id = id, .initial = pair.first_percent };
-            out.server.input.zone_divider = out;
-            out.wlr_output.scheduleFrame();
-            return true;
-        }
-        if (!on_header) continue;
-        zones.activate(ws, key.id);
-        @import("workspaces.zig").focusFallback(out.server, key.id);
-        const lx: f32 = @floatCast(x - zones.f(key.box.x));
-        const ly: f32 = @floatCast(y - zones.f(key.box.y));
-        if (ui.input.hitTest(&h.zoom, lx, ly) != null) {
-            ui.widgets.stepper.clickAt(&h.zoom, lx);
-        } else if (ui.input.hitTest(&h.mode, lx, ly) != null) {
-            if (h.mode.kind == .segmented) ui.widgets.segmented.selectAt(&h.mode, lx) else ui.widgets.button.press(&h.mode);
-        }
+    if (id == 0 or !ws.active) return;
+    const pair = ws.slots[id - 1].zones orelse return;
+    if (target.resizeCursor()) |cursor| {
+        self.grab = .{ .id = id, .initial = pair.first_percent };
+        out.server.input.zone_divider = out;
+        out.server.input.setNamedCursor(cursor);
         out.wlr_output.scheduleFrame();
-        if (out.server.layout_autosave) |save| save.changed();
-        return true;
+        return;
     }
-    return false;
+    const h = &self.headers[if (target.part == .first) @as(usize, 0) else 1];
+    const key = h.key orelse return;
+    zones.activate(ws, key.id);
+    @import("workspaces.zig").focusFallback(out.server, key.id);
+    const lx: f32 = @floatCast(x - zones.f(key.box.x));
+    const ly: f32 = @floatCast(y - zones.f(key.box.y));
+    if (ui.input.hitTest(&h.zoom, lx, ly) != null) {
+        ui.widgets.stepper.clickAt(&h.zoom, lx);
+    } else if (ui.input.hitTest(&h.mode, lx, ly) != null) {
+        if (h.mode.kind == .segmented) ui.widgets.segmented.selectAt(&h.mode, lx) else ui.widgets.button.press(&h.mode);
+    }
+    out.wlr_output.scheduleFrame();
+    if (out.server.layout_autosave) |save| save.changed();
 }
 
 pub fn drag(server: *@import("Server.zig"), release: bool, cancel: bool) bool {

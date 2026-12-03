@@ -291,9 +291,8 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         }
     }
 
-    // Escape drops a pinned dock icon being dragged, whichever shell panel has the
-    // keyboard; its release is ours too.
-    if (state == .pressed and keyboard.server.input.dock_drag.reordering()) {
+    // The pointer grab owns Escape even when a shell panel has keyboard focus.
+    if (state == .pressed and (keyboard.server.input.dock_drag.reordering() or keyboard.server.input.zone_divider != null)) {
         for (xkb_state.keyGetSyms(keycode)) |sym| {
             if (sym != xkb.Keysym.Escape) continue;
             _ = keyboard.server.input.cancelDrag();

@@ -67,9 +67,16 @@ pub fn processButton(
         input.overview_buttons &= ~map_bit;
         return;
     }
+    if (state == .released and button == btn_left and input.zone_button_held) {
+        input.zone_button_held = false;
+        input.active_buttons -|= 1;
+        _ = @import("../zone_headers.zig").drag(input.server, true, input.server.locker != null or input.server.polkit_dialog != null);
+        input.refreshPointer();
+        input.pointer_constraints.sync();
+        return;
+    }
     if (state == .released and input.panorama_buttons & map_bit != 0) {
         input.panorama_buttons &= ~map_bit;
-        if (button == btn_left and input.zone_divider != null) _ = @import("../zone_headers.zig").drag(input.server, true, input.server.locker != null or input.server.polkit_dialog != null);
         if (input.panorama_buttons == 0) input.refreshPointer();
         return;
     }
@@ -166,20 +173,6 @@ pub fn processButton(
             input.server.switcher.press(input.server, input.cursor.x, input.cursor.y, button);
         }
         return;
-    }
-    if (state == .pressed and button == btn_left and input.active_buttons == 0 and input.cursor_mode == .passthrough and input.seat.drag == null) {
-        if (@import("../Output.zig").atLayout(input.server, input.cursor.x, input.cursor.y)) |out| {
-            input.server.world.syncPresentationForInput();
-            if (@import("../zone_headers.zig").press(out, input.cursor.x, input.cursor.y)) {
-                input.panorama_buttons |= map_bit;
-                input.seat.pointerClearFocus();
-                input.pointer_constraints.sync();
-                return;
-            }
-            if (@import("../hybrid_zones.zig").at(out, input.cursor.x, input.cursor.y)) |slot| {
-                @import("../hybrid_zones.zig").activate(&input.server.world.workspaces, slot);
-            }
-        }
     }
     if (input.server.world.mini_map.dragging or
         (input.cursor_mode == .passthrough and input.active_buttons == 0 and input.seat.drag == null and
@@ -476,7 +469,26 @@ pub fn processClientButton(
     }
 
     const hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
+    // A click on empty space chooses the zone for the next window. A click
+    // on a window goes through the normal focus and transient-owner rules.
+    const zone_press = button == btn_left and input.active_buttons == 1 and input.cursor_mode == .passthrough and input.seat.drag == null;
+    if (zone_press and (hit == .desktop or hit == .none)) {
+        if (Output.atLayout(input.server, input.cursor.x, input.cursor.y)) |out| {
+            if (@import("../hybrid_zones.zig").at(out, input.cursor.x, input.cursor.y)) |slot| {
+                @import("../hybrid_zones.zig").activate(&input.server.world.workspaces, slot);
+            }
+        }
+    }
     switch (hit) {
+        .zone_control => |target| {
+            if (zone_press) {
+                input.zone_button_held = true;
+                @import("../zone_headers.zig").press(target, input.cursor.x, input.cursor.y);
+                input.seat.pointerClearFocus();
+                input.pointer_constraints.sync();
+            }
+            return;
+        },
         .mini_map => return,
         .toast => |res| {
             res.toast.pointerButtonDown(res.sx, res.sy);

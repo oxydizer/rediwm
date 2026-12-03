@@ -5,6 +5,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from PIL import Image
+
 from desktop_zoom import build_client, wait_for
 from panorama import drag, screenshot
 from scrolling import BASE, MOTION_OFF, Session
@@ -15,11 +17,20 @@ BINARY = os.environ.get("REDIWM_TEST_BINARY")
 
 def run(tmp):
     build_client(tmp)
-    config = BASE.format(mode="tiling") + MOTION_OFF
+    config = BASE.format(mode="tiling") + MOTION_OFF + "[desktop]\nenabled = true\n"
+    # A desktop wallpaper gives every desktop tile pixels and a pointer target.
+    # The zone controls must win the pick across the whole header and divider.
+    wallpaper = tmp / "desktop.png"
+    Image.new("RGB", (8, 8), "#38475b").save(wallpaper)
+    settings = tmp / "XDG_CONFIG_HOME"
+    settings.mkdir()
+    (settings / "rediwm-desktop").write_text(f'wallpaper = "{wallpaper}"\n')
+    desktop_env = {"REDIWM_DESKTOP_DIR": str(tmp / "Desktop"), "REDIWM_DESKTOP_BUILTINS": "1"}
     state = tmp / "state"
-    s = Session(tmp, config, state=state, binary=BINARY)
+    s = Session(tmp, config, state=state, binary=BINARY, env_extra=desktop_env)
     try:
         ipc = s.ipc
+        wait_for(lambda: ipc.hit_test(200, 100)["target_type"] == "desktop", "desktop is receiving input")
         ipc.open_control_center()
         ipc.wait_for_panel_settled("control_center")
         ui = UIDriver(ipc)
@@ -38,7 +49,9 @@ def run(tmp):
         seam = top + h * 30 // 100
         ipc.wait_for_frame()
         assert ipc.hit_test(w // 2, seam + 75).get("window_id") == lower
+        assert ipc.hit_test(w - 15, top + 16)["target_type"] == "zone_header"
         ipc.click_at(w // 2, top + 15)
+        assert s.workspace(1)["zones"]["first_active"], ipc.hit_test(w // 2, top + 15)
         upper = s.launch("zone-music", REDIWM_TEST_POPUP_AT="50,2000", REDIWM_TEST_POPUP_SLIDE="1")
         s.settled(upper)
         assert s.window(upper)["workspace_id"] == 1 and s.window(upper)["zone"] == "first"
@@ -53,6 +66,15 @@ def run(tmp):
         ipc.wait_for("menu_closed", timeout_ms=5000)
         assert ipc.hit_test(w // 2, seam + 75).get("window_id") == lower
         box = s.frame(upper)
+        # Drag the right window edge in the zoomed strip. A 28-pixel drag at
+        # 70% grows the logical frame by 40, independently of the zone divider.
+        edge_x = round((box[0] + box[2]) * .70)
+        edge_y = top + 32 + round((box[1] - top + box[3] // 2) * .70)
+        assert ipc.hit_test(edge_x, edge_y)["target_type"] == "chrome"
+        drag(s, (edge_x, edge_y), (edge_x + 28, edge_y))
+        wait_for(lambda: abs(s.frame(upper)[2] - box[2] - 40) <= 1, "drag scaled window edge")
+        ipc.action("undo")
+        wait_for(lambda: s.frame(upper) == box, "restore strip width")
         ux = round((box[0] + 40) * .70)
         uy = top + 32 + round((box[1] - top + 12) * .70)
         assert ipc.hit_test(ux, uy).get("window_id") == upper, (box, ux, uy)
@@ -75,8 +97,14 @@ def run(tmp):
         s.settled(upper)
         assert s.frame(lower) == lower_box
         assert abs(s.frame(upper)[2] - box[2]) <= 2  # more columns fit as A zooms out
-        drag(s, (w // 2, seam), (w // 2, top + h * 42 // 100))
+        # Grab the wider hit strip just off its painted line.
+        ipc.move_cursor(w // 2, seam + 3)
+        assert ipc.hit_test(w // 2, seam + 3)["target_type"] == "zone_divider"
+        assert ipc.get_input_state()["cursor_name"] == "row-resize"
+        ipc.pointer_button(272, True)
+        ipc.move_cursor(w // 2, top + h * 42 // 100)
         wait_for(lambda: s.workspace(1)["zones"]["first_percent"] == 42, "divider")
+        ipc.pointer_button(272, False)
         seam = top + h * 42 // 100
         ipc.click_at(315, seam + 17)
         wait_for(lambda: s.workspace(1)["zones"]["second"]["mode"] == "scrolling", "header mode")
@@ -91,6 +119,8 @@ def run(tmp):
         ipc.fullscreen(upper)
         s.settled(upper)
         wait_for(lambda: ipc.hit_test(w // 2, seam + 90).get("window_id") == upper, "output fullscreen")
+        assert ipc.hit_test(w - 15, top + 16).get("window_id") == upper
+        assert ipc.hit_test(w // 2, seam).get("window_id") == upper
         ipc.restore(upper)
         s.settled(upper)
         # Wait for the client to acknowledge leaving fullscreen and for the
@@ -140,7 +170,7 @@ def run(tmp):
         raise
     finally:
         s.stop()
-    s = Session(tmp, config, state=state, binary=BINARY)
+    s = Session(tmp, config, state=state, binary=BINARY, env_extra=desktop_env)
     try:
         pair = wait_for(lambda: s.workspace(1).get("zones"), "restore arrangement")
         assert pair["first_percent"] == 42 and pair["first"]["zoom"] == 75 and pair["second"]["mode"] == "master_stack"
@@ -157,6 +187,15 @@ def run(tmp):
         ui.scroll_into_view("zone_arrangement")
         ui.click("zone_arrangement", fraction=.85)
         wait_for(lambda: (s.workspace(2).get("zones") or {}).get("orientation") == "columns", "side-by-side")
+        divider_x = w * 30 // 100
+        s.ipc.move_cursor(divider_x - 2, h // 2)
+        assert s.ipc.get_input_state()["cursor_name"] == "col-resize"
+        s.ipc.pointer_button(272, True)
+        s.ipc.move_cursor(w // 2, h // 2)
+        wait_for(lambda: s.workspace(2)["zones"]["first_percent"] == 50, "column divider")
+        s.ipc.key_press("Escape")
+        s.ipc.pointer_button(272, False)
+        assert s.workspace(2)["zones"]["first_percent"] == 30
         s.ipc.wait_for_panel_settled("control_center")
         ui.scroll_into_view("zone_arrangement")
         ui.click("zone_arrangement", fraction=.1)

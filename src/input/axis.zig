@@ -227,7 +227,7 @@ pub fn processAxis(
             if (orientation == .vertical_scroll) hit.popup.scrollWheel(ui_scroll.axisDeltaPx(delta, delta_discrete));
             return;
         },
-        .mini_map => return,
+        .mini_map, .zone_control => return,
         .control_center => |hit| {
             if (orientation == .vertical_scroll) {
                 control_center.scrollWheel(hit.cc, hit.sx, hit.sy, ui_scroll.axisDeltaPx(delta, delta_discrete), notch);

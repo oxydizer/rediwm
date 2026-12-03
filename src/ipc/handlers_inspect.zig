@@ -59,6 +59,10 @@ pub fn handleInspectRequest(
             };
 
             switch (hit) {
+                .zone_control => |control| {
+                    result.target_type = if (control.resizeCursor() != null) "zone_divider" else "zone_header";
+                    result.widget = @tagName(control.part);
+                },
                 .mini_map => |map| {
                     result.target_type = "mini_map";
                     result.local_x = lx - @as(f64, @floatFromInt(map.box.x));

@@ -259,6 +259,8 @@ pan_session: ?PanSession = null,
 gesture: enum { none, client_pinch, client_swipe, compositor_pinch, compositor_swipe, strip_swipe } = .none,
 /// The scrolling workspace a three-finger swipe moves (`strip_swipe`).
 swipe_strip: u8 = 0,
+/// A header or divider consumed the left press and owns its release.
+zone_button_held: bool = false,
 zone_divider: ?*@import("Output.zig") = null,
 zone_gesture: ?@import("zone_gesture.zig") = null,
 /// The scrolling workspace two fingers scroll over empty strip, or 0.

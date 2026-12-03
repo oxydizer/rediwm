@@ -603,11 +603,12 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             res.desktop.pointerMotion(res.x, res.y);
             if (input.seat.drag != null) res.desktop.dragHover();
         },
-        .none => {
+        .zone_control, .none => {
             input.hovered_resize_edges = null;
             input.clearTaskbarHover();
             input.setHover(null, null);
-            input.setDefaultCursor();
+            const cursor = if (hit == .zone_control) hit.zone_control.resizeCursor() else null;
+            if (cursor) |name| input.setNamedCursor(name) else input.setDefaultCursor();
             input.seat.pointerClearFocus();
         },
     }
