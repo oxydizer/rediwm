@@ -141,7 +141,29 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         }
     }
 
+    const drag_index = if (self.dragging) self.pressed else null;
+    var drag_count: usize = 0;
+    var stack: [3]usize = undefined;
+    var stack_len: usize = 0;
+    if (drag_index) |index| {
+        const source = self.icons.items[index];
+        if (source.selected and source.item.builtin == .none and source.removed == null) {
+            stack[0] = index;
+            stack_len = 1;
+            drag_count = 1;
+            for (self.icons.items, 0..) |ic, i| {
+                if (i == index or !ic.selected or ic.removed != null or ic.item.builtin != .none) continue;
+                drag_count += 1;
+                if (stack_len < stack.len) {
+                    stack[stack_len] = i;
+                    stack_len += 1;
+                }
+            }
+        }
+    }
+
     for (self.icons.items, 0..) |*ic, i| {
+        if (drag_count > 1 and drag_index == i) continue;
         const r = self.iconRect(i);
         if (!damage.intersects(r)) continue;
         const alpha = if (ic.removed) |t| 1 - std.math.clamp(@as(f64, @floatFromInt(now - t)) / 150, 0, 1) else std.math.clamp(@as(f64, @floatFromInt(now - ic.born)) / 200, 0, 1);
@@ -166,6 +188,47 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         shell_cairo.setSource(cr, appearance_theme.global.desktopDropBorder());
         c.cairo_set_line_width(cr, 1);
         c.cairo_stroke(cr);
+    }
+    if (drag_count > 1) {
+        const r = self.iconRect(drag_index.?);
+        if (damage.intersects(r)) {
+            const ox = r.x + @divTrunc(r.w - grid.width, 2);
+            c.cairo_save(cr);
+            c.cairo_rectangle(cr, @floatFromInt(r.x), @floatFromInt(r.y), @floatFromInt(r.w), @floatFromInt(r.h));
+            c.cairo_clip(cr);
+            // Draw the back cards first, leaving the grabbed icon on top.
+            var n = stack_len;
+            while (n > 0) {
+                n -= 1;
+                const offset: i32 = @as(i32, @intCast(n)) * 8;
+                var card = r;
+                card.x += offset;
+                card.y -= offset;
+                const ic = &self.icons.items[stack[n]];
+                const group = iconPattern(cr, ic, .{
+                    .context = context,
+                    .rect = card,
+                    .hover = 0,
+                    .selection = 0,
+                    .pulse = 1,
+                    .renaming = true,
+                }, ic.item.name, false);
+                c.cairo_save(cr);
+                c.cairo_rectangle(cr, @floatFromInt(ox + 20 + offset), @floatFromInt(card.y + 8), 56, 56);
+                c.cairo_clip(cr);
+                c.cairo_set_source(cr, group);
+                c.cairo_paint_with_alpha(cr, 0.9);
+                c.cairo_restore(cr);
+                c.cairo_pattern_destroy(group);
+            }
+            var buf: [48]u8 = undefined;
+            const name = std.fmt.bufPrint(&buf, "{d} items", .{drag_count}) catch "";
+            rounded(cr, ox + 4, r.y + 71, 88, 28, 3);
+            shell_cairo.setSource(cr, appearance_theme.global.desktopSelectionColor());
+            c.cairo_fill(cr);
+            label(cr, name, ox + 4, r.y + 71, 88, 28, true);
+            c.cairo_restore(cr);
+        }
     }
     if (self.rubber) {
         if (self.band) |band| {
