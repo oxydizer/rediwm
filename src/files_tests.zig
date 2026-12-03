@@ -13,6 +13,7 @@ const io_window_link = @import("files/io_window_link.zig");
 const io_manager_summary_tests = @import("files/io_manager_summary_tests.zig");
 const io_staging_cleanup_tests = @import("files/io_staging_cleanup_tests.zig");
 const io_coordinator_tests = @import("files/io_coordinator_tests.zig");
+const io_coordinator_policy_tests = @import("files/io_coordinator_policy_tests.zig");
 const io_coordinator_transfer_tests = @import("files/io_coordinator_transfer_tests.zig");
 const io_coordinator_shutdown_tests = @import("files/io_coordinator_shutdown_tests.zig");
 const io_deletion_tests = @import("files/io_deletion_tests.zig");
@@ -54,6 +55,7 @@ test {
     _ = io_manager_summary_tests;
     _ = io_staging_cleanup_tests;
     _ = io_coordinator_tests;
+    _ = io_coordinator_policy_tests;
     _ = io_coordinator_transfer_tests;
     _ = io_coordinator_shutdown_tests;
     _ = io_deletion_tests;

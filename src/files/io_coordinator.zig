@@ -10,6 +10,7 @@ const io_service_tasks = @import("io_service_tasks.zig");
 const resources = @import("io_coordinator_resources.zig");
 const lifecycle = @import("io_coordinator_lifecycle.zig");
 const deletions = @import("io_coordinator_deletions.zig");
+const policy = @import("io_coordinator_policy.zig");
 const job_views = @import("io_coordinator_views.zig");
 const coordinator_requests = @import("io_coordinator_requests.zig");
 const notify = @import("io_coordinator_notify.zig");
@@ -64,6 +65,8 @@ pub const Published = struct {
     held: bool = false,
     /// Marked stalled in the Manager: a task of it is stuck.
     stalled: bool = false,
+    /// How the job's conflicts are answered (`io_coordinator_policy.zig`).
+    conflict_policy: io_service.ConflictPolicy = .ask,
 
     pub fn setPaths(self: *Published, allocator: std.mem.Allocator, source: ?[]const u8, destination: ?[]const u8) void {
         if (source) |path| self.source_path = allocator.dupe(u8, path) catch null;
@@ -137,6 +140,9 @@ pub const Coordinator = struct {
     thread: ?std.Thread = null,
     published: std.AutoHashMapUnmanaged(JobId, Published) = .empty,
     next_failed_submit_id: JobId = failed_submit_id_base,
+    /// The conflict a policy Rename asked a worker a free name for, while
+    /// the answer is out (`io_coordinator_policy.zig`).
+    policy_rename_pending: ?u64 = null,
     /// Blocking filesystem work handed off by this thread (threading §8).
     tasks: *io_service_tasks.Pool = undefined,
     task_context: io_service_tasks.Context = undefined,
@@ -282,6 +288,9 @@ pub const Coordinator = struct {
                 if (!self.draining) self.beginDraining();
                 if (self.abort_requested.load(.acquire) and !self.aborting) self.abortAll();
             }
+            // Conflicts a policy answers go first: they are never anyone's
+            // to cancel for want of a window.
+            const more_answers = self.answerPolicyConflicts();
             if (!self.service.anyWindowOpen() or self.draining) self.cancelUnanswerableConflicts();
 
             const now = monotonicMs();
@@ -301,7 +310,7 @@ pub const Coordinator = struct {
             if (self.draining and self.isIdle()) break;
             // While draining, re-check progress at least every 50 ms: the
             // phase is short, and some transitions raise no wake of their own.
-            if (more_commands) continue;
+            if (more_commands or more_answers) continue;
             self.waitForWork(if (self.draining) earliest(deadline, monotonicMs() + 50) else deadline);
         }
     }
@@ -482,7 +491,7 @@ pub const Coordinator = struct {
             std.debug.assert(manager.discardPlanningJob(job_id));
             return;
         };
-        self.published.putAssumeCapacity(job_id, .{ .record = record });
+        self.published.putAssumeCapacity(job_id, .{ .record = record, .conflict_policy = request.conflict_policy });
         self.published.getPtr(job_id).?.setPaths(self.allocator, if (request.sources.len > 0) request.sources[0].path else null, request.destination_path);
         self.preparing.putAssumeCapacity(job_id, .{ .mode = request.mode });
 
@@ -529,6 +538,10 @@ pub const Coordinator = struct {
         self.service.updateJobRecord(record) catch {};
         self.service.retireJobRecord(job_id) catch {};
     }
+
+    const coordinator_policy = @import("io_coordinator_policy.zig");
+    pub const answerPolicyConflicts = coordinator_policy.answerPolicyConflicts;
+    pub const finishPolicyRename = coordinator_policy.finishPolicyRename;
 
     const coordinator_tasks = @import("io_coordinator_tasks.zig");
     pub const submitTask = coordinator_tasks.submitTask;
@@ -678,8 +691,9 @@ pub const Coordinator = struct {
                 }
             }
             next.borrow_count = @intCast(@min(self.runtime.resource_ledger.jobBorrowCount(summary.id), 255));
+            // A conflict its policy answers is never offered to a window.
             next.pending_conflict = if (head) |conflict|
-                (if (conflict.job_id == summary.id) conflict.id else 0)
+                (if (conflict.job_id == summary.id and !policy.hidesConflict(self, summary.id)) conflict.id else 0)
             else
                 0;
             next.conflict_orphaned = next.pending_conflict != 0 and

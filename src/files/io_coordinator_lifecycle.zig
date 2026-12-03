@@ -9,6 +9,7 @@ const io_runtime = @import("io_runtime.zig");
 const io_service = @import("io_service.zig");
 const io_service_tasks = @import("io_service_tasks.zig");
 const Coordinator = io_coordinator.Coordinator;
+const policy = @import("io_coordinator_policy.zig");
 const JobId = io_manager.JobId;
 
 /// A second quit request, or an explicit abort: cancels every job,
@@ -125,6 +126,8 @@ pub fn cancelUnanswerableConflicts(self: *Coordinator) void {
     var last: ?io_manager.ConflictId = null;
     while (manager.nextConflict()) |conflict| {
         if (last == conflict.id) break; // could not be cancelled; retry next pass
+        // Its policy answers it (a free name is on its way): not unanswerable.
+        if (policy.hidesConflict(self, conflict.job_id)) break;
         last = conflict.id;
         manager.cancelConflict(conflict.id) catch |err| {
             std.log.err("Files could not cancel unanswered conflict {d}: {s}", .{ conflict.id, @errorName(err) });
