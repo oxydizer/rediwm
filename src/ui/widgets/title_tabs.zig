@@ -243,8 +243,13 @@ pub const Drag = struct {
     /// Tells the drag where the pointer is vertically (0 is the top of the
     /// titlebar, `band` its height); true when it went out or came back.
     pub fn pointerY(d: *Drag, y: f32, band: f32) bool {
+        return d.pointerBounds(y, band, false);
+    }
+
+    /// Native titlebars also detach when the pointer leaves the frame sideways.
+    pub fn pointerBounds(d: *Drag, y: f32, band: f32, outside_x: bool) bool {
         if (!d.dragging()) return false;
-        const now = y < -band * 0.5 or y > band * 1.5;
+        const now = outside_x or y < -band * 0.5 or y > band * 1.5;
         if (now == d.out) return false;
         d.out = now;
         return true;
