@@ -488,3 +488,12 @@ test "decoration geometry and resize easing are validated theme data" {
     try std.testing.expectEqual(@as(f32, 3), restored.scrollbar_track_stripe_width);
     try std.testing.expectEqual(@as(f32, 0.5), restored.scrollbar_track_stripe_slope);
 }
+
+test "desktop drop and proximity outlines follow the shell accent" {
+    var t: Theme = .{};
+    t.shell_accent = .{ 0, 1, 0, 1 };
+    try std.testing.expectEqual([4]f32{ 0, 1, 0, 0.8 }, t.desktopDropBorder());
+    try std.testing.expectEqual([4]f32{ 0, 1, 0, t.border_glow[3] }, t.desktopGlowPalette().border_glow);
+    t.desktop_drop_border = .{ 0, 0, 1, 1 };
+    try std.testing.expectEqual(t.desktop_drop_border.?, t.desktopDropBorder());
+}
