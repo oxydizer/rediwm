@@ -227,7 +227,12 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
                     // A Trash drop is an operation, not a grid placement. In
                     // particular, never swap the real file with the virtual
                     // Trash icon's cell.
-                    self.worker.enqueue(.{ .kind = .trash, .path = source.path });
+                    for (self.icons.items, 0..) |ic, i| {
+                        if (ic.removed != null or ic.item.builtin != .none) continue;
+                        if (i == index or (self.icons.items[index].selected and ic.selected)) {
+                            self.worker.enqueue(.{ .kind = .trash, .path = ic.item.path });
+                        }
+                    }
                 } else {
                     const cell = self.geometry.snap(self.x, self.y);
                     const old = self.icons.items[index].cell;
@@ -239,6 +244,11 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
                 }
             }
             self.last_icon = null;
+        } else if (!self.ctrl) {
+            if (self.pressed) |index| {
+                self.deselect();
+                self.icons.items[index].selected = true;
+            }
         }
         self.pressed = null;
         self.dragging = false;
@@ -297,9 +307,11 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     self.pressed = hit_icon;
     if (hit_icon) |i| {
         const was_selected = self.icons.items[i].selected;
-        if (!self.ctrl) self.deselect();
+        if (!self.ctrl and !was_selected) self.deselect();
         self.icons.items[i].selected = if (self.ctrl) !was_selected else true;
         if (!self.ctrl and self.last_icon == i and self.down_at - self.last_click <= 400) {
+            self.deselect();
+            self.icons.items[i].selected = true;
             self.openSelected();
             self.last_icon = null;
             self.pressed = null;
