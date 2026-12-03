@@ -163,6 +163,9 @@ server plays. A nested or headless RediWM shares its host's sound server, so it
 adds none and shows the sliders as Unavailable (`REDIWM_BASS_FILTER=1` forces
 the filter).
 
+Restarting or quitting RediWM moves playing audio off the filter before removing
+it, so media keeps playing. After a crash WirePlumber may still pause it.
+
 ## Startup
 
 The desktop renders before autostart runs, and audio and session environment
