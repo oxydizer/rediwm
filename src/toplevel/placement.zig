@@ -26,15 +26,16 @@ pub fn restoreGeometryNow(toplevel: *Toplevel, saved: RestoreGeometry) void {
     toplevel.finishSizeAnimation();
     var x = saved.x;
     var y = saved.y;
-    if (@import("../workspaces.zig").outputFor(toplevel)) |output| {
+    const zone = @import("../hybrid_zones.zig").settings(&toplevel.server.world.workspaces, toplevel.workspace_id);
+    if (zone == null or zone.?.mode != .canvas) if (@import("../workspaces.zig").outputFor(toplevel)) |output| {
         // A restore may have been captured before transfer or hot-unplug.
         // Keep its titlebar on the workspace's current output.
-        const usable = output.usableBox();
+        const usable = if (@import("../hybrid_zones.zig").forWindow(toplevel)) |v| v.logical else output.usableBox();
         const width = saved.width +| (2 * toplevel.borderWidth());
         const height = saved.height +| toplevel.titlebarHeight() +| toplevel.footerHeight();
         x = std.math.clamp(x, usable.x, usable.x + @max(0, usable.width - width));
         y = std.math.clamp(y, usable.y, usable.y + @max(0, usable.height - height));
-    }
+    };
     toplevel.setPosition(x, y);
     _ = toplevel.requestSize(saved.width, saved.height);
 }
@@ -166,7 +167,9 @@ pub fn pickInitialPlacement(
     w: i32,
     h: i32,
 ) RestoreGeometry {
-    const usable = output.usableBox();
+    const zones = @import("../hybrid_zones.zig");
+    const id = if (parent) |p| p.workspace_id else zones.active(&server.world.workspaces, output.workspace_id);
+    const usable = if (zones.view(output, id)) |v| v.logical else output.usableBox();
     var rx: i32 = undefined;
     var ry: i32 = undefined;
 
@@ -187,7 +190,7 @@ pub fn pickInitialPlacement(
             // Over the middle of the owner it holds, kept on the owner's screen.
             const pw: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(p.chrome_width)) * p.zoom()));
             const ph: i32 = @intFromFloat(@round(@as(f64, @floatFromInt(p.chrome_height)) * p.zoom()));
-            const screen = (p.currentOutput() orelse output).usableBox();
+            const screen = if (zones.forWindow(p)) |v| v.logical else (p.currentOutput() orelse output).usableBox();
             const lo = server.world.toWorld(@floatFromInt(screen.x), @floatFromInt(screen.y));
             const hi = server.world.toWorld(@floatFromInt(screen.x + screen.width), @floatFromInt(screen.y + screen.height));
             rx = clampSpan(p.x + @divTrunc(pw - w, 2), lo.x, hi.x, w);

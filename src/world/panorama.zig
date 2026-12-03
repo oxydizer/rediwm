@@ -448,12 +448,12 @@ fn neighbors(manager: *const workspaces, output: *Output) [3]u8 {
     const center = output.workspace_id;
     var local: [workspaces.count + 1]bool = @splat(false);
     var total: usize = 0;
-    for (manager.slots, 1..) |slot, i| {
+    for (manager.slots[0..workspaces.count], 1..) |slot, i| {
         if (slot.output != output) continue;
         local[i] = true;
         total += 1;
     }
-    for (manager.slots, 1..) |slot, i| {
+    for (manager.slots[0..workspaces.count], 1..) |slot, i| {
         if (total >= 3) break;
         if (slot.exists) continue;
         local[i] = true;
@@ -589,6 +589,12 @@ pub fn displayBounds(server: *const Server, pane: Pane, box: Bounds) Bounds {
 }
 
 pub fn layoutBoxFor(top: *const Top, box: wlr.Box) wlr.Box {
+    if (@import("../hybrid_zones.zig").forWindow(top)) |v| {
+        const a = v.display(f(box.x), f(box.y));
+        const b = v.display(f(box.x + box.width), f(box.y + box.height));
+        const round = @import("../hybrid_zones.zig").round;
+        return .{ .x = round(a.x), .y = round(a.y), .width = round(b.x) - round(a.x), .height = round(b.y) - round(a.y) };
+    }
     const b = displayBounds(top.server, membership(top), .{ .left = f(box.x), .top = f(box.y), .right = f(box.x) + f(box.width), .bottom = f(box.y) + f(box.height) });
     const x: i32 = @intFromFloat(@round(b.left));
     const y: i32 = @intFromFloat(@round(b.top));
@@ -630,11 +636,13 @@ fn paneBox(output: *Output, pane: Pane) wlr.Box {
 
 /// The box workspace `id` is laid out in on `output`.
 pub fn workspaceBox(output: *Output, id: u8) wlr.Box {
+    if (@import("../hybrid_zones.zig").view(output, id)) |v| return v.logical;
     return paneBox(output, paneOf(output, id));
 }
 
 /// The usable box `top` is maximized in on `output`.
 pub fn maximizeFor(top: *const Top, output: *Output) wlr.Box {
+    if (@import("../hybrid_zones.zig").view(output, top.workspace_id)) |v| return v.logical;
     if (top.server.world.panorama.output != output) return output.usableBox();
     const pane = membership(top);
     return zoomedInBox(paneBox(output, pane), zoomOn(output, pane));
@@ -679,6 +687,7 @@ fn refitCovers(server: *Server, output: *Output, previous: [3]u8, center: bool, 
 }
 
 pub fn worldFor(top: *const Top, x: f64, y: f64) Vec {
+    if (@import("../hybrid_zones.zig").forWindow(top)) |v| return v.source(x, y);
     const p = sourcePoint(top.server, membership(top), x, y);
     return top.server.world.toWorld(p.x, p.y);
 }
@@ -692,7 +701,7 @@ fn destination(top: *const Top) Pane {
 }
 
 pub fn dropPreview(top: *Top) bool {
-    return preview(top.server, destination(top));
+    return @import("../hybrid_zones.zig").preview(top) or preview(top.server, destination(top));
 }
 
 fn preview(server: *Server, pane: Pane) bool {
@@ -711,6 +720,7 @@ fn preview(server: *Server, pane: Pane) bool {
 }
 
 pub fn drop(top: *Top, offset: ?Vec) bool {
+    if (@import("../hybrid_zones.zig").drop(top, offset)) return true;
     const server = top.server;
     const pane = destination(top);
     if (pane == .none or server.locker != null or server.polkit_dialog != null) return false;

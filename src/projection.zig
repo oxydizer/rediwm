@@ -141,6 +141,13 @@ extern fn rediwm_projection_set_tree_card(target: *node.Node, card: c_int) bool;
 /// show only on outputs whose cover flow has that card.
 pub const setTreeCard = rediwm_projection_set_tree_card;
 
+extern fn rediwm_projection_set_tree_viewport(target: *node.Node, viewport: ?*const @import("wlroots").Box, scale: f64, tx: f64, ty: f64) bool;
+pub fn setTreeViewport(target: *node.Node, view: ?@import("hybrid_zones.zig").View) bool {
+    const v = view orelse return rediwm_projection_set_tree_viewport(target, null, 1, 0, 0);
+    const origin = v.display(0, 0);
+    return rediwm_projection_set_tree_viewport(target, &v.content, v.scale, origin.x, origin.y);
+}
+
 extern fn rediwm_projection_set_tree_output(target: *node.Node, output: ?*@import("scene_outputs.zig").SceneOutput) bool;
 /// Confine this group's pixels, damage, input and surface feedback to its
 /// workspace output. Canvas groups have no restriction.

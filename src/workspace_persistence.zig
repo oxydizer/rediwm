@@ -92,6 +92,7 @@ pub fn save(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
         try workspaces.append(a, .{
             .id = @intCast(index + 1),
             .layout = slot.layout,
+            .zones = slot.zones,
             .nodes = flat.items,
             .output = output_name,
             .visible = if (slot.displaced) |home| home.shown else if (slot.output) |out| @import("workspaces.zig").nativeSelection(out) == index + 1 else false,
@@ -100,7 +101,9 @@ pub fn save(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
             .view = manager.tiler.strips[index].view,
         });
     };
-    const saved: format.Saved = .{ .mode = if (manager.last_tiled == .scrolling) .scrolling else .tiling, .windows = windows.items, .workspaces = workspaces.items, .camera = .{ .offset_x = manager.saved_camera.offset_x, .offset_y = manager.saved_camera.offset_y, .zoom_index = manager.saved_camera.zoom_index }, .bounds = .{ .max_x = manager.saved_bounds.max_x, .max_y = manager.saved_bounds.max_y, .origin_x = manager.saved_bounds.origin_x, .origin_y = manager.saved_bounds.origin_y, .width = manager.saved_bounds.width, .height = manager.saved_bounds.height } };
+    const saved: format.Saved = .{ .version = for (workspaces.items) |slot| {
+        if (slot.zones != null) break @as(u32, 4);
+    } else 3, .mode = if (manager.last_tiled == .scrolling) .scrolling else .tiling, .windows = windows.items, .workspaces = workspaces.items, .camera = .{ .offset_x = manager.saved_camera.offset_x, .offset_y = manager.saved_camera.offset_y, .zoom_index = manager.saved_camera.zoom_index }, .bounds = .{ .max_x = manager.saved_bounds.max_x, .max_y = manager.saved_bounds.max_y, .origin_x = manager.saved_bounds.origin_x, .origin_y = manager.saved_bounds.origin_y, .width = manager.saved_bounds.width, .height = manager.saved_bounds.height } };
     const bytes = try format.stringify(a, saved);
     const hash = std.hash.Wyhash.hash(0, bytes);
     if (last_hash) |last| if (last.* == hash) return;
@@ -121,7 +124,7 @@ pub const Restore = struct {
     finished: []bool,
     initialized: bool = false,
     restore_output_selection: bool = true,
-    touched: [32]bool = @splat(false),
+    touched: [format.slot_count]bool = @splat(false),
     pub fn load(server: *Server, path: []const u8) !Restore {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(server.io, path, gpa, .limited(1 << 20));
         defer gpa.free(bytes);
@@ -169,8 +172,13 @@ pub const Restore = struct {
         for (saved.workspaces) |workspace| {
             if (self.touched[workspace.id - 1]) continue;
             const slot = &manager.slots[workspace.id - 1];
+            if (slot.zones != null and workspace.zones == null) {
+                @import("hybrid_zones.zig").merge(server, workspace.id);
+                server.undo.clear();
+            }
             slot.exists = true;
             slot.layout = workspace.layout;
+            slot.zones = workspace.zones;
             const named = server.findOutputByName(workspace.output);
             const home = if (named != null and named.?.isLogicallyEnabled()) named else null;
             const out = home orelse server.getDefaultOutput();
@@ -212,7 +220,9 @@ pub const Restore = struct {
         const applying = server.undo.applying;
         server.undo.applying = true;
         defer server.undo.applying = applying;
-        top.workspace_id = saved.workspace;
+        // A user may have merged the two zones while restore waited for a late map.
+        const primary = @import("hybrid_zones.zig").owner(saved.workspace);
+        top.workspace_id = if (saved.workspace != primary and server.world.workspaces.slots[primary - 1].zones == null) primary else saved.workspace;
         top.workspace_order = saved.order;
         // Runtime keys stay unique even when new windows mapped before restore.
         top.auto_seen = null;
@@ -229,7 +239,9 @@ pub const Restore = struct {
         top.auto_restore = liveOptional(saved.auto_restore);
         top.tile_restore = liveOptional(saved.tile_restore);
         if (@import("workspaces.zig").outputFor(top)) |output| {
-            _ = top.moveFromUsableToOutput(output.usableBox(), output);
+            if (@import("hybrid_zones.zig").settings(&server.world.workspaces, top.workspace_id)) |_| {
+                @import("hybrid_zones.zig").fitWindow(top, false);
+            } else _ = top.moveFromUsableToOutput(output.usableBox(), output);
             if (saved.tile) |name| if (std.meta.stringToEnum(@import("snap.zig").Tile, name)) |tile| top.setTiledOn(output, tile);
             if (saved.maximized) top.setMaximizedOn(output);
             if (saved.fullscreen) top.setFullscreenOn(output);
@@ -244,6 +256,10 @@ pub const Restore = struct {
         const saved = for (self.matches, self.parsed.value.windows) |id, window| {
             if (id == top.id) break window;
         } else return true;
+        // A map restoring the other zone must not take this zone's focus.
+        const manager = &top.server.world.workspaces;
+        const zones = @import("hybrid_zones.zig");
+        if (zones.active(manager, zones.owner(top.workspace_id)) != top.workspace_id) return false;
         for (self.parsed.value.workspaces) |workspace| {
             if (workspace.id != saved.workspace) continue;
             const focus = workspace.focus_order orelse break;

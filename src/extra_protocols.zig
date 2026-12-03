@@ -71,7 +71,7 @@ pub fn syncWorkspaces(server: *Server) void {
     const manager = &server.world.workspaces;
     rediwm_workspace_mode(server.extra_protocols, manager.active, manager.mode == .classic, activateWorkspace);
     if (!manager.active) return;
-    for (manager.slots, 0..) |slot, index| {
+    for (manager.slots[0..@import("workspaces.zig").count], 0..) |slot, index| {
         if (!slot.exists) continue;
         const output = slot.output;
         rediwm_workspace_update(server.extra_protocols, @intCast(index + 1), @import("workspaces.zig").names[index], if (output) |o| o.wlr_output else null, if (output) |o| o.workspace_id == index + 1 else false);

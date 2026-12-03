@@ -62,6 +62,9 @@ pub const AccelProfile = @import("config").types.AccelProfile;
 pub const AccelCurve = @import("config").types.AccelCurve;
 
 pub const PanSession = struct {
+    zone_id: u8 = 0,
+    zone_pan_x: f64 = 0,
+    zone_pan_y: f64 = 0,
     trigger: PanTrigger,
     initiating_device: ?*wlr.InputDevice,
     /// Last known absolute cursor position (layout coords), for absolute devices.
@@ -256,6 +259,8 @@ pan_session: ?PanSession = null,
 gesture: enum { none, client_pinch, client_swipe, compositor_pinch, compositor_swipe, strip_swipe } = .none,
 /// The scrolling workspace a three-finger swipe moves (`strip_swipe`).
 swipe_strip: u8 = 0,
+zone_divider: ?*@import("Output.zig") = null,
+zone_gesture: ?@import("zone_gesture.zig") = null,
 /// The scrolling workspace two fingers scroll over empty strip, or 0.
 finger_strip: u8 = 0,
 /// Two-finger touchpad scroll over empty desktop, distinct from middle-drag.

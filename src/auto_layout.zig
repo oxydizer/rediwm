@@ -312,6 +312,62 @@ pub const Tree = struct {
         const c = node.children.?;
         return missing(c.a, members) orelse missing(c.b, members);
     }
+    /// Master on the left, a balanced vertical stack on the right. Keep the
+    /// existing divider ratios on resize, focus, and ordinary client commits.
+    pub fn syncMaster(tree: *Tree, a: Allocator, members: []const Member, box: Box, gap: u32) !void {
+        if (!masterMatches(tree.root, members, true)) {
+            // Preserve swaps and drop order already expressed by the tree.
+            var placed: std.ArrayList(Member) = .empty;
+            defer placed.deinit(a);
+            if (tree.root) |root| try root.collect(a, &placed);
+            var order: std.ArrayList(Member) = .empty;
+            defer order.deinit(a);
+            try order.ensureTotalCapacity(a, members.len);
+            for (placed.items) |old| for (members) |m| {
+                if (std.meta.eql(m.key, old.key)) {
+                    order.appendAssumeCapacity(m);
+                    break;
+                }
+            };
+            for (members) |m| if (!tree.contains(m.key)) order.appendAssumeCapacity(m);
+            const ratio = if (tree.root) |n| if (n.children != null and n.axis == .horizontal) n.ratio else @as(f64, 0.6) else 0.6;
+            if (!masterMatches(tree.root, order.items, true)) {
+                const root = if (order.items.len > 0) try masterBranch(a, order.items, true) else null;
+                if (root) |n| n.ratio = ratio;
+                tree.deinit(a);
+                tree.root = root;
+            }
+        }
+        for (members) |m| if (tree.root.?.find(m.key)) |leaf| {
+            leaf.member = m;
+        };
+        tree.arrange(members, box, gap);
+    }
+
+    fn masterMatches(node: ?*Node, members: []const Member, primary: bool) bool {
+        const n = node orelse return members.len == 0;
+        if (members.len == 0) return false;
+        if (members.len == 1) return n.member != null and std.meta.eql(n.member.?.key, members[0].key);
+        const children = n.children orelse return false;
+        const cut = if (primary) 1 else members.len / 2;
+        return n.axis == (if (primary) Axis.horizontal else Axis.vertical) and masterMatches(children.a, members[0..cut], false) and masterMatches(children.b, members[cut..], false);
+    }
+
+    fn masterBranch(a: Allocator, members: []const Member, primary: bool) Allocator.Error!*Node {
+        const n = try a.create(Node);
+        errdefer a.destroy(n);
+        if (members.len == 1) {
+            n.* = .{ .member = members[0] };
+        } else {
+            const cut = if (primary) 1 else members.len / 2;
+            const left = try masterBranch(a, members[0..cut], false);
+            errdefer left.destroy(a);
+            const right = try masterBranch(a, members[cut..], false);
+            n.* = .{ .axis = if (primary) .horizontal else .vertical, .ratio = if (primary) 0.6 else @as(f64, @floatFromInt(cut)) / @as(f64, @floatFromInt(members.len)), .children = .{ .a = left, .b = right } };
+        }
+        return n;
+    }
+
     /// Membership synchronization is transactional per insertion on allocation failure.
     pub fn sync(tree: *Tree, allocator: Allocator, members: []const Member, usable: Box, requested_gap: u32) !void {
         while (tree.root) |root| {

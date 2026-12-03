@@ -69,6 +69,7 @@ pub fn processButton(
     }
     if (state == .released and input.panorama_buttons & map_bit != 0) {
         input.panorama_buttons &= ~map_bit;
+        if (button == btn_left and input.zone_divider != null) _ = @import("../zone_headers.zig").drag(input.server, true, input.server.locker != null or input.server.polkit_dialog != null);
         if (input.panorama_buttons == 0) input.refreshPointer();
         return;
     }
@@ -165,6 +166,20 @@ pub fn processButton(
             input.server.switcher.press(input.server, input.cursor.x, input.cursor.y, button);
         }
         return;
+    }
+    if (state == .pressed and button == btn_left and input.active_buttons == 0 and input.cursor_mode == .passthrough and input.seat.drag == null) {
+        if (@import("../Output.zig").atLayout(input.server, input.cursor.x, input.cursor.y)) |out| {
+            input.server.world.syncPresentationForInput();
+            if (@import("../zone_headers.zig").press(out, input.cursor.x, input.cursor.y)) {
+                input.panorama_buttons |= map_bit;
+                input.seat.pointerClearFocus();
+                input.pointer_constraints.sync();
+                return;
+            }
+            if (@import("../hybrid_zones.zig").at(out, input.cursor.x, input.cursor.y)) |slot| {
+                @import("../hybrid_zones.zig").activate(&input.server.world.workspaces, slot);
+            }
+        }
     }
     if (input.server.world.mini_map.dragging or
         (input.cursor_mode == .passthrough and input.active_buttons == 0 and input.seat.drag == null and
@@ -266,7 +281,7 @@ fn processGrabButton(input: *Input, device: ?*wlr.InputDevice, button: u32, stat
     }
 
     // Middle button: start/end pan
-    if (button == btn_middle and input.server.world.workspaces.mode == .canvas and input.server.config.input.middle_button_pan) {
+    if (button == btn_middle and (input.server.world.workspaces.mode == .canvas or @import("../zone_gesture.zig").canvasAt(input) != 0 or (input.pan_session != null and input.pan_session.?.zone_id != 0)) and input.server.config.input.middle_button_pan) {
         if (state == .pressed) {
             if (input.cursor_mode == .passthrough and input.resize_session == null and input.grabbed_toplevel == null) {
                 const inhibited = if (input.pan_session) |sess|
@@ -601,7 +616,7 @@ pub fn processClientButton(
     if (!routed) _ = input.seat.pointerNotifyButton(time_msec, button, state);
     switch (hit) {
         .surface => |res| {
-            const ws = res.toplevel.worldScale() / res.toplevel.surfaceScale();
+            const ws = res.toplevel.worldScale() * @import("../hybrid_zones.zig").scaleFor(res.toplevel) / res.toplevel.surfaceScale();
             input.rememberPointerGrab(@import("../world/panorama.zig").membership(res.toplevel), res.sx, res.sy, ws);
             if (input.seat.getKeyboard()) |keyboard| {
                 if (!input.server.world.workspaces.active and keyboard.getModifiers().alt) {
@@ -623,7 +638,7 @@ pub fn processClientButton(
                 }
             }
         },
-        .xwayland_unmanaged => |res| input.rememberPointerGrab(res.owner.paneMembership(), res.sx, res.sy, 1.0 / input.server.xwaylandScale()),
+        .xwayland_unmanaged => |res| input.rememberPointerGrab(res.owner.paneMembership(), res.sx, res.sy, res.owner.zoneScale() / input.server.xwaylandScale()),
         else => {},
     }
 }

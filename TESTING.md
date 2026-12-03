@@ -254,6 +254,13 @@ reflection, `pane_strokes` the panes), `python3 tests/switcher.py` (cover-flow
 thumbnails) and `python3 tests/scrolling.py cover-flow` (the row follows the
 taskbar order on a scrolling desktop).
 
+Run `python3 tests/hybrid_zones.py` for split and merge through Settings,
+independent zoom, popup boundaries, divider and window drags, fullscreen,
+Canvas panning, and restoring the zones across a restart. Repeat with
+`REDIWM_TEST_SCALE=1.5` for fractional scale. The `--x11` case checks GTK's
+first button event and client coordinates in each zone. The `--outputs` case
+checks that both zones follow their monitor through unplug and reconnect.
+
 Run `python3 tests/panorama.py` to check live side panes, pointer-driven perspective, projected input,
 client input and focus without switching workspaces, pane-filling drops and undo
 in all four Desktop modes, and saved Desktop preferences. Repeat with

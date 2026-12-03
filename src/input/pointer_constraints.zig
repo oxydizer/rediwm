@@ -169,13 +169,13 @@ fn surfacePoint(self: *Self, surface: *wlr.Surface) ?SurfacePoint {
         .surface => |hit| if (hit.surface == surface) return .{
             .sx = hit.sx,
             .sy = hit.sy,
-            .scale = zoom * hit.toplevel.worldScale() / hit.toplevel.surfaceScale(),
+            .scale = zoom * hit.toplevel.worldScale() * @import("../hybrid_zones.zig").scaleFor(hit.toplevel) / hit.toplevel.surfaceScale(),
             .pane = panorama.membership(hit.toplevel),
         },
         .xwayland_unmanaged => |hit| if (hit.surface == surface) return .{
             .sx = hit.sx,
             .sy = hit.sy,
-            .scale = zoom / server.xwaylandScale(),
+            .scale = zoom * hit.owner.zoneScale() / server.xwaylandScale(),
             .pane = hit.owner.paneMembership(),
         },
         else => {},

@@ -15,13 +15,14 @@ const scroll = @import("scroll_layout.zig");
 const gpa = @import("main.zig").gpa;
 
 pub const Memory = struct {
-    slots: [workspaces.count]Slot = @splat(.{}),
-    trees: [workspaces.count]layout.Tree = @splat(.{}),
-    strips: [workspaces.count]scroll.Strip = @splat(.{}),
+    slots: [workspaces.slot_count]Slot = @splat(.{}),
+    trees: [workspaces.slot_count]layout.Tree = @splat(.{}),
+    strips: [workspaces.slot_count]scroll.Strip = @splat(.{}),
     windows: std.ArrayList(Window) = .empty,
 
     const Slot = struct {
         exists: bool = false,
+        zones: ?@import("config").workspace_layout.Zones = null,
         layout: ?workspaces.Layout = null,
         output: ?*Output = null,
         displaced: ?workspaces.Disconnected = null,
@@ -70,6 +71,7 @@ pub const Memory = struct {
         for (manager.slots, 0..) |slot, index| {
             memory.slots[index] = .{
                 .exists = slot.exists,
+                .zones = slot.zones,
                 .layout = slot.layout,
                 .output = slot.output,
                 .displaced = slot.displaced,
@@ -113,6 +115,7 @@ pub const Memory = struct {
             manager.slots[index] = .{
                 .exists = true,
                 .layout = saved.layout,
+                .zones = saved.zones,
                 .output = output,
                 .displaced = displaced,
                 .box = if (output) |out| out.usableBox() else .{ .x = 0, .y = 0, .width = 0, .height = 0 },

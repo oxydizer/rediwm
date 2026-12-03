@@ -261,6 +261,10 @@ pub fn wantsKeyboard(self: *const Unmanaged) bool {
     return self.xsurface.overrideRedirectWantsFocus();
 }
 
+pub fn zoneScale(self: *Unmanaged) f64 {
+    return if (parentToplevel(self)) |top| @import("hybrid_zones.zig").scaleFor(top) else 1;
+}
+
 pub fn paneMembership(self: *Unmanaged) @import("world/panorama.zig").Pane {
     return if (parentToplevel(self)) |parent| @import("world/panorama.zig").membership(parent) else .none;
 }
@@ -271,7 +275,8 @@ pub fn syncWorkspaceVisibility(self: *Unmanaged) void {
     const pane = if (parent) |p| @import("world/panorama.zig").membership(p) else .none;
     const home = if (pane != .none) self.server.world.panorama.output else if (parent) |p| @import("workspaces.zig").outputFor(p) else null;
     const projection = @import("projection.zig");
-    const shown = projection.setTreeOutput(&self.tree.node, home) and
+    const zone = if (parent) |p| @import("hybrid_zones.zig").forWindow(p) else null;
+    const shown = projection.setTreeViewport(&self.tree.node, zone) and projection.setTreeOutput(&self.tree.node, home) and
         projection.setTreePane(&self.tree.node, pane) and
         (if (parent) |p| @import("workspaces.zig").visible(p) else true);
     self.tree.node.setEnabled(mapped and shown);

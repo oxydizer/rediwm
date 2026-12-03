@@ -111,7 +111,7 @@ pub const Autosave = struct {
     }
     pub fn touch(self: *Autosave, ids: []const u8) void {
         if (self.workspace_restore) |*restore| for (ids) |id| {
-            if (id > 0 and id <= 32) restore.touched[id - 1] = true;
+            if (id > 0 and id <= restore.touched.len) restore.touched[id - 1] = true;
         };
         self.changed();
     }

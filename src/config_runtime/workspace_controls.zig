@@ -45,6 +45,16 @@ pub fn floatingApps(server: *Server, values: []const []const u8, persist: bool) 
 }
 /// A workspace's own layout; null follows the desktop mode again.
 pub fn layout(server: *Server, id: u8, value: ?config.workspace_layout.Layout) void {
+    if (id > 0 and id <= @import("../workspaces.zig").slot_count) {
+        if (@import("../hybrid_zones.zig").settings(&server.world.workspaces, id) != null) {
+            const requested = value orelse server.world.workspaces.defaultLayout();
+            return @import("../hybrid_zones.zig").changeMode(server, id, switch (requested) {
+                .floating => .classic,
+                .scrolling => .scrolling,
+                .split => .tiling,
+            });
+        }
+    }
     if (id == 0 or id > 32 or !server.world.workspaces.active) return;
     if (server.input.tiling_grab) |grab| if (grab.workspace == id) server.input.finishTilingGrab(false);
     var transaction = @import("../layout_undo.zig").Transaction.begin(server, &.{id});

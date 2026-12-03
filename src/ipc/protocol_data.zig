@@ -61,6 +61,7 @@ pub const WindowSandboxData = struct {
 };
 
 pub const WindowData = struct {
+    zone: ?enum { first, second } = null,
     id: u64,
     zoom_percent: u8 = 100,
     title: ?[]const u8 = null,
@@ -121,6 +122,10 @@ pub const WindowData = struct {
         try jws.write(self.floating_override);
         try jws.objectField("workspace_id");
         try jws.write(self.workspace_id);
+        if (self.zone) |z| {
+            try jws.objectField("zone");
+            try jws.write(z);
+        }
         try jws.objectField("x");
         try jws.write(self.x);
         try jws.objectField("y");
@@ -217,6 +222,7 @@ pub const OutputData = struct {
 };
 
 pub const WorkspaceData = struct {
+    zones: ?@import("config").workspace_layout.Zones = null,
     is_visible: bool = true,
     output: ?[]const u8 = null,
     /// Whether the workspace tiles (split or scrolling); `layout` says how.
@@ -232,6 +238,21 @@ pub const WorkspaceData = struct {
     id: u64,
     name: ?[]const u8 = null,
     is_focused: bool = false,
+    pub fn jsonStringify(self: WorkspaceData, jws: anytype) !void {
+        try jws.beginObject();
+        inline for (@typeInfo(WorkspaceData).@"struct".field_names) |field| {
+            if (comptime std.mem.eql(u8, field, "zones")) {
+                if (self.zones) |pair| {
+                    try jws.objectField(field);
+                    try jws.write(pair);
+                }
+            } else {
+                try jws.objectField(field);
+                try jws.write(@field(self, field));
+            }
+        }
+        try jws.endObject();
+    }
 };
 
 pub const ScreenshotParams = struct {

@@ -104,6 +104,19 @@ pub fn processAxis(
             return;
         }
     }
+    if (input.isDesktopZoomHeld() and orientation == .vertical_scroll and input.active_buttons == 0 and input.cursor_mode == .passthrough) {
+        const zones = @import("../hybrid_zones.zig");
+        if (@import("../Output.zig").atLayout(input.server, input.cursor.x, input.cursor.y)) |out| if (zones.at(out, input.cursor.x, input.cursor.y)) |id| {
+            if (zones.edit(&input.server.world.workspaces, id)) |z| {
+                const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@backingInt(source)));
+                if (steps != 0) {
+                    z.zoom = @intCast(std.math.clamp(@as(i64, z.zoom) - 5 * @as(i64, steps), 50, 150));
+                    zones.changed(input.server, id);
+                }
+                return;
+            }
+        };
+    }
     if (input.server.world.workspaces.active and input.isSuperHeld()) {
         // On a strip, Super+Shift+wheel and Super+horizontal wheel step
         // through its columns (or rows); Super+wheel still cycles workspaces.
@@ -174,6 +187,8 @@ pub fn processAxis(
     }
     input.zoom_scroll.reset();
     if (input.cursor_mode == .resize or input.cursor_mode == .pan) return;
+    if (source == .finger and input.finger_strip == 0 and input.server.world.workspaces.active and
+        @import("../zone_gesture.zig").fingerAxis(input, scroll_hit, if (orientation == .horizontal_scroll) delta else 0, if (orientation == .vertical_scroll) delta else 0)) return;
     if (source == .finger and stripFinger(input, scroll_hit, orientation, delta, delta_discrete)) return;
     // Two-finger touchpad motion over empty desktop is a camera pan, matching
     // the middle-drag rubber-band/fling model. Mouse wheels stay no-ops here.

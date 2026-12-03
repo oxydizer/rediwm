@@ -260,6 +260,10 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
         cut_to_damage(&clip, v, damage);
         device_region(&clip, v, true);
     }
+    if (e->item.viewport.width) {
+        const struct wlr_box bounds = device_box(e->item.viewport, v);
+        pixman_region32_intersect_rect(&clip, &clip, bounds.x, bounds.y, bounds.width, bounds.height);
+    }
     pixman_region32_intersect(&clip, &clip, damage);
     bool ok = true;
     if (e->item.kind == REDIWM_ITEM_EFFECT) {

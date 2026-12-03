@@ -54,7 +54,10 @@ pub fn outputDirection(output: *Output) scroll.Direction {
 
 /// Workspace `id`'s strip takes the direction of the display showing it.
 pub fn direction(server: *Server, id: u8) scroll.Direction {
-    if (server.world.workspaces.slots[id - 1].output) |output| return outputDirection(output);
+    if (server.world.workspaces.slots[id - 1].output) |output| {
+        if (@import("hybrid_zones.zig").view(output, id) != null) return resolve(setting(output), viewport(server, id));
+        return outputDirection(output);
+    }
     return resolve(.auto, viewport(server, id));
 }
 
@@ -167,6 +170,7 @@ pub fn sync(server: *Server, id: u8, members: []const scroll.Member) !bool {
     // With no known display size, defer placement until syncOutputs. A zero
     // cross extent would expel every stacked member and lose the saved view.
     if (box.width <= 0 or box.height <= 0) return false;
+    strip.width_scale = if (@import("hybrid_zones.zig").settings(&server.world.workspaces, id)) |z| @as(f64, @floatFromInt(z.zoom)) / 100 else 1;
     try strip.sync(gpa, members, box, server.config.compositor.windowGap(), options(server, id));
     if (focusKey(server, id)) |key| {
         _ = showColumn(server, id, key);
@@ -301,6 +305,9 @@ pub fn placeWindow(top: *Top, animate: bool) bool {
     const y = top.y;
     const glide = animate and workspaces.visible(top);
     var box = @import("wlroots").Box{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
+    if (top.fullscreen and @import("hybrid_zones.zig").settings(&top.server.world.workspaces, top.workspace_id) != null) if (workspaces.outputFor(top)) |out| {
+        box = out.cached_box;
+    };
     if (top.maximized and !top.fullscreen) if (workspaces.outputFor(top)) |output| {
         box = @import("world/panorama.zig").maximizeBox(top, output, box);
     };
@@ -327,7 +334,7 @@ pub fn culled(top: *Top, x: i32, y: i32) bool {
     if (!scrolling(top.server, top.workspace_id)) return false;
     const member = memberOf(top) orelse return false;
     const output = workspaces.outputFor(member) orelse return false;
-    const box = output.cached_box;
+    const box = if (@import("hybrid_zones.zig").forWindow(top)) |v| v.logical else output.cached_box;
     return x + top.chrome_width <= box.x or x >= box.x + box.width or
         y + top.chrome_height <= box.y or y >= box.y + box.height;
 }
@@ -438,7 +445,7 @@ pub fn stepFor(dir: scroll.Direction, arrow: Arrow) scroll.Step {
 /// Navigate the strip on the focused window's workspace. With no window
 /// focused, carry on from the last focus on the strip under the pointer.
 pub fn focus(server: *Server, top: ?*Top, arrow: Arrow) bool {
-    const id = if (top) |window| window.workspace_id else (server.getDefaultOutput() orelse return false).workspace_id;
+    const id = if (top) |window| window.workspace_id else @import("hybrid_zones.zig").active(&server.world.workspaces, (server.getDefaultOutput() orelse return false).workspace_id);
     if (!scrolling(server, id)) return false;
     const tiler = &server.world.workspaces.tiler;
     // A key can arrive after the layout changes and before its idle reflow.
