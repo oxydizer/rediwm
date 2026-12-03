@@ -379,3 +379,52 @@ fn expectFreshIconPixels(app: *App, w: i32, h: i32, scale: f64, translate: f64, 
     const len: usize = @intCast(w * h * 4);
     try std.testing.expectEqualSlices(u8, c.cairo_image_surface_get_data(expected)[0..len], c.cairo_image_surface_get_data(actual)[0..len]);
 }
+
+test "desktop selection uses the modifier at mouse down" {
+    var icons = [_]Icon{
+        .{ .item = .{ .path = "a", .name = "A", .icon = null }, .cell = .{}, .born = 0, .selected = true },
+        .{ .item = .{ .path = "b", .name = "B", .icon = null }, .cell = .{ .col = 1 }, .born = 0 },
+    };
+    var app = App{ .worker = undefined, .icons = .fromOwnedSlice(&icons) };
+    const r = app.geometry.rect(icons[1].cell);
+    app.x = @floatFromInt(r.x + 20);
+    app.y = @floatFromInt(r.y + 20);
+    app.ctrl = true;
+    app.pointerButton(272, true);
+    app.ctrl = false;
+    app.pointerButton(272, false);
+    try std.testing.expect(icons[0].selected and icons[1].selected);
+    app.last_icon = null;
+    app.pointerButton(272, true);
+    app.ctrl = true;
+    app.pointerButton(272, false);
+    try std.testing.expect(!icons[0].selected and icons[1].selected);
+}
+
+test "desktop group preview and Trash membership exclude built-ins and removed entries" {
+    var icons = [_]Icon{
+        .{ .item = .{ .path = "a", .name = "A", .icon = null }, .cell = .{}, .born = 0, .selected = true },
+        .{ .item = .{ .path = "b", .name = "B", .icon = null }, .cell = .{ .col = 1 }, .born = 0, .selected = true },
+        .{ .item = .{ .path = "c", .name = "C", .icon = null }, .cell = .{ .col = 2 }, .born = 0, .selected = true },
+        .{ .item = .{ .path = "", .name = "Trash", .icon = null, .builtin = .trash }, .cell = .{ .col = 3 }, .born = 0, .selected = true },
+        .{ .item = .{ .path = "d", .name = "D", .icon = null }, .cell = .{ .col = 4 }, .born = 0, .selected = true, .removed = 950 },
+    };
+    var app = App{ .worker = undefined, .geometry = .{ .w = 640, .h = 360 }, .icons = .fromOwnedSlice(&icons), .pressed = 0, .dragging = true, .x = 320, .y = 150 };
+    defer for (&icons) |*ic| {
+        ic.name_cache.deinit();
+        ic.raster.deinit();
+    };
+    for (0..3) |i| try std.testing.expect(app.dragMember(i));
+    try std.testing.expect(!app.dragMember(3));
+    try std.testing.expect(!app.dragMember(4));
+    try expectFreshIconPixels(&app, 640, 360, 1, 0, 1, 0, 1000);
+    try expectFreshIconPixels(&app, 1280, 720, 2, 0, 1, 0, 1000);
+    app.pressed = 3;
+    try std.testing.expect(!app.dragMember(0));
+    app.pressed = 4;
+    try std.testing.expect(!app.dragMember(0));
+    app.pressed = 0;
+    icons[0].selected = false;
+    try std.testing.expect(app.dragMember(0));
+    try std.testing.expect(!app.dragMember(1));
+}

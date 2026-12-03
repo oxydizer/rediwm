@@ -421,7 +421,7 @@ pub const Theme = struct {
     desktop_selected: ?[4]f32 = null,
     desktop_selection: ?[4]f32 = null,
     desktop_selection_border: ?[4]f32 = null,
-    desktop_drop_border: [4]f32 = .{ 237.0 / 255.0, 27.0 / 255.0, 46.0 / 255.0, 0.8 },
+    desktop_drop_border: ?[4]f32 = null,
     desktop_dialog_bg: [4]f32 = .{ 0.035, 0.043, 0.094, 0.98 },
     desktop_notice_bg: [4]f32 = .{ 0.12, 0.035, 0.06, 0.95 },
     desktop_icon_start: [4]f32 = .{ 0.25, 0.65, 0.66, 1 },
@@ -579,6 +579,16 @@ pub const Theme = struct {
 
     pub fn desktopSelectionBorder(t: Theme) [4]f32 {
         return t.desktop_selection_border orelse t.desktopAccent(1);
+    }
+
+    pub fn desktopDropBorder(t: Theme) [4]f32 {
+        return t.desktop_drop_border orelse t.desktopAccent(0.8);
+    }
+
+    pub fn desktopGlowPalette(t: Theme) Theme {
+        var palette = t;
+        palette.border_glow = t.desktopAccent(t.border_glow[3]);
+        return palette;
     }
 
     fn desktopAccent(t: Theme, alpha: f32) [4]f32 {

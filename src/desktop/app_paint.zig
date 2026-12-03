@@ -123,9 +123,10 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
     // label and hover/selection decoration remain independent of pointer motion.
     if (self.pointer_present and button.proximityGlowVisible(appearance_theme.global)) {
         for (self.icons.items, 0..) |_, i| {
+            if (self.dragging and self.dragMember(i)) continue;
             const r = self.iconRect(i);
             if (r.contains(self.x, self.y) or !damage.intersects(r)) continue;
-            shell_cairo.drawProximityGlow(
+            shell_cairo.drawProximityGlowWithPalette(
                 @ptrCast(cr),
                 .{
                     .x = @floatFromInt(r.x),
@@ -136,11 +137,33 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
                 8,
                 .{ .x = self.x, .y = self.y },
                 null,
+                appearance_theme.global.desktopGlowPalette(),
             );
         }
     }
 
+    const drag_index = if (self.dragging) self.pressed else null;
+    var drag_count: usize = 0;
+    var stack: [3]usize = undefined;
+    var stack_len: usize = 0;
+    if (drag_index) |index| {
+        if (self.dragMember(index)) {
+            stack[0] = index;
+            stack_len = 1;
+            drag_count = 1;
+            for (self.icons.items, 0..) |_, i| {
+                if (i == index or !self.dragMember(i)) continue;
+                drag_count += 1;
+                if (stack_len < stack.len) {
+                    stack[stack_len] = i;
+                    stack_len += 1;
+                }
+            }
+        }
+    }
+
     for (self.icons.items, 0..) |*ic, i| {
+        if (drag_count > 1 and drag_index == i) continue;
         const r = self.iconRect(i);
         if (!damage.intersects(r)) continue;
         const alpha = if (ic.removed) |t| 1 - std.math.clamp(@as(f64, @floatFromInt(now - t)) / 150, 0, 1) else std.math.clamp(@as(f64, @floatFromInt(now - ic.born)) / 200, 0, 1);
@@ -162,9 +185,56 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
     if (self.dragging) {
         const r = self.geometry.rect(self.geometry.snap(self.x, self.y));
         rounded(cr, r.x, r.y, r.w, r.h, 8);
-        shell_cairo.setSource(cr, appearance_theme.global.desktop_drop_border);
+        shell_cairo.setSource(cr, appearance_theme.global.desktopDropBorder());
         c.cairo_set_line_width(cr, 1);
         c.cairo_stroke(cr);
+    }
+    if (drag_count > 1) {
+        const r = self.iconRect(drag_index.?);
+        if (damage.intersects(r)) {
+            const ox = r.x + @divTrunc(r.w - grid.width, 2);
+            c.cairo_save(cr);
+            c.cairo_rectangle(cr, @floatFromInt(r.x), @floatFromInt(r.y), @floatFromInt(r.w), @floatFromInt(r.h));
+            c.cairo_clip(cr);
+            // Draw the back cards first, leaving the grabbed icon on top.
+            var n = stack_len;
+            while (n > 0) {
+                n -= 1;
+                const offset: i32 = @as(i32, @intCast(n)) * 8;
+                var card = r;
+                card.x += offset;
+                card.y += 8 - offset;
+                const ic = &self.icons.items[stack[n]];
+                const group = iconPattern(cr, ic, .{
+                    .context = context,
+                    .rect = card,
+                    .hover = 0,
+                    .selection = 0,
+                    .pulse = 1,
+                    .renaming = true,
+                }, ic.item.name, false);
+                c.cairo_save(cr);
+                c.cairo_rectangle(cr, @floatFromInt(ox + 20 + offset), @floatFromInt(card.y + 8), 56, 56);
+                c.cairo_clip(cr);
+                c.cairo_set_source(cr, group);
+                c.cairo_paint_with_alpha(cr, 0.9);
+                c.cairo_restore(cr);
+                c.cairo_pattern_destroy(group);
+            }
+            var buf: [48]u8 = undefined;
+            const count = std.fmt.bufPrint(&buf, "{d}", .{drag_count}) catch "";
+            const t = appearance_theme.global;
+            const badge_w: i32 = @min(88, @max(24, @as(i32, @intCast(count.len)) * 10 + 12));
+            const badge_x = ox + 84 - badge_w;
+            const badge_y = r.y + 52;
+            rounded(cr, badge_x, badge_y, badge_w, 24, 12);
+            var accent = t.shell_accent orelse t.start_menu_selected_marker;
+            accent[3] = 1;
+            shell_cairo.setSource(cr, accent);
+            c.cairo_fill(cr);
+            @import("app_draw.zig").labelWithColor(cr, count, badge_x, badge_y, badge_w, 24, false, badgeForeground(accent));
+            c.cairo_restore(cr);
+        }
     }
     if (self.rubber) {
         if (self.band) |band| {
@@ -318,4 +388,25 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
         c.cairo_fill(cr);
         label(cr, self.notice[0..self.notice_len], 32, y, w - 16, 36, false);
     }
+}
+
+fn linearChannel(channel: f32) f32 {
+    const v = std.math.clamp(channel, 0, 1);
+    return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
+}
+
+fn badgeForeground(background: [4]f32) [4]f32 {
+    const luminance = 0.2126 * linearChannel(background[0]) +
+        0.7152 * linearChannel(background[1]) +
+        0.0722 * linearChannel(background[2]);
+    const black_contrast = (luminance + 0.05) / 0.05;
+    const white_contrast = 1.05 / (luminance + 0.05);
+    return if (black_contrast >= white_contrast) .{ 0, 0, 0, 1 } else .{ 1, 1, 1, 1 };
+}
+
+test "desktop drag badge chooses the higher contrast foreground" {
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 1 }, badgeForeground(.{ 1, 0.75, 0, 1 }));
+    try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, badgeForeground(.{ 0, 0, 0.5, 1 }));
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 1 }, badgeForeground(.{ 1, 1, 1, 1 }));
+    try std.testing.expectEqual([4]f32{ 1, 1, 1, 1 }, badgeForeground(.{ 0, 0, 0, 1 }));
 }
