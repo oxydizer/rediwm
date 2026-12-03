@@ -33,21 +33,6 @@ const clockFont = Taskbar.clockFont;
 const chipTitle = Taskbar.chipTitle;
 const monogramOf = Taskbar.monogramOf;
 const textColor = Taskbar.textColor;
-const chipPixelArgb = Taskbar.chipPixelArgb;
-
-/// Chip pixels for device columns `x0..x1` of a raster whose logical origin
-/// is (`origin_x`, `origin_y`). Full and title-only chip repaints share it,
-/// so both evaluate exactly the same expressions.
-pub fn fillChipColumns(paint: *const ChipPaint, pixels: []u32, width: i32, height: i32, origin_x: i32, origin_y: i32, x0: usize, x1: usize, scale: f32) void {
-    const stride: usize = @intCast(width);
-    for (0..@intCast(height)) |dy| {
-        const py = @as(f32, @floatFromInt(origin_y)) + (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
-        for (x0..x1) |dx| {
-            const px = @as(f32, @floatFromInt(origin_x)) + (@as(f32, @floatFromInt(dx)) + 0.5) / scale;
-            pixels[dy * stride + dx] = chipPixelArgb(paint, px, py, scale);
-        }
-    }
-}
 
 /// The chip title's box in raster-local logical pixels, or null when the chip
 /// is too narrow to show one. `cx` is the chip's rounded left edge.
@@ -59,7 +44,10 @@ pub fn chipTitleRect(cx: i32, bar_h: i32, chip_width: f32, origin_x: i32, origin
 }
 
 pub fn chipTitleColor(bar: *Taskbar, chip: *const ChipState) text.Color {
-    return if (chip.toplevel == bar.server.world.toplevels.first()) Color.clock_time() else Color.chip_title_idle();
+    if (chip.toplevel == bar.server.world.toplevels.first()) return Color.clock_time();
+    // A minimized window reads as set aside: its title in the dim ink.
+    if (chip.toplevel.minimized) return textColor(Color.fromRgba(ui_theme.taskbar(.window_dim)));
+    return Color.chip_title_idle();
 }
 
 pub fn drawChipTitle(pixels: []u32, width: i32, height: i32, rect: text.Rect, title: []const u8, color: text.Color, scale: f32) void {
@@ -80,19 +68,15 @@ fn titleColumns(rect: text.Rect, width: i32, scale: f32) [2]usize {
 
 /// The chip's cached title-box background, painted again when the raster
 /// key, the memo (title aside) or the box changed.
-fn titleBackground(bar: *Taskbar, now_ms: i64, chip: *ChipState, key: ChipRasterKey, memo: ChipMemo, columns: [2]usize, height: i32, scale: f32) ?*const Taskbar.TitleBackground {
+fn titleBackground(bar: *Taskbar, now_ms: i64, chip: *ChipState, key: ChipRasterKey, memo: ChipMemo, columns: [2]usize, raster_width: i32, height: i32, scale: f32) ?*const Taskbar.TitleBackground {
     if (chip.title_background) |*bg| {
         if (bg.x0 == columns[0] and bg.x1 == columns[1] and bg.height == height and
             std.meta.eql(bg.key, key) and std.meta.eql(bg.memo, memo)) return bg;
         gpa.free(bg.pixels);
         chip.title_background = null;
     }
-    const w = columns[1] - columns[0];
-    const pixels = gpa.alloc(u32, w * @as(usize, @intCast(height))) catch return null;
     const paint = ChipPaint.init(bar, now_ms, chip);
-    // The columns as a raster of their own: origin moved right by x0 device
-    // pixels is the same as reading columns x0.. of the chip raster.
-    fillChipColumnsAt(&paint, pixels, @intCast(w), height, key.left, columns[0], scale);
+    const pixels = bodyColumns(&paint, raster_width, height, key.left, columns, scale) catch return null;
     chip.title_background = .{ .pixels = pixels, .key = key, .memo = memo, .x0 = columns[0], .x1 = columns[1], .height = height };
     return &chip.title_background.?;
 }
@@ -109,24 +93,26 @@ fn copyTitleBackground(pixels: []u32, width: i32, height: i32, columns: [2]usize
 /// box's background put back as `titleBackground` keeps it, then the new title.
 pub fn paintChipTitleColumns(paint: *const ChipPaint, pixels: []u32, width: i32, height: i32, origin_x: i32, rect: text.Rect, title: []const u8, color: text.Color, scale: f32) !void {
     const columns = titleColumns(rect, width, scale);
-    const background = try gpa.alloc(u32, (columns[1] - columns[0]) * @as(usize, @intCast(height)));
+    const background = try bodyColumns(paint, width, height, origin_x, columns, scale);
     defer gpa.free(background);
-    fillChipColumnsAt(paint, background, @intCast(columns[1] - columns[0]), height, origin_x, columns[0], scale);
     copyTitleBackground(pixels, width, height, columns, background);
     drawChipTitle(pixels, width, height, rect, title, color, scale);
 }
 
-/// `fillChipColumns` for columns `first..first + width` of a raster whose
-/// logical origin is (`origin_x`, 0), written to a raster `width` wide.
-fn fillChipColumnsAt(paint: *const ChipPaint, pixels: []u32, width: i32, height: i32, origin_x: i32, first: usize, scale: f32) void {
+/// Columns `columns` of the chip's body (`paintChip`) in a raster `width`
+/// by `height` device px whose logical origin is (`origin_x`, 0), packed
+/// `columns[1] - columns[0]` wide. The body is painted whole (the button
+/// painter works on shapes, not columns) and only the columns are kept.
+fn bodyColumns(paint: *const ChipPaint, width: i32, height: i32, origin_x: i32, columns: [2]usize, scale: f32) ![]u32 {
     const stride: usize = @intCast(width);
-    for (0..@intCast(height)) |dy| {
-        const py = (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
-        for (0..stride) |i| {
-            const px = @as(f32, @floatFromInt(origin_x)) + (@as(f32, @floatFromInt(first + i)) + 0.5) / scale;
-            pixels[dy * stride + i] = chipPixelArgb(paint, px, py, scale);
-        }
-    }
+    const rows: usize = @intCast(height);
+    const body = try gpa.alloc(u32, stride * rows);
+    defer gpa.free(body);
+    Taskbar.paintChip(paint, body, width, height, origin_x, 0, scale);
+    const w = columns[1] - columns[0];
+    const out = try gpa.alloc(u32, w * rows);
+    for (0..rows) |row| @memcpy(out[row * w ..][0..w], body[row * stride + columns[0] ..][0..w]);
+    return out;
 }
 
 /// Terminals animate their titles several times a second. When nothing but
@@ -154,7 +140,7 @@ pub fn repaintChipTitle(bar: *Taskbar, now_ms: i64, chip: *ChipState, memo: Chip
         var background_memo = memo;
         background_memo.title_hash = 0;
         const columns = titleColumns(rect, buf.width, scale);
-        const background = titleBackground(bar, now_ms, chip, key, background_memo, columns, buf.height, scale) orelse {
+        const background = titleBackground(bar, now_ms, chip, key, background_memo, columns, buf.width, buf.height, scale) orelse {
             buf.base.drop();
             return false;
         };
