@@ -1,0 +1,122 @@
+[meta]
+format = 1
+id = "arctic-blue"
+name = "Arctic Blue"
+version = "1.0"
+author = "Local"
+description = "Cool light-grey surfaces with blue accents and soft neumorphic controls"
+
+[theme]
+# Typography and core palette
+fg = "rgba(41,52,69,1.000)"
+dim = "rgba(120,134,154,1.000)"
+faint = "rgba(151,163,180,1.000)"
+text_secondary = "rgba(120,134,154,1.000)"
+bg = "rgba(233,237,242,1.000)"
+accent = "rgba(57,139,223,1.000)"
+accent_2 = "rgba(105,181,245,1.000)"
+accent_3 = "rgba(40,105,176,1.000)"
+danger = "rgba(220,65,80,1.000)"
+on_accent = "rgba(255,255,255,1.000)"
+
+# Cool light-grey surfaces
+surface = "rgba(238,242,247,1.000)"
+surface_hover = "rgba(207,226,247,1.000)"
+border = "rgba(137,157,181,0.220)"
+border_soft = "rgba(137,157,181,0.130)"
+border_hover = "rgba(103,135,173,0.340)"
+border_focus = "rgba(57,139,223,0.650)"
+border_glow = "rgba(57,139,223,0.420)"
+border_glow_enabled = true
+shadow = "rgba(93,117,148,0.220)"
+shadow_size = 32
+shadow_offset_y = 10
+glass = "rgba(238,242,247,1.000)"
+glass_strong = "rgba(238,242,247,1.000)"
+
+# Neumorphic relief
+# Cool blue-grey shadows and soft white upper-left highlights.
+relief_depth = 1.5
+relief_softness = 5.0
+relief_light_angle = 135.0
+relief_dark = "rgba(119,145,177,0.260)"
+relief_light = "rgba(255,255,255,0.950)"
+button_relief = "raised"
+button_pressed_relief = "inset"
+field_relief = "inset"
+checkbox_relief = "inset"
+toggle_track_relief = "inset"
+toggle_thumb_relief = "raised"
+slider_track_relief = "inset"
+slider_thumb_relief = "raised"
+select_relief = "raised"
+select_popup_relief = "raised"
+dialog_inset_relief = "inset"
+segmented_relief = "inset"
+segmented_selected_relief = "raised"
+stepper_relief = "inset"
+pill_relief = "raised"
+row_selected_relief = "inset"
+row_hover_relief = "raised"
+
+# Window chrome
+# Title bar uses the same background as the main window.
+window_bg = "rgba(233,237,242,1.000)"
+window_fg = "rgba(41,52,69,1.000)"
+window_dim = "rgba(120,134,154,1.000)"
+window_border = "rgba(137,157,181,0.220)"
+window_border_hover = "rgba(103,135,173,0.340)"
+window_divider = "rgba(137,157,181,0.160)"
+window_close_hover = "rgba(220,65,80,1.000)"
+workspace_active_border = "rgba(57,139,223,1.000)"
+
+# RediWM app surfaces
+app_bg = "rgba(233,237,242,1.000)"
+app_fg = "rgba(41,52,69,1.000)"
+app_toolbar = "rgba(224,231,240,1.000)"
+app_sidebar = "rgba(230,235,242,1.000)"
+app_bar = "rgba(226,232,240,1.000)"
+app_item = "rgba(238,242,247,1.000)"
+app_item_hover = "rgba(248,250,253,1.000)"
+app_item_border = "rgba(190,203,220,0.650)"
+app_item_selected = "rgba(207,226,247,1.000)"
+app_nav_selected = "rgba(197,220,246,1.000)"
+app_divider = "rgba(137,157,181,0.220)"
+app_icon = "rgba(65,84,108,1.000)"
+app_surface_hover = "rgba(248,250,253,1.000)"
+app_field_bg = "rgba(224,231,240,1.000)"
+app_field_border = "rgba(180,196,216,0.750)"
+app_sidebar_selected = "rgba(207,226,247,1.000)"
+app_sidebar_selected_marker = "rgba(57,139,223,1.000)"
+scrollbar_thumb = "rgba(155,174,198,0.850)"
+
+# Taskbar
+taskbar_bg = "rgba(233,237,242,0.970)"
+taskbar_surface = "rgba(255,255,255,0.550)"
+taskbar_hover = "rgba(255,255,255,0.820)"
+taskbar_border = "rgba(137,157,181,0.200)"
+
+# Inputs and controls
+field_bg = "rgba(224,231,240,1.000)"
+field_border = "rgba(180,196,216,0.750)"
+field_border_focus = "rgba(57,139,223,0.850)"
+toggle_track = "rgba(177,193,213,0.650)"
+toggle_on = "rgba(57,139,223,1.000)"
+toggle_thumb = "rgba(255,255,255,1.000)"
+toggle_shaded = true
+slider_track = "rgba(177,193,213,0.650)"
+slider_highlight = "rgba(255,255,255,0.850)"
+slider_shaded = true
+
+# Start menu
+start_menu_bg = "rgba(238,242,247,0.985)"
+start_menu_border = "rgba(137,157,181,0.280)"
+start_menu_search_bg = "rgba(224,231,240,1.000)"
+start_menu_selected_bg = "rgba(207,226,247,0.550)"
+start_menu_selected_border = "rgba(57,139,223,0.550)"
+start_menu_selected_marker = "rgba(57,139,223,1.000)"
+
+# Settings surfaces
+settings_card_bg = "rgba(255,255,255,0.480)"
+window_top_band = "rgba(0,0,0,0.000)"
+window_top_band_height = 0

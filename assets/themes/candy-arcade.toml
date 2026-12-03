@@ -1,0 +1,130 @@
+[meta]
+format = 1
+id = "candy-arcade"
+name = "Candy Arcade"
+version = "1.0"
+author = "Local"
+description = "Midnight indigo surfaces with hot magenta, electric cyan and lemon accents; chunky tactile neumorphic controls"
+[theme]
+# Candy Arcade — RediWM shell overlay
+# Triad: magenta (primary) / cyan (secondary, "on" states) / lemon (sparks and markers)
+
+# Typography and core palette
+fg = "rgba(250,244,255,1.000)"
+dim = "rgba(192,178,232,1.000)"
+faint = "rgba(140,126,186,1.000)"
+text_secondary = "rgba(192,178,232,1.000)"
+bg = "rgba(28,20,56,1.000)"
+accent = "rgba(255,46,151,1.000)"
+accent_2 = "rgba(0,229,255,1.000)"
+accent_3 = "rgba(255,214,10,1.000)"
+danger = "rgba(255,94,87,1.000)"
+on_accent = "rgba(255,255,255,1.000)"
+
+# Glassy indigo surfaces
+surface = "rgba(190,160,255,0.075)"
+surface_hover = "rgba(190,160,255,0.140)"
+border = "rgba(190,160,255,0.150)"
+border_soft = "rgba(190,160,255,0.080)"
+border_hover = "rgba(0,229,255,0.350)"
+border_focus = "rgba(0,229,255,0.800)"
+border_glow = "rgba(255,46,151,0.600)"
+border_glow_enabled = true
+shadow = "rgba(6,2,24,0.600)"
+shadow_size = 34
+shadow_offset_y = 10
+glass = "rgba(34,24,68,0.880)"
+glass_strong = "rgba(22,15,46,0.960)"
+
+# Neumorphic relief
+# Light from the upper left; lavender highlights over deep violet shadows.
+relief_depth = 2.6
+relief_softness = 4.0
+relief_light_angle = 135.0
+relief_dark = "rgba(8,3,30,0.520)"
+relief_light = "rgba(205,175,255,0.300)"
+button_relief = "raised"
+button_pressed_relief = "inset"
+field_relief = "inset"
+checkbox_relief = "inset"
+toggle_track_relief = "inset"
+toggle_thumb_relief = "raised"
+slider_track_relief = "inset"
+slider_thumb_relief = "raised"
+# Scrollbar
+scrollbar_track_relief = "inset"
+scrollbar_thumb_relief = "raised"
+scrollbar_thumb = "rgba(255,46,151,0.850)"
+scrollbar_rest_width = 0.90
+scrollbar_active_width = 1.125
+select_relief = "raised"
+select_popup_relief = "raised"
+dialog_inset_relief = "inset"
+segmented_relief = "inset"
+dialog_frame_relief = "raised"
+settings_card_relief = "raised"
+taskbar_chip_relief = "raised"
+taskbar_chip_active_relief = "inset"
+segmented_selected_relief = "raised"
+stepper_relief = "raised"
+pill_relief = "raised"
+row_selected_relief = "inset"
+row_hover_relief = "raised"
+
+# Window chrome
+window_bg = "rgba(28,20,56,0.960)"
+window_fg = "rgba(250,244,255,1.000)"
+window_dim = "rgba(192,178,232,1.000)"
+window_border = "rgba(190,160,255,0.140)"
+window_border_hover = "rgba(0,229,255,0.350)"
+window_divider = "rgba(190,160,255,0.090)"
+window_close_hover = "rgba(255,94,87,1.000)"
+workspace_active_border = "rgba(255,46,151,1.000)"
+
+# RediWM app surfaces
+app_bg = "rgba(40,30,78,1.000)"
+app_fg = "rgba(250,244,255,1.000)"
+app_toolbar = "rgba(56,42,106,1.000)"
+app_sidebar = "rgba(47,36,92,1.000)"
+app_bar = "rgba(62,47,116,1.000)"
+app_item = "rgba(50,38,96,1.000)"
+app_item_hover = "rgba(75,58,138,1.000)"
+app_item_border = "rgba(92,74,166,1.000)"
+app_item_selected = "rgba(104,26,92,1.000)"
+app_nav_selected = "rgba(130,28,108,1.000)"
+app_divider = "rgba(190,160,255,0.110)"
+app_icon = "rgba(236,226,255,1.000)"
+app_surface_hover = "rgba(75,58,138,1.000)"
+app_field_bg = "rgba(26,18,52,1.000)"
+app_field_border = "rgba(92,74,166,1.000)"
+app_sidebar_selected = "rgba(104,26,92,1.000)"
+app_sidebar_selected_marker = "rgba(255,214,10,1.000)"
+
+# Taskbar
+taskbar_bg = "rgba(30,22,60,0.970)"
+taskbar_surface = "rgba(190,160,255,0.045)"
+taskbar_hover = "rgba(0,229,255,0.100)"
+taskbar_border = "rgba(190,160,255,0.120)"
+
+# Inputs and controls
+field_bg = "rgba(26,18,52,1.000)"
+field_border = "rgba(92,74,166,1.000)"
+field_border_focus = "rgba(0,229,255,0.900)"
+toggle_track = "rgba(190,160,255,0.160)"
+toggle_on = "rgba(0,229,255,1.000)"
+toggle_thumb = "rgba(250,244,255,1.000)"
+toggle_shaded = true
+slider_track = "rgba(190,160,255,0.150)"
+slider_highlight = "rgba(255,214,10,0.850)"
+slider_shaded = true
+
+# Start menu
+start_menu_bg = "rgba(38,28,76,0.985)"
+start_menu_border = "rgba(190,160,255,0.180)"
+start_menu_search_bg = "rgba(26,18,52,1.000)"
+start_menu_selected_bg = "rgba(255,46,151,0.140)"
+start_menu_selected_border = "rgba(255,46,151,0.550)"
+start_menu_selected_marker = "rgba(255,214,10,1.000)"
+
+# Settings surfaces
+settings_card_bg = "rgba(190,160,255,0.045)"
