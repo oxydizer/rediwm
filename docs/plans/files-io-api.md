@@ -392,8 +392,10 @@ with a worktree of the base commit before calling them regressions.
 | 1 | `zig build test-files` | 900 passed, 8 skipped, 1 failed: `dirsize: an unreadable folder gives a partial result`, which fails on unchanged `master` in the same container because the tests run as root (root reads every folder) |
 | 1 | `zig build test-platform`, `zig build test-transfers` | 43 of 43 passed |
 | 1 | `zig build files` (Debug and ReleaseSafe) | builds |
-| 1 | `zig build`, `zig build test`, `-Doptimize=ReleaseSafe` of the whole tree | **not run**: the container (Ubuntu 24.04, Zig 0.17.1) has no wlroots 0.20, so the compositor does not build there. To run on the user's machine |
-| 1 | Runtime in a real session | **not run**; nothing a user sees changes yet (no client submits until phase 4) |
+| 1 | `zig build <step>` for every program (wlroots 0.20.2 built from the user's tarball) | all build; `rediwm` also in ReleaseSafe (no `REDIWM_TEST_` strings, no `gdk_pixbuf_*` imports). The `pdf` step crashes Zig's build runner in this container while compiling `src/pdf/sandbox.c` with `-fno-llvm`, untouched by this branch |
+| 1 | `zig build test` with the PDF test step left out locally (not committed) | 97 of 99 steps; the only failure is the Files run's root-only `dirsize` test above |
+| 1 | Real `rediwm-files` under Weston's headless pixman backend (rediwm needs a DRM device the container lacks), driven over `files-io.sock` | Hello; copy with `rename` policy and no window answering (`photo (1).txt`, original kept); duplicate; delete; a bad request refused; a 256 MiB copy finishing after its client disconnected; another client's `own` scope not seeing it. All passed |
+| 1 | Runtime in a rediwm session | **not run**; nothing a user sees changes yet (no client submits until phase 4) |
 
 ## 9. Open points
 
