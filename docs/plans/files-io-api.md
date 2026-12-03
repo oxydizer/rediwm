@@ -1,9 +1,9 @@
 # Files I/O API: external job submission
 
-**Status:** Phase 0 (audit and contract) done; nothing implemented.
-Audited against upstream `master` at
-`0712a5475fb3e8e2bd53751e6fca7533cd013a21` (2026-12-03). Source inspection
-only: no build or runtime check backs anything below yet.
+**Status:** Phase 0 (audit and contract) done. Phase 1 (submit) implemented
+on `feat/files-io-api` except per-source `results` (phase 1b, §7); tested in
+a container, not yet on a real session (§8). Audited against upstream
+`master` at `0712a5475fb3e8e2bd53751e6fca7533cd013a21` (2026-12-03).
 
 **Goal:** Desktop (and later other RediWM components) submit copy, move,
 duplicate, trash and delete to the Files I/O service instead of running
@@ -186,10 +186,14 @@ records; `removed` marks retirement). One optional parameter:
 * `{"scope":"own"}`: only jobs this connection submitted. Desktop needs
   nothing else, and a quiet desktop pays for nothing else.
 
-Records gain, additively: `tag`; `error` as a string code
-(`not_found`, `permission_denied`, `no_space`, `read_only`, `cancelled`,
-`into_itself`, `io_error`, …) beside today's numeric `error_code`; and, on
-the final record of a transfer, `results`:
+Records gain, additively: `tag`; `error`, the numeric `error_code` by name
+(`io_coordinator_codes.RejectionCode`: `invalid_source`,
+`destination_inside_source`, `nothing_to_transfer`, …); and, on the final
+record of a transfer, `results`. Note: the engine gives a code only to
+rejections today; a copy that fails on an I/O error (no space, read-only)
+ends `failed` or `completed_with_errors` with no code, so `error` is absent
+there. Classifying those is engine work, not contract work, and is left
+for when a client needs it.
 
 ```json
 "results":[
@@ -343,11 +347,19 @@ the client into several jobs.
 Each phase is one PR from `feat/files-io-api`, checked on the user's machine
 before the next.
 
-1. **Submit.** Admission-time ids; `Hello`; `SubmitJob` with all five
-   operations and policies; the external ring and routing; `scope: own`;
-   `tag`, string `error` and `results` in records; sandbox refusal and the
-   new limits. Tests: wire tests, Service routing and id tests, coordinator
-   policy tests, an endpoint test submitting with no window registered.
+1. **Submit.** Done (commits `b7cca98`..`01ccc69`): admission-time ids;
+   `Hello`; `SubmitJob` with all five operations and policies; the external
+   ring and routing; `scope: own`; `tag` and `error` in records; sandbox
+   refusal and the new limits. Tests: `io_service_tests` (routing, ids),
+   `io_coordinator_policy_tests` (each policy, with and without a window),
+   `io_endpoint_submit_tests` (wire rules, whole jobs through a real
+   endpoint with no window). Found and fixed on the way: `isTorrentJob`
+   counted deletion and failed-submit ids as downloads, so pause and cancel
+   of a delete, trash or empty-trash job went to the torrent bridge and were
+   dropped (`b7cca98`, with a test that fails without the fix).
+   **1b, still to do:** per-source `results` on the final record (§9.2);
+   moving `ipc/server.zig`'s `detectSandbox` onto `platform.peer.sandboxed`
+   (compositor code, so done where the compositor builds).
 2. **Windowless operation.** `--service` and the exit rule;
    `conflict_dialog.zig` extracted (the in-window dialog unchanged in look
    and keys); the standalone dialog window; activation token. Tests:
@@ -376,6 +388,12 @@ with a worktree of the base commit before calling them regressions.
 | Phase | Checks run | Result |
 | --- | --- | --- |
 | 0 (this plan) | `git diff --check` | clean; docs only, nothing built |
+| 1 | `git diff --check` | clean |
+| 1 | `zig build test-files` | 900 passed, 8 skipped, 1 failed: `dirsize: an unreadable folder gives a partial result`, which fails on unchanged `master` in the same container because the tests run as root (root reads every folder) |
+| 1 | `zig build test-platform`, `zig build test-transfers` | 43 of 43 passed |
+| 1 | `zig build files` (Debug and ReleaseSafe) | builds |
+| 1 | `zig build`, `zig build test`, `-Doptimize=ReleaseSafe` of the whole tree | **not run**: the container (Ubuntu 24.04, Zig 0.17.1) has no wlroots 0.20, so the compositor does not build there. To run on the user's machine |
+| 1 | Runtime in a real session | **not run**; nothing a user sees changes yet (no client submits until phase 4) |
 
 ## 9. Open points
 
