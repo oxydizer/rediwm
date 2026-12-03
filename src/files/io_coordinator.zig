@@ -324,6 +324,7 @@ pub const Coordinator = struct {
     const abortAll = lifecycle.abortAll;
     const cancelUnanswerableConflicts = lifecycle.cancelUnanswerableConflicts;
     const isIdle = lifecycle.isIdle;
+    const retireReadyJobs = lifecycle.retireReadyJobs;
     const submitDeletion = deletions.submitDeletion;
     const cancelDeletion = deletions.cancelDeletion;
     pub const cancelAllDeletions = deletions.cancelAllDeletions;
@@ -552,12 +553,7 @@ pub const Coordinator = struct {
     pub const finishPolicyRename = coordinator_policy.finishPolicyRename;
     pub const storeResults = @import("io_coordinator_results.zig").storeResults;
 
-    /// A conflict waits for a window and none is open (`waitsForHost`).
-    fn conflictHostWanted(self: *const Coordinator) bool {
-        if (self.draining or self.service.anyWindowOpen()) return false;
-        const head = self.runtime.manager.nextConflict() orelse return false;
-        return policy.waitsForHost(self, head.job_id);
-    }
+    pub const conflictHostWanted = coordinator_policy.conflictHostWanted;
 
     const coordinator_tasks = @import("io_coordinator_tasks.zig");
     pub const submitTask = coordinator_tasks.submitTask;
@@ -768,29 +764,6 @@ pub const Coordinator = struct {
             }
         }
         return deadline;
-    }
-
-    fn retireReadyJobs(self: *Coordinator) void {
-        while (true) {
-            var candidate: ?JobId = null;
-            var iterator = self.runtime.retirement_requests.keyIterator();
-            while (iterator.next()) |job_id| {
-                if (self.runtime.isJobRetirementReady(job_id.*)) {
-                    candidate = job_id.*;
-                    break;
-                }
-            }
-
-            const job_id = candidate orelse return;
-            if (!self.runtime.retireJobIfReady(job_id)) return;
-            if (self.published.fetchRemove(job_id)) |removed| {
-                var gone = removed;
-                gone.value.freePaths(self.allocator);
-                self.service.retireJobRecord(job_id) catch |err| {
-                    std.log.err("Files job record retirement for job {d} failed: {s}", .{ job_id, @errorName(err) });
-                };
-            }
-        }
     }
 };
 

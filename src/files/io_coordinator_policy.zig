@@ -49,6 +49,13 @@ pub fn waitsForHost(self: *const Coordinator, job_id: io_service.JobId) bool {
     return entry.report_results and entry.conflict_policy == .ask;
 }
 
+/// A conflict waits for a window and none is open (`waitsForHost`).
+pub fn conflictHostWanted(self: *const Coordinator) bool {
+    if (self.draining or self.service.anyWindowOpen()) return false;
+    const head = self.runtime.manager.nextConflict() orelse return false;
+    return waitsForHost(self, head.job_id);
+}
+
 /// Answers the head of the conflict queue while it belongs to a job with a
 /// policy. Returns whether another pass is wanted (the per-pass bound was
 /// reached).

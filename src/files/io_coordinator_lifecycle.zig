@@ -156,3 +156,27 @@ pub fn isIdle(self: *Coordinator) bool {
         self.staging_tasks.isIdle() and
         !self.service.hasQueuedCommands();
 }
+
+/// Retires every finished job whose executors and resources are released.
+pub fn retireReadyJobs(self: *Coordinator) void {
+    while (true) {
+        var candidate: ?JobId = null;
+        var iterator = self.runtime.retirement_requests.keyIterator();
+        while (iterator.next()) |job_id| {
+            if (self.runtime.isJobRetirementReady(job_id.*)) {
+                candidate = job_id.*;
+                break;
+            }
+        }
+
+        const job_id = candidate orelse return;
+        if (!self.runtime.retireJobIfReady(job_id)) return;
+        if (self.published.fetchRemove(job_id)) |removed| {
+            var gone = removed;
+            gone.value.freePaths(self.allocator);
+            self.service.retireJobRecord(job_id) catch |err| {
+                std.log.err("Files job record retirement for job {d} failed: {s}", .{ job_id, @errorName(err) });
+            };
+        }
+    }
+}
