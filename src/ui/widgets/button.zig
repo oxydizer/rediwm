@@ -201,7 +201,29 @@ pub const State = struct {
     proximity_y: f32 = 0,
     /// Retained hover-elevation progress, from 0 at rest to 1 at full hover.
     hover_elevation: f32 = 0,
+    /// How far the hover colours have faded in, 0 to 1, for a host that eases
+    /// hover itself (taskbar chips). Null follows `pointer`; 0 and 1 paint
+    /// exactly what `idle` and `hover` do.
+    hover_amount: ?f32 = null,
 };
+
+/// `a` to `b` by `t`, landing exactly on each end so a host that eases hover
+/// and one that switches it paint the same bytes at rest.
+fn mix(a: f32, b: f32, t: f32) f32 {
+    if (t <= 0) return a;
+    if (t >= 1) return b;
+    return a + (b - a) * t;
+}
+
+fn mixColor(a: [4]f32, b: [4]f32, t: f32) [4]f32 {
+    return .{ mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t), mix(a[3], b[3], t) };
+}
+
+/// Hover progress `paintBackground` shades with.
+pub fn hoverAmount(state: State) f32 {
+    if (state.hover_amount) |amount| return std.math.clamp(amount, 0, 1);
+    return if (state.pointer == .hover or state.pointer == .press) 1 else 0;
+}
 
 pub const Metrics = struct {
     height: f32,
@@ -289,6 +311,7 @@ pub fn paintBackground(r: *Renderer, box: Rect, opts: Options, state: State) voi
     const m = metrics(opts.size, t);
     const disabled = state.pointer == .disabled;
     const hovered = state.pointer == .hover or state.pointer == .press;
+    const hover = hoverAmount(state);
     const adaptive_hover = opts.variant == .secondary and
         !state.selected and !disabled and !state.focused and
         state.pointer != .press and r.reliefActive(t.button_relief) and
@@ -296,7 +319,7 @@ pub fn paintBackground(r: *Renderer, box: Rect, opts: Options, state: State) voi
     const clear: [4]f32 = .{ 0, 0, 0, 0 };
     var bg: [4]f32 = switch (opts.variant) {
         .primary => t.accent,
-        .secondary => if (hovered and !adaptive_hover) t.surface_hover else t.surface,
+        .secondary => if (adaptive_hover) t.surface else mixColor(t.surface, t.surface_hover, hover),
         .ghost => if (hovered) t.surface_hover else clear,
         .chrome => if (hovered) t.window_close_hover else clear,
     };
@@ -305,7 +328,7 @@ pub fn paintBackground(r: *Renderer, box: Rect, opts: Options, state: State) voi
     if (opts.variant == .primary and hovered) for (0..3) |i| {
         bg[i] = @min(1, bg[i] * t.button_hover_brightness);
     };
-    if (state.selected and opts.variant != .primary) bg = .{ t.accent[0], t.accent[1], t.accent[2], t.accent[3] * @as(f32, if (hovered) t.button_selected_hover_alpha else t.button_selected_alpha) };
+    if (state.selected and opts.variant != .primary) bg = .{ t.accent[0], t.accent[1], t.accent[2], t.accent[3] * mix(t.button_selected_alpha, t.button_selected_hover_alpha, hover) };
     if (disabled) bg[3] *= t.button_disabled_alpha;
     const ring = state.focused and !disabled;
     const border_w: f32 = if (ring) 2 else if (opts.variant == .secondary) 1 else 0;
@@ -317,7 +340,7 @@ pub fn paintBackground(r: *Renderer, box: Rect, opts: Options, state: State) voi
             .color = bg,
             .radius = radius,
             .border_width = border_w,
-            .border_color = if (ring) t.controlFocusColor() else if (opts.destructive and !disabled) t.danger else if (hovered) t.border else t.border_soft,
+            .border_color = if (ring) t.controlFocusColor() else if (opts.destructive and !disabled) t.danger else mixColor(t.border_soft, t.border, hover),
         });
         if (adaptive_hover) {
             paintAdaptiveRelief(r, box, radius, t.button_relief, state.hover_elevation, t);
@@ -330,13 +353,13 @@ pub fn paintBackground(r: *Renderer, box: Rect, opts: Options, state: State) voi
         const inset = @min(m.radius, @min(box.w, box.h) / 3);
         const strip_w = box.w - inset * 2;
         if (strip_w > 0) {
-            const highlight_alpha: f32 = if (hovered) 0.055 else 0.085;
+            const highlight_alpha = mix(0.085, 0.055, hover);
             r.fillRect(box.x + inset, box.y + 1.5, strip_w, 1, .{
                 .color = .{ t.fg[0], t.fg[1], t.fg[2], highlight_alpha },
                 .radius = 0.5,
             });
             r.fillRect(box.x + inset, box.y + box.h - 2.5, strip_w, 1, .{
-                .color = .{ 0, 0, 0, if (hovered) 0.12 else 0.18 },
+                .color = .{ 0, 0, 0, mix(0.18, 0.12, hover) },
                 .radius = 0.5,
             });
         }

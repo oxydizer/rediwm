@@ -401,9 +401,15 @@ pill_relief  row_hover_relief  row_selected_relief  scrollbar_track_relief
   dropping only what it would double (the toggle's track rim under a non-flat
   track relief, the knob's cast shadow under a non-flat thumb relief). Shadows
   skip the knob and stay inside the track or slider box.
-- `taskbar_chip_relief` and `taskbar_chip_active_relief` (focused chip) shade
-  inside the edge: `inset` is a groove, `raised` swaps the lights. Main theme
-  only; `[taskbar_theme]` does not carry them.
+- Taskbar window chips are themed buttons. `taskbar_chip_relief` is their
+  `button_relief` and `taskbar_chip_active_relief` (focused chip, and a chip
+  while it is clicked) their `button_pressed_relief`: `raised` casts real
+  shadows past the chip, `inset` is a groove. Main theme only;
+  `[taskbar_theme]` does not carry them. Chips also take the button's selected
+  tint (`accent` at `button_selected_alpha`) when focused, and its pointer glow
+  (`button_hover_glow_enabled`, `border_glow*`). Their colours stay the
+  taskbar's: `taskbar_surface`, `taskbar_hover` and `taskbar_border` play the
+  button's `surface`, `surface_hover` and `border_soft`.
 - `scrollbar_track_relief`: `flat` draws no track, `inset` cuts a groove for the
   thumb. Pair with `scrollbar_glow = 0` for a flat thumb.
 - A theme leaving everything `flat` renders as before.

@@ -11,7 +11,6 @@ const start_button = @import("../taskbar/start_button.zig");
 const shape = @import("../taskbar/shape.zig");
 const window_shape = @import("ui").window_shape;
 const ui_theme = @import("ui").theme;
-const ui_relief = @import("ui").relief;
 const stats = @import("../ipc/stats.zig");
 const log = std.log.scoped(.taskbar);
 const bar_height = Taskbar.bar_height;
@@ -46,7 +45,8 @@ const tileStyle = Taskbar.tileStyle;
 const gradientColor = Taskbar.gradientColor;
 const glyphSd = Taskbar.glyphSd;
 const edgeCoverage = Taskbar.edgeCoverage;
-const fillChipColumns = Taskbar.fillChipColumns;
+const chipRasterPad = Taskbar.chipRasterPad;
+const chip_button = @import("../taskbar/chip_button.zig");
 const repaintChipTitle = Taskbar.repaintChipTitle;
 const drawPartText = Taskbar.drawPartText;
 
@@ -100,9 +100,10 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
         bar.capture_node.node.setEnabled(false);
         bar.capture_dirty = false;
     }
+    const pad = chipRasterPad();
     for (bar.chips.items) |*chip| if (chip.dirty) {
-        const left: i32 = @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - 2;
-        const width: i32 = @as(i32, @intFromFloat(@ceil(chip.width))) + 4;
+        const left: i32 = @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - pad;
+        const width: i32 = @as(i32, @intFromFloat(@ceil(chip.width))) + 2 * pad;
         const memo = ChipMemo.capture(bar, chip, now_ms);
         if (chip.buffer_node) |node| {
             const key = ChipRasterKey.capture(bar, now_ms, chip, left, width);
@@ -168,7 +169,7 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
     if (polygon) |poly| {
         // The raster reaches no further than the bar's own box.
         shape.paintPolygon(Color, .{ .pixels = buf.pixels, .stride = stride, .width = @intCast(buf.width), .height = @intCast(buf.height), .scale = scale }, poly, ui_theme.global.taskbar_outline_width, Color.bar_fill(), Color.outline());
-    } else if (chip_paint) |*paint| fillChipColumns(paint, buf.pixels, buf.width, buf.height, origin_x, origin_y, 0, stride, scale) else for (0..@intCast(buf.height)) |dy| {
+    } else if (chip_paint) |*paint| paintChip(paint, buf.pixels, buf.width, buf.height, origin_x, origin_y, scale) else for (0..@intCast(buf.height)) |dy| {
         const py = @as(f32, @floatFromInt(origin_y)) + (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
         for (0..stride) |dx| {
             const px = @as(f32, @floatFromInt(origin_x)) + (@as(f32, @floatFromInt(dx)) + 0.5) / scale;
@@ -352,61 +353,62 @@ pub fn paintCapturePixel(bar: *Taskbar, hover: f32, press: f32, tx: f32, tw: f32
     return color;
 }
 
-pub fn chipPixelArgb(paint: *const ChipPaint, px: f32, py: f32, scale: f32) u32 {
-    const flat = &paint.flat;
-    if (flat.enabled and !flat.tile.contains(px, py)) {
-        if (!flat.outer.contains(px, py)) return 0;
-        if (flat.band_h.contains(px, py) or flat.band_v.contains(px, py)) return flat.fill;
-    }
-    return paintChipPixel(paint, px, py, scale).argb();
-}
-
-/// Relief shading inside a chip's edge, over its body. A raster is only a few
-/// px wider than its chip, so there is no room for outside shadows: `inset`
-/// is the groove, `raised` the same shading with the two lights swapped.
-fn chipRelief(body: Color, kind: ui_theme.Relief, x: f32, y: f32, w: f32, h: f32, px: f32, py: f32, scale: f32) Color {
-    const spec = ui_relief.Spec.from(ui_theme.global, scale);
-    if (!spec.enabled()) return body;
-    const shape_box: ui_relief.Shape = .{ .x = x * scale, .y = y * scale, .w = w * scale, .h = h * scale, .radius = ui_theme.global.radius * scale };
-    const pair = ui_relief.inset(spec, shape_box, px * scale, py * scale);
-    const shade_dark = if (kind == .inset) spec.dark else spec.light;
-    const shade_light = if (kind == .inset) spec.light else spec.dark;
-    var color = body;
-    color = (Color{ .r = shade_dark[0], .g = shade_dark[1], .b = shade_dark[2], .a = shade_dark[3] * pair.dark }).over(color);
-    color = (Color{ .r = shade_light[0], .g = shade_light[1], .b = shade_light[2], .a = shade_light[3] * pair.light }).over(color);
-    return color;
-}
-
-pub fn paintChipPixel(paint: *const ChipPaint, px: f32, py: f32, scale: f32) Color {
-    const chip = paint.chip;
-    const cx = paint.x;
+/// A chip's pixels without its title: the shared button background
+/// (`chip_button.paintBody`), then the icon tile over it. Full and title-only
+/// repaints both start from this, so they cannot disagree.
+pub fn paintChip(paint: *const ChipPaint, pixels: []u32, width: i32, height: i32, origin_x: i32, origin_y: i32, scale: f32) void {
+    chip_button.paintBody(pixels, width, height, scale, paint.box(origin_x, origin_y), paint.palette, paint.sample);
+    // Only the tile's own device pixels (and a pixel of feather) pay for its
+    // distance field and icon sampling; the button painter already took the
+    // flat interior in runs.
+    const ox: f32 = @floatFromInt(origin_x);
+    const oy: f32 = @floatFromInt(origin_y);
     const chip_y: f32 = @floatFromInt(@divTrunc(paint.bar_height - chipSize(), 2));
-    const lx = px;
-    const ly = py;
-    var color = @import("../taskbar/chip_style.zig").pixel(Color, lx, ly, cx, chip_y, chip.width, @floatFromInt(chipSize()), ui_theme.global.radius, scale, paint.fill, paint.border);
-    if (paint.relief != .flat) color = chipRelief(color, paint.relief, cx, chip_y, chip.width, @floatFromInt(chipSize()), lx, ly, scale);
-    const tile_x = cx + @as(f32, @floatFromInt(chipPad()));
+    const tile_x = paint.x + @as(f32, @floatFromInt(chipPad()));
     const tile_y = chip_y + @as(f32, @floatFromInt(chipPad()));
-    const tile_cov = edgeCoverage(chrome.sdRoundedBox(lx, ly, tile_x, tile_y, @floatFromInt(tileSize()), @floatFromInt(tileSize()), tile_radius), scale);
-    if (tile_cov == 0) return color;
+    const tile: f32 = @floatFromInt(tileSize());
+    const x0: usize = @intFromFloat(std.math.clamp(@floor((tile_x - 1 - ox) * scale), 0, @as(f32, @floatFromInt(width))));
+    const x1: usize = @intFromFloat(std.math.clamp(@ceil((tile_x + tile + 1 - ox) * scale), 0, @as(f32, @floatFromInt(width))));
+    const y0: usize = @intFromFloat(std.math.clamp(@floor((tile_y - 1 - oy) * scale), 0, @as(f32, @floatFromInt(height))));
+    const y1: usize = @intFromFloat(std.math.clamp(@ceil((tile_y + tile + 1 - oy) * scale), 0, @as(f32, @floatFromInt(height))));
+    const stride: usize = @intCast(width);
+    for (y0..y1) |dy| {
+        const py = oy + (@as(f32, @floatFromInt(dy)) + 0.5) / scale;
+        for (x0..x1) |dx| {
+            const px = ox + (@as(f32, @floatFromInt(dx)) + 0.5) / scale;
+            const index = dy * stride + dx;
+            if (tileOver(paint, px, py, scale, pixels[index])) |color| pixels[index] = color.argb();
+        }
+    }
+}
+
+/// The icon tile over the premultiplied pixel `under` at (`px`, `py`), or null
+/// where the tile does not reach.
+fn tileOver(paint: *const ChipPaint, px: f32, py: f32, scale: f32, under: u32) ?Color {
+    const chip = paint.chip;
+    const chip_y: f32 = @floatFromInt(@divTrunc(paint.bar_height - chipSize(), 2));
+    const tile_x = paint.x + @as(f32, @floatFromInt(chipPad()));
+    const tile_y = chip_y + @as(f32, @floatFromInt(chipPad()));
+    const tile: f32 = @floatFromInt(tileSize());
+    const tile_cov = edgeCoverage(chrome.sdRoundedBox(px, py, tile_x, tile_y, tile, tile, tile_radius), scale);
+    if (tile_cov == 0) return null;
+    var color = Color.fromPremultiplied(under);
     if (chip.icon) |icon| {
-        const logical: f32 = @floatFromInt(tileSize());
-        color = sampleIcon(icon, lx - tile_x, ly - tile_y, logical).scaled(tile_cov).over(color);
-    } else {
-        const style = tileStyle(chip.kind);
-        const fill = switch (style.fill) {
-            .solid => |v| v,
-            .gradient => |g| gradientColor(g.a, g.b, lx, ly, tile_x, tile_y, @floatFromInt(tileSize()), @floatFromInt(tileSize())),
-        };
-        color = fill.scaled(tile_cov).over(color);
-        if (style.hairline) {
-            const stroke = edgeCoverage(@abs(chrome.sdRoundedBox(lx, ly, tile_x, tile_y, @floatFromInt(tileSize()), @floatFromInt(tileSize()), tile_radius)) - 0.6, scale);
-            if (stroke > 0) color = Color.hairline().scaled(stroke).over(color);
-        }
-        if (glyphSd(chip.kind, (lx - tile_x - @as(f32, @floatFromInt(tileSize())) / 2) / icon_scale, (ly - tile_y - @as(f32, @floatFromInt(tileSize())) / 2) / icon_scale)) |sd| {
-            const glyph_cov = edgeCoverage(sd * icon_scale, scale);
-            if (glyph_cov > 0) color = Color.glyph.scaled(glyph_cov).over(color);
-        }
+        return sampleIcon(icon, px - tile_x, py - tile_y, tile).scaled(tile_cov).over(color);
+    }
+    const style = tileStyle(chip.kind);
+    const fill = switch (style.fill) {
+        .solid => |v| v,
+        .gradient => |g| gradientColor(g.a, g.b, px, py, tile_x, tile_y, tile, tile),
+    };
+    color = fill.scaled(tile_cov).over(color);
+    if (style.hairline) {
+        const stroke = edgeCoverage(@abs(chrome.sdRoundedBox(px, py, tile_x, tile_y, tile, tile, tile_radius)) - 0.6, scale);
+        if (stroke > 0) color = Color.hairline().scaled(stroke).over(color);
+    }
+    if (glyphSd(chip.kind, (px - tile_x - tile / 2) / icon_scale, (py - tile_y - tile / 2) / icon_scale)) |sd| {
+        const glyph_cov = edgeCoverage(sd * icon_scale, scale);
+        if (glyph_cov > 0) color = Color.glyph.scaled(glyph_cov).over(color);
     }
     return color;
 }
