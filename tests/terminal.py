@@ -23,6 +23,7 @@ from terminal_desktop import check_desktop_integration
 from terminal_drop import check_file_drop
 from terminal_font import check_font_zoom
 from terminal_sync import check_sync_output
+from terminal_tabs import check_tab_transfer
 from terminal_graphics import check_image_placement
 from terminal_ime import check_ime
 from terminal_osc52 import check_osc52
@@ -317,7 +318,7 @@ def check_key_encoding(ipc, tmp, work, launch, windows, title, chord):
                             f"key probe received no input for batch {batch}")
         assert received == expected + b" ", (received, expected)
 
-    for key in (23, 50, 36, 26, 53, 14):  # I, M, J, [, /, Backspace
+    for key in (23, 50, 36, 26, 53, 14, KEY_V):  # I, M, J, [, /, Backspace, V
         chord(CTRL, key)
     for key in (72, 80, 75, 77, 71, 79, 83):  # keypad 8, 2, 4, 6, 7, 1, .
         ipc.key_down_up(key)
@@ -330,7 +331,7 @@ def check_key_encoding(ipc, tmp, work, launch, windows, title, chord):
     chord(CTRL, PAGE_DOWN)
     chord(CTRL, SHIFT, PAGE_UP)
     ipc.key_down_up(SPACE)
-    expect_keys(0, b"\t\r\n\x1b\x1f\x1b\x7f\x1b[A\x1b[B\x1b[D\x1b[C\x1b[H\x1b[F\x1b[3~8"
+    expect_keys(0, b"\t\r\n\x1b\x1f\x1b\x7f\x16\x1b[A\x1b[B\x1b[D\x1b[C\x1b[H\x1b[F\x1b[3~8"
                    b"\x1b1\x1b[5;5~\x1b[6;5~\x1b[5;6~")
 
     compile_client(tmp)
@@ -768,6 +769,7 @@ def main():
                 assert app.wait(timeout=5) == 0
                 assert not exe.exists(), "confirmed close did not end the exec replacement"
 
+                check_tab_transfer(ipc, work, launch, windows, chord, run, app_env)
                 check_primary_selection(ipc, tmp, work, launch, windows, title, app_env)
                 check_reflow(ipc, work, launch, windows, title)
                 check_image_placement(ipc, tmp, launch, windows, title)
@@ -786,7 +788,7 @@ def main():
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
                 check_links_and_scrollbar(ipc, work, launch, windows, title, app_env)
                 check_ime(ipc, tmp, work, launch, windows, app_env)
-                print("RediTerm: desktop integration, tabs, current directory, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, prompt jumps, shell integration, scrollback search, key encoding, kitty keys, link hints and input methods passed")
+                print("RediTerm: desktop integration, tab tear-off and rejoining, optional Ctrl+V, tabs, current directory, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, prompt jumps, shell integration, scrollback search, key encoding, kitty keys, link hints and input methods passed")
         finally:
             for app in apps:
                 if app.poll() is None:

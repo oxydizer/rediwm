@@ -1,7 +1,7 @@
 //! RediTerm, the terminal (`rediwm-terminal`). `src/rediterm/`.
 const std = @import("std");
 const App = @import("rediterm/app.zig").App;
-const font_preference = @import("rediterm/font_preference.zig");
+const preferences = @import("rediterm/preferences.zig");
 const gpa = @import("memory").gpa;
 
 const usage =
@@ -21,6 +21,8 @@ const usage =
     \\Ctrl+Shift+Page Up / Page Down: move tab left / right
     \\  (with one tab, these tab keys go to the program)
     \\Ctrl+Shift+C / Ctrl+Shift+V: copy / paste    Shift+Insert: paste
+    \\The titlebar menu also lets you enable Ctrl+V for paste.
+    \\Drag a titlebar tab out to open it in a window, or onto another strip to move it there.
     \\Shift+Page Up / Page Down: scroll history    Shift: select over mouse-aware programs
     \\Ctrl+Shift+Up / Down: previous / next shell prompt in the history
     \\Ctrl+= / Ctrl+- / Ctrl+0: larger / smaller / UI text size (keypad + - 0 too)
@@ -110,8 +112,11 @@ pub fn main(init: std.process.Init) !void {
     else
         init.minimal.environ.getPosix("HOME") orelse "/";
 
-    const font_path = font_preference.path(gpa, init.minimal.environ) catch null;
+    const font_path = preferences.path(gpa, init.minimal.environ, "terminal-font") catch null;
     defer if (font_path) |file| gpa.free(file);
+    const paste_path = preferences.path(gpa, init.minimal.environ, "terminal-ctrl-v-paste") catch null;
+    defer if (paste_path) |file| gpa.free(file);
+    var paste_preference = preferences.Paste.load(init.io, paste_path);
     var app: App = .{
         .directory = directory,
         .io = init.io,
@@ -121,7 +126,8 @@ pub fn main(init: std.process.Init) !void {
         .hold = options.hold,
         .osc52_copy = options.osc52_copy,
         .font_path = font_path,
-        .font_delta = if (font_path) |file| font_preference.load(init.io, file) else 0,
+        .paste_preference = &paste_preference,
+        .font_delta = if (font_path) |file| preferences.loadFont(init.io, file) else 0,
     };
     defer app.deinit();
     try @import("app_kit").window.run(App, &app, init, .{

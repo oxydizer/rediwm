@@ -67,8 +67,7 @@ pub const Tab = struct {
         self.session = session;
         tc.ft_sync_enable(session);
         tc.ft_keyboard_protocol_enable(session);
-        if (app.osc52_copy) tc.ft_set_osc52(session, @import("osc52.zig").receive, app);
-        tc.ft_set_osc133(session, command_notice.receive, app);
+        bindCallbacks(session, app);
         app.metrics.reportCellPixels(session, app.density);
         paint.applyPalette(session);
         var helper_buf: [4096]u8 = undefined;
@@ -134,6 +133,11 @@ pub const Tab = struct {
     }
 };
 
+fn bindCallbacks(session: *tc.FT, app: *App) void {
+    tc.ft_set_osc52(session, if (app.osc52_copy) @import("osc52.zig").receive else null, app);
+    tc.ft_set_osc133(session, command_notice.receive, app);
+}
+
 /// `<prefix>/share/rediwm/shell-integration` for the prefix this executable
 /// runs from: the Bash and zsh scripts the PTY helper starts those shells with.
 fn shellIntegration(buf: []u8) ?[:0]const u8 {
@@ -169,14 +173,20 @@ pub fn add(self: *App, command: App.Command, hold: bool, title: ?[:0]const u8) v
     const inherited = if (self.inputTab()) |active| active.workingDirectory(self, &dir_buf) else self.directory;
     const launch_directory = if (std.mem.eql(u8, inherited, self.directory)) null else gpa.dupeSentinel(u8, inherited, 0) catch null;
     self.leaveTab();
-    while (self.next_id == 0 or find(self, self.next_id) != null) self.next_id +%= 1;
+    const id = nextTabId(self);
     const tab = self.tabs.addOneAssumeCapacity();
-    tab.* = .{ .id = self.next_id, .hold = hold, .fixed_title = title, .launch_directory = launch_directory };
-    self.next_id +%= 1;
+    tab.* = .{ .id = id, .hold = hold, .fixed_title = title, .launch_directory = launch_directory };
     tab.start(self, command);
     self.failure = null;
     self.selected = self.tabs.items.len - 1;
     self.viewChanged();
+}
+
+fn nextTabId(self: *App) u32 {
+    while (self.next_id == 0 or find(self, self.next_id) != null) self.next_id +%= 1;
+    const id = self.next_id;
+    self.next_id +%= 1;
+    return id;
 }
 
 pub fn newTab(self: *App) void {
@@ -255,16 +265,51 @@ pub fn confirmClose(self: *App, target: CloseTarget) void {
     }
 }
 
+pub fn canTransferTab(self: *const App, id: u32) bool {
+    return self.tabs.items.len > 1 and transferableIndex(self, id) != null;
+}
+
+fn transferableIndex(self: *const App, id: u32) ?usize {
+    if (self.closing or self.closed or self.close_dialog.target != null) return null;
+    const i = find(self, id) orelse return null;
+    return if (self.tabs.items[i].hangup_at == null) i else null;
+}
+
+pub fn transferTab(self: *App, target: *App, id: u32, index: u32) !bool {
+    const from = transferableIndex(self, id) orelse return false;
+    if (target.closing or target.closed or target.close_dialog.target != null or target.tabs.items.len >= max_tabs) return false;
+    try target.tabs.ensureUnusedCapacity(gpa, 1);
+
+    var tab = take(self, from);
+    target.leaveTab();
+    tab.id = nextTabId(target);
+    tab.poll_index = null;
+    if (tab.session) |session| {
+        bindCallbacks(session, target);
+        if (target.rows > 0 and target.cols > 0) tab.resize(target.rows, target.cols);
+    }
+    const to = @min(index, target.tabs.items.len);
+    target.tabs.insertAssumeCapacity(to, tab);
+    target.selected = to;
+    target.failure = null;
+    target.viewChanged();
+    return true;
+}
+
 fn remove(self: *App, i: usize) void {
     if (self.close_dialog.target) |target| {
         if (target == .tab and target.tab == self.tabs.items[i].id) self.close_dialog.dismiss(self);
     }
+    take(self, i).deinit();
+}
+
+fn take(self: *App, i: usize) Tab {
     const active = i == self.selected;
     if (active) self.leaveTab();
-    self.tabs.orderedRemove(i).deinit();
+    const tab = self.tabs.orderedRemove(i);
     if (self.tabs.items.len == 0) {
         self.closed = true;
-        return;
+        return tab;
     }
     if (i < self.selected) self.selected -= 1;
     self.selected = @min(self.selected, self.tabs.items.len - 1);
@@ -273,6 +318,7 @@ fn remove(self: *App, i: usize) void {
     } else {
         self.damageStrip();
     }
+    return tab;
 }
 
 pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
