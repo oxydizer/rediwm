@@ -621,3 +621,30 @@ test "command payload destruction consumes ownership" {
     command.deinitPayload();
     try std.testing.expect(command.payload == null);
 }
+
+test "pause and cancel of deletion and failed-submit ids reach the coordinator, not the torrent bridge" {
+    var service: service_mod.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var handle = try service.registerWindow();
+    defer {
+        handle.close();
+        while (service.tryReceiveCommand() != null) {}
+    }
+
+    // A deletion (1 << 62) and a failed submit (1 << 63) are not downloads.
+    for ([_]service_mod.JobId{ 1 << 62, 1 << 63 }) |job_id| {
+        try std.testing.expect(!service_mod.isTorrentJob(job_id));
+        try handle.trySend(.{ .kind = .cancel_job, .job_id = job_id });
+        const routed = service.tryReceiveCommand().?;
+        try std.testing.expectEqual(service_mod.CommandKind.cancel_job, routed.command.kind);
+        try std.testing.expectEqual(job_id, routed.command.job_id);
+        try std.testing.expect(service.takeTorrentControl() == null);
+    }
+
+    // A download still goes to the bridge.
+    try std.testing.expect(service_mod.isTorrentJob(service_mod.torrent_job_base));
+    try handle.trySend(.{ .kind = .cancel_job, .job_id = service_mod.torrent_job_base });
+    try std.testing.expect(service.tryReceiveCommand() == null);
+    try std.testing.expectEqual(service_mod.torrent_job_base, service.takeTorrentControl().?.job_id);
+}

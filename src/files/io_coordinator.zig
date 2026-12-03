@@ -86,6 +86,11 @@ const rate_sample_interval_ms = 1000;
 /// Ids for submits that failed before a Manager job existed. The high bit
 /// keeps them apart from Manager job ids, which count up from 1.
 const failed_submit_id_base: JobId = 1 << 63;
+comptime {
+    // Their controls go to the coordinator, never the torrent bridge.
+    std.debug.assert(!io_service.isTorrentJob(deletions.id_base));
+    std.debug.assert(!io_service.isTorrentJob(failed_submit_id_base));
+}
 
 fn monotonicMs() i64 {
     var ts: c.struct_timespec = undefined;

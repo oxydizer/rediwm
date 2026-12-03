@@ -39,12 +39,15 @@ pub const tombstone_capacity = io_job_table.tombstone_capacity;
 pub const max_external_consumers = 4;
 /// Control commands from every external subscriber waiting at once.
 pub const external_control_capacity = 16;
-/// Job ids from here up are downloads (`io_torrent_bridge.zig`), far above
-/// anything the Manager hands out.
+/// Job ids from here up to `torrent_job_limit` are downloads
+/// (`io_torrent_bridge.zig`), far above anything the Manager hands out.
 pub const torrent_job_base: JobId = 1 << 48;
+/// Deletions (1 << 62) and failed submits (1 << 63) have ids above the
+/// downloads' range: their pause and cancel belong to the coordinator.
+pub const torrent_job_limit: JobId = 1 << 56;
 
 pub fn isTorrentJob(id: JobId) bool {
-    return id >= torrent_job_base;
+    return id >= torrent_job_base and id < torrent_job_limit;
 }
 
 /// Operations understood by the torrent helper. Kept separate from
