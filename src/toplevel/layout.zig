@@ -31,7 +31,7 @@ pub fn setMaximizedOn(toplevel: *Toplevel, output: *Output) void {
     }
     toplevel.scroll_cover = false;
     const panorama = @import("../world/panorama.zig");
-    const usable = panorama.maximizeBox(output, panorama.usableFor(toplevel, output));
+    const usable = panorama.maximizeFor(toplevel, output);
     if (usable.width <= 0 or usable.height <= 0) return;
 
     const decorated = toplevel.hasWindowedDecorations();

@@ -302,7 +302,7 @@ pub fn placeWindow(top: *Top, animate: bool) bool {
     const glide = animate and workspaces.visible(top);
     var box = @import("wlroots").Box{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
     if (top.maximized and !top.fullscreen) if (workspaces.outputFor(top)) |output| {
-        box = @import("world/panorama.zig").maximizeBox(output, box);
+        box = @import("world/panorama.zig").maximizeBox(top, output, box);
     };
     if (top.maximized or top.fullscreen) top.setScrollingCover(box, glide) else top.setAutoTile(box, glide);
     carryDialogs(top, top.x - x, top.y - y, animate);

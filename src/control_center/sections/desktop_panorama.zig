@@ -5,7 +5,7 @@ const ui = @import("ui");
 const W = ui.layout.Widget;
 const panorama = @import("../../world/panorama.zig");
 const gpa = @import("../../main.zig").gpa;
-const Setting = enum { panorama_angle, panorama_width, panorama_peripheral_height, panorama_height, panorama_zoom };
+const Setting = enum { panorama_angle, panorama_width, panorama_peripheral_height, panorama_height, panorama_zoom, panorama_peripheral_zoom };
 
 pub fn build(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     const active = cc.server.world.panorama.requested();
@@ -29,7 +29,8 @@ pub fn build(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             try slider(cc, a, .panorama_width, i18n.tr("Peripheral width"), 12, 30),
             try slider(cc, a, .panorama_peripheral_height, i18n.tr("Peripheral height"), 0, 100),
             try slider(cc, a, .panorama_height, i18n.tr("Overall height"), 50, 100),
-            try slider(cc, a, .panorama_zoom, i18n.tr("Pane zoom"), 60, 125),
+            try slider(cc, a, .panorama_zoom, i18n.tr("Center zoom"), 60, 125),
+            try slider(cc, a, .panorama_peripheral_zoom, i18n.tr("Peripheral zoom"), 60, 125),
         }),
     };
 }

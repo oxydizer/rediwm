@@ -78,6 +78,8 @@ static struct output_state *output_state_get(struct rediwm_output_renderer *r, s
 }
 void rediwm_output_renderer_release_panorama(struct rediwm_output_renderer *r) {
     rediwm_scene_renderer_release_pane(r->pass);
+    rediwm_scene_renderer_destroy_backdrop(r->pass, r->panorama_wallpaper.image);
+    r->panorama_wallpaper.image = NULL;
 }
 void rediwm_output_renderer_release_cover_flow(struct rediwm_output_renderer *r) {
     rediwm_scene_renderer_release_cards(r->pass);
@@ -86,6 +88,7 @@ void rediwm_output_renderer_destroy(struct rediwm_output_renderer *r) {
     if (!r) return;
     struct output_state *os, *next;
     wl_list_for_each_safe(os, next, &r->outputs, link) output_state_destroy(os);
+    rediwm_scene_renderer_destroy_backdrop(r->pass, r->panorama_wallpaper.image);
     rediwm_scene_renderer_destroy(r->pass);
     wl_array_release(&r->entries);
     free(r);
@@ -359,7 +362,8 @@ static void update_capture_state(struct output_state *os, const struct entry *en
 }
 
 bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
-        struct rediwm_projection *projection, struct rediwm_scene_output *out, struct wlr_output_state *state) {
+        struct rediwm_projection *projection, struct rediwm_scene_output *out, struct wlr_output_state *state,
+        const struct rediwm_node *panorama_wallpaper) {
     if ((state->committed & WLR_OUTPUT_STATE_ENABLED) && !state->enabled) return true;
     struct wlr_output *output = out->output;
     // KMS colour state is applied later by Output.commitFrameState, for either presenter.
@@ -486,7 +490,8 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     }
     wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
         .box = {0, 0, buffer->width, buffer->height}, .color = {0, 0, 0, 1}, .clip = &background});
-    ok = scene_output_render_frame(r, out, pass, &v, &draw);
+    const bool wallpaper_ready = scene_output_prepare_panorama_wallpaper(r, out, pass, &v, panorama_wallpaper, linear);
+    ok = scene_output_render_frame(r, out, pass, &v, &draw) && wallpaper_ready;
     if (veil > 0) wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
         .box = {0, 0, buffer->width, buffer->height}, .color = {0, 0, 0, veil}, .clip = &draw});
     wlr_output_add_software_cursors_to_render_pass(output, pass, &draw);
@@ -513,7 +518,10 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     }
 done:
     if (buffer) wlr_buffer_unlock(buffer);
-    if (!ok) rediwm_scene_output_damage_whole(out);
+    if (!ok) {
+        if (out->panorama.source.width) r->panorama_wallpaper.leaf = 0;
+        rediwm_scene_output_damage_whole(out);
+    }
     pixman_region32_fini(&covered);
     if (ok && veiled) veiled->veil_changed = false;
     if (os) {

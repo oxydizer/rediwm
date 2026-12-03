@@ -23,17 +23,17 @@ struct rediwm_pane {
 struct rediwm_panorama {
     struct wlr_box source;
     struct rediwm_pane panes[3];
-    float accent[4];
+    float accent[3], progress;
     float border_growth; // Extra stroke width in logical pixels during a fold.
-    // Fraction of each sample shown across and down. Zoomed in (below 1) it is
+    // Fraction of each pane's sample shown across and down. Zoomed in (below 1) it is
     // anchored at the top right for window controls; zoomed out, centered.
-    float sample_span;
+    float sample_span[3];
 };
 
 // The part of the layout pane `index` shows: x, y, width, height.
 static inline void rediwm_pane_shown(const struct rediwm_panorama *view, unsigned index, double shown[4]) {
     const struct wlr_box *s = &view->panes[index - 1].sample;
-    const double span = view->sample_span;
+    const double span = view->sample_span[index - 1];
     const double ax = span > 1 ? .5 : 1, ay = span > 1 ? .5 : 0;
     shown[0] = s->x + s->width * ax * (1 - span);
     shown[1] = s->y + s->height * ay * (1 - span);

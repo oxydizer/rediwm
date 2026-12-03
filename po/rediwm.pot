@@ -1252,6 +1252,10 @@ msgstr ""
 msgid "Center"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Center zoom"
+msgstr ""
+
 #: src/control_center/sections/sound.zig
 msgid "Centre"
 msgstr ""
@@ -5678,10 +5682,6 @@ msgid "Pan to the selected window without changing zoom."
 msgstr ""
 
 #: src/control_center/search_index.zig
-msgid "Pane zoom"
-msgstr ""
-
-#: src/control_center/search_index.zig
 msgid "Panorama Mode"
 msgstr ""
 
@@ -5775,6 +5775,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Peripheral width"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Peripheral zoom"
 msgstr ""
 
 #: src/delete_dialog.zig
@@ -9517,6 +9521,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "panorama magnification"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "panorama side pane magnification"
 msgstr ""
 
 #: src/control_center/search_index.zig

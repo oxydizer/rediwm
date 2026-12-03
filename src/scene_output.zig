@@ -38,7 +38,7 @@ pub const Renderer = opaque {
     pub const releaseCoverFlow = rediwm_output_renderer_release_cover_flow;
     extern fn rediwm_output_renderer_destroy(renderer: ?*Renderer) void;
     pub const destroy = rediwm_output_renderer_destroy;
-    extern fn rediwm_scene_output_build_state(renderer: *Renderer, projection: *Projection, output: *SceneOutput, state: *wlr.Output.State) bool;
+    extern fn rediwm_scene_output_build_state(renderer: *Renderer, projection: *Projection, output: *SceneOutput, state: *wlr.Output.State, panorama_wallpaper: ?*const @import("node.zig").Node) bool;
     pub const buildState = rediwm_scene_output_build_state;
     extern fn rediwm_output_begin_pass(renderer: *Renderer, buffer: *wlr.Buffer, options: ?*const wlr.Renderer.BufferPassOptions) ?*wlr.RenderPass;
     pub const beginPass = rediwm_output_begin_pass;

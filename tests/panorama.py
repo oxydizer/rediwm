@@ -89,6 +89,13 @@ def test_transitions(tmp):
                              ((w * 9 // 10, round(mid)), blue), ((w // 2, 5), green)):
             assert normal.getpixel(point) == color
             assert opened.getpixel(point) == color
+        # The wallpaper above the panes softens with the fold. At this offset
+        # the sharp wallpaper is already solid green.
+        backdrop_sample = (w * 108 // 160 - 12, 5)
+        assert normal.getpixel(backdrop_sample) == green
+        assert start.getpixel(backdrop_sample) == green
+        assert green[1] > moving.getpixel(backdrop_sample)[1] > opened.getpixel(backdrop_sample)[1]
+        assert opened.getpixel(backdrop_sample)[2] > green[2] + 20
         # The color division moves inward when the image is fitted to the center.
         center_sample = (w * 63 // 100, round(mid))
         assert normal.getpixel(center_sample) == green
@@ -167,11 +174,15 @@ def test_transitions(tmp):
 
         def wallpapers_updated():
             image = screenshot(s, "updated-wallpaper")
-            return image.getpixel((w // 10, round(mid))) == blue and image.getpixel(center_sample) == green
+            return (image.getpixel((w // 10, round(mid))) == blue
+                    and image.getpixel(center_sample) == green
+                    and image.getpixel(backdrop_sample)[1] > blue[1] + 20)
 
         wait_for(wallpapers_updated, "both wallpapers update with Panorama open")
         s.chord("p")
-        assert center_border(sample("closed", 4000)) is None
+        closed = sample("closed", 4000)
+        assert center_border(closed) is None
+        assert closed.getpixel(backdrop_sample) == blue
         assert s.ipc.hit_test(icon_x, icon_y)["target_type"] == "desktop"
 
         # Read the two shared folds across the middle of the solid wallpaper.
@@ -403,6 +414,31 @@ def test_tiled(s, mode):
     assert s.ipc.hit_test(w * 4 // 10, mid)["window_id"] == middle
     check_filled(s, left, zoom=100)
 
+    # Both sides share their zoom. Changing either setting while Panorama is
+    # open refits only the group it controls, in both directions of zoom.
+    s.ipc.maximize(middle)
+    s.ipc.maximize(right)
+    s.chord("p")
+    check_filled(s, middle)
+    check_filled(s, right, side=True)
+    config = s.tmp / "rediwm-config.toml"
+    original_config = config.read_text()
+    peripheral_zoom = original_config.replace("[compositor]\n", "[compositor]\npanorama_peripheral_zoom = 60\n", 1)
+    config.write_text(peripheral_zoom)
+    s.ipc.reload_config()
+    check_filled(s, left, zoom=60, side=True)
+    check_filled(s, right, zoom=60, side=True)
+    check_filled(s, middle)
+    config.write_text(peripheral_zoom.replace("[compositor]\n", "[compositor]\npanorama_zoom = 125\n", 1))
+    s.ipc.reload_config()
+    check_filled(s, middle, zoom=125)
+    for point, window in ((left_point, left), (right_point, right)):
+        check_filled(s, window, zoom=60, side=True)
+        assert s.ipc.hit_test(*point)["window_id"] == window
+    s.chord("p")
+    config.write_text(original_config)
+    s.ipc.reload_config()
+
 
 def test_stacking(s):
     first = s.launch("stack-first")
@@ -484,6 +520,11 @@ def test_settings(s):
     ui.click("panorama_zoom", fraction=0.2)
     s.ipc.wait_for_panel_settled("control_center")
     assert tomllib.loads(path.read_text())["compositor"]["panorama_zoom"] == 73
+    ui.scroll_into_view("panorama_peripheral_zoom")
+    ui.click("panorama_peripheral_zoom", fraction=0.8)
+    s.ipc.wait_for_panel_settled("control_center")
+    compositor = tomllib.loads(path.read_text())["compositor"]
+    assert compositor["panorama_zoom"] == 73 and compositor["panorama_peripheral_zoom"] == 112
     ui.scroll_into_view("panorama_height")
     ui.click("panorama_height", fraction=0.1)
     s.ipc.wait_for_panel_settled("control_center")

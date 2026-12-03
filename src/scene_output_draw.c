@@ -269,6 +269,7 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
         goto done;
     }
     if (!pixman_region32_not_empty(&clip)) goto done;
+    if (e->wallpaper_blur && out->panorama.progress >= 1) goto wallpaper_blur;
     if (e->item.kind == REDIWM_ITEM_RIBBON) {
         scene_output_render_ribbon(e, pass, v, dst, &clip);
         goto done;
@@ -374,6 +375,12 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
             }
         }
         e->sampled = true;
+    }
+wallpaper_blur:
+    if (e->wallpaper_blur) {
+        rediwm_scene_pass_add_backdrop(pass, &(struct rediwm_pass_shape){.box = dst}, dst,
+            &(struct rediwm_pass_backdrop){.backdrop = e->wallpaper_blur,
+                .saturation = 1, .opacity = out->panorama.progress, .clip = &clip});
     }
 done:
     // What is drawn next (the next item, the software cursor) is not this item's.

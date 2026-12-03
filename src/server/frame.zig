@@ -10,7 +10,8 @@ const scene_outputs_mod = @import("../scene_outputs.zig");
 /// the same swapchain/damage history. Commits stay on Output.
 pub fn buildOutputState(server: *Server, output: *scene_outputs_mod.SceneOutput, state: *wlr.Output.State) bool {
     @import("../output/hdr.zig").syncLinear(server, output);
-    return server.output_renderer.buildState(server.world.projection, output, state);
+    const wallpaper = if (server.world.panorama.output) |panorama_output| panorama_output.wallpaper else null;
+    return server.output_renderer.buildState(server.world.projection, output, state, if (wallpaper) |node| &node.node else null);
 }
 
 /// Frame callbacks for the surfaces the output shows, from the graph.
