@@ -67,6 +67,7 @@ pub const App = struct {
     down_at: i64 = 0,
     hover: ?usize = null,
     pressed: ?usize = null,
+    down_ctrl: bool = false,
     dragging: bool = false,
     rubber: bool = false,
     ctrl: bool = false,
@@ -149,6 +150,17 @@ pub const App = struct {
         }
         return r;
     }
+    /// Shared membership for the preview and the Trash operation.
+    pub fn dragMember(self: *const App, index: usize) bool {
+        const source = self.pressed orelse return false;
+        if (source >= self.icons.items.len or index >= self.icons.items.len) return false;
+        const grabbed = self.icons.items[source];
+        const candidate = self.icons.items[index];
+        if (grabbed.removed != null or grabbed.item.builtin != .none or
+            candidate.removed != null or candidate.item.builtin != .none) return false;
+        return index == source or (grabbed.selected and candidate.selected);
+    }
+
     pub fn damageDrag(self: *App) void {
         if (!self.dragging) return;
         if (self.pressed) |i| self.damageIcon(i);
@@ -374,6 +386,8 @@ pub const App = struct {
                     freeItem(removed.item);
                     self.hover = null;
                     self.pressed = null;
+                    self.dragging = false;
+                    self.down_ctrl = false;
                     self.last_icon = null;
                     self.menu = false;
                     self.invalidate();
