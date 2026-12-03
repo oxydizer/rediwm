@@ -1,9 +1,10 @@
-//! The start menu proper (`mode == .start`): gathers pins, recents, the list
-//! and each app's open windows into a `menu_view.Spec`, and handles what is
-//! particular to it — the two views, tile keyboard movement and the hover
-//! buttons. The centred launcher keeps `menu_tree.zig`.
+//! The start menu and the centred launcher: gathers pins, recents, the list
+//! (`menu_list.zig`) and each app's open windows into a `menu_view.Spec`,
+//! and handles the two views, tile keyboard movement and the hover buttons.
+//! The launcher is the same menu, wider (6 columns, All two by two).
 
 const std = @import("std");
+const i18n = @import("i18n");
 const ui = @import("ui");
 const Widget = ui.layout.Widget;
 const Toplevel = @import("../Toplevel.zig");
@@ -14,6 +15,7 @@ const view = @import("menu_view.zig");
 const search = @import("search.zig");
 const StartMenu = @import("StartMenu.zig");
 const menu_windows = @import("menu_windows.zig");
+const menu_list = @import("menu_list.zig");
 
 pub const View = enum { home, all };
 
@@ -25,12 +27,10 @@ pub fn build(menu: *StartMenu) void {
     _ = menu.tree_arena.reset(.retain_capacity);
     const a = menu.tree_arena.allocator();
     const results = menu.model.results;
-    menu.visible_icon_ids = a.alloc(?u64, results.len) catch return;
-    @memset(menu.visible_icon_ids, null);
 
     var windows = Windows.collect(menu, a);
     const width = menu.layoutWidth();
-    const columns = columnsFor(width);
+    const columns = columnsFor(menu, width);
     var spec: view.Spec = .{
         .width = width,
         .columns = columns,
@@ -40,9 +40,13 @@ pub fn build(menu: *StartMenu) void {
         .anchor = menu.query_anchor,
         .loading = menu.model.isLoading(),
         .error_msg = menu.model.error_msg,
+        .tab_hint = menu.mode == .launcher,
+        .placeholder = if (menu.mode == .launcher) i18n.tr("Search apps, open windows, or > commands…") else null,
         .callbacks = callbacks(menu),
     };
 
+    menu.list = &.{};
+    menu.list_icons = &.{};
     menu.tile_indices = &.{};
     menu.pinned_count = 0;
     menu.drill_windows = &.{};
@@ -61,7 +65,9 @@ pub fn build(menu: *StartMenu) void {
         const history = &menu.server.launcher_history;
         const indices = a.alloc(usize, results.len) catch return;
         menu.pinned_count = history.resolve(results, true, indices);
-        const recent_count = history.resolve(results, false, indices[menu.pinned_count..][0..@min(columns * 3, results.len - menu.pinned_count)]);
+        // Twelve recents: three rows of four, two of six.
+        const recent_limit = if (menu.mode == .launcher) columns * 2 else columns * 3;
+        const recent_count = history.resolve(results, false, indices[menu.pinned_count..][0..@min(recent_limit, results.len - menu.pinned_count)]);
         menu.tile_indices = indices[0 .. menu.pinned_count + recent_count];
         const items = a.alloc(view.Item, menu.tile_indices.len) catch return;
         for (menu.tile_indices, items) |index, *item| item.* = itemFor(menu, &windows, index, false);
@@ -73,11 +79,13 @@ pub fn build(menu: *StartMenu) void {
         spec.selected_tile = menu.card_selection;
     } else {
         menu.card_selection = null;
-        const items = a.alloc(view.Item, results.len) catch return;
-        for (items, 0..) |*item, index| item.* = itemFor(menu, &windows, index, true);
-        spec.rows = items;
-        spec.selected_row = if (results.len > 0) menu.model.selected_index else null;
+        spec.rows = menu_list.items(menu, a, &windows);
+        spec.selected_row = if (spec.rows.len > 0) menu.model.selected_index else null;
+        spec.two_column_rows = menu_list.twoColumns(menu);
     }
+    // Tiles keep icons by result index, rows by position.
+    menu.visible_icon_ids = a.alloc(?u64, @max(results.len, menu.list.len)) catch return;
+    @memset(menu.visible_icon_ids, null);
 
     menu.root = view.build(a, spec, panel.menuPalette()) catch return;
     // Hover buttons outlive a rebuild (a pin click rebuilds under the pointer).
@@ -86,9 +94,11 @@ pub fn build(menu: *StartMenu) void {
     }
 }
 
-pub fn columnsFor(width: f32) usize {
-    // 4 at the design width; wider menus (a theme's own width) get more.
-    return std.math.clamp(@as(usize, @intFromFloat(@floor((width - 2 * view.body_pad_x) / 100))), 4, 8);
+pub fn columnsFor(menu: *const StartMenu, width: f32) usize {
+    // 4 at the start menu's design width, 6 at the launcher's; wider menus
+    // (a theme's own width) get more.
+    const pitch: f32 = if (menu.mode == .launcher) 120 else 100;
+    return std.math.clamp(@as(usize, @intFromFloat(@floor((width - 2 * view.body_pad_x) / pitch))), 4, 8);
 }
 
 fn callbacks(menu: *StartMenu) view.Callbacks {
@@ -107,7 +117,7 @@ fn callbacks(menu: *StartMenu) view.Callbacks {
     };
 }
 
-fn itemFor(menu: *StartMenu, windows: *const Windows, index: usize, in_list: bool) view.Item {
+pub fn itemFor(menu: *StartMenu, windows: *const Windows, index: usize, in_list: bool) view.Item {
     const result = menu.model.results[index];
     const entry = result.app_entry;
     return .{
@@ -132,7 +142,7 @@ fn categoryDetail(menu: *StartMenu, categories: []const u8) []const u8 {
 }
 
 /// The open windows' app ids and workspaces, gathered once per build.
-const Windows = struct {
+pub const Windows = struct {
     ids: []const []const u8 = &.{},
     workspaces: []const u8 = &.{},
     use_workspaces: bool = false,
@@ -176,7 +186,16 @@ fn findItem(widget: *Widget, index: usize) ?*Widget {
     return null;
 }
 
-fn actionsFor(menu: *StartMenu, index: usize) ?view.Actions {
+/// The row named `name` with id `id`, anywhere under `widget`.
+pub fn findRow(widget: *Widget, name: []const u8, id: usize) ?*Widget {
+    if (widget.kind == .row and widget.kind.row.id == id and std.mem.eql(u8, widget.name orelse "", name)) return widget;
+    for (widget.children) |*child| if (findRow(child, name, id)) |hit| return hit;
+    return null;
+}
+
+/// A tile's id is its result index; a row's is its position in the list.
+fn actionsFor(menu: *StartMenu, item_id: usize) ?view.Actions {
+    const index = if (showingHome(menu)) item_id else menu_list.appAt(menu, item_id) orelse return null;
     if (index >= menu.model.results.len) return null;
     const result = menu.model.results[index];
     if (result.app_entry == null) return null;
@@ -190,7 +209,6 @@ fn actionsFor(menu: *StartMenu, index: usize) ?view.Actions {
 /// Shows the Pin / Remove buttons of the tile or row under the pointer and
 /// hides the last one's. Called after every pointer motion.
 pub fn syncHoverItem(menu: *StartMenu) void {
-    if (menu.mode != .start) return;
     const hovered = if (menu.dispatcher.hovered) |w| view.itemOf(w) else null;
     const index: ?usize = if (hovered) |item| item.kind.row.id else null;
     if (index == menu.hover_item) return;
@@ -254,7 +272,7 @@ pub fn onForgetClick(owner: ?*anyopaque, id: usize) void {
 pub fn moveTile(menu: *StartMenu, move: view.Move) bool {
     if (!showingHome(menu)) return false;
     const recent = menu.tile_indices.len - menu.pinned_count;
-    const next = view.gridMove(menu.pinned_count, recent, columnsFor(menu.layoutWidth()), menu.card_selection, move) orelse return true;
+    const next = view.gridMove(menu.pinned_count, recent, columnsFor(menu, menu.layoutWidth()), menu.card_selection, move) orelse return true;
     if (menu.card_selection == next) return true;
     menu.card_selection = next;
     const scroll = menu.currentScrollOffset();

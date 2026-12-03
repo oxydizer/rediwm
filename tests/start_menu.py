@@ -669,6 +669,23 @@ def check_result_text(client, tmp, scale, descriptions):
     client.key_down_up(14)
 
 
+def hover_button(client, out, label, button):
+    """Hovers the list row showing `label` and returns its `button`."""
+    widgets = client.get_widget_tree("start_menu")["widgets"]
+    text = next(w for w in widgets if w["role"] == "text" and w["label"] == label)
+    row = widgets[text["parent_index"]]
+    while row["role"] != "row":
+        row = widgets[row["parent_index"]]
+    box = row["global_box"]
+    x, y = box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
+    if out is None:
+        client.move_cursor(x, y)
+    else:
+        client.move_cursor(x - out["x"], y - out["y"], output=out["name"])
+    return wait_for(lambda: next((w for w in client.get_widget_tree("start_menu")["widgets"] if w.get("label") == button), None),
+                    f"no {button} button on hover")
+
+
 def run_launcher():
     """Centered keyboard launcher: placement, shared theme, pin/history and launch."""
     for scale in ("1", "1.5"):
@@ -719,21 +736,22 @@ def run_launcher():
                     assert abs(2 * panel["y"] + panel["height"] - (2 * out["y"] + out["logical_height"])) <= 1, (panel, out)
                     assert panel["width"] <= out["logical_width"] and panel["height"] <= out["logical_height"], (panel, out)
                     if scale == "1":
-                        assert any(w.get("name") == "recent_cards" for w in widgets()), widgets()
-                        client.key_down_up(15)  # Tab: cards; Right then Enter launches app 1.
+                        # Nothing launched yet: All, two apps to a line. Right then Enter launches app 1.
+                        assert any(w.get("name") == "row_pair" for w in widgets()), widgets()
                         client.key_down_up(106)
                         client.key_down_up(28)
                         client.wait_for("menu_closed", timeout_ms=5000)
-                        wait_for(lambda: (tmp / "launched-1").exists(), "card keyboard launch failed")
+                        wait_for(lambda: (tmp / "launched-1").exists(), "keyboard launch from All failed")
                         toggle()
                         client.wait_for("menu_opened", timeout_ms=5000)
-                        assert any(w.get("label") == "Pinned & Recent" for w in widgets())
+                        # Now it has a recent app: Pinned & Recent, Tab named beside it.
+                        assert any(w.get("name") == "app_tile" for w in widgets()), widgets()
+                        assert any(w.get("label") == "Tab" for w in widgets())
 
                     client.type_text("Launcher App 3")
                     assert menu()["search_text"] == "Launcher App 3"
-                    assert not any(w.get("name") == "recent_cards" for w in widgets())
-                    pin = next(w for w in widgets() if w.get("label") == "Pin application")
-                    click(pin)
+                    assert not any(w.get("name") == "app_tile" for w in widgets())
+                    click(hover_button(client, out, "Launcher App 3", "Pin"))
                     state = tmp / "state" / "rediwm" / "launcher"
                     assert "P\tlauncher-3.desktop" in state.read_text()
                     assert menu()["search_text"] == "Launcher App 3", "pinning lost search"
@@ -792,7 +810,8 @@ def run_launcher():
                     check_result_text(client, tmp, scale, descriptions)
                     if scale == "1":
                         (tmp / "launched-3").unlink()
-                        card = next(w for w in client.get_widget_tree("start_menu")["widgets"] if w.get("name") == "recent_app")
+                        # Pinned first: the first tile is the saved pin.
+                        card = next(w for w in client.get_widget_tree("start_menu")["widgets"] if w.get("name") == "app_tile")
                         box = card["global_box"]
                         client.move_cursor(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
                         client.pointer_button(272, True)
@@ -818,7 +837,7 @@ def run_launcher():
                     client.key(125, False)
                     client.wait_for("menu_opened", timeout_ms=5000)
                     client.type_text("Launcher App 3")
-                    pin = next(w for w in client.get_widget_tree("start_menu")["widgets"] if w.get("label") == "Unpin application")
+                    pin = hover_button(client, None, "Launcher App 3", "Unpin")
                     box = pin["global_box"]
                     client.move_cursor(box["x"] + 10, box["y"] + 10)
                     client.pointer_button(272, True)

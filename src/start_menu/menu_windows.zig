@@ -50,14 +50,14 @@ pub fn listed(top: *Toplevel) bool {
         !(top.live_rules.skip_taskbar orelse false);
 }
 
-fn belongs(top: *Toplevel, desktop_id: []const u8, wm_class: ?[]const u8) bool {
+pub fn belongs(top: *Toplevel, desktop_id: []const u8, wm_class: ?[]const u8) bool {
     const app = window_tabs.identity(top.appId());
     return app.len > 0 and placeholder_match.matchesAppId(app, wm_class, desktop_id);
 }
 
 /// Opens result `index`'s windows; false when it has none (launch instead).
 pub fn open(menu: *StartMenu, index: usize) bool {
-    if (menu.mode != .start or index >= menu.model.results.len) return false;
+    if (index >= menu.model.results.len) return false;
     const result = menu.model.results[index];
     const entry = result.app_entry orelse return false;
     var it = menu.server.world.toplevels.iterator(.forward);
@@ -159,6 +159,7 @@ pub fn spec(menu: *StartMenu, a: std.mem.Allocator, callbacks: view.Callbacks) ?
         .windows = windows.items,
         .actions = actions.items,
         .selected = drill.selected,
+        .action_columns = if (menu.mode == .launcher) 2 else 1,
         .callbacks = callbacks,
     };
 }
@@ -191,7 +192,7 @@ fn shortcutLabel(server: *Server, a: std.mem.Allocator, action: std.meta.Tag(@im
     return "";
 }
 
-fn find(server: *Server, id: u64) ?*Toplevel {
+pub fn find(server: *Server, id: u64) ?*Toplevel {
     var it = server.world.toplevels.iterator(.forward);
     while (it.next()) |top| if (top.id == id) return top;
     return null;
@@ -216,7 +217,10 @@ pub fn onBack(owner: ?*anyopaque, _: usize) void {
 /// Focuses (or restores) the window and closes the menu.
 pub fn onFocus(owner: ?*anyopaque, id: usize) void {
     const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
-    const top = windowAt(menu, id) orelse return;
+    focusWindow(menu, windowAt(menu, id) orelse return);
+}
+
+pub fn focusWindow(menu: *StartMenu, top: *Toplevel) void {
     const output = Output.fromWlr(menu.wlr_output) orelse return;
     const server = menu.server;
     // Closing the menu first, as the dock's window picker does.
@@ -323,11 +327,8 @@ fn ensureSelectedVisible(menu: *StartMenu) void {
     const in_windows = selected < menu.drill_windows.len;
     const name = if (in_windows) "drill_window" else "drill_action";
     const id = if (in_windows) selected else selected - menu.drill_windows.len;
-    for (list.children) |*row| {
-        if (row.kind == .row and row.kind.row.id == id and std.mem.eql(u8, row.name orelse "", name)) {
-            ui.widgets.scroll_container.ensureVisibleChild(list, row);
-            return;
-        }
+    if (@import("menu_start.zig").findRow(list, name, id)) |row| {
+        ui.widgets.scroll_container.ensureVisibleChild(list, if (row.parent != list) row.parent.? else row);
     }
 }
 
@@ -349,7 +350,6 @@ pub fn signature(server: *Server) u64 {
 
 /// Windows opened, closed, moved or retitled somewhere.
 pub fn windowsChanged(menu: *StartMenu) void {
-    if (menu.mode != .start) return;
     menu.windows_dirty = true;
     menu.wlr_output.scheduleFrame();
 }

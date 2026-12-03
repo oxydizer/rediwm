@@ -53,6 +53,12 @@ const width: f32 = 432;
 const height: f32 = 520;
 
 fn render(name: []const u8, s: view.Spec, theme_id: []const u8, hover: ?usize) !void {
+    return renderAt(name, s, theme_id, hover, width, height);
+}
+
+fn renderAt(name: []const u8, s: view.Spec, theme_id: []const u8, hover: ?usize, w_logical: f32, h_logical: f32) !void {
+    const width_ = w_logical;
+    const height_ = h_logical;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -67,12 +73,12 @@ fn render(name: []const u8, s: view.Spec, theme_id: []const u8, hover: ?usize) !
     t.field_bg = t.start_menu_search_bg;
 
     var root = try view.build(a, s, t);
-    root.width = .{ .fixed = width };
-    root.height = .{ .fixed = height };
+    root.width = .{ .fixed = width_ };
+    root.height = .{ .fixed = height_ };
     root.linkParents();
     const scale: f32 = 1.5;
-    ui.measure.measureAtScale(&root, width, height, scale);
-    ui.arrange.arrange(&root, 0, 0, width, height);
+    ui.measure.measureAtScale(&root, width_, height_, scale);
+    ui.arrange.arrange(&root, 0, 0, width_, height_);
     if (hover) |index| reveal(&root, index);
 
     // Every view keeps the search box, the list and the footer's controls.
@@ -80,8 +86,8 @@ fn render(name: []const u8, s: view.Spec, theme_id: []const u8, hover: ?usize) !
         try std.testing.expect(find(&root, wanted) != null);
     }
 
-    const w: i32 = @intFromFloat(width * scale);
-    const h: i32 = @intFromFloat(height * scale);
+    const w: i32 = @intFromFloat(width_ * scale);
+    const h: i32 = @intFromFloat(height_ * scale);
     const pixels = try a.alloc(u32, @intCast(w * h));
     @memset(pixels, 0);
     var r = ui.paint.Renderer.init(pixels, w, h, scale);
@@ -159,10 +165,40 @@ test "a running app's windows and actions lay out and paint" {
     var s = spec(.home, "");
     s.windows = .{ .app_index = 1, .app_name = "Files", .fallback_icon = .folder, .windows = &windows, .actions = &actions, .selected = 0, .callbacks = windows_callbacks };
     try render("windows", s, "amber-dusk", null);
+    var wide = launcherSpec(.home, "");
+    wide.windows = s.windows;
+    wide.windows.?.action_columns = 2;
+    try renderAt("launcher-windows", wide, "amber-dusk", null, 768, 540);
     s.windows.?.selected = 4;
     try render("windows-action", s, "rediwm-light", null);
     try std.testing.expectEqual(@as(?usize, 6), view.windows_view.moveSelection(s.windows.?, 10));
     try std.testing.expectEqual(@as(?usize, 3), view.windows_view.moveSelection(s.windows.?, -1));
+}
+
+fn launcherSpec(v: view.View, query: []const u8) view.Spec {
+    var s = spec(v, query);
+    s.width = 768;
+    s.columns = 6;
+    s.tab_hint = true;
+    s.placeholder = "Search apps, open windows, or > commands…";
+    s.two_column_rows = v == .all and query.len == 0;
+    return s;
+}
+
+test "the centred launcher lays out and paints" {
+    try renderAt("launcher-home", launcherSpec(.home, ""), "amber-dusk", 7, 768, 540);
+    var all = launcherSpec(.all, "");
+    all.selected_row = 3;
+    try renderAt("launcher-all", all, "amber-dusk", 4, 768, 540);
+    const mixed = [_]view.Item{
+        .{ .index = 0, .name = "Files", .detail = "Browse the file system", .running = .{ .windows = 2, .workspace = 1 }, .fallback_icon = .folder },
+        .{ .index = 1, .name = "Firefox — Pull requests", .detail = "Window · Firefox · WS 1", .pinnable = false, .fallback_icon = .maximize },
+        .{ .index = 2, .name = "Toggle Floating", .detail = "Toggle the focused window between floating and automatic tiling.", .hint = "Super+F", .pinnable = false, .fallback_icon = .keyboard },
+    };
+    var search = launcherSpec(.home, "f");
+    search.rows = &mixed;
+    search.selected_row = 1;
+    try renderAt("launcher-search", search, "graphite-scarlet", null, 768, 540);
 }
 
 test "hover reveals the right buttons for pinned and recent tiles" {

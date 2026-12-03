@@ -47,6 +47,8 @@ pub const Spec = struct {
     actions: []const ActionRow,
     /// Keyboard selection over the windows, then the actions.
     selected: ?usize = 0,
+    /// Actions per line: the centred launcher lays them out two by two.
+    action_columns: usize = 1,
     callbacks: Callbacks,
 };
 
@@ -66,7 +68,17 @@ pub fn build(a: Allocator, owner: ?*anyopaque, spec: Spec, t: Theme) ![]Widget {
     if (spec.actions.len > 0) {
         try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 6 } });
         try kids.append(a, try heading(a, i18n.tr("Window Manager"), t));
-        for (spec.actions, 0..) |action, i| try kids.append(a, try actionRow(a, owner, spec, action, i, t));
+        if (spec.action_columns > 1) {
+            var start: usize = 0;
+            while (start < spec.actions.len) : (start += spec.action_columns) {
+                const line = try a.alloc(Widget, @min(spec.action_columns, spec.actions.len - start));
+                for (line, 0..) |*cell, i| {
+                    cell.* = try actionRow(a, owner, spec, spec.actions[start + i], start + i, t);
+                    cell.width = .{ .flex = 1 };
+                }
+                try kids.append(a, .{ .name = "action_line", .kind = .container, .direction = .row, .gap = 6, .width = .{ .percent = 1 }, .children = line });
+            }
+        } else for (spec.actions, 0..) |action, i| try kids.append(a, try actionRow(a, owner, spec, action, i, t));
     }
     return kids.toOwnedSlice(a);
 }

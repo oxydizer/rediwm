@@ -61,10 +61,12 @@ drill_actions: []menu_view_windows.ActionRow = &.{},
 /// Windows changed since the tree was built (`menu_windows.windowsChanged`).
 windows_dirty: bool = false,
 windows_signature: u64 = 0,
-card_indices: [5]usize = undefined,
-card_count: usize = 0,
-card_icons: [5]?u64 = @splat(null),
+/// The keyboard-selected tile, pinned then recent.
 card_selection: ?usize = null,
+/// What each list row stands for and the result index of its icon
+/// (`menu_list.zig`; tree arena).
+list: []menu_list.Entry = &.{},
+list_icons: []?usize = &.{},
 server: *Server,
 wlr_output: *wlr.Output,
 buffer_node: *sn.Buffer,
@@ -147,7 +149,7 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
     menu.model.history = &server.launcher_history;
     try menu.model.bindSnapshot(snap, false);
     // Nothing pinned or launched yet: start on the full list.
-    if (mode == .start and server.launcher_history.isEmpty()) {
+    if (server.launcher_history.isEmpty()) {
         menu.view = .all;
         menu_start.syncCategory(menu);
     }
@@ -212,6 +214,7 @@ pub fn finishedClosing(menu: *StartMenu, now_ms: i64) bool {
 }
 
 const menu_start = @import("menu_start.zig");
+const menu_list = @import("menu_list.zig");
 const menu_windows = @import("menu_windows.zig");
 const menu_view_windows = @import("menu_view_windows.zig");
 pub const windowsChanged = menu_windows.windowsChanged;
@@ -237,8 +240,6 @@ pub const buildTree = menu_tree.buildTree;
 // ---- Tree building ----
 
 const menu_cards = @import("menu_cards.zig");
-pub const pinButton = menu_cards.pinButton;
-pub const buildCards = menu_cards.buildCards;
 pub const onPinClick = menu_cards.onPinClick;
 pub const onCardClick = menu_cards.onCardClick;
 

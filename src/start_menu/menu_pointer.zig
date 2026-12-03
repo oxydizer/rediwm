@@ -10,7 +10,7 @@ pub fn onRowClick(owner: ?*anyopaque, id: usize) void {
     if (owner) |o| {
         const menu: *StartMenu = @ptrCast(@alignCast(o));
         menu.model.selected_index = id;
-        menu.activateResult(id);
+        @import("menu_list.zig").activate(menu, id);
     }
 }
 
@@ -45,8 +45,16 @@ pub fn pointerMotion(menu: *StartMenu, sx: f64, sy: f64) void {
 /// can be dragged to the dock. Valid until the results change.
 pub fn pressedApp(menu: *StartMenu) ?struct { id: []const u8, icon: ?[]const u8 } {
     const widget = menu.dispatcher.pressed orelse return null;
+    // A tile's id is its result index; a list row's is its position.
     const index = switch (widget.kind) {
-        .row => |data| if (data.owner == @as(?*anyopaque, menu) and (data.on_click == onRowClick or data.on_click == onCardClick)) data.id else return null,
+        .row => |data| if (data.owner != @as(?*anyopaque, menu))
+            return null
+        else if (data.on_click == onCardClick)
+            data.id
+        else if (data.on_click == onRowClick)
+            @import("menu_list.zig").appAt(menu, data.id) orelse return null
+        else
+            return null,
         else => return null,
     };
     if (index >= menu.model.results.len) return null;

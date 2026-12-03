@@ -25,6 +25,8 @@ const menuPalette = panel.menuPalette;
 const StartMenu = @import("StartMenu.zig");
 const menu_view = @import("menu_view.zig");
 const menu_start = @import("menu_start.zig");
+const menu_list = @import("menu_list.zig");
+const Widget = ui.layout.Widget;
 
 /// The size the theme asks for on this menu's output, before the caps in
 /// `relayout`: its own values, else the automatic ones (`size.zig`).
@@ -32,8 +34,8 @@ pub fn wantedSize(menu: *StartMenu) size_mod.Size {
     var box: wlr.Box = undefined;
     menu.server.output_layout.getBox(menu.wlr_output, &box);
     if (menu.mode == .launcher) return .{
-        .width = if (theme.global.start_menu_width > 0) theme.global.start_menu_width else 760,
-        .height = if (theme.global.start_menu_max_height > 0) theme.global.start_menu_max_height else 720,
+        .width = if (theme.global.start_menu_width > 0) theme.global.start_menu_width else 768,
+        .height = if (theme.global.start_menu_max_height > 0) theme.global.start_menu_max_height else 540,
     };
     return size_mod.wanted(theme.global, @floatFromInt(box.width), @floatFromInt(box.height));
 }
@@ -102,12 +104,12 @@ pub fn iconsReady(menu: *StartMenu) void {
 }
 
 pub fn loadVisibleIcons(menu: *StartMenu) bool {
-    if (menu.mode == .start) return loadStartIcons(menu);
-    return loadLauncherIcons(menu);
+    return loadStartIcons(menu);
 }
 
-/// The start menu's tiles and rows: every item's image is found through its
-/// result index, which is also its slot in `visible_icon_ids`.
+/// The tiles, list rows and an open app's icon. An item's id is its slot in
+/// `visible_icon_ids`: a tile's is its result index, a row's its position
+/// (`list_icons` names the result whose icon it shows).
 fn loadStartIcons(menu: *StartMenu) bool {
     const viewport = menu.resultsScroll() orelse return false;
     var changed = false;
@@ -115,20 +117,28 @@ fn loadStartIcons(menu: *StartMenu) bool {
     var last_visible: usize = 0;
     for (viewport.children) |*child| {
         if (std.mem.eql(u8, child.name orelse "", "drill_back")) {
-            changed = loadItemIcon(menu, viewport, child, &child.children[1], 32) or changed;
-        } else if (std.mem.eql(u8, child.name orelse "", "app_row")) {
-            changed = loadItemIcon(menu, viewport, child, &child.children[0], menu_view.row_icon) or changed;
-            if (visible(viewport, child)) {
-                if (first_visible == null) first_visible = child.kind.row.id;
-                last_visible = child.kind.row.id;
+            changed = loadItemIcon(menu, viewport, child, &child.children[1], 32, child.kind.row.id) or changed;
+            continue;
+        }
+        // Rows and tiles sit at the top or in lines (pairs, grid rows).
+        const items: []Widget = if (child.kind == .row) @as(*[1]Widget, child) else child.children;
+        for (items) |*item| {
+            const name = item.name orelse "";
+            if (std.mem.eql(u8, name, "app_row")) {
+                const position = item.kind.row.id;
+                const icon = if (position < menu.list_icons.len) menu.list_icons[position] else null;
+                changed = loadItemIcon(menu, viewport, item, &item.children[0], menu_view.row_icon, icon) or changed;
+                if (visible(viewport, item)) if (menu_list.appAt(menu, position)) |index| {
+                    if (first_visible == null) first_visible = index;
+                    last_visible = index;
+                };
+            } else if (std.mem.eql(u8, name, "app_tile")) {
+                changed = loadItemIcon(menu, viewport, item, &item.children[1], menu_view.tile_icon, item.kind.row.id) or changed;
             }
-        } else for (child.children) |*tile| {
-            if (!std.mem.eql(u8, tile.name orelse "", "app_tile")) continue;
-            changed = loadItemIcon(menu, viewport, tile, &tile.children[1], menu_view.tile_icon) or changed;
         }
     }
-    // Rows are in result order, so the list prefetches like the launcher's.
-    if (!menu_start.showingHome(menu)) menu.prefetchAhead(viewport.kind.scroll_container.scroll_offset, first_visible, last_visible);
+    // App rows come first, in result order, so they prefetch by result.
+    if (!menu_start.showingHome(menu) and !menu_list.commandMode(menu)) menu.prefetchAhead(viewport.kind.scroll_container.scroll_offset, first_visible, last_visible);
     return changed;
 }
 
@@ -136,66 +146,19 @@ fn visible(viewport: *const ui.layout.Widget, item: *const ui.layout.Widget) boo
     return item.computed_y + item.computed_height > viewport.computed_y and item.computed_y < viewport.computed_y + viewport.computed_height;
 }
 
-fn loadItemIcon(menu: *StartMenu, viewport: *const ui.layout.Widget, item: *ui.layout.Widget, image: *ui.layout.Widget, size: f32) bool {
-    const index = item.kind.row.id;
-    if (index >= menu.model.results.len or index >= menu.visible_icon_ids.len) return false;
-    const lookup = if (!visible(viewport, item))
+fn loadItemIcon(menu: *StartMenu, viewport: *const ui.layout.Widget, item: *ui.layout.Widget, image: *ui.layout.Widget, size: f32, result: ?usize) bool {
+    const slot = item.kind.row.id;
+    if (slot >= menu.visible_icon_ids.len) return false;
+    const index = result orelse menu.model.results.len;
+    const lookup = if (!visible(viewport, item) or index >= menu.model.results.len)
         icon_service.Lookup.missing
     else if (menu.model.results[index].icon) |name|
         menu.server.iconLookup(name, geometry.devicePixels(@intFromFloat(size), menu.wlr_output.scale))
     else
         icon_service.Lookup.missing;
-    if (!updateIcon(&image.kind.image, &menu.visible_icon_ids[index], lookup)) return false;
+    if (!updateIcon(&image.kind.image, &menu.visible_icon_ids[slot], lookup)) return false;
     image.markPaintDirty();
     return true;
-}
-
-fn loadLauncherIcons(menu: *StartMenu) bool {
-    var changed = false;
-    var scroll_offset: f32 = 0;
-    var have_viewport = false;
-    var first_visible: ?usize = null;
-    var last_visible: usize = 0;
-
-    for (menu.root.children) |*viewport| {
-        if (viewport.kind != .scroll_container) continue;
-        have_viewport = true;
-        scroll_offset = viewport.kind.scroll_container.scroll_offset;
-        for (viewport.children, 0..) |*row, index| {
-            const img = &row.children[0].kind.image;
-            if (row.computed_y + row.computed_height <= viewport.computed_y or
-                row.computed_y >= viewport.computed_y + viewport.computed_height)
-            {
-                _ = updateIcon(img, &menu.visible_icon_ids[index], .missing);
-                continue;
-            }
-            if (first_visible == null) first_visible = index;
-            last_visible = index;
-            const lookup = if (menu.model.results[index].icon) |name|
-                menu.server.iconLookup(name, geometry.devicePixels(38, menu.wlr_output.scale))
-            else
-                icon_service.Lookup.missing;
-            if (updateIcon(img, &menu.visible_icon_ids[index], lookup)) {
-                row.children[0].markPaintDirty();
-                changed = true;
-            }
-        }
-    }
-
-    for (menu.root.children) |*strip| {
-        if (!std.mem.eql(u8, strip.name orelse "", "recent_cards")) continue;
-        for (strip.children, 0..) |*card, i| {
-            const img = &card.children[1];
-            const result = menu.model.results[menu.card_indices[i]];
-            const lookup = if (result.icon) |name| menu.server.iconLookup(name, geometry.devicePixels(48, menu.wlr_output.scale)) else icon_service.Lookup.missing;
-            if (updateIcon(&img.kind.image, &menu.card_icons[i], lookup)) {
-                img.markPaintDirty();
-                changed = true;
-            }
-        }
-    }
-    if (have_viewport) menu.prefetchAhead(scroll_offset, first_visible, last_visible);
-    return changed;
 }
 
 // Step 5 (scroll-direction + initial-results prefetch) and step 6
@@ -223,7 +186,7 @@ pub fn prefetchAhead(menu: *StartMenu, scroll_offset: f32, first_visible: ?usize
 
     const first = first_visible orelse return; // nothing on screen (empty results) to prefetch around
     const visible_count = last_visible - first + 1;
-    const size_px = geometry.devicePixels(if (menu.mode == .start) @intFromFloat(menu_view.row_icon) else 38, menu.wlr_output.scale);
+    const size_px = geometry.devicePixels(@intFromFloat(menu_view.row_icon), menu.wlr_output.scale);
     // A fresh query/category has no established scroll direction of its
     // own yet: prefetch forward from what's visible, matching "initial
     // menu results" in the plan.
