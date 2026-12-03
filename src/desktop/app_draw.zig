@@ -32,13 +32,13 @@ pub fn iconPattern(cr: *c.cairo_t, ic: *Icon, key: IconRaster.Key, name: []const
     c.cairo_rectangle(cr, @floatFromInt(r.x), @floatFromInt(r.y), @floatFromInt(r.w), @floatFromInt(r.h));
     c.cairo_clip(cr);
     c.cairo_push_group(cr);
-    if (ic.selection_amount > 0 or ic.hover_amount > 0) {
+    if (key.selection > 0 or key.hover > 0) {
         rounded(cr, r.x, r.y, r.w, if (key.renaming) 68 else r.h, 8);
         const t = appearance_theme.global;
         const selected = t.desktopSelectedColor();
         var fill: [4]f32 = undefined;
-        for (0..3) |i| fill[i] = @floatCast(t.desktop_hover[i] + (selected[i] - t.desktop_hover[i]) * ic.selection_amount);
-        fill[3] = @floatCast(selected[3] * ic.selection_amount + t.desktop_hover[3] * ic.hover_amount * (1 - ic.selection_amount));
+        for (0..3) |i| fill[i] = @floatCast(t.desktop_hover[i] + (selected[i] - t.desktop_hover[i]) * key.selection);
+        fill[3] = @floatCast(selected[3] * key.selection + t.desktop_hover[3] * key.hover * (1 - key.selection));
         shell_cairo.setSource(cr, fill);
         c.cairo_fill(cr);
     }
@@ -77,10 +77,10 @@ pub fn iconPattern(cr: *c.cairo_t, ic: *Icon, key: IconRaster.Key, name: []const
         label(cr, ic.item.name[0..@min(n, ic.item.name.len)], ox + 20, r.y + 20, 56, 26, false);
     }
     c.cairo_restore(cr);
-    if (ic.selection_amount > 0 and !key.renaming) {
+    if (key.selection > 0 and !key.renaming) {
         rounded(cr, ox + 4, r.y + 71, 88, 34, 3);
         var fill = appearance_theme.global.desktopSelectionColor();
-        fill[3] *= @floatCast(ic.selection_amount);
+        fill[3] *= @floatCast(key.selection);
         shell_cairo.setSource(cr, fill);
         c.cairo_fill(cr);
     }
