@@ -109,6 +109,12 @@ and `effects/minimize_mesh.zig` (minimize snapshots and deformation),
 * **Start menu** (`start_menu/`): `panel.zig` re-exports `StartMenu`
   (`StartMenu.zig` + `menu_*.zig`); the app catalog is `applications.zig`
   with `desktop_file.zig` and `scan.zig`; `launch.zig`, `search.zig`.
+  The start menu's own tree (Pinned & Recent tiles, the All list, the footer)
+  is built by `menu_view.zig`, which knows nothing of the compositor and is
+  painted off screen by `menu_view_tests.zig` (`zig build
+  test-start-menu-view`, `REDIWM_START_MENU_PREVIEW=<dir>` keeps the pictures); `menu_start.zig` feeds it pins,
+  recents (`history.zig`) and open windows. The centred launcher keeps
+  `menu_tree.zig` and `menu_cards.zig`.
 * **Settings** (`control_center/`, `AGENTS.md` there): the window is
   `ControlCenter.zig` (+ `tree`, `keys`, `relayout`, `paint.zig`); `panel.zig`
   has shared helpers; one `sections/*.zig` per page, the big ones split into

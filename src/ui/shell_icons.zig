@@ -111,6 +111,9 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.desktop_canvas, "desktop-canvas" },
         .{ IconId.desktop_tiles, "desktop-tiles" },
         .{ IconId.desktop_scroll, "desktop-scroll" },
+        .{ IconId.pin, "pin" },
+        .{ IconId.pin_off, "pin-off" },
+        .{ IconId.layers, "layers" },
     }) |pair| {
         loadOverride(io, root, pair[0], pair[1]);
     }
@@ -211,6 +214,9 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .desktop_canvas => @embedFile("shell-icon-desktop-canvas"),
         .desktop_tiles => @embedFile("shell-icon-desktop-tiles"),
         .desktop_scroll => @embedFile("shell-icon-desktop-scroll"),
+        .pin => @embedFile("shell-icon-pin"),
+        .pin_off => @embedFile("shell-icon-pin-off"),
+        .layers => @embedFile("shell-icon-layers"),
         else => null,
     };
 }

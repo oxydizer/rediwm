@@ -135,6 +135,8 @@ pub fn paintHighlights(owner: ?*anyopaque, scroll: *const Widget, renderer: *ui.
     const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
     const t = renderer.palette orelse theme.global;
     if (scroll.children.len == 0) return;
+    // The start menu's rows are the results, one each; a note stands in for none.
+    if (menu.mode == .start and scroll.children.len != menu.model.results.len) return;
     if (menu.mode == .launcher) {
         for (scroll.children) |*row| renderer.fillRect(row.computed_x + 8, row.computed_y + row.computed_height + 1, @max(0, row.computed_width - 16), 1, .{ .color = t.border_soft });
     }

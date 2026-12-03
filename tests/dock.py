@@ -990,7 +990,9 @@ def pinning():
                     tree = ui.widgets('start_menu')
                     text = next(w for w in tree if w['role'] == 'text' and w['label'] == label)
                     x, y = centre(text['global_box'])
+                    # Tiles share a line, so the row must hold the label both ways.
                     found = next(w for w in tree if w['role'] == 'row' and
+                                 w['global_box']['x'] <= x < w['global_box']['x'] + w['global_box']['width'] and
                                  w['global_box']['y'] <= y < w['global_box']['y'] + w['global_box']['height'])
                     return centre(found['global_box'])
 

@@ -79,6 +79,8 @@ test {
     _ = @import("start_menu/model.zig");
     _ = @import("start_menu/history.zig");
     _ = @import("start_menu/panel.zig");
+    _ = @import("start_menu/menu_view.zig");
+    _ = @import("start_menu/menu_view_tests.zig");
     _ = @import("icon_cache.zig");
     _ = @import("ui").shell_icons;
     _ = @import("icon_theme.zig");

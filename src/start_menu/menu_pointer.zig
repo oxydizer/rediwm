@@ -14,24 +14,6 @@ pub fn onRowClick(owner: ?*anyopaque, id: usize) void {
     }
 }
 
-pub fn onCategoryAll(owner: ?*anyopaque, _: usize) void {
-    const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
-    const snap = menu.server.start_menu_catalog.retainSnapshot();
-    defer snap.release();
-    menu.model.setCategorySnapshot(.all, snap) catch {};
-    menu.buildTree();
-    menu.requestRepaint();
-}
-
-pub fn onCategoryApps(owner: ?*anyopaque, _: usize) void {
-    const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
-    const snap = menu.server.start_menu_catalog.retainSnapshot();
-    defer snap.release();
-    menu.model.setCategorySnapshot(.apps, snap) catch {};
-    menu.buildTree();
-    menu.requestRepaint();
-}
-
 pub fn onSettingsButtonClick(owner: ?*anyopaque, _: usize) void {
     const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
     if (Output.fromWlr(menu.wlr_output)) |output| {
@@ -52,6 +34,7 @@ pub fn pointerMotion(menu: *StartMenu, sx: f64, sy: f64) void {
     const revision = ui.layout.paint_revision;
     menu.dispatcher.pointerMotion(&menu.root, @floatCast(sx), @floatCast(sy));
     menu.syncHoverRow();
+    menu.syncHoverItem();
     // A click or a drag-select moves the caret, and the next
     // rebuild would otherwise put it back at the end.
     menu.syncQueryState();
@@ -93,6 +76,7 @@ pub fn pointerButtonDown(menu: *StartMenu, sx: f64, sy: f64) void {
 pub fn pointerLeave(menu: *StartMenu) void {
     const revision = ui.layout.paint_revision;
     menu.dispatcher.pointerLeave(&menu.root);
+    menu.clearHoverItem();
     if (revision != ui.layout.paint_revision) menu.requestWidgetRepaint();
 }
 

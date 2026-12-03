@@ -1,0 +1,159 @@
+//! The start menu's views laid out and painted off screen with a few themes.
+//! `REDIWM_START_MENU_PREVIEW=<dir>` writes the pictures.
+const std = @import("std");
+const ui = @import("ui");
+const layout = ui.layout;
+const Widget = layout.Widget;
+const view = @import("menu_view.zig");
+
+fn noop(_: ?*anyopaque, _: usize) void {}
+fn noQuery(_: ?*anyopaque, _: usize, _: []const u8) void {}
+
+const callbacks: view.Callbacks = .{
+    .owner = null,
+    .open_tile = noop,
+    .open_row = noop,
+    .toggle_pin = noop,
+    .forget = noop,
+    .show_home = noop,
+    .show_all = noop,
+    .settings = noop,
+    .power = noop,
+    .query_changed = noQuery,
+};
+
+const pinned = [_]view.Item{
+    .{ .index = 0, .name = "Firefox", .pinned = true, .running = .{ .windows = 1, .workspace = 1 }, .fallback_icon = .browser },
+    .{ .index = 1, .name = "Files", .pinned = true, .running = .{ .windows = 2, .workspace = 1 }, .fallback_icon = .folder },
+    .{ .index = 2, .name = "RediTerm", .pinned = true, .fallback_icon = .terminal },
+    .{ .index = 3, .name = "Text Editor", .pinned = true, .fallback_icon = .edit },
+    .{ .index = 4, .name = "Visual Studio Code", .pinned = true, .running = .{ .windows = 1, .workspace = 3 }, .fallback_icon = .edit },
+    .{ .index = 5, .name = "Signal", .pinned = true, .fallback_icon = .notification },
+};
+const recent = [_]view.Item{
+    .{ .index = 6, .name = "Calculator", .fallback_icon = .divide },
+    .{ .index = 7, .name = "System Monitor", .running = .{ .windows = 1, .workspace = 2 }, .fallback_icon = .cpu },
+    .{ .index = 8, .name = "Image Viewer", .fallback_icon = .crop },
+    .{ .index = 9, .name = "Thunderbird Mail", .fallback_icon = .globe },
+    .{ .index = 10, .name = "Steam", .running = .{ .windows = 3 }, .fallback_icon = .generic },
+};
+const rows = [_]view.Item{
+    .{ .index = 0, .name = "Calculator", .detail = "· Utility", .fallback_icon = .divide },
+    .{ .index = 1, .name = "Files", .detail = "· System", .pinned = true, .running = .{ .windows = 2, .workspace = 1 }, .fallback_icon = .folder },
+    .{ .index = 2, .name = "Firefox", .detail = "· Network", .pinned = true, .running = .{ .windows = 1, .workspace = 1 }, .fallback_icon = .browser },
+    .{ .index = 3, .name = "GIMP", .detail = "· Graphics", .fallback_icon = .crop },
+    .{ .index = 4, .name = "Image Viewer", .detail = "· Graphics", .fallback_icon = .crop },
+    .{ .index = 5, .name = "RediTerm", .detail = "· System", .fallback_icon = .terminal },
+    .{ .index = 6, .name = "Signal", .detail = "· Network", .fallback_icon = .notification },
+    .{ .index = 7, .name = "Steam", .detail = "· Game", .running = .{ .windows = 3 }, .fallback_icon = .generic },
+    .{ .index = 8, .name = "System Monitor", .detail = "· System", .fallback_icon = .cpu },
+};
+
+const width: f32 = 432;
+const height: f32 = 520;
+
+fn render(name: []const u8, s: view.Spec, theme_id: []const u8, hover: ?usize) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var t = ui.theme.shellPalette();
+    for (ui.theme_presets.bundled) |preset| if (std.mem.eql(u8, preset.id, theme_id)) {
+        t = try ui.theme.parse(a, preset.bytes);
+    };
+    const saved = ui.theme.global;
+    defer ui.theme.global = saved;
+    ui.theme.global = t;
+    t = ui.theme.shellPalette();
+    t.field_bg = t.start_menu_search_bg;
+
+    var root = try view.build(a, s, t);
+    root.width = .{ .fixed = width };
+    root.height = .{ .fixed = height };
+    root.linkParents();
+    const scale: f32 = 1.5;
+    ui.measure.measureAtScale(&root, width, height, scale);
+    ui.arrange.arrange(&root, 0, 0, width, height);
+    if (hover) |index| reveal(&root, index);
+
+    // Every view keeps the search box, the list and the footer's controls.
+    for ([_][]const u8{ "search_input", "results", "view_home", "view_all", "settings", "power" }) |wanted| {
+        try std.testing.expect(find(&root, wanted) != null);
+    }
+
+    const w: i32 = @intFromFloat(width * scale);
+    const h: i32 = @intFromFloat(height * scale);
+    const pixels = try a.alloc(u32, @intCast(w * h));
+    @memset(pixels, 0);
+    var r = ui.paint.Renderer.init(pixels, w, h, scale);
+    r.palette = t;
+    ui.paint.paintTree(&root, &r);
+
+    const dir = std.c.getenv("REDIWM_START_MENU_PREVIEW") orelse return;
+    var path_buf: [512]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}/{s}.png", .{ std.mem.span(dir), name });
+    const bytes = try @import("../screenshot/encode.zig").encodePng(a, @intCast(w), @intCast(h), pixels, @intCast(w));
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = bytes });
+}
+
+fn find(widget: *Widget, name: []const u8) ?*Widget {
+    if (std.mem.eql(u8, widget.name orelse "", name)) return widget;
+    for (widget.children) |*child| if (find(child, name)) |hit| return hit;
+    return null;
+}
+
+fn reveal(widget: *Widget, index: usize) void {
+    if (widget.kind == .row and widget.kind.row.id == index) {
+        widget.kind.row.state = .hover;
+        view.revealActions(widget, .{ .index = index, .pinned = index < pinned.len, .forgettable = true }, callbacks);
+        return;
+    }
+    for (widget.children) |*child| reveal(child, index);
+}
+
+fn spec(v: view.View, query: []const u8) view.Spec {
+    return .{
+        .width = width,
+        .view = v,
+        .query = @constCast(query),
+        .cursor = query.len,
+        .anchor = null,
+        .pinned = &pinned,
+        .recent = &recent,
+        .rows = &rows,
+        .callbacks = callbacks,
+    };
+}
+
+test "start menu views lay out and paint" {
+    try render("home", spec(.home, ""), "", 7);
+    try render("home-amber-dusk", spec(.home, ""), "amber-dusk", 2);
+    var selected = spec(.home, "");
+    selected.selected_tile = 1;
+    try render("home-selected", selected, "graphite-scarlet", null);
+    var all = spec(.all, "");
+    all.selected_row = 1;
+    try render("all", all, "amber-dusk", 4);
+    var search = spec(.home, "fi");
+    search.rows = rows[1..3];
+    search.selected_row = 0;
+    try render("search", search, "amber-dusk", null);
+    var empty = spec(.home, "");
+    empty.pinned = &.{};
+    try render("home-no-pins", empty, "rediwm-light", null);
+}
+
+test "hover reveals the right buttons for pinned and recent tiles" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var root = try view.build(arena.allocator(), spec(.home, ""), ui.theme.shellPalette());
+    root.linkParents();
+    const first = find(&root, "app_tile").?;
+    view.revealActions(first, .{ .index = 0, .pinned = true, .forgettable = false }, callbacks);
+    const actions = first.children[0];
+    try std.testing.expect(actions.children[0].kind == .container);
+    try std.testing.expect(actions.children[1].kind == .button);
+    try std.testing.expectEqual(layout.IconId.close, actions.children[1].kind.button.icon.?);
+    view.revealActions(first, null, callbacks);
+    try std.testing.expect(actions.children[1].kind == .container);
+    try std.testing.expect(view.itemOf(&first.children[1]) == first);
+}

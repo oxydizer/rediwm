@@ -15,8 +15,10 @@ const model_mod = @import("model.zig");
 const Category = model_mod.Category;
 const log = std.log.scoped(.start_menu);
 const StartMenu = @import("StartMenu.zig");
+const menu_start = @import("menu_start.zig");
 
 pub fn activateSelected(menu: *StartMenu) void {
+    if (menu.mode == .start and menu_start.activateTile(menu)) return;
     if (menu.card_selection) |i| {
         if (i < menu.card_count) menu.activateResult(menu.card_indices[i]);
         return;
@@ -67,6 +69,7 @@ pub fn handleKey(
 ) bool {
     const edit_mods = ui.input.Mods{ .shift = mods.shift };
     if (state == .released) return true;
+    if (menu.mode == .start and startKey(menu, keysym, mods)) return true;
 
     // Left/right navigate the quick-launch strip; typing returns to search.
     if (menu.card_selection) |selected| {
@@ -104,18 +107,7 @@ pub fn handleKey(
             return true;
         },
         xkb.Keysym.Tab => {
-            if (menu.mode == .launcher) {
-                menu.card_selection = if (menu.card_selection == null and menu.card_count > 0) 0 else null;
-                menu.buildTree();
-                menu.requestRepaint();
-                return true;
-            }
-            // Cycle category
-            const next_cat: Category = if (menu.model.category == .all) .apps else .all;
-            const snap = menu.server.start_menu_catalog.retainSnapshot();
-            defer snap.release();
-            menu.model.setCategorySnapshot(next_cat, snap) catch {};
-            menu.syncQueryState();
+            menu.card_selection = if (menu.card_selection == null and menu.card_count > 0) 0 else null;
             menu.buildTree();
             menu.requestRepaint();
             return true;
@@ -153,6 +145,25 @@ pub fn handleKey(
         },
     }
     return false;
+}
+
+/// The start menu's own keys: Tab switches between Pinned & Recent and All,
+/// arrows move over the tiles, and Escape clears a search before closing.
+fn startKey(menu: *StartMenu, keysym: xkb.Keysym, mods: wlr.Keyboard.ModifierMask) bool {
+    if (mods.ctrl or mods.alt or mods.logo) return false;
+    switch (keysym) {
+        xkb.Keysym.Tab, xkb.Keysym.ISO_Left_Tab => {
+            menu.syncQueryState();
+            menu_start.setView(menu, if (menu.view == .home) .all else .home);
+            return true;
+        },
+        xkb.Keysym.Escape => return menu_start.clearQuery(menu),
+        xkb.Keysym.Left => return !mods.shift and menu_start.moveTile(menu, .left),
+        xkb.Keysym.Right => return !mods.shift and menu_start.moveTile(menu, .right),
+        xkb.Keysym.Up => return menu_start.moveTile(menu, .up),
+        xkb.Keysym.Down => return menu_start.moveTile(menu, .down),
+        else => return false,
+    }
 }
 
 /// Which held keys `Keyboard` repeats into the menu: typing and caret
@@ -236,6 +247,7 @@ pub fn ensureSelectedVisible(menu: *StartMenu) void {
 
 pub fn onQueryEdited(menu: *StartMenu) void {
     menu.card_selection = null;
+    menu.hover_item = null;
     // Read text input value back into model
     if (menu.dispatcher.focused) |focused| {
         if (std.meta.activeTag(focused.kind) == .text_input) {
@@ -243,6 +255,7 @@ pub fn onQueryEdited(menu: *StartMenu) void {
             const snap = menu.server.start_menu_catalog.retainSnapshot();
             defer snap.release();
             menu.model.setQuerySnapshot(val, snap) catch {};
+            if (menu.mode == .start) menu_start.syncCategory(menu);
             menu.buildTree();
             menu.requestRepaint();
         }
