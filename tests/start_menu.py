@@ -789,7 +789,9 @@ def run_launcher():
                     client.wait_for("menu_opened", timeout_ms=5000)
                     client.type_text("no-such-application")
                     assert any(w.get("label") == "No applications found" for w in widgets())
-                    client.key_down_up(1)
+                    client.key_down_up(1)  # Escape clears the search...
+                    assert menu()["search_text"] is None and menu()["state"] == "open", menu()
+                    client.key_down_up(1)  # ...then closes the launcher.
                     client.wait_for("menu_closed", timeout_ms=5000)
                     print(f"Launcher at scale {scale}: centered on second output, search, pins, launch, theme reload and dismissal")
             except Exception:
