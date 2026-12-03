@@ -473,8 +473,9 @@ test {
 
 test "pause summary excludes archive and choose-files jobs" {
     var model: Model = .{};
-    model.apply(.{ .id = 1, .kind = .extract, .state = .running });
-    model.apply(.{ .id = 2, .kind = .download, .state = .running, .choose_files = true });
+    _ = try model.applyLine(std.testing.allocator,
+        \\{"event":"snapshot","sequence":1,"jobs":[{"id":1,"kind":"extract","state":"running"},{"id":2,"kind":"download","state":"running","choose_files":true}]}
+    );
     const summary = model.summary();
     try std.testing.expectEqual(@as(usize, 2), summary.active);
     try std.testing.expectEqual(@as(usize, 0), summary.pausable);
