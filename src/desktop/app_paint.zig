@@ -146,13 +146,12 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
     var stack: [3]usize = undefined;
     var stack_len: usize = 0;
     if (drag_index) |index| {
-        const source = self.icons.items[index];
-        if (source.selected and source.item.builtin == .none and source.removed == null) {
+        if (self.dragMember(index)) {
             stack[0] = index;
             stack_len = 1;
             drag_count = 1;
-            for (self.icons.items, 0..) |ic, i| {
-                if (i == index or !ic.selected or ic.removed != null or ic.item.builtin != .none) continue;
+            for (self.icons.items, 0..) |_, i| {
+                if (i == index or !self.dragMember(i)) continue;
                 drag_count += 1;
                 if (stack_len < stack.len) {
                     stack[stack_len] = i;
@@ -203,7 +202,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
                 const offset: i32 = @as(i32, @intCast(n)) * 8;
                 var card = r;
                 card.x += offset;
-                card.y -= offset;
+                card.y += 8 - offset;
                 const ic = &self.icons.items[stack[n]];
                 const group = iconPattern(cr, ic, .{
                     .context = context,
@@ -222,11 +221,15 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
                 c.cairo_pattern_destroy(group);
             }
             var buf: [48]u8 = undefined;
-            const name = std.fmt.bufPrint(&buf, "{d} items", .{drag_count}) catch "";
-            rounded(cr, ox + 4, r.y + 71, 88, 28, 3);
-            shell_cairo.setSource(cr, appearance_theme.global.desktopSelectionColor());
+            const count = std.fmt.bufPrint(&buf, "{d}", .{drag_count}) catch "";
+            const t = appearance_theme.global;
+            const badge_w: i32 = @min(88, @max(24, @as(i32, @intCast(count.len)) * 10 + 12));
+            const badge_x = ox + 84 - badge_w;
+            const badge_y = r.y + 52;
+            rounded(cr, badge_x, badge_y, badge_w, 24, 12);
+            shell_cairo.setSource(cr, t.shell_accent orelse t.start_menu_selected_marker);
             c.cairo_fill(cr);
-            label(cr, name, ox + 4, r.y + 71, 88, 28, true);
+            @import("app_draw.zig").labelWithColor(cr, count, badge_x, badge_y, badge_w, 24, false, t.shell_on_accent orelse t.window_fg);
             c.cairo_restore(cr);
         }
     }
