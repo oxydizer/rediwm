@@ -199,6 +199,9 @@ pub const OwnedPayload = struct {
     /// job's record (`io_job_table.Record.client_tag_buf`).
     client_tag_len: u8 = 0,
     client_tag_buf: [io_job_table.client_tag_capacity]u8 = @splat(0),
+    /// For a transfer from an endpoint client: report what became of each
+    /// source when it ends (`io_job_results.zig`).
+    report_results: bool = false,
     data: union(enum) {
         transfer: TransferRequest,
         deletion: DeletionRequest,

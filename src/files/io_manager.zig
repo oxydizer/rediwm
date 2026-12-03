@@ -1681,6 +1681,10 @@ pub const Manager = struct {
         return (self.findJobConst(job_id) orelse return null).destination_directory;
     }
 
+    const outcomes = @import("io_manager_outcomes.zig");
+    pub const RootOutcome = outcomes.RootOutcome;
+    pub const rootOutcomes = outcomes.rootOutcomes;
+
     /// Bytes done and total of an entry: over the subtree for a directory.
     pub fn entryBytes(self: *const Manager, job_id: JobId, entry_id: io_tree.EntryId) ?EntryBytes {
         return entryProgress(self.findJobConst(job_id) orelse return null, entry_id);
@@ -3784,7 +3788,9 @@ pub const Manager = struct {
         return job;
     }
 
-    fn findJobConst(self: *const Manager, id: JobId) ?*const Job {
+    /// Read-only; public for the Manager's split parts
+    /// (`io_manager_outcomes.zig`).
+    pub fn findJobConst(self: *const Manager, id: JobId) ?*const Job {
         const index = self.job_indices.get(id) orelse return null;
         const job = &self.jobs.items[index];
         std.debug.assert(job.id == id);

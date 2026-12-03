@@ -585,6 +585,7 @@ fn buildPayload(allocator: Allocator, submit: wire.Submit) !*io_service.OwnedPay
         else => {},
     }
     if (submit.tag) |tag| payload.setClientTag(tag) catch unreachable; // checked by the parser
+    payload.report_results = true;
     return payload;
 }
 

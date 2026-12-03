@@ -97,6 +97,7 @@ pub const DeletionRequest = commands.DeletionRequest;
 pub const DiscoveryRequest = commands.DiscoveryRequest;
 pub const ConflictAction = commands.ConflictAction;
 pub const ConflictPolicy = commands.ConflictPolicy;
+const io_job_results = @import("io_job_results.zig");
 pub const ConflictResolutionRequest = commands.ConflictResolutionRequest;
 pub const OwnedPayload = commands.OwnedPayload;
 pub const Command = commands.Command;
@@ -233,6 +234,9 @@ pub const Service = struct {
     /// once. Guarded by the mutex. Downloads have their own range
     /// (`torrent_job_base`), far above.
     next_job_id: JobId = 1,
+    /// Results of endpoint clients' transfers, until their connection takes
+    /// them (`io_job_results.zig`). Guarded by the mutex.
+    results: io_job_results.Store = .{},
     stopping: std.atomic.Value(bool) = .init(false),
 
     /// Initialize in place: an initialized pthread mutex must not be copied.
@@ -265,6 +269,7 @@ pub const Service = struct {
         for (&self.windows) |*slot| std.debug.assert(slot.word.load(.acquire) == 0);
         for (self.external_ids) |id| std.debug.assert(id == 0);
         std.debug.assert(self.pending_normal_commands == 0);
+        self.results.deinit();
         // Submits the coordinator never took (it did not run): their
         // payloads are still owned here.
         while (self.external_submits.pop()) |routed| {
@@ -537,6 +542,7 @@ pub const Service = struct {
     pub const retireJobRecord = records.retireJobRecord;
     pub const getJobRecord = records.getJobRecord;
     pub const appendRateSample = records.appendRateSample;
+    pub const storeResults = records.storeResults;
 
     /// Marks the window closing with one compare-and-swap. Takes no lock,
     /// cannot fail and never waits, so window teardown cannot stall the UI

@@ -6,6 +6,7 @@ const std = @import("std");
 const io_coordinator = @import("io_coordinator.zig");
 const io_service = @import("io_service.zig");
 const support = @import("io_coordinator_test_support.zig");
+const io_job_results = @import("io_job_results.zig");
 
 const Fixture = struct {
     allocator: std.mem.Allocator = std.testing.allocator,
@@ -90,6 +91,7 @@ fn submitExternal(
     const payload = try io_service.OwnedPayload.createTransfer(allocator, .copy, destination, &sources);
     payload.data.transfer.conflict_policy = policy;
     try payload.setClientTag(tag);
+    payload.report_results = true;
     var command: io_service.Command = .{ .kind = .submit_job, .payload = payload };
     defer command.deinitPayload();
     return handle.submit(&command);
@@ -112,7 +114,7 @@ fn waitFinal(service: *io_service.Service, handle: io_service.ExternalHandle, jo
     return error.Timeout;
 }
 
-fn runPolicy(policy: io_service.ConflictPolicy, with_window: bool, expected_state: io_service.JobState, expected_listing: []const u8) !void {
+fn runPolicy(policy: io_service.ConflictPolicy, with_window: bool, expected_state: io_service.JobState, expected_listing: []const u8, expected_result: io_job_results.Status, landed_as: ?[]const u8) !void {
     var f: Fixture = .{};
     try f.init();
     defer f.deinit();
@@ -141,6 +143,19 @@ fn runPolicy(policy: io_service.ConflictPolicy, with_window: bool, expected_stat
     try std.testing.expectEqualStrings("drop-7", final.clientTag());
     try std.testing.expectEqual(expected_state, final.state);
 
+    // What became of the one source, for the submitter only, once.
+    const results = handle.takeResults(job_id).?;
+    defer results.destroy();
+    try std.testing.expect(handle.takeResults(job_id) == null);
+    try std.testing.expectEqual(@as(usize, 1), results.items.len);
+    try std.testing.expectEqualStrings(f.source, results.items[0].source);
+    try std.testing.expectEqual(expected_result, results.items[0].status);
+    if (landed_as) |name| {
+        var path_buf: [512]u8 = undefined;
+        const expected_path = try std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ f.destination_dir, name });
+        try std.testing.expectEqualStrings(expected_path, results.items[0].path.?);
+    } else try std.testing.expect(results.items[0].path == null);
+
     if (window_view) |*view| {
         try view.sync();
         if (view.find(job_id)) |record| try std.testing.expectEqual(@as(u64, 0), record.pending_conflict);
@@ -155,21 +170,21 @@ fn runPolicy(policy: io_service.ConflictPolicy, with_window: bool, expected_stat
 }
 
 test "a skip policy answers an external job's conflict with no window open" {
-    try runPolicy(.skip, false, .completed, "payload.txt");
+    try runPolicy(.skip, false, .completed, "payload.txt", .skipped, null);
 }
 
 test "a cancel policy ends an external job at its first conflict" {
-    try runPolicy(.cancel, false, .cancelled, "payload.txt");
+    try runPolicy(.cancel, false, .cancelled, "payload.txt", .cancelled, null);
 }
 
 test "a rename policy keeps both, and the free-name lookup survives the no-window cancellation" {
-    try runPolicy(.rename, false, .completed, "payload (1).txt|payload.txt");
+    try runPolicy(.rename, false, .completed, "payload (1).txt|payload.txt", .done, "payload (1).txt");
 }
 
 test "a window never sees the conflict of a job its policy answers" {
-    try runPolicy(.rename, true, .completed, "payload (1).txt|payload.txt");
+    try runPolicy(.rename, true, .completed, "payload (1).txt|payload.txt", .done, "payload (1).txt");
 }
 
 test "an ask policy with no window open is cancelled, as before" {
-    try runPolicy(.ask, false, .cancelled, "payload.txt");
+    try runPolicy(.ask, false, .cancelled, "payload.txt", .cancelled, null);
 }

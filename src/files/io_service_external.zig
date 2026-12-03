@@ -134,6 +134,14 @@ pub const ExternalHandle = struct {
         return self.service.table.copyRateHistory(job_id, out);
     }
 
+    /// The results of a job this connection submitted, once; the caller
+    /// owns them.
+    pub fn takeResults(self: ExternalHandle, job_id: JobId) ?*@import("io_job_results.zig").Results {
+        self.service.lock();
+        defer self.service.unlock();
+        return self.service.results.take(job_id, self.id);
+    }
+
     /// See `submitExternal`.
     pub fn submit(self: ExternalHandle, command: *io_service.Command) !JobId {
         return submitExternal(self.service, self, command);
@@ -146,6 +154,8 @@ pub const ExternalHandle = struct {
         service.lock();
         defer service.unlock();
         service.table.detach(io_service.max_windows + index);
+        // Nobody else may take this connection's results.
+        service.results.dropOrigin(service.external_ids[index]);
         service.external_ids[index] = 0;
     }
 };

@@ -357,9 +357,15 @@ before the next.
    counted deletion and failed-submit ids as downloads, so pause and cancel
    of a delete, trash or empty-trash job went to the torrent bridge and were
    dropped (`b7cca98`, with a test that fails without the fix).
-   **1b, still to do:** per-source `results` on the final record (§9.2);
-   moving `ipc/server.zig`'s `detectSandbox` onto `platform.peer.sandboxed`
-   (compositor code, so done where the compositor builds).
+   **1b:** per-source `results` on the final record, done. The Manager keeps
+   each root's operation (state, and the destination a rename sets) until the
+   job retires, so the coordinator builds the list when the job ends
+   (`io_coordinator_results.zig`, `io_manager_outcomes.zig`) and the Service
+   keeps it (`io_job_results.Store`: 32 jobs, 4 MiB) until the submitting
+   connection sends the final record, once; a closed connection's are
+   dropped. A root's status is `failed` if anything under it failed, else
+   `cancelled` if anything was, else its own operation's. Still to do:
+   moving `ipc/server.zig`'s `detectSandbox` onto `platform.peer.sandboxed`.
 2. **Windowless operation.** `--service` and the exit rule;
    `conflict_dialog.zig` extracted (the in-window dialog unchanged in look
    and keys); the standalone dialog window; activation token. Tests:
@@ -395,12 +401,12 @@ with a worktree of the base commit before calling them regressions.
 | 1 | `zig build <step>` for every program (wlroots 0.20.2 built from the user's tarball) | all build; `rediwm` also in ReleaseSafe (no `REDIWM_TEST_` strings, no `gdk_pixbuf_*` imports). The `pdf` step crashes Zig's build runner in this container while compiling `src/pdf/sandbox.c` with `-fno-llvm`, untouched by this branch |
 | 1 | `zig build test` with the PDF test step left out locally (not committed) | 97 of 99 steps; the only failure is the Files run's root-only `dirsize` test above |
 | 1 | Real `rediwm-files` under Weston's headless pixman backend (rediwm needs a DRM device the container lacks), driven over `files-io.sock` | Hello; copy with `rename` policy and no window answering (`photo (1).txt`, original kept); duplicate; delete; a bad request refused; a 256 MiB copy finishing after its client disconnected; another client's `own` scope not seeing it. All passed |
+| 1b | `zig build test-files` | 902 passed, 8 skipped, 1 failed (the root-only `dirsize` test) |
 | 1 | Runtime in a rediwm session | **not run**; nothing a user sees changes yet (no client submits until phase 4) |
 
 ## 9. Open points
 
 1. **Third-party move semantics** (a client that deletes after a `move`
    drop) stay with the desktop-dnd plan; this API does not change them.
-2. **`results` retention:** if the Manager drops per-root state before the
-   final record is written, phase 1 keeps a bounded per-job outcome list on
-   the coordinator instead. Decided when the code is read, not assumed.
+2. **`results` retention:** settled in phase 1b (the Manager keeps it until
+   retirement).

@@ -14,6 +14,7 @@ const std = @import("std");
 const io_service = @import("io_service.zig");
 const io_job_table = @import("io_job_table.zig");
 const wire = @import("io_endpoint_wire.zig");
+const io_job_results = @import("io_job_results.zig");
 
 const Allocator = std.mem.Allocator;
 const JobRecord = io_service.JobRecord;
@@ -77,13 +78,32 @@ pub const Subscriber = struct {
                     self.snapshot.clearRetainingCapacity();
                 }
             } else if (got.len > 0) {
-                const line = wire.formatEvent(allocator, .jobs, self.sequence, got, null) catch return false;
+                var taken: Taken = .{};
+                defer taken.release();
+                const line = wire.formatEvent(allocator, .jobs, self.sequence, got, null, self.takeResults(got, &taken)) catch return false;
                 defer allocator.free(line);
                 if (!append(allocator, output, line)) return false;
             }
             if (!result.more) return true;
         }
         return true;
+    }
+
+    /// The results of this connection's own jobs that have ended, parallel
+    /// to `records`; null when there are none. Taken from the Service, so
+    /// each goes out once; `taken` frees them after formatting.
+    fn takeResults(self: *Subscriber, records: []const JobRecord, taken: *Taken) ?[]const ?[]const io_job_results.Result {
+        // An event holds a fetch batch or a snapshot of the live jobs.
+        if (records.len > Taken.capacity) return null;
+        var any = false;
+        for (records, 0..) |record, i| {
+            if (record.origin_window_id != self.handle.id or !record.state.isTerminal()) continue;
+            const results = self.handle.takeResults(record.id) orelse continue;
+            taken.owned[i] = results;
+            taken.items[i] = results.items;
+            any = true;
+        }
+        return if (any) taken.items[0..records.len] else null;
     }
 
     /// Keeps the newest record of each job seen during the sweep.
@@ -107,9 +127,25 @@ pub const Subscriber = struct {
         for (live.items, storage, histories) |record, *samples, *history| {
             history.* = samples[0..self.handle.rateHistory(record.id, samples)];
         }
-        const line = wire.formatEvent(allocator, .snapshot, self.sequence, live.items, histories) catch return false;
+        var taken: Taken = .{};
+        defer taken.release();
+        const line = wire.formatEvent(allocator, .snapshot, self.sequence, live.items, histories, self.takeResults(live.items, &taken)) catch return false;
         defer allocator.free(line);
         return append(allocator, output, line);
+    }
+};
+
+/// Results taken for one event, released once it is formatted.
+const Taken = struct {
+    const capacity = @max(batch, io_job_table.max_live_jobs);
+    items: [capacity]?[]const io_job_results.Result = @splat(null),
+    owned: [capacity]?*io_job_results.Results = @splat(null),
+
+    fn release(self: *Taken) void {
+        for (&self.owned) |*slot| if (slot.*) |results| {
+            results.destroy();
+            slot.* = null;
+        };
     }
 };
 

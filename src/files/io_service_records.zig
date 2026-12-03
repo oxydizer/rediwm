@@ -5,6 +5,15 @@ const io_service = @import("io_service.zig");
 const Service = io_service.Service;
 const JobRecord = io_service.JobRecord;
 const JobId = io_service.JobId;
+const io_job_results = @import("io_job_results.zig");
+
+/// Keeps a finished job's results for its submitting connection; takes
+/// ownership.
+pub fn storeResults(self: *Service, results: *io_job_results.Results) void {
+    self.lock();
+    defer self.unlock();
+    self.results.put(results);
+}
 
 /// Creates a job's record. `from_reservation` consumes the live slot that
 /// `submit_job` admission reserved.

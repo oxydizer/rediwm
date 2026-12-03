@@ -307,6 +307,10 @@ test "endpoint: a client submits with no window open, learns the id at once and 
     try desktop.waitFor("\"tag\":\"drop-1\"");
     try desktop.waitFor("\"state\":\"completed\"");
     try support.waitForContents(copied, "pixels");
+    // Where it landed, with the final record, to the submitter.
+    const result = try std.fmt.allocPrint(allocator, "\"results\":[{{\"source\":\"{s}\",\"status\":\"done\",\"path\":\"{s}\"}}]", .{ source, copied });
+    defer allocator.free(result);
+    try desktop.waitFor(result);
 
     const duplicate = try std.fmt.allocPrint(allocator,
         \\{{"version":1,"id":"d","command":"SubmitJob","params":{{"operation":"duplicate","sources":["{s}"]}}}}
@@ -333,6 +337,8 @@ test "endpoint: a client submits with no window open, learns the id at once and 
     other.send("{\"version\":1,\"id\":\"ping\",\"command\":\"Hello\"}");
     try other.waitFor("\"id\":\"ping\"");
     try std.testing.expect(std.mem.indexOf(u8, other.received.items, "drop-1") == null);
+    // Results go only to the connection that submitted.
+    try std.testing.expect(std.mem.indexOf(u8, panel.received.items, "\"results\"") == null);
     try std.testing.expect(std.mem.indexOf(u8, other.received.items, "\"id\":1,") == null);
 }
 

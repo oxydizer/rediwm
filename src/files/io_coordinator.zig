@@ -67,6 +67,9 @@ pub const Published = struct {
     stalled: bool = false,
     /// How the job's conflicts are answered (`io_coordinator_policy.zig`).
     conflict_policy: io_service.ConflictPolicy = .ask,
+    /// Submitted by an endpoint client: its per-source results are built
+    /// when it ends (`io_coordinator_results.zig`).
+    report_results: bool = false,
 
     pub fn setPaths(self: *Published, allocator: std.mem.Allocator, source: ?[]const u8, destination: ?[]const u8) void {
         if (source) |path| self.source_path = allocator.dupe(u8, path) catch null;
@@ -491,7 +494,11 @@ pub const Coordinator = struct {
             std.debug.assert(manager.discardPlanningJob(job_id));
             return;
         };
-        self.published.putAssumeCapacity(job_id, .{ .record = record, .conflict_policy = request.conflict_policy });
+        self.published.putAssumeCapacity(job_id, .{
+            .record = record,
+            .conflict_policy = request.conflict_policy,
+            .report_results = payload.report_results,
+        });
         self.published.getPtr(job_id).?.setPaths(self.allocator, if (request.sources.len > 0) request.sources[0].path else null, request.destination_path);
         self.preparing.putAssumeCapacity(job_id, .{ .mode = request.mode });
 
@@ -542,6 +549,7 @@ pub const Coordinator = struct {
     const coordinator_policy = @import("io_coordinator_policy.zig");
     pub const answerPolicyConflicts = coordinator_policy.answerPolicyConflicts;
     pub const finishPolicyRename = coordinator_policy.finishPolicyRename;
+    pub const storeResults = @import("io_coordinator_results.zig").storeResults;
 
     const coordinator_tasks = @import("io_coordinator_tasks.zig");
     pub const submitTask = coordinator_tasks.submitTask;
@@ -702,6 +710,9 @@ pub const Coordinator = struct {
                 std.log.info("Files job {d} waits on conflict {d}{s}", .{ summary.id, next.pending_conflict, if (next.conflict_orphaned) " (its window is gone)" else "" });
             if (next.state.isTerminal() and next.finished_at_ms == 0) {
                 next.finished_at_ms = wallClockMs();
+                // Before the final record is written, so the submitter
+                // finds them when it reads that record.
+                if (entry.report_results) self.storeResults(summary.id, next.origin_window_id);
                 notify.jobEnded(self, next);
             }
             // Retirement is automatic (architecture §6). It happens once the

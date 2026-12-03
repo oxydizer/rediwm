@@ -44,6 +44,7 @@ pub const ErrorCode = enum {
 pub const Operation = enum { copy, move, duplicate, trash, delete };
 
 pub const ConflictPolicy = @import("io_service_commands.zig").ConflictPolicy;
+const io_job_results = @import("io_job_results.zig");
 
 /// `SubmitJob`, checked: absolute paths without NUL, at most `max_path`;
 /// 1 to `max_sources` sources, none repeated; `destination` for copy and
@@ -425,8 +426,11 @@ const Job = struct {
     removed: bool,
     revision: u64,
     rate_history: ?[]const u64 = null,
+    /// What became of each source, on the final record of a transfer, sent
+    /// once and only to the connection that submitted it.
+    results: ?[]const io_job_results.Result = null,
 
-    fn of(record: *const JobRecord, history: ?[]const u64) Job {
+    fn of(record: *const JobRecord, history: ?[]const u64, results: ?[]const io_job_results.Result) Job {
         return .{
             .id = record.id,
             .kind = @tagName(record.kind),
@@ -455,6 +459,7 @@ const Job = struct {
             .removed = record.removed,
             .revision = record.revision,
             .rate_history = history,
+            .results = results,
         };
     }
 };
@@ -468,11 +473,12 @@ fn errorName(code: u8) ?[]const u8 {
 pub const Event = enum { snapshot, jobs };
 
 /// `{"version":1,"event":"snapshot"|"jobs","sequence":N,"jobs":[…]}` and a
-/// newline. `histories[i]` goes with `records[i]` (snapshot only).
-pub fn formatEvent(allocator: Allocator, event: Event, sequence: u64, records: []const JobRecord, histories: ?[]const []const u64) ![]u8 {
+/// newline. `histories[i]` goes with `records[i]` (snapshot only), and so
+/// does `results[i]`.
+pub fn formatEvent(allocator: Allocator, event: Event, sequence: u64, records: []const JobRecord, histories: ?[]const []const u64, results: ?[]const ?[]const io_job_results.Result) ![]u8 {
     const jobs = try allocator.alloc(Job, records.len);
     defer allocator.free(jobs);
-    for (records, jobs, 0..) |*record, *job, i| job.* = .of(record, if (histories) |h| h[i] else null);
+    for (records, jobs, 0..) |*record, *job, i| job.* = .of(record, if (histories) |h| h[i] else null, if (results) |r| r[i] else null);
     return formatLine(allocator, .{ .version = version, .event = @tagName(event), .sequence = sequence, .jobs = jobs });
 }
 
