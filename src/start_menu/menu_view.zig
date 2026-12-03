@@ -1,0 +1,608 @@
+//! The start menu's widget tree (`mode == .start`): search on top, then
+//! "Pinned & Recent" tiles, the A-Z "All" list or search results, and a
+//! footer with the view switch, Settings and Power. Pure: it builds widgets
+//! from a `Spec` and knows nothing of the compositor, so the same tree is
+//! painted off screen by `menu_view_tests.zig`.
+//!
+//! Tiles and list rows keep their Pin / Remove buttons in fixed slots that
+//! hold an empty container until the item is hovered (`revealActions`), so
+//! the hover can show them without rebuilding the tree.
+
+const i18n = @import("i18n");
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const ui = @import("ui");
+const layout = ui.layout;
+const Widget = layout.Widget;
+const Theme = ui.theme.Theme;
+
+pub const View = enum { home, all, search };
+
+/// What the menu knows of an application's open windows.
+pub const Running = struct {
+    windows: u32 = 0,
+    /// The workspace all of them are on, when workspaces are in use and
+    /// they share one.
+    workspace: ?u8 = null,
+};
+
+pub const Item = struct {
+    /// Index into the model's results: what clicks, pins and drags act on.
+    index: usize,
+    name: []const u8,
+    /// A tile's second line is its status; a row's is this.
+    detail: []const u8 = "",
+    pinned: bool = false,
+    /// Settings and the loading placeholder cannot be pinned or forgotten.
+    pinnable: bool = true,
+    running: Running = .{},
+    fallback_icon: layout.IconId = .generic,
+};
+
+pub const Callback = *const fn (owner: ?*anyopaque, id: usize) void;
+
+pub const Callbacks = struct {
+    owner: ?*anyopaque,
+    open_tile: Callback,
+    open_row: Callback,
+    toggle_pin: Callback,
+    forget: Callback,
+    show_home: Callback,
+    show_all: Callback,
+    settings: Callback,
+    power: Callback,
+    query_changed: *const fn (?*anyopaque, usize, []const u8) void,
+    /// The list's selection and hover highlight (rows set `underlay`).
+    highlights: ?*const fn (?*anyopaque, *const Widget, *ui.paint.Renderer) void = null,
+};
+
+pub const Spec = struct {
+    width: f32,
+    columns: usize = 4,
+    /// Which list the footer shows as chosen; a query overrides it.
+    view: View,
+    query: []u8,
+    cursor: usize,
+    anchor: ?usize,
+    pinned: []const Item = &.{},
+    recent: []const Item = &.{},
+    /// The All list or the search results, in result order.
+    rows: []const Item = &.{},
+    /// Keyboard selection: a tile (pinned, then recent) or a row.
+    selected_tile: ?usize = null,
+    selected_row: ?usize = null,
+    loading: bool = false,
+    error_msg: ?[]const u8 = null,
+    callbacks: Callbacks,
+};
+
+pub const tile_icon: f32 = 28;
+pub const row_icon: f32 = 28;
+pub const tile_height: f32 = 80;
+pub const row_height: f32 = 46;
+pub const tile_gap: f32 = 6;
+pub const body_pad_x: f32 = 12;
+/// Room the scroll container keeps for its bar beside the content.
+const bar_room: f32 = 6;
+const slot: f32 = 20;
+
+pub fn showsList(spec: Spec) bool {
+    return spec.view != .home or spec.query.len > 0;
+}
+
+pub fn tileWidth(width: f32, columns: usize) f32 {
+    const n: f32 = @floatFromInt(@max(columns, 1));
+    return @floor((width - 2 * body_pad_x - bar_room - (n - 1) * tile_gap) / n);
+}
+
+/// "WS 2", "3 open" or "Launch": a tile's status line.
+pub fn status(buf: []u8, running: Running) []const u8 {
+    if (running.windows == 0) return i18n.tr("Launch");
+    if (running.windows == 1) if (running.workspace) |ws| return workspaceLabel(buf, ws);
+    return i18n.fmt(buf, i18n.tr("{count} open"), .{ .count = running.windows }) catch "";
+}
+
+/// "WS 2" or "3 win": a row's running badge.
+pub fn badge(buf: []u8, running: Running) []const u8 {
+    if (running.windows == 1) if (running.workspace) |ws| return workspaceLabel(buf, ws);
+    return i18n.fmt(buf, i18n.tr("{count} win"), .{ .count = running.windows }) catch "";
+}
+
+fn workspaceLabel(buf: []u8, ws: u8) []const u8 {
+    // i18n: short for workspace, as in "WS 2".
+    return i18n.fmt(buf, i18n.tr("WS {number}"), .{ .number = ws }) catch "";
+}
+
+pub fn build(a: Allocator, spec: Spec, t: Theme) !Widget {
+    var kids: std.ArrayList(Widget) = .empty;
+    try kids.append(a, try header(a, spec, t));
+    try kids.append(a, hairline(t));
+    if (spec.error_msg) |msg| try kids.append(a, try banner(a, msg, t));
+    try kids.append(a, try body(a, spec, t));
+    try kids.append(a, hairline(t));
+    try kids.append(a, try footer(a, spec, t));
+    return .{
+        .kind = .{ .rect = .{
+            .color = t.start_menu_bg,
+            .radius = t.start_menu_radius,
+            .bevel = t.start_menu_bevel,
+            .border_width = 1,
+            .border_color = t.start_menu_border,
+        } },
+        .direction = .column,
+        .width = .{ .fixed = spec.width },
+        .height = .auto,
+        .children = try kids.toOwnedSlice(a),
+    };
+}
+
+fn hairline(t: Theme) Widget {
+    return .{ .kind = .{ .rect = .{ .color = t.border_soft } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 1 } };
+}
+
+fn header(a: Allocator, spec: Spec, t: Theme) !Widget {
+    const value = try a.dupe(u8, spec.query);
+    const field = try a.dupe(Widget, &.{.{
+        .name = "search_input",
+        .kind = .{ .text_input = .{
+            .placeholder = i18n.tr("Search apps…"),
+            .field = .{ .leading_icon = .search, .leading_icon_size = 20, .leading_icon_color = t.accent },
+            .value = value,
+            .cursor_pos = @min(spec.cursor, value.len),
+            .selection_anchor = if (spec.anchor) |anchor| @min(anchor, value.len) else null,
+            .on_change = spec.callbacks.query_changed,
+        } },
+        .width = .{ .percent = 1 },
+    }});
+    return .{
+        .name = "search",
+        .kind = .container,
+        .width = .{ .percent = 1 },
+        .padding = .{ .top = 14, .left = 14, .right = 14, .bottom = 12 },
+        .children = field,
+    };
+}
+
+fn banner(a: Allocator, msg: []const u8, t: Theme) !Widget {
+    return .{
+        .kind = .{ .rect = .{ .color = .{ t.danger[0], t.danger[1], t.danger[2], 0.15 }, .radius = 6 } },
+        .padding = layout.Edges.xy(12, 6),
+        .margin = .{ .top = 8, .left = 14, .right = 14 },
+        .width = .{ .percent = 1 },
+        .children = try a.dupe(Widget, &.{.{ .kind = .{ .text = .{ .content = msg, .font_size = 12, .color = t.danger } } }}),
+    };
+}
+
+fn body(a: Allocator, spec: Spec, t: Theme) !Widget {
+    var kids: std.ArrayList(Widget) = .empty;
+    if (showsList(spec)) {
+        for (spec.rows, 0..) |item, i| try kids.append(a, try row(a, spec, item, spec.selected_row == i, t));
+        if (spec.rows.len == 0) try kids.append(a, try note(a, if (spec.query.len > 0) i18n.tr("No applications found") else i18n.tr("No applications installed"), t));
+    } else {
+        try kids.append(a, try sectionHeading(a, i18n.tr("Pinned"), spec.pinned.len, t));
+        if (spec.pinned.len == 0) {
+            try kids.append(a, try note(a, i18n.tr("Pin apps from All or Recent to keep them here."), t));
+        } else {
+            try grid(a, &kids, spec, spec.pinned, 0, "pinned_grid", t);
+        }
+        if (spec.recent.len > 0) {
+            try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 12 } });
+            try kids.append(a, try sectionHeading(a, i18n.tr("Recent"), 0, t));
+            try grid(a, &kids, spec, spec.recent, spec.pinned.len, "recent_grid", t);
+        }
+    }
+    return .{
+        .name = "results",
+        .kind = .{ .scroll_container = .{ .underlay = if (showsList(spec)) if (spec.callbacks.highlights) |paint| .{ .owner = spec.callbacks.owner, .paint = paint } else null else null } },
+        .direction = .column,
+        .gap = if (showsList(spec)) 2 else 0,
+        .padding = .{ .top = 8, .bottom = 8, .left = body_pad_x, .right = body_pad_x },
+        .width = .{ .percent = 1 },
+        .height = .{ .flex = 1 },
+        .children = try kids.toOwnedSlice(a),
+    };
+}
+
+fn note(a: Allocator, text: []const u8, t: Theme) !Widget {
+    return .{
+        .name = "empty_note",
+        .kind = .container,
+        .direction = .row,
+        .@"align" = .center,
+        .padding = .{ .left = 6, .right = 6 },
+        .width = .{ .percent = 1 },
+        .height = .{ .fixed = 40 },
+        .children = try a.dupe(Widget, &.{.{ .kind = .{ .text = .{ .content = text, .font_size = 12, .color = t.faint } } }}),
+    };
+}
+
+fn sectionHeading(a: Allocator, label: []const u8, count: usize, t: Theme) !Widget {
+    var kids: std.ArrayList(Widget) = .empty;
+    try kids.append(a, .{ .kind = .{ .text = .{ .content = label, .font_size = 11.5, .weight = 600, .color = t.dim } } });
+    if (count > 0) try kids.append(a, .{ .kind = .{ .text = .{
+        .content = try std.fmt.allocPrint(a, "{d}", .{count}),
+        .font_size = 10.5,
+        .family = .mono,
+        .color = t.faint,
+    } } });
+    return .{
+        .name = "section_heading",
+        .kind = .container,
+        .direction = .row,
+        .@"align" = .center,
+        .gap = 8,
+        .padding = .{ .left = 6, .right = 6 },
+        .width = .{ .percent = 1 },
+        .height = .{ .fixed = 26 },
+        .children = try kids.toOwnedSlice(a),
+    };
+}
+
+fn grid(a: Allocator, out: *std.ArrayList(Widget), spec: Spec, items: []const Item, first: usize, name: []const u8, t: Theme) !void {
+    const columns = @max(spec.columns, 1);
+    const w = tileWidth(spec.width, columns);
+    var start: usize = 0;
+    while (start < items.len) : (start += columns) {
+        const end = @min(start + columns, items.len);
+        const tiles = try a.alloc(Widget, end - start);
+        for (items[start..end], 0..) |item, i| {
+            const flat = first + start + i;
+            tiles[i] = try tile(a, item, w, spec.selected_tile == flat, spec.callbacks, t);
+        }
+        try out.append(a, .{
+            .name = name,
+            .kind = .container,
+            .direction = .row,
+            .gap = tile_gap,
+            .padding = .{ .bottom = tile_gap },
+            .width = .{ .percent = 1 },
+            .children = tiles,
+        });
+    }
+}
+
+fn tileStyle(t: Theme, selected: bool) layout.RectStyle {
+    return .{
+        .color = if (selected) t.start_menu_selected_bg else t.surface_hover,
+        .radius = t.radius,
+        .border_width = 1,
+        .border_color = if (selected) withAlpha(t.accent, 0.55) else t.border_soft,
+    };
+}
+
+fn tile(a: Allocator, item: Item, width: f32, selected: bool, cb: Callbacks, t: Theme) !Widget {
+    var status_buf: [32]u8 = undefined;
+    const running = item.running.windows > 0;
+    const kids = try a.dupe(Widget, &.{
+        // Pin (recent) top-left, Remove top-right; empty until hovered.
+        .{
+            .name = "tile_actions",
+            .kind = .container,
+            .direction = .row,
+            .justify = .space_between,
+            .width = .{ .percent = 1 },
+            .height = .{ .fixed = slot },
+            .margin = .{ .bottom = -14 },
+            .children = try a.dupe(Widget, &.{ emptySlot("slot_left"), emptySlot("slot_right") }),
+        },
+        .{
+            .kind = .{ .image = .{ .radius = 7, .fallback_icon = item.fallback_icon } },
+            .width = .{ .fixed = tile_icon },
+            .height = .{ .fixed = tile_icon },
+        },
+        .{
+            .kind = .{ .text = .{ .content = item.name, .font_size = 12, .color = t.fg } },
+            .max_width = width - 12,
+            .height = .{ .fixed = 17 },
+        },
+        .{
+            .kind = .{ .text = .{
+                .content = try a.dupe(u8, status(&status_buf, item.running)),
+                .font_size = 10,
+                .family = .mono,
+                .color = if (running) t.accent else t.faint,
+            } },
+            .height = .{ .fixed = 13 },
+        },
+    });
+    return .{
+        .name = "app_tile",
+        .kind = .{ .row = .{
+            .owner = cb.owner,
+            .id = item.index,
+            .on_click = cb.open_tile,
+            .selected = selected,
+            .background = .{ .color = .{ 0, 0, 0, 0 }, .radius = t.radius },
+            .hover_background = tileStyle(t, selected),
+        } },
+        .direction = .column,
+        .@"align" = .center,
+        .gap = 3,
+        .padding = .{ .top = 4, .left = 4, .right = 4, .bottom = 6 },
+        .width = .{ .fixed = width },
+        .height = .{ .fixed = tile_height },
+        .children = kids,
+    };
+}
+
+fn row(a: Allocator, spec: Spec, item: Item, selected: bool, t: Theme) !Widget {
+    var kids: std.ArrayList(Widget) = .empty;
+    try kids.append(a, .{
+        .kind = .{ .image = .{ .radius = 6, .fallback_icon = item.fallback_icon } },
+        .width = .{ .fixed = row_icon },
+        .height = .{ .fixed = row_icon },
+    });
+    var text_kids: std.ArrayList(Widget) = .empty;
+    try text_kids.append(a, .{ .kind = .{ .text = .{ .content = item.name, .font_size = 13, .color = t.fg, .highlight_query = spec.query } } });
+    if (item.detail.len > 0) try text_kids.append(a, .{ .kind = .{ .text = .{ .content = item.detail, .font_size = 11, .color = t.dim } } });
+    try kids.append(a, .{
+        .kind = .container,
+        .direction = .column,
+        .gap = 1,
+        .@"align" = .stretch,
+        .width = .{ .flex = 1 },
+        .children = try text_kids.toOwnedSlice(a),
+    });
+    if (item.running.windows > 0) {
+        var buf: [32]u8 = undefined;
+        try kids.append(a, .{ .kind = .{ .icon = .{ .id = .layers, .color = t.accent } }, .width = .{ .fixed = 13 }, .height = .{ .fixed = 13 } });
+        try kids.append(a, .{ .kind = .{ .text = .{ .content = try a.dupe(u8, badge(&buf, item.running)), .font_size = 10.5, .family = .mono, .color = t.accent } } });
+    }
+    try kids.append(a, emptySlot("slot_right"));
+    return .{
+        .name = "app_row",
+        .kind = .{ .row = .{
+            .owner = spec.callbacks.owner,
+            .id = item.index,
+            .on_click = spec.callbacks.open_row,
+            .selected = selected,
+            .underlay = true,
+        } },
+        .direction = .row,
+        .@"align" = .center,
+        .gap = 10,
+        .padding = .{ .left = 10, .right = 6 },
+        .width = .{ .percent = 1 },
+        .height = .{ .fixed = row_height },
+        .children = try kids.toOwnedSlice(a),
+    };
+}
+
+fn emptySlot(name: []const u8) Widget {
+    return .{ .name = name, .kind = .container, .width = .{ .fixed = slot }, .height = .{ .fixed = slot } };
+}
+
+/// What an item's hover buttons do; null hides them.
+pub const Actions = struct {
+    index: usize,
+    pinned: bool,
+    /// A recent tile can be forgotten; a pinned tile is unpinned instead.
+    forgettable: bool,
+};
+
+/// Shows or hides the Pin / Remove buttons of a tile or row in place.
+pub fn revealActions(item: *Widget, actions: ?Actions, cb: Callbacks) void {
+    const t = item.kind == .row and std.mem.eql(u8, item.name orelse "", "app_tile");
+    var left: ?*Widget = null;
+    var right: ?*Widget = null;
+    findSlots(item, &left, &right);
+    if (t) {
+        // Pinned tiles: × unpins. Recent tiles: pin on the left, × forgets.
+        setSlot(left, if (actions) |act| if (!act.pinned) pinButton(act, cb, false) else null else null);
+        setSlot(right, if (actions) |act| if (act.pinned)
+            closeButton(act, cb, i18n.tr("Remove from Pinned"), cb.toggle_pin)
+        else if (act.forgettable)
+            closeButton(act, cb, i18n.tr("Remove from Recent"), cb.forget)
+        else
+            null else null);
+    } else {
+        setSlot(right, if (actions) |act| pinButton(act, cb, true) else null);
+    }
+}
+
+fn findSlots(widget: *Widget, left: *?*Widget, right: *?*Widget) void {
+    for (widget.children) |*child| {
+        const name = child.name orelse "";
+        if (std.mem.eql(u8, name, "slot_left")) left.* = child;
+        if (std.mem.eql(u8, name, "slot_right")) right.* = child;
+        if (child.kind == .container) findSlots(child, left, right);
+    }
+}
+
+fn setSlot(target: ?*Widget, kind: ?layout.WidgetKind) void {
+    const widget = target orelse return;
+    const next = kind orelse layout.WidgetKind.container;
+    if (std.meta.activeTag(widget.kind) == std.meta.activeTag(next) and next != .button) return;
+    widget.kind = next;
+    widget.markPaintDirty();
+    if (widget.parent) |parent| parent.markPaintDirty();
+}
+
+fn pinButton(act: Actions, cb: Callbacks, in_row: bool) layout.WidgetKind {
+    return .{ .button = .{
+        .label = if (act.pinned) i18n.tr("Unpin") else i18n.tr("Pin"),
+        .icon = if (act.pinned) .pin_off else .pin,
+        .icon_scale = if (in_row) 0.62 else 0.7,
+        .variant = .ghost,
+        .size = .sm,
+        .owner = cb.owner,
+        .id = act.index,
+        .on_click = cb.toggle_pin,
+    } };
+}
+
+fn closeButton(act: Actions, cb: Callbacks, label: []const u8, on_click: Callback) layout.WidgetKind {
+    return .{ .button = .{
+        .label = label,
+        .icon = .close,
+        .icon_scale = 0.5,
+        .variant = .ghost,
+        .size = .sm,
+        .owner = cb.owner,
+        .id = act.index,
+        .on_click = on_click,
+    } };
+}
+
+/// The tile or row a hovered widget belongs to, if any.
+pub fn itemOf(widget: *Widget) ?*Widget {
+    var current: ?*Widget = widget;
+    while (current) |w| : (current = w.parent) {
+        const name = w.name orelse "";
+        if (w.kind == .row and (std.mem.eql(u8, name, "app_tile") or std.mem.eql(u8, name, "app_row"))) return w;
+    }
+    return null;
+}
+
+fn footer(a: Allocator, spec: Spec, t: Theme) !Widget {
+    const home = spec.view == .home;
+    const switcher = try a.dupe(Widget, &.{
+        viewButton("view_home", i18n.tr("Pinned & Recent"), home, spec.callbacks.show_home, spec.callbacks.owner),
+        viewButton("view_all", i18n.tr("All"), !home, spec.callbacks.show_all, spec.callbacks.owner),
+    });
+    const actions = try a.dupe(Widget, &.{
+        iconButton("settings", .settings, i18n.tr("Settings"), spec.callbacks.settings, spec.callbacks.owner),
+        iconButton("power", .power, i18n.tr("Power"), spec.callbacks.power, spec.callbacks.owner),
+    });
+    return .{
+        .name = "footer",
+        .kind = .container,
+        .direction = .row,
+        .@"align" = .center,
+        .justify = .space_between,
+        .padding = .{ .left = 12, .right = 10, .top = 9, .bottom = 9 },
+        .width = .{ .percent = 1 },
+        .height = .{ .fixed = 50 },
+        .children = try a.dupe(Widget, &.{
+            .{
+                .name = "views",
+                .kind = .{ .rect = .{ .color = t.start_menu_search_bg, .radius = t.radius + 2, .border_width = 1, .border_color = t.border_soft } },
+                .direction = .row,
+                .@"align" = .center,
+                .gap = 2,
+                .padding = layout.Edges.all(2),
+                .children = switcher,
+            },
+            .{ .kind = .container, .direction = .row, .@"align" = .center, .gap = 4, .children = actions },
+        }),
+    };
+}
+
+fn viewButton(name: []const u8, label: []const u8, chosen: bool, on_click: Callback, owner: ?*anyopaque) Widget {
+    return .{
+        .name = name,
+        .kind = .{ .button = .{
+            .label = label,
+            .variant = if (chosen) .primary else .ghost,
+            .size = .sm,
+            .selected = chosen,
+            .owner = owner,
+            .on_click = on_click,
+        } },
+        .height = .{ .fixed = 26 },
+    };
+}
+
+fn iconButton(name: []const u8, icon: layout.IconId, label: []const u8, on_click: Callback, owner: ?*anyopaque) Widget {
+    return .{
+        .name = name,
+        .kind = .{ .button = .{ .variant = .ghost, .icon = icon, .icon_scale = 0.56, .label = label, .owner = owner, .on_click = on_click } },
+        .width = .{ .fixed = 32 },
+        .height = .{ .fixed = 32 },
+    };
+}
+
+fn withAlpha(c: [4]f32, alpha: f32) [4]f32 {
+    return .{ c[0], c[1], c[2], alpha };
+}
+
+/// The first main category of a desktop entry's `Categories`, for the All
+/// list ("Graphics", "System"...); empty when it names none of them.
+pub fn categoryLabel(categories: []const u8) []const u8 {
+    const names = .{
+        .{ "AudioVideo", i18n.msg("Multimedia") }, .{ "Audio", i18n.msg("Multimedia") },
+        .{ "Video", i18n.msg("Multimedia") },      .{ "Development", i18n.msg("Development") },
+        .{ "Education", i18n.msg("Education") },   .{ "Game", i18n.msg("Games") },
+        .{ "Graphics", i18n.msg("Graphics") },     .{ "Network", i18n.msg("Internet") },
+        .{ "Office", i18n.msg("Office") },         .{ "Science", i18n.msg("Science") },
+        .{ "Settings", i18n.msg("Settings") },     .{ "System", i18n.msg("System") },
+        .{ "Utility", i18n.msg("Utilities") },
+    };
+    var it = std.mem.tokenizeScalar(u8, categories, ';');
+    while (it.next()) |category| {
+        inline for (names) |pair| if (std.mem.eql(u8, category, pair[0])) return pair[1].get();
+    }
+    return "";
+}
+
+test "category labels take the first main category" {
+    try std.testing.expectEqualStrings("Graphics", categoryLabel("2DGraphics;Graphics;RasterGraphics;"));
+    try std.testing.expectEqualStrings("Internet", categoryLabel("Network;WebBrowser;"));
+    try std.testing.expectEqualStrings("", categoryLabel("X-Custom;"));
+    try std.testing.expectEqualStrings("", categoryLabel(""));
+}
+
+/// Arrow-key movement through two grids laid out one above the other, each
+/// `columns` wide: up and down keep the column, crossing between the grids.
+pub const Move = enum { left, right, up, down };
+
+pub fn gridMove(pinned: usize, recent: usize, columns: usize, from: ?usize, move: Move) ?usize {
+    const total = pinned + recent;
+    if (total == 0) return null;
+    const cur = from orelse return 0;
+    if (cur >= total) return total - 1;
+    const cols = @max(columns, 1);
+    const in_recent = cur >= pinned;
+    const base = if (in_recent) pinned else 0;
+    const len = if (in_recent) recent else pinned;
+    const local = cur - base;
+    const col = local % cols;
+    return switch (move) {
+        .left => cur -| 1,
+        .right => @min(cur + 1, total - 1),
+        .down => if (local + cols < len)
+            cur + cols
+        else if (!in_recent and (local / cols) == (len - 1) / cols and recent > 0)
+            pinned + @min(col, recent - 1)
+        else if (local + cols >= len and (local / cols) < (len - 1) / cols)
+            base + len - 1
+        else
+            cur,
+        .up => if (local >= cols)
+            cur - cols
+        else if (in_recent and pinned > 0)
+            ((pinned - 1) / cols) * cols + @min(col, (pinned - 1) % cols)
+        else
+            cur,
+    };
+}
+
+test "grid movement keeps the column and crosses between pinned and recent" {
+    // 6 pinned (rows of 4: 0-3, 4-5), 5 recent (6-9, 10).
+    try std.testing.expectEqual(@as(?usize, 0), gridMove(6, 5, 4, null, .down));
+    try std.testing.expectEqual(@as(?usize, 4), gridMove(6, 5, 4, 0, .down));
+    // From a short last row, down enters recent in the same column.
+    try std.testing.expectEqual(@as(?usize, 7), gridMove(6, 5, 4, 5, .down));
+    // Column 3 has no tile below in the pinned grid: go to its last tile.
+    try std.testing.expectEqual(@as(?usize, 5), gridMove(6, 5, 4, 3, .down));
+    try std.testing.expectEqual(@as(?usize, 10), gridMove(6, 5, 4, 6, .down));
+    try std.testing.expectEqual(@as(?usize, 10), gridMove(6, 5, 4, 10, .down));
+    // Up from the top recent row lands in the pinned grid's last row.
+    try std.testing.expectEqual(@as(?usize, 4), gridMove(6, 5, 4, 6, .up));
+    try std.testing.expectEqual(@as(?usize, 5), gridMove(6, 5, 4, 9, .up));
+    try std.testing.expectEqual(@as(?usize, 1), gridMove(6, 5, 4, 1, .up));
+    try std.testing.expectEqual(@as(?usize, 6), gridMove(6, 5, 4, 5, .right));
+    try std.testing.expectEqual(@as(?usize, 0), gridMove(6, 5, 4, 0, .left));
+    // No pins: recent alone.
+    try std.testing.expectEqual(@as(?usize, 1), gridMove(0, 3, 4, 1, .up));
+    try std.testing.expectEqual(@as(?usize, null), gridMove(0, 0, 4, null, .down));
+}
+
+test "status lines" {
+    var buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("Launch", status(&buf, .{}));
+    try std.testing.expectEqualStrings("WS 2", status(&buf, .{ .windows = 1, .workspace = 2 }));
+    try std.testing.expectEqualStrings("1 open", status(&buf, .{ .windows = 1 }));
+    try std.testing.expectEqualStrings("3 open", status(&buf, .{ .windows = 3, .workspace = 1 }));
+    try std.testing.expectEqualStrings("3 win", badge(&buf, .{ .windows = 3 }));
+}

@@ -14,11 +14,10 @@ const StartMenu = @import("StartMenu.zig");
 pub fn pinButton(menu: *StartMenu, index: usize) Widget {
     const result = menu.model.results[index];
     const pinned = menu.server.launcher_history.pinned(result.id);
-    const full = !pinned and menu.server.launcher_history.pinCount() >= 5;
     return .{
         .name = "pin_app",
         .kind = .{ .button = .{
-            .label = if (pinned) i18n.tr("Unpin application") else if (full) i18n.tr("Five applications already pinned") else i18n.tr("Pin application"),
+            .label = if (pinned) i18n.tr("Unpin application") else i18n.tr("Pin application"),
             .icon = if (pinned) .checkmark else .plus,
             .variant = if (pinned) .primary else .ghost,
             .size = .sm,
@@ -120,14 +119,11 @@ pub fn onPinClick(owner: ?*anyopaque, id: usize) void {
     const result = menu.model.results[id];
     if (result.app_entry == null) return;
     const scroll = menu.currentScrollOffset();
-    const history = &menu.server.launcher_history;
-    if (!history.pinned(result.id) and history.pinCount() >= 5) {
-        menu.model.error_msg = i18n.tr("Unpin an application first (five pins maximum).");
-    } else {
-        menu.model.error_msg = null;
-        history.togglePin(menu.server, result.id);
-        if (menu.model.snapshot) |snap| menu.model.bindSnapshot(snap, true) catch {};
-    }
+    menu.model.error_msg = null;
+    menu.server.launcher_history.togglePin(menu.server, result.id);
+    if (menu.model.snapshot) |snap| menu.model.bindSnapshot(snap, true) catch {};
+    // The tile moved between Pinned and Recent; its buttons stay with the pointer.
+    if (menu.mode == .start) menu.hover_item = null;
     menu.buildTree();
     menu.restoreScrollOffset(scroll);
     menu.requestRepaint();

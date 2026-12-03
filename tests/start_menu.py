@@ -144,7 +144,11 @@ def run():
                 fast_repainted = capture_now("after-fast-scroll-query")
                 assert fast_repainted is not None  # still renders; did not hang or crash
 
-                key(1)  # Escape closes the menu.
+                key(1)  # Escape clears the search first...
+                client.wait_for_frame(timeout_ms=2000)
+                assert client.get_shell_state()["start_menu"]["search_text"] is None, "Escape did not clear the search"
+                assert client.get_shell_state()["start_menu"]["state"] == "open", "Escape closed over a search"
+                key(1)  # ...and closes the menu once there is none.
                 client.wait_for("menu_closed", timeout_ms=5000)
                 dismissed = capture_now("dismissed")
                 assert ImageChops.difference(closed, dismissed).getbbox() is None, "Escape did not close menu"
@@ -185,7 +189,8 @@ def run():
                 capture_now("anim-caret-settled")
                 assert panel_stats()["paints"] == 3, panel_stats()
 
-                key(1)
+                # Escape would clear the search first; close directly instead.
+                client.close_panel("start_menu")
                 client.action('set_anim_time', {"ms": 250})
                 closing = capture_now("anim-closing")
                 assert panel_stats()["paints"] == 3, "closing animation repainted content"
@@ -196,10 +201,10 @@ def run():
                 assert panel_stats()["paints"] == 3, "reversed close/open repainted content"
 
                 client.action('set_anim_time', {"ms": 580})  # settle the reversed open
-                key(1)
+                client.close_panel("start_menu")  # the search is still there
                 client.action('set_anim_time', {"ms": 800})
                 capture_now("anim-closed")
-                # Still three: the Escape closes the menu, and a closing panel
+                # Still three: closing the menu, and a closing panel
                 # does not blink, so the caret adds no repaint here.
                 assert panel_stats()["paints"] == 3, panel_stats()
 
@@ -413,7 +418,7 @@ def run_reopen():
                     client.type_text("a")
                     assert menu()["search_text"] == "a", menu()
 
-                    client.key_down_up(1)  # Escape starts the close
+                    client.close_panel("start_menu")  # starts the close (Escape would clear "a")
                     client.action('set_anim_time', {"ms": 450})  # mid-slide
                     client.wait_for_frame(timeout_ms=2000)
                     assert menu()["state"] == "closing", menu()
@@ -426,7 +431,7 @@ def run_reopen():
                         f"keyboard did not reach the menu reopened by {label}: {menu()}"
                     )
 
-                    client.key_down_up(1)
+                    client.close_panel("start_menu")
                     client.action('set_anim_time', {"ms": 1250})
                     client.wait_for("menu_closed", timeout_ms=5000)
                     client.action('set_anim_time', {"ms": None})

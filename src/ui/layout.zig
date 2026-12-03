@@ -163,6 +163,10 @@ pub const IconId = enum {
     desktop_canvas,
     desktop_tiles,
     desktop_scroll,
+    /// Start menu: pin an application, unpin it, and its open windows.
+    pin,
+    pin_off,
+    layers,
 };
 
 pub const ButtonState = enum { idle, hover, press, disabled };

@@ -46,6 +46,13 @@ const StartMenu = @This();
 
 pub const Mode = enum { start, launcher };
 mode: Mode = .start,
+/// The start menu's chosen list (`menu_start.zig`); a query shows results over it.
+view: menu_start.View = .home,
+/// Result indices of the tiles shown, pinned first (tree arena).
+tile_indices: []usize = &.{},
+pinned_count: usize = 0,
+/// The result whose tile or row shows its hover buttons.
+hover_item: ?usize = null,
 card_indices: [5]usize = undefined,
 card_count: usize = 0,
 card_icons: [5]?u64 = @splat(null),
@@ -130,6 +137,11 @@ pub fn createMode(server: *Server, wlr_output: *wlr.Output, mode: Mode) !*StartM
     server.launcher_history.load(server);
     menu.model.history = &server.launcher_history;
     try menu.model.bindSnapshot(snap, false);
+    // Nothing pinned or launched yet: start on the full list.
+    if (mode == .start and server.launcher_history.isEmpty()) {
+        menu.view = .all;
+        menu_start.syncCategory(menu);
+    }
 
     menu.buildTree();
     menu.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
@@ -190,6 +202,10 @@ pub fn finishedClosing(menu: *StartMenu, now_ms: i64) bool {
     return menu.state == .closing and menu.slide.settled(now_ms);
 }
 
+const menu_start = @import("menu_start.zig");
+pub const syncHoverItem = menu_start.syncHoverItem;
+pub const clearHoverItem = menu_start.clearHoverItem;
+
 const menu_anim = @import("menu_anim.zig");
 pub const tick = menu_anim.tick;
 pub const stepHighlights = menu_anim.stepHighlights;
@@ -211,10 +227,12 @@ pub const buildTree = menu_tree.buildTree;
 const menu_cards = @import("menu_cards.zig");
 pub const pinButton = menu_cards.pinButton;
 pub const buildCards = menu_cards.buildCards;
+pub const onPinClick = menu_cards.onPinClick;
 pub const onCardClick = menu_cards.onCardClick;
 
 const menu_present = @import("menu_present.zig");
 pub const wantedSize = menu_present.wantedSize;
+pub const layoutWidth = menu_present.layoutWidth;
 pub const relayout = menu_present.relayout;
 pub const iconsReady = menu_present.iconsReady;
 pub const loadVisibleIcons = menu_present.loadVisibleIcons;
@@ -240,8 +258,6 @@ pub const onQueryChanged = menu_keys.onQueryChanged;
 
 const menu_pointer = @import("menu_pointer.zig");
 pub const onRowClick = menu_pointer.onRowClick;
-pub const onCategoryAll = menu_pointer.onCategoryAll;
-pub const onCategoryApps = menu_pointer.onCategoryApps;
 pub const onSettingsButtonClick = menu_pointer.onSettingsButtonClick;
 pub const onPowerButtonClick = menu_pointer.onPowerButtonClick;
 pub const pointerMotion = menu_pointer.pointerMotion;

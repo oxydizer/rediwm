@@ -10,8 +10,8 @@
 const std = @import("std");
 const Theme = @import("ui").theme.Theme;
 
-pub const design_width: f32 = 560;
-pub const design_height: f32 = 600;
+pub const design_width: f32 = 432;
+pub const design_height: f32 = 540;
 /// Logical size of the output the design was judged on (2560x1600 / 1.5).
 const design_screen_width: f32 = 1706;
 const design_screen_height: f32 = 1066;
@@ -57,10 +57,11 @@ test "the design output gets the design size and larger ones do not grow it" {
 }
 
 test "smaller outputs get the same proportion, down to the floor" {
-    // 1366x768 at scale 1: the proportions of the design (33% x 56%).
+    // 1366x768 at scale 1: the design's share of the height (51%), and the
+    // width floor, which is above its share of the width.
     const laptop = automatic(1366, 768);
-    try std.testing.expectEqual(@as(f32, 448), laptop.width);
-    try std.testing.expectEqual(@as(f32, 432), laptop.height);
+    try std.testing.expectEqual(min_width, laptop.width);
+    try std.testing.expectEqual(@as(f32, 389), laptop.height);
     const tiny = automatic(800, 600);
     try std.testing.expectEqual(min_width, tiny.width);
     try std.testing.expectEqual(min_height, tiny.height);
@@ -71,9 +72,9 @@ test "smaller outputs get the same proportion, down to the floor" {
 test "a theme's own nonzero values win, per axis" {
     var t: Theme = .{};
     const auto = wanted(t, 1366, 768);
-    try std.testing.expectEqual(@as(f32, 448), auto.width);
+    try std.testing.expectEqual(min_width, auto.width);
     t.start_menu_width = 700;
     const mixed = wanted(t, 1366, 768);
     try std.testing.expectEqual(@as(f32, 700), mixed.width);
-    try std.testing.expectEqual(@as(f32, 432), mixed.height);
+    try std.testing.expectEqual(@as(f32, 389), mixed.height);
 }

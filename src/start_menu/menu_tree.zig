@@ -1,4 +1,5 @@
 //! Building the widget tree, keeping the results' scroll offset across rebuilds.
+//! The start menu's own tree is `menu_start.zig`; this builds the launcher's.
 
 const i18n = @import("i18n");
 const std = @import("std");
@@ -13,16 +14,15 @@ const StartMenu = @import("StartMenu.zig");
 const paintHighlights = StartMenu.paintHighlights;
 const onQueryChanged = StartMenu.onQueryChanged;
 const onRowClick = StartMenu.onRowClick;
-const onCategoryAll = StartMenu.onCategoryAll;
-const onCategoryApps = StartMenu.onCategoryApps;
-const onSettingsButtonClick = StartMenu.onSettingsButtonClick;
-const onPowerButtonClick = StartMenu.onPowerButtonClick;
+const menu_start = @import("menu_start.zig");
 
 pub fn refreshCatalog(menu: *StartMenu) void {
     const snap = menu.server.start_menu_catalog.retainSnapshot();
     defer snap.release();
     const scroll = menu.currentScrollOffset();
     menu.model.bindSnapshot(snap, true) catch return;
+    // The item under the pointer may be another app now.
+    menu.hover_item = null;
     menu.buildTree();
     menu.relayout();
     menu.restoreScrollOffset(scroll);
@@ -45,11 +45,43 @@ pub fn restoreScrollOffset(menu: *StartMenu, offset: f32) void {
 }
 
 pub fn buildTree(menu: *StartMenu) void {
-    if (menu.mode == .start) menu.card_selection = null;
     menu.dispatcher.reset();
     // Fresh rows carry no pointer state; let the hover fill fade out.
     menu.setHoverRow(null);
     menu.syncSelectionGlide();
+    if (menu.mode == .start) {
+        menu_start.build(menu);
+        finish(menu);
+        return;
+    }
+    buildLauncher(menu);
+    finish(menu);
+}
+
+/// Focus, parents and, once the panel has a size, layout.
+fn finish(menu: *StartMenu) void {
+    // Typing always goes to the search box.
+    menu.dispatcher.focused = findNamed(&menu.root, "search_input");
+    menu.root.linkParents();
+    // Bind before the opening click release, which otherwise clears search focus.
+    menu.dispatcher.tree = &menu.root;
+    if (menu.panel_box.width > 0 and menu.panel_box.height > 0) {
+        const width: f32 = @floatFromInt(menu.panel_box.width);
+        const height: f32 = @floatFromInt(menu.panel_box.height);
+        menu.root.width = .{ .fixed = width };
+        menu.root.height = .{ .fixed = height };
+        ui.measure.measureAtScale(&menu.root, width, height, menu.wlr_output.scale);
+        ui.arrange.arrange(&menu.root, 0, 0, width, height);
+    }
+}
+
+fn findNamed(widget: *Widget, name: []const u8) ?*Widget {
+    if (std.mem.eql(u8, widget.name orelse "", name)) return widget;
+    for (widget.children) |*child| if (findNamed(child, name)) |hit| return hit;
+    return null;
+}
+
+fn buildLauncher(menu: *StartMenu) void {
     _ = menu.tree_arena.reset(.retain_capacity);
     const a = menu.tree_arena.allocator();
 
@@ -60,7 +92,7 @@ pub fn buildTree(menu: *StartMenu) void {
     sw_children[0] = .{
         .name = "search_input",
         .kind = .{ .text_input = .{
-            .placeholder = if (menu.mode == .launcher) i18n.tr("Search applications…") else i18n.tr("Type to search…"),
+            .placeholder = i18n.tr("Search applications…"),
             .field = .{ .leading_icon = .search, .leading_icon_size = 24, .leading_icon_color = t.window_fg },
             .value = query_val,
             .cursor_pos = @min(menu.query_cursor, query_val.len),
@@ -78,9 +110,6 @@ pub fn buildTree(menu: *StartMenu) void {
         .padding = layout.Edges{ .top = 20, .left = 20, .right = 20, .bottom = 10 },
         .children = sw_children,
     };
-
-    // Automatically focus search input
-    menu.dispatcher.focused = &sw_children[0];
 
     // 2. Heading: Grid glyph + "Applications" + count
     const grid_icon = a.create(Widget) catch return;
@@ -159,7 +188,7 @@ pub fn buildTree(menu: *StartMenu) void {
         title_widget.* = .{
             .kind = .{ .text = .{
                 .content = res.name,
-                .font_size = if (menu.mode == .launcher) t.app_text_size else 13.5,
+                .font_size = t.app_text_size,
                 .weight = 600,
                 .color = t.fg,
             } },
@@ -169,7 +198,7 @@ pub fn buildTree(menu: *StartMenu) void {
         desc_widget.* = .{
             .kind = .{ .text = .{
                 .content = res.description,
-                .font_size = if (menu.mode == .launcher) t.app_status_size else 11.5,
+                .font_size = t.app_status_size,
                 .weight = 400,
                 .color = t.dim,
             } },
@@ -189,9 +218,9 @@ pub fn buildTree(menu: *StartMenu) void {
             .children = col_children,
         };
 
-        // Row children: image, text column, optional enter hint
+        // Row children: image, text column, the id on wide launchers, pin, chevron
         var row_kids: []Widget = undefined;
-        if (menu.mode == .launcher) {
+        {
             var output_box: wlr.Box = undefined;
             menu.server.output_layout.getBox(menu.wlr_output, &output_box);
             const show_id = @min(menu.wantedSize().width, @as(f32, @floatFromInt(output_box.width)) - 40) >= 700;
@@ -204,26 +233,6 @@ pub fn buildTree(menu: *StartMenu) void {
             };
             row_kids[row_kids.len - 2] = menu.pinButton(idx);
             row_kids[row_kids.len - 1] = .{ .kind = .{ .icon = .{ .id = .chevron_right, .color = t.dim } }, .width = .{ .fixed = 14 }, .height = .{ .fixed = 14 } };
-        } else if (is_sel) {
-            const hint_widget = a.create(Widget) catch return;
-            hint_widget.* = .{
-                .kind = .{
-                    .text = .{
-                        // i18n: raw — Enter key glyph.
-                        .content = "↵",
-                        .font_size = 14,
-                        .color = t.accent,
-                    },
-                },
-            };
-            row_kids = a.alloc(Widget, 3) catch return;
-            row_kids[0] = img_widget.*;
-            row_kids[1] = col_widget.*;
-            row_kids[2] = hint_widget.*;
-        } else {
-            row_kids = a.alloc(Widget, 2) catch return;
-            row_kids[0] = img_widget.*;
-            row_kids[1] = col_widget.*;
         }
 
         row_widgets[idx] = .{
@@ -284,135 +293,19 @@ pub fn buildTree(menu: *StartMenu) void {
         error_widget = ew;
     }
 
-    // 5. Footer: Category buttons ("All", "Apps") and the power button,
-    // which opens power_menu.zig's Lock/Log Out/Restart/Power Off modal.
-    const all_btn = a.create(Widget) catch return;
-    const all_sel = (menu.model.category == .all);
-    all_btn.* = .{
-        .name = "all",
-        .kind = .{ .button = .{
-            .label = i18n.tr("All"),
-            .variant = if (all_sel) .primary else .secondary,
-            .owner = menu,
-            .on_click = onCategoryAll,
-        } },
-        .height = .{ .fixed = 26 },
-    };
-
-    const apps_btn = a.create(Widget) catch return;
-    const apps_sel = (menu.model.category == .apps);
-    apps_btn.* = .{
-        .name = "apps",
-        .kind = .{ .button = .{
-            .label = i18n.tr("Apps"),
-            .variant = if (apps_sel) .primary else .secondary,
-            .owner = menu,
-            .on_click = onCategoryApps,
-        } },
-        .height = .{ .fixed = 26 },
-    };
-
-    const cat_kids = a.alloc(Widget, 2) catch return;
-    cat_kids[0] = all_btn.*;
-    cat_kids[1] = apps_btn.*;
-
-    const cat_box = a.create(Widget) catch return;
-    cat_box.* = .{
-        .name = "categories",
-        .kind = .container,
-        .direction = .row,
-        .@"align" = .center,
-        .gap = 8,
-        .children = cat_kids,
-    };
-
-    const power_btn = a.create(Widget) catch return;
-    power_btn.* = .{
-        .name = "power",
-        .kind = .{ .button = .{
-            .variant = .ghost,
-            .icon = .power,
-            .icon_scale = 0.585,
-            .label = i18n.tr("Power"),
-            .owner = menu,
-            .on_click = onPowerButtonClick,
-        } },
-        .width = .{ .fixed = 39 },
-        .height = .{ .fixed = 39 },
-    };
-
-    const action_kids = a.alloc(Widget, 2) catch return;
-    action_kids[0] = .{
-        .name = "settings",
-        .kind = .{ .button = .{
-            .variant = .ghost,
-            .icon = .settings,
-            .icon_scale = 0.585,
-            .label = i18n.tr("Settings"),
-            .owner = menu,
-            .on_click = onSettingsButtonClick,
-        } },
-        .width = .{ .fixed = 39 },
-        .height = .{ .fixed = 39 },
-    };
-    action_kids[1] = power_btn.*;
-    const actions: Widget = .{ .kind = .container, .direction = .row, .gap = 16, .@"align" = .center, .children = action_kids };
-    const footer_kids = a.alloc(Widget, 2) catch return;
-    footer_kids[0] = cat_box.*;
-    footer_kids[1] = actions;
-
-    const footer_widget = a.create(Widget) catch return;
-    footer_widget.* = .{
-        .kind = .{ .rect = .{
-            .color = .{ 0, 0, 0, 0 },
-            .border_width = if (t.start_menu_bevel > 0) 0 else 1,
-            .border_color = t.border_soft,
-        } },
-        .underlay = if (t.start_menu_bevel > 0) .{ .owner = null, .paint = paintFooterDivider } else null,
-        .direction = .row,
-        .@"align" = .center,
-        .justify = .space_between,
-        .padding = layout.Edges.xy(20, 20),
-        .width = .{ .percent = 1 },
-        .height = .{ .fixed = 79 },
-        .children = footer_kids,
-    };
-
-    // Root container
-    const has_err = (error_widget != null);
-    const root_kids = a.alloc(Widget, if (has_err) 6 else 5) catch return;
-    root_kids[0] = search_wrapper.*;
-    root_kids[1] = heading_wrapper.*;
-    root_kids[2] = .{
-        .kind = .{ .rect = .{ .color = t.border_soft } },
-        .width = .{ .percent = 1 },
-        .height = .{ .fixed = 1 },
-    };
-    if (has_err) {
-        root_kids[3] = error_widget.?.*;
-        root_kids[4] = scroll_widget.*;
-        root_kids[5] = footer_widget.*;
-    } else {
-        root_kids[3] = scroll_widget.*;
-        root_kids[4] = footer_widget.*;
-    }
-
-    var children = root_kids;
-    if (menu.mode == .launcher) {
-        const recent = menu.buildCards(a) catch return;
-        var launcher_kids: std.ArrayList(Widget) = .empty;
-        launcher_kids.append(a, search_wrapper.*) catch return;
-        if (recent) |cards| launcher_kids.appendSlice(a, &cards) catch return;
-        launcher_kids.append(a, heading_wrapper.*) catch return;
-        if (error_widget) |err| launcher_kids.append(a, err.*) catch return;
-        launcher_kids.append(a, scroll_widget.*) catch return;
-        if (row_count == 0) launcher_kids.append(a, .{
-            .name = "no_results",
-            .kind = .{ .text = .{ .content = i18n.tr("No applications found"), .font_size = t.app_text_size, .color = t.dim } },
-            .margin = layout.Edges.xy(24, 16),
-        }) catch return;
-        children = launcher_kids.toOwnedSlice(a) catch return;
-    }
+    const recent = menu.buildCards(a) catch return;
+    var kids: std.ArrayList(Widget) = .empty;
+    kids.append(a, search_wrapper.*) catch return;
+    if (recent) |cards| kids.appendSlice(a, &cards) catch return;
+    kids.append(a, heading_wrapper.*) catch return;
+    if (error_widget) |err| kids.append(a, err.*) catch return;
+    kids.append(a, scroll_widget.*) catch return;
+    if (row_count == 0) kids.append(a, .{
+        .name = "no_results",
+        .kind = .{ .text = .{ .content = i18n.tr("No applications found"), .font_size = t.app_text_size, .color = t.dim } },
+        .margin = layout.Edges.xy(24, 16),
+    }) catch return;
+    const children = kids.toOwnedSlice(a) catch return;
 
     menu.root = .{
         .kind = .{ .rect = .{
@@ -426,22 +319,6 @@ pub fn buildTree(menu: *StartMenu) void {
         .width = .{ .fixed = menu.wantedSize().width },
         .height = .auto,
         .children = children,
-        .padding = if (menu.mode == .launcher) .{ .bottom = 16 } else .{},
+        .padding = .{ .bottom = 16 },
     };
-    menu.root.linkParents();
-    // Bind before the opening click release, which otherwise clears search focus.
-    menu.dispatcher.tree = &menu.root;
-    if (menu.panel_box.width > 0 and menu.panel_box.height > 0) {
-        const width: f32 = @floatFromInt(menu.panel_box.width);
-        const height: f32 = @floatFromInt(menu.panel_box.height);
-        menu.root.width = .{ .fixed = width };
-        menu.root.height = .{ .fixed = height };
-        ui.measure.measureAtScale(&menu.root, width, height, menu.wlr_output.scale);
-        ui.arrange.arrange(&menu.root, 0, 0, width, height);
-    }
-}
-
-// The panel owns its beveled outer border; the footer needs only a separator.
-fn paintFooterDivider(_: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
-    renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, 1, .{ .color = (renderer.palette orelse theme.global).border_soft });
 }

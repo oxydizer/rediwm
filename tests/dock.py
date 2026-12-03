@@ -988,9 +988,16 @@ def pinning():
 
                 def row(label):
                     tree = ui.widgets('start_menu')
+                    if not any(w['role'] == 'text' and w['label'] == label for w in tree):
+                        # Pinned & Recent shows only some apps: switch to All.
+                        ipc.click_at(*centre(next(w for w in tree if w.get('name') == 'view_all')['global_box']))
+                        ipc.wait_for_frame()
+                        tree = ui.widgets('start_menu')
                     text = next(w for w in tree if w['role'] == 'text' and w['label'] == label)
                     x, y = centre(text['global_box'])
+                    # Tiles share a line, so the row must hold the label both ways.
                     found = next(w for w in tree if w['role'] == 'row' and
+                                 w['global_box']['x'] <= x < w['global_box']['x'] + w['global_box']['width'] and
                                  w['global_box']['y'] <= y < w['global_box']['y'] + w['global_box']['height'])
                     return centre(found['global_box'])
 
