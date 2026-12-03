@@ -600,7 +600,12 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
 
     if (output.wallpaper) |node| node.node.destroy();
     output.dock.deinit();
-    if (output.taskbar) |bar| bar.destroy();
+    if (output.taskbar) |bar| {
+        // Destruction and subsequent shell-window closes can synchronously
+        // refresh taskbars while this output is still in the server list.
+        output.taskbar = null;
+        bar.destroy();
+    }
     output.closeCalendar();
     output.closeBattery();
     output.closeWifi();
