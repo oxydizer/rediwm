@@ -216,3 +216,27 @@ test "hover reveals the right buttons for pinned and recent tiles" {
     try std.testing.expect(actions.children[1].kind == .container);
     try std.testing.expect(view.itemOf(&first.children[1]) == first);
 }
+
+test "tile retains visual hover across child targets" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var root = try view.build(arena.allocator(), spec(.home, ""), ui.theme.shellPalette());
+    root.linkParents();
+    const tile = find(&root, "app_tile").?;
+    view.revealActions(tile, .{ .index = 0, .pinned = false, .forgettable = true }, callbacks);
+    const pin = &tile.children[0].children[0];
+    const close = &tile.children[0].children[1];
+    var dispatcher: ui.input.Dispatcher = .{};
+    dispatcher.setHovered(tile);
+    dispatcher.setHovered(pin);
+    try std.testing.expect(tile.kind.row.child_hovered);
+    try std.testing.expectEqual(layout.ButtonState.idle, tile.kind.row.state);
+    dispatcher.setHovered(close);
+    try std.testing.expect(tile.kind.row.child_hovered);
+    dispatcher.setHovered(tile);
+    try std.testing.expect(!tile.kind.row.child_hovered);
+    try std.testing.expectEqual(layout.ButtonState.hover, tile.kind.row.state);
+    dispatcher.setHovered(close);
+    dispatcher.setHovered(null);
+    try std.testing.expect(!tile.kind.row.child_hovered);
+}

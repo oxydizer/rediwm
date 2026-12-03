@@ -34,7 +34,7 @@ pub fn paintRow(widget: *const Widget, data: RowData, renderer: *Renderer) void 
         const style = if (data.selected) data.hover_background orelse base else switch (data.state) {
             .hover => data.hover_background orelse base,
             .press => data.press_background orelse data.hover_background orelse base,
-            else => base,
+            else => if (data.child_hovered) data.hover_background orelse base else base,
         };
         renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, style);
         return;
