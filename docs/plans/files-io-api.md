@@ -1,8 +1,8 @@
 # Files I/O API: external job submission
 
-**Status:** Phase 0 (audit and contract) done. Phase 1 (submit) implemented
-on `feat/files-io-api` except per-source `results` (phase 1b, §7); tested in
-a container, not yet on a real session (§8). Audited against upstream
+**Status:** Phases 0, 1, 1b and 2 implemented on `feat/files-io-api`, except
+the activation token for the conflict window (§4); tested in a container,
+not yet in a real session (§8). Next: phase 3 (hardening, then the PR). Audited against upstream
 `master` at `0712a5475fb3e8e2bd53751e6fca7533cd013a21` (2026-12-03).
 
 **Goal:** Desktop (and later other RediWM components) submit copy, move,
@@ -257,38 +257,31 @@ and covered by the phase 3 tests:
 ## 4. The standalone conflict dialog
 
 When a conflict with `ask` reaches the head of the queue and no Files window
-is open, Files opens **the conflict dialog as a window of its own**: a small
-xdg-toplevel on the process's existing Wayland connection, drawn with
-`ui.widgets.dialog` chrome, with no browser, sidebar or toolbar.
+is open, Files opens **a window that shows only the conflict dialog**: an
+ordinary Files window in host mode (`App.conflict_host`,
+`app_conflict_host.zig`), sized to the dialog, painting nothing but it.
 
-* **One dialog, two hosts.** The conflict body (message, Skip / Merge /
-  Rename / Cancel, Apply to all, keyboard shortcuts from `conflictShortcut`)
-  moves out of `App` into `conflict_dialog.zig`: model, layout, paint, hit
-  testing and keys. The in-window modal and the standalone window both use
-  it, so they cannot drift, as `properties_card.zig` does for Properties.
-* **It is a service window.** It registers a `Handle` like a browser window,
-  so the coordinator sees a window open and does not cancel the conflict.
-  It asks for `conflict_details`, sends `resolve_conflict`, and holds the
-  job's "Apply to all" answer the way a window does today.
-* **It follows the queue.** While the job has another conflict it shows the
-  next one; it closes when the job has none left or ends. A second job's
-  conflict reuses the open dialog after the first is answered (the queue is
-  FIFO, one head at a time).
-* **It defers to browser windows.** If a Files browser window is open, that
-  window adopts the conflict as today, and no standalone dialog opens. If a
-  browser window opens while the standalone dialog shows, the dialog stays
-  until answered (no flicker between hosts).
-* **Placement:** centred on the focused output, raised with the submitter's
-  activation token when one was passed (`SubmitJob` gains optional
-  `activation_token`, as `OpenWindow` has), so the dialog appears in front
-  of the drop that caused it.
+* **One dialog, one implementation.** Instead of extracting the dialog into
+  a second host (the first plan), the window already adopts orphaned
+  conflicts (`checkConflicts`) and owns the dialog's drawing, keys, buttons
+  and "Apply to all"; host mode only changes its size, its paint (the
+  dialog alone), its title, and its end. The two cannot drift.
+* **It is a service window.** It registers with the Service like any window,
+  so the coordinator sees a window open and stops holding the conflict for
+  one.
+* **It follows the queue** and closes itself 1.5 s after nothing is left
+  for it to answer. **Closing it answers Cancel**: left unanswered, the
+  conflict would only bring the window back.
+* **It defers to browser windows:** it opens only when no window is open; an
+  open browser window adopts the conflict as before.
 * **Draining** still cancels open conflicts, so the process can always end.
-* It counts toward `max_windows` and takes one window block of the poll
-  array.
+* **Still to do:** raising it with the submitter's activation token
+  (`SubmitJob` `activation_token`), so it appears in front of the drop that
+  caused it. Today it is placed like any new window.
 
-Change in `cancelUnanswerableConflicts`: it skips conflicts of `ask` jobs
-while the process is not draining; `main.zig` opens the standalone dialog
-for the head conflict when no window of either kind is open.
+The coordinator holds an external `ask` conflict while the process is not
+draining (`io_coordinator_policy.waitsForHost`) and tells the UI thread a
+host window is wanted (`Service.conflictHostWanted`, which wakes it).
 
 ## 5. Engine-side changes
 
@@ -319,10 +312,13 @@ the same immediate id; their `submit_tag` matching keeps working unchanged.
 ### 5.3 Windowless start
 
 `rediwm-files --service` claims the endpoint like any launch (a running
-process makes it exit at once) and runs with no window. The no-window exit
-rule gains two conditions: stay while an endpoint connection holds an
-external consumer, and for 10 s after a `--service` start so the submitter
-can connect. Then the usual rule applies.
+process makes it exit at once, and nothing is sent to it) and runs with no
+window. The no-window exit rule gains two conditions: stay while a
+connection that has submitted jobs is open, and for 10 s after a
+`--service` start so the submitter can connect. Then the usual rule
+applies. Only submitters count: the Transfers panel stays connected and
+must not keep Files alive. So a submitter closes its connection once its
+jobs' final records (and results) have arrived.
 
 ### 5.4 Limits
 
@@ -366,14 +362,13 @@ before the next.
    dropped. A root's status is `failed` if anything under it failed, else
    `cancelled` if anything was, else its own operation's. Still to do:
    moving `ipc/server.zig`'s `detectSandbox` onto `platform.peer.sandboxed`.
-2. **Windowless operation.** `--service` and the exit rule;
-   `conflict_dialog.zig` extracted (the in-window dialog unchanged in look
-   and keys); the standalone dialog window; activation token. Tests:
-   `app_tests` for the extracted dialog; `tests/files_io_api.py` (headless
-   session, `REDIWM_FILES_DEVICES=0`, scratch XDG dirs): start with
-   `--service`, submit, close the client mid-copy, answer a conflict in the
-   standalone dialog, open and close a browser window mid-copy, check the
-   filesystem.
+2. **Windowless operation.** Done, except the activation token (§4):
+   `--service` and its exit rule (§5.3, plus: stays while a connection that
+   submitted is open); the conflict host window (§4). Tests:
+   `io_coordinator_policy_tests` (an external `ask` is held, a host is
+   wanted, a window answers it). A repository integration test
+   (`tests/files_io_api.py`) is left for phase 3, with the rest of the
+   hardening.
 3. **Hardening.** Malformed, oversized and many-source requests,
    connection floods, two clients at once, a cross-filesystem move (tmpfs
    to the test directory), duplicate naming, no-overwrite, cancellation with
@@ -402,6 +397,8 @@ with a worktree of the base commit before calling them regressions.
 | 1 | `zig build test` with the PDF test step left out locally (not committed) | 97 of 99 steps; the only failure is the Files run's root-only `dirsize` test above |
 | 1 | Real `rediwm-files` under Weston's headless pixman backend (rediwm needs a DRM device the container lacks), driven over `files-io.sock` | Hello; copy with `rename` policy and no window answering (`photo (1).txt`, original kept); duplicate; delete; a bad request refused; a 256 MiB copy finishing after its client disconnected; another client's `own` scope not seeing it. All passed |
 | 1b | `zig build test-files` | 902 passed, 8 skipped, 1 failed (the root-only `dirsize` test) |
+| 2 | `zig build test` (PDF step left out locally, as above) | 97 of 99 steps, 348 of 348 tests; the only failure is the root-only `dirsize` test |
+| 2 | Real `rediwm-files` under Weston headless | `--service` with no submitter exits after 10.1 s; a second `--service` exits in 0.1 s sending nothing; an `ask` conflict with no window open makes a window open and ask about it, and the job waits instead of being cancelled |
 | 1 | Runtime in a rediwm session | **not run**; nothing a user sees changes yet (no client submits until phase 4) |
 
 ## 9. Open points

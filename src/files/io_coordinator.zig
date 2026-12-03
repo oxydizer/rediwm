@@ -295,6 +295,7 @@ pub const Coordinator = struct {
             // to cancel for want of a window.
             const more_answers = self.answerPolicyConflicts();
             if (!self.service.anyWindowOpen() or self.draining) self.cancelUnanswerableConflicts();
+            self.service.setConflictHostWanted(self.conflictHostWanted());
 
             const now = monotonicMs();
             var deadline = self.publishRecords(now);
@@ -550,6 +551,13 @@ pub const Coordinator = struct {
     pub const answerPolicyConflicts = coordinator_policy.answerPolicyConflicts;
     pub const finishPolicyRename = coordinator_policy.finishPolicyRename;
     pub const storeResults = @import("io_coordinator_results.zig").storeResults;
+
+    /// A conflict waits for a window and none is open (`waitsForHost`).
+    fn conflictHostWanted(self: *const Coordinator) bool {
+        if (self.draining or self.service.anyWindowOpen()) return false;
+        const head = self.runtime.manager.nextConflict() orelse return false;
+        return policy.waitsForHost(self, head.job_id);
+    }
 
     const coordinator_tasks = @import("io_coordinator_tasks.zig");
     pub const submitTask = coordinator_tasks.submitTask;

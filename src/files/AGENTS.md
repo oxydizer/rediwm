@@ -96,6 +96,21 @@ The same socket serves the shell's Transfers panel (S6b):
   itself (`io_coordinator_policy.zig`); a rename asks a worker for a free
   name with a `unique_name` request addressed to `policy_window_id`. Such a
   conflict is never shown to a window and never cancelled for want of one.
+* The final record of a transfer a connection submitted carries `results`
+  (each source: done, skipped, failed or cancelled, and where it landed),
+  built by the coordinator when the job ends (`io_coordinator_results.zig`)
+  and kept by the Service (`io_job_results.Store`) until that connection
+  sends the record, once.
+* `rediwm-files --service` serves the endpoint with no window: it exits at
+  once if a process already serves (sending nothing), stays 10 s for a
+  first submitter, then while a connection that submitted is open or work
+  remains (`Endpoint.holdsSubmitters`). Submitters close when their jobs end.
+* An endpoint client's `ask` conflict is never cancelled for want of a
+  window: with none open, the process opens a window that shows only the
+  conflict dialog (`App.conflict_host`, `app_conflict_host.zig`,
+  `Service.conflictHostWanted`). It adopts the conflict like any window,
+  closes once nothing waits, and closing it answers Cancel. Draining still
+  cancels.
 * The endpoint thread reaches only the Service: never the Manager, a window
   or the display.
 

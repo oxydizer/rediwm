@@ -241,6 +241,9 @@ pub const Launch = struct {
     torrent_source: ?[]const u8 = null,
     /// A download to show as a folder (the shell panel's "Choose files…").
     torrent_id: ?[]const u8 = null,
+    /// Only the conflict dialog of an endpoint client's job
+    /// (`app_conflict_host.zig`).
+    conflict_host: bool = false,
 };
 
 /// What the poll array has room for: the display plus a block per window.
@@ -250,7 +253,13 @@ pub const max_windows = 16;
 /// look windows up here to move a tab between them.
 pub var open_windows: std.ArrayList(*Client) = .empty;
 
-pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]const u8, chooser: ?@import("chooser.zig").Options, torrent_source: ?[]const u8) !void {
+/// Time a windowless start (`--service`) waits for its first submitter.
+const service_grace_ms = 10_000;
+
+/// `service_only` (`rediwm-files --service`): serve the endpoint for
+/// another RediWM component's jobs without opening a window; nothing
+/// happens if a process already serves this display.
+pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]const u8, chooser: ?@import("chooser.zig").Options, torrent_source: ?[]const u8, service_only: bool) !void {
     platform.process.ignoreBrokenPipes();
     // This thread runs the event loop for every window (plan §1).
     @import("io_thread_guard.zig").markCurrent(.ui);
@@ -262,12 +271,13 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     var instance: ?struct { fd: c_int, paths: io_endpoint.Paths } = null;
     if (chooser == null) claim: {
         var paths = io_endpoint.Paths.fromEnviron(a, init.minimal.environ) catch break :claim;
-        switch (io_endpoint.claim(a, &paths, .{
+        const launch: ?@import("io_endpoint_wire.zig").OpenWindow = if (service_only) null else .{
             .path = target_dir,
             .select = selected_file,
             .activation_token = init.minimal.environ.getPosix("XDG_ACTIVATION_TOKEN"),
             .torrent = torrent_source,
-        })) {
+        };
+        switch (io_endpoint.claim(a, &paths, launch)) {
             .handed_over => {
                 paths.deinit(a);
                 return;
@@ -275,6 +285,11 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
             .standalone => paths.deinit(a),
             .instance => |fd| instance = .{ .fd = fd, .paths = paths },
         }
+    }
+    // A service with nothing to serve on has nothing to do.
+    if (service_only and instance == null) {
+        std.log.warn("rediwm-files: --service: no endpoint to serve on this display", .{});
+        return;
     }
     // Until the endpoint takes it over: the socket goes if we fail first.
     defer if (instance) |*held| {
@@ -399,12 +414,14 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     defer torrent_bridge.deinit();
     const downloads = chooser == null and @import("app_torrents.zig").enabled;
     if (downloads) if (runtime) |dir| torrent_bridge.connect(dir);
-    try windows.append(a, try Client.create(display, setup, .{
+    if (!service_only) try windows.append(a, try Client.create(display, setup, .{
         .dir = target_dir,
         .selected_file = selected_file,
         .chooser = chooser,
         .torrent_source = torrent_source,
     }, &service));
+    // A windowless start stays this long for its first submitter.
+    const grace_until: i64 = if (service_only) @import("app_draw.zig").nowMs() + service_grace_ms else 0;
 
     // A file chooser is one window and ends with its answer; it is printed
     // from the window before it goes.
@@ -443,12 +460,24 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         }
         if (windows.items.len == 0) {
             if (chooser != null) break;
+            // An endpoint client's job asks about a conflict: a window that
+            // shows only the dialog (`app_conflict_host.zig`).
+            if (service.conflictHostWanted()) {
+                if (Client.create(display, setup, .{ .dir = home_dir, .conflict_host = true }, &service)) |host| {
+                    windows.append(a, host) catch host.destroy();
+                    continue;
+                } else |err| std.log.warn("rediwm-files: cannot open the conflict dialog: {}", .{err});
+            }
             // No window, but work in hand: stay, headless, so a launch can
             // still open a window here and show it (architecture §13). A
             // download or a seeding torrent is work too, so the shell's
             // Transfers panel keeps seeing it with every window closed.
+            // A connection that submitted jobs is waiting for their final
+            // records: it closes when done (`Endpoint.holdsSubmitters`).
             const serving = if (endpoint) |e| e.serving() else false;
-            if (!serving or (service.isWorkIdle() and !torrent_bridge.active())) {
+            const submitters = if (endpoint) |e| e.holdsSubmitters() else false;
+            const in_grace = @import("app_draw.zig").nowMs() < grace_until;
+            if (!serving or (service.isWorkIdle() and !torrent_bridge.active() and !submitters and !in_grace)) {
                 // Stop serving first, then open what was accepted before that:
                 // those launchers were told yes and have exited.
                 if (endpoint) |e| e.stop();
@@ -516,6 +545,7 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
             if (downloads) torrent_bridge.fd() else -1,
             thumbs.service,
             &search_engine,
+            if (windows.items.len == 0) grace_until else 0,
         );
     }
 
@@ -552,6 +582,8 @@ fn pollWindows(
     torrent_fd: c_int,
     thumbs: ?*thumbs_mod.Service,
     search_engine: *search_engine_mod.Engine,
+    /// Wake by then (monotonic ms) even if nothing happens; 0 for none.
+    wake_at_ms: i64,
 ) !void {
     while (!display.prepareRead()) {
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
@@ -571,6 +603,11 @@ fn pollWindows(
         window.pollFill(fds[1 + i * Client.poll_slots ..][0..Client.poll_slots]);
         const wait = window.pollTimeout();
         if (wait >= 0) timeout = if (timeout < 0) wait else @min(timeout, wait);
+    }
+
+    if (wake_at_ms != 0) {
+        const left: c_int = @intCast(std.math.clamp(wake_at_ms - @import("app_draw.zig").nowMs(), 0, std.math.maxInt(c_int)));
+        timeout = if (timeout < 0) left else @min(timeout, left);
     }
 
     const service_slot = 1 + windows.items.len * Client.poll_slots;

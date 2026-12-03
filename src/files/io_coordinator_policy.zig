@@ -40,6 +40,15 @@ pub fn hidesConflict(self: *const Coordinator, job_id: io_service.JobId) bool {
     return policyOf(self, job_id) != .ask;
 }
 
+/// Whether the conflict of `job_id` waits for a person although no window
+/// may be open: an endpoint client's job that asks. The Files process then
+/// opens a window that shows only the conflict dialog (`main.zig`,
+/// `app_conflict_host.zig`), instead of cancelling it for want of one.
+pub fn waitsForHost(self: *const Coordinator, job_id: io_service.JobId) bool {
+    const entry = self.published.getPtr(job_id) orelse return false;
+    return entry.report_results and entry.conflict_policy == .ask;
+}
+
 /// Answers the head of the conflict queue while it belongs to a job with a
 /// policy. Returns whether another pass is wanted (the per-pass bound was
 /// reached).

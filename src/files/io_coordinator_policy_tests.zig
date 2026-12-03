@@ -185,6 +185,47 @@ test "a window never sees the conflict of a job its policy answers" {
     try runPolicy(.rename, true, .completed, "payload (1).txt|payload.txt", .done, "payload (1).txt");
 }
 
-test "an ask policy with no window open is cancelled, as before" {
-    try runPolicy(.ask, false, .cancelled, "payload.txt", .cancelled, null);
+test "an endpoint client's ask waits with no window open, wants a host window, and a window answers it" {
+    var f: Fixture = .{};
+    try f.init();
+    defer f.deinit();
+
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var coordinator: io_coordinator.Coordinator = undefined;
+    try coordinator.init(f.allocator, std.testing.io, &service);
+    var handle = try service.registerExternal();
+    defer {
+        coordinator.deinit();
+        handle.close();
+    }
+
+    const job_id = try submitExternal(f.allocator, handle, .ask, f.destination_dir, f.source, "ask-1");
+    // Held, not cancelled for want of a window: the process is asked for one.
+    var conflict: u64 = 0;
+    var out: [16]io_service.JobRecord = undefined;
+    for (0..2000) |_| {
+        const result = handle.fetchChanges(&out);
+        for (out[0..result.count]) |record| if (record.id == job_id) {
+            try std.testing.expect(!record.state.isTerminal());
+            if (record.pending_conflict != 0) conflict = record.pending_conflict;
+        };
+        if (conflict != 0 and service.conflictHostWanted()) break;
+        if (support.waitReadable(service.externalWakeFd(), 10)) _ = service.drainExternalWake();
+    } else return error.Timeout;
+    // Still held a while later.
+    _ = @import("c.zig").api.usleep(100 * 1000);
+    try std.testing.expect(service.conflictHostWanted());
+
+    // The host window opens and answers like any window.
+    var window = try service.registerWindow();
+    defer window.close();
+    try support.resolveConflict(f.allocator, window, conflict, .skip);
+    const final = try waitFinal(&service, handle, job_id, false);
+    try std.testing.expectEqual(io_service.JobState.completed, final.state);
+    try std.testing.expect(!service.conflictHostWanted());
+    const kept = try support.readFile(f.allocator, f.destination);
+    defer f.allocator.free(kept);
+    try std.testing.expectEqualStrings("existing contents", kept);
 }

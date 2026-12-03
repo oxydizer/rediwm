@@ -128,6 +128,9 @@ pub fn cancelUnanswerableConflicts(self: *Coordinator) void {
         if (last == conflict.id) break; // could not be cancelled; retry next pass
         // Its policy answers it (a free name is on its way): not unanswerable.
         if (policy.hidesConflict(self, conflict.job_id)) break;
+        // A window that shows only the dialog is on its way, unless the
+        // process is ending.
+        if (!self.draining and policy.waitsForHost(self, conflict.job_id)) break;
         last = conflict.id;
         manager.cancelConflict(conflict.id) catch |err| {
             std.log.err("Files could not cancel unanswered conflict {d}: {s}", .{ conflict.id, @errorName(err) });

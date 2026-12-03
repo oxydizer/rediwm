@@ -113,6 +113,10 @@ pub const App = struct {
     chooser: ?chooser_mod.Options = null,
     filename: Editor = .{},
     chooser_done: bool = false,
+    /// A window that shows only the conflict dialog (`app_conflict_host.zig`).
+    conflict_host: bool = false,
+    /// When it last had nothing to ask; 0 while it has.
+    host_idle_since_ms: i64 = 0,
     chooser_accepted: bool = false,
     chooser_paths: std.ArrayList([]const u8) = .empty,
     chooser_choices: std.ArrayList([]const u8) = .empty,
@@ -574,6 +578,7 @@ pub const App = struct {
     }
 
     pub fn updateTitle(self: *App) void {
+        if (self.conflict_host) return @import("app_conflict_host.zig").title(self);
         if (self.chooser) |opts| {
             const title = if (opts.title.len > 0) opts.title else switch (opts.mode) {
                 .open => tr("Open File"),

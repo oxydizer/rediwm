@@ -238,6 +238,10 @@ pub const Service = struct {
     /// them (`io_job_results.zig`). Guarded by the mutex.
     results: io_job_results.Store = .{},
     stopping: std.atomic.Value(bool) = .init(false),
+    /// An endpoint client's conflict waits for a person and no window is
+    /// open: the UI thread opens one that shows only the dialog. Written by
+    /// the coordinator, read by the UI thread.
+    conflict_host_wanted: std.atomic.Value(bool) = .init(false),
 
     /// Initialize in place: an initialized pthread mutex must not be copied.
     pub fn init(self: *Service) !void {
@@ -488,6 +492,17 @@ pub const Service = struct {
         // copy and closes at once must not leave a process that looks idle.
         self.work_idle.store(false, .release);
         signalWake(self.command_wake_fd);
+    }
+
+    /// Coordinator thread. Wakes the UI thread when it becomes true.
+    pub fn setConflictHostWanted(self: *Service, wanted: bool) void {
+        if (self.conflict_host_wanted.swap(wanted, .acq_rel) != wanted and wanted)
+            Service.signalWake(self.update_wake_fd);
+    }
+
+    /// UI thread: whether to open a window for an unanswered conflict.
+    pub fn conflictHostWanted(self: *const Service) bool {
+        return self.conflict_host_wanted.load(.acquire);
     }
 
     /// Caller holds the lock. Ids are never reused.

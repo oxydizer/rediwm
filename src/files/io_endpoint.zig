@@ -122,7 +122,9 @@ pub const Claim = union(enum) {
 
 /// Hands `open` to the running process of this display, or becomes it.
 /// Blocking, bounded by `handover_timeout_ms`: it runs before any window.
-pub fn claim(allocator: Allocator, paths: *const Paths, open: wire.OpenWindow) Claim {
+/// A null `open` (`rediwm-files --service`) wants only a process serving:
+/// one that answers is enough, and nothing is sent to it.
+pub fn claim(allocator: Allocator, paths: *const Paths, open: ?wire.OpenWindow) Claim {
     const lock = c.open(paths.lock, c.O_CREAT | c.O_RDWR | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
     if (lock < 0) return .standalone;
     defer _ = c.close(lock);
@@ -134,7 +136,8 @@ pub fn claim(allocator: Allocator, paths: *const Paths, open: wire.OpenWindow) C
     var address = paths.sockaddr();
     if (std.c.connect(fd, @ptrCast(&address), @sizeOf(c.struct_sockaddr_un)) == 0) {
         defer _ = c.close(fd);
-        return if (handOver(allocator, fd, open)) .handed_over else .standalone;
+        const launch = open orelse return .handed_over;
+        return if (handOver(allocator, fd, launch)) .handed_over else .standalone;
     }
     const err = std.posix.errno(@as(c_int, -1));
     if (err != .NOENT and err != .CONNREFUSED) {
@@ -215,6 +218,9 @@ const Connection = struct {
     subscriber: ?subscribers.Subscriber = null,
     /// Whether its peer may change files (`SubmitJob`): looked up once.
     trust: enum { unknown, local, refused } = .unknown,
+    /// It has submitted a job: counted in `Endpoint.submitters` until it
+    /// closes.
+    submitted: bool = false,
 
     fn active(self: *const Connection) bool {
         return self.fd >= 0;
@@ -235,6 +241,11 @@ pub const Endpoint = struct {
     socket_path: ?[:0]u8 = null,
     stop_fd: std.posix.fd_t = -1,
     open_wake_fd: std.posix.fd_t = -1,
+    /// Open connections that have submitted jobs. A windowless process
+    /// stays while any is open, so a submitter gets its jobs' final records
+    /// (and results) before the process ends; it closes when done.
+    /// Written by the endpoint thread, read by the UI thread.
+    submitters: std.atomic.Value(u32) = .init(0),
     thread: ?std.Thread = null,
     connections: [max_connections]Connection = @splat(.{}),
 
@@ -293,6 +304,11 @@ pub const Endpoint = struct {
         if (self.open_wake_fd >= 0) _ = sys.close(self.open_wake_fd);
         self.stop_fd = -1;
         self.open_wake_fd = -1;
+    }
+
+    /// Whether a connection that submitted jobs is still open. UI thread.
+    pub fn holdsSubmitters(self: *const Endpoint) bool {
+        return self.submitters.load(.acquire) != 0;
     }
 
     pub fn serving(self: *const Endpoint) bool {
@@ -515,6 +531,10 @@ pub const Endpoint = struct {
             error.QueueFull, error.ServiceStopping, error.ConsumerClosed => self.reply(conn, id, .SERVICE_BUSY, "Try again"),
             error.NotASubmit => self.reply(conn, id, .INTERNAL_ERROR, "Not a submit"),
         };
+        if (!conn.submitted) {
+            conn.submitted = true;
+            _ = self.submitters.fetchAdd(1, .acq_rel);
+        }
         const line = wire.formatSubmitted(self.allocator, id, job_id) catch return self.closeConnection(conn);
         defer self.allocator.free(line);
         self.queue(conn, line);
@@ -565,6 +585,11 @@ pub const Endpoint = struct {
     fn closeConnection(self: *Endpoint, conn: *Connection) void {
         if (conn.subscriber) |*subscriber| subscriber.deinit(self.allocator);
         if (conn.consumer) |*consumer| consumer.close();
+        if (conn.submitted) {
+            _ = self.submitters.fetchSub(1, .acq_rel);
+            // A windowless process may be waiting on its last submitter.
+            signal(self.open_wake_fd);
+        }
         conn.lines.deinit(self.allocator);
         conn.output.deinit(self.allocator);
         _ = sys.close(conn.fd);
