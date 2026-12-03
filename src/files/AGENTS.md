@@ -144,6 +144,10 @@ scrolled back), the caret's old and new boxes (so a glide repaints two
 cells) and selection changes. Anything else it draws differently must set
 `App.damage`. Files still repaints on `ft_changed`. Partial repaints are
 checked against a forced full repaint by screenshot, at 1, 1.6 and 2.
+While a command runs, RediTerm's caret becomes a fill sweep
+(`rediterm/busy.zig`: foreground job, echoing line mode, normal screen, and a
+cursor at a line start or fresh output). It wakes at 15 fps only while
+sweeping; call `busy.input` from any new path that sends input.
 RediTerm opts in to DEC mode 2026. The app kit retains the last surface
 buffer while the active tab holds a batch. PTY parsing and replies continue.
 The first unpresented batch starts a 200 ms deadline, even when later batches

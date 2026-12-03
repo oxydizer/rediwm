@@ -10303,3 +10303,8 @@ msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr ""
 
+
+
+#: src/rediterm/menus.zig
+msgid "Animate busy cursor"
+msgstr ""

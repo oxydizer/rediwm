@@ -8060,3 +8060,7 @@ msgstr "Calculer la taille des dossiers visibles sur les disques locaux. Il est 
 #, fuzzy
 msgid "files measure directory disk usage"
 msgstr "fichiers mesurer dossier espace disque"
+
+#: src/rediterm/menus.zig
+msgid "Animate busy cursor"
+msgstr "Animer le curseur pendant l’exécution"

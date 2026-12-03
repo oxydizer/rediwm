@@ -10,6 +10,7 @@ const directory = @import("directory.zig");
 const command_notice = @import("command_notice.zig");
 const App = @import("app.zig").App;
 const CloseTarget = @import("close_prompt.zig").Target;
+const busy = @import("busy.zig");
 const tc = model.c;
 const gpa = @import("memory").gpa;
 const nowMs = ui.key_repeat.nowMs;
@@ -352,6 +353,7 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
             tc.ft_io(session, pty & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0, pty & c.POLLOUT != 0, fds[index + 1].revents != 0, fds[index + 2].revents != 0);
         }
         if (tc.ft_take_bell(session)) self.bell_pending = true;
+        if (i == self.selected) if (tab.poll_index) |index| if (fds[index].revents & c.POLLIN != 0) busy.output(self, now);
         const report = tc.ft_progress(session);
         const progress: ui.widgets.progress_ring.Progress = if (tc.ft_exited(session))
             .{}
@@ -379,6 +381,7 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
     }
     @import("input.zig").stepSelection(self, now);
     self.stepScrollbar(now);
+    busy.step(self, now);
     var i = self.tabs.items.len;
     while (i > 0) {
         i -= 1;
@@ -392,6 +395,7 @@ pub fn timeoutMs(self: *App, now: i64) ?i64 {
         const deadline = tc.ft_sync_deadline(session);
         if (deadline != 0) next = @min(next orelse deadline, deadline);
     };
+    if (self.busy.deadline) |at| next = @min(next orelse at, at);
     if (self.scrollbar_appearance.deadline) |at| next = @min(next orelse at, at);
     if (self.scrollbar_appearance.active) next = @min(next orelse now + 16, now + 16);
     for (self.tabs.items) |tab| if (tab.hangup_at) |at| {

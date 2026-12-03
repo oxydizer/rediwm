@@ -8057,3 +8057,7 @@ msgstr "Calcula el tamaño de las carpetas visibles en unidades locales. Siempre
 #, fuzzy
 msgid "files measure directory disk usage"
 msgstr "archivos medir directorio espacio en disco"
+
+#: src/rediterm/menus.zig
+msgid "Animate busy cursor"
+msgstr "Animar el cursor al estar ocupado"

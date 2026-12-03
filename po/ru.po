@@ -8073,3 +8073,7 @@ msgstr "Вычислять размер видимых папок на лока�
 #, fuzzy
 msgid "files measure directory disk usage"
 msgstr "файлы вычислить каталог место на диске"
+
+#: src/rediterm/menus.zig
+msgid "Animate busy cursor"
+msgstr "Анимировать курсор при выполнении"

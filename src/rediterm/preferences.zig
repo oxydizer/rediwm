@@ -35,25 +35,25 @@ fn write(io: std.Io, file: []const u8, data: []const u8) !void {
     try atomic.replace(io);
 }
 
-/// Shared by all windows on this connection.
-pub const Paste = struct {
+/// An on/off preference shared by all windows on this connection.
+pub const Toggle = struct {
     file: ?[]const u8,
-    ctrl_v: bool = false,
+    on: bool,
 
-    pub fn load(io: std.Io, file: ?[]const u8) Paste {
-        var result: Paste = .{ .file = file };
+    pub fn load(io: std.Io, file: ?[]const u8, default: bool) Toggle {
+        var result: Toggle = .{ .file = file, .on = default };
         if (file) |name| {
             var bytes: [16]u8 = undefined;
             const data = std.Io.Dir.cwd().readFile(io, name, &bytes) catch return result;
-            result.ctrl_v = std.mem.eql(u8, std.mem.trim(u8, data, " \t\r\n"), "true");
+            result.on = std.mem.eql(u8, std.mem.trim(u8, data, " \t\r\n"), "true");
         }
         return result;
     }
 
-    pub fn toggle(self: *Paste, io: std.Io) void {
-        self.ctrl_v = !self.ctrl_v;
-        if (self.file) |file| write(io, file, if (self.ctrl_v) "true\n" else "false\n") catch |err| {
-            std.log.warn("could not save terminal paste preference: {s}", .{@errorName(err)});
+    pub fn toggle(self: *Toggle, io: std.Io) void {
+        self.on = !self.on;
+        if (self.file) |file| write(io, file, if (self.on) "true\n" else "false\n") catch |err| {
+            std.log.warn("could not save terminal preference: {s}", .{@errorName(err)});
         };
     }
 };

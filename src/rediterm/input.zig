@@ -82,7 +82,7 @@ pub fn shortcutOf(self: *const App, sym: u32) ?Shortcut {
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_f or sym == c.XKB_KEY_F)) return .find;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_o or sym == c.XKB_KEY_O)) return .hints;
     if (self.ctrl and self.shift and (sym == c.XKB_KEY_c or sym == c.XKB_KEY_C)) return .copy;
-    if (self.ctrl and (self.shift or (self.paste_preference.ctrl_v and !self.alt)) and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) return .paste;
+    if (self.ctrl and (self.shift or (self.paste_preference.on and !self.alt)) and (sym == c.XKB_KEY_v or sym == c.XKB_KEY_V)) return .paste;
     if (self.shift and !self.ctrl and sym == c.XKB_KEY_Insert) return .paste;
     // Ctrl+Shift+Page Up/Down move tabs, or reach the program of a single tab.
     if (self.shift and !self.ctrl and sym == c.XKB_KEY_Page_Up) return .page_up;
@@ -177,6 +177,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
         if (tab.selection != null) self.dirty = true;
         tab.selection = null;
         self.selection_drag.cancel();
+        @import("busy.zig").input(self);
         @import("kitty_keys.zig").send(self, tab.id, session, sym, text, modifiers(self));
     }
 }

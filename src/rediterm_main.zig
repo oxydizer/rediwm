@@ -116,7 +116,10 @@ pub fn main(init: std.process.Init) !void {
     defer if (font_path) |file| gpa.free(file);
     const paste_path = preferences.path(gpa, init.minimal.environ, "terminal-ctrl-v-paste") catch null;
     defer if (paste_path) |file| gpa.free(file);
-    var paste_preference = preferences.Paste.load(init.io, paste_path);
+    var paste_preference = preferences.Toggle.load(init.io, paste_path, false);
+    const busy_path = preferences.path(gpa, init.minimal.environ, "terminal-busy-caret") catch null;
+    defer if (busy_path) |file| gpa.free(file);
+    var busy_preference = preferences.Toggle.load(init.io, busy_path, true);
     var app: App = .{
         .directory = directory,
         .io = init.io,
@@ -127,6 +130,7 @@ pub fn main(init: std.process.Init) !void {
         .osc52_copy = options.osc52_copy,
         .font_path = font_path,
         .paste_preference = &paste_preference,
+        .busy_preference = &busy_preference,
         .font_delta = if (font_path) |file| preferences.loadFont(init.io, file) else 0,
     };
     defer app.deinit();
