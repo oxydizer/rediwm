@@ -459,6 +459,50 @@ pub const Scheduler = struct {
         return null;
     }
 
+    /// Remove queued directories in one stable pass per lane. Retain
+    /// dispatched deduplication keys until revision-aware retirement exists.
+    /// This primitive alone does not invalidate in-flight work.
+    pub fn pruneQueuedSubtree(self: *Scheduler, lease: sessions.SessionLease, root: []const u8) !usize {
+        if (lease.isCancelled()) return error.CancelledSession;
+        const index = self.find(lease.id) orelse return error.UnknownSession;
+        const session = &self.sessions.items[index];
+        if (session.generation != lease.generation) return error.StaleGeneration;
+        var removed: usize = 0;
+        for (&session.queues) |*queue| {
+            const live = queue.items.items[queue.head..];
+            var kept: usize = 0;
+            for (live) |path| {
+                if (subtreeContains(root, path)) {
+                    const entry = session.seen.fetchRemove(path) orelse unreachable;
+                    const bytes = path.len + 1;
+                    self.allocator.free(entry.key);
+                    self.allocator.free(path);
+                    session.seen_path_bytes -= bytes;
+                    session.queued_path_bytes -= bytes;
+                    self.seen_path_bytes -= bytes;
+                    self.queued_path_bytes -= bytes;
+                    self.seen_directories -= 1;
+                    self.queued -= 1;
+                    removed += 1;
+                } else {
+                    queue.items.items[kept] = path;
+                    kept += 1;
+                }
+            }
+            queue.items.items.len = kept;
+            queue.head = 0;
+        }
+        return removed;
+    }
+
+    fn subtreeContains(root: []const u8, path: []const u8) bool {
+        if (root.len == 0 or root[0] != '/' or path.len == 0 or path[0] != '/') return false;
+        const trimmed = std.mem.trimEnd(u8, root, "/");
+        if (trimmed.len == 0) return true;
+        return std.mem.eql(u8, trimmed, path) or
+            (path.len > trimmed.len and std.mem.startsWith(u8, path, trimmed) and path[trimmed.len] == '/');
+    }
+
     pub fn queuedCount(self: *const Scheduler) usize {
         return self.queued;
     }
@@ -1218,4 +1262,34 @@ test "scheduler bounds retained path bytes and reclaims them on dispatch and can
     try std.testing.expectEqual(@as(usize, 0), scheduler.seen_path_bytes);
     try std.testing.expectEqual(@as(usize, 0), scheduler.queued_path_bytes);
     try std.testing.expectEqual(@as(usize, 0), scheduler.seen_directories);
+}
+
+test "bulk queued subtree pruning preserves dispatched history and sibling order" {
+    const allocator = std.testing.allocator;
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+    var scheduler = Scheduler.init(allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+    _ = try scheduler.enqueueRoot(lease, "/a");
+    var dispatched = scheduler.takeNext().?;
+    defer dispatched.deinit(allocator);
+    for ([_][]const u8{ "/a/x", "/ab", "/a/y", "/z" }) |path| {
+        _ = try scheduler.enqueueRoot(lease, path);
+    }
+    try std.testing.expectEqual(@as(usize, 2), try scheduler.pruneQueuedSubtree(lease, "/a/"));
+    try std.testing.expectEqual(@as(usize, 2), scheduler.queuedCount());
+    try std.testing.expectEqual(@as(usize, 3), scheduler.seen_directories);
+    try std.testing.expectEqual(@as(usize, 10), scheduler.seen_path_bytes);
+    try std.testing.expectEqual(@as(usize, 7), scheduler.queued_path_bytes);
+    try std.testing.expectEqual(EnqueueResult.already_dispatched, try scheduler.enqueueRoot(lease, "/a"));
+    var first = scheduler.takeNext().?;
+    defer first.deinit(allocator);
+    var second = scheduler.takeNext().?;
+    defer second.deinit(allocator);
+    try std.testing.expectEqualStrings("/ab", first.path);
+    try std.testing.expectEqualStrings("/z", second.path);
 }
