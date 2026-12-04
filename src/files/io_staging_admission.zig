@@ -21,6 +21,9 @@ pub const Registry = struct {
     allocator: std.mem.Allocator,
     entries: std.AutoHashMapUnmanaged(ResourceId, Entry) = .{},
     reservations: std.ArrayList(Reservation) = .empty,
+    // Explicit bounds for the prototype; never evict an identity to make room.
+    identity_limit: usize = 4096,
+    reservation_limit: usize = 16384,
 
     pub fn init(allocator: std.mem.Allocator) Registry {
         return .{ .allocator = allocator };
@@ -42,6 +45,7 @@ pub const Registry = struct {
         while (it.next()) |entry| {
             if (std.mem.eql(u8, entry.root, root)) return error.DuplicateRoot;
         }
+        if (self.entries.count() >= self.identity_limit) return error.IdentityCapacity;
         const owned = try self.allocator.dupe(u8, root);
         errdefer self.allocator.free(owned);
         try self.entries.put(self.allocator, id, .{ .root = owned });
@@ -62,7 +66,13 @@ pub const Registry = struct {
             if ((self.state(id) orelse return error.UnknownIdentity) != .open)
                 return error.StagingUnavailable;
         }
-        try self.reservations.ensureUnusedCapacity(self.allocator, ids.len);
+        var unique: usize = 0;
+        for (ids, 0..) |id, index| {
+            if (std.mem.indexOfScalar(ResourceId, ids[0..index], id) == null) unique += 1;
+        }
+        if (unique > self.reservation_limit -| self.reservations.items.len)
+            return error.ReservationCapacity;
+        try self.reservations.ensureUnusedCapacity(self.allocator, unique);
         for (ids, 0..) |id, index| {
             if (std.mem.indexOfScalar(ResourceId, ids[0..index], id) != null) continue;
             self.reservations.appendAssumeCapacity(.{ .resource = id, .job = job });
@@ -164,4 +174,60 @@ test "cleanup cannot skip disposal or sealing" {
     try registry.retire(1);
     try registry.retire(1);
     try std.testing.expectEqual(State.retired, registry.state(1).?);
+}
+
+test "capacity exhaustion never evicts retired identities or partially reserves" {
+    var registry = Registry.init(std.testing.allocator);
+    defer registry.deinit();
+    registry.identity_limit = 2;
+    registry.reservation_limit = 1;
+    try registry.publish(1, "/tmp/a");
+    try registry.publish(2, "/tmp/b");
+    try std.testing.expectError(error.ReservationCapacity, registry.reserve(10, &.{ 1, 2 }));
+    try std.testing.expect(!registry.hasReservations(1));
+    try std.testing.expect(!registry.hasReservations(2));
+    try registry.reserve(10, &.{ 1, 1 });
+    try std.testing.expectError(error.ReservationCapacity, registry.reserve(11, &.{2}));
+    registry.releaseJob(10);
+    try registry.requestDisposal(1);
+    try std.testing.expect(try registry.trySeal(1));
+    try registry.retire(1);
+    try std.testing.expectError(error.IdentityCapacity, registry.publish(3, "/tmp/c"));
+    try std.testing.expectError(error.StagingUnavailable, registry.reserve(11, &.{1}));
+    try registry.reserve(11, &.{2});
+    registry.releaseJob(11);
+}
+
+fn allocationFailureScenario(allocator: std.mem.Allocator) !void {
+    var registry = Registry.init(allocator);
+    defer registry.deinit();
+    try registry.publish(1, "/tmp/a");
+    try registry.publish(2, "/tmp/b");
+    registry.reserve(10, &.{ 1, 2 }) catch |err| {
+        try std.testing.expect(!registry.hasReservations(1));
+        try std.testing.expect(!registry.hasReservations(2));
+        return err;
+    };
+    registry.releaseJob(10);
+    try std.testing.expect(!registry.hasReservations(1));
+    try std.testing.expect(!registry.hasReservations(2));
+}
+
+test "publication and multi-resource reservation survive every allocation failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationFailureScenario, .{});
+}
+
+test "release disposal sealing and retirement require no allocation" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var registry = Registry.init(failing.allocator());
+    defer registry.deinit();
+    try registry.publish(1, "/tmp/a");
+    try registry.reserve(10, &.{1});
+    failing.fail_index = failing.alloc_index;
+    failing.resize_fail_index = failing.resize_index;
+    try registry.requestDisposal(1);
+    try std.testing.expect(!try registry.trySeal(1));
+    registry.releaseJob(10);
+    try std.testing.expect(try registry.trySeal(1));
+    try registry.retire(1);
 }
