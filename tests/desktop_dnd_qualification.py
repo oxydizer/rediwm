@@ -36,7 +36,7 @@ def point(prompt):
     return tuple(map(int, values))
 
 
-def run(case):
+def run(case, fixture="file"):
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         raise RuntimeError("run using dbus-run-session")
     root = Path(tempfile.mkdtemp(prefix="rediwm-dnd-"))
@@ -71,6 +71,18 @@ def run(case):
     source = source_dir / "integrity-fixture.txt"
     target = dest_dir / source.name
     source.write_bytes(b"RediWM disposable DnD fixture\x00\xff\n")
+    if fixture != "file":
+        source.unlink()
+        if fixture == "directory":
+            source.mkdir()
+            (source / "payload").write_bytes(b"nested fixture")
+            (source / "dangling").symlink_to("missing")
+        else:
+            referent = root / "referent"
+            if fixture == "symlink":
+                referent.write_bytes(b"untouched referent")
+            source.symlink_to(referent)
+    referent_before = manifest(root / "referent")
     before = manifest(source)
     move = case.endswith("-move")
     compositor = files = None
@@ -158,7 +170,9 @@ def run(case):
                         ipc.screenshot(path=str(root / "after.png"))
                         print("Source:", manifest(source), "Destination:", manifest(target))
                     verify_transfer(before, source, target, move=move)
-                    print("PASS", case)
+                    if manifest(root / "referent") != referent_before:
+                        raise AssertionError("symlink referent changed")
+                    print("PASS", case, fixture)
     except Exception:
         log_path = dirs["runtime"] / "compositor.log"
         if log_path.exists():
@@ -175,4 +189,6 @@ def run(case):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=("files-move", "files-copy", "desktop-move", "desktop-copy"))
-    run(parser.parse_args().case)
+    parser.add_argument("--fixture", choices=("file", "directory", "symlink", "dangling"), default="file")
+    args = parser.parse_args()
+    run(args.case, args.fixture)
