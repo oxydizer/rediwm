@@ -76,7 +76,6 @@ pub const Desktop = struct {
     timer: ?*wl.EventSource = null,
     properties_executor: ?*@import("properties_executor.zig").Executor = null,
     properties_wake: ?*wl.EventSource = null,
-    properties_dialog: @import("app_properties.zig").Dialog = .{},
     /// Something happened since the last tick: a worker result, a deadline,
     /// input, or a layout change. Otherwise only animation needs frames.
     pending: bool = true,
@@ -181,7 +180,7 @@ pub const Desktop = struct {
                     executor.paused = true;
                     _ = c.pthread_mutex_unlock(&executor.mutex);
                 }
-                try self.properties_dialog.open(executor, &.{"/"}, null);
+                try self.app.properties_dialog.open(executor, &.{"/"}, null);
             }
         }
         self.syncLayout();
@@ -660,7 +659,7 @@ pub const Desktop = struct {
         const had_executor = self.properties_executor != null;
         if (self.properties_wake) |source| source.remove();
         self.properties_wake = null;
-        self.properties_dialog.close();
+        self.app.properties_dialog.close();
         if (self.properties_executor) |executor| executor.retire();
         self.properties_executor = null;
         if (had_executor and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
@@ -673,14 +672,18 @@ pub const Desktop = struct {
         const executor = self.properties_executor orelse return 0;
         while (executor.take()) |completion| {
             defer completion.deinit();
-            const outcome = self.properties_dialog.accept(completion);
+            const outcome = self.app.properties_dialog.accept(completion);
             if (outcome == .ready and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
                 log.info("properties lifecycle: metadata ready", .{});
             }
             switch (outcome) {
                 .stale => {},
                 .ready => self.app.invalidate(),
-                .failed => self.app.notify("{s}", .{@import("i18n").tr("Could not read file properties")}),
+                .failed => {
+                    self.app.properties_dialog.close();
+                    if (self.app.edit == .properties) self.app.edit = .none;
+                    self.app.notify("{s}", .{@import("i18n").tr("Could not read file properties")});
+                },
             }
         }
         self.schedule();
@@ -717,6 +720,11 @@ pub const Desktop = struct {
     }
 
     const vtable: host_mod.Host.VTable = .{
+        .propertiesExecutor = struct {
+            fn f(ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
+                return from(ctx).ensurePropertiesExecutor();
+            }
+        }.f,
         .keyboard = struct {
             fn f(ctx: ?*anyopaque, wanted: bool) void {
                 from(ctx).setKeyboardFocus(wanted);
