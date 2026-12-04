@@ -65,19 +65,20 @@ pub const Registry = struct {
     pub fn observe(self: *Registry, name: []const u8, owner: []const u8) !?u64 {
         if (!std.mem.startsWith(u8, name, prefix) or name.len == prefix.len or
             std.mem.eql(u8, name, prefix ++ "playerctld")) return null;
-        if (owner.len != 0 and owner[0] != ':') return error.InvalidName;
+        if (name.len > 255 or owner.len > 255 or (owner.len != 0 and (owner.len < 2 or owner[0] != ':'))) return error.InvalidName;
+        const stored_name = try Name.init(name);
+        const stored_owner = if (owner.len != 0) try Name.init(owner) else null;
+        if (owner.len != 0 and self.serial == std.math.maxInt(u64)) return error.Overflow;
         if (self.index(name)) |i| {
             if (std.mem.eql(u8, self.entries[i].owner.slice(), owner)) return self.entries[i].state.token;
             self.remove(i);
         }
         if (owner.len == 0) return null;
         if (self.count == max_players) return error.RegistryFull;
-        const stored_name = try Name.init(name);
-        const stored_owner = try Name.init(owner);
         self.serial = try std.math.add(u64, self.serial, 1);
         self.entries[self.count] = .{
             .name = stored_name,
-            .owner = stored_owner,
+            .owner = stored_owner.?,
             .state = .{ .token = self.serial },
         };
         self.count += 1;
@@ -143,4 +144,16 @@ test "revision rejects stale replies and repeated playing does not steal activit
     _ = try registry.observe(prefix ++ "b", "");
     try std.testing.expectEqual(a, registry.target(.stop).?.state.token);
     try std.testing.expect((try registry.observe(prefix ++ "playerctld", ":1.4")) == null);
+}
+
+test "invalid replacement preserves current owner and selection" {
+    var registry: Registry = .{};
+    const name = prefix ++ "test";
+    const token = (try registry.observe(name, ":1.2")).?;
+    registry.selected = token;
+    const oversized = ":" ++ ("x" ** 255);
+    try std.testing.expectError(error.InvalidName, registry.observe(name, oversized));
+    try std.testing.expectEqual(token, registry.selected.?);
+    try std.testing.expectEqualStrings(":1.2", registry.find(token).?.destination());
+    try std.testing.expectEqual(@as(usize, 1), registry.count);
 }
