@@ -329,7 +329,7 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
     try std.testing.expect(runtime.resource_ledger.isDisposalPending(handle));
     try std.testing.expectEqual(io_resource_ledger.Owner.window, runtime.resource_ledger.ownerOf(handle).?);
     var stat: c.struct_stat = undefined;
-    try std.testing.expectEqual(@as(c_int, 0), c.lstat(root, &stat));
+    try std.testing.expectEqual(@as(c_int, 0), c.lstat(raw, &stat));
 
     coordinator.releaseJobStagingHolds(100);
     coordinator.pumpPendingWindowDisposals();
