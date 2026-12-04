@@ -8,6 +8,7 @@ const reveal = @import("../taskbar/reveal.zig");
 const taskbar_items = @import("config").taskbar_items;
 const start_button = @import("../taskbar/start_button.zig");
 const protocol = @import("../ipc/protocol.zig");
+const appendLive = @import("../ipc/animations.zig").appendLive;
 const Anim = Taskbar.Anim;
 const paint_start = Taskbar.paint_start;
 const paint_chips = Taskbar.paint_chips;
@@ -185,24 +186,6 @@ pub fn appendAnimations(
         const press_site = try std.fmt.allocPrint(allocator, "taskbar.tray.{s}.press", .{@tagName(t.kind)});
         try appendLive(allocator, list, press_site, t.press, now_ms);
     }
-}
-
-pub fn appendLive(
-    allocator: std.mem.Allocator,
-    list: *std.ArrayList(protocol.AnimationData),
-    site: []const u8,
-    a: Anim,
-    now_ms: i64,
-) !void {
-    if (!a.active()) return;
-    try list.append(allocator, .{
-        .site = site,
-        .value = a.value(now_ms),
-        .velocity = a.velocity(now_ms),
-        .target = a.to,
-        .settled = a.settled(now_ms),
-        .curve = a.curveName(),
-    });
 }
 
 pub fn trayPositions(bar: *Taskbar) [tray_count]f32 {

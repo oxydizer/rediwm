@@ -95,7 +95,7 @@ fn windowItem(menu: *StartMenu, a: std.mem.Allocator, id: u64) view.Item {
     const spaces = &menu.server.world.workspaces;
     var buf: [24]u8 = undefined;
     // i18n: short for workspace, as in "WS 2".
-    const ws = if (spaces.active and top.workspace_id != 0) i18n.fmt(&buf, i18n.tr("WS {number}"), .{ .number = top.workspace_id }) catch "" else "";
+    const ws = if (spaces.active and top.workspace_id != 0) i18n.fmt(&buf, i18n.tr("WS {number}"), .{ .number = @import("../hybrid_zones.zig").owner(top.workspace_id) }) catch "" else "";
     return .{
         .index = 0,
         .name = a.dupe(u8, if (top.title().len > 0) top.title() else app) catch "",

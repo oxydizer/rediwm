@@ -36,7 +36,7 @@ pub const PanelRoot = struct {
         try @import("handlers_widgets.zig").walkWidgetTree(resolved.root, widgets, allocator, name, null, resolved.box.x, resolved.box.y, null);
         const top = resolved.toplevel orelse return;
         const panorama = @import("../world/panorama.zig");
-        if (panorama.membership(top) == .none) return;
+        if (panorama.membership(top) == .none and @import("../hybrid_zones.zig").forWindow(top) == null) return;
         for (widgets.items) |*widget| {
             const box = widget.global_box orelse continue;
             const shown = panorama.layoutBoxFor(top, .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height });

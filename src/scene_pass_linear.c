@@ -72,18 +72,18 @@ static bool probe_half(struct rediwm_scene_renderer *r) {
 
 bool scene_pass_linear_build(struct rediwm_scene_renderer *r) {
     bool ok = true;
-    if (!r->lin.id) ok = scene_pass_program_init(&r->lin, 512, scene_pass_shaped_vertex,
+    if (!r->lin.id) ok = scene_pass_program_init(&r->lin, PROGRAM_BIT_LIN, scene_pass_shaped_vertex,
         "#define LINEAR 1\nuniform sampler2D tex;\n", scene_pass_shaped_fragment) && ok;
-    if (r->shaped_external.id && !r->lin_external.id) ok = scene_pass_program_init(&r->lin_external, 1024,
+    if (r->shaped_external.id && !r->lin_external.id) ok = scene_pass_program_init(&r->lin_external, PROGRAM_BIT_LIN_EXTERNAL,
         scene_pass_shaped_vertex, "#extension GL_OES_EGL_image_external : require\n#define LINEAR 1\n"
         "uniform samplerExternalOES tex;\n", scene_pass_shaped_fragment) && ok;
-    if (r->shaped_poly.id && !r->lin_poly.id) ok = scene_pass_program_init(&r->lin_poly, 2048,
+    if (r->shaped_poly.id && !r->lin_poly.id) ok = scene_pass_program_init(&r->lin_poly, PROGRAM_BIT_LIN_POLY,
         scene_pass_shaped_vertex, "#define LINEAR 1\n#define POLY 1\nuniform sampler2D tex;\n",
         scene_pass_shaped_fragment) && ok;
     if (r->shaped_poly_external.id && !r->lin_poly_external.id) ok = scene_pass_program_init(&r->lin_poly_external,
-        4096, scene_pass_shaped_vertex, "#extension GL_OES_EGL_image_external : require\n#define LINEAR 1\n"
+        PROGRAM_BIT_LIN_POLY_EXTERNAL, scene_pass_shaped_vertex, "#extension GL_OES_EGL_image_external : require\n#define LINEAR 1\n"
         "#define POLY 1\nuniform samplerExternalOES tex;\n", scene_pass_shaped_fragment) && ok;
-    if (!r->encode.id && scene_pass_program_init(&r->encode, 8192, encode_vertex, "", encode_fragment)) {
+    if (!r->encode.id && scene_pass_program_init(&r->encode, PROGRAM_BIT_ENCODE, encode_vertex, "", encode_fragment)) {
         r->encode_white = glGetUniformLocation(r->encode.id, "white");
         r->encode_adjust = glGetUniformLocation(r->encode.id, "adjust");
     }

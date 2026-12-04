@@ -84,6 +84,15 @@ pub const Wallpaper = struct {
         w.buffer.unlock();
     }
 
+    pub fn fromDecoded(server: *Server, decoded: png.Image) ?Wallpaper {
+        const image = ImageBuffer.createFromDecoded(decoded) catch |err| {
+            log.warn("wallpaper upload: {}", .{err});
+            decoded.deinit(@import("../main.zig").gpa);
+            return null;
+        };
+        return fromImage(server, image);
+    }
+
     /// Uploads `image` and drops it (freeing its pixels).
     pub fn fromImage(server: *Server, image: *ImageBuffer) ?Wallpaper {
         defer image.base.drop();
@@ -96,14 +105,7 @@ pub const Wallpaper = struct {
 };
 
 pub fn applyDecodedWallpaper(server: *Server, decoded: png.Image) void {
-    const image = ImageBuffer.createFromDecoded(decoded) catch |err| {
-        log.warn("applyDecodedWallpaper: {}", .{err});
-        decoded.deinit(@import("../main.zig").gpa);
-        startup.markWallpaperFailed();
-        return;
-    };
-    // The upload copies the pixels; dropping the image frees them.
-    const shown = Wallpaper.fromImage(server, image) orelse {
+    const shown = Wallpaper.fromDecoded(server, decoded) orelse {
         startup.markWallpaperFailed();
         return;
     };
@@ -177,7 +179,7 @@ pub fn loadWallpaper(server: *Server, delay_ns: u64) void {
             count = 2;
         }
     }
-    const loader = wallpaper_load.Loader.start(gpa, server.io, candidates[0..count], delay_ns, server.login_appearance_dir) catch |err| {
+    const loader = wallpaper_load.Loader.start(gpa, server.io, candidates[0..count], .{ .delay_ns = delay_ns, .login_appearance_dir = server.login_appearance_dir }) catch |err| {
         server.wallpaper_failed = true;
         log.warn("wallpaper decode worker failed: {}", .{err});
         server.forgetWallpaperSource();

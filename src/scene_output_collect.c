@@ -74,6 +74,7 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
         pixman_region32_t *covered = card ? NULL : pane ? &co->panes[item->pane - 1] : &co->covered;
         if ((item->home_output && co->out->serial != item->home_output) ||
                 !wlr_box_intersection(&part, &box, viewport)) continue;
+        if (item->viewport.width && !wlr_box_intersection(&part, &part, &item->viewport)) continue;
         overlaps |= 1ull << i;
         pixman_region32_t shown;
         pixman_region32_init_rect(&shown, part.x, part.y, part.width, part.height);
@@ -153,6 +154,8 @@ static bool collect_item(const struct rediwm_item *item, struct rediwm_node *tra
         }
     }
     if (full) pixman_region32_union_rect(&e->opaque, &e->opaque, s.x, s.y, s.width, s.height);
+    if (item->viewport.width) pixman_region32_intersect_rect(&e->opaque, &e->opaque,
+        item->viewport.x, item->viewport.y, item->viewport.width, item->viewport.height);
     if (item->clip) {
         // The corners are transparent and the ring is drawn by the shape: only
         // the interior may hide what is below or skip blending.

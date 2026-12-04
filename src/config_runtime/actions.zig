@@ -25,6 +25,10 @@ pub fn executeAction(server: *Server, action: Action) void {
         .pan_up, .pan_down, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset => return,
         else => {},
     };
+    switch (action) {
+        .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down => if (@import("../hybrid_zones.zig").cameraAction(server, action)) return,
+        else => {},
+    }
     if (server.world.workspaces.mode != .canvas) switch (action) {
         .set_depth, .zoom_in, .zoom_out, .zoom_reset, .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset, .pan_left, .pan_right, .pan_up, .pan_down => return,
         else => {},
@@ -321,6 +325,16 @@ fn cameraZoomReset(server: *Server) void {
 
 const Dir = enum { left, right, up, down };
 
+fn directionalCenter(top: *Toplevel) struct { x: i32, y: i32 } {
+    const x = top.x + @divTrunc(top.chrome_width, 2);
+    const y = top.y + @divTrunc(top.chrome_height, 2);
+    const zones = @import("../hybrid_zones.zig");
+    if (zones.forWindow(top)) |v| {
+        const p = v.display(zones.f(x), zones.f(y));
+        return .{ .x = zones.round(p.x), .y = zones.round(p.y) };
+    }
+    return .{ .x = x, .y = y };
+}
 fn focusDirection(server: *Server, dir: Dir) void {
     const scroll_tiling = @import("../scroll_tiling.zig");
     const arrow: scroll_tiling.Arrow = switch (dir) {
@@ -333,15 +347,17 @@ fn focusDirection(server: *Server, dir: Dir) void {
     // A strip is navigated in its own order; culled columns have no place on screen.
     if (scroll_tiling.focus(server, current, arrow)) return;
     const focused = current orelse return;
-    const fx = focused.x + @divTrunc(focused.chrome_width, 2);
-    const fy = focused.y + @divTrunc(focused.chrome_height, 2);
+    const origin = directionalCenter(focused);
+    const fx = origin.x;
+    const fy = origin.y;
     var best: ?*Toplevel = null;
     var best_score: i64 = std.math.maxInt(i64);
     var it = server.world.toplevels.iterator(.forward);
     while (it.next()) |t| {
         if (!@import("../workspaces.zig").visible(t) or t == focused or t.minimized or t.tab_hidden) continue;
-        const tx = t.x + @divTrunc(t.chrome_width, 2);
-        const ty = t.y + @divTrunc(t.chrome_height, 2);
+        const center = directionalCenter(t);
+        const tx = center.x;
+        const ty = center.y;
         const dx = tx - fx;
         const dy = ty - fy;
         const on_axis = switch (dir) {

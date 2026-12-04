@@ -29,7 +29,7 @@ struct program *scene_pass_color_program(struct pass *p, const struct rediwm_pas
             external ? "#extension GL_OES_EGL_image_external : require\n" : "",
             poly ? "#define POLY 1\n" : "", p->linear ? "#define LINEAR 1\n" : "",
             external ? "samplerExternalOES" : "sampler2D");
-        scene_pass_program_init(g, 1u << (15 + i), scene_pass_shaped_vertex, prefix, scene_pass_shaped_fragment);
+        scene_pass_program_init(g, PROGRAM_BIT_CLIENT << i, scene_pass_shaped_vertex, prefix, scene_pass_shaped_fragment);
     }
     return g;
 }

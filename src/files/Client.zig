@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const ClientCursor = @import("ui").client_cursor;
+const Outputs = @import("app_kit").Outputs;
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
@@ -15,13 +16,10 @@ const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
 const transfer = @import("transfer.zig");
 const clipboard_mod = @import("clipboard.zig");
-const a = std.heap.c_allocator;
 const main = @import("main.zig");
 const Offer = main.Offer;
 const CSD_TITLEBAR_H = main.CSD_TITLEBAR_H;
-const RESIZE_MARGIN = main.RESIZE_MARGIN;
 const DecorationMode = main.DecorationMode;
-const OutputInfo = main.OutputInfo;
 const ClipboardSource = main.ClipboardSource;
 const DragIcon = main.DragIcon;
 const Buffer = main.Buffer;
@@ -31,8 +29,7 @@ display: *wl.Display,
 compositor: ?*wl.Compositor = null,
 subcompositor: ?*wl.Subcompositor = null,
 shm: ?*wl.Shm = null,
-outputs: std.ArrayList(*OutputInfo) = .empty,
-entered_outputs: std.ArrayList(*OutputInfo) = .empty,
+outputs: Outputs = .{},
 scale: i32 = 1,
 seat: ?*wl.Seat = null,
 pointer: ?*wl.Pointer = null,
@@ -109,12 +106,8 @@ decoration: ?*zxdg.ToplevelDecorationV1 = null,
 decoration_mode: DecorationMode = .unknown,
 pointer_x: f64 = 0,
 pointer_y: f64 = 0,
-cursor_shape: ClientCursor = .{},
+cursor: ClientCursor = .{},
 tabs: @import("ui").client_tabs = .{},
-cursor_surface: *wl.Surface = undefined,
-cursor_theme: ?*wl.CursorTheme = null,
-cursor_serial: u32 = 0,
-cursor_name: [*:0]const u8 = "",
 inside: bool = false,
 configured: bool = false,
 /// An acked configure is applied only by a commit; the compositor holds
@@ -160,7 +153,7 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
     switch (event) {
         .global => |g| {
             const iface = std.mem.span(g.interface);
-            self.cursor_shape.bind(registry, g.name, iface, g.version);
+            self.cursor.bind(registry, g.name, iface, g.version);
             self.tabs.bind(registry, g.name, iface, g.version);
             if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(g.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
             if (std.mem.eql(u8, iface, "wl_compositor")) {
@@ -170,19 +163,7 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
             } else if (std.mem.eql(u8, iface, "wl_shm")) {
                 self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_output")) {
-                if (registry.bind(g.name, wl.Output, @min(g.version, 4)) catch null) |proxy| {
-                    const info = a.create(OutputInfo) catch {
-                        proxy.destroy();
-                        return;
-                    };
-                    info.* = .{ .client = self, .proxy = proxy, .name = g.name };
-                    self.outputs.append(a, info) catch {
-                        proxy.destroy();
-                        a.destroy(info);
-                        return;
-                    };
-                    proxy.setListener(*OutputInfo, outputEvent, info);
-                }
+                self.outputs.add(registry, g.name, g.version);
             } else if (std.mem.eql(u8, iface, "wl_seat") and self.seat == null) {
                 self.seat = registry.bind(g.name, wl.Seat, @min(g.version, 8)) catch null;
                 if (self.seat) |seat| seat.setListener(*Client, seatEvent, self);
@@ -205,18 +186,7 @@ pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Cl
                 self.wm_dialog = registry.bind(g.name, xdg.WmDialogV1, 1) catch null;
             }
         },
-        .global_remove => |ev| {
-            for (self.outputs.items, 0..) |info, i| {
-                if (info.name == ev.name) {
-                    _ = self.outputs.swapRemove(i);
-                    self.removeEnteredOutput(info);
-                    info.proxy.destroy();
-                    a.destroy(info);
-                    self.recomputeScale();
-                    break;
-                }
-            }
-        },
+        .global_remove => |ev| self.outputs.remove(ev.name),
     }
 }
 
@@ -269,9 +239,7 @@ const client_window = @import("client_window.zig");
 pub const openEditor = client_window.openEditor;
 pub const previewReturned = client_window.previewReturned;
 const wmBaseEvent = client_window.wmBaseEvent;
-const outputEvent = client_window.outputEvent;
 pub const recomputeScale = client_window.recomputeScale;
-pub const removeEnteredOutput = client_window.removeEnteredOutput;
 pub const surfaceEvent = client_window.surfaceEvent;
 const seatEvent = client_window.seatEvent;
 pub const xdgSurfaceEvent = client_window.xdgSurfaceEvent;

@@ -10,6 +10,7 @@ const directory = @import("directory.zig");
 const command_notice = @import("command_notice.zig");
 const App = @import("app.zig").App;
 const CloseTarget = @import("close_prompt.zig").Target;
+const busy = @import("busy.zig");
 const tc = model.c;
 const gpa = @import("memory").gpa;
 const nowMs = ui.key_repeat.nowMs;
@@ -170,8 +171,8 @@ pub fn add(self: *App, command: App.Command, hold: bool, title: ?[:0]const u8) v
         return;
     };
     var dir_buf: directory.Buffer = undefined;
-    const inherited = if (self.inputTab()) |active| active.workingDirectory(self, &dir_buf) else self.directory;
-    const launch_directory = if (std.mem.eql(u8, inherited, self.directory)) null else gpa.dupeSentinel(u8, inherited, 0) catch null;
+    const launch_directory = self.initial_directory orelse copyCurrentDirectory(self, &dir_buf) catch null;
+    self.initial_directory = null;
     self.leaveTab();
     const id = nextTabId(self);
     const tab = self.tabs.addOneAssumeCapacity();
@@ -180,6 +181,25 @@ pub fn add(self: *App, command: App.Command, hold: bool, title: ?[:0]const u8) v
     self.failure = null;
     self.selected = self.tabs.items.len - 1;
     self.viewChanged();
+}
+
+fn copyCurrentDirectory(self: *App, buf: *directory.Buffer) !?[:0]u8 {
+    const active = self.inputTab() orelse return null;
+    const path = active.workingDirectory(self, buf);
+    if (std.mem.eql(u8, path, self.directory)) return null;
+    return try gpa.dupeSentinel(u8, path, 0);
+}
+
+pub fn takeNewWindow(self: *App) !?App {
+    if (!self.new_window_requested) return null;
+    self.new_window_requested = false;
+    if (self.closed or self.closing or self.close_dialog.target != null) return null;
+
+    var dir_buf: directory.Buffer = undefined;
+    var app = self.initDetached();
+    app.started = false;
+    app.initial_directory = try copyCurrentDirectory(self, &dir_buf);
+    return app;
 }
 
 fn nextTabId(self: *App) u32 {
@@ -352,6 +372,7 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
             tc.ft_io(session, pty & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0, pty & c.POLLOUT != 0, fds[index + 1].revents != 0, fds[index + 2].revents != 0);
         }
         if (tc.ft_take_bell(session)) self.bell_pending = true;
+        if (i == self.selected) if (tab.poll_index) |index| if (fds[index].revents & c.POLLIN != 0) busy.output(self, now);
         const report = tc.ft_progress(session);
         const progress: ui.widgets.progress_ring.Progress = if (tc.ft_exited(session))
             .{}
@@ -379,6 +400,7 @@ pub fn pollReady(self: *App, fds: []const c.struct_pollfd) void {
     }
     @import("input.zig").stepSelection(self, now);
     self.stepScrollbar(now);
+    busy.step(self, now);
     var i = self.tabs.items.len;
     while (i > 0) {
         i -= 1;
@@ -392,6 +414,7 @@ pub fn timeoutMs(self: *App, now: i64) ?i64 {
         const deadline = tc.ft_sync_deadline(session);
         if (deadline != 0) next = @min(next orelse deadline, deadline);
     };
+    if (self.busy.deadline) |at| next = @min(next orelse at, at);
     if (self.scrollbar_appearance.deadline) |at| next = @min(next orelse at, at);
     if (self.scrollbar_appearance.active) next = @min(next orelse now + 16, now + 16);
     for (self.tabs.items) |tab| if (tab.hangup_at) |at| {

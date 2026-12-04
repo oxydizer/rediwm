@@ -11,6 +11,7 @@ const io_manager = @import("io_manager.zig");
 const io_discovery = @import("io_discovery.zig");
 const io_workers = @import("io_workers.zig");
 const io_resource_ledger = @import("io_resource_ledger.zig");
+const InFlightByJob = @import("io_common.zig").InFlightByJob;
 
 const JobId = io_manager.JobId;
 const DiscoveryToken = io_manager.DiscoveryToken;
@@ -97,7 +98,7 @@ pub const Executor = struct {
         JobId,
         std.AutoHashMapUnmanaged(u64, CursorLease),
     ) = .empty,
-    in_flight_by_job: std.AutoHashMapUnmanaged(JobId, usize) = .empty,
+    in_flight_by_job: InFlightByJob = .{},
 
     pub fn init(
         allocator: Allocator,
@@ -281,29 +282,6 @@ pub const Executor = struct {
         return error.ResourceNotOwnedByDiscoveryExecutor;
     }
 
-    fn reserveInFlightSlot(self: *Executor, job_id: JobId) !void {
-        if (!self.in_flight_by_job.contains(job_id)) {
-            try self.in_flight_by_job.ensureUnusedCapacity(self.allocator, 1);
-        }
-    }
-
-    fn addInFlightAssumeCapacity(self: *Executor, job_id: JobId) void {
-        if (self.in_flight_by_job.getPtr(job_id)) |count| {
-            count.* += 1;
-        } else {
-            self.in_flight_by_job.putAssumeCapacity(job_id, 1);
-        }
-    }
-
-    fn finishInFlight(self: *Executor, job_id: JobId) void {
-        const count = self.in_flight_by_job.getPtr(job_id) orelse unreachable;
-        if (count.* == 1) {
-            _ = self.in_flight_by_job.remove(job_id);
-        } else {
-            count.* -= 1;
-        }
-    }
-
     pub fn wakeFd(self: *Executor) std.posix.fd_t {
         return self.pool.wakeFd();
     }
@@ -378,7 +356,7 @@ pub const Executor = struct {
             }
 
             std.debug.assert(owns_cursor);
-            self.reserveInFlightSlot(token.job_id) catch |err| {
+            self.in_flight_by_job.reserve(self.allocator, token.job_id) catch |err| {
                 // The cursor slot was prepared before opening or taking the
                 // cursor, so ownership can safely return to the retained map.
                 self.storeCursorAssumeCapacity(token.job_id, token.entry_id, lease);
@@ -406,7 +384,7 @@ pub const Executor = struct {
                 .ledger_handle = lease.ledger_handle,
             })) {
                 // Cursor ownership transferred to the worker pool.
-                self.addInFlightAssumeCapacity(token.job_id);
+                self.in_flight_by_job.addAssumeCapacity(token.job_id);
                 submitted += 1;
                 continue;
             }
@@ -446,7 +424,7 @@ pub const Executor = struct {
 
         while (self.pool.tryPopResult()) |completion_value| {
             var completion = completion_value;
-            defer self.finishInFlight(completion.token.job_id);
+            defer self.in_flight_by_job.finish(completion.token.job_id);
             drained += 1;
             self.adoptAnchor(&completion);
 
@@ -595,10 +573,10 @@ pub const Executor = struct {
         const cursor_handle = try self.ledger.register(token.job_id, .discovery_cursor, .discovery_worker);
         errdefer self.ledger.release(cursor_handle, .discovery_worker) catch unreachable;
 
-        try self.reserveInFlightSlot(token.job_id);
+        try self.in_flight_by_job.reserve(self.allocator, token.job_id);
         if (self.pool.trySubmit(.{ .token = token, .ledger_handle = cursor_handle, .open = open })) {
             open_owned = false;
-            self.addInFlightAssumeCapacity(token.job_id);
+            self.in_flight_by_job.addAssumeCapacity(token.job_id);
             return .submitted;
         }
 

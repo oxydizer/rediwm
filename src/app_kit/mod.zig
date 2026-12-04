@@ -7,6 +7,9 @@ pub const window = @import("window.zig");
 pub const PrimarySelection = @import("window_clipboard.zig").PrimarySelection;
 pub const primary_selection_slots = @import("window_clipboard.zig").slots;
 pub const settings = @import("settings.zig");
+/// For an app with its own window code: the outputs the window is on, and the
+/// scale and density to draw at.
+pub const Outputs = @import("window_outputs.zig").Outputs;
 pub const settings_watch = @import("settings_watch.zig");
 
 /// The modules an app needs beside the kit, so a dependent package imports one.

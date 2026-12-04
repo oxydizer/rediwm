@@ -134,10 +134,9 @@ pub const Settings = struct {
     /// The merged `[theme]` of the config and `REDIWM_THEME` files, when
     /// either changed. The caller must apply or deinit the returned update.
     pub fn poll(self: *Settings, a: std.mem.Allocator, io: std.Io) ?ThemeUpdate {
-        var now: c.struct_timespec = undefined;
-        if (c.clock_gettime(c.CLOCK_MONOTONIC, &now) != 0) return null;
-        if (self.initialized and now.tv_sec == self.last_second) return null;
-        self.last_second = now.tv_sec;
+        const second = @divTrunc(@import("platform").clock.monotonicMs(), std.time.ms_per_s);
+        if (self.initialized and second == self.last_second) return null;
+        self.last_second = second;
         const paths = [_]?[:0]const u8{ self.config_path, self.theme_path };
         var changed = !self.initialized;
         for (paths, 0..) |path, i| {

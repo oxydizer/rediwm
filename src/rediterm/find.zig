@@ -261,7 +261,7 @@ pub fn onKey(self: *App, sym: u32, text: []const u8) void {
         .page_down => return scrollPage(self, false),
         // Without prompt marks these stay the plain Up/Down match steps.
         .previous_prompt, .next_prompt => if (@import("input.zig").jumpToPrompt(self, a == .previous_prompt)) return,
-        .zoom_in, .zoom_out, .zoom_reset => unreachable,
+        .new_window, .zoom_in, .zoom_out, .zoom_reset => unreachable,
     };
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_x or sym == c.XKB_KEY_X)) return cutQuery(self);
     switch (sym) {

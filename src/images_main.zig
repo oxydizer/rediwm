@@ -1,6 +1,7 @@
 const std = @import("std");
 const c = @import("files/c.zig").api;
 const formats = @import("images/formats.zig");
+const App = @import("images/app.zig").App;
 const a = std.heap.c_allocator;
 
 pub fn main(init: std.process.Init) void {
@@ -88,5 +89,17 @@ fn run(init: std.process.Init) !void {
         }
     }
     if (paths.items.len == 0 or selected >= paths.items.len) return error.InvalidSelection;
-    try @import("images/main.zig").run(init, paths.items, selected, std.mem.eql(u8, std.mem.span(args[1]), "--list-stdin"));
+    var app = try App.init(paths.items, selected);
+    defer app.deinit();
+    app.io = init.io;
+    // Files passes its list on stdin when it opens a preview.
+    app.return_focus = std.mem.eql(u8, std.mem.span(args[1]), "--list-stdin");
+    try @import("app_kit").window.run(App, &app, init, .{
+        .app_id = "rediwm-images",
+        .default_width = 1080,
+        .default_height = 640,
+        .min_width = 360,
+        .min_height = 240,
+        .server_decorations = init.minimal.environ.getPosix("REDIWM_IMAGES_FORCE_CSD") == null,
+    });
 }

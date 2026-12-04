@@ -8,7 +8,6 @@ const c = @import("c.zig").api;
 const a = std.heap.c_allocator;
 const main = @import("main.zig");
 const CSD_TITLEBAR_H = main.CSD_TITLEBAR_H;
-const OutputInfo = main.OutputInfo;
 const Client = @import("Client.zig");
 const pointerEvent = Client.pointerEvent;
 const keyboardEvent = Client.keyboardEvent;
@@ -70,20 +69,12 @@ pub fn wmBaseEvent(_: *xdg.WmBase, event: xdg.WmBase.Event, self: *Client) void 
     }
 }
 
-pub fn outputEvent(_: *wl.Output, event: wl.Output.Event, info: *OutputInfo) void {
-    if (event == .scale) {
-        info.scale = std.math.clamp(event.scale.factor, 1, 4);
-        info.client.recomputeScale();
-    }
-}
-
 // The window may span multiple outputs at different scales; use the
 // largest scale among outputs the surface currently overlaps, per the
 // usual Wayland client convention. Falls back to 1 before the first
 // wl_surface.enter is received.
 pub fn recomputeScale(self: *Client) void {
-    var new_scale: i32 = 1;
-    for (self.entered_outputs.items) |info| new_scale = @max(new_scale, info.scale);
+    const new_scale = self.outputs.current().scale;
     if (new_scale != self.scale) {
         self.scale = new_scale;
         self.app.scale = new_scale;
@@ -91,40 +82,13 @@ pub fn recomputeScale(self: *Client) void {
     }
 }
 
-pub fn removeEnteredOutput(self: *Client, info: *OutputInfo) void {
-    for (self.entered_outputs.items, 0..) |o, i| {
-        if (o == info) {
-            _ = self.entered_outputs.swapRemove(i);
-            return;
-        }
-    }
-}
-
 pub fn surfaceEvent(_: *wl.Surface, event: wl.Surface.Event, self: *Client) void {
     switch (event) {
         .enter => |ev| {
-            if (ev.output) |out| {
-                for (self.outputs.items) |info| {
-                    if (info.proxy == out) {
-                        self.entered_outputs.append(a, info) catch {};
-                        self.recomputeScale();
-                        break;
-                    }
-                }
-            }
+            if (ev.output) |out| self.outputs.enter(out);
             self.app.invalidate();
         },
-        .leave => |ev| {
-            if (ev.output) |out| {
-                for (self.outputs.items) |info| {
-                    if (info.proxy == out) {
-                        self.removeEnteredOutput(info);
-                        self.recomputeScale();
-                        break;
-                    }
-                }
-            }
-        },
+        .leave => |ev| if (ev.output) |out| self.outputs.leave(out),
     }
 }
 
@@ -136,7 +100,7 @@ pub fn seatEvent(seat: *wl.Seat, event: wl.Seat.Event, self: *Client) void {
                 if (self.pointer) |p| p.setListener(*Client, pointerEvent, self);
             }
             if (!ev.capabilities.pointer) {
-                self.cursor_shape.clearPointer();
+                self.cursor.clearPointer();
                 if (self.pointer) |p| p.release();
                 self.pointer = null;
             }

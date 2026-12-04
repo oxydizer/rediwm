@@ -34,9 +34,7 @@ pub const Clock = struct {
     pub fn nowMs(self: Clock) i64 {
         if (self.mock_now_ms) |m| return m;
         if (self.now_ms_fn) |f| return f();
-        var ts: std.posix.timespec = undefined;
-        _ = std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts);
-        return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
+        return @import("platform").clock.monotonicMs();
     }
 };
 

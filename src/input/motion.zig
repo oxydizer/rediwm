@@ -256,6 +256,7 @@ fn processMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) void 
         input.server.switcher.motion(input.cursor.x, input.cursor.y);
         return;
     }
+    if (@import("../zone_headers.zig").drag(input.server, false, false)) return;
     updateWidgetProximity(input);
     defer input.updateGrabBorderGlow();
     input.positionDragIcon();
@@ -582,7 +583,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
                 input.seat.pointerNotifyEnter(res.surface, res.sx, res.sy);
                 input.seat.pointerNotifyMotion(time_msec, res.sx, res.sy);
             }
-            const ws = res.toplevel.worldScale() / res.toplevel.surfaceScale();
+            const ws = res.toplevel.worldScale() * @import("../hybrid_zones.zig").scaleFor(res.toplevel) / res.toplevel.surfaceScale();
             input.rememberPointerGrab(@import("../world/panorama.zig").membership(res.toplevel), res.sx, res.sy, ws);
         },
         .layer => |res| {
@@ -600,7 +601,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             // Clear any compositor resize/menu cursor before a new client enter.
             if (input.seat.pointer_state.focused_surface != res.surface) input.setDefaultCursor();
             otherClientMotion(input, res.surface, res.sx, res.sy, time_msec);
-            input.rememberPointerGrab(res.owner.paneMembership(), res.sx, res.sy, 1.0 / input.server.xwaylandScale());
+            input.rememberPointerGrab(res.owner.paneMembership(), res.sx, res.sy, res.owner.zoneScale() / input.server.xwaylandScale());
         },
         .desktop => |res| {
             input.hovered_resize_edges = null;
@@ -612,11 +613,12 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             res.desktop.pointerMotion(res.x, res.y);
             if (input.seat.drag != null) res.desktop.dragHover();
         },
-        .none => {
+        .zone_control, .none => {
             input.hovered_resize_edges = null;
             input.clearTaskbarHover();
             input.setHover(null, null);
-            input.setDefaultCursor();
+            const cursor = if (hit == .zone_control) hit.zone_control.resizeCursor() else null;
+            if (cursor) |name| input.setNamedCursor(name) else input.setDefaultCursor();
             input.seat.pointerClearFocus();
         },
     }
@@ -636,6 +638,7 @@ pub fn processMove(input: *Input) void {
         input.move_snap.unsnap_from = null;
         input.floatGrabbed(toplevel);
     }
+    if (@import("../hybrid_zones.zig").preview(toplevel)) return;
     const from = panorama.membership(toplevel);
     const in_panorama = from != .none and panorama.overMat(input.server, input.cursor.x, input.cursor.y);
     if (in_panorama) {
@@ -644,7 +647,7 @@ pub fn processMove(input: *Input) void {
         if (panorama.paneAt(input.server, input.cursor.x, input.cursor.y) != from) return;
     }
     defer input.updateSnapTarget(toplevel);
-    const p = if (in_panorama) panorama.worldFor(toplevel, input.cursor.x, input.cursor.y) else input.server.world.toWorld(input.cursor.x, input.cursor.y);
+    const p = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y);
     var pos = geometry.Vec2.toI32(.{
         .x = p.x - input.grab_x,
         .y = p.y - input.grab_y,

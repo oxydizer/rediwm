@@ -298,11 +298,7 @@ fn io() std.Io {
 }
 
 fn now() i64 {
-    var ts: std.posix.timespec = undefined;
-    return switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => ts.sec,
-        else => 0,
-    };
+    return @divTrunc(@import("platform").clock.monotonicMs(), std.time.ms_per_s);
 }
 
 fn current() ?*Db {

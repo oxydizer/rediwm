@@ -87,6 +87,10 @@ pub fn cancel() void {
     if (active) |p| p.destroy();
 }
 
+pub fn cancelFor(owner: *anyopaque) void {
+    if (active) |p| if (p.owner == owner) p.destroy();
+}
+
 /// Opens the chooser at `start_dir`; `on_done` gets the chosen folder's path
 /// (valid only during the call), or null. One chooser at a time.
 pub fn start(server: *Server, title: []const u8, start_dir: []const u8, owner: ?*anyopaque, on_done: *const fn (?*anyopaque, ?[]const u8) void) !void {

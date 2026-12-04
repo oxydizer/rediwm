@@ -45,7 +45,8 @@ pub fn isShiftHeld(input: *Input) bool {
 
 /// The `.super_key` pan trigger: `[input] pan_modifier` held on any keyboards.
 pub fn isPanModifierHeld(input: *Input) bool {
-    if (input.server.world.workspaces.mode != .canvas or input.server.world.overview.active() or input.server.world.panorama.output != null) return false;
+    if (input.server.world.overview.active() or input.server.world.panorama.output != null) return false;
+    if (input.server.world.workspaces.mode != .canvas and @import("../zone_gesture.zig").canvasAt(input) == 0) return false;
     return switch (input.server.config.input.pan_modifier) {
         .super => input.isSuperHeld(),
         .super_alt => input.isDesktopZoomHeld(),
@@ -152,8 +153,8 @@ pub fn clientTarget(input: *Input, hit: scene_data.Hit, lx: f64, ly: f64) ?Clien
     const panorama = @import("../world/panorama.zig");
     const Found = struct { surface: *wlr.Surface, sx: f64, sy: f64, world: bool, scale: f64, pane: panorama.Pane = .none };
     const found: Found = switch (hit) {
-        .surface => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = true, .scale = res.toplevel.worldScale() / res.toplevel.surfaceScale(), .pane = panorama.membership(res.toplevel) },
-        .xwayland_unmanaged => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = true, .scale = 1.0 / input.server.xwaylandScale(), .pane = res.owner.paneMembership() },
+        .surface => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = true, .scale = res.toplevel.worldScale() * @import("../hybrid_zones.zig").scaleFor(res.toplevel) / res.toplevel.surfaceScale(), .pane = panorama.membership(res.toplevel) },
+        .xwayland_unmanaged => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = true, .scale = res.owner.zoneScale() / input.server.xwaylandScale(), .pane = res.owner.paneMembership() },
         .layer => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = false, .scale = 1 },
         .input_popup => |res| .{ .surface = res.surface, .sx = res.sx, .sy = res.sy, .world = false, .scale = 1 },
         else => return null,

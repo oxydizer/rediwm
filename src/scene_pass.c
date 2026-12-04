@@ -356,7 +356,7 @@ struct rediwm_scene_renderer *rediwm_scene_renderer_create(struct wlr_renderer *
     // Every draw goes through the shaped programs; one without a shape costs a
     // uniform branch. A GL program costs the driver 130-150 KiB however small,
     // so the plain ones are gone (stage 5, D4 of docs/plans/scene-graph-stage5.md).
-    bool ok = scene_pass_program_init(&r->shaped, 8, scene_pass_shaped_vertex, "uniform sampler2D tex;\n", scene_pass_shaped_fragment);
+    bool ok = scene_pass_program_init(&r->shaped, PROGRAM_BIT_SHAPED, scene_pass_shaped_vertex, "uniform sampler2D tex;\n", scene_pass_shaped_fragment);
     r->has_shapes = r->shapes_tried = ok;
     if (ok && r->has_vao) {
         r->gen_vertex_arrays(1, &r->vertex_array);
@@ -410,7 +410,7 @@ void rediwm_scene_renderer_destroy(struct rediwm_scene_renderer *r) {
         glDeleteFramebuffers(1, &r->prefix_fbo);
         glDeleteTextures(1, &r->small_tex);
         glDeleteFramebuffers(1, &r->small_fbo);
-        for (size_t i = 0; i < 8; i++) glDeleteProgram(r->client[i].id);
+        for (size_t i = 0; i < CLIENT_PROGRAMS; i++) glDeleteProgram(r->client[i].id);
         scene_pass_linear_destroy(r);
         scene_pass_leave(r, &state);
     }
@@ -431,7 +431,7 @@ bool rediwm_scene_renderer_enable_external(struct rediwm_scene_renderer *r) {
     if (!r->has_external) return r->external_ok = true;
     struct gl_state state;
     if (!scene_pass_enter(r, &state)) return false;
-    r->external_ok = scene_pass_program_init(&r->shaped_external, 16, scene_pass_shaped_vertex, ext_prefix, scene_pass_shaped_fragment);
+    r->external_ok = scene_pass_program_init(&r->shaped_external, PROGRAM_BIT_SHAPED_EXTERNAL, scene_pass_shaped_vertex, ext_prefix, scene_pass_shaped_fragment);
     if (r->external_ok && r->has_linear) scene_pass_linear_build(r);
     scene_pass_leave(r, &state);
     return r->external_ok;
@@ -445,8 +445,8 @@ bool rediwm_scene_renderer_enable_polygons(struct rediwm_scene_renderer *r) {
     if (!r->has_shapes) return false;
     struct gl_state state;
     if (!scene_pass_enter(r, &state)) return false;
-    r->has_polys = scene_pass_program_init(&r->shaped_poly, 64, scene_pass_shaped_vertex, "#define POLY 1\nuniform sampler2D tex;\n", scene_pass_shaped_fragment) &&
-        (!r->has_external || scene_pass_program_init(&r->shaped_poly_external, 128, scene_pass_shaped_vertex,
+    r->has_polys = scene_pass_program_init(&r->shaped_poly, PROGRAM_BIT_SHAPED_POLY, scene_pass_shaped_vertex, "#define POLY 1\nuniform sampler2D tex;\n", scene_pass_shaped_fragment) &&
+        (!r->has_external || scene_pass_program_init(&r->shaped_poly_external, PROGRAM_BIT_SHAPED_POLY_EXTERNAL, scene_pass_shaped_vertex,
             "#extension GL_OES_EGL_image_external : require\n#define POLY 1\nuniform samplerExternalOES tex;\n", scene_pass_shaped_fragment));
     if (!r->has_polys) {
         wlr_log(WLR_ERROR, "scene pass: polygon programs failed to build, outlines are not drawn");
@@ -466,7 +466,7 @@ bool rediwm_scene_renderer_enable_backdrops(struct rediwm_scene_renderer *r) {
     if (!r->has_shapes) return false;
     struct gl_state state;
     if (!scene_pass_enter(r, &state)) return false;
-    r->has_backdrops = scene_pass_program_init(&r->blur, 32, blur_vertex, "", blur_fragment);
+    r->has_backdrops = scene_pass_program_init(&r->blur, PROGRAM_BIT_BLUR, blur_vertex, "", blur_fragment);
     if (!r->has_backdrops) {
         wlr_log(WLR_ERROR, "scene pass: blur program failed to build, glass is a plain tint");
         glDeleteProgram(r->blur.id);

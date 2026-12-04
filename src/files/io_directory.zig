@@ -7,24 +7,12 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c.zig").api;
 const executor = @import("io_executor.zig");
+const syncDescriptor = @import("io_common.zig").syncDescriptor;
 
 const collision_tag: u8 = 1;
 const created_tag: u8 = 2;
 const merged_tag: u8 = 3;
 const created_result_name_offset: usize = 25;
-
-fn allocZ(allocator: Allocator, value: []const u8) ![:0]u8 {
-    const result = try allocator.allocSentinel(u8, value.len, 0);
-    @memcpy(result, value);
-    return result;
-}
-
-fn syncDescriptor(fd: c_int) bool {
-    while (true) {
-        if (c.fsync(fd) == 0) return true;
-        if (std.c._errno().* != c.EINTR) return false;
-    }
-}
 
 const Paths = struct {
     source: [*:0]const u8,
@@ -225,18 +213,13 @@ fn splitDestination(
         return error.InvalidDestination;
     }
     const parent = if (separator == 0) "/" else destination[0..separator];
-    const parent_z = try allocZ(allocator, parent);
+    const parent_z = try allocator.dupeSentinel(u8, parent, 0);
     errdefer allocator.free(parent_z);
-    const name_z = try allocZ(allocator, name);
+    const name_z = try allocator.dupeSentinel(u8, name, 0);
     return .{
         .parent = parent_z,
         .name = name_z,
     };
-}
-
-fn makeCollisionResult(allocator: Allocator) ?executor.OwnedPayload {
-    const bytes = allocator.dupe(u8, &.{collision_tag}) catch return null;
-    return .{ .allocator = allocator, .bytes = bytes };
 }
 
 fn makePermissionResult(
@@ -348,11 +331,11 @@ pub fn execute(
             "Directory operation input parsing failed: {s}, payload_size={d}",
             .{ @errorName(err), item.input.slice().len },
         );
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     };
 
     const split = splitDestination(allocator, operation_paths.destination) catch {
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     };
     defer allocator.free(split.parent);
     defer allocator.free(split.name);
@@ -367,7 +350,7 @@ pub fn execute(
             "Directory source open failed: errno={d}",
             .{std.c._errno().*},
         );
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
     defer _ = c.close(source_fd);
 
@@ -378,13 +361,13 @@ pub fn execute(
         (source_stat.st_mode & c.S_IFMT) != c.S_IFDIR)
     {
         std.log.warn("Directory source descriptor validation failed", .{});
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
 
     if (operation_paths.source_identity) |identity| {
         if (@as(u64, @intCast(source_stat.st_dev)) != identity.device_id or
             @as(u64, @intCast(source_stat.st_ino)) != identity.inode_id)
-            return completion(item, .failed, null);
+            return item.completion(.failed, null);
     }
 
     const source_mode = operation_paths.source_mode orelse
@@ -400,7 +383,7 @@ pub fn execute(
             "Directory destination parent open failed: errno={d}",
             .{std.c._errno().*},
         );
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
 
     if (c.mkdirat(parent_fd, split.name, 0o755) != 0) {
@@ -417,7 +400,7 @@ pub fn execute(
                 );
                 if (existing_fd < 0) {
                     _ = c.close(parent_fd);
-                    return completion(item, .failed, null);
+                    return item.completion(.failed, null);
                 }
                 var existing_stat: c.struct_stat = undefined;
                 if (c.fstat(existing_fd, &existing_stat) != 0 or
@@ -425,7 +408,7 @@ pub fn execute(
                 {
                     _ = c.close(existing_fd);
                     _ = c.close(parent_fd);
-                    return completion(item, .failed, null);
+                    return item.completion(.failed, null);
                 }
                 const merged_mode = source_mode &
                     @as(u32, @intCast(existing_stat.st_mode & 0o777));
@@ -440,24 +423,24 @@ pub fn execute(
                     merged_tag,
                 ) orelse {
                     _ = c.close(parent_fd);
-                    return completion(item, .failed, null);
+                    return item.completion(.failed, null);
                 };
-                return completion(item, .completed, result);
+                return item.completion(.completed, result);
             }
             _ = c.close(parent_fd);
-            const result = makeCollisionResult(allocator) orelse
-                return completion(item, .failed, null);
-            return completion(item, .waiting, result);
+            const result = executor.OwnedPayload.copy(allocator, &.{collision_tag}) catch
+                return item.completion(.failed, null);
+            return item.completion(.waiting, result);
         }
         _ = c.close(parent_fd);
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
 
     var created_stat: c.struct_stat = undefined;
     if (c.fstatat(parent_fd, split.name, &created_stat, c.AT_SYMLINK_NOFOLLOW) != 0) {
         _ = c.unlinkat(parent_fd, split.name, c.AT_REMOVEDIR);
         _ = c.close(parent_fd);
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
 
     const result = makePermissionResult(
@@ -471,34 +454,15 @@ pub fn execute(
     ) orelse {
         _ = c.unlinkat(parent_fd, split.name, c.AT_REMOVEDIR);
         _ = c.close(parent_fd);
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     };
     if (!operation_paths.deferred_sync and !syncDescriptor(parent_fd)) {
         removeCreatedDirectory(&result);
         var owned_result = result;
         owned_result.deinit();
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
-    return completion(item, .completed, result);
-}
-
-fn completion(
-    item_arg: executor.WorkItem,
-    outcome: executor.WorkResult,
-    result: ?executor.OwnedPayload,
-) executor.WorkCompletion {
-    var item = item_arg;
-    if (item.continuation) |*saved| {
-        saved.deinit();
-        item.continuation = null;
-    }
-    return .{
-        .token = item.token,
-        .outcome = outcome,
-        .operation_kind = item.operation_kind,
-        .input = item.input,
-        .result = result,
-    };
+    return item.completion(.completed, result);
 }
 
 /// Executor discard callback. A stale successful completion removes only

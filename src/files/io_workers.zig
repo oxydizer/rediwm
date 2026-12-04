@@ -14,11 +14,7 @@ pub const Running = struct { key: u64, since_ms: i64 };
 /// An extra worker exits after this long without work (worker-pools §4.3).
 pub const idle_exit_ms: i64 = 30_000;
 
-pub fn monotonicMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return @as(i64, @intCast(ts.tv_sec)) * 1000 + @divTrunc(@as(i64, @intCast(ts.tv_nsec)), 1_000_000);
-}
+pub const monotonicMs = platform.clock.monotonicMs;
 
 /// Creates a pool for copied Task and Result values.
 ///

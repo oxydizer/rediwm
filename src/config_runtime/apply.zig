@@ -220,6 +220,8 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input.open_control_center) |cc| cc.refresh();
     }
     if (theme_changed) {
+        var zone_outputs = server.outputs.iterator(.forward);
+        while (zone_outputs.next()) |out| out.zone_headers.invalidate();
         server.saveLoginTheme();
         if (server.notifications) |manager| manager.themeChanged();
         if (server.desktop) |desktop| desktop.themeChanged();
@@ -403,6 +405,7 @@ pub fn applyRegion(server: *Server) void {
         if (output.taskbar) |bar| bar.refreshClockSettings();
         if (output.calendar) |calendar| calendar.refresh();
         if (language_changed) {
+            output.zone_headers.invalidate();
             if (output.start_menu) |menu| menu.refreshCatalog();
             if (output.power_menu) |menu| menu.refreshCapabilities();
             if (output.battery_popup) |popup| popup.refresh();

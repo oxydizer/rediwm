@@ -11,6 +11,7 @@ const menus = @import("menus.zig");
 const close_prompt = @import("close_prompt.zig");
 const kitty_keys = @import("kitty_keys.zig");
 const hints = @import("hints.zig");
+const busy = @import("busy.zig");
 const osc52 = @import("osc52.zig");
 const model = @import("../files/terminal/model.zig");
 const links = @import("../files/terminal/links.zig");
@@ -52,6 +53,8 @@ pub const App = struct {
 
     /// Where the shell starts, and the command run instead of it (`-e`).
     directory: [:0]const u8,
+    /// The initial tab's directory when opened from another window.
+    initial_directory: ?[:0]u8 = null,
     io: std.Io,
     environ: std.process.Environ,
     children: platform.child.Set = .{},
@@ -67,6 +70,7 @@ pub const App = struct {
     failure: ?[]const u8 = null,
     tabs: std.ArrayList(sessions.Tab) = .empty,
     next_id: u32 = 1,
+    new_window_requested: bool = false,
     tab_transfer: ?@import("app_kit").window.TabTransfer = null,
     selected: usize = 0,
     closing: bool = false,
@@ -76,7 +80,9 @@ pub const App = struct {
     spinner_phase: u5 = 0,
     menu: menus.Menu = .{},
     auto_copy_selection: bool = true,
-    paste_preference: *preferences.Paste,
+    paste_preference: *preferences.Toggle,
+    busy_preference: *preferences.Toggle,
+    busy: busy.State = .{},
     rows: i32 = 0,
     cols: i32 = 0,
     metrics: paint.Metrics = .{},
@@ -156,6 +162,7 @@ pub const App = struct {
     pub fn deinit(self: *App) void {
         for (self.tabs.items) |tab| tab.deinit();
         self.tabs.deinit(gpa);
+        if (self.initial_directory) |path| gpa.free(path);
         self.clipboard.deinit(gpa);
         self.osc52.deinit();
         self.preedit.deinit(gpa);
@@ -173,6 +180,7 @@ pub const App = struct {
     pub const current = sessions.current;
     pub const inputTab = sessions.inputTab;
     pub const newTab = sessions.newTab;
+    pub const takeNewWindow = sessions.takeNewWindow;
     pub const selectTab = sessions.selectTab;
     pub const closeTab = sessions.closeTab;
     pub const canTransferTab = sessions.canTransferTab;
@@ -189,6 +197,7 @@ pub const App = struct {
             .terminal_opacity = self.terminal_opacity,
             .auto_copy_selection = self.auto_copy_selection,
             .paste_preference = self.paste_preference,
+            .busy_preference = self.busy_preference,
             .font_delta = self.font_delta,
             .font_path = self.font_path,
             .osc52_copy = self.osc52_copy,
@@ -228,6 +237,9 @@ pub const App = struct {
         self.find_choice = .keep;
         self.find_stale = true;
         self.resetCaret();
+        // Another tab's job, or none.
+        self.busy = .{};
+        busy.wake(self);
         self.damage = .whole;
         self.dirty = true;
     }
@@ -503,6 +515,7 @@ pub const App = struct {
         if (!tc.ft_running(session)) return false;
         // Bracketed paste; control bytes and ESC are dropped by the engine.
         const accepted = tc.ft_paste(session, bytes.ptr, bytes.len);
+        busy.input(self);
         self.selection_drag.cancel();
         tab.selection = null;
         self.dirty = true;
@@ -592,6 +605,7 @@ pub const App = struct {
             if (tab.selection) |new| if (self.selectionRect(session, new)) |r| region.add(r);
             self.painted_selection = tab.selection;
         }
+        busy.framed(self, session);
         // Where the caret was and where it is now; a glide repaints just these.
         self.frame_caret = self.caretPosition(session);
         const caret = self.caretRect(session);
@@ -676,6 +690,7 @@ pub const App = struct {
                 .transparent_default_bg = self.terminal_opacity != null,
                 .background_alpha = self.terminal_opacity orelse 1,
                 .cursor_position = self.frame_caret,
+                .busy = self.busy.phase,
                 .preedit = self.preedit.items,
                 .preedit_caret = self.preedit_caret,
                 .find_query = if (self.find_open) self.find_query.text.items else "",

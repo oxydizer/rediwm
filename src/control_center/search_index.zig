@@ -140,6 +140,8 @@ const source_entries = [_]SourceEntry{
     .{ .page = .appearance, .title = i18n.msg("Dock trash"), .target = "dock_show_trash", .keywords = i18n.msg("recycle bin") },
     .{ .page = .shortcuts, .title = i18n.msg("Keyboard shortcuts"), .target = "@Keyboard Shortcuts", .heading = i18n.msg("Keyboard Shortcuts"), .keywords = i18n.msg("hotkeys keybindings bindings terminal screenshot volume brightness workspaces") },
     .{ .page = .shortcuts, .title = i18n.msg("Custom Commands"), .target = "@Custom Commands", .heading = i18n.msg("Keyboard Shortcuts"), .keywords = i18n.msg("add keyboard shortcut executable script launcher") },
+    .{ .page = .desktop, .title = i18n.msg("Zone A wallpaper"), .target = "zone_a_wallpaper", .keywords = i18n.msg("hybrid zones background image") },
+    .{ .page = .desktop, .title = i18n.msg("Zone B wallpaper"), .target = "zone_b_wallpaper", .keywords = i18n.msg("hybrid zones background image") },
     .{ .page = .desktop, .title = i18n.msg("Panorama Mode"), .target = "panorama_mode", .keywords = i18n.msg("three panes peripheral workspaces") },
     .{ .page = .desktop, .title = i18n.msg("Perspective angle"), .target = "panorama_angle", .keywords = i18n.msg("panorama flat 3D") },
     .{ .page = .desktop, .title = i18n.msg("Peripheral width"), .target = "panorama_width", .keywords = i18n.msg("panorama side pane size") },

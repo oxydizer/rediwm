@@ -67,7 +67,39 @@ pub const TiledMode = enum {
         return std.meta.stringToEnum(TiledMode, name) orelse error.InvalidEnumTag;
     }
 };
+pub const workspace_count = 32;
+pub const slot_count = 2 * workspace_count;
+pub const ZoneMode = enum { classic, canvas, tiling, scrolling, master_stack };
+pub const Zone = struct {
+    mode: ZoneMode,
+    wallpaper: ?[]const u8 = null,
+    zoom: u8 = 100,
+    pan_x: i32 = 0,
+    pan_y: i32 = 0,
+};
+pub const Zones = struct {
+    orientation: enum { rows, columns } = .rows,
+    first_percent: u8 = 30,
+    first_active: bool = false,
+    first: Zone = .{ .mode = .scrolling, .zoom = 70 },
+    second: Zone = .{ .mode = .tiling },
+
+    /// Live workspaces own their paths independently of the parsed snapshot.
+    pub fn clone(pair: Zones, a: std.mem.Allocator) !Zones {
+        var copy = pair;
+        if (pair.first.wallpaper) |path| copy.first.wallpaper = try a.dupe(u8, path);
+        errdefer if (copy.first.wallpaper) |path| a.free(path);
+        if (pair.second.wallpaper) |path| copy.second.wallpaper = try a.dupe(u8, path);
+        return copy;
+    }
+
+    pub fn deinit(pair: Zones, a: std.mem.Allocator) void {
+        if (pair.first.wallpaper) |path| a.free(path);
+        if (pair.second.wallpaper) |path| a.free(path);
+    }
+};
 pub const Workspace = struct {
+    zones: ?Zones = null,
     id: u8,
     /// Version 2 only: false is a floating workspace.
     automatic: ?bool = null,
@@ -95,7 +127,7 @@ pub fn parse(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
     var parsed = try std.json.parseFromSlice(Saved, a, bytes, .{ .allocate = .alloc_always });
     errdefer parsed.deinit();
     const s = &parsed.value;
-    if (s.version != 2 and s.version != 3) return error.UnsupportedLayoutVersion;
+    if (s.version != 2 and s.version != 3 and s.version != 4) return error.UnsupportedLayoutVersion;
     if (s.version == 2) {
         // Version 2 knew only automatic tiling (now split) and floating.
         const workspaces = try parsed.arena.allocator().dupe(Workspace, s.workspaces);
@@ -105,13 +137,24 @@ pub fn parse(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
         }
         s.workspaces = workspaces;
     }
-    if (s.workspaces.len > 32 or s.windows.len > 4096) return error.InvalidLayout;
+    const limit: usize = if (s.version == 4) slot_count else workspace_count;
+    if (s.workspaces.len > limit or s.windows.len > 4096) return error.InvalidLayout;
     if (!std.math.isFinite(s.camera.offset_x) or !std.math.isFinite(s.camera.offset_y)) return error.InvalidLayout;
     inline for (@typeInfo(Bounds).@"struct".field_names) |name| if (!std.math.isFinite(@field(s.bounds, name))) return error.InvalidLayout;
-    var seen: [32]bool = @splat(false);
+    var seen: [slot_count]bool = @splat(false);
+    var paired: [workspace_count]bool = @splat(false);
     for (s.workspaces) |w| {
-        if (w.id == 0 or w.id > 32 or seen[w.id - 1] or w.nodes.len > 8191) return error.InvalidLayout;
+        if (w.id == 0 or w.id > limit or seen[w.id - 1] or w.nodes.len > 8191) return error.InvalidLayout;
         seen[w.id - 1] = true;
+        if (w.zones) |pair| {
+            if (s.version != 4 or w.id > workspace_count or pair.first_percent < 15 or pair.first_percent > 85) return error.InvalidLayout;
+            paired[w.id - 1] = true;
+            for ([_]Zone{ pair.first, pair.second }) |z| {
+                if (z.wallpaper) |path| if (!std.fs.path.isAbsolute(path) or path.len > std.fs.max_path_bytes or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidLayout;
+                if (z.zoom < 50 or z.zoom > 150 or @abs(z.pan_x) > 1 << 20 or @abs(z.pan_y) > 1 << 20) return error.InvalidLayout;
+            }
+        }
+        if (w.id > workspace_count and w.visible) return error.InvalidLayout;
         for (w.nodes, 0..) |node, index| if (node.id) |id| {
             for (w.nodes[0..index]) |prior| if (prior.id == id and prior.group == node.group) return error.InvalidLayout;
         };
@@ -120,8 +163,9 @@ pub fn parse(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
         if (cursor != w.nodes.len) return error.InvalidLayout;
         try validateColumns(w);
     }
+    for (paired, seen[workspace_count..]) |has_pair, has_companion| if (has_pair != has_companion) return error.InvalidLayout;
     for (s.windows, 0..) |w, i| {
-        if (w.workspace == 0 or w.workspace > 32 or !seen[w.workspace - 1] or w.order == 0 or w.order == std.math.maxInt(u64) or !validGeometry(w.geometry)) return error.InvalidLayout;
+        if (w.workspace == 0 or w.workspace > limit or !seen[w.workspace - 1] or w.order == 0 or w.order == std.math.maxInt(u64) or !validGeometry(w.geometry)) return error.InvalidLayout;
         if (w.app_id.len > 4096 or w.title.len > 16384) return error.InvalidLayout;
         for (s.windows[0..i]) |previous| if (previous.order == w.order) return error.InvalidLayout;
         if (w.reinsert) |r| if (r.anchor == 0 or !std.math.isFinite(r.ratio) or r.ratio < 0.05 or r.ratio > 0.95) return error.InvalidLayout;
@@ -171,9 +215,22 @@ pub fn stringify(a: std.mem.Allocator, saved: Saved) ![]u8 {
     return std.json.Stringify.valueAlloc(a, saved, .{ .emit_null_optional_fields = false });
 }
 
+test "hybrid workspace snapshots require a bounded view and a companion slot" {
+    const a = std.testing.allocator;
+    const start = "{\"version\":4,\"windows\":[],\"workspaces\":[";
+    const primary = "{\"id\":1,\"zones\":{}}";
+    const companion = "{\"id\":33}";
+    try std.testing.expectError(error.InvalidLayout, parse(a, start ++ primary ++ "]}"));
+    try std.testing.expectError(error.InvalidLayout, parse(a, start ++ companion ++ "]}"));
+    try std.testing.expectError(error.InvalidLayout, parse(a, start ++ "{\"id\":1,\"zones\":{\"first\":{\"mode\":\"canvas\",\"zoom\":0}}}," ++ companion ++ "]}"));
+    var saved = try parse(a, start ++ companion ++ "," ++ primary ++ "]}");
+    defer saved.deinit();
+    try std.testing.expectEqual(@as(u8, 70), saved.value.workspaces[1].zones.?.first.zoom);
+}
+
 test "workspace saves reject unsupported versions and malformed trees" {
     const a = std.testing.allocator;
-    try std.testing.expectError(error.UnsupportedLayoutVersion, parse(a, "{\"version\":4,\"workspaces\":[],\"windows\":[]}"));
+    try std.testing.expectError(error.UnsupportedLayoutVersion, parse(a, "{\"version\":5,\"workspaces\":[],\"windows\":[]}"));
     try std.testing.expectError(error.InvalidLayout, parse(a, "{\"workspaces\":[{\"id\":1,\"nodes\":[{}]}],\"windows\":[]}"));
     var valid = try parse(a, "{\"workspaces\":[{\"id\":2,\"nodes\":[{}, {\"id\":1}, {\"id\":2}]}],\"windows\":[]}");
     defer valid.deinit();

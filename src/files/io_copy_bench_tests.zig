@@ -20,11 +20,7 @@ fn getenv(name: [:0]const u8) ?[]const u8 {
     return std.mem.span(value);
 }
 
-fn nowNs() u64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
-}
+const nowNs = @import("platform").clock.monotonicNs;
 
 const Set = struct { name: []const u8, count: usize, size: usize };
 const sets = [_]Set{

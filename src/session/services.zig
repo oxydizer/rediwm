@@ -49,13 +49,7 @@ pub const Manager = struct {
 
     const Helper = struct { pid: std.posix.pid_t, command: []u8 };
 
-    fn nowMs() i64 {
-        var ts: std.posix.timespec = undefined;
-        switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-            .SUCCESS => return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000),
-            else => return 0,
-        }
-    }
+    const nowMs = platform.clock.monotonicMs;
 
     pub fn create(server: *Server, allocator: std.mem.Allocator) !*Manager {
         const mgr = try allocator.create(Manager);

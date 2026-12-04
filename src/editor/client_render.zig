@@ -56,12 +56,7 @@ pub fn render(self: *Client) !void {
             const radius: f64 = ui_theme.global.radius_lg;
             const width: f64 = @floatFromInt(w);
             const height: f64 = @floatFromInt(h);
-            c.cairo_new_sub_path(cr);
-            c.cairo_arc(cr, width - radius, radius, radius, -std.math.pi / 2.0, 0);
-            c.cairo_arc(cr, width - radius, height - radius, radius, 0, std.math.pi / 2.0);
-            c.cairo_arc(cr, radius, height - radius, radius, std.math.pi / 2.0, std.math.pi);
-            c.cairo_arc(cr, radius, radius, radius, std.math.pi, 3 * std.math.pi / 2.0);
-            c.cairo_close_path(cr);
+            shell_ui.roundedPath(cr, 0, 0, width, height, radius);
             c.cairo_clip(cr);
         }
     }

@@ -215,7 +215,7 @@ pub fn setTiledOn(toplevel: *Toplevel, output: *Output, tile: tiling.Tile) void 
     toplevel.clearZoomBoost();
     if (!toplevel.in_world or toplevel.isFullscreen()) return;
     toplevel.finishZoomAnimation();
-    const usable = output.usableBox();
+    const usable = if (@import("../hybrid_zones.zig").forWindow(toplevel)) |v| v.logical else output.usableBox();
     if (usable.width <= 0 or usable.height <= 0) return;
 
     const rect = tiling.tileRect(usable, tile, toplevel.server.config.compositor.windowGap());

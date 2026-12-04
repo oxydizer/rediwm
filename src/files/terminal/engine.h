@@ -79,6 +79,8 @@ bool ft_running(const FT *t);
 bool ft_active(const FT *t);
 /* Foreground PTY process group, or 0 when there is none. */
 int ft_foreground_group(const FT *t);
+/* Whether the program reads echoed lines (not raw, not a hidden entry). */
+bool ft_line_input(const FT *t);
 /* Identify whether a lone session leader is still the shell we launched. */
 int ft_leader_pid(const FT *t);
 bool ft_matches_shell(const FT *t, const char *executable);

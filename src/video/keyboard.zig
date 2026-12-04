@@ -17,10 +17,7 @@ pub const Input = struct {
     osd: *Osd = undefined,
     pointer: ?*wl.Pointer = null,
     cursor: Cursor = .{},
-    cursor_surface: ?*wl.Surface = null,
-    cursor_theme: ?*wl.CursorTheme = null,
     inside: bool = false,
-    serial: u32 = 0,
     cursor_hidden: ?bool = null,
     axis: f64 = 0,
     discrete: i32 = 0,
@@ -31,20 +28,7 @@ pub const Input = struct {
         const hide = self.fullscreen and !self.osd.visible;
         if (self.cursor_hidden == hide) return;
         self.cursor_hidden = hide;
-        if (hide) {
-            ptr.setCursor(self.serial, null, 0, 0);
-        } else if (!self.cursor.set(ptr, self.serial, "default")) {
-            const theme = self.cursor_theme orelse return;
-            const cursor = theme.getCursor("left_ptr") orelse return;
-            if (cursor.image_count == 0) return;
-            const img = cursor.images[0];
-            const buffer = img.getBuffer() catch return;
-            const surface = self.cursor_surface orelse return;
-            ptr.setCursor(self.serial, surface, @intCast(img.hotspot_x), @intCast(img.hotspot_y));
-            surface.attach(buffer, 0, 0);
-            surface.damage(0, 0, @intCast(img.width), @intCast(img.height));
-            surface.commit();
-        }
+        if (hide) self.cursor.hide(ptr) else self.cursor.show(ptr, "default");
     }
 
     fn pointerEvent(_: *wl.Pointer, ev: wl.Pointer.Event, self: *Input) void {
@@ -53,7 +37,7 @@ pub const Input = struct {
         switch (ev) {
             .enter => |e| {
                 self.inside = true;
-                self.serial = e.serial;
+                self.cursor.entered(e.serial);
                 self.cursor_hidden = null;
                 bar.motion(@floatCast(e.surface_x.toDouble()), @floatCast(e.surface_y.toDouble()));
                 self.syncCursor();
@@ -84,8 +68,6 @@ pub const Input = struct {
 
     pub fn deinit(self: *Input) void {
         self.cursor.deinit();
-        if (self.cursor_theme) |theme| theme.destroy();
-        if (self.cursor_surface) |surface| surface.destroy();
         if (self.pointer) |p| p.release();
         if (self.keyboard) |k| k.release();
         if (self.state) |s| c.xkb_state_unref(s);

@@ -12,6 +12,7 @@ const Output = @import("../Output.zig");
 const Toplevel = @import("../Toplevel.zig");
 const auto_tiling = @import("../auto_tiling.zig");
 const workspaces_mod = @import("../workspaces.zig");
+const zones = @import("../hybrid_zones.zig");
 const window_tabs = @import("../window_tabs.zig");
 const placeholder_match = @import("../placeholder_match.zig");
 const view = @import("menu_view_windows.zig");
@@ -114,7 +115,7 @@ pub fn spec(menu: *StartMenu, a: std.mem.Allocator, callbacks: view.Callbacks) ?
     var it = server.world.toplevels.iterator(.forward);
     while (it.next()) |top| {
         if (!listed(top) or drill.isClosing(top.id) or !belongs(top, entry.id, entry.startup_wm_class)) continue;
-        const workspace: ?u8 = if (spaces.active and top.workspace_id != 0) top.workspace_id else null;
+        const workspace: ?u8 = if (spaces.active and top.workspace_id != 0) zones.owner(top.workspace_id) else null;
         const floating: ?bool = if (canFloat(server, top)) auto_tiling.isFloating(top) else null;
         var buf: [96]u8 = undefined;
         const detail = a.dupe(u8, view.detail(&buf, workspace, if (spaces.active and spaces.tiles(top.workspace_id)) auto_tiling.isFloating(top) else null, top.minimized, top == focused)) catch return null;
@@ -263,9 +264,10 @@ fn run(menu: *StartMenu, action: view.Action) void {
         },
         .move_here => {
             const here = hereWorkspace(menu) orelse return;
+            const destination = zones.active(&server.world.workspaces, here);
             for (menu.drill_windows) |window| {
                 const top = find(server, window) orelse continue;
-                if (top.workspace_id != here) server.world.workspaces.moveTo(top, here);
+                if (zones.owner(top.workspace_id) != here) server.world.workspaces.moveTo(top, destination);
             }
             rebuild(menu);
         },

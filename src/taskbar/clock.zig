@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Taskbar = @import("../Taskbar.zig");
-const c_time = @import("../taskbar/c_time.zig").c;
+const c_time = @import("c");
 const gpa = @import("../main.zig").gpa;
 const text = @import("ui").text;
 const ui_theme = @import("ui").theme;

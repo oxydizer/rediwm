@@ -720,12 +720,7 @@ pub fn clockOverridden() bool {
 pub fn nowMs() i64 {
     if (override_ms) |ms| return ms;
     if (frame_ms) |ms| return ms;
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => {},
-        else => return 0,
-    }
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
+    return @import("platform").clock.monotonicMs();
 }
 
 pub fn setSpeed(new_speed: f32) void {

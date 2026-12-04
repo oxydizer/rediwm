@@ -344,7 +344,18 @@ pub const KeyboardLayoutsData = struct {
     current_idx: ?u32 = null,
 };
 
-pub const LayoutTarget = union(enum) { next, prev, index: u32 };
+pub const LayoutTarget = union(enum) {
+    next,
+    prev,
+    index: u32,
+
+    /// "next" or "prev", in any case; null for anything else.
+    pub fn named(name: []const u8) ?LayoutTarget {
+        if (std.ascii.eqlIgnoreCase(name, "next")) return .next;
+        if (std.ascii.eqlIgnoreCase(name, "prev")) return .prev;
+        return null;
+    }
+};
 
 /// One keyboard layout ("xkb") or Fcitx input method ("fcitx").
 pub const InputSourceData = struct {

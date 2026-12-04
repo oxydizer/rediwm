@@ -1456,7 +1456,7 @@ msgstr ""
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr ""
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
 msgstr ""
 
@@ -1494,6 +1494,10 @@ msgstr ""
 
 #: src/control_center/welcome.zig
 msgid "Choose how your desktop works."
+msgstr ""
+
+#: src/control_center/sections/zone_wallpaper.zig
+msgid "Choose image…"
 msgstr ""
 
 #: src/printing/cups.zig
@@ -1940,6 +1944,10 @@ msgstr ""
 
 #: src/video/player.zig
 msgid "Could not load subtitles"
+msgstr ""
+
+#: src/control_center/sections/zone_wallpaper.zig
+msgid "Could not load this wallpaper."
 msgstr ""
 
 #: src/files/volumes.zig
@@ -2620,8 +2628,16 @@ msgstr ""
 msgid "Desktop portals"
 msgstr ""
 
+#: src/control_center/sections/desktop.zig
+msgid "Desktop settings"
+msgstr ""
+
 #: src/control_center/search_index.zig
 msgid "Desktop switching"
+msgstr ""
+
+#: src/control_center/sections/zone_wallpaper.zig
+msgid "Desktop wallpaper"
 msgstr ""
 
 #: src/files/app_git_sidebar.zig
@@ -5208,7 +5224,7 @@ msgstr ""
 msgid "No single rule opens this port; check the rules list."
 msgstr ""
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "No sources available."
 msgstr ""
 
@@ -5535,6 +5551,10 @@ msgstr ""
 
 #: src/control_center/sections/firewall.zig
 msgid "Optional"
+msgstr ""
+
+#: src/rediterm/menus.zig
+msgid "Options"
 msgstr ""
 
 #: src/files/app_menu.zig
@@ -7147,7 +7167,7 @@ msgstr ""
 msgid "Shadow"
 msgstr ""
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Share screen"
 msgstr ""
 
@@ -8631,6 +8651,10 @@ msgstr ""
 msgid "Use at most 512 bytes without line breaks or control characters."
 msgstr ""
 
+#: src/control_center/sections/zone_wallpaper.zig
+msgid "Use desktop wallpaper"
+msgstr ""
+
 #: src/control_center/folder_picker.zig
 msgid "Use folder"
 msgstr ""
@@ -8649,6 +8673,10 @@ msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
 msgid "Use suggested resolution"
+msgstr ""
+
+#: src/control_center/sections/zone_wallpaper.zig
+msgid "Use wallpaper"
 msgstr ""
 
 #: src/system_monitor/app_summary_ram.zig
@@ -8761,6 +8789,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "Wallpaper"
+msgstr ""
+
+#: src/control_center/sections/zone_wallpaper.zig
+msgid "Wallpaper images"
 msgstr ""
 
 #: src/control_center/sections/power.zig
@@ -9047,6 +9079,18 @@ msgstr ""
 msgid "Zombie"
 msgstr ""
 
+#: src/control_center/search_index.zig
+msgid "Zone A wallpaper"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Zone B wallpaper"
+msgstr ""
+
+#: src/zone_headers.zig
+msgid "Zone settings"
+msgstr ""
+
 #: src/control_center/sections/shortcuts.zig
 msgid "Zoom In"
 msgstr ""
@@ -9325,6 +9369,10 @@ msgstr ""
 
 #: src/control_center/sections/network_proxy.zig
 msgid "http://wpad.example.com/wpad.dat"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "hybrid zones background image"
 msgstr ""
 
 #: src/control_center/search_index.zig
@@ -10259,3 +10307,8 @@ msgctxt "polkit"
 msgid "Authentication is required to manage login accounts"
 msgstr ""
 
+
+
+#: src/rediterm/menus.zig
+msgid "Animate busy cursor"
+msgstr ""

@@ -26,7 +26,7 @@ test "button release does not cancel the launch triggered by its press" {
 
 test "desktop shortcut picker searches, confirms separately and cancels without work" {
     const picker = @import("../files/open_with.zig");
-    const entries = [_]@import("dotdesktop.zig").parser.AppEntry{
+    const entries = [_]@import("../start_menu/applications.zig").AppEntry{
         .{ .id = "first.desktop", .desktop_file_path = "/apps/first.desktop", .name = "First App", .exec = "true" },
         .{ .id = "second.desktop", .desktop_file_path = "/apps/second.desktop", .name = "Second App", .exec = "true" },
     };
