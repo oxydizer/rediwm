@@ -12,6 +12,16 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (@import("app_audio_playlist.zig").button(self, button, pressed)) return;
     if (button == 0x110 and !pressed and @import("app_audio_bar.zig").release(self)) return;
     if (self.terminalButton(button, pressed)) return;
+    if (button == 0x112 and pressed and self.tabs_visible and self.chooser == null and
+        self.dialog == null and self.menu == null and !self.search_visible and self.focus != .location_bar)
+    {
+        const field = header.field(self.w);
+        const x = self.mouse_x;
+        const y = self.mouse_y;
+        if (field.contains(x, y) and y >= field.y + header.field_pad_y and y < field.y + field.h - header.field_pad_y) {
+            if (self.breadcrumbs(null, x)) |hit| return @import("app_tabs.zig").openBreadcrumbTab(self, hit.path);
+        }
+    }
     if (pressed and self.dialog == null and self.menu == null and self.focus == .terminal) {
         self.focus = .file_view;
         self.terminalDamage();

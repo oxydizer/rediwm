@@ -742,6 +742,7 @@ test {
 
 test {
     _ = @import("app_archives_tests.zig");
+    _ = @import("app_breadcrumb_tests.zig");
     _ = @import("app_torrent_browse_tests.zig");
 }
 

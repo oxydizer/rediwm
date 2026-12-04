@@ -104,9 +104,22 @@ pub fn newTab(self: *App) void {
 /// A tab on `path`, beside the active one; `activate` switches to it, else it
 /// opens in the background like a browser's middle click.
 pub fn openTab(self: *App, path: []const u8, activate_it: bool) void {
+    openTabAt(self, path, activate_it, 0, false);
+}
+
+/// Opens a path borrowed from the active breadcrumb trail in the background.
+pub fn openBreadcrumbTab(self: *App, path: []const u8) void {
+    const archive_len = if (path.len >= self.history.archive_len) self.history.archive_len else 0;
+    openTabAt(self, path, false, archive_len, archive_len > 0 and self.history.torrent);
+}
+
+fn openTabAt(self: *App, path: []const u8, activate_it: bool, archive_len: usize, torrent: bool) void {
+    if (self.chooser != null) return;
     ensureTabs(self);
-    if (self.tabs.items.len >= max_tabs or self.chooser != null) return;
+    if (self.tabs.items.len == 0 or self.tabs.items.len >= max_tabs) return;
     var history = history_mod.History.init(self.allocator, path) catch return;
+    history.archive_len = archive_len;
+    history.torrent = torrent;
     const tab = self.allocator.create(FolderTab) catch {
         history.deinit();
         return;
