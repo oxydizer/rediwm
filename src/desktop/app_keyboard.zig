@@ -50,6 +50,11 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
         return;
     }
     if (self.edit == .open_with) {
+        if (sym == c.XKB_KEY_Escape) {
+            self.closePicker();
+            self.edit = .none;
+            return;
+        }
         if (self.open_with_pending or self.open_with_launch_pending) return;
         if (self.applications) |*picker| {
             const w = self.geometry.w;
@@ -127,16 +132,6 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
             self.edit_text.clearRetainingCapacity();
             self.choice = 0;
             return;
-        }
-        if (self.edit == .open_with) {
-            if (sym == c.XKB_KEY_Down) {
-                if (self.choiceEntry(self.choice + 1) != null) self.choice += 1;
-                return;
-            }
-            if (sym == c.XKB_KEY_Up) {
-                self.choice -|= 1;
-                return;
-            }
         }
         if (sym == c.XKB_KEY_Return) {
             self.finishEdit();
