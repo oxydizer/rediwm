@@ -509,6 +509,38 @@ pub const Worker = struct {
             }
         }
     }
+    const AssociationLaunch = struct {
+        worker: *Worker,
+        token: u64,
+        name: []const u8,
+        pid: i32 = 0,
+
+        fn observed(_: *anyopaque, pid: c_int, data: ?*anyopaque) callconv(.c) void {
+            const launch: *AssociationLaunch = @ptrCast(@alignCast(data orelse return));
+            launch.pid = pid;
+            // GIO owns the child. A full placement queue must not kill it.
+            launch.worker.adoptStarted(pid, launch.name) catch {};
+        }
+    };
+
+    fn launchAssociated(self: *Worker, cmd: Command, mem: std.mem.Allocator) !void {
+        const associations = @import("../files/associations.zig");
+        const filename = try mem.dupeSentinel(u8, cmd.path, 0);
+        var app = try associations.DefaultApplication.resolve(filename);
+        defer app.deinit();
+        var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = app.id() };
+        var why: associations.Why = .{};
+        try app.launchObserved(filename, AssociationLaunch.observed, &launch, &why);
+        if (cmd.token != 0) {
+            var result = Launched{ .token = cmd.token, .pid = launch.pid };
+            result.setApp(launch.name);
+            _ = c.pthread_mutex_lock(&self.mutex);
+            self.launched = result;
+            _ = c.pthread_mutex_unlock(&self.mutex);
+            signal(self.wake_main);
+        }
+    }
+
     fn execute(self: *Worker, cmd: Command) !void {
         switch (cmd.kind) {
             .send => {
@@ -621,6 +653,7 @@ pub const Worker = struct {
                 var arena = std.heap.ArenaAllocator.init(a);
                 defer arena.deinit();
                 const mem = arena.allocator();
+                if (!cmd.folder and cmd.value.len == 0) return self.launchAssociated(cmd, mem);
                 var args: std.ArrayList([]const u8) = .empty;
                 const defaults = @import("../config_runtime/default_apps.zig");
                 const preferences = defaults.load(mem, self.io, self.environ);
