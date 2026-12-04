@@ -133,10 +133,9 @@ Each step is a separate change that can be reviewed and reverted alone.
 | G | Clearer names, one file at a time, worst first | Low per file | builds, the file's suites |
 | H | Row widget, tooltip widget, tray menu | Medium: visible | screenshots before and after |
 
-Not in any step yet: `lerpArgb`/`unpack` (`ImageBuffer.zig`, `icon_cache.zig`)
-and the two near-identical caches in `pdf/cache.zig`. Step C also left test
-helpers, which the duplication figure does not count, and the two identical
-test-only worker gates in `files/io_*`.
+Not in any step yet: the two near-identical caches in `pdf/cache.zig`. Step C
+also left test helpers, which the duplication figure does not count, and the two
+identical test-only worker gates in `files/io_*`.
 
 Step E put the cursor and resize edges in `ui/client_cursor.zig` and made the
 host's output tracker public as `app_kit.Outputs`. Video uses the shared cursor
@@ -148,7 +147,8 @@ gained optional hooks (`onLoop`, `pointerLeave`, touchpad source and stop,
 `app_kit/window.zig`. Its buffers are reused, so a translucent background must
 replace pixels rather than blend over them.
 
-Editor and PDF can follow. Files and Video have much more of their own window
+Editor and PDF can follow; they already take their frame buffers from
+`app_kit.window_buffer.Pool`. Files and Video have much more of their own window
 handling; look again after that. `images_viewer.py`, `editor.py` and
 `screencast.py` stop early on `master`, so compare those apps' requests and
 screenshots side by side, or fix the suites first.
@@ -185,6 +185,9 @@ and stays.
 
 Every code step: Debug and ReleaseSafe builds, `zig build test`, and the listed
 suites, with failures compared against a clean build of the same commit.
+
+After H, ImageBuffer's copy of `lerpArgb`/`unpack` went with `createScaled`,
+which nothing called, leaving the one in `icon_cache.zig`.
 
 ## From the audit, set aside
 

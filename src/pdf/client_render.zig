@@ -7,35 +7,18 @@ const shell_ui = @import("ui").cairo;
 const repaint = @import("ui").repaint;
 const main_mod = @import("main.zig");
 const Client = main_mod.Client;
-const Buffer = main_mod.Buffer;
 const wl = @import("wayland").client.wl;
-
-pub fn acquireBuffer(self: *Client, w: i32, h: i32) !?*Buffer {
-    for (self.buffers) |slot| if (slot) |buffer| {
-        if (!buffer.busy and buffer.w == w and buffer.h == h) return buffer;
-    };
-    for (&self.buffers) |*slot| {
-        if (slot.*) |buffer| {
-            if (buffer.busy) continue;
-            buffer.destroy();
-            slot.* = null;
-        }
-        slot.* = try Buffer.create(self, w, h);
-        return slot.*;
-    }
-    return null;
-}
 
 pub fn render(self: *Client) !void {
     self.updateCursor();
     const glow_only = !self.app.dirty and (self.app.toolbar_dirty or !self.app.pointer_damage.isEmpty());
-    if (!self.configured or !(self.app.dirty or glow_only) or self.outstanding >= 2) return;
+    if (!self.configured or !(self.app.dirty or glow_only) or self.buffers.outstanding >= 2) return;
     if (glow_only and self.frame_callback != null) return;
 
     const tbh = self.titlebarHeight();
     const w = self.app.w;
     const h = self.app.h + tbh;
-    const buffer = (try self.acquireBuffer(w * self.scale, h * self.scale)) orelse return;
+    const buffer = (try self.buffers.acquire(w * self.scale, h * self.scale)) orelse return;
     // A proximity-glow frame repaints only the toolbar strip and the glowing
     // items, plus whatever changed since this buffer was painted.
     var frame: repaint.Region = .{};
@@ -72,10 +55,8 @@ pub fn render(self: *Client) !void {
         self.applied_scale = self.scale;
     }
     self.xdg_surface.setWindowGeometry(0, 0, w, h);
-    buffer.busy = true;
-    self.outstanding += 1;
-    buffer.stale = .{};
-    for (self.buffers) |slot| if (slot) |other| if (other != buffer) other.stale.merge(&frame);
+    self.buffers.painted(buffer, &frame);
+    self.buffers.submit(buffer);
     if (self.frame_callback == null) {
         if (self.surface.frame()) |callback| {
             callback.setListener(*Client, frameDone, self);

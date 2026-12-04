@@ -38,6 +38,7 @@ pub fn create(display: *wl.Display, setup: Setup, primary: bool, paths: []const 
     if (self.compositor == null or self.shm == null or self.wm_base == null) {
         return error.MissingWaylandGlobals;
     }
+    self.buffers.shm = self.shm.?;
 
     // Logical output sizes, for the first window size.
     if (self.outputs.manager != null and display.roundtrip() != .SUCCESS) return error.DisplayFailed;
@@ -146,9 +147,7 @@ pub fn destroy(self: *Client) void {
     self.cursor.deinit();
     self.surface.destroy();
     if (self.registry) |registry| registry.destroy();
-    for (self.buffers) |slot| {
-        if (slot) |buffer| buffer.destroy();
-    }
+    self.buffers.deinit();
     self.app.deinit();
     self.clipboard.deinit();
     self.compose.deinit();
