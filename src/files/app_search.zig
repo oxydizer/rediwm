@@ -333,7 +333,16 @@ pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usi
     return removed;
 }
 
+pub const ResultIndexEntry = struct {
+    position: usize,
+    device: u64,
+    inode: u64,
+};
+
 fn clearResults(self: *App) void {
+    // Release borrowed keys before releasing their backing strings.
+    self.recursive_result_index.deinit(self.allocator);
+    self.recursive_result_index = .empty;
     for (self.recursive_results.items) |item| freeResult(self.allocator, item);
     self.recursive_results.clearRetainingCapacity();
     self.recursive_result_bytes = 0;
@@ -378,6 +387,7 @@ test "recursive search includes hidden entries and reports unavailable metadata"
     app.scan_notice_shown = true;
     app.show_hidden = false;
     app.recursive_results = .empty;
+    app.recursive_result_index = .empty;
     app.recursive_query = try allocator.dupe(u8, "needle");
     app.recursive_root = try allocator.dupe(u8, "/root");
 
@@ -438,6 +448,7 @@ test "recursive search matches entry names, not containing directory names" {
     app.recursive_result_bytes = 0;
     app.recursive_next_projection_count = 32;
     app.recursive_results = .empty;
+    app.recursive_result_index = .empty;
     app.recursive_query = try allocator.dupe(u8, "needle");
     app.recursive_root = try allocator.dupe(u8, "/root");
 
@@ -490,6 +501,7 @@ test "recursive search retains more than five thousand matches within its memory
     app.loading = true;
     app.scan_notice_shown = true;
     app.recursive_results = .empty;
+    app.recursive_result_index = .empty;
     app.recursive_query = try allocator.dupe(u8, "needle");
     app.recursive_root = try allocator.dupe(u8, "/root");
 
@@ -542,6 +554,7 @@ test "confirmed removal compacts owned results and preserves exact accounting" {
     var app: App = undefined;
     app.allocator = allocator;
     app.recursive_results = .empty;
+    app.recursive_result_index = .empty;
     app.recursive_result_bytes = 0;
     app.recursive_search_dirty = false;
     defer {
