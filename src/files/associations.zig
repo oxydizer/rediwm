@@ -265,11 +265,63 @@ pub const Applications = struct {
         if (g_app_info_set_as_default_for_type(app, self.content_type, null) == 0) return error.DefaultFailed;
     }
 
+    /// Creates an owned launch request that can safely cross a worker boundary.
+    /// The request holds its own GIO reference and path copies; it does not borrow
+    /// this dialog's snapshot or allocator.
+    pub fn launchIntent(self: *const Applications, index: usize, remember: bool) !LaunchIntent {
+        if (index >= self.entries.items.len) return error.InvalidApplication;
+        const allocator = std.heap.c_allocator;
+        const paths = try allocator.alloc([:0]const u8, self.paths.len);
+        errdefer allocator.free(paths);
+        var copied: usize = 0;
+        errdefer for (paths[0..copied]) |path| allocator.free(path);
+        for (self.paths, 0..) |path, i| {
+            paths[i] = try allocator.dupeSentinel(u8, path, 0);
+            copied += 1;
+        }
+        const content_type = try allocator.dupeSentinel(u8, self.content_type, 0);
+        errdefer allocator.free(content_type);
+        return .{
+            .allocator = allocator,
+            .app = g_object_ref(self.entries.items[index].app),
+            .paths = paths,
+            .content_type = content_type,
+            .same_type = self.same_type,
+            .remember = remember and self.same_type,
+        };
+    }
+
     pub fn launch(self: *Applications, index: usize, remember: bool) !void {
-        const app = self.entries.items[index].app;
-        const a = self.arena.child_allocator;
-        const files = try a.alloc(List, self.paths.len);
-        defer a.free(files);
+        var intent = try self.launchIntent(index, remember);
+        defer intent.deinit();
+        var why: Why = .{};
+        try intent.execute(&why);
+    }
+};
+
+/// A self-contained launch request. Its GIO application reference and paths
+/// remain valid after the picker or discovery snapshot has been destroyed.
+pub const LaunchIntent = struct {
+    allocator: Allocator,
+    app: *anyopaque,
+    paths: []const [:0]const u8,
+    content_type: [:0]const u8,
+    same_type: bool,
+    remember: bool,
+
+    pub fn deinit(self: *LaunchIntent) void {
+        g_object_unref(self.app);
+        for (self.paths) |path| self.allocator.free(path);
+        self.allocator.free(self.paths);
+        self.allocator.free(self.content_type);
+        self.* = undefined;
+    }
+
+    /// Runs on the host's worker thread. A successful open followed by a
+    /// failed default update returns DefaultFailed, preserving Files semantics.
+    pub fn execute(self: *const LaunchIntent, why: *Why) !void {
+        const files = try self.allocator.alloc(List, self.paths.len);
+        defer self.allocator.free(files);
         for (self.paths, 0..) |path, i| files[i] = .{
             .data = g_file_new_for_path(path),
             .next = if (i + 1 < files.len) &files[i + 1] else null,
@@ -277,15 +329,35 @@ pub const Applications = struct {
         };
         defer for (files) |file| g_object_unref(file.data);
         var err: ?*GError = null;
-        if (g_app_info_launch(app, if (files.len > 0) &files[0] else null, null, &err) == 0) {
-            var why: Why = .{};
+        if (g_app_info_launch(self.app, if (files.len > 0) &files[0] else null, null, &err) == 0) {
             why.take(err);
-            log.warn("could not open with {s}: {s}", .{ std.mem.span(g_app_info_get_display_name(app)), why.text() });
+            log.warn("could not open with {s}: {s}", .{ std.mem.span(g_app_info_get_display_name(self.app)), why.text() });
             return error.LaunchFailed;
         }
-        if (remember and self.same_type) self.saveDefault(app) catch return error.DefaultFailed;
+        if (self.remember) try saveDefaultForType(self.allocator, self.app, self.content_type);
     }
 };
+
+fn saveDefaultForType(allocator: Allocator, app: *anyopaque, content_type: [:0]const u8) !void {
+    // GIO merges aliases in file order when reading defaults, but its setter
+    // updates only the exact key. Update every existing MIME alias as well.
+    const filename = try std.fmt.allocPrintSentinel(allocator, "{s}/mimeapps.list", .{g_get_user_config_dir()}, 0);
+    defer allocator.free(filename);
+    const key_file = g_key_file_new();
+    defer g_key_file_unref(key_file);
+    if (g_key_file_load_from_file(key_file, filename, 0, null) != 0) {
+        if (g_key_file_get_keys(key_file, "Default Applications", null, null)) |keys| {
+            defer g_strfreev(keys);
+            var i: usize = 0;
+            while (keys[i]) |key| : (i += 1) {
+                if (std.mem.eql(u8, std.mem.span(key), content_type)) continue;
+                if (!mime_db.equals(std.mem.span(key), content_type)) continue;
+                if (g_app_info_set_as_default_for_type(app, key, null) == 0) return error.DefaultFailed;
+            }
+        }
+    }
+    if (g_app_info_set_as_default_for_type(app, content_type, null) == 0) return error.DefaultFailed;
+}
 
 extern fn g_app_info_get_id(app: *anyopaque) ?[*:0]const u8;
 extern fn g_key_file_get_string(key_file: *anyopaque, group: [*:0]const u8, key: [*:0]const u8, err: ?*?*anyopaque) ?[*:0]u8;
