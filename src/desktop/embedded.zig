@@ -181,7 +181,8 @@ pub const Desktop = struct {
                     executor.paused = true;
                     _ = c.pthread_mutex_unlock(&executor.mutex);
                 }
-                try self.app.properties_dialog.open(executor, &.{"/"}, null);
+                const fixture = server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") orelse "/";
+                try self.app.properties_dialog.open(executor, &.{fixture}, null);
             }
         }
         self.syncLayout();
@@ -720,7 +721,11 @@ pub const Desktop = struct {
                 .stale => {},
                 .permission_updated => self.app.invalidate(),
                 .ready => {
-                    if (self.app.edit == .properties) self.startPropertiesSizes();
+                    const test_scan = self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") != null and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null;
+                    if (self.app.edit == .properties or test_scan) self.startPropertiesSizes();
+                    if (test_scan and self.app.properties_dialog.state.?.sizes != null) {
+                        log.info("properties lifecycle: scanner started", .{});
+                    }
                     self.app.invalidate();
                 },
                 .failed => {
