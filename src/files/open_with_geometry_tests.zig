@@ -50,7 +50,7 @@ test "Open With geometry keeps normal and compact controls separate" {
     try std.testing.expectEqual(tight.divider, tight.list.y + tight.list.h);
 }
 
-test "Open With desktop can reserve five list rows without changing Files sizing" {
+test "Open With reserves five list rows in both hosts" {
     const original = theme.global.chrome_height;
     defer theme.global.chrome_height = original;
     theme.global.chrome_height = 46;
@@ -67,15 +67,10 @@ test "Open With desktop can reserve five list rows without changing Files sizing
     state.apps.entries = .fromOwnedSlice(&entries);
     defer state.apps.entries = .empty;
 
-    const files_size = state.geometry(960, 540);
-    try std.testing.expectEqual(@as(usize, 2), files_size.rows);
-
-    state.min_visible_rows = 6;
-    const desktop_size = state.geometry(960, 540);
-    try std.testing.expectEqual(@as(usize, 5), desktop_size.rows);
-    try std.testing.expect(desktop_size.box.h > files_size.box.h);
-    try std.testing.expectEqual(@as(f32, 486), desktop_size.box.h);
-    try expectLayout(desktop_size, 540);
+    const size = state.geometry(960, 540);
+    try std.testing.expectEqual(@as(usize, 5), size.rows);
+    try std.testing.expectEqual(@as(f32, 486), size.box.h);
+    try expectLayout(size, 540);
 
     // Short outputs still clamp the dialog to the available height.
     const constrained = state.geometry(360, 280);
@@ -245,7 +240,6 @@ test "both Open With draw paths paint the same compact search field" {
     try std.testing.expect(files_field != hashField(searchPixels(surface, w), x, right, y));
     try std.testing.expectEqualStrings("", state.search_edit.text.items);
 
-    state.min_visible_rows = 6;
     try std.testing.expectEqual(rect, state.searchRect(w, h));
     state.drawWindow(cr, w, h, 0, 0, cfg, std.testing.io);
     try std.testing.expectEqual(files_field, hashField(searchPixels(surface, w), x, right, y));
