@@ -16,6 +16,7 @@ const Fixture = struct {
     hold: bool = false,
     calls: usize = 0,
     deferred: ?C.Deferred = null,
+    failed: bool = false,
 
     fn install(self: *Fixture, conn: *C) !void {
         try conn.register(.{ .path = player_path, .interface = properties, .member = "GetAll", .owner = self, .callback = getAll });
@@ -76,7 +77,6 @@ const Fixture = struct {
         try conn.signal(player_path, properties, "PropertiesChanged", "sa{sv}as", &body);
     }
 
-    failed: bool = false,
     fn hello(owner: ?*anyopaque, conn: *C, result: C.Failure!dbus.wire.Message) void {
         const self: *Fixture = @ptrCast(@alignCast(owner.?));
         _ = result catch {
