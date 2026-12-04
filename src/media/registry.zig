@@ -60,6 +60,24 @@ pub const Registry = struct {
         if (i != self.count) self.entries[i] = self.entries[self.count];
     }
 
+    /// A unique D-Bus owner can hold many MPRIS well-known names. Losing
+    /// the connection invalidates every alias in the same ownership epoch,
+    /// without waiting for potentially hundreds of per-name signals.
+    pub fn forgetOwner(self: *Registry, owner: []const u8) usize {
+        if (owner.len < 2 or owner[0] != ':') return 0;
+        var removed: usize = 0;
+        var i: usize = 0;
+        while (i < self.count) {
+            if (!std.mem.eql(u8, self.entries[i].owner.slice(), owner)) {
+                i += 1;
+                continue;
+            }
+            self.remove(i);
+            removed += 1;
+        }
+        return removed;
+    }
+
     /// Apply an authoritative owner observation. Empty owner means loss.
     /// A replacement invalidates all state and pending requests for the name.
     pub fn observe(self: *Registry, name: []const u8, owner: []const u8) !?u64 {
@@ -157,4 +175,23 @@ test "invalid replacement preserves current owner and selection" {
     try std.testing.expectEqual(token, registry.selected.?);
     try std.testing.expectEqualStrings(":1.2", registry.find(token).?.destination());
     try std.testing.expectEqual(@as(usize, 1), registry.count);
+}
+
+test "unique owner loss removes every alias and preserves unrelated ownership" {
+    var registry: Registry = .{};
+    const a = (try registry.observe(prefix ++ "alias_a", ":1.7")).?;
+    const b = (try registry.observe(prefix ++ "alias_b", ":1.7")).?;
+    const remaining = (try registry.observe(prefix ++ "other", ":1.8")).?;
+    registry.selected = b;
+
+    try std.testing.expectEqual(@as(usize, 0), registry.forgetOwner(":1.9"));
+    try std.testing.expectEqual(@as(usize, 2), registry.forgetOwner(":1.7"));
+    try std.testing.expectEqual(@as(usize, 1), registry.count);
+    try std.testing.expect(registry.find(a) == null);
+    try std.testing.expect(registry.find(b) == null);
+    try std.testing.expect(registry.selected == null);
+    try std.testing.expectEqualStrings(":1.8", registry.find(remaining).?.destination());
+    const new_token = (try registry.observe(prefix ++ "alias_a", ":1.10")).?;
+    try std.testing.expect(new_token > remaining);
+    try std.testing.expect(!registry.update(a, 0, .{ .token = a }));
 }
