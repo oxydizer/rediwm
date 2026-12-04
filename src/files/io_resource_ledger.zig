@@ -66,6 +66,7 @@ const Record = struct {
     /// Whether the record counts toward its job. A resource handed to a
     /// window stops counting: it must not block, and may outlive, the job.
     counted: bool = true,
+    disposal_pending: bool = false,
 };
 
 pub const Ledger = struct {
@@ -75,7 +76,6 @@ pub const Ledger = struct {
     resource_count_by_job: std.AutoHashMapUnmanaged(io_manager.JobId, usize) = .empty,
     borrows: std.ArrayListUnmanaged(Borrow) = .empty,
     job_holds: std.ArrayListUnmanaged(JobHold) = .empty,
-    pending_disposals: std.AutoHashMapUnmanaged(u64, void) = .empty,
     next_resource_id: u64 = 1,
 
     pub fn init(allocator: Allocator) Ledger {
@@ -88,7 +88,6 @@ pub const Ledger = struct {
         self.resource_count_by_job.deinit(self.allocator);
         self.borrows.deinit(self.allocator);
         self.job_holds.deinit(self.allocator);
-        self.pending_disposals.deinit(self.allocator);
         self.* = undefined;
     }
 
@@ -158,9 +157,7 @@ pub const Ledger = struct {
             return error.ResourceOwnerMismatch;
         if (window_id == 0) return error.InvalidWindow;
         if (self.isBorrowed(handle)) return error.ResourceBorrowed;
-        // Reserve the eventual disposal marker at hand-off time. A closing
-        // window must not lose its cleanup request to a later allocation failure.
-        try self.pending_disposals.ensureUnusedCapacity(self.allocator, 1);
+        record.disposal_pending = false;
         record.owner = .window;
         record.holder_window = window_id;
         if (record.counted) {
@@ -195,7 +192,7 @@ pub const Ledger = struct {
             // A pending disposal is waiting for its final job hold to drop.
             // Do not return it to the close sweep, which would otherwise
             // repeatedly attempt the same deferred disposal.
-            if (self.pending_disposals.contains(record.handle.id)) continue;
+            if (record.disposal_pending) continue;
             if (count == out.len) break;
             out[count] = record.handle;
             count += 1;
@@ -210,7 +207,7 @@ pub const Ledger = struct {
         const record = try self.recordPtr(handle);
         if (record.kind != .archive_staging or record.owner != .window)
             return error.StagingResourceUnavailable;
-        if (self.pending_disposals.contains(handle.id))
+        if (record.disposal_pending)
             return error.StagingResourceDisposing;
         for (self.job_holds.items) |hold| {
             if (hold.handle_id == handle.id and hold.job_id == job_id) return;
@@ -234,9 +231,17 @@ pub const Ledger = struct {
             if (hold.handle_id != handle.id or hold.job_id != job_id) continue;
             _ = self.job_holds.swapRemove(i);
             self.decrementJob(job_id);
-            return self.pending_disposals.contains(handle.id) and !self.hasJobHolds(handle);
+            return self.isDisposalPending(handle) and !self.hasJobHolds(handle);
         }
         return error.JobHoldNotFound;
+    }
+
+    pub fn jobHoldCount(self: *const Ledger, job_id: io_manager.JobId) usize {
+        var count: usize = 0;
+        for (self.job_holds.items) |hold| {
+            if (hold.job_id == job_id) count += 1;
+        }
+        return count;
     }
 
     pub fn hasJobHolds(self: *const Ledger, handle: Handle) bool {
@@ -250,13 +255,14 @@ pub const Ledger = struct {
     /// can schedule cleanup only once this returns true.
     pub fn requestDisposal(self: *Ledger, handle: Handle, window_id: u64) !bool {
         if (self.holderOf(handle) != window_id) return error.ResourceHolderMismatch;
-        if (self.pending_disposals.contains(handle.id)) return !self.hasJobHolds(handle);
-        self.pending_disposals.putAssumeCapacity(handle.id, {});
+        const record = try self.recordPtr(handle);
+        record.disposal_pending = true;
         return !self.hasJobHolds(handle);
     }
 
     pub fn isDisposalPending(self: *const Ledger, handle: Handle) bool {
-        return self.pending_disposals.contains(handle.id);
+        const index = self.index_by_id.get(handle.id) orelse return false;
+        return self.records.items[index].disposal_pending;
     }
 
     // ---- borrows ----
@@ -365,7 +371,6 @@ pub const Ledger = struct {
         if (self.isBorrowed(handle)) return error.ResourceBorrowed;
         if (self.hasJobHolds(handle)) return error.ResourceHeldByJob;
 
-        _ = self.pending_disposals.remove(handle.id);
         const last_index = self.records.items.len - 1;
         if (index != last_index) {
             const moved = self.records.items[last_index];
