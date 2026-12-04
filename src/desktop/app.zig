@@ -98,7 +98,6 @@ pub const App = struct {
     open_with_error_len: usize = 0,
     picker_theme: @import("../icon_theme.zig").Config = .{ .theme_name = "", .base_dirs = &.{} },
     menu_labels: [8][]const u8 = undefined,
-    choice: usize = 0,
     last_tick: i64 = 0,
     last_tick_active: bool = false,
     edit_text: std.ArrayList(u8) = .empty,
@@ -365,7 +364,6 @@ pub const App = struct {
     pub const trashPropertiesAction = app_actions.trashPropertiesAction;
     pub const closeTrashCard = app_actions.closeTrashCard;
     pub const finishEdit = app_actions.finishEdit;
-    pub const choiceEntry = app_actions.choiceEntry;
 
     // app_paint.zig
     pub const rasterBand = app_paint.rasterBand;
