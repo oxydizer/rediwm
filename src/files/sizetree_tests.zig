@@ -370,11 +370,7 @@ test "reported relocation and removal reconcile both parents and old paths" {
     owner.clear();
     settle(svc);
     try sh(root, "mv a/sub b/sub");
-    const resolution = @import("sizetree_resolution.zig");
-    resolution.invalidateScope(svc, old);
-    resolution.invalidateScope(svc, new);
-    svc.invalidateDirectory(keys[0], false);
-    svc.invalidateDirectory(keys[1], false);
+    svc.invalidateMutation(&.{ .{ .key = keys[0] }, .{ .key = keys[1] } }, &.{ old, new });
     try std.testing.expectEqual(st.Status.stale, svc.lookup(root).status);
     try std.testing.expect(svc.lookup(old).status != .exact);
     try std.testing.expectEqual(@as(i64, 7), ask(&owner, root, .{}).bytes);
@@ -384,8 +380,7 @@ test "reported relocation and removal reconcile both parents and old paths" {
     owner.clear();
     settle(svc);
     try sh(root, "rm -r b/sub");
-    resolution.invalidateScope(svc, new);
-    svc.invalidateDirectory(keys[1], false);
+    svc.invalidateMutation(&.{.{ .key = keys[1] }}, &.{new});
     try std.testing.expect(svc.lookup(new).status != .exact);
     const after = ask(&owner, root, .{});
     try std.testing.expectEqual(st.Status.exact, after.status);

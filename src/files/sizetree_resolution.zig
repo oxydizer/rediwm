@@ -158,6 +158,11 @@ fn covers(root: []const u8, path: []const u8) bool {
 pub fn invalidateScope(svc: *Service, root: []const u8) void {
     svc.lockAt(@src());
     defer svc.unlock();
+    invalidateScopeLocked(svc, root);
+}
+
+/// Caller holds the service mutex.
+pub fn invalidateScopeLocked(svc: *Service, root: []const u8) void {
     var iterator = svc.paths.valueIterator();
     while (iterator.next()) |slot| {
         const entry = slot.*;

@@ -626,6 +626,10 @@ pub const Service = struct {
     pub fn invalidateDirectory(self: *Service, key: Key, recursive: bool) void {
         self.lockAt(@src());
         defer self.unlock();
+        self.invalidateDirectoryLocked(key, recursive);
+    }
+
+    fn invalidateDirectoryLocked(self: *Service, key: Key, recursive: bool) void {
         const root = self.by_key.get(key) orelse return;
         var id = root;
         while (id != no_id) : (id = schedule.next(self, root, id, true)) {
@@ -639,6 +643,17 @@ pub const Service = struct {
             if (!recursive) break;
         }
         self.bump();
+    }
+
+    pub const DirtyDirectory = struct { key: Key, recursive: bool = false };
+
+    /// Apply related content and path changes as one cache transaction.
+    /// Callers include both parents and any moved/removed subtree identity.
+    pub fn invalidateMutation(self: *Service, directories: []const DirtyDirectory, scopes: []const []const u8) void {
+        self.lockAt(@src());
+        defer self.unlock();
+        for (directories) |dir| self.invalidateDirectoryLocked(dir.key, dir.recursive);
+        for (scopes) |scope| resolution.invalidateScopeLocked(self, scope);
     }
 
     /// Called under the mutex before interpreting any scan outcome.

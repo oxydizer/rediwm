@@ -257,3 +257,50 @@ test "sizetree promotion, cancellation and rescan scheduling need no allocation"
     try std.testing.expect(!failing.has_induced_failure);
     try checkTree(svc);
 }
+
+test "mutation rejects old scans in either relocation reconciliation order" {
+    for ([_]bool{ false, true }) |destination_first| {
+        const svc = try Service.create(std.testing.allocator, 0, auto);
+        defer svc.destroy();
+        const root = try svc.newNode(key(1), "/root", .visible);
+        const source = try svc.newNode(key(2), "a", .visible);
+        const dest = try svc.newNode(key(3), "b", .visible);
+        const moved = try svc.newNode(key(4), "sub", .visible);
+        try svc.attach(root, source);
+        try svc.attach(root, dest);
+        try svc.attach(source, moved);
+        try svc.finishScan(moved, 5, &.{}, false);
+        try svc.finishScan(source, 0, &.{.{ .key = key(4), .name = @constCast("sub") }}, false);
+        try svc.finishScan(dest, 2, &.{}, false);
+        try svc.finishScan(root, 0, &.{
+            .{ .key = key(2), .name = @constCast("a") },
+            .{ .key = key(3), .name = @constCast("b") },
+        }, false);
+        const old_ref = svc.refOf(moved);
+        const old_revision = svc.nodes.items[moved].mutation_revision;
+        svc.nodes.items[moved].scanning = true;
+        svc.invalidateMutation(&.{
+            .{ .key = key(2) },
+            .{ .key = key(3) },
+            .{ .key = key(4), .recursive = true },
+        }, &.{ "/root/a/sub", "/root/b/sub" });
+        try std.testing.expect(svc.acceptScan(old_ref, old_revision) == null);
+        const found = [_]Service.Child{.{ .key = key(4), .name = @constCast("sub") }};
+        if (destination_first) {
+            try svc.finishScan(dest, 2, &found, false);
+            try svc.finishScan(source, 0, &.{}, false);
+        } else {
+            try svc.finishScan(source, 0, &.{}, false);
+            try svc.finishScan(dest, 2, &found, false);
+        }
+        const current = svc.by_key.get(key(4)).?;
+        try std.testing.expectEqual(dest, svc.nodes.items[current].parent);
+        try std.testing.expect(svc.acceptScan(old_ref, old_revision) == null);
+        try svc.finishScan(current, 5, &.{}, false);
+        try checkTree(svc);
+        try std.testing.expectEqual(@as(i64, 7), svc.nodes.items[root].total);
+        try std.testing.expectEqual(@as(u32, 0), svc.nodes.items[root].pending);
+        try std.testing.expectEqual(@as(i64, 0), svc.nodes.items[source].total);
+        try std.testing.expectEqual(@as(i64, 7), svc.nodes.items[dest].total);
+    }
+}
