@@ -263,3 +263,76 @@ test "only the holder disposes a window-owned resource, and closing a window dis
     try std.testing.expectEqual(io_resource_ledger.Owner.operation_worker, runtime.resource_ledger.ownerOf(worker_resource).?);
     try runtime.resource_ledger.release(worker_resource, .operation_worker);
 }
+
+
+test "transfer holds defer window staging disposal until the cleanup worker runs" {
+    const allocator = std.testing.allocator;
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var runtime = io_runtime.Runtime.init(allocator);
+    defer runtime.deinit();
+
+    var window = try service.registerWindow();
+    defer window.close();
+
+    var context: io_service_tasks.Context = .{ .allocator = allocator, .io = std.testing.io };
+    var coordinator: Coordinator = .{
+        .allocator = allocator,
+        .service = &service,
+        .runtime = &runtime,
+        .tasks = try io_service_tasks.create(&context, .tasks),
+        .staging_tasks = try io_service_tasks.create(&context, .staging),
+    };
+    defer {
+        coordinator.tasks.deinit();
+        coordinator.staging_tasks.deinit();
+        coordinator.task_backlog.deinit(allocator);
+        coordinator.prepare_backlog.deinit(allocator);
+        coordinator.staging_backlog.deinit(allocator);
+        coordinator.staging_cleanups.deinit(allocator);
+        coordinator.window_held.deinit(allocator);
+        var holds = coordinator.job_staging_holds.valueIterator();
+        while (holds.next()) |items| items.deinit(allocator);
+        coordinator.job_staging_holds.deinit(allocator);
+    }
+
+    var template = "/tmp/rediwm_staging_hold_XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    const root = try allocator.dupe(u8, std.mem.span(raw));
+    const child = try std.fs.path.join(allocator, &.{ root, "member.txt" });
+    defer allocator.free(child);
+    defer allocator.free(root);
+
+    const handle = try runtime.resource_ledger.register(1, .archive_staging, .operation_executor);
+    try coordinator.handResourceToWindow(handle, .operation_executor, window.window_id, root);
+
+    const sources = [_]struct { path: []const u8 }{
+        .{ .path = child },
+        .{ .path = try std.fmt.allocPrint(allocator, "{s}-sibling/file", .{root}) },
+    };
+    defer allocator.free(sources[1].path);
+
+    try coordinator.acquireStagingHolds(100, window.window_id, sources[0..]);
+    try std.testing.expectEqual(@as(usize, 1), runtime.resource_ledger.jobResourceCount(100));
+    try std.testing.expectError(error.JobHoldNotFound, runtime.resource_ledger.releaseJobHold(handle, 101));
+
+    try coordinator.disposeWindowResource(handle, window.window_id);
+    try std.testing.expect(runtime.resource_ledger.isDisposalPending(handle));
+    try std.testing.expectEqual(io_resource_ledger.Owner.window, runtime.resource_ledger.ownerOf(handle).?);
+    var stat: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.lstat(root, &stat));
+
+    coordinator.releaseJobStagingHolds(100);
+    coordinator.pumpPendingWindowDisposals();
+    try std.testing.expectEqual(io_resource_ledger.Owner.coordinator, runtime.resource_ledger.ownerOf(handle).?);
+    coordinator.pumpStagingCleanups(@import("io_workers.zig").monotonicMs());
+
+    for (0..1000) |_| {
+        coordinator.pumpTasks();
+        if (runtime.resource_ledger.ownerOf(handle) == null) break;
+        _ = std.posix.system.poll(&.{}, 0, 1);
+    } else return error.Timeout;
+    try std.testing.expect(c.lstat(root, &stat) != 0);
+}
