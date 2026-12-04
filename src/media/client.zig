@@ -279,6 +279,21 @@ pub const Client = struct {
         const self: *Client = @ptrCast(@alignCast(context.?));
         if (self.stopped or self.failed) return;
         const change = try protocol.nameOwnerChanged(message);
+        // An MPRIS service can own hundreds of aliases. The unique-name
+        // disappearance is authoritative for all of them, even if the
+        // daemon has not delivered each individual NameOwnerChanged yet.
+        if (std.mem.startsWith(u8, change.name, ":")) {
+            if (change.new_owner.len != 0) return;
+            for (self.registry.entries[0..self.registry.count]) |*entry| {
+                if (!std.mem.eql(u8, entry.destination(), change.name)) continue;
+                self.invalidateOwner(entry.name.slice());
+            }
+            if (self.registry.forgetOwner(change.name) != 0) {
+                self.reconcile();
+                self.changed();
+            }
+            return;
+        }
         if (!std.mem.startsWith(u8, change.name, player_prefix) or std.mem.eql(u8, change.name, player_prefix ++ "playerctld")) return;
         self.invalidateOwner(change.name);
         const observed = self.registry.observe(change.name, change.new_owner) catch |err| {
