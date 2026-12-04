@@ -2,7 +2,7 @@
 """Real headless Desktop Properties executor/event-loop teardown and recreation.
 
 The temporary test hook is scoped to REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE.
-No user files or permission bits are modified; the metadata request reads "/".
+No user files or permission bits are modified; scans use a temporary fixture.
 """
 from pathlib import Path
 import tempfile
@@ -16,6 +16,13 @@ def run_mode(mode: str, cycles: int = 12) -> None:
         tmp = Path(directory)
         for name in ("home", "cache", "config", "data", "state", "Desktop"):
             (tmp / name).mkdir()
+
+        fixture = tmp / "fixture"
+        fixture.mkdir()
+        for i in range(64):
+            sub = fixture / str(i)
+            sub.mkdir()
+            (sub / "payload").write_bytes(b"fixture")
 
         def config(enabled: bool) -> str:
             return (
@@ -35,6 +42,7 @@ def run_mode(mode: str, cycles: int = 12) -> None:
                 "REDIWM_FILES_DEVICES": "0",
                 "REDIWM_DESKTOP_DIR": str(tmp / "Desktop"),
                 "REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE": mode,
+                "REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE": str(fixture),
                 "WLR_RENDERER_ALLOW_SOFTWARE": "1",
             },
         )
@@ -60,9 +68,16 @@ def run_mode(mode: str, cycles: int = 12) -> None:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 disabled_baseline = None
                 for i in range(cycles):
+                    before = log_path.read_text().count("properties lifecycle: scanner started")
                     set_desktop(ipc, True)
                     # Alternate immediate teardown with delivery opportunities.
-                    if i % 2:
+                    if i % 2 and mode == "active":
+                        deadline = time.monotonic() + 5
+                        while log_path.read_text().count("properties lifecycle: scanner started") <= before:
+                            assert_alive()
+                            assert time.monotonic() < deadline, "scanner did not start"
+                            time.sleep(0.01)
+                    elif i % 2:
                         time.sleep(0.05)
                     set_desktop(ipc, False)
                     assert_alive()
@@ -90,13 +105,14 @@ def run_mode(mode: str, cycles: int = 12) -> None:
 
                 # Teardown with an executor still attached to the actual Desktop.
                 # In paused mode its queued metadata read has not executed.
+                before = log_path.read_text().count("properties lifecycle: scanner started")
                 set_desktop(ipc, True)
                 assert_alive()
                 if mode == "active":
                     deadline = time.monotonic() + 5
-                    while "properties lifecycle: metadata ready" not in log_path.read_text():
+                    while log_path.read_text().count("properties lifecycle: scanner started") <= before:
                         assert_alive()
-                        assert time.monotonic() < deadline, "metadata callback never reached the Wayland event loop"
+                        assert time.monotonic() < deadline, "scanner never started on final Desktop instance"
                         time.sleep(0.05)
 
             process.terminate()  # RediWM's SIGTERM handler requests clean exit.
