@@ -1,5 +1,5 @@
-//! Test root for media modules. Keeping the root under src/ allows
-//! sibling modules (media and dbus) to be imported within one Zig module.
+//! Standalone media tests use the D-Bus wire codec without importing the
+//! compositor D-Bus connection module or its Wayland dependencies.
 test {
     _ = @import("media/selection.zig");
     _ = @import("media/registry.zig");
