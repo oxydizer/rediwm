@@ -194,6 +194,44 @@ pub const State = struct {
         };
     }
 
+    /// The host must deep-copy targets before releasing this request.
+    pub fn preparePermission(self: *State, bit: usize) !?[]PermissionTarget {
+        if (bit >= 9 or self.permission_pending or !self.editable()) return null;
+        const targets = try self.allocator.alloc(PermissionTarget, @max(1, self.selection.len));
+        if (self.selection.len == 0) {
+            targets[0] = self.singleTarget();
+        } else {
+            for (targets, self.selection) |*target, item| target.* = item.target;
+        }
+        self.permission_pending = true;
+        self.permission_failures = null;
+        self.message = "";
+        return targets;
+    }
+
+    pub fn permissionFailed(self: *State) void {
+        self.permission_pending = false;
+        self.permission_failures = null;
+        self.message = tr("Could not change permissions");
+    }
+
+    pub fn applyPermissionResults(self: *State, results: []const PermissionResult) void {
+        self.permission_pending = false;
+        if (results.len != @max(1, self.selection.len)) return self.permissionFailed();
+        if (self.selection.len == 0) {
+            const item = results[0];
+            if (item.mode) |mode| self.stat.st_mode = mode;
+            self.message = if (item.failure) |err| permissionError(err) else tr("Permissions updated");
+        } else {
+            var failed: usize = 0;
+            for (self.selection, results) |*selected, item| {
+                selected.mode = item.mode;
+                failed += @intFromBool(item.failure != null);
+            }
+            self.permission_failures = failed;
+        }
+    }
+
     pub fn singleTarget(self: *const State) PermissionTarget {
         return .{ .path = self.path, .identity = Identity.of(self.stat) };
     }
@@ -642,4 +680,16 @@ fn describe(a: std.mem.Allocator, path: [:0]const u8, mode: c.mode_t) ![]const u
 
 fn contains(rect: Rect, x: f32, y: f32) bool {
     return x >= rect.x and y >= rect.y and x < rect.x + rect.w and y < rect.y + rect.h;
+}
+
+
+pub fn permissionError(err: anyerror) []const u8 {
+    return switch (err) {
+        error.NotOwner => tr("Only the owner can change permissions"),
+        error.Symlink => tr("Symbolic link permissions cannot be changed"),
+        error.OpenFailed => tr("Could not open file to change permissions"),
+        error.StatFailed => tr("Could not read file permissions"),
+        error.ChmodFailed => tr("Could not apply permission changes"),
+        else => tr("Could not change permissions"),
+    };
 }
