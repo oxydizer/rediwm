@@ -351,10 +351,24 @@ pub const State = struct {
         if (delta > 0) self.offset = @min(self.offset + 1, self.count() -| rows) else if (delta < 0) self.offset -|= 1;
     }
 
+    /// Returns an owned request for the current selection. Hosts may submit
+    /// it to a worker; it remains valid if this picker is dismissed immediately.
+    pub fn prepareLaunch(self: *const State) !?associations.LaunchIntent {
+        if (self.shortcut_catalog != null) return null;
+        const index = self.appIndex(self.selected) orelse return null;
+        return try self.apps.launchIntent(index, self.remember);
+    }
+
+    /// Files' existing host path. Desktop uses prepareLaunch and executes the
+    /// same request on its worker instead of launching on the compositor thread.
     pub fn open(self: *State) bool {
-        if (self.shortcut_catalog != null) return false;
-        const index = self.appIndex(self.selected) orelse return false;
-        self.apps.launch(index, self.remember) catch |err| {
+        var intent = self.prepareLaunch() catch {
+            self.message = tr("Could not prepare this application launch.");
+            return false;
+        } orelse return false;
+        defer intent.deinit();
+        var why: associations.Why = .{};
+        intent.execute(&why) catch |err| {
             self.message = if (err == error.DefaultFailed) tr("Opened, but could not save the default app") else tr("Could not open with this app. Choose another.");
             return err == error.DefaultFailed;
         };
