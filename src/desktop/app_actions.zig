@@ -283,9 +283,7 @@ pub fn finishEdit(self: *App) void {
                 picker.message = "Could not prepare this application launch.";
                 return;
             } orelse return;
-            self.launch_token +%= 1;
-            if (self.launch_token == 0) self.launch_token = 1;
-            self.open_with_token = self.launch_token;
+            self.open_with_token = self.nextLaunchToken();
             self.launch_after_id = self.host.newestWindow();
             self.launched = null;
             self.launching_until = @import("app_draw.zig").nowMs() + 30000;
