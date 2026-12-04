@@ -704,6 +704,23 @@ pub const Manager = struct {
         return id;
     }
 
+    /// Creates a Job under an id the Service assigned at admission, so the
+    /// submitter knew it before the coordinator ran.
+    pub fn createJobWithId(self: *Manager, id: JobId, origin_window_id: ?WindowId) !JobId {
+        if (id == 0 or id == std.math.maxInt(JobId)) return error.InvalidJobId;
+        if (self.job_indices.contains(id)) return error.DuplicateJob;
+        try self.jobs.ensureUnusedCapacity(self.allocator, 1);
+        try self.job_indices.ensureUnusedCapacity(self.allocator, 1);
+        self.jobs.appendAssumeCapacity(.{
+            .id = id,
+            .origin_window_id = origin_window_id,
+            .tree = io_tree.TreeIndex.init(self.allocator),
+        });
+        self.job_indices.putAssumeCapacity(id, self.jobs.items.len - 1);
+        self.next_job_id = @max(self.next_job_id, id + 1);
+        return id;
+    }
+
     /// Discards a Job whose planning has not been committed to the scheduler.
     /// Any queued discovery records become harmless stale queue entries.
     pub fn discardPlanningJob(self: *Manager, job_id: JobId) bool {
@@ -1663,6 +1680,10 @@ pub const Manager = struct {
     pub fn destinationDirectory(self: *const Manager, job_id: JobId) ?[]const u8 {
         return (self.findJobConst(job_id) orelse return null).destination_directory;
     }
+
+    const outcomes = @import("io_manager_outcomes.zig");
+    pub const RootOutcome = outcomes.RootOutcome;
+    pub const rootOutcomes = outcomes.rootOutcomes;
 
     /// Bytes done and total of an entry: over the subtree for a directory.
     pub fn entryBytes(self: *const Manager, job_id: JobId, entry_id: io_tree.EntryId) ?EntryBytes {
@@ -3767,7 +3788,9 @@ pub const Manager = struct {
         return job;
     }
 
-    fn findJobConst(self: *const Manager, id: JobId) ?*const Job {
+    /// Read-only; public for the Manager's split parts
+    /// (`io_manager_outcomes.zig`).
+    pub fn findJobConst(self: *const Manager, id: JobId) ?*const Job {
         const index = self.job_indices.get(id) orelse return null;
         const job = &self.jobs.items[index];
         std.debug.assert(job.id == id);

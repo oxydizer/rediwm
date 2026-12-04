@@ -462,10 +462,17 @@ Revisit only when one of these is a concrete requirement:
 * The shell must show or control file activity while **no** Files process is
   running. Showing and controlling it while one runs, headless included, is the
   S6 endpoint (§13), not a trigger.
-* A second program needs to submit jobs.
 
-If it happens, the agreed contract is kept in
-[files-io-ipc-contract-deferred.md](files-io-ipc-contract-deferred.md). The
+"A second program needs to submit jobs" was a trigger too. When Desktop
+became that program it did not need this: jobs already outlive every window
+(the headless drain), any client can watch and control them, and the Files
+process is the one engine. Submission was added to the S6 endpoint instead
+(§13, contract in [files-io-api.md](files-io-api.md) §3), with a windowless
+start (`rediwm-files --service`) and a window that shows only the conflict
+dialog when no other is open.
+
+If it happens, start from [files-io-api.md](files-io-api.md) §3; the older
+draft is [files-io-ipc-contract-deferred.md](files-io-ipc-contract-deferred.md). The
 in-process boundary was shaped to make this a transport swap, not a rewrite:
 owned command messages in, a revisioned table of copied records out. The things
 that would still need real design are the journal and per-operation recovery
@@ -562,6 +569,18 @@ on top of the layer, not a service stage.
 paths and output buffers are bounded. A shell that crashes or restarts
 resubscribes and gets a new snapshot.
 
+
+### Submitting jobs (Desktop and other components)
+
+`SubmitJob`, `Hello` and `Subscribe` with `scope: own` let another RediWM
+component submit copy, move, duplicate, trash and delete. The contract,
+limits and guarantees are [files-io-api.md](files-io-api.md) §3; the Files
+`AGENTS.md` endpoint section says where each part lives. In short: ids are
+assigned at admission; a connection's consumer id is its jobs' origin, never
+a window; a submitted transfer may carry a conflict policy the coordinator
+answers; an `ask` conflict with no window open gets a window that shows only
+the dialog; each source's outcome reaches the submitter with the final
+record.
 
 ## 14. Job views: per-entry state for what a window shows
 

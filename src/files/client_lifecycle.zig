@@ -77,9 +77,13 @@ pub fn create(
     self.app.refreshPins();
     if (launch.chooser) |options| try self.app.configureChooser(options);
     if (launch.selected_file) |path| self.app.selectOnLoad(path);
-    self.app.startDevices();
-    self.app.startAudio();
-    if (launch.chooser == null) self.app.startTorrents();
+    self.app.conflict_host = launch.conflict_host;
+    if (launch.conflict_host) self.app.updateTitle();
+    if (!launch.conflict_host) {
+        self.app.startDevices();
+        self.app.startAudio();
+    }
+    if (launch.chooser == null and !launch.conflict_host) self.app.startTorrents();
     if (launch.torrent_source) |source| {
         // A torrent file opens as a folder; a magnet asks where it goes.
         if (source.len > 0 and source[0] == '/') self.app.browseTorrent(source) else self.app.torrentSource(source);
@@ -145,7 +149,10 @@ pub fn create(
     // (and thus titlebar height) is known; this is just a safe pre-configure
     // default sized for the worst case (self-decorated).
     const min_content_h = @max(214 + self.app.footerHeight(), @import("open_with.zig").minimumContentHeight());
-    self.xdg_toplevel.setMinSize(if (launch.chooser != null) 600 else 360, min_content_h + main.CSD_TITLEBAR_H);
+    if (launch.conflict_host) {
+        const host = @import("app_conflict_host.zig");
+        self.xdg_toplevel.setMinSize(host.width, host.height + main.CSD_TITLEBAR_H);
+    } else self.xdg_toplevel.setMinSize(if (launch.chooser != null) 600 else 360, min_content_h + main.CSD_TITLEBAR_H);
     if (launch.chooser) |options| self.attachToParent(options);
 
     // Prefer server-side decorations; the compositor may still tell us via
@@ -191,6 +198,7 @@ pub fn step(self: *Client) !void {
     self.app.stepScrollbar(app_mod.nowMs());
     self.app.stepScanNotice(app_mod.nowMs());
     self.app.stepAudio(app_mod.nowMs());
+    @import("app_conflict_host.zig").step(&self.app, app_mod.nowMs());
     self.refreshCursor();
 
     if (self.app.title_changed) {

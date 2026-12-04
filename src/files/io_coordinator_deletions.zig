@@ -2,8 +2,9 @@
 //! `Coordinator`, aliased there.
 //!
 //! A deletion job is a service job without a Manager job: its record, its
-//! cancellation and its end are kept here. Its ids come from their own range,
-//! apart from Manager job ids and failed-submit ids.
+//! cancellation and its end are kept here. Its id is the one the Service
+//! assigned at admission, like any submit's; `id_base` is the range for
+//! commands built without the Service (tests).
 const std = @import("std");
 const io_service = @import("io_service.zig");
 const io_deletion = @import("io_deletion.zig");
@@ -51,14 +52,17 @@ pub fn submitDeletion(self: *Coordinator, routed: *io_service.RoutedCommand, rec
         self.allocator.destroy(control);
         return self.failSubmit(&record, err);
     };
-    record.id = self.next_deletion_id;
+    // Admitted ids come from the Service; the own range only for commands
+    // built without it, in tests.
+    const own_id = record.id == 0;
+    if (own_id) record.id = self.next_deletion_id;
     record.state = .queued;
     self.service.createJobRecord(record, true) catch |err| {
         std.log.err("Files job record for deletion failed: {s}", .{@errorName(err)});
         self.allocator.destroy(control);
         return;
     };
-    self.next_deletion_id += 1;
+    if (own_id) self.next_deletion_id += 1;
     if (!self.deletion_pool.trySubmit(.{ .job_id = record.id, .payload = payload, .control = control })) {
         // The pool holds as many jobs as the live table: only a stopping
         // pool refuses.

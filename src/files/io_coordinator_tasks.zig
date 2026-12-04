@@ -14,6 +14,7 @@ const ops = @import("ops.zig");
 const support = @import("io_coordinator_test_support.zig");
 const Coordinator = @import("io_coordinator.zig").Coordinator;
 const stalls = @import("io_coordinator_stalls.zig");
+const policy = @import("io_coordinator_policy.zig");
 const JobId = io_service.JobId;
 
 const cleanup_retry_initial_ms: i64 = 1_000;
@@ -221,7 +222,10 @@ fn dropTask(self: *Coordinator, task: io_service_tasks.Task) void {
         },
         .request => |request| {
             request.payload.deinit();
-            self.service.cancelReplyReservation(request.window_id);
+            if (request.window_id == policy.policy_window_id)
+                self.finishPolicyRename(null, request.tag)
+            else
+                self.service.cancelReplyReservation(request.window_id);
         },
         .scan_staging => |scan| {
             self.allocator.free(scan.path);
@@ -258,7 +262,12 @@ fn collect(self: *Coordinator, from: Lane) void {
                     deleted.failed,
                 );
             },
-            .replied => |replied| if (replied.reply) |reply|
+            .replied => |replied| if (replied.window_id == policy.policy_window_id) {
+                // The coordinator's own question (a free name for a
+                // conflict answered by policy), not a window's.
+                self.finishPolicyRename(replied.reply, replied.tag);
+                if (replied.reply) |reply| reply.destroy();
+            } else if (replied.reply) |reply|
                 self.service.deliverReply(replied.window_id, reply)
             else
                 self.service.cancelReplyReservation(replied.window_id),

@@ -120,8 +120,9 @@ test "ZIP create command rejects oversized passwords and TAR.GZ passwords" {
     );
 }
 
-fn normalCommand(job_id: u64) service_mod.Command {
-    return .{ .kind = .submit_job, .job_id = job_id };
+/// A submit marked by its tag: the Service assigns its job id.
+fn normalCommand(tag: u64) service_mod.Command {
+    return .{ .kind = .submit_job, .submit_tag = tag };
 }
 
 fn controlCommand(job_id: u64) service_mod.Command {
@@ -323,7 +324,7 @@ test "window operations fail fast under mutex contention and remain retryable" {
 
     // A command queued before close is still delivered, and draining
     // recycles both closed slots.
-    try std.testing.expectEqual(@as(u64, 2), service.tryReceiveCommand().?.command.job_id);
+    try std.testing.expectEqual(@as(u64, 2), service.tryReceiveCommand().?.command.submit_tag);
     try std.testing.expect(service.tryReceiveCommand() == null);
     var handles: [service_mod.max_windows]service_mod.Handle = undefined;
     for (&handles) |*h| h.* = try service.registerWindow();
@@ -358,7 +359,10 @@ test "command admission and record changes wake their process consumers" {
     try std.testing.expect(isReadable(service.commandWakeFd()));
     try std.testing.expect(service.drainCommandWake() > 0);
     try std.testing.expect(!isReadable(service.commandWakeFd()));
-    try std.testing.expectEqual(@as(u64, 41), service.tryReceiveCommand().?.command.job_id);
+    const admitted = service.tryReceiveCommand().?.command;
+    try std.testing.expectEqual(@as(u64, 41), admitted.submit_tag);
+    // Assigned at admission, the first id the Service hands out.
+    try std.testing.expectEqual(@as(u64, 1), admitted.job_id);
 
     // A record written after the consumer drained the wake leaves the
     // counter readable, and the read that follows sees the record.
@@ -409,7 +413,7 @@ test "accepted commands survive window closure and retain their origin ID" {
     const second = service.tryReceiveCommand().?;
     try std.testing.expectEqual(origin_id, second.window_id);
     try std.testing.expectEqual(service_mod.CommandKind.submit_job, second.command.kind);
-    try std.testing.expectEqual(@as(u64, 73), second.command.job_id);
+    try std.testing.expectEqual(@as(u64, 73), second.command.submit_tag);
 
     try std.testing.expect(service.tryReceiveCommand() == null);
 
@@ -620,4 +624,69 @@ test "command payload destruction consumes ownership" {
     try std.testing.expect(command.payload == null);
     command.deinitPayload();
     try std.testing.expect(command.payload == null);
+}
+
+test "pause and cancel of deletion and failed-submit ids reach the coordinator, not the torrent bridge" {
+    var service: service_mod.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var handle = try service.registerWindow();
+    defer {
+        handle.close();
+        while (service.tryReceiveCommand() != null) {}
+    }
+
+    // A deletion (1 << 62) and a failed submit (1 << 63) are not downloads.
+    for ([_]service_mod.JobId{ 1 << 62, 1 << 63 }) |job_id| {
+        try std.testing.expect(!service_mod.isTorrentJob(job_id));
+        try handle.trySend(.{ .kind = .cancel_job, .job_id = job_id });
+        const routed = service.tryReceiveCommand().?;
+        try std.testing.expectEqual(service_mod.CommandKind.cancel_job, routed.command.kind);
+        try std.testing.expectEqual(job_id, routed.command.job_id);
+        try std.testing.expect(service.takeTorrentControl() == null);
+    }
+
+    // A download still goes to the bridge.
+    try std.testing.expect(service_mod.isTorrentJob(service_mod.torrent_job_base));
+    try handle.trySend(.{ .kind = .cancel_job, .job_id = service_mod.torrent_job_base });
+    try std.testing.expect(service.tryReceiveCommand() == null);
+    try std.testing.expectEqual(service_mod.torrent_job_base, service.takeTorrentControl().?.job_id);
+}
+
+test "external submits: ids at admission, a full queue refused, payloads kept by the caller on refusal" {
+    var service: service_mod.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var handle = try service.registerExternal();
+    const sources = [_][]const u8{"/tmp/a"};
+
+    // Nothing drains the queue (no coordinator): it holds its capacity.
+    for (0..service_mod.external_submit_capacity) |i| {
+        var command: service_mod.Command = .{ .kind = .submit_job, .payload = try service_mod.OwnedPayload.createTransfer(std.testing.allocator, .copy, "/tmp/b", &sources) };
+        defer command.deinitPayload();
+        try std.testing.expectEqual(@as(service_mod.JobId, i + 1), try handle.submit(&command));
+        try std.testing.expect(command.payload == null);
+    }
+    var refused: service_mod.Command = .{ .kind = .submit_job, .payload = try service_mod.OwnedPayload.createTransfer(std.testing.allocator, .copy, "/tmp/b", &sources) };
+    defer refused.deinitPayload();
+    try std.testing.expectError(error.QueueFull, handle.submit(&refused));
+    try std.testing.expect(refused.payload != null);
+
+    // Routed with the client's consumer id as origin.
+    const routed = service.tryReceiveCommand().?;
+    try std.testing.expectEqual(handle.id, routed.window_id);
+    try std.testing.expectEqual(@as(service_mod.JobId, 1), routed.command.job_id);
+    var taken = routed.command;
+    taken.deinitPayload();
+
+    var control: service_mod.Command = .{ .kind = .cancel_job, .job_id = 1 };
+    try std.testing.expectError(error.NotASubmit, handle.submit(&control));
+
+    const stale = handle;
+    handle.close();
+    try std.testing.expectError(error.ConsumerClosed, stale.submit(&refused));
+    while (service.tryReceiveCommand()) |left| {
+        var command = left.command;
+        command.deinitPayload();
+    }
 }

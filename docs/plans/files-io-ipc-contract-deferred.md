@@ -1,6 +1,9 @@
 # Files I/O IPC contract (deferred)
 
 **Status:** Deferred. Not implemented and not the current design.
+The endpoint's contract, including external job submission, is
+[files-io-api.md](files-io-api.md) §3; it replaces this draft where the two
+differ (§3.9 there lists what was dropped and why).
 
 This is the out-of-process service contract that was agreed before the
 service was built as an in-process thread. It is kept so the work is not lost.

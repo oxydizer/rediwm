@@ -20,6 +20,8 @@ pub const label_capacity = 96;
 pub const waiting_for_capacity = 48;
 /// A destination longer than this is not kept: a cut path names nothing.
 pub const destination_capacity = 256;
+/// An endpoint client's own name for a job it submitted (`SubmitJob` `tag`).
+pub const client_tag_capacity = 64;
 
 /// The longest prefix of `text` within `capacity` bytes that ends on a
 /// UTF-8 boundary.
@@ -105,6 +107,10 @@ pub const Record = struct {
     peers: u32 = 0,
     /// A download waits for its files to be chosen in a Files window.
     choose_files: bool = false,
+    /// Set by an endpoint client at submit and echoed in its events, so it
+    /// can find the job again after losing the answer; empty for windows.
+    client_tag_len: u8 = 0,
+    client_tag_buf: [client_tag_capacity]u8 = @splat(0),
     /// Service-wide sequence at the record's last change.
     revision: u64 = 0,
 
@@ -135,6 +141,17 @@ pub const Record = struct {
     }
 
     /// Truncates at a UTF-8 boundary to fit the fixed buffer.
+    pub fn clientTag(self: *const Record) []const u8 {
+        return self.client_tag_buf[0..self.client_tag_len];
+    }
+
+    /// Tags are checked at the endpoint; one that does not fit is dropped.
+    pub fn setClientTag(self: *Record, tag: []const u8) void {
+        const len = if (tag.len <= client_tag_capacity) tag.len else 0;
+        @memcpy(self.client_tag_buf[0..len], tag[0..len]);
+        self.client_tag_len = @intCast(len);
+    }
+
     pub fn setLabel(self: *Record, text: []const u8) void {
         var len = @min(text.len, label_capacity);
         while (len > 0 and len < text.len and (text[len] & 0xC0) == 0x80) len -= 1;
