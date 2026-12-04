@@ -318,9 +318,12 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
     };
     defer allocator.free(sources[1].path);
 
+    // The second window is the submitter; it may consume staging held by
+    // the first window. Two jobs independently pin the same source tree.
     try coordinator.acquireStagingHolds(100, sources[0..]);
+    try coordinator.acquireStagingHolds(101, sources[0..]);
     try std.testing.expectEqual(@as(usize, 1), runtime.resource_ledger.jobResourceCount(100));
-    try std.testing.expectError(error.JobHoldNotFound, runtime.resource_ledger.releaseJobHold(handle, 101));
+    try std.testing.expectEqual(@as(usize, 1), runtime.resource_ledger.jobResourceCount(101));
 
     try coordinator.disposeWindowResource(handle, window.window_id);
     try std.testing.expect(runtime.resource_ledger.isDisposalPending(handle));
@@ -329,6 +332,9 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
     try std.testing.expectEqual(@as(c_int, 0), c.lstat(root, &stat));
 
     coordinator.releaseJobStagingHolds(100);
+    coordinator.pumpPendingWindowDisposals();
+    try std.testing.expectEqual(io_resource_ledger.Owner.window, runtime.resource_ledger.ownerOf(handle).?);
+    coordinator.releaseJobStagingHolds(101);
     coordinator.pumpPendingWindowDisposals();
     try std.testing.expectEqual(io_resource_ledger.Owner.coordinator, runtime.resource_ledger.ownerOf(handle).?);
     coordinator.pumpStagingCleanups(@import("io_workers.zig").monotonicMs());
