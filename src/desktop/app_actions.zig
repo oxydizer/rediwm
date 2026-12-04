@@ -275,13 +275,14 @@ pub fn finishEdit(self: *App) void {
     }
     if (self.edit == .open_with) {
         if (self.open_with_pending or self.open_with_launch_pending) return;
-        const picker = self.applications orelse return;
-        var intent = picker.prepareLaunch() catch {
-            picker.message = "Could not prepare this application launch.";
-            return;
-        } orelse return;
-        self.worker.enqueueLaunchIntent(intent, self.open_with_token);
-        self.open_with_launch_pending = true;
+        if (self.applications) |*picker| {
+            var intent = picker.prepareLaunch() catch {
+                picker.message = "Could not prepare this application launch.";
+                return;
+            } orelse return;
+            self.worker.enqueueLaunchIntent(intent, self.open_with_token);
+            self.open_with_launch_pending = true;
+        }
         return;
     }
     if (self.edit == .file or self.edit == .rename) {
