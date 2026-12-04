@@ -207,13 +207,25 @@ pub const Ledger = struct {
         for (self.job_holds.items) |hold| {
             if (hold.handle_id == handle.id and hold.job_id == job_id) return;
         }
-        try self.job_holds.append(self.allocator, .{ .handle_id = handle.id, .job_id = job_id });
+
+        // A hold is also a retirement obligation for the receiving job. Keep
+        // its count separate from the staging resource's originating job.
+        if (!self.resource_count_by_job.contains(job_id))
+            try self.resource_count_by_job.ensureUnusedCapacity(self.allocator, 1);
+        try self.job_holds.ensureUnusedCapacity(self.allocator, 1);
+        self.job_holds.appendAssumeCapacity(.{ .handle_id = handle.id, .job_id = job_id });
+        if (self.resource_count_by_job.getPtr(job_id)) |count| {
+            count.* += 1;
+        } else {
+            self.resource_count_by_job.putAssumeCapacity(job_id, 1);
+        }
     }
 
     pub fn releaseJobHold(self: *Ledger, handle: Handle, job_id: io_manager.JobId) !bool {
         for (self.job_holds.items, 0..) |hold, i| {
             if (hold.handle_id != handle.id or hold.job_id != job_id) continue;
             _ = self.job_holds.swapRemove(i);
+            self.decrementJob(job_id);
             return self.pending_disposals.contains(handle.id) and !self.hasJobHolds(handle);
         }
         return error.JobHoldNotFound;
