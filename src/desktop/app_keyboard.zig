@@ -49,6 +49,35 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
         if (self.trash_card) |*card| self.trashPropertiesAction(card.key(sym));
         return;
     }
+    if (self.edit == .open_with) {
+        if (self.open_with_pending or self.open_with_launch_pending) return;
+        if (self.applications) |*picker| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            if (self.ctrl and (sym == c.XKB_KEY_a or sym == c.XKB_KEY_A)) {
+                const revision = picker.search_edit.text_revision;
+                picker.search_edit.set(a, "") catch return;
+                picker.queryChanged(revision);
+            } else if (picker.focus == .search and sym == c.XKB_KEY_BackSpace) {
+                const revision = picker.search_edit.text_revision;
+                if (picker.search_edit.text.items.len > 0) {
+                    var n = picker.search_edit.text.items.len - 1;
+                    while (n > 0 and picker.search_edit.text.items[n] & 0xc0 == 0x80) n -= 1;
+                    picker.search_edit.text.shrinkRetainingCapacity(n);
+                    picker.search_edit.text_revision +%= 1;
+                }
+                picker.queryChanged(revision);
+            } else if (picker.focus == .search and !self.ctrl and utf8.len > 0 and utf8[0] >= 32 and picker.search_edit.text.items.len + utf8.len < 255) {
+                const revision = picker.search_edit.text_revision;
+                picker.search_edit.insert(a, utf8) catch {};
+                picker.queryChanged(revision);
+            } else {
+                const action = picker.searchKey(sym, self.shift, w, h) orelse return;
+                self.pickerAction(action);
+            }
+        }
+        return;
+    }
     if (self.edit == .add_app) {
         if (self.applications) |*picker| {
             // Preserve application search from the desktop's original chooser.
