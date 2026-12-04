@@ -57,6 +57,19 @@ Establish compositor-level retirement ownership, with a lifetime above Desktop. 
 
 Gate: no new synchronous joins during Desktop destruction, dangling callbacks or use-after-free. Existing unrelated watcher teardown is outside scope.
 
+Headless lifecycle harness (2026-12-04, **committed but not yet run**):
+`python3 tests/desktop_properties_lifecycle.py` toggles real Desktop creation/destruction
+12 times in each of two isolated compositor sessions, then terminates with a
+Desktop still active. The explicit `REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE`
+hook submits a harmless metadata request for `/` at Desktop creation:
+`active` tests Wayland completion dispatch and `paused` leaves a queued read
+for destruction to cancel. The harness checks one server-owned reaper per
+process, balanced Wayland event-source registration/removal, bounded FD/thread
+counts, callbacks in active mode, zero completed reads in paused mode and
+normal final shutdown. This does **not** simulate a thread blocked inside a
+filesystem syscall, so the in-flight blocked-worker gate remains pending.
+Remove the temporary test hook or keep it explicitly isolated before release.
+
 ### 3.2 — Shared widget rendering
 
 Snapshot selected ordinary paths and icon previews. Submit asynchronous metadata requests and adopt the returned Files properties.State exactly once. Reuse shared widget geometry, rendering and theme styling, including Desktop's separate overlay layer. Handle loading, failures and stale responses. Preserve Trash Properties independently.
