@@ -181,6 +181,9 @@ pub fn defaultAutoPolicy(dev_major: u32, dev_minor: u32, mount_id: ?u64) ?bool {
 pub const Service = struct {
     allocator: Allocator,
     threads: []std.Thread = &.{},
+    // Optional until the process-owned dispatcher is integrated.
+    mutation_hub: ?*@import("mutation_hub.zig").Hub = null,
+    mutation_applied_epoch: u64 = 0,
     mutex: c.pthread_mutex_t = undefined,
     lock_debug: bool = false,
     lock_acquired_ns: i64 = 0,
@@ -441,6 +444,14 @@ pub const Service = struct {
             else
                 .measuring;
             return .{ .bytes = node.total, .status = status };
+        }
+        // Exact/partial status is a publication too. Hold the hub gate
+        // until the result is constructed, with the cache mutex held.
+        if (self.mutation_hub) |hub| {
+            if (!hub.authorize(self.mutation_applied_epoch, path))
+                return .{ .bytes = node.total, .status = if (node.complete) .stale else .measuring };
+            defer hub.unlock();
+            return .{ .bytes = node.total, .status = if (node.unreadable > 0) .partial else .exact };
         }
         return .{ .bytes = node.total, .status = if (node.unreadable > 0) .partial else .exact };
     }
