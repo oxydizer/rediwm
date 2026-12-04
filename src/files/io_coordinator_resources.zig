@@ -27,7 +27,6 @@ fn pathIsWithin(root_value: []const u8, candidate: []const u8) bool {
 pub fn acquireStagingHolds(
     self: *Coordinator,
     job_id: JobId,
-    window_id: io_service.WindowId,
     sources: anytype,
 ) !void {
     var handles: std.ArrayList(io_resource_ledger.Handle) = .empty;
@@ -316,7 +315,7 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
     };
     defer allocator.free(sources[1].path);
 
-    try coordinator.acquireStagingHolds(100, window.window_id, sources[0..]);
+    try coordinator.acquireStagingHolds(100, sources[0..]);
     try std.testing.expectEqual(@as(usize, 1), runtime.resource_ledger.jobResourceCount(100));
     try std.testing.expectError(error.JobHoldNotFound, runtime.resource_ledger.releaseJobHold(handle, 101));
 
