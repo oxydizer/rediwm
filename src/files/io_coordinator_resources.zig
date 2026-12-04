@@ -335,7 +335,10 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
     try std.testing.expectEqual(@as(usize, 1), runtime.resource_ledger.jobResourceCount(100));
     try std.testing.expectEqual(@as(usize, 1), runtime.resource_ledger.jobResourceCount(101));
 
-    try coordinator.disposeWindowResource(handle, window.window_id);
+    // Closing the owner requests disposal, but both receiving jobs still pin it.
+    window.close();
+    _ = service.tryReceiveCommand();
+    coordinator.sweepClosedWindows();
     try std.testing.expect(runtime.resource_ledger.isDisposalPending(handle));
     try std.testing.expectEqual(io_resource_ledger.Owner.window, runtime.resource_ledger.ownerOf(handle).?);
     var stat: c.struct_stat = undefined;
