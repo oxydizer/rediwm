@@ -693,3 +693,32 @@ pub fn permissionError(err: anyerror) []const u8 {
         else => tr("Could not change permissions"),
     };
 }
+
+
+test "protected properties reject permission preparation" {
+    var state: State = .{ .allocator = std.testing.allocator, .permissions_allowed = false, .protected_home = true };
+    try std.testing.expect((try state.preparePermission(0)) == null);
+    try std.testing.expect(!state.permission_pending);
+}
+
+test "permission preparation rejects invalid bits and duplicate requests" {
+    var state: State = .{ .allocator = std.testing.allocator };
+    state.stat.st_uid = c.geteuid();
+    state.stat.st_mode = c.S_IFREG | 0o600;
+    try std.testing.expect((try state.preparePermission(9)) == null);
+    const targets = (try state.preparePermission(0)).?;
+    defer state.allocator.free(targets);
+    try std.testing.expect(state.permission_pending);
+    try std.testing.expect((try state.preparePermission(0)) == null);
+    state.applyPermissionResults(&.{.{ .mode = c.S_IFREG | 0o700, .changed = true }});
+    try std.testing.expect(!state.permission_pending);
+    try std.testing.expectEqual(@as(c.mode_t, c.S_IFREG | 0o700), state.stat.st_mode);
+}
+
+test "malformed permission completion clears pending without changing mode" {
+    var state: State = .{ .allocator = std.testing.allocator, .permission_pending = true };
+    state.stat.st_mode = c.S_IFREG | 0o600;
+    state.applyPermissionResults(&.{});
+    try std.testing.expect(!state.permission_pending);
+    try std.testing.expectEqual(@as(c.mode_t, c.S_IFREG | 0o600), state.stat.st_mode);
+}
