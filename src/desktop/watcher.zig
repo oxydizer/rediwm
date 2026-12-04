@@ -85,6 +85,17 @@ pub const Command = struct {
     /// Ownership transfers to the worker when this command is enqueued.
     launch_intent: ?associations.LaunchIntent = null,
     paths: ?OwnedPaths = null,
+
+    fn releasePayload(self: Command) void {
+        if (self.launch_intent) |value| {
+            var intent = value;
+            intent.deinit();
+        }
+        if (self.paths) |value| {
+            var paths = value;
+            paths.deinit();
+        }
+    }
 };
 /// A spawned launch. The Wayland thread asks its host whether a window for
 /// it has appeared; the worker has no view of the compositor.
@@ -213,14 +224,7 @@ pub const Worker = struct {
             a.free(cmd.path);
             a.free(cmd.value);
             if (cmd.fd >= 0) _ = c.close(cmd.fd);
-            if (cmd.launch_intent) |intent_value| {
-                var intent = intent_value;
-                intent.deinit();
-            }
-            if (cmd.paths) |paths_value| {
-                var paths = paths_value;
-                paths.deinit();
-            }
+            cmd.releasePayload();
         }
         self.commands.deinit(a);
         self.catalog_arena.deinit();
@@ -408,14 +412,7 @@ pub const Worker = struct {
     }
     fn failedEnqueue(self: *Worker, cmd: Command) void {
         if (cmd.fd >= 0) _ = c.close(cmd.fd);
-        if (cmd.launch_intent) |intent_value| {
-            var intent = intent_value;
-            intent.deinit();
-        }
-        if (cmd.paths) |paths_value| {
-            var paths = paths_value;
-            paths.deinit();
-        }
+        cmd.releasePayload();
         if (cmd.kind == .drop) {
             self.drop_success.store(false, .release);
             self.drop_done.store(true, .release);
@@ -580,14 +577,7 @@ pub const Worker = struct {
                 };
                 a.free(cmd.path);
                 a.free(cmd.value);
-                if (cmd.launch_intent) |intent_value| {
-                    var intent = intent_value;
-                    intent.deinit();
-                }
-                if (cmd.paths) |paths_value| {
-                    var paths = paths_value;
-                    paths.deinit();
-                }
+                cmd.releasePayload();
                 self.refresh.store(true, .release);
             }
             cmds.deinit(a);
