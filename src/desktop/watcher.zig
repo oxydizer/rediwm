@@ -34,8 +34,34 @@ pub const Snapshot = struct {
 };
 /// `token` tags a launch so its `Launched` report reaches the request that
 /// asked for it; zero launches untracked (the settings file).
+pub const OwnedPaths = struct {
+    items: [][]const u8,
+
+    pub fn deinit(self: *OwnedPaths) void {
+        for (self.items) |path| a.free(path);
+        a.free(self.items);
+        self.* = undefined;
+    }
+};
+
+pub const OpenWithResult = struct {
+    token: u64,
+    apps: ?associations.Applications = null,
+    error_buf: [96]u8 = undefined,
+    error_len: usize = 0,
+
+    pub fn errorText(self: *const OpenWithResult) []const u8 {
+        return self.error_buf[0..self.error_len];
+    }
+
+    pub fn deinit(self: *OpenWithResult) void {
+        if (self.apps) |*apps| apps.deinit();
+        self.* = undefined;
+    }
+};
+
 pub const Command = struct {
-    kind: enum { launch, launch_intent, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
+    kind: enum { launch, launch_intent, open_with_discover, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
     path: []const u8,
     value: []const u8 = "",
     terminal: bool = false,
@@ -45,6 +71,7 @@ pub const Command = struct {
     token: u64 = 0,
     /// Ownership transfers to the worker when this command is enqueued.
     launch_intent: ?associations.LaunchIntent = null,
+    paths: ?OwnedPaths = null,
 };
 /// A spawned launch. The Wayland thread asks its host whether a window for
 /// it has appeared; the worker has no view of the compositor.
@@ -119,6 +146,7 @@ pub const Worker = struct {
     catalog: []const applications.AppEntry = &.{},
     icon_size: std.atomic.Value(i32) = .init(56),
     launched: ?Launched = null,
+    open_with_result: ?OpenWithResult = null,
     /// Worker-owned until published with the matching directory snapshot.
     created_folder: ?CreatedFolder = null,
     /// Every spawned launch, for the host to give its own systemd scope.
@@ -162,6 +190,10 @@ pub const Worker = struct {
         if (self.wake_worker >= 0) _ = c.close(self.wake_worker);
         if (self.wake_main >= 0) _ = c.close(self.wake_main);
         if (self.pending) |s| s.destroy();
+        if (self.open_with_result) |result_value| {
+            var result = result_value;
+            result.deinit();
+        }
         if (self.created_folder) |created| a.free(created.path);
         for (self.commands.items) |cmd| {
             a.free(cmd.path);
@@ -170,6 +202,10 @@ pub const Worker = struct {
             if (cmd.launch_intent) |intent_value| {
                 var intent = intent_value;
                 intent.deinit();
+            }
+            if (cmd.paths) |paths_value| {
+                var paths = paths_value;
+                paths.deinit();
             }
         }
         self.commands.deinit(a);
@@ -280,6 +316,14 @@ pub const Worker = struct {
         return self.child_env.clone(a);
     }
 
+    pub fn takeOpenWithResult(self: *Worker) ?OpenWithResult {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.open_with_result;
+        self.open_with_result = null;
+        return result;
+    }
+
     pub fn takeLaunched(self: *Worker) ?Launched {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -320,11 +364,29 @@ pub const Worker = struct {
     pub fn enqueueLaunchIntent(self: *Worker, intent: associations.LaunchIntent, token: u64) void {
         self.enqueue(.{ .kind = .launch_intent, .path = "", .launch_intent = intent, .token = token });
     }
+
+    /// Copies selected paths before queueing MIME/application discovery.
+    pub fn requestOpenWith(self: *Worker, paths: []const []const u8, token: u64) void {
+        const items = a.alloc([]const u8, paths.len) catch return;
+        var owned: OwnedPaths = .{ .items = items };
+        var copied: usize = 0;
+        errdefer owned.deinit();
+        for (paths, 0..) |path, i| {
+            items[i] = a.dupe(u8, path) catch return;
+            copied += 1;
+        }
+        _ = copied;
+        self.enqueue(.{ .kind = .open_with_discover, .path = "", .paths = owned, .token = token });
+    }
     fn failedEnqueue(self: *Worker, cmd: Command) void {
         if (cmd.fd >= 0) _ = c.close(cmd.fd);
         if (cmd.launch_intent) |intent_value| {
             var intent = intent_value;
             intent.deinit();
+        }
+        if (cmd.paths) |paths_value| {
+            var paths = paths_value;
+            paths.deinit();
         }
         if (cmd.kind == .drop) {
             self.drop_success.store(false, .release);
@@ -494,6 +556,10 @@ pub const Worker = struct {
                     var intent = intent_value;
                     intent.deinit();
                 }
+                if (cmd.paths) |paths_value| {
+                    var paths = paths_value;
+                    paths.deinit();
+                }
                 self.refresh.store(true, .release);
             }
             cmds.deinit(a);
@@ -575,6 +641,32 @@ pub const Worker = struct {
 
     fn execute(self: *Worker, cmd: Command) !void {
         switch (cmd.kind) {
+            .open_with_discover => {
+                const selected = cmd.paths orelse return error.MissingOpenWithPaths;
+                var result = OpenWithResult{ .token = cmd.token };
+                result.apps = associations.Applications.init(a, selected.items) catch |err| {
+                    const message = @errorName(err);
+                    result.error_len = @min(message.len, result.error_buf.len);
+                    @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
+                    _ = c.pthread_mutex_lock(&self.mutex);
+                    if (self.open_with_result) |old_result| {
+                        var previous = old_result;
+                        previous.deinit();
+                    }
+                    self.open_with_result = result;
+                    _ = c.pthread_mutex_unlock(&self.mutex);
+                    signal(self.wake_main);
+                    return;
+                };
+                _ = c.pthread_mutex_lock(&self.mutex);
+                if (self.open_with_result) |old_result| {
+                    var previous = old_result;
+                    previous.deinit();
+                }
+                self.open_with_result = result;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                signal(self.wake_main);
+            },
             .launch_intent => {
                 const intent = cmd.launch_intent orelse return error.MissingLaunchIntent;
                 var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = intent.appId() };
