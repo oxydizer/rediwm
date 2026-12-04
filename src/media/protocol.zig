@@ -2,7 +2,7 @@
 //! independent of the event loop; the D-Bus adapter owns subscriptions and
 //! schedules GetAll when a property is invalidated.
 const std = @import("std");
-const wire = @import("../dbus/wire.zig");
+const wire = @import("dbus").wire;
 const selection = @import("selection.zig");
 
 pub const Player = selection.Player;
