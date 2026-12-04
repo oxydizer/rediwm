@@ -37,6 +37,7 @@ const SceneData = @import("../scene_data.zig").SceneData;
 const clipboard = @import("../clipboard.zig");
 const DropTarget = @import("../desktop_drop.zig").Target;
 const dnd = @import("dnd.zig");
+const embedded_drag = @import("embedded_drag.zig");
 const app_scope = @import("../session/app_scope.zig");
 const embedded_tiles = @import("embedded_tiles.zig");
 
@@ -89,6 +90,15 @@ pub const Desktop = struct {
     transfer: enum { none, drop, paste } = .none,
     /// Hit-test role shared by every tile.
     scene_data: SceneData = undefined,
+    /// The seat-client stand-in for drags that leave the desktop
+    /// (`embedded_drag.zig`): zeroed, naming only the seat.
+    stand_in: embedded_drag.StandIn align(@alignOf(wlr.Seat.Client)) = @splat(0),
+    own_drag_destroy: wl.Listener(*wlr.Drag) = .init(embedded_drag.ownDragDestroyed),
+    /// The picture following a drag this desktop handed over.
+    own_icon: ?*sn.Tree = null,
+
+    pub const handOver = embedded_drag.handOver;
+    pub const dropOwn = embedded_drag.dropOwn;
 
     const DropAt = struct {
         destination: dnd.Destination,
@@ -160,6 +170,7 @@ pub const Desktop = struct {
     }
 
     pub fn destroy(self: *Desktop) void {
+        embedded_drag.cancelOwn(self);
         if (self.wake) |source| source.remove();
         if (self.timer) |source| source.remove();
         self.focus_change.link.remove();
@@ -544,6 +555,8 @@ pub const Desktop = struct {
     /// Receives a client drag released over the desktop. False leaves the
     /// drag to wlroots, which cancels it.
     pub fn drop(self: *Desktop, button: u32) bool {
+        // A drag this desktop handed over ends as its own drop.
+        if (self.dropOwn(button)) return true;
         if (self.transfer != .none) return false;
         const target = self.dropAt();
         const is_trash = target.destination == .trash;

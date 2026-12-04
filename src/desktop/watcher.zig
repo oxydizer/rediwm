@@ -85,6 +85,9 @@ pub const Worker = struct {
     environ: std.process.Environ,
     child_env: std.process.Environ.Map,
     pending_child_env: ?std.process.Environ.Map = null,
+    /// Copies, moves, duplicates and trash, done by the Files I/O service on
+    /// a thread of their own (`transfers.zig`).
+    transfers: @import("transfers.zig").Transfers = undefined,
     dir: []const u8,
     layout: []const u8,
     theme_cfg: theme.Config,
@@ -127,6 +130,7 @@ pub const Worker = struct {
         self.wake_worker = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         self.wake_main = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         if (self.wake_worker < 0 or self.wake_main < 0) return error.EventFdFailed;
+        try self.transfers.init(self);
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
     }
@@ -138,6 +142,8 @@ pub const Worker = struct {
     }
     pub fn deinit(self: *Worker) void {
         self.stopAndJoin();
+        // Before the mutex and environment it borrows.
+        self.transfers.deinit();
         for (self.started[0..self.started_len]) |launch| {
             _ = platform.child.reap(launch.pid);
         }
@@ -237,6 +243,27 @@ pub const Worker = struct {
         self.started_len = 0;
         return out[0..n];
     }
+    /// A process another thread of the desktop started (`transfers.zig`
+    /// starting Files): handed to the main loop like a launch.
+    pub fn adoptStarted(self: *Worker, pid: i32, app_name: []const u8) !void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.started_len == self.started.len) return error.TooManyLaunches;
+        var started = Launched{ .token = 0, .pid = pid };
+        started.setApp(app_name);
+        self.started[self.started_len] = started;
+        self.started_len += 1;
+        signal(self.wake_main);
+    }
+
+    /// The environment children get, copied under the mutex (the worker
+    /// swaps it when the session's changes).
+    pub fn cloneChildEnv(self: *Worker) !std.process.Environ.Map {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        return self.child_env.clone(a);
+    }
+
     pub fn takeLaunched(self: *Worker) ?Launched {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -368,7 +395,7 @@ pub const Worker = struct {
         std.mem.sort(Item, list.items, {}, struct {
             fn less(_: void, l: Item, r: Item) bool {
                 if ((l.builtin != .none) != (r.builtin != .none)) return l.builtin != .none;
-                if (l.builtin != .none) return @intFromEnum(l.builtin) < @intFromEnum(r.builtin);
+                if (l.builtin != .none) return @backingInt(l.builtin) < @backingInt(r.builtin);
                 return std.ascii.lessThanIgnoreCase(l.name, r.name);
             }
         }.less);
@@ -539,18 +566,48 @@ pub const Worker = struct {
                     try data.appendSlice(mem, buf[0..@intCast(n)]);
                 }
                 if (data.items.len >= 1024 * 1024) return error.TransferTooLarge;
+                // Trash, copy and move are Files I/O jobs (`transfers.zig`);
+                // a link on empty desktop space is not a transfer and stays
+                // here.
+                const operation: ?@import("transfers.zig").Operation = if (std.mem.eql(u8, cmd.value, "trash"))
+                    .trash
+                else if (cmd.folder or std.mem.startsWith(u8, data.items, "cut\n"))
+                    .move
+                else if (std.mem.eql(u8, cmd.value, "paste"))
+                    .copy
+                else
+                    null;
+                var sources: std.ArrayList([]const u8) = .empty;
+                defer {
+                    for (sources.items) |source| a.free(source);
+                    sources.deinit(a);
+                }
                 var lines = std.mem.splitScalar(u8, data.items, '\n');
                 while (lines.next()) |raw| {
                     const uri = std.mem.trim(u8, raw, " \t\r");
                     if (uri.len == 0 or uri[0] == '#' or std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut")) continue;
                     const path = try @import("dnd.zig").localPath(mem, uri);
-                    if (std.mem.eql(u8, cmd.value, "trash")) {
-                        try self.execute(.{ .kind = .trash, .path = path });
-                    } else {
+                    if (operation == null) {
                         const dest = try std.fmt.allocPrint(mem, "{s}/{s}", .{ cmd.path, std.fs.path.basename(path) });
-                        try self.execute(.{ .kind = if (cmd.folder or std.mem.startsWith(u8, data.items, "cut\n")) .move else if (std.mem.eql(u8, cmd.value, "paste")) .copy else .link, .path = path, .value = dest });
+                        try self.execute(.{ .kind = .link, .path = path, .value = dest });
+                        continue;
                     }
+                    const owned = try a.dupe(u8, path);
+                    sources.append(a, owned) catch |err| {
+                        a.free(owned);
+                        return err;
+                    };
                 }
+                if (operation) |op| if (sources.items.len > 0) {
+                    const list = try sources.toOwnedSlice(a);
+                    const destination: ?[]const u8 = if (op == .trash) null else a.dupe(u8, cmd.path) catch |err| {
+                        for (list) |source| a.free(source);
+                        a.free(list);
+                        return err;
+                    };
+                    // Submitted: the transfer thread owns them now.
+                    self.transfers.submit(.{ .operation = op, .sources = list, .destination = destination });
+                };
                 self.drop_success.store(true, .release);
             },
             .save => {

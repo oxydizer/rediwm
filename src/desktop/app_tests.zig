@@ -401,6 +401,28 @@ test "desktop selection uses the modifier at mouse down" {
     try std.testing.expect(!icons[0].selected and icons[1].selected);
 }
 
+test "Ctrl+drag carries the whole selection; Ctrl+click still unselects" {
+    var icons = [_]Icon{
+        .{ .item = .{ .path = "a", .name = "A", .icon = null }, .cell = .{}, .born = 0, .selected = true },
+        .{ .item = .{ .path = "b", .name = "B", .icon = null }, .cell = .{ .col = 1 }, .born = 0, .selected = true },
+        .{ .item = .{ .path = "c", .name = "C", .icon = null }, .cell = .{ .col = 2 }, .born = 0, .selected = true },
+    };
+    var app = App{ .worker = undefined, .icons = .fromOwnedSlice(&icons) };
+    const r = app.geometry.rect(icons[1].cell);
+    app.x = @floatFromInt(r.x + 20);
+    app.y = @floatFromInt(r.y + 20);
+    app.ctrl = true;
+    app.pointerButton(272, true);
+    // The grabbed icon stays selected, so the drag is the group of three.
+    app.dragging = true;
+    for (0..3) |i| try std.testing.expect(app.dragMember(i));
+    app.dragging = false;
+    // No drag: the Ctrl+click takes it out of the selection at release.
+    app.pointerButton(272, false);
+    app.ctrl = false;
+    try std.testing.expect(icons[0].selected and !icons[1].selected and icons[2].selected);
+}
+
 test "desktop group preview and Trash membership exclude built-ins and removed entries" {
     var icons = [_]Icon{
         .{ .item = .{ .path = "a", .name = "A", .icon = null }, .cell = .{}, .born = 0, .selected = true },
