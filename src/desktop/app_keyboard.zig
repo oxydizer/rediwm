@@ -116,7 +116,6 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
     if (self.edit != .none) {
         if (self.ctrl and (sym == c.XKB_KEY_a or sym == c.XKB_KEY_A)) {
             self.edit_text.clearRetainingCapacity();
-            self.choice = 0;
             return;
         }
         if (sym == c.XKB_KEY_Return) {
