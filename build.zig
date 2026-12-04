@@ -153,6 +153,13 @@ pub fn build(b: *std.Build) void {
     dbus_mod.addImport("wayland", wayland);
     dbus_mod.addImport("platform", platform_mod);
     dbus_mod.linkSystemLibrary("wayland-server", .{});
+    const media_tests_module = b.createModule(.{ .root_source_file = b.path("src/media_tests.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    media_tests_module.addImport("dbus", dbus_mod);
+    media_tests_module.addImport("wayland", wayland);
+    media_tests_module.addImport("platform", platform_mod);
+    const media_tests = b.addTest(.{ .root_module = media_tests_module });
+    const run_media_tests = b.addRunArtifact(media_tests);
+    b.step("test-media", "Run media selection, registry and MPRIS protocol tests").dependOn(&run_media_tests.step);
     const media_mod = b.createModule(.{ .root_source_file = b.path("src/media_module.zig"), .target = target, .optimize = optimize, .link_libc = true });
     media_mod.addImport("dbus", dbus_mod);
     media_mod.addImport("wayland", wayland);
@@ -322,6 +329,7 @@ pub fn build(b: *std.Build) void {
     const session_supervisor = session.session_supervisor;
 
     const zig_tests = tests.addZig(ctx, session);
+    zig_tests.test_step.dependOn(&run_media_tests.step);
     video_build.addTests(ctx, zig_tests.test_step, video.executable);
     @import("build/keys.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
     @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
