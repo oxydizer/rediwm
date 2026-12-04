@@ -230,6 +230,32 @@ pub fn closeTrashCard(self: *App) void {
     self.trash_card = null;
 }
 
+pub fn propertiesAction(self: *App, action: @import("../files/properties.zig").Action) void {
+    switch (action) {
+        .none => {},
+        .close => {
+            self.properties_dialog.close();
+            self.edit = .none;
+        },
+        .open => {
+            const card = if (self.properties_dialog.state) |*state| state else return;
+            // Resolve the snapshot against the current desktop item, preserving
+            // launcher trust and the existing desktop opening policy.
+            for (self.icons.items) |ic| {
+                if (ic.removed == null and std.mem.eql(u8, ic.item.path, card.path)) {
+                    for (self.icons.items) |*item| item.selected = item.removed == null and std.mem.eql(u8, item.item.path, card.path);
+                    self.properties_dialog.close();
+                    self.edit = .none;
+                    self.openSelected();
+                    break;
+                }
+            }
+        },
+        .permission => {},
+    }
+    self.invalidate();
+}
+
 pub fn trashPropertiesAction(self: *App, action: trash_properties.Action) void {
     switch (action) {
         .none => {},
