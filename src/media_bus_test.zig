@@ -126,7 +126,12 @@ fn waitCalls(loop: *wl.EventLoop, fixture: *Fixture, count: usize) !void {
 }
 
 fn waitCount(loop: *wl.EventLoop, client: *Client, count: usize) !void {
-    for (0..100) |_| {
+    // Each NameOwnerChanged signal can require its own loop dispatch.
+    // In particular, closing a service with 128 aliases produces at least
+    // 128 ownership-loss signals. A 100-iteration cap reports a false
+    // timeout with 28 names left, even when teardown is progressing.
+    const dispatch_budget = 4 * @import("media/registry.zig").max_players;
+    for (0..dispatch_budget) |_| {
         if (client.failed) return error.DiscoveryFailed;
         if (client.playerRegistry().count == count) return;
         try loop.dispatch(50);
@@ -248,6 +253,8 @@ pub fn main(init: std.process.Init) !void {
     if (client.playerRegistry().count != limit or client.playerRegistry().index(name) != null) return error.CapacityRecoveryFailed;
     second.close();
     try waitCount(loop, client, 0);
+    // The registry must be clean before another ownership epoch begins.
+    if (client.playerRegistry().selected != null) return error.StaleSelectionAfterDisconnect;
     std.debug.print("PASS: private bus registry capacity and excluded player recovery\n", .{});
     std.debug.print("PASS: private bus discovery, owner epochs, snapshots, signals, invalidation and coalesced refresh\n", .{});
 }
