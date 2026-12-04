@@ -153,12 +153,14 @@ def check_external(log, mode, source, process):
 
 
 def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None,
-        gesture="normal", outside=None, external=None):
+        gesture="normal", outside=None, external=None, producer=None):
     grouped = fixture.startswith("multi")
     outbound = case.startswith("desktop-")
     withdrawal = not outbound and gesture in ("leave-release", "reenter")
     external_drop = external is not None and not withdrawal
-    negative = gesture in ("escape", "leave-release") or external_drop
+    negative = gesture in ("escape", "leave-release") or external_drop or producer == "source-move"
+    if producer and (external or fixture != "file" or gesture not in ("normal", "escape")):
+        raise ValueError("external producer requires single file and normal or Escape gesture")
     if external and (fixture != "file" or (gesture != "normal" and not withdrawal)):
         raise ValueError("external target requires a single file and supported gesture")
     if withdrawal and external != "reject":
@@ -209,6 +211,9 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
     env["WAYLAND_DEBUG"] = "client"
     env["REDIWM_CONFIG"] = str(dirs["runtime"] / "rediwm-config.toml")
     source_dir, dest_dir = (dirs["files"], dirs["desktop"]) if case.startswith("files-") else (dirs["desktop"], dirs["files"])
+    if producer:
+        source_dir = root / "external-source"
+        source_dir.mkdir(mode=0o700)
     source = source_dir / "integrity-fixture.txt"
     target = dest_dir / source.name
     source.write_bytes(b"RediWM disposable DnD fixture\x00\xff\n")
@@ -246,14 +251,15 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
 
     original_snapshot = snapshot()
     save_json(root / "before.json", original_snapshot)
-    move = case.endswith("-move")
+    move = case.endswith("-move") and not producer
+    run_data["producer"] = producer
     compositor = files = external_process = None
     try:
         run_data["executables"] = {
             name: executable_identity(bin_dir / name)
             for name in ("rediwm", "rediwm-files")
         }
-        if external:
+        if external or producer:
             external_binary = build_target(root)
             run_data["external_executable"] = executable_identity(external_binary)
         compositor, comp_log = spawn_compositor(
@@ -286,15 +292,15 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                 ipc.wait_for_frame()
                 wait_until(lambda: list(dirs["runtime"].glob("files-io-*.sock")), "Files endpoint missing")
                 target_wid = wid
-                if external:
+                if external or producer:
                     with (root / "external.log").open("w") as external_log:
-                        external_process = subprocess.Popen([str(external_binary), external],
+                        external_process = subprocess.Popen([str(external_binary), producer, source.as_uri() + "\r\n"] if producer else [str(external_binary), external],
                                                             env=env, stdout=external_log, stderr=external_log)
                     external_window = wait_until(lambda: next((w for w in ipc.get_windows()
                         if w.get("app_id") == "rediwm.dnd-target-fixture"), None),
                         "external target window missing")
                     target_wid = external_window["id"]
-                    ipc.action("move_window_to", {"id": target_wid, "x": 400 if outbound else 40, "y": 180})
+                    ipc.action("move_window_to", {"id": target_wid, "x": 400 if outbound and not producer else 40, "y": 180})
                     ipc.wait_for("window_geometry_settled", window_id=target_wid)
                     ipc.wait_for_frame()
                 run_data["stage"] = "calibration"
@@ -315,7 +321,9 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                 print("Target hit:", target_hit)
                 outbound = case.startswith("desktop-")
                 desktop_hit, files_hit = (source_hit, target_hit) if outbound else (target_hit, source_hit)
-                if external_drop:
+                if producer:
+                    valid = source_hit.get("window_id") == target_wid and (target_hit.get("window_id") == wid if outbound else target_hit.get("target_type") == "desktop")
+                elif external_drop:
                     expected_source = (source_hit.get("target_type") == "desktop" if outbound
                                        else source_hit.get("window_id") == wid)
                     valid = expected_source and target_hit.get("window_id") == target_wid
@@ -360,7 +368,9 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                             ipc.key(CTRL, True)
                         ipc.pointer_button(LEFT, True)
                         # Desktop App.tick requires a 150 ms hold AND >4 px motion.
-                        if outbound:
+                        if producer:
+                            wait_until(lambda: "source-start" in (root / "external.log").read_text(errors="replace").splitlines(), "external producer did not start")
+                        elif outbound:
                             time.sleep(.25)
                         # Cross the drag threshold while still on the source.
                         dx = 12 if start[0] < 1260 else -12
@@ -440,9 +450,13 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                     if negative:
                         if snapshot() != original_snapshot:
                             raise AssertionError("cancelled or withdrawn drop changed filesystem")
-                        if external:
+                        if producer:
+                            trace = (root / "external.log").read_text(errors="replace").splitlines()
+                            if trace.count("source-start") != 1 or trace.count("source-cancelled") != 1 or any(x.startswith("source-drop ") or x == "source-finished" for x in trace):
+                                raise AssertionError("external source cancellation not established")
+                        elif external:
                             check_external(root / "external.log", external, source, external_process)
-                        if not outbound and (not external_drop or external in ("reject", "ask-only")):
+                        if not producer and not outbound and (not external_drop or external in ("reject", "ask-only")):
 
                             trace = (root / "files.log").read_text(errors="replace")
                             starts = re.findall(r"wl_data_device[#@]\d+\.start_drag\((wl_data_source[#@]\d+),", trace)
@@ -452,7 +466,7 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                                 raise AssertionError("Files drag source cancellation not established")
                             if parse_drop_actions(trace.splitlines(), outbound=False):
                                 raise AssertionError("unexpected Files source drop")
-                        elif not external:
+                        elif not external and not producer:
                             trace = (root / "files.log").read_text(errors="replace")
                             if not re.search(r"wl_data_device[#@]\d+\.enter\(", trace):
                                 raise AssertionError("no Files drag enter; gesture inconclusive")
@@ -467,7 +481,12 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                             raise AssertionError("unexpected destination entries")
                         if manifest(root / "referent") != referent_before:
                             raise AssertionError("symlink referent changed")
-                        check_drop_action(root / "files.log", outbound=outbound, move=move)
+                        if producer:
+                            trace = (root / "external.log").read_text(errors="replace").splitlines()
+                            if trace.count("source-start") != 1 or trace.count("source-drop 1") != 1 or trace.count("source-finished") != 1 or "sent-uri" not in trace or "source-cancelled" in trace:
+                                raise AssertionError("external source copy completion not established")
+                        else:
+                            check_drop_action(root / "files.log", outbound=outbound, move=move)
                         if withdrawal:
                             check_external(root / "external.log", external, source, external_process)
                         elif gesture == "reenter":
@@ -527,6 +546,7 @@ if __name__ == "__main__":
     parser.add_argument("--gesture", choices=("normal", "ctrl-press", "ctrl-release", "escape", "leave-release", "reenter"), default="normal")
     parser.add_argument("--outside", nargs=2, type=int, metavar=("X", "Y"))
     parser.add_argument("--external", choices=("reject", "copy-only", "disconnect", "move-only", "ask-only"))
+    parser.add_argument("--producer", choices=("source-copy", "source-move"))
     args = parser.parse_args()
     run(args.case, args.fixture, start=args.start, second=args.second, end=args.end, bin_dir=args.bin_dir,
-        gesture=args.gesture, outside=args.outside, external=args.external)
+        gesture=args.gesture, outside=args.outside, external=args.external, producer=args.producer)
