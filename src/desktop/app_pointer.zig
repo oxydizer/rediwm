@@ -65,7 +65,7 @@ pub fn motion(self: *App, x: f64, y: f64) void {
 }
 
 pub fn pointerMotion(self: *App, x: f64, y: f64) void {
-    if (self.edit == .add_app) {
+    if (self.edit == .add_app or self.edit == .open_with) {
         if (self.applications) |*picker| {
             const w = self.geometry.w;
             const h = self.geometry.h - self.geometry.bottom;
@@ -170,7 +170,7 @@ pub fn button(self: *App, button_code: u32, pressed: bool) void {
 
 pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     self.invalidate();
-    if (self.edit == .add_app) {
+    if (self.edit == .add_app or self.edit == .open_with) {
         if (button_code == 272) {
             if (self.applications) |*picker| {
                 const w = self.geometry.w;
