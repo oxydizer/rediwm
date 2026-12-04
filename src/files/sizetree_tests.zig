@@ -336,3 +336,60 @@ test "dormant mutation remains stale until demand returns" {
     try std.testing.expectEqual(st.Status.exact, svc.lookup(child).status);
     try std.testing.expectEqual(@as(i64, 0), svc.lookup(child).bytes);
 }
+
+test "reported relocation and removal reconcile both parents and old paths" {
+    var tmp_buf: [256]u8 = undefined;
+    const root = try makeTestDir(&tmp_buf);
+    defer ops.deleteRecursive(std.testing.allocator, root) catch unreachable;
+    var a_buf: [512]u8 = undefined;
+    var b_buf: [512]u8 = undefined;
+    var old_buf: [512]u8 = undefined;
+    var new_buf: [512]u8 = undefined;
+    const a = try std.fmt.bufPrint(&a_buf, "{s}/a", .{root});
+    const b = try std.fmt.bufPrint(&b_buf, "{s}/b", .{root});
+    const old = try std.fmt.bufPrint(&old_buf, "{s}/a/sub", .{root});
+    const new = try std.fmt.bufPrint(&new_buf, "{s}/b/sub", .{root});
+    try sh(root, "mkdir -p a/sub b && printf 12345 > a/sub/file && printf xy > b/other");
+    const svc = try st.Service.create(std.testing.allocator, 1, yes);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    try std.testing.expectEqual(@as(i64, 7), ask(&owner, root, .{}).bytes);
+    _ = ask(&owner, a, .{});
+    _ = ask(&owner, b, .{});
+    _ = ask(&owner, old, .{});
+    const keys = blk: {
+        svc.lock();
+        defer svc.unlock();
+        break :blk [2]st.Key{
+            svc.nodes.items[svc.paths.get(a).?.node].key,
+            svc.nodes.items[svc.paths.get(b).?.node].key,
+        };
+    };
+    // Withdraw demand so the entire mutation can be reported before scans resume.
+    owner.clear();
+    settle(svc);
+    try sh(root, "mv a/sub b/sub");
+    const resolution = @import("sizetree_resolution.zig");
+    resolution.invalidateScope(svc, old);
+    resolution.invalidateScope(svc, new);
+    svc.invalidateDirectory(keys[0], false);
+    svc.invalidateDirectory(keys[1], false);
+    try std.testing.expectEqual(st.Status.stale, svc.lookup(root).status);
+    try std.testing.expect(svc.lookup(old).status != .exact);
+    try std.testing.expectEqual(@as(i64, 7), ask(&owner, root, .{}).bytes);
+    try std.testing.expectEqual(@as(i64, 0), ask(&owner, a, .{}).bytes);
+    try std.testing.expectEqual(@as(i64, 7), ask(&owner, b, .{}).bytes);
+    try std.testing.expectEqual(@as(i64, 5), ask(&owner, new, .{}).bytes);
+    owner.clear();
+    settle(svc);
+    try sh(root, "rm -r b/sub");
+    resolution.invalidateScope(svc, new);
+    svc.invalidateDirectory(keys[1], false);
+    try std.testing.expect(svc.lookup(new).status != .exact);
+    const after = ask(&owner, root, .{});
+    try std.testing.expectEqual(st.Status.exact, after.status);
+    try std.testing.expectEqual(@as(i64, 2), after.bytes);
+    try std.testing.expectEqual(@as(i64, 2), ask(&owner, b, .{}).bytes);
+    try std.testing.expectEqual(st.Status.exact, svc.lookup(a).status);
+}
