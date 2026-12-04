@@ -9,6 +9,117 @@ const io_resource_ledger = @import("io_resource_ledger.zig");
 const io_service_tasks = @import("io_service_tasks.zig");
 const Coordinator = @import("io_coordinator.zig").Coordinator;
 
+const JobId = io_service.JobId;
+
+/// Component-aware lexical containment. Staging paths are private absolute
+/// roots and transfer sources retain the exact paths handed to the window.
+fn pathIsWithin(root_value: []const u8, candidate: []const u8) bool {
+    const root = std.fs.path.trim右(root_value, "/");
+    if (root.len == 0) return false;
+    if (!std.mem.startsWith(u8, candidate, root)) return false;
+    if (candidate.len == root.len) return true;
+    return root[root.len - 1] == '/' or candidate[root.len] == '/';
+}
+
+/// Reserve every archive-staging root referenced by this transfer before
+/// its preparation task is dispatched. A single hold covers all source paths
+/// under the same staging root.
+pub fn acquireStagingHolds(
+    self: *Coordinator,
+    job_id: JobId,
+    window_id: io_service.WindowId,
+    sources: anytype,
+) !void {
+    var handles: std.ArrayList(io_resource_ledger.Handle) = .empty;
+    errdefer {
+        for (handles.items) |handle| {
+            self.runtime.resource_ledger.releaseJobHold(handle, job_id) catch {};
+        }
+        handles.deinit(self.allocator);
+    }
+
+    var iterator = self.window_held.iterator();
+    while (iterator.next()) |entry| {
+        const handle = io_resource_ledger.Handle{ .id = entry.key_ptr.* };
+        if (self.runtime.resource_ledger.holderOf(handle) != window_id) continue;
+
+        var used = false;
+        for (sources) |source| {
+            if (pathIsWithin(entry.value_ptr.path, source.path)) {
+                used = true;
+                break;
+            }
+        }
+        if (!used) continue;
+
+        try handles.append(self.allocator, handle);
+        self.runtime.resource_ledger.holdForJob(handle, job_id) catch |err| {
+            _ = handles.pop();
+            return err;
+        };
+    }
+
+    if (handles.items.len == 0) {
+        handles.deinit(self.allocator);
+        return;
+    }
+    try self.job_staging_holds.ensureUnusedCapacity(self.allocator, 1);
+    self.job_staging_holds.putAssumeCapacity(job_id, handles);
+    // Ownership of the list moved into the per-job registry.
+    handles = .empty;
+}
+
+/// Drop a transfer's staging holds only after the Manager reports terminal.
+/// The caller then pumps pending disposals so the final hold can release a
+/// window-owned tree to the cleanup worker.
+pub fn releaseJobStagingHolds(self: *Coordinator, job_id: JobId) void {
+    const removed = self.job_staging_holds.fetchRemove(job_id) orelse return;
+    for (removed.value.items) |handle| {
+        self.runtime.resource_ledger.releaseJobHold(handle, job_id) catch |err| {
+            std.log.err("Files job {d} could not release staging hold {d}: {s}", .{
+                job_id, handle.id, @errorName(err),
+            });
+        };
+    }
+    var handles = removed.value;
+    handles.deinit(self.allocator);
+}
+
+/// A disposal request may be waiting for one or more transfer jobs. Once its
+/// final hold is gone, retain the cleanup path and return ownership to the
+/// coordinator; the existing retryable staging worker lane does the deletion.
+pub fn pumpPendingWindowDisposals(self: *Coordinator) void {
+    const ledger = &self.runtime.resource_ledger;
+    var index: usize = 0;
+    while (index < ledger.records.items.len) {
+        const record = ledger.records.items[index];
+        index += 1;
+        if (record.owner != .window or !ledger.isDisposalPending(record.handle)) continue;
+        if (ledger.hasJobHolds(record.handle)) continue;
+        if (self.staging_cleanups.contains(record.handle.id)) continue;
+
+        const held = self.window_held.get(record.handle.id) orelse {
+            std.log.err("Files pending staging disposal {d} has no retained path", .{record.handle.id});
+            continue;
+        };
+        self.retainStagingCleanup(record.handle, held.path) catch |err| {
+            std.log.err("Files could not retain deferred staging disposal {d}: {s}", .{
+                record.handle.id, @errorName(err),
+            });
+            continue;
+        };
+        ledger.takeFromWindow(record.handle, record.holder_window, .coordinator) catch |err| {
+            _ = self.forgetStagingCleanup(record.handle);
+            std.log.err("Files could not take deferred staging disposal {d}: {s}", .{
+                record.handle.id, @errorName(err),
+            });
+            continue;
+        };
+        const removed = self.window_held.fetchRemove(record.handle.id).?;
+        self.allocator.free(removed.value.path);
+    }
+}
+
 /// Hands a resource to a window: it becomes window-owned and stops
 /// counting toward its job (architecture §6). `path` is what disposal
 /// needs later, kept here so the window never has to delete anything
@@ -38,10 +149,9 @@ pub fn disposeWindowResource(
     const kind = ledger.kindOf(handle) orelse return error.UnknownResource;
     switch (kind) {
         .archive_staging => {
-            const held = self.window_held.fetchRemove(handle.id) orelse
-                return error.ResourceNotDisposable;
-            try ledger.takeFromWindow(handle, window_id, .operation_worker);
-            self.submitTask(.{ .delete_tree = .{ .handle = handle, .path = held.value.path } });
+            if (!self.window_held.contains(handle.id)) return error.ResourceNotDisposable;
+            _ = try ledger.requestDisposal(handle, window_id);
+            self.pumpPendingWindowDisposals();
         },
         else => return error.ResourceNotDisposable,
     }
