@@ -1,87 +1,69 @@
-//! Ownership boundary for the shared Files Properties widget.
-//! Requests may outlive the Desktop dialog. Only the host consumes replies;
-//! workers never borrow dialog state.
+//! UI-owned state for the shared Files Properties widget.
 const std = @import("std");
 const properties = @import("../files/properties.zig");
+const executor_mod = @import("properties_executor.zig");
 const icons = @import("../icon_cache.zig");
 
-pub const MetadataRequest = struct {
-    allocator: std.mem.Allocator,
-    generation: u64,
-    paths: [][]const u8,
-    preview: ?icons.Entry,
+pub const Dialog = struct {
+    generation: u64 = 0,
+    loading: bool = false,
+    state: ?properties.State = null,
+    preview: ?icons.Entry = null,
 
-    pub fn init(a: std.mem.Allocator, generation: u64, paths: []const []const u8, preview: ?icons.Entry) !MetadataRequest {
-        if (paths.len == 0) return error.EmptySelection;
-        const owned = try a.alloc([]const u8, paths.len);
-        errdefer a.free(owned);
-        var count: usize = 0;
-        errdefer for (owned[0..count]) |path| a.free(path);
-        for (paths, owned) |path, *dest| {
-            dest.* = try a.dupe(u8, path);
-            count += 1;
-        }
-        const image: ?icons.Entry = if (preview) |im|
-            .{ .pixels = try a.dupe(u32, im.pixels), .size = im.size }
-        else
-            null;
-        return .{ .allocator = a, .generation = generation, .paths = owned, .preview = image };
+    pub fn close(self: *Dialog) void {
+        self.generation +%= 1;
+        self.loading = false;
+        if (self.state) |*state| state.deinit();
+        self.state = null;
+        if (self.preview) |im| std.heap.c_allocator.free(im.pixels);
+        self.preview = null;
     }
 
-    pub fn deinit(self: *MetadataRequest) void {
-        for (self.paths) |path| self.allocator.free(path);
-        self.allocator.free(self.paths);
-        if (self.preview) |im| self.allocator.free(im.pixels);
-        self.* = undefined;
-    }
-
-    /// Worker only. The returned state owns its own paths and preview.
-    pub fn execute(self: *const MetadataRequest) MetadataReply {
-        return .{
-            .generation = self.generation,
-            .result = if (self.paths.len == 1)
-                properties.State.init(self.allocator, self.paths[0], self.preview)
-            else
-                properties.State.initSelection(self.allocator, self.paths),
+    pub fn open(self: *Dialog, executor: *executor_mod.Executor, paths: []const []const u8, preview: ?icons.Entry) !void {
+        self.close();
+        errdefer self.close();
+        if (preview) |im| self.preview = .{
+            .pixels = try std.heap.c_allocator.dupe(u32, im.pixels),
+            .size = im.size,
         };
+        try executor.submit(self.generation, .{ .properties = .{ .paths = paths } });
+        self.loading = true;
+    }
+
+    pub const Outcome = enum { stale, ready, failed };
+
+    /// The caller retains the completion and must destroy it after this call.
+    pub fn accept(self: *Dialog, completion: executor_mod.Completion) Outcome {
+        if (!self.loading or completion.tag != self.generation) return .stale;
+        self.loading = false;
+        const reply = completion.reply orelse return .failed;
+        if (reply.data != .properties) return .failed;
+        var state = reply.data.properties catch return .failed;
+        reply.data.properties = error.Taken;
+        if (self.preview) |im| {
+            state.preview = if (state.allocator.dupe(u32, im.pixels)) |pixels|
+                .{ .pixels = pixels, .size = im.size }
+            else |_| null;
+            std.heap.c_allocator.free(im.pixels);
+            self.preview = null;
+        }
+        self.state = state;
+        return .ready;
     }
 };
 
-pub const MetadataReply = struct {
-    generation: u64,
-    result: anyerror!properties.State,
-
-    /// A stale reply retains ownership until deinit.
-    pub fn take(self: *MetadataReply, generation: u64) !properties.State {
-        if (self.generation != generation) return error.StaleReply;
-        const state = try self.result;
-        self.result = error.Taken;
-        return state;
-    }
-
-    pub fn deinit(self: *MetadataReply) void {
-        if (self.result) |*state| state.deinit() else |_| {}
-        self.result = error.Taken;
-    }
-};
-
-test "metadata request owns its selection independently" {
-    const a = std.testing.allocator;
-    var path = [_]u8{ 'a', 'b' };
-    var request = try MetadataRequest.init(a, 7, &.{&path}, null);
-    defer request.deinit();
-    path[0] = 'z';
-    try std.testing.expectEqualStrings("ab", request.paths[0]);
-    try std.testing.expectEqual(@as(u64, 7), request.generation);
+test "closed dialog rejects a late completion" {
+    var dialog: Dialog = .{ .generation = 7, .loading = true };
+    dialog.close();
+    try std.testing.expectEqual(Dialog.Outcome.stale, dialog.accept(.{ .tag = 7, .reply = null }));
+    try std.testing.expect(dialog.state == null);
 }
 
-test "metadata request rejects empty selection" {
-    try std.testing.expectError(error.EmptySelection, MetadataRequest.init(std.testing.allocator, 1, &.{}, null));
-}
-
-test "stale metadata reply cannot be consumed by a newer dialog" {
-    var reply: MetadataReply = .{ .generation = 1, .result = error.StatFailed };
-    defer reply.deinit();
-    try std.testing.expectError(error.StaleReply, reply.take(2));
-    try std.testing.expectError(error.StatFailed, reply.take(1));
+test "failed metadata completes only the matching generation" {
+    var dialog: Dialog = .{ .generation = 9, .loading = true };
+    defer dialog.close();
+    try std.testing.expectEqual(Dialog.Outcome.stale, dialog.accept(.{ .tag = 8, .reply = null }));
+    try std.testing.expect(dialog.loading);
+    try std.testing.expectEqual(Dialog.Outcome.failed, dialog.accept(.{ .tag = 9, .reply = null }));
+    try std.testing.expect(!dialog.loading);
 }
