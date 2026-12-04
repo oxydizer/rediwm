@@ -486,7 +486,7 @@ pub const Coordinator = struct {
             return self.failSubmit(&record, err);
         record.id = job_id;
         record.state = .planning;
-        self.acquireStagingHolds(job_id, routed.window_id, request.sources) catch |err| {
+        self.acquireStagingHolds(job_id, request.sources) catch |err| {
             std.debug.assert(manager.discardPlanningJob(job_id));
             return self.failSubmit(&record, err);
         };
