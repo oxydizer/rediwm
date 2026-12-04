@@ -135,7 +135,36 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
     self.deletion.deinit();
     self.closePicker();
     self.closeTrashCard();
+    self.properties_dialog.close();
     self.edit = kind;
+    if (kind == .properties) {
+        var paths: std.ArrayList([]const u8) = .empty;
+        defer paths.deinit(a);
+        var preview: ?@import("../icon_cache.zig").Entry = null;
+        for (self.icons.items) |ic| {
+            if (!ic.selected or ic.removed != null or ic.item.builtin != .none) continue;
+            paths.append(a, ic.item.path) catch {
+                self.edit = .none;
+                return;
+            };
+            if (paths.items.len == 1) preview = ic.item.icon;
+        }
+        if (paths.items.len == 0) {
+            self.edit = .none;
+            return;
+        }
+        const executor = self.host.vtable.propertiesExecutor(self.host.ctx) catch {
+            self.edit = .none;
+            self.notify("{s}", .{i18n.tr("Could not read file properties")});
+            return;
+        };
+        self.properties_dialog.open(executor, paths.items, if (paths.items.len == 1) preview else null) catch {
+            self.edit = .none;
+            self.notify("{s}", .{i18n.tr("Could not read file properties")});
+        };
+        self.invalidate();
+        return;
+    }
     if (kind == .folder) {
         const path = std.fmt.allocPrint(a, "{s}/{s}", .{ self.worker.dir, i18n.tr("New Folder") }) catch {
             self.edit = .none;
@@ -278,7 +307,10 @@ pub fn finishEdit(self: *App) void {
         }
         return;
     }
-    if (self.edit == .properties) return;
+    if (self.edit == .properties) {
+        self.properties_dialog.close();
+        return;
+    }
     const name = self.edit_text.items;
     if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return;
     const dest = std.fmt.allocPrint(a, "{s}/{s}", .{ self.worker.dir, name }) catch return;
