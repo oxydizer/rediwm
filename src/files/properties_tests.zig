@@ -149,6 +149,8 @@ test "Properties adds multiple roots, sparse and empty files without following l
 
     const files = try measure(pool, &.{ sparse, empty });
     try std.testing.expectEqual(.exact, files.state);
+    try std.testing.expectEqual(@as(usize, 2), files.files);
+    try std.testing.expectEqual(@as(usize, 0), files.dirs);
     try std.testing.expectEqual(@as(i64, sparse_size), files.bytes);
     try std.testing.expectEqual(try blocks(&.{ sparse, empty }), files.allocated);
     try std.testing.expect(files.allocated < files.bytes);
@@ -161,10 +163,13 @@ test "Properties adds multiple roots, sparse and empty files without following l
 
     const mixed = try measure(pool, &.{ sparse, one, two, empty });
     try std.testing.expectEqual(.exact, mixed.state);
+    try std.testing.expectEqual(@as(usize, 4), mixed.files);
+    try std.testing.expectEqual(@as(usize, 1), mixed.dirs);
     try std.testing.expectEqual(@as(i64, 2 * sparse_size + 3), mixed.bytes);
     try std.testing.expectEqual(directory_blocks + try blocks(&.{empty}), mixed.allocated);
     const selected_link = try measure(pool, &.{ link, empty });
     try std.testing.expectEqual((try info(link)).st_size, selected_link.bytes);
+    try std.testing.expectEqual(@as(usize, 1), selected_link.files);
 }
 
 test "Properties keeps the readable totals when a nested folder cannot be opened" {
