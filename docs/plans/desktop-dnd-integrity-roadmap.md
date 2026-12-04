@@ -37,8 +37,7 @@ The initial report of original-file disappearance was corrected: ordinary origin
 - [x] Live-test external *drag sources* → Files and Desktop (copy/move, Escape). Batch A3: 4/6 PASS. External → Files copy, move-only refusal and Escape passed; external → Desktop Escape passed.
 - [x] Audit both external → Desktop failures against the production source path. They are not Files-receiver failures: empty Desktop resolves to `.link`, ordinary URI-list drops create symlinks, and the negotiated action is discarded. See [Batch A3 source audit](desktop-dnd-integrity-batch-a3-source-audit.md).
 - [ ] Resolve the contract conflict for external COPY → empty Desktop: existing `desktop-dnd.md` specifies a symlink, while integrity QA requires an independent copy. Keep the case red until the product contract is explicit.
-- [ ] Fix external MOVE → empty Desktop: current path can create a symlink and still send `dndFinish`; propagate the negotiated action and only acknowledge a completed move, or refuse it. Confirmed production data-integrity blocker; actual source deletion was not exercised.
-- [ ] Correct A3 producer harness expectations: producer MOVE is currently treated as COPY, and completion parsing hardcodes `source-drop 1`. Preserve strict filesystem assertions.
+- [ ] Fix external MOVE-only → empty Desktop: hover and drop negotiation currently allow fallback from preferred COPY to MOVE, then the worker creates a symlink and reports success. Make empty Desktop COPY-only (no MOVE fallback) and require cancellation/refusal for MOVE-only sources. Confirmed production data-integrity blocker; actual source deletion was not exercised.
 - Acceptance: exact negotiated action and intended filesystem outcome, one completed/retired job where required; cancellation preserves originals. A copy-only target must never trigger a move. External fixture is URI-only and does not consume file contents.
 
 ### 2. Conflict handling — critical
