@@ -97,6 +97,7 @@ pub const App = struct {
     open_with_error: [256]u8 = undefined,
     open_with_error_len: usize = 0,
     picker_theme: @import("../icon_theme.zig").Config = .{ .theme_name = "", .base_dirs = &.{} },
+    picker_scale: f32 = 1,
     menu_labels: [8][]const u8 = undefined,
     last_tick: i64 = 0,
     last_tick_active: bool = false,

@@ -71,6 +71,10 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
             const h = self.geometry.h - self.geometry.bottom;
             const old_hit = picker.hit(w, h, self.x, self.y);
             if (picker.motion(w, h, x, y) or old_hit != picker.hit(w, h, x, y)) self.invalidate();
+            if (picker.search_dragging and picker.focus == .search and x != self.x) {
+                picker.placeSearchCaret(w, h, self.picker_scale, x, true);
+                self.invalidate();
+            }
         }
         updateProximityPointer(self, x, y);
         return;
@@ -139,7 +143,10 @@ pub fn leave(self: *App) void {
     self.pointer_present = false;
     self.deletion.placement.grab = null;
     if (self.trash_card) |*card| card.placement.grab = null;
-    if (self.applications) |*picker| picker.placement.grab = null;
+    if (self.applications) |*picker| {
+        picker.placement.grab = null;
+        picker.search_dragging = false;
+    }
     if (self.hover != null) {
         self.damageIcon(self.hover.?);
         self.hover = null;
@@ -175,6 +182,7 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
             const w = self.geometry.w;
             const h = self.geometry.h - self.geometry.bottom;
             if (self.applications) |*picker| {
+                if (!pressed) picker.search_dragging = false;
                 if (picker.pointerButton(w, h, self.x, self.y, pressed)) return;
                 if (pressed) {
                     const bounds = picker.geometry(w, h).box;
@@ -184,8 +192,11 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
                         self.edit = .none;
                     } else {
                         const search = picker.searchRect(w, h);
-                        if (self.x >= search.x and self.y >= search.y and self.x < search.x + search.w and self.y < search.y + search.h) {
+                        if (search.contains(self.x, self.y)) {
+                            if (picker.focus != .search) picker.search_edit.scroll = 0;
                             picker.focus = .search;
+                            picker.placeSearchCaret(w, h, self.picker_scale, self.x, self.shift);
+                            picker.search_dragging = true;
                         } else {
                             const action = picker.click(w, h, self.x, self.y);
                             self.pickerAction(action);
@@ -355,6 +366,12 @@ pub fn endLaunch(self: *App) void {
 
 pub fn wantedCursor(self: *App) host_mod.Cursor {
     if (self.dragging) return .grabbing;
+    if (self.edit == .open_with and self.pointer_present) {
+        if (self.applications) |*picker| {
+            const search = picker.searchRect(self.geometry.w, self.geometry.h - self.geometry.bottom);
+            if (picker.search_dragging or search.contains(self.x, self.y)) return .text;
+        }
+    }
     if (self.renameGeometry()) |geo| {
         if (self.rename_editor.selecting or geo.field.contains(self.x, self.y)) return .text;
     }

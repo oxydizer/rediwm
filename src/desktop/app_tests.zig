@@ -67,6 +67,45 @@ test "Open With distinguishes failed launch from failed default persistence" {
     try std.testing.expect((@as(Result, .{ .token = 1, .default_failed = true }).opened()));
 }
 
+test "desktop Open With search supports keyboard focus and pointer selection" {
+    const picker = @import("../files/open_with.zig");
+    var app = App{
+        .worker = undefined,
+        .edit = .open_with,
+        .geometry = .{ .w = 360, .h = picker.minimumContentHeight(), .bottom = 0 },
+        .picker_scale = 1.5,
+        .applications = picker.State.fromApplications(.{ .arena = std.heap.ArenaAllocator.init(a) }),
+    };
+    defer app.closePicker();
+    const state = &app.applications.?;
+    app.key(c.XKB_KEY_a, "a");
+    app.key(c.XKB_KEY_b, "b");
+    try std.testing.expectEqualStrings("ab", state.search_edit.text.items);
+    app.key(c.XKB_KEY_Down, "");
+    try std.testing.expectEqual(.list, state.focus);
+    app.shift = true;
+    app.key(c.XKB_KEY_ISO_Left_Tab, "");
+    app.shift = false;
+    try std.testing.expectEqual(.search, state.focus);
+    app.key(c.XKB_KEY_Down, "");
+
+    const rect = state.searchRect(app.geometry.w, app.geometry.h);
+    app.motion(rect.x + 1, rect.y + rect.h / 2);
+    try std.testing.expectEqual(.text, app.cursor);
+    app.button(272, true);
+    try std.testing.expectEqual(.search, state.focus);
+    try std.testing.expectEqual(@as(usize, 0), state.search_edit.cursor);
+    app.motion(rect.x + rect.w - 1, rect.y + rect.h / 2);
+    try std.testing.expectEqual([2]usize{ 0, 2 }, state.search_edit.selection());
+    app.button(272, false);
+    app.motion(rect.x + 1, rect.y + rect.h / 2);
+    try std.testing.expectEqual([2]usize{ 0, 2 }, state.search_edit.selection());
+    app.key(c.XKB_KEY_c, "c");
+    try std.testing.expectEqualStrings("c", state.search_edit.text.items);
+    app.key(c.XKB_KEY_Return, "");
+    try std.testing.expectEqual(.open_with, app.edit);
+}
+
 test "button release does not cancel the launch triggered by its press" {
     var app = App{ .worker = undefined, .launching_until = 30000 };
     app.button(272, false);

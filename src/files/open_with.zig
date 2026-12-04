@@ -13,6 +13,7 @@ const button = @import("ui").widgets.button;
 const checkbox = @import("ui").widgets.checkbox;
 const fold = @import("ui").fold;
 const Editor = @import("editor.zig").Editor;
+const editor_field = @import("editor_field.zig");
 const HeaderRect = @import("header.zig").Rect;
 const icons = @import("../icon_cache.zig");
 const icon_theme = @import("../icon_theme.zig");
@@ -78,7 +79,7 @@ pub const Geometry = struct {
         const button_h: f32 = if (compact) 32 else 34;
         return .{
             .box = box,
-            .search = .{ .x = 16, .y = search_y, .w = width - 32, .h = 28 },
+            .search = if (shortcut) .{ .x = 0, .y = 0, .w = 0, .h = 0 } else .{ .x = 16, .y = search_y, .w = width - 32, .h = 28 },
             .list = .{ .x = 16, .y = list_y, .w = width - 32, .h = @as(f32, @floatFromInt(rows)) * row_height },
             .more = .{ .x = 16, .y = more_y, .w = width - 32, .h = small },
             .remember = .{ .x = 16, .y = height - @as(f32, if (tight) 64 else if (compact) 72 else 102), .w = width - 32, .h = small },
@@ -88,6 +89,10 @@ pub const Geometry = struct {
             .divider = divider,
             .rows = rows,
         };
+    }
+
+    fn searchRect(self: Geometry) HeaderRect {
+        return .{ .x = self.box.x + self.search.x, .y = self.box.y + self.search.y, .w = self.search.w, .h = self.search.h };
     }
 
     fn tooShort(available: Rect) Geometry {
@@ -113,6 +118,7 @@ pub const State = struct {
     min_visible_rows: usize = 0,
     query: []const u8 = "",
     search_edit: Editor = .{},
+    search_dragging: bool = false,
     selected: usize = 0,
     offset: usize = 0,
     all: bool = false,
@@ -160,8 +166,14 @@ pub const State = struct {
     }
 
     pub fn searchRect(self: *const State, w: i32, h: i32) HeaderRect {
-        const geo = self.geometry(w, h);
-        return .{ .x = geo.box.x + geo.search.x, .y = geo.box.y + geo.search.y, .w = geo.search.w, .h = geo.search.h };
+        return self.geometry(w, h).searchRect();
+    }
+
+    pub fn placeSearchCaret(self: *State, w: i32, h: i32, scale: f32, x: f64, extend: bool) void {
+        const rect = self.searchRect(w, h);
+        if (rect.w <= 0 or rect.h <= 0) return;
+        const area = editor_field.textArea(rect, true, false);
+        editor_field.placeCaret(&self.search_edit, area, ui.textSize(), scale, x, extend, self.search_dragging);
     }
 
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
@@ -378,22 +390,33 @@ pub const State = struct {
         return true;
     }
 
-    pub fn draw(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        self.drawImpl(cr, w, h, mx, my, cfg, io, true);
+    pub fn draw(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, preedit: []const u8) void {
+        self.drawImpl(cr, w, h, mx, my, cfg, io, true, preedit);
     }
 
     pub fn drawWindow(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        self.drawImpl(cr, w, h, mx, my, cfg, io, false);
+        self.drawImpl(cr, w, h, mx, my, cfg, io, false, "");
     }
 
-    fn drawImpl(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, backdrop: bool) void {
+    fn drawImpl(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, backdrop: bool, preedit: []const u8) void {
         const geo = self.geometry(w, h);
         if (backdrop) {
             ui.setSource(cr, frame.backdropColor());
             c.cairo_paint(cr);
         }
         var layer = ui.Layer.begin(cr, geo.box) orelse return;
-        defer layer.finish();
+        defer {
+            layer.finish();
+            if (geo.search.w > 0 and geo.search.h > 0) {
+                editor_field.draw(cr, &self.search_edit, geo.searchRect(), .{
+                    .font_size = ui.textSize(),
+                    .focused = self.focus == .search,
+                    .search = true,
+                    .hint = tr("Search applications…"),
+                    .preedit = preedit,
+                });
+            }
+        }
         const renderer = &layer.renderer;
         var palette = theme.shellPalette();
         palette.fg = theme.global.window_fg;

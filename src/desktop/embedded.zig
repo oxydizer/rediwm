@@ -222,6 +222,7 @@ pub const Desktop = struct {
         }
         self.box = box;
         self.scale = scale;
+        self.app.picker_scale = scale;
         self.rebuild() catch |err| {
             log.err("desktop canvas {d}x{d}@{d}: {}", .{ box.width, box.height, scale, err });
             self.freeCanvas();
