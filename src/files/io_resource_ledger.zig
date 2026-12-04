@@ -172,6 +172,7 @@ pub const Ledger = struct {
         const record = try self.recordPtr(handle);
         if (record.owner != .window) return error.ResourceOwnerMismatch;
         if (record.holder_window != window_id) return error.ResourceHolderMismatch;
+        if (self.hasJobHolds(handle)) return error.ResourceHeldByJob;
         if (new_owner == .window) return error.WindowOwnerNeedsHandOff;
         record.owner = new_owner;
         record.holder_window = 0;
@@ -188,6 +189,10 @@ pub const Ledger = struct {
         var count: usize = 0;
         for (self.records.items) |record| {
             if (record.owner != .window or record.holder_window != window_id) continue;
+            // A pending disposal is waiting for its final job hold to drop.
+            // Do not return it to the close sweep, which would otherwise
+            // repeatedly attempt the same deferred disposal.
+            if (self.pending_disposals.contains(record.handle.id)) continue;
             if (count == out.len) break;
             out[count] = record.handle;
             count += 1;
