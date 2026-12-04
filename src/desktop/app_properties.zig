@@ -67,3 +67,51 @@ test "failed metadata completes only the matching generation" {
     try std.testing.expectEqual(Dialog.Outcome.failed, dialog.accept(.{ .tag = 9, .reply = null }));
     try std.testing.expect(!dialog.loading);
 }
+
+const c = @import("../files/c.zig").api;
+const reaping = @import("../files/reaper.zig");
+
+fn waitForCompletion(executor: *executor_mod.Executor) !executor_mod.Completion {
+    var pollfd: c.struct_pollfd = .{ .fd = executor.wake, .events = c.POLLIN, .revents = 0 };
+    if (c.poll(&pollfd, 1, 5000) != 1) return error.CompletionTimeout;
+    var count: u64 = 0;
+    if (c.read(executor.wake, &count, @sizeOf(u64)) != @sizeOf(u64)) return error.WakeReadFailed;
+    return executor.take() orelse error.MissingCompletion;
+}
+
+test "retired desktop properties completion cannot update a recreated dialog" {
+    var reaper: reaping.Reaper = undefined;
+    try reaper.start();
+    defer reaper.deinit();
+
+    var dialog: Dialog = .{};
+    const retired_executor = try executor_mod.Executor.start(std.testing.io, &reaper);
+    try dialog.open(retired_executor, &. {"/"}, null);
+
+    // The old request has finished, but its event-loop callback has not yet
+    // consumed the completion. This is the race during desktop destruction.
+    const retired_completion = try waitForCompletion(retired_executor);
+    defer retired_completion.deinit();
+
+    // Desktop.destroy removes the Wayland event source, closes the dialog,
+    // then retires the executor. The server-owned reaper outlives this Desktop.
+    dialog.close();
+    retired_executor.retire();
+
+    // A newly enabled Desktop gets a distinct executor but shares the reaper.
+    const current_executor = try executor_mod.Executor.start(std.testing.io, &reaper);
+    defer current_executor.retire();
+    try dialog.open(current_executor, &. {"/"}, null);
+
+    try std.testing.expectEqual(Dialog.Outcome.stale, dialog.accept(retired_completion));
+    try std.testing.expect(dialog.loading);
+    try std.testing.expect(dialog.state == null);
+
+    const current_completion = try waitForCompletion(current_executor);
+    defer current_completion.deinit();
+    try std.testing.expectEqual(Dialog.Outcome.ready, dialog.accept(current_completion));
+    try std.testing.expect(!dialog.loading);
+    try std.testing.expect(dialog.state != null);
+
+    dialog.close();
+}
