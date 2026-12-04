@@ -503,6 +503,7 @@ pub const Coordinator = struct {
         };
         self.published.ensureUnusedCapacity(self.allocator, 1) catch |err| {
             self.releaseJobStagingHolds(job_id);
+            tryReleaseLedgerJob(&self.runtime.resource_ledger, job_id);
             std.debug.assert(manager.discardPlanningJob(job_id));
             return self.failSubmit(&record, err);
         };
