@@ -156,3 +156,34 @@ test "retired desktop properties completion cannot update a recreated dialog" {
 
     dialog.close();
 }
+
+
+test "stale permission completion cannot clear a newer pending edit" {
+    var dialog: Dialog = .{
+        .generation = 12,
+        .state = .{ .allocator = std.testing.allocator, .permission_pending = true },
+    };
+    try std.testing.expectEqual(Dialog.Outcome.stale, dialog.accept(.{ .tag = 11, .reply = null }));
+    try std.testing.expect(dialog.state.?.permission_pending);
+    try std.testing.expectEqual(Dialog.Outcome.permission_updated, dialog.accept(.{ .tag = 12, .reply = null }));
+    try std.testing.expect(!dialog.state.?.permission_pending);
+    try std.testing.expectEqual(Dialog.Outcome.stale, dialog.accept(.{ .tag = 12, .reply = null }));
+}
+
+test "protected Home metadata disables permission preparation" {
+    var reaper: reaping.Reaper = undefined;
+    try reaper.start();
+    defer reaper.deinit();
+    const executor = try executor_mod.Executor.start(std.testing.io, &reaper);
+    defer executor.retire();
+    var dialog: Dialog = .{};
+    defer dialog.close();
+    try dialog.open(executor, &.{"/"}, null);
+    dialog.protected_home = true;
+    const completion = try waitForCompletion(executor);
+    defer completion.deinit();
+    try std.testing.expectEqual(Dialog.Outcome.ready, dialog.accept(completion));
+    try std.testing.expect(!dialog.state.?.permissions_allowed);
+    dialog.requestPermission(executor, 0);
+    try std.testing.expect(!dialog.state.?.permission_pending);
+}
