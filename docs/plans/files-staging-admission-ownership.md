@@ -51,6 +51,49 @@ Admission protection begins at acceptance, not at drag initiation or a clipboard
 
 Each checkpoint is a separate reviewable commit; do not proceed past a failed local validation. Keep implemented, tested and outstanding guarantees distinct.
 
+## Phase 2.3 — Staging identity and filesystem integrity
+
+Status: approved design direction; implementation and qualification pending. Phase 1 characterization reproduced premature staging deletion for queued window and endpoint transfers (919 passed, 5 skipped in both modes, reported locally). Phase 2 registry prototype passed six standalone tests in both modes. The reserved-job ledger hold change remains unvalidated. Neither production admission integration nor the race fix is complete.
+
+Objective: reliable staging identity, bounded registry lifetime and safe admission before production integration.
+
+### 2.3.1 — Path identity audit
+
+Trace normalization across Files, clipboard, drag-and-drop and external endpoints. Examine symlinks, relative paths, dot components, repeated separators, ancestor aliases and filesystem changes between admission and execution. Audit existing canonicalization and descriptor-based helpers for reuse. Deliver documented identity guarantees and gaps.
+
+Evidence so far: archive.temporary creates <parent>/.rediwm-extract-XXXXXX via mkdtemp; parent is request-dependent. Archive handoff and clipboard.StagingLease retain the ledger resource ID, but standard URI payloads carry paths only. app_transfers and io_endpoint converge on OwnedPayload.createTransfer without resource identity. See archive.zig, app_archives.zig, clipboard.zig, client_clipboard.zig, app_transfers.zig, io_endpoint.zig and io_service_commands.zig. Complete drag transport and alias audit before choosing a final mechanism.
+
+### 2.3.2 — Destructive-operation audit
+
+Trace move, rename, delete, trash, destination replacement, conflict resolution, recursive ancestor operations and archive publication. Identify existing coordination mechanisms that can enforce protection. Initially reject conflicting destructive operations rather than silently converting moves to copies.
+
+### 2.3.3 — Stable staging namespace
+
+Design a naming scheme preventing stale paths from resolving to newly allocated managed resources. Reuse monotonic ledger resource IDs with an appropriate runtime namespace distinguishing service lifetimes. Preserve standard text/uri-list interoperability. Avoid permanent tombstones and avoid classifying arbitrary user directories as managed merely because their names resemble staging directories. Validate nonreuse and namespace recognition before adopting a scheme.
+
+### 2.3.4 — Identity propagation
+
+Extend existing transfer source representations with optional staging identity. Validate explicit identities against the registry. Resolve path-only submissions safely; reject ambiguous managed references rather than admitting them without protection. Filesystem resolution stays outside the Service mutex, with appropriate revalidation before admission. Do not mistake canonicalization alone for protection against check/use races.
+
+### 2.3.5 — Registry reclamation
+
+Reclaim retired entries only after cleanup completes and reservations and holds are gone. Reuse ledger ownership transitions. Registry memory must depend on active resources and outstanding reservations, not historical creation. Unknown or stale capabilities fail closed; demonstrate equivalent safety for path-only submissions before removing retired entries.
+
+### 2.3.6 — Adversarial qualification
+
+| Scenario | Required result |
+| --- | --- |
+| Stale resource ID | Rejected |
+| Retired staging path | Rejected |
+| Repeated creation and retirement | Bounded memory |
+| Symlink alias | Protected or safely rejected |
+| Path changed during admission | No unsafe admission |
+| Ancestor deletion or rename | Protected or rejected |
+| Allocation failure | No partial ownership transition |
+| Ordinary non-staging transfer | Unchanged behavior |
+
+Run deterministic tests in Debug and ReleaseSafe before Phase 3. Complete both audits before committing to implementation details. One authoritative ledger, no duplicate ownership system, no unbounded historical registry, and no filesystem I/O under the Service mutex. RediWM can coordinate operations it controls; arbitrary external filesystem mutations are outside that guarantee.
+
 ## Deterministic test matrix
 
 | Interleaving | Required outcome |
