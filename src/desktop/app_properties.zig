@@ -32,11 +32,41 @@ pub const Dialog = struct {
         self.loading = true;
     }
 
-    pub const Outcome = enum { stale, ready, failed };
+    pub fn requestPermission(self: *Dialog, executor: *executor_mod.Executor, bit: usize) void {
+        const state = if (self.state) |*state| state else return;
+        const targets = (state.preparePermission(bit) catch {
+            state.permissionFailed();
+            return;
+        }) orelse return;
+        defer state.allocator.free(targets);
+        const grouped = state.selection.len != 0;
+        executor.submit(self.generation, .{ .change_permissions = .{
+            .targets = targets,
+            .bit = bit,
+            .enabled = if (grouped) state.permissionState(bit) != .on else null,
+            .fd = if (grouped) null else state.fd,
+        } }) catch state.permissionFailed();
+    }
+
+    pub const Outcome = enum { stale, ready, failed, permission_updated };
 
     /// The caller retains the completion and must destroy it after this call.
     pub fn accept(self: *Dialog, completion: executor_mod.Completion) Outcome {
-        if (!self.loading or completion.tag != self.generation) return .stale;
+        if (completion.tag != self.generation) return .stale;
+        if (self.state) |*state| {
+            if (!state.permission_pending) return .stale;
+            if (completion.reply) |reply| {
+                if (reply.data == .permissions) {
+                    if (reply.data.permissions) |results| {
+                        state.applyPermissionResults(results);
+                        return .permission_updated;
+                    } else |_| {}
+                }
+            }
+            state.permissionFailed();
+            return .permission_updated;
+        }
+        if (!self.loading) return .stale;
         self.loading = false;
         const reply = completion.reply orelse return .failed;
         if (reply.data != .properties) return .failed;
