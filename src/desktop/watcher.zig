@@ -33,7 +33,7 @@ pub const Snapshot = struct {
 };
 /// `token` tags a launch so its `Launched` report reaches the request that
 /// asked for it; zero launches untracked (the settings file).
-pub const Command = struct { kind: enum { launch, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust }, path: []const u8, value: []const u8 = "", terminal: bool = false, folder: bool = false, fd: i32 = -1, launch_file: bool = false, token: u64 = 0 };
+pub const Command = struct { kind: enum { launch, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust }, path: []const u8, value: []const u8 = "", terminal: bool = false, folder: bool = false, fd: i32 = -1, launch_file: bool = false, token: u64 = 0, drop_operation: ?@import("transfers.zig").Operation = null };
 /// A spawned launch. The Wayland thread asks its host whether a window for
 /// it has appeared; the worker has no view of the compositor.
 pub const Launched = struct {
@@ -566,17 +566,11 @@ pub const Worker = struct {
                     try data.appendSlice(mem, buf[0..@intCast(n)]);
                 }
                 if (data.items.len >= 1024 * 1024) return error.TransferTooLarge;
-                // Trash, copy and move are Files I/O jobs (`transfers.zig`);
-                // a link on empty desktop space is not a transfer and stays
-                // here.
-                const operation: ?@import("transfers.zig").Operation = if (std.mem.eql(u8, cmd.value, "trash"))
-                    .trash
-                else if (cmd.folder or std.mem.startsWith(u8, data.items, "cut\n"))
-                    .move
-                else if (std.mem.eql(u8, cmd.value, "paste"))
-                    .copy
-                else
-                    null;
+                const operation = cmd.drop_operation orelse
+                    (if (std.mem.startsWith(u8, data.items, "cut\n") or std.mem.startsWith(u8, data.items, "cut\r\n"))
+                        @import("transfers.zig").Operation.move
+                    else
+                        @import("transfers.zig").Operation.copy);
                 var sources: std.ArrayList([]const u8) = .empty;
                 defer {
                     for (sources.items) |source| a.free(source);
@@ -585,20 +579,18 @@ pub const Worker = struct {
                 var lines = std.mem.splitScalar(u8, data.items, '\n');
                 while (lines.next()) |raw| {
                     const uri = std.mem.trim(u8, raw, " \t\r");
-                    if (uri.len == 0 or uri[0] == '#' or std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut")) continue;
+                    if (uri.len == 0 or uri[0] == '#') continue;
+                    if (cmd.drop_operation == null and (std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut"))) continue;
                     const path = try @import("dnd.zig").localPath(mem, uri);
-                    if (operation == null) {
-                        const dest = try std.fmt.allocPrint(mem, "{s}/{s}", .{ cmd.path, std.fs.path.basename(path) });
-                        try self.execute(.{ .kind = .link, .path = path, .value = dest });
-                        continue;
-                    }
                     const owned = try a.dupe(u8, path);
                     sources.append(a, owned) catch |err| {
                         a.free(owned);
                         return err;
                     };
                 }
-                if (operation) |op| if (sources.items.len > 0) {
+                if (sources.items.len == 0) return error.EmptyTransfer;
+                {
+                    const op = operation;
                     const list = try sources.toOwnedSlice(a);
                     const destination: ?[]const u8 = if (op == .trash) null else a.dupe(u8, cmd.path) catch |err| {
                         for (list) |source| a.free(source);
@@ -607,7 +599,7 @@ pub const Worker = struct {
                     };
                     // Submitted: the transfer thread owns them now.
                     self.transfers.submit(.{ .operation = op, .sources = list, .destination = destination });
-                };
+                }
                 self.drop_success.store(true, .release);
             },
             .save => {
