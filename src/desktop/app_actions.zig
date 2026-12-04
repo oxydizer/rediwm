@@ -3,7 +3,6 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const App = @import("app.zig").App;
-const grid = @import("grid.zig");
 const watcher = @import("watcher.zig");
 const rename = @import("rename.zig");
 const deletion = @import("../delete_dialog.zig");
