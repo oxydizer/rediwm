@@ -124,6 +124,43 @@ Phase 2.3.2 planned source audit complete (13/13 checkpoints); not exhaustive ca
 
 Design a naming scheme preventing stale paths from resolving to newly allocated managed resources. Reuse monotonic ledger resource IDs with an appropriate runtime namespace distinguishing service lifetimes. Preserve standard text/uri-list interoperability. Avoid permanent tombstones and avoid classifying arbitrary user directories as managed merely because their names resemble staging directories. Validate nonreuse and namespace recognition before adopting a scheme.
 
+#### Proposed namespace design
+
+Status: design direction, not implemented or qualified. Authentication and restart policy remain open decisions.
+
+Use generation-bound staging names under the existing request-dependent parent, preserving same-filesystem publication:
+
+    <parent>/.rediwm-staging-v1-<epoch>-<resource-id>/
+
+The epoch is a cryptographically random 128-bit service-lifetime identifier; the resource ID is the existing monotonic ledger handle. The final format may add a keyed authentication tag. Random epochs provide probabilistic uniqueness across restarts, not a mathematical guarantee. Never reuse an allocated ID within an epoch, including failed creations.
+
+Existing allocation boundary: io_resource_ledger.zig:96–113 allocates monotonic IDs; io_operation_executor.zig:802–831 and 981–1014 register archive staging before worker creation; worker calls archive.temporary at 1116 and 1203 (archive.zig:360). Reuse these boundaries, not a second counter or ownership ledger.
+
+Creation and publication:
+1. Allocate the existing ledger resource ID and derive the proposed root.
+2. Resolve parent identity outside the service mutex and acquire creation authorization before worker mutation; exclude previously admitted conflicting mutations.
+3. Worker creates the directory exclusively, mode 0700, using the authorized parent identity. Never adopt an existing directory or retry by reusing a generation.
+4. Capture directory object identity (device/inode, mount context where available), retain appropriate descriptor evidence, and use the existing archive publication barrier.
+5. Publish the registry entry and expose consumer paths only after identity and ownership transitions are valid. Roll back failures without losing cleanup ownership.
+
+Namespace recognition requires three distinct checks: generation (epoch and ledger ID), filesystem object identity, and namespace membership. Evaluate a persistent per-user authentication key and keyed tag in the name to recognize previously issued names without historical per-resource tombstones. A tag is evidence of an issued name, not proof of current object ownership; copied names and same-user modifications are not prevented by authentication. Specify canonical tag input, parent binding, key storage, key loss/rotation, legacy paths and restart behavior before adoption. Never delete or adopt a directory based solely on its name or tag. Do not silently downgrade ambiguous or unrecognized formerly managed references to ordinary paths; define a safe policy that also avoids treating arbitrary similarly named user directories as managed. If these requirements cannot be reconciled, revise the namespace design before integration.
+
+Admission: resolve namespace and object identity asynchronously, then validate against the active registry and reserve atomically with successful admission. Reject authenticated stale generations, sealed resources, changed identity and ambiguous managed references. Ordinary paths retain normal behavior. Alias coverage (including bind mounts and missing paths), preflight races and execution-time identity validation remain separate requirements; names alone do not solve them.
+
+Lifecycle: allocated -> creating -> open -> disposal requested -> sealed -> retired/reclaimed. New reservations are rejected after disposal intent; accepted consumers remain protected through worker quiescence. Retire only after confirmed cleanup and no reservations or holds. Failed cleanup retains ownership and retry responsibility. Registry storage scales with active resources and outstanding reservations rather than historical creation.
+
+Failure policy: entropy failure refuses new staging; ID exhaustion rejects allocation; existing directory fails without adoption or overwrite; conflicting mutation rejects or defers creation; identity mismatch rejects admission; authenticated previous epoch rejects stale references; ambiguous evidence fails safely. No filesystem I/O under service mutex. Preserve standard URI interoperability and the existing ledger and publication barrier.
+
+Implementation checkpoints:
+- 2.3.3a: namespace format and authentication design, including restart/key-loss policy.
+- 2.3.3b: epoch initialization and name generation.
+- 2.3.3c: ledger-bound exclusive directory creation.
+- 2.3.3d: filesystem identity capture and publication.
+- 2.3.3e: stale-path recognition and restart handling.
+- 2.3.3f: deterministic namespace tests (generation nonreuse, collisions, stale epochs, forged/copied names, key loss, allocation failure, ordinary paths, creation/disposal races and bounded retirement).
+
+Do not advance to production integration until the namespace recognition policy is resolved and tested. No implementation or runtime validation claimed.
+
 ### 2.3.4 — Identity propagation
 
 Extend existing transfer source representations with optional staging identity. Validate explicit identities against the registry. Resolve path-only submissions safely; reject ambiguous managed references rather than admitting them without protection. Filesystem resolution stays outside the Service mutex, with appropriate revalidation before admission. Do not mistake canonicalization alone for protection against check/use races.
