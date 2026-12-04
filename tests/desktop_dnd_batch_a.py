@@ -13,6 +13,7 @@ RUNNER = Path(__file__).with_name("desktop_dnd_qualification.py")
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path)
+    parser.add_argument("--a2", action="store_true", help="external move/unsupported action cases")
     args = parser.parse_args()
     cases = []
     for direction in ("move", "copy"):
@@ -23,7 +24,17 @@ def main():
             cases.append([f"files-{direction}", "--gesture", gesture,
                           "--external", "reject", "--start", "518", "264",
                           "--end", "1100", "300", "--outside", "190", "350"])
-    root = Path(tempfile.mkdtemp(prefix="rediwm-dnd-batch-a-"))
+    if args.a2:
+        cases = []
+        for origin, start, end in (
+            ("desktop", ("1230", "48"), ("550", "350")),
+            ("files", ("518", "264"), ("190", "350")),
+        ):
+            for direction in ("move", "copy"):
+                for mode in ("move-only", "ask-only"):
+                    cases.append([f"{origin}-{direction}", "--external", mode,
+                                  "--start", *start, "--end", *end])
+    root = Path(tempfile.mkdtemp(prefix="rediwm-dnd-batch-a2-" if args.a2 else "rediwm-dnd-batch-a-"))
     results = []
     print("Batch evidence:", root, flush=True)
     for index, case in enumerate(cases, 1):
@@ -42,7 +53,7 @@ def main():
         results.append(record)
         (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
         print("PASS" if result.returncode == 0 else "FAIL", evidence or log, flush=True)
-    print("\nBatch A summary")
+    print("\nBatch A2 summary" if args.a2 else "\nBatch A summary")
     for result in results:
         print("PASS" if result["exit_status"] == 0 else "FAIL",
               " ".join(result["case"]), result["evidence"] or result["log"])
