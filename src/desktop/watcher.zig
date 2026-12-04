@@ -546,8 +546,9 @@ pub const Worker = struct {
                 try self.execute(.{ .kind = .launch, .path = path });
             },
             .drop => {
-                defer {
-                    _ = c.close(cmd.fd);
+                defer _ = c.close(cmd.fd);
+                errdefer {
+                    self.drop_success.store(false, .release);
                     self.drop_done.store(true, .release);
                     signal(self.wake_main);
                 }
@@ -598,9 +599,8 @@ pub const Worker = struct {
                         return err;
                     };
                     // Submitted: the transfer thread owns them now.
-                    self.transfers.submit(.{ .operation = op, .sources = list, .destination = destination });
+                    self.transfers.submit(.{ .operation = op, .sources = list, .destination = destination, .tracked_drop = true });
                 }
-                self.drop_success.store(true, .release);
             },
             .save => {
                 try std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(self.layout).?);
