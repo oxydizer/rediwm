@@ -75,6 +75,7 @@ pub const Desktop = struct {
     wake: ?*wl.EventSource = null,
     timer: ?*wl.EventSource = null,
     properties_executor: ?*@import("properties_executor.zig").Executor = null,
+    properties_sizes: ?*@import("../files/dirsize.zig").Pool = null,
     properties_wake: ?*wl.EventSource = null,
     /// Something happened since the last tick: a worker result, a deadline,
     /// input, or a layout change. Otherwise only animation needs frames.
@@ -371,6 +372,9 @@ pub const Desktop = struct {
         self.app.sync();
         self.paintWallpapers();
         self.animating = self.app.tick();
+        if (self.app.properties_dialog.state) |*state| {
+            if (state.pollSizes()) self.app.invalidate();
+        }
         if (self.app.dirty) self.paint();
         self.armDeadline();
         return self.animating;
@@ -380,6 +384,12 @@ pub const Desktop = struct {
         const timer = self.timer orelse return;
         const now = app_mod.nowMs();
         var next = self.app.nextDeadline(now);
+        if (self.app.properties_dialog.state) |*state| {
+            if (state.sizesRunning() or (state.sizes != null and !state.sizes_shown)) {
+                const at = now + 100;
+                if (next == null or at < next.?) next = at;
+            }
+        }
         self.timer_for_canvas = false;
         if (self.canvas_release_at) |at| if (next == null or at < next.?) {
             next = at;
@@ -669,11 +679,32 @@ pub const Desktop = struct {
         if (self.properties_wake) |source| source.remove();
         self.properties_wake = null;
         self.app.properties_dialog.close();
+        if (self.properties_sizes) |pool| {
+            pool.requestStop();
+            self.server.desktop_properties_reaper.?.handReserved(@import("../files/reaper.zig").Item.of(pool, @import("../files/dirsize.zig").Pool.deinit));
+            self.properties_sizes = null;
+        }
         if (self.properties_executor) |executor| executor.retire();
         self.properties_executor = null;
         if (had_executor and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
             log.info("properties lifecycle: event source removed and executor retired", .{});
         }
+    }
+
+    fn startPropertiesSizes(self: *Desktop) void {
+        const state = if (self.app.properties_dialog.state) |*state| state else return;
+        if (state.selection.len == 0 and !state.isDirectory()) return;
+        const pool = self.properties_sizes orelse blk: {
+            const reaper = self.server.desktop_properties_reaper orelse return;
+            reaper.reserve() catch return;
+            const pool = @import("../files/dirsize.zig").Pool.init(a) catch {
+                reaper.releaseReservation();
+                return;
+            };
+            self.properties_sizes = pool;
+            break :blk pool;
+        };
+        state.startSizes(pool);
     }
 
     fn propertiesWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
@@ -687,7 +718,10 @@ pub const Desktop = struct {
             }
             switch (outcome) {
                 .stale => {},
-                .ready => self.app.invalidate(),
+                .ready => {
+                    if (self.app.edit == .properties) self.startPropertiesSizes();
+                    self.app.invalidate();
+                },
                 .failed => {
                     self.app.properties_dialog.close();
                     if (self.app.edit == .properties) self.app.edit = .none;
