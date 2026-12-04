@@ -47,7 +47,7 @@ pub const Registry = struct {
         return null;
     }
 
-    fn index(self: *const Registry, name: []const u8) ?usize {
+    pub fn index(self: *const Registry, name: []const u8) ?usize {
         for (self.entries[0..self.count], 0..) |*entry, i| {
             if (std.mem.eql(u8, entry.name.slice(), name)) return i;
         }
