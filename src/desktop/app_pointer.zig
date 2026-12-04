@@ -256,20 +256,7 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
         if (button_code == 272) self.deleteAction(self.deletion.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom).hit(self.x, self.y));
         return;
     }
-    if (self.edit != .none) {
-        if (button_code == 272 and self.edit == .open_with) {
-            const px = @divTrunc(self.geometry.w - 480, 2);
-            const py = @divTrunc(self.geometry.h - 360, 2);
-            if (self.x >= @as(f64, @floatFromInt(px)) and self.x < @as(f64, @floatFromInt(px + 480)) and self.y >= @as(f64, @floatFromInt(py + 64))) {
-                const row: usize = @intFromFloat(@floor((self.y - @as(f64, @floatFromInt(py + 64))) / 32));
-                if (row < 8) {
-                    self.choice = (self.choice / 8) * 8 + row;
-                    self.finishEdit();
-                }
-            }
-        }
-        return;
-    }
+    if (self.edit != .none) return;
     if (self.menu) {
         if (button_code == 272) {
             if (self.menu_layout.hit(self.x, self.y)) |row| self.menuAction(row);
