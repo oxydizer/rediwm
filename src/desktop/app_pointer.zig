@@ -328,6 +328,7 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
 
 pub fn openSelected(self: *App) void {
     self.launch_token +%= 1;
+    if (self.launch_token == 0) self.launch_token = 1;
     self.launch_after_id = self.host.newestWindow();
     self.launched = null;
     var launching = false;
