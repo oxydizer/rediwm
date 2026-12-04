@@ -197,6 +197,8 @@ pub const App = struct {
     search_engine: ?*search_engine_mod.Engine = null,
     search_session_id: u64 = 0,
     recursive_results: std.ArrayList(worker_mod.Item) = .empty,
+    // Borrowed keys refer to owned recursive result paths.
+    recursive_result_index: std.StringHashMapUnmanaged(app_search.ResultIndexEntry) = .empty,
     recursive_query: ?[]u8 = null,
     recursive_root: ?[]u8 = null,
     recursive_generation: u64 = 0,
