@@ -41,7 +41,9 @@ pub fn acquireStagingHolds(
     var iterator = self.window_held.iterator();
     while (iterator.next()) |entry| {
         const handle = io_resource_ledger.Handle{ .id = entry.key_ptr.* };
-        if (self.runtime.resource_ledger.holderOf(handle) != window_id) continue;
+        // A receiving window may consume another window's clipboard/drag
+        // staging. Ownership and admission are independent of submit origin.
+        if (self.runtime.resource_ledger.holderOf(handle) == null) continue;
 
         var used = false;
         for (sources) |source| {
