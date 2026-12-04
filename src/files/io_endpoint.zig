@@ -531,6 +531,7 @@ pub const Endpoint = struct {
             error.QueueFull, error.ServiceStopping, error.ConsumerClosed => self.reply(conn, id, .SERVICE_BUSY, "Try again"),
             error.NotASubmit => self.reply(conn, id, .INTERNAL_ERROR, "Not a submit"),
         };
+        if (submit.activation_token) |token| if (self.service) |service| service.setHostActivation(token);
         if (!conn.submitted) {
             conn.submitted = true;
             _ = self.submitters.fetchAdd(1, .acq_rel);

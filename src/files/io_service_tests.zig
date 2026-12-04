@@ -652,3 +652,41 @@ test "pause and cancel of deletion and failed-submit ids reach the coordinator, 
     try std.testing.expect(service.tryReceiveCommand() == null);
     try std.testing.expectEqual(service_mod.torrent_job_base, service.takeTorrentControl().?.job_id);
 }
+
+test "external submits: ids at admission, a full queue refused, payloads kept by the caller on refusal" {
+    var service: service_mod.Service = .{};
+    try service.init();
+    defer service.deinit();
+    var handle = try service.registerExternal();
+    const sources = [_][]const u8{"/tmp/a"};
+
+    // Nothing drains the queue (no coordinator): it holds its capacity.
+    for (0..service_mod.external_submit_capacity) |i| {
+        var command: service_mod.Command = .{ .kind = .submit_job, .payload = try service_mod.OwnedPayload.createTransfer(std.testing.allocator, .copy, "/tmp/b", &sources) };
+        defer command.deinitPayload();
+        try std.testing.expectEqual(@as(service_mod.JobId, i + 1), try handle.submit(&command));
+        try std.testing.expect(command.payload == null);
+    }
+    var refused: service_mod.Command = .{ .kind = .submit_job, .payload = try service_mod.OwnedPayload.createTransfer(std.testing.allocator, .copy, "/tmp/b", &sources) };
+    defer refused.deinitPayload();
+    try std.testing.expectError(error.QueueFull, handle.submit(&refused));
+    try std.testing.expect(refused.payload != null);
+
+    // Routed with the client's consumer id as origin.
+    const routed = service.tryReceiveCommand().?;
+    try std.testing.expectEqual(handle.id, routed.window_id);
+    try std.testing.expectEqual(@as(service_mod.JobId, 1), routed.command.job_id);
+    var taken = routed.command;
+    taken.deinitPayload();
+
+    var control: service_mod.Command = .{ .kind = .cancel_job, .job_id = 1 };
+    try std.testing.expectError(error.NotASubmit, handle.submit(&control));
+
+    const stale = handle;
+    handle.close();
+    try std.testing.expectError(error.ConsumerClosed, stale.submit(&refused));
+    while (service.tryReceiveCommand()) |left| {
+        var command = left.command;
+        command.deinitPayload();
+    }
+}

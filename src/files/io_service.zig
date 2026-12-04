@@ -242,6 +242,11 @@ pub const Service = struct {
     /// open: the UI thread opens one that shows only the dialog. Written by
     /// the coordinator, read by the UI thread.
     conflict_host_wanted: std.atomic.Value(bool) = .init(false),
+    /// The newest activation token an endpoint client submitted with, for
+    /// the conflict window (a token stands for the user's latest action).
+    /// Guarded by the mutex.
+    host_activation_len: u16 = 0,
+    host_activation_buf: [256]u8 = undefined,
 
     /// Initialize in place: an initialized pthread mutex must not be copied.
     pub fn init(self: *Service) !void {
@@ -498,6 +503,26 @@ pub const Service = struct {
     pub fn setConflictHostWanted(self: *Service, wanted: bool) void {
         if (self.conflict_host_wanted.swap(wanted, .acq_rel) != wanted and wanted)
             Service.signalWake(self.update_wake_fd);
+    }
+
+    /// Endpoint thread: keeps `token` for the next conflict window.
+    pub fn setHostActivation(self: *Service, token: []const u8) void {
+        if (token.len == 0 or token.len > self.host_activation_buf.len) return;
+        self.lock();
+        defer self.unlock();
+        @memcpy(self.host_activation_buf[0..token.len], token);
+        self.host_activation_len = @intCast(token.len);
+    }
+
+    /// UI thread: the kept token, copied into `out`, once.
+    pub fn takeHostActivation(self: *Service, out: *[256]u8) ?[]const u8 {
+        self.lock();
+        defer self.unlock();
+        const len = self.host_activation_len;
+        if (len == 0) return null;
+        self.host_activation_len = 0;
+        @memcpy(out[0..len], self.host_activation_buf[0..len]);
+        return out[0..len];
     }
 
     /// UI thread: whether to open a window for an unanswered conflict.

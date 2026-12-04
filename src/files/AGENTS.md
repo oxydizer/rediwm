@@ -110,7 +110,8 @@ The same socket serves the shell's Transfers panel (S6b):
   conflict dialog (`App.conflict_host`, `app_conflict_host.zig`,
   `Service.conflictHostWanted`). It adopts the conflict like any window,
   closes once nothing waits, and closing it answers Cancel. Draining still
-  cancels.
+  cancels. It is raised with the newest `activation_token` a client
+  submitted with (`Service.takeHostActivation`).
 * The endpoint thread reaches only the Service: never the Manager, a window
   or the display.
 

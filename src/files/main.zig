@@ -467,6 +467,9 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
             // shows only the dialog (`app_conflict_host.zig`).
             if (service.conflictHostWanted()) {
                 if (Client.create(display, setup, .{ .dir = home_dir, .conflict_host = true }, &service)) |host| {
+                    // In front of the drop or paste that caused it.
+                    var token_buf: [256]u8 = undefined;
+                    if (service.takeHostActivation(&token_buf)) |token| host.activateWith(token);
                     windows.append(a, host) catch host.destroy();
                     continue;
                 } else |err| std.log.warn("rediwm-files: cannot open the conflict dialog: {}", .{err});

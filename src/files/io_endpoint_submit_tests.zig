@@ -367,3 +367,163 @@ test "endpoint: a submit the planner refuses ends failed, with its reason by nam
     try client.waitFor("\"state\":\"failed\"");
     try client.waitFor("\"error\":\"");
 }
+
+fn submitCopy(client: *Client, id: []const u8, source: []const u8, destination: []const u8) !void {
+    const line = try std.fmt.allocPrint(allocator,
+        \\{{"version":1,"id":"{s}","command":"SubmitJob","params":{{"operation":"copy","sources":["{s}"],"destination":"{s}"}}}}
+    , .{ id, source, destination });
+    defer allocator.free(line);
+    client.send(line);
+}
+
+test "endpoint: two clients submitting at once each get only their own results" {
+    var instance: Instance = .{};
+    try instance.start();
+    defer instance.stop();
+    const into = try instance.path("into");
+    defer allocator.free(into);
+    try support.makeDirectory(into);
+
+    var names: [6][]u8 = undefined;
+    var landed: [6][]u8 = undefined;
+    for (&names, &landed, 0..) |*name, *dest, i| {
+        const base = try std.fmt.allocPrint(allocator, "file-{d}.txt", .{i});
+        defer allocator.free(base);
+        name.* = try instance.path(base);
+        dest.* = try support.join(allocator, into, base);
+        try support.writeFile(name.*, base);
+    }
+    defer {
+        for (names, landed) |name, dest| {
+            support.cleanup(dest, false);
+            support.cleanup(name, false);
+            allocator.free(name);
+            allocator.free(dest);
+        }
+        support.cleanup(into, true);
+        support.cleanup(instance.scratch, true);
+    }
+
+    var a = try instance.connect();
+    defer a.close();
+    var b = try instance.connect();
+    defer b.close();
+    for ([_]*Client{ &a, &b }) |client| {
+        client.send("{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}");
+        try client.waitFor("\"event\":\"snapshot\"");
+    }
+    // Interleaved: a gets the even files, b the odd ones.
+    for (names, 0..) |name, i| try submitCopy(if (i % 2 == 0) &a else &b, "c", name, into);
+    for (names, landed, 0..) |name, dest, i| {
+        const mine = if (i % 2 == 0) &a else &b;
+        const theirs = if (i % 2 == 0) &b else &a;
+        const result = try std.fmt.allocPrint(allocator, "{{\"source\":\"{s}\",\"status\":\"done\",\"path\":\"{s}\"}}", .{ name, dest });
+        defer allocator.free(result);
+        try mine.waitFor(result);
+        try std.testing.expect(std.mem.indexOf(u8, theirs.received.items, name) == null);
+    }
+}
+
+test "endpoint: a move across filesystems publishes, then removes the source" {
+    var instance: Instance = .{};
+    try instance.start();
+    defer instance.stop();
+    defer support.cleanup(instance.scratch, true);
+    // A source on another filesystem than the scratch folder.
+    var shm_template = "/dev/shm/rediwm_move_XXXXXX".*;
+    const shm_dir = std.mem.span(@as([*:0]const u8, @ptrCast(c.mkdtemp(&shm_template) orelse return error.SkipZigTest)));
+    defer support.cleanup(shm_dir, true);
+    var shm_stat: c.struct_stat = undefined;
+    var scratch_stat: c.struct_stat = undefined;
+    const scratch_z = try support.allocZ(allocator, instance.scratch);
+    defer allocator.free(scratch_z);
+    if (c.stat(shm_dir.ptr, &shm_stat) != 0 or c.stat(scratch_z, &scratch_stat) != 0) return error.SkipZigTest;
+    if (shm_stat.st_dev == scratch_stat.st_dev) return error.SkipZigTest;
+
+    const source = try support.join(allocator, shm_dir, "far.txt");
+    defer allocator.free(source);
+    const moved = try instance.path("far.txt");
+    defer allocator.free(moved);
+    defer support.cleanup(moved, false);
+    defer support.cleanup(source, false);
+    try support.writeFile(source, "across filesystems");
+
+    var client = try instance.connect();
+    defer client.close();
+    client.send("{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}");
+    try client.waitFor("\"event\":\"snapshot\"");
+    const line = try std.fmt.allocPrint(allocator,
+        \\{{"version":1,"id":"m","command":"SubmitJob","params":{{"operation":"move","sources":["{s}"],"destination":"{s}"}}}}
+    , .{ source, instance.scratch });
+    defer allocator.free(line);
+    client.send(line);
+    const result = try std.fmt.allocPrint(allocator, "{{\"source\":\"{s}\",\"status\":\"done\",\"path\":\"{s}\"}}", .{ source, moved });
+    defer allocator.free(result);
+    try client.waitFor(result);
+    try support.waitForContents(moved, "across filesystems");
+    try support.waitForRemoval(source);
+}
+
+test "endpoint: duplicating twice gives the next free names, never overwriting" {
+    var instance: Instance = .{};
+    try instance.start();
+    defer instance.stop();
+    const source = try instance.path("note.txt");
+    defer allocator.free(source);
+    const first = try instance.path("note (1).txt");
+    defer allocator.free(first);
+    const second = try instance.path("note (2).txt");
+    defer allocator.free(second);
+    defer {
+        support.cleanup(second, false);
+        support.cleanup(first, false);
+        support.cleanup(source, false);
+        support.cleanup(instance.scratch, true);
+    }
+    try support.writeFile(source, "text");
+    var client = try instance.connect();
+    defer client.close();
+    client.send("{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}");
+    try client.waitFor("\"event\":\"snapshot\"");
+    const line = try std.fmt.allocPrint(allocator,
+        \\{{"version":1,"id":"d","command":"SubmitJob","params":{{"operation":"duplicate","sources":["{s}"]}}}}
+    , .{source});
+    defer allocator.free(line);
+    client.send(line);
+    const one = try std.fmt.allocPrint(allocator, "\"path\":\"{s}\"", .{first});
+    defer allocator.free(one);
+    try client.waitFor(one);
+    client.send(line);
+    const two = try std.fmt.allocPrint(allocator, "\"path\":\"{s}\"", .{second});
+    defer allocator.free(two);
+    try client.waitFor(two);
+    try std.testing.expectEqualStrings("text", try readSmall(first));
+    try std.testing.expectEqualStrings("text", try readSmall(second));
+    try std.testing.expectEqualStrings("text", try readSmall(source));
+}
+
+test "endpoint: a malformed line is answered and the connection kept; past the connection limit a client is closed" {
+    var instance: Instance = .{};
+    try instance.start();
+    defer instance.stop();
+    defer support.cleanup(instance.scratch, true);
+    var client = try instance.connect();
+    defer client.close();
+    client.send("{not json");
+    try client.waitFor("\"code\":\"INVALID_REQUEST\"");
+    client.send("{\"version\":1,\"id\":\"after\",\"command\":\"Hello\"}");
+    try client.waitFor("\"id\":\"after\",\"result\"");
+
+    // Fill the remaining slots, then one more.
+    var others: [7]Client = undefined;
+    for (&others) |*other| {
+        other.* = try instance.connect();
+        other.send("{\"version\":1,\"id\":\"h\",\"command\":\"Hello\"}");
+        try other.waitFor("\"id\":\"h\"");
+    }
+    defer for (&others) |*other| other.close();
+    var extra = try instance.connect();
+    defer extra.close();
+    extra.send("{\"version\":1,\"id\":\"h\",\"command\":\"Hello\"}");
+    try std.testing.expectError(error.Closed, extra.waitFor("\"id\":\"h\""));
+}

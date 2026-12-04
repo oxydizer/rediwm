@@ -1,9 +1,9 @@
 # Files I/O API: external job submission
 
-**Status:** Phases 0, 1, 1b and 2 implemented on `feat/files-io-api`, except
-the activation token for the conflict window (§4); tested in a container,
-not yet in a real session (§8). Next: phase 3 (hardening, then the PR). Audited against upstream
-`master` at `0712a5475fb3e8e2bd53751e6fca7533cd013a21` (2026-12-03).
+**Status:** Phases 0 to 3 implemented on `feat/files-io-api`; phases 1 to 2
+checked on the user's machine (§8). Next: the PR to `oxydizer/rediwm`, then
+Desktop (phase 4). Audited against upstream `master` at
+`0712a5475fb3e8e2bd53751e6fca7533cd013a21` (2026-12-03).
 
 **Goal:** Desktop (and later other RediWM components) submit copy, move,
 duplicate, trash and delete to the Files I/O service instead of running
@@ -238,9 +238,9 @@ and covered by the phase 3 tests:
 * Same uid and a private runtime directory, as now.
 * **Mutating commands (`SubmitJob`) refuse sandboxed peers** with
   `NOT_ALLOWED`, failing closed when the peer has exited or cannot be seen,
-  exactly as compositor IPC does. `detectSandbox` (`ipc/server.zig`) moves
-  to a shared module so both use one check. Reading and pause/resume/cancel
-  stay as deployed.
+  as compositor IPC does (`platform.peer.sandboxed`; the compositor keeps
+  its own check, which also reads the app id for `[[sandbox_allow]]`).
+  Reading and pause/resume/cancel stay as deployed.
 
 ### 3.9 What the draft had that this drops
 
@@ -275,9 +275,9 @@ ordinary Files window in host mode (`App.conflict_host`,
 * **It defers to browser windows:** it opens only when no window is open; an
   open browser window adopts the conflict as before.
 * **Draining** still cancels open conflicts, so the process can always end.
-* **Still to do:** raising it with the submitter's activation token
-  (`SubmitJob` `activation_token`), so it appears in front of the drop that
-  caused it. Today it is placed like any new window.
+* **Raised with the submitter's activation token** (`SubmitJob`
+  `activation_token`, the newest one kept by the Service), so it appears in
+  front of the drop that caused it.
 
 The coordinator holds an external `ask` conflict while the process is not
 draining (`io_coordinator_policy.waitsForHost`) and tells the UI thread a
@@ -360,21 +360,29 @@ before the next.
    keeps it (`io_job_results.Store`: 32 jobs, 4 MiB) until the submitting
    connection sends the final record, once; a closed connection's are
    dropped. A root's status is `failed` if anything under it failed, else
-   `cancelled` if anything was, else its own operation's. Still to do:
-   moving `ipc/server.zig`'s `detectSandbox` onto `platform.peer.sandboxed`.
-2. **Windowless operation.** Done, except the activation token (§4):
+   `cancelled` if anything was, else its own operation's. The compositor
+   keeps its own `detectSandbox`: it also reads the Flatpak app id to match
+   `[[sandbox_allow]]`, which Files, with no allowances, does not need.
+2. **Windowless operation.** Done:
    `--service` and its exit rule (§5.3, plus: stays while a connection that
    submitted is open); the conflict host window (§4). Tests:
    `io_coordinator_policy_tests` (an external `ask` is held, a host is
    wanted, a window answers it). A repository integration test
    (`tests/files_io_api.py`) is left for phase 3, with the rest of the
    hardening.
-3. **Hardening.** Malformed, oversized and many-source requests,
-   connection floods, two clients at once, a cross-filesystem move (tmpfs
-   to the test directory), duplicate naming, no-overwrite, cancellation with
-   partial results, the existing Files suites. Architecture §12–§13, the
-   deferred contract's status line and Files `AGENTS.md` updated. Then the
-   PR to `oxydizer/rediwm`.
+3. **Hardening.** Done: `io_endpoint_submit_tests` covers malformed lines,
+   the connection limit, two clients at once (each gets only its own
+   results), a move across filesystems (`/dev/shm` to the scratch folder,
+   skipped where they are one filesystem), repeated duplicates (`(1)`, then
+   `(2)`), and `io_service_tests` the external queue's limits; oversized and
+   many-source requests were covered in phase 1, no-overwrite in the policy
+   tests. The conflict window is raised with the submitter's
+   `activation_token`. Architecture §12–§13 and Files `AGENTS.md` updated.
+   Not covered by tests: cancellation with partial results and refused
+   (sandboxed) peers, which need a permission-limited user and a Flatpak;
+   and a repository integration test of the conflict window, which needs a
+   compositor that runs headless tests (checked by hand on the user's
+   machine instead).
 4. **Desktop.** `files_link` in the Desktop worker; Ctrl+drag duplicate,
    folder and Home drops, Trash through the service. The desktop-dnd plan
    continues from there.
@@ -401,6 +409,7 @@ with a worktree of the base commit before calling them regressions.
 | 2 | Real `rediwm-files` under Weston headless | `--service` with no submitter exits after 10.1 s; a second `--service` exits in 0.1 s sending nothing; an `ask` conflict with no window open makes a window open and ask about it, and the job waits instead of being cancelled |
 | 2 | User's machine (Arch, real session): `zig build test-files`, `zig build test`, `zig build` | all pass (906 Files tests, 0 failed) |
 | 2 | User's machine: `--service`, a copy onto an existing name, no Files window open | the conflict window opened and asked; Skip answered it; `results` said `skipped`; the existing file was kept. An earlier attempt reported `done` without writing; not reproducible here (ext4, tmpfs, umask 077) and most likely served by another Files process, since a branch build and the installed one share the display's socket |
+| 3 | `zig build test-files` | 907 passed, 8 skipped, 1 failed (the root-only `dirsize` test) |
 | 1 | Runtime in a rediwm session | **not run**; nothing a user sees changes yet (no client submits until phase 4) |
 
 ## 9. Open points

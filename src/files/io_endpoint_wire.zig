@@ -56,6 +56,9 @@ pub const Submit = struct {
     destination: ?[]const u8 = null,
     conflicts: ConflictPolicy = .ask,
     tag: ?[]const u8 = null,
+    /// The submitter's XDG activation token (for the user action that caused
+    /// the job): a conflict window opened for it is raised with it.
+    activation_token: ?[]const u8 = null,
 };
 
 /// Which jobs a subscription follows.
@@ -262,6 +265,7 @@ const SubmitParams = struct {
     destination: ?[]const u8 = null,
     conflicts: ?[]const u8 = null,
     tag: ?[]const u8 = null,
+    activation_token: ?[]const u8 = null,
 };
 
 /// Checks a `SubmitJob`'s params; on `error.Rejected`, `rejection` says why.
@@ -277,7 +281,11 @@ fn parseSubmit(a: Allocator, value: std.json.Value, rejection: *Rejection) error
         rejection.message = "Unsupported operation";
         return error.Rejected;
     };
-    var submit: Submit = .{ .operation = operation, .sources = params.sources, .destination = params.destination, .tag = params.tag };
+    var submit: Submit = .{ .operation = operation, .sources = params.sources, .destination = params.destination, .tag = params.tag, .activation_token = params.activation_token };
+    if (params.activation_token) |token| if (token.len > max_token or std.mem.indexOfScalar(u8, token, 0) != null) {
+        rejection.message = "activation_token is at most 256 bytes, without NUL";
+        return error.Rejected;
+    };
     if (params.sources.len == 0 or params.sources.len > max_sources) {
         rejection.message = "Between 1 and 1024 sources";
         return error.Rejected;
