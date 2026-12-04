@@ -86,6 +86,8 @@ test "retired desktop properties completion cannot update a recreated dialog" {
 
     var dialog: Dialog = .{};
     const retired_executor = try executor_mod.Executor.start(std.testing.io, &reaper);
+    var retired_executor_handed_off = false;
+    defer if (!retired_executor_handed_off) retired_executor.retire();
     try dialog.open(retired_executor, &.{"/"}, null);
 
     // The old request has finished, but its event-loop callback has not yet
@@ -97,6 +99,7 @@ test "retired desktop properties completion cannot update a recreated dialog" {
     // then retires the executor. The server-owned reaper outlives this Desktop.
     dialog.close();
     retired_executor.retire();
+    retired_executor_handed_off = true;
 
     // A newly enabled Desktop gets a distinct executor but shares the reaper.
     const current_executor = try executor_mod.Executor.start(std.testing.io, &reaper);
