@@ -222,6 +222,7 @@ pub const Desktop = struct {
         }
         self.box = box;
         self.scale = scale;
+        self.app.picker_scale = scale;
         self.rebuild() catch |err| {
             log.err("desktop canvas {d}x{d}@{d}: {}", .{ box.width, box.height, scale, err });
             self.freeCanvas();
@@ -469,7 +470,7 @@ pub const Desktop = struct {
     }
 
     pub fn scroll(self: *Desktop, delta: f64) void {
-        if (self.app.edit != .add_app) return;
+        if (self.app.edit != .add_app and self.app.edit != .open_with) return;
         if (self.app.applications) |*picker| {
             picker.wheel(delta, self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom);
             self.app.invalidate();

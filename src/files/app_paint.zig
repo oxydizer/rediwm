@@ -11,7 +11,7 @@ const app_hover = @import("app_hover.zig");
 const deletion = @import("../delete_dialog.zig");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
-const ui_field = @import("ui").widgets.field;
+const editor_field = @import("editor_field.zig");
 const ui_button = @import("ui").widgets.button;
 const tooltip = @import("ui").widgets.tooltip;
 const ui_checkbox = @import("ui").widgets.checkbox;
@@ -24,7 +24,6 @@ const RenameCard = @import("app_model.zig").RenameCard;
 const formatSize = @import("app_draw.zig").formatSize;
 const nowMs = @import("app_draw.zig").nowMs;
 const setSource = @import("app_draw.zig").setSource;
-const withAlpha = @import("app_draw.zig").withAlpha;
 const drawEllipsis = @import("app_draw.zig").drawEllipsis;
 const drawText = @import("app_draw.zig").drawText;
 const fontMetrics = @import("app_draw.zig").fontMetrics;
@@ -355,25 +354,8 @@ pub fn renderLocationBar(self: *App, cr: *c.cairo_t, x: f64, y: f64, w: f64, h: 
     self.renderEditor(cr, if (self.search_visible) &self.search else &self.location, .{ .x = x, .y = y, .w = w, .h = h }, is_focused, self.search_visible);
 }
 
-/// Header fields reserve the trailing slot for the search split button.
-pub fn fieldOptions(search: bool, compact: bool) ui_field.Options {
-    return .{
-        // Dialog search fields keep their leading icon; the header's search
-        // control is now the button embedded at the right end of the bar.
-        .leading_icon = if (search and !compact) .search else null,
-        .trailing = if (compact) .accessory else .none,
-        .horizontal_padding = if (compact) header.field_pad_x else null,
-    };
-}
-
-/// Where an editor's text runs inside its field.
-pub fn textArea(rect: header.Rect, search: bool, compact: bool) header.Rect {
-    const area = ui_field.arrange(.{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) }, fieldOptions(search, compact), ui_theme.shellPalette()).text;
-    // The widget's accessory slot is 30 px wide; the split button is 48 px.
-    // Keep a 4 px gap between the text and the embedded button.
-    const extra: f32 = if (compact) @floatFromInt(header.search_w_split - header.field_height) else 0;
-    return .{ .x = area.x, .y = area.y, .w = @max(0, area.w - extra), .h = area.h };
-}
+pub const fieldOptions = editor_field.fieldOptions;
+pub const textArea = editor_field.textArea;
 
 /// The active editor's text area, for pointer hit testing.
 pub fn editorTextArea(self: *App) header.Rect {
@@ -492,26 +474,7 @@ pub fn editorRect(self: *App) header.Rect {
 
 pub fn placeCaret(self: *App, x: f64, extend: bool) void {
     const edit = self.activeEditor() orelse return;
-    const surf = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1) orelse return;
-    defer c.cairo_surface_destroy(surf);
-    const cr = c.cairo_create(surf) orelse return;
-    defer c.cairo_destroy(cr);
-    // Measure at the buffer scale, as renderEditor does: hinting moves
-    // advances per ppem.
-    c.cairo_scale(cr, @floatFromInt(self.scale), @floatFromInt(self.scale));
-    const rect = self.editorTextArea();
-    if (self.text_dragging) edit.scroll = @max(0, edit.scroll + if (x < rect.x) @as(f64, -24) else if (x > rect.x + rect.w) @as(f64, 24) else @as(f64, 0));
-    const target = x - rect.x + edit.scroll;
-    var offset: usize = 0;
-    var previous: f64 = 0;
-    while (offset < edit.text.items.len) {
-        const next_offset = Editor.next(edit.text.items, offset);
-        const pen = measureText(cr, edit.text.items[0..next_offset], self.fieldFontSize(edit), false);
-        if (target < (previous + pen) / 2) break;
-        previous = pen;
-        offset = next_offset;
-    }
-    edit.move(offset, extend);
+    editor_field.placeCaret(edit, self.editorTextArea(), self.fieldFontSize(edit), @floatFromInt(self.scale), x, extend, self.text_dragging);
 }
 
 /// The focused field's caret in app coordinates. text-input-v3 anchors the
@@ -533,77 +496,21 @@ pub fn editorCaretRect(self: *App) ?header.Rect {
     return .{ .x = area.x - edit.scroll + pen, .y = area.y + (area.h - ink_h) / 2, .w = 2, .h = ink_h };
 }
 
-/// A whole text field: the shared frame (ui/widgets/field.zig), then the
-/// editor's text, selection, any input-method preedit and the caret in the
-/// theme's colours.
 pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect, focused: bool, search: bool) void {
-    const compact = isHeaderEditor(self, edit);
-    const font_size = self.fieldFontSize(edit);
-    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) })) |begun| {
-        var layer = begun;
-        _ = ui_field.paintFrame(&layer.renderer, layer.local(), fieldOptions(search, compact), .{ .focused = focused });
-        layer.finish();
-    }
-    const palette = ui_theme.shellPalette();
-    const area = textArea(rect, search, compact);
-    const text = edit.text.items;
-    const sel = edit.selection();
-    const metrics = fontMetrics(cr, font_size);
-    const ink_h = metrics.ascent + metrics.descent;
-    const top = area.y + (area.h - ink_h) / 2;
-    const view_w = area.w;
-    const preedit: []const u8 = if (focused and self.preedit_editor == edit) self.preedit.items else "";
-    const caret = @min(edit.cursor, text.len);
-    const pen = measureText(cr, text[0..caret], font_size, false);
-    const preedit_w = if (preedit.len > 0) measureText(cr, preedit, font_size, false) else 0;
-    const text_w = measureText(cr, text, font_size, false) + preedit_w;
-    if (focused) {
-        const margin = @min(view_w / 4, 12);
-        const end = pen + preedit_w;
-        if (end - edit.scroll > view_w - margin) edit.scroll = end - view_w + margin;
-        if (pen - edit.scroll < margin) edit.scroll = pen - margin;
-        edit.scroll = @round(std.math.clamp(edit.scroll, 0, @max(0, text_w - view_w + margin)));
-    }
-    const x = area.x - if (focused) edit.scroll else 0;
-    c.cairo_save(cr);
-    defer c.cairo_restore(cr);
-    const pad_y: f64 = if (compact) header.field_pad_y else 2;
-    c.cairo_rectangle(cr, area.x, area.y + pad_y, view_w, area.h - 2 * pad_y);
-    c.cairo_clip(cr);
-    if (focused and sel[0] != sel[1]) {
-        const left = measureText(cr, text[0..sel[0]], font_size, false);
-        const right = measureText(cr, text[0..sel[1]], font_size, false);
-        setSource(cr, palette.selectionColor());
-        c.cairo_rectangle(cr, x + left, top, right - left, ink_h);
-        c.cairo_fill(cr);
-    }
     const hint: ?[]const u8 = if (search)
-        if (self.dialog != null and self.dialog.?.kind == .open_with) tr("Search applications…") else tr("Search this folder")
+        tr("Search this folder")
     else if (self.dialog != null and self.dialog.?.kind == .torrent_source and edit == &self.dialog.?.edit)
         tr("Paste a magnet link")
     else
         null;
-    const placeholder = hint != null and text.len == 0 and preedit.len == 0;
-    // Half-strength white, not the shell's blue-grey `faint`.
-    setSource(cr, if (placeholder) withAlpha(palette.fg, 0.5) else palette.fg);
-    if (preedit.len == 0) {
-        drawText(cr, if (placeholder) hint.? else text, x, top + metrics.ascent, font_size, false);
-    } else {
-        // Compose at the caret: the preedit is not part of the text yet, so
-        // the suffix is drawn after it and the composition is underlined.
-        drawText(cr, text[0..caret], x, top + metrics.ascent, font_size, false);
-        setSource(cr, palette.accent);
-        drawText(cr, preedit, x + pen, top + metrics.ascent, font_size, false);
-        c.cairo_rectangle(cr, x + pen, top + ink_h - 1, preedit_w, 1);
-        c.cairo_fill(cr);
-        setSource(cr, palette.fg);
-        drawText(cr, text[caret..], x + pen + preedit_w, top + metrics.ascent, font_size, false);
-    }
-    if (focused) {
-        setSource(cr, palette.caretColor());
-        c.cairo_rectangle(cr, x + pen, top, palette.caret_width, ink_h);
-        c.cairo_fill(cr);
-    }
+    editor_field.draw(cr, edit, rect, .{
+        .font_size = self.fieldFontSize(edit),
+        .focused = focused,
+        .search = search,
+        .compact = isHeaderEditor(self, edit),
+        .hint = hint,
+        .preedit = if (self.preedit_editor == edit) self.preedit.items else "",
+    });
 }
 
 pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
@@ -677,9 +584,8 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
     }
     if (dlg.kind == .open_with) {
         const picker = &self.dialog.?.applications.?;
-        picker.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, self.theme_cfg, self.io);
-        const search = picker.searchRect(self.w, self.h);
-        if (search.h > 0) self.renderEditor(cr, &picker.search_edit, search, picker.focus == .search, true);
+        const preedit = if (self.preedit_editor == &picker.search_edit) self.preedit.items else "";
+        picker.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, self.theme_cfg, self.io, preedit);
         return;
     }
     if (dlg.kind == .trash_confirm) {

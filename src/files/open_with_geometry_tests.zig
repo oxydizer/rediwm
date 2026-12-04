@@ -50,6 +50,34 @@ test "Open With geometry keeps normal and compact controls separate" {
     try std.testing.expectEqual(tight.divider, tight.list.y + tight.list.h);
 }
 
+test "Open With reserves five list rows in both hosts" {
+    const original = theme.global.chrome_height;
+    defer theme.global.chrome_height = original;
+    theme.global.chrome_height = 46;
+
+    const a = std.testing.allocator;
+    var entries: [1]associations.Applications.Entry = @splat(.{
+        .app = @ptrFromInt(1),
+        .name = "Editor",
+        .icons = &.{},
+        .is_default = true,
+    });
+    var state: picker.State = .{ .apps = .{ .arena = std.heap.ArenaAllocator.init(a), .recommended = entries.len } };
+    defer state.deinit();
+    state.apps.entries = .fromOwnedSlice(&entries);
+    defer state.apps.entries = .empty;
+
+    const size = state.geometry(960, 540);
+    try std.testing.expectEqual(@as(usize, 5), size.rows);
+    try std.testing.expectEqual(@as(f32, 486), size.box.h);
+    try expectLayout(size, 540);
+
+    // Short outputs still clamp the dialog to the available height.
+    const constrained = state.geometry(360, 280);
+    try expectLayout(constrained, 280);
+    try std.testing.expect(constrained.box.h <= 264);
+}
+
 test "Open With geometry shares compact hit targets with keyboard navigation" {
     const original = theme.global.chrome_height;
     defer theme.global.chrome_height = original;
@@ -117,6 +145,38 @@ test "Open With geometry shares compact hit targets with keyboard navigation" {
     try std.testing.expectEqual(@as(usize, 0), hit(&state, w, 32, 0, 0));
 }
 
+test "Open With search Escape and wheel behavior stay host-neutral" {
+    const a = std.testing.allocator;
+    var entries: [12]associations.Applications.Entry = @splat(.{
+        .app = @ptrFromInt(1),
+        .name = "Browser",
+        .id = "browser.desktop",
+        .icons = &.{},
+        .is_default = false,
+    });
+    var state: picker.State = .{ .apps = .{ .arena = std.heap.ArenaAllocator.init(a), .recommended = entries.len }, .focus = .search };
+    defer state.deinit();
+    state.apps.entries = .fromOwnedSlice(&entries);
+    defer state.apps.entries = .empty;
+
+    const w = 960;
+    const h = 540;
+    const allocator = state.apps.arena.child_allocator;
+    const revision = state.search_edit.text_revision;
+    try state.search_edit.insert(allocator, "Browser");
+    state.queryChanged(revision);
+    try std.testing.expectEqual(@as(usize, 0), state.selected);
+    try std.testing.expectEqual(@as(usize, 0), state.offset);
+    try std.testing.expectEqual(@as(?picker.Action, .none), state.searchKey(c.XKB_KEY_Escape, false, w, h));
+    try std.testing.expectEqualStrings("", state.search_edit.text.items);
+    try std.testing.expectEqual(@as(?picker.Action, .cancel), state.searchKey(c.XKB_KEY_Escape, false, w, h));
+
+    state.wheel(1, w, h);
+    try std.testing.expectEqual(@as(usize, 1), state.offset);
+    state.wheel(-1, w, h);
+    try std.testing.expectEqual(@as(usize, 0), state.offset);
+}
+
 test "Open With geometry preserves the short desktop shortcut picker" {
     const original = theme.global.chrome_height;
     defer theme.global.chrome_height = original;
@@ -133,4 +193,81 @@ test "Open With geometry preserves the short desktop shortcut picker" {
     const short = state.geometry(360, 130);
     try std.testing.expectEqual(@as(usize, 1), short.rows);
     try std.testing.expectEqual(picker.Action.open, state.key(c.XKB_KEY_Return, false, 360, 130));
+}
+
+test "both Open With draw paths paint the same compact search field" {
+    const original = theme.global;
+    defer theme.global = original;
+    theme.global.chrome_height = 46;
+    theme.global.app_toolbar = .{ 0.1, 0.2, 0.3, 1 };
+    theme.global.field_bg = .{ 1, 0, 1, 1 };
+    theme.global.app_field_bg = .{ 0, 1, 0, 1 };
+    theme.global.window_fg = .{ 1, 1, 1, 1 };
+    theme.global.app_fg = .{ 1, 0, 0, 1 };
+    theme.global.field_relief = .flat;
+    const field_color: u32 = 0xffff00ff;
+
+    const w = 360;
+    const h = 240;
+    const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, w, h) orelse return error.Cairo;
+    defer c.cairo_surface_destroy(surface);
+    const cr = c.cairo_create(surface) orelse return error.Cairo;
+    defer c.cairo_destroy(cr);
+    const cfg: @import("../icon_theme.zig").Config = .{ .theme_name = "", .base_dirs = &.{} };
+    var state = picker.State.fromApplications(.{
+        .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
+        .paths = &.{"file.txt"},
+    });
+    defer state.deinit();
+
+    const rect = state.searchRect(w, h);
+    try std.testing.expectEqual(@as(f64, 28), rect.h);
+    const x: usize = @intFromFloat(rect.x);
+    const y: usize = @intFromFloat(rect.y);
+    const right: usize = @intFromFloat(rect.x + rect.w);
+    state.draw(cr, w, h, 0, 0, cfg, std.testing.io, "");
+    const files_pixels = searchPixels(surface, w);
+    try std.testing.expectEqual(field_color, files_pixels[y + 14][right - 4]);
+    const files_field = hashField(files_pixels, x, right, y);
+
+    // App-specific overrides must not alter the original Files field palette.
+    theme.global.app_fg = .{ 0, 0, 1, 1 };
+    theme.global.app_field_bg = .{ 0, 1, 1, 1 };
+    state.draw(cr, w, h, 0, 0, cfg, std.testing.io, "");
+    try std.testing.expectEqual(files_field, hashField(searchPixels(surface, w), x, right, y));
+
+    state.draw(cr, w, h, 0, 0, cfg, std.testing.io, "compose");
+    try std.testing.expect(files_field != hashField(searchPixels(surface, w), x, right, y));
+    try std.testing.expectEqualStrings("", state.search_edit.text.items);
+
+    try std.testing.expectEqual(rect, state.searchRect(w, h));
+    state.drawWindow(cr, w, h, 0, 0, cfg, std.testing.io);
+    try std.testing.expectEqual(files_field, hashField(searchPixels(surface, w), x, right, y));
+
+    try state.search_edit.set(std.testing.allocator, "A very long search that will scroll horizontally when its caret is at the end of the field");
+    state.drawWindow(cr, w, h, 0, 0, cfg, std.testing.io);
+    try std.testing.expect(state.search_edit.scroll > 0);
+    try std.testing.expectEqual(@as(?picker.Action, .none), state.searchKey(c.XKB_KEY_Return, false, w, h));
+
+    c.cairo_save(cr);
+    c.cairo_set_operator(cr, c.CAIRO_OPERATOR_CLEAR);
+    c.cairo_paint(cr);
+    c.cairo_restore(cr);
+    var shortcuts = picker.State.initShortcuts(std.testing.allocator, &.{});
+    defer shortcuts.deinit();
+    try std.testing.expectEqual(@as(f64, 0), shortcuts.searchRect(w, h).h);
+    shortcuts.drawWindow(cr, w, h, 0, 0, cfg, std.testing.io);
+    const shortcut_pixels = searchPixels(surface, w);
+    for (shortcut_pixels[0..h]) |row| try std.testing.expect(std.mem.indexOfScalar(u32, &row, field_color) == null);
+}
+
+fn searchPixels(surface: *c.cairo_surface_t, comptime width: usize) [*]const [width]u32 {
+    c.cairo_surface_flush(surface);
+    return @ptrCast(@alignCast(c.cairo_image_surface_get_data(surface)));
+}
+
+fn hashField(pixels: [*]const [360]u32, x: usize, right: usize, y: usize) u64 {
+    var hash = std.hash.Wyhash.init(0);
+    for (pixels[y + 2 .. y + 26]) |*row| hash.update(std.mem.sliceAsBytes(row[x + 2 .. right - 2]));
+    return hash.final();
 }

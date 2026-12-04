@@ -6,6 +6,7 @@ const platform = @import("platform");
 const icons = @import("../icon_cache.zig");
 const theme = @import("../icon_theme.zig");
 const applications = @import("../start_menu/applications.zig");
+const associations = @import("../files/associations.zig");
 const grid = @import("grid.zig");
 const config = @import("config.zig");
 const a = std.heap.c_allocator;
@@ -33,7 +34,74 @@ pub const Snapshot = struct {
 };
 /// `token` tags a launch so its `Launched` report reaches the request that
 /// asked for it; zero launches untracked (the settings file).
-pub const Command = struct { kind: enum { launch, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust }, path: []const u8, value: []const u8 = "", terminal: bool = false, folder: bool = false, fd: i32 = -1, launch_file: bool = false, token: u64 = 0 };
+pub const OwnedPaths = struct {
+    items: [][]const u8,
+    len: usize = 0,
+
+    pub fn deinit(self: *OwnedPaths) void {
+        for (self.items[0..self.len]) |path| a.free(path);
+        a.free(self.items);
+        self.* = undefined;
+    }
+};
+
+pub const OpenWithResult = struct {
+    token: u64,
+    apps: ?associations.Applications = null,
+    error_buf: [96]u8 = undefined,
+    error_len: usize = 0,
+
+    pub fn errorText(self: *const OpenWithResult) []const u8 {
+        return self.error_buf[0..self.error_len];
+    }
+
+    pub fn deinit(self: *OpenWithResult) void {
+        if (self.apps) |*apps| apps.deinit();
+        self.* = undefined;
+    }
+};
+
+pub const OpenWithLaunchResult = struct {
+    token: u64,
+    succeeded: bool = false,
+    default_failed: bool = false,
+    error_buf: [96]u8 = undefined,
+    error_len: usize = 0,
+
+    /// Launch succeeded even if persisting the MIME default subsequently failed.
+    pub fn opened(self: *const OpenWithLaunchResult) bool {
+        return self.succeeded or self.default_failed;
+    }
+
+    pub fn errorText(self: *const OpenWithLaunchResult) []const u8 {
+        return self.error_buf[0..self.error_len];
+    }
+};
+
+pub const Command = struct {
+    kind: enum { launch, launch_intent, open_with_discover, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
+    path: []const u8,
+    value: []const u8 = "",
+    terminal: bool = false,
+    folder: bool = false,
+    fd: i32 = -1,
+    launch_file: bool = false,
+    token: u64 = 0,
+    /// Ownership transfers to the worker when this command is enqueued.
+    launch_intent: ?associations.LaunchIntent = null,
+    paths: ?OwnedPaths = null,
+
+    fn releasePayload(self: Command) void {
+        if (self.launch_intent) |value| {
+            var intent = value;
+            intent.deinit();
+        }
+        if (self.paths) |value| {
+            var paths = value;
+            paths.deinit();
+        }
+    }
+};
 /// A spawned launch. The Wayland thread asks its host whether a window for
 /// it has appeared; the worker has no view of the compositor.
 pub const Launched = struct {
@@ -107,6 +175,8 @@ pub const Worker = struct {
     catalog: []const applications.AppEntry = &.{},
     icon_size: std.atomic.Value(i32) = .init(56),
     launched: ?Launched = null,
+    open_with_result: ?OpenWithResult = null,
+    open_with_launch_result: ?OpenWithLaunchResult = null,
     /// Worker-owned until published with the matching directory snapshot.
     created_folder: ?CreatedFolder = null,
     /// Every spawned launch, for the host to give its own systemd scope.
@@ -150,11 +220,16 @@ pub const Worker = struct {
         if (self.wake_worker >= 0) _ = c.close(self.wake_worker);
         if (self.wake_main >= 0) _ = c.close(self.wake_main);
         if (self.pending) |pending| pending.destroy();
+        if (self.open_with_result) |result_value| {
+            var result = result_value;
+            result.deinit();
+        }
         if (self.created_folder) |created| a.free(created.path);
         for (self.commands.items) |cmd| {
             a.free(cmd.path);
             a.free(cmd.value);
             if (cmd.fd >= 0) _ = c.close(cmd.fd);
+            cmd.releasePayload();
         }
         self.commands.deinit(a);
         self.catalog_arena.deinit();
@@ -264,6 +339,22 @@ pub const Worker = struct {
         return self.child_env.clone(a);
     }
 
+    pub fn takeOpenWithResult(self: *Worker) ?OpenWithResult {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.open_with_result;
+        self.open_with_result = null;
+        return result;
+    }
+
+    pub fn takeOpenWithLaunchResult(self: *Worker) ?OpenWithLaunchResult {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.open_with_launch_result;
+        self.open_with_launch_result = null;
+        return result;
+    }
+
     pub fn takeLaunched(self: *Worker) ?Launched {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -279,15 +370,19 @@ pub const Worker = struct {
         return result;
     }
     pub fn enqueue(self: *Worker, cmd: Command) void {
+        _ = self.enqueueOwned(cmd);
+    }
+
+    fn enqueueOwned(self: *Worker, cmd: Command) bool {
         var owned = cmd;
         owned.path = a.dupe(u8, cmd.path) catch {
             self.failedEnqueue(cmd);
-            return;
+            return false;
         };
         owned.value = a.dupe(u8, cmd.value) catch {
             a.free(owned.path);
             self.failedEnqueue(cmd);
-            return;
+            return false;
         };
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -295,12 +390,34 @@ pub const Worker = struct {
             a.free(owned.path);
             a.free(owned.value);
             self.failedEnqueue(cmd);
-            return;
+            return false;
         };
         signal(self.wake_worker);
+        return true;
+    }
+    /// Transfers an owned picker request to the worker; no GIO launch runs on
+    /// the compositor thread.
+    pub fn enqueueLaunchIntent(self: *Worker, intent: associations.LaunchIntent, token: u64) bool {
+        return self.enqueueOwned(.{ .kind = .launch_intent, .path = "", .launch_intent = intent, .token = token });
+    }
+
+    /// Copies selected paths before queueing MIME/application discovery.
+    pub fn requestOpenWith(self: *Worker, paths: []const []const u8, token: u64) bool {
+        const items = a.alloc([]const u8, paths.len) catch return false;
+        var owned: OwnedPaths = .{ .items = items };
+        for (paths) |path| {
+            const copy = a.dupe(u8, path) catch {
+                owned.deinit();
+                return false;
+            };
+            items[owned.len] = copy;
+            owned.len += 1;
+        }
+        return self.enqueueOwned(.{ .kind = .open_with_discover, .path = "", .paths = owned, .token = token });
     }
     fn failedEnqueue(self: *Worker, cmd: Command) void {
         if (cmd.fd >= 0) _ = c.close(cmd.fd);
+        cmd.releasePayload();
         if (cmd.kind == .drop) {
             self.drop_success.store(false, .release);
             self.drop_done.store(true, .release);
@@ -465,6 +582,7 @@ pub const Worker = struct {
                 };
                 a.free(cmd.path);
                 a.free(cmd.value);
+                cmd.releasePayload();
                 self.refresh.store(true, .release);
             }
             cmds.deinit(a);
@@ -509,8 +627,100 @@ pub const Worker = struct {
             }
         }
     }
+    const AssociationLaunch = struct {
+        worker: *Worker,
+        token: u64,
+        name: []const u8,
+        pid: i32 = 0,
+
+        fn observed(_: *anyopaque, pid: c_int, data: ?*anyopaque) callconv(.c) void {
+            const launch: *AssociationLaunch = @ptrCast(@alignCast(data orelse return));
+            launch.pid = pid;
+            // GIO owns the child. A full placement queue must not kill it.
+            launch.worker.adoptStarted(pid, launch.name) catch {};
+        }
+    };
+
+    fn launchAssociated(self: *Worker, cmd: Command, mem: std.mem.Allocator) !void {
+        const filename = try mem.dupeSentinel(u8, cmd.path, 0);
+        var app = try associations.DefaultApplication.resolve(filename);
+        defer app.deinit();
+        var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = app.id() };
+        var why: associations.Why = .{};
+        app.launchObserved(filename, AssociationLaunch.observed, &launch, &why) catch |err| {
+            std.log.warn("Desktop association launch failed for {s} ({s}): {s}", .{ cmd.path, launch.name, why.text() });
+            return err;
+        };
+        if (cmd.token != 0) {
+            var result = Launched{ .token = cmd.token, .pid = launch.pid };
+            result.setApp(launch.name);
+            _ = c.pthread_mutex_lock(&self.mutex);
+            self.launched = result;
+            _ = c.pthread_mutex_unlock(&self.mutex);
+            signal(self.wake_main);
+        }
+    }
+
     fn execute(self: *Worker, cmd: Command) !void {
         switch (cmd.kind) {
+            .open_with_discover => {
+                const selected = cmd.paths orelse return error.MissingOpenWithPaths;
+                var result = OpenWithResult{ .token = cmd.token };
+                result.apps = associations.Applications.init(a, selected.items, "") catch |err| {
+                    const message = @errorName(err);
+                    result.error_len = @min(message.len, result.error_buf.len);
+                    @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
+                    _ = c.pthread_mutex_lock(&self.mutex);
+                    if (self.open_with_result) |old_result| {
+                        var previous = old_result;
+                        previous.deinit();
+                    }
+                    self.open_with_result = result;
+                    _ = c.pthread_mutex_unlock(&self.mutex);
+                    signal(self.wake_main);
+                    return;
+                };
+                _ = c.pthread_mutex_lock(&self.mutex);
+                if (self.open_with_result) |old_result| {
+                    var previous = old_result;
+                    previous.deinit();
+                }
+                self.open_with_result = result;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                signal(self.wake_main);
+            },
+            .launch_intent => {
+                const intent = cmd.launch_intent orelse return error.MissingLaunchIntent;
+                var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = intent.appId() };
+                var why: associations.Why = .{};
+                var result = OpenWithLaunchResult{ .token = cmd.token };
+                intent.executeObserved(AssociationLaunch.observed, &launch, &why) catch |err| {
+                    result.default_failed = err == error.DefaultFailed;
+                    const message = if (why.text().len > 0) why.text() else @errorName(err);
+                    result.error_len = @min(message.len, result.error_buf.len);
+                    @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
+                    _ = c.pthread_mutex_lock(&self.mutex);
+                    if (launch.pid > 0 and cmd.token != 0) {
+                        var launched = Launched{ .token = cmd.token, .pid = launch.pid };
+                        launched.setApp(launch.name);
+                        self.launched = launched;
+                    }
+                    self.open_with_launch_result = result;
+                    _ = c.pthread_mutex_unlock(&self.mutex);
+                    signal(self.wake_main);
+                    return;
+                };
+                result.succeeded = true;
+                _ = c.pthread_mutex_lock(&self.mutex);
+                if (cmd.token != 0) {
+                    var launched = Launched{ .token = cmd.token, .pid = launch.pid };
+                    launched.setApp(launch.name);
+                    self.launched = launched;
+                }
+                self.open_with_launch_result = result;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                signal(self.wake_main);
+            },
             .send => {
                 defer _ = c.close(cmd.fd);
                 _ = c.fcntl(cmd.fd, c.F_SETFL, @as(c_int, c.O_NONBLOCK));
@@ -621,6 +831,17 @@ pub const Worker = struct {
                 var arena = std.heap.ArenaAllocator.init(a);
                 defer arena.deinit();
                 const mem = arena.allocator();
+                const policy = @import("../files/opening_policy.zig");
+                const bundled: ?[]const u8 = if (cmd.folder or cmd.value.len != 0)
+                    null
+                else if (policy.prefersEditor(cmd.path))
+                    "rediwm-editor"
+                else if (policy.prefersPdf(cmd.path))
+                    "rediwm-pdf"
+                else
+                    null;
+                if (!cmd.folder and cmd.value.len == 0 and bundled == null) return self.launchAssociated(cmd, mem);
+                var sibling: [platform.exe.max_path]u8 = undefined;
                 var args: std.ArrayList([]const u8) = .empty;
                 const defaults = @import("../config_runtime/default_apps.zig");
                 const preferences = defaults.load(mem, self.io, self.environ);
@@ -629,7 +850,9 @@ pub const Worker = struct {
                 else
                     &.{};
                 var cwd: std.process.Child.Cwd = .inherit;
-                if (cmd.value.len > 0) {
+                if (bundled) |program| {
+                    try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, program), "--", cmd.path });
+                } else if (cmd.value.len > 0) {
                     if (cmd.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(entries, preferences.terminal), self.environ));
                     const parsed = try @import("../start_menu/launch.zig").parseExec(mem, cmd.value, null);
                     try args.appendSlice(mem, parsed);

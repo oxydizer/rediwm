@@ -13,6 +13,7 @@ const button = @import("ui").widgets.button;
 const checkbox = @import("ui").widgets.checkbox;
 const fold = @import("ui").fold;
 const Editor = @import("editor.zig").Editor;
+const editor_field = @import("editor_field.zig");
 const HeaderRect = @import("header.zig").Rect;
 const icons = @import("../icon_cache.zig");
 const icon_theme = @import("../icon_theme.zig");
@@ -78,7 +79,7 @@ pub const Geometry = struct {
         const button_h: f32 = if (compact) 32 else 34;
         return .{
             .box = box,
-            .search = .{ .x = 16, .y = search_y, .w = width - 32, .h = 28 },
+            .search = if (shortcut) .{ .x = 0, .y = 0, .w = 0, .h = 0 } else .{ .x = 16, .y = search_y, .w = width - 32, .h = 28 },
             .list = .{ .x = 16, .y = list_y, .w = width - 32, .h = @as(f32, @floatFromInt(rows)) * row_height },
             .more = .{ .x = 16, .y = more_y, .w = width - 32, .h = small },
             .remember = .{ .x = 16, .y = height - @as(f32, if (tight) 64 else if (compact) 72 else 102), .w = width - 32, .h = small },
@@ -88,6 +89,10 @@ pub const Geometry = struct {
             .divider = divider,
             .rows = rows,
         };
+    }
+
+    fn searchRect(self: Geometry) HeaderRect {
+        return .{ .x = self.box.x + self.search.x, .y = self.box.y + self.search.y, .w = self.search.w, .h = self.search.h };
     }
 
     fn tooShort(available: Rect) Geometry {
@@ -110,6 +115,7 @@ pub const State = struct {
     shortcut_catalog: ?[]const AppEntry = null,
     query: []const u8 = "",
     search_edit: Editor = .{},
+    search_dragging: bool = false,
     selected: usize = 0,
     offset: usize = 0,
     all: bool = false,
@@ -119,7 +125,8 @@ pub const State = struct {
 
     fn baseGeometry(self: *const State, w: i32, h: i32) Geometry {
         // Filtering keeps the card still while the user types.
-        const layout_count = if (self.shortcut_catalog) |catalog| catalog.len else self.available();
+        // Reserve five normal-layout list rows in both hosts when space permits.
+        const layout_count = if (self.shortcut_catalog) |catalog| catalog.len else @max(self.available(), 6);
         return Geometry.initMode(w, h, layout_count, self.shortcut_catalog != null);
     }
 
@@ -157,8 +164,14 @@ pub const State = struct {
     }
 
     pub fn searchRect(self: *const State, w: i32, h: i32) HeaderRect {
-        const geo = self.geometry(w, h);
-        return .{ .x = geo.box.x + geo.search.x, .y = geo.box.y + geo.search.y, .w = geo.search.w, .h = geo.search.h };
+        return self.geometry(w, h).searchRect();
+    }
+
+    pub fn placeSearchCaret(self: *State, w: i32, h: i32, scale: f32, x: f64, extend: bool) void {
+        const rect = self.searchRect(w, h);
+        if (rect.w <= 0 or rect.h <= 0) return;
+        const area = editor_field.textArea(rect, true, false);
+        editor_field.placeCaret(&self.search_edit, area, ui.textSize(), scale, x, extend, self.search_dragging);
     }
 
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
@@ -177,8 +190,13 @@ pub const State = struct {
         return self.placement.motion(self.baseGeometry(w, h).box, w, h, x, y);
     }
 
-    pub fn init(a: std.mem.Allocator, paths: []const []const u8) !State {
-        const apps = try associations.Applications.init(a, paths);
+    pub fn init(a: std.mem.Allocator, paths: []const []const u8, locale_name: []const u8) !State {
+        return fromApplications(try associations.Applications.init(a, paths, locale_name));
+    }
+
+    /// Takes ownership of a prepared application list. Hosts may discover
+    /// associations on a worker before transferring them to the UI thread.
+    pub fn fromApplications(apps: associations.Applications) State {
         return .{ .apps = apps, .all = apps.recommended == 0, .focus = .search };
     }
 
@@ -346,32 +364,57 @@ pub const State = struct {
         if (delta > 0) self.offset = @min(self.offset + 1, self.count() -| rows) else if (delta < 0) self.offset -|= 1;
     }
 
+    /// Returns an owned request for the current selection. Hosts may submit
+    /// it to a worker; it remains valid if this picker is dismissed immediately.
+    pub fn prepareLaunch(self: *const State) !?associations.LaunchIntent {
+        if (self.shortcut_catalog != null) return null;
+        const index = self.appIndex(self.selected) orelse return null;
+        return try self.apps.launchIntent(index, self.remember);
+    }
+
+    /// Files' existing host path. Desktop uses prepareLaunch and executes the
+    /// same request on its worker instead of launching on the compositor thread.
     pub fn open(self: *State) bool {
-        if (self.shortcut_catalog != null) return false;
-        const index = self.appIndex(self.selected) orelse return false;
-        self.apps.launch(index, self.remember) catch |err| {
+        var intent = self.prepareLaunch() catch {
+            self.message = tr("Could not prepare this application launch.");
+            return false;
+        } orelse return false;
+        defer intent.deinit();
+        var why: associations.Why = .{};
+        intent.execute(&why) catch |err| {
             self.message = if (err == error.DefaultFailed) tr("Opened, but could not save the default app") else tr("Could not open with this app. Choose another.");
             return err == error.DefaultFailed;
         };
         return true;
     }
 
-    pub fn draw(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        self.drawImpl(cr, w, h, mx, my, cfg, io, true);
+    pub fn draw(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, preedit: []const u8) void {
+        self.drawImpl(cr, w, h, mx, my, cfg, io, true, preedit);
     }
 
     pub fn drawWindow(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        self.drawImpl(cr, w, h, mx, my, cfg, io, false);
+        self.drawImpl(cr, w, h, mx, my, cfg, io, false, "");
     }
 
-    fn drawImpl(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, backdrop: bool) void {
+    fn drawImpl(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, backdrop: bool, preedit: []const u8) void {
         const geo = self.geometry(w, h);
         if (backdrop) {
             ui.setSource(cr, frame.backdropColor());
             c.cairo_paint(cr);
         }
         var layer = ui.Layer.begin(cr, geo.box) orelse return;
-        defer layer.finish();
+        defer {
+            layer.finish();
+            if (geo.search.w > 0 and geo.search.h > 0) {
+                editor_field.draw(cr, &self.search_edit, geo.searchRect(), .{
+                    .font_size = ui.textSize(),
+                    .focused = self.focus == .search,
+                    .search = true,
+                    .hint = tr("Search applications…"),
+                    .preedit = preedit,
+                });
+            }
+        }
         const renderer = &layer.renderer;
         var palette = theme.shellPalette();
         palette.fg = theme.global.window_fg;

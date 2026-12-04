@@ -214,13 +214,13 @@ pub fn promptRect(self: *App) ?grid.Rect {
         const placed = card.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom);
         return .{ .x = @intFromFloat(@floor(placed.box.x)), .y = @intFromFloat(@floor(placed.box.y)), .w = @intFromFloat(@ceil(placed.box.w)), .h = @intFromFloat(@ceil(placed.box.h)) };
     }
-    if (self.edit == .add_app) {
+    if (self.edit == .add_app or self.edit == .open_with) {
         if (self.applications) |*picker| {
             const bounds = picker.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom).box;
             return .{ .x = @intFromFloat(@floor(bounds.x)), .y = @intFromFloat(@floor(bounds.y)), .w = @intFromFloat(@ceil(bounds.x + bounds.w) - @floor(bounds.x)), .h = @intFromFloat(@ceil(bounds.y + bounds.h) - @floor(bounds.y)) };
         }
     }
-    if (self.edit == .open_with) return .{ .x = @divTrunc(self.geometry.w - 480, 2), .y = @divTrunc(self.geometry.h - 360, 2), .w = 480, .h = 360 };
+    if (self.edit == .open_with) return .{ .x = @divTrunc(self.geometry.w - 420, 2), .y = @divTrunc(self.geometry.h - 120, 2), .w = 420, .h = 120 };
     if (self.edit != .none and self.edit != .folder) return .{ .x = @divTrunc(self.geometry.w - 420, 2), .y = @divTrunc(self.geometry.h - 120, 2), .w = 420, .h = 120 };
     if (self.menu) return .{ .x = self.menu_x, .y = self.menu_y, .w = context_menu.width, .h = Menu.height(self.menuLabels().len, self.menu_icon != null) };
     return null;
@@ -276,26 +276,17 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
             }, true);
         }
     }
-    if (self.edit == .add_app) {
-        if (self.applications) |*picker| picker.drawWindow(@ptrCast(cr), self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y, self.picker_theme, self.worker.io);
-    } else if (self.edit == .open_with) {
-        const px = @divTrunc(self.geometry.w - 480, 2);
-        const py = @divTrunc(self.geometry.h - 360, 2);
-        rounded(cr, px, py, 480, 360, 10);
-        shell_cairo.setSource(cr, appearance_theme.global.desktop_dialog_bg);
-        c.cairo_fill(cr);
-        label(cr, if (self.edit_text.items.len == 0) i18n.tr("Type to search applications — Enter chooses") else self.edit_text.items, px + 12, py + 12, 456, 40, false);
-        var row: usize = 0;
-        while (row < 8) : (row += 1) {
-            const index = (self.choice / 8) * 8 + row;
-            const entry = self.choiceEntry(index) orelse break;
-            const y = py + 64 + @as(i32, @intCast(row)) * 32;
-            if (index == self.choice) {
-                rounded(cr, px + 8, y, 464, 32, 4);
-                shell_cairo.setSource(cr, appearance_theme.global.desktopSelectionColor());
-                c.cairo_fill(cr);
-            }
-            label(cr, entry.name, px + 12, y, 456, 32, false);
+    if (self.edit == .add_app or self.edit == .open_with) {
+        if (self.applications) |*picker| {
+            picker.drawWindow(@ptrCast(cr), self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y, self.picker_theme, self.worker.io);
+        } else if (self.edit == .open_with) {
+            const px = @divTrunc(self.geometry.w - 420, 2);
+            const py = @divTrunc(self.geometry.h - 120, 2);
+            rounded(cr, px, py, 420, 120, 10);
+            shell_cairo.setSource(cr, appearance_theme.global.desktop_dialog_bg);
+            c.cairo_fill(cr);
+            label(cr, i18n.tr("Finding applications…"), px + 16, py + 16, 388, 36, false);
+            label(cr, i18n.tr("Escape to cancel"), px + 16, py + 60, 388, 28, false);
         }
     } else if (self.edit == .trash) {
         if (self.separate_overlays)

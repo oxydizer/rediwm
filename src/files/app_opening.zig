@@ -209,7 +209,7 @@ pub fn writePreviewBytes(fd: c_int, bytes: []const u8) !void {
 }
 
 pub fn isPdf(path: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(std.fs.path.extension(path), ".pdf");
+    return @import("opening_policy.zig").isPdf(path);
 }
 
 pub fn openFile(self: *App, path: []const u8) bool {
@@ -233,12 +233,12 @@ pub fn openFile(self: *App, path: []const u8) bool {
     }
     // Text opens in the bundled editor, as audio plays in the bundled
     // player, unless the user chose another app for its type themselves.
-    if (@import("../editor/formats.zig").opensByDefault(path) and !@import("associations.zig").hasExplicitDefault(path, "rediwm-editor.desktop")) {
+    if (@import("opening_policy.zig").prefersEditor(path)) {
         if (self.editor_path != null) return false;
         self.editor_path = self.allocator.dupeSentinel(u8, path, 0) catch return false;
         return true;
     }
-    const pdf = isPdf(path) and !@import("associations.zig").hasAlternativeDefault(path, "rediwm-pdf.desktop");
+    const pdf = @import("opening_policy.zig").prefersPdf(path);
     if (!pdf) {
         var why: @import("associations.zig").Why = .{};
         @import("associations.zig").launchDefault(path, &why) catch |err| {

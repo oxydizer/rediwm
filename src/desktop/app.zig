@@ -91,9 +91,14 @@ pub const App = struct {
     trash_card: ?trash_properties.State = null,
     catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
     applications: ?@import("../files/open_with.zig").State = null,
+    open_with_token: u64 = 0,
+    open_with_pending: bool = false,
+    open_with_launch_pending: bool = false,
+    open_with_error: [256]u8 = undefined,
+    open_with_error_len: usize = 0,
     picker_theme: @import("../icon_theme.zig").Config = .{ .theme_name = "", .base_dirs = &.{} },
+    picker_scale: f32 = 1,
     menu_labels: [8][]const u8 = undefined,
-    choice: usize = 0,
     last_tick: i64 = 0,
     last_tick_active: bool = false,
     edit_text: std.ArrayList(u8) = .empty,
@@ -192,7 +197,58 @@ pub const App = struct {
         for (self.clipboard.items) |item| a.free(item);
         self.clipboard.deinit(a);
     }
+    /// Result acceptance is tied to the current picker request, not merely its
+    /// numeric token. A dismissed picker must never consume late work.
+    pub fn acceptsOpenWithDiscovery(self: *const App, token: u64) bool {
+        return self.edit == .open_with and self.open_with_pending and token == self.open_with_token;
+    }
+
+    pub fn acceptsOpenWithLaunch(self: *const App, token: u64) bool {
+        return self.edit == .open_with and self.open_with_launch_pending and token == self.open_with_token;
+    }
+
+    /// Both ordinary desktop opens and Open With use this single sequence.
+    /// Zero is reserved for untracked launches.
+    pub fn nextLaunchToken(self: *App) u64 {
+        self.launch_token +%= 1;
+        if (self.launch_token == 0) self.launch_token = 1;
+        return self.launch_token;
+    }
+
     pub fn sync(self: *App) void {
+        if (self.worker.takeOpenWithResult()) |result_value| {
+            var result = result_value;
+            defer result.deinit();
+            if (self.acceptsOpenWithDiscovery(result.token)) {
+                self.open_with_pending = false;
+                if (result.apps) |apps| {
+                    self.applications = @import("../files/open_with.zig").State.fromApplications(apps);
+                    result.apps = null;
+                    self.open_with_error_len = 0;
+                } else {
+                    self.notify("Could not load applications: {s}", .{result.errorText()});
+                    self.edit = .none;
+                }
+                self.invalidate();
+            }
+        }
+        if (self.worker.takeOpenWithLaunchResult()) |result| {
+            if (self.acceptsOpenWithLaunch(result.token)) {
+                self.open_with_launch_pending = false;
+                if (result.opened()) {
+                    if (result.default_failed) self.notify("Opened, but could not save the default app", .{});
+                    self.closePicker();
+                    self.edit = .none;
+                } else {
+                    if (self.launch_token == result.token) self.endLaunch();
+                    const message = result.errorText();
+                    self.open_with_error_len = @min(message.len, self.open_with_error.len);
+                    @memcpy(self.open_with_error[0..self.open_with_error_len], message[0..self.open_with_error_len]);
+                    if (self.applications) |*picker| picker.message = self.open_with_error[0..self.open_with_error_len];
+                }
+                self.invalidate();
+            }
+        }
         const snap = self.worker.take() orelse return;
         defer snap.destroy();
         const now = nowMs();
@@ -212,7 +268,9 @@ pub const App = struct {
         self.refreshBottom();
         self.icon_only = snap.icon_only;
         self.catalog = snap.catalog;
-        if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
+        if (self.edit == .add_app) {
+            if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
+        }
         for (self.icons.items) |*icon| {
             var found = false;
             for (snap.items) |item| if (std.mem.eql(u8, item.path, icon.item.path)) {
@@ -329,7 +387,6 @@ pub const App = struct {
     pub const trashPropertiesAction = app_actions.trashPropertiesAction;
     pub const closeTrashCard = app_actions.closeTrashCard;
     pub const finishEdit = app_actions.finishEdit;
-    pub const choiceEntry = app_actions.choiceEntry;
 
     // app_paint.zig
     pub const rasterBand = app_paint.rasterBand;

@@ -49,6 +49,33 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
         if (self.trash_card) |*card| self.trashPropertiesAction(card.key(sym));
         return;
     }
+    if (self.edit == .open_with) {
+        if (self.open_with_pending) {
+            if (sym == c.XKB_KEY_Escape) {
+                self.closePicker();
+                self.edit = .none;
+            }
+            return;
+        }
+        if (self.applications) |*picker| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            const revision = picker.search_edit.text_revision;
+            if (picker.searchKey(sym, self.shift, w, h)) |action| {
+                self.pickerAction(action);
+            } else if (!self.open_with_launch_pending and picker.focus == .search) {
+                picker.search_edit.key(a, sym, utf8, self.ctrl, self.shift, false);
+                picker.queryChanged(revision);
+            } else if (sym == c.XKB_KEY_Escape) {
+                self.closePicker();
+                self.edit = .none;
+            }
+        } else if (sym == c.XKB_KEY_Escape) {
+            self.closePicker();
+            self.edit = .none;
+        }
+        return;
+    }
     if (self.edit == .add_app) {
         if (self.applications) |*picker| {
             // Preserve application search from the desktop's original chooser.
@@ -96,32 +123,19 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
     if (self.edit != .none) {
         if (self.ctrl and (sym == c.XKB_KEY_a or sym == c.XKB_KEY_A)) {
             self.edit_text.clearRetainingCapacity();
-            self.choice = 0;
             return;
-        }
-        if (self.edit == .open_with) {
-            if (sym == c.XKB_KEY_Down) {
-                if (self.choiceEntry(self.choice + 1) != null) self.choice += 1;
-                return;
-            }
-            if (sym == c.XKB_KEY_Up) {
-                self.choice -|= 1;
-                return;
-            }
         }
         if (sym == c.XKB_KEY_Return) {
             self.finishEdit();
             return;
         }
         if (sym == c.XKB_KEY_BackSpace) {
-            self.choice = 0;
             if (self.edit_text.items.len > 0) {
                 var at = self.edit_text.items.len - 1;
                 while (at > 0 and self.edit_text.items[at] & 0xc0 == 0x80) at -= 1;
                 self.edit_text.shrinkRetainingCapacity(at);
             }
         } else if (utf8.len > 0 and utf8[0] >= 32 and self.edit_text.items.len + utf8.len < 255) {
-            self.choice = 0;
             self.edit_text.appendSlice(a, utf8) catch {};
         }
         return;

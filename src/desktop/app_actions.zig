@@ -3,7 +3,6 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const App = @import("app.zig").App;
-const grid = @import("grid.zig");
 const watcher = @import("watcher.zig");
 const rename = @import("rename.zig");
 const deletion = @import("../delete_dialog.zig");
@@ -117,6 +116,10 @@ pub fn menuAction(self: *App, row: usize) void {
 pub fn closePicker(self: *App) void {
     if (self.applications) |*picker| picker.deinit();
     self.applications = null;
+    // Dismissal invalidates UI results, not an already submitted launch.
+    self.open_with_token +%= 1;
+    self.open_with_pending = false;
+    self.open_with_launch_pending = false;
 }
 
 pub fn pickerAction(self: *App, action: @import("../files/open_with.zig").Action) void {
@@ -159,8 +162,27 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         return;
     }
     if (kind == .add_app) self.applications = @import("../files/open_with.zig").State.initShortcuts(a, self.catalog);
-    self.choice = 0;
-    if (kind == .add_app or kind == .open_with) self.worker.enqueue(.{ .kind = .catalog, .path = "" });
+    if (kind == .open_with) {
+        var paths: std.ArrayList([]const u8) = .empty;
+        defer paths.deinit(a);
+        for (self.icons.items) |ic| {
+            if (ic.selected and ic.removed == null) paths.append(a, ic.item.path) catch {
+                self.edit = .none;
+                return;
+            };
+        }
+        if (paths.items.len == 0) {
+            self.edit = .none;
+            return;
+        }
+        self.open_with_token +%= 1;
+        self.open_with_pending = self.worker.requestOpenWith(paths.items, self.open_with_token);
+        if (!self.open_with_pending) {
+            self.notify("{s}", .{i18n.tr("Could not prepare the application list")});
+            self.edit = .none;
+        }
+    }
+    if (kind == .add_app) self.worker.enqueue(.{ .kind = .catalog, .path = "" });
     self.edit_text.clearRetainingCapacity();
     if (kind == .rename) {
         for (self.icons.items, 0..) |icon, i| if (icon.selected and icon.removed == null and icon.item.builtin == .none) {
@@ -254,7 +276,26 @@ pub fn finishEdit(self: *App) void {
         self.edit = .none;
         return;
     }
-    if (self.edit == .open_with and self.choiceEntry(self.choice) == null) return;
+    if (self.edit == .open_with) {
+        if (self.open_with_pending or self.open_with_launch_pending) return;
+        if (self.applications) |*picker| {
+            const intent = picker.prepareLaunch() catch {
+                picker.message = "Could not prepare this application launch.";
+                return;
+            } orelse return;
+            self.open_with_token = self.nextLaunchToken();
+            self.launch_after_id = self.host.newestWindow();
+            self.launched = null;
+            self.launching_until = @import("app_draw.zig").nowMs() + 30000;
+            self.syncCursor();
+            self.open_with_launch_pending = self.worker.enqueueLaunchIntent(intent, self.open_with_token);
+            if (!self.open_with_launch_pending) {
+                self.endLaunch();
+                picker.message = "Could not queue the application launch.";
+            }
+        }
+        return;
+    }
     if (self.edit == .file or self.edit == .rename) {
         const name = self.edit_text.items;
         if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return;
@@ -271,13 +312,6 @@ pub fn finishEdit(self: *App) void {
         self.deletion.deinit();
         return;
     }
-    if (self.edit == .open_with) {
-        const entry = self.choiceEntry(self.choice) orelse return;
-        for (self.icons.items) |icon| {
-            if (icon.selected) self.worker.enqueue(.{ .kind = .launch, .path = icon.item.path, .value = entry.exec, .terminal = entry.terminal, .launch_file = true });
-        }
-        return;
-    }
     if (self.edit == .properties) return;
     const name = self.edit_text.items;
     if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return;
@@ -292,14 +326,4 @@ pub fn finishEdit(self: *App) void {
     } else {
         self.worker.enqueue(.{ .kind = .file, .path = dest });
     }
-}
-
-pub fn choiceEntry(self: *App, index: usize) ?@import("../start_menu/applications.zig").AppEntry {
-    var count: usize = 0;
-    for (self.catalog) |entry| {
-        if (self.edit_text.items.len > 0 and std.ascii.findIgnoreCase(entry.name, self.edit_text.items) == null) continue;
-        if (count == index) return entry;
-        count += 1;
-    }
-    return null;
 }
