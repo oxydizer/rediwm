@@ -341,10 +341,19 @@ pub const State = struct {
     }
 
     pub fn draw(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        const g = self.geometry(w, h);
-        self.scroll = g.scroll;
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
         @import("ui").cairo.setSource(cr, frame.backdropColor());
         c.cairo_paint(cr);
+        self.drawWindow(cr, w, h, mx, my, cfg, io);
+    }
+
+    pub fn drawWindow(self: *State, ctx: anytype, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
+        const cr: *c.cairo_t = @ptrCast(ctx);
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        const g = self.geometry(w, h);
+        self.scroll = g.scroll;
         var layer = ui.Layer.begin(cr, g.box) orelse return;
         defer layer.finish();
         const r = &layer.renderer;
