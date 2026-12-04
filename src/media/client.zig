@@ -73,11 +73,16 @@ pub const Client = struct {
 
     fn disconnected(context: ?*anyopaque) void {
         const self: *Client = @ptrCast(@alignCast(context.?));
-        if (self.stopped) return;
+        if (self.stopped or self.failed) return;
         self.registry.clear();
         self.failed = true;
         self.matches_ready = 0;
         self.changed();
+    }
+
+    fn failDiscovery(self: *Client) void {
+        disconnected(self);
+        self.connection.close();
     }
 
     fn helloReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
@@ -85,13 +90,18 @@ pub const Client = struct {
         if (self.stopped or self.failed or self.connection != connection) return;
         const message = result catch |err| {
             log.warn("session bus Hello failed: {}", .{err});
+            self.failDiscovery();
             return;
         };
         if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "s")) {
             log.warn("session bus Hello returned an invalid reply", .{});
+            self.failDiscovery();
             return;
         }
-        self.installMatches() catch |err| log.warn("could not subscribe to MPRIS discovery: {}", .{err});
+        self.installMatches() catch |err| {
+            log.warn("could not subscribe to MPRIS discovery: {}", .{err});
+            self.failDiscovery();
+        };
     }
 
     fn installMatches(self: *Client) !void {
@@ -119,14 +129,19 @@ pub const Client = struct {
         if (self.stopped or self.failed or self.connection != connection) return;
         const message = result catch |err| {
             log.warn("MPRIS signal subscription failed: {}", .{err});
+            self.failDiscovery();
             return;
         };
         if (message.kind != .method_return) {
             log.warn("MPRIS signal subscription returned an error", .{});
+            self.failDiscovery();
             return;
         }
         self.matches_ready += 1;
-        if (self.matches_ready == 2) self.listNames() catch |err| log.warn("MPRIS name enumeration failed: {}", .{err});
+        if (self.matches_ready == 2) self.listNames() catch |err| {
+            log.warn("MPRIS name enumeration failed: {}", .{err});
+            self.failDiscovery();
+        };
     }
 
     fn listNames(self: *Client) !void {
@@ -140,11 +155,29 @@ pub const Client = struct {
         if (self.stopped or self.failed or self.connection != connection) return;
         const message = result catch |err| {
             log.warn("MPRIS ListNames failed: {}", .{err});
+            self.failDiscovery();
             return;
         };
-        if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "as")) return;
+        if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "as")) {
+            self.failDiscovery();
+            return;
+        }
         var body = message.body;
-        var names = body.array(4) catch return;
+        var names = body.array(4) catch {
+            self.failDiscovery();
+            return;
+        };
+        var validation = names;
+        while (validation.offset < validation.bytes.len) {
+            _ = validation.string() catch {
+                self.failDiscovery();
+                return;
+            };
+        }
+        body.done() catch {
+            self.failDiscovery();
+            return;
+        };
         while (names.offset < names.bytes.len) {
             const name = names.string() catch break;
             if (!std.mem.startsWith(u8, name, player_prefix) or std.mem.eql(u8, name, player_prefix ++ "playerctld")) continue;
@@ -199,14 +232,14 @@ pub const Client = struct {
         if (self.stopped or self.failed) return;
         const change = try protocol.nameOwnerChanged(message);
         if (!std.mem.startsWith(u8, change.name, player_prefix) or std.mem.eql(u8, change.name, player_prefix ++ "playerctld")) return;
-        _ = try self.registry.observe(change.name, change.new_owner);
         self.invalidateOwner(change.name);
+        _ = try self.registry.observe(change.name, change.new_owner);
         self.changed();
     }
 
     fn propertiesChanged(context: ?*anyopaque, _: *dbus.Connection, message: wire.Message) !void {
         const self: *Client = @ptrCast(@alignCast(context.?));
-        if (self.stopped) return;
+        if (self.stopped or self.failed) return;
         // Property snapshots are attached in the next increment. Receiving
         // and filtering this signal here establishes the event-driven path.
         if (!std.mem.eql(u8, message.headers.signature, "sa{sv}as")) return error.InvalidSignal;
@@ -243,4 +276,41 @@ test "disconnect clears registry and disables discovery" {
     try std.testing.expect(client.failed);
     try std.testing.expectEqual(@as(usize, 0), client.registry.count);
     try std.testing.expectEqual(@as(u8, 0), client.matches_ready);
+}
+
+test "successful stale owner reply cannot resurrect a departed player" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const name = player_prefix ++ "test";
+    _ = try client.registry.observe(name, ":1.2");
+    const slot = &client.pending_owners[0];
+    slot.* = .{ .client = &client, .valid = true, .len = name.len };
+    @memcpy(slot.name[0..name.len], name);
+
+    var signal_body: wire.Writer = .{ .allocator = allocator };
+    defer signal_body.deinit();
+    try signal_body.string(name);
+    try signal_body.string(":1.2");
+    try signal_body.string("");
+    var signal = try wire.encode(allocator, .signal, 0, 1, .{
+        .path = bus_path,
+        .interface = bus_name,
+        .member = "NameOwnerChanged",
+        .signature = "sss",
+    }, &signal_body);
+    defer signal.deinit();
+    try Client.ownerChanged(&client, &connection, try wire.decode(signal.bytes.items));
+
+    var reply_body: wire.Writer = .{ .allocator = allocator };
+    defer reply_body.deinit();
+    try reply_body.string(":1.2");
+    var reply = try wire.encode(allocator, .method_return, 0, 2, .{
+        .reply_serial = 1,
+        .signature = "s",
+    }, &reply_body);
+    defer reply.deinit();
+    Client.ownerReply(slot, &connection, try wire.decode(reply.bytes.items));
+    try std.testing.expect(slot.client == null);
+    try std.testing.expectEqual(@as(usize, 0), client.registry.count);
 }
