@@ -27,7 +27,7 @@ The prior results below use retained evidence. The six new attempts ran from det
 | desktop-move | multi-dangling | 1 | Blocked at startup | `/tmp/rediwm-dnd-cn64y0nb` |
 | desktop-copy | multi-dangling | 1 | Blocked at startup | `/tmp/rediwm-dnd-_a9yab6s` |
 
-The sandbox has no `/dev/dri`. In each run, `runtime/compositor.log` reports that wlroots could not obtain a DRM FD for GLES2. Trying with `WLR_RENDERER_ALLOW_SOFTWARE=1` also exited 1 (`/tmp/rediwm-dnd-ynquais_`). A Pixman startup probe exited 1 because RediWM requires GLES2 (`/tmp/rediwm-dnd-y6oeczdc`). The compositor never accepted pointer input in these attempts. The mixed dangling outcome remains unknown.
+The sandbox has no `/dev/dri`. In each run, `runtime/compositor.log` reports that wlroots could not obtain a DRM FD for GLES2. Trying with `WLR_RENDERER_ALLOW_SOFTWARE=1` also exited 1 (`/tmp/rediwm-dnd-ynquais_`). A Pixman startup probe exited 1 because RediWM requires GLES2 (`/tmp/rediwm-dnd-y6oeczdc`). The compositor never accepted pointer input in these attempts. At the time of these sandbox runs, the mixed dangling outcome was unknown. Later operator runs on a GPU-capable host confirmed the mixed partial-transfer defect; see `desktop-dnd-integrity-grouped-results.md`.
 
 | Direction and fixture | Move | Ctrl-copy |
 |---|---|---|
@@ -38,7 +38,7 @@ The sandbox has no `/dev/dri`. In each run, `runtime/compositor.log` reports tha
 | Desktop → Files, two regular files | Pass `nl4_4gl2` | Pass `nmxh5wdr` |
 | Files → Desktop, regular file | Fail `eprjhev4` | Fail `qgt2mgem` |
 
-The evidence suffixes expand to `/tmp/rediwm-dnd-SUFFIX`. Handoff D independently reread the two grouped regular-file job logs and verified action 2 for move and 1 for copy, one completed and retired two-source job per run, exact destination entries and hashes, source removal for move, and source preservation with distinct inodes for copy. The move run's `before.png` and `selection.png` show the two icon centers at (1230,48) and (1230,160), and the selected icons before the drop. Files content at (600,400) was empty. Mixed fixtures still need their own calibration.
+The evidence suffixes expand to `/tmp/rediwm-dnd-SUFFIX`. Handoff D independently reread the two grouped regular-file job logs and verified action 2 for move and 1 for copy, one completed and retired two-source job per run, exact destination entries and hashes, source removal for move, and source preservation with distinct inodes for copy. The move run's `before.png` and `selection.png` show the two icon centers at (1230,48) and (1230,160), and the selected icons before the drop. Files content at (600,400) was empty. The mixed fixtures were subsequently operator-calibrated and exercised live; see `desktop-dnd-integrity-grouped-results.md`.
 
 The earlier outbound runs without a confirmed source hit or drag threshold remain inconclusive harness runs. Live validation is still pending for Ctrl transitions, Escape, rejection and desktop re-entry, Home and folder targets, single and grouped Trash with and without Ctrl, internal repositioning and duplication, all conflict decisions, partial and cross-filesystem transfers, archive staging, external applications, and service unavailability or disconnection. Grouped inbound qualification and comparison against the candidate also remain pending.
 
@@ -68,4 +68,8 @@ The updated runner's mixed-link CLI startup check exited 1 at `/tmp/rediwm-dnd-c
 | `zig build -Doptimize=ReleaseSafe` | Pass |
 | `git diff --check` | Pass |
 
-Attaching the detached checkout to `test/desktop-dnd-integrity` failed because the sandbox mounts the shared Git metadata read-only. Automatic approval policy rejected the request to run the branch switch with write access. The harness and findings are in the local working tree, awaiting a commit from a writable Git session.
+Attaching the detached checkout to `test/desktop-dnd-integrity` failed because the sandbox mounts the shared Git metadata read-only. Automatic approval policy rejected the request to run the branch switch with write access. That was the sandbox checkpoint status; the operator subsequently committed and pushed the harness as `b1e07b9f`. Hardening continues on `test/desktop-dnd-integrity`, not master.
+
+## Later live grouped qualification (2026-12-04)
+
+After fixing the runner's `second` variable shadowing and adding a one-second pre-drag delay, the operator completed all eight grouped Desktop → Files cases: two regular files, regular file + directory, and regular file + valid symlink passed both move and Ctrl-copy; regular file + dangling symlink failed both actions with a completed, retired one-source job instead of the requested two-source transfer. The initial no-job unattended attempt and sandbox DRM-blocked attempts remain excluded from those results. Exact evidence directories and integrity assertions: `desktop-dnd-integrity-grouped-results.md`. This section supersedes earlier 'pending' descriptions; it does not establish candidate fix qualification.
