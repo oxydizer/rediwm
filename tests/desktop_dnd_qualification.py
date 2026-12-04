@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Private headless Desktop DnD qualification, with screenshot calibration.
+
+Run under dbus-run-session. Coordinates are logical output pixels.
+No host Desktop or Files service is used. Evidence is retained on every run.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+from desktop_dnd_integrity import JobEvidence, JobObserver, manifest, verify_transfer
+from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
+
+CTRL = 29
+LEFT = 272
+
+
+def wait_until(predicate, description, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(.05)
+    raise TimeoutError(description)
+
+
+def point(prompt):
+    values = input(prompt + " (x y): ").split()
+    if len(values) != 2:
+        raise ValueError("expected two logical coordinates")
+    return tuple(map(int, values))
+
+
+def run(case):
+    if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        raise RuntimeError("run using dbus-run-session")
+    root = Path(tempfile.mkdtemp(prefix="rediwm-dnd-"))
+    print(f"Evidence directory: {root}", flush=True)
+    dirs = {name: root / name for name in
+            ("runtime", "home", "config", "data", "cache", "state", "desktop", "files")}
+    for path in dirs.values():
+        path.mkdir(mode=0o700)
+    env = dict(os.environ)
+    for name in ("WAYLAND_DISPLAY", "DISPLAY", "REDIWM_SOCKET",
+                 "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"):
+        env.pop(name, None)
+    env.update(HOME=str(dirs["home"]), XDG_RUNTIME_DIR=str(dirs["runtime"]),
+               XDG_CONFIG_HOME=str(dirs["config"]), XDG_DATA_HOME=str(dirs["data"]),
+               XDG_CACHE_HOME=str(dirs["cache"]), XDG_STATE_HOME=str(dirs["state"]),
+               REDIWM_DESKTOP_DIR=str(dirs["desktop"]), REDIWM_FILES_DEVICES="0",
+               REDIWM_DESKTOP_BUILTINS="0", XDG_CONFIG_DIRS=str(dirs["config"]),
+               XDG_DATA_DIRS=str(dirs["data"]),
+               DBUS_SYSTEM_BUS_ADDRESS="unix:path=/nonexistent-rediwm-test-system-bus",
+               PATH=str(ROOT / "zig-out/bin") + os.pathsep + env["PATH"])
+    # spawn_compositor inherits the host environment, so override all relevant
+    # values and prevent accidental connection to the host display.
+    env["DISPLAY"] = ""
+    env["WAYLAND_DISPLAY"] = ""
+    env["REDIWM_SOCKET"] = ""
+    env["XDG_ACTIVATION_TOKEN"] = ""
+    env["DESKTOP_STARTUP_ID"] = ""
+    env["WAYLAND_DEBUG"] = "client"
+    env["REDIWM_CONFIG"] = str(dirs["runtime"] / "rediwm-config.toml")
+    source_dir, dest_dir = (dirs["files"], dirs["desktop"]) if case.startswith("files-") else (dirs["desktop"], dirs["files"])
+    source = source_dir / "integrity-fixture.txt"
+    target = dest_dir / source.name
+    source.write_bytes(b"RediWM disposable DnD fixture\x00\xff\n")
+    before = manifest(source)
+    move = case.endswith("-move")
+    compositor = files = None
+    try:
+        compositor, comp_log = spawn_compositor(dirs["runtime"], env_extra=env)
+        with comp_log, IPCClient(dirs["runtime"], timeout=15) as ipc:
+            ipc.wait_for("wallpaper_presented", timeout_ms=15000)
+            display = wait_until(lambda: next((p.name for p in dirs["runtime"].glob("wayland-*")
+                                               if not p.name.endswith(".lock")), None),
+                                 "private Wayland socket missing")
+            env["WAYLAND_DISPLAY"] = display
+            with (root / "files.log").open("w") as log:
+                files = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(dirs["files"])],
+                                         env=env, stdout=log, stderr=log)
+                window = wait_until(lambda: next((w for w in ipc.get_windows()
+                                                  if "files" in w.get("app_id", "").lower()), None),
+                                    "Files window missing")
+                wid = window["id"]
+                ipc.action("set_window_size", {"id": wid, "width": 600, "height": 420})
+                ipc.action("move_window_to", {"id": wid, "x": 300, "y": 80})
+                ipc.wait_for("window_geometry_settled", window_id=wid)
+                ipc.wait_for_frame()
+                wait_until(lambda: list(dirs["runtime"].glob("files-io-*.sock")), "Files endpoint missing")
+                shot = root / "before.png"
+                ipc.screenshot(path=str(shot))
+                print(f"Open screenshot: {shot}", flush=True)
+                print(json.dumps(ipc.get_window_debug(wid), indent=2), flush=True)
+                start = point("Fixture icon center")
+                end = point("Empty destination area")
+                print("Source hit:", ipc.hit_test(*start))
+                print("Target hit:", ipc.hit_test(*end))
+                if input("Confirm screenshot and coordinates (yes): ") != "yes":
+                    raise RuntimeError("calibration declined")
+                with (root / "jobs.jsonl").open("w") as events, JobObserver(dirs["runtime"], events) as observer:
+                    baseline = observer.baseline()
+                    evidence = JobEvidence(baseline, "move" if move else "copy", dest_dir, 1)
+                    ipc.move_cursor(*start)
+                    try:
+                        if not move:
+                            ipc.key(CTRL, True)
+                        ipc.pointer_button(LEFT, True)
+                        # Cross the drag threshold before entering the target.
+                        ipc.move_cursor(start[0] + 12, start[1])
+                        ipc.wait_for_frame()
+                        ipc.move_cursor(*end)
+                        ipc.wait_for_frame()
+                        ipc.pointer_button(LEFT, False)
+                    finally:
+                        ipc.pointer_button(LEFT, False)
+                        if not move:
+                            ipc.key(CTRL, False)
+                    try:
+                        observer.observe(evidence, timeout=15)
+                    finally:
+                        ipc.screenshot(path=str(root / "after.png"))
+                        print("Source:", manifest(source), "Destination:", manifest(target))
+                    verify_transfer(before, source, target, move=move)
+                    print("PASS", case)
+    finally:
+        if files is not None:
+            stop_process(files)
+        if compositor is not None:
+            stop_process(compositor)
+        print(f"Retained evidence: {root}", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("case", choices=("files-move", "files-copy", "desktop-move", "desktop-copy"))
+    run(parser.parse_args().case)
