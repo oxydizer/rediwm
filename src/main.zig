@@ -1,6 +1,8 @@
 const std = @import("std");
 const media = @import("media");
-comptime { _ = media.Client.create; }
+comptime {
+    _ = media.Client.create;
+}
 
 const wlr = @import("wlroots");
 
