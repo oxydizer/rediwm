@@ -1,12 +1,12 @@
 # Shared Desktop Properties
 
-Status: implementation pending; no live validation.
-Base: upstream master e81089aae22858d1236931066fc78b2a83768de7.
+Status: re-audited; initial adapter committed but not wired or validated. Executor design approved; implementation pending.
+Base: upstream master 9dd74c655bcdba3aa29d6f02b25301cfcd0de3c0, integrated by 69b088bedc88f6006545efda66e57805c1793a66.
 Reference: fix/desktop-inbound-dnd:docs/plans/desktop-files-integration.md.
 
 ## Scope and invariants
 
-Desktop hosts Files' actual properties.State and properties_card rendering. Preserve Trash Properties, existing opening policy, DnD, deletion and Open With. Do not merge master. Coordinate shared dialog lifecycle changes with the Open With workstream.
+Desktop hosts Files' actual properties.State and properties_card rendering. Preserve Trash Properties, existing opening policy, DnD, deletion and Open With. Do not merge the feature into master. Coordinate shared dialog lifecycle changes with the Open With workstream.
 
 ## Phase 1 — dependency audit
 
@@ -15,6 +15,39 @@ Read root, Desktop and Files AGENTS.md. Trace Files app_dialogs, app_requests, f
 ## Phase 2 — asynchronous host adapter
 
 Introduce a dedicated desktop/app_properties.zig adapter. Snapshot selected ordinary paths independently of icon refresh; exclude virtual Home/Trash from ordinary selection unless existing semantics explicitly support them. Use State.init or initSelection off the compositor thread. Reuse existing metadata and permission helpers, including pinned inode identity, no-follow semantics, mixed permission bits and result reporting. Audit existing worker/request infrastructure before choosing transport; do not introduce another Files service. Reuse folder-size machinery with matching partial/exact semantics. Own request paths, descriptors, preview pixels and result allocations independently of dialog lifetime. Correlate replies with generation and operation identity; discard and release stale replies. Cancellation and destruction must not join a scanning thread on the compositor. Wake main only through a valid lifetime-managed endpoint. Add regression tests for stale replies, replacement inodes, pending permission requests and shutdown.
+
+## Phase 2a — executor ownership and retirement (approved 2026-12-04)
+
+### Audit and decision
+
+The external Files socket endpoint exposes transfer jobs, not internal Properties requests. Desktop Transfers is not a metadata executor. Reuse files/io_requests.zig create, execute and Reply.destroy for metadata and permission work; retain only Desktop-specific generation, preview and presentation ownership in app_properties.zig. Replace redundant ownership code from the initial adapter. Preserve existing pinned-inode permission semantics and result reporting. Do not add a second Files service or expand IPC.
+
+### Ownership and dispatch
+
+- Introduce desktop/properties_executor.zig: one lazily started, heap-allocated executor per Desktop instance, independent of the watcher and dialog. It owns its thread, bounded request/reply storage, synchronization and eventfd. It must not borrow App, Desktop, Worker, icon arrays or dialog state. Verify allocator and std.Io lifetime and thread safety before use.
+- App owns the visible properties.State and generation/operation IDs. Requests own paths and duplicated permission descriptors via shared request machinery. Preview pixels are independently owned. Transfer successful reply state exactly once; destroy stale or abandoned replies.
+- Metadata and permission work runs off the compositor thread. Reuse dirsize.Pool for asynchronous totals, with independently owned jobs and nonblocking retirement. Preserve partial/exact totals and cancellation. Never hold queue locks during filesystem calls or joins.
+- Bound outstanding requests and replies; supersede obsolete queued metadata, cancel obsolete size jobs, allow one outstanding permission operation per dialog, and reject overload visibly without waiting. Reserve completion capacity before accepting mutations; accepted permission work must not be silently discarded. A running syscall may not be cancellable. Report failures even if the originating dialog is closed; never apply a stale reply to a newer dialog.
+- Give the executor its own eventfd. Register a compositor event source only while the host is alive; remove it before retirement. Keep the fd valid until all producers have stopped. Drain completions on the main thread, and arrange size-progress repaint without borrowing the watcher wake fd.
+
+### Retirement contract
+
+- Close dialog: invalidate generation, release visible state and cancel size demand. Do not stop or join the executor.
+- Reopen: new generation; stale results are freed. Accepted permission changes finish safely against the original identity.
+- Desktop destruction: remove event source, stop accepting requests, discard obsolete read work, preserve accepted mutations, request stop and hand executor and size helpers to a process-level reaper. No compositor-thread join. Re-enable creates independent state.
+- Reuse files/reaper.zig with a narrow guaranteed nonblocking handoff extension. Existing Reaper.hand may synchronously finish on allocation failure or stopping; that path is forbidden for these helpers on the compositor thread. Reserve retirement capacity before starting each helper (including size pool), or use an equivalent allocation-free reserved handoff. Verify reservation ownership, release on failed initialization and shutdown ordering. Never fall back to synchronous cleanup on the live compositor.
+- The reaper owns retired helpers until joins and resource cleanup finish. Existing FIFO retirement can be delayed by a stuck helper; document and test resource retention/backpressure. Do not claim that cooperative stop interrupts a hung syscall.
+- Final process shutdown policy remains unresolved: existing Reaper.deinit joins all helpers and can wait indefinitely. Resolve explicitly before release, distinguishing Desktop destruction from final process exit. Do not free live thread resources or claim bounded shutdown without evidence.
+
+### Implementation gates
+
+1. Verify build dependencies, shared request executor compatibility and process-level reaper integration; coordinate any shared lifecycle edits with Open With.
+2. Implement reserved retirement and test allocation failure, stopping, and startup failure paths.
+3. Implement bounded executor, stale-result disposal, wake ownership, accepted permission completion and nonblocking destruction; use deterministic blocked-worker tests.
+4. Integrate directory sizes and shared widget; remove legacy ordinary Properties only after parity.
+5. Validate close/reopen, repeated Desktop destruction/recreation, late replies, fd lifetime, queue saturation, inode replacement, partial permission failures, size cancellation and compositor responsiveness while a worker is deliberately stalled. Run existing Files and Trash regression suites and builds.
+
+No DnD, deletion, MIME/opening policy, Open With or broad compositor lifecycle changes are in scope.
 
 ## Phase 3 — widget integration
 
