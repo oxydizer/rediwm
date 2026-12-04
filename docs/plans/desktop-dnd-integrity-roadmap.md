@@ -20,6 +20,7 @@ This is the continuation breadcrumb for Handoff D. The original audit contract i
 | Desktop → external reject, copy-only, disconnect, both modifier states | 6/6 PASS |
 | Files → external reject, copy-only, disconnect, and withdrawal | 8/8 PASS; no mutation |
 | Files → Desktop re-entry via rejecting target | 0/2 PASS; confirmed implicit-symlink defect, no qualifying job |
+| Desktop/Files → external move-only and unsupported ASK-only targets | Batch A2: 8/8 PASS; URI receiver only |
 | Integrity and action/isolation Python unit suites | 6/6 + 6/6 PASS at last checkpoint |
 
 The initial report of original-file disappearance was corrected: ordinary originals were retained. No actual data loss was established by these runs. Do not conflate observed defects with potential staging or external-source cleanup risks.
@@ -32,7 +33,8 @@ The initial report of original-file disappearance was corrected: ordinary origin
 - [x] Qualify withdrawal/release over a rejecting target from Files: move and Ctrl-copy both PASS.
 - [x] Qualify Files → Desktop re-entry: both FAIL with confirmed implicit-symlink assertion; retain for candidate regression.
 - [x] Record baseline failures without relaxing expected move/copy or no-implicit-link assertions.
-- [ ] Cover external move-capable targets and unsupported action combinations; verify source ownership and completion. Extend external-source coverage where needed.
+- [x] Cover move-only and unsupported ASK-only external *receivers*: Batch A2 8/8 PASS, using URI-only target with no source unlink.
+- [ ] Implement and qualify true external *drag sources* → Files and Desktop (move/copy, rejection/cancel), including source ownership and completion semantics.
 - Acceptance: exact negotiated action and intended filesystem outcome, one completed/retired job where required; cancellation preserves originals. A copy-only target must never trigger a move. External copy-only fixture currently consumes URIs, not file contents.
 
 ### 2. Conflict handling — critical
@@ -89,5 +91,6 @@ Existing runner: `tests/desktop_dnd_qualification.py`; oracle: `tests/desktop_dn
 - [Inbound modifier and Escape results](desktop-dnd-integrity-inbound-gesture-results.md)
 - [External target results](desktop-dnd-integrity-external-results.md)
 - [Batch A first live results](desktop-dnd-integrity-batch-a-results.md)
+- [Batch A2 move-only / ASK-only results](desktop-dnd-integrity-batch-a2-results.md)
 
 Update this roadmap after each qualified batch. Keep detailed results in separate evidence documents. Resume at the first unchecked work package unless a dependency blocks it; record the blocker rather than silently skipping it.
