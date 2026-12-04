@@ -23,6 +23,64 @@ static struct wl_data_offer *active;
 static const char *mode;
 static bool uri;
 static unsigned action;
+static struct wl_data_device *device;
+static struct wl_data_source *producer;
+static const char *payload;
+static unsigned producer_action;
+static void producer_target(void *d, struct wl_data_source *s, const char *mime_type) {
+    (void)d; (void)s; printf("target %s\n", mime_type ? mime_type : "none");
+}
+static void producer_send(void *d, struct wl_data_source *s, const char *mime_type, int32_t fd) {
+    (void)d; (void)s;
+    if (!strcmp(mime_type, "text/uri-list")) {
+        size_t len = strlen(payload);
+        if (write(fd, payload, len) != (ssize_t)len) { close(fd); exit(3); }
+        puts("sent-uri");
+    }
+    close(fd);
+}
+static void producer_cancel(void *d, struct wl_data_source *s) {
+    (void)d; puts("source-cancelled"); wl_data_source_destroy(s); producer = NULL;
+}
+static void producer_drop(void *d, struct wl_data_source *s) {
+    (void)d; (void)s; printf("source-drop %u\n", producer_action);
+}
+static void producer_finish(void *d, struct wl_data_source *s) {
+    (void)d; puts("source-finished"); wl_data_source_destroy(s); producer = NULL;
+}
+static void producer_selected(void *d, struct wl_data_source *s, uint32_t a) {
+    (void)d; (void)s; producer_action = a; printf("source-action %u\n", a);
+}
+static const struct wl_data_source_listener producer_listener = {
+    producer_target, producer_send, producer_cancel, producer_drop, producer_finish, producer_selected
+};
+static void pointer_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)p; (void)serial; (void)s; (void)x; (void)y;
+}
+static void pointer_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
+    (void)d; (void)p; (void)serial; (void)s;
+}
+static void pointer_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
+    (void)d; (void)p; (void)t; (void)x; (void)y;
+}
+static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t button, uint32_t state) {
+    (void)d; (void)p; (void)t;
+    if (!payload || producer || button != 272 || state != WL_POINTER_BUTTON_STATE_PRESSED) return;
+    producer_action = 0;
+    producer = wl_data_device_manager_create_data_source(manager);
+    wl_data_source_add_listener(producer, &producer_listener, NULL);
+    wl_data_source_offer(producer, "text/uri-list");
+    wl_data_source_set_actions(producer, !strcmp(mode, "source-copy") ? 1 : 2);
+    wl_data_device_start_drag(device, producer, surface, NULL, serial);
+    puts("source-start");
+}
+static void pointer_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t value) {
+    (void)d; (void)p; (void)t; (void)axis; (void)value;
+}
+static const struct wl_pointer_listener pointer_listener = {
+    .enter=pointer_enter, .leave=pointer_leave, .motion=pointer_motion,
+    .button=pointer_button, .axis=pointer_axis
+};
 
 static void mime(void *d, struct wl_data_offer *o, const char *type) {
     (void)d; (void)o;
@@ -137,7 +195,8 @@ static void global(void *d, struct wl_registry *r, uint32_t id, const char *i, u
 static void removed(void *d, struct wl_registry *r, uint32_t id) { (void)d; (void)r; (void)id; }
 static const struct wl_registry_listener registry_listener = {global, removed};
 int main(int argc, char **argv) {
-    if (argc != 2 || (strcmp(argv[1],"reject") && strcmp(argv[1],"copy-only") && strcmp(argv[1],"disconnect") && strcmp(argv[1],"move-only") && strcmp(argv[1],"ask-only"))) return 2;
+    if (argc == 3 && (!strcmp(argv[1], "source-copy") || !strcmp(argv[1], "source-move"))) payload = argv[2];
+    else if (argc != 2 || (strcmp(argv[1],"reject") && strcmp(argv[1],"copy-only") && strcmp(argv[1],"disconnect") && strcmp(argv[1],"move-only") && strcmp(argv[1],"ask-only"))) return 2;
     mode=argv[1];
     setvbuf(stdout,NULL,_IONBF,0);
     display=wl_display_connect(NULL);
@@ -147,7 +206,12 @@ int main(int argc, char **argv) {
     if (wl_display_roundtrip(display)<0 || !compositor || !seat || !manager || !wm || !viewporter || !pixels) return 2;
     xdg_wm_base_add_listener(wm,&wm_listener,NULL);
     struct wl_data_device *dev=wl_data_device_manager_get_data_device(manager,seat);
+    device = dev;
     wl_data_device_add_listener(dev,&device_listener,NULL);
+    if (payload) {
+        struct wl_pointer *pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(pointer, &pointer_listener, NULL);
+    }
     surface=wl_compositor_create_surface(compositor);
     viewport=wp_viewporter_get_viewport(viewporter,surface);
     buffer=wp_single_pixel_buffer_manager_v1_create_u32_rgba_buffer(pixels,0x44444444,0x88888888,0xaaaaaaaa,0xffffffff);
