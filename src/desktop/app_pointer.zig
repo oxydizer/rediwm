@@ -177,8 +177,15 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
                 const h = self.geometry.h - self.geometry.bottom;
                 if (picker.pointerButton(w, h, self.x, self.y, pressed)) return;
                 if (pressed) {
-                    const action = picker.click(w, h, self.x, self.y);
-                    self.pickerAction(action);
+                    const bounds = picker.geometry(w, h).box;
+                    const outside = self.x < bounds.x or self.y < bounds.y or self.x >= bounds.x + bounds.w or self.y >= bounds.y + bounds.h;
+                    if (self.edit == .open_with and outside) {
+                        self.closePicker();
+                        self.edit = .none;
+                    } else {
+                        const action = picker.click(w, h, self.x, self.y);
+                        self.pickerAction(action);
+                    }
                 }
             }
         }
