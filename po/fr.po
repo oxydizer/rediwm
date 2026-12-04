@@ -1061,7 +1061,7 @@ msgstr "Choisissez un langage indiqué par la page d'autotest ou essayez un éch
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr "Choisissez un chemin sans guillemets, barres obliques inverses ni caractères de contrôle."
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
 msgstr "Choisissez une source. Échap annule."
 
@@ -3737,7 +3737,7 @@ msgstr "Aucune session installée"
 msgid "No settings found"
 msgstr "Aucun paramètre trouvé"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "No sources available."
 msgstr "Aucune source disponible."
 
@@ -5239,7 +5239,7 @@ msgstr "Paramètres"
 msgid "Shadow"
 msgstr "Ombre"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Share screen"
 msgstr "Partager l'écran"
 

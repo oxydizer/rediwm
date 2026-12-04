@@ -17,7 +17,6 @@ pub fn setTitle(self: *App) void {
     _ = i18n.fmtZ(&self.title, tr("{modified}{name} — Images ({position}/{count})"), .{ .modified = if (self.modified) "* " else "", .name = name, .position = self.position() + 1, .count = self.count() }) catch {
         _ = i18n.fmtZ(&self.title, tr("Images ({position}/{count})"), .{ .position = self.position() + 1, .count = self.count() }) catch unreachable;
     };
-    self.title_changed = true;
 }
 
 pub fn queueRequests(self: *App) void {
@@ -219,7 +218,7 @@ pub fn stepAnimations(self: *App, now: i64) void {
     const visible = pos >= start and pos < start + self.thumbCount();
     self.selection_glide.setTarget(now, if (visible) .{ .col = @intCast(pos - start), .row = 0 } else null);
     const pitch: f32 = @floatCast(self.thumbRect(0).w + 12);
-    if (self.selection_glide.step(now, 1 / (pitch * @as(f32, @floatFromInt(self.scale))), 1)) self.dirty = true;
+    if (self.selection_glide.step(now, 1 / (pitch * @as(f32, @floatCast(self.density))), 1)) self.dirty = true;
     const bar = self.stripBar();
     const hovered = self.dialog == .none and if (bar) |b| b.overThumb(@floatCast(self.px), @floatCast(self.py)) else false;
     if (self.strip_appearance.step(now, start != self.strip_observed, hovered, self.strip_drag.active, bar != null)) self.dirty = true;

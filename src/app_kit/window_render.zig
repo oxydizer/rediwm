@@ -11,10 +11,14 @@ const ui_theme = ui.theme;
 
 pub fn Render(comptime Client: type) type {
     return struct {
-        /// Asks for the next frame callback if an App animation wants one;
-        /// the commit that follows carries the request.
+        /// Asks for the next frame callback if an App animation wants one, or to
+        /// pace its small repaints (`repaintPending`); the commit that follows
+        /// carries the request.
         pub fn requestAnimationFrame(self: *Client) void {
-            if (!Client.has_animation or !self.app.animating or self.frame_callback != null) return;
+            if (self.frame_callback != null) return;
+            if (!Client.has_pending_repaint) {
+                if (!Client.has_animation or !self.app.animating) return;
+            }
             const callback = self.surface.frame() catch return;
             callback.setListener(*Client, frameDone, self);
             self.frame_callback = callback;
@@ -27,7 +31,12 @@ pub fn Render(comptime Client: type) type {
         }
 
         pub fn wantsFrame(self: *const Client) bool {
-            if (!self.configured or !self.app.dirty or self.app.suspended or self.buffers.outstanding >= 2) return false;
+            if (!self.configured or self.app.suspended or self.buffers.outstanding >= 2) return false;
+            if (!self.app.dirty) {
+                // A small repaint waits for the display, not the pointer.
+                if (!Client.has_pending_repaint) return false;
+                if (self.frame_callback != null or !self.app.repaintPending()) return false;
+            }
             if (@hasDecl(@TypeOf(self.app.*), "holdFrame")) return !self.app.holdFrame();
             return true;
         }
@@ -85,6 +94,11 @@ pub fn Render(comptime Client: type) type {
 
             c.cairo_save(cr);
             c.cairo_translate(cr, 0, @floatFromInt(tbh));
+            // The App draws below the titlebar only, even with cairo_paint.
+            if (tbh > 0) {
+                c.cairo_rectangle(cr, 0, 0, @floatFromInt(w), @floatFromInt(self.app.h));
+                c.cairo_clip(cr);
+            }
             self.app.render(cr);
             c.cairo_restore(cr);
 
@@ -108,9 +122,13 @@ pub fn Render(comptime Client: type) type {
         }
 
         pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
+            // Replace, not blend: a translucent colour would build up over the
+            // frame this buffer still holds.
+            c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
             shell_ui.setSource(cr, ui_theme.global.window_bg);
             c.cairo_rectangle(cr, 0, 0, @floatFromInt(w), @floatFromInt(h));
             c.cairo_fill(cr);
+            c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
             shell_ui.setSource(cr, ui_theme.global.window_fg);
             shell_ui.drawText(cr, std.mem.span(self.app.getTitle()), 16, @as(f64, @floatFromInt(h)) / 2 + shell_ui.statusSize() / 3, shell_ui.statusSize(), true);
             self.arrangeClose();

@@ -1,6 +1,6 @@
 # Code cleanup plan
 
-**Status:** steps A to E done on `refactor/maintainability-low-risk`; F onwards
+**Status:** steps A to F done on `refactor/maintainability-low-risk`; G onwards
 not started. The tables below describe `master` at `90348233` (2026-12-04),
 before any step.
 
@@ -143,15 +143,21 @@ Step E put the cursor and resize edges in `ui/client_cursor.zig` and made the
 host's output tracker public as `app_kit.Outputs`. Video uses the shared cursor
 too.
 
-`images_viewer.py`, `editor.py` and `screencast.py` stop early on `master`, so
-they cover little of those apps. Fix them before F, or compare the app's
-requests and screenshots against `master` side by side, as step E did.
+Step F moved System Monitor, Images and the share picker onto the host. It
+gained optional hooks (`onLoop`, `pointerLeave`, touchpad source and stop,
+`repaintPending`, return focus) and `Options.server_decorations`, listed in
+`app_kit/window.zig`. Its buffers are reused, so a translucent background must
+replace pixels rather than blend over them.
 
-Editor and PDF can follow F once the first three apps are across. Files and
-Video have much more of their own window handling; look again after that.
+Editor and PDF can follow. Files and Video have much more of their own window
+handling; look again after that. `images_viewer.py`, `editor.py` and
+`screencast.py` stop early on `master`, so compare those apps' requests and
+screenshots side by side, or fix the suites first.
 
-Before F: check that the `app_kit` App contract covers what each app does, and
-extend it compatibly where it doesn't (outside apps build against it).
+F also fixed an older bug: apps whose `render` starts with `cairo_paint`
+(Images, System Monitor, Calculator) painted over their own titlebar, leaving
+it invisible where the compositor does not decorate. The host now clips
+`render` to the content below it.
 
 Every code step: Debug and ReleaseSafe builds, `zig build test`, and the listed
 suites, with failures compared against a clean build of the same commit.

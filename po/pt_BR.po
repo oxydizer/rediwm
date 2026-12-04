@@ -1058,7 +1058,7 @@ msgstr "Escolha uma linguagem da folha de autoteste ou teste uma amostra. Regist
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr "Escolha um caminho sem aspas, barras invertidas ou caracteres de controle."
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
 msgstr "Escolha uma fonte. Escape cancela."
 
@@ -3734,7 +3734,7 @@ msgstr "Nenhuma sessão instalada"
 msgid "No settings found"
 msgstr "Nenhuma configuração encontrada"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "No sources available."
 msgstr "Nenhuma fonte disponível."
 
@@ -5236,7 +5236,7 @@ msgstr "Configurações"
 msgid "Shadow"
 msgstr "Sombra"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Share screen"
 msgstr "Compartilhar tela"
 

@@ -8,7 +8,7 @@ const std = @import("std");
 const child_env = @import("../child_env.zig");
 const sources = @import("sources.zig");
 const diagnose = @import("diagnose.zig");
-const client = @import("client.zig");
+const picker = @import("app.zig");
 
 const a = std.heap.c_allocator;
 
@@ -68,7 +68,7 @@ fn run(init: std.process.Init) !void {
     const decision: sources.Decision = if (auto)
         sources.decide(labels, opts.sources)
     else if (init.minimal.environ.getPosix("WAYLAND_DISPLAY") != null)
-        client.run(labels) catch |err| blk: {
+        picker.run(init, labels) catch |err| blk: {
             std.debug.print("rediwm-share-picker: GUI failed: {}\n", .{err});
             break :blk .cancel;
         }

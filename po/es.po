@@ -1058,7 +1058,7 @@ msgstr "Elige un lenguaje de la hoja de autoprueba o prueba una muestra. Anota e
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr "Elige una ruta sin comillas, barras inversas ni caracteres de control."
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
 msgstr "Elige una fuente. Escape cancela."
 
@@ -3734,7 +3734,7 @@ msgstr "No hay sesiones instaladas"
 msgid "No settings found"
 msgstr "No se encontraron ajustes"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "No sources available."
 msgstr "No hay fuentes disponibles."
 
@@ -5236,7 +5236,7 @@ msgstr "Ajustes"
 msgid "Shadow"
 msgstr "Sombra"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Share screen"
 msgstr "Compartir pantalla"
 

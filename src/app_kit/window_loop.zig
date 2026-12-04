@@ -36,6 +36,10 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
     while (true) {
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
         if (@hasDecl(App, "initDetached") or @hasDecl(App, "takeNewWindow")) processWindowRequests(App, Client, display, &windows);
+        if (@hasDecl(App, "onLoop")) {
+            const now = ui.key_repeat.nowMs();
+            for (windows.items) |window| window.app.onLoop(now);
+        }
         removeClosed(Client, &windows);
         if (windows.items.len == 0) break;
 
@@ -131,7 +135,7 @@ fn removeClosed(comptime Client: type, windows: *std.ArrayList(*Client)) void {
     var i = windows.items.len;
     while (i > 0) {
         i -= 1;
-        if (windows.items[i].app.closed) windows.orderedRemove(i).destroy();
+        if (windows.items[i].app.closed and windows.items[i].readyToClose()) windows.orderedRemove(i).destroy();
     }
 }
 

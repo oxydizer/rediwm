@@ -32,6 +32,18 @@ and only that much is damaged). Without `frameDamage` every frame repaints
 and damages the whole window. An `animating: bool` field, set while an
 animation needs another frame, steps it on the compositor's frame callbacks
 instead of a timer. The title is resent whenever `getTitle` changes.
+
+`render` draws into a reused buffer that still holds an earlier frame. Paint
+every pixel, and replace a translucent background (`CAIRO_OPERATOR_SOURCE`)
+instead of blending over it, or it turns opaque and old content shows through.
+
+For apps that do more: `onLoop` runs on every loop iteration before drawing
+(take what workers finished, step clock-driven animations); `pointerLeave`,
+`handleAxisSource` and `handleAxisStop` serve hover state and touchpad
+gestures; `repaintPending`, with `frameDamage`, paces small repaints to the
+display instead of the pointer; `returnFocusAppId` and `returnFocusToken` hand
+focus to another app on closing. `Options.server_decorations = false` always
+draws the kit's own titlebar, for testing it.
 Input methods (Fcitx5, IBus) work through text-input-v3 when the App says
 where composition goes (`composition`, returning a `window.Composition`
 with a target and the caret, or null) and takes what they produce

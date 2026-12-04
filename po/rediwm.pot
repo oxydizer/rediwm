@@ -1456,7 +1456,7 @@ msgstr ""
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr ""
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
 msgstr ""
 
@@ -5224,7 +5224,7 @@ msgstr ""
 msgid "No single rule opens this port; check the rules list."
 msgstr ""
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "No sources available."
 msgstr ""
 
@@ -7167,7 +7167,7 @@ msgstr ""
 msgid "Shadow"
 msgstr ""
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Share screen"
 msgstr ""
 
