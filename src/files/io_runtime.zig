@@ -55,10 +55,13 @@ pub const Runtime = struct {
         self: *const Runtime,
         job_id: io_manager.JobId,
     ) bool {
-        if (!self.retirement_requests.contains(job_id)) return false;
+        return self.retirement_requests.contains(job_id) and
+            self.resource_ledger.isJobEmpty(job_id) and self.isTerminalJobQuiescent(job_id);
+    }
+
+    pub fn isTerminalJobQuiescent(self: *const Runtime, job_id: io_manager.JobId) bool {
         const state = self.manager.jobState(job_id) orelse return false;
         if (!state.isTerminal()) return false;
-        if (!self.resource_ledger.isJobEmpty(job_id)) return false;
         // A window still reading one of its resources holds the job.
         if (self.resource_ledger.jobBorrowCount(job_id) != 0) return false;
 
