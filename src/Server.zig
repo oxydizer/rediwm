@@ -204,6 +204,8 @@ startup_tasks: @import("startup_tasks.zig") = .{},
 reveal: @import("reveal.zig") = .{},
 /// The compositor-drawn desktop, while `[desktop] enabled`.
 desktop: ?*@import("desktop/embedded.zig").Desktop = null,
+/// Lives across Desktop disable/re-enable; drained only at final teardown.
+desktop_properties_reaper: ?*@import("files/reaper.zig").Reaper = null,
 io: std.Io,
 environ: std.process.Environ,
 /// Original argv, for `restart_shell`'s re-exec (see config/actions.zig).

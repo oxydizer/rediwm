@@ -74,6 +74,9 @@ pub const Desktop = struct {
     wallpaper_views: std.ArrayList(WallpaperView) = .empty,
     wake: ?*wl.EventSource = null,
     timer: ?*wl.EventSource = null,
+    properties_executor: ?*@import("properties_executor.zig").Executor = null,
+    properties_wake: ?*wl.EventSource = null,
+    properties_dialog: @import("app_properties.zig").Dialog = .{},
     /// Something happened since the last tick: a worker result, a deadline,
     /// input, or a layout change. Otherwise only animation needs frames.
     pending: bool = true,
@@ -170,6 +173,7 @@ pub const Desktop = struct {
     }
 
     pub fn destroy(self: *Desktop) void {
+        self.retireProperties();
         embedded_drag.cancelOwn(self);
         if (self.wake) |source| source.remove();
         if (self.timer) |source| source.remove();
@@ -611,6 +615,46 @@ pub const Desktop = struct {
                 platform.child.killAndReap(launch.pid);
             };
         }
+    }
+
+    /// Lazy initialization: no Properties threads until the first request.
+    pub fn ensurePropertiesExecutor(self: *Desktop) !*@import("properties_executor.zig").Executor {
+        if (self.properties_executor) |executor| return executor;
+        const reaper = self.server.desktop_properties_reaper orelse blk: {
+            const owner = try a.create(@import("../files/reaper.zig").Reaper);
+            errdefer a.destroy(owner);
+            try owner.start();
+            self.server.desktop_properties_reaper = owner;
+            break :blk owner;
+        };
+        const executor = try @import("properties_executor.zig").Executor.start(self.server.io, reaper);
+        errdefer executor.retire();
+        self.properties_wake = try self.server.wl_server.getEventLoop().addFd(*Desktop, executor.wake, .{ .readable = true }, propertiesWake, self);
+        self.properties_executor = executor;
+        return executor;
+    }
+
+    fn retireProperties(self: *Desktop) void {
+        if (self.properties_wake) |source| source.remove();
+        self.properties_wake = null;
+        self.properties_dialog.close();
+        if (self.properties_executor) |executor| executor.retire();
+        self.properties_executor = null;
+    }
+
+    fn propertiesWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
+        Worker.drain(fd);
+        const executor = self.properties_executor orelse return 0;
+        while (executor.take()) |completion| {
+            defer completion.deinit();
+            switch (self.properties_dialog.accept(completion)) {
+                .stale => {},
+                .ready => self.app.invalidate(),
+                .failed => self.app.notify("{s}", .{@import("../i18n.zig").tr("Could not read file properties")}),
+            }
+        }
+        self.schedule();
+        return 0;
     }
 
     fn workerWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {

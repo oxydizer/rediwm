@@ -37,7 +37,7 @@ The external Files socket endpoint exposes transfer jobs, not internal Propertie
 - Desktop destruction: remove event source, stop accepting requests, discard obsolete read work, preserve accepted mutations, request stop and hand executor and size helpers to a process-level reaper. No compositor-thread join. Re-enable creates independent state.
 - Reuse files/reaper.zig with a narrow guaranteed nonblocking handoff extension. Existing Reaper.hand may synchronously finish on allocation failure or stopping; that path is forbidden for these helpers on the compositor thread. Reserve retirement capacity before starting each helper (including size pool), or use an equivalent allocation-free reserved handoff. Verify reservation ownership, release on failed initialization and shutdown ordering. Never fall back to synchronous cleanup on the live compositor.
 - The reaper owns retired helpers until joins and resource cleanup finish. Existing FIFO retirement can be delayed by a stuck helper; document and test resource retention/backpressure. Do not claim that cooperative stop interrupts a hung syscall.
-- Final process shutdown policy remains unresolved: existing Reaper.deinit joins all helpers and can wait indefinitely. Resolve explicitly before release, distinguishing Desktop destruction from final process exit. Do not free live thread resources or claim bounded shutdown without evidence.
+- Final process shutdown policy: drain the Server-owned reaper after display teardown and before the std.Io provider is destroyed. This deliberately permits an indefinite wait for a hung syscall at final exit; Desktop disable/re-enable never joins Properties helpers. Revisit bounded exit separately if required.
 
 ### Implementation gates
 
@@ -53,7 +53,7 @@ No DnD, deletion, MIME/opening policy, Open With or broad compositor lifecycle c
 
 ### 3.1 — Executor lifecycle
 
-Establish compositor-level retirement ownership, with a lifetime above Desktop. Lazily start the executor, register its eventfd with the Wayland event loop, drain completions on the main thread, and remove the event source before retirement. Test destruction and recreation with outstanding requests. Resolve final process shutdown policy explicitly; do not confuse cooperative cancellation with interruption of a blocked syscall.
+Establish compositor-level retirement ownership, with a lifetime above Desktop. Lazily start the executor, register its eventfd with the Wayland event loop, drain completions on the main thread, and remove the event source before retirement. Test destruction and recreation with outstanding requests. Final shutdown drains after display teardown; a blocked syscall can delay process exit. Do not confuse cooperative cancellation with interruption of a blocked syscall.
 
 Gate: no new synchronous joins during Desktop destruction, dangling callbacks or use-after-free. Existing unrelated watcher teardown is outside scope.
 

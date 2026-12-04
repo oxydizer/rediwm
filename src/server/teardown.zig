@@ -235,5 +235,12 @@ fn destroyRenderer(server: *Server) void {
     if (server.wallpaper) |image| image.release();
     server.config.deinit();
     server.wl_server.destroy();
+    // The display is gone. Accepted Properties work may still be finishing.
+    // Final shutdown deliberately drains it before the std.Io provider dies.
+    if (server.desktop_properties_reaper) |reaper| {
+        reaper.deinit();
+        std.heap.c_allocator.destroy(reaper);
+        server.desktop_properties_reaper = null;
+    }
     log.info("compositor session teardown complete", .{});
 }
