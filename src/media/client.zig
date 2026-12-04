@@ -2,7 +2,7 @@
 //! Wayland event loop; this client owns its D-Bus connection and registry.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
-const dbus = @import("../dbus/mod.zig");
+const dbus = @import("dbus");
 const wire = dbus.wire;
 const protocol = @import("protocol.zig");
 const registry_mod = @import("registry.zig");
