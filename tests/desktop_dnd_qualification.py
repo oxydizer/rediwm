@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import unquote, urlsplit
 
 from desktop_dnd_integrity import JobEvidence, JobObserver, manifest, verify_transfer
 from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
@@ -108,10 +109,53 @@ def save_json(path, data):
     path.write_text(json.dumps(data, indent=2) + "\n")
 
 
+def build_target(root):
+    protocols = Path(subprocess.check_output(
+        ["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip())
+    sources = []
+    for name, relative in (
+        ("xdg-shell", "stable/xdg-shell/xdg-shell.xml"),
+        ("viewporter", "stable/viewporter/viewporter.xml"),
+        ("single-pixel-buffer", "staging/single-pixel-buffer/single-pixel-buffer-v1.xml"),
+    ):
+        for mode, suffix in (("client-header", "client-protocol.h"), ("private-code", "protocol.c")):
+            subprocess.run(["wayland-scanner", mode, str(protocols / relative),
+                            str(root / f"{name}-{suffix}")], check=True)
+        sources.append(str(root / f"{name}-protocol.c"))
+    binary = root / "target-client"
+    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{root}",
+                    str(ROOT / "tests/desktop_dnd_target_client.c"), *sources,
+                    "-lwayland-client", "-o", str(binary)], check=True)
+    return binary
+
+
+def check_external(log, mode, source, process):
+    lines = log.read_text(errors="replace").splitlines()
+    if lines.count("enter") != 1 or "mime text/uri-list" not in lines:
+        raise AssertionError("external target did not receive exactly one URI drag")
+    drops = [line for line in lines if line.startswith("drop ")]
+    if mode == "copy-only":
+        if drops != ["drop 1"] or lines.count("finish") != 1 or "accept-copy" not in lines:
+            raise AssertionError("copy-only target did not complete exactly one copy")
+        uris = [urlsplit(line) for line in lines if line.startswith("file:")]
+        if len(uris) != 1 or uris[0].netloc not in ("", "localhost") or unquote(uris[0].path) != str(source):
+            raise AssertionError("external target received unexpected URI payload")
+    elif drops or "finish" in lines:
+        raise AssertionError("rejected or disconnected target completed a drop")
+    elif mode == "reject" and ("reject" not in lines or "leave" not in lines):
+        raise AssertionError("explicit rejection/leave not established")
+    elif mode == "disconnect" and ("disconnect" not in lines or process.poll() != 0):
+        raise AssertionError("target disconnect not established")
+    if mode != "disconnect" and process.poll() is not None:
+        raise AssertionError("external target exited unexpectedly")
+
+
 def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None,
-        gesture="normal", outside=None):
+        gesture="normal", outside=None, external=None):
     grouped = fixture.startswith("multi")
-    negative = gesture in ("escape", "leave-release")
+    negative = gesture in ("escape", "leave-release") or external is not None
+    if external and (not case.startswith("desktop-") or fixture != "file" or gesture != "normal"):
+        raise ValueError("external target requires a single Desktop file and normal gesture")
     if gesture != "normal" and not case.startswith("desktop-"):
         raise ValueError("extended gestures currently qualify Desktop to Files only")
     if gesture == "ctrl-press" and not case.endswith("-copy"):
@@ -131,7 +175,7 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
     print(f"Evidence directory: {root}", flush=True)
     bin_dir = Path(bin_dir or ROOT / "zig-out/bin").resolve()
     run_data = {"argv": sys.orig_argv, "case": case, "fixture": fixture,
-                "gesture": gesture, "outside": outside,
+                "gesture": gesture, "outside": outside, "external": external,
                 "runner_checkout": checkout_revision(ROOT),
                 "runner_checkout_dirty": checkout_dirty(ROOT),
                 "binary_checkout": checkout_revision(bin_dir) if bin_dir.is_dir() else None,
@@ -198,12 +242,15 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
     original_snapshot = snapshot()
     save_json(root / "before.json", original_snapshot)
     move = case.endswith("-move")
-    compositor = files = None
+    compositor = files = external_process = None
     try:
         run_data["executables"] = {
             name: executable_identity(bin_dir / name)
             for name in ("rediwm", "rediwm-files")
         }
+        if external:
+            external_binary = build_target(root)
+            run_data["external_executable"] = executable_identity(external_binary)
         compositor, comp_log = spawn_compositor(
             dirs["runtime"], config_content="[compositor]\nxwayland = false\n[desktop]\nenabled = true\n",
             env_extra=env, binary=bin_dir / "rediwm",
@@ -233,6 +280,18 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                 ipc.wait_for("window_geometry_settled", window_id=wid)
                 ipc.wait_for_frame()
                 wait_until(lambda: list(dirs["runtime"].glob("files-io-*.sock")), "Files endpoint missing")
+                target_wid = wid
+                if external:
+                    with (root / "external.log").open("w") as external_log:
+                        external_process = subprocess.Popen([str(external_binary), external],
+                                                            env=env, stdout=external_log, stderr=external_log)
+                    external_window = wait_until(lambda: next((w for w in ipc.get_windows()
+                        if w.get("app_id") == "rediwm.dnd-target-fixture"), None),
+                        "external target window missing")
+                    target_wid = external_window["id"]
+                    ipc.action("move_window_to", {"id": target_wid, "x": 400, "y": 180})
+                    ipc.wait_for("window_geometry_settled", window_id=target_wid)
+                    ipc.wait_for_frame()
                 run_data["stage"] = "calibration"
                 shot = root / "before.png"
                 ipc.screenshot(path=str(shot))
@@ -252,7 +311,7 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                 outbound = case.startswith("desktop-")
                 desktop_hit, files_hit = (source_hit, target_hit) if outbound else (target_hit, source_hit)
                 if (desktop_hit.get("target_type") != "desktop" or
-                        files_hit.get("target_type") != "window" or files_hit.get("window_id") != wid):
+                        files_hit.get("target_type") != "window" or files_hit.get("window_id") != target_wid):
                     raise RuntimeError("calibration does not hit Desktop and Files as required")
                 if outside is not None and ipc.hit_test(*outside).get("target_type") != "desktop":
                     raise RuntimeError("outside point must hit Desktop, not Files")
@@ -302,6 +361,11 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                             time.sleep(.25)
                             ipc.wait_for_frame()
                             ipc.screenshot(path=str(root / "drag-target.png"))
+                        if external:
+                            marker = {"reject": "reject", "copy-only": "accept-copy",
+                                      "disconnect": "disconnect"}[external]
+                            wait_until(lambda: marker in (root / "external.log").read_text(errors="replace").splitlines(),
+                                       "external target did not negotiate")
                         if gesture in ("ctrl-press", "ctrl-release"):
                             ipc.key(CTRL, gesture == "ctrl-press")
                             # No pointer motion after the modifier transition.
@@ -357,13 +421,16 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                     if negative:
                         if snapshot() != original_snapshot:
                             raise AssertionError("cancelled or withdrawn drop changed filesystem")
-                        trace = (root / "files.log").read_text(errors="replace")
-                        if not re.search(r"wl_data_device[#@]\d+\.enter\(", trace):
-                            raise AssertionError("no Files drag enter; gesture inconclusive")
-                        if not re.search(r"wl_data_device[#@]\d+\.leave\(", trace):
-                            raise AssertionError("no Files drag leave; gesture inconclusive")
-                        if parse_drop_actions(trace.splitlines(), outbound=True):
-                            raise AssertionError("unexpected Files drop")
+                        if external:
+                            check_external(root / "external.log", external, source, external_process)
+                        else:
+                            trace = (root / "files.log").read_text(errors="replace")
+                            if not re.search(r"wl_data_device[#@]\d+\.enter\(", trace):
+                                raise AssertionError("no Files drag enter; gesture inconclusive")
+                            if not re.search(r"wl_data_device[#@]\d+\.leave\(", trace):
+                                raise AssertionError("no Files drag leave; gesture inconclusive")
+                            if parse_drop_actions(trace.splitlines(), outbound=True):
+                                raise AssertionError("unexpected Files drop")
                     else:
                         for original, src, dst in fixtures:
                             verify_transfer(original, src, dst, move=move)
@@ -399,7 +466,7 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
             run_data.setdefault("evidence_errors", []).append(
                 f"run metadata: {evidence_error}")
             print(f"Unable to save run metadata: {evidence_error}", flush=True)
-        for name, process in (("Files", files), ("compositor", compositor)):
+        for name, process in (("external target", external_process), ("Files", files), ("compositor", compositor)):
             if process is not None:
                 try:
                     stop_process(process)
@@ -428,6 +495,7 @@ if __name__ == "__main__":
     parser.add_argument("--bin-dir", type=Path, help="directory containing both compositor and Files binaries")
     parser.add_argument("--gesture", choices=("normal", "ctrl-press", "ctrl-release", "escape", "leave-release", "reenter"), default="normal")
     parser.add_argument("--outside", nargs=2, type=int, metavar=("X", "Y"))
+    parser.add_argument("--external", choices=("reject", "copy-only", "disconnect"))
     args = parser.parse_args()
     run(args.case, args.fixture, start=args.start, second=args.second, end=args.end, bin_dir=args.bin_dir,
-        gesture=args.gesture, outside=args.outside)
+        gesture=args.gesture, outside=args.outside, external=args.external)
