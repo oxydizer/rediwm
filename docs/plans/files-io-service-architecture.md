@@ -197,7 +197,7 @@ someone else owns, and it delays that owner's cleanup.
 | --- | --- | --- | --- | --- |
 | Executor-owned | `operation_executor`, `discovery_executor` | Archive staging before hand-off, discovery anchors and retained cursors, archive cancellation state | The executor, on the coordinator for bounded cleanup and on a worker otherwise | Nothing, even for jobs that window submitted |
 | Held by an active operation | `operation_worker`, `discovery_worker` | In-flight discovery cursors, operation payloads and their descriptors | Nobody while the unit is in flight. The completion path transfers it back to the executor | Nothing. Cancellation does not free it either (threading §9) |
-| Window-owned | `window(window_id)` (new owner variant) | Clipboard, drag, Open With and opened-member staging after hand-off | The owning window *decides* when, by `dispose_resource`. That moves ownership back to the executor, which destroys it on a worker | Every resource owned by that window is moved to its executor for disposal |
+| Window-owned | `window(window_id)` (new owner variant) | Clipboard, drag, Open With and opened-member staging after hand-off | The owning window *decides* when, by `dispose_resource`. That marks disposal pending; once holds are gone, ownership returns to the coordinator and a worker destroys it | Every resource owned by that window is moved to its executor for disposal |
 | Borrowed | Owner unchanged, plus a borrow `{resource, window_id}` | A window reading a finished extraction it has not taken | The owner, after the last borrow is dropped and the job is terminal | Its borrows are dropped. The owner then cleans up as usual |
 
 Rules the ledger enforces:
