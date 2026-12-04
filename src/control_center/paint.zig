@@ -130,11 +130,7 @@ pub fn paintNavHighlights(owner: ?*anyopaque, list: *const Widget, renderer: *ui
         .border_width = 1,
         .border_color = colors.start_menu_selected_border,
     });
-    const marker_h = @max(10, box.h - 18);
-    renderer.fillRect(box.x + 3, box.y + (box.h - marker_h) / 2, 3, marker_h, .{
-        .color = colors.start_menu_selected_marker,
-        .radius = 1.5,
-    });
+    ui.widgets.row.paintMarker(renderer, box, colors.start_menu_selected_marker);
 }
 
 pub fn navRowBox(list: *const Widget, pos: f32) ui.paint.ClipRect {

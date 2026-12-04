@@ -4,6 +4,8 @@
 // offscreen layer composited by Cairo, so its clip and transform still apply.
 // Contexts cross as `*anyopaque`, keeping cairo types out of the interface.
 const std = @import("std");
+const row_widget = @import("widgets/row.zig");
+const tooltip = @import("widgets/tooltip.zig");
 const c = @import("c_gfx");
 const paint = @import("paint.zig");
 const theme = @import("theme.zig");
@@ -61,26 +63,13 @@ pub fn setSource(cr_any: *anyopaque, color: [4]f32) void {
     c.cairo_set_source_rgba(@ptrCast(cr_any), color[0], color[1], color[2], color[3]);
 }
 
-/// File and process rows share the same rounded hover/selection card.
 /// Keep double-precision geometry for Cairo's fractional raster positions.
 pub const ItemBox = struct { x: f64, y: f64, w: f64, h: f64 };
 
-pub fn drawItemHighlight(cr_any: *anyopaque, box: ItemBox, selected: bool, fill_alpha: f32, border_alpha: f32) void {
-    if (box.w <= 0 or box.h <= 0 or (fill_alpha <= 0 and border_alpha <= 0)) return;
-    const cr: *c.cairo_t = @ptrCast(cr_any);
-    @import("widgets/highlight.zig").path(cr, box.x, box.y, box.w, box.h, 6);
-    if (fill_alpha > 0) {
-        var fill = if (selected) theme.global.app_item_selected else theme.global.app_item_hover;
-        fill[3] *= fill_alpha;
-        setSource(cr, fill);
-        c.cairo_fill_preserve(cr);
-    }
-    var border = if (selected) theme.shellPalette().accent else theme.global.app_item_border;
-    border[3] *= border_alpha;
-    setSource(cr, border);
-    c.cairo_set_line_width(cr, 1);
-    c.cairo_stroke(cr);
-}
+/// Row looks live with the other row painting (`widgets/row.zig`).
+pub const drawItemHighlight = row_widget.drawItem;
+pub const drawSidebarHover = row_widget.drawSidebarHover;
+pub const drawSidebarSelected = row_widget.drawSidebarSelected;
 
 /// Paints the shared proximity glow inside a Cairo-rendered interactive
 /// surface. Pointer coordinates are in the caller's user space. `clip`, when
@@ -154,62 +143,6 @@ pub fn drawProximityGlowWithPalette(
         sample.y,
     );
     layer.finish();
-}
-
-/// Sidebar hover: the theme's highlight outline filled at `alpha`.
-pub fn drawSidebarHover(cr_any: *anyopaque, box: Rect, alpha: f32) void {
-    if (box.w <= 0 or box.h <= 0 or alpha <= 0) return;
-    const cr: *c.cairo_t = @ptrCast(cr_any);
-    sidebarRowPath(cr, box);
-    var fill = theme.global.sidebarHover();
-    fill[3] *= alpha;
-    setSource(cr, fill);
-    c.cairo_fill(cr);
-}
-
-/// The selected sidebar row: its fill and an accent bar, or with
-/// `app_sidebar_selected_marker` an illuminated leading edge. Everything stays
-/// inside the row, so the row's own damage covers it.
-pub fn drawSidebarSelected(cr_any: *anyopaque, box: Rect) void {
-    if (box.w <= 0 or box.h <= 0) return;
-    const cr: *c.cairo_t = @ptrCast(cr_any);
-    c.cairo_save(cr);
-    defer c.cairo_restore(cr);
-    const x: f64 = box.x;
-    const y: f64 = box.y;
-    const w: f64 = box.w;
-    const h: f64 = box.h;
-    sidebarRowPath(cr, box);
-    setSource(cr, theme.global.sidebarSelected());
-    c.cairo_fill_preserve(cr);
-    c.cairo_clip(cr);
-    const accent = theme.shellPalette().accent;
-    const marker = theme.global.app_sidebar_selected_marker orelse {
-        c.cairo_new_path(cr);
-        const bar_h = @min(24, h);
-        roundedPath(cr, x, y + (h - bar_h) / 2, 3, bar_h, 1.5);
-        setSource(cr, accent);
-        c.cairo_fill(cr);
-        return;
-    };
-    const glow = c.cairo_pattern_create_linear(x, 0, x + @min(w, 28), 0) orelse return;
-    defer c.cairo_pattern_destroy(glow);
-    c.cairo_pattern_add_color_stop_rgba(glow, 0, accent[0], accent[1], accent[2], accent[3] * 0.85);
-    c.cairo_pattern_add_color_stop_rgba(glow, 0.25, accent[0], accent[1], accent[2], accent[3] * 0.40);
-    c.cairo_pattern_add_color_stop_rgba(glow, 1, accent[0], accent[1], accent[2], 0);
-    c.cairo_set_source(cr, glow);
-    c.cairo_paint(cr);
-    c.cairo_set_source_rgba(cr, marker[0], marker[1], marker[2], marker[3]);
-    c.cairo_set_line_width(cr, 3);
-    c.cairo_set_line_cap(cr, c.CAIRO_LINE_CAP_ROUND);
-    c.cairo_move_to(cr, x + 2.5, y + 5);
-    c.cairo_line_to(cr, x + 2.5, y + h - 5);
-    c.cairo_stroke(cr);
-}
-
-fn sidebarRowPath(cr: *c.cairo_t, box: Rect) void {
-    const radius = @min(theme.global.app_sidebar_item_radius, @min(box.w, box.h) / 2);
-    @import("widgets/highlight.zig").path(cr, box.x, box.y, box.w, box.h, radius);
 }
 
 /// Adds a rectangle with circular corners to the path, as its own sub-path.
@@ -308,6 +241,25 @@ pub fn drawScrollbarAt(cr_any: *anyopaque, look: scrollbar.Look, pointer: ?Point
 /// `cairo_show_text`, in the context's current (solid) source colour.
 pub fn drawText(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, size: f64, bold: bool) void {
     drawTextFont(cr_any, str, x, y, size, fontOf(bold));
+}
+
+/// `drawText` cut to `width`, ending in "…" when it does not all fit.
+pub fn drawEllipsis(cr_any: *anyopaque, str: []const u8, x: f64, y: f64, width: f64, size: f64, bold: bool) void {
+    if (width <= 0) return;
+    const cr: *c.cairo_t = @ptrCast(cr_any);
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    c.cairo_rectangle(cr, x, y - size * 1.5, width, size * 2);
+    c.cairo_clip(cr);
+    if (measureText(cr, str, size, bold) <= width) return drawText(cr, str, x, y, size, bold);
+    const dots = measureText(cr, "…", size, bold);
+    var end = str.len;
+    while (end > 0 and measureText(cr, str[0..end], size, bold) + dots > width) {
+        end -= 1;
+        while (end > 0 and str[end] & 0xc0 == 0x80) end -= 1;
+    }
+    drawText(cr, str[0..end], x, y, size, bold);
+    drawText(cr, "…", x + measureText(cr, str[0..end], size, bold), y, size, bold);
 }
 
 /// Explicit face for terminal cells; uses the same shaping/fallback and
@@ -441,6 +393,13 @@ pub fn clipTouches(cr_any: *anyopaque, box: Rect) bool {
     var y1: f64 = 0;
     c.cairo_clip_extents(@ptrCast(cr_any), &x0, &y0, &x1, &y1);
     return box.w > 0 and box.h > 0 and box.x < x1 and box.x + box.w > x0 and box.y < y1 and box.y + box.h > y0;
+}
+
+/// The shared tooltip card (`widgets/tooltip.zig`) over `box`, in user space.
+pub fn drawTooltip(cr: *anyopaque, box: Rect, lines: []const []const u8, style: tooltip.Look) void {
+    var layer = Layer.begin(cr, box) orelse return;
+    tooltip.paint(&layer.renderer, layer.local(), lines, style, textSize());
+    layer.finish();
 }
 
 /// An offscreen buffer over `box` (user space), snapped to device pixels.

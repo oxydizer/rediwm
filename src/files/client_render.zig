@@ -86,11 +86,10 @@ fn filenameTooltipSignature(
     signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&self.scale));
     signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&titlebar_height));
     signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&index));
-    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.app_toolbar));
-    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.app_divider));
+    const style = @import("app_items.zig").filenameTipLook();
+    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&style));
     const text_size = shell_ui.textSize();
-    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&text_size));
-    return std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.window_fg));
+    return std.hash.Wyhash.hash(signature, std.mem.asBytes(&text_size));
 }
 
 fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
@@ -179,11 +178,9 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
         if (self.compositor.?.createRegion()) |region| {
             defer region.destroy();
             // Region coordinates are surface-local logical pixels.
-            region.add(4, 0, logical_w - 8, 2);
-            region.add(2, 2, logical_w - 4, 2);
-            region.add(0, 4, logical_w, logical_h - 8);
-            region.add(2, logical_h - 2, logical_w - 4, 2);
-            region.add(4, logical_h - 4, logical_w - 8, 2);
+            for (@import("ui").widgets.tooltip.blurRects(logical_w, logical_h)) |part| {
+                region.add(part.x, part.y, part.w, part.h);
+            }
             effect.setBlurRegion(region);
         } else |_| {
             // Blur is an enhancement: region allocation failure must not

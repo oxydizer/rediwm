@@ -15,6 +15,8 @@ const tooltip_delay_ms = Self.tooltip_delay_ms;
 const hidden = Self.hidden;
 const hashValue = Self.hashValue;
 
+const tooltip_height: i32 = @intFromFloat(ui.widgets.tooltip.height(1));
+
 /// The pointer is on a new icon (or off every one): its tooltip waits out the
 /// delay again.
 pub fn restartTip(self: *Self) void {
@@ -73,20 +75,16 @@ pub fn paintTooltip(self: *Self) !void {
         return;
     }
     const max_width = if (self.position.vertical()) area.width - self.box.width - 18 else self.box.width;
-    const width: i32 = @intFromFloat(@min(@as(f32, @floatFromInt(max_width)), @max(80, (ui.text.measureWidthF(value, .manrope, pal.font_size, 1) catch 100) + 24)));
-    const image = try PanelBuffer.create(width, 30, self.scale);
+    const width: i32 = @intFromFloat(@min(@as(f32, @floatFromInt(max_width)), @max(80, ui.widgets.tooltip.width(ui.text.measureWidthF(value, .manrope, pal.font_size, 1) catch 100))));
+    const image = try PanelBuffer.create(width, tooltip_height, self.scale);
     defer image.base.drop();
     var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
     renderer.palette = pal;
-    var fill = pal.window_bg;
-    fill[3] = 0.72;
-    var border = pal.accent;
-    border[3] = 0.65;
-    renderer.fillRect(0, 0, @floatFromInt(width), 30, .{ .color = fill, .radius = 8, .border_width = 1, .border_color = border });
-    renderer.drawText(10, 0, @floatFromInt(width - 20), 30, .{ .content = value, .font_size = pal.font_size, .color = pal.window_fg });
+    const style = ui.widgets.tooltip.look(pal.window_bg, pal.window_fg, pal.accent, true);
+    ui.widgets.tooltip.paint(&renderer, .{ .x = 0, .y = 0, .w = @floatFromInt(width), .h = tooltip_height }, &.{value}, style, pal.font_size);
     self.tooltip.?.setBuffer(&image.base);
-    self.tooltip.?.setDestSize(width, 30);
-    glass.Effect.configure(self.tooltip_glass_effect, 8, 1);
+    self.tooltip.?.setDestSize(width, tooltip_height);
+    glass.Effect.configure(self.tooltip_glass_effect, ui.widgets.tooltip.radius, 1);
     self.placeTooltip(hovered, width, area);
     self.tooltip.?.node.setEnabled(true);
     self.tip_drawn = key;
@@ -94,15 +92,15 @@ pub fn paintTooltip(self: *Self) !void {
 
 pub fn placeTooltip(self: *Self, hovered: *ui.layout.Widget, width: i32, area: wlr.Box) void {
     var x = self.box.x + @as(i32, @intFromFloat(hovered.computed_x + hovered.computed_width / 2)) - @divTrunc(width, 2);
-    var y = self.box.y + @as(i32, @intFromFloat(hovered.computed_y + hovered.computed_height / 2)) - 15;
+    var y = self.box.y + @as(i32, @intFromFloat(hovered.computed_y + hovered.computed_height / 2)) - tooltip_height / 2;
     switch (self.position) {
         .top => y = self.box.y + self.box.height + 8,
-        .bottom => y = self.box.y - 38,
+        .bottom => y = self.box.y - tooltip_height - 8,
         .left => x = self.box.x + self.box.width + 8,
         .right => x = self.box.x - width - 8,
     }
     x = std.math.clamp(x, area.x, @max(area.x, area.x + area.width - width));
-    y = std.math.clamp(y, area.y, @max(area.y, area.y + area.height - 30));
+    y = std.math.clamp(y, area.y, @max(area.y, area.y + area.height - tooltip_height));
     self.tooltip.?.node.setPosition(x - self.box.x, y - self.box.y);
 }
 

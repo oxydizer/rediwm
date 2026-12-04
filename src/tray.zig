@@ -4,14 +4,15 @@
 const std = @import("std");
 const wlr = @import("wlroots");
 const sn = @import("node.zig");
-const col = @import("color.zig");
 const dbus = @import("dbus");
 const wire = dbus.wire;
 const Server = @import("Server.zig");
 const Taskbar = @import("Taskbar.zig");
 const Buffer = @import("panel_buffer.zig").PanelBuffer;
 const text = @import("ui").text;
-const theme = @import("ui").theme;
+const context_menu = @import("ui").context_menu;
+const cairo = @import("ui").cairo;
+const c = @import("c_gfx");
 const gpa = @import("main.zig").gpa;
 const watcher = "org.kde.StatusNotifierWatcher";
 const path = "/StatusNotifierWatcher";
@@ -21,6 +22,8 @@ const menu_iface = "com.canonical.dbusmenu";
 const bus = "org.freedesktop.DBus";
 const bus_path = "/org/freedesktop/DBus";
 const max_items = 64;
+const max_menu_width = 360;
+const shadow_margin = 8;
 
 pub const Item = struct {
     id: u64,
@@ -60,7 +63,8 @@ const Row = struct {
     id: i32,
     label: []const u8,
     enabled: bool = true,
-    separator: bool = false,
+    /// A separator sits above this row.
+    separator_before: bool = false,
     submenu: bool = false,
     toggle: bool = false,
     checked: bool = false,
@@ -322,26 +326,51 @@ pub const Tray = struct {
         self.menu_fetching = true;
     }
 
-    fn pageSize(self: *Tray) usize {
-        return @intCast(@max(1, @divTrunc(self.menu_bounds.height - 16, 30)));
+    /// One past the last row of the page that starts at `first`.
+    fn pageEnd(self: *const Tray, first: usize) usize {
+        var stack: context_menu.Stack = .{};
+        var end = first;
+        while (end < self.rows.items.len) : (end += 1) {
+            _ = stack.push(end > first and self.rows.items[end].separator_before);
+            if (end > first and stack.height() > self.menu_bounds.height) break;
+        }
+        return end;
     }
 
-    pub fn menuContains(self: *Tray, x: f64, y: f64) bool {
+    /// The first row of the page that ends with the last one.
+    fn lastPage(self: *const Tray) usize {
+        var first = self.rows.items.len;
+        while (first > 0 and self.pageEnd(first - 1) == self.rows.items.len) first -= 1;
+        return first;
+    }
+
+    fn rowAt(self: *const Tray, x: f64, y: f64) ?usize {
+        if (!self.menuContains(x, y)) return null;
+        const local_x = x - @as(f64, @floatFromInt(self.menu_box.x));
+        const local_y = y - @as(f64, @floatFromInt(self.menu_box.y));
+        if (local_x < context_menu.padding or local_x >= @as(f64, @floatFromInt(self.menu_box.width - context_menu.padding))) return null;
+        var stack: context_menu.Stack = .{};
+        for (self.row_offset..self.pageEnd(self.row_offset)) |index| {
+            const top: f64 = @floatFromInt(stack.push(index > self.row_offset and self.rows.items[index].separator_before));
+            if (local_y >= top and local_y < top + context_menu.row_height) return index;
+        }
+        return null;
+    }
+
+    pub fn menuContains(self: *const Tray, x: f64, y: f64) bool {
         const box = self.menu_box;
         return self.menu_node != null and x >= @as(f64, @floatFromInt(box.x)) and y >= @as(f64, @floatFromInt(box.y)) and x < @as(f64, @floatFromInt(box.x + box.width)) and y < @as(f64, @floatFromInt(box.y + box.height));
     }
 
     pub fn menuMotion(self: *Tray, x: f64, y: f64) void {
-        const selected: ?usize = if (self.menuContains(x, y)) @as(usize, @intFromFloat(@max(0, y - @as(f64, @floatFromInt(self.menu_box.y)) - 8))) / 30 + self.row_offset else null;
-        const valid = if (selected != null and selected.? < self.rows.items.len) selected else null;
-        if (self.selected == valid) return;
-        self.selected = valid;
+        const selected = self.rowAt(x, y);
+        if (self.selected == selected) return;
+        self.selected = selected;
         self.paintMenu();
     }
 
     pub fn menuScroll(self: *Tray, delta: f64) void {
-        const max_offset = self.rows.items.len -| self.pageSize();
-        self.row_offset = if (delta > 0) @min(max_offset, self.row_offset + 1) else self.row_offset -| 1;
+        self.row_offset = if (delta > 0) @min(self.lastPage(), self.row_offset + 1) else self.row_offset -| 1;
         self.selected = null;
         self.paintMenu();
     }
@@ -367,11 +396,11 @@ pub const Tray = struct {
                 var idx = self.selected orelse (if (sym == 0xff54) count - 1 else 0);
                 for (0..count) |_| {
                     idx = if (sym == 0xff54) (idx + 1) % count else (idx + count - 1) % count;
-                    if (self.rows.items[idx].enabled and !self.rows.items[idx].separator) break;
+                    if (self.rows.items[idx].enabled) break;
                 }
                 self.selected = idx;
                 if (idx < self.row_offset) self.row_offset = idx;
-                if (idx >= self.row_offset + self.pageSize()) self.row_offset = idx + 1 - self.pageSize();
+                while (idx >= self.pageEnd(self.row_offset)) self.row_offset += 1;
                 self.paintMenu();
             },
             else => {},
@@ -390,7 +419,7 @@ pub const Tray = struct {
         const idx = self.selected orelse return;
         if (idx >= self.rows.items.len) return;
         const row = self.rows.items[idx];
-        if (!row.enabled or row.separator) return;
+        if (!row.enabled) return;
         if (row.id == -1) {
             self.back();
             return;
@@ -413,44 +442,58 @@ pub const Tray = struct {
         self.closeMenu();
     }
 
+    /// Wide enough for the longest label, within reason.
+    fn menuWidth(self: *const Tray) i32 {
+        var width: i32 = context_menu.width;
+        for (self.rows.items) |row| {
+            const label = text.measureWidthF(row.label, .manrope, cairo.textSize(), self.menu_scale) catch continue;
+            width = @max(width, @as(i32, @intFromFloat(@ceil(@min(label, max_menu_width)))) + context_menu.labelInset(row.submenu));
+        }
+        return @min(width, max_menu_width, self.menu_bounds.width);
+    }
+
     fn paintMenu(self: *Tray) void {
         if (self.rows.items.len == 0 or self.menu_item == 0 or self.closing) return;
-        self.row_offset = @min(self.row_offset, self.rows.items.len -| self.pageSize());
-        const count = @min(self.rows.items.len - self.row_offset, self.pageSize());
-        const width = @min(280, self.menu_bounds.width);
-        const height: i32 = @intCast(count * 30 + 16);
-        if (width <= 0) return;
+        const last_page = self.lastPage();
+        self.row_offset = @min(self.row_offset, last_page);
+        const first = self.row_offset;
+        const visible = self.rows.items[first..self.pageEnd(first)];
+        const width = self.menuWidth();
+        // A menu that scrolls keeps the full height, so it does not jump about
+        // as separators move through it.
+        var stack: context_menu.Stack = .{};
+        for (visible, 0..) |row, i| _ = stack.push(i > 0 and row.separator_before);
+        const height = if (last_page > 0) self.menu_bounds.height else stack.height();
+        if (width <= 0 or height <= 0) return;
         self.menu_box.width = width;
         self.menu_box.height = height;
         self.menu_box.x = std.math.clamp(self.menu_box.x, self.menu_bounds.x, self.menu_bounds.x + self.menu_bounds.width - width);
         self.menu_box.y = if (self.server.config.compositor.taskbar_position == .top) self.menu_bounds.y else self.menu_bounds.y + self.menu_bounds.height - height;
-        const buf = Buffer.create(width, height, self.menu_scale) catch return;
+        // The buffer is larger than the menu by the room its shadow needs.
+        const buf = Buffer.create(width + 2 * shadow_margin, height + 2 * shadow_margin, self.menu_scale) catch return;
         defer buf.base.drop();
-        const colors = theme.global;
-        const fill = argb(colors.window_bg);
-        const h = colors.surface_hover;
-        const background = colors.window_bg;
-        const hover = argb(.{ h[0] * h[3] + background[0] * (1 - h[3]), h[1] * h[3] + background[1] * (1 - h[3]), h[2] * h[3] + background[2] * (1 - h[3]), 1 });
-        const radius = @min(7.0, @as(f32, @floatFromInt(width)) / 2);
-        for (buf.pixels, 0..) |*pixel, i| {
-            const x = (@as(f32, @floatFromInt(i % @as(usize, @intCast(buf.width)))) + 0.5) / self.menu_scale;
-            const y = (@as(f32, @floatFromInt(i / @as(usize, @intCast(buf.width)))) + 0.5) / self.menu_scale;
-            const distance = @import("chrome.zig").sdRoundedBox(x, y, 0, 0, @floatFromInt(width), @floatFromInt(height), radius);
-            const coverage = std.math.clamp(0.5 - distance * self.menu_scale, 0, 1);
-            pixel.* = scalePixel(fill, coverage);
+        const surface = c.cairo_image_surface_create_for_data(@ptrCast(buf.pixels.ptr), c.CAIRO_FORMAT_ARGB32, buf.width, buf.height, buf.width * 4) orelse return;
+        defer c.cairo_surface_destroy(surface);
+        const cr = c.cairo_create(surface) orelse return;
+        defer c.cairo_destroy(cr);
+        c.cairo_scale(cr, self.menu_scale, self.menu_scale);
+        const left: f64 = shadow_margin + context_menu.padding;
+        context_menu.frame(cr, .{ .x = shadow_margin, .y = shadow_margin, .w = @floatFromInt(width), .h = @floatFromInt(height) }, true);
+        stack = .{};
+        for (visible, first..) |row, index| {
+            // A separator at the top of a page would divide nothing.
+            const separator = index > first and row.separator_before;
+            const top = stack.push(separator);
+            context_menu.row(cr, .{ .x = left, .y = @floatFromInt(shadow_margin + top), .w = @floatFromInt(width - 2 * context_menu.padding), .h = context_menu.row_height }, .{
+                .label = row.label,
+                .icon = if (row.checked) .checkmark else if (row.id == -1) .chevron_left else null,
+                .submenu = row.submenu,
+                .selected = self.selected == index,
+                .separator = separator,
+                .disabled = !row.enabled,
+            }, true);
         }
-        for (self.rows.items[self.row_offset..][0..count], 0..) |row, i| {
-            const y: i32 = @intCast(8 + i * 30);
-            if (self.selected == i + self.row_offset and row.enabled and !row.separator) {
-                const top: usize = @intFromFloat(@as(f32, @floatFromInt(y)) * self.menu_scale);
-                const bottom: usize = @intFromFloat(@as(f32, @floatFromInt(y + 30)) * self.menu_scale);
-                @memset(buf.pixels[top * @as(usize, @intCast(buf.width)) .. @min(buf.pixels.len, bottom * @as(usize, @intCast(buf.width)))], hover);
-            }
-            const foreground = colors.window_fg;
-            const color: text.Color = .{ .r = foreground[0], .g = foreground[1], .b = foreground[2], .a = if (row.enabled) foreground[3] else foreground[3] * 0.4 };
-            text.draw(buf.pixels, buf.width, buf.height, .{ .x = 30, .y = y, .w = width - 58, .h = 30 }, if (row.separator) "──────────────────" else row.label, color, self.menu_scale, .manrope, 13) catch {};
-            if (row.checked or row.submenu or row.id == -1) text.draw(buf.pixels, buf.width, buf.height, .{ .x = if (row.submenu) width - 24 else 9, .y = y, .w = 20, .h = 30 }, if (row.submenu) "›" else if (row.id == -1) "‹" else "✓", color, self.menu_scale, .manrope, 14) catch {};
-        }
+        c.cairo_surface_flush(surface);
         const node = self.menu_node orelse blk: {
             const node = self.server.overlay_tree.createSceneBuffer(null) catch return;
             node.setFilterMode(.bilinear);
@@ -458,16 +501,12 @@ pub const Tray = struct {
             break :blk node;
         };
         node.setBuffer(&buf.base);
-        node.setDestSize(width, height);
-        node.node.setPosition(self.menu_box.x, self.menu_box.y);
+        node.setDestSize(width + 2 * shadow_margin, height + 2 * shadow_margin);
+        node.node.setPosition(self.menu_box.x - shadow_margin, self.menu_box.y - shadow_margin);
         node.node.raiseToTop();
         self.server.scheduleFrames();
     }
 };
-
-fn argb(color: [4]f32) u32 {
-    return col.Straight.fromRgba(color).argb();
-}
 
 fn asTray(owner: ?*anyopaque) *Tray {
     return @ptrCast(@alignCast(owner.?));
@@ -746,6 +785,7 @@ fn parseMenu(self: *Tray, reader: *wire.Reader) !void {
     var children = try reader.array(1);
     self.clearRows();
     if (self.parents.items.len > 0) try self.rows.append(gpa, .{ .id = -1, .label = try gpa.dupe(u8, "Back") });
+    var separated = false;
     while (children.offset < children.bytes.len and self.rows.items.len < 256) {
         const sig = try children.variant();
         if (!std.mem.eql(u8, sig, "(ia{sv}av)")) return error.BadLayout;
@@ -753,15 +793,22 @@ fn parseMenu(self: *Tray, reader: *wire.Reader) !void {
         var row: Row = .{ .id = try children.int(i32), .label = "" };
         var label: []const u8 = "";
         var visible = true;
+        var separator = false;
         var properties_ = try children.array(8);
         while (properties_.offset < properties_.bytes.len) {
             try properties_.alignTo(8);
             const name = try properties_.string();
             const signature = try properties_.variant();
-            if (std.mem.eql(u8, name, "label") and std.mem.eql(u8, signature, "s")) label = try properties_.string() else if (std.mem.eql(u8, name, "enabled") and std.mem.eql(u8, signature, "b")) row.enabled = try properties_.boolean() else if (std.mem.eql(u8, name, "visible") and std.mem.eql(u8, signature, "b")) visible = try properties_.boolean() else if (std.mem.eql(u8, name, "type") and std.mem.eql(u8, signature, "s")) row.separator = std.mem.eql(u8, try properties_.string(), "separator") else if (std.mem.eql(u8, name, "children-display") and std.mem.eql(u8, signature, "s")) row.submenu = std.mem.eql(u8, try properties_.string(), "submenu") else if (std.mem.eql(u8, name, "toggle-type") and std.mem.eql(u8, signature, "s")) row.toggle = (try properties_.string()).len > 0 else if (std.mem.eql(u8, name, "toggle-state") and std.mem.eql(u8, signature, "i")) row.checked = (try properties_.int(i32)) == 1 else try properties_.skip(signature);
+            if (std.mem.eql(u8, name, "label") and std.mem.eql(u8, signature, "s")) label = try properties_.string() else if (std.mem.eql(u8, name, "enabled") and std.mem.eql(u8, signature, "b")) row.enabled = try properties_.boolean() else if (std.mem.eql(u8, name, "visible") and std.mem.eql(u8, signature, "b")) visible = try properties_.boolean() else if (std.mem.eql(u8, name, "type") and std.mem.eql(u8, signature, "s")) separator = std.mem.eql(u8, try properties_.string(), "separator") else if (std.mem.eql(u8, name, "children-display") and std.mem.eql(u8, signature, "s")) row.submenu = std.mem.eql(u8, try properties_.string(), "submenu") else if (std.mem.eql(u8, name, "toggle-type") and std.mem.eql(u8, signature, "s")) row.toggle = (try properties_.string()).len > 0 else if (std.mem.eql(u8, name, "toggle-state") and std.mem.eql(u8, signature, "i")) row.checked = (try properties_.int(i32)) == 1 else try properties_.skip(signature);
         }
         try children.skip("av");
         if (!visible) continue;
+        if (separator) {
+            separated = true;
+            continue;
+        }
+        row.separator_before = separated and self.rows.items.len > 0;
+        separated = false;
         row.label = try cleanLabel(label);
         errdefer gpa.free(row.label);
         try self.rows.append(gpa, row);
@@ -830,13 +877,4 @@ test "SNI malformed pixmap dimensions are ignored" {
     defer item.deinit();
     try readPixmap(&item, &r, true);
     try std.testing.expectEqual(@as(usize, 0), item.attention_pixels.len);
-}
-
-fn scalePixel(pixel: u32, coverage: f32) u32 {
-    var result: u32 = 0;
-    inline for (.{ 0, 8, 16, 24 }) |shift| {
-        const channel: f32 = @floatFromInt((pixel >> shift) & 255);
-        result |= @as(u32, @intFromFloat(@round(channel * coverage))) << shift;
-    }
-    return result;
 }

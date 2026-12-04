@@ -135,19 +135,7 @@ pub fn drawHeadEllipsis(cr: *c.cairo_t, text: []const u8, x: f64, y: f64, width:
     drawText(cr, text[start..], x + dots, y, size, bold);
 }
 
-pub fn drawEllipsis(cr: *c.cairo_t, text: []const u8, x: f64, y: f64, width: f64, size: f64, bold: bool) void {
-    if (width <= 0) return;
-    c.cairo_save(cr);
-    defer c.cairo_restore(cr);
-    c.cairo_rectangle(cr, x, y - size * 1.5, width, size * 2);
-    c.cairo_clip(cr);
-    if (measureText(cr, text, size, bold) <= width) return drawText(cr, text, x, y, size, bold);
-    const dots = measureText(cr, "…", size, bold);
-    var end = text.len;
-    while (end > 0 and measureText(cr, text[0..end], size, bold) + dots > width) end = Editor.prev(text, end);
-    drawText(cr, text[0..end], x, y, size, bold);
-    drawText(cr, "…", x + measureText(cr, text[0..end], size, bold), y, size, bold);
-}
+pub const drawEllipsis = shell_ui.drawEllipsis;
 
 // Text goes through the shell's renderer (text.zig, Manrope), not Cairo's
 // toy font API, so Files reads like the rest of the desktop.

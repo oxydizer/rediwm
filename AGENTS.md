@@ -268,8 +268,9 @@ panel painting. The key rules:
   the tree, never a global. Finish state updates before calling back, reset
   the dispatcher on rebuild, defer host destruction until dispatch returns.
 * `ui/widgets/` owns every control's look (fields, buttons, dialogs,
-  checkboxes, toggles, scrollbars, sliders, battery badge): never hand-draw or
-  hand-hit-test one (`src/ui/AGENTS.md`).
+  checkboxes, toggles, scrollbars, sliders, list rows, tooltips, battery
+  badge) and `ui/context_menu.zig` the menus: never hand-draw or hand-hit-test
+  one (`src/ui/AGENTS.md`).
 * **Tabs are one strip everywhere.** Apps publish them with `ui.client_tabs`
   (`handlerFor` maps the strip's actions to plain functions) and the compositor
   draws them in its standard titlebar, the same for every app. When it cannot,

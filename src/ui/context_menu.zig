@@ -8,6 +8,30 @@ pub const width = 216;
 pub const row_height = 32;
 pub const padding = 6;
 pub const separator_space = 7;
+
+/// Walks a menu's rows from the top: where each starts, counting the padding
+/// and the gap above a row that opens a new group.
+pub const Stack = struct {
+    bottom: i32 = padding,
+
+    pub fn push(stack: *Stack, separator: bool) i32 {
+        if (separator) stack.bottom += separator_space;
+        const top = stack.bottom;
+        stack.bottom += row_height;
+        return top;
+    }
+
+    /// The menu's height once every row is pushed.
+    pub fn height(stack: Stack) i32 {
+        return stack.bottom + padding;
+    }
+};
+
+/// How much of a menu `width` wide a row spends on something other than its
+/// label: the menu's padding, the icon column and the right edge.
+pub fn labelInset(submenu: bool) i32 {
+    return 2 * padding + 36 + @as(i32, if (submenu) 28 else 12);
+}
 pub const Rect = struct {
     x: f64,
     y: f64,
@@ -80,7 +104,15 @@ pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
     }
     const metrics = ui.fontMetrics(cr, ui.textSize());
     ui.setSource(cr, foreground);
-    ui.drawText(cr, opts.label, box.x + (if (context) @as(f64, 36) else 24), box.y + (box.h + metrics.ascent - metrics.descent) / 2, ui.textSize(), false);
+    const label_x = box.x + (if (context) @as(f64, 36) else 24);
+    const label_y = box.y + (box.h + metrics.ascent - metrics.descent) / 2;
+    // Where the chevron, the hint or the row's edge starts.
+    var label_end = box.x + box.w - @as(f64, if (opts.submenu) 24 else 4);
+    if (opts.hint) |hint| label_end = box.x + box.w - 12 - ui.measureText(cr, hint, ui.statusSize(), false);
+    // Only a label that would run into it is cut, with an ellipsis.
+    if (ui.measureText(cr, opts.label, ui.textSize(), false) <= label_end - label_x) {
+        ui.drawText(cr, opts.label, label_x, label_y, ui.textSize(), false);
+    } else ui.drawEllipsis(cr, opts.label, label_x, label_y, label_end - label_x - 8, ui.textSize(), false);
     if (opts.submenu) {
         const size = 14;
         if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + box.w - 24), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |layer_value| {

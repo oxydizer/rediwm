@@ -1,8 +1,7 @@
 # Code cleanup plan
 
-**Status:** steps A to G done on `refactor/maintainability-low-risk`; H not
-started. The tables below describe `master` at `90348233` (2026-12-04), before
-any step.
+**Status:** steps A to H done on `refactor/maintainability-low-risk`. The
+tables below describe `master` at `90348233` (2026-12-04), before any step.
 
 ## Goals
 
@@ -166,6 +165,23 @@ binaries are byte-identical to before, so no suite could behave differently.
 Left alone: tests, third-party code, `ui/fold_data.zig`, `src/wlr/` and the C
 sources. The files `zig fmt` would already rewrite on `master` were not
 reformatted.
+
+Step H added `ui/widgets/row.zig` and `ui/widgets/tooltip.zig` and moved the
+tray menu onto `ui/context_menu.zig`. What changed on screen:
+
+* The tray menu looks like the desktop and Files context menus. It is 216 to
+  360 px wide (it was 280), cuts long labels with an ellipsis, and a separator
+  is a line between rows rather than a row of its own.
+* A selected or open row in Transfers looks like one in Settings: accent border
+  and marker.
+* Files' two tooltips look like the dock's: same corners and accent border, and
+  the permission one is 30 px tall (it was 26).
+
+The dock tooltip and Settings are pixel-identical. Files and System Monitor
+already shared their item highlight, which only moved into the row module.
+Neither widget needed a new widget-tree adapter: rows already have one, and no
+tree holds a tooltip. The torrent hover card is a dialog frame, not a tooltip,
+and stays.
 
 Every code step: Debug and ReleaseSafe builds, `zig build test`, and the listed
 suites, with failures compared against a clean build of the same commit.

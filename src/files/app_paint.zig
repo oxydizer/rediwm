@@ -13,6 +13,7 @@ const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
 const ui_field = @import("ui").widgets.field;
 const ui_button = @import("ui").widgets.button;
+const tooltip = @import("ui").widgets.tooltip;
 const ui_checkbox = @import("ui").widgets.checkbox;
 const ui_dialog = @import("ui").widgets.dialog;
 const ui_theme = @import("ui").theme;
@@ -264,14 +265,13 @@ pub fn renderPermissionTip(self: *App, cr: *c.cairo_t) void {
         actions[hit.bit % 3],
         state,
     }) catch return;
-    const width = measureText(cr, label, shell_ui.textSize(), false) + 16;
+    const width: f64 = tooltip.width(@floatCast(measureText(cr, label, shell_ui.textSize(), false)));
+    const height: f64 = tooltip.height(1);
     const x = std.math.clamp(self.mouse_x + 12, 8, @max(8, @as(f64, @floatFromInt(self.w)) - width - 8));
-    const y = std.math.clamp(self.mouse_y - 34, 8, @max(8, @as(f64, @floatFromInt(self.h - self.footerHeight())) - 30));
-    roundedRect(cr, x, y, width, 26, 5);
-    setSource(cr, ui_theme.global.app_divider);
-    c.cairo_fill(cr);
-    setSource(cr, ui_theme.global.window_fg);
-    drawText(cr, label, x + 8, y + 18, shell_ui.textSize(), false);
+    const y = std.math.clamp(self.mouse_y - 34, 8, @max(8, @as(f64, @floatFromInt(self.h - self.footerHeight())) - height));
+    // Drawn into the window with nothing blurred behind it, so it is opaque.
+    const style = tooltip.look(ui_theme.global.app_toolbar, ui_theme.global.window_fg, ui_theme.shellPalette().accent, false);
+    shell_ui.drawTooltip(cr, .{ .x = @floatCast(x), .y = @floatCast(y), .w = @floatCast(width), .h = @floatCast(height) }, &.{label}, style);
 }
 
 pub fn renderButton(self: *App, cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, label_text: []const u8, enabled: bool, target_id: usize) void {

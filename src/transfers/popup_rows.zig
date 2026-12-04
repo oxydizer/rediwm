@@ -6,6 +6,7 @@ const std = @import("std");
 const paint = @import("ui").paint;
 const theme = @import("ui").theme;
 const button = @import("ui").widgets.button;
+const row_widget = @import("ui").widgets.row;
 const Rect = @import("ui").widgets.field.Rect;
 const IconId = @import("ui").layout.IconId;
 const model_mod = @import("model.zig");
@@ -104,10 +105,7 @@ fn paintRow(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32, h
     const palette = renderer.palette.?;
     const row_box: Rect = .{ .x = 12, .y = y, .w = width - 24, .h = h };
     const row_state = popup.addHit(.{ .x = row_box.x, .y = y, .w = row_box.w, .h = row_height }, .row, job.id);
-    if (expanded or row_state.pointer == .hover or row_state.focused) {
-        renderer.fillRect(row_box.x, y + 2, row_box.w, h - 4, .{ .color = palette.surface_hover, .radius = 8, .border_width = if (row_state.focused) 1 else 0, .border_color = palette.border_focus });
-    }
-    if (expanded) renderer.fillRect(row_box.x + 4, y + 14, 3, row_height - 28, .{ .color = palette.accent, .radius = 1.5 });
+    row_widget.paint(renderer, .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = h - 4 }, .{ .selected = expanded, .hover = row_state.pointer == .hover, .focused = row_state.focused }, row_height - 4);
     renderer.drawIcon(28, y + 12, 18, 18, .{ .id = kindIcon(job.kind), .color = palette.window_dim });
     // Buttons first, so the label knows how much room is left.
     var buttons_left = right;
@@ -224,7 +222,7 @@ fn paintDone(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32) 
     const has_place = job.destination.len > 0;
     const row_box: Rect = .{ .x = 12, .y = y, .w = width - 24, .h = done_height };
     const state = if (has_place) popup.addHit(row_box, .done_row, job.id) else button.State{};
-    if (state.pointer == .hover or state.focused) renderer.fillRect(row_box.x, y + 2, row_box.w, done_height - 4, .{ .color = palette.surface_hover, .radius = 8, .border_width = if (state.focused) 1 else 0, .border_color = palette.border_focus });
+    row_widget.paint(renderer, .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = done_height - 4 }, .{ .hover = state.pointer == .hover, .focused = state.focused }, done_height - 4);
     const failed = job.state == .failed;
     const partial = job.state == .completed_with_errors;
     renderer.drawIcon(28, y + 10, 18, 18, .{ .id = if (failed) .close else .checkmark, .color = if (failed) palette.danger else if (partial) palette.accent else success() });

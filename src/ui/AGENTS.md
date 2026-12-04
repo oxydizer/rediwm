@@ -13,6 +13,20 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   Like `fillRectPlain`, a beveled fill shades only the pixels near an edge:
   each row's interior is one run (stored, blended, or skipped for an outline).
 
+* **List rows** (`widgets/row.zig`): `paint` is the shell row (hover, selected
+  with its marker, keyboard focus) for `Renderer` hosts; widget trees reach it
+  through `.row`, hand-laid panels such as Transfers call it. `drawItem`,
+  `drawSidebarHover` and `drawSidebarSelected` are the Cairo apps' rows, also
+  exported by `ui/cairo.zig`.
+* **Tooltips** (`widgets/tooltip.zig`) are one card: `look` from the host's
+  surface, ink and accent colours (`backed` only when a blur sits behind it),
+  `width`/`height` to size it, `paint` or `cairo.drawTooltip` to draw it,
+  `wrap` for names and `blurRects` for a client's blur region. The host owns the
+  delay and the placement. There is no widget-tree kind: nothing puts one in a
+  tree.
+* **Menus** over Cairo use `context_menu.zig` (Files, the desktop and the
+  tray): `Stack` places rows and separators, and a label that
+  would overrun its row is cut with an ellipsis.
 * **The scrollbar** (`widgets/scrollbar.zig`, Files' look): a thumb (track-less
   unless painted track tokens or `scrollbar_track_relief` enable one; flat at `scrollbar_glow = 0`)
   centred in a `gutter(scrollbar_width)` strip, thin at rest, widening and

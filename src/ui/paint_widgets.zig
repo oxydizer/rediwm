@@ -21,6 +21,7 @@ const ui_input = @import("paint.zig").ui_input;
 const field_widget = @import("paint.zig").field_widget;
 const button_widget = @import("paint.zig").button_widget;
 const checkbox_widget = @import("paint.zig").checkbox_widget;
+const row_widget = @import("widgets/row.zig");
 const scrollbar = @import("paint.zig").scrollbar;
 const ClipRect = @import("paint.zig").ClipRect;
 const Renderer = @import("paint.zig").Renderer;
@@ -29,7 +30,6 @@ const paintTree = @import("paint.zig").paintTree;
 
 pub fn paintRow(widget: *const Widget, data: RowData, renderer: *Renderer) void {
     if (data.underlay) return;
-    const palette = renderer.palette orelse theme.global;
     if (data.background) |base| {
         const style = if (data.selected) data.hover_background orelse base else switch (data.state) {
             .hover => data.hover_background orelse base,
@@ -39,29 +39,12 @@ pub fn paintRow(widget: *const Widget, data: RowData, renderer: *Renderer) void 
         renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, style);
         return;
     }
-    if (data.selected) {
-        renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
-            .color = palette.start_menu_selected_bg,
-            .radius = palette.radius,
-            .border_width = 1,
-            .border_color = palette.start_menu_selected_border,
-            .relief = palette.row_selected_relief,
-        });
-        const marker_h = @max(10, widget.computed_height - 18);
-        const marker_y = widget.computed_y + (widget.computed_height - marker_h) / 2;
-        renderer.fillRect(widget.computed_x + 3, marker_y, 3, marker_h, .{
-            .color = palette.start_menu_selected_marker,
-            .radius = 1.5,
-        });
-    } else if (data.state == .hover or data.state == .press) {
-        renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
-            .color = palette.surface_hover,
-            .radius = palette.radius,
-            .border_width = 1,
-            .border_color = palette.border_soft,
-            .relief = palette.row_hover_relief,
-        });
-    }
+    row_widget.paint(renderer, .{
+        .x = widget.computed_x,
+        .y = widget.computed_y,
+        .w = widget.computed_width,
+        .h = widget.computed_height,
+    }, .{ .selected = data.selected, .hover = data.state == .hover or data.state == .press }, widget.computed_height);
 }
 
 pub fn paintButton(widget: *const Widget, data: ButtonData, renderer: *Renderer) void {
