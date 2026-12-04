@@ -18,6 +18,8 @@ This is the continuation breadcrumb for Handoff D. The original audit contract i
 | Files → Desktop Escape cancellation | PASS: original retained, no destination |
 | Desktop → Files Escape, withdrawal and re-entry | PASS |
 | Desktop → external reject, copy-only, disconnect, both modifier states | 6/6 PASS |
+| Files → external reject, copy-only, disconnect, and withdrawal | 8/8 PASS; no mutation |
+| Files → Desktop re-entry via rejecting target | 0/2 PASS; underlying failure needs retained-log review |
 | Integrity and action/isolation Python unit suites | 6/6 + 6/6 PASS at last checkpoint |
 
 The initial report of original-file disappearance was corrected: ordinary originals were retained. No actual data loss was established by these runs. Do not conflate observed defects with potential staging or external-source cleanup risks.
@@ -27,7 +29,8 @@ The initial report of original-file disappearance was corrected: ordinary origin
 ### 1. Finish bidirectional negotiation — next task
 - [x] Extend and live-test Files → Desktop Ctrl press/release during active drag, without subsequent pointer motion; both reproduce the implicit-link failure (see inbound gesture results).
 - [x] Qualify Files → Desktop Escape: PASS, source unchanged and no destination.
-- [ ] Qualify withdrawal and re-entry in the reverse direction using a suitable external/rejecting target.
+- [x] Qualify withdrawal/release over a rejecting target from Files: move and Ctrl-copy both PASS.
+- [ ] Resolve Files → Desktop re-entry results: both FAIL in first Batch A run; inspect existing retained logs before classifying cause.
 - [x] Record baseline failures without relaxing expected move/copy or no-implicit-link assertions.
 - [ ] Cover external move-capable targets and unsupported action combinations; verify source ownership and completion. Extend external-source coverage where needed.
 - Acceptance: exact negotiated action and intended filesystem outcome, one completed/retired job where required; cancellation preserves originals. A copy-only target must never trigger a move. External copy-only fixture currently consumes URIs, not file contents.
@@ -85,5 +88,6 @@ Existing runner: `tests/desktop_dnd_qualification.py`; oracle: `tests/desktop_dn
 - [Gesture results](desktop-dnd-integrity-gesture-results.md)
 - [Inbound modifier and Escape results](desktop-dnd-integrity-inbound-gesture-results.md)
 - [External target results](desktop-dnd-integrity-external-results.md)
+- [Batch A first live results](desktop-dnd-integrity-batch-a-results.md)
 
 Update this roadmap after each qualified batch. Keep detailed results in separate evidence documents. Resume at the first unchecked work package unless a dependency blocks it; record the blocker rather than silently skipping it.
