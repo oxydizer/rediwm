@@ -370,3 +370,127 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
     } else return error.Timeout;
     try std.testing.expect(c.lstat(raw, &stat) != 0);
 }
+
+
+// Characterization of the unfixed admission gap. The coordinator is driven
+// manually so the accepted command cannot be dispatched before cleanup.
+// Once admission reservations exist, replace the premature-deletion
+// expectation with the positive lifetime and transfer-outcome regression.
+fn characterizeQueuedStagingDisposal(external: bool) !void {
+    const allocator = std.testing.allocator;
+    var service: io_service.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var runtime = io_runtime.Runtime.init(allocator);
+    defer runtime.deinit();
+
+    var window = try service.registerWindow();
+    var window_open = true;
+    defer {
+        if (window_open) window.close();
+    }
+    var submitter = try service.registerWindow();
+    defer submitter.close();
+    var endpoint = try service.registerExternal();
+    defer endpoint.close();
+
+    var context: io_service_tasks.Context = .{ .allocator = allocator, .io = std.testing.io };
+    var coordinator: Coordinator = .{
+        .allocator = allocator,
+        .service = &service,
+        .runtime = &runtime,
+        .tasks = try io_service_tasks.create(&context, .tasks),
+        .staging_tasks = try io_service_tasks.create(&context, .staging),
+    };
+    defer {
+        coordinator.tasks.deinit();
+        coordinator.staging_tasks.deinit();
+        coordinator.task_backlog.deinit(allocator);
+        coordinator.prepare_backlog.deinit(allocator);
+        coordinator.staging_backlog.deinit(allocator);
+        var cleanups = coordinator.staging_cleanups.valueIterator();
+        while (cleanups.next()) |entry| allocator.free(entry.path);
+        coordinator.staging_cleanups.deinit(allocator);
+        var held_paths = coordinator.window_held.valueIterator();
+        while (held_paths.next()) |entry| allocator.free(entry.path);
+        coordinator.window_held.deinit(allocator);
+        var holds = coordinator.job_staging_holds.valueIterator();
+        while (holds.next()) |items| items.deinit(allocator);
+        coordinator.job_staging_holds.deinit(allocator);
+    }
+
+    var template = "/tmp/rediwm_staging_admission_XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    const root = try allocator.dupe(u8, std.mem.span(raw));
+    const child = try std.fs.path.join(allocator, &.{ root, "member.txt" });
+    defer allocator.free(child);
+    defer allocator.free(root);
+    const held_path = try allocator.dupe(u8, root);
+
+    const handle = try runtime.resource_ledger.register(1, .archive_staging, .operation_executor);
+    try coordinator.handResourceToWindow(handle, .operation_executor, window.window_id, held_path);
+
+
+    const child_z = try allocator.dupeZ(u8, child);
+    defer allocator.free(child_z);
+    const fd = c.open(child_z.ptr, c.O_WRONLY | c.O_CREAT | c.O_EXCL, @as(c.mode_t, 0o600));
+    if (fd < 0) return error.FixtureOpenFailed;
+    const bytes = "staging admission sentinel";
+    const written = c.write(fd, bytes.ptr, bytes.len);
+    _ = c.close(fd);
+    try std.testing.expectEqual(@as(isize, bytes.len), written);
+
+    // Destination is a sibling path; no transfer worker is dispatched in
+    // this characterization, so it must never be created.
+    const destination = try std.fmt.allocPrint(allocator, "{s}-destination", .{root});
+    defer allocator.free(destination);
+    const sources = [_][]const u8{child};
+    var command: io_service.Command = .{
+        .kind = .submit_job,
+        .payload = try io_service.OwnedPayload.createTransfer(allocator, .copy, destination, &sources),
+    };
+    defer command.deinitPayload();
+    if (external) {
+        _ = try endpoint.submit(&command);
+    } else {
+        try submitter.trySendOwned(&command);
+    }
+    try std.testing.expect(command.payload == null);
+    try std.testing.expect(service.hasQueuedCommands());
+
+    // Closing an empty source slot records closure immediately. Do not
+    // dequeue any commands: the destination submit must remain accepted
+    // and queued throughout the cleanup.
+    window.close();
+    window_open = false;
+    coordinator.sweepClosedWindows();
+    try std.testing.expectEqual(io_resource_ledger.Owner.coordinator, runtime.resource_ledger.ownerOf(handle).?);
+    _ = coordinator.pumpStagingCleanups(@import("io_workers.zig").monotonicMs());
+    for (0..1000) |_| {
+        coordinator.pumpTasks();
+        if (runtime.resource_ledger.ownerOf(handle) == null) break;
+        // Only wait for worker completion; ordering is controlled above.
+        _ = std.posix.system.poll(&.{}, 0, 1);
+    } else return error.Timeout;
+
+    var stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(child_z.ptr, &stat) != 0);
+    try std.testing.expect(c.lstat(raw, &stat) != 0);
+    // Prove that the accepted transfer was still waiting when its source
+    // disappeared. Consume its payload without dispatching a worker.
+    var routed = service.tryReceiveCommand().?;
+    defer routed.command.deinitPayload();
+    try std.testing.expectEqual(io_service.CommandKind.submit_job, routed.command.kind);
+    try std.testing.expect(routed.command.job_id != 0);
+    try std.testing.expectEqual(if (external) endpoint.id else submitter.window_id, routed.window_id);
+    try std.testing.expect(!service.hasQueuedCommands());
+}
+
+test "characterize queued window transfer losing staging on source closure" {
+    try characterizeQueuedStagingDisposal(false);
+}
+
+test "characterize queued endpoint transfer losing staging on source closure" {
+    try characterizeQueuedStagingDisposal(true);
+}
