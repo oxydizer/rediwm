@@ -53,7 +53,15 @@ pub fn encode(key: *const Key, identity: Identity) !Name {
     const epoch_hex = std.fmt.bytesToHex(identity.epoch, .lower);
     const id_hex = std.fmt.bytesToHex(id_bytes, .lower);
     const tag_hex = std.fmt.bytesToHex(tagFor(key, identity), .lower);
-    return prefix.* ++ epoch_hex ++ "-" ++ id_hex ++ "-" ++ tag_hex;
+    var name: Name = undefined;
+    @memcpy(name[0..prefix.len], prefix);
+    const rest = name[prefix.len..];
+    @memcpy(rest[0..32], &epoch_hex);
+    rest[32] = '-';
+    @memcpy(rest[33..49], &id_hex);
+    rest[49] = '-';
+    @memcpy(rest[50..82], &tag_hex);
+    return name;
 }
 
 fn lowerHex(bytes: []const u8) bool {
