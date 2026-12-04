@@ -802,16 +802,10 @@ pub const Service = struct {
 };
 
 fn monotonicNs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return @as(i64, ts.tv_sec) * 1_000_000_000 + @as(i64, ts.tv_nsec);
+    return @intCast(platform.clock.monotonicNs());
 }
 
-pub fn nowMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return @as(i64, ts.tv_sec) * 1000 + @divTrunc(@as(i64, ts.tv_nsec), 1_000_000);
-}
+pub const nowMs = platform.clock.monotonicMs;
 
 test {
     _ = @import("sizetree_internal_tests.zig");

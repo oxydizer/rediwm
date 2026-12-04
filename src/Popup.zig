@@ -133,7 +133,7 @@ fn windowConstraintBox(server: *Server, toplevel: *Toplevel, ox: i32, oy: i32) ?
     // A strip can place the root surface across the workspace's display edge.
     const origin = server.world.toLayout(fx + rx * scale, fy + ry * scale);
     const out = @import("workspaces.zig").outputFor(toplevel) orelse Output.atLayout(server, origin.x, origin.y) orelse server.getDefaultOutput() orelse return null;
-    const usable = out.usableBox();
+    const usable = if (@import("hybrid_zones.zig").forWindow(toplevel)) |zone| zone.logical else out.usableBox();
     const lo = server.world.toWorld(@floatFromInt(usable.x), @floatFromInt(usable.y));
     const hi = server.world.toWorld(@floatFromInt(usable.x + usable.width), @floatFromInt(usable.y + usable.height));
 

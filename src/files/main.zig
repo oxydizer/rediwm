@@ -37,16 +37,8 @@ pub const Offer = struct {
 // stays usable (movable, closable) on compositors that don't implement
 // zxdg-decoration, e.g. GNOME/Mutter. See plan-file-manager.md section 1.
 pub const CSD_TITLEBAR_H: i32 = 32;
-pub const RESIZE_MARGIN: f64 = 6;
 
 pub const DecorationMode = enum { unknown, client_side, server_side };
-
-pub const OutputInfo = struct {
-    client: *Client,
-    proxy: *wl.Output,
-    name: u32,
-    scale: i32 = 1,
-};
 
 pub const ClipboardSource = struct {
     client: *Client,
@@ -601,8 +593,9 @@ fn pollWindows(
         return error.DisplayFailed;
     }
 
-    // Five process-wide wakes: service, endpoint, transfer, search and thumbnails.
-    var fds: [1 + max_windows * Client.poll_slots + 5]c.struct_pollfd = undefined;
+    // The process-wide wakes: service, endpoint, transfer, search and thumbnails.
+    const process_wakes = 5;
+    var fds: [1 + max_windows * Client.poll_slots + process_wakes]c.struct_pollfd = undefined;
     fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
     var timeout: c_int = -1;
     for (windows.items, 0..) |window, i| {
@@ -620,14 +613,16 @@ fn pollWindows(
     fds[service_slot] = .{ .fd = service.updateWakeFd(), .events = c.POLLIN, .revents = 0 };
     // Launches handed over by the endpoint; drained by `openRequested`.
     const endpoint_fd: c_int = if (endpoint) |e| (if (e.serving()) e.openWakeFd() else -1) else -1;
-    fds[service_slot + 1] = .{ .fd = endpoint_fd, .events = c.POLLIN, .revents = 0 };
+    const endpoint_slot = service_slot + 1;
+    fds[endpoint_slot] = .{ .fd = endpoint_fd, .events = c.POLLIN, .revents = 0 };
     // The transfer helper's snapshots, for the torrent bridge.
-    fds[service_slot + 2] = .{ .fd = torrent_fd, .events = c.POLLIN, .revents = 0 };
+    const transfer_slot = service_slot + 2;
+    fds[transfer_slot] = .{ .fd = torrent_fd, .events = c.POLLIN, .revents = 0 };
     const search_slot = service_slot + 3;
     fds[search_slot] = .{ .fd = search_engine.wakeFd(), .events = c.POLLIN, .revents = 0 };
     const thumbs_slot = service_slot + 4;
     fds[thumbs_slot] = .{ .fd = if (thumbs) |shared| shared.wakeFd() else -1, .events = c.POLLIN, .revents = 0 };
-    const result = c.poll(&fds, @intCast(service_slot + 5), timeout);
+    const result = c.poll(&fds, @intCast(service_slot + process_wakes), timeout);
     if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
         if (display.readEvents() != .SUCCESS) return error.DisplayFailed;
     } else {

@@ -98,6 +98,8 @@ bool rediwm_projection_set_tree_card(struct rediwm_node *, int card);
 
 // Confines a subtree (including unclipped descendants) to the given scene
 // output. NULL restores normal placement across outputs.
+struct wlr_box;
+bool rediwm_projection_set_tree_viewport(struct rediwm_node *, const struct wlr_box *, double scale, double tx, double ty);
 bool rediwm_projection_set_tree_output(struct rediwm_node *, struct rediwm_scene_output *);
 // The same for a node inside a wlroots subtree (a client's popup).
 struct rediwm_shadow_spec;

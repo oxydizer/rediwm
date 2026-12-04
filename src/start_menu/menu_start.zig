@@ -157,7 +157,7 @@ pub const Windows = struct {
             const id = window_tabs.identity(top.appId());
             if (id.len == 0) continue;
             ids.append(a, id) catch break;
-            workspaces.append(a, top.workspace_id) catch break;
+            workspaces.append(a, @import("../hybrid_zones.zig").owner(top.workspace_id)) catch break;
         }
         return .{ .ids = ids.items, .workspaces = workspaces.items, .use_workspaces = menu.server.world.workspaces.active };
     }

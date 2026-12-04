@@ -481,6 +481,7 @@ pub fn updatePopups(self: *Self) void {
             _ = node.coords(&sx, &sy);
             const panorama = @import("../world/panorama.zig");
             var pane: panorama.Pane = .none;
+            var zone: ?@import("../hybrid_zones.zig").View = null;
             var scale: f64 = 1;
             var home: ?*Output = null;
             var x: f64 = @floatFromInt(sx);
@@ -488,6 +489,7 @@ pub fn updatePopups(self: *Self) void {
             if (Toplevel.fromSurface(self.server, surface)) |top| {
                 if (!top.in_world or !top.frame_tree.node.enabled or !@import("../window_tabs.zig").visible(top) or top.backend != .xdg) break :visible false;
                 home = @import("../workspaces.zig").outputFor(top);
+                zone = @import("../hybrid_zones.zig").forWindow(top);
                 scale = top.worldScale();
                 const origin = top.frameWorld(x - @as(f64, @floatFromInt(top.x)), y - @as(f64, @floatFromInt(top.y)));
                 const frame = self.server.world.toLayout(@floatFromInt(top.x), @floatFromInt(top.y));
@@ -500,14 +502,17 @@ pub fn updatePopups(self: *Self) void {
                     if (!out.isAvailable()) continue;
                     var box: wlr.Box = undefined;
                     self.server.output_layout.getBox(out.wlr_output, &box);
+                    if (zone) |v| box = v.logical;
                     if (frame.x < @as(f64, @floatFromInt(box.x + box.width)) and frame.x + frame_width > @as(f64, @floatFromInt(box.x)) and
                         frame.y < @as(f64, @floatFromInt(box.y + box.height)) and frame.y + frame_height > @as(f64, @floatFromInt(box.y))) on_output = true;
                 }
                 if (!on_output) break :visible false;
                 pane = panorama.membership(top);
                 const layout = self.server.world.toLayout(origin.x, origin.y);
-                x = layout.x;
-                y = layout.y;
+                const shown = if (zone) |v| v.display(layout.x, layout.y) else layout;
+                x = shown.x;
+                y = shown.y;
+                if (zone) |v| scale *= v.scale;
                 scale *= self.server.world.camera.zoom();
             } else if (wlr.LayerSurfaceV1.tryFromWlrSurface(surface.getRootSurface()) == null) break :visible false;
             const rect = active.caret() orelse wlr.Box{ .x = 0, .y = 0, .width = surface.current.width, .height = surface.current.height };
@@ -527,7 +532,7 @@ pub fn updatePopups(self: *Self) void {
             const rh: i64 = @intFromFloat(@round(bounds.bottom - bounds.top));
             const output = home orelse Output.atLayout(self.server, @floatFromInt(wireCoordinate(rx)), @floatFromInt(wireCoordinate(ry))) orelse self.server.getDefaultOutput() orelse break :visible false;
             if (!@import("../projection.zig").setTreeOutput(&popup.tree.node, home)) break :visible false;
-            const usable = output.usableBox();
+            const usable = if (zone) |v| v.content else output.usableBox();
             const pw = popup.popup.surface.current.width;
             const ph = popup.popup.surface.current.height;
             const placement = @import("ime_placement.zig").place(.{ .x = rx, .y = ry, .width = rw, .height = rh }, .{ .x = usable.x, .y = usable.y, .width = usable.width, .height = usable.height }, pw, ph);

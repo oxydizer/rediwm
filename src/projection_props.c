@@ -175,6 +175,19 @@ bool rediwm_projection_set_tree_dim(struct rediwm_node *node, float brightness, 
 bool rediwm_projection_set_tree_unclipped(struct rediwm_node *node, bool unclipped) { props_changed = false; bool ok = set_tree_unclipped(&node->addons, &node->props, unclipped); if (props_changed) rediwm_node_touch(node); return ok; }
 bool rediwm_projection_set_tree_inert(struct rediwm_node *node, bool inert) { props_changed = false; bool ok = set_tree_inert(&node->addons, &node->props, inert); if (props_changed) rediwm_node_touch(node); return ok; }
 
+bool rediwm_projection_set_tree_viewport(struct rediwm_node *node, const struct wlr_box *viewport, double scale, double tx, double ty) {
+  struct tree_props *props = viewport ? tree_props_get(&node->addons, &node->props) : node->props;
+  if (!props) return viewport == NULL;
+  const struct wlr_box box = viewport ? *viewport : (struct wlr_box){0};
+  if (!wlr_box_equal(&props->viewport, &box) || (viewport && (props->view.scale != scale ||
+      props->view.tx != tx || props->view.ty != ty))) {
+    props->view = (struct rediwm_xform){scale, tx, ty};
+    props->viewport = box;
+    rediwm_node_touch(node);
+  }
+  return true;
+}
+
 bool rediwm_projection_set_tree_output(struct rediwm_node *node, struct rediwm_scene_output *out) {
   struct tree_props *props = out ? tree_props_get(&node->addons, &node->props) : node->props;
   if (!props) return out == NULL;

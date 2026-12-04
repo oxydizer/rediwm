@@ -72,6 +72,7 @@ wlr_output: *wlr.Output,
 wallpaper: ?*sn.Buffer = null,
 taskbar: ?*Taskbar = null,
 dock: @import("Dock.zig") = .{},
+zone_headers: @import("zone_headers.zig") = .{},
 /// Where a scrolling strip's view is, while it moves.
 strip_indicator: @import("strip_indicator.zig") = .{},
 osd: @import("osd.zig") = .{},
@@ -594,6 +595,8 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     server.input.detachOutput(output);
     if (output.server.switcher.output == output) output.server.switcher.cancel();
     server.world.mini_map.outputRemoved(output);
+    if (server.input.zone_divider == output) server.input.zone_divider = null;
+    output.zone_headers.deinit();
     output.strip_indicator.deinit();
     output.osd.deinit();
     output.lock_view.tree.node.destroy();

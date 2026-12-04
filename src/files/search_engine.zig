@@ -150,7 +150,7 @@ pub const Engine = struct {
         try self.session_started_ns.put(
             self.allocator,
             session_id,
-            monotonicNs() orelse 0,
+            monotonicNs(),
         );
 
         if (self.leases.fetchRemove(session_id)) |previous| {
@@ -209,7 +209,7 @@ pub const Engine = struct {
     pub fn pauseSession(self: *Engine, session_id: u64) !void {
         if (!self.session_inflight.contains(session_id)) return error.UnknownSession;
         if (self.session_paused_started_ns.contains(session_id)) return;
-        const now_ns = monotonicNs() orelse return error.ClockFailed;
+        const now_ns = monotonicNs();
         try self.session_paused_started_ns.put(self.allocator, session_id, now_ns);
     }
 
@@ -217,7 +217,7 @@ pub const Engine = struct {
     /// Paused time is excluded from the session's active-work time budget.
     pub fn resumeSession(self: *Engine, session_id: u64) void {
         const paused_at = self.session_paused_started_ns.fetchRemove(session_id) orelse return;
-        const now_ns = monotonicNs() orelse paused_at.value;
+        const now_ns = monotonicNs();
         if (self.session_paused_total_ns.getPtr(session_id)) |total| {
             total.* +|= now_ns -| paused_at.value;
         }
@@ -368,7 +368,7 @@ pub const Engine = struct {
             // User think time while results are paused does not consume it. Keep
             // the already discovered batch, but do not fan out any more work.
             const started_ns = self.session_started_ns.get(result.lease.id) orelse 0;
-            const now_ns = monotonicNs() orelse started_ns;
+            const now_ns = monotonicNs();
             const paused_total = self.session_paused_total_ns.get(result.lease.id) orelse 0;
             const paused_current = if (self.session_paused_started_ns.get(result.lease.id)) |paused_at|
                 now_ns -| paused_at
@@ -493,12 +493,7 @@ fn sessionCanDispatch(raw: ?*anyopaque, session_id: u64) bool {
     return count < max_session_inflight;
 }
 
-fn monotonicNs() ?u64 {
-    var now: c_api.struct_timespec = undefined;
-    if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &now) != 0) return null;
-    return @as(u64, @intCast(now.tv_sec)) * 1_000_000_000 +
-        @as(u64, @intCast(now.tv_nsec));
-}
+const monotonicNs = @import("platform").clock.monotonicNs;
 
 const TestContext = struct {
     results: usize = 0,
@@ -691,11 +686,7 @@ fn drainUntilIdle(
     engine: *Engine,
     context: *TestContext,
 ) !void {
-    var start: c_api.struct_timespec = undefined;
-    if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &start) != 0)
-        return error.ClockFailed;
-    const start_ns = @as(u64, @intCast(start.tv_sec)) * 1_000_000_000 +
-        @as(u64, @intCast(start.tv_nsec));
+    const start_ns = monotonicNs();
 
     while (true) {
         _ = engine.drainResults(
@@ -706,12 +697,7 @@ fn drainUntilIdle(
 
         if (engine.isIdle()) return;
 
-        var now: c_api.struct_timespec = undefined;
-        if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &now) != 0)
-            return error.ClockFailed;
-        const now_ns = @as(u64, @intCast(now.tv_sec)) * 1_000_000_000 +
-            @as(u64, @intCast(now.tv_nsec));
-        if (now_ns - start_ns > 10_000_000_000)
+        if (monotonicNs() - start_ns > 10 * std.time.ns_per_s)
             return error.SearchTimedOut;
 
         var delay: c_api.struct_timespec = .{
@@ -872,25 +858,14 @@ test "search engine cancellation discards recursive work under load" {
 
     // Wait until the root result has been accepted. Processing it schedules
     // child directories and fills the bounded worker queue.
-    const started = blk: {
-        var timer: c_api.struct_timespec = undefined;
-        if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &timer) != 0)
-            return error.ClockFailed;
-        break :blk @as(u64, @intCast(timer.tv_sec)) * 1_000_000_000 +
-            @as(u64, @intCast(timer.tv_nsec));
-    };
+    const started = monotonicNs();
 
     while (context.results == 0) {
         _ = engine.drainResults(1, @ptrCast(&context), collectTestResult);
 
         if (context.results != 0) break;
 
-        var now: c_api.struct_timespec = undefined;
-        if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &now) != 0)
-            return error.ClockFailed;
-        const now_ns = @as(u64, @intCast(now.tv_sec)) * 1_000_000_000 +
-            @as(u64, @intCast(now.tv_nsec));
-        if (now_ns - started > 10_000_000_000)
+        if (monotonicNs() - started > 10 * std.time.ns_per_s)
             return error.SearchTimedOut;
 
         var delay: c_api.struct_timespec = .{
@@ -967,25 +942,14 @@ test "closing a search session discards in-flight recursive completions" {
     _ = try engine.start(session_id, root);
 
     var context: TestContext = .{};
-    const started = blk: {
-        var timer: c_api.struct_timespec = undefined;
-        if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &timer) != 0)
-            return error.ClockFailed;
-        break :blk @as(u64, @intCast(timer.tv_sec)) * 1_000_000_000 +
-            @as(u64, @intCast(timer.tv_nsec));
-    };
+    const started = monotonicNs();
 
     while (context.results == 0) {
         _ = engine.drainResults(1, @ptrCast(&context), collectTestResult);
 
         if (context.results != 0) break;
 
-        var now: c_api.struct_timespec = undefined;
-        if (c_api.clock_gettime(c_api.CLOCK_MONOTONIC, &now) != 0)
-            return error.ClockFailed;
-        const now_ns = @as(u64, @intCast(now.tv_sec)) * 1_000_000_000 +
-            @as(u64, @intCast(now.tv_nsec));
-        if (now_ns - started > 10_000_000_000)
+        if (monotonicNs() - started > 10 * std.time.ns_per_s)
             return error.SearchTimedOut;
 
         var delay: c_api.struct_timespec = .{
@@ -1023,11 +987,11 @@ test "search engine limits one session without starving another" {
     _ = try engine.start(first_id, first_root);
 
     var context: TestContext = .{};
-    const started = monotonicNs() orelse return error.ClockFailed;
+    const started = monotonicNs();
     while (context.results == 0) {
         _ = engine.drainResults(1, @ptrCast(&context), collectTestResult);
         if (context.results != 0) break;
-        const now = monotonicNs() orelse return error.ClockFailed;
+        const now = monotonicNs();
         if (now -| started > 10 * std.time.ns_per_s)
             return error.SearchTimedOut;
         var delay: c_api.struct_timespec = .{
@@ -1078,11 +1042,11 @@ test "search engine pauses queued work and resumes it on demand" {
         .engine = &engine,
         .session_id = session_id,
     };
-    const started = monotonicNs() orelse return error.ClockFailed;
+    const started = monotonicNs();
     while (!context.paused) {
         _ = engine.drainResults(1, @ptrCast(&context), pauseTestResult);
         if (context.paused) break;
-        const now = monotonicNs() orelse return error.ClockFailed;
+        const now = monotonicNs();
         if (now -| started > 10 * std.time.ns_per_s)
             return error.SearchTimedOut;
         var delay: c_api.struct_timespec = .{

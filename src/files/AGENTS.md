@@ -177,6 +177,10 @@ scrolled back), the caret's old and new boxes (so a glide repaints two
 cells) and selection changes. Anything else it draws differently must set
 `App.damage`. Files still repaints on `ft_changed`. Partial repaints are
 checked against a forced full repaint by screenshot, at 1, 1.6 and 2.
+While a command runs, RediTerm's caret becomes a fill sweep
+(`rediterm/busy.zig`: foreground job, echoing line mode, normal screen, and a
+cursor at a line start or fresh output). It wakes at 15 fps only while
+sweeping; call `busy.input` from any new path that sends input.
 RediTerm opts in to DEC mode 2026. The app kit retains the last surface
 buffer while the active tab holds a batch. PTY parsing and replies continue.
 The first unpresented batch starts a 200 ms deadline, even when later batches
@@ -212,7 +216,8 @@ Ctrl+Shift+O (`rediterm/hints.zig`) labels the links on screen
 (`links.startingAt`), newest first; a label opens its link as Ctrl+click
 does, with Shift copies it.
 
-* Poll slots 19–21 are PTY, integration socket and pidfd. Parsing/writes have a
+* The PTY, integration socket and pidfd have their own poll slots
+  (`slot.terminal_*` in `client_lifecycle.zig`). Parsing/writes have a
   64 KiB budget per loop; POLLOUT is enabled only with queued work. Hidden
   sessions drain without terminal damage or blink timers.
 * Following is a Bash Readline editing safepoint, never text sent through the
@@ -509,7 +514,7 @@ control bytes are refused because terminal paste would alter them.
   drag start and on modifier changes. Pins, terminal drops and sources without
   the Files transfer marker use copy only.
 * After `drop` the offer leaves `drag_offer` (a `leave` would destroy it) and
-  is read through a nonblocking pipe (`drop_receiving`, poll slot 15).
+  is read through a nonblocking pipe (`drop_receiving`, `slot.drop_receive`).
   Snapshot the destination before reading.
 * Drops use the normal conflict/progress jobs without touching cut-clipboard
   state; reject a folder dropped into itself or a descendant, including
@@ -526,7 +531,7 @@ control bytes are refused because terminal paste would alter them.
 (`enabled` turns torrents on or off as a whole); downloads show in the shell's
 Transfers panel, not in Files;
 `app_torrent_rows.zig` owns folder-row matching, controls and hover details; `torrents.zig` is a bounded,
-nonblocking SOCK_SEQPACKET subscriber (poll slot 22). `torrent/helper.cpp`
+nonblocking SOCK_SEQPACKET subscriber (`slot.torrents`). `torrent/helper.cpp`
 owns libtorrent and persistent resume data, and has no tray icon of its own;
 its parts are `helper_transfers`, `helper_peers` and `helper_session.cpp`, sharing
 `helper.hpp` (everything in `namespace helper`; new state shared between parts

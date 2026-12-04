@@ -53,6 +53,7 @@ pub const Desktop = struct {
     worker: *Worker,
     app: app_mod.App,
     tree: *sn.Tree,
+    wallpaper_tree: *sn.Tree,
     overlay: *sn.Buffer,
     overlay_rect: ?grid.Rect = null,
     output: ?*Output = null,
@@ -69,8 +70,8 @@ pub const Desktop = struct {
     /// The timer is armed for `canvas_release_at` alone, not for the App.
     timer_for_canvas: bool = false,
     tiles: std.ArrayList(Tile) = .empty,
-    /// Every other available output shows only the desktop's own wallpaper.
-    secondaries: std.ArrayList(Secondary) = .empty,
+    /// One background per output, beneath zone wallpapers and desktop icons.
+    wallpaper_views: std.ArrayList(WallpaperView) = .empty,
     wake: ?*wl.EventSource = null,
     timer: ?*wl.EventSource = null,
     /// Something happened since the last tick: a worker result, a deadline,
@@ -104,7 +105,7 @@ pub const Desktop = struct {
         path: ?[]const u8 = null,
     };
 
-    const Secondary = struct {
+    const WallpaperView = struct {
         output: *Output,
         node: *sn.Buffer,
         box: wlr.Box,
@@ -143,6 +144,9 @@ pub const Desktop = struct {
         errdefer worker.deinit();
         const tree = try server.world_desktop_tree.createSceneTree();
         errdefer tree.node.destroy();
+        const wallpaper_tree = try server.world_desktop_tree.createSceneTree();
+        errdefer wallpaper_tree.node.destroy();
+        wallpaper_tree.node.lowerToBottom();
         const overlay = try server.overlay_tree.createSceneBuffer(null);
         errdefer overlay.node.destroy();
         if (!@import("../projection.zig").setTreePane(&overlay.node, .desktop)) return error.OutOfMemory;
@@ -151,7 +155,7 @@ pub const Desktop = struct {
         overlay.setFilterMode(.bilinear);
         const self = try a.create(Desktop);
         errdefer a.destroy(self);
-        self.* = .{ .server = server, .worker = worker, .app = .{ .worker = worker, .separate_overlays = true }, .tree = tree, .overlay = overlay };
+        self.* = .{ .server = server, .worker = worker, .app = .{ .worker = worker, .separate_overlays = true, .separate_wallpaper = true }, .tree = tree, .wallpaper_tree = wallpaper_tree, .overlay = overlay };
         self.app.host = .{ .ctx = self, .vtable = &vtable };
         self.scene_data = .{ .role = .{ .desktop = self } };
         self.scene_data.attach(&overlay.node);
@@ -174,10 +178,11 @@ pub const Desktop = struct {
         // Tile buffers still locked by the scene return to the pool when
         // wlroots releases them; none of them points back at this desktop.
         self.tree.node.destroy();
+        self.wallpaper_tree.node.destroy();
         self.overlay.node.destroy();
         self.freeCanvas();
         self.tiles.deinit(a);
-        self.secondaries.deinit(a);
+        self.wallpaper_views.deinit(a);
         self.app.deinit();
         self.worker.stopAndJoin();
         self.takeChildren();
@@ -189,8 +194,7 @@ pub const Desktop = struct {
     /// canvas and tiles and repaints everything.
     pub fn syncLayout(self: *Desktop) void {
         self.syncPrimary();
-        // Secondary views sit relative to the primary box.
-        self.syncSecondaries();
+        self.syncWallpaperViews();
     }
 
     fn syncPrimary(self: *Desktop) void {
@@ -235,55 +239,53 @@ pub const Desktop = struct {
     pub fn outputRemoved(self: *Desktop, output: *Output) void {
         if (self.output == output) self.output = null;
         var i: usize = 0;
-        while (i < self.secondaries.items.len) {
-            if (self.secondaries.items[i].output == output) {
-                self.secondaries.items[i].node.node.destroy();
-                _ = self.secondaries.swapRemove(i);
+        while (i < self.wallpaper_views.items.len) {
+            if (self.wallpaper_views.items[i].output == output) {
+                self.wallpaper_views.items[i].node.node.destroy();
+                _ = self.wallpaper_views.swapRemove(i);
             } else i += 1;
         }
     }
 
-    fn syncSecondaries(self: *Desktop) void {
+    fn syncWallpaperViews(self: *Desktop) void {
         var i: usize = 0;
-        while (i < self.secondaries.items.len) {
-            const view = &self.secondaries.items[i];
-            if (view.output == self.output or !view.output.isAvailable()) {
+        while (i < self.wallpaper_views.items.len) {
+            const view = &self.wallpaper_views.items[i];
+            if (!view.output.isAvailable()) {
                 view.node.node.destroy();
-                _ = self.secondaries.swapRemove(i);
+                _ = self.wallpaper_views.swapRemove(i);
             } else i += 1;
         }
         var it = self.server.outputs.iterator(.forward);
         while (it.next()) |output| {
-            if (output == self.output or !output.isAvailable()) continue;
+            if (!output.isAvailable()) continue;
             var box: wlr.Box = undefined;
             self.server.output_layout.getBox(output.wlr_output, &box);
             if (box.width <= 0 or box.height <= 0) continue;
-            const view = for (self.secondaries.items) |*view| {
+            const view = for (self.wallpaper_views.items) |*view| {
                 if (view.output == output) break view;
             } else blk: {
-                const node = self.tree.createSceneBuffer(null) catch continue;
-                self.secondaries.append(a, .{ .output = output, .node = node, .box = box, .scale = 0 }) catch {
+                const node = self.wallpaper_tree.createSceneBuffer(null) catch continue;
+                self.wallpaper_views.append(a, .{ .output = output, .node = node, .box = box, .scale = 0 }) catch {
                     node.node.destroy();
                     continue;
                 };
-                break :blk &self.secondaries.items[self.secondaries.items.len - 1];
+                break :blk &self.wallpaper_views.items[self.wallpaper_views.items.len - 1];
             };
             const scale = output.wlr_output.scale;
             if (view.box.width != box.width or view.box.height != box.height or view.scale != scale) view.revision = null;
             view.box = box;
             view.scale = scale;
-            // Tiles sit relative to the primary box; views are placed in
-            // world coordinates relative to the same tree.
-            view.node.node.setPosition(box.x - self.box.x, box.y - self.box.y);
+            view.node.node.setPosition(box.x, box.y);
             view.node.setDestSize(box.width, box.height);
         }
-        self.paintSecondaries();
+        self.paintWallpapers();
     }
 
-    /// Redraws a secondary view when its wallpaper or geometry changed.
-    fn paintSecondaries(self: *Desktop) void {
+    /// Redraws a wallpaper view when its wallpaper or geometry changed.
+    fn paintWallpapers(self: *Desktop) void {
         const projection = self.server.world.projection;
-        for (self.secondaries.items) |*view| {
+        for (self.wallpaper_views.items) |*view| {
             if (view.revision == self.app.wallpaper_revision) continue;
             view.revision = self.app.wallpaper_revision;
             const image = self.app.wallpaper orelse {
@@ -347,7 +349,7 @@ pub const Desktop = struct {
             self.transfer = .none;
         }
         self.app.sync();
-        self.paintSecondaries();
+        self.paintWallpapers();
         self.animating = self.app.tick();
         if (self.app.dirty) self.paint();
         self.armDeadline();

@@ -43,7 +43,7 @@ pub fn deinit(self: *Self) void {
 }
 
 fn armMinute(self: *Self) void {
-    const c = @import("../taskbar/c_time.zig").c;
+    const c = @import("c");
     var now: c.struct_timespec = undefined;
     const delay: i32 = if (c.clock_gettime(c.CLOCK_REALTIME, &now) == 0)
         @intCast((60 - @mod(now.tv_sec, 60)) * 1000 - @divTrunc(now.tv_nsec, 1_000_000) + 1)

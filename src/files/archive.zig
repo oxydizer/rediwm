@@ -28,13 +28,7 @@ pub const ExtractMetrics = struct {
     extracted_bytes: u64 = 0,
 };
 
-fn benchmarkNowNs() u64 {
-    var ts: std.c.timespec = undefined;
-    const result = std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts);
-    std.debug.assert(result == 0);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s +
-        @as(u64, @intCast(ts.nsec));
-}
+const benchmarkNowNs = @import("platform").clock.monotonicNs;
 
 fn addElapsed(target: *u64, started: u64) void {
     target.* += benchmarkNowNs() - started;

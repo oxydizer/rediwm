@@ -122,6 +122,10 @@ pub const Axes = struct {
 pub const Strip = struct {
     columns: std.ArrayList(Column) = .empty,
     view: f64 = 0,
+    /// Zone zoom changes how many columns fit. The column width basis follows
+    /// the zone's 100% extent, while content measures the visible logical span.
+    width_scale: f64 = 1,
+    column_span: f64 = 0,
     /// From the last `arrange`: the viewport, the gap, the content extent
     /// between the outer gaps, and the strip's own length.
     viewport: Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
@@ -269,13 +273,11 @@ pub const Strip = struct {
 
     /// A column's main size for `fraction`: n columns of 1/n fill the content.
     pub fn widthPixels(strip: *const Strip, fraction: f64) i32 {
-        const span: f64 = @floatFromInt(strip.content + strip.gap);
-        return @max(1, @as(i32, @intFromFloat(@round(fraction * span))) - strip.gap);
+        return @max(1, @as(i32, @intFromFloat(@round(fraction * strip.column_span))) - strip.gap);
     }
 
     fn fractionFor(strip: *const Strip, pixels: i32) f64 {
-        const span: f64 = @floatFromInt(@max(1, strip.content + strip.gap));
-        return clampFraction(@as(f64, @floatFromInt(pixels + strip.gap)) / span);
+        return clampFraction(@as(f64, @floatFromInt(pixels + strip.gap)) / @max(1, strip.column_span));
     }
 
     /// The view range: the leading edge, up to the end of the strip.

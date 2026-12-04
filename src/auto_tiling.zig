@@ -109,12 +109,12 @@ pub fn unmapped(top: *Top) void {
 }
 
 pub const Manager = struct {
-    trees: [@import("workspaces.zig").count]layout.Tree = @splat(.{}),
+    trees: [@import("workspaces.zig").slot_count]layout.Tree = @splat(.{}),
     /// Each workspace keeps both arrangements; its layout picks which one
     /// places its windows, and the other waits as it was left.
-    strips: [@import("workspaces.zig").count]@import("scroll_layout.zig").Strip = @splat(.{}),
+    strips: [@import("workspaces.zig").slot_count]@import("scroll_layout.zig").Strip = @splat(.{}),
     /// A strip's view moved by hand or settling (`scroll_motion.zig`).
-    motions: [@import("workspaces.zig").count]@import("scroll_motion.zig").Motion = @splat(.{}),
+    motions: [@import("workspaces.zig").slot_count]@import("scroll_motion.zig").Motion = @splat(.{}),
     idle: ?*wl.EventSource = null,
     applying: bool = false,
     /// The next flush places tiles at once instead of gliding: entering the
@@ -168,6 +168,7 @@ pub const Manager = struct {
         const dragging = if (server.input.tiling_grab) |grab| grab.kind == .resize else false;
         const animate = !self.quiet and !dragging;
         for (&self.trees, 0..) |*tree, index| {
+            if (!server.world.workspaces.slots[index].exists and tree.root == null and self.strips[index].columns.items.len == 0) continue;
             members.clearRetainingCapacity();
             const id: u8 = @intCast(index + 1);
             const is_scrolling = scrolling.scrolling(server, id);
@@ -246,6 +247,9 @@ pub const Manager = struct {
     /// Reinserts windows coming back where they were, then syncs the tree.
     fn syncTree(server: *Server, tree: *layout.Tree, id: u8, output: ?*@import("Output.zig"), tops: []const *Top, members: []const layout.Member) !void {
         const box = if (output) |out| @import("world/panorama.zig").workspaceBox(out, id) else @import("wlroots").Box{ .x = 0, .y = 0, .width = 0, .height = 0 };
+        if (@import("hybrid_zones.zig").settings(&server.world.workspaces, id)) |z| if (z.mode == .master_stack) {
+            return tree.syncMaster(gpa, members, .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height }, server.config.compositor.windowGap());
+        };
         for (tops) |top| {
             if (top.workspace_id != id or tree.contains(key(top))) continue;
             const at = top.auto_reinsert orelse continue;
@@ -353,10 +357,16 @@ pub const PreparedDrop = struct {
     }
 };
 
-pub fn dropAt(top: *Top, x: f64, y: f64) ?Drop {
+pub fn dropAt(top: *Top, lx: f64, ly: f64) ?Drop {
     const server = top.server;
-    const output = @import("Output.zig").atLayout(server, x, y) orelse return null;
-    const id = if (@import("world/panorama.zig").membership(top) != .none and output == server.world.panorama.output) top.workspace_id else output.workspace_id;
+    const input = &server.input;
+    const panorama = @import("world/panorama.zig");
+    const zones = @import("hybrid_zones.zig");
+    const output = @import("Output.zig").atLayout(server, input.cursor.x, input.cursor.y) orelse return null;
+    const id = zones.at(output, input.cursor.x, input.cursor.y) orelse if (panorama.membership(top) != .none and output == server.world.panorama.output) top.workspace_id else output.workspace_id;
+    const point = if (zones.view(output, id)) |v| v.source(input.cursor.x, input.cursor.y) else @import("camera.zig").Vec{ .x = lx, .y = ly };
+    const x = point.x;
+    const y = point.y;
     if (id == 0) return null;
     if (server.world.workspaces.layoutOf(id) == .scrolling) {
         const strip = &server.world.workspaces.tiler.strips[id - 1];

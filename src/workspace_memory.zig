@@ -15,13 +15,14 @@ const scroll = @import("scroll_layout.zig");
 const gpa = @import("main.zig").gpa;
 
 pub const Memory = struct {
-    slots: [workspaces.count]Slot = @splat(.{}),
-    trees: [workspaces.count]layout.Tree = @splat(.{}),
-    strips: [workspaces.count]scroll.Strip = @splat(.{}),
+    slots: [workspaces.slot_count]Slot = @splat(.{}),
+    trees: [workspaces.slot_count]layout.Tree = @splat(.{}),
+    strips: [workspaces.slot_count]scroll.Strip = @splat(.{}),
     windows: std.ArrayList(Window) = .empty,
 
     const Slot = struct {
         exists: bool = false,
+        zones: ?@import("config").workspace_layout.Zones = null,
         layout: ?workspaces.Layout = null,
         output: ?*Output = null,
         displaced: ?workspaces.Disconnected = null,
@@ -67,9 +68,10 @@ pub const Memory = struct {
                 .dialog_offset = if (owner) |o| .{ .owner = o.id, .x = top.x - o.x, .y = top.y - o.y } else null,
             });
         }
-        for (manager.slots, 0..) |slot, index| {
+        for (&manager.slots, 0..) |*slot, index| {
             memory.slots[index] = .{
                 .exists = slot.exists,
+                .zones = slot.zones,
                 .layout = slot.layout,
                 .output = slot.output,
                 .displaced = slot.displaced,
@@ -77,6 +79,7 @@ pub const Memory = struct {
                 .native_selection = if (slot.output) |output| workspaces.nativeSelection(output) == index + 1 else false,
                 .focus = slot.focus,
             };
+            slot.zones = null; // The snapshot now owns the wallpaper paths.
             memory.trees[index] = manager.tiler.trees[index];
             manager.tiler.trees[index] = .{};
             memory.strips[index] = manager.tiler.strips[index];
@@ -86,6 +89,7 @@ pub const Memory = struct {
     }
 
     pub fn deinit(memory: *Memory) void {
+        for (memory.slots) |slot| if (slot.zones) |pair| pair.deinit(gpa);
         for (&memory.trees) |*tree| tree.deinit(gpa);
         for (&memory.strips) |*strip| strip.deinit(gpa);
         memory.windows.deinit(gpa);
@@ -102,7 +106,7 @@ pub const Memory = struct {
     /// Before outputs get workspaces: each output shows what it showed.
     pub fn restoreSlots(memory: *Memory, server: *Server) void {
         const manager = &server.world.workspaces;
-        for (memory.slots, 0..) |saved, index| {
+        for (&memory.slots, 0..) |*saved, index| {
             if (!saved.exists) continue;
             const live = if (saved.output) |output| (if (output.isLogicallyEnabled()) output else null) else null;
             const output = live orelse server.getDefaultOutput();
@@ -113,11 +117,13 @@ pub const Memory = struct {
             manager.slots[index] = .{
                 .exists = true,
                 .layout = saved.layout,
+                .zones = saved.zones,
                 .output = output,
                 .displaced = displaced,
                 .box = if (output) |out| out.usableBox() else .{ .x = 0, .y = 0, .width = 0, .height = 0 },
                 .focus = saved.focus,
             };
+            saved.zones = null; // Ownership returned to the live workspace.
             if (saved.shown) if (live) |out| if (out.workspace_id == 0) {
                 out.workspace_id = @intCast(index + 1);
             };

@@ -115,22 +115,9 @@ pub fn freeItem(item: watcher.Item) void {
     a.free(item.name);
     a.free(item.exec);
 }
-pub fn nowMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000 + @divTrunc(ts.tv_nsec, 1000000);
-}
+pub const nowMs = @import("platform").clock.monotonicMs;
 pub fn rounded(cr: *c.cairo_t, x: i32, y: i32, w: i32, h: i32, r: f64) void {
-    const xx: @TypeOf(r) = @floatFromInt(x);
-    const yy: @TypeOf(r) = @floatFromInt(y);
-    const ww: @TypeOf(r) = @floatFromInt(w);
-    const hh: @TypeOf(r) = @floatFromInt(h);
-    c.cairo_new_sub_path(cr);
-    c.cairo_arc(cr, xx + ww - r, yy + r, r, -std.math.pi / 2.0, 0);
-    c.cairo_arc(cr, xx + ww - r, yy + hh - r, r, 0, std.math.pi / 2.0);
-    c.cairo_arc(cr, xx + r, yy + hh - r, r, std.math.pi / 2.0, std.math.pi);
-    c.cairo_arc(cr, xx + r, yy + r, r, std.math.pi, 3 * std.math.pi / 2.0);
-    c.cairo_close_path(cr);
+    shell_cairo.roundedPath(cr, @floatFromInt(x), @floatFromInt(y), @floatFromInt(w), @floatFromInt(h), r);
 }
 /// One bounded raster per icon, including its selection/hover decoration. A
 /// frame's damage can cross an icon repeatedly without rebuilding its curves,

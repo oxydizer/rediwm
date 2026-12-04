@@ -124,6 +124,7 @@ pub fn applyPending(cc: *ControlCenter) void {
     }
     if (cc.pending_page) |page| {
         cc.pending_page = null;
+        cc.desktop.header_zone = null;
         cc.selectPage(page);
     }
 }

@@ -650,22 +650,6 @@ const ArchiveInput = struct {
     passphrase: ?[]const u8,
 };
 
-fn writeArchiveUnsigned(comptime T: type, output: []u8, value: T) void {
-    for (0..@sizeOf(T)) |index| {
-        const shift: std.math.Log2Int(T) = @intCast(index * 8);
-        output[index] = @truncate(value >> shift);
-    }
-}
-
-fn readArchiveUnsigned(comptime T: type, input: []const u8) T {
-    var value: T = 0;
-    for (0..@sizeOf(T)) |index| {
-        const shift: std.math.Log2Int(T) = @intCast(index * 8);
-        value |= @as(T, input[index]) << shift;
-    }
-    return value;
-}
-
 const ArchiveCreateInput = struct {
     job_id: io_manager.JobId,
     cancel: *archive.Cancel,
@@ -703,24 +687,16 @@ fn makeArchiveCreateInput(
 
     const job_end = @sizeOf(io_manager.JobId);
     const cancel_end = job_end + @sizeOf(usize);
-    writeArchiveUnsigned(io_manager.JobId, bytes[0..job_end], job_id);
-    writeArchiveUnsigned(usize, bytes[job_end..cancel_end], @intFromPtr(cancel));
+    std.mem.writeInt(io_manager.JobId, bytes[0..job_end], job_id, .little);
+    std.mem.writeInt(usize, bytes[job_end..cancel_end], @intFromPtr(cancel), .little);
     bytes[cancel_end] = @backingInt(details.format);
     bytes[cancel_end + 1] = @backingInt(details.compression);
 
     const count_end = cancel_end + 2 + @sizeOf(usize);
-    writeArchiveUnsigned(
-        usize,
-        bytes[cancel_end + 2 .. count_end],
-        details.sources.len,
-    );
+    std.mem.writeInt(usize, bytes[cancel_end + 2 .. count_end], details.sources.len, .little);
     const passphrase_len = if (details.passphrase) |value| value.len else 0;
     const passphrase_end = count_end + @sizeOf(usize);
-    writeArchiveUnsigned(
-        usize,
-        bytes[count_end..passphrase_end],
-        passphrase_len,
-    );
+    std.mem.writeInt(usize, bytes[count_end..passphrase_end], passphrase_len, .little);
 
     var cursor: usize = passphrase_end;
     for ([_][]const u8{ details.destination, details.final_name }) |value| {
@@ -757,10 +733,7 @@ fn parseArchiveCreateInput(
     const passphrase_end = count_end + @sizeOf(usize);
     if (bytes.len < passphrase_end + 3) return error.InvalidArchiveInput;
 
-    const cancel_address = readArchiveUnsigned(
-        usize,
-        bytes[job_end..cancel_end],
-    );
+    const cancel_address = std.mem.readInt(usize, bytes[job_end..cancel_end], .little);
     if (cancel_address == 0) return error.InvalidArchiveInput;
     const format: archive_create.Format = switch (bytes[cancel_end]) {
         0 => .zip,
@@ -774,16 +747,10 @@ fn parseArchiveCreateInput(
         3 => .best,
         else => return error.InvalidArchiveInput,
     };
-    const source_count = readArchiveUnsigned(
-        usize,
-        bytes[cancel_end + 2 .. count_end],
-    );
+    const source_count = std.mem.readInt(usize, bytes[cancel_end + 2 .. count_end], .little);
     if (source_count == 0 or source_count > 250_000)
         return error.InvalidArchiveInput;
-    const passphrase_len = readArchiveUnsigned(
-        usize,
-        bytes[count_end..passphrase_end],
-    );
+    const passphrase_len = std.mem.readInt(usize, bytes[count_end..passphrase_end], .little);
     if (passphrase_len > 4096) return error.InvalidArchiveInput;
 
     var remaining = bytes[passphrase_end..];
@@ -811,7 +778,7 @@ fn parseArchiveCreateInput(
         return error.InvalidArchiveInput;
 
     return .{
-        .job_id = readArchiveUnsigned(io_manager.JobId, bytes[0..job_end]),
+        .job_id = std.mem.readInt(io_manager.JobId, bytes[0..job_end], .little),
         .cancel = @ptrFromInt(cancel_address),
         .destination = destination,
         .final_name = final_name,
@@ -925,20 +892,16 @@ fn makeArchiveInput(
     const bytes = try allocator.alloc(u8, total_size);
     errdefer allocator.free(bytes);
 
-    writeArchiveUnsigned(io_manager.JobId, bytes[0..@sizeOf(io_manager.JobId)], job_id);
-    writeArchiveUnsigned(
-        usize,
-        bytes[@sizeOf(io_manager.JobId)..header_size],
-        @intFromPtr(cancel),
-    );
+    std.mem.writeInt(io_manager.JobId, bytes[0..@sizeOf(io_manager.JobId)], job_id, .little);
+    std.mem.writeInt(usize, bytes[@sizeOf(io_manager.JobId)..header_size], @intFromPtr(cancel), .little);
     @memcpy(bytes[header_size..source_end], source_path);
     bytes[source_end] = 0;
     @memcpy(bytes[parent_start..parent_end], staging_parent);
     bytes[parent_end] = 0;
     @memcpy(bytes[member_start..member_end], member);
     bytes[member_end] = 0;
-    writeArchiveUnsigned(usize, bytes[count_start..members_start], member_paths.len);
-    writeArchiveUnsigned(usize, bytes[members_start..passphrase_len_end], passphrase_len);
+    std.mem.writeInt(usize, bytes[count_start..][0..@sizeOf(usize)], member_paths.len, .little);
+    std.mem.writeInt(usize, bytes[members_start..][0..@sizeOf(usize)], passphrase_len, .little);
     var cursor = passphrase_len_end;
     for (member_paths) |path| {
         const path_end = cursor + path.len;
@@ -959,14 +922,8 @@ fn parseArchiveInput(input: *const io_executor.OwnedPayload) !ArchiveInput {
     const header_size = @sizeOf(io_manager.JobId) + @sizeOf(usize);
     if (bytes.len < header_size + 3) return error.InvalidArchiveInput;
 
-    const job_id = readArchiveUnsigned(
-        io_manager.JobId,
-        bytes[0..@sizeOf(io_manager.JobId)],
-    );
-    const cancel_address = readArchiveUnsigned(
-        usize,
-        bytes[@sizeOf(io_manager.JobId)..header_size],
-    );
+    const job_id = std.mem.readInt(io_manager.JobId, bytes[0..@sizeOf(io_manager.JobId)], .little);
+    const cancel_address = std.mem.readInt(usize, bytes[@sizeOf(io_manager.JobId)..header_size], .little);
     if (cancel_address == 0) return error.InvalidArchiveInput;
 
     const source_bytes = bytes[header_size..];
@@ -983,10 +940,10 @@ fn parseArchiveInput(input: *const io_executor.OwnedPayload) !ArchiveInput {
     const count_start = member_end + 1;
     const count_end = try std.math.add(usize, count_start, @sizeOf(usize));
     if (count_end > member_bytes.len) return error.InvalidArchiveInput;
-    const member_count = readArchiveUnsigned(usize, member_bytes[count_start..count_end]);
+    const member_count = std.mem.readInt(usize, member_bytes[count_start..][0..@sizeOf(usize)], .little);
     const passphrase_len_end = try std.math.add(usize, count_end, @sizeOf(usize));
     if (passphrase_len_end > member_bytes.len) return error.InvalidArchiveInput;
-    const passphrase_len = readArchiveUnsigned(usize, member_bytes[count_end..passphrase_len_end]);
+    const passphrase_len = std.mem.readInt(usize, member_bytes[count_end..][0..@sizeOf(usize)], .little);
     if (passphrase_len > 4096) return error.InvalidArchiveInput;
     const member_paths_bytes = member_bytes[passphrase_len_end..];
     var remaining = member_paths_bytes;
@@ -1147,12 +1104,7 @@ fn executeDirectoryFinalization(
     const item = item_arg;
     const stats = io_finalize.execute(allocator, &item.input) catch
         return failWork(item);
-    return .{
-        .token = item.token,
-        .outcome = if (stats.failed == 0) .completed else .failed,
-        .operation_kind = item.operation_kind,
-        .input = item.input,
-    };
+    return item.completion(if (stats.failed == 0) .completed else .failed, null);
 }
 
 fn executeArchive(
@@ -1231,11 +1183,7 @@ fn executeArchive(
         );
     };
 
-    return archiveCompletion(
-        item,
-        .waiting,
-        .{ .allocator = allocator, .bytes = stage },
-    );
+    return item.completion(.waiting, .{ .allocator = allocator, .bytes = stage });
 }
 
 fn executeArchiveCreate(
@@ -1283,11 +1231,7 @@ fn executeArchiveCreate(
     allocator.free(archive_path);
 
     // The worker has finished writing, not publishing.
-    return archiveCompletion(
-        item,
-        .waiting,
-        .{ .allocator = allocator, .bytes = stage },
-    );
+    return item.completion(.waiting, .{ .allocator = allocator, .bytes = stage });
 }
 
 fn archiveStageCompletion(
@@ -1297,44 +1241,15 @@ fn archiveStageCompletion(
     stage: []u8,
     authentication_failed: bool,
 ) io_executor.WorkCompletion {
-    return archiveCompletion(item, outcome, .{
+    return item.completion(outcome, .{
         .allocator = allocator,
         .bytes = stage,
         .tag = if (authentication_failed) archive_authentication_result_tag else 0,
     });
 }
 
-fn archiveCompletion(
-    item_arg: io_executor.WorkItem,
-    outcome: io_manager.WorkResult,
-    result: io_executor.OwnedPayload,
-) io_executor.WorkCompletion {
-    var item = item_arg;
-    if (item.continuation) |*continuation| {
-        continuation.deinit();
-        item.continuation = null;
-    }
-    return .{
-        .token = item.token,
-        .outcome = outcome,
-        .operation_kind = item.operation_kind,
-        .input = item.input,
-        .result = result,
-    };
-}
-
-fn failWork(item_arg: io_executor.WorkItem) io_executor.WorkCompletion {
-    var item = item_arg;
-    if (item.continuation) |*continuation| {
-        continuation.deinit();
-        item.continuation = null;
-    }
-    return .{
-        .token = item.token,
-        .outcome = .failed,
-        .operation_kind = item.operation_kind,
-        .input = item.input,
-    };
+fn failWork(item: io_executor.WorkItem) io_executor.WorkCompletion {
+    return item.completion(.failed, null);
 }
 
 fn accept(
@@ -1547,14 +1462,8 @@ fn discard(
             if (input.bytes) |bytes| {
                 const header_size = @sizeOf(io_manager.JobId) + @sizeOf(usize);
                 if (bytes.len >= header_size) {
-                    const job_id = readArchiveUnsigned(
-                        io_manager.JobId,
-                        bytes[0..@sizeOf(io_manager.JobId)],
-                    );
-                    const cancel_address = readArchiveUnsigned(
-                        usize,
-                        bytes[@sizeOf(io_manager.JobId)..header_size],
-                    );
+                    const job_id = std.mem.readInt(io_manager.JobId, bytes[0..@sizeOf(io_manager.JobId)], .little);
+                    const cancel_address = std.mem.readInt(usize, bytes[@sizeOf(io_manager.JobId)..header_size], .little);
                     if (context.archive_cancellations.get(job_id)) |lease| {
                         if (@intFromPtr(lease.cancel) == cancel_address)
                             resources = takeArchiveCancellation(context, job_id);

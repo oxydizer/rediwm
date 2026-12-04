@@ -23,6 +23,7 @@ const app_input = @import("app_input.zig");
 const app_edit = @import("app_edit.zig");
 const app_dialogs = @import("app_dialogs.zig");
 const app_render = @import("app_render.zig");
+const app_host = @import("app_host.zig");
 const a = std.heap.c_allocator;
 const Dialog = enum { none, save, trash, discard };
 const Pending = union(enum) { none, close, select: usize };
@@ -55,9 +56,14 @@ pub const App = struct {
     /// of content items, the hover hint), in app coordinates: like
     /// `toolbar_dirty`, a frame with only this repaints just these rects.
     pointer_damage: @import("ui").repaint.Region = .{},
-    title_changed: bool = true,
     title: [1024:0]u8 = @splat(0),
     closed: bool = false,
+    focused: bool = false,
+    suspended: bool = false,
+    /// Opened by Files as a preview: focus goes back to it on closing.
+    return_focus: bool = false,
+    axis_source: @import("app_kit").wayland.client.wl.Pointer.AxisSource = .wheel,
+    swipe: @import("ui").trackpad_navigation.Gesture = .{},
     ctrl: bool = false,
     shift: bool = false,
     alt: bool = false,
@@ -198,6 +204,19 @@ pub const App = struct {
 
     pub const cursorName = app_render.cursorName;
     pub const render = app_render.render;
+
+    pub const onLoop = app_host.onLoop;
+    pub const pollFds = app_host.pollFds;
+    pub const timeoutMs = app_host.timeoutMs;
+    pub const setSuspended = app_host.setSuspended;
+    pub const repaintPending = app_host.repaintPending;
+    pub const frameDamage = app_host.frameDamage;
+    pub const pointerLeave = app_host.pointerLeave;
+    pub const handleAxisSource = app_host.handleAxisSource;
+    pub const handleAxis = app_host.handleAxis;
+    pub const handleAxisStop = app_host.handleAxisStop;
+    pub const returnFocusAppId = app_host.returnFocusAppId;
+    pub const returnFocusToken = app_host.returnFocusToken;
 };
 pub fn clippedText(cr: *c.cairo_t, str: []const u8, r: Rect, size: f64, bold: bool) void {
     c.cairo_save(cr);
@@ -207,12 +226,7 @@ pub fn clippedText(cr: *c.cairo_t, str: []const u8, r: Rect, size: f64, bold: bo
     drawText(cr, str, r.x, r.y + (r.h + size) / 2 - 2, size, bold);
 }
 pub fn rounded(cr: *c.cairo_t, r: Rect, radius: f64) void {
-    c.cairo_new_sub_path(cr);
-    c.cairo_arc(cr, r.x + r.w - radius, r.y + radius, radius, -std.math.pi / 2.0, 0);
-    c.cairo_arc(cr, r.x + r.w - radius, r.y + r.h - radius, radius, 0, std.math.pi / 2.0);
-    c.cairo_arc(cr, r.x + radius, r.y + r.h - radius, radius, std.math.pi / 2.0, std.math.pi);
-    c.cairo_arc(cr, r.x + radius, r.y + radius, radius, std.math.pi, std.math.pi * 1.5);
-    c.cairo_close_path(cr);
+    shell_ui.roundedPath(cr, r.x, r.y, r.w, r.h, radius);
 }
 pub fn paintImage(cr: *c.cairo_t, im: decoder.Image, r: Rect) void {
     const surface = c.cairo_image_surface_create_for_data(@ptrCast(im.pixels.ptr), c.CAIRO_FORMAT_ARGB32, im.w, im.h, im.w * 4);

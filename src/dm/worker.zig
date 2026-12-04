@@ -161,11 +161,7 @@ fn signalGroup(pid: linux.pid_t, sig: linux.SIG) void {
     _ = linux.kill(pid, sig);
 }
 
-fn monotonicMs() i64 {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
+const monotonicMs = platform.clock.monotonicMs;
 
 const Account = struct { home: [:0]const u8, shell: [:0]const u8, uid: u32, gid: u32, found: bool };
 

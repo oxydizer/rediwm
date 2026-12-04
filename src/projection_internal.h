@@ -192,6 +192,8 @@ struct tree_props {
   void **slot;
   bool has_zoom, has_scale, has_clip, unclipped, has_shadow, inert, has_dim;
   uint64_t home_output;
+  struct wlr_box viewport;
+  struct rediwm_xform view;
   unsigned pane;
   double zoom, scale;
   struct dim dim;

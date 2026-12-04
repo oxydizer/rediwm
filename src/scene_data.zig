@@ -40,6 +40,7 @@ pub const SceneData = struct {
         toast: *@import("notifications/toast.zig").Toast,
         /// Override-redirect X11 window (menu/tooltip). No chrome.
         xwayland_unmanaged: *@import("xwayland_unmanaged.zig"),
+        zone_control: @import("zone_headers.zig").Target,
         mini_map: *@import("mini_map.zig"),
         /// A tile of the compositor-drawn desktop.
         desktop: *@import("desktop/embedded.zig").Desktop,
@@ -82,6 +83,7 @@ pub const Hit = union(enum) {
     toast: ToastHit,
     xwayland_unmanaged: UnmanagedHit,
     mini_map: *@import("mini_map.zig"),
+    zone_control: @import("zone_headers.zig").Target,
     /// Desktop-local logical coordinates, already mapped through the camera.
     desktop: struct { desktop: *@import("desktop/embedded.zig").Desktop, x: f64, y: f64 },
 
@@ -192,6 +194,7 @@ fn shellHit(data: *SceneData, lx: f64, ly: f64) Hit {
                 const local = toNodeLocal(&t.buffer_node.node, lx, ly);
                 break :blk .{ .toast = .{ .toast = t, .sx = local.x, .sy = local.y } };
             },
+            .zone_control => |target| .{ .zone_control = target },
             .mini_map => |map| .{ .mini_map = map },
             .desktop => |desktop| blk: {
                 const local = desktop.localPoint(lx, ly);

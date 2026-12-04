@@ -28,9 +28,7 @@ pub fn sendDoctorQuery(sock_fd: std.posix.fd_t, query: []const u8, allocator: st
 }
 
 pub fn nowUs() i64 {
-    var ts: std.posix.timespec = undefined;
-    _ = std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1_000_000 + @divTrunc(ts.nsec, 1000);
+    return @intCast(@import("platform").clock.monotonicNs() / std.time.ns_per_us);
 }
 
 pub fn runDoctor(socket_path: []const u8, allocator: std.mem.Allocator, is_json: bool) !void {

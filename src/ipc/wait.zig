@@ -99,12 +99,7 @@ pub const WaitManager = struct {
                 if (opt_out) |o| mgr.allocator.free(o);
             },
         }
-        if (entry.request_id) |rid| {
-            switch (rid) {
-                .string => |s| mgr.allocator.free(s),
-                .integer => {},
-            }
-        }
+        if (entry.request_id) |rid| rid.free(mgr.allocator);
         mgr.allocator.destroy(entry);
     }
 
@@ -184,7 +179,7 @@ pub const WaitManager = struct {
         errdefer mgr.freeEntry(entry);
         const owned_condition = try mgr.cloneCondition(condition);
         entry.kind = .{ .condition = owned_condition };
-        const owned_request_id = if (request_id) |rid| try mgr.cloneRequestId(rid) else null;
+        const owned_request_id = if (request_id) |rid| try rid.clone(mgr.allocator) else null;
         entry.request_id = owned_request_id;
         mgr.next_wait_id += 1;
 
@@ -238,7 +233,7 @@ pub const WaitManager = struct {
         errdefer mgr.freeEntry(entry);
         const owned_output = if (output_name) |o| try mgr.allocator.dupe(u8, o) else null;
         entry.kind = .{ .frame = owned_output };
-        const owned_request_id = if (request_id) |rid| try mgr.cloneRequestId(rid) else null;
+        const owned_request_id = if (request_id) |rid| try rid.clone(mgr.allocator) else null;
         entry.request_id = owned_request_id;
         mgr.next_wait_id += 1;
 
@@ -407,7 +402,6 @@ pub const WaitManager = struct {
 
     const isConditionMet = wait_conditions.isConditionMet;
     const cloneCondition = wait_conditions.cloneCondition;
-    const cloneRequestId = wait_conditions.cloneRequestId;
 };
 
 fn handleWaitTimer(entry: *WaitEntry) c_int {

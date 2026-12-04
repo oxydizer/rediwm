@@ -119,10 +119,7 @@ pub const Window = struct {
 
         try self.subtitles.create(compositor, self.subcompositor.?, self.viewporter.?, self.root, self.shm.?);
         try self.osd.create(compositor, self.subcompositor.?, self.viewporter.?, self.root, self.shm.?, self.scales);
-        if (self.input.cursor.manager == null) {
-            self.input.cursor_theme = @import("ui").client_cursor.loadFallback(self.shm.?);
-            self.input.cursor_surface = try compositor.createSurface();
-        }
+        try self.input.cursor.createFallback(compositor, self.shm.?);
         if (self.content_manager) |mgr| {
             self.root_hint = try mgr.getSurfaceContentType(self.root);
             self.video_hint = try mgr.getSurfaceContentType(self.video);

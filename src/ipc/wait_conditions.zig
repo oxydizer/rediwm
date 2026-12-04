@@ -366,10 +366,3 @@ pub fn cloneCondition(mgr: *WaitManager, cond: protocol.WaitCondition) !protocol
         else => return cond,
     }
 }
-
-pub fn cloneRequestId(mgr: *WaitManager, rid: protocol.RequestId) !protocol.RequestId {
-    return switch (rid) {
-        .integer => |i| .{ .integer = i },
-        .string => |s| .{ .string = try mgr.allocator.dupe(u8, s) },
-    };
-}

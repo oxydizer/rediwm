@@ -3,9 +3,7 @@ const wp = @import("wayland").client.wp;
 const wl = @import("wayland").client.wl;
 
 pub fn now() i64 {
-    var ts: std.posix.timespec = undefined;
-    _ = std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts);
-    return ts.sec * std.time.ns_per_s + ts.nsec;
+    return @intCast(@import("platform").clock.monotonicNs());
 }
 
 pub const Clock = struct {

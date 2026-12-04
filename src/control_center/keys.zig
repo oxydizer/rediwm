@@ -28,6 +28,7 @@ pub fn selectSearchPage(cc: *ControlCenter, page: Page) void {
     if (cc.page == .shortcuts and page != .shortcuts) {
         if (!cc.shortcuts.autosaveInline(cc)) return;
     }
+    if (page != .desktop or cc.search.active) cc.desktop.header_zone = null;
     cc.shortcuts.cancel();
     // The service list is only kept live while its page is on screen.
     if (cc.page == .services and page != .services) if (cc.systemd_client) |client| client.hide();
@@ -150,7 +151,7 @@ pub fn selectKey(cc: *ControlCenter, key: ui.input.Key, shift: bool) bool {
             }
         }
     }
-    if (cc.is_welcome or cc.page == .input or cc.page == .users or cc.page == .services or cc.page == .printers or cc.page == .network or cc.page == .bluetooth or cc.page == .region or cc.page == .power or cc.page == .keys or cc.page == .shortcuts) {
+    if (cc.is_welcome or cc.page == .desktop or cc.page == .input or cc.page == .users or cc.page == .services or cc.page == .printers or cc.page == .network or cc.page == .bluetooth or cc.page == .region or cc.page == .power or cc.page == .keys or cc.page == .shortcuts) {
         const focused = dispatcher.focused;
         if (cc.page == .shortcuts and key == .enter) {
             if (cc.shortcuts.commitInline(cc, focused)) return true;

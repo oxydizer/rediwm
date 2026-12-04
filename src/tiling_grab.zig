@@ -128,8 +128,9 @@ pub fn motion(input: *Input) void {
     const pane: panorama.Pane = if (session.kind == .resize) panorama.membership(top) else .none;
     const from = panorama.sourcePoint(input.server, pane, session.start_x, session.start_y);
     const to = panorama.sourcePoint(input.server, pane, input.cursor.x, input.cursor.y);
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
+    const scale = if (@import("hybrid_zones.zig").forWindow(top)) |v| v.scale else 1;
+    const dx = (to.x - from.x) / scale;
+    const dy = (to.y - from.y) / scale;
     if (!session.moved and @abs(dx) < @import("snap.zig").unsnap_px and @abs(dy) < @import("snap.zig").unsnap_px) return;
     session.moved = true;
     input.title_press = null;

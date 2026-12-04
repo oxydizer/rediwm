@@ -1061,7 +1061,7 @@ msgstr "Wähle eine Sprache von der Selbsttestseite oder probiere ein Muster. Ha
 msgid "Choose a path without quotes, backslashes or control characters."
 msgstr "Wähle einen Pfad ohne Anführungszeichen, Rückstriche oder Steuerzeichen."
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Choose a source. Escape cancels."
 msgstr "Wähle eine Quelle. Escape bricht ab."
 
@@ -3737,7 +3737,7 @@ msgstr "Keine Sitzungen installiert"
 msgid "No settings found"
 msgstr "Keine Einstellungen gefunden"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "No sources available."
 msgstr "Keine Quellen verfügbar."
 
@@ -5239,7 +5239,7 @@ msgstr "Einstellungen"
 msgid "Shadow"
 msgstr "Schatten"
 
-#: src/share_picker/client.zig
+#: src/share_picker/app.zig
 msgid "Share screen"
 msgstr "Bildschirm teilen"
 
@@ -8060,3 +8060,7 @@ msgstr "Größen sichtbarer Ordner auf lokalen Laufwerken berechnen. Sie können
 #, fuzzy
 msgid "files measure directory disk usage"
 msgstr "Dateien messen Verzeichnis Speicherplatz"
+
+#: src/rediterm/menus.zig
+msgid "Animate busy cursor"
+msgstr "Cursor bei Aktivität animieren"

@@ -93,13 +93,7 @@ fn writeArchiveBenchmarkFixture(
     try std.testing.expectEqual(@as(c_int, 0), api.archive_write_close(writer));
 }
 
-fn archiveBenchmarkNowNs() u64 {
-    var ts: std.c.timespec = undefined;
-    const result = std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts);
-    std.debug.assert(result == 0);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s +
-        @as(u64, @intCast(ts.nsec));
-}
+const archiveBenchmarkNowNs = @import("platform").clock.monotonicNs;
 
 fn measureArchiveExtraction(
     allocator: std.mem.Allocator,

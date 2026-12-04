@@ -52,6 +52,8 @@ pub const App = struct {
     host: Host = .none,
     /// Embedded hosts present prompts above windows in a separate scene layer.
     separate_overlays: bool = false,
+    /// The embedded desktop layers zone wallpapers between the background and icons.
+    separate_wallpaper: bool = false,
     wallpaper: ?@import("wallpaper.zig").Image = null,
     /// Bumped whenever `wallpaper` changes to a different image.
     wallpaper_revision: u64 = 0,
@@ -87,7 +89,7 @@ pub const App = struct {
     deletion: deletion.State = .{},
     /// The Trash's Properties window, the one Files shows too.
     trash_card: ?trash_properties.State = null,
-    catalog: []const @import("dotdesktop.zig").parser.AppEntry = &.{},
+    catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
     applications: ?@import("../files/open_with.zig").State = null,
     picker_theme: @import("../icon_theme.zig").Config = .{ .theme_name = "", .base_dirs = &.{} },
     menu_labels: [8][]const u8 = undefined,

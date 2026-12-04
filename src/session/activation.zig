@@ -309,14 +309,14 @@ fn onReply(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Fail
 /// The connection times each call out itself; this deadline only guards
 /// against a stalled loop.
 fn waitForReplies(loop: *wl.EventLoop, replies: []const *const Reply) !void {
-    const deadline = try monotonicMillis() + publish_timeout_ms + 1000;
+    const deadline = monotonicMillis() + publish_timeout_ms + 1000;
     while (true) {
         const pending = for (replies) |r| {
             if (!r.done) break true;
         } else false;
         if (!pending) return;
 
-        const now = try monotonicMillis();
+        const now = monotonicMillis();
         if (now >= deadline) return error.Timeout;
 
         const remaining = deadline - now;
@@ -329,14 +329,7 @@ fn waitForReplies(loop: *wl.EventLoop, replies: []const *const Reply) !void {
     }
 }
 
-fn monotonicMillis() !i64 {
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => {},
-        else => return error.ClockReadFailed,
-    }
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
+const monotonicMillis = @import("platform").clock.monotonicMs;
 
 test "nested detection treats wayland and headless backends as nested" {
     try std.testing.expect(isNested(.{ .backends = "wayland" }));

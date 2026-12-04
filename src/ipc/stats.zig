@@ -222,16 +222,7 @@ pub fn recordFailedCommit() void {
     global_stats.output_failed_commits +%= 1;
 }
 
-pub fn nowNs() u64 {
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => {},
-        else => return 0,
-    }
-    const sec: u64 = @intCast(@max(ts.sec, 0));
-    const nsec: u64 = @intCast(@max(ts.nsec, 0));
-    return sec *% 1_000_000_000 +% nsec;
-}
+pub const nowNs = @import("platform").clock.monotonicNs;
 
 pub fn recordTitlebarPaint() void {
     global_stats.titlebar_paints +%= 1;

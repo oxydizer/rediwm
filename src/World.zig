@@ -122,6 +122,8 @@ pub fn deinit(world: *World) void {
 }
 pub fn syncPresentation(world: *World) void {
     world.panorama.sync(world.server);
+    var outputs = world.server.outputs.iterator(.forward);
+    while (outputs.next()) |out| out.zone_headers.sync(out);
     if (world.server.xwayland) |xwayland| xwayland.syncGeometry();
     const now = anim.nowMs();
     var it = world.toplevels.iterator(.forward);

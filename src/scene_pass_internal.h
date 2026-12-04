@@ -24,6 +24,31 @@
 #include <wlr/util/log.h>
 #include <wlr/util/transform.h>
 
+// Each program's bit of pass.targets_set, set once the pass has sent it the
+// target's size. A program with none sends it with every draw. Every
+// scene_pass_*.c shares the set, so all the bits are handed out here.
+enum {
+    PROGRAM_BIT_NONE = 0, // the pane program
+    PROGRAM_BIT_SHAPED = 1u << 3,
+    PROGRAM_BIT_SHAPED_EXTERNAL = 1u << 4,
+    PROGRAM_BIT_BLUR = 1u << 5,
+    PROGRAM_BIT_SHAPED_POLY = 1u << 6,
+    PROGRAM_BIT_SHAPED_POLY_EXTERNAL = 1u << 7,
+    PROGRAM_BIT_RIBBON = 1u << 8,
+    PROGRAM_BIT_LIN = 1u << 9,
+    PROGRAM_BIT_LIN_EXTERNAL = 1u << 10,
+    PROGRAM_BIT_LIN_POLY = 1u << 11,
+    PROGRAM_BIT_LIN_POLY_EXTERNAL = 1u << 12,
+    PROGRAM_BIT_ENCODE = 1u << 13,
+    PROGRAM_BIT_RIBBON_LIN = 1u << 14,
+    // client[i] takes this bit shifted left by i: keep it above all the others.
+    PROGRAM_BIT_CLIENT = 1u << 15,
+    CLIENT_PROGRAMS = 8,
+};
+_Static_assert(PROGRAM_BIT_CLIENT > PROGRAM_BIT_RIBBON_LIN &&
+    (unsigned long long)PROGRAM_BIT_CLIENT << (CLIENT_PROGRAMS - 1) <= 0xffffffffu,
+    "the client programs' bits overlap another or leave the set");
+
 struct program {
     GLuint id;
     unsigned bit; // which bit of pass.targets_set tracks this program's target size
@@ -66,7 +91,7 @@ struct rediwm_scene_renderer {
     // uniform, which every fragment of a draw reads the same). The one for external
     // textures is built by enable_external.
     struct program shaped, shaped_external;
-    struct program client[8]; // managed source draws, by destination, polygon and sampler
+    struct program client[CLIENT_PROGRAMS]; // managed source draws, by destination, polygon and sampler
     bool yuv_warned;
     struct wl_list yuv_images; // EGL images for client buffers with declared YCbCr representation
     bool external_tried, external_ok;

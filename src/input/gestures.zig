@@ -117,11 +117,12 @@ pub fn handlePinchBegin(input: *Input, time_msec: u32, fingers: u32) void {
     if (input.server.polkit_dialog != null or input.server.world.overview.active()) return;
     if (input.server.idle) |im| im.notifyActivity(.pointer);
     if (input.gesture == .compositor_swipe) {
-        input.server.world.endPanGesture();
+        if (input.zone_gesture != null) @import("../zone_gesture.zig").end(input, false) else input.server.world.endPanGesture();
         input.gesture = .none;
         input.server.scheduleFrames();
     }
     if (input.gesture == .strip_swipe) endStripSwipe(input, false);
+    if (fingers >= 2 and @import("../zone_gesture.zig").begin(input, true)) return;
     if (fingers >= 2 and compositorOwnsPinch(input)) {
         input.gesture = .compositor_pinch;
         input.server.world.beginPinch(input.cursor.x, input.cursor.y);
@@ -134,7 +135,7 @@ pub fn handlePinchBegin(input: *Input, time_msec: u32, fingers: u32) void {
 pub fn handlePinchUpdate(input: *Input, time_msec: u32, dx: f64, dy: f64, scale: f64, rotation: f64) void {
     if (input.server.polkit_dialog != null or input.server.world.overview.active()) return;
     if (input.gesture == .compositor_pinch) {
-        input.server.world.pinchTo(scale);
+        if (input.zone_gesture) |*g| g.pinch(input, scale) else input.server.world.pinchTo(scale);
         return;
     }
     input.pointer_gestures.sendPinchUpdate(input.seat, time_msec, dx, dy, scale, rotation);
@@ -142,7 +143,7 @@ pub fn handlePinchUpdate(input: *Input, time_msec: u32, dx: f64, dy: f64, scale:
 
 pub fn handlePinchEnd(input: *Input, time_msec: u32, cancelled: bool) void {
     if (input.gesture == .compositor_pinch) {
-        input.server.world.endPinch(cancelled);
+        if (input.zone_gesture != null) @import("../zone_gesture.zig").end(input, cancelled) else input.server.world.endPinch(cancelled);
         input.gesture = .none;
         input.server.scheduleFrames();
         return;
@@ -158,7 +159,7 @@ pub fn handleSwipeBegin(input: *Input, time_msec: u32, fingers: u32) void {
     if (input.server.polkit_dialog != null or input.server.world.overview.active()) return;
     if (input.server.idle) |im| im.notifyActivity(.pointer);
     if (input.gesture == .compositor_pinch) {
-        input.server.world.endPinch(false);
+        if (input.zone_gesture != null) @import("../zone_gesture.zig").end(input, false) else input.server.world.endPinch(false);
         input.gesture = .none;
     }
     if (input.gesture == .strip_swipe) endStripSwipe(input, false);
@@ -168,6 +169,7 @@ pub fn handleSwipeBegin(input: *Input, time_msec: u32, fingers: u32) void {
         scroll_motion.begin(input.server, id, .swipe);
         return;
     }
+    if (fingers == 2 and @import("../zone_gesture.zig").begin(input, false)) return;
     if (compositorOwnsSwipe(input, fingers)) {
         input.gesture = .compositor_swipe;
         input.server.world.beginPan();
@@ -180,6 +182,7 @@ pub fn handleSwipeBegin(input: *Input, time_msec: u32, fingers: u32) void {
 pub fn handleSwipeUpdate(input: *Input, time_msec: u32, dx: f64, dy: f64) void {
     if (input.server.polkit_dialog != null or input.server.world.overview.active()) return;
     if (input.gesture == .compositor_swipe) {
+        if (input.zone_gesture) |*g| return g.swipe(input, dx, dy);
         const z = input.server.world.camera.zoom();
         const pan_speed = input.server.config.input.pan_speed;
         input.server.world.panBy(-dx * pan_speed / z, -dy * pan_speed / z);
@@ -196,7 +199,7 @@ pub fn handleSwipeUpdate(input: *Input, time_msec: u32, dx: f64, dy: f64) void {
 pub fn handleSwipeEnd(input: *Input, time_msec: u32, cancelled: bool) void {
     if (input.gesture == .strip_swipe) return endStripSwipe(input, cancelled);
     if (input.gesture == .compositor_swipe) {
-        if (cancelled) input.server.world.cancelPan() else input.server.world.endPanGesture();
+        if (input.zone_gesture != null) @import("../zone_gesture.zig").end(input, cancelled) else if (cancelled) input.server.world.cancelPan() else input.server.world.endPanGesture();
         input.gesture = .none;
         input.server.scheduleFrames();
         return;

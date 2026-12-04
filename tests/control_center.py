@@ -166,7 +166,7 @@ print(f'fixture,backlight,{value},{value}%,100')
                     assert named('output_volume')['role'] == 'slider'
                     search('background')
                     assert named('settings_search')['text_length'] == 10
-                    assert categories() == ['appearance']
+                    assert categories() == ['appearance', 'desktop']
                     assert ipc.get_shell_state()['control_center']['category'] == 'appearance'
                     wallpaper = next(w for w in widgets() if w['role'] == 'text' and w['label'] == 'Wallpaper')
                     assert wallpaper['visible'] and not wallpaper['clipped']

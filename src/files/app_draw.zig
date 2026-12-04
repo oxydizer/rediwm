@@ -28,11 +28,7 @@ pub fn formatSize(bytes: i64, buf: []u8) []const u8 {
     return std.fmt.bufPrint(buf, "{d:.1} TB", .{tb}) catch "—";
 }
 
-pub fn nowMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000 + @divTrunc(ts.tv_nsec, 1000000);
-}
+pub const nowMs = @import("platform").clock.monotonicMs;
 
 pub fn setSource(cr: *c.cairo_t, color: [4]f32) void {
     c.cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3]);
@@ -43,14 +39,7 @@ pub fn withAlpha(color: [4]f32, alpha: f32) [4]f32 {
     return .{ color[0], color[1], color[2], color[3] * alpha };
 }
 
-pub fn roundedRect(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, r: f64) void {
-    c.cairo_new_sub_path(cr);
-    c.cairo_arc(cr, x + w - r, y + r, r, -std.math.pi / 2.0, 0);
-    c.cairo_arc(cr, x + w - r, y + h - r, r, 0, std.math.pi / 2.0);
-    c.cairo_arc(cr, x + r, y + h - r, r, std.math.pi / 2.0, std.math.pi);
-    c.cairo_arc(cr, x + r, y + r, r, std.math.pi, 3 * std.math.pi / 2.0);
-    c.cairo_close_path(cr);
-}
+pub const roundedRect = shell_ui.roundedPath;
 
 pub fn drawProgressBar(
     cr: *c.cairo_t,
