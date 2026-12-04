@@ -354,19 +354,37 @@ test "a removed app in mimeapps.list is no choice; the first installed one is" {
 pub fn launchDefault(path: []const u8, why: *Why) !void {
     const filename = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
     defer std.heap.c_allocator.free(filename);
-    var kind: TypeZ = undefined;
-    const content_type = kind.set(mime_db.guess(filename)) orelse return error.NoDefaultApplication;
-    const app = g_app_info_get_default_for_type(content_type, 0) orelse return error.NoDefaultApplication;
-    defer g_object_unref(app);
-    const file = g_file_new_for_path(filename);
-    defer g_object_unref(file);
-    var files: List = .{ .data = file };
-    var err: ?*GError = null;
-    if (g_app_info_launch(app, &files, null, &err) == 0) {
-        why.take(err);
-        return error.LaunchFailed;
-    }
+    var app = try DefaultApplication.resolve(filename);
+    defer app.deinit();
+    try app.launch(filename, why);
 }
+
+/// Owned MIME default, independent of the host's launch and placement policy.
+pub const DefaultApplication = struct {
+    handle: *anyopaque,
+
+    pub fn resolve(filename: [:0]const u8) !DefaultApplication {
+        var kind: TypeZ = undefined;
+        const content_type = kind.set(mime_db.guess(filename)) orelse return error.NoDefaultApplication;
+        return .{ .handle = g_app_info_get_default_for_type(content_type, 0) orelse return error.NoDefaultApplication };
+    }
+
+    pub fn deinit(self: *DefaultApplication) void {
+        g_object_unref(self.handle);
+        self.* = undefined;
+    }
+
+    pub fn launch(self: *const DefaultApplication, filename: [:0]const u8, why: *Why) !void {
+        const file = g_file_new_for_path(filename);
+        defer g_object_unref(file);
+        var files: List = .{ .data = file };
+        var err: ?*GError = null;
+        if (g_app_info_launch(self.handle, &files, null, &err) == 0) {
+            why.take(err);
+            return error.LaunchFailed;
+        }
+    }
+};
 
 /// Keep the bundled PDF viewer fallback, but honor an explicit alternative.
 pub fn hasAlternativeDefault(path: []const u8, bundled_id: []const u8) bool {
