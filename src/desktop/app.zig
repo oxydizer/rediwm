@@ -433,4 +433,5 @@ pub const App = struct {
 
 test {
     _ = @import("app_tests.zig");
+    _ = @import("app_properties.zig");
 }
