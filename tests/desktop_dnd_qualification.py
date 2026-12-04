@@ -37,6 +37,9 @@ def point(prompt):
 
 
 def run(case, fixture="file"):
+    grouped = fixture.startswith("multi")
+    if grouped and not case.startswith("desktop-"):
+        raise ValueError("grouped calibration currently supports Desktop sources only")
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         raise RuntimeError("run using dbus-run-session")
     root = Path(tempfile.mkdtemp(prefix="rediwm-dnd-"))
@@ -71,7 +74,7 @@ def run(case, fixture="file"):
     source = source_dir / "integrity-fixture.txt"
     target = dest_dir / source.name
     source.write_bytes(b"RediWM disposable DnD fixture\x00\xff\n")
-    if fixture != "file":
+    if fixture != "file" and not grouped:
         source.unlink()
         if fixture == "directory":
             source.mkdir()
@@ -83,6 +86,21 @@ def run(case, fixture="file"):
                 referent.write_bytes(b"untouched referent")
             source.symlink_to(referent)
     referent_before = manifest(root / "referent")
+    sources = [source]
+    if grouped:
+        second = source_dir / "second-fixture.txt"
+        if fixture == "multi-directory":
+            second.mkdir()
+            (second / "payload").write_bytes(b"second nested payload")
+        elif fixture in ("multi-symlink", "multi-dangling"):
+            if fixture == "multi-symlink":
+                (root / "referent").write_bytes(b"untouched referent")
+            second.symlink_to(root / "referent")
+        else:
+            second.write_bytes(b"distinct second payload")
+        sources.append(second)
+    referent_before = manifest(root / "referent")
+    fixtures = [(manifest(p), p, dest_dir / p.name) for p in sources]
     before = manifest(source)
     move = case.endswith("-move")
     compositor = files = None
@@ -118,6 +136,9 @@ def run(case, fixture="file"):
                 print(f"Open screenshot: {shot}", flush=True)
                 print(json.dumps(ipc.get_window_debug(wid), indent=2), flush=True)
                 start = point("Fixture icon center")
+                second_point = point("Second fixture icon center") if grouped else None
+                if grouped and (second_point == start or ipc.hit_test(*second_point).get("target_type") != "desktop"):
+                    raise RuntimeError("second fixture must hit a distinct Desktop location")
                 end = point("Empty destination area")
                 source_hit = ipc.hit_test(*start)
                 target_hit = ipc.hit_test(*end)
@@ -131,7 +152,23 @@ def run(case, fixture="file"):
                     raise RuntimeError("calibration declined")
                 with (root / "jobs.jsonl").open("w") as events, JobObserver(dirs["runtime"], events) as observer:
                     baseline = observer.baseline()
-                    evidence = JobEvidence(baseline, "move" if move else "copy", dest_dir, 1)
+                    evidence = JobEvidence(baseline, "move" if move else "copy", dest_dir, len(fixtures))
+                    if grouped:
+                        ipc.move_cursor(*second_point)
+                        ipc.pointer_button(LEFT, True)
+                        ipc.pointer_button(LEFT, False)
+                        ipc.key(CTRL, True)
+                        try:
+                            ipc.move_cursor(*start)
+                            ipc.pointer_button(LEFT, True)
+                            ipc.pointer_button(LEFT, False)
+                        finally:
+                            ipc.key(CTRL, False)
+                        ipc.wait_for_frame()
+                        ipc.screenshot(path=str(root / "selection.png"))
+                        print(f"Confirm both icons selected in {root / 'selection.png'}", flush=True)
+                        if input("Both selected (yes): ") != "yes":
+                            raise RuntimeError("group selection calibration declined")
                     ipc.move_cursor(*start)
                     try:
                         if not move:
@@ -168,8 +205,12 @@ def run(case, fixture="file"):
                         raise
                     finally:
                         ipc.screenshot(path=str(root / "after.png"))
-                        print("Source:", manifest(source), "Destination:", manifest(target))
-                    verify_transfer(before, source, target, move=move)
+                        for _, src, dst in fixtures:
+                            print(src.name, "Source:", manifest(src), "Destination:", manifest(dst))
+                    for original, src, dst in fixtures:
+                        verify_transfer(original, src, dst, move=move)
+                    if set(p.name for p in dest_dir.iterdir()) != {p.name for p in sources}:
+                        raise AssertionError("unexpected destination entries")
                     if manifest(root / "referent") != referent_before:
                         raise AssertionError("symlink referent changed")
                     print("PASS", case, fixture)
@@ -189,6 +230,6 @@ def run(case, fixture="file"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=("files-move", "files-copy", "desktop-move", "desktop-copy"))
-    parser.add_argument("--fixture", choices=("file", "directory", "symlink", "dangling"), default="file")
+    parser.add_argument("--fixture", choices=("file", "directory", "symlink", "dangling", "multi-file", "multi-directory", "multi-symlink", "multi-dangling"), default="file")
     args = parser.parse_args()
     run(args.case, args.fixture)
