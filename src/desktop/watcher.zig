@@ -388,8 +388,8 @@ pub const Worker = struct {
     }
     /// Transfers an owned picker request to the worker; no GIO launch runs on
     /// the compositor thread.
-    pub fn enqueueLaunchIntent(self: *Worker, intent: associations.LaunchIntent, token: u64) void {
-        self.enqueue(.{ .kind = .launch_intent, .path = "", .launch_intent = intent, .token = token });
+    pub fn enqueueLaunchIntent(self: *Worker, intent: associations.LaunchIntent, token: u64) bool {
+        return self.enqueueOwned(.{ .kind = .launch_intent, .path = "", .launch_intent = intent, .token = token });
     }
 
     /// Copies selected paths before queueing MIME/application discovery.
@@ -706,6 +706,11 @@ pub const Worker = struct {
                     result.error_len = @min(message.len, result.error_buf.len);
                     @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
                     _ = c.pthread_mutex_lock(&self.mutex);
+                    if (launch.pid > 0 and cmd.token != 0) {
+                        var launched = Launched{ .token = cmd.token, .pid = launch.pid };
+                        launched.setApp(launch.name);
+                        self.launched = launched;
+                    }
                     self.open_with_launch_result = result;
                     _ = c.pthread_mutex_unlock(&self.mutex);
                     signal(self.wake_main);
