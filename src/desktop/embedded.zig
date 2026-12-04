@@ -489,6 +489,14 @@ pub const Desktop = struct {
     }
 
     pub fn scroll(self: *Desktop, delta: f64) void {
+        if (self.app.edit == .properties) {
+            if (self.app.properties_dialog.state) |*card| {
+                card.wheel(delta, self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom);
+                self.app.invalidate();
+                self.schedule();
+            }
+            return;
+        }
         if (self.app.edit != .add_app) return;
         if (self.app.applications) |*picker| {
             picker.wheel(delta, self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom);
