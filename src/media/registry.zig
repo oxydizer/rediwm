@@ -151,7 +151,7 @@ test "invalid replacement preserves current owner and selection" {
     const name = prefix ++ "test";
     const token = (try registry.observe(name, ":1.2")).?;
     registry.selected = token;
-    const oversized = ":" ++ ("x" ** 255);
+    const oversized = ":" ++ ("x"**255);
     try std.testing.expectError(error.InvalidName, registry.observe(name, oversized));
     try std.testing.expectEqual(token, registry.selected.?);
     try std.testing.expectEqualStrings(":1.2", registry.find(token).?.destination());
