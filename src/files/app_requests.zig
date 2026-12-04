@@ -291,14 +291,7 @@ fn finishPermissions(self: *App, revision: usize, result: anyerror![]properties.
         changed = changed or item.changed;
     }
     if (props) |state| {
-        if (state.selection.len == 0) {
-            const item = results[0];
-            if (item.mode) |mode| state.stat.st_mode = mode;
-            state.message = if (item.failure) |err| permissionError(err) else tr("Permissions updated");
-        } else {
-            for (state.selection, results) |*selected, item| selected.mode = item.mode;
-            state.permission_failures = failed;
-        }
+        state.applyPermissionResults(results);
     } else if (failed != 0) {
         var buf: [160]u8 = undefined;
         const message = if (results.len == 1)
@@ -311,16 +304,7 @@ fn finishPermissions(self: *App, revision: usize, result: anyerror![]properties.
     self.invalidate();
 }
 
-fn permissionError(err: anyerror) []const u8 {
-    return switch (err) {
-        error.NotOwner => tr("Only the owner can change permissions"),
-        error.Symlink => tr("Symbolic link permissions cannot be changed"),
-        error.OpenFailed => tr("Could not open file to change permissions"),
-        error.StatFailed => tr("Could not read file permissions"),
-        error.ChmodFailed => tr("Could not apply permission changes"),
-        else => tr("Could not change permissions"),
-    };
-}
+const permissionError = properties.permissionError;
 
 fn finishToggle(self: *App, path: []const u8, result: anyerror!@import("c.zig").api.mode_t) void {
     const mode = result catch |err| {
