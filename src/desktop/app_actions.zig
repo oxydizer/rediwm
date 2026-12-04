@@ -176,8 +176,11 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
             return;
         }
         self.open_with_token +%= 1;
-        self.open_with_pending = true;
-        self.worker.requestOpenWith(paths.items, self.open_with_token);
+        self.open_with_pending = self.worker.requestOpenWith(paths.items, self.open_with_token);
+        if (!self.open_with_pending) {
+            self.notify("{s}", .{i18n.tr("Could not prepare the application list")});
+            self.edit = .none;
+        }
     }
     if (kind == .add_app) self.worker.enqueue(.{ .kind = .catalog, .path = "" });
     self.edit_text.clearRetainingCapacity();
