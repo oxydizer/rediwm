@@ -1,6 +1,6 @@
 # Shared Desktop file opening and Open With
 
-Status: Stage A launch contract implemented; Stage B worker integration in progress; not yet build- or runtime-validated.
+Status: Shared picker and asynchronous Desktop integration implemented; awaiting CI/build review and runtime validation.
 Base: upstream master 9dd74c655bcdba3aa29d6f02b25301cfcd0de3c0.
 Reference: Mel34/rediwm fix/desktop-inbound-dnd:docs/plans/desktop-files-integration.md.
 Worktree: ~/Projects/rediwm-desktop-file-opening.
@@ -38,11 +38,12 @@ Files remains behaviourally unchanged: its current Open With and Add App flows c
 - Added `State.prepareLaunch()` to separate shared-widget selection from execution. Files' existing `State.open()` now uses that same request and retains its current synchronous host behavior.
 - Added an observed execution path for Desktop. Desktop GIO launches can report spawned child PIDs through the existing app-scope placement callback; D-Bus activation remains valid without a PID.
 - Added worker commands and owned result channels for asynchronous Open With discovery and launch outcomes. The existing eventfd wake path is reused.
-- Desktop now requests discovery asynchronously, constructs the shared picker from the returned GIO snapshot, submits owned launch intents to the worker, and routes keyboard/pointer input and rendering through the shared picker. The fixed eight-row selector and its dedicated key/pointer/paint paths have been removed.
+- Desktop now requests discovery asynchronously, constructs the shared picker from the returned GIO snapshot, submits owned launch intents to the worker, and routes keyboard/pointer input, wheel scrolling and rendering through the shared picker. The fixed eight-row selector and its dedicated key/pointer/paint paths have been removed.
+- Open With launches now feed the existing Desktop app-scope child observation and window-placement path. Launch queue failures are reported instead of leaving the dialog stuck; a child PID is retained even if saving the requested default fails.
 - Discovery/launch results carry request tokens. Closing or replacing the dialog invalidates the token; stale results are consumed and discarded.
 - Add App shortcut mode still uses the same widget's shortcut catalogue path and remains separate from Open With discovery.
 
-These are source edits committed directly to `feat/desktop-file-opening`. They have **not** been compiled or tested in this environment. Remaining integration work includes reviewing pointer/search behavior, scrolling, result/error lifecycle, targeted regression tests and the full validation matrix. Do not treat this checkpoint as ready for user testing.
+These are source edits committed directly to `feat/desktop-file-opening`. They have **not** been compiled or tested in this environment. Remaining work: finish the lifecycle and ownership audit, add targeted regression tests, inspect CI, run the full validation matrix and perform runtime checks. Do not treat this checkpoint as ready for user testing.
 
 ## Implementation sequence
 
