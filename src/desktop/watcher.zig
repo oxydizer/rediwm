@@ -656,7 +656,17 @@ pub const Worker = struct {
                 var arena = std.heap.ArenaAllocator.init(a);
                 defer arena.deinit();
                 const mem = arena.allocator();
-                if (!cmd.folder and cmd.value.len == 0) return self.launchAssociated(cmd, mem);
+                const policy = @import("../files/opening_policy.zig");
+                const bundled: ?[]const u8 = if (cmd.folder or cmd.value.len != 0)
+                    null
+                else if (policy.prefersEditor(cmd.path))
+                    "rediwm-editor"
+                else if (policy.prefersPdf(cmd.path))
+                    "rediwm-pdf"
+                else
+                    null;
+                if (!cmd.folder and cmd.value.len == 0 and bundled == null) return self.launchAssociated(cmd, mem);
+                var sibling: [platform.exe.max_path]u8 = undefined;
                 var args: std.ArrayList([]const u8) = .empty;
                 const defaults = @import("../config_runtime/default_apps.zig");
                 const preferences = defaults.load(mem, self.io, self.environ);
@@ -665,7 +675,9 @@ pub const Worker = struct {
                 else
                     &.{};
                 var cwd: std.process.Child.Cwd = .inherit;
-                if (cmd.value.len > 0) {
+                if (bundled) |program| {
+                    try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, program), "--", cmd.path });
+                } else if (cmd.value.len > 0) {
                     if (cmd.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(entries, preferences.terminal), self.environ));
                     const parsed = try @import("../start_menu/launch.zig").parseExec(mem, cmd.value, null);
                     try args.appendSlice(mem, parsed);
