@@ -13,19 +13,10 @@ const protocol = @import("protocol.zig");
 const ui = @import("ui");
 const controlCenterState = @import("handlers_panels.zig").controlCenterState;
 
-pub fn cloneRequestId(rid: protocol.RequestId, allocator: std.mem.Allocator) !protocol.RequestId {
-    return switch (rid) {
-        .integer => |i| .{ .integer = i },
-        .string => |s| .{ .string = try allocator.dupe(u8, s) },
-    };
-}
-
-pub fn freeRequestId(rid: protocol.RequestId, allocator: std.mem.Allocator) void {
-    switch (rid) {
-        .string => |s| allocator.free(s),
-        .integer => {},
-    }
-}
+pub const cloneRequestId = protocol.RequestId.clone;
+pub const freeRequestId = protocol.RequestId.free;
+pub const findToplevelById = Server.findToplevelById;
+pub const findOutputByName = Server.findOutputByName;
 
 pub fn getBackendName(backend: *wlr.Backend) []const u8 {
     if (backend.isWl()) return "wayland";
@@ -138,7 +129,8 @@ pub fn makeWindowData(server: *Server, toplevel: *Toplevel) protocol.WindowData 
         .workspace_order = toplevel.workspace_order,
         .placement = if (toplevel.fullscreen) "fullscreen" else if (toplevel.maximized) "maximized" else if (toplevel.tile != null) "manual" else if (toplevel.auto_target != null) "automatic" else "floating",
         .floating_override = toplevel.auto_float_override,
-        .workspace_id = if (server.world.workspaces.active) toplevel.workspace_id else 1,
+        .workspace_id = if (server.world.workspaces.active) @import("../hybrid_zones.zig").owner(toplevel.workspace_id) else 1,
+        .zone = if (@import("../hybrid_zones.zig").settings(&server.world.workspaces, toplevel.workspace_id) != null) (if (toplevel.workspace_id > @import("../workspaces.zig").count) .first else .second) else null,
         .tag = @import("../extra_protocols.zig").tag(toplevel.surface(), false),
         .description = @import("../extra_protocols.zig").tag(toplevel.surface(), true),
         .content_type = @import("../extra_protocols.zig").content(server, toplevel.surface()),
@@ -276,14 +268,6 @@ pub fn makeShellStateData(server: *Server) protocol.ShellStateData {
     return shell;
 }
 
-pub fn findToplevelById(server: *Server, id: u64) ?*Toplevel {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
-        if (toplevel.id == id) return toplevel;
-    }
-    return null;
-}
-
 pub fn findFocusedToplevel(server: *Server) ?*Toplevel {
     if (server.input.seat.keyboard_state.focused_surface) |surface| {
         const top = Toplevel.fromSurface(server, surface) orelse return null;
@@ -291,14 +275,5 @@ pub fn findFocusedToplevel(server: *Server) ?*Toplevel {
     }
     // The settings window is focused without a wl_surface.
     if (server.input.open_control_center) |cc| if (cc.hasKeyboardFocus()) return cc.toplevel;
-    return null;
-}
-
-pub fn findOutputByName(server: *Server, name: []const u8) ?*Output {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
-        const out_name = std.mem.span(output.wlr_output.name);
-        if (std.mem.eql(u8, out_name, name)) return output;
-    }
     return null;
 }

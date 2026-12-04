@@ -31,9 +31,9 @@ fn captureOwned(server: *Server, ids: []const u8) !*Snapshot {
     if (server.undo.slot) |previous| {
         if (previous.kind == .focus and previous.press_seq == server.undo.press_seq) snapshot.focus = previous.focus;
     }
-    var affected: [workspaces.count]bool = @splat(false);
+    var affected: [workspaces.slot_count]bool = @splat(false);
     for (ids) |id| {
-        if (id == 0 or id > workspaces.count or affected[id - 1]) continue;
+        if (id == 0 or id > workspaces.slot_count or affected[id - 1]) continue;
         affected[id - 1] = true;
         const slot = &server.world.workspaces.slots[id - 1];
         var tree = try server.world.workspaces.tiler.trees[id - 1].clone(gpa);

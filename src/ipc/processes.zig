@@ -80,11 +80,7 @@ fn readSample(pid: i32) ?Sample {
     return .{ .cpu = stat.cpu, .start = stat.start, .rss = stat.rss };
 }
 
-fn nowNs() u64 {
-    var ts: c.struct_timespec = undefined;
-    if (c.clock_gettime(c.CLOCK_MONOTONIC, &ts) != 0) return 0;
-    return @as(u64, @intCast(ts.tv_sec)) * 1_000_000_000 + @as(u64, @intCast(ts.tv_nsec));
-}
+const nowNs = @import("platform").clock.monotonicNs;
 
 pub fn start(server: *Server, id: ?protocol.RequestId, maybe_client: ?*Client) !protocol.Response {
     const client = maybe_client orelse return .{ .err = "ClientRequired" };
@@ -117,10 +113,7 @@ pub fn start(server: *Server, id: ?protocol.RequestId, maybe_client: ?*Client) !
         ids[0] = t.id;
         try rows.append(a, .{ .pid = pid, .app_id = try a.dupe(u8, t.appId()), .window_ids = ids });
     }
-    const owned_id: ?protocol.RequestId = if (id) |rid| switch (rid) {
-        .integer => rid,
-        .string => |value| .{ .string = try a.dupe(u8, value) },
-    } else null;
+    const owned_id: ?protocol.RequestId = if (id) |rid| try rid.clone(a) else null;
     const fd = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
     if (fd < 0) return error.EventFdFailed;
     errdefer _ = c.close(fd);

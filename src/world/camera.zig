@@ -152,6 +152,7 @@ pub fn isWindowVisible(world: *World, toplevel: *Toplevel, output: *@import("../
 /// Reveal `toplevel` on `output` if it is currently offscreen.
 pub fn revealIfOffscreen(world: *World, toplevel: *Toplevel, output: *@import("../Output.zig")) void {
     world.workspaces.reveal(toplevel);
+    if (@import("../hybrid_zones.zig").settings(&world.workspaces, toplevel.workspace_id) != null) return @import("../hybrid_zones.zig").reveal(toplevel);
     if (world.workspaces.mode != .canvas) return @import("../workspaces.zig").keepClassicWindowVisible(toplevel);
     if (world.windowFocusOffset(toplevel, output, world.camera, toplevel.worldScale(), false)) |offset| {
         world.springPan(offset.x, offset.y, .camera_reveal);
@@ -169,6 +170,7 @@ pub fn windowFocusOffset(world: *World, toplevel: *Toplevel, output: *@import(".
 /// Plain pointer focus does not change the zoom beneath the pointer.
 pub fn navigateTo(world: *World, toplevel: *Toplevel, output: *@import("../Output.zig")) void {
     world.workspaces.reveal(toplevel);
+    if (@import("../hybrid_zones.zig").settings(&world.workspaces, toplevel.workspace_id) != null) return @import("../hybrid_zones.zig").reveal(toplevel);
     if (world.workspaces.mode != .canvas) return @import("../workspaces.zig").keepClassicWindowVisible(toplevel);
     if (!toplevel.in_world or toplevel.minimized) return;
     const mode = world.server.config.compositor.focus_zoom;

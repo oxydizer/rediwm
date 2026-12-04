@@ -53,7 +53,15 @@ pub const Loader = struct {
     /// Borrowed until deinit joins this worker; never set for the greeter.
     login_appearance_dir: ?[]const u8 = null,
 
-    pub fn start(allocator: Allocator, io: std.Io, candidates: []const []const u8, delay_ns: u64, login_appearance_dir: ?[]const u8) !*Loader {
+    make_thumbnail: bool,
+
+    pub const Options = struct {
+        delay_ns: u64 = 0,
+        login_appearance_dir: ?[]const u8 = null,
+        make_thumbnail: bool = true,
+    };
+
+    pub fn start(allocator: Allocator, io: std.Io, candidates: []const []const u8, options: Options) !*Loader {
         const self = try allocator.create(Loader);
         errdefer allocator.destroy(self);
 
@@ -75,9 +83,10 @@ pub const Loader = struct {
             .allocator = allocator,
             .io = io,
             .paths = paths,
-            .delay_ns = delay_ns,
+            .delay_ns = options.delay_ns,
             .eventfd = efd,
-            .login_appearance_dir = login_appearance_dir,
+            .login_appearance_dir = options.login_appearance_dir,
+            .make_thumbnail = options.make_thumbnail,
         };
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
@@ -127,7 +136,7 @@ pub const Loader = struct {
                 log.warn("wallpaper '{s}': {}", .{ path, err });
                 continue;
             };
-            const thumb: ?Thumb = if (wallpapers.thumbnail(self.allocator, image.pixels, image.width, image.height, thumb_width, thumb_height)) |pixels|
+            const thumb: ?Thumb = if (!self.make_thumbnail) null else if (wallpapers.thumbnail(self.allocator, image.pixels, image.width, image.height, thumb_width, thumb_height)) |pixels|
                 .{ .pixels = pixels }
             else |_|
                 null;

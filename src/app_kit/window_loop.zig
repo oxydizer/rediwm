@@ -35,7 +35,11 @@ pub fn run(comptime App: type, comptime Client: type, app: *App, init: std.proce
     defer fds.deinit(a);
     while (true) {
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
-        if (@hasDecl(App, "initDetached")) processTransfers(App, Client, display, &windows);
+        if (@hasDecl(App, "initDetached") or @hasDecl(App, "takeNewWindow")) processWindowRequests(App, Client, display, &windows);
+        if (@hasDecl(App, "onLoop")) {
+            const now = ui.key_repeat.nowMs();
+            for (windows.items) |window| window.app.onLoop(now);
+        }
         removeClosed(Client, &windows);
         if (windows.items.len == 0) break;
 
@@ -131,11 +135,11 @@ fn removeClosed(comptime Client: type, windows: *std.ArrayList(*Client)) void {
     var i = windows.items.len;
     while (i > 0) {
         i -= 1;
-        if (windows.items[i].app.closed) windows.orderedRemove(i).destroy();
+        if (windows.items[i].app.closed and windows.items[i].readyToClose()) windows.orderedRemove(i).destroy();
     }
 }
 
-fn processTransfers(comptime App: type, comptime Client: type, display: *wl.Display, windows: *std.ArrayList(*Client)) void {
+fn processWindowRequests(comptime App: type, comptime Client: type, display: *wl.Display, windows: *std.ArrayList(*Client)) void {
     // Creating a window may dispatch Wayland events. Drain any requests it
     // queued before destroying a closed window and its tab strip.
     var pending = true;
@@ -144,6 +148,21 @@ fn processTransfers(comptime App: type, comptime Client: type, display: *wl.Disp
         const count = windows.items.len;
         for (0..count) |i| {
             const source = windows.items[i];
+            if (@hasDecl(App, "takeNewWindow")) {
+                const state = source.app.takeNewWindow() catch |err| blk: {
+                    std.log.warn("could not prepare new window: {s}", .{@errorName(err)});
+                    break :blk null;
+                };
+                if (state) |app| {
+                    if (createOwned(App, Client, display, windows, source, app)) |window| {
+                        windows.appendAssumeCapacity(window);
+                    } else |err| {
+                        std.log.warn("could not open new window: {s}", .{@errorName(err)});
+                    }
+                    pending = true;
+                }
+            }
+            if (!@hasDecl(App, "initDetached")) continue;
             const transfer = source.app.tab_transfer orelse continue;
             source.app.tab_transfer = null;
             switch (transfer) {
@@ -167,20 +186,28 @@ fn processTransfers(comptime App: type, comptime Client: type, display: *wl.Disp
 }
 
 fn openDetached(comptime App: type, comptime Client: type, display: *wl.Display, windows: *std.ArrayList(*Client), source: *Client, id: u32) !void {
+    const window = try createOwned(App, Client, display, windows, source, source.app.initDetached());
+    var adopted = false;
+    defer if (!adopted) window.destroy();
+    if (!source.app.canTransferTab(id) or !try source.app.transferTab(window.app, id, 0)) return;
+    windows.appendAssumeCapacity(window);
+    adopted = true;
+}
+
+fn createOwned(comptime App: type, comptime Client: type, display: *wl.Display, windows: *std.ArrayList(*Client), source: *Client, state: App) !*Client {
+    const app = a.create(App) catch |err| {
+        var abandoned = state;
+        abandoned.deinit();
+        return err;
+    };
+    app.* = state;
+    errdefer {
+        app.deinit();
+        a.destroy(app);
+    }
     try windows.ensureUnusedCapacity(a, 1);
-    const app = try a.create(App);
-    app.* = source.app.initDetached();
     var options = source.options;
     options.default_width = source.app.w;
     options.default_height = source.app.h;
-    const window = Client.create(display, app, options, source.locale, source.selections, true) catch |err| {
-        app.deinit();
-        a.destroy(app);
-        return err;
-    };
-    var adopted = false;
-    defer if (!adopted) window.destroy();
-    if (!source.app.canTransferTab(id) or !try source.app.transferTab(app, id, 0)) return;
-    windows.appendAssumeCapacity(window);
-    adopted = true;
+    return Client.create(display, app, options, source.locale, source.selections, true);
 }

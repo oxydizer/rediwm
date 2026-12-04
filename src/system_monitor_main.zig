@@ -1,4 +1,5 @@
 const std = @import("std");
+const App = @import("system_monitor/app.zig").App;
 pub fn main(init: std.process.Init) !void {
     @import("i18n").init(init.minimal.environ);
     defer {
@@ -15,5 +16,14 @@ pub fn main(init: std.process.Init) !void {
         }
         return error.UnexpectedArgument;
     }
-    try @import("system_monitor/client.zig").run(init);
+    var app = try App.init(init.io);
+    defer app.deinit();
+    app.start();
+    try @import("app_kit").window.run(App, &app, init, .{
+        .app_id = "rediwm-monitor",
+        .default_width = 1080,
+        .default_height = 640,
+        .min_width = 640,
+        .min_height = 480,
+    });
 }

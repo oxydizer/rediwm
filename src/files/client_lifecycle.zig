@@ -6,7 +6,6 @@
 
 const std = @import("std");
 const wl = @import("wayland").client.wl;
-const ClientCursor = @import("ui").client_cursor;
 const c = @import("c.zig").api;
 const app_mod = @import("app.zig");
 const io_service_mod = @import("io_service.zig");
@@ -21,11 +20,35 @@ const Setup = main.Setup;
 const Launch = main.Launch;
 const a = std.heap.c_allocator;
 
-/// Poll entries one window owns. Entry 0 of the block is unused: the display
-/// is polled once for all windows, ahead of them.
-const primary_poll_start = 24;
+/// Where each descriptor sits in the block of poll entries one window owns.
+/// An entry with nothing to wait on keeps fd -1. Entry 0 is unused (the display
+/// is polled once for all windows, ahead of them), and so are 5 and 18.
+const slot = struct {
+    const preview_return = 1;
+    const receive = 2;
+    const worker = 3;
+    const dirsize = 4;
+    /// The first of `max_sends` entries, one for each clipboard send.
+    const sends = 6;
+    const devices = 14;
+    const drop_receive = 15;
+    const children = 16;
+    const extract_picker = 17;
+    const terminal_pty = 19;
+    const terminal_channel = 20;
+    const terminal_exit = 21;
+    const torrents = 22;
+    const audio = 23;
+    /// The first of the primary selection's entries, which end the block.
+    const primary = 24;
+};
+/// Clipboard sends in flight at once.
+pub const max_sends = 8;
+comptime {
+    std.debug.assert(slot.sends + max_sends <= slot.devices);
+}
 const primary_slots = @import("app_kit").primary_selection_slots;
-pub const poll_slots = primary_poll_start + primary_slots;
+pub const poll_slots = slot.primary + primary_slots;
 
 /// Opens a window. A failed creation leaks what it had made: the first window
 /// failing ends the process, and a later one failing is rare enough to cost a
@@ -92,6 +115,7 @@ pub fn create(
 
     const registry = try display.getRegistry();
     self.registry = registry;
+    self.outputs.onChange(*Client, self, Client.recomputeScale);
     registry.setListener(*Client, Client.registryEvent, self);
 
     if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
@@ -131,8 +155,7 @@ pub fn create(
     // window's own count.
     self.ime.surface = self.surface;
 
-    self.cursor_surface = try self.compositor.?.createSurface();
-    if (self.cursor_shape.manager == null) self.cursor_theme = ClientCursor.loadFallback(self.shm.?);
+    try self.cursor.createFallback(self.compositor.?, self.shm.?);
 
     // Before the shell role: the compositor adopts the strip when the toplevel appears.
     client_tabs.attach(self);
@@ -217,55 +240,55 @@ pub fn finished(self: *const Client) bool {
 /// Fills this window's block of the poll array.
 pub fn pollFill(self: *Client, fds: *[poll_slots]c.struct_pollfd) void {
     fds.* = @splat(.{ .fd = -1, .events = c.POLLIN, .revents = 0 });
-    fds[1].fd = self.app.preview_return_fd orelse -1;
-    fds[2].fd = if (self.receiving) |receive| receive.fd else -1;
-    fds[3].fd = self.app.worker.wake_main;
-    fds[4].fd = if (self.app.dirsize_pool) |p| p.done_fd else -1;
-    // Slot 5 is free: thumbnails use a single process-wide wake fd.
-    // Slots 6..13 belong to the clipboard sends (at most eight).
-    // Slot 18 is free: it held the retired JobRunner wake fd.
-    fds[14].fd = self.app.devicesWakeFd();
-    fds[15].fd = if (self.drop_receiving) |receive| receive.fd else -1;
-    fds[16].fd = self.app.children.fd;
-    fds[17].fd = self.app.extract_picker_fd orelse -1;
+    fds[slot.preview_return].fd = self.app.preview_return_fd orelse -1;
+    fds[slot.receive].fd = if (self.receiving) |receive| receive.fd else -1;
+    fds[slot.worker].fd = self.app.worker.wake_main;
+    fds[slot.dirsize].fd = if (self.app.dirsize_pool) |p| p.done_fd else -1;
+    fds[slot.devices].fd = self.app.devicesWakeFd();
+    fds[slot.drop_receive].fd = if (self.drop_receiving) |receive| receive.fd else -1;
+    fds[slot.children].fd = self.app.children.fd;
+    fds[slot.extract_picker].fd = self.app.extract_picker_fd orelse -1;
     if (self.app.terminal.session) |session| {
-        fds[19] = .{ .fd = terminal_c.ft_pty(session), .events = @intCast(c.POLLIN | @as(c_int, if (terminal_c.ft_wants_write(session)) c.POLLOUT else 0)), .revents = 0 };
-        fds[20] = .{ .fd = terminal_c.ft_channel(session), .events = @intCast(c.POLLIN | @as(c_int, if (terminal_c.ft_wants_request(session)) c.POLLOUT else 0)), .revents = 0 };
-        fds[21].fd = terminal_c.ft_exit_fd(session);
+        fds[slot.terminal_pty] = .{ .fd = terminal_c.ft_pty(session), .events = @intCast(c.POLLIN | @as(c_int, if (terminal_c.ft_wants_write(session)) c.POLLOUT else 0)), .revents = 0 };
+        fds[slot.terminal_channel] = .{ .fd = terminal_c.ft_channel(session), .events = @intCast(c.POLLIN | @as(c_int, if (terminal_c.ft_wants_request(session)) c.POLLOUT else 0)), .revents = 0 };
+        fds[slot.terminal_exit].fd = terminal_c.ft_exit_fd(session);
     }
-    fds[22].fd = self.app.torrents.fd;
-    fds[23].fd = self.app.audioWakeFd();
-    self.primary.pollFds(fds[primary_poll_start..][0..primary_slots]);
-    for (self.sends.items, 0..) |send, i| fds[i + 6] = .{ .fd = send.fd, .events = c.POLLOUT, .revents = 0 };
+    fds[slot.torrents].fd = self.app.torrents.fd;
+    fds[slot.audio].fd = self.app.audioWakeFd();
+    self.primary.pollFds(fds[slot.primary..][0..primary_slots]);
+    for (self.sends.items, 0..) |send, i| fds[slot.sends + i] = .{ .fd = send.fd, .events = c.POLLOUT, .revents = 0 };
 }
 
 /// Acts on what the poll reported for this window. `fds` is the block
 /// `pollFill` gave out; the sends are the same ones, since nothing ran between.
 pub fn pollDrain(self: *Client, fds: *const [poll_slots]c.struct_pollfd) void {
-    if (self.app.terminal.session) |session| terminal_c.ft_io(session, fds[19].revents & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0, fds[19].revents & c.POLLOUT != 0, fds[20].revents != 0, fds[21].revents != 0);
-    if (fds[22].revents != 0) {
+    if (self.app.terminal.session) |session| {
+        const pty = fds[slot.terminal_pty].revents;
+        terminal_c.ft_io(session, pty & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0, pty & c.POLLOUT != 0, fds[slot.terminal_channel].revents != 0, fds[slot.terminal_exit].revents != 0);
+    }
+    if (fds[slot.torrents].revents != 0) {
         self.app.torrents.drain();
         self.app.invalidate();
     }
-    if (fds[3].revents & c.POLLIN != 0) self.app.worker.drainMain();
-    if (fds[4].revents & c.POLLIN != 0) {
+    if (fds[slot.worker].revents & c.POLLIN != 0) self.app.worker.drainMain();
+    if (fds[slot.dirsize].revents & c.POLLIN != 0) {
         if (self.app.dirsize_pool) |p| p.drainDone();
     }
-    if (fds[14].revents & c.POLLIN != 0) self.app.drainDevices();
-    if (fds[23].revents & c.POLLIN != 0) self.app.drainAudio();
-    if (fds[16].revents != 0) while (self.app.children.next() != null) {};
-    if (fds[17].revents != 0) self.app.extractionFolderReady();
-    if (fds[1].revents != 0) self.previewReturned();
-    if (self.receiving != null and (fds[2].revents != 0 or app_mod.nowMs() - self.receiving.?.started > transfer.timeout_ms)) self.receiveClipboard();
-    if (self.drop_receiving != null and (fds[15].revents != 0 or app_mod.nowMs() - self.drop_receiving.?.started > transfer.timeout_ms)) self.receiveDrop();
-    var si = self.sends.items.len;
-    while (si > 0) {
-        si -= 1;
-        const send = &self.sends.items[si];
+    if (fds[slot.devices].revents & c.POLLIN != 0) self.app.drainDevices();
+    if (fds[slot.audio].revents & c.POLLIN != 0) self.app.drainAudio();
+    if (fds[slot.children].revents != 0) while (self.app.children.next() != null) {};
+    if (fds[slot.extract_picker].revents != 0) self.app.extractionFolderReady();
+    if (fds[slot.preview_return].revents != 0) self.previewReturned();
+    if (self.receiving != null and (fds[slot.receive].revents != 0 or app_mod.nowMs() - self.receiving.?.started > transfer.timeout_ms)) self.receiveClipboard();
+    if (self.drop_receiving != null and (fds[slot.drop_receive].revents != 0 or app_mod.nowMs() - self.drop_receiving.?.started > transfer.timeout_ms)) self.receiveDrop();
+    var index = self.sends.items.len;
+    while (index > 0) {
+        index -= 1;
+        const send = &self.sends.items[index];
         const expired = app_mod.nowMs() - send.started > transfer.timeout_ms;
-        if (expired or (fds[si + 6].revents != 0 and (send.write() catch true))) {
+        if (expired or (fds[slot.sends + index].revents != 0 and (send.write() catch true))) {
             send.deinit();
-            _ = self.sends.orderedRemove(si);
+            _ = self.sends.orderedRemove(index);
         }
     }
 }
@@ -295,12 +318,7 @@ pub fn destroy(self: *Client) void {
         a.destroy(o);
     }
     self.offers.deinit(a);
-    for (self.outputs.items) |info| {
-        info.proxy.destroy();
-        a.destroy(info);
-    }
-    self.outputs.deinit(a);
-    self.entered_outputs.deinit(a);
+    self.outputs.deinit();
     self.destroyClipboardSource();
     self.destroyDragSource();
     if (self.data_device) |device| device.release();
@@ -319,9 +337,7 @@ pub fn destroy(self: *Client) void {
     if (self.wm_dialog) |manager| manager.destroy();
     self.wm_dialog = null;
     self.tabs.deinit();
-    if (self.cursor_theme) |theme_ptr| theme_ptr.destroy();
-    self.cursor_shape.deinit();
-    self.cursor_surface.destroy();
+    self.cursor.deinit();
     self.surface.destroy();
     @import("tooltip_retirement.zig").Queue(main.Buffer, 2).destroyActive(self.tooltip_buffer);
     self.tooltip_buffer = null;

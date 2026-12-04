@@ -11,7 +11,7 @@ const options = @import("options.zig");
 const endpoint = @import("endpoint.zig");
 const platform = @import("platform.zig");
 const daemon_watch = @import("daemon_watch.zig");
-const c = @import("native.zig").c;
+const c = @import("c");
 const a = std.heap.c_allocator;
 
 pub const State = struct {

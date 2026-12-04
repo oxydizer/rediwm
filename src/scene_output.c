@@ -212,7 +212,7 @@ static void sample(struct entry *e, struct rediwm_scene_output *out, bool scanou
 }
 static bool try_scanout(struct entry *e, struct rediwm_scene_output *out,
         struct wlr_output_state *state, const struct output_view *v) {
-    if (e->item.clip || e->item.kind != REDIWM_ITEM_SURFACE || !out->outputs->direct_scanout ||
+    if (e->item.clip || e->item.viewport.width || e->item.kind != REDIWM_ITEM_SURFACE || !out->outputs->direct_scanout ||
         (state->committed & (WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_RENDER_FORMAT)) ||
         !wlr_output_is_direct_scanout_allowed(out->output)) return false;
     struct rediwm_buffer *b = rediwm_buffer_from_node(e->transport);

@@ -23,7 +23,7 @@ from terminal_desktop import check_desktop_integration
 from terminal_drop import check_file_drop
 from terminal_font import check_font_zoom
 from terminal_sync import check_sync_output
-from terminal_tabs import check_tab_transfer
+from terminal_tabs import check_new_windows, check_tab_transfer
 from terminal_graphics import check_image_placement
 from terminal_ime import check_ime
 from terminal_osc52 import check_osc52
@@ -285,8 +285,9 @@ def check_scrollback_search(ipc, tmp, work, launch, windows, title, chord, activ
         ipc.click_at(chrome["x"] + 18, chrome["y"] + debug["titlebar_height"] // 2)
         ipc.wait_for_frame()
         if activation == "mouse":
-            ipc.click_at(client["x"] + 55, client["y"] + 60)  # Find, below New tab.
+            ipc.click_at(client["x"] + 55, client["y"] + 92)  # Find, below New tab.
         else:
+            ipc.key_down_up(DOWN)  # New Window.
             ipc.key_down_up(DOWN)  # New tab.
             ipc.key_down_up(DOWN)  # Find.
             ipc.key_down_up(ENTER)
@@ -465,7 +466,7 @@ def main():
                     box = wait_for(lambda: tab_widget(name), f"titlebar tab control {name} missing")["global_box"]
                     ipc.click_at(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
 
-                def menu_new_tab(fullscreen=False):
+                def open_titlebar_menu(fullscreen=False):
                     debug = ipc.get_window_debug(win["id"])
                     client = debug["client_box"]
                     if fullscreen:
@@ -474,7 +475,11 @@ def main():
                         chrome = debug["chrome_box"]
                         ipc.click_at(chrome["x"] + 18, chrome["y"] + debug["titlebar_height"] // 2)
                     ipc.wait_for_frame()
-                    ipc.click_at(client["x"] + 55, client["y"] + (66 if fullscreen else 28))
+                    return client
+
+                def menu_new_tab(fullscreen=False):
+                    client = open_titlebar_menu(fullscreen)
+                    ipc.click_at(client["x"] + 55, client["y"] + (98 if fullscreen else 60))
 
                 check_desktop_integration(ipc, tmp, work, launch, windows, chord, app_config)
 
@@ -494,6 +499,8 @@ def main():
                 # OSC 2 becomes the window title.
                 run("printf '\\033]2;build: done\\007'")
                 wait_for(lambda: windows()[0]["title"] == "build: done", "the title was not applied")
+
+                check_new_windows(ipc, work, windows, chord, run, open_titlebar_menu, win["id"])
 
                 # Select a whole row of output, copy it, paste it into a command.
                 run("clear; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo COPYME; done")
@@ -788,7 +795,7 @@ def main():
                 check_key_encoding(ipc, tmp, work, launch, windows, title, chord)
                 check_links_and_scrollbar(ipc, work, launch, windows, title, app_env)
                 check_ime(ipc, tmp, work, launch, windows, app_env)
-                print("RediTerm: desktop integration, tab tear-off and rejoining, optional Ctrl+V, tabs, current directory, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, prompt jumps, shell integration, scrollback search, key encoding, kitty keys, link hints and input methods passed")
+                print("RediTerm: new windows, desktop integration, tab tear-off and rejoining, optional Ctrl+V, tabs, current directory, progress, shell, title, clipboard, -e, colors, caret glide, resize reflow, image placement, selection, links, scrollbar, close, font zoom, prompt jumps, shell integration, scrollback search, key encoding, kitty keys, link hints and input methods passed")
         finally:
             for app in apps:
                 if app.poll() is None:

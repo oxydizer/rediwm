@@ -216,6 +216,7 @@ pub fn addZig(ctx: Context, session: Session) ZigTests {
         .use_lld = use_llvm,
     });
     dbus_service.root_module.addImport("wayland", wayland);
+    dbus_service.root_module.addImport("platform", ctx.platform_mod);
     dbus_service.root_module.linkSystemLibrary("wayland-server", .{});
     const dbus_integration = b.addSystemCommand(&.{"python3"});
     dbus_integration.addFileArg(b.path("tests/dbus.py"));

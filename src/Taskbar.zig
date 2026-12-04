@@ -15,7 +15,7 @@ const wlr = @import("wlroots");
 const sn = @import("node.zig");
 const col = @import("color.zig");
 
-const c_time = @import("taskbar/c_time.zig").c;
+const c_time = @import("c");
 
 const gpa = @import("main.zig").gpa;
 const anim = @import("ui").anim;
@@ -585,7 +585,6 @@ pub const sortWindows = taskbar_reconcile.sortWindows;
 pub const tick = taskbar_tick.tick;
 pub const captureAnimations = taskbar_tick.captureAnimations;
 pub const appendAnimations = taskbar_tick.appendAnimations;
-pub const appendLive = taskbar_tick.appendLive;
 pub const trayPositions = taskbar_tick.trayPositions;
 
 // taskbar/pointer.zig

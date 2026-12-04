@@ -8,7 +8,11 @@ const PanTrigger = Input.PanTrigger;
 const PanSession = Input.PanSession;
 
 pub fn startPan(input: *Input, trigger: PanTrigger, device: ?*wlr.InputDevice) void {
-    if (input.server.world.workspaces.mode != .canvas or input.server.world.panorama.output != null) return;
+    if (input.server.world.panorama.output != null) return;
+    const zones = @import("../hybrid_zones.zig");
+    const slot = if (@import("../Output.zig").atLayout(input.server, input.cursor.x, input.cursor.y)) |out| zones.at(out, input.cursor.x, input.cursor.y) orelse 0 else 0;
+    const zone = zones.settings(&input.server.world.workspaces, slot);
+    if (input.server.world.workspaces.mode != .canvas and (zone == null or zone.?.mode != .canvas)) return;
     if (input.server.world.mini_map.dragging) return;
     if (input.server.switcher.active()) return;
     // Don't start a new pan if this trigger is currently inhibited
@@ -28,6 +32,9 @@ pub fn startPan(input: *Input, trigger: PanTrigger, device: ?*wlr.InputDevice) v
     input.setNamedCursor("grabbing");
     input.pan_session = .{
         .trigger = trigger,
+        .zone_id = slot,
+        .zone_pan_x = if (zone) |z| zones.f(z.pan_x) else 0,
+        .zone_pan_y = if (zone) |z| zones.f(z.pan_y) else 0,
         .initiating_device = device,
         .last_x = input.cursor.x,
         .last_y = input.cursor.y,
@@ -38,7 +45,7 @@ pub fn startPan(input: *Input, trigger: PanTrigger, device: ?*wlr.InputDevice) v
     };
     // Super is a pan from the first event. Middle waits for the motion
     // threshold so a click does not cancel an in-flight camera spring.
-    if (!already_panning) {
+    if (!already_panning and zone == null) {
         if (trigger == .super_key) input.server.world.beginPan();
         // Snapshot camera before the pan begins for undo.
         const cam = input.server.world.camera;
@@ -57,12 +64,12 @@ pub fn endPan(input: *Input) void {
         // button_consumed flipped to true). A middle-click with no motion
         // must not eat the undo slot.
         if (input.pan_session) |sess| {
-            if (sess.button_consumed) {
+            if (sess.zone_id == 0 and sess.button_consumed) {
                 const cam = input.server.world.camera;
                 input.server.undo.commit(Server.undoNowMs(), .{
                     .camera = .{ .offset_x = cam.offset_x, .offset_y = cam.offset_y, .zoom_index = cam.zoom_index, .focus_zoom = cam.focus_zoom },
                 });
-            } else {
+            } else if (sess.zone_id == 0) {
                 input.server.undo.drop();
             }
         }
@@ -81,6 +88,17 @@ pub fn endPan(input: *Input) void {
 pub fn applyPanCursorDelta(input: *Input, dx: f64, dy: f64) void {
     if (dx == 0 and dy == 0) return;
     const pan_speed = input.server.config.input.pan_speed;
+    if (input.pan_session) |*session| if (session.zone_id != 0) {
+        const zones = @import("../hybrid_zones.zig");
+        const z = zones.edit(&input.server.world.workspaces, session.zone_id) orelse return;
+        const scale = zones.f(z.zoom) / 100;
+        session.zone_pan_x = std.math.clamp(session.zone_pan_x - dx * pan_speed / scale, -(1 << 20), 1 << 20);
+        session.zone_pan_y = std.math.clamp(session.zone_pan_y - dy * pan_speed / scale, -(1 << 20), 1 << 20);
+        z.pan_x = zones.round(session.zone_pan_x);
+        z.pan_y = zones.round(session.zone_pan_y);
+        zones.panChanged(input.server, session.zone_id);
+        return;
+    };
     const z = input.server.world.camera.zoom();
     input.server.world.panBy(-dx * pan_speed / z, -dy * pan_speed / z);
 }

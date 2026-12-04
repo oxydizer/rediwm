@@ -33,7 +33,7 @@ pub fn inFront(server: *Server) ?*Toplevel {
 /// Borderless windowed, the default of many games: an undecorated window the
 /// client placed itself (not maximized or tiled) whose frame is the output.
 fn coversOutput(top: *Toplevel, output: *Output) bool {
-    if (top.hasServerDecorations() or top.isMaximized() or top.forcedGeometry() != null) return false;
+    if (@import("../hybrid_zones.zig").forWindow(top) != null or top.hasServerDecorations() or top.isMaximized() or top.forcedGeometry() != null) return false;
     var box: wlr.Box = undefined;
     output.server.output_layout.getBox(output.wlr_output, &box);
     if (box.width <= 0 or box.height <= 0) return false;

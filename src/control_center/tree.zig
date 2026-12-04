@@ -162,7 +162,7 @@ pub fn buildTree(cc: *ControlCenter) void {
         cc.content_count = 0;
         var heading = label(if (cc.page == .power and !cc.server.power_policy.state.present) i18n.tr("Power") else page_labels[@backingInt(cc.page)].get(), 24, false);
         heading.kind.text.weight = 600;
-        if (cc.page != .bluetooth) {
+        if (cc.page != .bluetooth and !(cc.page == .desktop and cc.desktop.header_zone != null)) {
             cc.append(heading);
             cc.append(label(page_descriptions[@backingInt(cc.page)].get(), 13, true));
         }

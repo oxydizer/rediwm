@@ -132,7 +132,9 @@ def check_primary_selection(ipc, tmp, work, launch, windows, title, env):
         chrome = debug["chrome_box"]
         ipc.click_at(chrome["x"] + 18, chrome["y"] + debug["titlebar_height"] // 2)
         ipc.wait_for_frame()
-        ipc.click_at(client["x"] + 55, client["y"] + 92)  # Auto copy selection.
+        ipc.move_cursor(client["x"] + 55, client["y"] + 124)  # Options.
+        ipc.wait_for_frame()
+        ipc.click_at(client["x"] + 265, client["y"] + 124)  # Auto copy selection.
 
         own_selection("kept clipboard")
         ipc.click_at(*three)

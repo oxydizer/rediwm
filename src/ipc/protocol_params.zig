@@ -119,6 +119,15 @@ pub fn parseMatchWindowRules(allocator: std.mem.Allocator, obj: std.json.ObjectM
     return .{ .match_window_rules = params };
 }
 
+/// "next", "prev" or a layout's index.
+fn layoutTarget(value: std.json.Value) error{InvalidRequest}!LayoutTarget {
+    return switch (value) {
+        .string => |name| LayoutTarget.named(name) orelse error.InvalidRequest,
+        .integer => |index| .{ .index = std.math.cast(u32, index) orelse return error.InvalidRequest },
+        else => error.InvalidRequest,
+    };
+}
+
 pub fn parseQueryParams(allocator: std.mem.Allocator, command_tag: commands.RouteTag(.query), params: ?std.json.ObjectMap) ParseError!Request {
     switch (command_tag) {
         .get_window_debug => {
@@ -243,23 +252,11 @@ pub fn parseActionParams(allocator: std.mem.Allocator, command_tag: commands.Rou
         },
         .switch_layout => {
             const p = params orelse return error.InvalidRequest;
-            const value = p.get("layout") orelse return error.InvalidRequest;
-            const target: LayoutTarget = switch (value) {
-                .string => |name| if (std.ascii.eqlIgnoreCase(name, "next")) .next else if (std.ascii.eqlIgnoreCase(name, "prev")) .prev else return error.InvalidRequest,
-                .integer => |idx| .{ .index = std.math.cast(u32, idx) orelse return error.InvalidRequest },
-                else => return error.InvalidRequest,
-            };
-            return .{ .switch_layout = target };
+            return .{ .switch_layout = try layoutTarget(p.get("layout") orelse return error.InvalidRequest) };
         },
         .switch_input_source => {
             const p = params orelse return error.InvalidRequest;
-            const value = p.get("source") orelse return error.InvalidRequest;
-            const target: LayoutTarget = switch (value) {
-                .string => |name| if (std.ascii.eqlIgnoreCase(name, "next")) .next else if (std.ascii.eqlIgnoreCase(name, "prev")) .prev else return error.InvalidRequest,
-                .integer => |idx| .{ .index = std.math.cast(u32, idx) orelse return error.InvalidRequest },
-                else => return error.InvalidRequest,
-            };
-            return .{ .switch_input_source = target };
+            return .{ .switch_input_source = try layoutTarget(p.get("source") orelse return error.InvalidRequest) };
         },
         .focus_window => {
             const p = params orelse return error.InvalidRequest;

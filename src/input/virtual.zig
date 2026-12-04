@@ -323,11 +323,7 @@ pub const VirtualInput = struct {
     }
 
     pub fn nowMs() u32 {
-        // The OS's own constant: 1 is CLOCK_MONOTONIC on Linux but CLOCK_VIRTUAL
-        // (process CPU time) on FreeBSD.
-        var ts: std.posix.timespec = undefined;
-        if (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts)) != .SUCCESS) return 0;
-        const ms: u64 = @intCast(@as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000));
+        const ms: u64 = @intCast(@import("platform").clock.monotonicMs());
         return @truncate(ms);
     }
 };

@@ -1,5 +1,4 @@
 //! Shared context-menu appearance for Files, Editor and the desktop.
-const std = @import("std");
 const c = @import("c_gfx");
 const ui = @import("cairo.zig");
 const theme = @import("theme.zig");
@@ -20,12 +19,7 @@ pub const Rect = struct {
 };
 
 fn rounded(cr: *c.cairo_t, r: Rect, radius: f64) void {
-    c.cairo_new_sub_path(cr);
-    c.cairo_arc(cr, r.x + r.w - radius, r.y + radius, radius, -std.math.pi / 2.0, 0);
-    c.cairo_arc(cr, r.x + r.w - radius, r.y + r.h - radius, radius, 0, std.math.pi / 2.0);
-    c.cairo_arc(cr, r.x + radius, r.y + r.h - radius, radius, std.math.pi / 2.0, std.math.pi);
-    c.cairo_arc(cr, r.x + radius, r.y + radius, radius, std.math.pi, 3 * std.math.pi / 2.0);
-    c.cairo_close_path(cr);
+    ui.roundedPath(cr, r.x, r.y, r.w, r.h, radius);
 }
 
 pub fn frame(cr_any: *anyopaque, box: Rect, context: bool) void {
@@ -51,6 +45,7 @@ pub const Row = struct {
     label: []const u8,
     hint: ?[]const u8 = null,
     icon: ?IconId = null,
+    submenu: bool = false,
     selected: bool = false,
     separator: bool = false,
     /// Shown faded, without a hover highlight; the owner ignores activation.
@@ -86,6 +81,16 @@ pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
     const metrics = ui.fontMetrics(cr, ui.textSize());
     ui.setSource(cr, foreground);
     ui.drawText(cr, opts.label, box.x + (if (context) @as(f64, 36) else 24), box.y + (box.h + metrics.ascent - metrics.descent) / 2, ui.textSize(), false);
+    if (opts.submenu) {
+        const size = 14;
+        if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + box.w - 24), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |l| {
+            var layer = l;
+            var color = foreground;
+            color[3] *= 0.6;
+            layer.renderer.drawIcon(0, 0, size, size, .{ .id = .chevron_right, .color = color });
+            layer.finish();
+        }
+    }
     if (opts.hint) |hint| {
         const hint_metrics = ui.fontMetrics(cr, ui.statusSize());
         var ink = foreground;

@@ -189,11 +189,7 @@ pub fn eqOpt(a: ?[]const u8, b: ?[]const u8) bool {
     if (a == null or b == null) return false;
     return eq(a.?, b.?);
 }
-pub fn nowMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    if (c.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts) != 0) unreachable;
-    return @as(i64, @intCast(ts.sec)) * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
+pub const nowMs = @import("platform").clock.monotonicMs;
 fn waitFd(fd: c_int, events: i16, deadline: i64) !void {
     while (true) {
         const left = deadline - nowMs();

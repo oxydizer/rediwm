@@ -35,22 +35,6 @@ const ParsedRecord = struct {
     depth: usize,
 };
 
-fn writeUnsigned(comptime T: type, output: []u8, value: T) void {
-    for (0..@sizeOf(T)) |index| {
-        const shift: std.math.Log2Int(T) = @intCast(index * 8);
-        output[index] = @truncate(value >> shift);
-    }
-}
-
-fn readUnsigned(comptime T: type, input: []const u8) T {
-    var value: T = 0;
-    for (0..@sizeOf(T)) |index| {
-        const shift: std.math.Log2Int(T) = @intCast(index * 8);
-        value |= @as(T, input[index]) << shift;
-    }
-    return value;
-}
-
 fn pathDepth(path: []const u8) !usize {
     if (path.len < 2 or path[0] != '/' or
         std.mem.indexOfScalar(u8, path, 0) != null)
@@ -99,14 +83,14 @@ pub fn makeInputWithSync(
 
     const bytes = try allocator.alloc(u8, total_size);
     errdefer allocator.free(bytes);
-    writeUnsigned(u32, bytes[0..4], @intCast(records.len));
+    std.mem.writeInt(u32, bytes[0..4], @intCast(records.len), .little);
 
     var cursor = input_header_size;
     for (records) |record| {
-        writeUnsigned(u64, bytes[cursor..][0..8], record.device_id);
-        writeUnsigned(u64, bytes[cursor + 8 ..][0..8], record.inode_id);
-        writeUnsigned(u32, bytes[cursor + 16 ..][0..4], record.mode);
-        writeUnsigned(u32, bytes[cursor + 20 ..][0..4], @intCast(record.path.len));
+        std.mem.writeInt(u64, bytes[cursor..][0..8], record.device_id, .little);
+        std.mem.writeInt(u64, bytes[cursor + 8 ..][0..8], record.inode_id, .little);
+        std.mem.writeInt(u32, bytes[cursor + 16 ..][0..4], record.mode, .little);
+        std.mem.writeInt(u32, bytes[cursor + 20 ..][0..4], @intCast(record.path.len), .little);
         cursor += record_header_size;
         @memcpy(bytes[cursor..][0..record.path.len], record.path);
         cursor += record.path.len;
@@ -126,7 +110,7 @@ fn parseInput(
     const bytes = input.slice();
     if (bytes.len < input_header_size) return error.InvalidInput;
 
-    const count = readUnsigned(u32, bytes[0..4]);
+    const count = std.mem.readInt(u32, bytes[0..4], .little);
     const records = try allocator.alloc(ParsedRecord, count);
     errdefer allocator.free(records);
 
@@ -135,10 +119,10 @@ fn parseInput(
         if (cursor > bytes.len or bytes.len - cursor < record_header_size)
             return error.InvalidInput;
 
-        const device_id = readUnsigned(u64, bytes[cursor..][0..8]);
-        const inode_id = readUnsigned(u64, bytes[cursor + 8 ..][0..8]);
-        const mode = readUnsigned(u32, bytes[cursor + 16 ..][0..4]);
-        const path_len = readUnsigned(u32, bytes[cursor + 20 ..][0..4]);
+        const device_id = std.mem.readInt(u64, bytes[cursor..][0..8], .little);
+        const inode_id = std.mem.readInt(u64, bytes[cursor + 8 ..][0..8], .little);
+        const mode = std.mem.readInt(u32, bytes[cursor + 16 ..][0..4], .little);
+        const path_len = std.mem.readInt(u32, bytes[cursor + 20 ..][0..4], .little);
         cursor += record_header_size;
 
         if (mode > 0o777 or path_len == 0 or

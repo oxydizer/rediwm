@@ -140,25 +140,7 @@ pub const ArchiveRequest = struct {
 /// Paths and final_name are owned by the command until submission finishes.
 /// Publication must use no-replace semantics; never write directly to
 /// destination/final_name from the archive worker.
-pub const ArchiveCreateRequest = struct {
-    destination: []u8,
-    final_name: []u8,
-    sources: [][]u8,
-    compression: archive_create.Compression,
-    format: archive_create.Format = .zip,
-    passphrase: ?[]u8 = null,
-
-    fn deinit(self: *ArchiveCreateRequest, allocator: std.mem.Allocator) void {
-        allocator.free(self.destination);
-        allocator.free(self.final_name);
-        for (self.sources) |source| allocator.free(source);
-        allocator.free(self.sources);
-        if (self.passphrase) |value| {
-            std.crypto.secureZero(u8, value);
-            allocator.free(value);
-        }
-    }
-};
+pub const ArchiveCreateRequest = archive_create.Request;
 
 pub const DiscoveryRequest = struct {
     root_entry_id: u64,

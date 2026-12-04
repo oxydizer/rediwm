@@ -1,18 +1,14 @@
 //! Bounded, cancellable HTTP/1.1 over Unix sockets or plain TCP. DNS, connect,
 //! upload and response share one deadline. No credentials or redirects.
 const std = @import("std");
-const c = @import("native.zig").c;
+const c = @import("c");
 pub const endpoint = @import("endpoint.zig");
 const A = std.mem.Allocator;
 const max_header = 16 * 1024;
 const max_body = 2 * 1024 * 1024;
 const deadline_ms = 3000;
 
-pub fn nowMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    if (c.clock_gettime(c.CLOCK_MONOTONIC, &ts) != 0) return 0;
-    return ts.tv_sec * 1000 + @divTrunc(ts.tv_nsec, 1_000_000);
-}
+pub const nowMs = @import("platform").clock.monotonicMs;
 
 fn ready(fd: c_int, events: c_short, cancel: c_int, deadline: i64) !void {
     while (true) {

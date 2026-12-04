@@ -98,11 +98,7 @@ comptime {
     std.debug.assert(!io_service.isTorrentJob(failed_submit_id_base));
 }
 
-fn monotonicMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return @as(i64, @intCast(ts.tv_sec)) * 1000 + @divTrunc(@as(i64, @intCast(ts.tv_nsec)), 1_000_000);
-}
+const monotonicMs = @import("platform").clock.monotonicMs;
 
 pub fn wallClockMs() i64 {
     var ts: c.struct_timespec = undefined;

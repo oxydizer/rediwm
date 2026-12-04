@@ -46,6 +46,7 @@ pub fn commitComposition(self: *App, text: []const u8) void {
     if (tab.selection != null) self.dirty = true;
     tab.selection = null;
     self.selection_drag.cancel();
+    @import("busy.zig").input(self);
     const control = for (text) |byte| {
         if (byte < 0x20 or byte == 0x7f) break true;
     } else false;

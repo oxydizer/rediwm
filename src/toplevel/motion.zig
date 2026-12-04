@@ -103,6 +103,11 @@ pub fn applyVisualTransform(toplevel: *Toplevel, now_ms: i64) void {
         toplevel.frame_tree.node.setEnabled(toplevel.server.world.overview.contains(toplevel.id) or
             (shown and !@import("../scroll_tiling.zig").culled(toplevel, x, y) and (pane != .none or toplevel.cameraFocusOpacity() > 0)));
     }
+    const zone = @import("../hybrid_zones.zig").forWindow(toplevel);
+    if (!projection.setTreeViewport(&toplevel.frame_tree.node, zone)) {
+        toplevel.frame_tree.node.setEnabled(false);
+        return;
+    }
     if (toplevel.server.world.overview.apply(toplevel, x, y, zoom_scale * factor * toplevel.drag_lift_value, now_ms)) return;
     if (!toplevel.closing) if (toplevel.launch_origin) |origin| {
         const grow = launchGrowth(toplevel, origin, x, y, zoom_scale * toplevel.drag_lift_value, toplevel.map_motion.value(now_ms));

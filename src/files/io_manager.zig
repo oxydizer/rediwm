@@ -4,7 +4,6 @@
 //! deliberately added in later phases.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = @import("c.zig").api;
 const io_tree = @import("io_tree.zig");
 const io_discovery = @import("io_discovery.zig");
 const archive = @import("archive.zig");
@@ -202,29 +201,6 @@ pub const ArchiveCreateOperationRequest = struct {
 /// Immutable Manager-owned input, available only to the current work token.
 pub const ArchiveCreateOperationDetails = ArchiveCreateOperationRequest;
 
-const OwnedArchiveCreateOperationRequest = struct {
-    destination: []u8,
-    final_name: []u8,
-    sources: [][]u8,
-    compression: archive_create.Compression,
-    format: archive_create.Format,
-    passphrase: ?[]u8 = null,
-
-    fn deinit(
-        self: *OwnedArchiveCreateOperationRequest,
-        allocator: Allocator,
-    ) void {
-        allocator.free(self.destination);
-        allocator.free(self.final_name);
-        for (self.sources) |source| allocator.free(source);
-        allocator.free(self.sources);
-        if (self.passphrase) |value| {
-            std.crypto.secureZero(u8, value);
-            allocator.free(value);
-        }
-    }
-};
-
 const OwnedArchiveOperationRequest = struct {
     source_path: []const u8,
     staging_parent: []const u8,
@@ -334,7 +310,7 @@ const Operation = struct {
     population_accounted: bool = false,
     destination_override: ?[]u8 = null,
     archive_request: ?OwnedArchiveOperationRequest = null,
-    archive_create_request: ?OwnedArchiveCreateOperationRequest = null,
+    archive_create_request: ?archive_create.Request = null,
     finalization_queued: bool = false,
     merge_existing_directory: bool = false,
     replace_existing_file: bool = false,
@@ -384,11 +360,7 @@ const Operation = struct {
     }
 };
 
-fn monotonicMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    if (c.clock_gettime(c.CLOCK_MONOTONIC, &ts) != 0) return 0;
-    return ts.tv_sec * 1000 + @divTrunc(ts.tv_nsec, 1000000);
-}
+const monotonicMs = @import("platform").clock.monotonicMs;
 
 fn resetProgressRate(
     operation: *Operation,

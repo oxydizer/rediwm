@@ -4,20 +4,25 @@ const layout = @import("overview_layout.zig");
 
 test "four windows use two equal rows; five centre two above three" {
     const area: layout.Rect = .{ .x = 1280, .y = -100, .width = 1280, .height = 720 };
-    const a = layout.place(4, 0, area, 1000, 800);
-    const b = layout.place(4, 1, area, 1000, 800);
-    const c = layout.place(4, 2, area, 1000, 800);
-    const d = layout.place(4, 3, area, 1000, 800);
-    try expect(a.y == b.y and c.y == d.y and a.y < c.y);
-    try expect(a.x == c.x and b.x == d.x);
-    const p = layout.place(5, 0, area, 1000, 800);
-    const q = layout.place(5, 1, area, 1000, 800);
-    const r = layout.place(5, 2, area, 1000, 800);
-    const s = layout.place(5, 3, area, 1000, 800);
-    const t = layout.place(5, 4, area, 1000, 800);
-    try expect(p.y == q.y and r.y == s.y and s.y == t.y and p.y < r.y);
-    try std.testing.expectApproxEqAbs(area.x + area.width / 2, (p.x + q.x + q.width) / 2, 0.001);
-    try expect(p.x > r.x and q.x < t.x);
+    {
+        const top_left = layout.place(4, 0, area, 1000, 800);
+        const top_right = layout.place(4, 1, area, 1000, 800);
+        const bottom_left = layout.place(4, 2, area, 1000, 800);
+        const bottom_right = layout.place(4, 3, area, 1000, 800);
+        try expect(top_left.y == top_right.y and bottom_left.y == bottom_right.y and top_left.y < bottom_left.y);
+        try expect(top_left.x == bottom_left.x and top_right.x == bottom_right.x);
+    }
+    {
+        const top_left = layout.place(5, 0, area, 1000, 800);
+        const top_right = layout.place(5, 1, area, 1000, 800);
+        const bottom_left = layout.place(5, 2, area, 1000, 800);
+        const bottom_middle = layout.place(5, 3, area, 1000, 800);
+        const bottom_right = layout.place(5, 4, area, 1000, 800);
+        try expect(top_left.y == top_right.y and bottom_left.y == bottom_middle.y and
+            bottom_middle.y == bottom_right.y and top_left.y < bottom_left.y);
+        try std.testing.expectApproxEqAbs(area.x + area.width / 2, (top_left.x + top_right.x + top_right.width) / 2, 0.001);
+        try expect(top_left.x > bottom_left.x and top_right.x < bottom_right.x);
+    }
 }
 
 test "mixed aspect previews fit without intersections on small and large outputs" {
@@ -26,16 +31,16 @@ test "mixed aspect previews fit without intersections on small and large outputs
         for (0..count) |i| {
             const w: f64 = if (i % 2 == 0) 2200 else 240;
             const h: f64 = if (i % 2 == 0) 300 else 1500;
-            const a = layout.place(count, i, area, w, h);
-            try expect(a.width > 0 and a.height > 0);
-            try std.testing.expectApproxEqAbs(w / h, a.width / a.height, 0.0001);
-            try expect(a.x >= area.x and a.y >= area.y);
-            try expect(a.x + a.width <= area.x + area.width);
-            try expect(a.y + a.height <= area.y + area.height + 0.001);
+            const preview = layout.place(count, i, area, w, h);
+            try expect(preview.width > 0 and preview.height > 0);
+            try std.testing.expectApproxEqAbs(w / h, preview.width / preview.height, 0.0001);
+            try expect(preview.x >= area.x and preview.y >= area.y);
+            try expect(preview.x + preview.width <= area.x + area.width);
+            try expect(preview.y + preview.height <= area.y + area.height + 0.001);
             for (0..i) |j| {
-                const b = layout.place(count, j, area, if (j % 2 == 0) 2200 else 240, if (j % 2 == 0) 300 else 1500);
-                try expect(a.x + a.width <= b.x or b.x + b.width <= a.x or
-                    a.y + a.height <= b.y or b.y + b.height <= a.y);
+                const earlier = layout.place(count, j, area, if (j % 2 == 0) 2200 else 240, if (j % 2 == 0) 300 else 1500);
+                try expect(preview.x + preview.width <= earlier.x or earlier.x + earlier.width <= preview.x or
+                    preview.y + preview.height <= earlier.y or earlier.y + earlier.height <= preview.y);
             }
         }
     };

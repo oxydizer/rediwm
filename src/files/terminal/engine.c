@@ -23,6 +23,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <termios.h>
 #ifdef __linux__
 #include "../../platform/child.h"
 #else
@@ -395,6 +396,12 @@ int ft_foreground_group(const FT *t) {
     if (!ft_running(t) || t->master<0) return 0;
     pid_t group=tcgetpgrp(t->master);
     return group>0 ? group : 0;
+}
+/* Read through the master, which reports the program's side of the PTY. */
+bool ft_line_input(const FT *t) {
+    struct termios mode;
+    if (!ft_running(t) || t->master<0 || tcgetattr(t->master,&mode)) return false;
+    return (mode.c_lflag&(ICANON|ECHO))==(ICANON|ECHO);
 }
 /* Whether closing would end work: a foreground job on the PTY, or any other
  * process of the session (background jobs, nested shells, ssh). An idle shell

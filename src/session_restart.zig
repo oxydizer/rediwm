@@ -235,11 +235,7 @@ fn fileId(path: [*:0]const u8) ?FileId {
     return .{ .dev = info.dev, .ino = info.ino };
 }
 
-fn nowMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    if (std.posix.errno(c.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts)) != .SUCCESS) return 0;
-    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
-}
+const nowMs = platform.clock.monotonicMs;
 
 fn sleepMs(ms: u32) void {
     var ts: std.posix.timespec = .{ .sec = 0, .nsec = @as(isize, ms) * 1_000_000 };

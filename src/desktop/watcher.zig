@@ -5,7 +5,7 @@ const c = @import("c.zig").api;
 const platform = @import("platform");
 const icons = @import("../icon_cache.zig");
 const theme = @import("../icon_theme.zig");
-const desktop = @import("dotdesktop.zig");
+const applications = @import("../start_menu/applications.zig");
 const grid = @import("grid.zig");
 const config = @import("config.zig");
 const a = std.heap.c_allocator;
@@ -20,7 +20,7 @@ pub const Snapshot = struct {
     arena: std.heap.ArenaAllocator,
     items: []Item,
     wallpaper: ?@import("wallpaper.zig").Image = null,
-    catalog: []const desktop.parser.AppEntry = &.{},
+    catalog: []const applications.AppEntry = &.{},
     /// `bottom_exclusion` from the desktop config; null defers to the host.
     bottom: ?i32 = null,
     icon_only: bool = false,
@@ -104,7 +104,7 @@ pub const Worker = struct {
     drop_done: std.atomic.Value(bool) = .init(false),
     drop_success: std.atomic.Value(bool) = .init(false),
     catalog_arena: std.heap.ArenaAllocator = .init(a),
-    catalog: []const desktop.parser.AppEntry = &.{},
+    catalog: []const applications.AppEntry = &.{},
     icon_size: std.atomic.Value(i32) = .init(56),
     launched: ?Launched = null,
     /// Worker-owned until published with the matching directory snapshot.
@@ -376,7 +376,7 @@ pub const Worker = struct {
             var icon_name: []const u8 = if (folder) theme.folderName(mem, self.io, self.environ, path) else mimeIcon(target_name);
             if (!folder and std.mem.endsWith(u8, target_name, ".desktop")) {
                 const content = std.Io.Dir.cwd().readFileAlloc(self.io, path, mem, .limited(512 * 1024)) catch continue;
-                const parsed = desktop.parse(mem, content, desktop.Locale.fromEnv(self.environ)) orelse continue;
+                const parsed = applications.parseDesktopFile(mem, content, applications.Locale.fromEnv(self.environ)) orelse continue;
                 if (parsed.hidden or parsed.no_display or !parsed.is_application) continue;
                 if (self.trustedLauncher(mem, path, entry.name, parsed)) {
                     item.name = parsed.name orelse entry.name;
@@ -407,8 +407,8 @@ pub const Worker = struct {
     /// exact copy of an installed entry (what Add Application… makes), which
     /// can only start that installed program. Anything else that lands on the
     /// desktop (a download, an archive, a USB stick) stays a plain file.
-    fn trustedLauncher(self: *Worker, mem: std.mem.Allocator, path: [:0]const u8, file_name: []const u8, parsed: desktop.DesktopEntry) bool {
-        const app_dirs = desktop.parser.resolveApplicationDirs(mem, self.environ) catch return false;
+    fn trustedLauncher(self: *Worker, mem: std.mem.Allocator, path: [:0]const u8, file_name: []const u8, parsed: applications.ParsedEntry) bool {
+        const app_dirs = applications.resolveApplicationDirs(mem, self.environ) catch return false;
         if (c.realpath(path, null)) |real| {
             defer c.free(real);
             const target = std.mem.span(real);
@@ -426,7 +426,7 @@ pub const Worker = struct {
         for (app_dirs) |dir| {
             const installed_path = std.fmt.allocPrint(mem, "{s}/{s}", .{ dir, file_name }) catch continue;
             const content = std.Io.Dir.cwd().readFileAlloc(self.io, installed_path, mem, .limited(512 * 1024)) catch continue;
-            const installed = desktop.parse(mem, content, desktop.Locale.fromEnv(self.environ)) orelse return false;
+            const installed = applications.parseDesktopFile(mem, content, applications.Locale.fromEnv(self.environ)) orelse return false;
             // The first match is the entry the menus use.
             return sameText(installed.exec, parsed.exec) and sameText(installed.path, parsed.path) and installed.terminal == parsed.terminal;
         }
@@ -525,9 +525,9 @@ pub const Worker = struct {
             },
             .catalog => {
                 if (self.catalog.len == 0) {
-                    const entries = (try desktop.parser.scanAll(self.catalog_arena.allocator(), self.io, self.environ)).entries;
-                    std.mem.sort(desktop.parser.AppEntry, entries, {}, struct {
-                        fn less(_: void, lhs: desktop.parser.AppEntry, rhs: desktop.parser.AppEntry) bool {
+                    const entries = (try applications.scanAll(self.catalog_arena.allocator(), self.io, self.environ)).entries;
+                    std.mem.sort(applications.AppEntry, entries, {}, struct {
+                        fn less(_: void, lhs: applications.AppEntry, rhs: applications.AppEntry) bool {
                             return std.ascii.lessThanIgnoreCase(lhs.name, rhs.name);
                         }
                     }.less);
@@ -625,7 +625,7 @@ pub const Worker = struct {
                 const defaults = @import("../config_runtime/default_apps.zig");
                 const preferences = defaults.load(mem, self.io, self.environ);
                 const entries = if ((cmd.folder and preferences.file_manager.len > 0) or (cmd.terminal and preferences.terminal.len > 0))
-                    (try desktop.parser.scanAll(mem, self.io, self.environ)).entries
+                    (try applications.scanAll(mem, self.io, self.environ)).entries
                 else
                     &.{};
                 var cwd: std.process.Child.Cwd = .inherit;

@@ -201,11 +201,7 @@ pub const Limits = struct {
     }
 };
 
-pub fn nowMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return @as(i64, ts.tv_sec) * 1000 + @divTrunc(@as(i64, ts.tv_nsec), 1_000_000);
-}
+pub const nowMs = @import("platform").clock.monotonicMs;
 
 fn command(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map, dir: []const u8, args: []const []const u8) ![]const u8 {
     return commandWithin(mem, io, env, dir, args, &.{});

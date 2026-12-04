@@ -47,14 +47,15 @@ pub fn expelOverflow(strip: *Strip, allocator: Allocator, order: enum { admissio
 /// of it, so the same stretch of the strip stays in view.
 pub fn arrange(strip: *Strip, viewport: Box, requested_gap: u32, direction: Direction) void {
     const axes = Axes.of(direction);
-    const old_span = strip.content + strip.gap;
+    const old_span = strip.column_span;
     strip.viewport = viewport;
     strip.direction = direction;
     strip.gap = @intCast(@min(requested_gap, @as(u32, @intCast(@max(0, @divTrunc(@min(viewport.width, viewport.height) - 1, 2))))));
     strip.content = @max(0, axes.mainLen(viewport) - 2 * strip.gap);
-    const span = strip.content + strip.gap;
+    const span = @as(f64, @floatFromInt(strip.content + strip.gap)) * strip.width_scale;
+    strip.column_span = span;
     if (old_span > 0 and span > 0 and span != old_span) {
-        const scaled = strip.view * @as(f64, @floatFromInt(span)) / @as(f64, @floatFromInt(old_span));
+        const scaled = strip.view * span / old_span;
         // Unrounded, so going back restores the view; snap the float noise.
         strip.view = if (@abs(scaled - @round(scaled)) < 1e-6) @round(scaled) else scaled;
     }

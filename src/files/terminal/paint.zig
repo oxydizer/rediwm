@@ -74,6 +74,8 @@ pub const View = struct {
     hollow_cursor: bool = false,
     /// Animated cursor position within the grid, in logical pixels.
     cursor_position: ?CursorPosition = null,
+    /// RediTerm's busy sweep (0..1), drawn in place of the focused cursor.
+    busy: ?f32 = null,
     /// Input-method composition, drawn over the cells from the cursor in
     /// place of it; `preedit_caret` is the input method's caret as byte
     /// offsets [begin, end] (null: hidden).
@@ -513,11 +515,44 @@ fn paintCursor(cr: *c.cairo_t, session: *tc.FT, view: View, cursor: Cursor) void
         c.cairo_stroke(cr);
         return;
     }
+    if (view.busy) |phase| return paintBusyCursor(cr, session, view, cursor.shape, position, phase);
 
     const underline = cursor.shape == 2;
     c.cairo_rectangle(cr, x, y + if (underline) ch - 2 else 0, if (cursor.shape == 3) 2 else cw, if (underline) 2 else ch);
     c.cairo_fill(cr);
     if (cursor.shape == 1) paintBlockGlyphs(cr, session, view, position);
+}
+
+/// The fill pours in from the top during the first half of `phase` and drains
+/// out through the bottom during the second. An outline marks the cell while
+/// it is empty; a bar cursor keeps its width over a faint track instead.
+fn paintBusyCursor(cr: *c.cairo_t, session: *tc.FT, view: View, shape: c_int, position: CursorPosition, phase: f32) void {
+    const ch = view.metrics.cell_h;
+    const bar = shape == 3;
+    const width = if (bar) 2 else view.metrics.cell_w;
+    const x = view.x + position.x;
+    const y = view.y + position.y;
+    const color = cursorColor();
+    if (bar) {
+        shell.setSource(cr, .{ color[0], color[1], color[2], color[3] * 0.35 });
+        shell.pixelRect(cr, x, y, x + width, y + ch);
+        c.cairo_fill(cr);
+        shell.setSource(cr, color);
+    } else {
+        c.cairo_set_line_width(cr, 1);
+        c.cairo_rectangle(cr, x + 0.5, y + 0.5, width - 1, ch - 1);
+        c.cairo_stroke(cr);
+    }
+    const top = y + ch * @max(0, 2 * @as(f64, phase) - 1);
+    const bottom = y + ch * @min(1, 2 * @as(f64, phase));
+    if (bottom <= top) return;
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    shell.pixelRect(cr, x, top, x + width, bottom);
+    c.cairo_clip_preserve(cr);
+    c.cairo_fill(cr);
+    // A glyph under the fill stays readable, as under a block cursor.
+    if (!bar) paintBlockGlyphs(cr, session, view, position);
 }
 
 fn paintBlockGlyphs(cr: *c.cairo_t, session: *tc.FT, view: View, position: CursorPosition) void {

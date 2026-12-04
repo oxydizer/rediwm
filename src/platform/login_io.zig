@@ -57,11 +57,7 @@ pub fn readAll(allocator: std.mem.Allocator, fd: i32) ![]u8 {
     }
 }
 
-pub fn monotonicMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    _ = c.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
+pub const monotonicMs = @import("clock.zig").monotonicMs;
 
 pub fn openZ(path: [*:0]const u8, flags: std.posix.O, mode: std.posix.mode_t) !i32 {
     return @intCast(try retry(c.openat, .{ std.posix.AT.FDCWD, path, flags, @as(c_uint, mode) }));

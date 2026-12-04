@@ -6,22 +6,10 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = @import("c.zig").api;
 const executor = @import("io_executor.zig");
+const syncDescriptor = @import("io_common.zig").syncDescriptor;
 
 const collision_tag: u8 = 1;
 const created_tag: u8 = 2;
-
-fn allocZ(allocator: Allocator, value: []const u8) ![:0]u8 {
-    const result = try allocator.allocSentinel(u8, value.len, 0);
-    @memcpy(result, value);
-    return result;
-}
-
-fn syncDescriptor(fd: c_int) bool {
-    while (true) {
-        if (c.fsync(fd) == 0) return true;
-        if (std.c._errno().* != c.EINTR) return false;
-    }
-}
 
 const Paths = struct {
     target: [*:0]const u8,
@@ -102,15 +90,10 @@ fn splitDestination(
         return error.InvalidDestination;
     }
     const parent = if (separator == 0) "/" else destination[0..separator];
-    const parent_z = try allocZ(allocator, parent);
+    const parent_z = try allocator.dupeSentinel(u8, parent, 0);
     errdefer allocator.free(parent_z);
-    const name_z = try allocZ(allocator, name);
+    const name_z = try allocator.dupeSentinel(u8, name, 0);
     return .{ .parent = parent_z, .name = name_z };
-}
-
-fn makeCollisionResult(allocator: Allocator) ?executor.OwnedPayload {
-    const bytes = allocator.dupe(u8, &.{collision_tag}) catch return null;
-    return .{ .allocator = allocator, .bytes = bytes };
 }
 
 fn makeCreatedResult(
@@ -187,10 +170,10 @@ pub fn execute(
 ) executor.WorkCompletion {
     var item = item_arg;
     const operation_paths = parsePaths(&item.input) catch {
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     };
     const split = splitDestination(allocator, operation_paths.destination) catch {
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     };
     defer allocator.free(split.parent);
     defer allocator.free(split.name);
@@ -199,23 +182,23 @@ pub fn execute(
         split.parent,
         c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW,
     );
-    if (parent_fd < 0) return completion(item, .failed, null);
+    if (parent_fd < 0) return item.completion(.failed, null);
 
     if (c.symlinkat(operation_paths.target, parent_fd, split.name) != 0) {
         const failure_errno = std.c._errno().*;
         _ = c.close(parent_fd);
         if (failure_errno == c.EEXIST) {
-            const result = makeCollisionResult(allocator) orelse
-                return completion(item, .failed, null);
-            return completion(item, .waiting, result);
+            const result = executor.OwnedPayload.copy(allocator, &.{collision_tag}) catch
+                return item.completion(.failed, null);
+            return item.completion(.waiting, result);
         }
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
 
     var created_stat: c.struct_stat = undefined;
     if (c.fstatat(parent_fd, split.name, &created_stat, c.AT_SYMLINK_NOFOLLOW) != 0) {
         _ = c.close(parent_fd);
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
 
     const result = makeCreatedResult(
@@ -232,34 +215,15 @@ pub fn execute(
             @intCast(created_stat.st_ino),
         );
         _ = c.close(parent_fd);
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     };
     if (!operation_paths.deferred_sync and !syncDescriptor(parent_fd)) {
         closeCreatedParent(&result, true);
         var owned_result = result;
         owned_result.deinit();
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
-    return completion(item, .completed, result);
-}
-
-fn completion(
-    item_arg: executor.WorkItem,
-    outcome: executor.WorkResult,
-    result: ?executor.OwnedPayload,
-) executor.WorkCompletion {
-    var item = item_arg;
-    if (item.continuation) |*saved| {
-        saved.deinit();
-        item.continuation = null;
-    }
-    return .{
-        .token = item.token,
-        .outcome = outcome,
-        .operation_kind = item.operation_kind,
-        .input = item.input,
-        .result = result,
-    };
+    return item.completion(.completed, result);
 }
 
 /// Dispose of stale operation results, removing only the link this operation created.

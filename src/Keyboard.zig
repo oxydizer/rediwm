@@ -26,8 +26,10 @@ layout_idx: ?u32 = null,
 
 consuming_escape: bool = false,
 polkit_consumed: [768]bool = @splat(false),
-tray_consumed: [768]bool = @splat(false),
-battery_consumed: [768]bool = @splat(false),
+/// Presses the window menu or a tray menu took; their releases stop there too.
+menu_consumed: [768]bool = @splat(false),
+/// The same for the Wi-Fi, Transfers and Battery popups.
+popup_consumed: [768]bool = @splat(false),
 screenshot_consumed: [768]bool = @splat(false),
 switcher_consumed: [768]bool = @splat(false),
 switcher_timer: ?*wl.EventSource = null,

@@ -41,6 +41,29 @@ pub const Format = enum {
     }
 };
 
+/// A request for one archive that owns its strings: what the Service queues and
+/// what the Manager keeps for the worker.
+pub const Request = struct {
+    destination: []u8,
+    final_name: []u8,
+    sources: [][]u8,
+    compression: Compression,
+    format: Format = .zip,
+    passphrase: ?[]u8 = null,
+
+    /// Wipes the passphrase before freeing it.
+    pub fn deinit(self: *Request, allocator: std.mem.Allocator) void {
+        allocator.free(self.destination);
+        allocator.free(self.final_name);
+        for (self.sources) |source| allocator.free(source);
+        allocator.free(self.sources);
+        if (self.passphrase) |value| {
+            std.crypto.secureZero(u8, value);
+            allocator.free(value);
+        }
+    }
+};
+
 /// Readable from the coordinator while a worker writes the archive.
 /// Counters measure source bytes, not compressed output bytes.
 pub const Progress = struct {
@@ -280,7 +303,7 @@ fn writeNode(
     defer a.archive_entry_free(entry);
 
     a.archive_entry_set_pathname(entry, member_z);
-    a.archive_entry_set_filetype(entry, kind);
+    a.archive_entry_set_filetype(entry, @intCast(kind));
     a.archive_entry_set_perm(entry, stat.st_mode & 0o7777);
     a.archive_entry_set_mtime(entry, stat.st_mtim.tv_sec, stat.st_mtim.tv_nsec);
     a.archive_entry_set_size(entry, if (kind == c.S_IFREG)

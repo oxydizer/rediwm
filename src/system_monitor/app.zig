@@ -112,6 +112,18 @@ pub const App = struct {
             self.dirty = true;
         }
     }
+    /// Takes the collector's latest sample and steps the animations.
+    pub fn onLoop(self: *App, now: i64) void {
+        self.sync();
+        self.stepAnimations(now);
+    }
+    pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
+        fds[0] = .{ .fd = self.worker.notify_fd, .events = c.POLLIN, .revents = 0 };
+        return 1;
+    }
+    pub fn timeoutMs(self: *App, now: i64) ?i64 {
+        return if (self.animationTimeout(now)) |wait| wait else null;
+    }
     fn button(self: *App, label: []const u8, id: usize, width: f32) W {
         return .{ .kind = .{ .button = .{ .label = label, .owner = self, .id = id, .on_click = clicked } }, .width = .{ .fixed = width }, .height = .{ .fixed = 34 } };
     }
@@ -330,9 +342,9 @@ pub const App = struct {
         }
         self.dirty = true;
     }
-    pub fn handleScroll(self: *App, value: f64) void {
-        if (self.confirmation != null) return;
-        self.model.scroll += value * 3;
+    pub fn handleAxis(self: *App, _: f64, dy: f64) void {
+        if (self.confirmation != null or dy == 0) return;
+        self.model.scroll += dy * 3;
         self.clampScroll();
         self.dirty = true;
     }

@@ -2,6 +2,7 @@
 const std = @import("std");
 const platform = @import("platform");
 const ClientCursor = @import("ui").client_cursor;
+const Outputs = @import("app_kit").Outputs;
 const ClientTabs = @import("ui").client_tabs;
 const client_tabs = @import("client_tabs.zig");
 const wl = @import("wayland").client.wl;
@@ -21,28 +22,15 @@ const client_lifecycle = @import("client_lifecycle.zig");
 const a = std.heap.c_allocator;
 
 // The fallback client-side header owns the menu and window controls.
-pub const RESIZE_MARGIN: f64 = 6;
 
 const DecorationMode = enum { unknown, client_side, server_side };
-
-pub const OutputInfo = struct {
-    client: *Client,
-    proxy: *wl.Output,
-    name: u32,
-    scale: i32 = 1,
-    logical: ?*zxdg.OutputV1 = null,
-    logical_width: i32 = 0,
-    logical_height: i32 = 0,
-};
 
 pub const Client = struct {
     display: *wl.Display,
     registry: ?*wl.Registry = null,
     compositor: ?*wl.Compositor = null,
     shm: ?*wl.Shm = null,
-    output_manager: ?*zxdg.OutputManagerV1 = null,
-    outputs: std.ArrayList(*OutputInfo) = .empty,
-    entered_outputs: std.ArrayList(*OutputInfo) = .empty,
+    outputs: Outputs = .{},
     scale: i32 = 1,
     seat: ?*wl.Seat = null,
     pointer: ?*wl.Pointer = null,
@@ -58,12 +46,8 @@ pub const Client = struct {
     decoration_mode: DecorationMode = .unknown,
     pointer_x: f64 = 0,
     pointer_y: f64 = 0,
-    cursor_shape: ClientCursor = .{},
+    cursor: ClientCursor = .{},
     tabs: ClientTabs = .{},
-    cursor_surface: *wl.Surface = undefined,
-    cursor_theme: ?*wl.CursorTheme = null,
-    cursor_serial: u32 = 0,
-    cursor_name: [*:0]const u8 = "",
     inside: bool = false,
     configured: bool = false,
     maximized: bool = false,
@@ -92,9 +76,7 @@ pub const Client = struct {
     pub const destroy = client_lifecycle.destroy;
     pub const registryEvent = client_window.registryEvent;
     pub const close = client_window.close;
-    pub const logicalOutputEvent = client_window.logicalOutputEvent;
     pub const recomputeScale = client_window.recomputeScale;
-    pub const removeEnteredOutput = client_window.removeEnteredOutput;
     pub const surfaceEvent = client_window.surfaceEvent;
     pub const xdgSurfaceEvent = client_window.xdgSurfaceEvent;
     pub const wantsCsd = client_window.wantsCsd;

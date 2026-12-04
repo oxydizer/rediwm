@@ -255,6 +255,7 @@ pub fn close(cc: *ControlCenter) void {
 }
 
 pub fn destroy(cc: *ControlCenter) void {
+    @import("folder_picker.zig").cancelFor(cc);
     if (cc.shortcut_autosave_timer) |timer| timer.remove();
     cc.shortcut_autosave_timer = null;
     cc.cancelPaste();

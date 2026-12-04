@@ -626,8 +626,4 @@ fn check(rc: usize) !usize {
     };
 }
 
-fn monotonicMs() i64 {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
+const monotonicMs = platform.clock.monotonicMs;

@@ -171,13 +171,7 @@ fn fill(cr: *c.cairo_t, box: Rect, color: [4]f32) void {
 }
 
 fn roundPath(cr: *c.cairo_t, box: Rect, radius: f32) void {
-    const r = @min(radius, @min(box.w, box.h) / 2);
-    c.cairo_new_sub_path(cr);
-    c.cairo_arc(cr, box.x + box.w - r, box.y + r, r, -std.math.pi / 2.0, 0);
-    c.cairo_arc(cr, box.x + box.w - r, box.y + box.h - r, r, 0, std.math.pi / 2.0);
-    c.cairo_arc(cr, box.x + r, box.y + box.h - r, r, std.math.pi / 2.0, std.math.pi);
-    c.cairo_arc(cr, box.x + r, box.y + r, r, std.math.pi, 3 * std.math.pi / 2.0);
-    c.cairo_close_path(cr);
+    cairo.roundedPath(cr, box.x, box.y, box.w, box.h, @min(radius, @min(box.w, box.h) / 2));
 }
 
 fn stateName(state: u8) []const u8 {

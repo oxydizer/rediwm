@@ -37,6 +37,33 @@ Appearance) shows the current mode. Left-click it to switch modes, or
 right-click it to choose **Classic**, **Canvas**, **Tiling** or **Scrolling** from a menu. A checkmark
 shows which mode is active.
 
+### Hybrid zones
+
+In **Settings → Desktop → Hybrid zones**, choose **Top / bottom** or **Left / right**.
+The split belongs to the selected workspace. Enabling it from Classic or Canvas
+enters the tiled desktop so that the arrangement can travel with its workspace.
+Zone A starts as a scrolling strip at 70% zoom. Zone B starts with split tiles
+at 100% and holds the windows already on the workspace.
+
+Click a zone header to send new windows there. Select **Classic**, **Canvas**,
+**Tiling**, **Scrolling**, or **Master–stack** in the header. A narrow header
+has a button that cycles through the modes. On the smallest headers, click the
+zone letter to cycle. Master–stack places one window on
+the left and arranges the others vertically on the right. Classic allows
+overlapping windows, and Canvas also lets you pan with the usual canvas controls.
+
+Click the cog to the left of a zone’s zoom controls to open its wallpaper settings.
+Choose a PNG, JPEG or WebP image for that zone. Zone B shows the desktop
+wallpaper by default. **Use desktop wallpaper** clears either zone’s override.
+Wallpaper choices are saved with the workspace.
+
+Use the **−** and **+** buttons to zoom either zone from 50% to 150%.
+The header stays at desktop scale. Drag the divider to resize both zones, or
+drag a window by its titlebar across the divider to move it. Maximize fills the
+window’s zone. Fullscreen occupies the monitor. Pick **Single** in Settings
+to put the windows back together. Workspace saves include the split, zooms,
+canvas positions and window assignments.
+
 ### Scrolling
 
 Switching to Scrolling arranges open windows along the strip, including
