@@ -16,7 +16,7 @@ const icons = @import("../icon_cache.zig");
 const icon_theme = @import("../icon_theme.zig");
 const card = @import("properties_card.zig");
 const dirsize = @import("dirsize.zig");
-const formatSize = @import("app.zig").formatSize;
+const formatSize = @import("ui").value_format.formatSize;
 const Rect = ui.Rect;
 const centeredTextX = @import("ui").paint.centeredTextX;
 
@@ -601,7 +601,7 @@ pub fn togglePathPermission(path: []const u8, index: usize) !c.mode_t {
 }
 
 fn date(timestamp: ?i64, buf: []u8) []const u8 {
-    return @import("app_kit").settings.dateTime(timestamp orelse return tr("Unavailable"), buf);
+    return @import("ui").value_format.dateTime(timestamp orelse return tr("Unavailable"), buf, @import("ui").value_format.time_format);
 }
 
 fn describe(a: std.mem.Allocator, path: [:0]const u8, mode: c.mode_t) ![]const u8 {
