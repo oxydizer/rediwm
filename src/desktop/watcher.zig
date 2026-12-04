@@ -647,7 +647,6 @@ pub const Worker = struct {
     };
 
     fn launchAssociated(self: *Worker, cmd: Command, mem: std.mem.Allocator) !void {
-        const associations = @import("../files/associations.zig");
         const filename = try mem.dupeSentinel(u8, cmd.path, 0);
         var app = try associations.DefaultApplication.resolve(filename);
         defer app.deinit();
