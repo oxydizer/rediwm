@@ -179,7 +179,6 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         self.open_with_pending = true;
         self.worker.requestOpenWith(paths.items, self.open_with_token);
     }
-    self.choice = 0;
     if (kind == .add_app) self.worker.enqueue(.{ .kind = .catalog, .path = "" });
     self.edit_text.clearRetainingCapacity();
     if (kind == .rename) {
@@ -315,14 +314,4 @@ pub fn finishEdit(self: *App) void {
     } else {
         self.worker.enqueue(.{ .kind = .file, .path = dest });
     }
-}
-
-pub fn choiceEntry(self: *App, index: usize) ?@import("../start_menu/applications.zig").AppEntry {
-    var n: usize = 0;
-    for (self.catalog) |entry| {
-        if (self.edit_text.items.len > 0 and std.ascii.findIgnoreCase(entry.name, self.edit_text.items) == null) continue;
-        if (n == index) return entry;
-        n += 1;
-    }
-    return null;
 }
