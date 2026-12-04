@@ -46,6 +46,30 @@ pub fn propertiesChanged(message: wire.Message, current: Player) !PropertyUpdate
     const iface = try body.string();
     if (!std.mem.eql(u8, iface, "org.mpris.MediaPlayer2.Player")) return error.UnexpectedInterface;
 
+    var next = try decodeProperties(&body, current);
+
+    var invalidated = try body.array(4);
+    var needs_refresh = false;
+    while (invalidated.offset < invalidated.bytes.len) {
+        const key = try invalidated.string();
+        if (std.mem.eql(u8, key, "PlaybackStatus")) next.playback = .unknown else if (std.mem.eql(u8, key, "CanControl")) next.can_control = false else if (std.mem.eql(u8, key, "CanPlay")) next.can_play = false else if (std.mem.eql(u8, key, "CanPause")) next.can_pause = false else if (std.mem.eql(u8, key, "CanGoNext")) next.can_next = false else if (std.mem.eql(u8, key, "CanGoPrevious")) next.can_previous = false else continue;
+        needs_refresh = true;
+    }
+    try invalidated.done();
+    try body.done();
+    return .{ .player = next, .needs_refresh = needs_refresh };
+}
+
+/// A complete snapshot starts from defaults: omitted capabilities are false.
+pub fn getAll(message: wire.Message, token: u64) !Player {
+    if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "a{sv}")) return error.UnexpectedMessage;
+    var body = message.body;
+    const next = try decodeProperties(&body, .{ .token = token });
+    try body.done();
+    return next;
+}
+
+fn decodeProperties(body: *wire.Reader, current: Player) !Player {
     var next = current;
     var values = try body.array(8);
     while (values.offset < values.bytes.len) {
@@ -70,20 +94,7 @@ pub fn propertiesChanged(message: wire.Message, current: Player) !PropertyUpdate
     }
     try values.done();
 
-    var invalidated = try body.array(4);
-    var needs_refresh = false;
-    while (invalidated.offset < invalidated.bytes.len) {
-        const key = try invalidated.string();
-        if (std.mem.eql(u8, key, "PlaybackStatus") or
-            std.mem.eql(u8, key, "CanControl") or
-            std.mem.eql(u8, key, "CanPlay") or
-            std.mem.eql(u8, key, "CanPause") or
-            std.mem.eql(u8, key, "CanGoNext") or
-            std.mem.eql(u8, key, "CanGoPrevious")) needs_refresh = true;
-    }
-    try invalidated.done();
-    try body.done();
-    return .{ .player = next, .needs_refresh = needs_refresh };
+    return next;
 }
 
 test "NameOwnerChanged validates envelope and decodes all three names" {
@@ -138,12 +149,13 @@ test "PropertiesChanged updates playback and capabilities and requests refresh f
         .signature = "sa{sv}as",
     }, &body);
     defer encoded.deinit();
-    const initial: Player = .{ .token = 9 };
+    const initial: Player = .{ .token = 9, .can_pause = true };
     const update = try propertiesChanged(try wire.decode(encoded.bytes.items), initial);
     try std.testing.expectEqual(selection.Playback.playing, update.player.playback);
     try std.testing.expect(update.player.can_control);
     try std.testing.expect(update.player.can_next);
     try std.testing.expect(update.needs_refresh);
+    try std.testing.expect(!update.player.can_pause);
     try std.testing.expectEqual(@as(u64, 9), update.player.token);
 }
 
@@ -168,4 +180,35 @@ test "PropertiesChanged rejects wrong property types and unexpected interfaces" 
     }, &body);
     defer encoded.deinit();
     try std.testing.expectError(error.InvalidProperty, propertiesChanged(try wire.decode(encoded.bytes.items), .{ .token = 1 }));
+}
+
+test "GetAll decodes a complete snapshot with fail-closed defaults" {
+    const allocator = std.testing.allocator;
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    const props = try body.beginArray(8);
+    try body.alignTo(8);
+    try body.string("PlaybackStatus");
+    try body.variant("s");
+    try body.string("Paused");
+    try body.alignTo(8);
+    try body.string("CanControl");
+    try body.variant("b");
+    try body.boolean(true);
+    try body.alignTo(8);
+    try body.string("CanPlay");
+    try body.variant("b");
+    try body.boolean(true);
+    try body.endArray(props);
+    var encoded = try wire.encode(allocator, .method_return, 0, 4, .{
+        .reply_serial = 1,
+        .signature = "a{sv}",
+    }, &body);
+    defer encoded.deinit();
+    const snapshot = try getAll(try wire.decode(encoded.bytes.items), 42);
+    try std.testing.expectEqual(@as(u64, 42), snapshot.token);
+    try std.testing.expectEqual(selection.Playback.paused, snapshot.playback);
+    try std.testing.expect(snapshot.eligible(.play));
+    try std.testing.expect(!snapshot.eligible(.next));
+    try std.testing.expect(!snapshot.can_pause);
 }
