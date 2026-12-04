@@ -197,12 +197,12 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
 
     if (@import("overview.zig").process(keyboard, event_keycode, state)) return;
 
-    if (event_keycode < keyboard.battery_consumed.len and state == .released and keyboard.battery_consumed[event_keycode]) {
-        keyboard.battery_consumed[event_keycode] = false;
+    if (event_keycode < keyboard.popup_consumed.len and state == .released and keyboard.popup_consumed[event_keycode]) {
+        keyboard.popup_consumed[event_keycode] = false;
         return;
     }
-    if (event_keycode < keyboard.tray_consumed.len and state == .released and keyboard.tray_consumed[event_keycode]) {
-        keyboard.tray_consumed[event_keycode] = false;
+    if (event_keycode < keyboard.menu_consumed.len and state == .released and keyboard.menu_consumed[event_keycode]) {
+        keyboard.menu_consumed[event_keycode] = false;
         return;
     }
     if (event_keycode < keyboard.screenshot_consumed.len and state == .released and keyboard.screenshot_consumed[event_keycode]) {
@@ -309,21 +309,21 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
 
     if (keyboard.server.input.window_menu.node != null and keyboard.server.screenshot_selector.output == null) {
         if (state == .pressed) {
-            if (event_keycode < keyboard.tray_consumed.len) keyboard.tray_consumed[event_keycode] = true;
+            if (event_keycode < keyboard.menu_consumed.len) keyboard.menu_consumed[event_keycode] = true;
             for (xkb_state.keyGetSyms(keycode)) |sym| keyboard.server.input.window_menu.key(@backingInt(sym));
         }
         return;
     }
     if (keyboard.server.tray) |tray| {
         if (tray.menu_item != 0 and state == .pressed and keyboard.server.screenshot_selector.output == null) {
-            if (event_keycode < keyboard.tray_consumed.len) keyboard.tray_consumed[event_keycode] = true;
+            if (event_keycode < keyboard.menu_consumed.len) keyboard.menu_consumed[event_keycode] = true;
             for (xkb_state.keyGetSyms(keycode)) |sym| tray.key(@backingInt(sym));
             return;
         }
     }
     if (keyboard.server.input.open_wifi) |popup| {
         if (state == .pressed) {
-            if (event_keycode < keyboard.battery_consumed.len) keyboard.battery_consumed[event_keycode] = true;
+            if (event_keycode < keyboard.popup_consumed.len) keyboard.popup_consumed[event_keycode] = true;
             const target: ShellTarget = .{ .wifi = popup };
             const repeats = keyboard.shellKeyRepeats(event_keycode, target);
             keyboard.deliverShell(target, event_keycode);
@@ -333,7 +333,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     }
     if (keyboard.server.input.open_transfers) |popup| {
         if (state == .pressed) {
-            if (event_keycode < keyboard.battery_consumed.len) keyboard.battery_consumed[event_keycode] = true;
+            if (event_keycode < keyboard.popup_consumed.len) keyboard.popup_consumed[event_keycode] = true;
             for (xkb_state.keyGetSyms(keycode)) |sym| {
                 switch (sym) {
                     xkb.Keysym.Escape => {
@@ -354,7 +354,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     }
     if (keyboard.server.input.open_battery) |popup| {
         if (state == .pressed) {
-            if (event_keycode < keyboard.battery_consumed.len) keyboard.battery_consumed[event_keycode] = true;
+            if (event_keycode < keyboard.popup_consumed.len) keyboard.popup_consumed[event_keycode] = true;
             for (xkb_state.keyGetSyms(keycode)) |sym| {
                 switch (sym) {
                     xkb.Keysym.Escape => {

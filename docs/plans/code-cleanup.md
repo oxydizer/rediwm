@@ -1,6 +1,6 @@
 # Code cleanup plan
 
-**Status:** steps A to C done on `refactor/maintainability-low-risk`; D onwards
+**Status:** steps A to D done on `refactor/maintainability-low-risk`; E onwards
 not started. The tables below describe `master` at `90348233` (2026-12-04),
 before any step.
 

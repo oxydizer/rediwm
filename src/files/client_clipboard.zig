@@ -5,6 +5,7 @@ const wl = @import("wayland").client.wl;
 const c = @import("c.zig").api;
 const app_mod = @import("app.zig");
 const transfer = @import("transfer.zig");
+const max_sends = @import("client_lifecycle.zig").max_sends;
 const clipboard_mod = @import("clipboard.zig");
 const a = std.heap.c_allocator;
 const main = @import("main.zig");
@@ -30,7 +31,7 @@ pub fn clipboardEvent(source: *wl.DataSource, event: wl.DataSource.Event, clip: 
         .send => |ev| {
             const mime = std.mem.span(ev.mime_type);
             const data = if (std.mem.eql(u8, mime, "x-special/gnome-copied-files")) clip.gnome else clip.uris;
-            if (clip.client.sends.items.len >= 8) {
+            if (clip.client.sends.items.len >= max_sends) {
                 _ = c.close(ev.fd);
                 return;
             }

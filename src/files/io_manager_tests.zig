@@ -275,28 +275,28 @@ test "scheduler rotates fairly across Jobs and preserves per-Job FIFO" {
     defer manager.deinit();
 
     const job_a = try manager.createJob(1);
-    const a1 = try manager.addOperation(job_a, .copy_file);
-    const a2 = try manager.addOperation(job_a, .publish);
+    const a_copy_id = try manager.addOperation(job_a, .copy_file);
+    const a_publish_id = try manager.addOperation(job_a, .publish);
     const job_b = try manager.createJob(2);
-    const b1 = try manager.addOperation(job_b, .copy_file);
+    const b_copy_id = try manager.addOperation(job_b, .copy_file);
     try manager.queueJob(job_a);
     try manager.queueJob(job_b);
 
     const first = manager.dispatchNext().?;
     try std.testing.expectEqual(job_a, first.job_id);
-    try std.testing.expectEqual(a1, first.operation_id);
+    try std.testing.expectEqual(a_copy_id, first.operation_id);
     try std.testing.expect(manager.completeWork(first, .yielded));
 
     const second = manager.dispatchNext().?;
     try std.testing.expectEqual(job_b, second.job_id);
-    try std.testing.expectEqual(b1, second.operation_id);
+    try std.testing.expectEqual(b_copy_id, second.operation_id);
     try std.testing.expect(manager.completeWork(second, .completed));
 
     const third = manager.dispatchNext().?;
-    try std.testing.expectEqual(a1, third.operation_id);
+    try std.testing.expectEqual(a_copy_id, third.operation_id);
     try std.testing.expect(manager.completeWork(third, .completed));
     const fourth = manager.dispatchNext().?;
-    try std.testing.expectEqual(a2, fourth.operation_id);
+    try std.testing.expectEqual(a_publish_id, fourth.operation_id);
     try std.testing.expect(manager.completeWork(fourth, .completed));
     try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job_a).?);
 }
@@ -310,26 +310,26 @@ test "one Job never runs more than its limit, even alone" {
     const job_a = try manager.createJob(1);
     for (0..3) |_| _ = try manager.addOperation(job_a, .copy_file);
     try manager.queueJob(job_a);
-    const a1 = manager.dispatchNext().?;
-    const a2 = manager.dispatchNext().?;
-    try std.testing.expectEqual(job_a, a2.job_id);
+    const a_first_work = manager.dispatchNext().?;
+    const a_second_work = manager.dispatchNext().?;
+    try std.testing.expectEqual(job_a, a_second_work.job_id);
     try std.testing.expectEqual(@as(?io_manager.WorkToken, null), manager.dispatchNext());
 
     // A Job that arrives while those two hang gets the free worker.
     const job_b = try manager.createJob(2);
     _ = try manager.addOperation(job_b, .copy_file);
     try manager.queueJob(job_b);
-    const b1 = manager.dispatchNext().?;
-    try std.testing.expectEqual(job_b, b1.job_id);
-    try std.testing.expect(manager.completeWork(b1, .completed));
+    const b_work = manager.dispatchNext().?;
+    try std.testing.expectEqual(job_b, b_work.job_id);
+    try std.testing.expect(manager.completeWork(b_work, .completed));
     try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job_b).?);
 
     // Once one of the two returns, the Job's third copy may start.
-    try std.testing.expect(manager.completeWork(a1, .completed));
-    const a3 = manager.dispatchNext().?;
-    try std.testing.expectEqual(job_a, a3.job_id);
-    try std.testing.expect(manager.completeWork(a2, .completed));
-    try std.testing.expect(manager.completeWork(a3, .completed));
+    try std.testing.expect(manager.completeWork(a_first_work, .completed));
+    const a_third_work = manager.dispatchNext().?;
+    try std.testing.expectEqual(job_a, a_third_work.job_id);
+    try std.testing.expect(manager.completeWork(a_second_work, .completed));
+    try std.testing.expect(manager.completeWork(a_third_work, .completed));
     try std.testing.expectEqual(io_manager.JobState.completed, manager.jobState(job_a).?);
 }
 
@@ -410,16 +410,16 @@ test "hovered copy operation gets one-shot priority over normal scheduling" {
         current_entry,
         .copy_file,
     );
-    const entry_a = try manager.addTreeRoot(
+    const urgent_entry = try manager.addTreeRoot(
         job_a,
         "urgent.docx",
         .regular_file,
         .{ .size = 4096 },
         null,
     );
-    const operation_a = try manager.addEntryOperation(
+    const urgent_copy_id = try manager.addEntryOperation(
         job_a,
-        entry_a,
+        urgent_entry,
         .copy_file,
     );
 
@@ -436,17 +436,17 @@ test "hovered copy operation gets one-shot priority over normal scheduling" {
         job_b,
         .create_directory,
     );
-    const operation_b = try manager.addOperation(job_b, .copy_file);
+    const b_copy_id = try manager.addOperation(job_b, .copy_file);
     try manager.queueJob(job_b);
 
     // The target is still pending and has never had a work unit dispatched.
-    try std.testing.expect(manager.prioritizeEntryOperation(job_a, entry_a));
+    try std.testing.expect(manager.prioritizeEntryOperation(job_a, urgent_entry));
     try std.testing.expect(manager.completeWork(first, .yielded));
 
     // The preference overrides both Job rotation and operation-kind priority.
     const boosted = manager.dispatchNext().?;
     try std.testing.expectEqual(job_a, boosted.job_id);
-    try std.testing.expectEqual(operation_a, boosted.operation_id);
+    try std.testing.expectEqual(urgent_copy_id, boosted.operation_id);
     try std.testing.expect(manager.completeWork(boosted, .completed));
 
     // Normal operation-kind priority resumes after the one-shot boost.
@@ -463,7 +463,7 @@ test "hovered copy operation gets one-shot priority over normal scheduling" {
 
     const normal_job = manager.dispatchNext().?;
     try std.testing.expectEqual(job_b, normal_job.job_id);
-    try std.testing.expectEqual(operation_b, normal_job.operation_id);
+    try std.testing.expectEqual(b_copy_id, normal_job.operation_id);
     try std.testing.expect(manager.completeWork(normal_job, .completed));
 }
 

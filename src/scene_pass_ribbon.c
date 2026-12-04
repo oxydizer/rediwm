@@ -119,7 +119,7 @@ bool scene_pass_ribbon_build_linear(struct rediwm_scene_renderer *r) {
     if (!source) return false;
     memcpy(source, ribbon_fragment, sizeof(ribbon_fragment) - 1);
     memcpy(source + sizeof(ribbon_fragment) - 1, wrapper, sizeof(wrapper));
-    const bool ok = scene_pass_program_init(&r->ribbon_lin, 16384, ribbon_vertex, "#define main ribbon_main\n", source);
+    const bool ok = scene_pass_program_init(&r->ribbon_lin, PROGRAM_BIT_RIBBON_LIN, ribbon_vertex, "#define main ribbon_main\n", source);
     free(source);
     if (!ok) return false;
     r->ribbon_lin_fade = glGetUniformLocation(r->ribbon_lin.id, "fade");
@@ -133,7 +133,7 @@ bool rediwm_scene_renderer_set_ribbons(struct rediwm_scene_renderer *r, bool ena
     if (!scene_pass_enter(r, &state)) return false;
     bool ok = true;
     if (enabled) {
-        ok = scene_pass_program_init(&r->ribbon, 256, ribbon_vertex, "", ribbon_fragment);
+        ok = scene_pass_program_init(&r->ribbon, PROGRAM_BIT_RIBBON, ribbon_vertex, "", ribbon_fragment);
         if (ok) {
             r->ribbon_fade = glGetUniformLocation(r->ribbon.id, "fade");
             glGenBuffers(1, &r->ribbon_vertices);

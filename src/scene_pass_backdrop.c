@@ -295,7 +295,7 @@ void rediwm_scene_renderer_release_cards(struct rediwm_scene_renderer *r) {
 
 static bool pane_program(struct rediwm_scene_renderer *r) {
     if (r->pane.id) return true;
-    if (!scene_pass_program_init(&r->pane, 0, pane_vertex, "", pane_fragment)) return false;
+    if (!scene_pass_program_init(&r->pane, PROGRAM_BIT_NONE, pane_vertex, "", pane_fragment)) return false;
     r->pane_corners = glGetUniformLocation(r->pane.id, "corners[0]");
     r->pane_weights = glGetUniformLocation(r->pane.id, "weights");
     r->pane_accent = glGetUniformLocation(r->pane.id, "accent");
