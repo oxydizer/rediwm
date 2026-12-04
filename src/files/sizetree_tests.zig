@@ -259,3 +259,45 @@ test "forgetting drops queued work until asked again; no threads measures nothin
     try std.testing.expectEqual(@as(i64, 1), ask(&owner, root, .{}).bytes);
     try std.testing.expectEqual(st.Status.exact, s.lookup(root).status);
 }
+
+
+test "mutation invalidation preserves totals and rejects obsolete scan" {
+    const s = try st.Service.create(std.testing.allocator, 0, yes);
+    defer s.destroy();
+    const root_key: st.Key = .{ .dev = 1, .ino = 1 };
+    const child_key: st.Key = .{ .dev = 1, .ino = 2 };
+    const sibling_key: st.Key = .{ .dev = 1, .ino = 3 };
+    s.lock();
+    const root = try s.newNode(root_key, "/fixture", .visible);
+    const child = try s.newNode(child_key, "child", .visible);
+    const sibling = try s.newNode(sibling_key, "sibling", .visible);
+    try s.attach(root, child);
+    try s.attach(root, sibling);
+    var found = [_]st.Service.Child{
+        .{ .key = child_key, .name = @constCast("child") },
+        .{ .key = sibling_key, .name = @constCast("sibling") },
+    };
+    try s.finishScan(root, 0, &found, false);
+    try s.finishScan(child, 10, &.{}, false);
+    try s.finishScan(sibling, 20, &.{}, false);
+    const ref = s.refOf(child);
+    const revision = s.nodes.items[child].mutation_revision;
+    s.nodes.items[child].scanning = true;
+    s.unlock();
+
+    s.invalidateDirectory(child_key, false);
+    s.invalidateDirectory(child_key, false);
+    s.lock();
+    defer s.unlock();
+    try std.testing.expectEqual(@as(u32, 1), s.nodes.items[root].pending);
+    try std.testing.expectEqual(@as(i64, 30), s.nodes.items[root].total);
+    try std.testing.expectEqual(@as(u32, 0), s.nodes.items[sibling].pending);
+    try std.testing.expect(s.acceptScan(ref, revision) == null);
+    try std.testing.expect(!s.nodes.items[child].scanning);
+    try std.testing.expect(s.nodes.items[child].queued == null);
+    try std.testing.expectEqual(@as(u32, 1), s.nodes.items[root].pending);
+    try std.testing.expect(s.acceptScan(ref, s.nodes.items[child].mutation_revision) != null);
+    try s.finishScan(child, 0, &.{}, false);
+    try std.testing.expectEqual(@as(i64, 20), s.nodes.items[root].total);
+    try std.testing.expectEqual(@as(u32, 0), s.nodes.items[root].pending);
+}
