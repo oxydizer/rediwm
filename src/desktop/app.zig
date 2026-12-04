@@ -196,11 +196,29 @@ pub const App = struct {
         for (self.clipboard.items) |p| a.free(p);
         self.clipboard.deinit(a);
     }
+    /// Result acceptance is tied to the current picker request, not merely its
+    /// numeric token. A dismissed picker must never consume late work.
+    pub fn acceptsOpenWithDiscovery(self: *const App, token: u64) bool {
+        return self.edit == .open_with and self.open_with_pending and token == self.open_with_token;
+    }
+
+    pub fn acceptsOpenWithLaunch(self: *const App, token: u64) bool {
+        return self.edit == .open_with and self.open_with_launch_pending and token == self.open_with_token;
+    }
+
+    /// Both ordinary desktop opens and Open With use this single sequence.
+    /// Zero is reserved for untracked launches.
+    pub fn nextLaunchToken(self: *App) u64 {
+        self.launch_token +%= 1;
+        if (self.launch_token == 0) self.launch_token = 1;
+        return self.launch_token;
+    }
+
     pub fn sync(self: *App) void {
         if (self.worker.takeOpenWithResult()) |result_value| {
             var result = result_value;
             defer result.deinit();
-            if (result.token == self.open_with_token and self.edit == .open_with and self.open_with_pending) {
+            if (self.acceptsOpenWithDiscovery(result.token)) {
                 self.open_with_pending = false;
                 if (result.apps) |apps| {
                     self.applications = @import("../files/open_with.zig").State.fromApplications(apps);
@@ -217,9 +235,9 @@ pub const App = struct {
             }
         }
         if (self.worker.takeOpenWithLaunchResult()) |result| {
-            if (result.token == self.open_with_token and self.edit == .open_with and self.open_with_launch_pending) {
+            if (self.acceptsOpenWithLaunch(result.token)) {
                 self.open_with_launch_pending = false;
-                if (result.succeeded or result.default_failed) {
+                if (result.opened()) {
                     if (result.default_failed) self.notify("Opened, but could not save the default app", .{});
                     self.closePicker();
                     self.edit = .none;
