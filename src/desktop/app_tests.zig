@@ -182,8 +182,10 @@ test "desktop motion keeps menu highlights and moving selections live" {
     };
     app.icons.items = &builtin_icons;
     app.menu_icon = 0;
-    try std.testing.expectEqual(@as(usize, 1), app.menuLabels().len);
+    try std.testing.expectEqual(@as(usize, 2), app.menuLabels().len);
     try std.testing.expectEqualStrings("Open", app.menuLabels()[0]);
+    try std.testing.expectEqualStrings("Properties", app.menuLabels()[1]);
+    try std.testing.expectEqual(@import("ui").layout.IconId.view_list, app.menuIcon(1));
     app.menu_icon = 1;
     try std.testing.expectEqual(@as(usize, 3), app.menuLabels().len);
     try std.testing.expectEqualStrings("Open", app.menuLabels()[0]);
