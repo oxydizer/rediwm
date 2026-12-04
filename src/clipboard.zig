@@ -106,7 +106,7 @@ pub fn copyText(server: *Server, text: []const u8) void {
     server.input.seat.setSelection(&source.base, server.wl_server.nextSerial());
 }
 
-fn offerMime(source: *wlr.DataSource, mime: [:0]const u8) bool {
+pub fn offerMime(source: *wlr.DataSource, mime: [:0]const u8) bool {
     const duped = std.c.malloc(mime.len + 1) orelse return false;
     const bytes: [*]u8 = @ptrCast(duped);
     @memcpy(bytes[0..mime.len], mime);
@@ -286,7 +286,7 @@ const ImageSource = struct {
 };
 
 /// Writes a copy of `bytes` to `fd` from the event loop, then closes it.
-fn startTransfer(server: *Server, fd: i32, bytes: []const u8) void {
+pub fn startTransfer(server: *Server, fd: i32, bytes: []const u8) void {
     const transfer = gpa.create(Transfer) catch {
         _ = std.c.close(fd);
         return;

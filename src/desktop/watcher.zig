@@ -566,18 +566,48 @@ pub const Worker = struct {
                     try data.appendSlice(mem, buf[0..@intCast(n)]);
                 }
                 if (data.items.len >= 1024 * 1024) return error.TransferTooLarge;
+                // Trash, copy and move are Files I/O jobs (`transfers.zig`);
+                // a link on empty desktop space is not a transfer and stays
+                // here.
+                const operation: ?@import("transfers.zig").Operation = if (std.mem.eql(u8, cmd.value, "trash"))
+                    .trash
+                else if (cmd.folder or std.mem.startsWith(u8, data.items, "cut\n"))
+                    .move
+                else if (std.mem.eql(u8, cmd.value, "paste"))
+                    .copy
+                else
+                    null;
+                var sources: std.ArrayList([]const u8) = .empty;
+                defer {
+                    for (sources.items) |source| a.free(source);
+                    sources.deinit(a);
+                }
                 var lines = std.mem.splitScalar(u8, data.items, '\n');
                 while (lines.next()) |raw| {
                     const uri = std.mem.trim(u8, raw, " \t\r");
                     if (uri.len == 0 or uri[0] == '#' or std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut")) continue;
                     const path = try @import("dnd.zig").localPath(mem, uri);
-                    if (std.mem.eql(u8, cmd.value, "trash")) {
-                        try self.execute(.{ .kind = .trash, .path = path });
-                    } else {
+                    if (operation == null) {
                         const dest = try std.fmt.allocPrint(mem, "{s}/{s}", .{ cmd.path, std.fs.path.basename(path) });
-                        try self.execute(.{ .kind = if (cmd.folder or std.mem.startsWith(u8, data.items, "cut\n")) .move else if (std.mem.eql(u8, cmd.value, "paste")) .copy else .link, .path = path, .value = dest });
+                        try self.execute(.{ .kind = .link, .path = path, .value = dest });
+                        continue;
                     }
+                    const owned = try a.dupe(u8, path);
+                    sources.append(a, owned) catch |err| {
+                        a.free(owned);
+                        return err;
+                    };
                 }
+                if (operation) |op| if (sources.items.len > 0) {
+                    const list = try sources.toOwnedSlice(a);
+                    const destination: ?[]const u8 = if (op == .trash) null else a.dupe(u8, cmd.path) catch |err| {
+                        for (list) |source| a.free(source);
+                        a.free(list);
+                        return err;
+                    };
+                    // Submitted: the transfer thread owns them now.
+                    self.transfers.submit(.{ .operation = op, .sources = list, .destination = destination });
+                };
                 self.drop_success.store(true, .release);
             },
             .save => {

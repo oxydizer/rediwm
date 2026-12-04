@@ -15,9 +15,87 @@ const placement_ttl_ms = 10_000;
 /// A drop point waiting for its item to appear.
 pub const Placement = struct { path: []u8, place: grid.Cell, until: i64 };
 
+/// The real files of a drag, owned, with the cells they were dragged from;
+/// the grabbed icon first. It outlives the drag's icon indices, so a drag
+/// that left for a window and came back still knows what it carries.
+pub const DragSnapshot = struct {
+    paths: []const []const u8,
+    cells: []grid.Cell,
+
+    pub fn deinit(self: DragSnapshot) void {
+        freePaths(self.paths);
+        a.free(self.cells);
+    }
+
+    fn holds(self: DragSnapshot, path: []const u8) bool {
+        for (self.paths) |p| if (std.mem.eql(u8, p, path)) return true;
+        return false;
+    }
+};
+
+/// The drag of icon `index` as a snapshot, or null when it carries no real
+/// file (Home or Trash alone) or memory ran out.
+fn snapshot(self: *App, index: usize) ?DragSnapshot {
+    var count: usize = 0;
+    for (self.icons.items, 0..) |_, i| {
+        if (self.dragMember(i)) count += 1;
+    }
+    if (count == 0) return null;
+    const paths = a.alloc([]const u8, count) catch return null;
+    const cells = a.alloc(grid.Cell, count) catch {
+        a.free(paths);
+        return null;
+    };
+    var n: usize = 0;
+    // Grabbed first, then the rest in grid order.
+    for ([_]bool{ true, false }) |grabbed| for (self.icons.items, 0..) |ic, i| {
+        if (!self.dragMember(i) or (i == index) != grabbed) continue;
+        paths[n] = a.dupe(u8, ic.item.path) catch {
+            for (paths[0..n]) |done| a.free(done);
+            a.free(paths);
+            a.free(cells);
+            return null;
+        };
+        cells[n] = ic.cell;
+        n += 1;
+    };
+    return .{ .paths = paths, .cells = cells };
+}
+
 /// Releases an internal drag of icon `index` at the pointer: one answer
 /// from `dnd.dropAction`, with Ctrl as it is now.
 pub fn dropDragged(self: *App, index: usize) void {
+    const snap = snapshot(self, index) orelse return reposition(self, index);
+    defer snap.deinit();
+    dropAt(self, snap, self.ctrl, index);
+}
+
+/// Ends the desktop's own drag and hands over what it carries, for a drag
+/// that continues outside the desktop. Null (the drag stays the desktop's)
+/// when it carries no real file.
+pub fn takeDrag(self: *App) ?DragSnapshot {
+    const index = self.pressed orelse return null;
+    if (!self.dragging) return null;
+    const snap = snapshot(self, index) orelse return null;
+    self.damageDrag();
+    self.pressed = null;
+    self.dragging = false;
+    self.down_ctrl = false;
+    self.ctrl_unselect = false;
+    self.last_icon = null;
+    self.invalidate();
+    return snap;
+}
+
+/// A drag the desktop handed over came back and was released over the
+/// desktop at the pointer.
+pub fn dropSnapshot(self: *App, snap: DragSnapshot, ctrl: bool) void {
+    dropAt(self, snap, ctrl, null);
+}
+
+/// `grabbed` is the dragged icon's index while the drag is still the
+/// desktop's own; otherwise it is found again by path.
+fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
     const target_index = self.hit(self.x, self.y);
     const target: ?dnd.DropTarget = if (target_index) |i| .{
         .builtin = switch (self.icons.items[i].item.builtin) {
@@ -26,29 +104,26 @@ pub fn dropDragged(self: *App, index: usize) void {
             .trash => .trash,
         },
         .folder = self.icons.items[i].item.folder,
-        .dragged = self.dragMember(i),
+        .dragged = self.icons.items[i].item.builtin == .none and snap.holds(self.icons.items[i].item.path),
     } else null;
-    const action = dnd.dropAction(target, self.ctrl);
+    const action = dnd.dropAction(target, ctrl);
     const operation: transfers.Operation = switch (action) {
-        .reposition => return reposition(self, index),
+        .reposition => {
+            const index = grabbed orelse iconOf(self, snap.paths[0]) orelse return;
+            return reposition(self, index);
+        },
         .trash => .trash,
         .move_into => .move,
         .copy_into => .copy,
         .duplicate => .duplicate,
     };
-    const sources = draggedPaths(self) orelse return;
+    const sources = dupePaths(snap.paths) orelse return;
     // Copies beside the originals keep the group's arrangement, anchored
     // where the grabbed icon was dropped.
-    const places: ?[]const grid.Cell = if (action == .duplicate and sources.len > 0) dropPlaces(self, index, sources.len) orelse {
+    const places: ?[]const grid.Cell = if (action == .duplicate) dropPlaces(self, snap.cells) orelse {
         freePaths(sources);
         return;
     } else null;
-    // Built-ins alone (Home dragged onto Trash): never a file operation.
-    if (sources.len == 0) {
-        a.free(sources);
-        if (places) |p| a.free(p);
-        return reposition(self, index);
-    }
     const destination: ?[]const u8 = switch (action) {
         .move_into, .copy_into => a.dupe(u8, self.icons.items[target_index.?].item.path) catch {
             freePaths(sources);
@@ -65,21 +140,20 @@ pub fn dropDragged(self: *App, index: usize) void {
     });
 }
 
-/// One cell per dragged icon, in `draggedPaths` order: the drop cell plus
-/// each icon's offset from the grabbed one.
-fn dropPlaces(self: *App, grabbed: usize, count: usize) ?[]const grid.Cell {
-    const out = a.alloc(grid.Cell, count) catch return null;
+fn iconOf(self: *App, path: []const u8) ?usize {
+    for (self.icons.items, 0..) |ic, i| {
+        if (ic.removed == null and ic.item.builtin == .none and std.mem.eql(u8, ic.item.path, path)) return i;
+    }
+    return null;
+}
+
+/// One cell per dragged icon: the drop cell plus each icon's offset from
+/// the grabbed one (`cells[0]`).
+fn dropPlaces(self: *App, cells: []const grid.Cell) ?[]const grid.Cell {
+    const out = a.alloc(grid.Cell, cells.len) catch return null;
     const drop = self.geometry.snap(self.x, self.y);
-    const origin = self.icons.items[grabbed].cell;
-    var n: usize = 0;
-    for (self.icons.items, 0..) |ic, i| if (self.dragMember(i)) {
-        if (n == count) break;
-        out[n] = .{ .col = drop.col + ic.cell.col - origin.col, .row = drop.row + ic.cell.row - origin.row };
-        n += 1;
-    };
-    if (n != count) {
-        a.free(out);
-        return null;
+    for (out, cells) |*place, cell| {
+        place.* = .{ .col = drop.col + cell.col - cells[0].col, .row = drop.row + cell.row - cells[0].row };
     }
     return out;
 }
@@ -93,29 +167,6 @@ fn reposition(self: *App, index: usize) void {
     }
     self.icons.items[index].cell = cell;
     self.persist();
-}
-
-/// The real files being dragged, owned; virtual icons never among them.
-fn draggedPaths(self: *App) ?[]const []const u8 {
-    var list: std.ArrayList([]const u8) = .empty;
-    for (self.icons.items, 0..) |ic, i| if (self.dragMember(i)) {
-        const path = a.dupe(u8, ic.item.path) catch {
-            freePaths(list.items);
-            list.deinit(a);
-            return null;
-        };
-        list.append(a, path) catch {
-            a.free(path);
-            freePaths(list.items);
-            list.deinit(a);
-            return null;
-        };
-    };
-    return list.toOwnedSlice(a) catch {
-        freePaths(list.items);
-        list.deinit(a);
-        return null;
-    };
 }
 
 fn freePaths(paths: []const []const u8) void {
@@ -218,11 +269,34 @@ test "Ctrl+drag copies keep the group's arrangement at the drop point" {
         .{ .item = .{ .path = "c", .name = "C", .icon = null }, .cell = .{ .col = 1, .row = 1 }, .born = 0, .selected = true },
     };
     var app = App{ .worker = undefined, .icons = .fromOwnedSlice(&icons), .pressed = 1, .dragging = true };
+    const snap = snapshot(&app, 1).?;
+    defer snap.deinit();
+    // Grabbed first, then grid order.
+    try std.testing.expectEqualStrings("b", snap.paths[0]);
+    try std.testing.expectEqualStrings("a", snap.paths[1]);
     const drop: grid.Cell = .{ .col = 4, .row = 2 };
     const r = app.geometry.rect(drop);
     app.x = @floatFromInt(r.x + 20);
     app.y = @floatFromInt(r.y + 20);
-    const places = dropPlaces(&app, 1, 3).?;
+    const places = dropPlaces(&app, snap.cells).?;
     defer a.free(places);
-    try std.testing.expectEqualSlices(grid.Cell, &.{ .{ .col = 4, .row = 1 }, drop, .{ .col = 5, .row = 2 } }, places);
+    try std.testing.expectEqualSlices(grid.Cell, &.{ drop, .{ .col = 4, .row = 1 }, .{ .col = 5, .row = 2 } }, places);
+}
+
+test "handing a drag over ends the desktop's drag and keeps its files" {
+    const Icon = @import("app.zig").Icon;
+    var icons = [_]Icon{
+        .{ .item = .{ .path = "a", .name = "A", .icon = null }, .cell = .{}, .born = 0, .selected = true },
+        .{ .item = .{ .path = "", .name = "Home", .icon = null, .builtin = .home }, .cell = .{ .col = 1 }, .born = 0, .selected = true },
+    };
+    var app = App{ .worker = undefined, .icons = .fromOwnedSlice(&icons), .pressed = 0, .dragging = true };
+    const snap = takeDrag(&app).?;
+    defer snap.deinit();
+    try std.testing.expectEqual(@as(usize, 1), snap.paths.len);
+    try std.testing.expect(!app.dragging and app.pressed == null);
+    // Home alone carries no file: the drag stays the desktop's.
+    app.pressed = 1;
+    app.dragging = true;
+    try std.testing.expect(takeDrag(&app) == null);
+    try std.testing.expect(app.dragging);
 }

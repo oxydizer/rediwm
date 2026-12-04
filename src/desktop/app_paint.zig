@@ -191,50 +191,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
     }
     if (drag_count > 1) {
         const r = self.iconRect(drag_index.?);
-        if (damage.intersects(r)) {
-            const ox = r.x + @divTrunc(r.w - grid.width, 2);
-            c.cairo_save(cr);
-            c.cairo_rectangle(cr, @floatFromInt(r.x), @floatFromInt(r.y), @floatFromInt(r.w), @floatFromInt(r.h));
-            c.cairo_clip(cr);
-            // Draw the back cards first, leaving the grabbed icon on top.
-            var n = stack_len;
-            while (n > 0) {
-                n -= 1;
-                const offset: i32 = @as(i32, @intCast(n)) * 8;
-                var card = r;
-                card.x += offset;
-                card.y += 8 - offset;
-                const ic = &self.icons.items[stack[n]];
-                const group = iconPattern(cr, ic, .{
-                    .context = context,
-                    .rect = card,
-                    .hover = 0,
-                    .selection = 0,
-                    .pulse = 1,
-                    .renaming = true,
-                }, ic.item.name, false);
-                c.cairo_save(cr);
-                c.cairo_rectangle(cr, @floatFromInt(ox + 20 + offset), @floatFromInt(card.y + 8), 56, 56);
-                c.cairo_clip(cr);
-                c.cairo_set_source(cr, group);
-                c.cairo_paint_with_alpha(cr, 0.9);
-                c.cairo_restore(cr);
-                c.cairo_pattern_destroy(group);
-            }
-            var buf: [48]u8 = undefined;
-            const count = std.fmt.bufPrint(&buf, "{d}", .{drag_count}) catch "";
-            const t = appearance_theme.global;
-            const badge_w: i32 = @min(88, @max(24, @as(i32, @intCast(count.len)) * 10 + 12));
-            const badge_x = ox + 84 - badge_w;
-            const badge_y = r.y + 52;
-            rounded(cr, badge_x, badge_y, badge_w, 24, 12);
-            var accent = t.shell_accent orelse t.start_menu_selected_marker;
-            accent[3] = 1;
-            shell_cairo.setSource(cr, accent);
-            c.cairo_fill(cr);
-            @import("app_draw.zig").labelWithColor(cr, count, badge_x, badge_y, badge_w, 24, false, badgeForeground(accent));
-            c.cairo_restore(cr);
-        }
+        if (damage.intersects(r)) drawStack(self, cr, r, context, stack[0..stack_len], drag_count);
     }
     if (self.rubber) {
         if (self.band) |band| {
@@ -393,6 +350,79 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
 fn linearChannel(channel: f32) f32 {
     const v = std.math.clamp(channel, 0, 1);
     return if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4);
+}
+
+/// The dragged group: the back cards under the grabbed icon, and the count
+/// badge, in the grabbed icon's rect `r`.
+fn drawStack(self: *App, cr: *c.cairo_t, r: grid.Rect, context: IconRaster.Context, stack: []const usize, drag_count: usize) void {
+    const ox = r.x + @divTrunc(r.w - grid.width, 2);
+    c.cairo_save(cr);
+    c.cairo_rectangle(cr, @floatFromInt(r.x), @floatFromInt(r.y), @floatFromInt(r.w), @floatFromInt(r.h));
+    c.cairo_clip(cr);
+    // Draw the back cards first, leaving the grabbed icon on top.
+    var n = stack.len;
+    while (n > 0) {
+        n -= 1;
+        const offset: i32 = @as(i32, @intCast(n)) * 8;
+        var card = r;
+        card.x += offset;
+        card.y += 8 - offset;
+        const ic = &self.icons.items[stack[n]];
+        const group = iconPattern(cr, ic, .{
+            .context = context,
+            .rect = card,
+            .hover = 0,
+            .selection = 0,
+            .pulse = 1,
+            .renaming = true,
+        }, ic.item.name, false);
+        c.cairo_save(cr);
+        c.cairo_rectangle(cr, @floatFromInt(ox + 20 + offset), @floatFromInt(card.y + 8), 56, 56);
+        c.cairo_clip(cr);
+        c.cairo_set_source(cr, group);
+        c.cairo_paint_with_alpha(cr, 0.9);
+        c.cairo_restore(cr);
+        c.cairo_pattern_destroy(group);
+    }
+    var buf: [48]u8 = undefined;
+    const count = std.fmt.bufPrint(&buf, "{d}", .{drag_count}) catch "";
+    const t = appearance_theme.global;
+    const badge_w: i32 = @min(88, @max(24, @as(i32, @intCast(count.len)) * 10 + 12));
+    const badge_x = ox + 84 - badge_w;
+    const badge_y = r.y + 52;
+    rounded(cr, badge_x, badge_y, badge_w, 24, 12);
+    var accent = t.shell_accent orelse t.start_menu_selected_marker;
+    accent[3] = 1;
+    shell_cairo.setSource(cr, accent);
+    c.cairo_fill(cr);
+    @import("app_draw.zig").labelWithColor(cr, count, badge_x, badge_y, badge_w, 24, false, badgeForeground(accent));
+    c.cairo_restore(cr);
+}
+
+/// The picture that follows the pointer once a desktop drag leaves for a
+/// window: what the desktop draws for the drag, at the origin, in a
+/// `geometry.rect`-sized image. Call while the drag is still the desktop's.
+pub fn paintDragImage(self: *App, cr: *c.cairo_t) void {
+    const index = self.pressed orelse return;
+    const r = grid.Rect{ .x = 0, .y = 0, .w = self.geometry.rect(.{}).w, .h = self.geometry.rect(.{}).h };
+    const context = IconRaster.Context.from(cr);
+    var stack: [3]usize = .{ index, 0, 0 };
+    var stack_len: usize = 1;
+    var count: usize = 1;
+    for (self.icons.items, 0..) |_, i| {
+        if (i == index or !self.dragMember(i)) continue;
+        count += 1;
+        if (stack_len < stack.len) {
+            stack[stack_len] = i;
+            stack_len += 1;
+        }
+    }
+    if (count > 1) return drawStack(self, cr, r, context, stack[0..stack_len], count);
+    const ic = &self.icons.items[index];
+    const group = iconPattern(cr, ic, .{ .context = context, .rect = r, .hover = 0, .selection = ic.selection_amount, .pulse = 1, .renaming = false }, ic.item.name, false);
+    c.cairo_set_source(cr, group);
+    c.cairo_paint_with_alpha(cr, 0.85);
+    c.cairo_pattern_destroy(group);
 }
 
 fn badgeForeground(background: [4]f32) [4]f32 {

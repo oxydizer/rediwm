@@ -1,6 +1,6 @@
 # Desktop drag-and-drop completion
 
-Status: internal desktop transfers (section 2) implemented on feat/desktop-dnd, awaiting manual validation; outbound Wayland DnD not started.
+Status: internal transfers (section 2) validated on the user's machine; outbound Wayland DnD (section 3) implemented, awaiting manual validation.
 Depends on: the Files I/O submission API (docs/plans/files-io-api.md, merged as #174).
 Baseline: upstream master b1c67506d73bc8ceacf3085b131366c4238a7861.
 Branch: feat/desktop-dnd.
@@ -78,7 +78,15 @@ No unrelated Files refactoring, new drag protocol, or redesign of desktop layout
 - **Duplicates land at the drop point, in formation.** Each source gets its own cell: the drop cell plus its offset from the grabbed icon, so A, B, C → A (1), B (1), C (1) keep their arrangement. The job's final `results` (matched by source path, else by order) give each created path; it is moved to its cell, or the nearest free one, when its icon appears, whichever of the rescan or the result arrives first. An icon older than 10 s (one the user already placed) is left alone; an unplaced result is forgotten after 10 s.
 - **Paste uses the same path.** Desktop's own Cut/Copy → Paste is a move/copy job into the desktop folder.
 - **Errors.** A refused submission or a job ending `failed`/`completed_with_errors` shows a desktop notice; nothing in Desktop mutates files on failure.
-- **Not changed yet.** Drops from other clients onto the desktop (`embedded.zig` → worker `.drop`) still use the worker's old copy/move commands; moving them onto the API belongs with the outbound work so both directions change together. There is no hover highlight for internal drags (there was none before); target feedback is part of hardening.
+- **Inbound drops are jobs too.** Drops from clients and pastes from other apps (`embedded.zig` → worker `.drop`) submit one trash/copy/move job per drop; only the link a copy drop makes on empty desktop space is still the worker's (a symlink is not a transfer). No hover highlight for internal drags yet (there was none before); target feedback is part of hardening.
+
+## Outbound drags: decisions as built
+
+- **Hand-over, not a second drag system.** The drag stays the desktop's own (`desktop_grab`, grid feedback, internal drop) while the pointer is over the desktop. The first motion that hit-tests to anything else (`input/motion.zig`; not `.none`) calls `Desktop.handOver`: `App.takeDrag` ends the desktop drag and returns an owned snapshot (paths + origin cells, grabbed first), and a seat drag starts with a compositor-owned `wlr_data_source`. That motion then goes through the normal drag grab, so the window under the pointer gets `enter` at once. Drag dodge, taskbar reveal, Ctrl preference (`input/drag.zig`) and Escape (`Input.cancelDrag`) work as for client drags. A drag of only Home/Trash never hands over.
+- **Who changes files.** The source offers `text/uri-list` and `application/x-rediwm-file-transfer`, copy|move, and never deletes on `dnd_finished`: Files performs moves in its receiving job (its documented contract for that marker); other clients copy. Desktop's icons follow through the watcher. `dnd_finish` only schedules the source's release on an idle callback; a refused or cancelled drop destroys it through wlroots (the source has a `dnd_finish` hook, so wlroots cancels).
+- **No client is impersonated.** `wlr_drag_create` requires a `wlr_seat_client`; with a source attached wlroots 0.20 reads only `seat_client->seat` (checked in `wlr_drag.c`, and `wlr_seat.c` only compares the pointer). The desktop passes a zeroed stand-in naming the seat; no resource or wl_client is involved, and serial validation is not bypassed (no client asked for anything). Must be rechecked on a wlroots upgrade.
+- **Drag picture.** The desktop's own stack + count badge (or the single icon) is rasterized once at hand-over (`App.paintDragImage`, sharing `drawStack` with the canvas) into a buffer in the overlay tree, kept in `Input.drag_icon_tree` so `positionDragIcon` moves it; it sits where the grabbed icon was under the pointer and takes no input. Removed when the drag is destroyed.
+- **Coming back.** Released over the desktop, a drag the desktop started ends there (`Desktop.dropOwn`): the grab ends without cancelling, and `App.dropSnapshot` applies the same `dnd.dropAction` table with Ctrl at release, finding the grabbed icon again by path for a reposition. The desktop is destroyed with no drag of its own left (`cancelOwn`), since the stand-in lives in it.
 
 ## Progress
 
@@ -86,11 +94,14 @@ No unrelated Files refactoring, new drag protocol, or redesign of desktop layout
 - [x] Define Home as a valid destination, not a transferable virtual icon.
 - [x] Architecture audit and implementation design (Files I/O API first, merged #174).
 - [x] Internal desktop transfers (implemented; manual validation pending).
-- [ ] Outbound Wayland source.
+- [x] Outbound Wayland source (implemented; manual validation pending).
 - [ ] Hardening and regression tests.
 - [ ] Manual validation and PR.
 
 ## Recorded results
+
+- 2026-12-04, user's machine, after the Ctrl+group fix: `zig build test` and `zig build` pass (Files 911 passed, 5 skipped; desktop/UI suite 647). Internal transfers accepted ("beautiful").
+- 2026-12-04, sandbox, outbound drags: `zig build test` (PDF step disabled locally) passes except the root-only `dirsize` test; `zig build rediwm` compiles. New test: `takeDrag` hands over real files only. No runtime validation here.
 
 - 2026-12-04, user's machine: `zig build test` and `zig build` pass (911 passed, 5 skipped, 0 failed in Files). Live test of internal transfers: works; requested change — a Ctrl+drag of several icons must copy the whole group with the stack/badge, placed apart at the drop point. Done in the follow-up commit (Ctrl+press no longer drops the grabbed icon from the selection; per-source drop cells).
 

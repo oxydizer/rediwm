@@ -12,7 +12,18 @@ Desktop keyboard focus and compositor drop targets are in the root
   Internal releases go through `dnd.dropAction` (`app_transfer.dropDragged`),
   Ctrl read at release; Home/Trash are never in a payload. Created duplicates
   are placed at the drop point from the job's `results`. Inbound client drops
-  (`.drop` in the worker) still use the old commands until the outbound work.
+  and pastes (`.drop` in the worker) are jobs too; only a link dropped on
+  empty space is made by the worker.
+* **A drag that leaves the desktop becomes a Wayland drag**
+  (`embedded_drag.zig`): when the pointer of an icon drag reaches anything
+  but the desktop, `handOver` snapshots the files (`App.takeDrag`) and starts
+  a seat drag with a compositor-owned source (`text/uri-list` + the Files
+  transfer marker, copy|move, never deleting: the receiver performs moves).
+  `wlr_drag_create` gets `stand_in`, a zeroed `wlr_seat_client` naming only
+  the seat: wlroots 0.20 reads nothing else with a source attached; recheck
+  on upgrades. The picture is the desktop's stack, in `Input.drag_icon_tree`.
+  Released back over the desktop it ends as the desktop's own drop
+  (`dropOwn` → `App.dropSnapshot`).
 * One retained canvas published as 240-logical-px tiles (`embedded.zig`); only
   damaged tiles get new buffers. Rasterize the selection band once per paint;
   repair clips snap outward to device pixels. Labels/icons are rasterized at
