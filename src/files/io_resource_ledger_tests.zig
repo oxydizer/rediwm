@@ -79,3 +79,33 @@ test "a borrow holds its job back from retirement until it is dropped" {
     try runtime.resource_ledger.takeFromWindow(handle, 1, .operation_worker);
     try runtime.resource_ledger.release(handle, .operation_worker);
 }
+
+
+test "staging job holds block consumer retirement and defer disposal" {
+    var ledger = Ledger.init(std.testing.allocator);
+    defer ledger.deinit();
+
+    const staging = try ledger.register(1, .archive_staging, .operation_executor);
+    try ledger.handToWindow(staging, .operation_executor, 15);
+
+    try ledger.holdForJob(staging, 100);
+    try ledger.holdForJob(staging, 101);
+    try ledger.holdForJob(staging, 100); // idempotent
+
+    try std.testing.expectEqual(@as(usize, 1), ledger.jobResourceCount(100));
+    try std.testing.expectEqual(@as(usize, 1), ledger.jobResourceCount(101));
+    try std.testing.expect(!(try ledger.requestDisposal(staging, 15)));
+    try std.testing.expectError(error.StagingResourceDisposing, ledger.holdForJob(staging, 102));
+    try std.testing.expectError(error.ResourceHeldByJob, ledger.takeFromWindow(staging, 15, .operation_worker));
+
+    try std.testing.expect(!(try ledger.releaseJobHold(staging, 100)));
+    try std.testing.expect(ledger.isJobEmpty(100));
+    try ledger.releaseJob(100);
+    try std.testing.expect(try ledger.releaseJobHold(staging, 101));
+    try std.testing.expect(ledger.isJobEmpty(101));
+    try ledger.releaseJob(101);
+
+    try ledger.takeFromWindow(staging, 15, .operation_worker);
+    try ledger.release(staging, .operation_worker);
+    try std.testing.expect(ledger.isEmpty());
+}
