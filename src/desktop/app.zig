@@ -221,8 +221,12 @@ pub const App = struct {
                     self.closePicker();
                     self.edit = .none;
                 } else {
-                    self.open_with_error_len = @min(result.errorText().len, self.open_with_error.len);
-                    @memcpy(self.open_with_error[0..self.open_with_error_len], result.errorText()[0..self.open_with_error_len]);
+                    const message: []const u8 = if (result.default_failed)
+                        "Opened, but could not save the default app"
+                    else
+                        result.errorText();
+                    self.open_with_error_len = @min(message.len, self.open_with_error.len);
+                    @memcpy(self.open_with_error[0..self.open_with_error_len], message[0..self.open_with_error_len]);
                     if (self.applications) |*picker| picker.message = self.open_with_error[0..self.open_with_error_len];
                 }
                 self.invalidate();
