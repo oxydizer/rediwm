@@ -130,8 +130,4 @@ pub fn pageSize() u64 {
     return if (value > 0) @intCast(value) else 0;
 }
 
-pub fn nowNs() u64 {
-    var ts: c.struct_timespec = undefined;
-    if (c.clock_gettime(c.CLOCK_MONOTONIC, &ts) != 0) return 0;
-    return @as(u64, @intCast(ts.tv_sec)) * 1_000_000_000 + @as(u64, @intCast(ts.tv_nsec));
-}
+pub const nowNs = @import("platform").clock.monotonicNs;

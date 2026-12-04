@@ -15,7 +15,7 @@ const wlr = @import("wlroots");
 const sn = @import("node.zig");
 const col = @import("color.zig");
 
-const c_time = @import("taskbar/c_time.zig").c;
+const c_time = @import("c");
 
 const gpa = @import("main.zig").gpa;
 const anim = @import("ui").anim;

@@ -207,12 +207,7 @@ pub fn clippedText(cr: *c.cairo_t, str: []const u8, r: Rect, size: f64, bold: bo
     drawText(cr, str, r.x, r.y + (r.h + size) / 2 - 2, size, bold);
 }
 pub fn rounded(cr: *c.cairo_t, r: Rect, radius: f64) void {
-    c.cairo_new_sub_path(cr);
-    c.cairo_arc(cr, r.x + r.w - radius, r.y + radius, radius, -std.math.pi / 2.0, 0);
-    c.cairo_arc(cr, r.x + r.w - radius, r.y + r.h - radius, radius, 0, std.math.pi / 2.0);
-    c.cairo_arc(cr, r.x + radius, r.y + r.h - radius, radius, std.math.pi / 2.0, std.math.pi);
-    c.cairo_arc(cr, r.x + radius, r.y + radius, radius, std.math.pi, std.math.pi * 1.5);
-    c.cairo_close_path(cr);
+    shell_ui.roundedPath(cr, r.x, r.y, r.w, r.h, radius);
 }
 pub fn paintImage(cr: *c.cairo_t, im: decoder.Image, r: Rect) void {
     const surface = c.cairo_image_surface_create_for_data(@ptrCast(im.pixels.ptr), c.CAIRO_FORMAT_ARGB32, im.w, im.h, im.w * 4);

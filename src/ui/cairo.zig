@@ -212,7 +212,10 @@ fn sidebarRowPath(cr: *c.cairo_t, box: Rect) void {
     @import("widgets/highlight.zig").path(cr, box.x, box.y, box.w, box.h, radius);
 }
 
-fn roundedPath(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, radius: f64) void {
+/// Adds a rectangle with circular corners to the path, as its own sub-path.
+/// The radius is used as given: it must not exceed half of `w` or `h`.
+pub fn roundedPath(cr_any: *anyopaque, x: f64, y: f64, w: f64, h: f64, radius: f64) void {
+    const cr: *c.cairo_t = @ptrCast(cr_any);
     c.cairo_new_sub_path(cr);
     c.cairo_arc(cr, x + w - radius, y + radius, radius, -std.math.pi / 2.0, 0);
     c.cairo_arc(cr, x + w - radius, y + h - radius, radius, 0, std.math.pi / 2.0);

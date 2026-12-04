@@ -112,6 +112,7 @@ pub fn build(b: *std.Build) void {
     ui_mod.addImport("border_glow", border_glow_mod);
     ui_mod.addImport("i18n", i18n_mod);
     ui_mod.addImport("memory", memory_mod);
+    ui_mod.addImport("platform", platform_mod);
     ui_mod.addImport("wayland", wayland);
     ui_mod.addImport("c_gfx", c_headers.gfx);
     ui_mod.linkSystemLibrary("xkbcommon", .{});
@@ -150,6 +151,7 @@ pub fn build(b: *std.Build) void {
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("assets/wallpapers/wallpaper-gold.png"), .prefix, "share/rediwm/themes/gold/wallpapers/wallpaper-gold.png").step);
     const dbus_mod = b.createModule(.{ .root_source_file = b.path("src/dbus/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     dbus_mod.addImport("wayland", wayland);
+    dbus_mod.addImport("platform", platform_mod);
     dbus_mod.linkSystemLibrary("wayland-server", .{});
     const config_mod = b.createModule(.{ .root_source_file = b.path("src/config/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     config_mod.addImport("ui", ui_mod);
@@ -255,6 +257,7 @@ pub fn build(b: *std.Build) void {
         .use_lld = use_llvm,
     });
     msg_cli.root_module.addImport("protocol", protocol_mod);
+    msg_cli.root_module.addImport("platform", platform_mod);
     b.installArtifact(msg_cli);
 
     const ctx: Context = .{

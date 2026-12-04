@@ -208,11 +208,7 @@ test "a polygon raster is filled in runs: nothing near an edge but the edges" {
     try std.testing.expectEqual(line.over(fill).argb(), pixels[43 * width + 500]);
 }
 
-fn nowNs() u64 {
-    var ts: std.posix.timespec = undefined;
-    _ = std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
-}
+const nowNs = @import("platform").clock.monotonicNs;
 
 fn lap(mark: *u64) u64 {
     const now = nowNs();

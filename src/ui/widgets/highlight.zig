@@ -3,28 +3,22 @@ const std = @import("std");
 const c = @import("c_gfx");
 const theme = @import("../theme.zig");
 const paint_mod = @import("../paint.zig");
+const cairo = @import("../cairo.zig");
 const layout = @import("../layout.zig");
 const Color = @import("../text.zig").Color;
 
 pub fn path(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, radius: f64) void {
     const bevel = @min(theme.global.app_highlight_bevel, @min(w, h) / 2);
+    if (bevel <= 0) return cairo.roundedPath(cr, x, y, w, h, @min(radius, @min(w, h) / 2));
     c.cairo_new_sub_path(cr);
-    if (bevel > 0) {
-        c.cairo_move_to(cr, x + bevel, y);
-        c.cairo_line_to(cr, x + w - bevel, y);
-        c.cairo_line_to(cr, x + w, y + bevel);
-        c.cairo_line_to(cr, x + w, y + h - bevel);
-        c.cairo_line_to(cr, x + w - bevel, y + h);
-        c.cairo_line_to(cr, x + bevel, y + h);
-        c.cairo_line_to(cr, x, y + h - bevel);
-        c.cairo_line_to(cr, x, y + bevel);
-    } else {
-        const r = @min(radius, @min(w, h) / 2);
-        c.cairo_arc(cr, x + w - r, y + r, r, -std.math.pi / 2.0, 0);
-        c.cairo_arc(cr, x + w - r, y + h - r, r, 0, std.math.pi / 2.0);
-        c.cairo_arc(cr, x + r, y + h - r, r, std.math.pi / 2.0, std.math.pi);
-        c.cairo_arc(cr, x + r, y + r, r, std.math.pi, 3 * std.math.pi / 2.0);
-    }
+    c.cairo_move_to(cr, x + bevel, y);
+    c.cairo_line_to(cr, x + w - bevel, y);
+    c.cairo_line_to(cr, x + w, y + bevel);
+    c.cairo_line_to(cr, x + w, y + h - bevel);
+    c.cairo_line_to(cr, x + w - bevel, y + h);
+    c.cairo_line_to(cr, x + bevel, y + h);
+    c.cairo_line_to(cr, x, y + h - bevel);
+    c.cairo_line_to(cr, x, y + bevel);
     c.cairo_close_path(cr);
 }
 

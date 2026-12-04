@@ -197,11 +197,7 @@ fn waitFor(fd: std.posix.fd_t, events: c_int, deadline: i64) bool {
     }
 }
 
-fn nowMs() i64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts);
-    return @as(i64, @intCast(ts.sec)) * 1000 + @divTrunc(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms);
-}
+const nowMs = platform.clock.monotonicMs;
 
 const Connection = struct {
     fd: std.posix.fd_t = -1,

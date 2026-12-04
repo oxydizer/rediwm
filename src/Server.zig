@@ -303,13 +303,7 @@ pub fn findToplevelById(server: *Server, id: u64) ?*@import("Toplevel.zig") {
 /// Raw CLOCK_MONOTONIC milliseconds for the undo coalescing window.
 /// Must NOT use anim.nowMs() — integration tests pin that clock to a fixed
 /// value, which would coalesce every zoom step into the first one forever.
-pub fn undoNowMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000),
-        else => return 0,
-    }
-}
+pub const undoNowMs = @import("platform").clock.monotonicMs;
 
 /// Resolves an `ext_foreign_toplevel_handle_v1` back to the live `Toplevel`
 /// that published it (`capture/manager.zig`'s `new_request` handler needs

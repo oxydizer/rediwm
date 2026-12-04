@@ -9,14 +9,7 @@
 const std = @import("std");
 
 /// The monotonic clock the repeat deadlines are on.
-pub fn nowMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => {},
-        else => return 0,
-    }
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
+pub const nowMs = @import("platform").clock.monotonicMs;
 
 /// Text and caret keys in a field: printable characters, Backspace, Delete,
 /// Left and Right. Return, Tab and Escape are control characters.

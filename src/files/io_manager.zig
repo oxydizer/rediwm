@@ -4,7 +4,6 @@
 //! deliberately added in later phases.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = @import("c.zig").api;
 const io_tree = @import("io_tree.zig");
 const io_discovery = @import("io_discovery.zig");
 const archive = @import("archive.zig");
@@ -384,11 +383,7 @@ const Operation = struct {
     }
 };
 
-fn monotonicMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    if (c.clock_gettime(c.CLOCK_MONOTONIC, &ts) != 0) return 0;
-    return ts.tv_sec * 1000 + @divTrunc(ts.tv_nsec, 1000000);
-}
+const monotonicMs = @import("platform").clock.monotonicMs;
 
 fn resetProgressRate(
     operation: *Operation,

@@ -19,10 +19,4 @@ pub fn finish(started: ?u64, stage: []const u8, item_count: usize) void {
     );
 }
 
-fn nowNs() u64 {
-    var ts: std.c.timespec = undefined;
-    const result = std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts);
-    std.debug.assert(result == 0);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s +
-        @as(u64, @intCast(ts.nsec));
-}
+const nowNs = @import("platform").clock.monotonicNs;

@@ -137,16 +137,6 @@ pub const Runtime = struct {
         }
         return &self.operation_executor.?;
     }
-
-    pub fn discoveryWakeFd(self: *Runtime) i32 {
-        const executor = if (self.discovery_executor) |*value| value else return -1;
-        return @intCast(executor.wakeFd());
-    }
-
-    pub fn operationWakeFd(self: *Runtime) i32 {
-        const executor = if (self.operation_executor) |*value| value else return -1;
-        return @intCast(executor.wakeFd());
-    }
 };
 
 test "I/O runtime owns and tears down both executors" {

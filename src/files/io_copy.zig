@@ -23,13 +23,7 @@ const large_buffer_size: usize = 256 * 1024;
 const max_buffer_size: usize = 1024 * 1024;
 const clone_ioctl: c_ulong = 0x40049409;
 
-fn monotonicNowNs() u64 {
-    var ts: std.c.timespec = undefined;
-    const result = std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts);
-    std.debug.assert(result == 0);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s +
-        @as(u64, @intCast(ts.nsec));
-}
+const monotonicNowNs = @import("platform").clock.monotonicNs;
 
 fn recordFallbackReason(metrics: *executor.CopyMetrics, value: c_int) void {
     if (value == c.EXDEV) {

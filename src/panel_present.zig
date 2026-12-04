@@ -47,16 +47,7 @@ pub fn addPaint(ns: u64) void {
     paint_ns += ns;
 }
 
-pub fn nowNs() u64 {
-    var ts: std.posix.timespec = undefined;
-    switch (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts))) {
-        .SUCCESS => {},
-        else => return 0,
-    }
-    const sec: u64 = @intCast(@max(ts.sec, 0));
-    const nsec: u64 = @intCast(@max(ts.nsec, 0));
-    return sec *% 1_000_000_000 +% nsec;
-}
+pub const nowNs = @import("platform").clock.monotonicNs;
 
 pub fn slideOffset(t: f32, slide_distance: f32) i32 {
     const clamped = std.math.clamp(t, 0, 1);

@@ -5,11 +5,7 @@ const c = @import("c.zig").api;
 const ops = @import("ops.zig");
 const makeTestDir = @import("../files_tests.zig").makeTestDir;
 
-fn nowNs() u64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.tv_sec)) * 1_000_000_000 + @as(u64, @intCast(ts.tv_nsec));
-}
+const nowNs = @import("platform").clock.monotonicNs;
 fn sh(root: []const u8, command: []const u8) !void {
     const cmd = try std.fmt.allocPrintSentinel(
         std.testing.allocator,

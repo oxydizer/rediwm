@@ -1,5 +1,4 @@
 //! Shared context-menu appearance for Files, Editor and the desktop.
-const std = @import("std");
 const c = @import("c_gfx");
 const ui = @import("cairo.zig");
 const theme = @import("theme.zig");
@@ -20,12 +19,7 @@ pub const Rect = struct {
 };
 
 fn rounded(cr: *c.cairo_t, r: Rect, radius: f64) void {
-    c.cairo_new_sub_path(cr);
-    c.cairo_arc(cr, r.x + r.w - radius, r.y + radius, radius, -std.math.pi / 2.0, 0);
-    c.cairo_arc(cr, r.x + r.w - radius, r.y + r.h - radius, radius, 0, std.math.pi / 2.0);
-    c.cairo_arc(cr, r.x + radius, r.y + r.h - radius, radius, std.math.pi / 2.0, std.math.pi);
-    c.cairo_arc(cr, r.x + radius, r.y + radius, radius, std.math.pi, 3 * std.math.pi / 2.0);
-    c.cairo_close_path(cr);
+    ui.roundedPath(cr, r.x, r.y, r.w, r.h, radius);
 }
 
 pub fn frame(cr_any: *anyopaque, box: Rect, context: bool) void {

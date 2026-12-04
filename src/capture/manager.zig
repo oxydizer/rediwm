@@ -299,11 +299,7 @@ pub const Manager = struct {
 };
 
 /// Real time even while IPC pins the animation clock: the hold is a timer.
-fn monotonicMs() i64 {
-    var ts: std.posix.timespec = undefined;
-    if (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts)) != .SUCCESS) return 0;
-    return @as(i64, ts.sec) * 1000 + @divTrunc(ts.nsec, 1_000_000);
-}
+const monotonicMs = @import("platform").clock.monotonicMs;
 
 /// wlroots sets `buffer` when the client requests a copy.
 fn copyRequested(frame: *wlr.ScreencopyFrameV1) bool {

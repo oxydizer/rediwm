@@ -80,11 +80,7 @@ fn readSample(pid: i32) ?Sample {
     return .{ .cpu = stat.cpu, .start = stat.start, .rss = stat.rss };
 }
 
-fn nowNs() u64 {
-    var ts: c.struct_timespec = undefined;
-    if (c.clock_gettime(c.CLOCK_MONOTONIC, &ts) != 0) return 0;
-    return @as(u64, @intCast(ts.tv_sec)) * 1_000_000_000 + @as(u64, @intCast(ts.tv_nsec));
-}
+const nowNs = @import("platform").clock.monotonicNs;
 
 pub fn start(server: *Server, id: ?protocol.RequestId, maybe_client: ?*Client) !protocol.Response {
     const client = maybe_client orelse return .{ .err = "ClientRequired" };

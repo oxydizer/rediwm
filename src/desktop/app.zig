@@ -88,7 +88,7 @@ pub const App = struct {
     deletion: deletion.State = .{},
     /// The Trash's Properties window, the one Files shows too.
     trash_card: ?trash_properties.State = null,
-    catalog: []const @import("dotdesktop.zig").parser.AppEntry = &.{},
+    catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
     applications: ?@import("../files/open_with.zig").State = null,
     picker_theme: @import("../icon_theme.zig").Config = .{ .theme_name = "", .base_dirs = &.{} },
     menu_labels: [8][]const u8 = undefined,
