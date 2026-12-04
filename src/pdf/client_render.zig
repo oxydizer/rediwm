@@ -80,9 +80,13 @@ pub fn renderTitlebar(self: *Client, cr: *c.api.cairo_t, w: i32, h: i32) void {
     const w_f: f64 = @floatFromInt(w);
     const h_f: f64 = @floatFromInt(h);
 
+    // Replace, not blend: a translucent colour would build up over the frame
+    // this buffer still holds.
+    c.api.cairo_set_operator(cr, c.api.CAIRO_OPERATOR_SOURCE);
     shell_ui.setSource(cr, ui_theme.global.window_bg);
     c.api.cairo_rectangle(cr, 0, 0, w_f, h_f);
     c.api.cairo_fill(cr);
+    c.api.cairo_set_operator(cr, c.api.CAIRO_OPERATOR_OVER);
 
     shell_ui.setSource(cr, ui_theme.global.app_divider);
     c.api.cairo_set_line_width(cr, 1.0);
