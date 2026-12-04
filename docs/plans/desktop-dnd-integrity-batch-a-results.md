@@ -22,7 +22,7 @@ Batch directory: `/tmp/rediwm-dnd-batch-a-nrsc_amc`; case logs `05.log` and `10.
 ## Interpretation and qualification limits
 
 - Eight explicit PASS results include the test-only external-client URI negotiation and unchanged native-source/destination assertions. Copy-only fixture receives a URI list but does not copy actual contents; these do not independently establish a completed file transfer.
-- Both re-entry cases exited nonzero, but the operator's consolidated summary does **not** include the underlying error, after-manifest or negotiated action. Do not classify these as confirmed implicit symlinks, data loss or protocol failure until reviewing retained `05.log`, `10.log` and case artifacts. The previously established implicit-symlink baseline is a plausible cause, not new evidence for these two cases.
+- Subsequent operator review of both retained failure logs confirms the explicit implicit-symlink assertion and absence of a qualifying transfer job. The rejecting-target oracle passed before job observation. Both are confirmed reproductions of the known inbound defect; exact source manifests and final negotiated action were not supplied in the diagnostic excerpt.
 - The harness demands that the rejecting target explicitly logs a negotiation and departure; these positive cases also demand an expected terminal Files job, independent filesystem results, and correct action. Whether each of these assertions ran for the two failures requires the individual logs.
-- Next: inspect existing case logs (no re-run) to distinguish an expected production defect from test fixture/timing/calibration issues, then complete remaining Batch A coverage: move-capable external target and unsupported combinations.
+- Next: complete remaining Batch A coverage: move-capable external target and unsupported combinations. Retain both re-entry cases for candidate regression.
 - No production changes, master merge, or actual data-loss finding.
