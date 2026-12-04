@@ -319,7 +319,7 @@ pub const LaunchIntent = struct {
 
     pub fn appId(self: *const LaunchIntent) []const u8 {
         const value = g_app_info_get_id(self.app) orelse return "";
-        return std.mem.span(value);
+        return std.fs.path.stem(std.mem.span(value));
     }
 
     /// Runs on the host's worker thread. A successful open followed by a
