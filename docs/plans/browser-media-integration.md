@@ -1,6 +1,6 @@
-# Browser media integration
+# Browser media integration and shared playback controls
 
-Status: expanded design, 2026-12-04. Companion to the native volume popup; not a prerequisite for its basic mixer. Browser host implementation is underway; system-wide hardware playback keys are a release requirement.
+Status: expanded design, 2026-12-04. Companion to the native volume popup; not a prerequisite for its basic mixer. Browser host implementation is underway; system-wide hardware playback keys are a release requirement. Shared native playback widgets for Files and the volume popup are now in scope.
 
 ## Goals
 
@@ -47,6 +47,19 @@ Use a stable extension ID and matching native host manifest. Standard Firefox re
 
 Use shared popup styling, theme tokens, fonts, widgets, glass and output-aware placement. No hardcoded Amber Dusk palette. Display verified playing sessions and distinguish paused/muted/unknown state; retained audio streams may remain controllable but must not be labeled playing. On metadata loss fall back to application identity. Keep native mixer functional with no extension or D-Bus session. The same media manager must serve hardware playback keys. Lock-screen metadata and controls require separate privacy and security review.
 
+## Shared playback controls (Files and volume popup)
+
+The taskbar volume icon opens the combined mixer and media popup. Media cards expose playback state, title/artist, artwork when safely available, capability-aware transport controls and seek position. Selecting a card explicitly selects the hardware-key target; a separate Raise action may focus the originating application or browser tab. Preserve comprehensive audio settings in Control Center and configurable keyboard shortcuts in Settings.
+
+Reuse actual native playback widgets in Files and the volume popup, not merely their appearance. Audit existing Files rendering, hit testing, keyboard interaction, seek gestures, metadata and artwork handling before choosing extraction boundaries.
+
+- Existing src/player/mpris.c exports the native player as MPRIS, and src/files/player_link.c already targets org.mpris.MediaPlayer2.rediwm asynchronously. Preserve the player process, decoder, launch and Files-specific file/track behavior. The native player currently has no queue and advertises CanGoNext/CanGoPrevious=false.
+- Extract host-independent playback presentation and interaction components: transport buttons, metadata/artwork, seek slider and time labels. Use existing theme tokens, native widgets, hover/focus behavior and accessibility conventions. Allow compact Files and expanded popup layouts without duplicating control logic.
+- Share a transport/state contract with explicit player identity, owner generation, capabilities, playback status, metadata and position. Files remains bound to its own native player; the popup can target any registered player. A Files control must never follow the compositor's global active-player selection.
+- Preserve independent process lifecycles. Reuse protocol/state code where appropriate, not a compositor-owned pointer or mandatory IPC dependency. Keep Files functional without the compositor media manager. Do not replace the existing Files transport until equivalent lifecycle and behavior are verified.
+- Commands and metadata updates remain asynchronous. Reject stale targets after owner changes, disable unsupported actions, and synchronize all views through authoritative player updates rather than optimistic state alone. Seek gestures must not fight incoming position updates; position animation runs only while visible and needed.
+- Keep libpulse volume/mute independent from MPRIS transport. Do not introduce duplicate decoders, playback queues, artwork network fetching or background polling. Preserve Files' existing playback UI behavior and local file actions.
+
 ## System-wide media keys (required)
 
 The compositor owns physical key dispatch and player selection; the extension owns browser-tab playback. No extension-level global keyboard interception, playerctl subprocess dependency, or blocking D-Bus calls on the compositor thread.
@@ -55,10 +68,10 @@ Initial upstream master search found existing volume/mute defaults in src/config
 
 - Add configurable playback actions for PlayPause (usual XF86AudioPlay toggle), Pause, Play where a distinct binding is available, Stop, Next and Previous. Preserve volume/mute and existing shortcut capture, overrides and lock-screen policy. Consume handled key events once; avoid duplicate dispatch and unintended key repeat.
 - Maintain one event-driven registry shared by the future media popup and keyboard dispatch. Track owner generations, capabilities, playback state and activity. Use asynchronous bounded commands; never broadcast a transport command to all players.
-- Proposed selection policy: explicit user-selected eligible player first; otherwise most recently active playing eligible player, then most recently active paused eligible player. Deterministic tie-breaking; clear stale selections on owner loss. Respect CanControl and action-specific capabilities. Do not silently retarget a command after dispatch failure. No player is a harmless no-op.
+- Proposed selection policy: explicit user-selected eligible player first; otherwise most recently active playing eligible player, then most recently active paused eligible player, then stopped eligible player. Deterministic tie-breaking; clear stale selections on owner loss. Respect CanControl and action-specific capabilities. Do not silently retarget a command after dispatch failure. No player is a harmless no-op.
 - Support native applications and browser tabs through standard MPRIS. Do not infer active playback from window focus or audio stream identity alone. Keep browser-specific duplicate policy outside keyboard handling.
 - No new greeter services; locked-session playback policy must be reviewed explicitly before enabling playback keys there. Do not expose private metadata on the lock screen.
-- Develop compositor work independently on a proposed feat/media-controller branch from current upstream master; retain the validated companion checkpoint. Audit before selecting exact D-Bus implementation.
+- Compositor branch feat/media-controller was created from upstream master; selection policy and unit tests committed at 587de4b (not yet compiled). Reuse the existing native asynchronous Wayland-loop D-Bus client, with its bounded startup authentication distinguished from asynchronous runtime calls. Retain the validated companion checkpoint.
 
 ## Implementation checkpoint
 
@@ -73,9 +86,10 @@ Synthetic native-host tests passed: framing and player state, bounded 64 KiB out
 5. Implement active-player selection and capability-aware asynchronous command routing.
 6. Integrate configurable hardware playback bindings and regression tests.
 7. Validate live browser transport and hardware keys before opt-in suppression of native Firefox MPRIS; verify rollback.
-8. Integrate media rows into volume popup without coupling audio and media identities.
-9. Complete native build/install, signed extension, optional packaging and opt-in install/uninstall on Arch; document supported browsers.
-10. Evaluate Chromium adapter independently.
+8. Audit and extract shared playback widgets and state contract; integrate with Files while preserving its independent lifecycle.
+9. Integrate shared media cards into volume popup without coupling audio and media identities.
+10. Complete native build/install, signed extension, optional packaging and opt-in install/uninstall on Arch; document supported browsers.
+11. Evaluate Chromium adapter independently.
 
 ## Acceptance tests
 
@@ -91,8 +105,11 @@ Synthetic native-host tests passed: framing and player state, bounded 64 KiB out
 - Malformed, oversized and truncated native messages fail safely; no sensitive metadata in default logs.
 - No new polling or metering overhead while idle; measure CPU/wakeups and memory against baseline.
 - Volume, mute, balance, DSP fade, hardware keys and ordinary mixer work without extension; theme and popup lifecycle regression tests pass.
+- Files and volume popup render the same shared controls; play/pause/seek from Files, popup and hardware keys converge on authoritative native-player state.
+- Files remains targeted at its native player when a browser tab is selected globally; unsupported Next/Previous are not actionable; owner loss and restart invalidate stale targets.
+- Verify Files standalone operation, existing file playback and launch behavior, seek gestures, keyboard/focus interaction, theme changes, popup dismissal and no idle animation wakeups.
 - Installation, update and removal preserve unrelated browser policies and settings.
 
 ## Open decisions
 
-Record imported upstream revision; complete compositor input/D-Bus audit and select exact client API; confirm player selection and locked-session policy; verified browser installation paths and signing; reliable app/session association; paused-session retention policy; Chromium support; performance budgets measured against baseline. Resolve these before claiming feature completeness.
+Record imported upstream revision; complete compositor input/D-Bus audit and select exact client API; confirm player selection and locked-session policy; audit Files widget extraction and shared state/transport boundary; verified browser installation paths and signing; reliable app/session association; paused-session retention policy; Chromium support; performance budgets measured against baseline. Resolve these before claiming feature completeness.
