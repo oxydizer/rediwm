@@ -209,6 +209,12 @@ pub fn promptRect(self: *App) ?grid.Rect {
         const g = self.deletion.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom);
         return .{ .x = @intFromFloat(@floor(g.x)), .y = @intFromFloat(@floor(g.y)), .w = @intFromFloat(@ceil(g.width)), .h = @intFromFloat(@ceil(g.height)) };
     }
+    if (self.edit == .properties) {
+        const w = self.geometry.w;
+        const h = self.geometry.h - self.geometry.bottom;
+        const g = if (self.properties_dialog.state) |*card| card.geometry(w, h) else @import("../files/properties.zig").Geometry.init(w, h, 0);
+        return .{ .x = @intFromFloat(@floor(g.box.x)), .y = @intFromFloat(@floor(g.box.y)), .w = @intFromFloat(@ceil(g.box.x + g.box.w) - @floor(g.box.x)), .h = @intFromFloat(@ceil(g.box.y + g.box.h) - @floor(g.box.y)) };
+    }
     if (self.edit == .trash_properties) {
         const card = self.trash_card orelse return null;
         const g = card.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom);
@@ -302,6 +308,16 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
             self.deletion.drawWindow(cr, self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y, null)
         else
             self.deletion.draw(cr, self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y, null);
+    } else if (self.edit == .properties) {
+        if (self.properties_dialog.state) |*card| {
+            card.drawWindow(cr, self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y, self.picker_theme, self.worker.io);
+        } else if (self.promptRect()) |r| {
+            rounded(cr, r.x, r.y, r.w, r.h, 10);
+            shell_cairo.setSource(cr, appearance_theme.global.desktop_dialog_bg);
+            c.cairo_fill(cr);
+            label(cr, i18n.tr("Properties"), r.x + 12, r.y + 12, r.w - 24, 32, false);
+            label(cr, i18n.tr("Loading…"), r.x + 12, r.y + 56, r.w - 24, 32, false);
+        }
     } else if (self.edit == .trash_properties) {
         if (self.trash_card) |*card| {
             const w = self.geometry.w;
