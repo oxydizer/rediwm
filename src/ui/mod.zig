@@ -1,4 +1,5 @@
 //! Shared UI, rendering and interaction. No compositor imports.
+pub const value_format = @import("value_format.zig");
 pub const layout = @import("layout.zig");
 pub const measure = @import("measure.zig");
 pub const arrange = @import("arrange.zig");
