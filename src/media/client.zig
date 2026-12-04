@@ -286,7 +286,7 @@ pub const Client = struct {
             if (change.new_owner.len != 0) return;
             for (self.registry.entries[0..self.registry.count]) |*entry| {
                 if (!std.mem.eql(u8, entry.destination(), change.name)) continue;
-                self.invalidateOwner(entry.name.slice());
+                self.invalidateOwner(entry.busName());
             }
             if (self.registry.forgetOwner(change.name) != 0) {
                 self.reconcile();
@@ -414,6 +414,35 @@ pub const Client = struct {
         if (changed_any) self.changed();
     }
 };
+
+test "unique owner disappearance clears all aliases without per-name loss signals" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const a = (try client.registry.observe(player_prefix ++ "alias_a", ":1.7")).?;
+    const b = (try client.registry.observe(player_prefix ++ "alias_b", ":1.7")).?;
+    client.registry.selected = b;
+    const other = (try client.registry.observe(player_prefix ++ "other", ":1.8")).?;
+
+    var signal_body: wire.Writer = .{ .allocator = allocator };
+    defer signal_body.deinit();
+    try signal_body.string(":1.7");
+    try signal_body.string(":1.7");
+    try signal_body.string("");
+    var signal = try wire.encode(allocator, .signal, 0, 1, .{
+        .path = bus_path,
+        .interface = bus_name,
+        .member = "NameOwnerChanged",
+        .signature = "sss",
+    }, &signal_body);
+    defer signal.deinit();
+    try Client.ownerChanged(&client, &connection, try wire.decode(signal.bytes.items));
+    try std.testing.expectEqual(@as(usize, 1), client.registry.count);
+    try std.testing.expect(client.registry.find(a) == null);
+    try std.testing.expect(client.registry.find(b) == null);
+    try std.testing.expect(client.registry.selected == null);
+    try std.testing.expect(client.registry.find(other) != null);
+}
 
 test "owner callback releases failed and invalidated request slots" {
     var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
