@@ -574,6 +574,8 @@ test "staging job holds delay disposal until all consumers finish" {
     try std.testing.expectError(error.ResourceHeldByJob, ledger.release(handle, .window));
     try std.testing.expect(!(try ledger.releaseJobHold(handle, 100)));
     try std.testing.expect(try ledger.releaseJobHold(handle, 101));
+    try ledger.releaseJob(100);
+    try ledger.releaseJob(101);
     try ledger.takeFromWindow(handle, 15, .operation_worker);
     try ledger.release(handle, .operation_worker);
     try std.testing.expect(!ledger.isDisposalPending(handle));
