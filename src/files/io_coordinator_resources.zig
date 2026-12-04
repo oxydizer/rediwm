@@ -305,7 +305,11 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
         coordinator.task_backlog.deinit(allocator);
         coordinator.prepare_backlog.deinit(allocator);
         coordinator.staging_backlog.deinit(allocator);
+        var cleanups = coordinator.staging_cleanups.valueIterator();
+        while (cleanups.next()) |entry| allocator.free(entry.path);
         coordinator.staging_cleanups.deinit(allocator);
+        var held_paths = coordinator.window_held.valueIterator();
+        while (held_paths.next()) |entry| allocator.free(entry.path);
         coordinator.window_held.deinit(allocator);
         var holds = coordinator.job_staging_holds.valueIterator();
         while (holds.next()) |items| items.deinit(allocator);
