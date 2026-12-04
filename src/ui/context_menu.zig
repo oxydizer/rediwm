@@ -1,4 +1,5 @@
 //! Shared context-menu appearance for Files, Editor and the desktop.
+const std = @import("std");
 const c = @import("c_gfx");
 const ui = @import("cairo.zig");
 const theme = @import("theme.zig");
@@ -8,24 +9,6 @@ pub const width = 216;
 pub const row_height = 32;
 pub const padding = 6;
 pub const separator_space = 7;
-
-/// Walks a menu's rows from the top: where each starts, counting the padding
-/// and the gap above a row that opens a new group.
-pub const Stack = struct {
-    bottom: i32 = padding,
-
-    pub fn push(stack: *Stack, separator: bool) i32 {
-        if (separator) stack.bottom += separator_space;
-        const top = stack.bottom;
-        stack.bottom += row_height;
-        return top;
-    }
-
-    /// The menu's height once every row is pushed.
-    pub fn height(stack: Stack) i32 {
-        return stack.bottom + padding;
-    }
-};
 
 /// How much of a menu `width` wide a row spends on something other than its
 /// label: the menu's padding, the icon column and the right edge.
@@ -39,6 +22,59 @@ pub const Rect = struct {
     h: f64,
     pub fn contains(rect: Rect, x: f64, y: f64) bool {
         return x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h;
+    }
+};
+
+/// One page of a menu that may be too tall to show whole: where each of its
+/// rows sits, from the menu's top left corner. It is laid out once, and the
+/// paging, the menu's height, drawing and hit testing all read it, so a click
+/// lands on what was drawn.
+pub const Page = struct {
+    pub const capacity = 256;
+    pub const Slot = struct {
+        top: i32,
+        /// A separator line is drawn above this row.
+        separator: bool,
+    };
+
+    /// The menu's index of the page's first row.
+    first: usize = 0,
+    len: usize = 0,
+    slots: [capacity]Slot = undefined,
+    bottom: i32 = padding,
+
+    /// Places the next row, unless the menu would then be taller than
+    /// `max_height`; the first row always goes on. A separator at the top of a
+    /// page would divide nothing, so the first row never has one.
+    pub fn add(page: *Page, separator: bool, max_height: i32) bool {
+        const divided = separator and page.len > 0;
+        const top = page.bottom + @as(i32, if (divided) separator_space else 0);
+        if (page.len == capacity or (page.len > 0 and top + row_height + padding > max_height)) return false;
+        page.slots[page.len] = .{ .top = top, .separator = divided };
+        page.len += 1;
+        page.bottom = top + row_height;
+        return true;
+    }
+
+    /// The menu's height with these rows.
+    pub fn height(page: *const Page) i32 {
+        return page.bottom + padding;
+    }
+
+    /// The menu's index one past the page's last row.
+    pub fn end(page: *const Page) usize {
+        return page.first + page.len;
+    }
+
+    /// The box of the page's `i`th row in a menu `menu_width` wide.
+    pub fn rowBox(page: *const Page, i: usize, menu_width: i32) Rect {
+        return .{ .x = padding, .y = @floatFromInt(page.slots[i].top), .w = @floatFromInt(menu_width - 2 * padding), .h = row_height };
+    }
+
+    /// The menu's index of the row under a point.
+    pub fn rowAt(page: *const Page, x: f64, y: f64, menu_width: i32) ?usize {
+        for (0..page.len) |i| if (page.rowBox(i, menu_width).contains(x, y)) return page.first + i;
+        return null;
     }
 };
 
@@ -130,4 +166,28 @@ pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
         ui.setSource(cr, ink);
         ui.drawText(cr, hint, box.x + box.w - 12 - ui.measureText(cr, hint, ui.statusSize(), false), box.y + (box.h + hint_metrics.ascent - hint_metrics.descent) / 2, ui.statusSize(), false);
     }
+}
+
+test "a page's rows are hit where they are placed" {
+    var page: Page = .{ .first = 4 };
+    // Room for two rows and the gap between them, not for a third.
+    const max_height = 2 * padding + 2 * row_height + separator_space;
+    try std.testing.expect(page.add(true, max_height));
+    try std.testing.expect(page.add(true, max_height));
+    try std.testing.expect(!page.add(false, max_height));
+    try std.testing.expectEqual(@as(usize, 6), page.end());
+    try std.testing.expectEqual(max_height, page.height());
+    // The separator that would top the page is dropped.
+    try std.testing.expect(!page.slots[0].separator and page.slots[1].separator);
+    for (0..page.len) |i| {
+        const box = page.rowBox(i, width);
+        try std.testing.expectEqual(@as(?usize, 4 + i), page.rowAt(box.x, box.y, width));
+        try std.testing.expectEqual(@as(?usize, 4 + i), page.rowAt(box.x + box.w - 1, box.y + box.h - 1, width));
+    }
+    // The gap above a separated row and the menu's side padding hit nothing.
+    try std.testing.expectEqual(@as(?usize, null), page.rowAt(padding, padding + row_height + 3, width));
+    try std.testing.expectEqual(@as(?usize, null), page.rowAt(padding - 1, padding, width));
+    // A first row taller than the room still goes on.
+    var cramped: Page = .{};
+    try std.testing.expect(cramped.add(false, 10) and !cramped.add(false, 10));
 }

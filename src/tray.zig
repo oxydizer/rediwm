@@ -90,6 +90,8 @@ pub const Tray = struct {
     menu_scale: f32 = 1,
     selected: ?usize = null,
     row_offset: usize = 0,
+    /// The rows on screen, as last drawn; clicks are matched against these.
+    page: context_menu.Page = .{},
     menu_fetching: bool = false,
     menu_again: bool = false,
 
@@ -279,6 +281,7 @@ pub const Tray = struct {
     fn clearRows(self: *Tray) void {
         for (self.rows.items) |row| gpa.free(row.label);
         self.rows.clearRetainingCapacity();
+        self.page = .{};
     }
 
     fn showLevel(self: *Tray, parent: i32) void {
@@ -326,35 +329,23 @@ pub const Tray = struct {
         self.menu_fetching = true;
     }
 
-    /// One past the last row of the page that starts at `first`.
-    fn pageEnd(self: *const Tray, first: usize) usize {
-        var stack: context_menu.Stack = .{};
-        var end = first;
-        while (end < self.rows.items.len) : (end += 1) {
-            _ = stack.push(end > first and self.rows.items[end].separator_before);
-            if (end > first and stack.height() > self.menu_bounds.height) break;
-        }
-        return end;
+    /// The page of rows that starts at row `first`.
+    fn layoutPage(self: *const Tray, first: usize) context_menu.Page {
+        var page: context_menu.Page = .{ .first = first };
+        for (self.rows.items[first..]) |row| if (!page.add(row.separator_before, self.menu_bounds.height)) break;
+        return page;
     }
 
     /// The first row of the page that ends with the last one.
     fn lastPage(self: *const Tray) usize {
         var first = self.rows.items.len;
-        while (first > 0 and self.pageEnd(first - 1) == self.rows.items.len) first -= 1;
+        while (first > 0 and self.layoutPage(first - 1).end() == self.rows.items.len) first -= 1;
         return first;
     }
 
     fn rowAt(self: *const Tray, x: f64, y: f64) ?usize {
         if (!self.menuContains(x, y)) return null;
-        const local_x = x - @as(f64, @floatFromInt(self.menu_box.x));
-        const local_y = y - @as(f64, @floatFromInt(self.menu_box.y));
-        if (local_x < context_menu.padding or local_x >= @as(f64, @floatFromInt(self.menu_box.width - context_menu.padding))) return null;
-        var stack: context_menu.Stack = .{};
-        for (self.row_offset..self.pageEnd(self.row_offset)) |index| {
-            const top: f64 = @floatFromInt(stack.push(index > self.row_offset and self.rows.items[index].separator_before));
-            if (local_y >= top and local_y < top + context_menu.row_height) return index;
-        }
-        return null;
+        return self.page.rowAt(x - @as(f64, @floatFromInt(self.menu_box.x)), y - @as(f64, @floatFromInt(self.menu_box.y)), self.menu_box.width);
     }
 
     pub fn menuContains(self: *const Tray, x: f64, y: f64) bool {
@@ -400,7 +391,7 @@ pub const Tray = struct {
                 }
                 self.selected = idx;
                 if (idx < self.row_offset) self.row_offset = idx;
-                while (idx >= self.pageEnd(self.row_offset)) self.row_offset += 1;
+                while (idx >= self.layoutPage(self.row_offset).end()) self.row_offset += 1;
                 self.paintMenu();
             },
             else => {},
@@ -456,14 +447,11 @@ pub const Tray = struct {
         if (self.rows.items.len == 0 or self.menu_item == 0 or self.closing) return;
         const last_page = self.lastPage();
         self.row_offset = @min(self.row_offset, last_page);
-        const first = self.row_offset;
-        const visible = self.rows.items[first..self.pageEnd(first)];
+        const page = self.layoutPage(self.row_offset);
         const width = self.menuWidth();
         // A menu that scrolls keeps the full height, so it does not jump about
         // as separators move through it.
-        var stack: context_menu.Stack = .{};
-        for (visible, 0..) |row, i| _ = stack.push(i > 0 and row.separator_before);
-        const height = if (last_page > 0) self.menu_bounds.height else stack.height();
+        const height = if (last_page > 0) self.menu_bounds.height else page.height();
         if (width <= 0 or height <= 0) return;
         self.menu_box.width = width;
         self.menu_box.height = height;
@@ -477,19 +465,17 @@ pub const Tray = struct {
         const cr = c.cairo_create(surface) orelse return;
         defer c.cairo_destroy(cr);
         c.cairo_scale(cr, self.menu_scale, self.menu_scale);
-        const left: f64 = shadow_margin + context_menu.padding;
         context_menu.frame(cr, .{ .x = shadow_margin, .y = shadow_margin, .w = @floatFromInt(width), .h = @floatFromInt(height) }, true);
-        stack = .{};
-        for (visible, first..) |row, index| {
-            // A separator at the top of a page would divide nothing.
-            const separator = index > first and row.separator_before;
-            const top = stack.push(separator);
-            context_menu.row(cr, .{ .x = left, .y = @floatFromInt(shadow_margin + top), .w = @floatFromInt(width - 2 * context_menu.padding), .h = context_menu.row_height }, .{
+        for (self.rows.items[page.first..page.end()], 0..) |row, i| {
+            var box = page.rowBox(i, width);
+            box.x += shadow_margin;
+            box.y += shadow_margin;
+            context_menu.row(cr, box, .{
                 .label = row.label,
                 .icon = if (row.checked) .checkmark else if (row.id == -1) .chevron_left else null,
                 .submenu = row.submenu,
-                .selected = self.selected == index,
-                .separator = separator,
+                .selected = self.selected == page.first + i,
+                .separator = page.slots[i].separator,
                 .disabled = !row.enabled,
             }, true);
         }
@@ -501,6 +487,7 @@ pub const Tray = struct {
             break :blk node;
         };
         node.setBuffer(&buf.base);
+        self.page = page;
         node.setDestSize(width + 2 * shadow_margin, height + 2 * shadow_margin);
         node.node.setPosition(self.menu_box.x - shadow_margin, self.menu_box.y - shadow_margin);
         node.node.raiseToTop();

@@ -25,8 +25,9 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   delay and the placement. There is no widget-tree kind: nothing puts one in a
   tree.
 * **Menus** over Cairo use `context_menu.zig` (Files, the desktop and the
-  tray): `Stack` places rows and separators, and a label that
-  would overrun its row is cut with an ellipsis.
+  tray): a label that would overrun its row is cut with an ellipsis. A menu
+  that pages (the tray) lays each page out once as a `Page` and takes its
+  height, row boxes and hit test from it; don't walk the rows again.
 * **The scrollbar** (`widgets/scrollbar.zig`, Files' look): a thumb (track-less
   unless painted track tokens or `scrollbar_track_relief` enable one; flat at `scrollbar_glow = 0`)
   centred in a `gutter(scrollbar_width)` strip, thin at rest, widening and
