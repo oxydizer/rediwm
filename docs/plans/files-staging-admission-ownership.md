@@ -161,6 +161,28 @@ Implementation checkpoints:
 
 Do not advance to production integration until the namespace recognition policy is resolved and tested. No implementation or runtime validation claimed.
 
+#### 2.3.3a — Approved namespace format and authentication policy
+
+Approved by the user; implementation and qualification pending.
+
+Canonical basename: .rediwm-staging-v1-<epoch>-<id>-<tag>
+- Epoch: 16 random bytes, 32 lowercase hexadecimal characters.
+- ID: nonzero existing ledger u64, 16 lowercase hexadecimal characters, big-endian.
+- Tag: first 16 bytes of HMAC-SHA-256, 32 lowercase hexadecimal characters.
+- Total basename length: 101 ASCII bytes. Strict fixed-width parser; reject alternate encodings. Reserved exact format is recognized independently of successful authentication.
+
+Use a 32-byte persistent per-user key and Zig standard cryptographic primitives. HMAC input is the ASCII domain separator "rediwm.files.staging.v1" followed by a NUL byte, then the raw 16 epoch bytes and 8 big-endian ID bytes. Compare tags in constant time. The exact domain separator is an implementation convention selected for this specification. Do not bind to textual parent paths: separately validate registered parent and staging object identities. Authentication is name provenance evidence, not an ownership or same-user security boundary.
+
+Key location: $XDG_STATE_HOME/rediwm/files-staging/namespace.key, falling back to ~/.local/state/rediwm/files-staging/namespace.key (absolute XDG paths only). Private directory 0700, key 0600, exactly 32 bytes, owned by current user; reject symlinks, malformed or inaccessible keys and unsafe ownership/permissions. Use race-safe exclusive initialization with complete durable publication (sync file and containing directory before use); concurrent initializers must converge on one key, never observe a partially written key as valid. Check entropy success and never log key material. No automatic rotation or silent replacement of invalid keys. Distinguish first initialization from detected loss where possible; absence alone cannot prove first use. If a missing key is initialized, old reserved-format references still fail closed. Explicit recovery policy must be tested before integration.
+
+Classification: ordinary path; active managed resource (requires registry and filesystem identity validation); authenticated stale generation; active generation with wrong object; ambiguous namespace evidence. Reject stale, wrong-object and ambiguous references. An exact reserved-format name with invalid or unavailable authentication is ambiguous, not ordinary. User explicitly accepts the compatibility tradeoff that a user-created directory matching the complete reserved format may be rejected. Do not classify arbitrary prefix lookalikes as managed solely by prefix. Legacy staging references require a separately defined migration policy. Never adopt or delete directories based on name or tag alone. Copied authenticated names do not confer authority.
+
+Restart: load the same persistent key, generate a fresh epoch; previous-epoch authenticated references are stale regardless of reused numeric ledger IDs. Crash-leftover cleanup is a separate recovery problem. No permanent per-resource tombstones. Alias resolution and mutation exclusion remain required; authentication does not solve bind mounts, missing-path aliases or execution races.
+
+Module: src/files/io_staging_namespace.zig, independently testable strict encoding/parsing, epoch generation, authentication and generation classification. Pure encoding/verification accepts explicit key; key loading is separate. No resource ownership, ledger mutation, worker scheduling or deletion in this module. Verify Zig crypto and entropy APIs against repository toolchain before implementation.
+
+Qualification: round trip, fixed-width canonical encoding, distinct epochs, tampered ID/tag, malformed encoding, stale epoch, copied name without ownership, missing/corrupt key, concurrent key initialization, ordinary paths, reserved-format lookalikes, entropy failure and collision-safe creation. Phase 2.3.3a design approved; next 2.3.3b epoch initialization and name generation. No production changes or runtime validation claimed.
+
 ### 2.3.4 — Identity propagation
 
 Extend existing transfer source representations with optional staging identity. Validate explicit identities against the registry. Resolve path-only submissions safely; reject ambiguous managed references rather than admitting them without protection. Filesystem resolution stays outside the Service mutex, with appropriate revalidation before admission. Do not mistake canonicalization alone for protection against check/use races.
