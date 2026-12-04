@@ -43,7 +43,8 @@ pub const Dialog = struct {
         if (self.preview) |im| {
             state.preview = if (state.allocator.dupe(u32, im.pixels)) |pixels|
                 .{ .pixels = pixels, .size = im.size }
-            else |_| null;
+            else |_|
+                null;
             std.heap.c_allocator.free(im.pixels);
             self.preview = null;
         }
