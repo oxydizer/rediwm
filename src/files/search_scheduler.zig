@@ -532,6 +532,27 @@ pub const Scheduler = struct {
         return removed;
     }
 
+    /// Reopen exactly one dispatched directory while retaining descendant
+    /// deduplication records. Failure requires conservative caller recovery.
+    pub fn reopenDirectory(self: *Scheduler, lease: sessions.SessionLease, path: []const u8) !bool {
+        if (lease.isCancelled()) return error.CancelledSession;
+        const index = self.find(lease.id) orelse return error.UnknownSession;
+        const session = &self.sessions.items[index];
+        if (session.generation != lease.generation) return error.StaleGeneration;
+        const old = session.seen.get(path) orelse return false;
+        if (old.priority != null) return false;
+        const owned_path = try self.allocator.dupe(u8, path);
+        defer self.allocator.free(owned_path);
+        const entry = session.seen.fetchRemove(owned_path) orelse unreachable;
+        const bytes = entry.key.len + 1;
+        self.allocator.free(entry.key);
+        session.seen_path_bytes -= bytes;
+        self.seen_path_bytes -= bytes;
+        self.seen_directories -= 1;
+        _ = try self.enqueuePath(lease.id, lease.generation, owned_path, .background_bfs, old.depth);
+        return true;
+    }
+
     /// A removed or replaced record never accepts an older task token.
     pub fn acceptsRevision(self: *const Scheduler, id: u64, generation: u64, path: []const u8, revision: u64) bool {
         const index = self.find(id) orelse return false;
@@ -1391,4 +1412,30 @@ test "subtree invalidation retires dispatched revisions without touching sibling
     defer replacement.deinit(allocator);
     try std.testing.expect(replacement.revision != old.revision);
     try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, replacement.path, replacement.revision));
+}
+
+test "reopening a parent preserves dispatched descendant revisions" {
+    const allocator = std.testing.allocator;
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+    var scheduler = Scheduler.init(allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+    _ = try scheduler.enqueueRoot(lease, "/a");
+    _ = try scheduler.enqueueRoot(lease, "/a/child");
+    var parent = scheduler.takeNext().?;
+    defer parent.deinit(allocator);
+    var child = scheduler.takeNext().?;
+    defer child.deinit(allocator);
+    try std.testing.expect(try scheduler.reopenDirectory(lease, parent.path));
+    try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, parent.path, parent.revision));
+    try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, child.path, child.revision));
+    var reopened = scheduler.takeNext().?;
+    defer reopened.deinit(allocator);
+    try std.testing.expectEqualStrings(parent.path, reopened.path);
+    try std.testing.expect(reopened.revision != parent.revision);
+    try std.testing.expectEqual(EnqueueResult.already_dispatched, try scheduler.enqueueRoot(lease, child.path));
 }
