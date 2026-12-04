@@ -221,6 +221,7 @@ pub const App = struct {
                     self.closePicker();
                     self.edit = .none;
                 } else {
+                    if (!result.default_failed) self.endLaunch();
                     const message: []const u8 = if (result.default_failed)
                         "Opened, but could not save the default app"
                     else
