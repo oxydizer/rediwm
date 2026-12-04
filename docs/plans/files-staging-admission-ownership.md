@@ -82,7 +82,7 @@ Proposed direction: asynchronous resolution outside UI and service mutex, then a
 
 Trace move, rename, delete, trash, destination replacement, conflict resolution, recursive ancestor operations and archive publication. Identify existing coordination mechanisms that can enforce protection. Initially reject conflicting destructive operations rather than silently converting moves to copies.
 
-#### Source audit findings (2.3.2, in progress)
+#### Source audit findings (2.3.2, planned audit complete)
 
 - io_coordinator.zig:463–493 dispatches deletion, archive extraction and archive creation before ordinary transfer staging hold acquisition. Archive creation consumes source paths and extraction consumes an archive source; both need protection where those sources intersect managed staging.
 - Existing transfer holds prevent scheduled disposal, not destructive access by another job. A copy and move can both hold a resource while the move removes the copy's source. io_move.zig uses no-replace rename, which does not prevent source removal.
@@ -107,7 +107,18 @@ Proposed policy (pending full audit): published staging is immutable to ordinary
 
 Proposed shared access classes: read reservation for consumers, mutation authorization for conflicting operations, and lifecycle authority for ledger-authorized creation/publication/cleanup. These are permissions coordinated with the existing ledger, not independent ownership systems. Both admission orderings must be safe: a staging resource blocks conflicting mutations, and an already admitted mutation blocks conflicting staging creation/publication.
 
-Remaining audit checkpoint (13): broader repository search for managed filesystem mutation entry points bypassing the Files I/O service, including Desktop and other direct callers. The 12/13 count describes the current checklist, not proof of exhaustive repository coverage. Finalize authorization scope and identity design after this search. Add deterministic tests for conflict redirection, replacement/merge, Trash restore, Git scope, task closure/cancellation, both orderings of ancestor mutation versus staging creation/publication, concurrent copy/move and archive readers. Findings remain source-level; no runtime reproduction or production fix claimed.
+#### Final audit pass (13 of 13 current checkpoints inspected)
+
+Repository-wide indexed searches for recursive deletion, move helpers, rename, unlink, mkdir and chmod identified additional mutation paths. Relevant source was checked on this feature branch; indexed search covers the default branch and is not exhaustive.
+
+- Desktop: src/desktop/watcher.zig:685–741 retains direct folder/file creation, trust chmod (stat follows symlinks), rename/move via platform.fs.renameNoReplace, symlink creation, delete via ops.deleteItems, and subprocess trash, empty Trash and copy. src/desktop/transfers.zig already provides endpoint submission for transfers including trash/delete. Presence of legacy worker handlers is not proof every handler is reachable from current UI. Coordinate migration and verify reachability on the integrated Desktop branches; do not duplicate parallel work.
+- AppImage integration: src/files/appimage.zig:190–276 changes executable permission on the selected image via fchmod and publishes desktop/icon files. Trace registration callers and authorize the actual mutation scopes before claiming complete Files coverage.
+- Editor: src/editor/operation.zig:223–238 saves via atomic replacement or no-replace publication. Its own stamp checks do not coordinate with staging.
+- Images: src/images/edit.zig:75–112 executes save, trash and delete on its own worker; stamp checks precede direct ops.deleteItems/trashItems calls. Screenshot publication (src/screenshot/save.zig:37) uses no-replace rename. These independent applications do not automatically participate in Files staging authorization.
+
+Scope decision proposed: Files service, endpoints and Files-owned mutation paths are mandatory for this branch; Desktop file management requires coordinated integration and re-audit after parallel branches merge. Independent applications and arbitrary external processes are a separate integration scope, not covered by the Files service guarantee. Do not claim suite-wide immutability or treat atomic/no-replace operations as ownership authorization.
+
+Phase 2.3.2 planned source audit complete (13/13 checkpoints); not exhaustive call-site proof or runtime qualification. Remaining implementation gates include AppImage caller tracing, Desktop integration/reachability verification, full branch-local call-site checks and deterministic tests for conflict redirection, replacement/merge, Trash restore, Git scope, task closure/cancellation, both orderings of ancestor mutation versus staging creation/publication, concurrent copy/move and archive readers. Next: Phase 2.3.3 stable staging namespace. No production fix claimed.
 
 ### 2.3.3 — Stable staging namespace
 
