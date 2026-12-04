@@ -328,6 +328,7 @@ pub const App = struct {
     pub const beginEdit = app_actions.beginEdit;
     pub const deleteAction = app_actions.deleteAction;
     pub const beginTrashProperties = app_actions.beginTrashProperties;
+    pub const propertiesAction = app_actions.propertiesAction;
     pub const trashPropertiesAction = app_actions.trashPropertiesAction;
     pub const closeTrashCard = app_actions.closeTrashCard;
     pub const finishEdit = app_actions.finishEdit;
