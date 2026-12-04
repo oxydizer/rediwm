@@ -348,7 +348,10 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
         # Reflect cleanup errors even if the transfer itself was successful.
         if run_data.get("evidence_errors"):
             run_data["exit_status"] = 1
-            save_json(root / "run.json", run_data)
+            try:
+                save_json(root / "run.json", run_data)
+            except Exception as evidence_error:
+                print(f"Unable to update run metadata: {evidence_error}", flush=True)
             if run_data["stage"] == "completed":
                 raise RuntimeError("qualification evidence or process cleanup failed")
         print(f"Retained evidence: {root}", flush=True)
