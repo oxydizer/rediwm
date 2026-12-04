@@ -39,12 +39,17 @@ pub const tombstone_capacity = io_job_table.tombstone_capacity;
 pub const max_external_consumers = 4;
 /// Control commands from every external subscriber waiting at once.
 pub const external_control_capacity = 16;
-/// Job ids from here up are downloads (`io_torrent_bridge.zig`), far above
-/// anything the Manager hands out.
+/// Submits from every endpoint client waiting at once (`SubmitJob`).
+pub const external_submit_capacity = 8;
+/// Job ids from here up to `torrent_job_limit` are downloads
+/// (`io_torrent_bridge.zig`), far above anything the Manager hands out.
 pub const torrent_job_base: JobId = 1 << 48;
+/// Deletions (1 << 62) and failed submits (1 << 63) have ids above the
+/// downloads' range: their pause and cancel belong to the coordinator.
+pub const torrent_job_limit: JobId = 1 << 56;
 
 pub fn isTorrentJob(id: JobId) bool {
-    return id >= torrent_job_base;
+    return id >= torrent_job_base and id < torrent_job_limit;
 }
 
 /// Operations understood by the torrent helper. Kept separate from
@@ -91,6 +96,8 @@ pub const ArchiveCreateRequest = commands.ArchiveCreateRequest;
 pub const DeletionRequest = commands.DeletionRequest;
 pub const DiscoveryRequest = commands.DiscoveryRequest;
 pub const ConflictAction = commands.ConflictAction;
+pub const ConflictPolicy = commands.ConflictPolicy;
+const io_job_results = @import("io_job_results.zig");
 pub const ConflictResolutionRequest = commands.ConflictResolutionRequest;
 pub const OwnedPayload = commands.OwnedPayload;
 pub const Command = commands.Command;
@@ -217,7 +224,29 @@ pub const Service = struct {
     /// Download controls from windows and subscribers: the coordinator has
     /// no such jobs; the UI thread's bridge takes them (`takeTorrentControl`).
     torrent_controls: Ring(TorrentControl, external_control_capacity) = .{},
+    /// Submits from endpoint clients, routed with their consumer id as the
+    /// origin. Guarded by the mutex; drained in turn with the windows.
+    external_submits: Ring(RoutedCommand, external_submit_capacity) = .{},
+    /// Whether the next drain starts with an external submit, so endpoint
+    /// clients and windows take turns.
+    external_turn: bool = false,
+    /// The next job id, assigned at admission so a submitter learns it at
+    /// once. Guarded by the mutex. Downloads have their own range
+    /// (`torrent_job_base`), far above.
+    next_job_id: JobId = 1,
+    /// Results of endpoint clients' transfers, until their connection takes
+    /// them (`io_job_results.zig`). Guarded by the mutex.
+    results: io_job_results.Store = .{},
     stopping: std.atomic.Value(bool) = .init(false),
+    /// An endpoint client's conflict waits for a person and no window is
+    /// open: the UI thread opens one that shows only the dialog. Written by
+    /// the coordinator, read by the UI thread.
+    conflict_host_wanted: std.atomic.Value(bool) = .init(false),
+    /// The newest activation token an endpoint client submitted with, for
+    /// the conflict window (a token stands for the user's latest action).
+    /// Guarded by the mutex.
+    host_activation_len: u16 = 0,
+    host_activation_buf: [256]u8 = undefined,
 
     /// Initialize in place: an initialized pthread mutex must not be copied.
     pub fn init(self: *Service) !void {
@@ -249,6 +278,13 @@ pub const Service = struct {
         for (&self.windows) |*slot| std.debug.assert(slot.word.load(.acquire) == 0);
         for (self.external_ids) |id| std.debug.assert(id == 0);
         std.debug.assert(self.pending_normal_commands == 0);
+        self.results.deinit();
+        // Submits the coordinator never took (it did not run): their
+        // payloads are still owned here.
+        while (self.external_submits.pop()) |routed| {
+            var command = routed.command;
+            command.deinitPayload();
+        }
         self.unlock();
         std.debug.assert(c.pthread_mutex_destroy(&self.mutex) == 0);
         _ = std.posix.system.close(self.command_wake_fd);
@@ -363,6 +399,21 @@ pub const Service = struct {
         // External controls carry no window: pause, resume and cancel act on
         // the job alone.
         if (self.external_controls.pop()) |command| return .{ .window_id = 0, .command = command };
+        // Endpoint submits and windows take turns, so neither starves the
+        // other.
+        if (self.external_turn) {
+            self.external_turn = false;
+            if (self.external_submits.pop()) |routed| return routed;
+        }
+        if (self.popWindowCommand()) |routed| {
+            self.external_turn = true;
+            return routed;
+        }
+        return self.external_submits.pop();
+    }
+
+    /// Caller holds the lock.
+    fn popWindowCommand(self: *Service) ?RoutedCommand {
         for (0..max_windows) |_| {
             const index = self.next_drain_slot;
             self.next_drain_slot = (self.next_drain_slot + 1) % max_windows;
@@ -427,6 +478,7 @@ pub const Service = struct {
                 if (command.kind == .submit_job) {
                     const index = self.ensureConsumer(slot, window_id);
                     try self.table.reserveSubmit(index);
+                    command.job_id = self.takeJobId();
                 }
                 // An accepted request always has a slot for its reply.
                 if (command.kind == .request) {
@@ -447,60 +499,53 @@ pub const Service = struct {
         signalWake(self.command_wake_fd);
     }
 
-    // ---- request replies ----
+    /// Coordinator thread. Wakes the UI thread when it becomes true.
+    pub fn setConflictHostWanted(self: *Service, wanted: bool) void {
+        if (self.conflict_host_wanted.swap(wanted, .acq_rel) != wanted and wanted)
+            Service.signalWake(self.update_wake_fd);
+    }
 
-    /// Called by the coordinator: hands a reply to its window's reserved
-    /// slot, or frees it when the window is gone.
-    pub fn deliverReply(self: *Service, window_id: WindowId, reply: *Reply) void {
+    /// Endpoint thread: keeps `token` for the next conflict window.
+    pub fn setHostActivation(self: *Service, token: []const u8) void {
+        if (token.len == 0 or token.len > self.host_activation_buf.len) return;
         self.lock();
         defer self.unlock();
-        const slot = self.findSlot(window_id) orelse return reply.destroy();
-        std.debug.assert(slot.reserved_replies > 0);
-        slot.reserved_replies -= 1;
-        std.debug.assert(slot.replies.push(reply));
-        signalWake(self.update_wake_fd);
+        @memcpy(self.host_activation_buf[0..token.len], token);
+        self.host_activation_len = @intCast(token.len);
     }
 
-    /// Called by the coordinator for a request that will never reply.
-    pub fn cancelReplyReservation(self: *Service, window_id: WindowId) void {
+    /// UI thread: the kept token, copied into `out`, once.
+    pub fn takeHostActivation(self: *Service, out: *[256]u8) ?[]const u8 {
         self.lock();
         defer self.unlock();
-        const slot = self.findSlot(window_id) orelse return;
-        if (slot.reserved_replies > 0) slot.reserved_replies -= 1;
+        const len = self.host_activation_len;
+        if (len == 0) return null;
+        self.host_activation_len = 0;
+        @memcpy(out[0..len], self.host_activation_buf[0..len]);
+        return out[0..len];
     }
 
-    /// Called by the coordinator: the newest snapshot of a watched view
-    /// replaces one the window has not taken (latest wins), or is freed
-    /// when the window is gone. False in that case.
-    pub fn deliverView(self: *Service, window_id: WindowId, snapshot: *ViewSnapshot) bool {
-        self.lock();
-        defer self.unlock();
-        const slot = self.findSlot(window_id) orelse {
-            snapshot.destroy();
-            return false;
-        };
-        const view = &slot.views[snapshot.slot];
-        if (view.*) |old| old.destroy();
-        view.* = snapshot;
-        signalWake(self.update_wake_fd);
-        return true;
+    /// UI thread: whether to open a window for an unanswered conflict.
+    pub fn conflictHostWanted(self: *const Service) bool {
+        return self.conflict_host_wanted.load(.acquire);
     }
 
-    fn takeView(self: *Service, window_id: WindowId, view_slot: u8) !?*ViewSnapshot {
-        if (!self.tryLock()) return error.ServiceBusy;
-        defer self.unlock();
-        const slot = self.findSlot(window_id) orelse return error.WindowClosed;
-        const snapshot = slot.views[view_slot];
-        slot.views[view_slot] = null;
-        return snapshot;
+    /// Caller holds the lock. Ids are never reused.
+    pub fn takeJobId(self: *Service) JobId {
+        const id = self.next_job_id;
+        std.debug.assert(id < torrent_job_base);
+        self.next_job_id += 1;
+        return id;
     }
 
-    fn takeReply(self: *Service, window_id: WindowId) !?*Reply {
-        if (!self.tryLock()) return error.ServiceBusy;
-        defer self.unlock();
-        const slot = self.findSlot(window_id) orelse return error.WindowClosed;
-        return slot.replies.pop();
-    }
+    // ---- request replies and views ----
+
+    const replies = @import("io_service_replies.zig");
+    pub const deliverReply = replies.deliverReply;
+    pub const cancelReplyReservation = replies.cancelReplyReservation;
+    pub const deliverView = replies.deliverView;
+    const takeView = replies.takeView;
+    const takeReply = replies.takeReply;
 
     // ---- job table: consumers ----
 
@@ -527,48 +572,17 @@ pub const Service = struct {
     pub const drainExternalWake = external.drainExternalWake;
     pub const sendControl = external.sendControl;
     pub const sendTorrentControl = external.sendTorrentControl;
+    pub const submitExternal = external.submitExternal;
 
     // ---- job table: writer (coordinator only) ----
 
-    /// Creates a job's record. `from_reservation` consumes the live slot that
-    /// `submit_job` admission reserved.
-    pub fn createJobRecord(self: *Service, record: JobRecord, from_reservation: bool) !void {
-        self.lock();
-        defer self.unlock();
-        try self.table.create(record, from_reservation);
-        signalWake(self.update_wake_fd);
-        signalWake(self.external_wake_fd);
-    }
-
-    pub fn updateJobRecord(self: *Service, record: JobRecord) !void {
-        self.lock();
-        defer self.unlock();
-        try self.table.update(record);
-        signalWake(self.update_wake_fd);
-        signalWake(self.external_wake_fd);
-    }
-
-    pub fn retireJobRecord(self: *Service, job_id: JobId) !void {
-        self.lock();
-        defer self.unlock();
-        try self.table.retire(job_id);
-        signalWake(self.update_wake_fd);
-        signalWake(self.external_wake_fd);
-    }
-
-    /// A live job's record, from any thread.
-    pub fn getJobRecord(self: *Service, job_id: JobId) ?JobRecord {
-        self.lock();
-        defer self.unlock();
-        return self.table.get(job_id);
-    }
-
-    pub fn appendRateSample(self: *Service, job_id: JobId, bytes_per_second: u64) void {
-        self.lock();
-        defer self.unlock();
-        self.table.appendRateSample(job_id, bytes_per_second);
-        signalWake(self.external_wake_fd);
-    }
+    const records = @import("io_service_records.zig");
+    pub const createJobRecord = records.createJobRecord;
+    pub const updateJobRecord = records.updateJobRecord;
+    pub const retireJobRecord = records.retireJobRecord;
+    pub const getJobRecord = records.getJobRecord;
+    pub const appendRateSample = records.appendRateSample;
+    pub const storeResults = records.storeResults;
 
     /// Marks the window closing with one compare-and-swap. Takes no lock,
     /// cannot fail and never waits, so window teardown cannot stall the UI
@@ -643,7 +657,7 @@ pub const Service = struct {
     pub fn hasQueuedCommands(self: *Service) bool {
         self.lock();
         defer self.unlock();
-        if (self.external_controls.count != 0) return true;
+        if (self.external_controls.count != 0 or self.external_submits.count != 0) return true;
         for (&self.windows) |*slot| {
             if (slot.normal_commands.count != 0 or slot.control_commands.count != 0) return true;
         }
@@ -673,7 +687,7 @@ pub const Service = struct {
     }
 
     /// Called under the mutex. Finds an open (not closing) window.
-    fn findSlot(self: *Service, window_id: WindowId) ?*WindowSlot {
+    pub fn findSlot(self: *Service, window_id: WindowId) ?*WindowSlot {
         const active = packSlot(window_id, .active);
         for (&self.windows) |*slot| {
             if (slot.word.load(.acquire) == active) return slot;
@@ -691,7 +705,7 @@ pub const Service = struct {
     }
 
     /// Fail-fast acquisition for UI-side calls.
-    fn tryLock(self: *Service) bool {
+    pub fn tryLock(self: *Service) bool {
         assertNotHolding();
         const rc = c.pthread_mutex_trylock(&self.mutex);
         if (rc == c.EBUSY) return false;

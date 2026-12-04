@@ -116,7 +116,8 @@ def run():
                 ui.wait_settled("start_menu")
                 ipc.type_text("term")
                 ui.wait_settled("start_menu")
-                ipc.key_press("Escape")
+                ipc.key_press("Escape")  # clears the search
+                ipc.key_press("Escape")  # closes the menu
                 time.sleep(0.6)
                 ipc.action("open_start_menu")
                 ui.wait_settled("start_menu")

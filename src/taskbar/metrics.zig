@@ -136,3 +136,9 @@ pub fn startIconSize() i32 {
 pub fn firstChipX() i32 {
     return startButtonLeft() + buttonSize() + startButtonGap();
 }
+
+/// Logical px a chip raster reaches past each side of its chip: room for a
+/// raised chip's relief shadows (`chip_button.rasterPad`).
+pub fn chipRasterPad() i32 {
+    return @import("chip_button.zig").rasterPad(ui_theme.global);
+}

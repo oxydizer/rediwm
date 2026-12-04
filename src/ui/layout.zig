@@ -163,6 +163,10 @@ pub const IconId = enum {
     desktop_canvas,
     desktop_tiles,
     desktop_scroll,
+    /// Start menu: pin an application, unpin it, and its open windows.
+    pin,
+    pin_off,
+    layers,
 };
 
 pub const ButtonState = enum { idle, hover, press, disabled };
@@ -237,6 +241,9 @@ pub const RowData = struct {
     /// Optional card styling; ordinary list rows retain their theme styling.
     background: ?RectStyle = null,
     hover_background: ?RectStyle = null,
+    /// Opt in to retaining the hover fill while an interactive child is hovered.
+    hover_with_children: bool = false,
+    child_hovered: bool = false,
     press_background: ?RectStyle = null,
     owner: ?*anyopaque = null,
     id: usize = 0,

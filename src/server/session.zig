@@ -5,6 +5,7 @@ const Server = @import("../Server.zig");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const audio_mod = @import("../audio/pipewire.zig");
+const launch_policy = @import("../session/launch_policy.zig");
 const Output = @import("../Output.zig");
 const power_profiles_mod = @import("../power_profiles.zig");
 const notifications_mod = @import("../notifications/mod.zig");
@@ -149,7 +150,8 @@ pub fn startDesktopService(server: *Server, step: usize) bool {
             };
         },
         4 => {
-            server.audio = audio_mod.AudioManager.createAsync(@import("../main.zig").gpa) catch |err| blk: {
+            const bass_filter = launch_policy.wantsBassFilter(server.environ.getPosix("REDIWM_BASS_FILTER"), server.session != null);
+            server.audio = audio_mod.AudioManager.createAsync(@import("../main.zig").gpa, bass_filter) catch |err| blk: {
                 log.warn("init: PipeWire/PulseAudio not available, audio control disabled: {}", .{err});
                 break :blk null;
             };

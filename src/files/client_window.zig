@@ -194,13 +194,20 @@ pub fn xdgToplevelEvent(_: *xdg.Toplevel, event: xdg.Toplevel.Event, self: *Clie
     switch (event) {
         .configure => |ev| {
             const tbh = self.titlebarHeight();
+            const host = @import("app_conflict_host.zig");
             if (ev.width > 0 and ev.height > 0) {
                 self.app.resize(ev.width, @max(1, ev.height - tbh));
             } else if (!self.configured) {
-                self.app.resize(960, @max(540, 214 + self.app.footerHeight()));
+                if (self.app.conflict_host)
+                    self.app.resize(host.width, host.height)
+                else
+                    self.app.resize(960, @max(540, 214 + self.app.footerHeight()));
             }
             const min_content_h = @max(214 + self.app.footerHeight(), @import("open_with.zig").minimumContentHeight());
-            self.xdg_toplevel.setMinSize(if (self.app.chooser != null) 600 else 360, min_content_h + tbh);
+            if (self.app.conflict_host)
+                self.xdg_toplevel.setMinSize(host.width, host.height + tbh)
+            else
+                self.xdg_toplevel.setMinSize(if (self.app.chooser != null) 600 else 360, min_content_h + tbh);
             self.app.invalidate();
         },
         .close => {

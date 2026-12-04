@@ -269,24 +269,25 @@ pub const Section = struct {
         const config = &cc.server.config;
         const value = entry.current().value;
 
-        // Validate even when an external reload has published the same
-        // value as this draft. Equality does not make an invalid command
-        // safe to accept.
+        // The file may already say this (an external reload published it):
+        // later edits then build on it, even if it turns out to be invalid.
+        // Refusing to take note would leave the field in conflict for good.
+        const current = config.shortcut_commands.get(entry.id);
+        const published_already = if (current) |published| std.mem.eql(u8, published, value) else false;
+        if (published_already) {
+            const original = try gpa.dupe(u8, value);
+            gpa.free(entry.original);
+            entry.original = original;
+            entry.is_new = false;
+        }
+
+        // Equality does not make an invalid command safe to accept.
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         _ = @import("../../config_runtime/actions.zig").customCommandArgs(cc.server, arena.allocator(), value) catch
             return error.InvalidCommand;
+        if (published_already) return;
 
-        const current = config.shortcut_commands.get(entry.id);
-        if (current) |published| {
-            if (std.mem.eql(u8, published, value)) {
-                const original = try gpa.dupe(u8, published);
-                gpa.free(entry.original);
-                entry.original = original;
-                entry.is_new = false;
-                return;
-            }
-        }
         if (entry.is_new) {
             if (current != null) return error.CommandChanged;
         } else {
@@ -616,7 +617,10 @@ fn buildGroups(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !voi
             else
                 catalogue.title(action, &title_buf));
             const description = if (command != null) "" else try a.dupe(u8, catalogue.description(action, &desc_buf));
-            const matches = filter.text(title, description) or for (effective, labels) |bind, label| {
+            // A command that exists only as a draft stays listed: searching what
+            // is being typed would take the field away in the middle of a word.
+            const unsaved = command != null and action == .custom_command and !commands.contains(action.custom_command);
+            const matches = unsaved or filter.text(title, description) or for (effective, labels) |bind, label| {
                 if (keys.actionEql(bind.action, action) and filter.binding(label)) break true;
             } else false;
             if (!matches) continue;

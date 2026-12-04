@@ -267,8 +267,29 @@ pub fn overText(self: *const Dispatcher) bool {
     return w.kind == .text_input;
 }
 
+fn containsDescendant(ancestor: *Widget, target: ?*Widget) bool {
+    var current = if (target) |w| w.parent else null;
+    while (current) |w| : (current = w.parent) {
+        if (w == ancestor) return true;
+    }
+    return false;
+}
+
+fn syncAncestorHover(target: ?*Widget, other: ?*Widget, hovered: bool) void {
+    var current = if (target) |w| w.parent else null;
+    while (current) |w| : (current = w.parent) {
+        if (w.kind != .row or !w.kind.row.hover_with_children) continue;
+        if (containsDescendant(w, other)) continue;
+        if (w.kind.row.child_hovered == hovered) continue;
+        w.kind.row.child_hovered = hovered;
+        w.markPaintDirty();
+    }
+}
+
 pub fn setHovered(self: *Dispatcher, next: ?*Widget) void {
     if (self.hovered == next) return;
+    syncAncestorHover(self.hovered, next, false);
+    syncAncestorHover(next, self.hovered, true);
     if (self.hovered) |prev| {
         if (prev.kind == .select) prev.markPaintDirty();
         if (prev.kind == .slider) slider_widget.setHovered(prev, false);

@@ -12,6 +12,7 @@ import time
 
 from PIL import Image, ImageChops
 
+from desktop_zoom import build_client
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,7 +145,11 @@ def run():
                 fast_repainted = capture_now("after-fast-scroll-query")
                 assert fast_repainted is not None  # still renders; did not hang or crash
 
-                key(1)  # Escape closes the menu.
+                key(1)  # Escape clears the search first...
+                client.wait_for_frame(timeout_ms=2000)
+                assert client.get_shell_state()["start_menu"]["search_text"] is None, "Escape did not clear the search"
+                assert client.get_shell_state()["start_menu"]["state"] == "open", "Escape closed over a search"
+                key(1)  # ...and closes the menu once there is none.
                 client.wait_for("menu_closed", timeout_ms=5000)
                 dismissed = capture_now("dismissed")
                 assert ImageChops.difference(closed, dismissed).getbbox() is None, "Escape did not close menu"
@@ -185,7 +190,8 @@ def run():
                 capture_now("anim-caret-settled")
                 assert panel_stats()["paints"] == 3, panel_stats()
 
-                key(1)
+                # Escape would clear the search first; close directly instead.
+                client.close_panel("start_menu")
                 client.action('set_anim_time', {"ms": 250})
                 closing = capture_now("anim-closing")
                 assert panel_stats()["paints"] == 3, "closing animation repainted content"
@@ -196,10 +202,10 @@ def run():
                 assert panel_stats()["paints"] == 3, "reversed close/open repainted content"
 
                 client.action('set_anim_time', {"ms": 580})  # settle the reversed open
-                key(1)
+                client.close_panel("start_menu")  # the search is still there
                 client.action('set_anim_time', {"ms": 800})
                 capture_now("anim-closed")
-                # Still three: the Escape closes the menu, and a closing panel
+                # Still three: closing the menu, and a closing panel
                 # does not blink, so the caret adds no repaint here.
                 assert panel_stats()["paints"] == 3, panel_stats()
 
@@ -413,7 +419,7 @@ def run_reopen():
                     client.type_text("a")
                     assert menu()["search_text"] == "a", menu()
 
-                    client.key_down_up(1)  # Escape starts the close
+                    client.close_panel("start_menu")  # starts the close (Escape would clear "a")
                     client.action('set_anim_time', {"ms": 450})  # mid-slide
                     client.wait_for_frame(timeout_ms=2000)
                     assert menu()["state"] == "closing", menu()
@@ -426,7 +432,7 @@ def run_reopen():
                         f"keyboard did not reach the menu reopened by {label}: {menu()}"
                     )
 
-                    client.key_down_up(1)
+                    client.close_panel("start_menu")
                     client.action('set_anim_time', {"ms": 1250})
                     client.wait_for("menu_closed", timeout_ms=5000)
                     client.action('set_anim_time', {"ms": None})
@@ -663,6 +669,23 @@ def check_result_text(client, tmp, scale, descriptions):
     client.key_down_up(14)
 
 
+def hover_button(client, out, label, button):
+    """Hovers the list row showing `label` and returns its `button`."""
+    widgets = client.get_widget_tree("start_menu")["widgets"]
+    text = next(w for w in widgets if w["role"] == "text" and w["label"] == label)
+    row = widgets[text["parent_index"]]
+    while row["role"] != "row":
+        row = widgets[row["parent_index"]]
+    box = row["global_box"]
+    x, y = box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
+    if out is None:
+        client.move_cursor(x, y)
+    else:
+        client.move_cursor(x - out["x"], y - out["y"], output=out["name"])
+    return wait_for(lambda: next((w for w in client.get_widget_tree("start_menu")["widgets"] if w.get("label") == button), None),
+                    f"no {button} button on hover")
+
+
 def run_launcher():
     """Centered keyboard launcher: placement, shared theme, pin/history and launch."""
     for scale in ("1", "1.5"):
@@ -713,21 +736,22 @@ def run_launcher():
                     assert abs(2 * panel["y"] + panel["height"] - (2 * out["y"] + out["logical_height"])) <= 1, (panel, out)
                     assert panel["width"] <= out["logical_width"] and panel["height"] <= out["logical_height"], (panel, out)
                     if scale == "1":
-                        assert any(w.get("name") == "recent_cards" for w in widgets()), widgets()
-                        client.key_down_up(15)  # Tab: cards; Right then Enter launches app 1.
+                        # Nothing launched yet: All, two apps to a line. Right then Enter launches app 1.
+                        assert any(w.get("name") == "row_pair" for w in widgets()), widgets()
                         client.key_down_up(106)
                         client.key_down_up(28)
                         client.wait_for("menu_closed", timeout_ms=5000)
-                        wait_for(lambda: (tmp / "launched-1").exists(), "card keyboard launch failed")
+                        wait_for(lambda: (tmp / "launched-1").exists(), "keyboard launch from All failed")
                         toggle()
                         client.wait_for("menu_opened", timeout_ms=5000)
-                        assert any(w.get("label") == "Pinned & Recent" for w in widgets())
+                        # Now it has a recent app: Pinned & Recent, Tab named beside it.
+                        assert any(w.get("name") == "app_tile" for w in widgets()), widgets()
+                        assert any(w.get("label") == "Tab" for w in widgets())
 
                     client.type_text("Launcher App 3")
                     assert menu()["search_text"] == "Launcher App 3"
-                    assert not any(w.get("name") == "recent_cards" for w in widgets())
-                    pin = next(w for w in widgets() if w.get("label") == "Pin application")
-                    click(pin)
+                    assert not any(w.get("name") == "app_tile" for w in widgets())
+                    click(hover_button(client, out, "Launcher App 3", "Pin"))
                     state = tmp / "state" / "rediwm" / "launcher"
                     assert "P\tlauncher-3.desktop" in state.read_text()
                     assert menu()["search_text"] == "Launcher App 3", "pinning lost search"
@@ -765,7 +789,9 @@ def run_launcher():
                     client.wait_for("menu_opened", timeout_ms=5000)
                     client.type_text("no-such-application")
                     assert any(w.get("label") == "No applications found" for w in widgets())
-                    client.key_down_up(1)
+                    client.key_down_up(1)  # Escape clears the search...
+                    assert menu()["search_text"] is None and menu()["state"] == "open", menu()
+                    client.key_down_up(1)  # ...then closes the launcher.
                     client.wait_for("menu_closed", timeout_ms=5000)
                     print(f"Launcher at scale {scale}: centered on second output, search, pins, launch, theme reload and dismissal")
             except Exception:
@@ -786,7 +812,8 @@ def run_launcher():
                     check_result_text(client, tmp, scale, descriptions)
                     if scale == "1":
                         (tmp / "launched-3").unlink()
-                        card = next(w for w in client.get_widget_tree("start_menu")["widgets"] if w.get("name") == "recent_app")
+                        # Pinned first: the first tile is the saved pin.
+                        card = next(w for w in client.get_widget_tree("start_menu")["widgets"] if w.get("name") == "app_tile")
                         box = card["global_box"]
                         client.move_cursor(box["x"] + box["width"] // 2, box["y"] + box["height"] // 2)
                         client.pointer_button(272, True)
@@ -812,7 +839,7 @@ def run_launcher():
                     client.key(125, False)
                     client.wait_for("menu_opened", timeout_ms=5000)
                     client.type_text("Launcher App 3")
-                    pin = next(w for w in client.get_widget_tree("start_menu")["widgets"] if w.get("label") == "Unpin application")
+                    pin = hover_button(client, None, "Launcher App 3", "Unpin")
                     box = pin["global_box"]
                     client.move_cursor(box["x"] + 10, box["y"] + 10)
                     client.pointer_button(272, True)
@@ -823,6 +850,96 @@ def run_launcher():
                 log.close()
 
 
+def run_windows():
+    """A running app opens to its windows: focus, close one, back, close all."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-start-windows-") as directory:
+        tmp = Path(directory)
+        build_client(tmp)
+        applications = tmp / "data" / "applications"
+        applications.mkdir(parents=True)
+        (applications / "start-windows.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Window Fixture\nStartupWMClass=start.windows\n"
+            f"Exec={tmp / 'client'} --app-id start.windows\n")
+        env = {"DBUS_SESSION_BUS_ADDRESS": "", "XDG_DATA_HOME": str(tmp / "data"), "XDG_DATA_DIRS": str(tmp / "empty"),
+               "XDG_CACHE_HOME": str(tmp / "cache"), "XDG_STATE_HOME": str(tmp / "state"), "REDIWM_FILES_DEVICES": "0"}
+        process, log = spawn_compositor(tmp, config_content="[compositor]\nxwayland = false\n[animations]\nenabled = false\n",
+                                        env_extra=env)
+        clients = []
+        try:
+            with IPCClient(tmp) as client:
+                client.wait_for("catalog_published", timeout_ms=10000)
+                display = wait_for(lambda: next((p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock")), None), "display")
+                for title in ("Fixture A", "Fixture B"):
+                    previous = {w["id"] for w in client.get_windows()}
+                    clients.append(subprocess.Popen([str(tmp / "client"), "--app-id", "start.windows", "--title", title],
+                                                    env=dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display),
+                                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                    wait_for(lambda: any(w["id"] not in previous for w in client.get_windows()), "fixture window")
+
+                def widgets():
+                    return client.get_widget_tree("start_menu")["widgets"]
+
+                def named(name):
+                    return [w for w in widgets() if w.get("name") == name]
+
+                def centre(w):
+                    b = w["global_box"]
+                    return round(b["x"] + b["width"] / 2), round(b["y"] + b["height"] / 2)
+
+                def open_app():
+                    if not client.get_shell_state()["start_menu"]:
+                        client.open_start_menu()
+                    client.wait_for_panel_settled("start_menu")
+                    tree = widgets()
+                    text = next(w for w in tree if w["role"] == "text" and w["label"] == "Window Fixture")
+                    x, y = centre(text)
+                    row = next(w for w in tree if w["role"] == "row" and w["global_box"]["x"] <= x < w["global_box"]["x"] + w["global_box"]["width"]
+                               and w["global_box"]["y"] <= y < w["global_box"]["y"] + w["global_box"]["height"])
+                    client.click_at(*centre(row))
+                    wait_for(lambda: named("drill_back"), "a running app did not open to its windows")
+
+                def titles():
+                    return [w["label"] for w in widgets() if w["role"] == "text" and w["label"] in ("Fixture A", "Fixture B")]
+
+                open_app()
+                assert len(named("drill_window")) == 2, named("drill_window")
+                assert any(w.get("label") == "Close All Windows" for w in widgets())
+                first = titles()[0]
+                client.key_down_up(28)  # Enter focuses the first window, which is preselected.
+                client.wait_for("menu_closed", timeout_ms=5000)
+                wait_for(lambda: next((w for w in client.get_windows() if w["is_focused"]), {}).get("title") == first,
+                         "Enter did not focus the first window")
+
+                open_app()
+                second = titles()[1]
+                client.click_at(*centre(named("window_close")[1]))
+                wait_for(lambda: len(client.get_windows()) == 1, "Close did not close the window")
+                wait_for(lambda: len(named("drill_window")) == 1 and titles() == [first], "the closed window stayed listed")
+                assert second not in titles()
+
+                client.key_down_up(1)  # Escape goes back to the list...
+                wait_for(lambda: not named("drill_back"), "Escape did not go back")
+                assert client.get_shell_state()["start_menu"]["state"] == "open"
+                client.key_down_up(1)  # ...and closes the menu from there.
+                client.wait_for("menu_closed", timeout_ms=5000)
+
+                open_app()
+                close_all = next(w for w in widgets() if w.get("label") == "Close All Windows")
+                row = next(w for w in widgets() if w["role"] == "row" and w["global_box"]["y"] <= centre(close_all)[1] < w["global_box"]["y"] + w["global_box"]["height"])
+                client.click_at(*centre(row))
+                wait_for(lambda: not client.get_windows(), "Close All Windows left windows")
+                wait_for(lambda: not named("drill_back"), "the menu stayed on a closed app")
+                print("Running apps open to their windows: focus, close, back and close all")
+        except Exception:
+            print((tmp / "compositor.log").read_text())
+            raise
+        finally:
+            for c in clients:
+                c.kill()
+            stop_process(process)
+            log.close()
+
+
 if __name__ == "__main__":
     import sys
     if "--launcher-only" not in sys.argv:
@@ -831,4 +948,5 @@ if __name__ == "__main__":
         run_reopen()
         run_selection()
         run_highlight_reload()
+        run_windows()
     run_launcher()

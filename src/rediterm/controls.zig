@@ -41,6 +41,14 @@ const TitlebarTabs = struct {
         sessions.moveTab(self, id, index);
     }
 
+    pub fn tearOff(self: *App, id: u32) void {
+        self.tab_transfer = .{ .tear_off = id };
+    }
+
+    pub fn dropOn(self: *App, id: u32, target: *@import("app_kit").wayland.client.rediwm.TitlebarTabsV1, index: u32) void {
+        self.tab_transfer = .{ .drop = .{ .id = id, .target = target, .index = index } };
+    }
+
     pub fn leading(self: *App, x: f64) void {
         menus.toggleTitlebar(self, x);
     }

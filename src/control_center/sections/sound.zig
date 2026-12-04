@@ -26,6 +26,9 @@ pub const Section = struct {
     treble_children: [3]Widget = undefined,
     treble_value_buf: [16]u8 = undefined,
 
+    /// A sound server answers; otherwise the section is the fallback row.
+    available: bool = false,
+
     // "Audio unavailable" fallback (PipeWire/PulseAudio not reachable).
     unavailable_children: [1]Widget = undefined,
 
@@ -173,7 +176,8 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
 
     out.top_children[0] = .{ .kind = .{ .text = .{ .content = i18n.tr("SOUND"), .font_size = 12, .weight = 700, .color = panel.palette().dim } } };
 
-    const mgr = audio_mgr orelse {
+    out.available = if (audio_mgr) |m| m.connected() else false;
+    const mgr = (if (out.available) audio_mgr else null) orelse {
         out.body_children[0] = unavailableRow(out);
         out.top_children[1] = .{ .name = "sound", .kind = .container, .direction = .column, .gap = 12, .children = out.body_children[0..1] };
         out.root = .{ .name = "sound", .kind = .container, .direction = .column, .gap = 8, .children = &out.top_children };

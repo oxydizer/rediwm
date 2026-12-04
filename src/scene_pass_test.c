@@ -60,6 +60,10 @@ static void clear(struct wlr_render_pass *pass) {
 }
 // With a shape the owned pass draws through its shaped programs; wlroots' pass,
 // which has no such thing, is always given NULL.
+// The crop puts no pixel centre on a texel boundary under any transform. There,
+// nearest filtering's choice is left to rounding, and the two passes can round
+// apart: wlroots draws the clip as geometry, ours scissors one quad. src.x = 2.25
+// put six rows on one.
 static void paint(struct wlr_render_pass *pass, struct wlr_texture *texture,
         int transform, int filter, int crop, float alpha, const pixman_region32_t *clip,
         const struct rediwm_pass_shape *shape) {
@@ -69,7 +73,7 @@ static void paint(struct wlr_render_pass *pass, struct wlr_texture *texture,
     };
     struct wlr_render_texture_options t = {
         .texture = texture, .dst_box = {-3, 11, 112, 77},
-        .src_box = crop ? (struct wlr_fbox){2.25, 3.5, 16.5, 11.25} : (struct wlr_fbox){0},
+        .src_box = crop ? (struct wlr_fbox){2.28125, 3.5, 16.5, 11.25} : (struct wlr_fbox){0},
         .transform = transform, .filter_mode = filter, .alpha = &alpha, .clip = clip,
     };
     if (shape) rediwm_scene_pass_add_rect_shaped(pass, &rects[0], shape);
@@ -140,7 +144,6 @@ int main(int argc, char **argv) {
     state_restoration(r, actual);
     pane_strokes(r, actual);
     card_edges(r, actual);
-    // Before the ribbons: their gate fails since 475817c restyled the flames.
     linear_gates(r, allocator);
     external_yuv(r, actual, expected, false);
     external_yuv(r, actual, expected, true);

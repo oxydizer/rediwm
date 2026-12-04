@@ -66,6 +66,64 @@ pub fn of(fd: std.posix.fd_t) ?Credentials {
     }
 }
 
+/// Whether whoever made the other end of the connected unix socket `fd` runs
+/// in a Flatpak sandbox: its root holds `/.flatpak-info`, which the sandbox
+/// itself cannot hide. `error.Unclassifiable` is a peer that is gone or that
+/// this process cannot see (a pid namespace, no pid): its credentials outlive
+/// it and a child that inherited the socket may still write, so callers
+/// refuse it. Anything unreadable short of "no such file" counts as
+/// sandboxed: this answers "may it act for the user", and fails closed.
+/// The compositor's IPC makes the same decision (`ipc/server.zig`).
+pub fn sandboxed(fd: std.posix.fd_t) error{Unclassifiable}!bool {
+    const cred = of(fd) orelse return error.Unclassifiable;
+    if (cred.pid <= 0) return error.Unclassifiable;
+    switch (builtin.os.tag) {
+        .linux => {},
+        // No Flatpak; jails are not a per-process sandbox an app sets up.
+        .freebsd => return false,
+        else => unreachable,
+    }
+    const child = @import("child.zig");
+    const process: ?child.Handle = child.Handle.peer(fd) orelse child.Handle.open(cred.pid) catch null;
+    defer if (process) |handle| handle.close();
+    const gone = struct {
+        fn check(handle: ?child.Handle, pid: std.posix.pid_t) bool {
+            return if (handle) |h| h.exited() else !child.exists(pid);
+        }
+    }.check;
+    if (gone(process, cred.pid)) return error.Unclassifiable;
+
+    const system = std.posix.system;
+    var path_buf: [32]u8 = undefined;
+    const proc_path = std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}", .{cred.pid}, 0) catch return true;
+    const proc_fd = system.open(proc_path, .{ .DIRECTORY = true, .CLOEXEC = true }, @as(std.posix.mode_t, 0));
+    // Alive without a /proc entry: no procfs here, nothing to read.
+    if (std.posix.errno(proc_fd) != .SUCCESS) return if (gone(process, cred.pid)) error.Unclassifiable else false;
+    defer _ = system.close(proc_fd);
+    const info = system.openat(proc_fd, "root/.flatpak-info", .{ .CLOEXEC = true }, @as(std.posix.mode_t, 0));
+    switch (std.posix.errno(info)) {
+        .SUCCESS => {
+            _ = system.close(info);
+            return true;
+        },
+        // The root we looked into must still be the peer's.
+        .NOENT => return if (gone(process, cred.pid)) error.Unclassifiable else false,
+        else => return true,
+    }
+}
+
+test "this process, on the other end of a socketpair, is not sandboxed" {
+    const sys = std.posix.system;
+    var fds: [2]std.posix.fd_t = undefined;
+    try std.testing.expectEqual(std.posix.E.SUCCESS, std.posix.errno(sys.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.CLOEXEC, 0, &fds)));
+    defer for (fds) |fd| {
+        _ = sys.close(fd);
+    };
+    try std.testing.expect(!try sandboxed(fds[0]));
+    // No peer at all cannot be classified.
+    try std.testing.expectError(error.Unclassifiable, sandboxed(-1));
+}
+
 test "both ends of a socketpair name this process" {
     const sys = std.posix.system;
     var fds: [2]std.posix.fd_t = undefined;

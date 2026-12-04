@@ -5,6 +5,7 @@ import signal
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 from PIL import Image, ImageChops
 from desktop_zoom import build_client, wait_for
@@ -39,7 +40,9 @@ opacity = 0.7
                 ipc.action('move_window_to', {"id": a, "x": 50, "y": 50})
                 ipc.action('move_window_to', {"id": b, "x": 600, "y": 50})
                 ipc.action('focus_window', {"id": b})
-                now = 1000
+                # Ahead of the real clock: freezing it earlier would rewind the
+                # windows' open fade and leave them invisible.
+                now = int(time.monotonic() * 1000) + 2000
 
                 def advance(ms=200):
                     nonlocal now

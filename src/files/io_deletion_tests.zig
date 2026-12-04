@@ -3,7 +3,6 @@ const std = @import("std");
 const io_coordinator = @import("io_coordinator.zig");
 const io_service = @import("io_service.zig");
 const io_deletion = @import("io_deletion.zig");
-const deletions = @import("io_coordinator_deletions.zig");
 const ops = @import("ops.zig");
 const support = @import("io_coordinator_test_support.zig");
 
@@ -48,7 +47,8 @@ const Fixture = struct {
 
     /// The final record of the first deletion job.
     fn finished(self: *Fixture) !io_service.JobRecord {
-        return self.view.waitFor(support.Retired{ .id = deletions.id_base });
+        // The first id the Service hands out at admission.
+        return self.view.waitFor(support.Retired{ .id = 1 });
     }
 };
 

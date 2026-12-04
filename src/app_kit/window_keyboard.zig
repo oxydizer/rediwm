@@ -73,13 +73,15 @@ pub fn Keyboard(comptime Client: type) type {
         pub fn keyboardEvent(_: *wl.Keyboard, event: wl.Keyboard.Event, self: *Client) void {
             switch (event) {
                 .enter => |ev| {
+                    if (!self.configured or ev.surface != self.surface) return;
                     self.input_serial = ev.serial;
                     self.app.focused = true;
                     self.app.dirty = true;
                 },
-                .leave => {
+                .leave => |ev| {
+                    if (!self.configured or ev.surface != self.surface) return;
                     self.app.focused = false;
-                    if (@hasDecl(@TypeOf(self.app.*), "primarySelectionText")) self.primary.cancelPaste();
+                    self.cancelPrimaryPaste();
                     self.key_repeat.stop();
                     self.compose.reset();
                     self.app.cancelDrag();
@@ -114,6 +116,7 @@ pub fn Keyboard(comptime Client: type) type {
                 .modifiers => |ev| {
                     if (self.xkb_state) |state| {
                         _ = c.xkb_state_update_mask(state, ev.mods_depressed, ev.mods_latched, ev.mods_locked, 0, 0, ev.group);
+                        if (!self.app.focused) return;
                         self.app.ctrl = c.xkb_state_mod_name_is_active(state, "Control", c.XKB_STATE_MODS_EFFECTIVE) > 0;
                         self.app.shift = c.xkb_state_mod_name_is_active(state, "Shift", c.XKB_STATE_MODS_EFFECTIVE) > 0;
                         self.app.alt = c.xkb_state_mod_name_is_active(state, "Mod1", c.XKB_STATE_MODS_EFFECTIVE) > 0 or
@@ -122,11 +125,15 @@ pub fn Keyboard(comptime Client: type) type {
                     }
                 },
                 .key => |ev| {
+                    if (!self.app.focused) return;
                     self.input_serial = ev.serial;
                     if (ev.state == .pressed) {
                         const state = self.xkb_state orelse return;
                         notifyKey(self, ev.key, .press);
                         self.deliverKey(ev.key);
+                        // An in-process paste can finish before the next key,
+                        // even if both presses arrived in this Wayland batch.
+                        self.syncClipboard();
                         // Asked after the key, of the state it left: the repeats
                         // go wherever this press put focus.
                         const keymap_repeats = c.xkb_keymap_key_repeats(c.xkb_state_get_keymap(state), ev.key + 8) != 0;

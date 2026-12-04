@@ -11,6 +11,7 @@ pub const Choice = enum { keep, stop, cancel };
 
 /// A close request from the compositor.
 pub fn requestClose(self: *App) void {
+    if (self.conflict_host) return @import("app_conflict_host.zig").close(self);
     if (!self.quit_confirmed and self.dialog == null and runningJobs(self) > 0 and isLastWindow(self)) {
         self.dialog = .{ .kind = .quit_jobs, .title = tr("File operations are running") };
         self.invalidate();

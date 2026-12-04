@@ -32,7 +32,8 @@ struct wlr_render_pass *rediwm_output_begin_pass(struct rediwm_output_renderer *
 // Builds but never commits. The scene adapter continues to own surface
 // enter/leave, pacing and the damage notifications during stages 3–5.
 bool rediwm_scene_output_build_state(struct rediwm_output_renderer *,
-    struct rediwm_projection *, struct rediwm_scene_output *, struct wlr_output_state *);
+    struct rediwm_projection *, struct rediwm_scene_output *, struct wlr_output_state *,
+    const struct rediwm_node *panorama_wallpaper);
 // Black over everything the output pass draws except the software cursor, at this
 // alpha (0 = none, 1 = black), for the session's fade in and the greeter's fade
 // out. A change repaints the whole output but re-blurs no glass: the veil lies

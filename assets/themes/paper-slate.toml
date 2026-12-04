@@ -1,0 +1,129 @@
+[meta]
+format = 1
+id = "paper-slate"
+name = "Paper Slate"
+version = "1.0"
+author = "Local"
+description = "Cool paper-gray surfaces with slate text and a single deep blue accent, built for focus"
+[theme]
+# Paper Slate - RediWM shell overlay
+
+# Typography and core palette
+fg = "rgba(30,36,46,1.000)"
+dim = "rgba(88,98,114,1.000)"
+faint = "rgba(132,141,156,1.000)"
+text_secondary = "rgba(88,98,114,1.000)"
+bg = "rgba(228,232,238,1.000)"
+accent = "rgba(47,95,170,1.000)"
+accent_2 = "rgba(14,124,134,1.000)"
+accent_3 = "rgba(176,110,20,1.000)"
+danger = "rgba(196,48,60,1.000)"
+on_accent = "rgba(255,255,255,1.000)"
+
+# Soft paper surfaces
+surface = "rgba(255,255,255,0.450)"
+surface_hover = "rgba(255,255,255,0.750)"
+border = "rgba(30,36,46,0.100)"
+border_soft = "rgba(30,36,46,0.060)"
+border_hover = "rgba(30,36,46,0.200)"
+border_focus = "rgba(47,95,170,0.700)"
+border_glow = "rgba(47,95,170,0.350)"
+border_glow_enabled = true
+shadow = "rgba(40,52,76,0.280)"
+shadow_size = 28
+shadow_offset_y = 8
+glass = "rgba(236,240,245,0.900)"
+glass_strong = "rgba(244,246,250,0.970)"
+
+# Neumorphic relief
+# Light from the upper left; white highlights over cool blue-gray shadows.
+relief_depth = 2.0
+relief_softness = 3.5
+relief_light_angle = 135.0
+relief_dark = "rgba(110,124,148,0.380)"
+relief_light = "rgba(255,255,255,0.900)"
+button_relief = "raised"
+button_pressed_relief = "inset"
+field_relief = "inset"
+checkbox_relief = "inset"
+toggle_track_relief = "inset"
+toggle_thumb_relief = "raised"
+slider_track_relief = "inset"
+slider_thumb_relief = "raised"
+# Scrollbar
+scrollbar_track_relief = "inset"
+scrollbar_thumb_relief = "raised"
+scrollbar_thumb = "rgba(140,150,168,1.000)"
+scrollbar_rest_width = 0.90
+scrollbar_active_width = 1.125
+select_relief = "raised"
+select_popup_relief = "raised"
+dialog_inset_relief = "inset"
+segmented_relief = "inset"
+dialog_frame_relief = "raised"
+settings_card_relief = "raised"
+taskbar_chip_relief = "raised"
+taskbar_chip_active_relief = "inset"
+segmented_selected_relief = "raised"
+stepper_relief = "raised"
+pill_relief = "raised"
+row_selected_relief = "inset"
+row_hover_relief = "raised"
+
+# Window chrome
+window_bg = "rgba(228,232,238,0.970)"
+window_fg = "rgba(30,36,46,1.000)"
+window_dim = "rgba(88,98,114,1.000)"
+window_border = "rgba(30,36,46,0.100)"
+window_border_hover = "rgba(30,36,46,0.180)"
+window_divider = "rgba(30,36,46,0.080)"
+window_close_hover = "rgba(196,48,60,1.000)"
+workspace_active_border = "rgba(47,95,170,1.000)"
+
+# RediWM app surfaces
+app_bg = "rgba(238,241,246,1.000)"
+app_fg = "rgba(30,36,46,1.000)"
+app_toolbar = "rgba(226,231,238,1.000)"
+app_sidebar = "rgba(231,235,241,1.000)"
+app_bar = "rgba(222,227,235,1.000)"
+app_item = "rgba(236,240,245,1.000)"
+app_item_hover = "rgba(246,248,251,1.000)"
+app_item_border = "rgba(206,213,224,1.000)"
+app_item_selected = "rgba(214,226,244,1.000)"
+app_nav_selected = "rgba(200,216,240,1.000)"
+app_divider = "rgba(30,36,46,0.090)"
+app_icon = "rgba(52,62,78,1.000)"
+app_surface_hover = "rgba(246,248,251,1.000)"
+app_field_bg = "rgba(248,249,252,1.000)"
+app_field_border = "rgba(200,208,220,1.000)"
+app_sidebar_selected = "rgba(214,226,244,1.000)"
+app_sidebar_selected_marker = "rgba(47,95,170,1.000)"
+
+# Taskbar
+taskbar_bg = "rgba(222,227,235,0.970)"
+taskbar_surface = "rgba(255,255,255,0.400)"
+taskbar_hover = "rgba(255,255,255,0.750)"
+taskbar_border = "rgba(30,36,46,0.100)"
+
+# Inputs and controls
+field_bg = "rgba(246,248,251,1.000)"
+field_border = "rgba(200,208,220,1.000)"
+field_border_focus = "rgba(47,95,170,0.850)"
+toggle_track = "rgba(30,36,46,0.140)"
+toggle_on = "rgba(47,95,170,1.000)"
+toggle_thumb = "rgba(250,251,253,1.000)"
+toggle_shaded = true
+slider_track = "rgba(30,36,46,0.120)"
+slider_highlight = "rgba(47,95,170,0.600)"
+slider_shaded = true
+
+# Start menu
+start_menu_bg = "rgba(240,243,247,0.985)"
+start_menu_border = "rgba(30,36,46,0.120)"
+start_menu_search_bg = "rgba(250,251,253,1.000)"
+start_menu_selected_bg = "rgba(47,95,170,0.100)"
+start_menu_selected_border = "rgba(47,95,170,0.400)"
+start_menu_selected_marker = "rgba(47,95,170,1.000)"
+
+# Settings surfaces
+settings_card_bg = "rgba(255,255,255,0.450)"

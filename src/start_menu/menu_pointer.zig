@@ -10,26 +10,8 @@ pub fn onRowClick(owner: ?*anyopaque, id: usize) void {
     if (owner) |o| {
         const menu: *StartMenu = @ptrCast(@alignCast(o));
         menu.model.selected_index = id;
-        menu.activateResult(id);
+        @import("menu_list.zig").activate(menu, id);
     }
-}
-
-pub fn onCategoryAll(owner: ?*anyopaque, _: usize) void {
-    const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
-    const snap = menu.server.start_menu_catalog.retainSnapshot();
-    defer snap.release();
-    menu.model.setCategorySnapshot(.all, snap) catch {};
-    menu.buildTree();
-    menu.requestRepaint();
-}
-
-pub fn onCategoryApps(owner: ?*anyopaque, _: usize) void {
-    const menu: *StartMenu = @ptrCast(@alignCast(owner orelse return));
-    const snap = menu.server.start_menu_catalog.retainSnapshot();
-    defer snap.release();
-    menu.model.setCategorySnapshot(.apps, snap) catch {};
-    menu.buildTree();
-    menu.requestRepaint();
 }
 
 pub fn onSettingsButtonClick(owner: ?*anyopaque, _: usize) void {
@@ -52,6 +34,7 @@ pub fn pointerMotion(menu: *StartMenu, sx: f64, sy: f64) void {
     const revision = ui.layout.paint_revision;
     menu.dispatcher.pointerMotion(&menu.root, @floatCast(sx), @floatCast(sy));
     menu.syncHoverRow();
+    menu.syncHoverItem();
     // A click or a drag-select moves the caret, and the next
     // rebuild would otherwise put it back at the end.
     menu.syncQueryState();
@@ -62,8 +45,16 @@ pub fn pointerMotion(menu: *StartMenu, sx: f64, sy: f64) void {
 /// can be dragged to the dock. Valid until the results change.
 pub fn pressedApp(menu: *StartMenu) ?struct { id: []const u8, icon: ?[]const u8 } {
     const widget = menu.dispatcher.pressed orelse return null;
+    // A tile's id is its result index; a list row's is its position.
     const index = switch (widget.kind) {
-        .row => |data| if (data.owner == @as(?*anyopaque, menu) and (data.on_click == onRowClick or data.on_click == onCardClick)) data.id else return null,
+        .row => |data| if (data.owner != @as(?*anyopaque, menu))
+            return null
+        else if (data.on_click == onCardClick)
+            data.id
+        else if (data.on_click == onRowClick)
+            @import("menu_list.zig").appAt(menu, data.id) orelse return null
+        else
+            return null,
         else => return null,
     };
     if (index >= menu.model.results.len) return null;
@@ -93,6 +84,7 @@ pub fn pointerButtonDown(menu: *StartMenu, sx: f64, sy: f64) void {
 pub fn pointerLeave(menu: *StartMenu) void {
     const revision = ui.layout.paint_revision;
     menu.dispatcher.pointerLeave(&menu.root);
+    menu.clearHoverItem();
     if (revision != ui.layout.paint_revision) menu.requestWidgetRepaint();
 }
 

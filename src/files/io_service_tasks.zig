@@ -94,6 +94,8 @@ pub const Result = union(enum) {
     },
     replied: struct {
         window_id: io_service.WindowId,
+        /// The request's tag, also when `reply` is null.
+        tag: u64,
         /// Null when the reply could not be allocated.
         reply: ?*io_requests.Reply,
     },
@@ -172,6 +174,7 @@ fn execute(raw_context: ?*anyopaque, task: Task) Result {
             defer request.payload.deinit();
             break :blk .{ .replied = .{
                 .window_id = request.window_id,
+                .tag = request.tag,
                 .reply = io_requests.execute(context.allocator, context.io, request.tag, &request.payload.data.request.request),
             } };
         },

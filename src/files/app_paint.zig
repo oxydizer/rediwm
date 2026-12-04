@@ -172,6 +172,8 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     // 1. Background
     setSource(cr, ui_theme.global.app_bg);
     c.cairo_paint(cr);
+    // A window for a conflict shows its dialog and nothing else.
+    if (self.conflict_host) return self.renderDialog(cr);
 
     self.renderHeader(cr);
 

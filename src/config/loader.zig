@@ -202,6 +202,7 @@ pub const CompositorConfig = struct {
     panorama_peripheral_height: u32 = 40,
     panorama_height: u32 = 90,
     panorama_zoom: u32 = 110,
+    panorama_peripheral_zoom: u32 = 110,
     floating_apps: []const []const u8 = &.{},
     default_file_manager: []const u8 = "",
     default_terminal: []const u8 = "",

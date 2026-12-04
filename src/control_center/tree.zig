@@ -352,7 +352,7 @@ pub fn append(cc: *ControlCenter, widget: Widget) void {
 pub fn buildGeneral(cc: *ControlCenter) void {
     portal_section.build(&cc.portals, cc);
     cc.append(cc.portals.root);
-    cc.general_volume = .{ sectionTitle(i18n.tr("Master volume")), if (cc.server.audio != null) cc.sound.body_children[1] else label(i18n.tr("Audio unavailable"), 13, true) };
+    cc.general_volume = .{ sectionTitle(i18n.tr("Master volume")), if (cc.sound.available) cc.sound.body_children[1] else label(i18n.tr("Audio unavailable"), 13, true) };
     var vol_card = card(&cc.general_volume);
     vol_card.name = "sound";
     cc.append(vol_card);

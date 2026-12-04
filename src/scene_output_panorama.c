@@ -1,5 +1,55 @@
 #include "scene_output_internal.h"
 
+bool scene_output_prepare_panorama_wallpaper(struct rediwm_output_renderer *r, struct rediwm_scene_output *out,
+        struct wlr_render_pass *pass, const struct output_view *v, const struct rediwm_node *wallpaper, bool linear) {
+    if (!r->has_backdrops || !wallpaper || out->panorama.progress <= 0) return true;
+    struct entry *entries = r->entries.data;
+    const size_t len = r->entries.size / sizeof(*entries);
+    struct entry *e = NULL;
+    for (size_t i = len; i > 0; i--) {
+        if (entries[i - 1].transport == wallpaper) {
+            e = &entries[i - 1];
+            break;
+        }
+    }
+    if (!e) return true;
+
+    const struct wlr_box dst = device_box(e->box, v);
+    const struct wlr_box screen = {0, 0, v->width, v->height};
+    struct wlr_box region;
+    if (!wlr_box_intersection(&region, &dst, &screen)) return true;
+    if (region.width > 16384 || region.height > 16384) return true;
+    const float factor = fmaxf(1, 4 * v->scale);
+    if (factor > 64) return true;
+
+    const struct wlr_fbox crop = e->item.content.src_box;
+    if (!r->panorama_wallpaper.image || r->panorama_wallpaper.leaf != e->item.id ||
+            !wlr_box_equal(&r->panorama_wallpaper.dst, &dst) ||
+            !wlr_box_equal(&r->panorama_wallpaper.region, &region) ||
+            !wlr_fbox_equal(&r->panorama_wallpaper.crop, &crop) ||
+            r->panorama_wallpaper.scale != v->scale || r->panorama_wallpaper.transform != v->transform ||
+            r->panorama_wallpaper.linear != linear) {
+        // Draw just the wallpaper at quarter logical resolution. Taking the blur
+        // before drawing the frame lets glass above the wallpaper sample it too.
+        pixman_region32_t full;
+        pixman_region32_init_rect(&full, region.x, region.y, region.width, region.height);
+        rediwm_scene_pass_begin_backdrop(pass, region, factor);
+        const bool ok = scene_output_render_entry(r, e, out, pass, v, &full, true);
+        rediwm_scene_pass_end_backdrop(pass, &r->panorama_wallpaper.image, 24 * v->scale);
+        pixman_region32_fini(&full);
+        if (!ok) return false;
+        r->panorama_wallpaper.leaf = e->item.id;
+        r->panorama_wallpaper.dst = dst;
+        r->panorama_wallpaper.region = region;
+        r->panorama_wallpaper.crop = crop;
+        r->panorama_wallpaper.scale = v->scale;
+        r->panorama_wallpaper.transform = v->transform;
+        r->panorama_wallpaper.linear = linear;
+    }
+    e->wallpaper_blur = r->panorama_wallpaper.image;
+    return true;
+}
+
 static double output_x(const struct output_view *v, double x) {
     x -= v->logical.x;
     // The truncated logical width can fall short of the last device pixel.
@@ -39,6 +89,7 @@ static bool render_panes(struct rediwm_output_renderer *r, struct rediwm_scene_o
     struct entry *entries = r->entries.data;
     const size_t len = r->entries.size / sizeof(*entries);
     const double mid = view->source.y + view->source.height * .5;
+    const float accent[4] = {view->accent[0], view->accent[1], view->accent[2], view->progress};
     bool ok = true;
     for (unsigned index = REDIWM_PANE_LEFT; index <= REDIWM_PANE_RIGHT; index++) {
         const struct rediwm_pane *p = &view->panes[index - 1];
@@ -73,7 +124,7 @@ static bool render_panes(struct rediwm_output_renderer *r, struct rediwm_scene_o
         const float growth = view->border_growth * v->scale;
         const float border_growth[3] = {index == REDIWM_PANE_LEFT ? growth : growth * .5f,
             index == REDIWM_PANE_RIGHT ? growth : growth * .5f, growth};
-        rediwm_scene_pass_end_pane(pass, corners, weights, view->accent, border_growth,
+        rediwm_scene_pass_end_pane(pass, corners, weights, accent, border_growth,
             sample_rect, index != REDIWM_PANE_CENTER, damage);
     }
     return ok;
