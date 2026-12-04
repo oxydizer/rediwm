@@ -59,11 +59,12 @@ def run(case):
                PATH=str(ROOT / "zig-out/bin") + os.pathsep + env["PATH"])
     # spawn_compositor inherits the host environment, so override all relevant
     # values and prevent accidental connection to the host display.
-    env["DISPLAY"] = ""
-    env["WAYLAND_DISPLAY"] = ""
-    env["REDIWM_SOCKET"] = ""
-    env["XDG_ACTIVATION_TOKEN"] = ""
-    env["DESKTOP_STARTUP_ID"] = ""
+    # An empty REDIWM_SOCKET is NOT equivalent to an unset variable: the
+    # compositor treats its presence as an explicit pathname. Leaving it
+    # empty prevents the IPC socket from being created.
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "REDIWM_SOCKET",
+                 "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"):
+        env.pop(name, None)
     env["WAYLAND_DEBUG"] = "client"
     env["REDIWM_CONFIG"] = str(dirs["runtime"] / "rediwm-config.toml")
     source_dir, dest_dir = (dirs["files"], dirs["desktop"]) if case.startswith("files-") else (dirs["desktop"], dirs["files"])
@@ -75,6 +76,13 @@ def run(case):
     compositor = files = None
     try:
         compositor, comp_log = spawn_compositor(dirs["runtime"], env_extra=env)
+        # Distinguish an early compositor exit from an IPC readiness timeout.
+        def ipc_ready():
+            if compositor.poll() is not None:
+                raise RuntimeError(f"Compositor exited ({compositor.returncode}); see {dirs['runtime'] / 'compositor.log'}")
+            return list(dirs["runtime"].glob("rediwm-*.sock"))
+
+        wait_until(ipc_ready, "private compositor IPC socket missing", timeout=15)
         with comp_log, IPCClient(dirs["runtime"], timeout=15) as ipc:
             ipc.wait_for("wallpaper_presented", timeout_ms=15000)
             display = wait_until(lambda: next((p.name for p in dirs["runtime"].glob("wayland-*")
@@ -123,11 +131,21 @@ def run(case):
                             ipc.key(CTRL, False)
                     try:
                         observer.observe(evidence, timeout=15)
+                    except TimeoutError as err:
+                        actual = manifest(target)
+                        if actual is not None and actual[0] == "symlink" and before[0] != "symlink":
+                            raise AssertionError("Desktop created an implicit symlink instead of a transfer") from err
+                        raise
                     finally:
                         ipc.screenshot(path=str(root / "after.png"))
                         print("Source:", manifest(source), "Destination:", manifest(target))
                     verify_transfer(before, source, target, move=move)
                     print("PASS", case)
+    except Exception:
+        log_path = dirs["runtime"] / "compositor.log"
+        if log_path.exists():
+            print("Compositor log tail:\\n" + "\\n".join(log_path.read_text(errors="replace").splitlines()[-35:]), flush=True)
+        raise
     finally:
         if files is not None:
             stop_process(files)
