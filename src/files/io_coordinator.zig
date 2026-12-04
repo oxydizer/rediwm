@@ -735,12 +735,12 @@ pub const Coordinator = struct {
                 std.log.info("Files job {d} waits on conflict {d}{s}", .{ summary.id, next.pending_conflict, if (next.conflict_orphaned) " (its window is gone)" else "" });
             if (next.state.isTerminal() and next.finished_at_ms == 0) {
                 next.finished_at_ms = wallClockMs();
-                self.releaseJobStagingHolds(summary.id);
                 // Before the final record is written, so the submitter
                 // finds them when it reads that record.
                 if (entry.report_results) self.storeResults(summary.id, next.origin_window_id);
                 notify.jobEnded(self, next);
             }
+            if (next.state.isTerminal()) self.releaseJobStagingHolds(summary.id);
             // Retirement is automatic (architecture §6). It happens once the
             // executors are quiescent for the job and the ledger holds
             // nothing it owns; no consumer is waited for.
