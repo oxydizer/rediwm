@@ -132,6 +132,12 @@ extern fn g_strfreev(strings: ?[*:null]?[*:0]u8) void;
 extern fn g_file_new_for_path(path: [*:0]const u8) *anyopaque;
 extern fn g_app_info_launch(app: *anyopaque, files: ?*List, context: ?*anyopaque, err: ?*?*GError) c_int;
 
+// GIO retains child ownership (no G_SPAWN_DO_NOT_REAP_CHILD).
+pub const LaunchObserver = *const fn (*anyopaque, c_int, ?*anyopaque) callconv(.c) void;
+extern fn g_desktop_app_info_get_type() usize;
+extern fn g_file_get_uri(file: *anyopaque) ?[*:0]u8;
+extern fn g_desktop_app_info_launch_uris_as_manager(app: *anyopaque, uris: ?*List, context: ?*anyopaque, flags: c_uint, child_setup: ?*const fn (?*anyopaque) callconv(.c) void, child_data: ?*anyopaque, observer: ?LaunchObserver, observer_data: ?*anyopaque, err: ?*?*GError) c_int;
+
 const GError = extern struct { domain: u32, code: c_int, message: ?[*:0]const u8 };
 extern fn g_error_free(err: *GError) void;
 
@@ -372,6 +378,23 @@ pub const DefaultApplication = struct {
     pub fn deinit(self: *DefaultApplication) void {
         g_object_unref(self.handle);
         self.* = undefined;
+    }
+
+    /// Observe newly spawned PIDs without acquiring ownership. D-Bus
+    /// activation may succeed without invoking the observer.
+    pub fn launchObserved(self: *const DefaultApplication, filename: [:0]const u8, observer: LaunchObserver, data: ?*anyopaque, why: *Why) !void {
+        if (g_type_check_instance_is_a(self.handle, g_desktop_app_info_get_type()) == 0)
+            return self.launch(filename, why);
+        const file = g_file_new_for_path(filename);
+        defer g_object_unref(file);
+        const uri = g_file_get_uri(file) orelse return error.LaunchFailed;
+        defer g_free(uri);
+        var uris: List = .{ .data = @ptrCast(uri) };
+        var err: ?*GError = null;
+        if (g_desktop_app_info_launch_uris_as_manager(self.handle, &uris, null, 0, null, null, observer, data, &err) == 0) {
+            why.take(err);
+            return error.LaunchFailed;
+        }
     }
 
     pub fn launch(self: *const DefaultApplication, filename: [:0]const u8, why: *Why) !void {
