@@ -45,6 +45,20 @@ def verify_transfer(before, source, destination, *, move):
     if manifest(source) != expected:
         raise AssertionError(f"source preservation/removal mismatch: {source}")
 
+    if not move:
+        verify_independent(source, destination)
+
+
+def verify_independent(source, destination):
+    """Reject shared regular-file inodes, including inside copied trees."""
+    source, destination = Path(source), Path(destination)
+    left, right = source.lstat(), destination.lstat()
+    if stat.S_ISREG(left.st_mode) and (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino):
+        raise AssertionError(f"copy shares source inode: {destination}")
+    if stat.S_ISDIR(left.st_mode):
+        for child in source.iterdir():
+            verify_independent(child, destination / child.name)
+
 
 class JobEvidence:
     """Correlate one isolated gesture with one new service job."""
@@ -167,6 +181,14 @@ class OracleTests(unittest.TestCase):
             verify_transfer(before, source, target, move=False)
             source.unlink()
             verify_transfer(before, source, target, move=True)
+
+    def test_hardlinked_copy_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            source, target = Path(root) / "source", Path(root) / "target"
+            source.write_bytes(b"fixture")
+            os.link(source, target)
+            with self.assertRaisesRegex(AssertionError, "shares source inode"):
+                verify_transfer(manifest(source), source, target, move=False)
 
     def test_dangling_link_and_directory(self):
         with tempfile.TemporaryDirectory() as root:
