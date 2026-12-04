@@ -89,6 +89,7 @@ pub const App = struct {
     deletion: deletion.State = .{},
     /// The Trash's Properties window, the one Files shows too.
     trash_card: ?trash_properties.State = null,
+    properties_dialog: @import("app_properties.zig").Dialog = .{},
     catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
     applications: ?@import("../files/open_with.zig").State = null,
     picker_theme: @import("../icon_theme.zig").Config = .{ .theme_name = "", .base_dirs = &.{} },
@@ -176,6 +177,7 @@ pub const App = struct {
         self.damageRect(damage_mod.expand(self.geometry.rect(self.geometry.snap(self.x, self.y)), 1));
     }
     pub fn deinit(self: *App) void {
+        self.properties_dialog.close();
         app_transfer.deinitPlacements(self);
         self.closePicker();
         self.closeTrashCard();
