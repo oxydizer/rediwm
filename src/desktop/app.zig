@@ -16,6 +16,7 @@ const app_layout = @import("app_layout.zig");
 const app_pointer = @import("app_pointer.zig");
 const app_keyboard = @import("app_keyboard.zig");
 const app_actions = @import("app_actions.zig");
+const app_transfer = @import("app_transfer.zig");
 const app_paint = @import("app_paint.zig");
 const app_draw = @import("app_draw.zig");
 const sameImage = app_draw.sameImage;
@@ -112,6 +113,12 @@ pub const App = struct {
     notice_until: i64 = 0,
     clipboard: std.ArrayList([]const u8) = .empty,
     cut: bool = false,
+    /// Drop points waiting for what a file operation created
+    /// (`app_transfer.zig`).
+    /// Ctrl+press landed on a selected icon: unselect it if the button comes
+    /// up without a drag (`app_pointer.zig`).
+    ctrl_unselect: bool = false,
+    placements: std.ArrayList(@import("app_transfer.zig").Placement) = .empty,
     pub fn invalidate(self: *App) void {
         self.dirty = true;
         self.damage.all();
@@ -167,6 +174,7 @@ pub const App = struct {
         self.damageRect(damage_mod.expand(self.geometry.rect(self.geometry.snap(self.x, self.y)), 1));
     }
     pub fn deinit(self: *App) void {
+        app_transfer.deinitPlacements(self);
         self.closePicker();
         self.closeTrashCard();
         self.deletion.deinit();
@@ -299,7 +307,12 @@ pub const App = struct {
     // app_actions.zig
     pub const copy = app_actions.copy;
     pub const paste = app_actions.paste;
-    pub const pasteLocal = app_actions.pasteLocal;
+    pub const pasteLocal = app_transfer.pasteLocal;
+    pub const dropDragged = app_transfer.dropDragged;
+    pub const takeDrag = app_transfer.takeDrag;
+    pub const dropSnapshot = app_transfer.dropSnapshot;
+    pub const paintDragImage = @import("app_paint.zig").paintDragImage;
+    pub const stepTransfers = app_transfer.stepTransfers;
     pub const menuBuiltin = app_actions.menuBuiltin;
     pub const menuLabels = app_actions.menuLabels;
     pub const menuIcon = app_actions.menuIcon;
@@ -348,6 +361,7 @@ pub const App = struct {
             self.invalidate();
         }
         self.updateLaunch(now);
+        self.stepTransfers(now);
         if (self.notice_until != 0 and now >= self.notice_until) {
             self.notice_until = 0;
             self.invalidate();

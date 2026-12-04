@@ -27,6 +27,53 @@ test "desktop icon dropped on Trash is trashed but built-ins are protected" {
     try std.testing.expect(!shouldTrashDesktopDrop(false, .folder));
     try std.testing.expect(!shouldTrashDesktopDrop(false, .link));
 }
+/// What releasing an internal desktop drag does (docs/plans/desktop-dnd.md):
+/// one answer for hover feedback and release. Ctrl is read at release, so a
+/// change during the drag counts.
+pub const DropAction = enum {
+    /// Grid placement only: empty desktop, a plain file icon, or an icon
+    /// that is itself being dragged.
+    reposition,
+    trash,
+    /// Into a folder or the Home icon's directory.
+    move_into,
+    copy_into,
+    /// Ctrl+drop on empty desktop: copies beside the originals.
+    duplicate,
+};
+
+/// The icon under the pointer at release, if any.
+pub const DropTarget = struct {
+    builtin: enum { none, home, trash } = .none,
+    folder: bool = false,
+    /// One of the dragged icons: dropping onto itself changes nothing.
+    dragged: bool = false,
+};
+
+pub fn dropAction(target: ?DropTarget, ctrl: bool) DropAction {
+    const t = target orelse return if (ctrl) .duplicate else .reposition;
+    if (t.dragged) return .reposition;
+    return switch (t.builtin) {
+        .trash => .trash,
+        .home => if (ctrl) .copy_into else .move_into,
+        .none => if (!t.folder) .reposition else if (ctrl) .copy_into else .move_into,
+    };
+}
+
+test "desktop drop action: folders and Home take moves or copies, Trash trashes, empty space duplicates with Ctrl" {
+    try std.testing.expectEqual(DropAction.reposition, dropAction(null, false));
+    try std.testing.expectEqual(DropAction.duplicate, dropAction(null, true));
+    try std.testing.expectEqual(DropAction.move_into, dropAction(.{ .folder = true }, false));
+    try std.testing.expectEqual(DropAction.copy_into, dropAction(.{ .folder = true }, true));
+    try std.testing.expectEqual(DropAction.move_into, dropAction(.{ .builtin = .home, .folder = true }, false));
+    try std.testing.expectEqual(DropAction.copy_into, dropAction(.{ .builtin = .home, .folder = true }, true));
+    try std.testing.expectEqual(DropAction.trash, dropAction(.{ .builtin = .trash, .folder = true }, false));
+    try std.testing.expectEqual(DropAction.trash, dropAction(.{ .builtin = .trash, .folder = true }, true));
+    // A plain file icon is a grid swap; a dragged folder onto itself is nothing.
+    try std.testing.expectEqual(DropAction.reposition, dropAction(.{}, true));
+    try std.testing.expectEqual(DropAction.reposition, dropAction(.{ .folder = true, .dragged = true }, true));
+}
+
 pub fn localPath(a: std.mem.Allocator, uri: []const u8) ![]const u8 {
     var raw = uri;
     if (std.mem.startsWith(u8, raw, "file://localhost/")) raw = raw[16..] else if (std.mem.startsWith(u8, raw, "file:///")) raw = raw[7..] else return error.NotLocalFile;

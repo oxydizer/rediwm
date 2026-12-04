@@ -24,14 +24,6 @@ pub fn paste(self: *App) void {
     if (self.host.paste(self.worker.dir) == .local) self.pasteLocal();
 }
 
-pub fn pasteLocal(self: *App) void {
-    for (self.clipboard.items) |path| {
-        const dest = std.fmt.allocPrint(a, "{s}/{s}", .{ self.worker.dir, std.fs.path.basename(path) }) catch continue;
-        defer a.free(dest);
-        self.worker.enqueue(.{ .kind = if (self.cut) .move else .copy, .path = path, .value = dest });
-    }
-}
-
 pub fn menuBuiltin(self: *const App) watcher.Builtin {
     const index = self.menu_icon orelse return .none;
     return if (index < self.icons.items.len) self.icons.items[index].item.builtin else .none;

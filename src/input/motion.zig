@@ -348,8 +348,18 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
         input.seat.pointerClearFocus();
         return;
     }
-    if (input.desktop_grab) {
+    if (input.desktop_grab) desktop: {
         if (input.server.desktop) |desktop| {
+            // An icon drag that reaches anything but the desktop becomes a
+            // Wayland drag (`desktop/embedded_drag.zig`); this motion then
+            // goes to the seat's drag grab like any other.
+            if (desktop.app.dragging and input.seat.drag == null) switch (scene_data.hitTest(input.server, input.cursor.x, input.cursor.y)) {
+                .desktop, .none => {},
+                else => if (desktop.handOver()) {
+                    input.desktop_grab = false;
+                    break :desktop;
+                },
+            };
             const local = desktop.localPoint(input.cursor.x, input.cursor.y);
             desktop.pointerMotion(local.x, local.y);
             return;
