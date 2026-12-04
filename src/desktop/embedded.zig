@@ -641,16 +641,18 @@ pub const Desktop = struct {
             errdefer a.destroy(owner);
             try owner.start();
             self.server.desktop_properties_reaper = owner;
-            if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null)
+            if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
                 log.info("properties lifecycle: reaper created", .{});
+            }
             break :blk owner;
         };
         const executor = try @import("properties_executor.zig").Executor.start(self.server.io, reaper);
         errdefer executor.retire();
         self.properties_wake = try self.server.wl_server.getEventLoop().addFd(*Desktop, executor.wake, .{ .readable = true }, propertiesWake, self);
         self.properties_executor = executor;
-        if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null)
+        if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
             log.info("properties lifecycle: event source registered", .{});
+        }
         return executor;
     }
 
@@ -661,8 +663,9 @@ pub const Desktop = struct {
         self.properties_dialog.close();
         if (self.properties_executor) |executor| executor.retire();
         self.properties_executor = null;
-        if (had_executor and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null)
+        if (had_executor and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
             log.info("properties lifecycle: event source removed and executor retired", .{});
+        }
     }
 
     fn propertiesWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
@@ -670,7 +673,11 @@ pub const Desktop = struct {
         const executor = self.properties_executor orelse return 0;
         while (executor.take()) |completion| {
             defer completion.deinit();
-            switch (self.properties_dialog.accept(completion)) {
+            const outcome = self.properties_dialog.accept(completion);
+            if (outcome == .ready and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+                log.info("properties lifecycle: metadata ready", .{});
+            }
+            switch (outcome) {
                 .stale => {},
                 .ready => self.app.invalidate(),
                 .failed => self.app.notify("{s}", .{@import("i18n").tr("Could not read file properties")}),
