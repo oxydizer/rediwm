@@ -6,6 +6,7 @@ const platform = @import("platform");
 const icons = @import("../icon_cache.zig");
 const theme = @import("../icon_theme.zig");
 const applications = @import("../start_menu/applications.zig");
+const associations = @import("../files/associations.zig");
 const grid = @import("grid.zig");
 const config = @import("config.zig");
 const a = std.heap.c_allocator;
@@ -33,7 +34,18 @@ pub const Snapshot = struct {
 };
 /// `token` tags a launch so its `Launched` report reaches the request that
 /// asked for it; zero launches untracked (the settings file).
-pub const Command = struct { kind: enum { launch, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust }, path: []const u8, value: []const u8 = "", terminal: bool = false, folder: bool = false, fd: i32 = -1, launch_file: bool = false, token: u64 = 0 };
+pub const Command = struct {
+    kind: enum { launch, launch_intent, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
+    path: []const u8,
+    value: []const u8 = "",
+    terminal: bool = false,
+    folder: bool = false,
+    fd: i32 = -1,
+    launch_file: bool = false,
+    token: u64 = 0,
+    /// Ownership transfers to the worker when this command is enqueued.
+    launch_intent: ?associations.LaunchIntent = null,
+};
 /// A spawned launch. The Wayland thread asks its host whether a window for
 /// it has appeared; the worker has no view of the compositor.
 pub const Launched = struct {
@@ -155,6 +167,10 @@ pub const Worker = struct {
             a.free(cmd.path);
             a.free(cmd.value);
             if (cmd.fd >= 0) _ = c.close(cmd.fd);
+            if (cmd.launch_intent) |intent_value| {
+                var intent = intent_value;
+                intent.deinit();
+            }
         }
         self.commands.deinit(a);
         self.catalog_arena.deinit();
@@ -299,8 +315,17 @@ pub const Worker = struct {
         };
         signal(self.wake_worker);
     }
+    /// Transfers an owned picker request to the worker; no GIO launch runs on
+    /// the compositor thread.
+    pub fn enqueueLaunchIntent(self: *Worker, intent: associations.LaunchIntent, token: u64) void {
+        self.enqueue(.{ .kind = .launch_intent, .path = "", .launch_intent = intent, .token = token });
+    }
     fn failedEnqueue(self: *Worker, cmd: Command) void {
         if (cmd.fd >= 0) _ = c.close(cmd.fd);
+        if (cmd.launch_intent) |intent_value| {
+            var intent = intent_value;
+            intent.deinit();
+        }
         if (cmd.kind == .drop) {
             self.drop_success.store(false, .release);
             self.drop_done.store(true, .release);
@@ -465,6 +490,10 @@ pub const Worker = struct {
                 };
                 a.free(cmd.path);
                 a.free(cmd.value);
+                if (cmd.launch_intent) |intent_value| {
+                    var intent = intent_value;
+                    intent.deinit();
+                }
                 self.refresh.store(true, .release);
             }
             cmds.deinit(a);
@@ -546,6 +575,20 @@ pub const Worker = struct {
 
     fn execute(self: *Worker, cmd: Command) !void {
         switch (cmd.kind) {
+            .launch_intent => {
+                const intent = cmd.launch_intent orelse return error.MissingLaunchIntent;
+                var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = intent.appId() };
+                var why: associations.Why = .{};
+                try intent.executeObserved(AssociationLaunch.observed, &launch, &why);
+                if (cmd.token != 0) {
+                    var result = Launched{ .token = cmd.token, .pid = launch.pid };
+                    result.setApp(launch.name);
+                    _ = c.pthread_mutex_lock(&self.mutex);
+                    self.launched = result;
+                    _ = c.pthread_mutex_unlock(&self.mutex);
+                    signal(self.wake_main);
+                }
+            },
             .send => {
                 defer _ = c.close(cmd.fd);
                 _ = c.fcntl(cmd.fd, c.F_SETFL, @as(c_int, c.O_NONBLOCK));
