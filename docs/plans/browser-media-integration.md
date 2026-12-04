@@ -1,6 +1,6 @@
 # Browser media integration
 
-Status: proposed, design only. Companion to the native volume popup; not a prerequisite for its basic mixer.
+Status: expanded design, 2026-12-04. Companion to the native volume popup; not a prerequisite for its basic mixer. Browser host implementation is underway; system-wide hardware playback keys are a release requirement.
 
 ## Goals
 
@@ -8,17 +8,17 @@ Expose accurate per-tab browser media identity, title, playback state and focus 
 
 ## Upstream and ownership
 
-Evaluate and fork https://github.com/Afesant/zen-mpris-tabs (MIT, as declared in its README). Preserve upstream copyright and license notices, record the imported revision, and review source and dependencies before redistribution. Maintain a separate companion repository and release cycle, provisionally rediwm-browser-integration. Prefer upstream contributions where practical. No fork or implementation is created by this plan.
+Evaluate and fork https://github.com/Afesant/zen-mpris-tabs (MIT, as declared in its README). Preserve upstream copyright and license notices, record the imported revision, and review source and dependencies before redistribution. Maintain a separate companion repository and release cycle, provisionally rediwm-browser-integration. Prefer upstream contributions where practical. The companion fork now exists at https://github.com/Mel34/rediwm-browser-integration. Native Zig host checkpoint: `feat/native-zig-host` at `6be30ac`.
 
-The upstream README describes per-tab MPRIS players, Media Session metadata with tab-title fallback, tab focus via Raise, muted autoplay filtering, and a Python/dbus-fast native messaging host. These are claims to validate, not verified behavior.
+The upstream README describes per-tab MPRIS players, Media Session metadata with tab-title fallback, tab focus via Raise, muted autoplay filtering, and a Python/dbus-fast native messaging host. The fork has validated Firefox playback lifecycle and synthetic MPRIS commands; remaining browser compatibility and edge cases still require validation.
 
 ## Architecture
 
-Browser extension -> native messaging over stdin/stdout -> unprivileged Zig host -> session D-Bus MPRIS -> RediWM media manager -> themed volume popup.
+Browser extension -> native messaging over stdin/stdout -> unprivileged Zig host -> session D-Bus MPRIS -> RediWM shared media manager -> themed volume popup and hardware playback keys.
 
 Keep libpulse AudioManager as the authority for device and stream volume/mute and signal metering. MPRIS supplies media identity, metadata, playback state and supported transport actions, not proof of physical audibility or a mapping to an individual PulseAudio stream. Never infer a one-to-one mapping from PID, application name or title alone. Group browser media under an application only when identity is sufficiently established; otherwise show separate media sessions. No per-tab volume slider without a verified independent control path.
 
-Use existing RediWM D-Bus infrastructure where appropriate after audit. Discover MPRIS names and subscribe to NameOwnerChanged and PropertiesChanged; fetch initial state and reconcile ownership changes. Track unique bus owners, not just reusable well-known names. Handle invalidated properties, asynchronous replies, disconnects and stale generations. No periodic polling in steady state. Native browser MPRIS may duplicate extension sessions: suppress only when confidently matched, never hide unrelated players.
+Use existing RediWM D-Bus infrastructure where appropriate after audit. Discover MPRIS names and subscribe to NameOwnerChanged and PropertiesChanged; fetch initial state and reconcile ownership changes. Track unique bus owners, not just reusable well-known names. Handle invalidated properties, asynchronous replies, disconnects and stale generations. No periodic polling in steady state. Native Firefox MPRIS duplicates extension sessions in live testing. Prefer source suppression only after replacement media-key functionality is verified and the user explicitly opts in. Until then retain native integration; any presentation deduplication must be confidently matched, never hide unrelated players.
 
 ## Browser contract
 
@@ -41,11 +41,28 @@ Proposed optional Arch package: rediwm-browser-integration. Candidate paths (ver
 - /usr/share/rediwm/browser/rediwm-media.xpi
 - /usr/lib/mozilla/native-messaging-hosts/org.rediwm.media.json
 
-Use a stable extension ID and matching native host manifest. Standard Firefox releases require a suitable Mozilla-signed extension. Investigate signing and distribution before release. Offer explicit opt-in installation through a signed XPI or administrator-selected Firefox ExtensionSettings policy with normal_installed and a local file URL where supported. Do not overwrite existing enterprise policies or silently force-install extensions. System package installation alone does not grant browser permissions. Verify distro-specific manifest paths, policy support and update behavior for each browser; Chromium has different manifests, IDs and distribution restrictions. Uninstall must remove only package-owned files and provide instructions for removing extension/policy without modifying unrelated profile settings. Do not automatically disable browser hardware media keys.
+Use a stable extension ID and matching native host manifest. Standard Firefox releases require a suitable Mozilla-signed extension. Investigate signing and distribution before release. Offer explicit opt-in installation through a signed XPI or administrator-selected Firefox ExtensionSettings policy with normal_installed and a local file URL where supported. Do not overwrite existing enterprise policies or silently force-install extensions. System package installation alone does not grant browser permissions. Verify distro-specific manifest paths, policy support and update behavior for each browser; Chromium has different manifests, IDs and distribution restrictions. Uninstall must remove only package-owned files and provide instructions for removing extension/policy without modifying unrelated profile settings. Do not automatically disable browser hardware media keys. Test `media.hardwaremediakeys.enabled=false` only after the replacement path works; verify metadata, playback commands and hardware keys with it disabled, and document rollback.
 
 ## RediWM UI
 
-Use shared popup styling, theme tokens, fonts, widgets, glass and output-aware placement. No hardcoded Amber Dusk palette. Display verified playing sessions and distinguish paused/muted/unknown state; retained audio streams may remain controllable but must not be labeled playing. On metadata loss fall back to application identity. Keep native mixer functional with no extension or D-Bus session. Media manager may later serve hardware media keys and lock screen, subject to separate design and privacy review.
+Use shared popup styling, theme tokens, fonts, widgets, glass and output-aware placement. No hardcoded Amber Dusk palette. Display verified playing sessions and distinguish paused/muted/unknown state; retained audio streams may remain controllable but must not be labeled playing. On metadata loss fall back to application identity. Keep native mixer functional with no extension or D-Bus session. The same media manager must serve hardware playback keys. Lock-screen metadata and controls require separate privacy and security review.
+
+## System-wide media keys (required)
+
+The compositor owns physical key dispatch and player selection; the extension owns browser-tab playback. No extension-level global keyboard interception, playerctl subprocess dependency, or blocking D-Bus calls on the compositor thread.
+
+Initial upstream master search found existing volume/mute defaults in src/config/default.zig, hardware-key tests in tests/hardware_keys.py, playback key symbols in src/files/terminal/engine_keys.c, a native MPRIS player in src/player/mpris.c, and an event-driven single-player link in src/files/player_link.c. A generic compositor playback dispatcher was not found. Audit actual input dispatch, configuration actions, D-Bus connection lifecycle and applicable AGENTS.md files before implementation.
+
+- Add configurable playback actions for PlayPause (usual XF86AudioPlay toggle), Pause, Play where a distinct binding is available, Stop, Next and Previous. Preserve volume/mute and existing shortcut capture, overrides and lock-screen policy. Consume handled key events once; avoid duplicate dispatch and unintended key repeat.
+- Maintain one event-driven registry shared by the future media popup and keyboard dispatch. Track owner generations, capabilities, playback state and activity. Use asynchronous bounded commands; never broadcast a transport command to all players.
+- Proposed selection policy: explicit user-selected eligible player first; otherwise most recently active playing eligible player, then most recently active paused eligible player. Deterministic tie-breaking; clear stale selections on owner loss. Respect CanControl and action-specific capabilities. Do not silently retarget a command after dispatch failure. No player is a harmless no-op.
+- Support native applications and browser tabs through standard MPRIS. Do not infer active playback from window focus or audio stream identity alone. Keep browser-specific duplicate policy outside keyboard handling.
+- No new greeter services; locked-session playback policy must be reviewed explicitly before enabling playback keys there. Do not expose private metadata on the lock screen.
+- Develop compositor work independently on a proposed feat/media-controller branch from current upstream master; retain the validated companion checkpoint. Audit before selecting exact D-Bus implementation.
+
+## Implementation checkpoint
+
+Synthetic native-host tests passed: framing and player state, bounded 64 KiB output queue, FIFO and broken pipe, per-bus failure isolation, metadata and commands, malformed input, duplicate identities, EOF, PropertiesChanged and Seeked, browser identification. ReleaseSafe host installed temporarily alongside Python and tested in Firefox 161.0.1: playback/pause, two independent tabs, closure, navigation and browser shutdown all passed; no orphan host or stale player remained. Firefox aggregate MPRIS remained present alongside per-tab players. Live targeted transport/seek, rollback, crash/reconnect, multi-profile, signing and final packaging are not yet validated.
 
 ## Delivery phases
 
@@ -53,9 +70,12 @@ Use shared popup styling, theme tokens, fonts, widgets, glass and output-aware p
 2. Create companion fork and reproducible extension build; validate upstream behavior with Firefox.
 3. Implement and test Zig native host and protocol, including multi-profile identity and cleanup.
 4. Implement generic RediWM MPRIS discovery and lifecycle manager with fake-bus tests.
-5. Integrate media rows into volume popup without coupling audio and media identities.
-6. Validate signed extension, optional packaging and opt-in install/uninstall on Arch; document supported browsers.
-7. Evaluate Chromium adapter independently.
+5. Implement active-player selection and capability-aware asynchronous command routing.
+6. Integrate configurable hardware playback bindings and regression tests.
+7. Validate live browser transport and hardware keys before opt-in suppression of native Firefox MPRIS; verify rollback.
+8. Integrate media rows into volume popup without coupling audio and media identities.
+9. Complete native build/install, signed extension, optional packaging and opt-in install/uninstall on Arch; document supported browsers.
+10. Evaluate Chromium adapter independently.
 
 ## Acceptance tests
 
@@ -65,6 +85,9 @@ Use shared popup styling, theme tokens, fonts, widgets, glass and output-aware p
 - Browser crash, host crash, D-Bus restart, extension disable and reconnect remove stale sessions and recover without duplicates.
 - Multiple profiles and instances with identical tab IDs remain isolated; private browsing is excluded by default.
 - External MPRIS players and native browser MPRIS coexist without false deduplication.
+- Physical playback keys dispatch exactly one command to the selected eligible player; exercise native players, two browser tabs, capability changes, no player, owner loss and command failure.
+- With native Firefox media integration explicitly disabled, hardware keys and extension metadata/transport still work, only per-tab Firefox players remain, and rollback restores native behavior.
+- Verify configurable bindings, repeat handling, shortcut capture, volume/mute regressions, lock policy and greeter isolation; run Debug, ReleaseSafe and applicable integration suites.
 - Malformed, oversized and truncated native messages fail safely; no sensitive metadata in default logs.
 - No new polling or metering overhead while idle; measure CPU/wakeups and memory against baseline.
 - Volume, mute, balance, DSP fade, hardware keys and ordinary mixer work without extension; theme and popup lifecycle regression tests pass.
@@ -72,4 +95,4 @@ Use shared popup styling, theme tokens, fonts, widgets, glass and output-aware p
 
 ## Open decisions
 
-Upstream source audit and pinned revision; exact host implementation and D-Bus API; verified browser installation paths and signing; reliable app/session association; paused-session retention policy; Chromium support; performance budgets measured against baseline. Resolve these before claiming feature completeness.
+Record imported upstream revision; complete compositor input/D-Bus audit and select exact client API; confirm player selection and locked-session policy; verified browser installation paths and signing; reliable app/session association; paused-session retention policy; Chromium support; performance budgets measured against baseline. Resolve these before claiming feature completeness.
