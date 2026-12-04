@@ -212,6 +212,7 @@ pub const Desktop = struct {
     /// Follows the primary output's box and scale. A change rebuilds the
     /// canvas and tiles and repaints everything.
     pub fn syncLayout(self: *Desktop) void {
+        @import("ui").value_format.time_format = self.server.config.region.timeFormat();
         self.syncPrimary();
         self.syncWallpaperViews();
     }
