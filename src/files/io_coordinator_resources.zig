@@ -432,7 +432,7 @@ fn characterizeQueuedStagingDisposal(external: bool) !void {
     try coordinator.handResourceToWindow(handle, .operation_executor, window.window_id, held_path);
 
 
-    const child_z = try allocator.dupeZ(u8, child);
+    const child_z = try allocator.dupeSentinel(u8, child, 0);
     defer allocator.free(child_z);
     const fd = c.open(child_z.ptr, c.O_WRONLY | c.O_CREAT | c.O_EXCL, @as(c.mode_t, 0o600));
     if (fd < 0) return error.FixtureOpenFailed;
