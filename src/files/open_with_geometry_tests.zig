@@ -117,6 +117,38 @@ test "Open With geometry shares compact hit targets with keyboard navigation" {
     try std.testing.expectEqual(@as(usize, 0), hit(&state, w, 32, 0, 0));
 }
 
+test "Open With search Escape and wheel behavior stay host-neutral" {
+    const a = std.testing.allocator;
+    var entries: [12]associations.Applications.Entry = @splat(.{
+        .app = @ptrFromInt(1),
+        .name = "Browser",
+        .id = "browser.desktop",
+        .icons = &.{},
+        .is_default = false,
+    });
+    var state: picker.State = .{ .apps = .{ .arena = std.heap.ArenaAllocator.init(a), .recommended = entries.len }, .focus = .search };
+    defer state.deinit();
+    state.apps.entries = .fromOwnedSlice(&entries);
+    defer state.apps.entries = .empty;
+
+    const w = 960;
+    const h = 540;
+    const allocator = state.apps.arena.child_allocator;
+    const revision = state.search_edit.text_revision;
+    try state.search_edit.insert(allocator, "Browser");
+    state.queryChanged(revision);
+    try std.testing.expectEqual(@as(usize, 0), state.selected);
+    try std.testing.expectEqual(@as(usize, 0), state.offset);
+    try std.testing.expectEqual(@as(?picker.Action, .none), state.searchKey(c.XKB_KEY_Escape, false, w, h));
+    try std.testing.expectEqualStrings("", state.search_edit.text.items);
+    try std.testing.expectEqual(@as(?picker.Action, .cancel), state.searchKey(c.XKB_KEY_Escape, false, w, h));
+
+    state.wheel(1, w, h);
+    try std.testing.expectEqual(@as(usize, 1), state.offset);
+    state.wheel(-1, w, h);
+    try std.testing.expectEqual(@as(usize, 0), state.offset);
+}
+
 test "Open With geometry preserves the short desktop shortcut picker" {
     const original = theme.global.chrome_height;
     defer theme.global.chrome_height = original;
