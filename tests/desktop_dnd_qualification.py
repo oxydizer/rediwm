@@ -107,8 +107,14 @@ def run(case):
                 print(json.dumps(ipc.get_window_debug(wid), indent=2), flush=True)
                 start = point("Fixture icon center")
                 end = point("Empty destination area")
-                print("Source hit:", ipc.hit_test(*start))
-                print("Target hit:", ipc.hit_test(*end))
+                source_hit = ipc.hit_test(*start)
+                target_hit = ipc.hit_test(*end)
+                print("Source hit:", source_hit)
+                print("Target hit:", target_hit)
+                outbound = case.startswith("desktop-")
+                desktop_hit, files_hit = (source_hit, target_hit) if outbound else (target_hit, source_hit)
+                if desktop_hit.get("target_type") != "desktop" or files_hit.get("window_id") != wid:
+                    raise RuntimeError("calibration does not hit Desktop and Files as required")
                 if input("Confirm screenshot and coordinates (yes): ") != "yes":
                     raise RuntimeError("calibration declined")
                 with (root / "jobs.jsonl").open("w") as events, JobObserver(dirs["runtime"], events) as observer:
@@ -119,11 +125,23 @@ def run(case):
                         if not move:
                             ipc.key(CTRL, True)
                         ipc.pointer_button(LEFT, True)
-                        # Cross the drag threshold before entering the target.
-                        ipc.move_cursor(start[0] + 12, start[1])
+                        # Desktop App.tick requires a 150 ms hold AND >4 px motion.
+                        if outbound:
+                            time.sleep(.25)
+                        # Cross the drag threshold while still on the source.
+                        dx = 12 if start[0] < 1260 else -12
+                        ipc.move_cursor(start[0] + dx, start[1])
                         ipc.wait_for_frame()
+                        if outbound:
+                            time.sleep(.25)
+                            ipc.wait_for_frame()
+                            ipc.screenshot(path=str(root / "drag-source.png"))
                         ipc.move_cursor(*end)
                         ipc.wait_for_frame()
+                        if outbound:
+                            time.sleep(.25)
+                            ipc.wait_for_frame()
+                            ipc.screenshot(path=str(root / "drag-target.png"))
                         ipc.pointer_button(LEFT, False)
                     finally:
                         ipc.pointer_button(LEFT, False)
