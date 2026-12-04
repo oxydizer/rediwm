@@ -14,6 +14,8 @@ This is the continuation breadcrumb for Handoff D. The original audit contract i
 | Standalone and grouped dangling symlinks | FAIL: omitted from transfer; grouped job can complete with only regular source |
 | Files → Desktop baseline move and Ctrl-copy | FAIL: implicit symlink instead of transfer; original remains |
 | Desktop → Files Ctrl press/release without further pointer motion | PASS |
+| Files → Desktop Ctrl press/release without further pointer motion | FAIL: implicit symlink both ways, no qualifying job; source preserved |
+| Files → Desktop Escape cancellation | PASS: original retained, no destination |
 | Desktop → Files Escape, withdrawal and re-entry | PASS |
 | Desktop → external reject, copy-only, disconnect, both modifier states | 6/6 PASS |
 | Integrity and action/isolation Python unit suites | 6/6 + 6/6 PASS at last checkpoint |
@@ -23,9 +25,10 @@ The initial report of original-file disappearance was corrected: ordinary origin
 ## Remaining work, in execution order
 
 ### 1. Finish bidirectional negotiation — next task
-- [ ] Extend the runner for Files → Desktop Ctrl press/release during active drag, without subsequent pointer motion.
-- [ ] Qualify Escape, withdrawal and re-entry in the reverse direction.
-- [ ] Record baseline failures without relaxing expected move/copy or no-implicit-link assertions.
+- [x] Extend and live-test Files → Desktop Ctrl press/release during active drag, without subsequent pointer motion; both reproduce the implicit-link failure (see inbound gesture results).
+- [x] Qualify Files → Desktop Escape: PASS, source unchanged and no destination.
+- [ ] Qualify withdrawal and re-entry in the reverse direction using a suitable external/rejecting target.
+- [x] Record baseline failures without relaxing expected move/copy or no-implicit-link assertions.
 - [ ] Cover external move-capable targets and unsupported action combinations; verify source ownership and completion. Extend external-source coverage where needed.
 - Acceptance: exact negotiated action and intended filesystem outcome, one completed/retired job where required; cancellation preserves originals. A copy-only target must never trigger a move. External copy-only fixture currently consumes URIs, not file contents.
 
@@ -80,6 +83,7 @@ Existing runner: `tests/desktop_dnd_qualification.py`; oracle: `tests/desktop_dn
 - [Dangling symlink defect](desktop-dnd-dangling-symlink-defect.md)
 - [Grouped results](desktop-dnd-integrity-grouped-results.md)
 - [Gesture results](desktop-dnd-integrity-gesture-results.md)
+- [Inbound modifier and Escape results](desktop-dnd-integrity-inbound-gesture-results.md)
 - [External target results](desktop-dnd-integrity-external-results.md)
 
 Update this roadmap after each qualified batch. Keep detailed results in separate evidence documents. Resume at the first unchecked work package unless a dependency blocks it; record the blocker rather than silently skipping it.
