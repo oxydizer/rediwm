@@ -718,6 +718,7 @@ pub const Desktop = struct {
             }
             switch (outcome) {
                 .stale => {},
+                .permission_updated => self.app.invalidate(),
                 .ready => {
                     if (self.app.edit == .properties) self.startPropertiesSizes();
                     self.app.invalidate();
