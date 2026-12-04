@@ -45,6 +45,12 @@ pub const Hub = struct {
         self.epoch += 1;
     }
     pub fn begin(self: *Hub, path: []const u8) !Token {
+        return self.beginPaths(&.{path});
+    }
+    /// Multiple disjoint paths share one lifetime. Until precise multi-path
+    /// storage lands, conservatively cover the entire filesystem.
+    pub fn beginPaths(self: *Hub, paths: []const []const u8) !Token {
+        const path = if (paths.len == 1) paths[0] else "";
         self.lock();
         defer self.unlock();
         if (self.closed) return error.Closed;
@@ -156,4 +162,70 @@ test "mutation capacity degrades globally without losing token lifetimes" {
     for (tokens[0..Hub.precise_capacity]) |token| try hub.end(token);
     hub.close();
     try std.testing.expectError(error.Closed, hub.begin("/a"));
+}
+
+test "mutation multi-path fallback owns one independent lifetime" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const move = try hub.beginPaths(&.{ "/a/source", "/b/destination" });
+    const other = try hub.begin("/c");
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/unrelated"));
+    try hub.end(move);
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/c"));
+    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/unrelated"));
+    hub.unlock();
+    try hub.end(other);
+}
+
+test "mutation epoch exhaustion reserves completion after shutdown" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    hub.epoch = std.math.maxInt(u64) - Hub.capacity - 3;
+    const token = try hub.begin("/a");
+    try std.testing.expectError(error.EpochExhausted, hub.begin("/b"));
+    hub.close();
+    try std.testing.expectError(error.Closed, hub.begin("/b"));
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
+    try hub.end(token);
+    try std.testing.expectEqual(std.math.maxInt(u64) - Hub.capacity - 1, hub.currentEpoch());
+}
+
+const PublicationRace = struct {
+    hub: *Hub,
+    started: std.atomic.Value(bool) = .init(false),
+    finished: std.atomic.Value(bool) = .init(false),
+    token: ?Hub.Token = null,
+
+    fn producer(self: *PublicationRace) void {
+        self.started.store(true, .release);
+        self.token = self.hub.begin("/a") catch unreachable;
+        self.finished.store(true, .release);
+    }
+};
+
+test "mutation producer cannot pass an authorized publication" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const epoch = hub.currentEpoch();
+    var race: PublicationRace = .{ .hub = &hub };
+    try std.testing.expect(hub.authorize(epoch, "/a"));
+    const thread = std.Thread.spawn(.{}, PublicationRace.producer, .{&race}) catch |err| {
+        hub.unlock();
+        return err;
+    };
+    while (!race.started.load(.acquire)) std.atomic.spinLoopHint();
+    const premature = race.finished.load(.acquire);
+    hub.unlock();
+    thread.join();
+    defer hub.end(race.token.?) catch unreachable;
+    try std.testing.expect(!premature);
+    try std.testing.expect(race.finished.load(.acquire));
+    try std.testing.expect(!hub.authorize(epoch, "/a"));
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/a"));
 }
