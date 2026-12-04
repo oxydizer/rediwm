@@ -1,6 +1,7 @@
 # Desktop drag-and-drop completion
 
-Status: planned; implementation not started.
+Status: internal desktop transfers (section 2) implemented on feat/desktop-dnd, awaiting manual validation; outbound Wayland DnD not started.
+Depends on: the Files I/O submission API (docs/plans/files-io-api.md, merged as #174).
 Baseline: upstream master b1c67506d73bc8ceacf3085b131366c4238a7861.
 Branch: feat/desktop-dnd.
 
@@ -67,12 +68,27 @@ Run zig fmt checks, git diff --check, zig build test, zig build test-files, zig 
 
 No unrelated Files refactoring, new drag protocol, or redesign of desktop layout. Exact worker/service reuse, duplicate naming convention, grid placement of new entries, external move completion semantics and seat-grab transition design are audit decisions, not settled implementation details. Resolve them against existing code and document deviations before implementation.
 
+## Internal transfers: decisions as built
+
+- **One filesystem engine.** Every desktop drop and paste that changes files is a `SubmitJob` to the session's Files I/O endpoint (`src/desktop/transfers.zig`), never `cp`, `rename` or `gio` in Desktop. Desktop starts `rediwm-files --service` when no Files is serving (5 s to appear, at most one start per 15 s; queued requests fail with a notice otherwise). Conflicts are always `ask`: Files shows its conflict dialog (its headless host window when no Files window is open).
+- **Own thread.** The Files link runs on a transfer thread owned by the desktop worker, not on the worker thread, so a slow start, a long copy or an open conflict dialog never delays thumbnails, rescans or input. The thread only talks to the App through `takeNotice`/`takeLanded` under its mutex and wakes the main loop through `wake_main`.
+- **One resolver.** `dnd.dropAction(target, ctrl)` decides every internal release (table above); Ctrl is read at release, not at press. A drop onto one of the dragged icons, or onto a plain file, is a reposition. Folder and Home targets share the same branch; Home's destination is the Home icon's resolved path.
+- **Virtual icons never travel.** The payload is built from `dragMember`, which excludes Home and Trash; a drag of only virtual icons always repositions, whatever the target.
+- **Duplicates land at the drop point.** The job's final `results` give the created paths; each is placed on the free cell nearest the drop (`app_transfer.placeNow`/`nearestFree`) when its icon appears, whichever of the rescan or the result arrives first. An icon older than 10 s (one the user already placed) is left alone; an unplaced result is forgotten after 10 s.
+- **Paste uses the same path.** Desktop's own Cut/Copy → Paste is a move/copy job into the desktop folder.
+- **Errors.** A refused submission or a job ending `failed`/`completed_with_errors` shows a desktop notice; nothing in Desktop mutates files on failure.
+- **Not changed yet.** Drops from other clients onto the desktop (`embedded.zig` → worker `.drop`) still use the worker's old copy/move commands; moving them onto the API belongs with the outbound work so both directions change together. There is no hover highlight for internal drags (there was none before); target feedback is part of hardening.
+
 ## Progress
 
 - [x] Identify missing internal copy/folder transfer and outbound drag path by source inspection.
 - [x] Define Home as a valid destination, not a transferable virtual icon.
-- [ ] Architecture audit and implementation design.
-- [ ] Internal desktop transfers.
+- [x] Architecture audit and implementation design (Files I/O API first, merged #174).
+- [x] Internal desktop transfers (implemented; manual validation pending).
 - [ ] Outbound Wayland source.
 - [ ] Hardening and regression tests.
 - [ ] Manual validation and PR.
+
+## Recorded results
+
+- 2026-12-04, sandbox (Zig 0.17.1, wlroots 0.20.2, running as root, no GPU): `zig build test` with the PDF test step disabled locally (Zig build-runner crash in this environment only): all suites pass except the known root-only `dirsize: an unreadable folder gives a partial result`. New tests: `dnd.dropAction` table, Files endpoint socket path, `SubmitJob` encoding. `zig build rediwm` compiles. No runtime validation here (no DRM device); the manual matrix is still open.

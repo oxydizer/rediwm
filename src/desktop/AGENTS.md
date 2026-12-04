@@ -6,6 +6,13 @@ Desktop keyboard focus and compositor drop targets are in the root
 * `App` (`app.zig`) and its worker (`watcher.zig`) never depend on the
   compositor; the worker is a thread that never calls the host. Tests set
   `REDIWM_DESKTOP_DIR`.
+* **Desktop never copies, moves or trashes files itself** for its own drags
+  and pastes: they are Files I/O jobs (`transfers.zig`, its own thread owned
+  by the worker; starts `rediwm-files --service` if needed; conflicts `ask`).
+  Internal releases go through `dnd.dropAction` (`app_transfer.dropDragged`),
+  Ctrl read at release; Home/Trash are never in a payload. Created duplicates
+  are placed at the drop point from the job's `results`. Inbound client drops
+  (`.drop` in the worker) still use the old commands until the outbound work.
 * One retained canvas published as 240-logical-px tiles (`embedded.zig`); only
   damaged tiles get new buffers. Rasterize the selection band once per paint;
   repair clips snap outward to device pixels. Labels/icons are rasterized at

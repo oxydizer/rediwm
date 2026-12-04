@@ -85,6 +85,9 @@ pub const Worker = struct {
     environ: std.process.Environ,
     child_env: std.process.Environ.Map,
     pending_child_env: ?std.process.Environ.Map = null,
+    /// Copies, moves, duplicates and trash, done by the Files I/O service on
+    /// a thread of their own (`transfers.zig`).
+    transfers: @import("transfers.zig").Transfers = undefined,
     dir: []const u8,
     layout: []const u8,
     theme_cfg: theme.Config,
@@ -127,6 +130,7 @@ pub const Worker = struct {
         self.wake_worker = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         self.wake_main = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         if (self.wake_worker < 0 or self.wake_main < 0) return error.EventFdFailed;
+        try self.transfers.init(self);
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
     }
@@ -138,6 +142,8 @@ pub const Worker = struct {
     }
     pub fn deinit(self: *Worker) void {
         self.stopAndJoin();
+        // Before the mutex and environment it borrows.
+        self.transfers.deinit();
         for (self.started[0..self.started_len]) |launch| {
             _ = platform.child.reap(launch.pid);
         }
@@ -237,6 +243,27 @@ pub const Worker = struct {
         self.started_len = 0;
         return out[0..n];
     }
+    /// A process another thread of the desktop started (`transfers.zig`
+    /// starting Files): handed to the main loop like a launch.
+    pub fn adoptStarted(self: *Worker, pid: i32, app_name: []const u8) !void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.started_len == self.started.len) return error.TooManyLaunches;
+        var started = Launched{ .token = 0, .pid = pid };
+        started.setApp(app_name);
+        self.started[self.started_len] = started;
+        self.started_len += 1;
+        signal(self.wake_main);
+    }
+
+    /// The environment children get, copied under the mutex (the worker
+    /// swaps it when the session's changes).
+    pub fn cloneChildEnv(self: *Worker) !std.process.Environ.Map {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        return self.child_env.clone(a);
+    }
+
     pub fn takeLaunched(self: *Worker) ?Launched {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -368,7 +395,7 @@ pub const Worker = struct {
         std.mem.sort(Item, list.items, {}, struct {
             fn less(_: void, l: Item, r: Item) bool {
                 if ((l.builtin != .none) != (r.builtin != .none)) return l.builtin != .none;
-                if (l.builtin != .none) return @intFromEnum(l.builtin) < @intFromEnum(r.builtin);
+                if (l.builtin != .none) return @backingInt(l.builtin) < @backingInt(r.builtin);
                 return std.ascii.lessThanIgnoreCase(l.name, r.name);
             }
         }.less);
