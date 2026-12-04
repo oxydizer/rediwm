@@ -41,9 +41,11 @@ The initial report of original-file disappearance was corrected: ordinary origin
 - Acceptance: exact negotiated action and intended filesystem outcome, one completed/retired job where required; cancellation preserves originals. A copy-only target must never trigger a move. External fixture is URI-only and does not consume file contents.
 
 ### 2. Conflict handling — critical
-- [ ] Skip, replace, rename and cancel with existing destination entries.
+- [x] Source-audit Files conflict UI and service actions; single-item Batch B1 plan committed.
+- [ ] B1.1 Skip, B1.3 Rename and B1.4 Cancel with existing destination entries.
+- [ ] B1.2 Replace — BLOCKED: service protocol supports `replace`, but Files conflict UI exposes only Skip, Rename and Cancel. Do not mark Replace qualified until a user-visible action exists or the product explicitly removes it from scope.
 - [ ] Mixed conflicts in grouped transfers, including partial outcomes.
-- Acceptance: verify each source and destination independently; preserve skipped/untransferred originals and existing destination content unless replacement is authorized; no false success.
+- Acceptance: verify each source and destination independently; preserve skipped/untransferred originals and existing destination content unless replacement is authorized; no false success. See [Batch B1 plan](desktop-dnd-integrity-batch-b1-plan.md).
 
 ### 3. Special Desktop destinations
 - [ ] Home and Desktop folder icons, default move and Ctrl-copy.
@@ -97,5 +99,6 @@ Existing runner: `tests/desktop_dnd_qualification.py`; oracle: `tests/desktop_dn
 - [Batch A2 move-only / ASK-only results](desktop-dnd-integrity-batch-a2-results.md)
 - [Batch A3 external producer first results](desktop-dnd-integrity-batch-a3-results.md)
 - [Batch A3 external Desktop receiver source audit](desktop-dnd-integrity-batch-a3-source-audit.md)
+- [Batch B1 single-item conflict qualification plan](desktop-dnd-integrity-batch-b1-plan.md)
 
 Update this roadmap after each qualified batch. Keep detailed results in separate evidence documents. Resume at the first unchecked work package unless a dependency blocks it; record the blocker rather than silently skipping it.
