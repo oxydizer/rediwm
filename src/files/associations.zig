@@ -343,6 +343,8 @@ pub const LaunchIntent = struct {
         if (observer != null and g_type_check_instance_is_a(self.app, g_desktop_app_info_get_type()) != 0) {
             const uris = try self.allocator.alloc(List, files.len);
             defer self.allocator.free(uris);
+            var uri_count: usize = 0;
+            defer for (uris[0..uri_count]) |uri| g_free(uri.data);
             for (files, 0..) |file, i| {
                 const uri = g_file_get_uri(file.data) orelse return error.LaunchFailed;
                 uris[i] = .{
@@ -350,8 +352,8 @@ pub const LaunchIntent = struct {
                     .next = if (i + 1 < uris.len) &uris[i + 1] else null,
                     .prev = if (i > 0) &uris[i - 1] else null,
                 };
+                uri_count += 1;
             }
-            defer for (uris) |uri| g_free(uri.data);
             if (g_desktop_app_info_launch_uris_as_manager(self.app, if (uris.len > 0) &uris[0] else null, null, 0, null, null, observer, observer_data, &err) == 0) {
                 why.take(err);
                 return error.LaunchFailed;
