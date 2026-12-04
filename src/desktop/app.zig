@@ -115,6 +115,9 @@ pub const App = struct {
     cut: bool = false,
     /// Drop points waiting for what a file operation created
     /// (`app_transfer.zig`).
+    /// Ctrl+press landed on a selected icon: unselect it if the button comes
+    /// up without a drag (`app_pointer.zig`).
+    ctrl_unselect: bool = false,
     placements: std.ArrayList(@import("app_transfer.zig").Placement) = .empty,
     pub fn invalidate(self: *App) void {
         self.dirty = true;

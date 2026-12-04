@@ -220,6 +220,7 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
                     self.pressed = null;
                     self.dragging = false;
                     self.down_ctrl = false;
+                    self.ctrl_unselect = false;
                     self.last_icon = null;
                     return;
                 }
@@ -232,7 +233,12 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
                 self.deselect();
                 self.icons.items[index].selected = true;
             }
+        } else if (self.ctrl_unselect) {
+            // Ctrl+click on a selected icon, no drag: now it leaves the
+            // selection.
+            if (self.pressed) |index| self.icons.items[index].selected = false;
         }
+        self.ctrl_unselect = false;
         self.pressed = null;
         self.dragging = false;
         self.down_ctrl = false;
@@ -293,7 +299,10 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     if (hit_icon) |i| {
         const was_selected = self.icons.items[i].selected;
         if (!self.ctrl and !was_selected) self.deselect();
-        self.icons.items[i].selected = if (self.ctrl) !was_selected else true;
+        // Ctrl on a selected icon unselects it at release, and only if it
+        // was a click: Ctrl+drag carries the whole selection.
+        self.ctrl_unselect = self.ctrl and was_selected;
+        self.icons.items[i].selected = true;
         if (!self.ctrl and self.last_icon == i and self.down_at - self.last_click <= 400) {
             self.deselect();
             self.icons.items[i].selected = true;

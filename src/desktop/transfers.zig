@@ -22,18 +22,22 @@ pub const Request = struct {
     /// Owned by the request once submitted.
     sources: []const []const u8,
     destination: ?[]const u8 = null,
-    /// Where what lands should appear on the grid (a drop point); null for
-    /// wherever the desktop puts new icons.
-    place: ?grid.Cell = null,
+    /// Where what each source lands as should appear on the grid, one cell
+    /// per source (owned); null for wherever the desktop puts new icons.
+    places: ?[]const grid.Cell = null,
 
     fn deinit(self: Request) void {
         for (self.sources) |source| a.free(source);
         a.free(self.sources);
         if (self.destination) |destination| a.free(destination);
+        if (self.places) |places| a.free(places);
     }
 };
 
-/// Something a request with `place` landed as.
+/// A source of a job and the cell its result should appear at.
+const Target = struct { source: []u8, place: grid.Cell };
+
+/// Something a request with `places` landed as.
 pub const Landed = struct { path: []u8, place: grid.Cell };
 
 /// How long a started Files gets to serve before its requests fail.
@@ -46,14 +50,43 @@ const Job = struct {
     request_id: u64,
     /// 0 until the answer to `SubmitJob` arrives.
     job_id: u64 = 0,
-    place: ?grid.Cell,
+    /// Owned; empty when the request had no `places`.
+    targets: []Target = &.{},
     label_buf: [64]u8 = undefined,
     label_len: usize = 0,
 
     fn label(self: *const Job) []const u8 {
         return self.label_buf[0..self.label_len];
     }
+
+    fn deinit(self: Job) void {
+        for (self.targets) |target| a.free(target.source);
+        if (self.targets.len > 0) a.free(self.targets);
+    }
+
+    /// The cell for the result of `source`; results are in source order, so
+    /// `index` answers when the path was normalised.
+    fn placeFor(self: *const Job, source: ?[]const u8, index: usize) ?grid.Cell {
+        if (source) |path| for (self.targets) |target| {
+            if (std.mem.eql(u8, target.source, path)) return target.place;
+        };
+        return if (index < self.targets.len) self.targets[index].place else null;
+    }
 };
+
+fn makeTargets(r: Request) []Target {
+    const places = r.places orelse return &.{};
+    if (places.len != r.sources.len) return &.{};
+    const out = a.alloc(Target, places.len) catch return &.{};
+    for (out, r.sources, places, 0..) |*target, source, place, i| {
+        target.* = .{ .source = a.dupe(u8, source) catch {
+            for (out[0..i]) |done| a.free(done.source);
+            a.free(out);
+            return &.{};
+        }, .place = place };
+    }
+    return out;
+}
 
 pub const Transfers = struct {
     worker: *Worker,
@@ -93,6 +126,7 @@ pub const Transfers = struct {
         for (self.landed.items) |landed| a.free(landed.path);
         self.landed.deinit(a);
         self.input.deinit(a);
+        for (self.jobs.items) |job| job.deinit();
         self.jobs.deinit(a);
         if (self.wake >= 0) _ = c.close(self.wake);
         _ = c.pthread_mutex_destroy(&self.mutex);
@@ -228,11 +262,14 @@ pub const Transfers = struct {
                 continue;
             };
             defer a.free(line);
-            var job: Job = .{ .request_id = id, .place = r.place };
+            var job: Job = .{ .request_id = id, .targets = makeTargets(r) };
             const name = std.fs.path.basename(r.sources[0]);
             job.label_len = @min(name.len, job.label_buf.len);
             @memcpy(job.label_buf[0..job.label_len], name[0..job.label_len]);
-            self.jobs.append(a, job) catch continue;
+            self.jobs.append(a, job) catch {
+                job.deinit();
+                continue;
+            };
             self.write(line);
             if (self.fd < 0) return;
         }
@@ -289,7 +326,7 @@ pub const Transfers = struct {
                 return;
             };
             self.notice("Could not change {s}: {s}", .{ self.jobs.items[index].label(), errorMessage(object) });
-            _ = self.jobs.orderedRemove(index);
+            self.jobs.orderedRemove(index).deinit();
             return;
         };
         const jobs = object.get("jobs") orelse return;
@@ -306,26 +343,27 @@ pub const Transfers = struct {
             std.mem.eql(u8, state, "failed") or std.mem.eql(u8, state, "cancelled");
         if (!ended) return;
         const entry = self.jobs.orderedRemove(index);
+        defer entry.deinit();
         if (std.mem.eql(u8, state, "failed") or std.mem.eql(u8, state, "completed_with_errors"))
             self.notice("Some items of {s} could not be changed", .{entry.label()});
-        const place = entry.place orelse return;
+        if (entry.targets.len == 0) return;
         const results = job.get("results") orelse return;
         if (results != .array) return;
-        var offset: i32 = 0;
-        for (results.array.items) |result| {
+        for (results.array.items, 0..) |result, i| {
             if (result != .object) continue;
             const path = result.object.get("path") orelse continue;
             if (path != .string) continue;
+            const source: ?[]const u8 = if (result.object.get("source")) |v| if (v == .string) v.string else null else null;
+            // Each copy at its own cell; the desktop moves it to the nearest
+            // free one if that is taken.
+            const place = entry.placeFor(source, i) orelse continue;
             const owned = a.dupe(u8, path.string) catch continue;
             _ = c.pthread_mutex_lock(&self.mutex);
             defer _ = c.pthread_mutex_unlock(&self.mutex);
-            // Several items fan out from the drop point; the desktop finds
-            // the nearest free cell for each.
-            self.landed.append(a, .{ .path = owned, .place = .{ .col = place.col, .row = place.row + offset } }) catch {
+            self.landed.append(a, .{ .path = owned, .place = place }) catch {
                 a.free(owned);
                 continue;
             };
-            offset += 1;
         }
         signal(self.worker.wake_main);
     }
@@ -340,6 +378,7 @@ pub const Transfers = struct {
     /// The connection dropped: jobs already accepted carry on in Files.
     fn lost(self: *Transfers) void {
         self.closeConnection();
+        for (self.jobs.items) |job| job.deinit();
         self.jobs.clearRetainingCapacity();
     }
 
@@ -458,4 +497,15 @@ test "desktop transfers: a submit asks about conflicts for transfers only" {
     try std.testing.expectEqualStrings(
         \\{"version":1,"id":"r8","command":"SubmitJob","params":{"operation":"trash","sources":["/home/u/Desktop/a b.txt"]}}
     ++ "\n", trash);
+}
+
+test "desktop transfers: each result lands at its own source's cell" {
+    var places = [_]grid.Cell{ .{ .col = 3, .row = 1 }, .{ .col = 3, .row = 2 } };
+    var sources = [_][]const u8{ "/d/A", "/d/B" };
+    const job: Job = .{ .request_id = 1, .targets = makeTargets(.{ .operation = .duplicate, .sources = &sources, .places = &places }) };
+    defer job.deinit();
+    try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 2 }, job.placeFor("/d/B", 0).?);
+    try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 1 }, job.placeFor(null, 0).?);
+    try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 2 }, job.placeFor("/elsewhere/B", 1).?);
+    try std.testing.expect(job.placeFor(null, 2) == null);
 }

@@ -37,14 +37,22 @@ pub fn dropDragged(self: *App, index: usize) void {
         .duplicate => .duplicate,
     };
     const sources = draggedPaths(self) orelse return;
+    // Copies beside the originals keep the group's arrangement, anchored
+    // where the grabbed icon was dropped.
+    const places: ?[]const grid.Cell = if (action == .duplicate and sources.len > 0) dropPlaces(self, index, sources.len) orelse {
+        freePaths(sources);
+        return;
+    } else null;
     // Built-ins alone (Home dragged onto Trash): never a file operation.
     if (sources.len == 0) {
         a.free(sources);
+        if (places) |p| a.free(p);
         return reposition(self, index);
     }
     const destination: ?[]const u8 = switch (action) {
         .move_into, .copy_into => a.dupe(u8, self.icons.items[target_index.?].item.path) catch {
             freePaths(sources);
+            if (places) |p| a.free(p);
             return;
         },
         else => null,
@@ -53,9 +61,27 @@ pub fn dropDragged(self: *App, index: usize) void {
         .operation = operation,
         .sources = sources,
         .destination = destination,
-        // Copies beside the originals appear where they were dropped.
-        .place = if (action == .duplicate) self.geometry.snap(self.x, self.y) else null,
+        .places = places,
     });
+}
+
+/// One cell per dragged icon, in `draggedPaths` order: the drop cell plus
+/// each icon's offset from the grabbed one.
+fn dropPlaces(self: *App, grabbed: usize, count: usize) ?[]const grid.Cell {
+    const out = a.alloc(grid.Cell, count) catch return null;
+    const drop = self.geometry.snap(self.x, self.y);
+    const origin = self.icons.items[grabbed].cell;
+    var n: usize = 0;
+    for (self.icons.items, 0..) |ic, i| if (self.dragMember(i)) {
+        if (n == count) break;
+        out[n] = .{ .col = drop.col + ic.cell.col - origin.col, .row = drop.row + ic.cell.row - origin.row };
+        n += 1;
+    };
+    if (n != count) {
+        a.free(out);
+        return null;
+    }
+    return out;
 }
 
 /// The grid swap internal drags have always done.
@@ -182,4 +208,21 @@ fn nearestFree(self: *App, place: grid.Cell, skip: usize) ?grid.Cell {
 pub fn deinitPlacements(self: *App) void {
     for (self.placements.items) |placement| a.free(placement.path);
     self.placements.deinit(a);
+}
+
+test "Ctrl+drag copies keep the group's arrangement at the drop point" {
+    const Icon = @import("app.zig").Icon;
+    var icons = [_]Icon{
+        .{ .item = .{ .path = "a", .name = "A", .icon = null }, .cell = .{ .col = 0, .row = 0 }, .born = 0, .selected = true },
+        .{ .item = .{ .path = "b", .name = "B", .icon = null }, .cell = .{ .col = 0, .row = 1 }, .born = 0, .selected = true },
+        .{ .item = .{ .path = "c", .name = "C", .icon = null }, .cell = .{ .col = 1, .row = 1 }, .born = 0, .selected = true },
+    };
+    var app = App{ .worker = undefined, .icons = .fromOwnedSlice(&icons), .pressed = 1, .dragging = true };
+    const drop: grid.Cell = .{ .col = 4, .row = 2 };
+    const r = app.geometry.rect(drop);
+    app.x = @floatFromInt(r.x + 20);
+    app.y = @floatFromInt(r.y + 20);
+    const places = dropPlaces(&app, 1, 3).?;
+    defer a.free(places);
+    try std.testing.expectEqualSlices(grid.Cell, &.{ .{ .col = 4, .row = 1 }, drop, .{ .col = 5, .row = 2 } }, places);
 }
