@@ -38,6 +38,7 @@ pub const Reaper = struct {
     // Under `mutex`.
     queue: std.ArrayList(Item) = .empty,
     stopping: bool = false,
+    reserved: usize = 0,
     finished: usize = 0,
     thread: ?std.Thread = null,
 
@@ -50,12 +51,49 @@ pub const Reaper = struct {
         self.thread = try std.Thread.spawn(.{}, run, .{self});
     }
 
+    /// Reserve a retirement slot before starting a helper. A successful
+    /// reservation must be consumed by handReserved or releaseReservation.
+    /// Shutdown waits for outstanding reservations, so owners must release
+    /// or hand them over before joining the reaper.
+    pub fn reserve(self: *Reaper) !void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.stopping) return error.ReaperStopping;
+        try self.queue.ensureUnusedCapacity(a, self.reserved + 1);
+        self.reserved += 1;
+    }
+
+    /// Release a slot when helper initialization fails.
+    pub fn releaseReservation(self: *Reaper) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        std.debug.assert(self.reserved > 0);
+        self.reserved -= 1;
+        _ = c.pthread_cond_signal(&self.cond);
+    }
+
+    /// Consume a previously reserved slot without allocating or joining.
+    /// Accepted even during shutdown: the reaper waits for reservations.
+    pub fn handReserved(self: *Reaper, item: Item) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        std.debug.assert(self.reserved > 0);
+        self.reserved -= 1;
+        self.queue.appendAssumeCapacity(item);
+        _ = c.pthread_cond_signal(&self.cond);
+    }
+
     /// Takes `item` and returns at once; the reaper thread finishes it. The
     /// lock is never held across a finish, so this never waits on a join.
     /// Out of memory, the item is finished here instead, as before the reaper.
     pub fn hand(self: *Reaper, item: Item) void {
         _ = c.pthread_mutex_lock(&self.mutex);
-        const queued = if (self.stopping) false else if (self.queue.append(a, item)) |_| true else |_| false;
+        const queued = queued: {
+            if (self.stopping) break :queued false;
+            self.queue.ensureUnusedCapacity(a, self.reserved + 1) catch break :queued false;
+            self.queue.appendAssumeCapacity(item);
+            break :queued true;
+        };
         if (queued) _ = c.pthread_cond_signal(&self.cond);
         _ = c.pthread_mutex_unlock(&self.mutex);
         if (!queued) item.finish(item.context);
@@ -93,7 +131,7 @@ pub const Reaper = struct {
                 self.finished += 1;
                 continue;
             }
-            if (self.stopping) break;
+            if (self.stopping and self.reserved == 0) break;
             _ = c.pthread_cond_wait(&self.cond, &self.mutex);
         }
         _ = c.pthread_mutex_unlock(&self.mutex);
@@ -107,4 +145,42 @@ pub fn retire(reaper: ?*Reaper, helper: anytype, comptime finish: fn (@TypeOf(he
     helper.requestStop();
     const r = reaper orelse return finish(helper);
     r.hand(Item.of(helper, finish));
+}
+
+test "reserved retirement survives ordinary handoffs and releases" {
+    var reaper: Reaper = undefined;
+    try reaper.start();
+    var count: usize = 0;
+    const finish = struct {
+        fn call(value: *usize) void {
+            value.* += 1;
+        }
+    }.call;
+    try reaper.reserve();
+    try reaper.reserve();
+    reaper.releaseReservation();
+    reaper.hand(Item.of(&count, finish));
+    reaper.handReserved(Item.of(&count, finish));
+    reaper.deinit();
+    try std.testing.expectEqual(@as(usize, 2), count);
+}
+
+test "reserved retirement remains accepted after stop begins" {
+    var reaper: Reaper = undefined;
+    try reaper.start();
+    var count: usize = 0;
+    try reaper.reserve();
+    _ = c.pthread_mutex_lock(&reaper.mutex);
+    reaper.stopping = true;
+    _ = c.pthread_cond_signal(&reaper.cond);
+    _ = c.pthread_mutex_unlock(&reaper.mutex);
+    const rejected = reaper.reserve();
+    reaper.handReserved(Item.of(&count, struct {
+        fn call(value: *usize) void {
+            value.* += 1;
+        }
+    }.call));
+    reaper.deinit();
+    try std.testing.expectError(error.ReaperStopping, rejected);
+    try std.testing.expectEqual(@as(usize, 1), count);
 }
