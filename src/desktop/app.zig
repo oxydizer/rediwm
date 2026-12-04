@@ -205,6 +205,9 @@ pub const App = struct {
                 if (result.apps) |apps| {
                     self.closePicker();
                     self.applications = @import("../files/open_with.zig").State.fromApplications(apps);
+                    // Reserve enough height for several app choices even when
+                    // only one MIME recommendation exists at first.
+                    self.applications.?.min_visible_rows = 6;
                     result.apps = null;
                     self.open_with_error_len = 0;
                 } else {
