@@ -27,7 +27,7 @@ pub fn keyboardLeft(self: *App, refocusing: bool) void {
 /// menu, list and icon navigation otherwise. The delete dialog, Return,
 /// Escape and Ctrl shortcuts fire once.
 pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
-    if (self.edit == .trash or self.edit == .trash_properties or self.edit == .folder or self.ctrl) return false;
+    if (self.edit == .trash or self.edit == .trash_properties or self.edit == .properties or self.edit == .folder or self.ctrl) return false;
     const vertical = sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Down;
     if (self.menu) return vertical;
     const typing = switch (sym) {
@@ -43,10 +43,9 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
     defer self.syncCursor();
     self.invalidate();
     if (self.edit == .properties) {
-        if (sym == c.XKB_KEY_Escape) {
-            self.properties_dialog.close();
-            self.edit = .none;
-        }
+        if (self.properties_dialog.state) |*card| {
+            self.propertiesAction(card.key(sym, self.shift, self.geometry.w, self.geometry.h - self.geometry.bottom));
+        } else if (sym == c.XKB_KEY_Escape) self.propertiesAction(.close);
         return;
     }
     if (self.edit == .trash) {
