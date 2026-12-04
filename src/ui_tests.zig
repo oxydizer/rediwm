@@ -21,6 +21,8 @@ test {
     _ = @import("desktop/grid.zig");
     _ = @import("desktop/transfers.zig");
     _ = @import("desktop/app_transfer.zig");
+    _ = @import("desktop/properties_executor.zig");
+    _ = @import("files/reaper.zig");
     _ = @import("config").keymap;
     _ = @import("input/repeat_keys.zig");
     _ = @import("input/wheel_debounce.zig");
