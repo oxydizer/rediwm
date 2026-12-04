@@ -61,6 +61,18 @@ pub const OpenWithResult = struct {
     }
 };
 
+pub const OpenWithLaunchResult = struct {
+    token: u64,
+    succeeded: bool = false,
+    default_failed: bool = false,
+    error_buf: [96]u8 = undefined,
+    error_len: usize = 0,
+
+    pub fn errorText(self: *const OpenWithLaunchResult) []const u8 {
+        return self.error_buf[0..self.error_len];
+    }
+};
+
 pub const Command = struct {
     kind: enum { launch, launch_intent, open_with_discover, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
     path: []const u8,
@@ -148,6 +160,7 @@ pub const Worker = struct {
     icon_size: std.atomic.Value(i32) = .init(56),
     launched: ?Launched = null,
     open_with_result: ?OpenWithResult = null,
+    open_with_launch_result: ?OpenWithLaunchResult = null,
     /// Worker-owned until published with the matching directory snapshot.
     created_folder: ?CreatedFolder = null,
     /// Every spawned launch, for the host to give its own systemd scope.
@@ -322,6 +335,14 @@ pub const Worker = struct {
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         const result = self.open_with_result;
         self.open_with_result = null;
+        return result;
+    }
+
+    pub fn takeOpenWithLaunchResult(self: *Worker) ?OpenWithLaunchResult {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.open_with_launch_result;
+        self.open_with_launch_result = null;
         return result;
     }
 
@@ -673,15 +694,28 @@ pub const Worker = struct {
                 const intent = cmd.launch_intent orelse return error.MissingLaunchIntent;
                 var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = intent.appId() };
                 var why: associations.Why = .{};
-                try intent.executeObserved(AssociationLaunch.observed, &launch, &why);
-                if (cmd.token != 0) {
-                    var result = Launched{ .token = cmd.token, .pid = launch.pid };
-                    result.setApp(launch.name);
+                var result = OpenWithLaunchResult{ .token = cmd.token };
+                intent.executeObserved(AssociationLaunch.observed, &launch, &why) catch |err| {
+                    result.default_failed = err == error.DefaultFailed;
+                    const message = if (why.text().len > 0) why.text() else @errorName(err);
+                    result.error_len = @min(message.len, result.error_buf.len);
+                    @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
                     _ = c.pthread_mutex_lock(&self.mutex);
-                    self.launched = result;
+                    self.open_with_launch_result = result;
                     _ = c.pthread_mutex_unlock(&self.mutex);
                     signal(self.wake_main);
+                    return;
+                };
+                result.succeeded = true;
+                _ = c.pthread_mutex_lock(&self.mutex);
+                if (cmd.token != 0) {
+                    var launched = Launched{ .token = cmd.token, .pid = launch.pid };
+                    launched.setApp(launch.name);
+                    self.launched = launched;
                 }
+                self.open_with_launch_result = result;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                signal(self.wake_main);
             },
             .send => {
                 defer _ = c.close(cmd.fd);
