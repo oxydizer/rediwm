@@ -208,7 +208,10 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
 
     // Ctrl shortcuts
     if (self.ctrl) {
-        if (self.shift and (sym == c.XKB_KEY_n or sym == c.XKB_KEY_N)) {
+        if (self.shift and !self.alt and self.focus == .file_view and (sym == c.XKB_KEY_i or sym == c.XKB_KEY_I)) {
+            self.applyBulkSelection(.invert);
+            return;
+        } else if (self.shift and (sym == c.XKB_KEY_n or sym == c.XKB_KEY_N)) {
             self.openNewFolderDialog();
             return;
         } else if (sym == c.XKB_KEY_n or sym == c.XKB_KEY_N) {
@@ -235,8 +238,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
             self.toggleHidden();
             return;
         } else if (sym == c.XKB_KEY_a or sym == c.XKB_KEY_A) {
-            for (self.items.items) |*item| item.selected = true;
-            self.invalidate();
+            self.applyBulkSelection(.all);
             return;
         }
     }
@@ -305,6 +307,34 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
         const new_idx = if (cur > page_u) cur - page_u else 0;
         self.selectIndex(new_idx);
     }
+}
+
+pub fn canBulkSelect(self: *App) bool {
+    if (self.chooser) |chooser| if (!chooser.multiple) return false;
+    if (self.recursive_search_active or @import("app_torrent_browse.zig").active(self)) return true;
+    // A refresh keeps the old rows on screen, including rows from before a
+    // change to Show Hidden. Wait for the current projection before selecting.
+    if (self.snapshot) |snapshot| {
+        if (snapshot.request_id < self.active_request_id) return false;
+    }
+    if (self.changedOnly() and self.git_result.?.request_id < self.active_request_id) return false;
+    return true;
+}
+
+pub fn applyBulkSelection(self: *App, operation: enum { all, invert }) void {
+    if (!self.canBulkSelect()) return;
+    const torrent = @import("app_torrent_browse.zig").active(self);
+    const git = self.repository() != null and self.git_result.?.request_id >= self.active_request_id;
+    var changed = false;
+    for (self.items.items) |*item| {
+        // Torrent members and Git deletions are actionable in their own views.
+        if (item.transfer_stub or (item.missing and !torrent and !(git and !item.transfer_ghost))) continue;
+        const selected = operation == .all or !item.selected;
+        changed = changed or item.selected != selected;
+        item.selected = selected;
+    }
+    // Focus and the range anchor are row positions independent of selection.
+    if (changed) self.invalidate();
 }
 
 pub fn selectIndex(self: *App, index: usize) void {
