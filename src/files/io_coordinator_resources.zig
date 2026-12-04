@@ -285,7 +285,9 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
 
     var window = try service.registerWindow();
     var window_open = true;
-    defer if (window_open) window.close();
+    defer {
+        if (window_open) window.close();
+    }
     var submitter = try service.registerWindow();
     defer submitter.close();
 
