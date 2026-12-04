@@ -160,6 +160,14 @@ pub fn build(b: *std.Build) void {
     const media_tests = b.addTest(.{ .root_module = media_tests_module });
     const run_media_tests = b.addRunArtifact(media_tests);
     b.step("test-media", "Run media selection, registry and MPRIS protocol tests").dependOn(&run_media_tests.step);
+    const media_bus_module = b.createModule(.{ .root_source_file = b.path("src/media_bus_test.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    media_bus_module.addImport("dbus", dbus_mod);
+    media_bus_module.addImport("wayland", wayland);
+    const media_bus_test = b.addExecutable(.{ .name = "media-bus-test", .root_module = media_bus_module });
+    const run_media_bus = b.addSystemCommand(&.{ "dbus-run-session", "--" });
+    run_media_bus.addArtifactArg(media_bus_test);
+    b.step("test-media-bus", "Qualify media discovery on a private D-Bus session").dependOn(&run_media_bus.step);
+
     const media_mod = b.createModule(.{ .root_source_file = b.path("src/media_module.zig"), .target = target, .optimize = optimize, .link_libc = true });
     media_mod.addImport("dbus", dbus_mod);
     media_mod.addImport("wayland", wayland);
