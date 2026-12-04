@@ -39,25 +39,46 @@ def point(prompt):
     return tuple(map(int, values))
 
 
-def check_drop_action(log_path, *, outbound, move):
-    """Require the action reported to Files at its Wayland drop event."""
-    action_object, drop_event = (
-        ("wl_data_offer", "wl_data_device") if outbound
-        else ("wl_data_source", "wl_data_source")
-    )
-    drop_method = "drop" if outbound else "dnd_drop_performed"
-    action_pattern = re.compile(rf"\b{action_object}[#@]\d+\.action\((\d+)\)")
-    drop_pattern = re.compile(rf"\b{drop_event}[#@]\d+\.{drop_method}\(\)")
-    action = None
+def parse_drop_actions(lines, *, outbound):
+    """Associate every drop with its own wl_data_offer or wl_data_source."""
+    object_kind = "wl_data_offer" if outbound else "wl_data_source"
+    action_pattern = re.compile(
+        rf"\b({object_kind}[#@]\d+)\.action\((\d+)\)")
+    drop_pattern = re.compile(
+        rf"\b({object_kind}[#@]\d+)\.dnd_drop_performed\(\)")
+    # The receiver's wl_data_device.drop has no object ID for the offer.
+    # Associate it with the offer from the latest wl_data_device.enter.
+    enter_pattern = re.compile(
+        r"\bwl_data_device[#@]\d+\.enter\([^\n]*?\b(wl_data_offer[#@]\d+)\)")
+    leave_pattern = re.compile(r"\bwl_data_device[#@]\d+\.leave\(\)")
+    receiver_drop_pattern = re.compile(r"\bwl_data_device[#@]\d+\.drop\(\)")
+    actions = {}
+    active_offer = None
     drops = []
-    for line in log_path.read_text(errors="replace").splitlines():
+    for line in lines:
         if match := action_pattern.search(line):
-            action = int(match[1])
-        if drop_pattern.search(line):
-            drops.append(action)
+            actions[match[1]] = int(match[2])
+        if outbound:
+            if match := enter_pattern.search(line):
+                active_offer = match[1]
+            elif leave_pattern.search(line):
+                active_offer = None
+            if receiver_drop_pattern.search(line):
+                drops.append(actions.get(active_offer))
+                active_offer = None
+        elif match := drop_pattern.search(line):
+            drops.append(actions.get(match[1]))
+    return drops
+
+
+def check_drop_action(log_path, *, outbound, move):
+    """Require one Wayland drop with a matching negotiated action."""
+    drops = parse_drop_actions(
+        log_path.read_text(errors="replace").splitlines(), outbound=outbound)
     expected = 2 if move else 1
     if drops != [expected]:
-        raise AssertionError(f"Expected one Wayland drop with action {expected}, observed {drops}")
+        raise AssertionError(
+            f"Expected one Wayland drop with action {expected}, observed {drops}")
 
 
 def checkout_revision(directory):
@@ -281,7 +302,11 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                                                  + evidence.describe_timeout()) from err
                         raise TimeoutError(evidence.describe_timeout()) from err
                     finally:
-                        ipc.screenshot(path=str(root / "after.png"))
+                        try:
+                            ipc.screenshot(path=str(root / "after.png"))
+                        except Exception as capture_error:
+                            run_data.setdefault("evidence_errors", []).append(
+                                f"after screenshot: {capture_error}")
                         for _, src, dst in fixtures:
                             print(src.name, "Source:", manifest(src), "Destination:", manifest(dst))
                     run_data["stage"] = "integrity"
@@ -303,12 +328,29 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
             print("Compositor log tail:\n" + "\n".join(log_path.read_text(errors="replace").splitlines()[-35:]), flush=True)
         raise
     finally:
-        if files is not None:
-            stop_process(files)
-        if compositor is not None:
-            stop_process(compositor)
-        save_json(root / "run.json", run_data)
-        save_json(root / "after.json", snapshot())
+        # Save the observed outcome before process cleanup can fail.
+        try:
+            save_json(root / "after.json", snapshot())
+        except Exception as evidence_error:
+            run_data.setdefault("evidence_errors", []).append(
+                f"after manifest: {evidence_error}")
+        try:
+            save_json(root / "run.json", run_data)
+        except Exception as evidence_error:
+            print(f"Unable to save run metadata: {evidence_error}", flush=True)
+        for name, process in (("Files", files), ("compositor", compositor)):
+            if process is not None:
+                try:
+                    stop_process(process)
+                except Exception as cleanup_error:
+                    run_data.setdefault("evidence_errors", []).append(
+                        f"{name} cleanup: {cleanup_error}")
+        # Reflect cleanup errors even if the transfer itself was successful.
+        if run_data.get("evidence_errors"):
+            run_data["exit_status"] = 1
+            save_json(root / "run.json", run_data)
+            if run_data["stage"] == "completed":
+                raise RuntimeError("qualification evidence or process cleanup failed")
         print(f"Retained evidence: {root}", flush=True)
 
 
