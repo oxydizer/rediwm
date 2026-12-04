@@ -224,12 +224,14 @@ Rules the ledger enforces:
 
 * **Staging consumed by another job.** Before a transfer is accepted, the
   coordinator identifies any window-owned archive-staging roots containing its
-  source paths and records one hold per `(staging resource, consuming job)`.
+  source paths, regardless of which window owns the staging, and records one
+  hold per `(staging resource, consuming job)`.
   Holds are idempotent and count as retirement obligations on the consuming job;
   they are separate from the staging resource's originating job. A disposal
   request immediately prevents new holds, but remains pending while any consumer
   holds the resource. The final hold release makes the pending disposal eligible
-  for worker cleanup. A closing window does not repeatedly sweep a pending
+  for the retryable staging worker lane; failed cleanup returns to coordinator
+  ownership and is retried. A closing window does not repeatedly sweep a pending
   resource; the coordinator completes its deferred disposal after the consumers
   finish. This protects same-process transfers from deleting their source staging
   while a worker is still reading it.
