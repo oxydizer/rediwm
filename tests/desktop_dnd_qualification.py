@@ -20,6 +20,7 @@ from ipc_client import IPCClient, ROOT, spawn_compositor, stop_process
 
 CTRL = 29
 LEFT = 272
+ESC = 1
 
 
 def wait_until(predicate, description, timeout=15):
@@ -107,8 +108,18 @@ def save_json(path, data):
     path.write_text(json.dumps(data, indent=2) + "\n")
 
 
-def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None):
+def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None,
+        gesture="normal", outside=None):
     grouped = fixture.startswith("multi")
+    negative = gesture in ("escape", "leave-release")
+    if gesture != "normal" and not case.startswith("desktop-"):
+        raise ValueError("extended gestures currently qualify Desktop to Files only")
+    if gesture == "ctrl-press" and not case.endswith("-copy"):
+        raise ValueError("ctrl-press requires desktop-copy")
+    if gesture == "ctrl-release" and not case.endswith("-move"):
+        raise ValueError("ctrl-release requires desktop-move")
+    if (gesture in ("leave-release", "reenter")) != (outside is not None):
+        raise ValueError("provide --outside only for leave-release or reenter")
     calibrated = any(value is not None for value in (start, end, second))
     if calibrated and (start is None or end is None or grouped != (second is not None)):
         raise ValueError("provide --start and --end together, with --second for grouped fixtures only")
@@ -120,6 +131,7 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
     print(f"Evidence directory: {root}", flush=True)
     bin_dir = Path(bin_dir or ROOT / "zig-out/bin").resolve()
     run_data = {"argv": sys.orig_argv, "case": case, "fixture": fixture,
+                "gesture": gesture, "outside": outside,
                 "runner_checkout": checkout_revision(ROOT),
                 "runner_checkout_dirty": checkout_dirty(ROOT),
                 "binary_checkout": checkout_revision(bin_dir) if bin_dir.is_dir() else None,
@@ -183,7 +195,8 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
         return {"source": manifest(source_dir), "destination": manifest(dest_dir),
                 "referent": manifest(root / "referent")}
 
-    save_json(root / "before.json", snapshot())
+    original_snapshot = snapshot()
+    save_json(root / "before.json", original_snapshot)
     move = case.endswith("-move")
     compositor = files = None
     try:
@@ -241,6 +254,8 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                 if (desktop_hit.get("target_type") != "desktop" or
                         files_hit.get("target_type") != "window" or files_hit.get("window_id") != wid):
                     raise RuntimeError("calibration does not hit Desktop and Files as required")
+                if outside is not None and ipc.hit_test(*outside).get("target_type") != "desktop":
+                    raise RuntimeError("outside point must hit Desktop, not Files")
                 if not calibrated and input("Confirm screenshot and coordinates (yes): ") != "yes":
                     raise RuntimeError("calibration declined")
                 with (root / "jobs.jsonl").open("w") as events, JobObserver(dirs["runtime"], events) as observer:
@@ -267,7 +282,7 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                         time.sleep(1.0)
                     ipc.move_cursor(*start)
                     try:
-                        if not move:
+                        if (not move and gesture != "ctrl-press") or gesture == "ctrl-release":
                             ipc.key(CTRL, True)
                         ipc.pointer_button(LEFT, True)
                         # Desktop App.tick requires a 150 ms hold AND >4 px motion.
@@ -287,14 +302,43 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                             time.sleep(.25)
                             ipc.wait_for_frame()
                             ipc.screenshot(path=str(root / "drag-target.png"))
+                        if gesture in ("ctrl-press", "ctrl-release"):
+                            ipc.key(CTRL, gesture == "ctrl-press")
+                            # No pointer motion after the modifier transition.
+                            ipc.wait_for_frame()
+                            time.sleep(.25)
+                        elif gesture == "escape":
+                            ipc.key(ESC, True)
+                            ipc.key(ESC, False)
+                            ipc.wait_for_frame()
+                        elif outside is not None:
+                            ipc.move_cursor(*outside)
+                            ipc.wait_for_frame()
+                            time.sleep(.25)
+                            if gesture == "reenter":
+                                ipc.move_cursor(*end)
+                                ipc.wait_for_frame()
+                                time.sleep(.25)
                         ipc.pointer_button(LEFT, False)
                     finally:
                         ipc.pointer_button(LEFT, False)
-                        if not move:
-                            ipc.key(CTRL, False)
+                        ipc.key(CTRL, False)
                     run_data["stage"] = "observation"
                     try:
-                        run_data["job_id"] = observer.observe(evidence, timeout=15)
+                        if negative:
+                            deadline = time.monotonic() + 5
+                            while True:
+                                try:
+                                    event = observer.read(deadline)
+                                except TimeoutError:
+                                    break
+                                if event.get("event") == "snapshot":
+                                    raise RuntimeError("observer resync; outcome inconclusive")
+                                if event.get("event") == "jobs" and any(
+                                        job["id"] not in baseline for job in event["jobs"]):
+                                    raise AssertionError("unexpected job after cancelled or withdrawn drop")
+                        else:
+                            run_data["job_id"] = observer.observe(evidence, timeout=15)
                     except TimeoutError as err:
                         actual = manifest(target)
                         if actual is not None and actual[0] == "symlink" and before[0] != "symlink":
@@ -310,13 +354,28 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                         for _, src, dst in fixtures:
                             print(src.name, "Source:", manifest(src), "Destination:", manifest(dst))
                     run_data["stage"] = "integrity"
-                    for original, src, dst in fixtures:
-                        verify_transfer(original, src, dst, move=move)
-                    if set(p.name for p in dest_dir.iterdir()) != {p.name for p in sources}:
-                        raise AssertionError("unexpected destination entries")
-                    if manifest(root / "referent") != referent_before:
-                        raise AssertionError("symlink referent changed")
-                    check_drop_action(root / "files.log", outbound=outbound, move=move)
+                    if negative:
+                        if snapshot() != original_snapshot:
+                            raise AssertionError("cancelled or withdrawn drop changed filesystem")
+                        trace = (root / "files.log").read_text(errors="replace")
+                        if not re.search(r"wl_data_device[#@]\d+\.enter\(", trace):
+                            raise AssertionError("no Files drag enter; gesture inconclusive")
+                        if not re.search(r"wl_data_device[#@]\d+\.leave\(", trace):
+                            raise AssertionError("no Files drag leave; gesture inconclusive")
+                        if parse_drop_actions(trace.splitlines(), outbound=True):
+                            raise AssertionError("unexpected Files drop")
+                    else:
+                        for original, src, dst in fixtures:
+                            verify_transfer(original, src, dst, move=move)
+                        if set(p.name for p in dest_dir.iterdir()) != {p.name for p in sources}:
+                            raise AssertionError("unexpected destination entries")
+                        if manifest(root / "referent") != referent_before:
+                            raise AssertionError("symlink referent changed")
+                        check_drop_action(root / "files.log", outbound=outbound, move=move)
+                        if gesture == "reenter":
+                            trace = (root / "files.log").read_text(errors="replace")
+                            if len(re.findall(r"wl_data_device[#@]\d+\.enter\(", trace)) < 2 or not re.search(r"wl_data_device[#@]\d+\.leave\(", trace):
+                                raise AssertionError("Files leave/re-entry not established")
                     run_data.update(stage="completed", exit_status=0)
                     print("PASS", case, fixture)
     except BaseException as err:
@@ -367,5 +426,8 @@ if __name__ == "__main__":
     parser.add_argument("--second", nargs=2, type=int, metavar=("X", "Y"), help="pre-calibrated second source")
     parser.add_argument("--end", nargs=2, type=int, metavar=("X", "Y"), help="pre-calibrated destination")
     parser.add_argument("--bin-dir", type=Path, help="directory containing both compositor and Files binaries")
+    parser.add_argument("--gesture", choices=("normal", "ctrl-press", "ctrl-release", "escape", "leave-release", "reenter"), default="normal")
+    parser.add_argument("--outside", nargs=2, type=int, metavar=("X", "Y"))
     args = parser.parse_args()
-    run(args.case, args.fixture, start=args.start, second=args.second, end=args.end, bin_dir=args.bin_dir)
+    run(args.case, args.fixture, start=args.start, second=args.second, end=args.end, bin_dir=args.bin_dir,
+        gesture=args.gesture, outside=args.outside)
