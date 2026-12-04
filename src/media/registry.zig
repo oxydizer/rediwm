@@ -31,6 +31,10 @@ pub const Entry = struct {
     pub fn destination(self: *const Entry) []const u8 {
         return self.owner.slice();
     }
+
+    pub fn busName(self: *const Entry) []const u8 {
+        return self.name.slice();
+    }
 };
 
 pub const Registry = struct {
