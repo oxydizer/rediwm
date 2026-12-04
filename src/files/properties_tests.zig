@@ -306,3 +306,54 @@ test "Properties rejects replacement files and symlinks but retains pinned inode
     try std.testing.expectEqual(@as(c.mode_t, 0o600), (try info(unrelated)).st_mode & 0o7777);
     try std.testing.expectEqual(@as(c.mode_t, c.S_IFLNK), (try info(original)).st_mode & c.S_IFMT);
 }
+
+
+test "Properties shared scanner cancels on close and isolates reopened totals" {
+    var storage: [256]u8 = undefined;
+    const root = try fixtures.makeTestDir(&storage);
+    defer ops.deleteRecursive(allocator, root) catch {};
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first = try path(a, root, "first");
+    const second = try path(a, root, "second");
+    const nested = try path(a, second, "nested");
+    const old_file = try path(a, first, "old");
+    const new_file = try path(a, nested, "new");
+    try std.testing.expectEqual(0, c.mkdir(first, 0o700));
+    try std.testing.expectEqual(0, c.mkdir(second, 0o700));
+    try std.testing.expectEqual(0, c.mkdir(nested, 0o700));
+    try fixtures.writeTestFile(old_file, "old");
+    try fixtures.writeTestFile(new_file, "new payload");
+    const pool = try dirsize.Pool.init(allocator);
+    defer pool.deinit();
+
+    const old_job = blk: {
+        var state = try properties.State.init(allocator, first, null);
+        defer state.deinit();
+        state.startSizes(pool);
+        const job = state.sizes orelse return error.MissingSizeJob;
+        job.ref();
+        break :blk job;
+    };
+    defer old_job.unref();
+    try std.testing.expect(old_job.cancelled.load(.acquire));
+
+    var reopened = try properties.State.init(allocator, second, null);
+    defer reopened.deinit();
+    reopened.startSizes(pool);
+    const current = reopened.sizes orelse return error.MissingSizeJob;
+    try std.testing.expect(current != old_job);
+    reopened.startSizes(pool);
+    try std.testing.expect(reopened.sizes.? == current);
+    try waitForSize(old_job);
+    try waitForSize(current);
+    const totals = reopened.totals();
+    try std.testing.expectEqual(.exact, totals.state);
+    try std.testing.expectEqual(@as(i64, 11), totals.bytes);
+    try std.testing.expectEqual(try blocks(&.{ second, nested, new_file }), totals.allocated);
+    try std.testing.expectEqual(@as(usize, 1), totals.files);
+    try std.testing.expect(reopened.pollSizes());
+    try std.testing.expect(!reopened.pollSizes());
+    try std.testing.expect(!reopened.sizesRunning());
+}
