@@ -264,3 +264,45 @@ test "Properties permission edit reports a non-owner without changing the mode" 
     try std.testing.expectEqual(@as(?c.mode_t, state.stat.st_mode), result.mode);
     try std.testing.expect(!result.changed);
 }
+
+
+test "Properties rejects replacement files and symlinks but retains pinned inode identity" {
+    var storage: [256]u8 = undefined;
+    const root = try fixtures.makeTestDir(&storage);
+    defer ops.deleteRecursive(allocator, root) catch {};
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const original = try path(a, root, "original");
+    const moved = try path(a, root, "moved");
+    const unrelated = try path(a, root, "unrelated");
+    try fixtures.writeTestFile(original, "original");
+    try fixtures.writeTestFile(unrelated, "unrelated");
+    try std.testing.expectEqual(0, c.chmod(original, 0o600));
+    try std.testing.expectEqual(0, c.chmod(unrelated, 0o600));
+    var state = try properties.State.init(allocator, original, null);
+    defer state.deinit();
+    const target = state.singleTarget();
+    try std.testing.expectEqual(0, c.rename(original, moved));
+    try fixtures.writeTestFile(original, "replacement");
+    try std.testing.expectEqual(0, c.chmod(original, 0o600));
+
+    const replaced = properties.changePermission(target, null, 2, true);
+    try std.testing.expectEqual(@as(?anyerror, error.Replaced), replaced.failure);
+    try std.testing.expect(!replaced.changed);
+    try std.testing.expectEqual(@as(c.mode_t, 0o600), (try info(original)).st_mode & 0o7777);
+
+    const pinned = properties.changePermission(target, state.fd, 2, true);
+    try std.testing.expectEqual(@as(?anyerror, null), pinned.failure);
+    try std.testing.expect(pinned.changed);
+    try std.testing.expectEqual(@as(c.mode_t, 0o700), (try info(moved)).st_mode & 0o7777);
+    try std.testing.expectEqual(@as(c.mode_t, 0o600), (try info(original)).st_mode & 0o7777);
+
+    try std.testing.expectEqual(0, c.unlink(original));
+    try std.testing.expectEqual(0, c.symlink(unrelated, original));
+    const substituted = properties.changePermission(target, null, 2, true);
+    try std.testing.expectEqual(@as(?anyerror, error.Replaced), substituted.failure);
+    try std.testing.expect(!substituted.changed);
+    try std.testing.expectEqual(@as(c.mode_t, 0o600), (try info(unrelated)).st_mode & 0o7777);
+    try std.testing.expectEqual(@as(c.mode_t, c.S_IFLNK), (try info(original)).st_mode & c.S_IFMT);
+}
