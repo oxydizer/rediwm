@@ -75,7 +75,7 @@ def run(case):
     move = case.endswith("-move")
     compositor = files = None
     try:
-        compositor, comp_log = spawn_compositor(dirs["runtime"], env_extra=env)
+        compositor, comp_log = spawn_compositor(dirs["runtime"], config_content="[desktop]\nenabled = true\n", env_extra=env)
         # Distinguish an early compositor exit from an IPC readiness timeout.
         def ipc_ready():
             if compositor.poll() is not None:
