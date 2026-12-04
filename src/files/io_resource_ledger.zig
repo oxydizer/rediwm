@@ -158,6 +158,9 @@ pub const Ledger = struct {
             return error.ResourceOwnerMismatch;
         if (window_id == 0) return error.InvalidWindow;
         if (self.isBorrowed(handle)) return error.ResourceBorrowed;
+        // Reserve the eventual disposal marker at hand-off time. A closing
+        // window must not lose its cleanup request to a later allocation failure.
+        try self.pending_disposals.ensureUnusedCapacity(self.allocator, 1);
         record.owner = .window;
         record.holder_window = window_id;
         if (record.counted) {
@@ -248,7 +251,7 @@ pub const Ledger = struct {
     pub fn requestDisposal(self: *Ledger, handle: Handle, window_id: u64) !bool {
         if (self.holderOf(handle) != window_id) return error.ResourceHolderMismatch;
         if (self.pending_disposals.contains(handle.id)) return !self.hasJobHolds(handle);
-        try self.pending_disposals.put(self.allocator, handle.id, {});
+        self.pending_disposals.putAssumeCapacity(handle.id, {});
         return !self.hasJobHolds(handle);
     }
 
