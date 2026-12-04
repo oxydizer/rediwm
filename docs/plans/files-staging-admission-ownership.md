@@ -1,0 +1,84 @@
+# Files staging admission ownership and qualification
+
+Status: proposed; P0 release blocker. No implementation or race reproduction is claimed by this document.
+Baseline: 1f1c4a4101d30e7917ae02584765fba2167dea22 (917 passed, 5 skipped in Debug and ReleaseSafe, as reported by local validation).
+Branch: feat/files-staging-job-holds. Do not merge master or modify parallel Desktop branches.
+
+## Findings
+
+At the baseline, io_service.zig Service.enqueue reserves a job ID and queues a window submission under the Service mutex. io_service_external.zig submitExternal uses the same mutex but a separate bounded queue. Service.popCommand alternates external and window work; window dispatch is round-robin, with control priority. receiveCommands removes a bounded batch before the coordinator handles it.
+
+src/files/io_coordinator.zig run loop handles a batch, sweeps closed windows, and pumps cleanup. handleSubmit acquires staging holds only after dequeue. io_coordinator_resources.zig acquireStagingHolds matches source paths against window_held; pumpPendingWindowDisposals checks ledger job holds and transfers ownership to the coordinator for worker cleanup. Neither check accounts for accepted but undispatched submissions. Moving disposal to the normal lane only fixes same-window FIFO ordering.
+
+A source window can close while a destination window or endpoint has an accepted transfer outside the current batch. Cleanup may take ownership before that transfer acquires a hold. A later lookup can miss the removed window_held entry. This is a source-level race finding, not yet a reproduced filesystem failure. Merely checking queue emptiness is insufficient: dequeued batches are in flight and new admission can race the check.
+
+## Required invariants
+
+- Every accepted staging-backed transfer has continuous protection from admission through coordinator hold acquisition and worker quiescence, including failure and cancellation.
+- Admission and irreversible cleanup authorization share one linearization point. If admission wins, cleanup waits; if cleanup wins, stale staging submissions are rejected before acceptance.
+- No filesystem I/O under the Service mutex; coordinator remains sole ledger mutator.
+- No sleeps, queue fairness assumptions, global queue draining or unbounded unrelated-work starvation.
+- Rejected submissions retain payload ownership and leave no reservation or job-table capacity leak.
+- A move must not destroy staging another consumer can read. Initially reject destructive staging requests explicitly unless a separately qualified copy conversion policy is approved.
+- No deletion outside owned staging; all cleanup obligations survive allocation failure.
+
+## Proposed architecture
+
+Introduce a Service-side staging admission registry, guarded by the existing Service mutex. Coordinator publishes a stable resource identity and immutable root before exposing a staging path. Registry states: open, disposal_requested, sealed_for_cleanup, retired. Disposal_requested is intent, not authorization; allow already accepted reservations to convert into holds. Decide whether new submissions after intent are rejected (preferred, to bound cleanup latency). Seal only when reservations and coordinator holds are zero. A sealed resource cannot be reopened.
+
+Associate reservations with admitted job IDs, not window lifetime. Match all relevant source roots, deduplicate per job, and make reservation plus queue/job-table acceptance transactional. Use bounded preallocated reservation storage or prove rollback of every fallible allocation. Reserve capacity before consuming payload or publishing success. Both window and external admission must use the same helper. Preserve nonblocking UI tryLock semantics and existing endpoint error mapping. Include all staging-consuming command variants; audit deletion, archive and small mutation paths rather than assuming transfer-only coverage.
+
+Keep reservations alive after dequeue, including across an entire received batch. Coordinator converts reservation identities to ledger holds before releasing reservations. If hold acquisition or planning setup fails, unwind partial holds, publish failure, and release reservation only once no worker can access the source. Explicitly account for reservation-only jobs in shutdown and idle detection. Window or endpoint disconnect cannot release an accepted job's reservation.
+
+Cleanup: coordinator marks intent, checks ledger holds, then atomically seals the registry entry under Service mutex only if no admission reservation exists. Since only coordinator mutates ledger, no new ledger hold can appear concurrently except via an already protected reservation. Retain cleanup ownership and path across allocation failure; retry without losing wakeups. Never unseal after cleanup authorization merely because scheduling failed. Worker completion, not scheduling, determines retirement.
+
+### Identity and late submissions
+
+Do not remove registry identity at seal or worker dispatch. A late path-only request must not silently become an ordinary transfer after registry removal. Audit staging root creation, publication, clipboard/drag lifetimes and external protocol. Prefer explicit resource generation/lease tokens for internal handoffs and a recognizable private staging namespace with fail-closed lookup for path-only clients. A retired generation must never alias a new resource. Avoid unbounded tombstones: prove namespace recognition and nonreuse or define bounded lifetime with explicit capability revocation. If current protocol cannot express safe identity, document and implement the necessary protocol change before declaring P0 resolved. Lexical component containment alone is not a filesystem identity guarantee; audit dot components, symlink aliases, ancestor operations and rename/replacement. No filesystem canonicalization under the service lock. Resolve or reject ambiguous staging references before acceptance, with a stable identity or validated capability; do not introduce a check/use race.
+
+### Producer handoff boundary
+
+Admission protection begins at acceptance, not at drag initiation or a clipboard offer. Audit producer-side staging lease lifetime through destination acknowledgement, including queue-full retries, cancellation, source closure and external endpoint transport. A pending handoff must either retain a lease until destination admission succeeds or fail safely if revoked. Do not assume a queued local UI retry is accepted by Service. Coordinate interface changes with Desktop inbound DnD work without modifying its branch.
+
+## Implementation checkpoints
+
+1. Reproduce: inspect ledger, service tests, endpoint submission, archive publication and cleanup worker paths. Add deterministic coordinator/worker barriers and a real disposable fixture. Force a queued accepted transfer to remain outside the current batch while source closure or disposal runs. Capture failing behavior before fixing. Avoid timing-based tests.
+2. Registry and identity: define state transitions, ownership, lock order, storage bounds, failure behavior and stale-path policy. Test publication, sealing, generation mismatch, multiple roots and repeated disposal. Audit producer acknowledgement. Do not ship a registry that silently forgets sealed identities.
+3. Admission transaction: common window/endpoint helper, reserve before acceptance, rollback on all rejection paths, retain across dequeue, convert to ledger holds. Test saturation, allocation failure, closed clients and batch boundaries. Keep existing ledger tests.
+4. Cleanup integration: seal atomically, retain ownership on failure, schedule worker deletion, retry and wake, account for idle/shutdown. Test both linearization orders and unrelated traffic. Audit explicit disposal admission failures and closure overflow.
+5. Destructive operations: audit copy/move/delete/rename and ancestor mutations. Reject unsafe staging-origin destructive requests; test copy/copy, copy/move and move/move. Any copy conversion requires explicit policy and correct reported semantics.
+6. Qualification: actual submissions and worker execution, cancellation at planning/discovery/execution, terminal with active worker, cleanup failure/retry, multiple completion orders, stale handles, shutdown, allocation failures and path aliases. Verify all source/destination bytes, directory structure, symlink semantics, terminal outcomes and no leaked holds/jobs/resources. Use only disposable fixtures.
+
+Each checkpoint is a separate reviewable commit; do not proceed past a failed local validation. Keep implemented, tested and outstanding guarantees distinct.
+
+## Deterministic test matrix
+
+| Interleaving | Required outcome |
+| --- | --- |
+| Window B accepts; A closes before B dispatch | Source survives until B quiescent |
+| Endpoint accepts; A disposal overtakes queue | Same protection |
+| B dequeued but not handled; disposal runs | Reservation still present |
+| Seal wins before B admission | Explicit safe rejection; no payload/job leak |
+| B closes after acceptance | Reservation remains until job resolves |
+| Queue full / allocation failure | No partial reservation or lost ownership |
+| Multiple consumers, reverse completion | Cleanup only after final consumer |
+| Unrelated continuous submissions | No cleanup starvation |
+| Cleanup scheduling or worker failure | Ownership retained and retry guaranteed |
+| Shutdown with queued or active consumers | Drain or cancel safely, then cleanup |
+| Stale generation / alias / ancestor mutation | Reject or protect; no bypass |
+| Concurrent copy and destructive request | No premature removal or corrupted destination |
+
+Use controlled barriers, bounded command batches and actual transfer execution. Assert filesystem contents before and after cleanup, not just ledger counters. Include a sentinel outside staging. Test both Debug and ReleaseSafe.
+
+## Validation and release gate
+
+Local checkpoint:
+```sh
+cd ~/Projects/rediwm-staging-job-holds &&
+git pull --ff-only &&
+zig build test-files &&
+zig build test-files -Doptimize=ReleaseSafe &&
+zig build
+```
+
+Final qualification additionally requires zig build test, zig build -Doptimize=ReleaseSafe, git diff --check, and disposable-fixture live integrity tests. P0 allocation recovery, destructive operations and path identity remain open until demonstrated by tests. No merge until all P0 gates pass. This document is a design proposal, not a claim of implementation or qualification.
