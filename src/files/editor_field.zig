@@ -49,12 +49,10 @@ pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) vo
     const compact = options.compact;
     const font_size = options.font_size;
     const focused = options.focused;
-    var palette = ui_theme.shellPalette().forApp();
-    palette.fg = palette.window_fg;
-    palette.dim = palette.window_dim;
+    // Preserve the original Files editor palette for both hosts.
+    const palette = ui_theme.shellPalette();
     if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) })) |begun| {
         var layer = begun;
-        layer.renderer.palette = palette;
         _ = ui_field.paintFrame(&layer.renderer, layer.local(), fieldOptions(options.search, compact), .{ .focused = focused });
         layer.finish();
     }
