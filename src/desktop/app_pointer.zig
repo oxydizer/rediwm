@@ -65,6 +65,16 @@ pub fn motion(self: *App, x: f64, y: f64) void {
 }
 
 pub fn pointerMotion(self: *App, x: f64, y: f64) void {
+    if (self.edit == .properties) {
+        if (self.properties_dialog.state) |*card| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            const old_hit = card.hit(w, h, self.x, self.y);
+            if (card.motion(w, h, x, y) or old_hit != card.hit(w, h, x, y)) self.invalidate();
+        }
+        updateProximityPointer(self, x, y);
+        return;
+    }
     if (self.edit == .add_app) {
         if (self.applications) |*picker| {
             const w = self.geometry.w;
@@ -170,6 +180,21 @@ pub fn button(self: *App, button_code: u32, pressed: bool) void {
 
 pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     self.invalidate();
+    if (self.edit == .properties) {
+        if (button_code != 272) return;
+        if (self.properties_dialog.state) |*card| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            if (card.pointerButton(w, h, self.x, self.y, pressed)) return;
+            if (pressed) self.propertiesAction(card.click(w, h, self.x, self.y));
+        }
+        if (pressed and self.edit == .properties) {
+            if (self.promptRect()) |r| {
+                if (!r.contains(self.x, self.y)) self.propertiesAction(.close);
+            }
+        }
+        return;
+    }
     if (self.edit == .add_app) {
         if (button_code == 272) {
             if (self.applications) |*picker| {
