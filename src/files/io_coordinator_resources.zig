@@ -320,8 +320,10 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
 
     // The second window is the submitter; it may consume staging held by
     // the first window. Two jobs independently pin the same source tree.
-    try coordinator.acquireStagingHolds(100, sources[0..]);
-    try coordinator.acquireStagingHolds(101, sources[0..]);
+    try coordinator.acquireStagingHolds(100, sources[0..1]);
+    try coordinator.acquireStagingHolds(101, sources[0..1]);
+    try coordinator.acquireStagingHolds(102, sources[1..]); // sibling prefix is not containment
+    try std.testing.expectEqual(@as(usize, 0), runtime.resource_ledger.jobResourceCount(102));
     try std.testing.expectEqual(@as(usize, 1), runtime.resource_ledger.jobResourceCount(100));
     try std.testing.expectEqual(@as(usize, 1), runtime.resource_ledger.jobResourceCount(101));
 
