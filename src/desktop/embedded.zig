@@ -641,21 +641,28 @@ pub const Desktop = struct {
             errdefer a.destroy(owner);
             try owner.start();
             self.server.desktop_properties_reaper = owner;
+            if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null)
+                log.info("properties lifecycle: reaper created", .{});
             break :blk owner;
         };
         const executor = try @import("properties_executor.zig").Executor.start(self.server.io, reaper);
         errdefer executor.retire();
         self.properties_wake = try self.server.wl_server.getEventLoop().addFd(*Desktop, executor.wake, .{ .readable = true }, propertiesWake, self);
         self.properties_executor = executor;
+        if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null)
+            log.info("properties lifecycle: event source registered", .{});
         return executor;
     }
 
     fn retireProperties(self: *Desktop) void {
+        const had_executor = self.properties_executor != null;
         if (self.properties_wake) |source| source.remove();
         self.properties_wake = null;
         self.properties_dialog.close();
         if (self.properties_executor) |executor| executor.retire();
         self.properties_executor = null;
+        if (had_executor and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null)
+            log.info("properties lifecycle: event source removed and executor retired", .{});
     }
 
     fn propertiesWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
