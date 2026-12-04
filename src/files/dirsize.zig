@@ -167,22 +167,23 @@ pub const Pool = struct {
         const nproc: usize = if (nproc_raw > 0) @intCast(nproc_raw) else 1;
         const thread_count: usize = @min(@max(1, 2 * nproc), 16);
 
-        var spawned: std.ArrayList(std.Thread) = .empty;
+        const threads = try allocator.alloc(std.Thread, thread_count);
+        errdefer allocator.free(threads);
+        var spawned: usize = 0;
         errdefer {
             self.stop.store(true, .release);
             _ = c.pthread_mutex_lock(&self.mutex);
             _ = c.pthread_cond_broadcast(&self.cond);
             _ = c.pthread_mutex_unlock(&self.mutex);
-            for (spawned.items) |thread| thread.join();
-            spawned.deinit(allocator);
+            for (threads[0..spawned]) |thread| thread.join();
         }
 
-        for (0..thread_count) |_| {
-            const thread = try std.Thread.spawn(.{}, workerLoop, .{ self, allocator });
-            try spawned.append(allocator, thread);
+        for (threads) |*thread| {
+            thread.* = try std.Thread.spawn(.{}, workerLoop, .{ self, allocator });
+            spawned += 1;
         }
 
-        self.threads = try spawned.toOwnedSlice(allocator);
+        self.threads = threads;
         return self;
     }
 
