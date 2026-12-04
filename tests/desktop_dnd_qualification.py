@@ -337,6 +337,8 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
         try:
             save_json(root / "run.json", run_data)
         except Exception as evidence_error:
+            run_data.setdefault("evidence_errors", []).append(
+                f"run metadata: {evidence_error}")
             print(f"Unable to save run metadata: {evidence_error}", flush=True)
         for name, process in (("Files", files), ("compositor", compositor)):
             if process is not None:
