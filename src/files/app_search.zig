@@ -8,6 +8,9 @@ const search_worker = @import("search_worker.zig");
 pub const initial_result_limit: usize = 512;
 pub const additional_result_limit: usize = 512;
 pub const max_result_memory_bytes: usize = 64 * 1024 * 1024;
+/// Conservative charge per live hash entry, covering up to 2x slot capacity
+/// and transient old/new table overlap during growth.
+pub const result_index_charge: usize = 128;
 
 pub fn sync(self: *App) void {
     const recursive_scope = if (self.search_scope) |store|
@@ -152,38 +155,61 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         if (!fold.contains(entry.name, query, .{ .turkish = @import("i18n").isTurkish() }))
             continue;
 
-        const label = if (relative_dir.len == 0)
-            self.allocator.dupe(u8, entry.name) catch {
-                self.recursive_search_failed = true;
-                continue;
-            }
-        else
-            std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ relative_dir, entry.name }) catch {
-                self.recursive_search_failed = true;
-                continue;
-            };
-
         const separator: []const u8 = if (std.mem.endsWith(u8, directory, "/")) "" else "/";
-        const result_bytes = resultCharge(entry.name.len, label.len, directory.len + separator.len + entry.name.len);
-        if (result_bytes > max_result_memory_bytes -| self.recursive_result_bytes) {
-            self.allocator.free(label);
-            self.recursive_search_truncated = true;
-            self.search_engine.?.cancel(self.search_session_id);
-            self.recursive_search_running = false;
-            self.recursive_search_paused = false;
-            self.loading = false;
-            break;
-        }
         const path = std.fmt.allocPrintSentinel(
             self.allocator,
             "{s}{s}{s}",
             .{ directory, separator, entry.name },
             0,
         ) catch {
-            self.allocator.free(label);
             self.recursive_search_failed = true;
             continue;
         };
+
+        if (self.recursive_result_index.get(path)) |existing| {
+            freeSentinel(self.allocator, path);
+            if (existing.position >= self.recursive_results.items.len) {
+                self.recursive_search_failed = true;
+                continue;
+            }
+            const item = &self.recursive_results.items[existing.position];
+            if (existing.device == entry.metadata.device_id and existing.inode == entry.metadata.inode_id) {
+                const next_bytes: i64 = @intCast(@min(
+                    entry.metadata.size,
+                    @as(u64, @intCast(std.math.maxInt(i64))),
+                ));
+                if (item.bytes != next_bytes or item.mtime != entry.metadata.mtime_sec or
+                    item.mode != entry.metadata.mode or item.is_dir != (entry.kind == .directory) or
+                    item.is_symlink != entry.is_symlink)
+                {
+                    item.bytes = next_bytes;
+                    item.mtime = entry.metadata.mtime_sec;
+                    item.mode = @intCast(entry.metadata.mode);
+                    item.is_dir = entry.kind == .directory;
+                    item.is_symlink = entry.is_symlink;
+                    self.recursive_search_dirty = true;
+                }
+            } else {
+                // A path now names a different object. Do not transfer the
+                // old result's selection/identity implicitly; stage 2's
+                // replacement handling will resolve this case explicitly.
+                self.recursive_search_failed = true;
+            }
+            continue;
+        }
+
+        const label = if (relative_dir.len == 0)
+            self.allocator.dupe(u8, entry.name) catch {
+                freeSentinel(self.allocator, path);
+                self.recursive_search_failed = true;
+                continue;
+            }
+        else
+            std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ relative_dir, entry.name }) catch {
+                freeSentinel(self.allocator, path);
+                self.recursive_search_failed = true;
+                continue;
+            };
         const name = self.allocator.dupe(u8, entry.name) catch {
             self.allocator.free(label);
             freeSentinel(self.allocator, path);
@@ -191,7 +217,42 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             continue;
         };
 
-        self.recursive_results.append(self.allocator, .{
+        const result_bytes = resultCharge(name.len, label.len, path.len);
+        const index_bytes = result_index_charge;
+        if (result_bytes +| index_bytes > max_result_memory_bytes -| self.recursive_result_bytes) {
+            self.allocator.free(name);
+            self.allocator.free(label);
+            freeSentinel(self.allocator, path);
+            self.recursive_search_truncated = true;
+            self.search_engine.?.cancel(self.search_session_id);
+            self.recursive_search_running = false;
+            self.recursive_search_paused = false;
+            self.loading = false;
+            break;
+        }
+
+        // Reserve both structures before transferring ownership. The index
+        // key borrows path, which becomes owned by the result array below.
+        self.recursive_results.ensureUnusedCapacity(self.allocator, 1) catch {
+            self.allocator.free(name);
+            self.allocator.free(label);
+            freeSentinel(self.allocator, path);
+            self.recursive_search_failed = true;
+            continue;
+        };
+        self.recursive_result_index.ensureTotalCapacity(
+            self.allocator,
+            self.recursive_result_index.count() + 1,
+        ) catch {
+            self.allocator.free(name);
+            self.allocator.free(label);
+            freeSentinel(self.allocator, path);
+            self.recursive_search_failed = true;
+            continue;
+        };
+
+        const position = self.recursive_results.items.len;
+        self.recursive_results.appendAssumeCapacity(.{
             .name = name,
             .label = label,
             .path = path,
@@ -205,15 +266,16 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             .mtime = entry.metadata.mtime_sec,
             .mode = @intCast(entry.metadata.mode),
             .icon_name = "",
-        }) catch {
-            self.allocator.free(name);
-            self.allocator.free(label);
-            freeSentinel(self.allocator, path);
-            self.recursive_search_failed = true;
-            continue;
-        };
-        self.recursive_result_bytes += result_bytes;
-        added = true;
+            .device_id = entry.metadata.device_id,
+            .inode_id = entry.metadata.inode_id,
+        });
+        self.recursive_result_index.putAssumeCapacity(path, .{
+            .position = position,
+            .device = entry.metadata.device_id,
+            .inode = entry.metadata.inode_id,
+        });
+        self.recursive_result_bytes += result_bytes + index_bytes;
+        added = true;        added = true;
     }
 
     if (added) {
@@ -321,6 +383,9 @@ pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usi
     for (items) |item| {
         if (removalMatches(scope, recursive, item.path)) {
             self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
+            if (self.recursive_result_index.fetchRemove(item.path) != null) {
+                self.recursive_result_bytes -= result_index_charge;
+            }
             freeResult(self.allocator, item);
         } else {
             items[kept] = item;
