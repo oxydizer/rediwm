@@ -256,7 +256,14 @@ pub fn propertiesAction(self: *App, action: @import("../files/properties.zig").A
                 }
             }
         },
-        .permission => {},
+        .permission => |bit| {
+            const executor = self.host.vtable.propertiesExecutor(self.host.ctx) catch {
+                if (self.properties_dialog.state) |*state| state.permissionFailed();
+                self.invalidate();
+                return;
+            };
+            self.properties_dialog.requestPermission(executor, bit);
+        },
     }
     self.invalidate();
 }
