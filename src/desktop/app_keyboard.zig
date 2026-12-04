@@ -50,22 +50,29 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
         return;
     }
     if (self.edit == .open_with) {
-        if (sym == c.XKB_KEY_Escape) {
-            self.closePicker();
-            self.edit = .none;
+        if (self.open_with_pending) {
+            if (sym == c.XKB_KEY_Escape) {
+                self.closePicker();
+                self.edit = .none;
+            }
             return;
         }
-        if (self.open_with_pending or self.open_with_launch_pending) return;
         if (self.applications) |*picker| {
             const w = self.geometry.w;
             const h = self.geometry.h - self.geometry.bottom;
             const revision = picker.search_edit.text_revision;
             if (picker.searchKey(sym, self.shift, w, h)) |action| {
                 self.pickerAction(action);
-            } else if (picker.focus == .search) {
+            } else if (!self.open_with_launch_pending and picker.focus == .search) {
                 picker.search_edit.key(a, sym, utf8, self.ctrl, self.shift, false);
                 picker.queryChanged(revision);
+            } else if (sym == c.XKB_KEY_Escape) {
+                self.closePicker();
+                self.edit = .none;
             }
+        } else if (sym == c.XKB_KEY_Escape) {
+            self.closePicker();
+            self.edit = .none;
         }
         return;
     }
