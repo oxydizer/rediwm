@@ -203,7 +203,6 @@ pub const App = struct {
             if (result.token == self.open_with_token and self.edit == .open_with and self.open_with_pending) {
                 self.open_with_pending = false;
                 if (result.apps) |apps| {
-                    self.closePicker();
                     self.applications = @import("../files/open_with.zig").State.fromApplications(apps);
                     // Reserve enough height for several app choices even when
                     // only one MIME recommendation exists at first.
@@ -220,15 +219,13 @@ pub const App = struct {
         if (self.worker.takeOpenWithLaunchResult()) |result| {
             if (result.token == self.open_with_token and self.edit == .open_with and self.open_with_launch_pending) {
                 self.open_with_launch_pending = false;
-                if (result.succeeded) {
+                if (result.succeeded or result.default_failed) {
+                    if (result.default_failed) self.notify("Opened, but could not save the default app", .{});
                     self.closePicker();
                     self.edit = .none;
                 } else {
-                    if (!result.default_failed) self.endLaunch();
-                    const message: []const u8 = if (result.default_failed)
-                        "Opened, but could not save the default app"
-                    else
-                        result.errorText();
+                    if (self.launch_token == result.token) self.endLaunch();
+                    const message = result.errorText();
                     self.open_with_error_len = @min(message.len, self.open_with_error.len);
                     @memcpy(self.open_with_error[0..self.open_with_error_len], message[0..self.open_with_error_len]);
                     if (self.applications) |*picker| picker.message = self.open_with_error[0..self.open_with_error_len];
