@@ -359,7 +359,7 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
     coordinator.releaseJobStagingHolds(101);
     coordinator.pumpPendingWindowDisposals();
     try std.testing.expectEqual(io_resource_ledger.Owner.coordinator, runtime.resource_ledger.ownerOf(handle).?);
-    coordinator.pumpStagingCleanups(@import("io_workers.zig").monotonicMs());
+    _ = coordinator.pumpStagingCleanups(@import("io_workers.zig").monotonicMs());
 
     for (0..1000) |_| {
         coordinator.pumpTasks();
