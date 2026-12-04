@@ -164,8 +164,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             };
 
         const separator: []const u8 = if (std.mem.endsWith(u8, directory, "/")) "" else "/";
-        const result_bytes = @sizeOf(@import("worker.zig").Item) +
-            entry.name.len + label.len + directory.len + separator.len + entry.name.len + 3;
+        const result_bytes = resultCharge(entry.name.len, label.len, directory.len + separator.len + entry.name.len);
         if (result_bytes > max_result_memory_bytes -| self.recursive_result_bytes) {
             self.allocator.free(label);
             self.recursive_search_truncated = true;
@@ -286,12 +285,56 @@ fn rebuildCurrentListing(self: *App) void {
     }
 }
 
-fn clearResults(self: *App) void {
-    for (self.recursive_results.items) |item| {
-        self.allocator.free(item.name);
-        self.allocator.free(item.label);
-        freeSentinel(self.allocator, item.path);
+const Item = @import("worker.zig").Item;
+
+/// Preserve the existing logical memory charge, including its three-byte
+/// string overhead. Insertion and removal must use the same calculation.
+fn resultCharge(name_len: usize, label_len: usize, path_len: usize) usize {
+    return @sizeOf(Item) + name_len + label_len + path_len + 3;
+}
+
+fn freeResult(allocator: std.mem.Allocator, item: Item) void {
+    allocator.free(item.name);
+    allocator.free(item.label);
+    freeSentinel(allocator, item.path);
+}
+
+/// Match already-resolved absolute namespace paths, not filesystem objects.
+/// Callers must resolve ambiguous aliases separately. Do not collapse dot
+/// components or follow symlinks here.
+pub fn removalMatches(scope: []const u8, recursive: bool, path: []const u8) bool {
+    if (scope.len == 0 or scope[0] != '/' or path.len == 0 or path[0] != '/') return false;
+    const trimmed = std.mem.trimEnd(u8, scope, "/");
+    const root = if (trimmed.len == 0) "/" else trimmed;
+    if (std.mem.eql(u8, root, path)) return true;
+    if (!recursive) return false;
+    if (std.mem.eql(u8, root, "/")) return true;
+    return path.len > root.len and std.mem.startsWith(u8, path, root) and path[root.len] == '/';
+}
+
+/// Pure result-collection operation. The future consumer must establish
+/// confirmed removal and publication ordering before calling this function.
+/// Stable single-pass compaction; no allocations or repeated orderedRemove.
+pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usize {
+    var kept: usize = 0;
+    const items = self.recursive_results.items;
+    for (items) |item| {
+        if (removalMatches(scope, recursive, item.path)) {
+            self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
+            freeResult(self.allocator, item);
+        } else {
+            items[kept] = item;
+            kept += 1;
+        }
     }
+    const removed = items.len - kept;
+    self.recursive_results.items.len = kept;
+    if (removed != 0) self.recursive_search_dirty = true;
+    return removed;
+}
+
+fn clearResults(self: *App) void {
+    for (self.recursive_results.items) |item| freeResult(self.allocator, item);
     self.recursive_results.clearRetainingCapacity();
     self.recursive_result_bytes = 0;
 }
@@ -480,4 +523,65 @@ test "recursive search retains more than five thousand matches within its memory
     try std.testing.expect(app.recursive_result_bytes < max_result_memory_bytes);
     try std.testing.expect(!app.recursive_search_truncated);
     try std.testing.expect(app.recursive_search_dirty);
+}
+
+test "confirmed removal matches component boundaries and exact entries" {
+    try std.testing.expect(removalMatches("/root/a", true, "/root/a"));
+    try std.testing.expect(removalMatches("/root/a/", true, "/root/a/child"));
+    try std.testing.expect(!removalMatches("/root/a", true, "/root/ab"));
+    try std.testing.expect(!removalMatches("/root/a", false, "/root/a/child"));
+    try std.testing.expect(removalMatches("/", true, "/root/a"));
+    try std.testing.expect(!removalMatches("/", false, "/root/a"));
+    try std.testing.expect(!removalMatches("", true, "/root/a"));
+    try std.testing.expect(!removalMatches("root", true, "/root/a"));
+    try std.testing.expect(!removalMatches("/", true, "relative"));
+}
+
+test "confirmed removal compacts owned results and preserves exact accounting" {
+    const allocator = std.testing.allocator;
+    var app: App = undefined;
+    app.allocator = allocator;
+    app.recursive_results = .empty;
+    app.recursive_result_bytes = 0;
+    app.recursive_search_dirty = false;
+    defer {
+        clearResults(&app);
+        app.recursive_results.deinit(allocator);
+    }
+
+    const paths = [_][]const u8{ "/root/keep", "/root/a", "/root/a/child", "/root/ab", "/root/a/deep/file" };
+    for (paths) |path| {
+        const name = try allocator.dupe(u8, std.fs.path.basename(path));
+        errdefer allocator.free(name);
+        const label = try allocator.dupe(u8, path[6..]);
+        errdefer allocator.free(label);
+        const owned_path = try allocator.dupeSentinel(u8, path, 0);
+        errdefer allocator.free(owned_path);
+        try app.recursive_results.append(allocator, .{
+            .name = name,
+            .label = label,
+            .path = owned_path,
+            .is_dir = false,
+            .is_symlink = false,
+            .is_broken = false,
+            .bytes = 0,
+            .mtime = 0,
+            .mode = 0,
+            .icon_name = "",
+        });
+        app.recursive_result_bytes += resultCharge(name.len, label.len, owned_path.len);
+    }
+    try std.testing.expectEqual(@as(usize, 0), pruneConfirmedRemoval(&app, "/root/missing", true));
+    try std.testing.expect(!app.recursive_search_dirty);
+    try std.testing.expectEqual(@as(usize, 3), pruneConfirmedRemoval(&app, "/root/a", true));
+    try std.testing.expect(app.recursive_search_dirty);
+    try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
+    try std.testing.expectEqualStrings("/root/keep", app.recursive_results.items[0].path);
+    try std.testing.expectEqualStrings("/root/ab", app.recursive_results.items[1].path);
+    var expected: usize = 0;
+    for (app.recursive_results.items) |item| expected += resultCharge(item.name.len, item.label.len, item.path.len);
+    try std.testing.expectEqual(expected, app.recursive_result_bytes);
+    try std.testing.expectEqual(@as(usize, 2), pruneConfirmedRemoval(&app, "/", true));
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
 }
