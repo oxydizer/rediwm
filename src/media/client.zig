@@ -314,3 +314,72 @@ test "successful stale owner reply cannot resurrect a departed player" {
     try std.testing.expect(slot.client == null);
     try std.testing.expectEqual(@as(usize, 0), client.registry.count);
 }
+
+test "owner discovery requests complete through event loop transport" {
+    const allocator = std.testing.allocator;
+    const c = std.posix.system;
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var fds: [2]c_int = undefined;
+    if (c.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &fds) != 0) return error.SocketFailed;
+    defer _ = c.close(fds[1]);
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = fds[0] };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    defer {
+        connection.close();
+        connection.read_buf.deinit(allocator);
+        connection.write_buf.deinit(allocator);
+        connection.pending.deinit(allocator);
+        connection.handlers.deinit(allocator);
+        connection.signals.deinit(allocator);
+    }
+    connection.unique_name = ":1.42";
+    connection.on_disconnect = .{ .owner = &client, .callback = Client.disconnected };
+    connection.source = try loop.addFd(*dbus.Connection, connection.fd, .{ .readable = true }, dbus.Connection.onFd, &connection);
+    connection.timer = try loop.addTimer(*dbus.Connection, dbus.Connection.onTimer, &connection);
+
+    const name = player_prefix ++ "transport";
+    try client.getOwner(name);
+    try std.testing.expectEqual(@as(usize, 1), connection.pending.items.len);
+    const serial = connection.pending.items[0].serial;
+    try connection.flush();
+    var request_bytes: [4096]u8 = undefined;
+    const n = c.read(fds[1], &request_bytes, request_bytes.len);
+    try std.testing.expect(n > 0);
+    var request = try wire.decode(request_bytes[0..@intCast(n)]);
+    try std.testing.expectEqualStrings("GetNameOwner", request.headers.member.?);
+    try std.testing.expectEqualStrings(name, try request.body.string());
+
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    try body.string(":1.7");
+    var reply = try wire.encode(allocator, .method_return, 0, 1, .{
+        .reply_serial = serial,
+        .signature = "s",
+    }, &body);
+    defer reply.deinit();
+    const bytes = reply.bytes.items;
+    try std.testing.expectEqual(@as(isize, @intCast(bytes.len)), c.write(fds[1], bytes.ptr, bytes.len));
+    try loop.dispatch(100);
+    try std.testing.expectEqual(@as(usize, 1), client.registry.count);
+    try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+    try std.testing.expect(client.pending_owners[0].client == null);
+
+    try client.getOwner(player_prefix ++ "timeout");
+    connection.pending.items[0].deadline = 0;
+    try connection.armTimer();
+    for (0..10) |_| {
+        if (connection.pending.items.len == 0) break;
+        try loop.dispatch(100);
+    }
+    try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+    try std.testing.expect(client.pending_owners[0].client == null);
+
+    try client.getOwner(player_prefix ++ "disconnect");
+    connection.close();
+    try std.testing.expect(client.failed);
+    try std.testing.expectEqual(@as(usize, 0), client.registry.count);
+    try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+    try std.testing.expect(client.pending_owners[0].client == null);
+}
