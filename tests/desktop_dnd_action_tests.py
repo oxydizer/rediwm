@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Synthetic Wayland trace regression tests for Desktop DnD action matching."""
+import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 
 from desktop_dnd_qualification import parse_drop_actions
+from ipc_client import spawn_compositor
 
 
 class DropActionTests(unittest.TestCase):
@@ -39,6 +44,27 @@ class DropActionTests(unittest.TestCase):
             'wl_data_source#4.dnd_drop_performed()',
         ]
         self.assertEqual(parse_drop_actions(lines, outbound=False), [2])
+
+
+class LauncherIsolationTests(unittest.TestCase):
+    def test_explicit_base_env_excludes_host_session(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            with mock.patch.dict(os.environ, {"UNWANTED_HOST_SESSION": "secret"}):
+                with mock.patch("ipc_client.subprocess.Popen") as popen:
+                    _process, log = spawn_compositor(
+                        directory, binary=directory / "rediwm",
+                        base_env={"HOME": root, "WAYLAND_DISPLAY": "host-wayland"},
+                        env_extra={"SAFE_TEST_VAR": "present"},
+                        renderer="gles2")
+                    log.close()
+                    child = popen.call_args.kwargs["env"]
+                    self.assertNotIn("UNWANTED_HOST_SESSION", child)
+                    self.assertNotIn("WAYLAND_DISPLAY", child)
+                    self.assertEqual(child["SAFE_TEST_VAR"], "present")
+                    self.assertEqual(child["WLR_BACKENDS"], "headless")
+                    self.assertEqual(child["WLR_RENDERER"], "gles2")
+                    self.assertEqual(child["XDG_RUNTIME_DIR"], str(directory))
 
 
 if __name__ == "__main__":
