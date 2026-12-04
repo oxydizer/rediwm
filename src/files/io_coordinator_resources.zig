@@ -32,7 +32,7 @@ pub fn acquireStagingHolds(
     var handles: std.ArrayList(io_resource_ledger.Handle) = .empty;
     errdefer {
         for (handles.items) |handle| {
-            self.runtime.resource_ledger.releaseJobHold(handle, job_id) catch {};
+            _ = self.runtime.resource_ledger.releaseJobHold(handle, job_id) catch unreachable;
         }
         handles.deinit(self.allocator);
     }
@@ -78,7 +78,7 @@ pub fn releaseJobStagingHolds(self: *Coordinator, job_id: JobId) void {
     var index: usize = 0;
     while (index < handles.items.len) {
         const handle = handles.items[index];
-        self.runtime.resource_ledger.releaseJobHold(handle, job_id) catch |err| {
+        _ = self.runtime.resource_ledger.releaseJobHold(handle, job_id) catch |err| {
             std.log.err("Files job {d} could not release staging hold {d}: {s}", .{
                 job_id, handle.id, @errorName(err),
             });
