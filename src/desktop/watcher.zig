@@ -68,6 +68,11 @@ pub const OpenWithLaunchResult = struct {
     error_buf: [96]u8 = undefined,
     error_len: usize = 0,
 
+    /// Launch succeeded even if persisting the MIME default subsequently failed.
+    pub fn opened(self: *const OpenWithLaunchResult) bool {
+        return self.succeeded or self.default_failed;
+    }
+
     pub fn errorText(self: *const OpenWithLaunchResult) []const u8 {
         return self.error_buf[0..self.error_len];
     }
