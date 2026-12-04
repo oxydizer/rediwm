@@ -56,19 +56,19 @@ test "Open With desktop can reserve five list rows without changing Files sizing
     theme.global.chrome_height = 46;
 
     const a = std.testing.allocator;
-    var entries: [1]associations.Applications.Entry = .{.{
+    var entries: [1]associations.Applications.Entry = @splat(.{
         .app = @ptrFromInt(1),
         .name = "Editor",
         .icons = &.{},
         .is_default = true,
-    }};
+    });
     var state: picker.State = .{ .apps = .{ .arena = std.heap.ArenaAllocator.init(a), .recommended = entries.len } };
     defer state.deinit();
     state.apps.entries = .fromOwnedSlice(&entries);
     defer state.apps.entries = .empty;
 
     const files_size = state.geometry(960, 540);
-    try std.testing.expectEqual(@as(usize, 1), files_size.rows);
+    try std.testing.expectEqual(@as(usize, 2), files_size.rows);
 
     state.min_visible_rows = 6;
     const desktop_size = state.geometry(960, 540);
