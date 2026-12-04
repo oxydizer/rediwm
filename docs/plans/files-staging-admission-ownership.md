@@ -63,9 +63,37 @@ Trace normalization across Files, clipboard, drag-and-drop and external endpoint
 
 Evidence so far: archive.temporary creates <parent>/.rediwm-extract-XXXXXX via mkdtemp; parent is request-dependent. Archive handoff and clipboard.StagingLease retain the ledger resource ID, but standard URI payloads carry paths only. app_transfers and io_endpoint converge on OwnedPayload.createTransfer without resource identity. See archive.zig, app_archives.zig, clipboard.zig, client_clipboard.zig, app_transfers.zig, io_endpoint.zig and io_service_commands.zig. Complete drag transport and alias audit before choosing a final mechanism.
 
+#### Source audit findings (2.3.1)
+
+Status: nine source areas inspected; identity protocol design and runtime qualification remain pending.
+
+- Clipboard URI decoding and transfer payload construction carry paths, not staging generations. DnD has asynchronous canonicalization, but that is not an admission reservation (clipboard.zig, client_dnd.zig, app_transfers.zig, io_service_commands.zig).
+- io_coordinator_resources.zig uses component-aware lexical containment. Repeated separators, dot components, parent traversal and symlink aliases can evade a lexical match; selecting an ancestor also does not match a staging descendant. These are source-level cases, not executed regressions.
+- io_transfer_plan.zig resolves paths after admission; source-parent resolution preserves selected leaf symlinks. Do not collapse dot-dot across unresolved symlinks or follow a selected leaf symlink merely to identify a transfer source.
+- io_discovery.zig:175ff provides cancellable descriptor-relative traversal with O_NOFOLLOW on each relative component, rejecting empty, dot and dot-dot components. Reuse the pattern; opening its initial absolute root is not itself proof of every ancestor's identity.
+- io_directory.zig:338ff optionally compares opened source device/inode with discovery metadata. io_detach.zig:100ff checks kind, device/inode and, for nondirectories, size and timestamps before detachment. io_finalize.zig provides descriptor-relative identity checks. Absolute-path O_NOFOLLOW alone protects only the leaf.
+- io_operation_executor.zig:508–557 derives source identity from manager metadata but passes it only to directory creation. io_copy.zig:97–200 constructs normal, deferred-sync and replacement inputs without expected source identity; its initial open at 710ff checks type and size, not expected device/inode. Proposed independent hardening: propagate expected identity through all three constructors, verify before destination mutation, and test deterministic source replacement.
+- io_endpoint_wire.zig validates syntax and lexical equality, not filesystem identity: protocol v1, 256 KiB request limit, 1024 sources, 4096-byte absolute NUL-free paths, exact duplicate rejection. io_endpoint.zig:514–535 acknowledges a job ID immediately after service admission, before planning. Preserve wire compatibility; successful admission must follow identity resolution and reservation. Unknown JSON fields are ignored, so any future explicit wire capability needs negotiated support.
+- src/platform/mounts.zig:73–80 exposes idOfFd via Linux statx with AT_EMPTY_PATH, AT_STATX_DONT_SYNC and MNT_ID; absence is represented by null. Reuse it. Mount ID describes mount context, device/inode identifies an underlying object, and ledger ID identifies resource generation. Bind aliases can have different mount IDs; missing mount information must not bypass protection.
+
+Proposed direction: asynchronous resolution outside UI and service mutex, then atomic validation/reservation/admission, then continuous conversion to ledger holds and execution-time identity validation. Resolution alone is not successful admission. Device/inode alone is not a permanent generation; descriptor lifetime, alias coverage, revalidation and interaction with admitted mutations remain design work. No new runtime tests or production changes in this audit.
+
 ### 2.3.2 — Destructive-operation audit
 
 Trace move, rename, delete, trash, destination replacement, conflict resolution, recursive ancestor operations and archive publication. Identify existing coordination mechanisms that can enforce protection. Initially reject conflicting destructive operations rather than silently converting moves to copies.
+
+#### Source audit findings (2.3.2, in progress)
+
+- io_coordinator.zig:463–493 dispatches deletion, archive extraction and archive creation before ordinary transfer staging hold acquisition. Archive creation consumes source paths and extraction consumes an archive source; both need protection where those sources intersect managed staging.
+- Existing transfer holds prevent scheduled disposal, not destructive access by another job. A copy and move can both hold a resource while the move removes the copy's source. io_move.zig uses no-replace rename, which does not prevent source removal.
+- io_deletion.zig dispatches independent worker jobs using rm -r or gio trash in batches of 32; empty Trash invokes gio trash --empty with implicit scope. Authorization must precede dispatch and survive cancellation until child reaping and worker quiescence. Delete-from-Trash has a separate path.
+- io_coordinator_requests.zig routes non-memory requests to the service task pool. io_requests.zig:19–65,288–329 includes rename, permission changes (including descriptor-based requests), create file/folder, mkdir, restore and Git operations. These are not Manager jobs; a job ID alone cannot identify every mutation lifetime.
+- io_coordinator_archives.zig:63–108,148–180 creates archive operations with source and destination/staging parent; publication and internal cleanup have distinct authorized ownership transitions. Do not block legitimate internal transitions as ordinary client mutations.
+- Reverse-order race: a destructive operation on parent P can be admitted before an archive worker creates staging inside P, then destroy that staging after publication. Checking only currently published resources is insufficient. Creation/publication must coordinate with previously admitted conflicting mutations; protection must cover ancestors and aliases, not just exact roots.
+
+Proposed policy (pending full audit): published staging is immutable to ordinary managed clients. Permit read consumers (copy, archive creation and archive extraction) with independent reservations; reject move, delete, trash, rename, writes and permission mutations that affect staging or invalidate access through ancestors. No silent move-to-copy conversion. Authorized internal publication and sealed cleanup retain ledger ownership rules. Resolve implicit scopes conservatively; do not assume lexical paths describe all effects.
+
+Remaining audit: destination replacement/merge and conflict decisions; archive publication lifecycle; Trash restore and Git mutation scope; destructive-operation retirement and worker/child quiescence; identify any additional managed mutation entry points. Then finalize shared authorization design and tests, including both orderings of ancestor mutation versus staging creation/publication, concurrent copy/move, archive readers, and small mutations. Findings are source-level; no runtime reproduction or production fix claimed.
 
 ### 2.3.3 — Stable staging namespace
 
