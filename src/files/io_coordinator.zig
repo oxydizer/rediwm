@@ -491,14 +491,17 @@ pub const Coordinator = struct {
             return self.failSubmit(&record, err);
         };
         self.preparing.ensureUnusedCapacity(self.allocator, 1) catch |err| {
+            self.releaseJobStagingHolds(job_id);
             std.debug.assert(manager.discardPlanningJob(job_id));
             return self.failSubmit(&record, err);
         };
         self.published.ensureUnusedCapacity(self.allocator, 1) catch |err| {
+            self.releaseJobStagingHolds(job_id);
             std.debug.assert(manager.discardPlanningJob(job_id));
             return self.failSubmit(&record, err);
         };
         self.service.createJobRecord(record, true) catch |err| {
+            self.releaseJobStagingHolds(job_id);
             std.log.err("Files job record for job {d} failed: {s}", .{ job_id, @errorName(err) });
             std.debug.assert(manager.discardPlanningJob(job_id));
             return;
