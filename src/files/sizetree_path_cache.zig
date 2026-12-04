@@ -1,6 +1,6 @@
 //! Inactive path entries are evicted independently of their measured nodes.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const tree = @import("sizetree.zig");
 const demand = @import("sizetree_demand.zig");
 const eviction = @import("sizetree_eviction.zig");

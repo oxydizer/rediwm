@@ -1,7 +1,7 @@
 //! Pixel edits and background file operations. Originals are never overwritten.
 const std = @import("std");
 const platform = @import("platform");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const Image = @import("loader.zig").Image;
 const Stamp = @import("cache.zig").Stamp;
 const a = std.heap.c_allocator;

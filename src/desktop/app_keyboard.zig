@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const rename = @import("rename.zig");
 const deletion = @import("../delete_dialog.zig");
 const a = std.heap.c_allocator;

@@ -2,7 +2,7 @@
 //! never execute the image or its AppRun while adding it to the applications.
 const std = @import("std");
 const tr = @import("i18n").tr;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const Allocator = std.mem.Allocator;
 
 extern fn g_key_file_new() *anyopaque;

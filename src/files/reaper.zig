@@ -13,7 +13,7 @@
 //! are gone and the compositor connection is closed; that join, like the
 //! coordinator's drain, is the only wait on the main thread.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 const a = std.heap.c_allocator;
 

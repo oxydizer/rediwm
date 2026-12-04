@@ -1,6 +1,6 @@
 //! Recently viewed full-resolution images. Ownership moves; pixels are not copied.
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const Image = @import("loader.zig").Image;
 pub const Stamp = struct {
     device: u64,

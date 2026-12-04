@@ -1,6 +1,6 @@
 const i18n = @import("i18n");
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const grid = @import("grid.zig");
 const text = @import("ui").text;
 const input = @import("ui").widgets.text_input;

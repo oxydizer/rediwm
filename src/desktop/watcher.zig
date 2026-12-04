@@ -1,7 +1,7 @@
 //! Filesystem worker. Only immutable snapshots cross into the Wayland thread.
 const i18n = @import("i18n");
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const icons = @import("../icon_cache.zig");
 const theme = @import("../icon_theme.zig");

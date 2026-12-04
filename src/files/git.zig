@@ -7,7 +7,7 @@
 //! submodule recursion and every transport (lazy fetches included) disabled.
 const std = @import("std");
 const tr = @import("i18n").tr;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const Allocator = std.mem.Allocator;
 
 const log = std.log.scoped(.git);

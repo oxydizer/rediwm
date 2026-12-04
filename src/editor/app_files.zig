@@ -92,7 +92,7 @@ pub fn openComparing(self: *App, path: []const u8, other: []const u8, label: []c
 const compare_limit = 8 * 1024 * 1024;
 
 fn readCompare(file: []const u8) ![]u8 {
-    const c = @import("../files/c.zig").api;
+    const c = @import("c_gfx");
     const file_z = try a.dupeSentinel(u8, file, 0);
     defer a.free(file_z);
     const fd = c.open(file_z, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);

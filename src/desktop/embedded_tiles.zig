@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const pixman = @import("pixman");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const grid = @import("grid.zig");
 const geometry = @import("../geometry.zig");

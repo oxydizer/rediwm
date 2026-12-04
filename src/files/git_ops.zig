@@ -26,7 +26,7 @@
 
 const std = @import("std");
 const tr = @import("i18n").tr;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const git = @import("git.zig");
 const Allocator = std.mem.Allocator;
 

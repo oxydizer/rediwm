@@ -3,7 +3,7 @@
 const std = @import("std");
 const ops_mod = @import("ops.zig");
 const clipboard_mod = @import("clipboard.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const files_tests = @import("../files_tests.zig");
 const makeTestDir = files_tests.makeTestDir;
 

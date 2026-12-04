@@ -1,6 +1,6 @@
 //! A bounded, latest-request-wins decoder. Only this worker calls GdkPixbuf.
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const Stamp = @import("cache.zig").Stamp;
 const decode = @import("decode.zig");
 const a = std.heap.c_allocator;

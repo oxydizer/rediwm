@@ -7,7 +7,7 @@ const sessions = @import("search_sessions.zig");
 const scheduler_mod = @import("search_scheduler.zig");
 const worker = @import("search_worker.zig");
 const Allocator = std.mem.Allocator;
-const c_api = @import("c.zig").api;
+const c_api = @import("c_gfx");
 
 pub const default_workers = 2;
 pub const maximum_workers = 4;
@@ -541,7 +541,7 @@ fn pauseTestResult(raw: ?*anyopaque, result: worker.Result) void {
 }
 
 fn createTestTree(allocator: Allocator) ![:0]u8 {
-    const c = @import("c.zig").api;
+    const c = @import("c_gfx");
     var buffer: [256]u8 = undefined;
     const template = "/tmp/rediwm_search_engine_XXXXXX\x00";
     @memcpy(buffer[0..template.len], template);
@@ -588,7 +588,7 @@ fn createTestTree(allocator: Allocator) ![:0]u8 {
 }
 
 fn destroyTestTree(allocator: Allocator, root: [:0]const u8) void {
-    const c = @import("c.zig").api;
+    const c = @import("c_gfx");
 
     const paths = [_][]const u8{
         "root.txt",
@@ -620,7 +620,7 @@ fn createWideTestTree(
     allocator: Allocator,
     child_count: usize,
 ) ![:0]u8 {
-    const c = @import("c.zig").api;
+    const c = @import("c_gfx");
     var buffer: [256]u8 = undefined;
     const template = "/tmp/rediwm_search_wide_XXXXXX\x00";
     @memcpy(buffer[0..template.len], template);
@@ -667,7 +667,7 @@ fn destroyWideTestTree(
     root: [:0]const u8,
     child_count: usize,
 ) void {
-    const c = @import("c.zig").api;
+    const c = @import("c_gfx");
     for (0..child_count) |i| {
         const path = std.fmt.allocPrintSentinel(
             allocator,
@@ -786,7 +786,7 @@ test "search engine replacement delivers only the latest generation" {
 
 test "search engine reports an inaccessible root and becomes idle" {
     const allocator = std.testing.allocator;
-    const c = @import("c.zig").api;
+    const c = @import("c_gfx");
 
     var buffer: [256]u8 = undefined;
     const template = "/tmp/rediwm_search_missing_XXXXXX\x00";

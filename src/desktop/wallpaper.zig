@@ -2,7 +2,7 @@
 //! GdkPixbuf, which starts a sandboxed loader process per image) and drawn
 //! with Cairo.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const codec = @import("../wallpaper_codec.zig");
 pub const Mode = enum { fill, fit, stretch, center, tile };
 pub const Image = struct { pixels: []u32, w: i32, h: i32, mode: Mode };

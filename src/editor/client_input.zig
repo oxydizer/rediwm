@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const wl = @import("wayland").client.wl;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const key_repeat = @import("ui").key_repeat;
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;

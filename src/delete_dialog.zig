@@ -1,7 +1,7 @@
 //! Shared modal for Files and desktop. Own the targets until confirmation.
 const i18n = @import("i18n");
 const std = @import("std");
-const c = @import("files/c.zig").api;
+const c = @import("c_gfx");
 const icons = @import("icon_cache.zig");
 const shell_ui = @import("ui").cairo;
 const theme = @import("ui").theme;

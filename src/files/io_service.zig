@@ -3,7 +3,7 @@
 //! This module contains only bounded message delivery and window identity.
 //! It deliberately exposes no Manager, Runtime, executor or ledger pointer.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const wake = @import("platform").wake;
 const io_job_table = @import("io_job_table.zig");
 const commands = @import("io_service_commands.zig");

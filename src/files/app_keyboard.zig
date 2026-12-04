@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const recent = @import("recent.zig");
 const shell_key_repeat = @import("ui").key_repeat;
 const fold = @import("ui").fold;

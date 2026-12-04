@@ -4,7 +4,7 @@
 //! in tests/screencast.py.
 const std = @import("std");
 const i18n = @import("i18n");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const sources = @import("sources.zig");
 const cairo = @import("ui").cairo;
 const ui_button = @import("ui").widgets.button;

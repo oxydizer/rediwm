@@ -2,7 +2,7 @@
 //! bringing them back with the next editor. The files are `drafts.zig`'s.
 
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const key_repeat = @import("ui").key_repeat;
 const drafts = @import("drafts.zig");
 const Document = @import("document.zig").Document;

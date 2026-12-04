@@ -1,6 +1,6 @@
 //! Nonblocking, bounded clipboard pipes. Progress comes from the Wayland poll loop.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const a = std.heap.c_allocator;
 pub const limit = 1024 * 1024;
 pub const timeout_ms = 10000;

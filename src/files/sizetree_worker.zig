@@ -1,7 +1,7 @@
 //! Folder-size workers and their single-directory reads.
 const std = @import("std");
 const dirwalk = @import("platform").dirwalk;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const tree = @import("sizetree.zig");
 const reclaim = @import("sizetree_reclaim.zig");
 const Service = tree.Service;

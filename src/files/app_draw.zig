@@ -1,7 +1,7 @@
 //! Files drawing helpers: sizes, text, rounded shapes and damage clips.
 
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;

@@ -1,6 +1,6 @@
 //! The tab strip's tab list and the controls' hover feedback.
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const ui = @import("ui").cairo;
 const theme = @import("ui").theme;
 const button = @import("ui").widgets.button;

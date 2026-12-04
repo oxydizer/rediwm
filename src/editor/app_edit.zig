@@ -1,6 +1,6 @@
 //! Document keyboard edits and clipboard shortcuts.
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const tr = @import("i18n").tr;
 const App = @import("app.zig").App;
 const a = std.heap.c_allocator;

@@ -1,6 +1,6 @@
 # Code cleanup plan
 
-**Status:** steps A to H done on `refactor/maintainability-low-risk`. The
+**Status:** steps A to H done, and the three `c.zig` forwarders removed. The
 tables below describe `master` at `90348233` (2026-12-04), before any step.
 
 ## Goals
@@ -93,7 +93,7 @@ These can go:
 | `printing/native.zig` | the same |
 | `desktop/dotdesktop.zig` | only re-exports the start menu's parser |
 | `start_menu/mod.zig` | nothing imports it |
-| `files/c.zig`, `desktop/c.zig`, `share_picker/c.zig` | only re-export `c_gfx`, left over from `@cImport`; about 200 import lines to change (decision 3) |
+| `files/c.zig`, `desktop/c.zig`, `share_picker/c.zig` | only re-export `c_gfx`, left over from `@cImport` (decision 3) |
 
 Related dead code: 30 unused constants and imports at the top of
 `start_menu/panel.zig`, and the two unused wake-FD accessors in
@@ -124,7 +124,7 @@ Each step is a separate change that can be reviewed and reverted alone.
 
 | Step | Work | Risk | Check with |
 | --- | --- | --- | --- |
-| A | Delete the forwarders and dead code (goal 3, except the `c.zig` files) | Low | builds, unit tests |
+| A | Delete the forwarders and dead code (goal 3; the `c.zig` files came after H) | Low | builds, unit tests |
 | B | One clock helper in `src/platform/`; one rounded-rect path in `ui/cairo` | Low | unit tests, screenshots for the path |
 | C | IPC and Files I/O helper copies | Low | `tests/msg.py`, `ipc_automation.py`, `input_sources.py`, `test-files` |
 | D | Test names, keyboard flag names, poll slot names, program bit names | Low | unit tests, `shell_key_repeat.py`, `test-scene-pass` |
@@ -211,8 +211,8 @@ These are worth doing but serve none of the four goals:
    picker draw into a whole-number-scale buffer that the compositor shrinks.
    `app_kit` draws at the real scale, so at 1.5, say, their text and lines will
    change (most likely sharper).
-3. **Open: the three `c.zig` files.** Removing them is safe and compile-checked,
-   but touches about 200 lines for tidiness only.
+3. **The three `c.zig` files** (removed 2026-12-04): 201 imports in 193 files now
+   name `c_gfx` directly. `pdf/c.zig` and `wlr/c.zig` declare bindings and stay.
 
 ## How this was measured
 

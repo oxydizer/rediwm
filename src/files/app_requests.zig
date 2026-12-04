@@ -322,7 +322,7 @@ fn permissionError(err: anyerror) []const u8 {
     };
 }
 
-fn finishToggle(self: *App, path: []const u8, result: anyerror!@import("c.zig").api.mode_t) void {
+fn finishToggle(self: *App, path: []const u8, result: anyerror!@import("c_gfx").mode_t) void {
     const mode = result catch |err| {
         self.setStatusNotice(permissionError(err), true);
         return;

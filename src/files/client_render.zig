@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const ui_profile = @import("ui_profile.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;

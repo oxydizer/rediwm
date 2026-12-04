@@ -9,7 +9,7 @@ const ops_mod = @import("ops.zig");
 const clipboard_mod = @import("clipboard.zig");
 const deletion = @import("../delete_dialog.zig");
 const trash = @import("trash.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 fn startArchiveExport(self: *App, purpose: App.ArchiveExportPurpose) !void {
     _ = try @import("app_archives.zig").startExport(self, purpose);

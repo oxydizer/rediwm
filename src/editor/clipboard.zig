@@ -1,7 +1,7 @@
 //! Regular Wayland clipboard with bounded, nonblocking pipes and deadlines.
 const std = @import("std");
 const wl = @import("wayland").client.wl;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const transfer = @import("../files/transfer.zig");
 const App = @import("app.zig").App;
 const now = @import("ui").key_repeat.nowMs;

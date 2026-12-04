@@ -19,7 +19,7 @@ const ui_button = ui.widgets.button;
 const ui_field = ui.widgets.field;
 const secret_input = ui.widgets.secret_input;
 const app_draw = @import("app_draw.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 pub fn fieldRect(self: *App) header.Rect {
     const state = if (self.dialog) |*dlg| dlg.archive_create orelse return .{ .x = 0, .y = 0, .w = 0, .h = 0 } else return .{ .x = 0, .y = 0, .w = 0, .h = 0 };

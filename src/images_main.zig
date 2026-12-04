@@ -1,5 +1,5 @@
 const std = @import("std");
-const c = @import("files/c.zig").api;
+const c = @import("c_gfx");
 const formats = @import("images/formats.zig");
 const App = @import("images/app.zig").App;
 const a = std.heap.c_allocator;

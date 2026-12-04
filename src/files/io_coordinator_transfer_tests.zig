@@ -2,7 +2,7 @@
 //! selections, copies onto the source itself, moves onto itself, overlapping
 //! moves and unsupported file types (roadmap phase 2).
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const io_coordinator = @import("io_coordinator.zig");
 const io_service = @import("io_service.zig");
 const ops = @import("ops.zig");

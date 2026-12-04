@@ -11,7 +11,7 @@
 
 const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const ops = @import("ops.zig");
 const Allocator = std.mem.Allocator;
 

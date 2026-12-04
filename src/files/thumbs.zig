@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const platform = @import("platform");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const decode = @import("thumb_decode.zig");
 
 const a = std.heap.c_allocator;

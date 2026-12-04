@@ -3,7 +3,7 @@
 //! members reach the clipboard, a drag or Open With on staging the window
 //! holds until it gives it back.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const App = @import("app.zig").App;
 const ops = @import("ops.zig");
 const support = @import("io_coordinator_test_support.zig");

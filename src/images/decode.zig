@@ -2,7 +2,7 @@
 //! Pure functions over a path: no globals beyond the allocator, so any thread
 //! may call them (each call owns its own pixbuf loader).
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const png = @import("../png.zig");
 const a = std.heap.c_allocator;
 const Pixbuf = opaque {};

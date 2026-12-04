@@ -1,7 +1,7 @@
 //! Rendering: shm buffers, the frame and the client-side titlebar.
 
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const shell_ui = @import("ui").cairo;
 const wl = @import("wayland").client.wl;
 const ui_theme = @import("ui").theme;

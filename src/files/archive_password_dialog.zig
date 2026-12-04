@@ -11,7 +11,7 @@ const ui_dialog = ui.widgets.dialog;
 const ui_button = ui.widgets.button;
 const ui_field = ui.widgets.field;
 const app_draw = @import("app_draw.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 const State = @import("app_model.zig").ArchivePasswordState;
 pub const Geometry = struct {

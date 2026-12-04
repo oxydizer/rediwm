@@ -1,6 +1,6 @@
 const std = @import("std");
 const main_mod = @import("files/main.zig");
-const c = @import("files/c.zig").api;
+const c = @import("c_gfx");
 
 fn printUsage() void {
     const usage =

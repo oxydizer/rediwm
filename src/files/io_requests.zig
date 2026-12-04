@@ -13,7 +13,7 @@ const trash = @import("trash.zig");
 const properties = @import("properties.zig");
 const pins = @import("pins.zig");
 const pins_store = @import("pins_store.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const git_ops = @import("git_ops.zig");
 
 pub const Request = union(enum) {

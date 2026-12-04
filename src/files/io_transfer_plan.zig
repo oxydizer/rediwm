@@ -4,7 +4,7 @@
 //! coordinator calls it under the C1 exemption; stage S2 runs it as a prepare
 //! task on a discovery worker (docs/plans/files-io-threading-and-ownership.md §8).
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const io_service = @import("io_service.zig");
 const io_tree = @import("io_tree.zig");
 const ops_mod = @import("ops.zig");

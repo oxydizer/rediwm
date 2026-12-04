@@ -16,7 +16,7 @@
 //! consumers of the Service, and `PauseJob`, `ResumeJob` and `CancelJob` go
 //! into its external control queue: the Service is all it reaches.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const wire = @import("io_endpoint_wire.zig");
 const io_service = @import("io_service.zig");

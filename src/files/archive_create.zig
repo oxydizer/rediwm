@@ -4,7 +4,7 @@
 //! the returned path and must publish it without replacement, or unlink it.
 //! This module never exposes a partially written archive under its final name.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const a = @import("c_archive");
 const archive = @import("archive.zig");
 const io_thread_guard = @import("io_thread_guard.zig");

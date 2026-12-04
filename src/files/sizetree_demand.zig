@@ -10,7 +10,7 @@ const schedule = @import("sizetree_schedule.zig");
 const eviction = @import("sizetree_eviction.zig");
 const path_cache = @import("sizetree_path_cache.zig");
 const storage_reclaim = @import("sizetree_reclaim.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 const Record = struct {
     automatic: ?Level = null,

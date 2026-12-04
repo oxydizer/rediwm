@@ -5,7 +5,7 @@
 //! (`Document.top`) plus a pixel offset into that line, never a pixel count
 //! from the start of the file, which would need every line's height.
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const p = @import("pango.zig");
 const Document = @import("document.zig").Document;
 const lines = @import("lines.zig");

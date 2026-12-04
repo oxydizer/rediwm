@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_git = @import("app_git.zig");
 const worker_mod = @import("worker.zig");
 const testApp = @import("app_tests.zig").testApp;

@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const wl = @import("wayland").client.wl;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const io_service_mod = @import("io_service.zig");
 const worker_mod = @import("worker.zig");

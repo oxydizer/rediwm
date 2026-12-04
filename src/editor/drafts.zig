@@ -10,7 +10,7 @@
 //! business; nothing here knows about tabs or Wayland.
 const std = @import("std");
 const platform = @import("platform");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const op = @import("operation.zig");
 const Document = @import("document.zig").Document;
 const a = std.heap.c_allocator;

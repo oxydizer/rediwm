@@ -3,7 +3,7 @@
 //! context, so the worker threads in `thumbs.zig` and the tests share them;
 //! nothing here touches Cairo or Wayland.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const decode = @import("../images/decode.zig");
 const tc = @import("c_thumb_codec");
 const platform = @import("platform");

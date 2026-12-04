@@ -1,7 +1,7 @@
 //! Shared UTF-8 editor for paths, queries and filenames, and multi-line
 //! fields (`multiline`, laid out by `ui.text_area`).
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 pub const Editor = struct {
     text: std.ArrayList(u8) = .empty,

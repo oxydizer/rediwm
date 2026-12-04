@@ -1,6 +1,6 @@
 //! Path bindings and the allocation-free ready queue for path resolution.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const dirwalk = platform.dirwalk;
 const tree = @import("sizetree.zig");

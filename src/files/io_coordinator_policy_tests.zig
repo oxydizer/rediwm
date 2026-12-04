@@ -41,7 +41,7 @@ const Fixture = struct {
         var count: usize = 0;
         const dir_z = try support.allocZ(self.allocator, self.destination_dir);
         defer self.allocator.free(dir_z);
-        const c = @import("c.zig").api;
+        const c = @import("c_gfx");
         const dir = c.opendir(dir_z) orelse return error.OpenFailed;
         defer _ = c.closedir(dir);
         while (c.readdir(dir)) |entry| {
@@ -215,7 +215,7 @@ test "an endpoint client's ask waits with no window open, wants a host window, a
         if (support.waitReadable(service.externalWakeFd(), 10)) _ = service.drainExternalWake();
     } else return error.Timeout;
     // Still held a while later.
-    _ = @import("c.zig").api.usleep(100 * 1000);
+    _ = @import("c_gfx").usleep(100 * 1000);
     try std.testing.expect(service.conflictHostWanted());
 
     // The host window opens and answers like any window.

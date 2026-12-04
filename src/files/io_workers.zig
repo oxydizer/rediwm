@@ -4,7 +4,7 @@
 //! about Jobs, Operations, windows, or filesystem semantics.
 const std = @import("std");
 const platform = @import("platform");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const Allocator = std.mem.Allocator;
 
 /// A task a worker is running: its `stallKey` (0 when the Task type has

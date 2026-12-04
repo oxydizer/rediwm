@@ -133,12 +133,12 @@ pub fn audioButtonWidth(self: *App, index: usize) f64 {
     return if (buttonRect(self, index) != null) button_size + 6 else 0;
 }
 
-pub fn renderAudioButton(self: *App, cr: *@import("c.zig").api.cairo_t, index: usize) void {
+pub fn renderAudioButton(self: *App, cr: *@import("c_gfx").cairo_t, index: usize) void {
     const rect = buttonRect(self, index) orelse return;
     const current = isCurrent(self, index);
     const playing = current and self.audio_state.status == .playing;
     const hover = self.dialog == null and self.menu == null and rect.contains(self.mouse_x, self.mouse_y);
-    const c = @import("c.zig").api;
+    const c = @import("c_gfx");
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     c.cairo_rectangle(cr, @floatFromInt(self.sidebarWidth()), @floatFromInt(self.viewTop()), @floatFromInt(self.w - self.sidebarWidth() - self.scrollbarGutter()), @floatFromInt(@max(0, self.contentBottom() - self.viewTop())));

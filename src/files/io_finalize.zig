@@ -7,7 +7,7 @@
 //! then chmod is applied through the pinned descriptor.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const io_executor = @import("io_executor.zig");
 
 const input_header_size: usize = 4;

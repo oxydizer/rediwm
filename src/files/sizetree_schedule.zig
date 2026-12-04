@@ -1,5 +1,5 @@
 //! Allocation-free scan scheduling under the service mutex.
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const tree = @import("sizetree.zig");
 const Service = tree.Service;
 const Id = tree.Id;

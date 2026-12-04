@@ -14,7 +14,7 @@
 //! `<list> <sort> <folders_first>\t<path>`, each field a digit or `-` when it
 //! follows the default. Paths with a newline are not remembered.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 const a = std.heap.c_allocator;
 const header = "rediwm-folder-views 1\n";

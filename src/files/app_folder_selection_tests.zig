@@ -1,5 +1,5 @@
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const grouping = @import("app_folder_selection.zig");
 
 test "file menu suggests a selected name and excludes ineligible selections" {

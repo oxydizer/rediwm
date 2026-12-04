@@ -4,7 +4,7 @@ const App = @import("app.zig").App;
 const header = @import("header.zig");
 const draw = @import("app_draw.zig");
 const ui = @import("ui");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const scrollbar = ui.widgets.scrollbar;
 const playlist = @import("app_audio_playlist.zig");
 

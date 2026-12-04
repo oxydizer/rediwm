@@ -25,7 +25,7 @@ const wlr = @import("wlroots");
 const sn = @import("../node.zig");
 const pixman = @import("pixman");
 
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const host_mod = @import("host.zig");
 const Worker = @import("watcher.zig").Worker;

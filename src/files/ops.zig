@@ -4,7 +4,7 @@
 const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
 const platform = @import("platform");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const Allocator = std.mem.Allocator;
 
 const copy_buffer_size = 64 * 1024;

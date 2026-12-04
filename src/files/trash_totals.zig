@@ -7,7 +7,7 @@
 //! are counted, never followed, and directory or `.trashinfo` metadata is not
 //! included.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 const a = std.heap.c_allocator;
 

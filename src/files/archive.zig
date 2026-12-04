@@ -2,7 +2,7 @@
 //! archive-controlled programs. All output walks are relative to an owned dirfd.
 const std = @import("std");
 const tr = @import("i18n").tr;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const a = @import("c_archive");
 const Allocator = std.mem.Allocator;
 pub const Cancel = std.atomic.Value(bool);

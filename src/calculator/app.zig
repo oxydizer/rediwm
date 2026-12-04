@@ -3,7 +3,7 @@ const ui = @import("ui");
 const cairo = ui.cairo;
 const theme = ui.theme;
 const W = ui.layout.Widget;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const Model = @import("model.zig").Model;
 
 /// Give the entry twice the usual large-button label size.

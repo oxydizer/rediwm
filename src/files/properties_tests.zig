@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_tests = @import("app_tests.zig");
 const dirsize = @import("dirsize.zig");
 const io_requests = @import("io_requests.zig");

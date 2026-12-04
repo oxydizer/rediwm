@@ -10,7 +10,7 @@
 //! watch go to the listing worker, which owns the watcher.
 
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const git = @import("git.zig");
 const collation = @import("collation.zig");
 const worker_mod = @import("worker.zig");

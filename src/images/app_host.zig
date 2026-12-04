@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const wl = @import("app_kit").wayland.client.wl;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const Region = @import("ui").repaint.Region;
 const App = @import("app.zig").App;
 

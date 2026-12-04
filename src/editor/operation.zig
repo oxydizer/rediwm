@@ -1,6 +1,6 @@
 //! Immutable file/chooser jobs. The UI only consumes results after the eventfd wakes it.
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const document = @import("document.zig");
 const Document = document.Document;

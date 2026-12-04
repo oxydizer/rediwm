@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const wl = @import("wayland").client.wl;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const transfer = @import("transfer.zig");
 const max_sends = @import("client_lifecycle.zig").max_sends;

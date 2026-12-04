@@ -10,7 +10,7 @@
 //! connection once they have ended so Files can exit. Like the worker, it
 //! never calls the host.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const grid = @import("grid.zig");
 const Worker = @import("watcher.zig").Worker;
 const a = std.heap.c_allocator;
