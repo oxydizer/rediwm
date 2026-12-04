@@ -58,7 +58,7 @@ pub fn workerLoop(self: *Service) void {
                 scratch.names.clearRetainingCapacity();
                 const result = readDirectory(self.allocator, job.path.?, scan.ref.key, dir_buf, &scratch.found, &scratch.names);
                 self.lockAt(@src());
-                if (self.liveId(scan.ref)) |id| {
+                if (self.acceptScan(scan.ref, scan.revision)) |id| {
                     if (result) |read| {
                         if (!read.opened) {
                             if (read.missing) self.lostScan(id, job.path.?) else self.failScan(id);

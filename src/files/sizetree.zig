@@ -110,6 +110,8 @@ const Ref = struct { id: Id, key: Key, gen: u64 };
 
 pub const Node = struct {
     gen: u64 = 0,
+    /// Content revision, independent of node lifetime and demand.
+    mutation_revision: u64 = 0,
     live: bool = false,
     key: Key = .{ .dev = 0, .ino = 0 },
     /// Parent of a live node, or the next free slot after deletion.
@@ -619,6 +621,39 @@ pub const Service = struct {
     const markSubtree = schedule.markSubtree;
     pub const retryScan = schedule.retryScan;
 
+    /// Mark a cached directory (or its cached subtree) dirty by identity.
+    /// No path resolution or filesystem access is performed here.
+    pub fn invalidateDirectory(self: *Service, key: Key, recursive: bool) void {
+        self.lockAt(@src());
+        defer self.unlock();
+        const root = self.by_key.get(key) orelse return;
+        var id = root;
+        while (id != no_id) : (id = schedule.next(self, root, id, true)) {
+            const node = &self.nodes.items[id];
+            node.mutation_revision += 1;
+            if (!node.self_pending) {
+                node.self_pending = true;
+                self.propagate(id, 0, 1, 0);
+            }
+            if (!node.scanning and !node.waiting_for_parent) self.enqueue(id, node.level);
+            if (!recursive) break;
+        }
+        self.bump();
+    }
+
+    /// Called under the mutex before interpreting any scan outcome.
+    /// An obsolete read must not reconcile children or publish errors.
+    pub fn acceptScan(self: *Service, ref: Ref, revision: u64) ?Id {
+        const id = self.liveId(ref) orelse return null;
+        const node = &self.nodes.items[id];
+        if (node.mutation_revision == revision) return id;
+        node.scanning = false;
+        node.rescan = false;
+        if (!node.waiting_for_parent) self.enqueue(id, node.level);
+        self.bump();
+        return null;
+    }
+
     /// The node's path, built from its ancestors' names.
     fn pathOf(self: *Service, id: Id, buf: []u8) ?[:0]const u8 {
         var parts: [256][]const u8 = undefined;
@@ -660,7 +695,7 @@ pub const Service = struct {
 
     const Work = union(enum) {
         resolve: Resolution,
-        scan: struct { ref: Ref },
+        scan: struct { ref: Ref, revision: u64 },
     };
 
     pub fn take(self: *Service, path_buf: []u8) ?struct { work: Work, path: ?[:0]const u8 } {
@@ -682,7 +717,7 @@ pub const Service = struct {
                     };
                     node.scanning = true;
                     self.prefer_scan = false;
-                    return .{ .work = .{ .scan = .{ .ref = ref } }, .path = path };
+                    return .{ .work = .{ .scan = .{ .ref = ref, .revision = node.mutation_revision } }, .path = path };
                 }
             }
             // No eligible scan remains. Allow resolution to proceed
