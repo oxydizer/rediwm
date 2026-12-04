@@ -307,9 +307,10 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
     const child = try std.fs.path.join(allocator, &.{ root, "member.txt" });
     defer allocator.free(child);
     defer allocator.free(root);
+    const held_path = try allocator.dupe(u8, root);
 
     const handle = try runtime.resource_ledger.register(1, .archive_staging, .operation_executor);
-    try coordinator.handResourceToWindow(handle, .operation_executor, window.window_id, root);
+    try coordinator.handResourceToWindow(handle, .operation_executor, window.window_id, held_path);
 
     const sources = [_]struct { path: []const u8 }{
         .{ .path = child },
