@@ -18,15 +18,16 @@ pub const Client = struct {
     registry: registry_mod.Registry = .{},
     matches_ready: u8 = 0,
     stopped: bool = false,
-    pending_owners: [registry_mod.max_players]OwnerRequest = undefined,
-    pending_count: usize = 0,
+    pending_owners: [registry_mod.max_players]OwnerRequest = @splat(.{}),
+    failed: bool = false,
     on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void = null,
     on_change_context: ?*anyopaque = null,
 
     const OwnerRequest = struct {
-        serial: u32,
-        name: [255]u8,
-        len: usize,
+        client: ?*Client = null,
+        valid: bool = false,
+        name: [255]u8 = undefined,
+        len: usize = 0,
     };
 
     pub fn create(
@@ -74,14 +75,14 @@ pub const Client = struct {
         const self: *Client = @ptrCast(@alignCast(context.?));
         if (self.stopped) return;
         self.registry.clear();
-        self.pending_count = 0;
+        self.failed = true;
         self.matches_ready = 0;
         self.changed();
     }
 
     fn helloReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const self: *Client = @ptrCast(@alignCast(context.?));
-        if (self.stopped or self.connection != connection) return;
+        if (self.stopped or self.failed or self.connection != connection) return;
         const message = result catch |err| {
             log.warn("session bus Hello failed: {}", .{err});
             return;
@@ -115,7 +116,7 @@ pub const Client = struct {
 
     fn matchReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const self: *Client = @ptrCast(@alignCast(context.?));
-        if (self.stopped or self.connection != connection) return;
+        if (self.stopped or self.failed or self.connection != connection) return;
         const message = result catch |err| {
             log.warn("MPRIS signal subscription failed: {}", .{err});
             return;
@@ -136,7 +137,7 @@ pub const Client = struct {
 
     fn namesReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
         const self: *Client = @ptrCast(@alignCast(context.?));
-        if (self.stopped or self.connection != connection) return;
+        if (self.stopped or self.failed or self.connection != connection) return;
         const message = result catch |err| {
             log.warn("MPRIS ListNames failed: {}", .{err});
             return;
@@ -154,29 +155,34 @@ pub const Client = struct {
     }
 
     fn getOwner(self: *Client, name: []const u8) !void {
-        if (self.pending_count == self.pending_owners.len) return error.TooManyPlayers;
-        var body: wire.Writer = .{ .allocator = self.allocator };
-        defer body.deinit();
-        try body.string(name);
-        const serial = try self.connection.call(bus_name, bus_path, bus_name, "GetNameOwner", "s", &body, self, ownerReply, 5000);
-        var slot = &self.pending_owners[self.pending_count];
-        @memcpy(slot.name[0..name.len], name);
-        slot.len = name.len;
-        slot.serial = serial;
-        self.pending_count += 1;
+        if (name.len > 255 or name.len <= player_prefix.len) return error.InvalidName;
+        for (&self.pending_owners) |*slot| {
+            if (slot.client != null) continue;
+            slot.* = .{ .client = self, .valid = true, .len = name.len };
+            @memcpy(slot.name[0..name.len], name);
+            errdefer slot.* = .{};
+            var body: wire.Writer = .{ .allocator = self.allocator };
+            defer body.deinit();
+            try body.string(name);
+            _ = try self.connection.call(bus_name, bus_path, bus_name, "GetNameOwner", "s", &body, slot, ownerReply, 5000);
+            return;
+        }
+        return error.TooManyPlayers;
+    }
+
+    fn invalidateOwner(self: *Client, name: []const u8) void {
+        for (&self.pending_owners) |*slot| {
+            if (slot.client != null and std.mem.eql(u8, slot.name[0..slot.len], name)) slot.valid = false;
+        }
     }
 
     fn ownerReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
-        const self: *Client = @ptrCast(@alignCast(context.?));
-        if (self.stopped or self.connection != connection) return;
+        const slot: *OwnerRequest = @ptrCast(@alignCast(context.?));
+        const request = slot.*;
+        slot.* = .{};
+        const self = request.client orelse return;
+        if (!request.valid or self.stopped or self.failed or self.connection != connection) return;
         const message = result catch return;
-        const serial = message.headers.reply_serial orelse return;
-        var i: usize = 0;
-        while (i < self.pending_count and self.pending_owners[i].serial != serial) : (i += 1) {}
-        if (i == self.pending_count) return;
-        const request = self.pending_owners[i];
-        self.pending_count -= 1;
-        if (i != self.pending_count) self.pending_owners[i] = self.pending_owners[self.pending_count];
         if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "s")) return;
         var body = message.body;
         const owner = body.string() catch return;
@@ -190,10 +196,11 @@ pub const Client = struct {
 
     fn ownerChanged(context: ?*anyopaque, _: *dbus.Connection, message: wire.Message) !void {
         const self: *Client = @ptrCast(@alignCast(context.?));
-        if (self.stopped) return;
+        if (self.stopped or self.failed) return;
         const change = try protocol.nameOwnerChanged(message);
         if (!std.mem.startsWith(u8, change.name, player_prefix) or std.mem.eql(u8, change.name, player_prefix ++ "playerctld")) return;
         _ = try self.registry.observe(change.name, change.new_owner);
+        self.invalidateOwner(change.name);
         self.changed();
     }
 
