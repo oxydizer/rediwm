@@ -19,9 +19,17 @@ pub const Client = struct {
     matches_ready: u8 = 0,
     stopped: bool = false,
     pending_owners: [registry_mod.max_players]OwnerRequest = @splat(.{}),
+    pending_snapshots: [registry_mod.max_players]SnapshotRequest = @splat(.{}),
     failed: bool = false,
     on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void = null,
     on_change_context: ?*anyopaque = null,
+
+    const SnapshotRequest = struct {
+        client: ?*Client = null,
+        token: u64 = 0,
+        revision: u64 = 0,
+        refresh: bool = false,
+    };
 
     const OwnerRequest = struct {
         client: ?*Client = null,
@@ -220,10 +228,11 @@ pub const Client = struct {
         var body = message.body;
         const owner = body.string() catch return;
         body.done() catch return;
-        _ = self.registry.observe(request.name[0..request.len], owner) catch |err| {
+        const token = self.registry.observe(request.name[0..request.len], owner) catch |err| {
             log.warn("invalid MPRIS owner for {s}: {}", .{ request.name[0..request.len], err });
             return;
         };
+        if (token) |t| self.requestSnapshot(t) catch |err| log.warn("MPRIS snapshot request failed: {}", .{err});
         self.changed();
     }
 
@@ -233,19 +242,64 @@ pub const Client = struct {
         const change = try protocol.nameOwnerChanged(message);
         if (!std.mem.startsWith(u8, change.name, player_prefix) or std.mem.eql(u8, change.name, player_prefix ++ "playerctld")) return;
         self.invalidateOwner(change.name);
-        _ = try self.registry.observe(change.name, change.new_owner);
+        if (try self.registry.observe(change.name, change.new_owner)) |token| self.requestSnapshot(token) catch |err| log.warn("MPRIS snapshot request failed: {}", .{err});
         self.changed();
+    }
+
+    fn requestSnapshot(self: *Client, token: u64) !void {
+        const entry = self.registry.find(token) orelse return;
+        for (&self.pending_snapshots) |*slot| {
+            if (slot.client != null and slot.token == token) {
+                slot.refresh = true;
+                return;
+            }
+        }
+        for (&self.pending_snapshots) |*slot| {
+            if (slot.client != null) continue;
+            slot.* = .{ .client = self, .token = token, .revision = entry.revision };
+            errdefer slot.* = .{};
+            var body: wire.Writer = .{ .allocator = self.allocator };
+            defer body.deinit();
+            try body.string("org.mpris.MediaPlayer2.Player");
+            _ = try self.connection.call(entry.destination(), "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "GetAll", "s", &body, slot, snapshotReply, 5000);
+            return;
+        }
+        return error.TooManyPendingSnapshots;
+    }
+
+    fn snapshotReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const slot: *SnapshotRequest = @ptrCast(@alignCast(context.?));
+        const request = slot.*;
+        slot.* = .{};
+        const self = request.client orelse return;
+        if (self.stopped or self.failed or self.connection != connection or connection.closed) return;
+        const entry = self.registry.find(request.token) orelse return;
+        if (request.refresh or entry.revision != request.revision) {
+            self.requestSnapshot(request.token) catch |err| log.warn("MPRIS refresh failed: {}", .{err});
+            return;
+        }
+        const message = result catch return;
+        if (!std.mem.eql(u8, message.headers.sender orelse "", entry.destination())) return;
+        const state = protocol.getAll(message, request.token) catch return;
+        if (self.registry.update(request.token, request.revision, state)) self.changed();
     }
 
     fn propertiesChanged(context: ?*anyopaque, _: *dbus.Connection, message: wire.Message) !void {
         const self: *Client = @ptrCast(@alignCast(context.?));
         if (self.stopped or self.failed) return;
-        // Property snapshots are attached in the next increment. Receiving
-        // and filtering this signal here establishes the event-driven path.
+        const sender = message.headers.sender orelse return;
         if (!std.mem.eql(u8, message.headers.signature, "sa{sv}as")) return error.InvalidSignal;
         var body = message.body;
-        const iface = try body.string();
-        if (!std.mem.eql(u8, iface, "org.mpris.MediaPlayer2.Player")) return;
+        if (!std.mem.eql(u8, try body.string(), "org.mpris.MediaPlayer2.Player")) return;
+        var changed_any = false;
+        for (self.registry.entries[0..self.registry.count]) |*entry| {
+            if (!std.mem.eql(u8, sender, entry.destination())) continue;
+            const token = entry.state.token;
+            const update = try protocol.propertiesChanged(message, entry.state);
+            if (self.registry.update(token, entry.revision, update.player)) changed_any = true;
+            if (update.needs_refresh) self.requestSnapshot(token) catch |err| log.warn("MPRIS refresh failed: {}", .{err});
+        }
+        if (changed_any) self.changed();
     }
 };
 
@@ -363,7 +417,15 @@ test "owner discovery requests complete through event loop transport" {
     try std.testing.expectEqual(@as(isize, @intCast(bytes.len)), c.write(fds[1], bytes.ptr, bytes.len));
     try loop.dispatch(100);
     try std.testing.expectEqual(@as(usize, 1), client.registry.count);
+    try std.testing.expectEqual(@as(usize, 1), connection.pending.items.len);
+    connection.pending.items[0].deadline = 0;
+    try connection.armTimer();
+    for (0..10) |_| {
+        if (connection.pending.items.len == 0) break;
+        try loop.dispatch(100);
+    }
     try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
+    try std.testing.expect(client.pending_snapshots[0].client == null);
     try std.testing.expect(client.pending_owners[0].client == null);
 
     try client.getOwner(player_prefix ++ "timeout");
