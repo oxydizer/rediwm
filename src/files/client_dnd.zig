@@ -267,7 +267,8 @@ fn startFileDragPaths(
     source.offer("application/x-rediwm-file-transfer");
     // The receiving file manager performs moves; upload targets choose copy.
     // A move out of the Trash would leave the entry's metadata behind: Restore does it properly.
-    if (source.getVersion() >= 3) source.setActions(.{ .copy = true, .move = !self.app.inTrash() });
+    // Archive exports are temporary copies, not movable archive members.
+    if (source.getVersion() >= 3) source.setActions(.{ .copy = true, .move = dragAllowsMove(self.app.inTrash(), clip.staging_lease != null) });
     self.drag_source = clip;
     self.app.cancelWheel();
     self.app.cancelDrag();
@@ -333,4 +334,15 @@ pub fn stepArchiveDrag(self: *Client) void {
     }
     // Failed or cancelled: nothing will come.
     if (!@import("app_archives.zig").pending(&self.app, tag)) self.pending_archive_drag = null;
+}
+
+fn dragAllowsMove(in_trash: bool, staged: bool) bool {
+    return !in_trash and !staged;
+}
+
+test "archive exports and Trash drags are copy only" {
+    try std.testing.expect(dragAllowsMove(false, false));
+    try std.testing.expect(!dragAllowsMove(false, true));
+    try std.testing.expect(!dragAllowsMove(true, false));
+    try std.testing.expect(!dragAllowsMove(true, true));
 }
