@@ -145,6 +145,35 @@ pub fn cancel(svc: *Service, entry: *PathEntry) void {
     entry.resolution = null;
 }
 
+/// Match an absolute directory scope on component boundaries.
+fn covers(root: []const u8, path: []const u8) bool {
+    const scope = std.mem.trimEnd(u8, root, "/");
+    if (scope.len == 0) return root.len != 0 and std.mem.startsWith(u8, path, "/");
+    return std.mem.eql(u8, scope, path) or
+        (path.len > scope.len and std.mem.startsWith(u8, path, scope) and path[scope.len] == '/');
+}
+
+/// Invalidate identity bindings, not directory contents. Owner records survive.
+/// The caller must separately dirty affected content/ancestor measurements.
+pub fn invalidateScope(svc: *Service, root: []const u8) void {
+    svc.lockAt(@src());
+    defer svc.unlock();
+    var iterator = svc.paths.valueIterator();
+    while (iterator.next()) |slot| {
+        const entry = slot.*;
+        if (!covers(root, entry.path)) continue;
+        cancel(svc, entry);
+        if (entry.node != no_id) {
+            demand.adjustDirect(svc, entry.node, demand.pathLevel(entry), null);
+            demand.unbind(entry, svc);
+        }
+        entry.expected_key = null;
+        entry.auto_allowed = true;
+        queue(svc, entry);
+    }
+    svc.bump();
+}
+
 pub fn take(svc: *Service) ?Job {
     for (&svc.resolve_ready) |*ready| {
         const entry = ready.first orelse continue;
@@ -228,4 +257,51 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
     if (node.self_pending and !node.paused and !node.scanning) svc.enqueue(id, node.level);
     svc.maintainBudget();
     return false;
+}
+
+test "mutation scope matches directory components" {
+    try std.testing.expect(covers("/home/foo", "/home/foo"));
+    try std.testing.expect(covers("/home/foo/", "/home/foo/bar"));
+    try std.testing.expect(!covers("/home/foo", "/home/foobar"));
+    try std.testing.expect(covers("/", "/home/foo"));
+    try std.testing.expect(!covers("", "/home/foo"));
+}
+
+fn testPolicy(_: u32, _: u32, _: ?u64) ?bool {
+    return true;
+}
+
+test "path mutation rejects obsolete resolution and preserves demand" {
+    const svc = try Service.create(std.testing.allocator, 0, testPolicy);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    svc.request(&owner, "/fixture/foo", .visible, .{});
+    svc.request(&owner, "/fixture/foobar", .visible, .{});
+    const old = blk: {
+        svc.lock();
+        defer svc.unlock();
+        break :blk take(svc).?;
+    };
+    defer old.deinit(svc.allocator);
+    try std.testing.expectEqualStrings("/fixture/foo", old.path);
+    const sibling_id = svc.paths.get("/fixture/foobar").?.resolution;
+    invalidateScope(svc, "/fixture/foo");
+    try std.testing.expect(!resolved(svc, old, .{ .dev = 1, .ino = 1 }, true));
+    try std.testing.expectEqual(no_id, old.entry.node);
+    try std.testing.expectEqual(sibling_id, svc.paths.get("/fixture/foobar").?.resolution);
+    const replacement = blk: {
+        svc.lock();
+        defer svc.unlock();
+        const sibling = take(svc).?;
+        sibling.deinit(svc.allocator);
+        break :blk take(svc).?;
+    };
+    defer replacement.deinit(svc.allocator);
+    try std.testing.expect(old.id != replacement.id);
+    try std.testing.expect(!resolved(svc, replacement, .{ .dev = 1, .ino = 2 }, true));
+    try std.testing.expectEqual(@as(u64, 2), svc.nodes.items[replacement.entry.node].key.ino);
+    invalidateScope(svc, "/fixture/foo");
+    try std.testing.expectEqual(no_id, replacement.entry.node);
+    try std.testing.expect(replacement.entry.resolution != null);
 }
