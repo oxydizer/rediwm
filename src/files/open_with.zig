@@ -177,8 +177,8 @@ pub const State = struct {
         return self.placement.motion(self.baseGeometry(w, h).box, w, h, x, y);
     }
 
-    pub fn init(a: std.mem.Allocator, paths: []const []const u8) !State {
-        return fromApplications(try associations.Applications.init(a, paths));
+    pub fn init(a: std.mem.Allocator, paths: []const []const u8, locale_name: []const u8) !State {
+        return fromApplications(try associations.Applications.init(a, paths, locale_name));
     }
 
     /// Takes ownership of a prepared application list. Hosts may discover
