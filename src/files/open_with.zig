@@ -178,7 +178,12 @@ pub const State = struct {
     }
 
     pub fn init(a: std.mem.Allocator, paths: []const []const u8) !State {
-        const apps = try associations.Applications.init(a, paths);
+        return fromApplications(try associations.Applications.init(a, paths));
+    }
+
+    /// Takes ownership of a prepared application list. Hosts may discover
+    /// associations on a worker before transferring them to the UI thread.
+    pub fn fromApplications(apps: associations.Applications) State {
         return .{ .apps = apps, .all = apps.recommended == 0, .focus = .search };
     }
 
