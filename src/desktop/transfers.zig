@@ -52,6 +52,7 @@ const Job = struct {
     /// 0 until the answer to `SubmitJob` arrives.
     job_id: u64 = 0,
     tracked_drop: bool = false,
+    source_count: usize = 0,
     /// Owned; empty when the request had no `places`.
     targets: []Target = &.{},
     label_buf: [64]u8 = undefined,
@@ -277,7 +278,7 @@ pub const Transfers = struct {
                 continue;
             };
             defer a.free(line);
-            var job: Job = .{ .request_id = id, .targets = makeTargets(r), .tracked_drop = r.tracked_drop };
+            var job: Job = .{ .request_id = id, .targets = makeTargets(r), .tracked_drop = r.tracked_drop, .source_count = r.sources.len };
             const name = std.fs.path.basename(r.sources[0]);
             job.label_len = @min(name.len, job.label_buf.len);
             @memcpy(job.label_buf[0..job.label_len], name[0..job.label_len]);
@@ -342,7 +343,7 @@ pub const Transfers = struct {
         if (object.get("id")) |id_value| if (id_value == .string and id_value.string.len > 1 and id_value.string[0] == 'r') {
             const request_id = std.fmt.parseInt(u64, id_value.string[1..], 10) catch return;
             const index = self.jobIndex(.request, request_id) orelse return;
-            if (object.get("result")) |result| if (result == .object) if (result.object.get("job_id")) |job_id| if (job_id == .integer) {
+            if (object.get("result")) |result| if (result == .object) if (result.object.get("job_id")) |job_id| if (job_id == .integer and job_id.integer > 0) {
                 self.jobs.items[index].job_id = @intCast(job_id.integer);
                 return;
             };
@@ -359,7 +360,7 @@ pub const Transfers = struct {
 
     fn jobChanged(self: *Transfers, job: std.json.ObjectMap) void {
         const id = job.get("id") orelse return;
-        if (id != .integer) return;
+        if (id != .integer or id.integer <= 0) return;
         const index = self.jobIndex(.job, @intCast(id.integer)) orelse return;
         const state = if (job.get("state")) |s| if (s == .string) s.string else "" else "";
         const ended = std.mem.eql(u8, state, "completed") or std.mem.eql(u8, state, "completed_with_errors") or
@@ -367,14 +368,16 @@ pub const Transfers = struct {
         if (!ended) return;
         const entry = self.jobs.orderedRemove(index);
         defer entry.deinit();
-        self.completeDrop(entry.tracked_drop, std.mem.eql(u8, state, "completed"));
-        if (std.mem.eql(u8, state, "failed") or std.mem.eql(u8, state, "completed_with_errors"))
+        const success = std.mem.eql(u8, state, "completed") and allResultsDone(job.get("results"), entry.source_count);
+        self.completeDrop(entry.tracked_drop, success);
+        if ((entry.tracked_drop and !success) or std.mem.eql(u8, state, "failed") or std.mem.eql(u8, state, "completed_with_errors"))
             self.notice("Some items of {s} could not be changed", .{entry.label()});
         if (entry.targets.len == 0) return;
         const results = job.get("results") orelse return;
         if (results != .array) return;
         for (results.array.items, 0..) |result, i| {
             if (result != .object) continue;
+            if (!resultDone(result)) continue;
             const path = result.object.get("path") orelse continue;
             if (path != .string) continue;
             const source: ?[]const u8 = if (result.object.get("source")) |v| if (v == .string) v.string else null else null;
@@ -426,6 +429,19 @@ pub const Transfers = struct {
         self.setNoticeLocked(text);
     }
 };
+
+fn resultDone(result: std.json.Value) bool {
+    if (result != .object) return false;
+    const status = result.object.get("status") orelse return false;
+    return status == .string and std.mem.eql(u8, status.string, "done");
+}
+
+fn allResultsDone(value: ?std.json.Value, count: usize) bool {
+    const results = value orelse return false;
+    if (count == 0 or results != .array or results.array.items.len != count) return false;
+    for (results.array.items) |result| if (!resultDone(result)) return false;
+    return true;
+}
 
 /// The `message` of an answer's `error`, or "".
 fn errorMessage(object: std.json.ObjectMap) []const u8 {
@@ -538,4 +554,76 @@ test "desktop transfers: each result lands at its own source's cell" {
     try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 1 }, job.placeFor(null, 0).?);
     try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 2 }, job.placeFor("/elsewhere/B", 1).?);
     try std.testing.expect(job.placeFor(null, 2) == null);
+}
+
+test "desktop transfers: submit reply and running job do not acknowledge a drop" {
+    var worker: Worker = undefined;
+    worker.drop_done = .init(false);
+    worker.drop_success = .init(false);
+    worker.wake_main = -1;
+    var transfers: Transfers = undefined;
+    try transfers.init(&worker);
+    defer transfers.deinit();
+    try transfers.jobs.append(a, .{ .request_id = 7, .tracked_drop = true, .source_count = 1 });
+    transfers.handleLine("{\"id\":\"r7\",\"result\":{\"job_id\":42}}");
+    try std.testing.expectEqual(@as(u64, 42), transfers.jobs.items[0].job_id);
+    transfers.handleLine("{\"jobs\":[{\"id\":42,\"state\":\"running\"}]}");
+    try std.testing.expect(!worker.drop_done.load(.acquire));
+    transfers.handleLine("{\"jobs\":[{\"id\":42,\"state\":\"completed\",\"results\":[{\"status\":\"done\"}]}]}");
+    try std.testing.expect(worker.drop_done.load(.acquire));
+    try std.testing.expect(worker.drop_success.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
+    worker.drop_done.store(false, .release);
+    transfers.handleLine("{\"jobs\":[{\"id\":42,\"state\":\"completed\"}]}");
+    try std.testing.expect(!worker.drop_done.load(.acquire));
+}
+
+test "desktop transfers: unsuccessful terminal records never acknowledge success" {
+    const records = [_][]const u8{
+        "{\"jobs\":[{\"id\":42,\"state\":\"failed\"}]}",
+        "{\"jobs\":[{\"id\":42,\"state\":\"cancelled\"}]}",
+        "{\"jobs\":[{\"id\":42,\"state\":\"completed_with_errors\",\"results\":[{\"status\":\"done\"},{\"status\":\"failed\"}]}]}",
+        "{\"jobs\":[{\"id\":42,\"state\":\"completed\",\"results\":[{\"status\":\"done\"},{\"status\":\"skipped\"}]}]}",
+        "{\"jobs\":[{\"id\":42,\"state\":\"completed\",\"results\":[{\"status\":\"done\"}]}]}",
+        "{\"jobs\":[{\"id\":42,\"state\":\"completed\"}]}",
+        "{\"jobs\":[{\"id\":42,\"state\":\"completed\",\"results\":[{\"status\":\"done\"},{}]}]}",
+    };
+    var worker: Worker = undefined;
+    worker.wake_main = -1;
+    var transfers: Transfers = undefined;
+    try transfers.init(&worker);
+    defer transfers.deinit();
+    for (records) |record| {
+        worker.drop_done = .init(false);
+        worker.drop_success = .init(true);
+        try transfers.jobs.append(a, .{ .request_id = 7, .job_id = 42, .tracked_drop = true, .source_count = 2 });
+        transfers.handleLine(record);
+        try std.testing.expect(worker.drop_done.load(.acquire));
+        try std.testing.expect(!worker.drop_success.load(.acquire));
+        try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
+    }
+}
+
+test "desktop transfers: rejection and disconnect release tracked drop only" {
+    var worker: Worker = undefined;
+    worker.drop_done = .init(false);
+    worker.drop_success = .init(true);
+    worker.wake_main = -1;
+    var transfers: Transfers = undefined;
+    try transfers.init(&worker);
+    defer transfers.deinit();
+    try transfers.jobs.append(a, .{ .request_id = 6 });
+    transfers.handleLine("{\"id\":\"r6\",\"error\":{\"message\":\"refused\"}}");
+    try std.testing.expect(!worker.drop_done.load(.acquire));
+    try transfers.jobs.append(a, .{ .request_id = 7, .tracked_drop = true });
+    transfers.handleLine("{\"id\":\"r7\",\"error\":{\"message\":\"refused\"}}");
+    try std.testing.expect(worker.drop_done.load(.acquire));
+    try std.testing.expect(!worker.drop_success.load(.acquire));
+    worker.drop_done.store(false, .release);
+    worker.drop_success.store(true, .release);
+    try transfers.jobs.append(a, .{ .request_id = 8, .job_id = 42, .tracked_drop = true });
+    transfers.lost();
+    try std.testing.expect(worker.drop_done.load(.acquire));
+    try std.testing.expect(!worker.drop_success.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
 }
