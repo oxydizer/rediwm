@@ -530,7 +530,10 @@ pub const Command = struct {
     pub fn class(self: Command) CommandClass {
         return switch (self.kind) {
             .submit_job, .start_discovery, .prioritize_discovery, .request, .watch_view, .unwatch_view, .prioritize_entry, .promote_subtree => .normal,
-            .pause_job, .resume_job, .cancel_job, .resolve_conflict, .release_borrow, .dispose_resource => .control,
+            // Disposal shares the window's FIFO with submits: a transfer
+            // accepted before disposal must acquire its staging hold first.
+            .dispose_resource => .normal,
+            .pause_job, .resume_job, .cancel_job, .resolve_conflict, .release_borrow => .control,
         };
     }
 };
