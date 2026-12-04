@@ -702,6 +702,9 @@ pub const Desktop = struct {
                 reaper.releaseReservation();
                 return;
             };
+            if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") != null) {
+                pool.holdWorkerForLifecycleTest();
+            }
             self.properties_sizes = pool;
             break :blk pool;
         };
