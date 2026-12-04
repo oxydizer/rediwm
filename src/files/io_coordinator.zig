@@ -10,6 +10,7 @@ const io_service_tasks = @import("io_service_tasks.zig");
 const resources = @import("io_coordinator_resources.zig");
 const lifecycle = @import("io_coordinator_lifecycle.zig");
 const deletions = @import("io_coordinator_deletions.zig");
+const policy = @import("io_coordinator_policy.zig");
 const job_views = @import("io_coordinator_views.zig");
 const coordinator_requests = @import("io_coordinator_requests.zig");
 const notify = @import("io_coordinator_notify.zig");
@@ -64,6 +65,11 @@ pub const Published = struct {
     held: bool = false,
     /// Marked stalled in the Manager: a task of it is stuck.
     stalled: bool = false,
+    /// How the job's conflicts are answered (`io_coordinator_policy.zig`).
+    conflict_policy: io_service.ConflictPolicy = .ask,
+    /// Submitted by an endpoint client: its per-source results are built
+    /// when it ends (`io_coordinator_results.zig`).
+    report_results: bool = false,
 
     pub fn setPaths(self: *Published, allocator: std.mem.Allocator, source: ?[]const u8, destination: ?[]const u8) void {
         if (source) |path| self.source_path = allocator.dupe(u8, path) catch null;
@@ -86,6 +92,11 @@ const rate_sample_interval_ms = 1000;
 /// Ids for submits that failed before a Manager job existed. The high bit
 /// keeps them apart from Manager job ids, which count up from 1.
 const failed_submit_id_base: JobId = 1 << 63;
+comptime {
+    // Their controls go to the coordinator, never the torrent bridge.
+    std.debug.assert(!io_service.isTorrentJob(deletions.id_base));
+    std.debug.assert(!io_service.isTorrentJob(failed_submit_id_base));
+}
 
 fn monotonicMs() i64 {
     var ts: c.struct_timespec = undefined;
@@ -132,6 +143,9 @@ pub const Coordinator = struct {
     thread: ?std.Thread = null,
     published: std.AutoHashMapUnmanaged(JobId, Published) = .empty,
     next_failed_submit_id: JobId = failed_submit_id_base,
+    /// The conflict a policy Rename asked a worker a free name for, while
+    /// the answer is out (`io_coordinator_policy.zig`).
+    policy_rename_pending: ?u64 = null,
     /// Blocking filesystem work handed off by this thread (threading §8).
     tasks: *io_service_tasks.Pool = undefined,
     task_context: io_service_tasks.Context = undefined,
@@ -277,7 +291,11 @@ pub const Coordinator = struct {
                 if (!self.draining) self.beginDraining();
                 if (self.abort_requested.load(.acquire) and !self.aborting) self.abortAll();
             }
+            // Conflicts a policy answers go first: they are never anyone's
+            // to cancel for want of a window.
+            const more_answers = self.answerPolicyConflicts();
             if (!self.service.anyWindowOpen() or self.draining) self.cancelUnanswerableConflicts();
+            self.service.setConflictHostWanted(self.conflictHostWanted());
 
             const now = monotonicMs();
             var deadline = self.publishRecords(now);
@@ -296,7 +314,7 @@ pub const Coordinator = struct {
             if (self.draining and self.isIdle()) break;
             // While draining, re-check progress at least every 50 ms: the
             // phase is short, and some transitions raise no wake of their own.
-            if (more_commands) continue;
+            if (more_commands or more_answers) continue;
             self.waitForWork(if (self.draining) earliest(deadline, monotonicMs() + 50) else deadline);
         }
     }
@@ -306,6 +324,7 @@ pub const Coordinator = struct {
     const abortAll = lifecycle.abortAll;
     const cancelUnanswerableConflicts = lifecycle.cancelUnanswerableConflicts;
     const isIdle = lifecycle.isIdle;
+    const retireReadyJobs = lifecycle.retireReadyJobs;
     const submitDeletion = deletions.submitDeletion;
     const cancelDeletion = deletions.cancelDeletion;
     pub const cancelAllDeletions = deletions.cancelAllDeletions;
@@ -436,12 +455,16 @@ pub const Coordinator = struct {
     /// task. `applyPrepared` finishes the submit when the plan returns.
     fn handleSubmit(self: *Coordinator, routed: *io_service.RoutedCommand) void {
         var record: io_service.JobRecord = .{
+            // Assigned at admission (`Service.takeJobId`); 0 only for
+            // commands built without the Service, in tests.
+            .id = routed.command.job_id,
             .origin_window_id = routed.window_id,
             .submit_tag = routed.command.submit_tag,
             .started_at_ms = wallClockMs(),
         };
         const payload = routed.command.payload orelse
             return self.failSubmit(&record, error.MissingTransferPayload);
+        record.setClientTag(payload.clientTag());
         if (payload.data == .deletion) return self.submitDeletion(routed, record);
         if (payload.data == .archive) return self.submitArchive(routed, record);
         if (payload.data == .archive_create)
@@ -456,7 +479,7 @@ pub const Coordinator = struct {
         record.setDestination(request.destination_path);
 
         const manager = &self.runtime.manager;
-        const job_id = manager.createJob(routed.window_id) catch |err|
+        const job_id = self.createManagerJob(routed) catch |err|
             return self.failSubmit(&record, err);
         record.id = job_id;
         record.state = .planning;
@@ -473,7 +496,11 @@ pub const Coordinator = struct {
             std.debug.assert(manager.discardPlanningJob(job_id));
             return;
         };
-        self.published.putAssumeCapacity(job_id, .{ .record = record });
+        self.published.putAssumeCapacity(job_id, .{
+            .record = record,
+            .conflict_policy = request.conflict_policy,
+            .report_results = payload.report_results,
+        });
         self.published.getPtr(job_id).?.setPaths(self.allocator, if (request.sources.len > 0) request.sources[0].path else null, request.destination_path);
         self.preparing.putAssumeCapacity(job_id, .{ .mode = request.mode });
 
@@ -483,9 +510,20 @@ pub const Coordinator = struct {
     }
 
     /// A submit that failed before any Manager job existed.
+    /// The Manager job of a submit, under the id it was admitted with.
+    pub fn createManagerJob(self: *Coordinator, routed: *const io_service.RoutedCommand) !JobId {
+        const manager = &self.runtime.manager;
+        const given = routed.command.job_id;
+        return if (given != 0) manager.createJobWithId(given, routed.window_id) else manager.createJob(routed.window_id);
+    }
+
     pub fn failSubmit(self: *Coordinator, record: *io_service.JobRecord, err: anyerror) void {
-        record.id = self.next_failed_submit_id;
-        self.next_failed_submit_id += 1;
+        // The submitter was told its admission id: the failure is reported
+        // under it.
+        if (record.id == 0) {
+            record.id = self.next_failed_submit_id;
+            self.next_failed_submit_id += 1;
+        }
         record.state = .failed;
         record.error_code = @backingInt(rejectionCode(err));
         record.finished_at_ms = record.started_at_ms;
@@ -509,6 +547,13 @@ pub const Coordinator = struct {
         self.service.updateJobRecord(record) catch {};
         self.service.retireJobRecord(job_id) catch {};
     }
+
+    const coordinator_policy = @import("io_coordinator_policy.zig");
+    pub const answerPolicyConflicts = coordinator_policy.answerPolicyConflicts;
+    pub const finishPolicyRename = coordinator_policy.finishPolicyRename;
+    pub const storeResults = @import("io_coordinator_results.zig").storeResults;
+
+    pub const conflictHostWanted = coordinator_policy.conflictHostWanted;
 
     const coordinator_tasks = @import("io_coordinator_tasks.zig");
     pub const submitTask = coordinator_tasks.submitTask;
@@ -658,8 +703,9 @@ pub const Coordinator = struct {
                 }
             }
             next.borrow_count = @intCast(@min(self.runtime.resource_ledger.jobBorrowCount(summary.id), 255));
+            // A conflict its policy answers is never offered to a window.
             next.pending_conflict = if (head) |conflict|
-                (if (conflict.job_id == summary.id) conflict.id else 0)
+                (if (conflict.job_id == summary.id and !policy.hidesConflict(self, summary.id)) conflict.id else 0)
             else
                 0;
             next.conflict_orphaned = next.pending_conflict != 0 and
@@ -668,6 +714,9 @@ pub const Coordinator = struct {
                 std.log.info("Files job {d} waits on conflict {d}{s}", .{ summary.id, next.pending_conflict, if (next.conflict_orphaned) " (its window is gone)" else "" });
             if (next.state.isTerminal() and next.finished_at_ms == 0) {
                 next.finished_at_ms = wallClockMs();
+                // Before the final record is written, so the submitter
+                // finds them when it reads that record.
+                if (entry.report_results) self.storeResults(summary.id, next.origin_window_id);
                 notify.jobEnded(self, next);
             }
             // Retirement is automatic (architecture §6). It happens once the
@@ -715,29 +764,6 @@ pub const Coordinator = struct {
             }
         }
         return deadline;
-    }
-
-    fn retireReadyJobs(self: *Coordinator) void {
-        while (true) {
-            var candidate: ?JobId = null;
-            var iterator = self.runtime.retirement_requests.keyIterator();
-            while (iterator.next()) |job_id| {
-                if (self.runtime.isJobRetirementReady(job_id.*)) {
-                    candidate = job_id.*;
-                    break;
-                }
-            }
-
-            const job_id = candidate orelse return;
-            if (!self.runtime.retireJobIfReady(job_id)) return;
-            if (self.published.fetchRemove(job_id)) |removed| {
-                var gone = removed;
-                gone.value.freePaths(self.allocator);
-                self.service.retireJobRecord(job_id) catch |err| {
-                    std.log.err("Files job record retirement for job {d} failed: {s}", .{ job_id, @errorName(err) });
-                };
-            }
-        }
     }
 };
 

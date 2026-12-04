@@ -225,7 +225,7 @@ test "endpoint: an overlong request is refused and the connection closed" {
 
     const fd = try connectRaw(&paths);
     defer _ = c.close(fd);
-    const junk = try allocator.alloc(u8, wire.max_line + 10);
+    const junk = try allocator.alloc(u8, wire.max_request_line + 10);
     defer allocator.free(junk);
     @memset(junk, 'x');
     _ = c.send(fd, junk.ptr, junk.len, c.MSG_NOSIGNAL);

@@ -15,6 +15,8 @@ fn printUsage() void {
         \\  --save        Choose a save destination
         \\  --folder      Choose a folder
         \\  --chooser-stdin  Read chooser options as JSON from stdin
+        \\  --service     Serve file operations for other RediWM components,
+        \\                with no window (exits when they are done)
         \\
         \\Keyboard shortcuts:
         \\  Alt+Left      Navigate Back
@@ -92,6 +94,7 @@ pub fn main(init: std.process.Init) void {
     const raw_args = init.minimal.args.vector;
     var target_arg: ?[]const u8 = null;
     var torrent_source: ?[]const u8 = null;
+    var service_only = false;
     var chooser: ?@import("files/chooser.zig").Options = null;
     var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
     defer arena.deinit();
@@ -106,6 +109,8 @@ pub fn main(init: std.process.Init) void {
         } else if (std.mem.eql(u8, arg, "--torrent") and i + 1 < raw_args.len) {
             i += 1;
             torrent_source = std.mem.span(raw_args[i]);
+        } else if (std.mem.eql(u8, arg, "--service")) {
+            service_only = true;
         } else if (std.mem.eql(u8, arg, "--chooser-stdin")) {
             var bytes: std.ArrayList(u8) = .empty;
             while (true) {
@@ -156,7 +161,11 @@ pub fn main(init: std.process.Init) void {
     };
     defer allocator.free(target.path);
 
-    main_mod.run(init, target.directory, if (chooser == null) target.selected else null, chooser, torrent_source) catch |err| {
+    if (service_only and (chooser != null or torrent_source != null or target_arg != null)) {
+        std.debug.print("rediwm-files: --service takes no other arguments\n", .{});
+        std.process.exit(1);
+    }
+    main_mod.run(init, target.directory, if (chooser == null) target.selected else null, chooser, torrent_source, service_only) catch |err| {
         std.log.err("rediwm-files: {}", .{err});
         std.process.exit(1);
     };
