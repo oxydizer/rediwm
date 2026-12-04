@@ -20,12 +20,12 @@ pub fn requestPrint(self: *Client) void {
 
 pub fn readPrintReplies(self: *Client) void {
     var buf: [16]u8 = undefined;
-    const n = c.api.read(self.print_fd, &buf, buf.len);
-    if (n <= 0) {
-        if (n < 0 and std.posix.errno(n) == .INTR) return;
+    const got = c.api.read(self.print_fd, &buf, buf.len);
+    if (got <= 0) {
+        if (got < 0 and std.posix.errno(got) == .INTR) return;
         return self.closePrint();
     }
-    for (buf[0..@intCast(n)]) |reply| switch (reply) {
+    for (buf[0..@intCast(got)]) |reply| switch (reply) {
         'u' => self.app.showMessage(@import("i18n").tr("No print service answered (xdg-desktop-portal).")),
         'f' => self.app.showMessage(@import("i18n").tr("The document could not be printed.")),
         else => {},
@@ -57,7 +57,7 @@ pub fn publishClipboard(self: *Client) void {
     source.offer("text/plain");
 
     dev.setSelection(source, self.input_serial);
-    if (self.clipboard_source) |cs| cs.destroy();
+    if (self.clipboard_source) |clipboard_source| clipboard_source.destroy();
     self.clipboard_source = clip;
     self.app.clipboard_request = false;
 }

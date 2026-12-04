@@ -54,7 +54,7 @@ test "menu icon arrivals repaint only changed rasters and clear evicted pixels" 
 
 // Keep shared widgets neutral and red within this panel only.
 pub fn menuPalette() theme.Theme {
-    var t = theme.shellPalette();
-    t.field_bg = t.start_menu_search_bg;
-    return t;
+    var tokens = theme.shellPalette();
+    tokens.field_bg = tokens.start_menu_search_bg;
+    return tokens;
 }

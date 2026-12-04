@@ -95,8 +95,8 @@ pub const List = struct {
         }
         // `/dev` order, so rows keep their place as others come and go.
         std.mem.sort(Volume, items.items, {}, struct {
-            fn less(_: void, a: Volume, b: Volume) bool {
-                return std.mem.lessThan(u8, a.id, b.id);
+            fn less(_: void, first: Volume, second: Volume) bool {
+                return std.mem.lessThan(u8, first.id, second.id);
             }
         }.less);
         if (self.arena) |*old| old.deinit();

@@ -28,7 +28,7 @@ pub const DragSnapshot = struct {
     }
 
     fn holds(self: DragSnapshot, path: []const u8) bool {
-        for (self.paths) |p| if (std.mem.eql(u8, p, path)) return true;
+        for (self.paths) |entry| if (std.mem.eql(u8, entry, path)) return true;
         return false;
     }
 };
@@ -46,18 +46,18 @@ fn snapshot(self: *App, index: usize) ?DragSnapshot {
         a.free(paths);
         return null;
     };
-    var n: usize = 0;
+    var taken: usize = 0;
     // Grabbed first, then the rest in grid order.
-    for ([_]bool{ true, false }) |grabbed| for (self.icons.items, 0..) |ic, i| {
+    for ([_]bool{ true, false }) |grabbed| for (self.icons.items, 0..) |icon, i| {
         if (!self.dragMember(i) or (i == index) != grabbed) continue;
-        paths[n] = a.dupe(u8, ic.item.path) catch {
-            for (paths[0..n]) |done| a.free(done);
+        paths[taken] = a.dupe(u8, icon.item.path) catch {
+            for (paths[0..taken]) |done| a.free(done);
             a.free(paths);
             a.free(cells);
             return null;
         };
-        cells[n] = ic.cell;
-        n += 1;
+        cells[taken] = icon.cell;
+        taken += 1;
     };
     return .{ .paths = paths, .cells = cells };
 }
@@ -127,7 +127,7 @@ fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
     const destination: ?[]const u8 = switch (action) {
         .move_into, .copy_into => a.dupe(u8, self.icons.items[target_index.?].item.path) catch {
             freePaths(sources);
-            if (places) |p| a.free(p);
+            if (places) |owned| a.free(owned);
             return;
         },
         else => null,
@@ -141,8 +141,8 @@ fn dropAt(self: *App, snap: DragSnapshot, ctrl: bool, grabbed: ?usize) void {
 }
 
 fn iconOf(self: *App, path: []const u8) ?usize {
-    for (self.icons.items, 0..) |ic, i| {
-        if (ic.removed == null and ic.item.builtin == .none and std.mem.eql(u8, ic.item.path, path)) return i;
+    for (self.icons.items, 0..) |icon, i| {
+        if (icon.removed == null and icon.item.builtin == .none and std.mem.eql(u8, icon.item.path, path)) return i;
     }
     return null;
 }
@@ -162,8 +162,8 @@ fn dropPlaces(self: *App, cells: []const grid.Cell) ?[]const grid.Cell {
 fn reposition(self: *App, index: usize) void {
     const cell = self.geometry.snap(self.x, self.y);
     const old = self.icons.items[index].cell;
-    for (self.icons.items, 0..) |*ic, i| {
-        if (i != index and ic.cell.col == cell.col and ic.cell.row == cell.row) ic.cell = old;
+    for (self.icons.items, 0..) |*icon, i| {
+        if (i != index and icon.cell.col == cell.col and icon.cell.row == cell.row) icon.cell = old;
     }
     self.icons.items[index].cell = cell;
     self.persist();
@@ -198,8 +198,8 @@ fn dupePaths(paths: []const []const u8) ?[]const []const u8 {
 /// created.
 pub fn stepTransfers(self: *App, now: i64) void {
     var notice: [256]u8 = undefined;
-    const n = self.worker.transfers.takeNotice(&notice);
-    if (n > 0) self.notify("{s}", .{notice[0..n]});
+    const length = self.worker.transfers.takeNotice(&notice);
+    if (length > 0) self.notify("{s}", .{notice[0..length]});
 
     var landed: [16]transfers.Landed = undefined;
     const count = self.worker.transfers.takeLanded(&landed);
@@ -224,11 +224,11 @@ pub fn stepTransfers(self: *App, now: i64) void {
 /// is on the grid yet. A fresh icon only: one the user placed meanwhile
 /// stays where they put it.
 fn placeNow(self: *App, path: []const u8, place: grid.Cell) bool {
-    for (self.icons.items, 0..) |*ic, i| {
-        if (ic.removed != null or !std.mem.eql(u8, ic.item.path, path)) continue;
-        if (@import("app_draw.zig").nowMs() - ic.born > placement_ttl_ms) return true;
+    for (self.icons.items, 0..) |*icon, i| {
+        if (icon.removed != null or !std.mem.eql(u8, icon.item.path, path)) continue;
+        if (@import("app_draw.zig").nowMs() - icon.born > placement_ttl_ms) return true;
         if (nearestFree(self, place, i)) |cell| {
-            ic.cell = cell;
+            icon.cell = cell;
             self.persist();
             self.invalidate();
         }
@@ -243,12 +243,12 @@ fn nearestFree(self: *App, place: grid.Cell, skip: usize) ?grid.Cell {
     const rows = self.geometry.rows();
     var radius: i32 = 0;
     while (radius < @max(cols, rows)) : (radius += 1) {
-        var dc: i32 = -radius;
-        while (dc <= radius) : (dc += 1) {
-            var dr: i32 = -radius;
-            while (dr <= radius) : (dr += 1) {
-                if (@max(@abs(dc), @abs(dr)) != radius) continue;
-                const cell: grid.Cell = .{ .col = place.col + dc, .row = place.row + dr };
+        var column_offset: i32 = -radius;
+        while (column_offset <= radius) : (column_offset += 1) {
+            var row_offset: i32 = -radius;
+            while (row_offset <= radius) : (row_offset += 1) {
+                if (@max(@abs(column_offset), @abs(row_offset)) != radius) continue;
+                const cell: grid.Cell = .{ .col = place.col + column_offset, .row = place.row + row_offset };
                 if (self.valid(cell) and !self.occupied(cell, skip)) return cell;
             }
         }

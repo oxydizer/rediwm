@@ -36,16 +36,16 @@ pub fn handleGetServerInformation(owner: ?*anyopaque, conn: *dbus.Connection, re
 
 pub fn handleNotify(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) anyerror!void {
     const mgr: *Manager = @ptrCast(@alignCast(owner orelse return error.NoOwner));
-    var r = request.body;
+    var body = request.body;
 
-    const app_name = try r.string();
-    const replaces_id = try r.uint32();
-    const app_icon = try r.string();
-    const summary = try r.string();
-    const body_text = try r.string();
+    const app_name = try body.string();
+    const replaces_id = try body.uint32();
+    const app_icon = try body.string();
+    const summary = try body.string();
+    const body_text = try body.string();
 
     // actions: as
-    var actions_reader = try r.array(4);
+    var actions_reader = try body.array(4);
     var actions_list: std.ArrayList(ActionPair) = .empty;
     defer actions_list.deinit(mgr.allocator);
 
@@ -59,7 +59,7 @@ pub fn handleNotify(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Me
     }
 
     // hints: a{sv}
-    var hints_reader = try r.array(8);
+    var hints_reader = try body.array(8);
     var urgency: u8 = 1;
     var resident: bool = false;
     var transient: bool = false;
@@ -76,8 +76,8 @@ pub fn handleNotify(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Me
             if (std.mem.eql(u8, val_sig, "y")) {
                 urgency = try hints_reader.byte();
             } else if (std.mem.eql(u8, val_sig, "u") or std.mem.eql(u8, val_sig, "i")) {
-                const u = try hints_reader.uint32();
-                urgency = @intCast(@min(u, 2));
+                const level = try hints_reader.uint32();
+                urgency = @intCast(@min(level, 2));
             } else {
                 try hints_reader.skip(val_sig);
             }
@@ -111,8 +111,8 @@ pub fn handleNotify(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Me
         }
     }
 
-    const expire_timeout = try r.int(i32);
-    try r.done();
+    const expire_timeout = try body.int(i32);
+    try body.done();
 
     const owned_image = image_data;
     image_data = null;
@@ -139,9 +139,9 @@ pub fn handleNotify(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Me
 
 pub fn handleCloseNotification(owner: ?*anyopaque, conn: *dbus.Connection, request: wire.Message) anyerror!void {
     const mgr: *Manager = @ptrCast(@alignCast(owner orelse return error.NoOwner));
-    var r = request.body;
-    const id = try r.uint32();
-    try r.done();
+    var body = request.body;
+    const id = try body.uint32();
+    try body.done();
 
     mgr.closeNotification(id, 3); // 3 = closed by call to CloseNotification
 

@@ -4,7 +4,7 @@ const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const anim = @import("ui").anim;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const git = @import("git.zig");
 const deletion = @import("../delete_dialog.zig");
 const header = @import("header.zig");
@@ -197,19 +197,19 @@ pub const ToolbarHover = struct {
     opacity: f32 = 0,
 
     pub fn step(self: *ToolbarHover, now: i64, target: ?header.Rect, pixel: f32) bool {
-        if (target) |r| {
-            const values = [4]f32{ @floatCast(r.x), @floatCast(r.y), @floatCast(r.w), @floatCast(r.h) };
-            for (&self.geometry, values) |*a, value| {
-                if (self.alpha.value(now) <= 0.01) a.cancel(value) else if (a.to != value)
-                    a.retargetTo(now, value, anim.curveFor(.hover_glide));
+        if (target) |found| {
+            const values = [4]f32{ @floatCast(found.x), @floatCast(found.y), @floatCast(found.w), @floatCast(found.h) };
+            for (&self.geometry, values) |*animation, value| {
+                if (self.alpha.value(now) <= 0.01) animation.cancel(value) else if (animation.to != value)
+                    animation.retargetTo(now, value, anim.curveFor(.hover_glide));
             }
         }
         const opacity: f32 = if (target != null) 1 else 0;
         if (self.alpha.to != opacity) self.alpha.retargetTo(now, opacity, anim.curveFor(.titlebar_chip_fade));
         const old_frame = self.frame;
         const old_opacity = self.opacity;
-        for (&self.geometry, &self.frame) |*a, *value| {
-            value.* = if (a.settled(now)) a.value(now) else @round(a.value(now) / pixel) * pixel;
+        for (&self.geometry, &self.frame) |*animation, *value| {
+            value.* = if (animation.settled(now)) animation.value(now) else @round(animation.value(now) / pixel) * pixel;
         }
         const quantum = anim.rasterAlphaQuantum();
         self.opacity = if (self.alpha.settled(now)) self.alpha.value(now) else @round(self.alpha.value(now) / quantum) * quantum;
@@ -219,7 +219,7 @@ pub const ToolbarHover = struct {
 
     pub fn active(self: ToolbarHover, now: i64) bool {
         if (!self.alpha.settled(now)) return true;
-        for (self.geometry) |a| if (!a.settled(now)) return true;
+        for (self.geometry) |animation| if (!animation.settled(now)) return true;
         return false;
     }
 };

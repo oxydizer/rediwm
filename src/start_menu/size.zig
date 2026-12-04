@@ -39,11 +39,11 @@ fn axis(design: f32, output: f32, design_output: f32, floor: f32) f32 {
 
 /// Width and height the theme asks for on this output, before the caps that
 /// keep the menu on screen: its own values, else the automatic ones.
-pub fn wanted(t: Theme, output_w: f32, output_h: f32) Size {
+pub fn wanted(theme: Theme, output_w: f32, output_h: f32) Size {
     const auto = automatic(output_w, output_h);
     return .{
-        .width = if (t.start_menu_width > 0) t.start_menu_width else auto.width,
-        .height = if (t.start_menu_max_height > 0) t.start_menu_max_height else auto.height,
+        .width = if (theme.start_menu_width > 0) theme.start_menu_width else auto.width,
+        .height = if (theme.start_menu_max_height > 0) theme.start_menu_max_height else auto.height,
     };
 }
 

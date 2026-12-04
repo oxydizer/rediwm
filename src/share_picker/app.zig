@@ -4,7 +4,7 @@
 //! in tests/screencast.py.
 const std = @import("std");
 const i18n = @import("i18n");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const sources = @import("sources.zig");
 const cairo = @import("ui").cairo;
 const ui_button = @import("ui").widgets.button;
@@ -162,22 +162,22 @@ const App = struct {
     }
 
     pub fn render(self: *App, cr: *c.cairo_t) void {
-        const t = ui_theme.shellPalette();
+        const palette = ui_theme.shellPalette();
         // The background may be translucent and the buffer holds an earlier
         // frame: replace its pixels.
         c.cairo_set_operator(cr, c.CAIRO_OPERATOR_SOURCE);
-        cairo.setSource(cr, t.window_bg);
+        cairo.setSource(cr, palette.window_bg);
         c.cairo_rectangle(cr, 0, 0, @floatFromInt(self.w), @floatFromInt(self.h));
         c.cairo_fill(cr);
         c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
 
-        cairo.setSource(cr, t.fg);
+        cairo.setSource(cr, palette.fg);
         cairo.drawText(cr, i18n.tr("Share screen"), pad, 28, 16, true);
-        cairo.setSource(cr, t.dim);
+        cairo.setSource(cr, palette.dim);
         cairo.drawText(cr, i18n.tr("Choose a source. Escape cancels."), pad, 48, 12, false);
 
         if (self.labels.len == 0) {
-            cairo.setSource(cr, t.dim);
+            cairo.setSource(cr, palette.dim);
             cairo.drawText(cr, i18n.tr("No sources available."), pad, header_h + 24, 13, false);
             return;
         }

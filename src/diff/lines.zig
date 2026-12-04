@@ -27,10 +27,10 @@ pub const Line = struct {
     }
     /// The line without its break (`\n` or `\r\n`).
     pub fn content(self: Line, text: []const u8) []const u8 {
-        var s = self.bytes(text);
-        if (std.mem.endsWith(u8, s, "\n")) s = s[0 .. s.len - 1];
-        if (std.mem.endsWith(u8, s, "\r")) s = s[0 .. s.len - 1];
-        return s;
+        var line_bytes = self.bytes(text);
+        if (std.mem.endsWith(u8, line_bytes, "\n")) line_bytes = line_bytes[0 .. line_bytes.len - 1];
+        if (std.mem.endsWith(u8, line_bytes, "\r")) line_bytes = line_bytes[0 .. line_bytes.len - 1];
+        return line_bytes;
     }
     pub fn hasBreak(self: Line, text: []const u8) bool {
         return self.len > 0 and text[self.start + self.len - 1] == '\n';
@@ -93,7 +93,7 @@ pub fn split(gpa: std.mem.Allocator, text: []const u8) ![]Line {
     var start: usize = 0;
     var i: usize = 0;
     while (start < text.len) : (i += 1) {
-        const end = if (std.mem.indexOfScalarPos(u8, text, start, '\n')) |nl| nl + 1 else text.len;
+        const end = if (std.mem.indexOfScalarPos(u8, text, start, '\n')) |newline_at| newline_at + 1 else text.len;
         lines[i] = .{ .start = start, .len = end - start };
         start = end;
     }
@@ -102,10 +102,10 @@ pub fn split(gpa: std.mem.Allocator, text: []const u8) ![]Line {
 }
 
 /// The difference between `a` and `b`, line by line.
-pub fn diff(gpa: std.mem.Allocator, a: []const u8, b: []const u8, options: Options) !Diff {
-    const a_lines = try split(gpa, a);
+pub fn diff(gpa: std.mem.Allocator, old_text: []const u8, new_text: []const u8, options: Options) !Diff {
+    const a_lines = try split(gpa, old_text);
     errdefer gpa.free(a_lines);
-    const b_lines = try split(gpa, b);
+    const b_lines = try split(gpa, new_text);
     errdefer gpa.free(b_lines);
 
     // Equal lines get equal ids, so the core compares integers.
@@ -117,11 +117,11 @@ pub fn diff(gpa: std.mem.Allocator, a: []const u8, b: []const u8, options: Optio
         var interned: std.StringHashMapUnmanaged(u32) = .empty;
         defer interned.deinit(gpa);
         try interned.ensureTotalCapacity(gpa, @intCast(@min(a_lines.len + b_lines.len, std.math.maxInt(u32))));
-        for (a_lines, ids_a) |line, *id| id.* = intern(&interned, line.bytes(a));
-        for (b_lines, ids_b) |line, *id| id.* = intern(&interned, line.bytes(b));
+        for (a_lines, ids_a) |line, *id| id.* = intern(&interned, line.bytes(old_text));
+        for (b_lines, ids_b) |line, *id| id.* = intern(&interned, line.bytes(new_text));
     }
 
-    const result = try compareIds(gpa, ids_a, ids_b, .{ .max_cost = options.max_cost, .cancel = options.cancel, .slide = options.slide }, a_lines, a, b_lines, b);
+    const result = try compareIds(gpa, ids_a, ids_b, .{ .max_cost = options.max_cost, .cancel = options.cancel, .slide = options.slide }, a_lines, old_text, b_lines, new_text);
     return .{ .a_lines = a_lines, .b_lines = b_lines, .hunks = result.hunks, .minimal = result.minimal };
 }
 
@@ -145,9 +145,9 @@ pub fn compareIds(
     ids_b: []const u32,
     options: IdOptions,
     a_lines: []const Line,
-    a: []const u8,
+    old_text: []const u8,
     b_lines: []const Line,
-    b: []const u8,
+    new_text: []const u8,
 ) !struct { hunks: []Hunk, minimal: bool } {
     // One sentinel at each end for `slide`.
     const marks_a = try gpa.alloc(bool, ids_a.len + 2);
@@ -160,8 +160,8 @@ pub fn compareIds(
     const changed_b = marks_b[1 .. ids_b.len + 1];
     const minimal = try compareMatchable(gpa, ids_a, ids_b, changed_a, changed_b, .{ .max_cost = options.max_cost, .cancel = options.cancel });
     if (options.slide) {
-        const side_a: slide.Side = .{ .ids = ids_a, .changed = marks_a, .lines = if (a_lines.len == ids_a.len and ids_a.len > 0) a_lines else null, .text = a };
-        const side_b: slide.Side = .{ .ids = ids_b, .changed = marks_b, .lines = if (b_lines.len == ids_b.len and ids_b.len > 0) b_lines else null, .text = b };
+        const side_a: slide.Side = .{ .ids = ids_a, .changed = marks_a, .lines = if (a_lines.len == ids_a.len and ids_a.len > 0) a_lines else null, .text = old_text };
+        const side_b: slide.Side = .{ .ids = ids_b, .changed = marks_b, .lines = if (b_lines.len == ids_b.len and ids_b.len > 0) b_lines else null, .text = new_text };
         slide.compact(side_a, side_b);
         slide.compact(side_b, side_a);
     }

@@ -58,11 +58,11 @@ pub fn queueRequests(self: *App) void {
 
 pub fn select(self: *App, index: usize) void {
     if (self.original) |original| {
-        if (self.image) |im| im.deinit();
+        if (self.image) |image| image.deinit();
         self.storeThumb(self.selected, decoder.makeThumbnail(original) catch null);
         self.image_cache.put(self.selected, original, self.image_stamp);
         self.original = null;
-    } else if (self.image) |im| self.image_cache.put(self.selected, im, self.image_stamp);
+    } else if (self.image) |image| self.image_cache.put(self.selected, image, self.image_stamp);
     self.modified = false;
     self.crop_mode = false;
     self.crop_drag = false;
@@ -76,7 +76,7 @@ pub fn select(self: *App, index: usize) void {
     self.setTitle();
     self.queueRequests();
     if (!self.cached(index)) {
-        if (self.image) |im| self.storeThumb(index, decoder.makeThumbnail(im) catch null);
+        if (self.image) |image| self.storeThumb(index, decoder.makeThumbnail(image) catch null);
     }
     self.revealSelected();
     self.requestThumbnails();
@@ -88,8 +88,8 @@ pub fn thumbCount(self: *const App) usize {
 }
 
 pub fn thumbStart(self: *const App) usize {
-    const n = self.thumbCount();
-    return @min(self.strip_start orelse (self.position() -| (n / 2)), self.count() - n);
+    const count = self.thumbCount();
+    return @min(self.strip_start orelse (self.position() -| (count / 2)), self.count() - count);
 }
 
 pub fn thumbHeight(self: *const App) f64 {
@@ -97,21 +97,21 @@ pub fn thumbHeight(self: *const App) f64 {
 }
 
 pub fn thumbRect(self: *const App, slot: usize) Rect {
-    const n: f64 = @floatFromInt(self.thumbCount());
-    const width = (@as(f64, @floatFromInt(self.w)) - 32 - (n - 1) * 12) / n;
-    return .{ .x = (@as(f64, @floatFromInt(self.w)) - (width + 12) * n + 12) / 2 + @as(f64, @floatFromInt(slot)) * (width + 12), .y = @as(f64, @floatFromInt(self.h - 32)) - self.thumbHeight(), .w = width, .h = self.thumbHeight() };
+    const count: f64 = @floatFromInt(self.thumbCount());
+    const width = (@as(f64, @floatFromInt(self.w)) - 32 - (count - 1) * 12) / count;
+    return .{ .x = (@as(f64, @floatFromInt(self.w)) - (width + 12) * count + 12) / 2 + @as(f64, @floatFromInt(slot)) * (width + 12), .y = @as(f64, @floatFromInt(self.h - 32)) - self.thumbHeight(), .w = width, .h = self.thumbHeight() };
 }
 
 pub fn cached(self: *const App, index: usize) bool {
-    for (self.thumbs) |slot| if (slot) |t| {
-        if (t.index == index) return true;
+    for (self.thumbs) |slot| if (slot) |thumb| {
+        if (thumb.index == index) return true;
     };
     return false;
 }
 
 pub fn thumbImage(self: *const App, index: usize) ?decoder.Image {
-    for (self.thumbs) |slot| if (slot) |t| {
-        if (t.index == index) return t.image;
+    for (self.thumbs) |slot| if (slot) |thumb| {
+        if (thumb.index == index) return thumb.image;
     };
     return null;
 }
@@ -119,28 +119,28 @@ pub fn thumbImage(self: *const App, index: usize) ?decoder.Image {
 pub fn requestThumbnails(self: *App) void {
     // Resizing only changes thumbnail requests, never restarts the main decode.
     var jobs: [32]decoder.Job = undefined;
-    var n: usize = 0;
+    var count: usize = 0;
     const start = self.thumbStart();
     for (start..start + self.thumbCount()) |pos| {
         const i = self.indexAt(pos);
         // Check only when the strip changes, not on every paint or motion.
         const stamp = cache_mod.Stamp.read(self.paths[i]);
-        for (&self.thumbs) |*slot| if (slot.*) |t| {
-            if (t.index == i and !std.meta.eql(t.stamp, stamp)) {
-                if (t.image) |im| im.deinit();
+        for (&self.thumbs) |*slot| if (slot.*) |thumb| {
+            if (thumb.index == i and !std.meta.eql(thumb.stamp, stamp)) {
+                if (thumb.image) |image| image.deinit();
                 slot.* = null;
             }
         };
         if (!self.cached(i)) {
             if (i == self.selected) {
-                if (self.image) |im| self.storeThumb(i, decoder.makeThumbnail(im) catch null);
+                if (self.image) |image| self.storeThumb(i, decoder.makeThumbnail(image) catch null);
             } else {
-                jobs[n] = .{ .index = i, .thumbnail = true };
-                n += 1;
+                jobs[count] = .{ .index = i, .thumbnail = true };
+                count += 1;
             }
         }
     }
-    self.thumbnail_generation = self.thumbnail_loader.request(jobs[0..n]);
+    self.thumbnail_generation = self.thumbnail_loader.request(jobs[0..count]);
 }
 
 pub fn sync(self: *App) void {
@@ -148,10 +148,10 @@ pub fn sync(self: *App) void {
     if (self.closed) return;
     while (self.loader.take()) |result| {
         if (result.generation != self.generation) {
-            if (result.image) |im| im.deinit();
+            if (result.image) |image| image.deinit();
         } else if (result.job.index == self.selected) {
             self.image = result.image;
-            self.storeThumb(self.selected, if (self.image) |im| decoder.makeThumbnail(im) catch null else null);
+            self.storeThumb(self.selected, if (self.image) |image| decoder.makeThumbnail(image) catch null else null);
             // Only cache pixels if the file remained unchanged throughout decoding.
             if (!std.meta.eql(self.image_stamp, cache_mod.Stamp.read(self.paths[self.selected]))) self.image_stamp = null;
             self.error_message = if (result.err) |err| switch (err) {
@@ -162,19 +162,19 @@ pub fn sync(self: *App) void {
             self.dirty = true;
         } else {
             // Preloaded neighbor completed: cache it for instant display when navigated to
-            if (result.image) |im| {
+            if (result.image) |image| {
                 const stamp = cache_mod.Stamp.read(self.paths[result.job.index]);
                 if (std.meta.eql(stamp, result.stamp) and !self.cached(result.job.index)) {
-                    self.storeThumbStamped(result.job.index, decoder.makeThumbnail(im) catch null, result.stamp);
+                    self.storeThumbStamped(result.job.index, decoder.makeThumbnail(image) catch null, result.stamp);
                     self.dirty = true;
                 }
-                self.image_cache.put(result.job.index, im, if (std.meta.eql(stamp, result.stamp)) stamp else null);
+                self.image_cache.put(result.job.index, image, if (std.meta.eql(stamp, result.stamp)) stamp else null);
             }
         }
     }
     while (self.thumbnail_loader.take()) |result| {
         if (result.generation != self.thumbnail_generation) {
-            if (result.image) |im| im.deinit();
+            if (result.image) |image| image.deinit();
         } else {
             self.storeThumbStamped(result.job.index, result.image, result.stamp);
             self.dirty = true;
@@ -201,7 +201,7 @@ pub fn storeThumbStamped(self: *App, index: usize, image: ?decoder.Image, stamp:
             break;
         }
     }
-    if (self.thumbs[slot]) |old| if (old.image) |im| im.deinit();
+    if (self.thumbs[slot]) |old| if (old.image) |image_value| image_value.deinit();
     var i = slot;
     while (i > 0) : (i -= 1) self.thumbs[i] = self.thumbs[i - 1];
     self.thumbs[0] = .{ .index = index, .image = image, .stamp = stamp };
@@ -220,7 +220,7 @@ pub fn stepAnimations(self: *App, now: i64) void {
     const pitch: f32 = @floatCast(self.thumbRect(0).w + 12);
     if (self.selection_glide.step(now, 1 / (pitch * @as(f32, @floatCast(self.density))), 1)) self.dirty = true;
     const bar = self.stripBar();
-    const hovered = self.dialog == .none and if (bar) |b| b.overThumb(@floatCast(self.px), @floatCast(self.py)) else false;
+    const hovered = self.dialog == .none and if (bar) |thumb_bar| thumb_bar.overThumb(@floatCast(self.px), @floatCast(self.py)) else false;
     if (self.strip_appearance.step(now, start != self.strip_observed, hovered, self.strip_drag.active, bar != null)) self.dirty = true;
     self.strip_observed = start;
     self.animation_active = self.selection_glide.animating(now) or self.strip_appearance.active;

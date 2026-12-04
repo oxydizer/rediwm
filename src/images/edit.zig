@@ -1,42 +1,42 @@
 //! Pixel edits and background file operations. Originals are never overwritten.
 const std = @import("std");
 const platform = @import("platform");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const Image = @import("loader.zig").Image;
 const Stamp = @import("cache.zig").Stamp;
 const a = std.heap.c_allocator;
 
-pub fn crop(im: Image, x: i32, y: i32, w: i32, h: i32) !Image {
-    if (x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > im.w or y + h > im.h) return error.InvalidCrop;
+pub fn crop(image: Image, x: i32, y: i32, w: i32, h: i32) !Image {
+    if (x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > image.w or y + h > image.h) return error.InvalidCrop;
     const pixels = try a.alloc(u32, @intCast(@as(i64, w) * h));
     for (0..@intCast(h)) |row| {
-        const src = (row + @as(usize, @intCast(y))) * @as(usize, @intCast(im.w)) + @as(usize, @intCast(x));
+        const src = (row + @as(usize, @intCast(y))) * @as(usize, @intCast(image.w)) + @as(usize, @intCast(x));
         const dst = row * @as(usize, @intCast(w));
-        @memcpy(pixels[dst..][0..@intCast(w)], im.pixels[src..][0..@intCast(w)]);
+        @memcpy(pixels[dst..][0..@intCast(w)], image.pixels[src..][0..@intCast(w)]);
     }
     return .{ .pixels = pixels, .w = w, .h = h };
 }
-pub fn rotate(im: Image) !Image {
-    const pixels = try a.alloc(u32, im.pixels.len);
-    const w: usize = @intCast(im.w);
-    const h: usize = @intCast(im.h);
+pub fn rotate(image: Image) !Image {
+    const pixels = try a.alloc(u32, image.pixels.len);
+    const w: usize = @intCast(image.w);
+    const h: usize = @intCast(image.h);
     for (0..h) |y| for (0..w) |x| {
-        pixels[x * h + h - 1 - y] = im.pixels[y * w + x];
+        pixels[x * h + h - 1 - y] = image.pixels[y * w + x];
     };
-    return .{ .pixels = pixels, .w = im.h, .h = im.w };
+    return .{ .pixels = pixels, .w = image.h, .h = image.w };
 }
 fn writePng(context: ?*anyopaque, data: [*c]const u8, len: c_uint) callconv(.c) c.cairo_status_t {
     const fd: *const c_int = @ptrCast(@alignCast(context.?));
     var offset: usize = 0;
     while (offset < len) {
-        const n = c.write(fd.*, data + offset, len - offset);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return c.CAIRO_STATUS_WRITE_ERROR;
-        offset += @intCast(n);
+        const wrote = c.write(fd.*, data + offset, len - offset);
+        if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
+        if (wrote <= 0) return c.CAIRO_STATUS_WRITE_ERROR;
+        offset += @intCast(wrote);
     }
     return c.CAIRO_STATUS_SUCCESS;
 }
-fn save(im: Image, path: [:0]const u8) !void {
+fn save(image: Image, path: [:0]const u8) !void {
     const parent = std.fs.path.dirname(path) orelse return error.InvalidPath;
     const temp = try std.fmt.allocPrintSentinel(a, "{s}/.rediwm-images-XXXXXX", .{parent}, 0);
     defer a.free(temp);
@@ -44,7 +44,7 @@ fn save(im: Image, path: [:0]const u8) !void {
     if (fd < 0) return error.CreateFailed;
     defer _ = c.close(fd);
     defer _ = c.unlink(temp);
-    const surface = c.cairo_image_surface_create_for_data(@ptrCast(im.pixels.ptr), c.CAIRO_FORMAT_ARGB32, im.w, im.h, im.w * 4);
+    const surface = c.cairo_image_surface_create_for_data(@ptrCast(image.pixels.ptr), c.CAIRO_FORMAT_ARGB32, image.w, image.h, image.w * 4);
     defer c.cairo_surface_destroy(surface);
     if (c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS or c.cairo_surface_write_to_png_stream(surface, writePng, &fd) != c.CAIRO_STATUS_SUCCESS) return error.WriteFailed;
     if (c.fsync(fd) != 0) return error.WriteFailed;
@@ -64,12 +64,12 @@ pub const Operation = struct {
     done: std.atomic.Value(bool) = .init(false),
     err: ?anyerror = null,
 
-    pub fn start(kind: Kind, io: std.Io, path: []const u8, im: ?Image, stamp: ?Stamp) !*Operation {
+    pub fn start(kind: Kind, io: std.Io, path: []const u8, decoded: ?Image, stamp: ?Stamp) !*Operation {
         const self = try a.create(Operation);
         errdefer a.destroy(self);
         self.* = .{ .kind = kind, .path = try a.dupeSentinel(u8, path, 0), .io = io, .stamp = stamp };
         errdefer a.free(self.path);
-        if (im) |image| self.image = .{ .pixels = try a.dupe(u32, image.pixels), .w = image.w, .h = image.h };
+        if (decoded) |image| self.image = .{ .pixels = try a.dupe(u32, image.pixels), .w = image.w, .h = image.h };
         errdefer if (self.image) |image| image.deinit();
         if (c.pipe2(&self.fds, c.O_CLOEXEC | c.O_NONBLOCK) != 0) return error.PipeFailed;
         errdefer {

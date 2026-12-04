@@ -102,7 +102,7 @@ pub fn minimize(toplevel: *Toplevel) void {
     const server = toplevel.server;
     // One of its dialogs may hold the focus; it is hidden with the owner.
     const front = server.world.toplevels.first();
-    const held_focus = if (front) |f| f.activated and (f == toplevel or isDialogOf(f, toplevel)) else false;
+    const held_focus = if (front) |front_window| front_window.activated and (front_window == toplevel or isDialogOf(front_window, toplevel)) else false;
     if (server.input.seat.keyboard_state.focused_surface) |focused| {
         if (fromSurface(server, focused)) |holder| {
             if (holder == toplevel or isDialogOf(holder, toplevel)) server.input.seat.keyboardNotifyClearFocus();
@@ -130,8 +130,8 @@ pub fn minimize(toplevel: *Toplevel) void {
         events.onWindowChanged(ipc, toplevel);
         ipc.wait_mgr.checkAll();
     }
-    if (toplevel.server.idle) |im| {
-        im.recheckInhibitors();
+    if (toplevel.server.idle) |idle| {
+        idle.recheckInhibitors();
     }
 
     if (toplevel.tab_group != 0 or hasDialogs(toplevel)) @import("../window_tabs.zig").refreshVisibility(server);
@@ -149,8 +149,8 @@ pub fn minimize(toplevel: *Toplevel) void {
     // instead — and since the capturing client can be this same toplevel's
     // own client (self-capture), disconnecting it can free `toplevel`
     // itself; nothing above this point may run afterward.
-    if (server.capture_mgr) |cm| {
-        cm.stopForWindow(toplevel.id, @import("../capture/manager.zig").failure_window_closed);
+    if (server.capture_mgr) |capture_mgr| {
+        capture_mgr.stopForWindow(toplevel.id, @import("../capture/manager.zig").failure_window_closed);
     }
 }
 
@@ -176,8 +176,8 @@ fn isDialogOf(candidate: *Toplevel, owner: *Toplevel) bool {
 }
 
 fn hasDialogs(owner: *Toplevel) bool {
-    var it = owner.server.world.toplevels.iterator(.forward);
-    while (it.next()) |candidate| {
+    var iterator = owner.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |candidate| {
         if (candidate != owner and candidate.in_world and candidate.owner() == owner) return true;
     }
     return false;
@@ -203,7 +203,7 @@ pub fn restore(toplevel: *Toplevel) void {
         events.onWindowChanged(ipc, toplevel);
         ipc.wait_mgr.checkAll();
     }
-    if (toplevel.server.idle) |im| {
-        im.recheckInhibitors();
+    if (toplevel.server.idle) |idle| {
+        idle.recheckInhibitors();
     }
 }

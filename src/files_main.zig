@@ -1,6 +1,6 @@
 const std = @import("std");
 const main_mod = @import("files/main.zig");
-const c = @import("files/c.zig").api;
+const c = @import("c_gfx");
 
 fn printUsage() void {
     const usage =
@@ -54,11 +54,11 @@ fn resolveTarget(allocator: std.mem.Allocator, environ: std.process.Environ, tar
     }
 
     var path_to_check: []const u8 = undefined;
-    if (target) |t| {
-        if (std.mem.startsWith(u8, t, "~")) {
-            path_to_check = try std.fmt.allocPrint(allocator, "{s}{s}", .{ home, t[1..] });
+    if (target) |wanted| {
+        if (std.mem.startsWith(u8, wanted, "~")) {
+            path_to_check = try std.fmt.allocPrint(allocator, "{s}{s}", .{ home, wanted[1..] });
         } else {
-            path_to_check = try allocator.dupe(u8, t);
+            path_to_check = try allocator.dupe(u8, wanted);
         }
     } else {
         path_to_check = try allocator.dupe(u8, home);
@@ -115,10 +115,10 @@ pub fn main(init: std.process.Init) void {
             var bytes: std.ArrayList(u8) = .empty;
             while (true) {
                 var buf: [4096]u8 = undefined;
-                const n = c.read(0, &buf, buf.len);
-                if (n == 0) break;
-                if (n < 0 or bytes.items.len + @as(usize, @intCast(n)) > 1024 * 1024) std.process.exit(1);
-                bytes.appendSlice(a, buf[0..@intCast(n)]) catch std.process.exit(1);
+                const got = c.read(0, &buf, buf.len);
+                if (got == 0) break;
+                if (got < 0 or bytes.items.len + @as(usize, @intCast(got)) > 1024 * 1024) std.process.exit(1);
+                bytes.appendSlice(a, buf[0..@intCast(got)]) catch std.process.exit(1);
             }
             const parsed = std.json.parseFromSlice(@import("files/chooser.zig").Options, a, bytes.items, .{ .allocate = .alloc_always }) catch std.process.exit(1);
             chooser = parsed.value;

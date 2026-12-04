@@ -1,7 +1,7 @@
 const std = @import("std");
 const picker = @import("open_with.zig");
 const associations = @import("associations.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const theme = @import("ui").theme;
 const Rect = @import("ui").cairo.Rect;
 

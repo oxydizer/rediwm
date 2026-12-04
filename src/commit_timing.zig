@@ -94,12 +94,12 @@ fn managerRequest(resource: *wp.CommitTimingManagerV1, req: wp.CommitTimingManag
 fn timerRequest(timer: *wp.CommitTimerV1, req: wp.CommitTimerV1.Request, state: *Track) void {
     switch (req) {
         .destroy => timer.destroy(),
-        .set_timestamp => |ts| {
+        .set_timestamp => |set_timestamp| {
             if (state.surface == null) return timer.postError(.surface_destroyed, "commit timer surface has been destroyed");
-            if (ts.tv_nsec >= std.time.ns_per_s) return timer.postError(.invalid_timestamp, "nanoseconds out of range");
+            if (set_timestamp.tv_nsec >= std.time.ns_per_s) return timer.postError(.invalid_timestamp, "nanoseconds out of range");
             if (state.pending != null) return timer.postError(.timestamp_exists, "timestamp already set for the next commit");
-            const seconds = (@as(u64, ts.tv_sec_hi) << 32) | ts.tv_sec_lo;
-            state.pending = seconds *| std.time.ns_per_s +| ts.tv_nsec;
+            const seconds = (@as(u64, set_timestamp.tv_sec_hi) << 32) | set_timestamp.tv_sec_lo;
+            state.pending = seconds *| std.time.ns_per_s +| set_timestamp.tv_nsec;
         },
     }
 }
@@ -156,8 +156,8 @@ fn clientCommit(listener: *wl.Listener(void)) void {
     // relationship at parent commit time: desync or destroying the child
     // before that request must not leave a deadline on the parent.
     if (state.has_timed_descendant) {
-        var it = self.waiting.iterator(.forward);
-        while (it.next()) |child| {
+        var iterator = self.waiting.iterator(.forward);
+        while (iterator.next()) |child| {
             if (syncAncestor(child.surface.?, surface)) {
                 target = @max(target, child.holds.back().?.target);
                 inherited = true;
@@ -215,8 +215,8 @@ fn rearm(self: *Manager) void {
     if (self.waiting.first() != null) {
         const now = nowNs();
         const output = self.fixedOutput();
-        var it = self.waiting.iterator(.forward);
-        while (it.next()) |state| {
+        var iterator = self.waiting.iterator(.forward);
+        while (iterator.next()) |state| {
             var wake = state.holds.front().?.target;
             if (!state.frame_requested and now < wake) {
                 const prepare = wakeAt(state, output, now, wake);
@@ -235,14 +235,14 @@ fn rearm(self: *Manager) void {
         // libwayland can fail to grow the timer heap. Fail the affected
         // requests rather than applying them early or leaving them held.
         self.armed = null;
-        var it = self.waiting.iterator(.forward);
-        while (it.next()) |state| state.surface.?.resource.getClient().postNoMemory();
+        var iterator = self.waiting.iterator(.forward);
+        while (iterator.next()) |state| state.surface.?.resource.getClient().postNoMemory();
     };
 }
 
 fn release(self: *Manager, now: u64, output: ?*Output) void {
-    var it = self.waiting.iterator(.forward);
-    while (it.next()) |state| {
+    var iterator = self.waiting.iterator(.forward);
+    while (iterator.next()) |state| {
         while (state.holds.front()) |held| {
             if (wakeAt(state, output, now, held.target) > now) break;
             if (held.target > now) {

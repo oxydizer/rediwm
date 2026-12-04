@@ -276,10 +276,10 @@ pub fn destroy(cc: *ControlCenter) void {
     cc.services.deinit();
     cc.printers.deinit();
     cc.key_settings.deinit();
-    if (cc.server.network) |m| m.cancelUnlock();
+    if (cc.server.network) |manager| manager.cancelUnlock();
     cc.network.deinit();
     cc.firewall.deinit();
-    if (cc.page == .bluetooth) if (cc.server.bluetooth) |m| m.closed();
+    if (cc.page == .bluetooth) if (cc.server.bluetooth) |manager| manager.closed();
     cc.bluetooth.deinit();
     users_section.deinit(cc);
     cc.shortcuts.deinit();

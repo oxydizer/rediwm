@@ -1,6 +1,6 @@
 //! Recently viewed full-resolution images. Ownership moves; pixels are not copied.
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const Image = @import("loader.zig").Image;
 pub const Stamp = struct {
     device: u64,
@@ -11,9 +11,9 @@ pub const Stamp = struct {
     ctime: i64,
     ctime_ns: i64,
     pub fn read(path: [:0]const u8) ?Stamp {
-        var st: c.struct_stat = undefined;
-        if (c.stat(path, &st) != 0) return null;
-        return .{ .device = st.st_dev, .inode = st.st_ino, .size = st.st_size, .mtime = st.st_mtim.tv_sec, .mtime_ns = st.st_mtim.tv_nsec, .ctime = st.st_ctim.tv_sec, .ctime_ns = st.st_ctim.tv_nsec };
+        var stat: c.struct_stat = undefined;
+        if (c.stat(path, &stat) != 0) return null;
+        return .{ .device = stat.st_dev, .inode = stat.st_ino, .size = stat.st_size, .mtime = stat.st_mtim.tv_sec, .mtime_ns = stat.st_mtim.tv_nsec, .ctime = stat.st_ctim.tv_sec, .ctime_ns = stat.st_ctim.tv_nsec };
     }
 };
 const Entry = struct { index: usize, image: Image, stamp: Stamp };

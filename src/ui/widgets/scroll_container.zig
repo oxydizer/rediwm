@@ -42,8 +42,8 @@ pub fn geometry(widget: *const Widget) ?scrollbar.Geometry {
 }
 
 pub fn hitTestThumb(widget: *const Widget, x: f32, y: f32) bool {
-    const g = geometry(widget) orelse return false;
-    return g.overThumb(x, y);
+    const geo = geometry(widget) orelse return false;
+    return geo.overThumb(x, y);
 }
 
 fn visibleMain(widget: *const Widget) f32 {
@@ -56,7 +56,7 @@ fn visibleMain(widget: *const Widget) f32 {
 
 pub fn canScroll(widget: *const Widget, delta: f32) bool {
     const state = switch (widget.kind) {
-        .scroll_container => |s| s,
+        .scroll_container => |scroll_container| scroll_container,
         else => return false,
     };
     const offset = restingOffset(widget);
@@ -134,8 +134,8 @@ pub fn stepGlides(root: *Widget, now_ms: i64, quantum: f32) bool {
         .scroll_container => |*state| if (state.glide.active()) {
             const before = state.scroll_offset;
             if (anim.observeUnsettled(state.glide, now_ms)) {
-                const q = if (quantum > 0) quantum else 1;
-                setOffset(root, state, @round(state.glide.value(now_ms) / q) * q);
+                const step = if (quantum > 0) quantum else 1;
+                setOffset(root, state, @round(state.glide.value(now_ms) / step) * step);
                 pending = true;
             } else {
                 const rest = state.glide.to;
@@ -182,8 +182,8 @@ pub fn dragTo(widget: *Widget, pointer_main: f32) void {
     switch (widget.kind) {
         .scroll_container => |*state| {
             if (!state.drag.active) return;
-            const g = geometry(widget) orelse return;
-            setOffset(widget, state, state.drag.offsetFor(g, pointer_main));
+            const geo = geometry(widget) orelse return;
+            setOffset(widget, state, state.drag.offsetFor(geo, pointer_main));
         },
         else => {},
     }
@@ -201,12 +201,12 @@ pub const BarPress = enum { none, grabbed, paged };
 /// A primary press at (x, y): on the thumb it starts a drag, on the bar beside
 /// it it pages toward the pointer, anywhere else it is not the bar's.
 pub fn pressBar(widget: *Widget, x: f32, y: f32) BarPress {
-    const g = geometry(widget) orelse return .none;
+    const geo = geometry(widget) orelse return .none;
     const state = switch (widget.kind) {
         .scroll_container => |*state| state,
         else => return .none,
     };
-    const action = scrollbar.press(g, x, y, state.scroll_offset) orelse return .none;
+    const action = scrollbar.press(geo, x, y, state.scroll_offset) orelse return .none;
     switch (action) {
         .grab => {
             beginDrag(widget, pointerMain(widget, x, y));
@@ -261,10 +261,10 @@ pub fn stepBars(root: *Widget, now_ms: i64) BarStep {
         },
         .toggle => result.active = toggle.step(root, now_ms),
         .button => |*data| {
-            const t = theme.global;
-            const relief_enabled = t.button_relief != .flat and
-                t.relief_depth > 0 and
-                (t.relief_dark[3] > 0 or t.relief_light[3] > 0);
+            const global = theme.global;
+            const relief_enabled = global.button_relief != .flat and
+                global.relief_depth > 0 and
+                (global.relief_dark[3] > 0 or global.relief_light[3] > 0);
             const eligible = data.variant == .secondary and relief_enabled and
                 data.state != .press and data.state != .disabled;
 

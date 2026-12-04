@@ -38,25 +38,25 @@ pub const Patch = struct {
     sdr_white: ?f32 = null,
     scroll_direction: ?ScrollDirection = null,
 
-    pub fn validate(p: Patch) !void {
+    pub fn validate(patch: Patch) !void {
         inline for (.{ "width", "height", "refresh_mhz" }) |field| {
-            if (@field(p, field)) |value| if (value <= 0) return error.InvalidOutputConfig;
+            if (@field(patch, field)) |value| if (value <= 0) return error.InvalidOutputConfig;
         }
-        if (p.scale) |scale| {
-            if (!std.math.isFinite(scale) or scale < 1 or scale > 3 or p.auto_scale) return error.InvalidOutputConfig;
+        if (patch.scale) |scale| {
+            if (!std.math.isFinite(scale) or scale < 1 or scale > 3 or patch.auto_scale) return error.InvalidOutputConfig;
         }
-        if (p.sdr_white) |nits| {
+        if (patch.sdr_white) |nits| {
             if (!std.math.isFinite(nits) or nits < sdr_white_min or nits > sdr_white_max) return error.InvalidOutputConfig;
         }
-        if (p.auto_position and (p.x != null or p.y != null)) return error.InvalidOutputConfig;
+        if (patch.auto_position and (patch.x != null or patch.y != null)) return error.InvalidOutputConfig;
         // Leave ample room for output extents and integer layout arithmetic.
         inline for (.{ "x", "y" }) |field| {
-            if (@field(p, field)) |value| if (value < -1_000_000 or value > 1_000_000) return error.InvalidOutputConfig;
+            if (@field(patch, field)) |value| if (value < -1_000_000 or value > 1_000_000) return error.InvalidOutputConfig;
         }
-        if (p.width == null and p.height == null and p.refresh_mhz == null and
-            p.x == null and p.y == null and p.scale == null and !p.auto_scale and !p.auto_position and
-            p.enabled == null and p.primary == null and p.transform == null and p.adaptive_sync == null and
-            p.hdr == null and p.sdr_white == null and p.scroll_direction == null)
+        if (patch.width == null and patch.height == null and patch.refresh_mhz == null and
+            patch.x == null and patch.y == null and patch.scale == null and !patch.auto_scale and !patch.auto_position and
+            patch.enabled == null and patch.primary == null and patch.transform == null and patch.adaptive_sync == null and
+            patch.hdr == null and patch.sdr_white == null and patch.scroll_direction == null)
             return error.EmptyOutputConfig;
     }
 };

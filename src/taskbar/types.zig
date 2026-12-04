@@ -84,7 +84,7 @@ pub const ChipState = struct {
     pub fn releaseRasters(self: *ChipState) void {
         if (self.raster) |raster| raster.base.drop();
         self.raster = null;
-        if (self.title_background) |bg| gpa.free(bg.pixels);
+        if (self.title_background) |title_background| gpa.free(title_background.pixels);
         self.title_background = null;
     }
 };
@@ -129,7 +129,7 @@ pub const ChipMemo = struct {
     look: chip_button.Look,
 
     pub fn capture(bar: *Taskbar, chip: *const ChipState, now_ms: i64) ChipMemo {
-        const t = ui_theme.global;
+        const tokens = ui_theme.global;
         return .{
             .x = chip.renderX(now_ms),
             .width = chip.width,
@@ -144,9 +144,9 @@ pub const ChipMemo = struct {
             .chip_size = chipSize(),
             .tile_size = tileSize(),
             .chip_pad = chipPad(),
-            .radius = t.radius,
-            .title_size = t.taskbar_title_size,
-            .font = t.font,
+            .radius = tokens.radius,
+            .title_size = tokens.taskbar_title_size,
+            .font = tokens.font,
             .minimized = chip.toplevel.minimized,
             .look = .of(chip_button.palette()),
         };
@@ -218,8 +218,8 @@ pub const Color = struct {
     pub fn active_fill() Color {
         return fromRgba(ui_theme.taskbar(.taskbar_hover)).scaled(2.8);
     }
-    pub fn fromRgba(c: [4]f32) Color {
-        return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
+    pub fn fromRgba(channels: [4]f32) Color {
+        return .{ .r = channels[0], .g = channels[1], .b = channels[2], .a = channels[3] };
     }
     pub fn chip_title_idle() text.Color {
         return textColor(fromRgba(ui_theme.taskbar(.window_fg)));
@@ -249,13 +249,13 @@ pub const Color = struct {
         };
     }
 
-    pub fn lerp(from: Color, to: Color, t: f32) Color {
-        const ct = clamp01(t);
+    pub fn lerp(from: Color, to: Color, amount: f32) Color {
+        const clamped = clamp01(amount);
         return .{
-            .r = from.r + (to.r - from.r) * ct,
-            .g = from.g + (to.g - from.g) * ct,
-            .b = from.b + (to.b - from.b) * ct,
-            .a = from.a + (to.a - from.a) * ct,
+            .r = from.r + (to.r - from.r) * clamped,
+            .g = from.g + (to.g - from.g) * clamped,
+            .b = from.b + (to.b - from.b) * clamped,
+            .a = from.a + (to.a - from.a) * clamped,
         };
     }
 
@@ -267,12 +267,12 @@ pub const Color = struct {
     // format) back to this struct's straight alpha, so it can go through the
     // existing `.over()` blend unchanged.
     pub fn fromPremultiplied(sample: u32) Color {
-        const a: f32 = @as(f32, @floatFromInt((sample >> 24) & 0xff)) / 255.0;
-        if (a == 0) return .{ .r = 0, .g = 0, .b = 0, .a = 0 };
+        const alpha: f32 = @as(f32, @floatFromInt((sample >> 24) & 0xff)) / 255.0;
+        if (alpha == 0) return .{ .r = 0, .g = 0, .b = 0, .a = 0 };
         const r: f32 = @as(f32, @floatFromInt((sample >> 16) & 0xff)) / 255.0;
         const g: f32 = @as(f32, @floatFromInt((sample >> 8) & 0xff)) / 255.0;
         const b: f32 = @as(f32, @floatFromInt(sample & 0xff)) / 255.0;
-        return .{ .r = r / a, .g = g / a, .b = b / a, .a = a };
+        return .{ .r = r / alpha, .g = g / alpha, .b = b / alpha, .a = alpha };
     }
 
     pub fn argb(color: Color) u32 {

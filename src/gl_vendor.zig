@@ -57,8 +57,8 @@ fn vendorsWithoutNvidia(io: Io, list: []u8) ?[:0]const u8 {
     for (search_dirs) |dir_path| {
         var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch continue;
         defer dir.close(io);
-        var it = dir.iterate();
-        while (it.next(io) catch return null) |entry| {
+        var entries = dir.iterate();
+        while (entries.next(io) catch return null) |entry| {
             if (!std.mem.endsWith(u8, entry.name, ".json") or entry.name.len > names[0].len) continue;
             if (hidden(vendors[0..count], entry.name)) continue;
             // More vendors than any machine has: not a layout to second-guess.
@@ -108,8 +108,8 @@ pub fn limitForRenderer(io: Io, render_fd: c_int, kms: bool) Limit {
     } else if (render_fd < 0 or !rdevIsNotNvidia(io, fdRdev(render_fd) orelse return .{})) return .{};
     if (kms) {
         if (std.c.getenv("WLR_DRM_DEVICES")) |devices| {
-            var it = std.mem.tokenizeScalar(u8, std.mem.span(devices), ':');
-            while (it.next()) |path| if (!pathIsNotNvidia(io, path)) return .{};
+            var words = std.mem.tokenizeScalar(u8, std.mem.span(devices), ':');
+            while (words.next()) |path| if (!pathIsNotNvidia(io, path)) return .{};
         } else if (anyNvidiaCard(io)) return .{};
     }
     var list: [max_vendors * 128]u8 = undefined;
@@ -120,17 +120,17 @@ pub fn limitForRenderer(io: Io, render_fd: c_int, kms: bool) Limit {
 }
 
 fn fdRdev(fd: c_int) ?u64 {
-    var st: c.struct_stat = undefined;
-    if (c.fstat(fd, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFCHR) return null;
-    return @intCast(st.st_rdev);
+    var stat: c.struct_stat = undefined;
+    if (c.fstat(fd, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFCHR) return null;
+    return @intCast(stat.st_rdev);
 }
 
 fn pathIsNotNvidia(io: Io, path: []const u8) bool {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return false;
-    var st: c.struct_stat = undefined;
-    if (c.stat(z.ptr, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFCHR) return false;
-    return rdevIsNotNvidia(io, @intCast(st.st_rdev));
+    const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return false;
+    var stat: c.struct_stat = undefined;
+    if (c.stat(path_z.ptr, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFCHR) return false;
+    return rdevIsNotNvidia(io, @intCast(stat.st_rdev));
 }
 
 /// The device's kernel driver is known and is not NVIDIA's.
@@ -154,8 +154,8 @@ fn driverName(io: Io, link: []const u8, buf: []u8) ?[]const u8 {
 fn anyNvidiaCard(io: Io) bool {
     var dir = Io.Dir.cwd().openDir(io, "/sys/class/drm", .{ .iterate = true }) catch return true;
     defer dir.close(io);
-    var it = dir.iterate();
-    while (it.next(io) catch return true) |entry| {
+    var entries = dir.iterate();
+    while (entries.next(io) catch return true) |entry| {
         if (!std.mem.startsWith(u8, entry.name, "card") or std.mem.indexOfScalar(u8, entry.name, '-') != null) continue;
         var path_buf: [96]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "/sys/class/drm/{s}/device/driver", .{entry.name}) catch return true;
@@ -167,7 +167,7 @@ fn anyNvidiaCard(io: Io) bool {
 }
 
 fn hidden(seen: []const Vendor, name: []const u8) bool {
-    for (seen) |v| if (std.mem.eql(u8, v.name, name)) return true;
+    for (seen) |entry| if (std.mem.eql(u8, entry.name, name)) return true;
     return false;
 }
 
@@ -176,18 +176,18 @@ fn hidden(seen: []const Vendor, name: []const u8) bool {
 /// search (no NVIDIA file) or would leave it nothing.
 pub fn withoutNvidia(vendors: []Vendor, buf: []u8) ?[:0]const u8 {
     var any_nvidia = false;
-    for (vendors) |v| any_nvidia = any_nvidia or v.nvidia;
+    for (vendors) |vendor| any_nvidia = any_nvidia or vendor.nvidia;
     if (!any_nvidia) return null;
     std.mem.sort(Vendor, vendors, {}, struct {
-        fn less(_: void, a: Vendor, b: Vendor) bool {
-            return std.mem.lessThan(u8, a.name, b.name);
+        fn less(_: void, left: Vendor, right: Vendor) bool {
+            return std.mem.lessThan(u8, left.name, right.name);
         }
     }.less);
     var len: usize = 0;
-    for (vendors) |v| {
-        if (v.nvidia) continue;
+    for (vendors) |vendor| {
+        if (vendor.nvidia) continue;
         const sep: []const u8 = if (len == 0) "" else ":";
-        const piece = std.fmt.bufPrint(buf[len..], "{s}{s}/{s}", .{ sep, v.dir, v.name }) catch return null;
+        const piece = std.fmt.bufPrint(buf[len..], "{s}{s}/{s}", .{ sep, vendor.dir, vendor.name }) catch return null;
         len += piece.len;
     }
     if (len == 0 or len >= buf.len) return null;
@@ -204,8 +204,8 @@ fn nvidiaMayBePresent(io: Io) bool {
     }
     var dir = cwd.openDir(io, "/sys/bus/pci/devices", .{ .iterate = true }) catch return true;
     defer dir.close(io);
-    var it = dir.iterate();
-    while (it.next(io) catch return true) |entry| {
+    var entries = dir.iterate();
+    while (entries.next(io) catch return true) |entry| {
         var path_buf: [128]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "{s}/vendor", .{entry.name}) catch return true;
         var buf: [16]u8 = undefined;

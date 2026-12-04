@@ -67,8 +67,8 @@ pub fn createScaled(src: []const u32, src_w: i32, src_h: i32, dst_w: i32, dst_h:
     return image;
 }
 
-fn clampInt(v: i32, lo: i32, hi: i32) i32 {
-    return @max(lo, @min(hi, v));
+fn clampInt(value: i32, low: i32, high: i32) i32 {
+    return @max(low, @min(high, value));
 }
 
 fn unpack(argb: u32) [4]f32 {
@@ -80,12 +80,12 @@ fn unpack(argb: u32) [4]f32 {
     };
 }
 
-fn lerpArgb(a: u32, b: u32, t: f32) u32 {
-    const pa = unpack(a);
-    const pb = unpack(b);
+fn lerpArgb(from: u32, to: u32, amount: f32) u32 {
+    const from_channels = unpack(from);
+    const to_channels = unpack(to);
     var out: [4]u32 = undefined;
     for (0..4) |i| {
-        out[i] = @intFromFloat(@round(pa[i] + (pb[i] - pa[i]) * t));
+        out[i] = @intFromFloat(@round(from_channels[i] + (to_channels[i] - from_channels[i]) * amount));
     }
     return (out[0] << 24) | (out[1] << 16) | (out[2] << 8) | out[3];
 }

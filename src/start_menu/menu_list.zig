@@ -48,9 +48,9 @@ pub fn items(menu: *StartMenu, a: std.mem.Allocator, windows: *const menu_start.
         for (0..menu.model.results.len) |index| entries.append(a, .{ .app = index }) catch break;
         const words = std.mem.trim(u8, query, " \t");
         if (words.len > 0) {
-            var it = menu.server.world.toplevels.iterator(.forward);
+            var iterator = menu.server.world.toplevels.iterator(.forward);
             var found: usize = 0;
-            while (it.next()) |top| {
+            while (iterator.next()) |top| {
                 if (found == max_windows) break;
                 if (!menu_windows.listed(top)) continue;
                 if (!commands.matches(top.title(), words) and !commands.matches(top.appId(), words)) continue;
@@ -95,12 +95,12 @@ fn windowItem(menu: *StartMenu, a: std.mem.Allocator, id: u64) view.Item {
     const spaces = &menu.server.world.workspaces;
     var buf: [24]u8 = undefined;
     // i18n: short for workspace, as in "WS 2".
-    const ws = if (spaces.active and top.workspace_id != 0) i18n.fmt(&buf, i18n.tr("WS {number}"), .{ .number = @import("../hybrid_zones.zig").owner(top.workspace_id) }) catch "" else "";
+    const label = if (spaces.active and top.workspace_id != 0) i18n.fmt(&buf, i18n.tr("WS {number}"), .{ .number = @import("../hybrid_zones.zig").owner(top.workspace_id) }) catch "" else "";
     return .{
         .index = 0,
         .name = a.dupe(u8, if (top.title().len > 0) top.title() else app) catch "",
-        .detail = (if (ws.len > 0)
-            i18n.allocPrint(a, i18n.tr("Window · {app} · {workspace}"), .{ .app = app, .workspace = ws })
+        .detail = (if (label.len > 0)
+            i18n.allocPrint(a, i18n.tr("Window · {app} · {workspace}"), .{ .app = app, .workspace = label })
         else
             i18n.allocPrint(a, i18n.tr("Window · {app}"), .{ .app = app })) catch "",
         .pinnable = false,
@@ -142,10 +142,10 @@ pub fn activate(menu: *StartMenu, position: usize) void {
 
 /// Moves the selection `delta` rows, gliding the highlight.
 pub fn move(menu: *StartMenu, delta: isize) void {
-    const n = menu.list.len;
-    if (n == 0) return;
-    const current: isize = @intCast(@min(menu.model.selected_index, n - 1));
-    const next: usize = @intCast(std.math.clamp(current + delta, 0, @as(isize, @intCast(n - 1))));
+    const count = menu.list.len;
+    if (count == 0) return;
+    const current: isize = @intCast(@min(menu.model.selected_index, count - 1));
+    const next: usize = @intCast(std.math.clamp(current + delta, 0, @as(isize, @intCast(count - 1))));
     if (next == menu.model.selected_index) return;
     menu.model.selected_index = next;
     menu.sel_pos.retargetTo(anim.nowMs(), @floatFromInt(next), anim.curveFor(.start_glide));

@@ -18,7 +18,7 @@ pub fn allocateSerial(self: *Connection) u32 {
         self.next_serial +%= 1;
         if (self.next_serial == 0) self.next_serial = 1;
         var used = false;
-        for (self.pending.items) |p| if (p.serial == value) {
+        for (self.pending.items) |call| if (call.serial == value) {
             used = true;
             break;
         };
@@ -47,34 +47,34 @@ pub fn compactWrites(self: *Connection) void {
 }
 
 pub fn interest(self: *Connection) !void {
-    if (self.source) |s| try s.fdUpdate(.{ .readable = true, .writable = self.write_buf.items.len > self.write_offset });
+    if (self.source) |source| try source.fdUpdate(.{ .readable = true, .writable = self.write_buf.items.len > self.write_offset });
 }
 
 pub fn dispatch(self: *Connection, message: wire.Message) !void {
     if (message.kind == .method_return or message.kind == .error_reply) {
-        for (self.pending.items, 0..) |p, i| {
-            if (p.serial != message.headers.reply_serial.?) continue;
+        for (self.pending.items, 0..) |call, i| {
+            if (call.serial != message.headers.reply_serial.?) continue;
             _ = self.pending.orderedRemove(i);
-            if (p.hello) {
+            if (call.hello) {
                 if (message.kind != .method_return or !eq(message.headers.signature, "s")) {
-                    self.complete(p, error.InvalidReply);
+                    self.complete(call, error.InvalidReply);
                     self.close();
                     return;
                 }
                 var body = message.body;
                 const name = try body.string();
                 if (name.len < 3 or name[0] != ':') {
-                    self.complete(p, error.InvalidReply);
+                    self.complete(call, error.InvalidReply);
                     self.close();
                     return;
                 }
                 self.unique_name = self.allocator.dupe(u8, name) catch {
-                    self.complete(p, error.OutOfMemory);
+                    self.complete(call, error.OutOfMemory);
                     self.close();
                     return;
                 };
             }
-            self.complete(p, message);
+            self.complete(call, message);
             return;
         }
     } else if (message.kind == .method_call) {
@@ -103,10 +103,10 @@ pub fn dispatch(self: *Connection, message: wire.Message) !void {
         for (snapshot) |h| {
             if (self.closed) break;
             if (!self.hasSignal(h)) continue;
-            if (h.sender) |s| if (message.headers.sender == null or !eq(s, message.headers.sender.?)) continue;
-            if (h.path) |p| if (message.headers.path == null or !eq(p, message.headers.path.?)) continue;
+            if (h.sender) |sender| if (message.headers.sender == null or !eq(sender, message.headers.sender.?)) continue;
+            if (h.path) |path| if (message.headers.path == null or !eq(path, message.headers.path.?)) continue;
             if (h.interface) |iface| if (message.headers.interface == null or !eq(iface, message.headers.interface.?)) continue;
-            if (h.member) |m| if (message.headers.member == null or !eq(m, message.headers.member.?)) continue;
+            if (h.member) |member| if (message.headers.member == null or !eq(member, message.headers.member.?)) continue;
             {
                 self.callback_depth += 1;
                 defer self.callback_depth -= 1;
@@ -140,9 +140,9 @@ pub fn readWithFds(self: *Connection) !void {
     msg.iovlen = 1;
     msg.control = &control;
     msg.controllen = control.len;
-    const n = c.recvmsg(self.fd, &msg, std.posix.MSG.CMSG_CLOEXEC);
-    if (n < 0) {
-        const err = std.posix.errno(n);
+    const got = c.recvmsg(self.fd, &msg, std.posix.MSG.CMSG_CLOEXEC);
+    if (got < 0) {
+        const err = std.posix.errno(got);
         if (err == .AGAIN or err == .INTR) return;
         return error.ReadFailed;
     }
@@ -167,8 +167,8 @@ pub fn readWithFds(self: *Connection) !void {
         offset += std.mem.alignForward(usize, header.len, @sizeOf(usize));
     }
     if (overflow or msg.flags & std.posix.MSG.CTRUNC != 0) return error.TooManyFds;
-    if (n == 0) return error.Disconnected;
-    try self.read_buf.appendSlice(self.allocator, buf[0..@intCast(n)]);
+    if (got == 0) return error.Disconnected;
+    try self.read_buf.appendSlice(self.allocator, buf[0..@intCast(got)]);
     const len = (try wire.frameLength(self.read_buf.items)) orelse return;
     if (self.read_buf.items.len < len) return;
     defer self.closeReadFds();
@@ -180,15 +180,15 @@ pub fn read(self: *Connection) !void {
     if (self.receive_fds) return self.readWithFds();
     // One chunk per event prevents a busy peer starving compositor frames.
     var buf: [16384]u8 = undefined;
-    const n = c.read(self.fd, &buf, buf.len);
-    if (n < 0) {
-        const err = std.posix.errno(n);
+    const got = c.read(self.fd, &buf, buf.len);
+    if (got < 0) {
+        const err = std.posix.errno(got);
         if (err == .AGAIN or err == .INTR) return;
         return error.ReadFailed;
     }
-    if (n == 0) return error.Disconnected;
-    if (@as(usize, @intCast(n)) > wire.max_message - self.read_buf.items.len) return error.TooLarge;
-    try self.read_buf.appendSlice(self.allocator, buf[0..@intCast(n)]);
+    if (got == 0) return error.Disconnected;
+    if (@as(usize, @intCast(got)) > wire.max_message - self.read_buf.items.len) return error.TooLarge;
+    try self.read_buf.appendSlice(self.allocator, buf[0..@intCast(got)]);
     var consumed: usize = 0;
     while (!self.closed) {
         const bytes = self.read_buf.items[consumed..];
@@ -214,14 +214,14 @@ pub fn flush(self: *Connection) !void {
 pub fn write(self: *Connection) !void {
     const data = self.write_buf.items[self.write_offset..];
     if (data.len == 0) return;
-    const n = c.send(self.fd, data.ptr, data.len, std.posix.MSG.NOSIGNAL);
-    if (n < 0) {
-        const err = std.posix.errno(n);
+    const sent = c.send(self.fd, data.ptr, data.len, std.posix.MSG.NOSIGNAL);
+    if (sent < 0) {
+        const err = std.posix.errno(sent);
         if (err == .AGAIN or err == .INTR) return;
         return error.WriteFailed;
     }
-    if (n == 0) return error.Disconnected;
-    self.write_offset += @intCast(n);
+    if (sent == 0) return error.Disconnected;
+    self.write_offset += @intCast(sent);
     self.compactWrites();
 }
 
@@ -245,9 +245,9 @@ pub fn onTimer(self: *Connection) c_int {
     var i: usize = 0;
     while (!self.closed and i < self.pending.items.len) {
         if (self.pending.items[i].deadline <= now) {
-            const p = self.pending.orderedRemove(i);
-            self.complete(p, error.Timeout);
-            if (p.hello) self.close();
+            const call = self.pending.orderedRemove(i);
+            self.complete(call, error.Timeout);
+            if (call.hello) self.close();
         } else i += 1;
     }
     if (!self.closed) self.armTimer() catch self.close();
@@ -263,7 +263,7 @@ pub fn armTimer(self: *Connection) !void {
     const timer = self.timer orelse return;
     if (self.pending.items.len == 0) return timer.timerUpdate(0);
     var earliest = self.pending.items[0].deadline;
-    for (self.pending.items[1..]) |p| earliest = @min(earliest, p.deadline);
+    for (self.pending.items[1..]) |call| earliest = @min(earliest, call.deadline);
     const delay = std.math.clamp(earliest - nowMs(), 1, std.math.maxInt(c_int));
     try timer.timerUpdate(@intCast(delay));
 }

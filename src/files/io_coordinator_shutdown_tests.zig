@@ -178,7 +178,7 @@ test "an abort cancels ordinary jobs too" {
 test "a cross-filesystem move accepted before the last window closed finishes, source detached" {
     // /dev/shm is a separate tmpfs here; skip where it is not.
     var shm_template = "/dev/shm/rediwm_xfs_XXXXXX".*;
-    const shm_dir = @import("c.zig").api.mkdtemp(&shm_template) orelse return error.SkipZigTest;
+    const shm_dir = @import("c_gfx").mkdtemp(&shm_template) orelse return error.SkipZigTest;
     const shm = std.mem.span(shm_dir);
     defer ops.deleteRecursive(allocator, shm) catch {};
     var temp_buffer: [256]u8 = undefined;

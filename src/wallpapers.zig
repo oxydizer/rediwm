@@ -76,8 +76,8 @@ pub fn list(arena: std.mem.Allocator, io: std.Io) ![]Entry {
         const dir_path = maybe_dir orelse continue;
         var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch continue;
         defer dir.close(io);
-        var it = dir.iterate();
-        while (it.next(io) catch null) |entry| {
+        var walker = dir.iterate();
+        while (walker.next(io) catch null) |entry| {
             if (entry.kind != .file and entry.kind != .sym_link) continue;
             if (!isImageName(entry.name)) continue;
             // Saved as a plain TOML string (setting_save.zig).
@@ -93,12 +93,12 @@ pub fn list(arena: std.mem.Allocator, io: std.Io) ![]Entry {
         }
     }
     std.mem.sort(Entry, entries.items, {}, struct {
-        fn lessThan(_: void, a: Entry, b: Entry) bool {
-            if (a.bundled != b.bundled) return a.bundled;
-            const a_default = std.mem.eql(u8, a.name, default_name);
-            const b_default = std.mem.eql(u8, b.name, default_name);
+        fn lessThan(_: void, left: Entry, right: Entry) bool {
+            if (left.bundled != right.bundled) return left.bundled;
+            const a_default = std.mem.eql(u8, left.name, default_name);
+            const b_default = std.mem.eql(u8, right.name, default_name);
             if (a_default != b_default) return a_default;
-            return std.ascii.lessThanIgnoreCase(a.label, b.label);
+            return std.ascii.lessThanIgnoreCase(left.label, right.label);
         }
     }.lessThan);
     return entries.items;
@@ -115,8 +115,8 @@ pub fn listDir(arena: std.mem.Allocator, io: std.Io, dir_path: []const u8) ![]En
     if (std.mem.indexOfAny(u8, dir_path, "\"\\\n\r") != null) return entries.items;
     var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return entries.items;
     defer dir.close(io);
-    var it = dir.iterate();
-    while (it.next(io) catch null) |entry| {
+    var walker = dir.iterate();
+    while (walker.next(io) catch null) |entry| {
         if (entry.kind != .file and entry.kind != .sym_link) continue;
         if (!isImageName(entry.name)) continue;
         // Saved as a plain TOML string (setting_save.zig).
@@ -131,8 +131,8 @@ pub fn listDir(arena: std.mem.Allocator, io: std.Io, dir_path: []const u8) ![]En
     }
     for (entries.items) |*entry| entry.path = entry.name;
     std.mem.sort(Entry, entries.items, {}, struct {
-        fn lessThan(_: void, a: Entry, b: Entry) bool {
-            return std.ascii.lessThanIgnoreCase(a.label, b.label);
+        fn lessThan(_: void, left: Entry, right: Entry) bool {
+            return std.ascii.lessThanIgnoreCase(left.label, right.label);
         }
     }.lessThan);
     return entries.items[0..@min(entries.items.len, max_folder_images)];
@@ -158,8 +158,8 @@ pub fn label(allocator: std.mem.Allocator, name: []const u8) ![]u8 {
     if (std.mem.eql(u8, name, default_name)) return allocator.dupe(u8, "RediWM");
     const stem = name[0 .. std.mem.lastIndexOfScalar(u8, name, '.') orelse name.len];
     const out = try allocator.dupe(u8, if (stem.len > 0) stem else name);
-    for (out) |*ch| {
-        if (ch.* == '_' or ch.* == '-') ch.* = ' ';
+    for (out) |*char| {
+        if (char.* == '_' or char.* == '-') char.* = ' ';
     }
     out[0] = std.ascii.toUpper(out[0]);
     return out;
@@ -185,13 +185,13 @@ pub fn thumbnail(allocator: std.mem.Allocator, src: []const u32, src_w: i32, src
             const x1 = boxEnd(crop_x + @as(f64, @floatFromInt(dx + 1)) / scale, x0, src_w);
             var sum: [4]u64 = .{ 0, 0, 0, 0 };
             for (y0..y1) |y| {
-                for (src[y * width + x0 .. y * width + x1]) |p| {
-                    inline for (0..4) |ch| sum[ch] += (p >> (24 - 8 * ch)) & 0xff;
+                for (src[y * width + x0 .. y * width + x1]) |pixel| {
+                    inline for (0..4) |channel| sum[channel] += (pixel >> (24 - 8 * channel)) & 0xff;
                 }
             }
-            const n: u64 = (y1 - y0) * (x1 - x0);
+            const count: u64 = (y1 - y0) * (x1 - x0);
             var out: u32 = 0;
-            inline for (0..4) |ch| out |= @as(u32, @intCast((sum[ch] + n / 2) / n)) << (24 - 8 * ch);
+            inline for (0..4) |channel| out |= @as(u32, @intCast((sum[channel] + count / 2) / count)) << (24 - 8 * channel);
             dst[dy * @as(usize, @intCast(dst_w)) + dx] = out;
         }
     }
@@ -199,13 +199,13 @@ pub fn thumbnail(allocator: std.mem.Allocator, src: []const u32, src_w: i32, src
 }
 
 /// First source pixel of a box starting at crop coordinate `v`.
-fn boxStart(v: f64, len: i32) usize {
-    return @intCast(std.math.clamp(@as(i64, @intFromFloat(@floor(v))), 0, len - 1));
+fn boxStart(value: f64, len: i32) usize {
+    return @intCast(std.math.clamp(@as(i64, @intFromFloat(@floor(value))), 0, len - 1));
 }
 
 /// Exclusive end of a box ending at `v`; every box keeps at least one pixel.
-fn boxEnd(v: f64, start: usize, len: i32) usize {
-    return @intCast(std.math.clamp(@as(i64, @intFromFloat(@floor(v))), @as(i64, @intCast(start)) + 1, len));
+fn boxEnd(value: f64, start: usize, len: i32) usize {
+    return @intCast(std.math.clamp(@as(i64, @intFromFloat(@floor(value))), @as(i64, @intCast(start)) + 1, len));
 }
 
 test "wallpaper names" {

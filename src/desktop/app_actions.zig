@@ -10,11 +10,11 @@ const trash_properties = @import("../files/trash_properties.zig");
 const a = std.heap.c_allocator;
 
 pub fn copy(self: *App, cut: bool) void {
-    for (self.clipboard.items) |p| a.free(p);
+    for (self.clipboard.items) |item| a.free(item);
     self.clipboard.clearRetainingCapacity();
     self.cut = cut;
-    for (self.icons.items) |ic| if (ic.selected and ic.item.builtin == .none) {
-        self.clipboard.append(a, a.dupe(u8, ic.item.path) catch continue) catch {};
+    for (self.icons.items) |icon| if (icon.selected and icon.item.builtin == .none) {
+        self.clipboard.append(a, a.dupe(u8, icon.item.path) catch continue) catch {};
     };
     self.host.publishSelection(self.clipboard.items, cut);
 }
@@ -82,8 +82,8 @@ pub fn menuAction(self: *App, row: usize) void {
             6 => self.beginEdit(.properties),
             // Allow Launching: the user marks the launcher executable,
             // after which it shows and runs as the application it names.
-            7 => for (self.icons.items) |ic| if (ic.selected and ic.removed == null and ic.item.untrusted) {
-                self.worker.enqueue(.{ .kind = .trust, .path = ic.item.path });
+            7 => for (self.icons.items) |icon| if (icon.selected and icon.removed == null and icon.item.untrusted) {
+                self.worker.enqueue(.{ .kind = .trust, .path = icon.item.path });
             },
             else => {},
         }
@@ -150,9 +150,9 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         return;
     }
     if (kind == .trash) {
-        for (self.icons.items) |ic| {
-            if (!ic.selected or ic.removed != null or ic.item.builtin != .none) continue;
-            self.deletion.add(ic.item.path, ic.item.name, ic.item.folder, ic.item.bytes, if (self.deletion.paths.items.len == 0) ic.item.icon else null) catch {
+        for (self.icons.items) |icon| {
+            if (!icon.selected or icon.removed != null or icon.item.builtin != .none) continue;
+            self.deletion.add(icon.item.path, icon.item.name, icon.item.folder, icon.item.bytes, if (self.deletion.paths.items.len == 0) icon.item.icon else null) catch {
                 self.deletion.deinit();
                 self.edit = .none;
                 return;
@@ -185,8 +185,8 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
     if (kind == .add_app) self.worker.enqueue(.{ .kind = .catalog, .path = "" });
     self.edit_text.clearRetainingCapacity();
     if (kind == .rename) {
-        for (self.icons.items, 0..) |ic, i| if (ic.selected and ic.removed == null and ic.item.builtin == .none) {
-            self.rename_editor.begin(std.fs.path.basename(ic.item.path), ic.item.folder) catch {
+        for (self.icons.items, 0..) |icon, i| if (icon.selected and icon.removed == null and icon.item.builtin == .none) {
+            self.rename_editor.begin(std.fs.path.basename(icon.item.path), icon.item.folder) catch {
                 self.edit = .none;
                 return;
             };
@@ -318,9 +318,9 @@ pub fn finishEdit(self: *App) void {
     const dest = std.fmt.allocPrint(a, "{s}/{s}", .{ self.worker.dir, name }) catch return;
     defer a.free(dest);
     if (self.edit == .rename) {
-        for (self.icons.items) |ic| if (ic.selected) {
-            if (std.mem.eql(u8, ic.item.path, dest)) return;
-            self.worker.enqueue(.{ .kind = .rename, .path = ic.item.path, .value = dest });
+        for (self.icons.items) |icon| if (icon.selected) {
+            if (std.mem.eql(u8, icon.item.path, dest)) return;
+            self.worker.enqueue(.{ .kind = .rename, .path = icon.item.path, .value = dest });
             break;
         };
     } else {

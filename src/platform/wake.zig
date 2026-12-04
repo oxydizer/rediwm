@@ -17,9 +17,9 @@ comptime {
 pub fn create() ?std.posix.fd_t {
     switch (builtin.os.tag) {
         .linux => {
-            const rc = linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK);
-            if (linux.errno(rc) != .SUCCESS) return null;
-            return @intCast(rc);
+            const result = linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK);
+            if (linux.errno(result) != .SUCCESS) return null;
+            return @intCast(result);
         },
         .freebsd => {
             // EFD_NONBLOCK is O_NONBLOCK and EFD_CLOEXEC is O_CLOEXEC (sys/eventfd.h).

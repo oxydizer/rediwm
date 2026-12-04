@@ -89,9 +89,9 @@ pub fn switchTab(self: *App, i: usize) void {
 /// Steps to the next (or previous) tab, wrapping.
 pub fn stepTabs(self: *App, forward: bool) void {
     ensureTabs(self);
-    const n = self.tabs.items.len;
-    if (n < 2) return;
-    switchTab(self, if (forward) (self.tab_selected + 1) % n else (self.tab_selected + n - 1) % n);
+    const count = self.tabs.items.len;
+    if (count < 2) return;
+    switchTab(self, if (forward) (self.tab_selected + 1) % count else (self.tab_selected + count - 1) % count);
 }
 
 /// A tab beside the active one, showing the same folder. An archive's inside
@@ -238,7 +238,7 @@ pub fn moveTab(self: *App, from: usize, to: usize) void {
     const active = self.tabs.items[self.tab_selected];
     const tab = self.tabs.orderedRemove(from);
     self.tabs.insertAssumeCapacity(target, tab);
-    for (self.tabs.items, 0..) |t, i| if (t == active) {
+    for (self.tabs.items, 0..) |item, i| if (item == active) {
         self.tab_selected = i;
     };
     self.invalidate();

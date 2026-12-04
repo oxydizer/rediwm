@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const FileAction = @import("app_model.zig").FileAction;
 const app_tests = @import("app_tests.zig");
 const testApp = app_tests.testApp;

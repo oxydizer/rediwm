@@ -4,7 +4,7 @@
 //! the returned path and must publish it without replacement, or unlink it.
 //! This module never exposes a partially written archive under its final name.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const a = @import("c_archive");
 const archive = @import("archive.zig");
 const io_thread_guard = @import("io_thread_guard.zig");
@@ -228,7 +228,7 @@ fn writeData(
             written += @intCast(result);
         }
         total += @intCast(size);
-        if (progress) |p| _ = p.bytes_processed.fetchAdd(
+        if (progress) |counters| _ = counters.bytes_processed.fetchAdd(
             @intCast(size),
             .release,
         );
@@ -355,7 +355,7 @@ fn writeNode(
 
     if (a.archive_write_finish_entry(writer) != a.ARCHIVE_OK)
         return error.WriteFailed;
-    if (progress) |p| _ = p.entries_completed.fetchAdd(1, .release);
+    if (progress) |counters| _ = counters.entries_completed.fetchAdd(1, .release);
 
     if (kind != c.S_IFDIR) return;
 

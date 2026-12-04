@@ -67,14 +67,14 @@ pub const Section = struct {
 
     /// Before a rebuild. A picker that just opened has no field yet and keeps
     /// its request for focus.
-    pub fn capture(s: *Section) void {
-        if (s.search) |field| s.search_focus = ui.input.current.focused == field;
+    pub fn capture(section: *Section) void {
+        if (section.search) |field| section.search_focus = ui.input.current.focused == field;
     }
 
-    pub fn deinit(s: *Section) void {
-        if (s.search) |w| gpa.free(w.kind.text_input.value);
-        s.search = null;
-        s.arena.deinit();
+    pub fn deinit(section: *Section) void {
+        if (section.search) |w| gpa.free(w.kind.text_input.value);
+        section.search = null;
+        section.arena.deinit();
     }
 };
 
@@ -97,20 +97,20 @@ fn column(a: std.mem.Allocator, items: []const W, gap: f32) !W {
 fn card(a: std.mem.Allocator, items: []const W) !W {
     var result = try column(a, items, 12);
     result.name = "input_sources";
-    const t = ui.theme.global;
-    result.kind = .{ .rect = .{ .color = t.app_item, .radius = t.settings_card_radius, .border_width = 1, .border_color = t.app_item_border, .relief = t.settings_card_relief } };
+    const tokens = ui.theme.global;
+    result.kind = .{ .rect = .{ .color = tokens.app_item, .radius = tokens.settings_card_radius, .border_width = 1, .border_color = tokens.app_item_border, .relief = tokens.settings_card_relief } };
     result.padding = ui.layout.Edges.all(16);
     return result;
 }
 
 fn badge(scale: f32, a: std.mem.Allocator, value: []const u8) !W {
-    const t = panel.palette();
+    const palette = panel.palette();
     var label = text(value, 12, false);
     label.kind.text.weight = 700;
     const width: f32 = 44;
     const ink = ui.measure.textNaturalAtScale(value, .sans, 700, 12, scale).w;
     return .{
-        .kind = .{ .rect = .{ .color = t.surface_hover, .radius = 6 } },
+        .kind = .{ .rect = .{ .color = palette.surface_hover, .radius = 6 } },
         .direction = .row,
         .@"align" = .center,
         .width = .{ .fixed = width },
@@ -124,26 +124,26 @@ fn iconButton(cc: *panel.ControlCenter, name: []const u8, label: []const u8, ico
     return .{ .name = name, .kind = .{ .button = .{ .label = label, .icon = icon, .owner = cc, .id = id, .on_click = callback, .state = if (enabled) .idle else .disabled } }, .width = .{ .fixed = 32 }, .height = .{ .fixed = 32 } };
 }
 
-pub fn build(s: *Section, cc: *panel.ControlCenter) void {
-    const saved = if (s.search) |w| w.kind.text_input else null;
-    _ = s.arena.reset(.retain_capacity);
-    s.search = null;
-    s.results = &.{};
+pub fn build(section: *Section, cc: *panel.ControlCenter) void {
+    const saved = if (section.search) |w| w.kind.text_input else null;
+    _ = section.arena.reset(.retain_capacity);
+    section.search = null;
+    section.results = &.{};
     const manager = cc.server.input_sources orelse {
         if (saved) |field| gpa.free(field.value);
-        s.root = text(tr("Input sources are unavailable."), 13, true);
+        section.root = text(tr("Input sources are unavailable."), 13, true);
         return;
     };
-    if (s.picker_open) manager.wantCatalog();
-    s.root = tree(s, cc, manager, s.arena.allocator(), saved) catch blk: {
-        s.search_focus = false;
+    if (section.picker_open) manager.wantCatalog();
+    section.root = tree(section, cc, manager, section.arena.allocator(), saved) catch blk: {
+        section.search_focus = false;
         break :blk panel.outOfMemory();
     };
     // A field that took the text over owns it; otherwise it is dropped here.
-    if (s.search == null) if (saved) |field| gpa.free(field.value);
+    if (section.search == null) if (saved) |field| gpa.free(field.value);
 }
 
-fn tree(s: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Allocator, saved: ?ui.layout.TextInputData) !W {
+fn tree(section: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Allocator, saved: ?ui.layout.TextInputData) !W {
     var items: std.ArrayList(W) = .empty;
     try items.append(a, panel.sectionTitle(tr("Input Sources")));
     try items.append(a, try panel.paragraph(cc.toplevel.render_scale, a, tr("The taskbar shows the active source. Click it, or press Super+Shift+Space, to switch."), contentWidth(cc), 12, true));
@@ -171,13 +171,13 @@ fn tree(s: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Allo
     }
 
     if (layouts.len < config_sources.max_layouts) {
-        const add: W = .{ .name = "input_source_add", .kind = .{ .button = .{ .label = if (s.picker_open) tr("Close") else tr("Add layout…"), .leading_icon = if (s.picker_open) null else .plus, .owner = cc, .on_click = togglePicker } }, .height = .{ .fixed = 34 } };
+        const add: W = .{ .name = "input_source_add", .kind = .{ .button = .{ .label = if (section.picker_open) tr("Close") else tr("Add layout…"), .leading_icon = if (section.picker_open) null else .plus, .owner = cc, .on_click = togglePicker } }, .height = .{ .fixed = 34 } };
         try items.append(a, try row(a, &.{add}));
-        if (s.picker_open) try items.append(a, try picker(s, cc, manager, a, saved, layouts));
+        if (section.picker_open) try items.append(a, try picker(section, cc, manager, a, saved, layouts));
     } else {
         try items.append(a, text(tr("Four keyboard layouts is the most XKB allows."), 12, true));
     }
-    if (s.message.len > 0) try items.append(a, text(s.message, 12, true));
+    if (section.message.len > 0) try items.append(a, text(section.message, 12, true));
 
     if (cc.server.config.input_method.env == .fcitx or manager.fcitxRunning()) try items.append(a, try fcitxBlock(cc, manager, a, sources));
     try items.append(a, try options(cc, a));
@@ -188,7 +188,7 @@ fn contentWidth(cc: *panel.ControlCenter) f32 {
     return @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 100;
 }
 
-fn picker(s: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Allocator, saved: ?ui.layout.TextInputData, layouts: []const config_sources.Layout) !W {
+fn picker(section: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Allocator, saved: ?ui.layout.TextInputData, layouts: []const config_sources.Layout) !W {
     const field: W = .{
         .name = "input_source_search",
         .kind = .{ .text_input = saved orelse .{ .field = .{ .leading_icon = .search }, .placeholder = tr("Search layouts or languages…"), .value = try gpa.dupe(u8, ""), .owner = cc, .on_change = searchChanged } },
@@ -223,16 +223,16 @@ fn picker(s: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Al
     for (groups.items, 0..) |group, i| {
         keys[i] = group.key;
         labels[i] = group.label;
-        if (s.selected_language_len > 0 and fold.eql(group.key, s.selected_language[0..s.selected_language_len], .{})) selected = i;
+        if (section.selected_language_len > 0 and fold.eql(group.key, section.selected_language[0..section.selected_language_len], .{})) selected = i;
     }
     if (selected == null and groups.items.len > 0) selected = 0;
-    s.language_keys = keys;
+    section.language_keys = keys;
     if (selected) |i| {
         const key = keys[i];
-        s.selected_language_len = @min(key.len, s.selected_language.len);
-        @memcpy(s.selected_language[0..s.selected_language_len], key[0..s.selected_language_len]);
+        section.selected_language_len = @min(key.len, section.selected_language.len);
+        @memcpy(section.selected_language[0..section.selected_language_len], key[0..section.selected_language_len]);
     } else {
-        s.selected_language_len = 0;
+        section.selected_language_len = 0;
     }
     if (groups.items.len > 0) {
         try children.append(a, text(tr("Language"), 13, false));
@@ -252,7 +252,7 @@ fn picker(s: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Al
         .ready => for (manager.catalog.?.entries) |entry| {
             if (configured(layouts, entry.layout, entry.variant)) continue;
             const key = languageName(entry.description);
-            if (!fold.eql(key, s.selected_language[0..s.selected_language_len], .{})) continue;
+            if (!fold.eql(key, section.selected_language[0..section.selected_language_len], .{})) continue;
             var id_buf: [160]u8 = undefined;
             const spelled = (config_sources.Layout{ .layout = entry.layout, .variant = entry.variant }).format(&id_buf);
             if (!matches(query, &.{ entry.description, entry.layout, entry.variant, entry.brief, entry.languages, spelled })) continue;
@@ -263,7 +263,7 @@ fn picker(s: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Al
         },
         .unavailable => for (fallback) |entry| {
             if (configured(layouts, entry.layout, entry.variant)) continue;
-            if (!fold.eql(languageName(entry.name), s.selected_language[0..s.selected_language_len], .{})) continue;
+            if (!fold.eql(languageName(entry.name), section.selected_language[0..section.selected_language_len], .{})) continue;
             if (!matches(query, &.{ entry.name, entry.layout, entry.variant })) continue;
             total += 1;
             var id_buf: [160]u8 = undefined;
@@ -272,7 +272,7 @@ fn picker(s: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Al
             try results.append(a, .{ .layout = entry.layout, .variant = entry.variant });
         },
     }
-    s.results = results.items;
+    section.results = results.items;
     if (manager.catalogState() != .loading) {
         if (groups.items.len == 0) {
             try children.append(a, text(tr("No layouts match."), 12, true));
@@ -283,7 +283,7 @@ fn picker(s: *Section, cc: *panel.ControlCenter, manager: anytype, a: std.mem.Al
         if (total > rows.items.len) try children.append(a, text(try i18n.allocPrint(a, tr("{shown} of {total} layouts; type to narrow the list."), .{ .shown = rows.items.len, .total = total }), 11, true));
     }
     var result = try column(a, children.items, 8);
-    s.search = &result.children[0];
+    section.search = &result.children[0];
     return result;
 }
 
@@ -301,12 +301,12 @@ fn languageName(description: []const u8) []const u8 {
 
 fn languageChanged(ctx: ?*anyopaque, _: usize, index: usize) void {
     const cc = owner(ctx);
-    const s = &cc.input_sources;
-    if (index >= s.language_keys.len) return;
-    const key = s.language_keys[index];
-    if (key.len > s.selected_language.len) return;
-    s.selected_language_len = key.len;
-    @memcpy(s.selected_language[0..key.len], key);
+    const section = &cc.input_sources;
+    if (index >= section.language_keys.len) return;
+    const key = section.language_keys[index];
+    if (key.len > section.selected_language.len) return;
+    section.selected_language_len = key.len;
+    @memcpy(section.selected_language[0..key.len], key);
     cc.refresh();
 }
 
@@ -335,7 +335,7 @@ fn idText(scale: f32, spelled: []const u8) W {
 }
 
 fn configured(layouts: []const config_sources.Layout, layout: []const u8, variant: []const u8) bool {
-    for (layouts) |l| if (l.eql(.{ .layout = layout, .variant = variant })) return true;
+    for (layouts) |other| if (other.eql(.{ .layout = layout, .variant = variant })) return true;
     return false;
 }
 
@@ -427,8 +427,8 @@ fn options(cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
 
 /// The first `grp:` entry of an `xkb_options` list, or "".
 fn groupOption(xkb_options: []const u8) []const u8 {
-    var it = std.mem.splitScalar(u8, xkb_options, ',');
-    while (it.next()) |raw| {
+    var parts = std.mem.splitScalar(u8, xkb_options, ',');
+    while (parts.next()) |raw| {
         const option = std.mem.trim(u8, raw, " ");
         if (std.mem.startsWith(u8, option, "grp:")) return option;
     }
@@ -438,8 +438,8 @@ fn groupOption(xkb_options: []const u8) []const u8 {
 /// `xkb_options` with its `grp:` entries replaced by `option` (or dropped).
 fn withGroupOption(a: std.mem.Allocator, xkb_options: []const u8, option: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
-    var it = std.mem.splitScalar(u8, xkb_options, ',');
-    while (it.next()) |raw| {
+    var parts = std.mem.splitScalar(u8, xkb_options, ',');
+    while (parts.next()) |raw| {
         const entry = std.mem.trim(u8, raw, " ");
         if (entry.len == 0 or std.mem.startsWith(u8, entry, "grp:")) continue;
         if (out.items.len > 0) try out.append(a, ',');
@@ -479,9 +479,9 @@ fn current(cc: *panel.ControlCenter, buf: *[config_sources.max_layouts + 1]confi
 }
 
 fn copy(dest: *[64]u8, value: []const u8) []const u8 {
-    const n = @min(value.len, dest.len);
-    @memcpy(dest[0..n], value[0..n]);
-    return dest[0..n];
+    const length = @min(value.len, dest.len);
+    @memcpy(dest[0..length], value[0..length]);
+    return dest[0..length];
 }
 
 fn moveUp(ctx: ?*anyopaque, index: usize) void {
@@ -509,20 +509,20 @@ fn remove(ctx: ?*anyopaque, index: usize) void {
     const layouts = current(cc, &buf, &storage);
     if (index >= layouts.len or layouts.len < 2) return;
     var kept: [config_sources.max_layouts]config_sources.Layout = undefined;
-    var n: usize = 0;
+    var count: usize = 0;
     for (layouts, 0..) |layout, i| if (i != index) {
-        kept[n] = layout;
-        n += 1;
+        kept[count] = layout;
+        count += 1;
     };
-    save(cc, kept[0..n]);
+    save(cc, kept[0..count]);
 }
 
 fn addResult(ctx: ?*anyopaque, index: usize) void {
     const cc = owner(ctx);
-    const s = &cc.input_sources;
-    if (index >= s.results.len) return;
+    const section = &cc.input_sources;
+    if (index >= section.results.len) return;
     var result_storage: [2][64]u8 = undefined;
-    const chosen: config_sources.Layout = .{ .layout = copy(&result_storage[0], s.results[index].layout), .variant = copy(&result_storage[1], s.results[index].variant) };
+    const chosen: config_sources.Layout = .{ .layout = copy(&result_storage[0], section.results[index].layout), .variant = copy(&result_storage[1], section.results[index].variant) };
     if (!config_sources.validName(chosen.layout) or (chosen.variant.len > 0 and !config_sources.validName(chosen.variant))) return;
     var buf: [config_sources.max_layouts + 1]config_sources.Layout = undefined;
     var storage: [config_sources.max_layouts + 1][3][64]u8 = undefined;
@@ -530,15 +530,15 @@ fn addResult(ctx: ?*anyopaque, index: usize) void {
     if (layouts.len >= config_sources.max_layouts) return;
     buf[layouts.len] = chosen;
     // The rebuild frees the search text; this tree still shows it.
-    s.picker_open = false;
+    section.picker_open = false;
     save(cc, buf[0 .. layouts.len + 1]);
 }
 
 fn togglePicker(ctx: ?*anyopaque, _: usize) void {
     const cc = owner(ctx);
-    const s = &cc.input_sources;
-    s.picker_open = !s.picker_open;
-    s.search_focus = s.picker_open;
+    const section = &cc.input_sources;
+    section.picker_open = !section.picker_open;
+    section.search_focus = section.picker_open;
     cc.refresh();
 }
 

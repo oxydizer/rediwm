@@ -178,11 +178,11 @@ pub fn tick(self: *Self, output: *Output, now: i64) bool {
     if (!self.visible) return false;
     var box: @import("wlroots").Box = undefined;
     server.output_layout.getBox(output.wlr_output, &box);
-    for (self.bounds) |b| {
-        const p = server.world.toLayout(b.x, b.y);
-        const z = server.world.camera.zoom();
-        if (p.x < @as(f64, @floatFromInt(box.x + box.width)) and p.y < @as(f64, @floatFromInt(box.y + box.height)) and
-            p.x + b.w * z > @as(f64, @floatFromInt(box.x)) and p.y + b.h * z > @as(f64, @floatFromInt(box.y))) return true;
+    for (self.bounds) |bound| {
+        const corner = server.world.toLayout(bound.x, bound.y);
+        const zoom = server.world.camera.zoom();
+        if (corner.x < @as(f64, @floatFromInt(box.x + box.width)) and corner.y < @as(f64, @floatFromInt(box.y + box.height)) and
+            corner.x + bound.w * zoom > @as(f64, @floatFromInt(box.x)) and corner.y + bound.h * zoom > @as(f64, @floatFromInt(box.y))) return true;
     }
     return false;
 }
@@ -202,9 +202,9 @@ fn update(self: *Self, top: *Top, now: i64) void {
         self.last_move = now;
         if (self.heading.update(dx, dy)) self.paths = @splat(.{});
         const sources = anchors(self.heading.value, @as(f32, @floatFromInt(top.chrome_width)) * scale, @as(f32, @floatFromInt(top.chrome_height)) * scale, self.preset.width_px);
-        for (&self.paths, sources.points) |*path, p| {
-            if (path.len == 0) path.push(.{ .x = self.previous.x + p.x, .y = self.previous.y + p.y }, now - 1, self.preset);
-            path.push(.{ .x = origin.x + p.x, .y = origin.y + p.y }, now, self.preset);
+        for (&self.paths, sources.points) |*path, point| {
+            if (path.len == 0) path.push(.{ .x = self.previous.x + point.x, .y = self.previous.y + point.y }, now - 1, self.preset);
+            path.push(.{ .x = origin.x + point.x, .y = origin.y + point.y }, now, self.preset);
         }
     }
     self.previous = origin;

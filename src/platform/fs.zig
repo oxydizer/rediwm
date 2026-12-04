@@ -24,8 +24,8 @@ pub fn stat(path: [*:0]const u8) ?Stat {
     switch (builtin.os.tag) {
         .linux => {
             var info: linux.Statx = undefined;
-            const rc = linux.statx(linux.AT.FDCWD, path, 0, .{ .UID = true, .MODE = true, .INO = true }, &info);
-            if (linux.errno(rc) != .SUCCESS) return null;
+            const result = linux.statx(linux.AT.FDCWD, path, 0, .{ .UID = true, .MODE = true, .INO = true }, &info);
+            if (linux.errno(result) != .SUCCESS) return null;
             return .{ .dev = @as(u64, info.dev_major) << 32 | info.dev_minor, .ino = info.ino, .uid = info.uid, .mode = info.mode };
         },
         .freebsd => {
@@ -195,8 +195,8 @@ pub fn renameNoReplace(from: [*:0]const u8, to: [*:0]const u8) RenameError!void 
                     return classify(std.posix.errno(@as(c_int, -1)));
                 return;
             }
-            const rc = linux.renameat2(linux.AT.FDCWD, from, linux.AT.FDCWD, to, .{ .NOREPLACE = true });
-            if (linux.errno(rc) != .SUCCESS) return classify(linux.errno(rc));
+            const result = linux.renameat2(linux.AT.FDCWD, from, linux.AT.FDCWD, to, .{ .NOREPLACE = true });
+            if (linux.errno(result) != .SUCCESS) return classify(linux.errno(result));
         },
         .freebsd => {
             const c = std.c;

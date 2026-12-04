@@ -84,11 +84,11 @@ pub const Popup = struct {
         node.setFilterMode(.bilinear);
         self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
         // The newest running job opens expanded, so its speed shows at once.
-        if (self.client()) |c| {
-            var i = c.model.liveJobs().len;
+        if (self.client()) |found| {
+            var i = found.model.liveJobs().len;
             while (i > 0) {
                 i -= 1;
-                const job = c.model.liveJobs()[i];
+                const job = found.model.liveJobs()[i];
                 if (job.state == .running and !job.conflict) {
                     self.selected = job.id;
                     break;
@@ -122,8 +122,8 @@ pub const Popup = struct {
 
     /// The model changed: drop state that names jobs that are gone.
     pub fn changed(self: *Popup) void {
-        if (self.client()) |c| {
-            if (self.armed_cancel) |id| if (c.model.find(id) == null) {
+        if (self.client()) |found| {
+            if (self.armed_cancel) |id| if (found.model.find(id) == null) {
                 self.armed_cancel = null;
             };
         }
@@ -181,7 +181,7 @@ pub const Popup = struct {
     pub fn navigate(self: *Popup, backwards: bool) void {
         if (self.hit_count == 0) return;
         var index: usize = if (backwards) 0 else self.hit_count - 1;
-        if (self.focus) |f| for (self.hits[0..self.hit_count], 0..) |h, i| if (h.focus == f and h.id == self.focus_id) {
+        if (self.focus) |focus| for (self.hits[0..self.hit_count], 0..) |h, i| if (h.focus == focus and h.id == self.focus_id) {
             index = i;
             break;
         };
@@ -199,66 +199,66 @@ pub const Popup = struct {
     }
 
     pub fn activate(self: *Popup) void {
-        const f = self.focus orelse return;
-        for (self.hits[0..self.hit_count]) |h| if (h.focus == f and h.id == self.focus_id) return self.run(h);
+        const focus = self.focus orelse return;
+        for (self.hits[0..self.hit_count]) |h| if (h.focus == focus and h.id == self.focus_id) return self.run(h);
     }
 
     fn run(self: *Popup, h: Hit) void {
-        const c = self.client() orelse return;
+        const found = self.client() orelse return;
         if (h.focus != .cancel) self.armed_cancel = null;
         switch (h.focus) {
             .pause_all => {
-                const s = c.model.summary();
-                const resuming = s.all_paused;
-                for (c.model.liveJobs()) |job| {
+                const summary = found.model.summary();
+                const resuming = summary.all_paused;
+                for (found.model.liveJobs()) |job| {
                     if (job.state.isTerminal() or job.state == .seeding or job.choose_files or job.kind == .extract) continue;
-                    if (resuming and job.state == .paused) c.control(.@"resume", job.id);
-                    if (!resuming and job.state != .paused) c.control(.pause, job.id);
+                    if (resuming and job.state == .paused) found.control(.@"resume", job.id);
+                    if (!resuming and job.state != .paused) found.control(.pause, job.id);
                 }
             },
             .row => self.selected = if (self.selected == h.id) null else h.id,
-            .pause => if (c.model.find(h.id)) |job| c.control(if (job.state == .paused) .@"resume" else .pause, job.id),
+            .pause => if (found.model.find(h.id)) |job| found.control(if (job.state == .paused) .@"resume" else .pause, job.id),
             .cancel => {
                 if (self.armed_cancel == h.id) {
                     self.armed_cancel = null;
-                    c.control(.cancel, h.id);
+                    found.control(.cancel, h.id);
                 } else self.armed_cancel = h.id;
             },
             .resolve => {
-                const job = c.model.find(h.id) orelse return;
+                const job = found.model.find(h.id) orelse return;
                 const path = if (job.destination.len > 0) job.destination.slice() else home();
-                c.openWindow(path, job.id);
+                found.openWindow(path, job.id);
                 return self.output.closeTransfers();
             },
             // Files opens the download as a folder, to tick its files.
             .choose => {
-                const job = c.model.find(h.id) orelse return;
+                const job = found.model.find(h.id) orelse return;
                 const path = if (job.destination.len > 0) job.destination.slice() else home();
-                c.openWindow(path, job.id);
+                found.openWindow(path, job.id);
                 return self.output.closeTransfers();
             },
             // Stopping a seeding download is pausing it: it then completes.
-            .stop_seeding => c.control(.pause, h.id),
+            .stop_seeding => found.control(.pause, h.id),
             .destination => {
-                const job = c.model.find(h.id) orelse return;
+                const job = found.model.find(h.id) orelse return;
                 if (job.destination.len == 0) return;
-                c.openWindow(job.destination.slice(), null);
+                found.openWindow(job.destination.slice(), null);
                 return self.output.closeTransfers();
             },
             .done_row, .show => {
-                for (c.model.doneJobs()) |job| if (job.id == h.id and job.destination.len > 0) {
-                    c.openWindow(job.destination.slice(), null);
+                for (found.model.doneJobs()) |job| if (job.id == h.id and job.destination.len > 0) {
+                    found.openWindow(job.destination.slice(), null);
                     return self.output.closeTransfers();
                 };
             },
             .open_files => {
-                c.openWindow(home(), null);
+                found.openWindow(home(), null);
                 return self.output.closeTransfers();
             },
             .clear_done => {
-                if (c.model.liveJobs().len == 0)
+                if (found.model.liveJobs().len == 0)
                     self.output.closeTransfers();
-                return c.clearDone();
+                return found.clearDone();
             },
         }
         self.refresh();
@@ -275,8 +275,8 @@ pub const Popup = struct {
     pub fn refresh(self: *Popup) void {
         const bar = self.output.taskbar orelse return;
         const anchor = bar.itemBox(.transfers) orelse return;
-        const c = self.client() orelse return;
-        const model = &c.model;
+        const found = self.client() orelse return;
+        const model = &found.model;
         var output_box: wlr.Box = undefined;
         self.output.server.output_layout.getBox(self.output.wlr_output, &output_box);
         const room = @as(f32, @floatFromInt(@max(1, output_box.height - @import("../Taskbar.zig").barHeight() - 24)));
@@ -284,9 +284,9 @@ pub const Popup = struct {
         const live = model.liveJobs();
         self.list_top = header + (if (live.len > 0) graph_height else 0);
         self.content_height = rows.contentHeight(self, model);
-        const t = theme.shellPalette();
+        const tokens = theme.shellPalette();
         const top = self.output.server.config.compositor.taskbar_position == .top;
-        self.footer_height = footerHeight(t.popup_blur, top);
+        self.footer_height = footerHeight(tokens.popup_blur, top);
         self.height = @min(self.list_top + self.content_height + self.footer_height, @max(240, room / self.factor));
         self.scroll = std.math.clamp(self.scroll, 0, self.maxScroll());
         const w: i32 = @intFromFloat(@round(width * self.factor));
@@ -296,22 +296,22 @@ pub const Popup = struct {
         const scale = self.output.wlr_output.scale;
         const buf = PanelBuffer.create(w, h, scale) catch return;
         defer buf.base.drop();
-        var r: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
-        r.palette = t;
+        var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        renderer.palette = tokens;
         const tip = std.math.clamp(@as(f32, @floatFromInt(anchor.x + @divTrunc(anchor.width, 2) - left)) / self.factor, 24, width - 24);
-        popup_style.background(&r, buf, width, self.height, popup_tail, tip, top);
+        popup_style.background(&renderer, buf, width, self.height, popup_tail, tip, top);
         self.hit_count = 0;
         const summary = model.summary();
-        self.paintHeader(&r, summary);
-        if (live.len > 0) rows.paintTotal(&r, model);
-        r.clip = .{ .x = 8, .y = self.list_top, .w = width - 16, .h = self.height - self.list_top - self.footer_height };
-        rows.paintList(self, &r, model);
-        r.clip = null;
+        self.paintHeader(&renderer, summary);
+        if (live.len > 0) rows.paintTotal(&renderer, model);
+        renderer.clip = .{ .x = 8, .y = self.list_top, .w = width - 16, .h = self.height - self.list_top - self.footer_height };
+        rows.paintList(self, &renderer, model);
+        renderer.clip = null;
         const viewport = self.height - self.list_top - self.footer_height;
         const strip = scrollbar.gutter(theme.global.scrollbar_width);
         if (scrollbar.Geometry.compute(.vertical, .{ .x = width - strip, .y = self.list_top, .w = strip, .h = viewport }, viewport, self.content_height, self.scroll)) |geometry|
-            scrollbar.paint(&r, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, t));
-        self.paintFooter(&r, model);
+            scrollbar.paint(&renderer, scrollbar.look(geometry, .{}, theme.global.scrollbar_width, tokens));
+        self.paintFooter(&renderer, model);
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(w, h);
         present.applySlide(self.buffer_node, self.panel_box, self.slide.value(anim.nowMs()), self.slideDistance());
@@ -319,39 +319,39 @@ pub const Popup = struct {
         self.output.wlr_output.scheduleFrame();
     }
 
-    pub fn paintHeader(self: *Popup, r: *paint.Renderer, s: model_mod.Summary) void {
-        const t = r.palette.?;
+    pub fn paintHeader(self: *Popup, renderer: *paint.Renderer, summary: model_mod.Summary) void {
+        const palette = renderer.palette.?;
         const title = i18n.tr("Transfers");
-        r.drawText(24, 14, 200, 38, .{ .content = title, .font_size = 21, .color = t.window_fg, .weight = 700 });
-        const title_w = r.textWidth(.{ .content = title, .font_size = 21, .weight = 700, .color = t.window_fg });
+        renderer.drawText(24, 14, 200, 38, .{ .content = title, .font_size = 21, .color = palette.window_fg, .weight = 700 });
+        const title_w = renderer.textWidth(.{ .content = title, .font_size = 21, .weight = 700, .color = palette.window_fg });
         var count_buf: [64]u8 = undefined;
-        const count = if (s.active == 0 and s.seeding == 0)
+        const count = if (summary.active == 0 and summary.seeding == 0)
             i18n.tr("Idle")
-        else if (s.active == 0)
-            i18n.fmt(&count_buf, i18n.tr("{count} seeding"), .{ .count = s.seeding }) catch ""
+        else if (summary.active == 0)
+            i18n.fmt(&count_buf, i18n.tr("{count} seeding"), .{ .count = summary.seeding }) catch ""
         else
-            i18n.fmt(&count_buf, i18n.tr("{count} active"), .{ .count = s.active }) catch "";
-        r.drawText(24 + title_w + 10, 17, 140, 34, .{ .content = count, .font_size = 12, .color = t.window_dim, .family = .mono });
-        if (s.pausable > 0) {
-            const resume_all = s.all_paused;
+            i18n.fmt(&count_buf, i18n.tr("{count} active"), .{ .count = summary.active }) catch "";
+        renderer.drawText(24 + title_w + 10, 17, 140, 34, .{ .content = count, .font_size = 12, .color = palette.window_dim, .family = .mono });
+        if (summary.pausable > 0) {
+            const resume_all = summary.all_paused;
             const box: Rect = .{ .x = width - 24 - 120, .y = 16, .w = 120, .h = 32 };
-            button.paint(r, box, .{ .variant = .ghost, .size = .sm, .label = if (resume_all) i18n.tr("Resume all") else i18n.tr("Pause all"), .leading_icon = if (resume_all) .play else .pause }, self.addHit(box, .pause_all, 0));
+            button.paint(renderer, box, .{ .variant = .ghost, .size = .sm, .label = if (resume_all) i18n.tr("Resume all") else i18n.tr("Pause all"), .leading_icon = if (resume_all) .play else .pause }, self.addHit(box, .pause_all, 0));
         }
-        r.fillRect(20, header - 1, width - 40, 1, .{ .color = t.border });
+        renderer.fillRect(20, header - 1, width - 40, 1, .{ .color = palette.border });
     }
 
-    pub fn paintFooter(self: *Popup, r: *paint.Renderer, model: *const model_mod.Model) void {
-        const t = r.palette.?;
+    pub fn paintFooter(self: *Popup, renderer: *paint.Renderer, model: *const model_mod.Model) void {
+        const palette = renderer.palette.?;
         const top = self.height - self.footer_height;
-        r.fillRect(20, top + 2, width - 40, 1, .{ .color = t.border });
+        renderer.fillRect(20, top + 2, width - 40, 1, .{ .color = palette.border });
         const files_box: Rect = .{ .x = 22, .y = top + 10, .w = 150, .h = 40 };
-        button.paint(r, files_box, .{ .variant = .ghost, .leading_icon = .folder, .label = i18n.tr("Open Files"), .alignment = .left }, self.addHit(files_box, .open_files, 0));
+        button.paint(renderer, files_box, .{ .variant = .ghost, .leading_icon = .folder, .label = i18n.tr("Open Files"), .alignment = .left }, self.addHit(files_box, .open_files, 0));
         const done = model.doneJobs().len;
         if (done == 0) return;
         var label_buf: [64]u8 = undefined;
         const label = i18n.fmt(&label_buf, i18n.tr("Clear finished ({count})"), .{ .count = done }) catch "";
         const clear_box: Rect = .{ .x = width - 22 - 176, .y = top + 10, .w = 176, .h = 40 };
-        button.paint(r, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = label }, self.addHit(clear_box, .clear_done, 0));
+        button.paint(renderer, clear_box, .{ .variant = .ghost, .leading_icon = .trash, .label = label }, self.addHit(clear_box, .clear_done, 0));
     }
 };
 

@@ -110,7 +110,7 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
         loaded.desktop.enabled = false;
         loaded.polkit.enable = false;
     }
-    if (!greeter) @import("ui").shell_icons.configure(io, if (loaded.theme_pack) |p| p.root else "");
+    if (!greeter) @import("ui").shell_icons.configure(io, if (loaded.theme_pack) |theme_pack| theme_pack.root else "");
     ui_theme.global = loaded.theme;
     ui_theme.taskbar_override = if (loaded.taskbar_theme) |chosen| ui_theme.taskbarTokens(chosen) else null;
     @import("ui").text.setFontPreferences(ui_theme.global.font, ui_theme.global.mono_font, ui_theme.global.font_rendering);
@@ -264,7 +264,7 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
         log.warn("init: could not create idle manager: {}", .{err});
         break :blk null;
     };
-    errdefer if (server.idle) |im| im.destroy();
+    errdefer if (server.idle) |idle| idle.destroy();
 
     try server.night_light.init(server, server.config.night_light);
     errdefer server.night_light.deinit();
@@ -437,8 +437,8 @@ fn initProtocols(server: *Server) CompositorError!void {
     const layer_shell = wlr.LayerShellV1.create(wl_server, 5) catch return error.CompositorCreateFailed;
     layer_shell.events.new_surface.add(&server.new_layer);
     server.backend.events.new_output.add(&server.new_output);
-    if (server.session) |s| {
-        s.events.active.add(&server.session_active);
+    if (server.session) |session| {
+        session.events.active.add(&server.session_active);
     }
     @import("../global_filter.zig").install(server);
 }

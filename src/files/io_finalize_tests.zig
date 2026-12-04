@@ -1,5 +1,5 @@
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const finalize = @import("io_finalize.zig");
 const io_executor = @import("io_executor.zig");
 

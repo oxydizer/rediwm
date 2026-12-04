@@ -5,10 +5,10 @@ const std = @import("std");
 const seccomp = @import("platform").seccomp;
 
 pub fn program(buf: []seccomp.Insn) seccomp.Builder.Error![]const seccomp.Insn {
-    var b = try seccomp.Builder.init(buf);
-    try b.rule(seccomp.number("socket").?, seccomp.errno(.PERM));
-    try b.rule(seccomp.number("connect").?, seccomp.errno(.PERM));
-    return b.finish(seccomp.allow);
+    var builder = try seccomp.Builder.init(buf);
+    try builder.rule(seccomp.number("socket").?, seccomp.errno(.PERM));
+    try builder.rule(seccomp.number("connect").?, seccomp.errno(.PERM));
+    return builder.finish(seccomp.allow);
 }
 
 /// Called by `native.c` once the filesystem policy is in place: 0 or -1.
@@ -19,9 +19,9 @@ export fn rediwm_theme_syscall_policy() c_int {
     return 0;
 }
 
-fn call(nr: u32, arch: u32) std.os.linux.SECCOMP.data {
+fn call(syscall_number: u32, arch: u32) std.os.linux.SECCOMP.data {
     return .{
-        .nr = @bitCast(nr),
+        .nr = @bitCast(syscall_number),
         .arch = arch,
         .instruction_pointer = 0,
         .arg0 = 0,

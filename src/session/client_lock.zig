@@ -63,8 +63,8 @@ pub const Manager = struct {
             // The session is locked now; the client just gets no say in it.
             return wlr_lock.destroy();
         };
-        var it = server.outputs.iterator(.forward);
-        while (it.next()) |out| out.lock_commit_pending = out.isAvailable();
+        var iterator = server.outputs.iterator(.forward);
+        while (iterator.next()) |out| out.lock_commit_pending = out.isAvailable();
         lock.client.?.checkLocked();
     }
 };
@@ -122,8 +122,8 @@ pub const ClientLock = struct {
 
     /// Sends `locked` once no available output still shows unlocked content.
     pub fn checkLocked(self: *ClientLock) void {
-        var it = self.lock.server.outputs.iterator(.forward);
-        while (it.next()) |out| {
+        var iterator = self.lock.server.outputs.iterator(.forward);
+        while (iterator.next()) |out| {
             if (out.lock_commit_pending and out.isAvailable()) return;
         }
         self.sendLocked();
@@ -132,8 +132,8 @@ pub const ClientLock = struct {
     /// Output teardown runs before wlroots destroys the lock surfaces on it;
     /// their scene trees go with the output's lock view.
     pub fn forgetOutput(self: *ClientLock, output: *Output) void {
-        var it = self.surfaces.iterator(.forward);
-        while (it.next()) |surface| {
+        var iterator = self.surfaces.iterator(.forward);
+        while (iterator.next()) |surface| {
             if (surface.output == output) {
                 surface.output = null;
                 surface.tree = null;
@@ -143,8 +143,8 @@ pub const ClientLock = struct {
     }
 
     fn surfaceOn(self: *ClientLock, output: *Output) ?*Surface {
-        var it = self.surfaces.iterator(.forward);
-        while (it.next()) |surface| {
+        var iterator = self.surfaces.iterator(.forward);
+        while (iterator.next()) |surface| {
             if (surface.output == output) return surface;
         }
         return null;
@@ -207,8 +207,8 @@ pub const ClientLock = struct {
         const seat = self.lock.server.input.seat;
         if (state == .pressed) {
             const hovered = seat.pointer_state.focused_surface;
-            var it = self.surfaces.iterator(.forward);
-            while (it.next()) |surface| {
+            var iterator = self.surfaces.iterator(.forward);
+            while (iterator.next()) |surface| {
                 if (hovered != null and wlr.Surface.getRootSurface(hovered.?) == surface.lock_surface.surface) {
                     self.focus(surface);
                     break;

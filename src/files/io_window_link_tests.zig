@@ -1,6 +1,6 @@
 //! Service job-table admission and reads, and the window-side helpers.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const service_mod = @import("io_service.zig");
 const link = @import("io_window_link.zig");
 

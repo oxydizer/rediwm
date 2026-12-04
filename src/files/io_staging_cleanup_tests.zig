@@ -2,7 +2,7 @@
 //! staging (ledger moves to a worker), a worker deletes it, and the
 //! coordinator finishes the release.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const io_manager = @import("io_manager.zig");
 const io_resource_ledger = @import("io_resource_ledger.zig");
 const io_operation_executor = @import("io_operation_executor.zig");

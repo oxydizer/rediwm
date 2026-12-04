@@ -5,7 +5,7 @@
 //! can later hand it to the shared conflict coordinator.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const executor = @import("io_executor.zig");
 const syncDescriptor = @import("io_common.zig").syncDescriptor;
 

@@ -25,7 +25,7 @@ const std = @import("std");
 const wl = @import("wayland").server.wl;
 const wlr = @import("wlroots");
 const sn = @import("../node.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const Desktop = @import("embedded.zig").Desktop;
 const Server = @import("../Server.zig");
 const clipboard = @import("../clipboard.zig");
@@ -95,7 +95,7 @@ pub fn handOver(self: *Desktop) bool {
     // Drawn while the desktop still knows the drag.
     const picture = dragPicture(self);
     var keep_picture = false;
-    defer if (!keep_picture) if (picture) |p| p.base.drop();
+    defer if (!keep_picture) if (picture) |shown| shown.base.drop();
 
     const snap = self.app.takeDrag() orelse return false;
     const uris = dnd_uris(snap.paths) orelse {
@@ -126,7 +126,7 @@ pub fn handOver(self: *Desktop) bool {
     // `startDrag` (input/drag.zig) runs from here: Ctrl preference, dodge.
     input.seat.startPointerDrag(drag, self.server.wl_server.nextSerial());
     drag.events.destroy.add(&self.own_drag_destroy);
-    if (picture) |p| keep_picture = showPicture(self, p);
+    if (picture) |shown| keep_picture = showPicture(self, shown);
     self.schedule();
     return true;
 }
@@ -139,9 +139,9 @@ fn dnd_uris(paths: []const []const u8) ?[]const u8 {
 /// The stack (or single icon) the desktop draws for the drag, rasterized
 /// for the pointer.
 fn dragPicture(self: *Desktop) ?*PanelBuffer {
-    const r = self.app.geometry.rect(.{});
+    const area = self.app.geometry.rect(.{});
     const scale = if (self.scale > 0) self.scale else 1;
-    const buffer = PanelBuffer.create(r.w, r.h, scale) catch return null;
+    const buffer = PanelBuffer.create(area.w, area.h, scale) catch return null;
     const surface = c.cairo_image_surface_create_for_data(@ptrCast(buffer.pixels.ptr), c.CAIRO_FORMAT_ARGB32, buffer.width, buffer.height, buffer.width * 4) orelse {
         buffer.base.drop();
         return null;
@@ -175,10 +175,10 @@ fn showPicture(self: *Desktop, picture: *PanelBuffer) bool {
     node.setFilterMode(.bilinear);
     node.setBuffer(&picture.base);
     picture.base.drop();
-    const r = self.app.geometry.rect(.{});
-    node.setDestSize(r.w, r.h);
+    const area = self.app.geometry.rect(.{});
+    node.setDestSize(area.w, area.h);
     // `App.iconRect` puts a dragged icon at (pointer − w/2, pointer − 40).
-    node.node.setPosition(-@divTrunc(r.w, 2), -40);
+    node.node.setPosition(-@divTrunc(area.w, 2), -40);
     if (input.drag_icon_tree) |old| old.node.destroy();
     input.drag_icon_tree = tree;
     tree.node.events.destroy.add(&input.drag_icon_destroy);

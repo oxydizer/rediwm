@@ -1,7 +1,7 @@
 //! Fallible worker maintenance under the service mutex. Mutators only
 //! identify candidates and wake a worker, including when all workers are idle.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const tree = @import("sizetree.zig");
 const Service = tree.Service;
 const Id = tree.Id;

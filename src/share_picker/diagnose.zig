@@ -19,8 +19,8 @@ pub fn findPortalsConf(allocator: std.mem.Allocator, io: std.Io, environ: std.pr
         }
     }
     if (environ.getPosix("XDG_DATA_DIRS")) |dirs| {
-        var it = std.mem.splitScalar(u8, dirs, ':');
-        while (it.next()) |dir| {
+        var parts = std.mem.splitScalar(u8, dirs, ':');
+        while (parts.next()) |dir| {
             if (dir.len == 0) continue;
             if (try existing(allocator, io, &.{ dir, "xdg-desktop-portal", name })) |path| return path;
         }
@@ -37,22 +37,22 @@ pub fn findXdpwConfig(allocator: std.mem.Allocator, io: std.Io, environ: std.pro
         if (environ.getPosix("HOME")) |h| break :blk try std.fs.path.join(allocator, &.{ h, ".config" });
         break :blk null;
     };
-    defer if (owned_home) |p| allocator.free(p);
+    defer if (owned_home) |value| allocator.free(value);
     const base: ?[]const u8 = blk: {
         if (environ.getPosix("XDG_CONFIG_HOME")) |h| if (h.len > 0) break :blk h;
         break :blk owned_home;
     };
 
-    if (base) |b| {
-        var it = std.mem.splitScalar(u8, desktop, ':');
-        while (it.next()) |entry| {
+    if (base) |found| {
+        var parts = std.mem.splitScalar(u8, desktop, ':');
+        while (parts.next()) |entry| {
             if (entry.len == 0) continue;
-            if (try existing(allocator, io, &.{ b, "xdg-desktop-portal-wlr", entry })) |path| return path;
+            if (try existing(allocator, io, &.{ found, "xdg-desktop-portal-wlr", entry })) |path| return path;
         }
-        if (try existing(allocator, io, &.{ b, "xdg-desktop-portal-wlr", "config" })) |path| return path;
+        if (try existing(allocator, io, &.{ found, "xdg-desktop-portal-wlr", "config" })) |path| return path;
     }
-    var it = std.mem.splitScalar(u8, desktop, ':');
-    while (it.next()) |entry| {
+    var parts = std.mem.splitScalar(u8, desktop, ':');
+    while (parts.next()) |entry| {
         if (entry.len == 0) continue;
         if (try existing(allocator, io, &.{ "/etc/xdg/xdg-desktop-portal-wlr", entry })) |path| return path;
     }
@@ -71,8 +71,8 @@ fn existing(allocator: std.mem.Allocator, io: std.Io, parts: []const []const u8)
 
 pub fn which(allocator: std.mem.Allocator, io: std.Io, environ: std.process.Environ, name: []const u8) !?[]u8 {
     const path_env = environ.getPosix("PATH") orelse "/usr/bin:/bin";
-    var it = std.mem.splitScalar(u8, path_env, ':');
-    while (it.next()) |dir| {
+    var parts = std.mem.splitScalar(u8, path_env, ':');
+    while (parts.next()) |dir| {
         if (dir.len == 0) continue;
         if (try existing(allocator, io, &.{ dir, name })) |path| return path;
     }

@@ -32,19 +32,19 @@ pub fn current(a: Allocator, io: Io, home: []const u8) !?u1 {
 /// application prefers a dark theme, which Chromium browsers set from the
 /// light/dark preference: `dark` picks the Chromium colours for that file
 /// (`app.browserPalette`). Everything else follows the palette in both.
-pub fn css(a: Allocator, p: app.Palette, gtk4: bool, dark: bool) ![]u8 {
-    const colors = try app.gtkColors(a, p, gtk4);
+pub fn css(a: Allocator, palette: app.Palette, gtk4: bool, dark: bool) ![]u8 {
+    const colors = try app.gtkColors(a, palette, gtk4);
     defer a.free(colors);
     const private = if (gtk4) try a.dupe(u8, "") else try privateColors(a, colors);
     defer a.free(private);
-    const chromium = try chromiumCss(a, app.browserPalette(p, dark));
+    const chromium = try chromiumCss(a, app.browserPalette(palette, dark));
     defer a.free(chromium);
     // The base follows the palette, not dark_mode: a dark palette over light
     // Adwaita leaves every widget the overrides miss light.
     const base = if (gtk4)
-        (if (app.isDark(p)) "Default/Default-dark.css" else "Default/Default-light.css")
+        (if (app.isDark(palette)) "Default/Default-dark.css" else "Default/Default-light.css")
     else
-        (if (app.isDark(p)) "Adwaita/gtk-contained-dark.css" else "Adwaita/gtk-contained.css");
+        (if (app.isDark(palette)) "Adwaita/gtk-contained-dark.css" else "Adwaita/gtk-contained.css");
     return std.fmt.allocPrint(a, "@import url(\"resource:///org/gtk/libgtk/theme/{s}\");\n{s}{s}\n{s}", .{ base, colors, private, chromium });
 }
 
@@ -52,15 +52,15 @@ pub fn css(a: Allocator, p: app.Palette, gtk4: bool, dark: bool) ![]u8 {
 /// under a `window.background` root, with a `chromium` class on every node.
 /// Colours are literal: the browser palette may differ from the named colours
 /// and from the Adwaita base, which would otherwise show through.
-fn chromiumCss(a: Allocator, b: app.Palette) ![]u8 {
+fn chromiumCss(a: Allocator, palette: app.Palette) ![]u8 {
     const w = "window.background.chromium";
-    const toolbar = app.hex(b.toolbar);
-    const fg = app.hex(b.fg);
-    const dim = app.hex(b.dim);
-    const border = app.hex(b.border);
-    const accent = app.hex(b.accent);
-    const on_accent = app.hex(b.on_accent);
-    const view = app.hex(b.bg);
+    const toolbar = app.hex(palette.toolbar);
+    const foreground = app.hex(palette.fg);
+    const dim = app.hex(palette.dim);
+    const border = app.hex(palette.border);
+    const accent = app.hex(palette.accent);
+    const on_accent = app.hex(palette.on_accent);
+    const view = app.hex(palette.bg);
     return std.fmt.allocPrint(a,
         // The window is the toolbar and the active tab; a headerbar the frame,
         // the tab strip. The address field stays apart from that toolbar.
@@ -94,14 +94,14 @@ fn chromiumCss(a: Allocator, b: app.Palette) ![]u8 {
         w ++ " scale highlight {{ background-color: {[accent]s}; }}\n" ++
         w ++ " notebook tab:checked {{ background-color: {[toolbar]s}; }}\n", .{
         .toolbar = &toolbar,
-        .frame = &app.hex(app.frame(b.bg, b.toolbar)),
-        .fg = &fg,
+        .frame = &app.hex(app.frame(palette.bg, palette.toolbar)),
+        .fg = &foreground,
         .dim = &dim,
         .border = &border,
         .accent = &accent,
         .on_accent = &on_accent,
         .view = &view,
-        .item = &app.hex(b.item),
+        .item = &app.hex(palette.item),
     });
 }
 
@@ -147,8 +147,8 @@ fn privateColors(a: Allocator, colors: []const u8) ![]u8 {
 /// over those, and GTK resolves them at style time against the loaded slot,
 /// so running apps still follow a slot switch although user CSS is cached.
 /// GTK4 gets none: libadwaita loads no slot, leaving the aliases unresolved.
-pub fn userAliases(a: Allocator, p: app.Palette) ![]u8 {
-    const colors = try app.gtkColors(a, p, false);
+pub fn userAliases(a: Allocator, palette: app.Palette) ![]u8 {
+    const colors = try app.gtkColors(a, palette, false);
     defer a.free(colors);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
@@ -168,16 +168,16 @@ pub fn userAliases(a: Allocator, p: app.Palette) ![]u8 {
 /// Writes all files before any settings-change notification may be sent. User
 /// CSS and settings are retained; RediWM's snapshot import is removed, and
 /// GTK3's gtk.css gains `userAliases` in its place.
-pub fn apply(a: Allocator, io: Io, home: []const u8, data: []const u8, p: app.Palette) !u1 {
+pub fn apply(a: Allocator, io: Io, home: []const u8, data: []const u8, palette: app.Palette) !u1 {
     var arena: std.heap.ArenaAllocator = .init(a);
     defer arena.deinit();
     const mem = arena.allocator();
     // Per GTK version: gtk.css, then gtk-dark.css.
     const styles = [_][2][]const u8{
-        .{ try css(mem, p, false, false), try css(mem, p, false, true) },
-        .{ try css(mem, p, true, false), try css(mem, p, true, true) },
+        .{ try css(mem, palette, false, false), try css(mem, palette, false, true) },
+        .{ try css(mem, palette, true, false), try css(mem, palette, true, true) },
     };
-    const aliases = try userAliases(mem, p);
+    const aliases = try userAliases(mem, palette);
     const previous = try current(mem, io, home);
     var slot: u1 = if (previous) |old| old ^ 1 else 0;
     if (previous) |old| {
@@ -191,24 +191,24 @@ pub fn apply(a: Allocator, io: Io, home: []const u8, data: []const u8, p: app.Pa
         }
         if (same) slot = old;
     }
-    var tx = app.Transaction{ .a = mem, .io = io };
+    var transaction = app.Transaction{ .a = mem, .io = io };
     for ([_][]const u8{ "gtk-3.0", "gtk-4.0" }, styles) |version, pair| {
         for ([_][]const u8{ "gtk.css", "gtk-dark.css" }, pair) |file, style| {
             const path = try std.fs.path.join(mem, &.{ data, "themes", name(slot), version, file });
-            try tx.add(path, style, false);
+            try transaction.add(path, style, false);
         }
         const settings_path = try std.fs.path.join(mem, &.{ home, version, "settings.ini" });
         const settings = try app.readOptional(mem, io, settings_path) orelse "";
-        try tx.add(settings_path, try app.patchIni(mem, settings, "Settings", "gtk-theme-name", name(slot)), true);
+        try transaction.add(settings_path, try app.patchIni(mem, settings, "Settings", "gtk-theme-name", name(slot)), true);
         const user_path = try std.fs.path.join(mem, &.{ home, version, "gtk.css" });
         if (try app.readOptional(mem, io, user_path)) |user| {
             const patched = if (std.mem.eql(u8, version, "gtk-3.0"))
                 try app.replaceManagedCss(mem, user, aliases)
             else
                 try app.removeManagedCss(mem, user);
-            try tx.add(user_path, patched, true);
+            try transaction.add(user_path, patched, true);
         }
     }
-    try tx.commit();
+    try transaction.commit();
     return slot;
 }

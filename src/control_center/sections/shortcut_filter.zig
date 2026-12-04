@@ -15,14 +15,14 @@ pub const Filter = struct {
         return .{ .query = trimmed, .chord = chord.items, .options = options };
     }
 
-    pub fn text(f: Filter, title: []const u8, description: []const u8) bool {
-        return f.query.len == 0 or
-            fold.contains(title, f.query, f.options) or
-            fold.contains(description, f.query, f.options);
+    pub fn text(filter: Filter, title: []const u8, description: []const u8) bool {
+        return filter.query.len == 0 or
+            fold.contains(title, filter.query, filter.options) or
+            fold.contains(description, filter.query, filter.options);
     }
 
-    pub fn binding(f: Filter, label: []const u8) bool {
-        return fold.contains(label, f.chord, .{});
+    pub fn binding(filter: Filter, label: []const u8) bool {
+        return fold.contains(label, filter.chord, .{});
     }
 };
 

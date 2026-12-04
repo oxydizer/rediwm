@@ -9,11 +9,11 @@ pub const max_uri = 8192;
 pub fn validName(value: []const u8) bool {
     if (value.len == 0 or value.len > max_name or !std.unicode.utf8ValidateSlice(value) or std.mem.eql(u8, value, ".") or std.mem.eql(u8, value, "..")) return false;
     var iter = std.unicode.Utf8View.initUnchecked(value).iterator();
-    while (iter.nextCodepoint()) |cp| {
-        if (cp < 128) {
-            const ch: u8 = @intCast(cp);
-            if (!std.ascii.isAlphanumeric(ch) and ch != '-' and ch != '_' and ch != '.') return false;
-        } else if (cp <= 0x9f or (cp >= 0x202a and cp <= 0x202e) or (cp >= 0x2066 and cp <= 0x2069)) return false;
+    while (iter.nextCodepoint()) |codepoint| {
+        if (codepoint < 128) {
+            const char: u8 = @intCast(codepoint);
+            if (!std.ascii.isAlphanumeric(char) and char != '-' and char != '_' and char != '.') return false;
+        } else if (codepoint <= 0x9f or (codepoint >= 0x202a and codepoint <= 0x202e) or (codepoint >= 0x2066 and codepoint <= 0x2069)) return false;
     }
     return true;
 }
@@ -28,10 +28,10 @@ pub fn nameExists(value: []const u8, names: []const []const u8) bool {
 pub fn uniqueName(a: A, model: []const u8, names: []const []const u8) ![]const u8 {
     var base: [max_name]u8 = undefined;
     var len: usize = 0;
-    for (model) |ch| {
+    for (model) |char| {
         if (len == base.len) break;
-        if (std.ascii.isAlphanumeric(ch) or ch == '_' or ch == '.' or ch == '-') {
-            base[len] = ch;
+        if (std.ascii.isAlphanumeric(char) or char == '_' or char == '.' or char == '-') {
+            base[len] = char;
             len += 1;
         } else if (len > 0 and base[len - 1] != '-') {
             base[len] = '-';
@@ -60,9 +60,9 @@ pub fn uniqueName(a: A, model: []const u8, names: []const []const u8) ![]const u
 fn validEscapes(value: []const u8) bool {
     var i: usize = 0;
     while (i < value.len) : (i += 1) {
-        const ch = value[i];
-        if (ch < 0x21 or ch > 0x7e or ch == '\\' or ch == '#') return false;
-        if (ch != '%') continue;
+        const char = value[i];
+        if (char < 0x21 or char > 0x7e or char == '\\' or char == '#') return false;
+        if (char != '%') continue;
         if (i + 2 >= value.len) return false;
         const high = std.fmt.charToDigit(value[i + 1], 16) catch return false;
         const low = std.fmt.charToDigit(value[i + 2], 16) catch return false;
@@ -83,7 +83,7 @@ pub fn validateUri(uri: []const u8, discovered: bool) !void {
         const backend = uri[0..colon];
         for ([_][]const u8{ "ipp", "ipps", "socket", "lpd", "usb", "dnssd" }) |standard| if (std.mem.eql(u8, backend, standard)) return error.InvalidUri;
         if (backend.len == 0 or backend.len > 64 or !std.ascii.isLower(backend[0])) return error.InvalidUri;
-        for (backend) |ch| if (!std.ascii.isLower(ch) and !std.ascii.isDigit(ch) and ch != '-' and ch != '_' and ch != '+') return error.InvalidUri;
+        for (backend) |char| if (!std.ascii.isLower(char) and !std.ascii.isDigit(char) and char != '-' and char != '_' and char != '+') return error.InvalidUri;
         for ([_][]const u8{ "file", "smb", "smbs", "pdf", "pipe", "exec", "command", "beh", "hpfax", "mailto" }) |forbidden| if (std.mem.eql(u8, backend, forbidden)) return error.UnsupportedScheme;
         const path = uri[colon + 1 ..];
         if (path.len < 2 or path[0] != '/' or path[1] == '/' or std.mem.indexOfScalar(u8, path, '@') != null) return error.InvalidUri;
@@ -119,12 +119,12 @@ pub fn validateUri(uri: []const u8, discovered: bool) !void {
             port = authority[colon + 1 ..];
         }
         if (host.len == 0 or host[0] == '.' or host[host.len - 1] == '-') return error.InvalidUri;
-        for (host) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '-' and ch != '.') return error.InvalidUri;
+        for (host) |char| if (!std.ascii.isAlphanumeric(char) and char != '-' and char != '.') return error.InvalidUri;
         _ = std.Io.net.HostName.init(host) catch return error.InvalidUri;
     }
     if (port) |text| {
         if (text.len == 0) return error.InvalidUri;
-        for (text) |ch| if (!std.ascii.isDigit(ch)) return error.InvalidUri;
+        for (text) |char| if (!std.ascii.isDigit(char)) return error.InvalidUri;
         if ((std.fmt.parseInt(u16, text, 10) catch return error.InvalidUri) == 0) return error.InvalidUri;
     }
 }
@@ -157,21 +157,21 @@ fn idField(id: []const u8, keys: []const []const u8) ?[]const u8 {
 fn sameDevice(left: []const u8, right: []const u8) bool {
     const mfg = &.{ "MFG", "MANUFACTURER" };
     const model = &.{ "MDL", "MODEL" };
-    const lm = idField(left, mfg) orelse return false;
-    const rm = idField(right, mfg) orelse return false;
-    const ld = idField(left, model) orelse return false;
-    const rd = idField(right, model) orelse return false;
-    if (!std.ascii.eqlIgnoreCase(lm, rm) or !std.ascii.eqlIgnoreCase(ld, rd)) return false;
+    const left_mfg = idField(left, mfg) orelse return false;
+    const right_mfg = idField(right, mfg) orelse return false;
+    const left_model = idField(left, model) orelse return false;
+    const right_model = idField(right, model) orelse return false;
+    if (!std.ascii.eqlIgnoreCase(left_mfg, right_mfg) or !std.ascii.eqlIgnoreCase(left_model, right_model)) return false;
     const commands = &.{ "CMD", "COMMAND SET" };
-    const lc = idField(left, commands) orelse return true;
-    const rc = idField(right, commands) orelse return true;
-    var left_commands = std.mem.splitScalar(u8, lc, ',');
+    const left_list = idField(left, commands) orelse return true;
+    const right_list = idField(right, commands) orelse return true;
+    var left_commands = std.mem.splitScalar(u8, left_list, ',');
     while (left_commands.next()) |left_command| {
-        var right_commands = std.mem.splitScalar(u8, rc, ',');
+        var right_commands = std.mem.splitScalar(u8, right_list, ',');
         while (right_commands.next()) |right_command| {
-            const l = std.mem.trim(u8, left_command, " \t");
-            const r = std.mem.trim(u8, right_command, " \t");
-            if (l.len > 0 and std.ascii.eqlIgnoreCase(l, r)) return true;
+            const left_text = std.mem.trim(u8, left_command, " \t");
+            const right_text = std.mem.trim(u8, right_command, " \t");
+            if (left_text.len > 0 and std.ascii.eqlIgnoreCase(left_text, right_text)) return true;
         }
     }
     return false;

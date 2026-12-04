@@ -51,8 +51,8 @@ pub const Colors = struct {
     critical: [4]f32,
     shimmer: [4]f32,
 
-    pub fn of(t: theme.Theme) Colors {
-        return .{ .border = t.taskbar_border, .fg = t.window_fg, .bg = t.battery_bg, .full = t.battery_full, .low = t.battery_low, .critical = t.battery_critical, .shimmer = t.battery_shimmer };
+    pub fn of(tokens: theme.Theme) Colors {
+        return .{ .border = tokens.taskbar_border, .fg = tokens.window_fg, .bg = tokens.battery_bg, .full = tokens.battery_full, .low = tokens.battery_low, .critical = tokens.battery_critical, .shimmer = tokens.battery_shimmer };
     }
 
     /// The badge as the taskbar shows it: its theme's colours, which may
@@ -77,8 +77,8 @@ pub const Rgba = struct {
     b: f32,
     a: f32,
 
-    fn scaled(c: Rgba, alpha: f32) Rgba {
-        return .{ .r = c.r, .g = c.g, .b = c.b, .a = std.math.clamp(c.a * alpha, 0, 1) };
+    fn scaled(color: Rgba, alpha: f32) Rgba {
+        return .{ .r = color.r, .g = color.g, .b = color.b, .a = std.math.clamp(color.a * alpha, 0, 1) };
     }
 
     fn over(source: Rgba, destination: Rgba) Rgba {
@@ -92,8 +92,8 @@ pub const Rgba = struct {
         };
     }
 
-    fn ink(c: Rgba) text.Color {
-        return .{ .r = c.r, .g = c.g, .b = c.b, .a = c.a };
+    fn ink(color: Rgba) text.Color {
+        return .{ .r = color.r, .g = color.g, .b = color.b, .a = color.a };
     }
 };
 
@@ -116,24 +116,24 @@ pub fn sample(x: f32, y: f32, scale: f32, spec: Spec, colors: Colors) Rgba {
     const w: f32 = width;
     // The glyph is authored around y=17 of the default 34 px frame and stays
     // centred however tall the host makes the frame.
-    const gy = y - spec.height / 2 + 17;
+    const glyph_y = y - spec.height / 2 + 17;
     const outer = edge(sdf.sdRoundedBox(x, y, 0.5, 0.5, w - 1, spec.height - 1, 5), scale);
     const inner = edge(sdf.sdRoundedBox(x, y, 1.5, 1.5, w - 3, spec.height - 3, 4), scale);
     var color = fromArray(colors.border).scaled(outer - inner);
     color = fromArray(colors.bg).scaled(inner).over(color);
     color = fromArray(colors.shimmer).scaled(shimmerIntensity(spec.shimmer, x, w) * (outer - inner)).over(color);
 
-    const body = edge(sdf.sdRoundedBox(x, gy, 10, 10, 27, 14, 2.5), scale);
-    const hollow = edge(sdf.sdRoundedBox(x, gy, 11.5, 11.5, 24, 11, 1), scale);
-    const cap = edge(sdf.sdRoundedBox(x, gy, 37, 14, 2.5, 6, 0.8), scale);
+    const body = edge(sdf.sdRoundedBox(x, glyph_y, 10, 10, 27, 14, 2.5), scale);
+    const hollow = edge(sdf.sdRoundedBox(x, glyph_y, 11.5, 11.5, 24, 11, 1), scale);
+    const cap = edge(sdf.sdRoundedBox(x, glyph_y, 37, 14, 2.5, 6, 0.8), scale);
     color = fromArray(colors.fg).scaled(@max(body - hollow, cap) * 0.85).over(color);
 
     const percent = @min(spec.percent, 100);
     if (percent > 0) {
-        const level = edge(sdf.sdRoundedBox(x, gy, 13, 13, 21 * @as(f32, @floatFromInt(percent)) / 100, 8, 0.8), scale);
+        const level = edge(sdf.sdRoundedBox(x, glyph_y, 13, 13, 21 * @as(f32, @floatFromInt(percent)) / 100, 8, 0.8), scale);
         color = paletteLevelColor(percent, colors).scaled(level).over(color);
     }
-    if (spec.plugged) color = fromArray(colors.full).scaled(edge(boltDistance(x - 93, gy - 7), scale)).over(color);
+    if (spec.plugged) color = fromArray(colors.full).scaled(edge(boltDistance(x - 93, glyph_y - 7), scale)).over(color);
     return color;
 }
 
@@ -144,46 +144,46 @@ pub fn shimmerIntensity(progress: f32, x: f32, badge_width: f32) f32 {
     if (progress <= 0 or progress >= 1) return 0;
     const half_width: f32 = 23;
     const center = -half_width + progress * (badge_width + 2 * half_width);
-    const t = @max(0, 1 - @abs(x - center) / half_width);
-    return 0.7 * t * t * (3 - 2 * t);
+    const strength = @max(0, 1 - @abs(x - center) / half_width);
+    return 0.7 * strength * strength * (3 - 2 * strength);
 }
 
 /// Paints the badge with its top-left at (`x`, `y`) in the renderer's logical
 /// units, blended over what is there. Palette comes from the renderer.
-pub fn paint(r: *paint_mod.Renderer, x: f32, y: f32, spec: Spec) void {
-    r.clean = false;
-    const s = r.scale;
-    const t = r.palette orelse theme.global;
-    const colors = Colors.of(t);
-    var x0: f32 = x * s;
-    var y0: f32 = y * s;
-    var x1: f32 = (x + width) * s;
-    var y1: f32 = (y + spec.height) * s;
-    if (r.effectiveClip()) |c| {
-        x0 = @max(x0, c.x * s);
-        y0 = @max(y0, c.y * s);
-        x1 = @min(x1, (c.x + c.w) * s);
-        y1 = @min(y1, (c.y + c.h) * s);
+pub fn paint(renderer: *paint_mod.Renderer, x: f32, y: f32, spec: Spec) void {
+    renderer.clean = false;
+    const scale = renderer.scale;
+    const palette = renderer.palette orelse theme.global;
+    const colors = Colors.of(palette);
+    var x0: f32 = x * scale;
+    var y0: f32 = y * scale;
+    var x1: f32 = (x + width) * scale;
+    var y1: f32 = (y + spec.height) * scale;
+    if (renderer.effectiveClip()) |clip| {
+        x0 = @max(x0, clip.x * scale);
+        y0 = @max(y0, clip.y * scale);
+        x1 = @min(x1, (clip.x + clip.w) * scale);
+        y1 = @min(y1, (clip.y + clip.h) * scale);
     }
     const left: i32 = @intFromFloat(@floor(@max(0, x0)));
     const top: i32 = @intFromFloat(@floor(@max(0, y0)));
-    const right: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.width)), x1)));
-    const bottom: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.height)), y1)));
+    const right: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.width)), x1)));
+    const bottom: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), y1)));
     var py = top;
     while (py < bottom) : (py += 1) {
-        const ly = (@as(f32, @floatFromInt(py)) + 0.5) / s - y;
+        const ly = (@as(f32, @floatFromInt(py)) + 0.5) / scale - y;
         var px = left;
         while (px < right) : (px += 1) {
-            const lx = (@as(f32, @floatFromInt(px)) + 0.5) / s - x;
-            const color = sample(lx, ly, s, spec, colors);
+            const lx = (@as(f32, @floatFromInt(px)) + 0.5) / scale - x;
+            const color = sample(lx, ly, scale, spec, colors);
             if (color.a <= 0) continue;
-            text.blendPixel(&r.pixels[@intCast(py * r.width + px)], color.ink(), 1);
+            text.blendPixel(&renderer.pixels[@intCast(py * renderer.width + px)], color.ink(), 1);
         }
     }
     if (!spec.label) return;
     var buf: [8]u8 = undefined;
     const label = std.fmt.bufPrint(&buf, "{d}%", .{@min(spec.percent, 100)}) catch return;
-    text.drawOpts(r.pixels, r.width, r.height, label, fromArray(colors.fg).ink(), s, .manrope, label_size, .{
+    text.drawOpts(renderer.pixels, renderer.width, renderer.height, label, fromArray(colors.fg).ink(), scale, .manrope, label_size, .{
         .rect = .{
             .x = @intFromFloat(@round(x + label_x)),
             .y = @intFromFloat(@round(y)),
@@ -200,13 +200,13 @@ fn boltDistance(x: f32, y: f32) f32 {
     const points = [_][2]f32{ .{ 8, 0 }, .{ 1, 11 }, .{ 6, 11 }, .{ 4, 20 }, .{ 12, 8 }, .{ 7, 8 } };
     var inside = false;
     var distance: f32 = 1e10;
-    for (points, 0..) |a, i| {
-        const b = points[(i + 1) % points.len];
-        const dx = b[0] - a[0];
-        const dy = b[1] - a[1];
-        const t = std.math.clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy), 0, 1);
-        distance = @min(distance, @sqrt(std.math.pow(f32, x - a[0] - t * dx, 2) + std.math.pow(f32, y - a[1] - t * dy, 2)));
-        if ((a[1] > y) != (b[1] > y) and x < a[0] + (y - a[1]) * dx / dy) inside = !inside;
+    for (points, 0..) |from, i| {
+        const to = points[(i + 1) % points.len];
+        const dx = to[0] - from[0];
+        const dy = to[1] - from[1];
+        const along = std.math.clamp(((x - from[0]) * dx + (y - from[1]) * dy) / (dx * dx + dy * dy), 0, 1);
+        distance = @min(distance, @sqrt(std.math.pow(f32, x - from[0] - along * dx, 2) + std.math.pow(f32, y - from[1] - along * dy, 2)));
+        if ((from[1] > y) != (to[1] > y) and x < from[0] + (y - from[1]) * dx / dy) inside = !inside;
     }
     return if (inside) -distance else distance;
 }
@@ -219,8 +219,8 @@ fn rgb(r: u8, g: u8, b: u8) Rgba {
     return .{ .r = @as(f32, @floatFromInt(r)) / 255.0, .g = @as(f32, @floatFromInt(g)) / 255.0, .b = @as(f32, @floatFromInt(b)) / 255.0, .a = 1 };
 }
 
-fn fromArray(c: [4]f32) Rgba {
-    return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
+fn fromArray(values: [4]f32) Rgba {
+    return .{ .r = values[0], .g = values[1], .b = values[2], .a = values[3] };
 }
 
 test "the fill follows the charge and changes colour at the thresholds" {

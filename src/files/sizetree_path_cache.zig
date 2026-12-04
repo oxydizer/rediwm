@@ -1,6 +1,6 @@
 //! Inactive path entries are evicted independently of their measured nodes.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const tree = @import("sizetree.zig");
 const demand = @import("sizetree_demand.zig");
 const eviction = @import("sizetree_eviction.zig");
@@ -18,8 +18,8 @@ fn indexOf(_: void, entry: *Entry) *usize {
     return &entry.eviction_index;
 }
 
-fn older(_: void, a: *Entry, b: *Entry) bool {
-    return a.access_stamp < b.access_stamp;
+fn older(_: void, left: *Entry, right: *Entry) bool {
+    return left.access_stamp < right.access_stamp;
 }
 
 fn eligible(svc: *const Service, entry: *const Entry) bool {

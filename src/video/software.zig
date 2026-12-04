@@ -19,35 +19,35 @@ pub const Pool = struct {
         c.sws_freeContext(self.sws);
     }
 
-    pub fn show(self: *Pool, shm: *wl.Shm, ten_bit: bool, f: *c.AVFrame) !?Frame {
-        if (f.width <= 0 or f.height <= 0 or f.width > 16384 or f.height > 16384) return error.InvalidSize;
-        const slot = for (&self.slots) |*s| {
-            if (!s.busy) break s;
+    pub fn show(self: *Pool, shm: *wl.Shm, ten_bit: bool, av_frame: *c.AVFrame) !?Frame {
+        if (av_frame.width <= 0 or av_frame.height <= 0 or av_frame.width > 16384 or av_frame.height > 16384) return error.InvalidSize;
+        const slot = for (&self.slots) |*entry| {
+            if (!entry.busy) break entry;
         } else return null;
-        const desc = c.av_pix_fmt_desc_get(f.format) orelse return error.UnknownPixelFormat;
+        const desc = c.av_pix_fmt_desc_get(av_frame.format) orelse return error.UnknownPixelFormat;
         const deep = ten_bit and desc.*.comp[0].depth > 8;
         const format: wl.Shm.Format = if (deep) .xrgb2101010 else .xrgb8888;
-        if (slot.buffer == null or slot.width != f.width or slot.height != f.height or slot.format != format) {
+        if (slot.buffer == null or slot.width != av_frame.width or slot.height != av_frame.height or slot.format != format) {
             slot.deinit();
-            try slot.create(shm, f.width, f.height, format);
+            try slot.create(shm, av_frame.width, av_frame.height, format);
         }
-        self.sws = c.sws_getCachedContext(self.sws, f.width, f.height, f.format, f.width, f.height, if (deep) rgb10 else rgb8, c.SWS_BILINEAR, null, null, null);
+        self.sws = c.sws_getCachedContext(self.sws, av_frame.width, av_frame.height, av_frame.format, av_frame.width, av_frame.height, if (deep) rgb10 else rgb8, c.SWS_BILINEAR, null, null, null);
         const sws = self.sws orelse return error.ConversionFailed;
-        const matrix = switch (f.colorspace) {
+        const matrix = switch (av_frame.colorspace) {
             c.AVCOL_SPC_BT709 => c.SWS_CS_ITU709,
             c.AVCOL_SPC_BT2020_CL, c.AVCOL_SPC_BT2020_NCL => c.SWS_CS_BT2020,
             c.AVCOL_SPC_SMPTE240M => c.SWS_CS_SMPTE240M,
             c.AVCOL_SPC_FCC => c.SWS_CS_FCC,
             c.AVCOL_SPC_BT470BG, c.AVCOL_SPC_SMPTE170M => c.SWS_CS_ITU601,
-            else => if (f.width >= 1280 or f.height > 576) @as(c_int, c.SWS_CS_ITU709) else c.SWS_CS_ITU601,
+            else => if (av_frame.width >= 1280 or av_frame.height > 576) @as(c_int, c.SWS_CS_ITU709) else c.SWS_CS_ITU601,
         };
         const coeff = c.sws_getCoefficients(matrix);
-        if (c.sws_setColorspaceDetails(sws, coeff, @intFromBool(f.color_range == c.AVCOL_RANGE_JPEG), coeff, 1, 0, 1 << 16, 1 << 16) < 0) return error.ConversionFailed;
+        if (c.sws_setColorspaceDetails(sws, coeff, @intFromBool(av_frame.color_range == c.AVCOL_RANGE_JPEG), coeff, 1, 0, 1 << 16, 1 << 16) < 0) return error.ConversionFailed;
         const dst = [_][*c]u8{ @ptrCast(slot.memory), null, null, null };
         const strides = [_]c_int{ slot.stride, 0, 0, 0 };
-        if (c.sws_scale(sws, &f.data, &f.linesize, 0, f.height, &dst, &strides) != f.height) return error.ConversionFailed;
+        if (c.sws_scale(sws, &av_frame.data, &av_frame.linesize, 0, av_frame.height, &dst, &strides) != av_frame.height) return error.ConversionFailed;
         slot.busy = true;
-        return .{ .buffer = slot.buffer.?, .crop_x = @intCast(f.crop_left), .crop_y = @intCast(f.crop_top), .crop_w = f.width - @as(i32, @intCast(f.crop_left + f.crop_right)), .crop_h = f.height - @as(i32, @intCast(f.crop_top + f.crop_bottom)) };
+        return .{ .buffer = slot.buffer.?, .crop_x = @intCast(av_frame.crop_left), .crop_y = @intCast(av_frame.crop_top), .crop_w = av_frame.width - @as(i32, @intCast(av_frame.crop_left + av_frame.crop_right)), .crop_h = av_frame.height - @as(i32, @intCast(av_frame.crop_top + av_frame.crop_bottom)) };
     }
 };
 
@@ -80,8 +80,8 @@ const Slot = struct {
         self.busy = false;
     }
     fn deinit(self: *Slot) void {
-        if (self.buffer) |b| b.destroy();
-        if (self.memory) |m| _ = sys.munmap(m, self.len);
+        if (self.buffer) |buffer| buffer.destroy();
+        if (self.memory) |memory| _ = sys.munmap(memory, self.len);
         self.* = .{};
     }
 };

@@ -58,8 +58,8 @@ pub fn start(top: *Top) void {
     const preset = server.config.effects.find(binding.preset) orelse return;
     if (preset.opacity <= 0) return;
     var count: usize = 0;
-    var it = server.minimize_ribbons;
-    while (it) |entry| : (it = entry.next) count += 1;
+    var cursor = server.minimize_ribbons;
+    while (cursor) |entry| : (cursor = entry.next) count += 1;
     if (count >= 8) return;
     create(top, preset) catch |err| std.log.debug("minimize ribbon unavailable: {}", .{err});
 }
@@ -68,11 +68,11 @@ fn create(top: *Top, preset: ribbon.Preset) !void {
     const server = top.server;
     const output = top.currentOutput() orelse return error.NoOutput;
     const out = server.scene_outputs.get(output.wlr_output) orelse return error.NoOutput;
-    const a = top.frameWorld(0, 0);
-    const b = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
-    const tl = server.world.toLayout(a.x, a.y);
-    const br = server.world.toLayout(b.x, b.y);
-    const box: wlr.Box = .{ .x = @intFromFloat(@round(tl.x)), .y = @intFromFloat(@round(tl.y)), .width = @intFromFloat(@round(br.x) - @round(tl.x)), .height = @intFromFloat(@round(br.y) - @round(tl.y)) };
+    const origin = top.frameWorld(0, 0);
+    const corner = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
+    const top_left = server.world.toLayout(origin.x, origin.y);
+    const bottom_right = server.world.toLayout(corner.x, corner.y);
+    const box: wlr.Box = .{ .x = @intFromFloat(@round(top_left.x)), .y = @intFromFloat(@round(top_left.y)), .width = @intFromFloat(@round(bottom_right.x) - @round(top_left.x)), .height = @intFromFloat(@round(bottom_right.y) - @round(top_left.y)) };
     if (box.width <= 0 or box.height <= 0) return error.NoGeometry;
     // At most 8 Mi pixels per snapshot; oversized windows use a smaller raster.
     const area = @as(f32, @floatFromInt(box.width)) * @as(f32, @floatFromInt(box.height));
@@ -122,8 +122,8 @@ fn destination(top: *Top, output: *Output) ribbon.Point {
 }
 
 fn update(self: *Self, now: i64) void {
-    const p = @as(f32, @floatFromInt(@max(0, now - self.started))) / self.duration;
-    const geo = geometry.mesh(self.source, self.target, p, self.preset);
+    const progress = @as(f32, @floatFromInt(@max(0, now - self.started))) / self.duration;
+    const geo = geometry.mesh(self.source, self.target, progress, self.preset);
     mesh_scene.present(self.node, &geo);
     self.bounds = .{ .x = geo.x, .y = geo.y, .width = geo.width, .height = geo.height };
     self.last_tick = now;
@@ -151,9 +151,9 @@ pub fn tick(output: *Output, now: i64) bool {
             continue;
         }
         if (self.last_tick != now) self.update(now);
-        const b = self.bounds;
-        live = live or (b.x < box.x + box.width and b.y < box.y + box.height and
-            b.x + b.width > box.x and b.y + b.height > box.y);
+        const bounds = self.bounds;
+        live = live or (bounds.x < box.x + box.width and bounds.y < box.y + box.height and
+            bounds.x + bounds.width > box.x and bounds.y + bounds.height > box.y);
         link = &self.next;
     }
     return live;

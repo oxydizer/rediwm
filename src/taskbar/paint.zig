@@ -53,14 +53,14 @@ const drawPartText = Taskbar.drawPartText;
 pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
     if (bar.box.width <= 0) return;
     bar.renderAppTray();
-    const bh = bar.box.height;
+    const taskbar_height = bar.box.height;
     if (bar.background_dirty) {
-        renderPart(bar, now_ms, .background, 0, 0, bar.box.width + bar.bleed.x, bh + bar.bleed.y, bar.buffer_node, null);
+        renderPart(bar, now_ms, .background, 0, 0, bar.box.width + bar.bleed.x, taskbar_height + bar.bleed.y, bar.buffer_node, null);
         bar.background_dirty = false;
     }
     bar.start_node.node.setEnabled(bar.itemShown(.start));
     if (bar.itemShown(.start) and bar.start_dirty) {
-        renderPart(bar, now_ms, .start, bar.startX() - 2, 0, buttonSize() + 4, bh, bar.start_node, null);
+        renderPart(bar, now_ms, .start, bar.startX() - 2, 0, buttonSize() + 4, taskbar_height, bar.start_node, null);
         bar.start_dirty = false;
     }
     const positions = bar.trayPositions();
@@ -68,14 +68,14 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
         bar.tray_nodes[i].node.setEnabled(bar.itemShown(trayItem(i)));
         if (!bar.itemShown(trayItem(i)) or !bar.tray_dirty[i]) continue;
         const left: i32 = @as(i32, @intFromFloat(@floor(x))) - 2;
-        renderPart(bar, now_ms, .{ .tray = i }, left, 0, trayHit() + 4, bh, bar.tray_nodes[i], null);
+        renderPart(bar, now_ms, .{ .tray = i }, left, 0, trayHit() + 4, taskbar_height, bar.tray_nodes[i], null);
         if (i == @intFromEnum(TrayKind.volume) and (causes & paint_audio) != 0) stats.recordTaskbarAudioPaint();
         bar.tray_dirty[i] = false;
     }
     bar.clock_node.node.setEnabled(bar.itemShown(.clock));
     if (bar.itemShown(.clock) and bar.clock_dirty) {
         const left: i32 = @intFromFloat(@floor(bar.clockX()));
-        renderPart(bar, now_ms, .clock, left, 0, @intFromFloat(@ceil(clockColumnWidth(bar))), bh, bar.clock_node, null);
+        renderPart(bar, now_ms, .clock, left, 0, @intFromFloat(@ceil(clockColumnWidth(bar))), taskbar_height, bar.clock_node, null);
         bar.clock_dirty = false;
     }
     if (bar.itemShown(.battery)) {
@@ -83,7 +83,7 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
         // Keep the node aligned with the configured item order.
         bar.battery_node.node.setPosition(left, 0);
         if (bar.battery_dirty) {
-            renderPart(bar, now_ms, .battery, left, 0, battery_width, bh, bar.battery_node, null);
+            renderPart(bar, now_ms, .battery, left, 0, battery_width, taskbar_height, bar.battery_node, null);
             bar.battery_dirty = false;
         }
         bar.battery_node.node.setEnabled(true);
@@ -92,7 +92,7 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
         if (bar.capture_dirty) {
             const x = bar.captureX();
             const left: i32 = @as(i32, @intFromFloat(@floor(x))) - 2;
-            renderPart(bar, now_ms, .capture, left, 0, bar.captureWidth() + 4, bh, bar.capture_node, null);
+            renderPart(bar, now_ms, .capture, left, 0, bar.captureWidth() + 4, taskbar_height, bar.capture_node, null);
             bar.capture_node.node.setEnabled(true);
             bar.capture_dirty = false;
         }
@@ -107,8 +107,8 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
         const memo = ChipMemo.capture(bar, chip, now_ms);
         if (chip.buffer_node) |node| {
             const key = ChipRasterKey.capture(bar, now_ms, chip, left, width);
-            if (!repaintChipTitle(bar, now_ms, chip, memo, key, bh, node))
-                renderPart(bar, now_ms, .{ .chip = chip }, left, 0, width, bh, node, &chip.raster);
+            if (!repaintChipTitle(bar, now_ms, chip, memo, key, taskbar_height, node))
+                renderPart(bar, now_ms, .{ .chip = chip }, left, 0, width, taskbar_height, node, &chip.raster);
             chip.raster_key = key;
         }
         chip.painted = memo;
@@ -192,19 +192,19 @@ pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_
             if ((kind == .wifi or kind == .wired) and bar.blink_dim) danger.a *= 0.25;
             break :blk danger;
         } else Color.lerp(Color.tray_icon(), Color.tray_icon_hover(), hover);
-        const tx = bar.trayPositions()[i] - @as(f32, @floatFromInt(origin_x));
+        const tray_x = bar.trayPositions()[i] - @as(f32, @floatFromInt(origin_x));
         const hit: f32 = @floatFromInt(trayHit());
         if (kind == .transfers) {
             var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
             const size = 24 * press;
             const icon: [4]f32 = .{ color.r, color.g, color.b, color.a };
-            @import("../transfers/icon.zig").paint(&renderer, bar.server, tx + hit / 2 - size / 2, @as(f32, @floatFromInt(bar.box.height)) / 2 - size / 2 - @as(f32, @floatFromInt(origin_y)), size, icon);
+            @import("../transfers/icon.zig").paint(&renderer, bar.server, tray_x + hit / 2 - size / 2, @as(f32, @floatFromInt(bar.box.height)) / 2 - size / 2 - @as(f32, @floatFromInt(origin_y)), size, icon);
         } else if (kind == .input_source) {
-            paintSourceLabel(bar, buf, tx, @as(f32, @floatFromInt(@divTrunc(bar.box.height - trayHit(), 2) - origin_y)), hit, press, color, scale);
+            paintSourceLabel(bar, buf, tray_x, @as(f32, @floatFromInt(@divTrunc(bar.box.height - trayHit(), 2) - origin_y)), hit, press, color, scale);
         } else {
             const size = 20 * press;
             var renderer = @import("ui").paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
-            renderer.drawIcon(tx + hit / 2 - size / 2, @as(f32, @floatFromInt(bar.box.height)) / 2 - size / 2 - @as(f32, @floatFromInt(origin_y)), size, size, .{ .id = switch (kind) {
+            renderer.drawIcon(tray_x + hit / 2 - size / 2, @as(f32, @floatFromInt(bar.box.height)) / 2 - size / 2 - @as(f32, @floatFromInt(origin_y)), size, size, .{ .id = switch (kind) {
                 .wifi => .wifi,
                 .wired => .ethernet,
                 .volume => if (bar.audio_muted) .volume_muted else .volume,
@@ -282,9 +282,9 @@ pub fn sampleIcon(icon: icon_service.Entry, x: f32, y: f32, logical: f32) Color 
             sum[3] += weight * @as(f32, @floatFromInt((texel >> 24) & 0xff));
         }
     }
-    const a = sum[3] / 255.0;
-    if (a <= 0) return .{ .r = 0, .g = 0, .b = 0, .a = 0 };
-    return .{ .r = sum[0] / 255.0 / a, .g = sum[1] / 255.0 / a, .b = sum[2] / 255.0 / a, .a = a };
+    const alpha = sum[3] / 255.0;
+    if (alpha <= 0) return .{ .r = 0, .g = 0, .b = 0, .a = 0 };
+    return .{ .r = sum[0] / 255.0 / alpha, .g = sum[1] / 255.0 / alpha, .b = sum[2] / 255.0 / alpha, .a = alpha };
 }
 
 pub fn paintPartPixel(bar: *Taskbar, sampled_start: start_button.Paint, hover: f32, press: f32, part_x: f32, part_width: f32, part: Part, px: f32, py: f32, scale: f32) Color {
@@ -300,7 +300,7 @@ pub fn paintPartPixel(bar: *Taskbar, sampled_start: start_button.Paint, hover: f
         .start => {
             const btn_size = buttonSize();
             var color = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
-            if (start_button.paintPixel(sampled_start, px, py, bar.box.height, scale, bar.startX(), btn_size)) |sb| color = (Color{ .r = sb.r, .g = sb.g, .b = sb.b, .a = sb.a }).over(color);
+            if (start_button.paintPixel(sampled_start, px, py, bar.box.height, scale, bar.startX(), btn_size)) |sample| color = (Color{ .r = sample.r, .g = sample.g, .b = sample.b, .a = sample.a }).over(color);
             if (bar.start_logo) |icon| {
                 const mapped = start_button.mapPoint(sampled_start, px, py, bar.box.height, bar.startX(), btn_size);
                 const pad: f32 = @floatFromInt(@divTrunc(btn_size - startIconSize(), 2));
@@ -329,23 +329,23 @@ pub fn paintPartPixel(bar: *Taskbar, sampled_start: start_button.Paint, hover: f
 // `x` is measured from the badge's left edge, `py` from the bar's top.
 pub fn paintBatteryPixel(bar: *Taskbar, x: f32, py: f32, scale: f32, progress: f32) Color {
     const trh: f32 = @floatFromInt(trayHit());
-    const c = battery_badge.sample(x, py - @as(f32, @floatFromInt(bar.box.height - trayHit())) / 2, scale, .{
+    const sample = battery_badge.sample(x, py - @as(f32, @floatFromInt(bar.box.height - trayHit())) / 2, scale, .{
         .percent = bar.battery_state.percent orelse 0,
         .plugged = bar.battery_state.plugged,
         .shimmer = progress,
         .height = trh,
     }, battery_badge.Colors.taskbar());
-    return .{ .r = c.r, .g = c.g, .b = c.b, .a = c.a };
+    return .{ .r = sample.r, .g = sample.g, .b = sample.b, .a = sample.a };
 }
 
-pub fn paintCapturePixel(bar: *Taskbar, hover: f32, press: f32, tx: f32, tw: f32, px: f32, py: f32, scale: f32) Color {
+pub fn paintCapturePixel(bar: *Taskbar, hover: f32, press: f32, tray_x: f32, tray_width: f32, px: f32, py: f32, scale: f32) Color {
     const tray_y: f32 = @floatFromInt(@divTrunc(bar.box.height - trayHit(), 2));
-    const bcx = tx + tw / 2;
+    const bcx = tray_x + tray_width / 2;
     const bcy = tray_y + @as(f32, @floatFromInt(trayHit())) / 2;
     const lx = (px - bcx) / press + bcx;
     const ly = (py - bcy) / press + bcy;
     var color = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
-    const cov = edgeCoverage(chrome.sdRoundedBox(lx, ly, tx, tray_y, tw, @floatFromInt(trayHit()), tray_radius), scale);
+    const cov = edgeCoverage(chrome.sdRoundedBox(lx, ly, tray_x, tray_y, tray_width, @floatFromInt(trayHit()), tray_radius), scale);
     if (cov > 0) {
         const fill = Color.lerp(Color.fromRgba(ui_theme.taskbar(.danger)), Color.fromRgba(ui_theme.taskbar(.window_close_hover)), hover);
         color = fill.scaled(cov).over(color);
@@ -398,30 +398,30 @@ fn tileOver(paint: *const ChipPaint, px: f32, py: f32, scale: f32, under: u32) ?
     }
     const style = tileStyle(chip.kind);
     const fill = switch (style.fill) {
-        .solid => |v| v,
-        .gradient => |g| gradientColor(g.a, g.b, px, py, tile_x, tile_y, tile, tile),
+        .solid => |solid| solid,
+        .gradient => |gradient| gradientColor(gradient.a, gradient.b, px, py, tile_x, tile_y, tile, tile),
     };
     color = fill.scaled(tile_cov).over(color);
     if (style.hairline) {
         const stroke = edgeCoverage(@abs(chrome.sdRoundedBox(px, py, tile_x, tile_y, tile, tile, tile_radius)) - 0.6, scale);
         if (stroke > 0) color = Color.hairline().scaled(stroke).over(color);
     }
-    if (glyphSd(chip.kind, (px - tile_x - tile / 2) / icon_scale, (py - tile_y - tile / 2) / icon_scale)) |sd| {
-        const glyph_cov = edgeCoverage(sd * icon_scale, scale);
+    if (glyphSd(chip.kind, (px - tile_x - tile / 2) / icon_scale, (py - tile_y - tile / 2) / icon_scale)) |distance| {
+        const glyph_cov = edgeCoverage(distance * icon_scale, scale);
         if (glyph_cov > 0) color = Color.glyph.scaled(glyph_cov).over(color);
     }
     return color;
 }
 
-pub fn paintTrayPixel(bar: *Taskbar, hover: f32, press: f32, tx: f32, px: f32, py: f32, scale: f32) Color {
+pub fn paintTrayPixel(bar: *Taskbar, hover: f32, press: f32, tray_x: f32, px: f32, py: f32, scale: f32) Color {
     const tray_y: f32 = @floatFromInt(@divTrunc(bar.box.height - trayHit(), 2));
-    const bcx = tx + @as(f32, @floatFromInt(trayHit())) / 2;
+    const bcx = tray_x + @as(f32, @floatFromInt(trayHit())) / 2;
     const bcy = tray_y + @as(f32, @floatFromInt(trayHit())) / 2;
     const lx = (px - bcx) / press + bcx;
     const ly = (py - bcy) / press + bcy;
     var color = Color{ .r = 0, .g = 0, .b = 0, .a = 0 };
     if (hover > 0) {
-        const cov = edgeCoverage(chrome.sdRoundedBox(lx, ly, tx, tray_y, @floatFromInt(trayHit()), @floatFromInt(trayHit()), tray_radius), scale);
+        const cov = edgeCoverage(chrome.sdRoundedBox(lx, ly, tray_x, tray_y, @floatFromInt(trayHit()), @floatFromInt(trayHit()), tray_radius), scale);
         if (cov > 0) color = Color.hover_fill().scaled(hover * cov).over(color);
     }
     // SVG glyphs are painted once after this background raster.

@@ -3,7 +3,7 @@ const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
 const i18n = @import("i18n");
 const tr = i18n.tr;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const mime_db = @import("../mime_db.zig");
 const ui = @import("ui").cairo;
 const theme = @import("ui").theme;
@@ -26,8 +26,8 @@ pub const Identity = struct {
     device: @FieldType(c.struct_stat, "st_dev"),
     inode: @FieldType(c.struct_stat, "st_ino"),
 
-    fn of(st: c.struct_stat) Identity {
-        return .{ .device = st.st_dev, .inode = st.st_ino };
+    fn of(stat: c.struct_stat) Identity {
+        return .{ .device = stat.st_dev, .inode = stat.st_ino };
     }
 };
 pub const PermissionTarget = struct { path: [:0]const u8, identity: ?Identity };
@@ -102,9 +102,9 @@ pub const State = struct {
     sizes_shown: bool = false,
 
     pub fn geometry(self: *const State, w: i32, h: i32) Geometry {
-        var g = Geometry.init(w, h, self.scroll);
-        g.box = self.placement.box(g.box, w, h);
-        return g;
+        var placed = Geometry.init(w, h, self.scroll);
+        placed.box = self.placement.box(placed.box, w, h);
+        return placed;
     }
 
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
@@ -124,22 +124,22 @@ pub const State = struct {
         const fd = c.open(owned, c.O_PATH | c.O_NOFOLLOW | c.O_CLOEXEC);
         if (fd < 0) return error.StatFailed;
         errdefer _ = c.close(fd);
-        var st: c.struct_stat = undefined;
-        if (c.fstat(fd, &st) != 0) return error.StatFailed;
-        const description = try describe(a, owned, st.st_mode);
+        var stat: c.struct_stat = undefined;
+        if (c.fstat(fd, &stat) != 0) return error.StatFailed;
+        const description = try describe(a, owned, stat.st_mode);
         errdefer a.free(description);
-        const owner = if (c.getpwuid(st.st_uid)) |pw| try a.dupe(u8, std.mem.span(pw.*.pw_name)) else try std.fmt.allocPrint(a, "{d}", .{st.st_uid});
+        const owner = if (c.getpwuid(stat.st_uid)) |user| try a.dupe(u8, std.mem.span(user.*.pw_name)) else try std.fmt.allocPrint(a, "{d}", .{stat.st_uid});
         errdefer a.free(owner);
-        const group = if (c.getgrgid(st.st_gid)) |gr| try a.dupe(u8, std.mem.span(gr.*.gr_name)) else try std.fmt.allocPrint(a, "{d}", .{st.st_gid});
+        const group = if (c.getgrgid(stat.st_gid)) |group| try a.dupe(u8, std.mem.span(group.*.gr_name)) else try std.fmt.allocPrint(a, "{d}", .{stat.st_gid});
         errdefer a.free(group);
-        var result: State = .{ .allocator = a, .path = owned, .fd = fd, .stat = st, .description = description, .owner = owner, .group = group };
+        var result: State = .{ .allocator = a, .path = owned, .fd = fd, .stat = stat, .description = description, .owner = owner, .group = group };
         if (comptime @hasDecl(c, "struct_statx")) {
-            var sx: c.struct_statx = undefined;
-            if (c.statx(fd, "", c.AT_EMPTY_PATH | c.AT_SYMLINK_NOFOLLOW, c.STATX_BTIME, &sx) == 0 and sx.stx_mask & c.STATX_BTIME != 0) result.created = sx.stx_btime.tv_sec;
+            var extended: c.struct_statx = undefined;
+            if (c.statx(fd, "", c.AT_EMPTY_PATH | c.AT_SYMLINK_NOFOLLOW, c.STATX_BTIME, &extended) == 0 and extended.stx_mask & c.STATX_BTIME != 0) result.created = extended.stx_btime.tv_sec;
         } else if (comptime @hasField(c.struct_stat, "st_birthtim")) {
-            result.created = st.st_birthtim.tv_sec; // FreeBSD's stat carries the creation time
+            result.created = stat.st_birthtim.tv_sec; // FreeBSD's stat carries the creation time
         }
-        if (preview) |im| result.preview = .{ .pixels = try a.dupe(u32, im.pixels), .size = im.size };
+        if (preview) |image| result.preview = .{ .pixels = try a.dupe(u32, image.pixels), .size = image.size };
         return result;
     }
 
@@ -159,7 +159,7 @@ pub const State = struct {
             self.allocator.free(self.owner);
             self.allocator.free(self.group);
         }
-        if (self.preview) |im| self.allocator.free(im.pixels);
+        if (self.preview) |image| self.allocator.free(image.pixels);
     }
 
     pub fn initSelection(a: std.mem.Allocator, paths: []const []const u8) !State {
@@ -174,16 +174,16 @@ pub const State = struct {
         for (paths) |path| {
             const owned = try a.dupeSentinel(u8, path, 0);
             errdefer a.free(owned);
-            var st: c.struct_stat = undefined;
-            const readable = c.lstat(owned, &st) == 0;
+            var stat: c.struct_stat = undefined;
+            const readable = c.lstat(owned, &stat) == 0;
             if (!readable and (std.c._errno().* == c.ENOENT or std.c._errno().* == c.ENOTDIR)) {
                 a.free(owned);
                 continue;
             }
             try selected.append(a, .{
-                .target = .{ .path = owned, .identity = if (readable) Identity.of(st) else null },
-                .mode = if (readable) st.st_mode else null,
-                .owned = readable and (uid == 0 or uid == st.st_uid),
+                .target = .{ .path = owned, .identity = if (readable) Identity.of(stat) else null },
+                .mode = if (readable) stat.st_mode else null,
+                .owned = readable and (uid == 0 or uid == stat.st_uid),
             });
         }
         return switch (selected.items.len) {
@@ -292,13 +292,13 @@ pub const State = struct {
     }
 
     pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) usize {
-        const g = self.geometry(w, h);
-        const px: f32 = @floatCast(x - g.box.x);
-        const py: f32 = @floatCast(y - g.box.y);
-        if (contains(g.close, px, py)) return 1;
-        if (py < 49 + contentShift() or py >= g.box.h - 8) return 0;
-        if (self.selection.len == 0 and contains(g.open, px, py)) return 2;
-        for (0..9) |i| if (contains(g.permission(i), px, py)) return 3 + i;
+        const placed = self.geometry(w, h);
+        const px: f32 = @floatCast(x - placed.box.x);
+        const py: f32 = @floatCast(y - placed.box.y);
+        if (contains(placed.close, px, py)) return 1;
+        if (py < 49 + contentShift() or py >= placed.box.h - 8) return 0;
+        if (self.selection.len == 0 and contains(placed.open, px, py)) return 2;
+        for (0..9) |i| if (contains(placed.permission(i), px, py)) return 3 + i;
         return 0;
     }
 
@@ -328,9 +328,9 @@ pub const State = struct {
             const next = (current + @as(usize, if (shift or sym == c.XKB_KEY_ISO_Left_Tab) count - 1 else 1)) % count;
             self.focus = next + @intFromBool(grouped and next >= 1);
             if (self.focus == 1) self.scroll = 0 else if (self.focus >= 2) {
-                const g = self.geometry(w, h);
-                const cell = g.permission(self.focus - 2);
-                self.scroll = std.math.clamp(g.scroll + @max(0, cell.y + cell.h - (g.box.h - 12)) + @min(0, cell.y - (52 + contentShift())), 0, fullHeight() - g.box.h);
+                const placed = self.geometry(w, h);
+                const cell = placed.permission(self.focus - 2);
+                self.scroll = std.math.clamp(placed.scroll + @max(0, cell.y + cell.h - (placed.box.h - 12)) + @min(0, cell.y - (52 + contentShift())), 0, fullHeight() - placed.box.h);
             }
         } else if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_space) return self.activate() else if (sym == c.XKB_KEY_Down or sym == c.XKB_KEY_Page_Down) self.wheel(70, w, h) else if (sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Page_Up) self.wheel(-70, w, h);
         return .none;
@@ -341,26 +341,26 @@ pub const State = struct {
     }
 
     pub fn draw(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        const g = self.geometry(w, h);
-        self.scroll = g.scroll;
+        const placed = self.geometry(w, h);
+        self.scroll = placed.scroll;
         @import("ui").cairo.setSource(cr, frame.backdropColor());
         c.cairo_paint(cr);
-        var layer = ui.Layer.begin(cr, g.box) orelse return;
+        var layer = ui.Layer.begin(cr, placed.box) orelse return;
         defer layer.finish();
-        const r = &layer.renderer;
+        const renderer = &layer.renderer;
         var palette = theme.shellPalette();
         palette.fg = theme.global.window_fg;
         palette.font_size = ui.textSize();
         palette.button_font_size = ui.textSize();
-        r.palette = palette;
-        frame.paintWindowFrame(r, layer.local(), theme.global.app_toolbar);
+        renderer.palette = palette;
+        frame.paintWindowFrame(renderer, layer.local(), theme.global.app_toolbar);
         const metrics: chrome.Metrics = .{};
         const icon = icons.get(cfg, io, "text-x-generic", @intFromFloat(@as(f32, @floatFromInt(metrics.iconSize())) * ui.scaleOf(cr)));
-        frame.paintWindowTitle(r, layer.local(), tr("Properties"), .view_list, if (icon) |im| .{ .pixels = im.pixels, .width = @intCast(im.size), .height = @intCast(im.size) } else null);
+        frame.paintWindowTitle(renderer, layer.local(), tr("Properties"), .view_list, if (icon) |image| .{ .pixels = image.pixels, .width = @intCast(image.size), .height = @intCast(image.size) } else null);
         const hover = self.hit(w, h, mx, my);
-        button.paint(r, g.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .focused = self.keyboard_focus and self.focus == 0, .pointer = if (hover == 1) .hover else .idle });
-        r.clip = .{ .x = 12, .y = 49 + contentShift(), .w = g.box.w - 24, .h = g.box.h - 59 - contentShift() };
-        const s = g.scroll - contentShift();
+        button.paint(renderer, placed.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .focused = self.keyboard_focus and self.focus == 0, .pointer = if (hover == 1) .hover else .idle });
+        renderer.clip = .{ .x = 12, .y = 49 + contentShift(), .w = placed.box.w - 24, .h = placed.box.h - 59 - contentShift() };
+        const shift = placed.scroll - contentShift();
         const grouped = self.selection.len != 0;
         const preview = if (grouped) null else self.preview orelse icons.get(cfg, io, if (self.isDirectory()) "folder" else "text-x-generic", @intFromFloat(44 * ui.scaleOf(cr)));
         var name_buf: [128]u8 = undefined;
@@ -368,13 +368,13 @@ pub const State = struct {
             i18n.fmt(&name_buf, tr("{count} selected items"), .{ .count = self.selection.len }) catch tr("Selected items")
         else
             std.fs.path.basename(self.path);
-        card.paintIdentity(r, g.box.w, s, .{
-            .image = if (preview) |im| .{ .pixels = im.pixels, .width = @intCast(im.size), .height = @intCast(im.size) } else null,
+        card.paintIdentity(renderer, placed.box.w, shift, .{
+            .image = if (preview) |image| .{ .pixels = image.pixels, .width = @intCast(image.size), .height = @intCast(image.size) } else null,
             .glyph = .view_list,
             .name = name,
             .kind = self.description,
         });
-        if (!grouped) card.paintOpen(r, g.box.w, s, tr("Open"), self.keyboard_focus and self.focus == 1, hover == 2);
+        if (!grouped) card.paintOpen(renderer, placed.box.w, shift, tr("Open"), self.keyboard_focus and self.focus == 1, hover == 2);
         var size_buf: [128]u8 = undefined;
         var disk_buf: [64]u8 = undefined;
         const sum = self.totals();
@@ -385,27 +385,27 @@ pub const State = struct {
         const fields = self.metadataValues(&created_buf, &modified_buf);
         const values = [_][]const u8{ size, on_disk, fields[0], fields[1], fields[2], fields[3], fields[4] };
         const labels = [_][]const u8{ tr("Size"), tr("On disk"), tr("Created"), tr("Modified"), tr("Location"), tr("Owner"), tr("Group") };
-        card.paintFieldsEnabled(r, g.box.w, s, &labels, &values, if (grouped) 2 else labels.len);
-        r.fillRect(24, 348 - s, g.box.w - 48, 1, .{ .color = theme.global.app_divider });
-        r.drawText(24, 360 - s, 160, 28, .{ .content = tr("Permissions"), .font_size = ui.headingSize(), .weight = 600, .color = palette.fg });
+        card.paintFieldsEnabled(renderer, placed.box.w, shift, &labels, &values, if (grouped) 2 else labels.len);
+        renderer.fillRect(24, 348 - shift, placed.box.w - 48, 1, .{ .color = theme.global.app_divider });
+        renderer.drawText(24, 360 - shift, 160, 28, .{ .content = tr("Permissions"), .font_size = ui.headingSize(), .weight = 600, .color = palette.fg });
         var mode_buf: [8]u8 = undefined;
         const mode = self.modeText(&mode_buf);
         var tint = palette.accent;
         tint[3] *= 0.2;
-        r.fillRect(g.box.w - 86, 360 - s, 62, 28, .{ .color = tint, .radius = 8 });
-        r.drawText(centeredTextX(g.box.w - 86, 62, mode, ui.textSize()), 360 - s, 62, 28, .{ .content = mode, .font_size = ui.textSize(), .weight = 600, .color = palette.fg });
+        renderer.fillRect(placed.box.w - 86, 360 - shift, 62, 28, .{ .color = tint, .radius = 8 });
+        renderer.drawText(centeredTextX(placed.box.w - 86, 62, mode, ui.textSize()), 360 - shift, 62, 28, .{ .content = mode, .font_size = ui.textSize(), .weight = 600, .color = palette.fg });
         for ([_][]const u8{ tr("Owner"), tr("Group"), tr("Others") }, 0..) |label, i| {
-            const cell = g.permission(i);
-            r.drawText(centeredTextX(cell.x - 30, 78, label, ui.headingSize()), 391 - s, 78, 22, .{ .content = label, .font_size = ui.headingSize(), .color = palette.fg });
+            const cell = placed.permission(i);
+            renderer.drawText(centeredTextX(cell.x - 30, 78, label, ui.headingSize()), 391 - shift, 78, 22, .{ .content = label, .font_size = ui.headingSize(), .color = palette.fg });
         }
         for ([_][]const u8{ tr("Read"), tr("Write"), tr("Execute") }, 0..) |label, row| {
-            r.drawText(24, 412 + @as(f32, @floatFromInt(row)) * 34 - s, 90, 28, .{ .content = label, .font_size = ui.textSize(), .color = palette.fg });
+            renderer.drawText(24, 412 + @as(f32, @floatFromInt(row)) * 34 - shift, 90, 28, .{ .content = label, .font_size = ui.textSize(), .color = palette.fg });
         }
         const bits = self.modeBits();
         const can_edit = self.editable();
         for (0..9) |i| {
             const state = stateOfBit(bits, permissionIndex(i));
-            checkbox.paint(r, g.permission(i), "", .{
+            checkbox.paint(renderer, placed.permission(i), "", .{
                 .checked = state == .on,
                 .mixed = state == .mixed,
                 .mixed_question = true,
@@ -415,10 +415,10 @@ pub const State = struct {
         }
         var message_buf: [160]u8 = undefined;
         const message = self.permissionMessage(&message_buf, can_edit);
-        r.drawText(24, 514 - s, g.box.w - 48, 20, .{ .content = message, .font_size = ui.statusSize(), .color = palette.fg });
+        renderer.drawText(24, 514 - shift, placed.box.w - 48, 20, .{ .content = message, .font_size = ui.statusSize(), .color = palette.fg });
         const strip = scrollbar.gutter(theme.global.scrollbar_width);
-        if (scrollbar.Geometry.compute(.vertical, .{ .x = g.box.w - strip, .y = 54 + contentShift(), .w = strip, .h = g.box.h - 68 - contentShift() }, g.box.h - 58 - contentShift(), 546 - 58, g.scroll)) |bar|
-            scrollbar.paint(r, scrollbar.look(bar, .{}, theme.global.scrollbar_width, palette));
+        if (scrollbar.Geometry.compute(.vertical, .{ .x = placed.box.w - strip, .y = 54 + contentShift(), .w = strip, .h = placed.box.h - 68 - contentShift() }, placed.box.h - 58 - contentShift(), 546 - 58, placed.scroll)) |bar|
+            scrollbar.paint(renderer, scrollbar.look(bar, .{}, theme.global.scrollbar_width, palette));
     }
 
     fn permissionMessage(self: *const State, buf: []u8, can_edit: bool) []const u8 {
@@ -485,28 +485,28 @@ pub fn changePermission(target: PermissionTarget, fd: ?c_int, index: usize, enab
     defer if (fd == null) {
         _ = c.close(file);
     };
-    var st: c.struct_stat = undefined;
-    if (c.fstat(file, &st) != 0) return .{ .failure = error.StatFailed };
-    if (identity.device != st.st_dev or identity.inode != st.st_ino) return .{ .failure = error.Replaced };
-    if (st.st_mode & c.S_IFMT == c.S_IFLNK) return .{ .mode = st.st_mode, .failure = error.Symlink };
+    var stat: c.struct_stat = undefined;
+    if (c.fstat(file, &stat) != 0) return .{ .failure = error.StatFailed };
+    if (identity.device != stat.st_dev or identity.inode != stat.st_ino) return .{ .failure = error.Replaced };
+    if (stat.st_mode & c.S_IFMT == c.S_IFLNK) return .{ .mode = stat.st_mode, .failure = error.Symlink };
     const uid = c.geteuid();
-    if (uid != 0 and uid != st.st_uid) return .{ .mode = st.st_mode, .failure = error.NotOwner };
+    if (uid != 0 and uid != stat.st_uid) return .{ .mode = stat.st_mode, .failure = error.NotOwner };
 
     const bit = permissionBit(index);
-    const previous = st.st_mode & 0o7777;
+    const previous = stat.st_mode & 0o7777;
     const next = if (enabled) |on| (if (on) previous | bit else previous & ~bit) else previous ^ bit;
-    if (previous == next) return .{ .mode = st.st_mode };
+    if (previous == next) return .{ .mode = stat.st_mode };
     // chmod may silently clear setgid for an owner outside the file's group.
-    if (previous & 0o2000 != 0 and uid != 0 and !inEffectiveGroups(st.st_gid))
-        return .{ .mode = st.st_mode, .failure = error.ChmodFailed };
+    if (previous & 0o2000 != 0 and uid != 0 and !inEffectiveGroups(stat.st_gid))
+        return .{ .mode = stat.st_mode, .failure = error.ChmodFailed };
     var buf: [64]u8 = undefined;
     const pinned = std.fmt.bufPrintSentinel(&buf, "/proc/self/fd/{d}", .{file}, 0) catch unreachable;
-    if (c.chmod(pinned, next) != 0) return .{ .mode = st.st_mode, .failure = error.ChmodFailed };
-    if (c.fstat(file, &st) != 0) return .{ .changed = true, .failure = error.StatFailed };
+    if (c.chmod(pinned, next) != 0) return .{ .mode = stat.st_mode, .failure = error.ChmodFailed };
+    if (c.fstat(file, &stat) != 0) return .{ .changed = true, .failure = error.StatFailed };
     return .{
-        .mode = st.st_mode,
+        .mode = stat.st_mode,
         .changed = true,
-        .failure = if (st.st_mode & 0o7777 == next) null else error.ChmodFailed,
+        .failure = if (stat.st_mode & 0o7777 == next) null else error.ChmodFailed,
     };
 }
 
@@ -576,19 +576,19 @@ pub fn togglePathPermission(path: []const u8, index: usize) !c.mode_t {
     if (fd < 0) return error.OpenFailed;
     defer _ = c.close(fd);
 
-    var st: c.struct_stat = undefined;
-    if (c.fstat(fd, &st) != 0) return error.StatFailed;
-    if (st.st_mode & c.S_IFMT == c.S_IFLNK) return error.Symlink;
-    if (c.geteuid() != 0 and c.geteuid() != st.st_uid) return error.NotOwner;
+    var stat: c.struct_stat = undefined;
+    if (c.fstat(fd, &stat) != 0) return error.StatFailed;
+    if (stat.st_mode & c.S_IFMT == c.S_IFLNK) return error.Symlink;
+    if (c.geteuid() != 0 and c.geteuid() != stat.st_uid) return error.NotOwner;
 
     var buf: [64]u8 = undefined;
     const pinned = std.fmt.bufPrintSentinel(&buf, "/proc/self/fd/{d}", .{fd}, 0) catch unreachable;
-    const new_mode = try toggledPermissions(st.st_mode, index);
+    const new_mode = try toggledPermissions(stat.st_mode, index);
     if (c.chmod(pinned, new_mode) != 0) {
         return error.ChmodFailed;
     }
-    if (c.fstat(fd, &st) != 0) return error.StatFailed;
-    return st.st_mode;
+    if (c.fstat(fd, &stat) != 0) return error.StatFailed;
+    return stat.st_mode;
 }
 
 fn date(timestamp: ?i64, buf: []u8) []const u8 {

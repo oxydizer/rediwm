@@ -7,8 +7,8 @@ pub const Rect = struct {
     y: f64,
     w: f64,
     h: f64,
-    pub fn contains(r: Rect, x: f64, y: f64) bool {
-        return x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h;
+    pub fn contains(area: Rect, x: f64, y: f64) bool {
+        return x >= area.x and x < area.x + area.w and y >= area.y and y < area.y + area.h;
     }
 };
 pub const Button = struct { action: Action, rect: Rect };
@@ -80,13 +80,13 @@ pub fn chevronHit(width: i32, x: f64, y: f64) bool {
 
 /// The right half of Search opens the search-scope menu.
 pub fn searchChevronHit(width: i32, x: f64, y: f64) bool {
-    const r = layoutRect(width, split_details, .search);
-    return r.contains(x, y) and x >= r.x + r.w - chevron_w;
+    const area = layoutRect(width, split_details, .search);
+    return area.contains(x, y) and x >= area.x + area.w - chevron_w;
 }
 fn chevronAt(width: i32, split: bool, x: f64, y: f64) bool {
     if (!split) return false;
-    const r = layoutRect(width, split, .list);
-    return r.contains(x, y) and x >= r.x + r.w - chevron_w;
+    const area = layoutRect(width, split, .list);
+    return area.contains(x, y) and x >= area.x + area.w - chevron_w;
 }
 pub fn field(width: i32) Rect {
     return .{ .x = field_left, .y = row_pad_y, .w = @floatFromInt(width - field_left - field_right), .h = field_height };

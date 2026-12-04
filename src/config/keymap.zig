@@ -101,9 +101,9 @@ fn latinLetterSyms(map: *xkb.Keymap, key: xkb.Keycode, shifted: bool) ?[]const x
     return if (shifted) latin_upper[index .. index + 1] else latin_lower[index .. index + 1];
 }
 
-pub fn namesEqual(a: anytype, b: @TypeOf(a)) bool {
+pub fn namesEqual(first: anytype, second: @TypeOf(first)) bool {
     inline for (.{ "xkb_layout", "xkb_variant", "xkb_options", "xkb_model" }) |field| {
-        if (!std.mem.eql(u8, @field(a, field), @field(b, field))) return false;
+        if (!std.mem.eql(u8, @field(first, field), @field(second, field))) return false;
     }
     return true;
 }

@@ -8,18 +8,42 @@ pub const width = 216;
 pub const row_height = 32;
 pub const padding = 6;
 pub const separator_space = 7;
+
+/// Walks a menu's rows from the top: where each starts, counting the padding
+/// and the gap above a row that opens a new group.
+pub const Stack = struct {
+    bottom: i32 = padding,
+
+    pub fn push(stack: *Stack, separator: bool) i32 {
+        if (separator) stack.bottom += separator_space;
+        const top = stack.bottom;
+        stack.bottom += row_height;
+        return top;
+    }
+
+    /// The menu's height once every row is pushed.
+    pub fn height(stack: Stack) i32 {
+        return stack.bottom + padding;
+    }
+};
+
+/// How much of a menu `width` wide a row spends on something other than its
+/// label: the menu's padding, the icon column and the right edge.
+pub fn labelInset(submenu: bool) i32 {
+    return 2 * padding + 36 + @as(i32, if (submenu) 28 else 12);
+}
 pub const Rect = struct {
     x: f64,
     y: f64,
     w: f64,
     h: f64,
-    pub fn contains(r: Rect, x: f64, y: f64) bool {
-        return x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h;
+    pub fn contains(rect: Rect, x: f64, y: f64) bool {
+        return x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h;
     }
 };
 
-fn rounded(cr: *c.cairo_t, r: Rect, radius: f64) void {
-    ui.roundedPath(cr, r.x, r.y, r.w, r.h, radius);
+fn rounded(cr: *c.cairo_t, rect: Rect, radius: f64) void {
+    ui.roundedPath(cr, rect.x, rect.y, rect.w, rect.h, radius);
 }
 
 pub fn frame(cr_any: *anyopaque, box: Rect, context: bool) void {
@@ -72,19 +96,27 @@ pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
     }
     if (opts.icon) |id| {
         const size: f32 = if (context) 16 else 14;
-        if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + (if (context) @as(f64, 10) else 4)), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |l| {
-            var layer = l;
+        if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + (if (context) @as(f64, 10) else 4)), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |layer_value| {
+            var layer = layer_value;
             layer.renderer.drawIcon(0, 0, size, size, .{ .id = id, .color = foreground });
             layer.finish();
         }
     }
     const metrics = ui.fontMetrics(cr, ui.textSize());
     ui.setSource(cr, foreground);
-    ui.drawText(cr, opts.label, box.x + (if (context) @as(f64, 36) else 24), box.y + (box.h + metrics.ascent - metrics.descent) / 2, ui.textSize(), false);
+    const label_x = box.x + (if (context) @as(f64, 36) else 24);
+    const label_y = box.y + (box.h + metrics.ascent - metrics.descent) / 2;
+    // Where the chevron, the hint or the row's edge starts.
+    var label_end = box.x + box.w - @as(f64, if (opts.submenu) 24 else 4);
+    if (opts.hint) |hint| label_end = box.x + box.w - 12 - ui.measureText(cr, hint, ui.statusSize(), false);
+    // Only a label that would run into it is cut, with an ellipsis.
+    if (ui.measureText(cr, opts.label, ui.textSize(), false) <= label_end - label_x) {
+        ui.drawText(cr, opts.label, label_x, label_y, ui.textSize(), false);
+    } else ui.drawEllipsis(cr, opts.label, label_x, label_y, label_end - label_x - 8, ui.textSize(), false);
     if (opts.submenu) {
         const size = 14;
-        if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + box.w - 24), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |l| {
-            var layer = l;
+        if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + box.w - 24), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |layer_value| {
+            var layer = layer_value;
             var color = foreground;
             color[3] *= 0.6;
             layer.renderer.drawIcon(0, 0, size, size, .{ .id = .chevron_right, .color = color });

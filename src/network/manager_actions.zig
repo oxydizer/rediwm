@@ -57,14 +57,14 @@ pub fn scanRequested(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Conne
 
 pub fn scan(self: *Manager) void {
     if (!self.available or !self.enabled or !self.hardware or self.device.len == 0 or self.scanning) return;
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
-    const a = b.beginArray(8) catch return;
-    b.endArray(a) catch return;
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
+    const array = writer.beginArray(8) catch return;
+    writer.endArray(array) catch return;
     if (self.scan_timer == null) self.scan_timer = self.server.wl_server.getEventLoop().addTimer(*Manager, scanTimeout, self) catch return;
     const req = gpa.create(Request) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = self.device };
-    _ = self.conn.?.call(self.owner.slice(), self.device.slice(), wireless, "RequestScan", "a{sv}", &b, req, scanRequested, 5000) catch {
+    _ = self.conn.?.call(self.owner.slice(), self.device.slice(), wireless, "RequestScan", "a{sv}", &writer, req, scanRequested, 5000) catch {
         gpa.destroy(req);
         return;
     };
@@ -75,13 +75,13 @@ pub fn scan(self: *Manager) void {
 
 pub fn toggle(self: *Manager) void {
     if (!self.available or !self.hardware or self.busy) return;
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
-    b.string(nm) catch return;
-    b.string("WirelessEnabled") catch return;
-    b.variant("b") catch return;
-    b.boolean(!self.enabled) catch return;
-    self.action(root, properties, "Set", "ssv", &b);
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
+    writer.string(nm) catch return;
+    writer.string("WirelessEnabled") catch return;
+    writer.variant("b") catch return;
+    writer.boolean(!self.enabled) catch return;
+    self.action(root, properties, "Set", "ssv", &writer);
 }
 
 pub fn setEthernet(self: *Manager, path: Path, on: bool) void {
@@ -90,24 +90,24 @@ pub fn setEthernet(self: *Manager, path: Path, on: bool) void {
         if (eq(u8, eth.path.slice(), path.slice())) break eth;
     } else return;
     if (!eth.managed or (on and !eth.carrier)) return;
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
     if (on) {
         if (eth.has_profile) {
             // Let NetworkManager choose the best existing profile; do not
             // replace the user's static addresses, DNS or authentication.
-            b.objectPath("/") catch return;
+            writer.objectPath("/") catch return;
         } else {
-            writeWiredSettings(&b, eth.name.slice()) catch return;
+            writeWiredSettings(&writer, eth.name.slice()) catch return;
         }
-        b.objectPath(path.slice()) catch return;
-        b.objectPath("/") catch return;
+        writer.objectPath(path.slice()) catch return;
+        writer.objectPath("/") catch return;
     }
     if (self.wired_timer == null) self.wired_timer = self.server.wl_server.getEventLoop().addTimer(*Manager, wiredTimeout, self) catch return;
     const req = gpa.create(Request) catch return;
     self.wired_generation +%= 1;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = path, .wired_generation = self.wired_generation };
-    _ = self.conn.?.callWithFlags(self.owner.slice(), if (on) root else path.slice(), if (on) nm else device_iface, if (!on) "Disconnect" else if (eth.has_profile) "ActivateConnection" else "AddAndActivateConnection", if (!on) "" else if (eth.has_profile) "ooo" else "a{sa{sv}}oo", &b, req, wiredDone, 15000, wire.flag_allow_interactive_authorization) catch {
+    _ = self.conn.?.callWithFlags(self.owner.slice(), if (on) root else path.slice(), if (on) nm else device_iface, if (!on) "Disconnect" else if (eth.has_profile) "ActivateConnection" else "AddAndActivateConnection", if (!on) "" else if (eth.has_profile) "ooo" else "a{sa{sv}}oo", &writer, req, wiredDone, 15000, wire.flag_allow_interactive_authorization) catch {
         gpa.destroy(req);
         self.wired_message = i18n.tr("Could not send the Ethernet request.");
         self.refresh();
@@ -167,27 +167,27 @@ pub fn wiredTimeout(self: *Manager) c_int {
 
 pub fn join(self: *Manager, net: Network, password: []const u8, autojoin: bool, hidden: bool) void {
     if (!self.available or !self.enabled or !self.hardware or self.device.len == 0 or self.busy) return;
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
     if (net.saved.len != 0 and password.len != 0) {
         const update = secure.create(PasswordUpdate) catch return;
         update.* = .{ .manager = self, .epoch = self.epoch, .net = net, .len = password.len };
         @memcpy(update.password[0..password.len], password);
-        _ = self.conn.?.call(self.owner.slice(), net.saved.slice(), settings_iface, "GetSettings", "", &b, update, passwordSettings, 5000) catch {
+        _ = self.conn.?.call(self.owner.slice(), net.saved.slice(), settings_iface, "GetSettings", "", &writer, update, passwordSettings, 5000) catch {
             secure.destroy(update);
             return;
         };
         self.busy = true;
     } else if (net.saved.len != 0) {
-        b.objectPath(net.saved.slice()) catch return;
-        b.objectPath(self.device.slice()) catch return;
-        b.objectPath(if (hidden) "/" else net.path.slice()) catch return;
-        self.action(root, nm, "ActivateConnection", "ooo", &b);
+        writer.objectPath(net.saved.slice()) catch return;
+        writer.objectPath(self.device.slice()) catch return;
+        writer.objectPath(if (hidden) "/" else net.path.slice()) catch return;
+        self.action(root, nm, "ActivateConnection", "ooo", &writer);
     } else {
-        writeSettings(&b, net, password, autojoin, hidden) catch return;
-        b.objectPath(self.device.slice()) catch return;
-        b.objectPath(if (hidden) "/" else net.path.slice()) catch return;
-        self.action(root, nm, "AddAndActivateConnection", "a{sa{sv}}oo", &b);
+        writeSettings(&writer, net, password, autojoin, hidden) catch return;
+        writer.objectPath(self.device.slice()) catch return;
+        writer.objectPath(if (hidden) "/" else net.path.slice()) catch return;
+        self.action(root, nm, "AddAndActivateConnection", "a{sa{sv}}oo", &writer);
     }
     if (self.busy) {
         self.joining = net;
@@ -217,14 +217,14 @@ pub fn passwordSettings(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus
         self.failed();
         return;
     }
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
-    replacePassword(&msg.body, &b, update.password[0..update.len]) catch {
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
+    replacePassword(&msg.body, &writer, update.password[0..update.len]) catch {
         secure.destroy(update);
         self.failed();
         return;
     };
-    _ = conn.callWithFlags(self.owner.slice(), update.net.saved.slice(), settings_iface, "Update", "a{sa{sv}}", &b, update, passwordUpdated, 15000, wire.flag_allow_interactive_authorization) catch {
+    _ = conn.callWithFlags(self.owner.slice(), update.net.saved.slice(), settings_iface, "Update", "a{sa{sv}}", &writer, update, passwordUpdated, 15000, wire.flag_allow_interactive_authorization) catch {
         secure.destroy(update);
         self.failed();
         return;
@@ -245,28 +245,28 @@ pub fn passwordUpdated(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Con
         self.failed();
         return;
     }
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
-    b.objectPath(update.net.saved.slice()) catch {
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
+    writer.objectPath(update.net.saved.slice()) catch {
         self.failed();
         return;
     };
-    b.objectPath(self.device.slice()) catch {
+    writer.objectPath(self.device.slice()) catch {
         self.failed();
         return;
     };
-    b.objectPath(update.net.path.slice()) catch {
+    writer.objectPath(update.net.path.slice()) catch {
         self.failed();
         return;
     };
-    self.action(root, nm, "ActivateConnection", "ooo", &b);
+    self.action(root, nm, "ActivateConnection", "ooo", &writer);
     if (self.busy) self.message = i18n.tr("Connecting…");
 }
 
-pub fn action(self: *Manager, path: []const u8, iface: []const u8, method: []const u8, sig: []const u8, b: *wire.Writer) void {
+pub fn action(self: *Manager, path: []const u8, iface: []const u8, method: []const u8, sig: []const u8, writer: *wire.Writer) void {
     const req = gpa.create(Request) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = .{} };
-    _ = self.conn.?.callWithFlags(self.owner.slice(), path, iface, method, sig, b, req, actionDone, 15000, wire.flag_allow_interactive_authorization) catch {
+    _ = self.conn.?.callWithFlags(self.owner.slice(), path, iface, method, sig, writer, req, actionDone, 15000, wire.flag_allow_interactive_authorization) catch {
         gpa.destroy(req);
         self.message = i18n.tr("Could not send the Wi-Fi request");
         self.refresh();

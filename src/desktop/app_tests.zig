@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const text = @import("ui").text;
 const damage_mod = @import("damage.zig");
 const Damage = damage_mod.Damage;

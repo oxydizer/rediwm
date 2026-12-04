@@ -11,8 +11,8 @@ pub const History = struct {
         bytes: [512]u8 = undefined,
         len: usize = 0,
         pinned: bool = false,
-        fn id(e: *const Entry) []const u8 {
-            return e.bytes[0..e.len];
+        fn id(entry: *const Entry) []const u8 {
+            return entry.bytes[0..entry.len];
         }
     };
     /// Pins have no limit of their own: they share this with the recents.

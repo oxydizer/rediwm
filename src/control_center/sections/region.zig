@@ -28,15 +28,15 @@ pub const Section = struct {
     locale_fd: i32 = -1,
     locale_output: std.ArrayList(u8) = .empty,
 
-    pub fn deinit(s: *Section) void {
-        if (s.locale_source) |source| source.remove();
-        if (s.locale_fd >= 0) _ = c.close(s.locale_fd);
-        if (s.locale_child) |child| {
+    pub fn deinit(section: *Section) void {
+        if (section.locale_source) |source| source.remove();
+        if (section.locale_fd >= 0) _ = c.close(section.locale_fd);
+        if (section.locale_child) |child| {
             child.detach();
             child.signal(.KILL);
         }
-        s.options.deinit();
-        s.arena.deinit();
+        section.options.deinit();
+        section.arena.deinit();
     }
 };
 
@@ -44,10 +44,10 @@ fn less(_: void, lhs: []const u8, rhs: []const u8) bool {
     return std.mem.lessThan(u8, lhs, rhs);
 }
 
-fn loadOptions(s: *Section, cc: *panel.ControlCenter) !void {
-    s.loaded = true;
-    const a = s.options.allocator();
-    try s.zones.append(a, "UTC");
+fn loadOptions(section: *Section, cc: *panel.ControlCenter) !void {
+    section.loaded = true;
+    const a = section.options.allocator();
+    try section.zones.append(a, "UTC");
     const table = std.Io.Dir.readFileAlloc(.cwd(), cc.server.io, "/usr/share/zoneinfo/zone.tab", a, .limited(1 << 20)) catch "";
     var lines = std.mem.splitScalar(u8, table, '\n');
     while (lines.next()) |line| {
@@ -55,26 +55,26 @@ fn loadOptions(s: *Section, cc: *panel.ControlCenter) !void {
         var columns = std.mem.splitScalar(u8, line, '\t');
         _ = columns.next();
         _ = columns.next();
-        if (columns.next()) |zone| try s.zones.append(a, zone);
+        if (columns.next()) |zone| try section.zones.append(a, zone);
     }
-    std.mem.sort([]const u8, s.zones.items, {}, less);
+    std.mem.sort([]const u8, section.zones.items, {}, less);
     var child = try std.process.spawn(cc.server.io, .{ .argv = &.{ "locale", "-a" }, .stdout = .pipe, .stderr = .ignore });
     errdefer {
         child.kill(cc.server.io);
     }
-    s.locale_fd = child.stdout.?.handle;
+    section.locale_fd = child.stdout.?.handle;
     errdefer {
-        _ = c.close(s.locale_fd);
-        s.locale_fd = -1;
+        _ = c.close(section.locale_fd);
+        section.locale_fd = -1;
     }
-    _ = c.fcntl(s.locale_fd, c.F_SETFL, @as(c_int, c.O_NONBLOCK));
+    _ = c.fcntl(section.locale_fd, c.F_SETFL, @as(c_int, c.O_NONBLOCK));
     const loop = cc.server.wl_server.getEventLoop();
-    s.locale_source = try loop.addFd(*panel.ControlCenter, s.locale_fd, .{ .readable = true }, localeReady, cc);
+    section.locale_source = try loop.addFd(*panel.ControlCenter, section.locale_fd, .{ .readable = true }, localeReady, cc);
     errdefer {
-        s.locale_source.?.remove();
-        s.locale_source = null;
+        section.locale_source.?.remove();
+        section.locale_source = null;
     }
-    s.locale_child = try Child.watch(gpa, loop, child.id.?, cc, localeExited);
+    section.locale_child = try Child.watch(gpa, loop, child.id.?, cc, localeExited);
 }
 
 fn localeExited(owner: ?*anyopaque, _: *Child, _: ?u32) void {
@@ -83,39 +83,39 @@ fn localeExited(owner: ?*anyopaque, _: *Child, _: ?u32) void {
 }
 
 fn localeReady(_: c_int, _: wl.EventMask, cc: *panel.ControlCenter) c_int {
-    const s = &cc.region;
+    const state = &cc.region;
     var buffer: [4096]u8 = undefined;
     while (true) {
-        const n = c.read(s.locale_fd, &buffer, buffer.len);
-        if (n < 0) {
-            if (std.posix.errno(n) == .INTR) continue;
-            if (std.posix.errno(n) == .AGAIN) return 0;
+        const length = c.read(state.locale_fd, &buffer, buffer.len);
+        if (length < 0) {
+            if (std.posix.errno(length) == .INTR) continue;
+            if (std.posix.errno(length) == .AGAIN) return 0;
             break;
         }
-        if (n == 0) break;
-        if (s.locale_output.items.len + @as(usize, @intCast(n)) > 64 * 1024) break;
-        s.locale_output.appendSlice(s.options.allocator(), buffer[0..@intCast(n)]) catch break;
+        if (length == 0) break;
+        if (state.locale_output.items.len + @as(usize, @intCast(length)) > 64 * 1024) break;
+        state.locale_output.appendSlice(state.options.allocator(), buffer[0..@intCast(length)]) catch break;
     }
-    s.locale_source.?.remove();
-    s.locale_source = null;
-    _ = c.close(s.locale_fd);
-    s.locale_fd = -1;
-    const a = s.options.allocator();
-    var lines = std.mem.splitScalar(u8, s.locale_output.items, '\n');
+    state.locale_source.?.remove();
+    state.locale_source = null;
+    _ = c.close(state.locale_fd);
+    state.locale_fd = -1;
+    const a = state.options.allocator();
+    var lines = std.mem.splitScalar(u8, state.locale_output.items, '\n');
     while (lines.next()) |line| {
         const name = std.mem.trim(u8, line, " \t\r");
         if (name.len == 0 or std.mem.eql(u8, name, "POSIX") or std.mem.eql(u8, name, "C") or std.mem.startsWith(u8, name, "C.")) continue;
-        const z = a.dupeSentinel(u8, name, 0) catch continue;
-        const locale = c.newlocale(c.LC_ALL_MASK, z, null) orelse continue;
+        const name_z = a.dupeSentinel(u8, name, 0) catch continue;
+        const locale = c.newlocale(c.LC_ALL_MASK, name_z, null) orelse continue;
         c.freelocale(locale);
-        s.locales.append(a, z) catch break;
+        state.locales.append(a, name_z) catch break;
     }
-    std.mem.sort([]const u8, s.locales.items, {}, less);
+    std.mem.sort([]const u8, state.locales.items, {}, less);
     cc.refresh();
     return 0;
 }
 
-fn choice(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, comptime key: []const u8, index: usize, choices: []const []const u8, inherited: []const u8, item: ?c.nl_item) !W {
+fn choice(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, comptime key: []const u8, index: usize, choices: []const []const u8, inherited: []const u8, item: ?c.nl_item) !W {
     var labels: std.ArrayList([]const u8) = .empty;
     var values: std.ArrayList([]const u8) = .empty;
     try labels.append(a, try i18n.allocPrint(a, tr("Inherited from login ({locale})"), .{ .locale = if (std.mem.eql(u8, inherited, "C") or std.mem.eql(u8, inherited, "POSIX")) tr("English") else inherited }));
@@ -155,8 +155,8 @@ fn choice(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, comptime 
         try values.append(a, selected);
         selected_index = values.items.len - 1;
     }
-    s.values[index] = values.items;
-    return .{ .name = key, .kind = .{ .select = .{ .labels = labels.items, .selected = selected_index, .disabled = index == 2 and s.locale_source != null, .owner = cc, .id = index, .on_change = preferenceChanged } }, .width = .{ .percent = 1 } };
+    section.values[index] = values.items;
+    return .{ .name = key, .kind = .{ .select = .{ .labels = labels.items, .selected = selected_index, .disabled = index == 2 and section.locale_source != null, .owner = cc, .id = index, .on_change = preferenceChanged } }, .width = .{ .percent = 1 } };
 }
 
 fn sameLocale(lhs: []const u8, rhs: []const u8) bool {
@@ -197,8 +197,8 @@ fn preferenceChanged(owner: ?*anyopaque, id: usize, index: usize) void {
 }
 
 fn text(value: []const u8, size: f32, dim: bool) W {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) t.dim else t.fg } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } } };
 }
 
 fn paragraph(scale: f32, a: std.mem.Allocator, value: []const u8, width: f32) !W {
@@ -211,8 +211,8 @@ fn container(a: std.mem.Allocator, direction: ui.layout.Direction, items: []cons
 
 fn card(a: std.mem.Allocator, items: []const W) !W {
     var result = try container(a, .column, items);
-    const t = panel.palette();
-    result.kind = .{ .rect = .{ .color = t.settings_card_bg, .radius = t.settings_card_radius, .border_width = 1, .border_color = t.border_soft, .relief = t.settings_card_relief } };
+    const palette = panel.palette();
+    result.kind = .{ .rect = .{ .color = palette.settings_card_bg, .radius = palette.settings_card_radius, .border_width = 1, .border_color = palette.border_soft, .relief = palette.settings_card_relief } };
     result.padding = ui.layout.Edges.all(16);
     return result;
 }
@@ -253,10 +253,10 @@ fn timezone(a: std.mem.Allocator, cc: *panel.ControlCenter) ![]const u8 {
     const len = std.Io.Dir.readLinkAbsolute(cc.server.io, "/etc/localtime", &path) catch 0;
     if (std.mem.indexOf(u8, path[0..len], "zoneinfo/")) |start| return a.dupe(u8, path[start + "zoneinfo/".len .. len]);
     var raw = c.time(null);
-    var tm: c.struct_tm = std.mem.zeroes(c.struct_tm);
-    if (c.localtime_r(&raw, &tm) == null) return tr("Unavailable");
+    var local: c.struct_tm = std.mem.zeroes(c.struct_tm);
+    if (c.localtime_r(&raw, &local) == null) return tr("Unavailable");
     var buffer: [96]u8 = undefined;
-    const count = c.strftime(&buffer, buffer.len, "%Z (UTC%z)", &tm);
+    const count = c.strftime(&buffer, buffer.len, "%Z (UTC%z)", &local);
     return a.dupe(u8, buffer[0..count]);
 }
 
@@ -265,19 +265,19 @@ fn previews(a: std.mem.Allocator, prefs: config.loader.RegionConfig) !W {
     const locale = c.newlocale(c.LC_ALL_MASK, name, null) orelse return text(tr("Regional formats are unavailable for this session."), 12, true);
     defer c.freelocale(locale);
     // Fixed examples make format changes easy to compare, with no preview timer.
-    var tm: c.struct_tm = std.mem.zeroes(c.struct_tm);
-    tm.tm_year = 124;
-    tm.tm_mon = 2;
-    tm.tm_mday = 14;
-    tm.tm_hour = 15;
-    tm.tm_min = 24;
+    var local: c.struct_tm = std.mem.zeroes(c.struct_tm);
+    local.tm_year = 124;
+    local.tm_mon = 2;
+    local.tm_mday = 14;
+    local.tm_hour = 15;
+    local.tm_min = 24;
     var date: [128]u8 = @splat(0);
     var time: [64]u8 = @splat(0);
     var number: [128]u8 = @splat(0);
     var currency: [128]u8 = @splat(0);
-    _ = c.strftime_l(&date, date.len, "%x", &tm, locale);
+    _ = c.strftime_l(&date, date.len, "%x", &local, locale);
     // Match the shell's clock, which currently uses English AM/PM labels.
-    _ = c.strftime(&time, time.len, prefs.taskbarTimeFormat(), &tm);
+    _ = c.strftime(&time, time.len, prefs.taskbarTimeFormat(), &local);
     // Only this thread, and only for the numeric conversion. Never setlocale:
     // the compositor has workers and they must retain their own locale state.
     const previous = c.uselocale(locale);
@@ -296,21 +296,21 @@ fn previews(a: std.mem.Allocator, prefs: config.loader.RegionConfig) !W {
     });
 }
 
-pub fn build(s: *Section, cc: *panel.ControlCenter) void {
-    if (!s.loaded and !cc.server.greeter_mode) loadOptions(s, cc) catch {};
-    _ = s.arena.reset(.retain_capacity);
+pub fn build(section: *Section, cc: *panel.ControlCenter) void {
+    if (!section.loaded and !cc.server.greeter_mode) loadOptions(section, cc) catch {};
+    _ = section.arena.reset(.retain_capacity);
     input_sources_section.build(&cc.input_sources, cc);
-    s.root = tree(s, cc, s.arena.allocator(), cc.input_sources.root) catch panel.outOfMemory();
+    section.root = tree(section, cc, section.arena.allocator(), cc.input_sources.root) catch panel.outOfMemory();
 }
 
-fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keyboard_sources: W) !W {
+fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keyboard_sources: W) !W {
     const prefs = cc.server.config.region;
     const content_width = @as(f32, @floatFromInt(cc.panel_box.width)) - panel.sidebarWidth(cc) - 100;
     const paragraph_width = content_width;
     var language = try card(a, &.{
         panel.sectionTitle(tr("Language")),
         text(tr("Application language"), 13, false),
-        try choice(s, cc, a, "language", 1, s.locales.items, localeName(cc, "LC_MESSAGES"), nlItem("_NL_IDENTIFICATION_LANGUAGE")),
+        try choice(section, cc, a, "language", 1, section.locales.items, localeName(cc, "LC_MESSAGES"), nlItem("_NL_IDENTIFICATION_LANGUAGE")),
     });
 
     var keyboard = keyboard_sources;
@@ -319,7 +319,7 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keyboard_so
     var region = try card(a, &.{
         panel.sectionTitle(tr("Region")),
         text(tr("Regional formats"), 13, false),
-        try choice(s, cc, a, "formats", 2, s.locales.items, localeName(cc, "LC_TIME"), nlItem("_NL_ADDRESS_COUNTRY_NAME")),
+        try choice(section, cc, a, "formats", 2, section.locales.items, localeName(cc, "LC_TIME"), nlItem("_NL_ADDRESS_COUNTRY_NAME")),
         text(tr("Date format for the taskbar; date, number and currency formats for new apps."), 12, true),
         text(tr("Formats Preview"), 12, true),
         try previews(a, prefs),
@@ -345,7 +345,7 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keyboard_so
     var timing = try card(a, &.{
         panel.sectionTitle(tr("Time & Date")),
         text(tr("Time zone"), 13, false),
-        try choice(s, cc, a, "timezone", 0, s.zones.items, try timezone(a, cc), null),
+        try choice(section, cc, a, "timezone", 0, section.zones.items, try timezone(a, cc), null),
         toggle,
         try paragraph(cc.toplevel.render_scale, a, tr("Taskbar, calendar, lock screen and new apps."), paragraph_width),
         seconds_toggle,
@@ -366,9 +366,9 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, keyboard_so
         try paragraph(cc.toplevel.render_scale, a, tr("Saved for your user’s RediWM session only; system defaults are unchanged."), paragraph_width),
         try paragraph(cc.toplevel.render_scale, a, try localeHint(a, cc), content_width),
         body,
-        text(s.message, 12, true),
+        text(section.message, 12, true),
     });
-    if (s.message.len == 0) root.children = root.children[0..3];
+    if (section.message.len == 0) root.children = root.children[0..3];
     root.width = .{ .percent = 1 };
     return root;
 }

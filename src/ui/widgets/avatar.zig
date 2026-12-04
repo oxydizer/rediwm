@@ -12,26 +12,26 @@ pub const Options = struct {
 };
 
 /// A `size`-wide circle with its top-left corner at `x`, `y`.
-pub fn paint(r: *Renderer, x: f32, y: f32, size: f32, opts: Options) void {
-    const t = r.palette orelse theme.global;
-    r.fillRect(x, y, size, size, .{
-        .color = t.surface_hover,
+pub fn paint(renderer: *Renderer, x: f32, y: f32, size: f32, opts: Options) void {
+    const colors = renderer.palette orelse theme.global;
+    renderer.fillRect(x, y, size, size, .{
+        .color = colors.surface_hover,
         .radius = size / 2,
         .border_width = if (opts.ring) size / 80 else 0,
-        .border_color = t.dim,
+        .border_color = colors.dim,
     });
     if (opts.image) |image| {
         // Inside the ring rather than over it.
         const inset: f32 = if (opts.ring) size / 60 else 0;
         const inner = size - 2 * inset;
-        r.drawImageCover(x + inset, y + inset, inner, inner, inner / 2, image);
+        renderer.drawImageCover(x + inset, y + inset, inner, inner, inner / 2, image);
         return;
     }
     const head = size * 0.28;
-    r.fillRect(x + (size - head) / 2, y + size * 0.21, head, head, .{ .color = t.dim, .radius = head / 2 });
+    renderer.fillRect(x + (size - head) / 2, y + size * 0.21, head, head, .{ .color = colors.dim, .radius = head / 2 });
     const body_w = size * 0.55;
     const body_h = size * 0.29;
-    r.fillRect(x + (size - body_w) / 2, y + size * 0.55, body_w, body_h, .{ .color = t.dim, .radius = body_h / 2 });
+    renderer.fillRect(x + (size - body_w) / 2, y + size * 0.55, body_w, body_h, .{ .color = colors.dim, .radius = body_h / 2 });
 }
 
 test "an image is centre-cropped into the circle" {

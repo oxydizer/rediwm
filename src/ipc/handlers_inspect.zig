@@ -34,8 +34,8 @@ pub fn handleInspectRequest(
     _ = request_id;
     _ = client;
     switch (request) {
-        .hit_test => |p| {
-            const target_out: *Output = if (p.output) |name|
+        .hit_test => |args| {
+            const target_out: *Output = if (args.output) |name|
                 findOutputByName(server, name) orelse {
                     const msg = try std.fmt.allocPrint(allocator, "UnknownOutput: {s}", .{name});
                     return .{ .err = msg };
@@ -45,8 +45,8 @@ pub fn handleInspectRequest(
 
             var obox: wlr.Box = undefined;
             server.output_layout.getBox(target_out.wlr_output, &obox);
-            const lx: f64 = @floatFromInt(obox.x + p.x);
-            const ly: f64 = @floatFromInt(obox.y + p.y);
+            const lx: f64 = @floatFromInt(obox.x + args.x);
+            const ly: f64 = @floatFromInt(obox.y + args.y);
 
             const hit = scene_data.hitTest(server, lx, ly);
             var result = protocol.HitTestResult{
@@ -74,40 +74,40 @@ pub fn handleInspectRequest(
                     result.local_x = popup_hit.sx;
                     result.local_y = popup_hit.sy;
                 },
-                .layer => |l| {
+                .layer => |layer| {
                     result.target_type = "layer";
-                    result.local_x = l.sx;
-                    result.local_y = l.sy;
+                    result.local_x = layer.sx;
+                    result.local_y = layer.sy;
                 },
-                .desktop => |d| {
+                .desktop => |desktop| {
                     result.target_type = "desktop";
-                    result.local_x = d.x;
-                    result.local_y = d.y;
+                    result.local_x = desktop.x;
+                    result.local_y = desktop.y;
                 },
-                .chrome => |c| {
+                .chrome => |chrome| {
                     result.target_type = "chrome";
-                    result.window_id = c.toplevel.id;
-                    result.local_x = c.sx;
-                    result.local_y = c.sy;
-                    result.widget = if (c.toplevel.hovered_control) |ctrl| @tagName(ctrl) else "titlebar";
+                    result.window_id = chrome.toplevel.id;
+                    result.local_x = chrome.sx;
+                    result.local_y = chrome.sy;
+                    result.widget = if (chrome.toplevel.hovered_control) |ctrl| @tagName(ctrl) else "titlebar";
                 },
-                .surface => |s| {
+                .surface => |surface| {
                     result.target_type = "window";
-                    result.window_id = s.toplevel.id;
-                    result.local_x = s.sx;
-                    result.local_y = s.sy;
+                    result.window_id = surface.toplevel.id;
+                    result.local_x = surface.sx;
+                    result.local_y = surface.sy;
                 },
-                .dock => |d| {
+                .dock => |dock| {
                     result.target_type = "dock";
-                    result.local_x = d.sx;
-                    result.local_y = d.sy;
+                    result.local_x = dock.sx;
+                    result.local_y = dock.sy;
                 },
-                .taskbar => |tb| {
+                .taskbar => |taskbar| {
                     result.target_type = "taskbar";
-                    result.local_x = tb.sx;
-                    result.local_y = tb.sy;
-                    const target = tb.bar.hitTest(tb.sx, tb.sy);
-                    result.widget = if (tb.bar.appTrayAt(tb.sx, tb.sy) != null) "app_tray" else @tagName(target);
+                    result.local_x = taskbar.sx;
+                    result.local_y = taskbar.sy;
+                    const target = taskbar.bar.hitTest(taskbar.sx, taskbar.sy);
+                    result.widget = if (taskbar.bar.appTrayAt(taskbar.sx, taskbar.sy) != null) "app_tray" else @tagName(target);
                 },
                 .wifi_popup => |popup| {
                     result.target_type = "wifi_popup";
@@ -136,34 +136,34 @@ pub fn handleInspectRequest(
                     result.local_x = cc.sx;
                     result.local_y = cc.sy;
                 },
-                .start_menu => |sm| {
+                .start_menu => |start_menu| {
                     result.target_type = "start_menu";
-                    result.local_x = sm.sx;
-                    result.local_y = sm.sy;
+                    result.local_x = start_menu.sx;
+                    result.local_y = start_menu.sy;
                 },
-                .power_menu => |pm| {
+                .power_menu => |power_menu| {
                     result.target_type = "power_menu";
-                    result.local_x = pm.sx;
-                    result.local_y = pm.sy;
+                    result.local_x = power_menu.sx;
+                    result.local_y = power_menu.sy;
                 },
-                .xwayland_unmanaged => |u| {
+                .xwayland_unmanaged => |unmanaged| {
                     result.target_type = "xwayland_unmanaged";
-                    result.local_x = u.sx;
-                    result.local_y = u.sy;
+                    result.local_x = unmanaged.sx;
+                    result.local_y = unmanaged.sy;
                 },
-                .toast => |t| {
+                .toast => |toast| {
                     result.target_type = "toast";
-                    result.local_x = t.sx;
-                    result.local_y = t.sy;
+                    result.local_x = toast.sx;
+                    result.local_y = toast.sy;
                 },
             }
 
             return .{ .ok = .{ .hit_test = result } };
         },
-        .get_scene_tree => |p| {
+        .get_scene_tree => |args| {
             var nodes = std.ArrayList(protocol.SceneNodeData).empty;
             var total: usize = 0;
-            const max_depth = p.max_depth orelse 16;
+            const max_depth = args.max_depth orelse 16;
             try walkSceneTree(&server.nodes.tree.node, &nodes, allocator, 0, max_depth, &total);
             return .{ .ok = .{ .scene_tree = .{
                 .nodes = try nodes.toOwnedSlice(allocator),
@@ -172,21 +172,21 @@ pub fn handleInspectRequest(
         },
         .get_layer_surfaces => {
             var list = std.ArrayList(protocol.LayerSurfaceData).empty;
-            var it = server.layer_surfaces.iterator(.forward);
-            while (it.next()) |ls| {
-                const out_name = if (ls.layer.output) |o| std.mem.span(o.name) else "none";
+            var iterator = server.layer_surfaces.iterator(.forward);
+            while (iterator.next()) |layer_surface| {
+                const out_name = if (layer_surface.layer.output) |output| std.mem.span(output.name) else "none";
                 try list.append(allocator, .{
-                    .namespace = std.mem.span(ls.layer.namespace),
+                    .namespace = std.mem.span(layer_surface.layer.namespace),
                     .output = out_name,
-                    .layer = @tagName(ls.layer.current.layer),
-                    .exclusive_zone = ls.layer.current.exclusive_zone,
-                    .keyboard_interactive = ls.layer.current.keyboard_interactive != .none,
-                    .mapped = ls.layer.surface.mapped,
+                    .layer = @tagName(layer_surface.layer.current.layer),
+                    .exclusive_zone = layer_surface.layer.current.exclusive_zone,
+                    .keyboard_interactive = layer_surface.layer.current.keyboard_interactive != .none,
+                    .mapped = layer_surface.layer.surface.mapped,
                     .box = .{
-                        .x = ls.tree.node.x,
-                        .y = ls.tree.node.y,
-                        .width = ls.layer.surface.current.width,
-                        .height = ls.layer.surface.current.height,
+                        .x = layer_surface.tree.node.x,
+                        .y = layer_surface.tree.node.y,
+                        .width = layer_surface.layer.surface.current.width,
+                        .height = layer_surface.layer.surface.current.height,
                     },
                 });
             }
@@ -194,32 +194,32 @@ pub fn handleInspectRequest(
                 .surfaces = try list.toOwnedSlice(allocator),
             } } };
         },
-        .get_widget_tree => |p| {
+        .get_widget_tree => |args| {
             const def_out = server.getDefaultOutput() orelse return .{ .err = "NoOutput" };
             for (panel_registry) |entry| {
-                if (std.mem.eql(u8, entry.name, p.panel)) {
+                if (std.mem.eql(u8, entry.name, args.panel)) {
                     const resolved = entry.resolve(def_out) orelse return .{ .err = "PanelNotOpen" };
                     var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
-                    try resolved.walk(&widgets, allocator, p.panel);
+                    try resolved.walk(&widgets, allocator, args.panel);
                     return .{ .ok = .{ .widget_tree = .{
-                        .panel = p.panel,
+                        .panel = args.panel,
                         .widgets = try widgets.toOwnedSlice(allocator),
                     } } };
                 }
             }
-            if (std.mem.eql(u8, p.panel, "taskbar")) {
-                const tb = def_out.taskbar orelse return .{ .err = "PanelNotOpen" };
+            if (std.mem.eql(u8, args.panel, "taskbar")) {
+                const taskbar = def_out.taskbar orelse return .{ .err = "PanelNotOpen" };
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
-                try buildTaskbarWidgetTree(server, tb, &widgets, allocator);
+                try buildTaskbarWidgetTree(server, taskbar, &widgets, allocator);
                 return .{ .ok = .{ .widget_tree = .{
-                    .panel = p.panel,
+                    .panel = args.panel,
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
-            if (std.mem.eql(u8, p.panel, "window") or std.mem.startsWith(u8, p.panel, "window/")) {
+            if (std.mem.eql(u8, args.panel, "window") or std.mem.startsWith(u8, args.panel, "window/")) {
                 var target_tl: ?*Toplevel = null;
-                if (std.mem.startsWith(u8, p.panel, "window/")) {
-                    const rest = p.panel["window/".len..];
+                if (std.mem.startsWith(u8, args.panel, "window/")) {
+                    const rest = args.panel["window/".len..];
                     const slash_pos = std.mem.indexOfScalar(u8, rest, '/');
                     const num_str = if (slash_pos) |idx| rest[0..idx] else rest;
                     if (std.fmt.parseInt(u64, num_str, 10)) |id| {
@@ -232,7 +232,7 @@ pub fn handleInspectRequest(
                 var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
                 try buildWindowWidgetTree(server, toplevel, &widgets, allocator);
                 return .{ .ok = .{ .widget_tree = .{
-                    .panel = p.panel,
+                    .panel = args.panel,
                     .widgets = try widgets.toOwnedSlice(allocator),
                 } } };
             }
@@ -262,15 +262,15 @@ pub fn handleInspectRequest(
                 });
             }
             if (def_out) |out| {
-                if (out.taskbar) |tb| {
+                if (out.taskbar) |taskbar| {
                     try panels.append(allocator, .{
                         .name = "taskbar",
                         .open = true,
                         .box = .{
-                            .x = tb.box.x,
-                            .y = tb.box.y,
-                            .width = tb.box.width,
-                            .height = tb.box.height,
+                            .x = taskbar.box.x,
+                            .y = taskbar.box.y,
+                            .width = taskbar.box.width,
+                            .height = taskbar.box.height,
                         },
                     });
                 }
@@ -300,8 +300,8 @@ pub fn handleInspectRequest(
                 .audio_available = server.audio != null,
                 .session_id = if (server.ipc) |ipc| ipc.session_id else "",
                 .xwayland_enabled = server.xwayland != null,
-                .xwayland_display = if (server.xwayland) |xw| xw.displayName() else null,
-                .xwayland_native_scaling = if (server.xwayland) |xw| xw.native_scaling else false,
+                .xwayland_display = if (server.xwayland) |xwayland| xwayland.displayName() else null,
+                .xwayland_native_scaling = if (server.xwayland) |xwayland| xwayland.native_scaling else false,
                 .xwayland_scale = server.xwaylandScale(),
                 .xwayland_scale_pending = server.xwaylandScalePending(),
                 .current_desktop = @import("../child_env.zig").desktop_name,

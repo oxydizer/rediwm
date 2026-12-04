@@ -39,8 +39,8 @@ pub fn readProfile(self: *Manager, path: []const u8) void {
     self.profile = null;
     const req = gpa.create(Request) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = Path.init(path) };
-    const b: wire.Writer = .{ .allocator = secure };
-    _ = self.conn.?.call(self.owner.slice(), path, settings_iface, "GetSettings", "", &b, req, gotProfile, 5000) catch {
+    const writer: wire.Writer = .{ .allocator = secure };
+    _ = self.conn.?.call(self.owner.slice(), path, settings_iface, "GetSettings", "", &writer, req, gotProfile, 5000) catch {
         gpa.destroy(req);
         return fail(self, i18n.tr("Could not read the connection settings."));
     };
@@ -70,8 +70,8 @@ fn startSave(self: *Manager, profile: Profile, mode: Mode) void {
     if (!writable(self) or profile.path.len == 0) return;
     const req = gpa.create(Save) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .profile = profile, .mode = mode };
-    const b: wire.Writer = .{ .allocator = secure };
-    _ = self.conn.?.call(self.owner.slice(), profile.path.slice(), settings_iface, "GetSettings", "", &b, req, saveSettings, 5000) catch {
+    const writer: wire.Writer = .{ .allocator = secure };
+    _ = self.conn.?.call(self.owner.slice(), profile.path.slice(), settings_iface, "GetSettings", "", &writer, req, saveSettings, 5000) catch {
         gpa.destroy(req);
         return fail(self, i18n.tr("Could not save the connection settings."));
     };
@@ -86,8 +86,8 @@ fn saveSettings(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connect
     if (self.closing or self.epoch != req.epoch) return gpa.destroy(req);
     const msg = result catch return saveFailed(req);
     if (!self.fromOwner(msg) or msg.kind != .method_return or !eq(u8, msg.headers.signature, "a{sa{sv}}")) return saveFailed(req);
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
     var settings = msg.body;
     if (req.mode == .autoconnect) {
         var reader = msg.body;
@@ -95,8 +95,8 @@ fn saveSettings(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connect
         current.autoconnect = req.profile.autoconnect;
         req.profile = current;
     }
-    profile_mod.write(&settings, &b, &req.profile) catch return saveFailed(req);
-    _ = conn.callWithFlags(self.owner.slice(), req.profile.path.slice(), settings_iface, "Update", "a{sa{sv}}", &b, req, saved, 15000, wire.flag_allow_interactive_authorization) catch return saveFailed(req);
+    profile_mod.write(&settings, &writer, &req.profile) catch return saveFailed(req);
+    _ = conn.callWithFlags(self.owner.slice(), req.profile.path.slice(), settings_iface, "Update", "a{sa{sv}}", &writer, req, saved, 15000, wire.flag_allow_interactive_authorization) catch return saveFailed(req);
 }
 
 fn saveFailed(req: *Save) void {
@@ -115,8 +115,8 @@ fn saved(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failur
     if (!self.fromOwner(msg) or msg.kind != .method_return) return fail(self, i18n.tr("Could not save the connection settings."));
     self.edit_busy = false;
     self.edit_message = if (req.mode == .full) i18n.tr("Saved.") else "";
-    for (self.saved[0..self.saved_count]) |*s| if (eq(u8, s.path.slice(), req.profile.path.slice())) {
-        s.loaded = false;
+    for (self.saved[0..self.saved_count]) |*profile| if (eq(u8, profile.path.slice(), req.profile.path.slice())) {
+        profile.loaded = false;
     };
     // New addresses only apply when the connection is made again.
     if (req.mode == .full) reactivate(self, req.profile.path.slice());
@@ -135,22 +135,22 @@ fn reactivate(self: *Manager, profile: []const u8) void {
         return;
     };
     if (device.len == 0) return;
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
-    b.objectPath(profile) catch return;
-    b.objectPath(device.slice()) catch return;
-    b.objectPath("/") catch return;
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
+    writer.objectPath(profile) catch return;
+    writer.objectPath(device.slice()) catch return;
+    writer.objectPath("/") catch return;
     const req = gpa.create(Request) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = .{} };
-    _ = self.conn.?.callWithFlags(self.owner.slice(), root, nm, "ActivateConnection", "ooo", &b, req, done, 15000, wire.flag_allow_interactive_authorization) catch gpa.destroy(req);
+    _ = self.conn.?.callWithFlags(self.owner.slice(), root, nm, "ActivateConnection", "ooo", &writer, req, done, 15000, wire.flag_allow_interactive_authorization) catch gpa.destroy(req);
 }
 
 pub fn forget(self: *Manager, path: []const u8) void {
     if (!writable(self) or path.len == 0) return;
     const req = gpa.create(Request) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = Path.init(path) };
-    const b: wire.Writer = .{ .allocator = secure };
-    _ = self.conn.?.callWithFlags(self.owner.slice(), path, settings_iface, "Delete", "", &b, req, forgotten, 15000, wire.flag_allow_interactive_authorization) catch {
+    const writer: wire.Writer = .{ .allocator = secure };
+    _ = self.conn.?.callWithFlags(self.owner.slice(), path, settings_iface, "Delete", "", &writer, req, forgotten, 15000, wire.flag_allow_interactive_authorization) catch {
         gpa.destroy(req);
         return fail(self, i18n.tr("Could not forget the connection."));
     };
@@ -168,7 +168,7 @@ fn forgotten(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Fa
     if (!self.fromOwner(msg) or msg.kind != .method_return) return fail(self, i18n.tr("Could not forget the connection."));
     self.edit_busy = false;
     self.edit_message = i18n.tr("Connection forgotten.");
-    if (self.profile) |p| if (eq(u8, p.path.slice(), req.path.slice())) {
+    if (self.profile) |profile| if (eq(u8, profile.path.slice(), req.path.slice())) {
         self.profile = null;
     };
     self.fetch();
@@ -179,8 +179,8 @@ pub fn disconnectWifi(self: *Manager) void {
     if (!self.available or self.conn == null or self.device.len == 0) return;
     const req = gpa.create(Request) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = .{} };
-    const b: wire.Writer = .{ .allocator = secure };
-    _ = self.conn.?.callWithFlags(self.owner.slice(), self.device.slice(), device_iface, "Disconnect", "", &b, req, done, 15000, wire.flag_allow_interactive_authorization) catch gpa.destroy(req);
+    const writer: wire.Writer = .{ .allocator = secure };
+    _ = self.conn.?.callWithFlags(self.owner.slice(), self.device.slice(), device_iface, "Disconnect", "", &writer, req, done, 15000, wire.flag_allow_interactive_authorization) catch gpa.destroy(req);
 }
 
 fn done(owner: ?*anyopaque, _: *dbus.Connection, _: dbus.Connection.Failure!wire.Message) void {
@@ -194,14 +194,14 @@ fn done(owner: ?*anyopaque, _: *dbus.Connection, _: dbus.Connection.Failure!wire
 /// Brings up a profile that needs no adapter (a VPN).
 pub fn activate(self: *Manager, profile: []const u8) void {
     if (!self.available or self.conn == null or profile.len == 0) return;
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
-    b.objectPath(profile) catch return;
-    b.objectPath("/") catch return;
-    b.objectPath("/") catch return;
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
+    writer.objectPath(profile) catch return;
+    writer.objectPath("/") catch return;
+    writer.objectPath("/") catch return;
     const req = gpa.create(Request) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = .{} };
-    _ = self.conn.?.callWithFlags(self.owner.slice(), root, nm, "ActivateConnection", "ooo", &b, req, vpnDone, 15000, wire.flag_allow_interactive_authorization) catch {
+    _ = self.conn.?.callWithFlags(self.owner.slice(), root, nm, "ActivateConnection", "ooo", &writer, req, vpnDone, 15000, wire.flag_allow_interactive_authorization) catch {
         gpa.destroy(req);
         return fail(self, i18n.tr("Could not start the connection."));
     };
@@ -210,12 +210,12 @@ pub fn activate(self: *Manager, profile: []const u8) void {
 
 pub fn deactivate(self: *Manager, active: []const u8) void {
     if (!self.available or self.conn == null or active.len == 0) return;
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
-    b.objectPath(active) catch return;
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
+    writer.objectPath(active) catch return;
     const req = gpa.create(Request) catch return;
     req.* = .{ .manager = self, .epoch = self.epoch, .path = .{} };
-    _ = self.conn.?.callWithFlags(self.owner.slice(), root, nm, "DeactivateConnection", "o", &b, req, vpnDone, 15000, wire.flag_allow_interactive_authorization) catch {
+    _ = self.conn.?.callWithFlags(self.owner.slice(), root, nm, "DeactivateConnection", "o", &writer, req, vpnDone, 15000, wire.flag_allow_interactive_authorization) catch {
         gpa.destroy(req);
         return fail(self, i18n.tr("Could not stop the connection."));
     };

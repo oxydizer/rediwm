@@ -3,7 +3,7 @@ const std = @import("std");
 const tr = @import("i18n").tr;
 const App = @import("app.zig").App;
 const Dialog = @import("app_model.zig").Dialog;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const ops = @import("ops.zig");
 const selection_name = @import("selection_name.zig");
 

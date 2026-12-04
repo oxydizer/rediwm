@@ -138,7 +138,7 @@ fn releaseButton(self: *App, button: u32) void {
         if (self.endBookmarkPress()) return;
         const open_index = self.open_on_release;
         if (self.collapse_on_release) |idx| {
-            for (self.items.items, 0..) |*it, i| it.selected = i == idx;
+            for (self.items.items, 0..) |*item, i| item.selected = i == idx;
             self.invalidate();
         }
         if (self.deselect_on_release) |idx| {
@@ -309,12 +309,12 @@ fn secondaryClick(self: *App, x: f64, y: f64) void {
         const hit = self.itemAt(x, y);
         if (hit) |idx| {
             if (!self.items.items[idx].selected) {
-                for (self.items.items, 0..) |*it, i| it.selected = i == idx;
+                for (self.items.items, 0..) |*item, i| item.selected = i == idx;
             }
             self.focused_index = idx;
             self.selection_anchor = idx;
         } else {
-            for (self.items.items) |*it| it.selected = false;
+            for (self.items.items) |*item| item.selected = false;
             self.focused_index = null;
             self.selection_anchor = null;
         }
@@ -474,8 +474,8 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
         if (self.shift and self.selection_anchor != null and (self.chooser == null or self.chooser.?.multiple)) {
             const start = @min(self.selection_anchor.?, idx);
             const end = @max(self.selection_anchor.?, idx);
-            for (self.items.items, 0..) |*it, i| {
-                it.selected = (i >= start and i <= end);
+            for (self.items.items, 0..) |*item, i| {
+                item.selected = (i >= start and i <= end);
             }
         } else if (self.ctrl and (self.chooser == null or self.chooser.?.multiple)) {
             if (button == 0x110 and self.chooser == null and self.items.items[idx].selected) {
@@ -488,7 +488,7 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
             if (button == 0x110 and self.items.items[idx].selected) {
                 self.collapse_on_release = idx;
             } else {
-                for (self.items.items, 0..) |*it, i| it.selected = i == idx;
+                for (self.items.items, 0..) |*item, i| item.selected = i == idx;
             }
             self.selection_anchor = idx;
         }
@@ -499,12 +499,12 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
         // A background press starts a rubber-band selection; pressing
         // an item still starts an outgoing file drag.
         if (button == 0x110 and (self.chooser == null or self.chooser.?.multiple)) {
-            for (self.items.items) |*it| it.selected_before_band = it.selected;
+            for (self.items.items) |*item| item.selected_before_band = item.selected;
             self.selection_band = .{ .x = x, .y = y + @as(f64, @floatFromInt(self.scroll_y)), .toggle = self.ctrl, .extend = self.shift, .last_ms = now };
             self.last_click_index = null;
         }
         if (!self.ctrl and !self.shift) {
-            for (self.items.items) |*it| it.selected = false;
+            for (self.items.items) |*item| item.selected = false;
             self.selection_anchor = null;
             self.focused_index = null;
         }

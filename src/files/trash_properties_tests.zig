@@ -1,5 +1,5 @@
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const icon_theme = @import("../icon_theme.zig");
 const trash_properties = @import("trash_properties.zig");
 const State = trash_properties.State;

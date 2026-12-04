@@ -46,8 +46,8 @@ pub const Model = struct {
         }
         const shown = out[0..count];
         std.mem.sort(io_service.JobRecord, shown, {}, struct {
-            fn less(_: void, a: io_service.JobRecord, b: io_service.JobRecord) bool {
-                return a.started_at_ms < b.started_at_ms or (a.started_at_ms == b.started_at_ms and a.id < b.id);
+            fn less(_: void, first: io_service.JobRecord, second: io_service.JobRecord) bool {
+                return first.started_at_ms < second.started_at_ms or (first.started_at_ms == second.started_at_ms and first.id < second.id);
             }
         }.less);
         return shown;

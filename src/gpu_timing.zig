@@ -23,9 +23,9 @@ pub const Timer = opaque {
     pub fn collect(self: *Timer, recent: *late_render.PeakRing(32)) void {
         var samples: [8]Sample = undefined;
         var dropped: u64 = 0;
-        const n = rediwm_gpu_timer_collect(self, stats.global_stats.generation, &samples, &dropped);
+        const count = rediwm_gpu_timer_collect(self, stats.global_stats.generation, &samples, &dropped);
         stats.global_stats.gpu_samples_dropped +%= dropped;
-        for (samples[0..n]) |sample| {
+        for (samples[0..count]) |sample| {
             recent.push(sample.ns);
             if (sample.generation == stats.global_stats.generation)
                 stats.global_stats.gpu_elapsed.record(sample.ns);

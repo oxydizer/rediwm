@@ -132,7 +132,7 @@ pub const FlagParser = struct {
         return T;
     }
 
-    pub fn parse(p: FlagParser, comptime T: type, comptime spec: anytype, preset: anytype) Result(T, @TypeOf(preset)) {
+    pub fn parse(parser: FlagParser, comptime T: type, comptime spec: anytype, preset: anytype) Result(T, @TypeOf(preset)) {
         const info = @typeInfo(T).@"struct";
         comptime for (info.field_names, info.field_attrs) |name, attrs| {
             if (attrs.default_value_ptr == null and !@hasField(@TypeOf(preset), name) and !hasEntry(spec, name))
@@ -145,35 +145,35 @@ pub const FlagParser = struct {
             if (@hasField(@TypeOf(preset), name)) {
                 @field(out, name) = @field(preset, name);
                 given.set(i);
-            } else if (attrs.defaultValue(FieldType)) |d| @field(out, name) = d;
+            } else if (attrs.defaultValue(FieldType)) |fallback| @field(out, name) = fallback;
         }
 
-        args: while (p.idx.* < p.args.len) : (p.idx.* += 1) {
-            const a = std.mem.span(p.args[p.idx.*]);
-            if (std.mem.eql(u8, a, "--json")) {
-                p.opts.json = true;
+        args: while (parser.idx.* < parser.args.len) : (parser.idx.* += 1) {
+            const argument = std.mem.span(parser.args[parser.idx.*]);
+            if (std.mem.eql(u8, argument, "--json")) {
+                parser.opts.json = true;
                 continue;
             }
             inline for (spec) |entry| {
                 const name = comptime entryField(entry);
-                if (matchesAny(a, comptime entryNames(entry))) {
+                if (matchesAny(argument, comptime entryNames(entry))) {
                     if (comptime entryFlag(entry, "presence")) {
                         @field(out, name) = true;
                         given.set(comptime fieldIndex(T, name));
                         continue :args;
                     }
-                    if (p.idx.* + 1 < p.args.len) {
-                        p.idx.* += 1;
-                        const text = std.mem.span(p.args[p.idx.*]);
+                    if (parser.idx.* + 1 < parser.args.len) {
+                        parser.idx.* += 1;
+                        const text = std.mem.span(parser.args[parser.idx.*]);
                         if (comptime entryFlag(entry, "cli")) {
-                            if (p.value(entry, @FieldType(CliOptions, name), text)) |v| @field(p.opts, name) = v;
+                            if (parser.value(entry, @FieldType(CliOptions, name), text)) |parsed| @field(parser.opts, name) = parsed;
                         } else {
                             const i = comptime fieldIndex(T, name);
-                            if (p.value(entry, info.field_types[i], text)) |v| {
-                                @field(out, name) = v;
+                            if (parser.value(entry, info.field_types[i], text)) |parsed| {
+                                @field(out, name) = parsed;
                                 given.set(i);
                             } else {
-                                if (info.field_attrs[i].defaultValue(info.field_types[i])) |d| @field(out, name) = d;
+                                if (info.field_attrs[i].defaultValue(info.field_types[i])) |fallback| @field(out, name) = fallback;
                                 given.unset(i);
                             }
                         }
@@ -185,8 +185,8 @@ pub const FlagParser = struct {
                 if (comptime entryFlag(entry, "bare")) {
                     const i = comptime fieldIndex(T, entryField(entry));
                     if (!given.isSet(i)) {
-                        if (p.value(entry, info.field_types[i], a)) |v| {
-                            @field(out, info.field_names[i]) = v;
+                        if (parser.value(entry, info.field_types[i], argument)) |parsed| {
+                            @field(out, info.field_names[i]) = parsed;
                             given.set(i);
                         }
                     }
@@ -203,8 +203,8 @@ pub const FlagParser = struct {
     }
 
     /// Parses the payload of `tag` and wraps it in its `Command`.
-    pub fn command(p: FlagParser, comptime tag: std.meta.Tag(Command), comptime spec: anytype, preset: anytype) CommandResult(tag, @TypeOf(preset)) {
-        const payload = p.parse(@FieldType(Command, @tagName(tag)), spec, preset);
+    pub fn command(parser: FlagParser, comptime tag: std.meta.Tag(Command), comptime spec: anytype, preset: anytype) CommandResult(tag, @TypeOf(preset)) {
+        const payload = parser.parse(@FieldType(Command, @tagName(tag)), spec, preset);
         if (CommandResult(tag, @TypeOf(preset)) == Command) return @unionInit(Command, @tagName(tag), payload);
         return @unionInit(Command, @tagName(tag), payload orelse return null);
     }
@@ -214,38 +214,38 @@ pub const FlagParser = struct {
     }
 
     /// Consumes the rest of a subcommand that takes no options.
-    pub fn rest(p: FlagParser) void {
-        _ = p.parse(struct {}, .{}, .{});
+    pub fn rest(parser: FlagParser) void {
+        _ = parser.parse(struct {}, .{}, .{});
     }
 
-    pub fn value(p: FlagParser, comptime entry: anytype, comptime V: type, text: []const u8) ?V {
+    pub fn value(parser: FlagParser, comptime entry: anytype, comptime V: type, text: []const u8) ?V {
         if (@typeInfo(@TypeOf(entry)) != .enum_literal and @hasField(@TypeOf(entry), "parse")) return entry.parse(text);
         const Base = switch (@typeInfo(V)) {
-            .optional => |o| o.child,
+            .optional => |optional| optional.child,
             else => V,
         };
-        const v: Base = switch (Base) {
+        const parsed_value: Base = switch (Base) {
             []const u8 => text,
             bool => std.mem.eql(u8, text, "true") or std.mem.eql(u8, text, "1"),
-            []const []const u8 => p.list(text) orelse return null,
+            []const []const u8 => parser.list(text) orelse return null,
             else => switch (@typeInfo(Base)) {
                 .int => std.fmt.parseInt(Base, text, 10) catch return null,
                 .float => std.fmt.parseFloat(Base, text) catch return null,
                 else => @compileError("unsupported flag type " ++ @typeName(Base)),
             },
         };
-        return v;
+        return parsed_value;
     }
 
     /// A comma-separated list with blank items dropped.
-    pub fn list(p: FlagParser, text: []const u8) ?[]const []const u8 {
+    pub fn list(parser: FlagParser, text: []const u8) ?[]const []const u8 {
         var items = std.ArrayList([]const u8).empty;
-        var it = std.mem.splitScalar(u8, text, ',');
-        while (it.next()) |part| {
+        var parts = std.mem.splitScalar(u8, text, ',');
+        while (parts.next()) |part| {
             const trimmed = std.mem.trim(u8, part, " \t");
-            if (trimmed.len > 0) items.append(p.allocator, trimmed) catch return null;
+            if (trimmed.len > 0) items.append(parser.allocator, trimmed) catch return null;
         }
-        return items.toOwnedSlice(p.allocator) catch null;
+        return items.toOwnedSlice(parser.allocator) catch null;
     }
 
     pub fn entryField(comptime entry: anytype) []const u8 {
@@ -266,7 +266,7 @@ pub const FlagParser = struct {
             return &.{&final};
         }
         var names: [entry.names.len][]const u8 = undefined;
-        inline for (&names, entry.names) |*n, src| n.* = src;
+        inline for (&names, entry.names) |*name, src| name.* = src;
         const final = names;
         return &final;
     }
@@ -283,8 +283,8 @@ pub const FlagParser = struct {
     }
 
     pub fn matchesAny(arg: []const u8, comptime names: []const []const u8) bool {
-        inline for (names) |n| {
-            if (std.mem.eql(u8, arg, n)) return true;
+        inline for (names) |name| {
+            if (std.mem.eql(u8, arg, name)) return true;
         }
         return false;
     }

@@ -42,8 +42,8 @@ pub fn deinit(self: *Self) void {
 /// tab, stop it when it leaves.
 pub fn motion(self: *Self) void {
     const found = self.tabUnderDrag();
-    const window_id = if (found) |f| f.toplevel.id else null;
-    const tab_id = if (found) |f| f.tab_id else 0;
+    const window_id = if (found) |hit| hit.toplevel.id else null;
+    const tab_id = if (found) |hit| hit.tab_id else 0;
     if (window_id == self.window_id and tab_id == self.tab_id) return;
 
     self.window_id = window_id;

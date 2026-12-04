@@ -31,17 +31,17 @@ pub fn prepare(self: *Self, world: *World) !void {
             _ = self.cards.orderedRemove(i);
         } else i += 1;
     }
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (!Self.eligible(top) or find(self, top.id) != null or !onStrip(self, top)) continue;
         try self.cards.append(gpa, .{ .id = top.id });
     }
     // Stable spatial order, including identical overlapping frames. Focusing
     // a window changes stacking order but must not shuffle the next overview.
     std.mem.sort(Card, self.cards.items, world, struct {
-        fn less(w: *World, a: Card, b: Card) bool {
-            const left = Self.find(w, a.id).?;
-            const right = Self.find(w, b.id).?;
+        fn less(w: *World, first: Card, second: Card) bool {
+            const left = Self.find(w, first.id).?;
+            const right = Self.find(w, second.id).?;
             if (left.y != right.y) return left.y < right.y;
             if (left.x != right.x) return left.x < right.x;
             return left.id < right.id;
@@ -50,11 +50,11 @@ pub fn prepare(self: *Self, world: *World) !void {
     if (self.strip != 0) {
         // Each window where it sits on the strip, the strip scaled to fit.
         const strip = &world.workspaces.tiler.strips[self.strip - 1];
-        const s = strip.overviewScale();
+        const scale = strip.overviewScale();
         for (self.cards.items) |*card| {
             const top = Self.find(world, card.id).?;
             const at = strip.overviewPoint(@floatFromInt(top.x), @floatFromInt(top.y));
-            card.target = .{ .x = at[0], .y = at[1], .width = @as(f64, @floatFromInt(top.chrome_width)) * s, .height = @as(f64, @floatFromInt(top.chrome_height)) * s };
+            card.target = .{ .x = at[0], .y = at[1], .width = @as(f64, @floatFromInt(top.chrome_width)) * scale, .height = @as(f64, @floatFromInt(top.chrome_height)) * scale };
         }
         return;
     }
@@ -79,15 +79,15 @@ pub fn apply(self: *Self, top: *Top, x: i32, y: i32, scale: f64, now: i64) bool 
     const world = &top.server.world;
     const amount = self.amount(now);
     const normal = world.toLayout(@floatFromInt(x), @floatFromInt(y));
-    const z = world.camera.zoom();
+    const zoom = world.camera.zoom();
     const goal = @import("overview_hover.zig").rect(card, now);
-    const displayed_scale = scale * z + (goal.width / @as(f64, @floatFromInt(top.chrome_width)) - scale * z) * amount;
+    const displayed_scale = scale * zoom + (goal.width / @as(f64, @floatFromInt(top.chrome_width)) - scale * zoom) * amount;
     const left = normal.x + (goal.x - normal.x) * amount;
     const upper = normal.y + (goal.y - normal.y) * amount;
-    const p = world.toWorld(left, upper);
-    const wx: i32 = @intFromFloat(@round(p.x));
-    const wy: i32 = @intFromFloat(@round(p.y));
-    _ = @import("../projection.zig").setTreeZoom(&top.frame_tree.node, displayed_scale / z);
+    const corner = world.toWorld(left, upper);
+    const wx: i32 = @intFromFloat(@round(corner.x));
+    const wy: i32 = @intFromFloat(@round(corner.y));
+    _ = @import("../projection.zig").setTreeZoom(&top.frame_tree.node, displayed_scale / zoom);
     top.frame_tree.node.setPosition(wx, wy);
     top.frame_tree.node.setEnabled(true);
     const snapped = world.toLayout(@floatFromInt(wx), @floatFromInt(wy));
@@ -100,11 +100,11 @@ pub fn paint(self: *Self, now: i64) void {
     const selected = if (self.selected) |id| find(self, id) else null;
     for (self.edges) |edge| edge.node.setEnabled(selected != null and !self.returning);
     const card = selected orelse return;
-    const p = card.presented;
-    const x: i32 = @intFromFloat(@round(p.x) - 3);
-    const y: i32 = @intFromFloat(@round(p.y) - 3);
-    const w: i32 = @max(6, @as(i32, @intFromFloat(@round(p.x + p.width) - @round(p.x))) + 6);
-    const h: i32 = @max(6, @as(i32, @intFromFloat(@round(p.y + p.height) - @round(p.y))) + 6);
+    const presented = card.presented;
+    const x: i32 = @intFromFloat(@round(presented.x) - 3);
+    const y: i32 = @intFromFloat(@round(presented.y) - 3);
+    const w: i32 = @max(6, @as(i32, @intFromFloat(@round(presented.x + presented.width) - @round(presented.x))) + 6);
+    const h: i32 = @max(6, @as(i32, @intFromFloat(@round(presented.y + presented.height) - @round(presented.y))) + 6);
     const rects = [_][4]i32{ .{ x, y, w, 3 }, .{ x, y + h - 3, w, 3 }, .{ x, y, 3, h }, .{ x + w - 3, y, 3, h } };
     for (self.edges, rects) |edge, rect| {
         edge.node.setPosition(rect[0], rect[1]);

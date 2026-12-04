@@ -10,7 +10,7 @@
 //! business; nothing here knows about tabs or Wayland.
 const std = @import("std");
 const platform = @import("platform");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const op = @import("operation.zig");
 const Document = @import("document.zig").Document;
 const a = std.heap.c_allocator;
@@ -56,18 +56,18 @@ pub const Restored = struct {
     top: usize,
     bom: bool,
     text: std.ArrayList(u8),
-    pub fn deinit(r: *Restored) void {
-        if (r.path) |path| a.free(path);
-        r.text.deinit(a);
+    pub fn deinit(restored: *Restored) void {
+        if (restored.path) |path| a.free(path);
+        restored.text.deinit(a);
     }
 };
 pub const Loaded = struct {
     selected: usize = 0,
     next: u64 = 1,
     tabs: std.ArrayList(Restored) = .empty,
-    pub fn deinit(l: *Loaded) void {
-        for (l.tabs.items) |*t| t.deinit();
-        l.tabs.deinit(a);
+    pub fn deinit(loaded: *Loaded) void {
+        for (loaded.tabs.items) |*tab| tab.deinit();
+        loaded.tabs.deinit(a);
     }
 };
 
@@ -88,9 +88,9 @@ pub const Snapshot = struct {
     selected: usize,
     next: u64,
     items: []Item,
-    pub fn deinit(s: Snapshot) void {
-        for (s.items) |item| item.deinit();
-        a.free(s.items);
+    pub fn deinit(snapshot: Snapshot) void {
+        for (snapshot.items) |item| item.deinit();
+        a.free(snapshot.items);
     }
 };
 
@@ -114,8 +114,8 @@ pub const Store = struct {
         const dir = c.open(path, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
         if (dir < 0) return error.OpenFailed;
         errdefer _ = c.close(dir);
-        var st: c.struct_stat = undefined;
-        if (c.fstat(dir, &st) != 0 or st.st_uid != c.getuid()) return error.NotOwned;
+        var stat: c.struct_stat = undefined;
+        if (c.fstat(dir, &stat) != 0 or stat.st_uid != c.getuid()) return error.NotOwned;
         _ = c.fchmod(dir, 0o700);
         const lock = c.openat(dir, "lock", c.O_RDWR | c.O_CREAT | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
         if (lock < 0) return error.LockFailed;
@@ -123,17 +123,17 @@ pub const Store = struct {
         if (c.flock(lock, c.LOCK_EX | c.LOCK_NB) != 0) return error.Busy;
         return .{ .path = path, .dir = dir, .lock = lock };
     }
-    pub fn deinit(s: *Store) void {
-        _ = c.close(s.lock);
-        _ = c.close(s.dir);
-        a.free(s.path);
+    pub fn deinit(store: *Store) void {
+        _ = c.close(store.lock);
+        _ = c.close(store.dir);
+        a.free(store.path);
     }
 
     /// The drafts of the last session. Anything unreadable, over the limits or
     /// not valid text is left out rather than failing the rest.
-    pub fn load(s: *const Store) Loaded {
+    pub fn load(store: *const Store) Loaded {
         var out: Loaded = .{};
-        const bytes = readAt(s.dir, manifest_name, manifest_limit) catch return out;
+        const bytes = readAt(store.dir, manifest_name, manifest_limit) catch return out;
         defer a.free(bytes);
         const parsed = std.json.parseFromSlice(Manifest, a, bytes, .{ .ignore_unknown_fields = true }) catch return out;
         defer parsed.deinit();
@@ -144,12 +144,12 @@ pub const Store = struct {
             out.next = @max(out.next, entry.name +| 1);
             var file: [32]u8 = undefined;
             const name = std.fmt.bufPrintSentinel(&file, "{d}.txt", .{entry.name}, 0) catch continue;
-            const text = readAt(s.dir, name, text_limit) catch continue;
+            const text = readAt(store.dir, name, text_limit) catch continue;
             Document.validate(text) catch {
                 a.free(text);
                 continue;
             };
-            const usable = if (entry.path) |p| std.fs.path.isAbsolute(p) and std.mem.indexOfScalar(u8, p, 0) == null else false;
+            const usable = if (entry.path) |path| std.fs.path.isAbsolute(path) and std.mem.indexOfScalar(u8, path, 0) == null else false;
             const path = if (usable) a.dupeSentinel(u8, entry.path.?, 0) catch null else null;
             out.tabs.append(a, .{
                 .name = entry.name,
@@ -161,7 +161,7 @@ pub const Store = struct {
                 .bom = entry.bom,
                 .text = .fromOwnedSlice(text),
             }) catch {
-                if (path) |p| a.free(p);
+                if (path) |value| a.free(value);
                 a.free(text);
                 continue;
             };
@@ -172,22 +172,22 @@ pub const Store = struct {
 
     /// Writes the changed texts, then the session that refers to them, then
     /// removes the files nothing refers to any more.
-    pub fn write(s: *const Store, snapshot: Snapshot) !void {
+    pub fn write(store: *const Store, snapshot: Snapshot) !void {
         for (snapshot.items) |item| if (item.text) |text| {
             var file: [32]u8 = undefined;
-            try replace(s.dir, try std.fmt.bufPrintSentinel(&file, "{d}.txt", .{item.entry.name}, 0), text);
+            try replace(store.dir, try std.fmt.bufPrintSentinel(&file, "{d}.txt", .{item.entry.name}, 0), text);
         };
         const entries = try a.alloc(Entry, snapshot.items.len);
         defer a.free(entries);
         for (snapshot.items, entries) |item, *entry| entry.* = item.entry;
         const json = try std.json.Stringify.valueAlloc(a, Manifest{ .selected = snapshot.selected, .next = snapshot.next, .tabs = entries }, .{});
         defer a.free(json);
-        try replace(s.dir, manifest_name, json);
-        _ = c.fsync(s.dir);
-        s.sweep(snapshot.items);
+        try replace(store.dir, manifest_name, json);
+        _ = c.fsync(store.dir);
+        store.sweep(snapshot.items);
     }
-    fn sweep(s: *const Store, keep: []const Item) void {
-        const fd = c.dup(s.dir);
+    fn sweep(store: *const Store, keep: []const Item) void {
+        const fd = c.dup(store.dir);
         if (fd < 0) return;
         const stream = c.fdopendir(fd) orelse {
             _ = c.close(fd);
@@ -203,7 +203,7 @@ pub const Store = struct {
                 for (keep) |item| if (item.entry.name == number) break :blk false;
                 break :blk true;
             };
-            if (stale) _ = c.unlinkat(s.dir, @ptrCast(&entry.*.d_name), 0);
+            if (stale) _ = c.unlinkat(store.dir, @ptrCast(&entry.*.d_name), 0);
         }
     }
 };
@@ -235,16 +235,16 @@ fn readAt(dir: c_int, name: [:0]const u8, limit: usize) ![]u8 {
     const fd = c.openat(dir, name, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
     if (fd < 0) return error.OpenFailed;
     defer _ = c.close(fd);
-    var st: c.struct_stat = undefined;
-    if (c.fstat(fd, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFREG or st.st_size < 0 or @as(u64, @intCast(st.st_size)) > limit) return error.Unreadable;
-    const buffer = try a.alloc(u8, @intCast(st.st_size));
+    var stat: c.struct_stat = undefined;
+    if (c.fstat(fd, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG or stat.st_size < 0 or @as(u64, @intCast(stat.st_size)) > limit) return error.Unreadable;
+    const buffer = try a.alloc(u8, @intCast(stat.st_size));
     errdefer a.free(buffer);
     var got: usize = 0;
     while (got < buffer.len) {
-        const n = c.read(fd, buffer.ptr + got, buffer.len - got);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return error.Unreadable;
-        got += @intCast(n);
+        const chunk = c.read(fd, buffer.ptr + got, buffer.len - got);
+        if (chunk < 0 and std.posix.errno(chunk) == .INTR) continue;
+        if (chunk <= 0) return error.Unreadable;
+        got += @intCast(chunk);
     }
     return buffer;
 }

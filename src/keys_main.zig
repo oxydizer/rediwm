@@ -29,11 +29,11 @@ fn run(init: std.process.Init) !void {
         var used: usize = 0;
         while (true) {
             if (used == buffer.len) return error.RequestTooLarge;
-            const n = c.read(0, buffer.ptr + used, buffer.len - used);
-            if (n < 0 and std.posix.errno(n) == .INTR) continue;
-            if (n < 0) return error.ReadFailed;
-            if (n == 0) break;
-            used += @intCast(n);
+            const got = c.read(0, buffer.ptr + used, buffer.len - used);
+            if (got < 0 and std.posix.errno(got) == .INTR) continue;
+            if (got < 0) return error.ReadFailed;
+            if (got == 0) break;
+            used += @intCast(got);
         }
         const request = try std.json.parseFromSlice(keys.protocol.Request, secure, buffer[0..used], .{ .allocate = .alloc_always, .max_value_len = 4096 });
         defer request.deinit();

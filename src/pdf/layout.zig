@@ -40,8 +40,8 @@ pub const Rect = struct {
     w: f64,
     h: f64,
 
-    pub fn contains(self: Rect, pt: Point) bool {
-        return pt.x >= self.x and pt.x <= self.x + self.w and pt.y >= self.y and pt.y <= self.y + self.h;
+    pub fn contains(self: Rect, point: Point) bool {
+        return point.x >= self.x and point.x <= self.x + self.w and point.y >= self.y and point.y <= self.y + self.h;
     }
 };
 
@@ -98,11 +98,11 @@ pub fn computeDocumentLayout(
     var cur_y: f64 = gap;
     var max_w: f64 = 0;
 
-    for (page_sizes, 0..) |sz, i| {
-        const lsz = logicalPageSize(sz, rotation, zoom);
+    for (page_sizes, 0..) |page_size, i| {
+        const lsz = logicalPageSize(page_size, rotation, zoom);
         pages[i] = .{
             .page_index = i,
-            .pts_size = sz,
+            .pts_size = page_size,
             .logical_width = lsz.width,
             .logical_height = lsz.height,
             .y_offset = cur_y,
@@ -179,8 +179,8 @@ pub fn computeSidebarLayout(
     errdefer allocator.free(cards);
 
     var cur_y: f64 = 12.0;
-    for (page_sizes, 0..) |sz, i| {
-        const rsz = rotatedPageSize(sz, rotation);
+    for (page_sizes, 0..) |page_size, i| {
+        const rsz = rotatedPageSize(page_size, rotation);
         const card_h = @min(180.0, @max(60.0, card_w * (rsz.height / rsz.width)));
         cards[i] = .{
             .page_index = i,
@@ -244,61 +244,61 @@ pub fn anchorFromScroll(pages: []const PageLayout, scroll_y: f64, viewport_h: f6
         }
     }
     const idx = @min(low, pages.len - 1);
-    const p = pages[idx];
-    if (reading_y < p.y_offset) {
+    const page = pages[idx];
+    if (reading_y < page.y_offset) {
         return .{ .page_index = idx, .rel_y = 0.0 };
     }
-    const rel = if (p.logical_height > 0) (reading_y - p.y_offset) / p.logical_height else 0.0;
+    const rel = if (page.logical_height > 0) (reading_y - page.y_offset) / page.logical_height else 0.0;
     return .{ .page_index = idx, .rel_y = @max(0.0, @min(1.0, rel)) };
 }
 
 pub fn scrollToAnchor(pages: []const PageLayout, anchor: Anchor, viewport_h: f64) f64 {
     if (pages.len == 0) return 0;
     const idx = @min(anchor.page_index, pages.len - 1);
-    const p = pages[idx];
-    const target_doc_y = p.y_offset + p.logical_height * @max(0.0, @min(1.0, anchor.rel_y));
+    const page = pages[idx];
+    const target_doc_y = page.y_offset + page.logical_height * @max(0.0, @min(1.0, anchor.rel_y));
     const reading_offset = @min(60.0, viewport_h * 0.2);
     return @max(0.0, target_doc_y - reading_offset);
 }
 
-pub fn pagePointToView(pt: Point, page_pts: PageSize, rotation: Rotation, scale: f64) Point {
-    const s = PTS_TO_LOGICAL * scale;
+pub fn pagePointToView(point: Point, page_pts: PageSize, rotation: Rotation, scale: f64) Point {
+    const factor = PTS_TO_LOGICAL * scale;
     return switch (rotation) {
-        .deg0 => .{ .x = pt.x * s, .y = pt.y * s },
-        .deg90 => .{ .x = (page_pts.height - pt.y) * s, .y = pt.x * s },
-        .deg180 => .{ .x = (page_pts.width - pt.x) * s, .y = (page_pts.height - pt.y) * s },
-        .deg270 => .{ .x = pt.y * s, .y = (page_pts.width - pt.x) * s },
+        .deg0 => .{ .x = point.x * factor, .y = point.y * factor },
+        .deg90 => .{ .x = (page_pts.height - point.y) * factor, .y = point.x * factor },
+        .deg180 => .{ .x = (page_pts.width - point.x) * factor, .y = (page_pts.height - point.y) * factor },
+        .deg270 => .{ .x = point.y * factor, .y = (page_pts.width - point.x) * factor },
     };
 }
 
-pub fn viewPointToPage(pt: Point, page_pts: PageSize, rotation: Rotation, scale: f64) Point {
-    const s = PTS_TO_LOGICAL * scale;
-    if (s <= 0) return .{ .x = 0, .y = 0 };
+pub fn viewPointToPage(point: Point, page_pts: PageSize, rotation: Rotation, scale: f64) Point {
+    const factor = PTS_TO_LOGICAL * scale;
+    if (factor <= 0) return .{ .x = 0, .y = 0 };
     return switch (rotation) {
-        .deg0 => .{ .x = pt.x / s, .y = pt.y / s },
-        .deg90 => .{ .x = pt.y / s, .y = page_pts.height - (pt.x / s) },
-        .deg180 => .{ .x = page_pts.width - (pt.x / s), .y = page_pts.height - (pt.y / s) },
-        .deg270 => .{ .x = page_pts.width - (pt.y / s), .y = pt.x / s },
+        .deg0 => .{ .x = point.x / factor, .y = point.y / factor },
+        .deg90 => .{ .x = point.y / factor, .y = page_pts.height - (point.x / factor) },
+        .deg180 => .{ .x = page_pts.width - (point.x / factor), .y = page_pts.height - (point.y / factor) },
+        .deg270 => .{ .x = page_pts.width - (point.y / factor), .y = point.x / factor },
     };
 }
 
-pub fn pageRectToView(r: Rect, page_pts: PageSize, rotation: Rotation, scale: f64) Rect {
-    const p1 = pagePointToView(.{ .x = r.x, .y = r.y }, page_pts, rotation, scale);
-    const p2 = pagePointToView(.{ .x = r.x + r.w, .y = r.y + r.h }, page_pts, rotation, scale);
-    const min_x = @min(p1.x, p2.x);
-    const max_x = @max(p1.x, p2.x);
-    const min_y = @min(p1.y, p2.y);
-    const max_y = @max(p1.y, p2.y);
+pub fn pageRectToView(rect: Rect, page_pts: PageSize, rotation: Rotation, scale: f64) Rect {
+    const first_corner = pagePointToView(.{ .x = rect.x, .y = rect.y }, page_pts, rotation, scale);
+    const second_corner = pagePointToView(.{ .x = rect.x + rect.w, .y = rect.y + rect.h }, page_pts, rotation, scale);
+    const min_x = @min(first_corner.x, second_corner.x);
+    const max_x = @max(first_corner.x, second_corner.x);
+    const min_y = @min(first_corner.y, second_corner.y);
+    const max_y = @max(first_corner.y, second_corner.y);
     return .{ .x = min_x, .y = min_y, .w = max_x - min_x, .h = max_y - min_y };
 }
 
-pub fn viewRectToPage(r: Rect, page_pts: PageSize, rotation: Rotation, scale: f64) Rect {
-    const p1 = viewPointToPage(.{ .x = r.x, .y = r.y }, page_pts, rotation, scale);
-    const p2 = viewPointToPage(.{ .x = r.x + r.w, .y = r.y + r.h }, page_pts, rotation, scale);
-    const min_x = @min(p1.x, p2.x);
-    const max_x = @max(p1.x, p2.x);
-    const min_y = @min(p1.y, p2.y);
-    const max_y = @max(p1.y, p2.y);
+pub fn viewRectToPage(rect: Rect, page_pts: PageSize, rotation: Rotation, scale: f64) Rect {
+    const first_corner = viewPointToPage(.{ .x = rect.x, .y = rect.y }, page_pts, rotation, scale);
+    const second_corner = viewPointToPage(.{ .x = rect.x + rect.w, .y = rect.y + rect.h }, page_pts, rotation, scale);
+    const min_x = @min(first_corner.x, second_corner.x);
+    const max_x = @max(first_corner.x, second_corner.x);
+    const min_y = @min(first_corner.y, second_corner.y);
+    const max_y = @max(first_corner.y, second_corner.y);
     return .{ .x = min_x, .y = min_y, .w = max_x - min_x, .h = max_y - min_y };
 }
 

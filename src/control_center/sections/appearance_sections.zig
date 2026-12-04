@@ -81,7 +81,7 @@ const PxHandler = appearance.PxHandler;
 const UnitHandler = appearance.UnitHandler;
 
 /// The Taskbar section: position, geometry, clock style and the item sections.
-pub fn buildTaskbarSection(out: *Section, t: theme.Theme, pal: theme.Theme) Widget {
+pub fn buildTaskbarSection(out: *Section, tokens: theme.Theme, pal: theme.Theme) Widget {
     out.taskbar_position_children = .{
         labelWidget(i18n.tr("Taskbar position")),
         .{ .name = "taskbar_position", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Top"), i18n.msg("Bottom") }), .selected = @intFromEnum(out.cc.server.config.compositor.taskbar_position), .owner = out, .on_change = &onTaskbarPositionChanged } }, .width = .{ .fixed = segmented_width } },
@@ -98,22 +98,22 @@ pub fn buildTaskbarSection(out: *Section, t: theme.Theme, pal: theme.Theme) Widg
     };
     const alignment_row: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .@"align" = .center, .children = &out.taskbar_alignment_children };
     const taskbar_min: f32 = @floatFromInt(Taskbar.min_bar_height);
-    const taskbar_row = pxGroup(out, px_taskbar_size, i18n.tr("Taskbar size"), std.math.clamp(t.taskbar_size, taskbar_min, 84.0), taskbar_min, 84, 2, &PxHandler(px_taskbar_size, "taskbar_size", true).changed);
+    const taskbar_row = pxGroup(out, px_taskbar_size, i18n.tr("Taskbar size"), std.math.clamp(tokens.taskbar_size, taskbar_min, 84.0), taskbar_min, 84, 2, &PxHandler(px_taskbar_size, "taskbar_size", true).changed);
     // A floating bar: its gap from the edge, its length and its corners. At
     // 0 px, 100 % and 0 px it is the original flush, full-width, square bar.
-    const edge_gap_row = pxGroup(out, px_taskbar_edge_gap, i18n.tr("Taskbar gap from edge"), std.math.clamp(t.taskbar_edge_gap, 0.0, 48.0), 0, 48, 2, &PxHandler(px_taskbar_edge_gap, "taskbar_edge_gap", true).changed);
+    const edge_gap_row = pxGroup(out, px_taskbar_edge_gap, i18n.tr("Taskbar gap from edge"), std.math.clamp(tokens.taskbar_edge_gap, 0.0, 48.0), 0, 48, 2, &PxHandler(px_taskbar_edge_gap, "taskbar_edge_gap", true).changed);
     out.px[px_taskbar_edge_gap].group_children[1].name = "taskbar_edge_gap";
-    const length_row = unitGroup(out, px_taskbar_length, i18n.tr("Taskbar length"), std.math.clamp(t.taskbar_length, 30.0, 100.0), 30, 100, 2, &UnitHandler(px_taskbar_length, "taskbar_length", true, "%").changed, "%");
+    const length_row = unitGroup(out, px_taskbar_length, i18n.tr("Taskbar length"), std.math.clamp(tokens.taskbar_length, 30.0, 100.0), 30, 100, 2, &UnitHandler(px_taskbar_length, "taskbar_length", true, "%").changed, "%");
     out.px[px_taskbar_length].group_children[1].name = "taskbar_length";
-    const radius_row = pxGroup(out, px_taskbar_radius, i18n.tr("Taskbar corner radius"), std.math.clamp(t.taskbar_radius, 0.0, 42.0), 0, 42, 1, &PxHandler(px_taskbar_radius, "taskbar_radius", true).changed);
+    const radius_row = pxGroup(out, px_taskbar_radius, i18n.tr("Taskbar corner radius"), std.math.clamp(tokens.taskbar_radius, 0.0, 42.0), 0, 42, 1, &PxHandler(px_taskbar_radius, "taskbar_radius", true).changed);
     out.px[px_taskbar_radius].group_children[1].name = "taskbar_radius";
     // Also sets each pill's top/bottom margin within the bar (capped) —
     // see Taskbar.chipVerticalMargin — so this one slider spaces chips on
     // every side at once instead of only widening the horizontal gap.
-    const chip_width_row = pxGroup(out, px_chip_width, i18n.tr("Window item width"), t.chip_width, 64, 400, 4, &PxHandler(px_chip_width, "chip_width", true).changed);
-    const chip_gap_row = pxGroup(out, px_chip_gap, i18n.tr("Window item gap"), std.math.clamp(t.chip_gap, 0.0, 24.0), 0, 24, 2, &PxHandler(px_chip_gap, "chip_gap", true).changed);
-    const start_gap_row = pxGroup(out, px_start_button_gap, i18n.tr("Start button gap"), std.math.clamp(t.start_button_gap, 0.0, 40.0), 0, 40, 2, &PxHandler(px_start_button_gap, "start_button_gap", true).changed);
-    const start_icon_row = pxGroup(out, px_start_icon_size, i18n.tr("Start button icon size"), std.math.clamp(t.start_button_icon_size, 16.0, 42.0), 16, 42, 2, &PxHandler(px_start_icon_size, "start_button_icon_size", true).changed);
+    const chip_width_row = pxGroup(out, px_chip_width, i18n.tr("Window item width"), tokens.chip_width, 64, 400, 4, &PxHandler(px_chip_width, "chip_width", true).changed);
+    const chip_gap_row = pxGroup(out, px_chip_gap, i18n.tr("Window item gap"), std.math.clamp(tokens.chip_gap, 0.0, 24.0), 0, 24, 2, &PxHandler(px_chip_gap, "chip_gap", true).changed);
+    const start_gap_row = pxGroup(out, px_start_button_gap, i18n.tr("Start button gap"), std.math.clamp(tokens.start_button_gap, 0.0, 40.0), 0, 40, 2, &PxHandler(px_start_button_gap, "start_button_gap", true).changed);
+    const start_icon_row = pxGroup(out, px_start_icon_size, i18n.tr("Start button icon size"), std.math.clamp(tokens.start_button_icon_size, 16.0, 42.0), 16, 42, 2, &PxHandler(px_start_icon_size, "start_button_icon_size", true).changed);
     out.clock_bold_children = .{
         labelWidget(i18n.tr("Bold clock text")),
         .{ .name = "clock_bold", .kind = .{ .toggle = .{ .on = theme.taskbar(.clock_bold), .owner = out, .on_change = &ClockStyle("clock_bold").changed } } },
@@ -166,27 +166,27 @@ pub fn buildTaskbarSection(out: *Section, t: theme.Theme, pal: theme.Theme) Widg
 }
 
 /// The Start menu section: the button logo, menu size and paddings.
-pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pal: theme.Theme) Widget {
+pub fn buildStartMenuSection(out: *Section, arena: std.mem.Allocator, tokens: theme.Theme, pal: theme.Theme) Widget {
     var output_box: wlr.Box = undefined;
     out.cc.server.output_layout.getBox(out.cc.wlr_output, &output_box);
-    const menu_now = menu_size.wanted(t, @floatFromInt(output_box.width), @floatFromInt(output_box.height));
-    const menu_pinned = t.start_menu_width > 0 or t.start_menu_max_height > 0;
+    const menu_now = menu_size.wanted(tokens, @floatFromInt(output_box.width), @floatFromInt(output_box.height));
+    const menu_pinned = tokens.start_menu_width > 0 or tokens.start_menu_max_height > 0;
     const menu_width_row = pxGroup(out, px_menu_width, i18n.tr("Menu width"), std.math.clamp(menu_now.width, menu_width_min, menu_width_max), menu_width_min, menu_width_max, 10, &PxHandler(px_menu_width, "start_menu_width", false).changed);
     out.px[px_menu_width].group_children[1].name = "start_menu_width";
     const menu_height_row = pxGroup(out, px_menu_height, i18n.tr("Menu height"), std.math.clamp(menu_now.height, menu_height_min, menu_height_max), menu_height_min, menu_height_max, 10, &PxHandler(px_menu_height, "start_menu_max_height", false).changed);
     out.px[px_menu_height].group_children[1].name = "start_menu_height";
-    const menu_left_row = pxGroup(out, px_menu_left, i18n.tr("Menu left padding"), std.math.clamp(t.start_menu_left_pad, 0.0, 40.0), 0, 40, 2, &PxHandler(px_menu_left, "start_menu_left_pad", false).changed);
-    const menu_bottom_row = pxGroup(out, px_menu_bottom, i18n.tr("Menu bottom padding"), std.math.clamp(t.start_menu_bottom_pad, 0.0, 40.0), 0, 40, 2, &PxHandler(px_menu_bottom, "start_menu_bottom_pad", false).changed);
-    const icon_left_row = pxGroup(out, px_icon_left, i18n.tr("Icon left padding"), std.math.clamp(t.start_menu_icon_left_pad, 0.0, 32.0), 0, 32, 2, &PxHandler(px_icon_left, "start_menu_icon_left_pad", false).changed);
-    const icon_bottom_row = pxGroup(out, px_icon_bottom, i18n.tr("Icon bottom padding"), std.math.clamp(t.start_menu_icon_bottom_pad, 0.0, 24.0), 0, 24, 2, &PxHandler(px_icon_bottom, "start_menu_icon_bottom_pad", false).changed);
+    const menu_left_row = pxGroup(out, px_menu_left, i18n.tr("Menu left padding"), std.math.clamp(tokens.start_menu_left_pad, 0.0, 40.0), 0, 40, 2, &PxHandler(px_menu_left, "start_menu_left_pad", false).changed);
+    const menu_bottom_row = pxGroup(out, px_menu_bottom, i18n.tr("Menu bottom padding"), std.math.clamp(tokens.start_menu_bottom_pad, 0.0, 40.0), 0, 40, 2, &PxHandler(px_menu_bottom, "start_menu_bottom_pad", false).changed);
+    const icon_left_row = pxGroup(out, px_icon_left, i18n.tr("Icon left padding"), std.math.clamp(tokens.start_menu_icon_left_pad, 0.0, 32.0), 0, 32, 2, &PxHandler(px_icon_left, "start_menu_icon_left_pad", false).changed);
+    const icon_bottom_row = pxGroup(out, px_icon_bottom, i18n.tr("Icon bottom padding"), std.math.clamp(tokens.start_menu_icon_bottom_pad, 0.0, 24.0), 0, 24, 2, &PxHandler(px_icon_bottom, "start_menu_icon_bottom_pad", false).changed);
     out.start_logo_buttons = .{
         .{ .name = "start_logo_choose", .kind = .{ .button = .{ .label = i18n.tr("Choose file…"), .owner = out, .on_click = &onChooseStartLogo, .state = if (folder_picker.running()) .disabled else .idle } }, .width = .auto, .min_width = 124, .height = .{ .fixed = 30 } },
-        .{ .name = "start_logo_reset", .kind = .{ .button = .{ .label = i18n.tr("Reset to default"), .owner = out, .on_click = &onResetStartLogo, .state = if (t.start_button_icon.len == 0 or folder_picker.running()) .disabled else .idle } }, .width = .auto, .min_width = 140, .height = .{ .fixed = 30 } },
+        .{ .name = "start_logo_reset", .kind = .{ .button = .{ .label = i18n.tr("Reset to default"), .owner = out, .on_click = &onResetStartLogo, .state = if (tokens.start_button_icon.len == 0 or folder_picker.running()) .disabled else .idle } }, .width = .auto, .min_width = 140, .height = .{ .fixed = 30 } },
     };
     const logo = startLogoImage(out, arena, Taskbar.startIconSize());
     const logo_note: []const u8 = out.start_logo_error orelse blk: {
-        if (t.start_button_icon.len == 0) break :blk i18n.tr("Default R logo · PNG or SVG");
-        const name = std.fs.path.basename(t.start_button_icon);
+        if (tokens.start_button_icon.len == 0) break :blk i18n.tr("Default R logo · PNG or SVG");
+        const name = std.fs.path.basename(tokens.start_button_icon);
         if (logo.failed) break :blk i18n.allocPrint(arena, i18n.tr("{name} could not be loaded · showing the default R"), .{ .name = name }) catch name;
         break :blk name;
     };

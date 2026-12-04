@@ -143,10 +143,10 @@ pub const Window = struct {
 
     pub fn setTitle(self: *Window, title: []const u8) void {
         var title_buf: [256]u8 = undefined;
-        const n = @min(title.len, title_buf.len - 1);
-        @memcpy(title_buf[0..n], title[0..n]);
-        title_buf[n] = 0;
-        self.toplevel.setTitle(title_buf[0..n :0]);
+        const length = @min(title.len, title_buf.len - 1);
+        @memcpy(title_buf[0..length], title[0..length]);
+        title_buf[length] = 0;
+        self.toplevel.setTitle(title_buf[0..length :0]);
     }
 
     pub fn playing(self: *Window, active: bool) void {
@@ -171,7 +171,7 @@ pub const Window = struct {
         if (self.scales) |mgr| mgr.destroy();
         if (self.decoration) |decoration| decoration.destroy();
         self.input.deinit();
-        if (self.pacing.pending) |fb| fb.destroy();
+        if (self.pacing.pending) |callback| callback.destroy();
         if (self.pacing.timer) |timer| timer.destroy();
         if (self.commit_timing) |manager| manager.destroy();
         if (self.pacing.presentation) |mgr| mgr.destroy();
@@ -269,45 +269,45 @@ pub const Window = struct {
 
     fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Window) void {
         switch (event) {
-            .global => |g| {
-                const iface = std.mem.span(g.interface);
-                self.input.cursor.bind(registry, g.name, iface, g.version);
+            .global => |global| {
+                const iface = std.mem.span(global.interface);
+                self.input.cursor.bind(registry, global.name, iface, global.version);
                 if (std.mem.eql(u8, iface, "wp_content_type_manager_v1")) {
-                    self.content_manager = registry.bind(g.name, wp.ContentTypeManagerV1, 1) catch null;
+                    self.content_manager = registry.bind(global.name, wp.ContentTypeManagerV1, 1) catch null;
                 } else if (std.mem.eql(u8, iface, "zwp_idle_inhibit_manager_v1")) {
-                    self.idle_manager = registry.bind(g.name, zwp.IdleInhibitManagerV1, 1) catch null;
+                    self.idle_manager = registry.bind(global.name, zwp.IdleInhibitManagerV1, 1) catch null;
                 } else if (std.mem.eql(u8, iface, "wp_fractional_scale_manager_v1")) {
-                    self.scales = registry.bind(g.name, wp.FractionalScaleManagerV1, 1) catch null;
+                    self.scales = registry.bind(global.name, wp.FractionalScaleManagerV1, 1) catch null;
                 } else if (std.mem.eql(u8, iface, "wl_data_device_manager")) {
-                    self.drop.manager = registry.bind(g.name, wl.DataDeviceManager, @min(3, g.version)) catch null;
+                    self.drop.manager = registry.bind(global.name, wl.DataDeviceManager, @min(3, global.version)) catch null;
                 } else if (std.mem.eql(u8, iface, "wl_compositor")) {
-                    self.compositor = registry.bind(g.name, wl.Compositor, @min(g.version, 5)) catch null;
+                    self.compositor = registry.bind(global.name, wl.Compositor, @min(global.version, 5)) catch null;
                 } else if (std.mem.eql(u8, iface, "wl_shm")) {
-                    self.shm = registry.bind(g.name, wl.Shm, 1) catch return;
+                    self.shm = registry.bind(global.name, wl.Shm, 1) catch return;
                     self.shm.?.setListener(*Window, shmEvent, self);
-                } else if (std.mem.eql(u8, iface, "wl_seat") and g.version >= 5 and self.input.seat == null) {
-                    self.input.seat = registry.bind(g.name, wl.Seat, 5) catch return;
+                } else if (std.mem.eql(u8, iface, "wl_seat") and global.version >= 5 and self.input.seat == null) {
+                    self.input.seat = registry.bind(global.name, wl.Seat, 5) catch return;
                     self.input.seat.?.setListener(*Input, Input.seatEvent, &self.input);
                 } else if (std.mem.eql(u8, iface, "wp_presentation")) {
-                    self.pacing.presentation = registry.bind(g.name, wp.Presentation, @min(g.version, 2)) catch return;
+                    self.pacing.presentation = registry.bind(global.name, wp.Presentation, @min(global.version, 2)) catch return;
                     self.pacing.presentation.?.setListener(*Pacing, Pacing.clockId, &self.pacing);
                 } else if (std.mem.eql(u8, iface, "wp_commit_timing_manager_v1")) {
-                    self.commit_timing = registry.bind(g.name, wp.CommitTimingManagerV1, 1) catch null;
+                    self.commit_timing = registry.bind(global.name, wp.CommitTimingManagerV1, 1) catch null;
                 } else if (std.mem.eql(u8, iface, "wl_subcompositor")) {
-                    self.subcompositor = registry.bind(g.name, wl.Subcompositor, 1) catch null;
+                    self.subcompositor = registry.bind(global.name, wl.Subcompositor, 1) catch null;
                 } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
-                    self.wm_base = registry.bind(g.name, xdg.WmBase, @min(g.version, 2)) catch null;
-                    if (self.wm_base) |wm| wm.setListener(*Window, wmBaseEvent, self);
+                    self.wm_base = registry.bind(global.name, xdg.WmBase, @min(global.version, 2)) catch null;
+                    if (self.wm_base) |wm_base| wm_base.setListener(*Window, wmBaseEvent, self);
                 } else if (std.mem.eql(u8, iface, "zxdg_decoration_manager_v1")) {
-                    self.decoration_manager = registry.bind(g.name, zxdg.DecorationManagerV1, 1) catch null;
+                    self.decoration_manager = registry.bind(global.name, zxdg.DecorationManagerV1, 1) catch null;
                 } else if (std.mem.eql(u8, iface, "wp_viewporter")) {
-                    self.viewporter = registry.bind(g.name, wp.Viewporter, 1) catch null;
+                    self.viewporter = registry.bind(global.name, wp.Viewporter, 1) catch null;
                 } else if (std.mem.eql(u8, iface, "wp_single_pixel_buffer_manager_v1")) {
-                    self.single_pixel = registry.bind(g.name, wp.SinglePixelBufferManagerV1, 1) catch null;
-                } else if (std.mem.eql(u8, iface, "zwp_linux_dmabuf_v1") and g.version >= 4) {
-                    self.dmabuf = registry.bind(g.name, zwp.LinuxDmabufV1, @min(g.version, 5)) catch null;
+                    self.single_pixel = registry.bind(global.name, wp.SinglePixelBufferManagerV1, 1) catch null;
+                } else if (std.mem.eql(u8, iface, "zwp_linux_dmabuf_v1") and global.version >= 4) {
+                    self.dmabuf = registry.bind(global.name, zwp.LinuxDmabufV1, @min(global.version, 5)) catch null;
                 } else if (std.mem.eql(u8, iface, "wp_color_representation_manager_v1")) {
-                    self.representation = registry.bind(g.name, wp.ColorRepresentationManagerV1, 1) catch null;
+                    self.representation = registry.bind(global.name, wp.ColorRepresentationManagerV1, 1) catch null;
                     if (self.representation) |manager| manager.setListener(*Window, representationEvent, self);
                 }
             },
@@ -326,9 +326,9 @@ pub const Window = struct {
         }
     }
 
-    fn wmBaseEvent(wm: *xdg.WmBase, event: xdg.WmBase.Event, _: *Window) void {
+    fn wmBaseEvent(wm_base: *xdg.WmBase, event: xdg.WmBase.Event, _: *Window) void {
         switch (event) {
-            .ping => |ev| wm.pong(ev.serial),
+            .ping => |ev| wm_base.pong(ev.serial),
         }
     }
 

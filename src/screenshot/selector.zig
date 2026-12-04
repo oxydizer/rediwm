@@ -176,9 +176,9 @@ fn updateSelection(self: *Self) !void {
         const label = try std.fmt.bufPrint(&buf, "{d} × {d}", .{ w, h });
         const image = try PanelBuffer.create(116, 30, self.output.?.wlr_output.scale);
         defer image.base.drop();
-        var r = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.output.?.wlr_output.scale);
-        r.fillRect(0, 0, 116, 30, .{ .color = ui.theme.global.screenshot_label_bg, .radius = 5, .border_width = 1, .border_color = ui.theme.global.screenshot_label_border });
-        r.drawText(10, 4, 100, 22, .{ .content = label, .font_size = 13, .color = selectionWhite().toRgba() });
+        var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.output.?.wlr_output.scale);
+        renderer.fillRect(0, 0, 116, 30, .{ .color = ui.theme.global.screenshot_label_bg, .radius = 5, .border_width = 1, .border_color = ui.theme.global.screenshot_label_border });
+        renderer.drawText(10, 4, 100, 22, .{ .content = label, .font_size = 13, .color = selectionWhite().toRgba() });
         label_node.setBuffer(&image.base);
         self.label_width = w;
         self.label_height = h;
@@ -193,17 +193,17 @@ fn paintToolbar(self: *Self) !void {
     stats.global_stats.screenshot_selection.scene_nodes_created += 1;
     const image = try PanelBuffer.create(360, 88, self.output.?.wlr_output.scale);
     defer image.base.drop();
-    var r = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.output.?.wlr_output.scale);
-    const t = ui.theme.shellPalette();
-    r.palette = t;
-    r.fillRect(0, 0, 360, 58, .{ .color = t.window_bg, .radius = 9, .border_width = 1, .border_color = t.border_hover });
+    var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.output.?.wlr_output.scale);
+    const palette = ui.theme.shellPalette();
+    renderer.palette = palette;
+    renderer.fillRect(0, 0, 360, 58, .{ .color = palette.window_bg, .radius = 9, .border_width = 1, .border_color = palette.border_hover });
     const buttons = ui.widgets.button;
     // Region is the mode in effect; Full Screen captures at once. `button()`
     // hit tests the same boxes.
-    buttons.paint(&r, .{ .x = 9, .y = 8, .w = 132, .h = 42 }, .{ .variant = .primary, .leading_icon = .region, .label = i18n.tr("Region") }, .{});
-    buttons.paint(&r, .{ .x = 146, .y = 8, .w = 164, .h = 42 }, .{ .variant = .ghost, .leading_icon = .display, .label = i18n.tr("Full Screen") }, .{});
-    buttons.paint(&r, .{ .x = 316, .y = 8, .w = 36, .h = 42 }, .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
-    r.drawText(12, 64, 340, 22, .{ .content = i18n.tr("Drag to save and copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
+    buttons.paint(&renderer, .{ .x = 9, .y = 8, .w = 132, .h = 42 }, .{ .variant = .primary, .leading_icon = .region, .label = i18n.tr("Region") }, .{});
+    buttons.paint(&renderer, .{ .x = 146, .y = 8, .w = 164, .h = 42 }, .{ .variant = .ghost, .leading_icon = .display, .label = i18n.tr("Full Screen") }, .{});
+    buttons.paint(&renderer, .{ .x = 316, .y = 8, .w = 36, .h = 42 }, .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Cancel") }, .{});
+    renderer.drawText(12, 64, 340, 22, .{ .content = i18n.tr("Drag to save and copy · Esc to cancel"), .font_size = 13, .color = selectionWhite().toRgba() });
     const node = try tree.createSceneBuffer(&image.base);
     node.setDestSize(360, 88);
     node.node.setPosition(self.toolbarX(), 20);
@@ -234,9 +234,9 @@ pub fn button(self: *Self, button_code: u32, pressed: bool, x: f64, y: f64) void
     const lx = @as(i32, @intFromFloat(x)) - self.box.x;
     const ly = @as(i32, @intFromFloat(y)) - self.box.y;
     if (pressed) {
-        const tx = lx - self.toolbarX();
-        if (ly >= 20 and ly < 78 and tx >= 0 and tx < 360) {
-            if (tx >= 316) self.cancel() else if (tx >= 146) self.capture(null);
+        const toolbar_x = lx - self.toolbarX();
+        if (ly >= 20 and ly < 78 and toolbar_x >= 0 and toolbar_x < 360) {
+            if (toolbar_x >= 316) self.cancel() else if (toolbar_x >= 146) self.capture(null);
             return;
         }
         if (lx < 0 or ly < 0 or lx >= self.box.width or ly >= self.box.height) return;
@@ -273,11 +273,11 @@ fn saveInner(server: *Server, output: *Output, crop: ?wlr.Box) !void {
     const directory = try std.fmt.allocPrint(gpa, "{s}/Screenshots", .{home});
     defer gpa.free(directory);
     try std.Io.Dir.cwd().createDirPath(server.io, directory);
-    var ts: std.posix.timespec = undefined;
-    if (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.REALTIME, &ts)) != .SUCCESS) return error.ClockFailed;
-    const path = try std.fmt.allocPrint(gpa, "{s}/Screenshot-{d}-{d}-{d}.png", .{ directory, ts.sec, ts.nsec, mgr.next_job_id });
+    var timespec: std.posix.timespec = undefined;
+    if (std.posix.errno(std.posix.system.clock_gettime(std.posix.CLOCK.REALTIME, &timespec)) != .SUCCESS) return error.ClockFailed;
+    const path = try std.fmt.allocPrint(gpa, "{s}/Screenshot-{d}-{d}-{d}.png", .{ directory, timespec.sec, timespec.nsec, mgr.next_job_id });
     defer gpa.free(path);
-    const result = try mgr.queueRequest(.{ .output = std.mem.span(output.wlr_output.name), .path = path, .crop = if (crop) |b| .{ .x = b.x, .y = b.y, .width = b.width, .height = b.height } else null }, null, null);
+    const result = try mgr.queueRequest(.{ .output = std.mem.span(output.wlr_output.name), .path = path, .crop = if (crop) |bounds| .{ .x = bounds.x, .y = bounds.y, .width = bounds.width, .height = bounds.height } else null }, null, null);
     if (result == .err) report(server, i18n.tr("Screenshot failed"), result.err);
 }
 

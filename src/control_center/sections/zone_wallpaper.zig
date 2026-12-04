@@ -35,11 +35,11 @@ pub fn controls(cc: *CC, a: std.mem.Allocator, id: u8) !W {
     const path = zones.settings(manager, id).?.wallpaper;
     const busy = picker.running();
     const title = if (first) i18n.tr("Zone A wallpaper") else i18n.tr("Zone B wallpaper");
-    const failed = if (path) |p| blk: {
+    const failed = if (path) |value| blk: {
         const out = manager.slots[zones.owner(id) - 1].output orelse break :blk false;
-        break :blk out.workspace_id == zones.owner(id) and out.zone_headers.wallpapers.forZone(id).failed(p);
+        break :blk out.workspace_id == zones.owner(id) and out.zone_headers.wallpapers.forZone(id).failed(value);
     } else false;
-    const description = if (failed) i18n.tr("Could not load this wallpaper.") else if (path) |p| try a.dupe(u8, std.fs.path.basename(p)) else i18n.tr("Desktop wallpaper");
+    const description = if (failed) i18n.tr("Could not load this wallpaper.") else if (path) |value| try a.dupe(u8, std.fs.path.basename(value)) else i18n.tr("Desktop wallpaper");
     const buttons = try a.dupe(W, &.{
         .{ .name = chooseName(first), .kind = .{ .button = .{ .label = i18n.tr("Choose image…"), .on_click = choose, .owner = cc, .id = id, .state = if (busy) .disabled else .idle } } },
         .{ .name = if (first) "zone_a_wallpaper_reset" else "zone_b_wallpaper_reset", .kind = .{ .button = .{ .label = i18n.tr("Use desktop wallpaper"), .on_click = reset, .owner = cc, .id = id, .state = if (path == null or busy) .disabled else .idle } } },
@@ -59,11 +59,11 @@ pub fn back(raw: ?*anyopaque, _: usize) void {
 
 fn choose(raw: ?*anyopaque, id: usize) void {
     const cc: *CC = @ptrCast(@alignCast(raw orelse return));
-    const z = zones.settings(&cc.server.world.workspaces, @intCast(id)) orelse return;
+    const zone = zones.settings(&cc.server.world.workspaces, @intCast(id)) orelse return;
     picker.startWithOptions(cc.server, .{
         .title = if (id > ws.count) i18n.tr("Zone A wallpaper") else i18n.tr("Zone B wallpaper"),
         .accept_label = i18n.tr("Use wallpaper"),
-        .current_folder = if (z.wallpaper) |p| std.fs.path.dirname(p) orelse "" else "",
+        .current_folder = if (zone.wallpaper) |value| std.fs.path.dirname(value) orelse "" else "",
         .filters = &.{.{ .name = i18n.tr("Wallpaper images"), .rules = &.{
             .{ .kind = 1, .value = "image/png" }, .{ .kind = 1, .value = "image/jpeg" }, .{ .kind = 1, .value = "image/webp" },
         } }},
@@ -80,8 +80,8 @@ fn chosen(raw: ?*anyopaque, path: ?[]const u8) void {
     const cc: *CC = @ptrCast(@alignCast(raw orelse return));
     const id = cc.desktop.picking_zone orelse return;
     cc.desktop.picking_zone = null;
-    if (path) |p| {
-        if (std.fs.path.isAbsolute(p) and p.len <= std.fs.max_path_bytes) set(cc, id, p);
+    if (path) |value| {
+        if (std.fs.path.isAbsolute(value) and value.len <= std.fs.max_path_bytes) set(cc, id, value);
     }
     cc.refresh();
 }
@@ -104,10 +104,10 @@ fn reset(raw: ?*anyopaque, id: usize) void {
 fn set(cc: *CC, id: u8, path: ?[]const u8) void {
     const server = cc.server;
     const manager = &server.world.workspaces;
-    const z = zones.edit(manager, id) orelse return;
-    const owned = if (path) |p| gpa.dupe(u8, p) catch return else null;
-    if (z.wallpaper) |old| gpa.free(old);
-    z.wallpaper = owned;
+    const zone = zones.edit(manager, id) orelse return;
+    const owned = if (path) |value| gpa.dupe(u8, value) catch return else null;
+    if (zone.wallpaper) |old| gpa.free(old);
+    zone.wallpaper = owned;
     if (manager.slots[zones.owner(id) - 1].output) |out| {
         if (out.workspace_id == zones.owner(id)) out.zone_headers.wallpapers.forZone(id).clear();
     }

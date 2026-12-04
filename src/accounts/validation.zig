@@ -4,8 +4,8 @@ const std = @import("std");
 pub fn validUsername(name: []const u8) bool {
     if (name.len == 0 or name.len > 32) return false;
     if (!(name[0] == '_' or (name[0] >= 'a' and name[0] <= 'z'))) return false;
-    for (name[1..]) |ch| {
-        if (!((ch >= 'a' and ch <= 'z') or (ch >= '0' and ch <= '9') or ch == '_' or ch == '-')) return false;
+    for (name[1..]) |char| {
+        if (!((char >= 'a' and char <= 'z') or (char >= '0' and char <= '9') or char == '_' or char == '-')) return false;
     }
     return true;
 }
@@ -13,13 +13,13 @@ pub fn validUsername(name: []const u8) bool {
 pub fn validGroupName(name: []const u8) bool {
     if (name.len == 0 or name.len > 64) return false;
     if (!(std.ascii.isAlphabetic(name[0]) or name[0] == '_')) return false;
-    for (name[1..]) |ch| if (!(std.ascii.isAlphanumeric(ch) or ch == '_' or ch == '-' or ch == '.')) return false;
+    for (name[1..]) |char| if (!(std.ascii.isAlphanumeric(char) or char == '_' or char == '-' or char == '.')) return false;
     return true;
 }
 
 pub fn validFullName(name: []const u8) bool {
     if (name.len > 256) return false;
-    for (name) |ch| if (ch == ':' or ch == ',' or ch == 0 or ch < 0x20 or ch == 0x7f) return false;
+    for (name) |char| if (char == ':' or char == ',' or char == 0 or char < 0x20 or char == 0x7f) return false;
     return true;
 }
 

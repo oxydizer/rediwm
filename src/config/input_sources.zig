@@ -14,8 +14,8 @@ pub const Layout = struct {
     variant: []const u8 = "",
     label: []const u8 = "",
 
-    pub fn eql(a: Layout, b: Layout) bool {
-        return std.mem.eql(u8, a.layout, b.layout) and std.mem.eql(u8, a.variant, b.variant);
+    pub fn eql(first: Layout, second: Layout) bool {
+        return std.mem.eql(u8, first.layout, second.layout) and std.mem.eql(u8, first.variant, second.variant);
     }
 
     /// `de(nodeadkeys)`, the usual XKB spelling of a layout and variant.
@@ -85,14 +85,14 @@ pub fn join(allocator: std.mem.Allocator, layouts: []const Layout) !Joined {
 fn joinField(allocator: std.mem.Allocator, layouts: []const Layout, comptime field: []const u8, collapse: bool) ![]u8 {
     if (collapse) {
         var any = false;
-        for (layouts) |l| any = any or @field(l, field).len > 0;
+        for (layouts) |layout| any = any or @field(layout, field).len > 0;
         if (!any) return allocator.dupe(u8, "");
     }
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
-    for (layouts, 0..) |l, i| {
+    for (layouts, 0..) |layout, i| {
         if (i > 0) try out.append(allocator, ',');
-        try out.appendSlice(allocator, @field(l, field));
+        try out.appendSlice(allocator, @field(layout, field));
     }
     return out.toOwnedSlice(allocator);
 }
@@ -101,7 +101,7 @@ fn joinField(allocator: std.mem.Allocator, layouts: []const Layout, comptime fie
 /// comma lists or the rule lookup.
 pub fn validName(name: []const u8) bool {
     if (name.len == 0 or name.len > 64) return false;
-    for (name) |ch| switch (ch) {
+    for (name) |char| switch (char) {
         'a'...'z', 'A'...'Z', '0'...'9', '_', '-', '+', '.' => {},
         else => return false,
     };

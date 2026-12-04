@@ -7,8 +7,8 @@ const StartMenu = @import("StartMenu.zig");
 const onCardClick = StartMenu.onCardClick;
 
 pub fn onRowClick(owner: ?*anyopaque, id: usize) void {
-    if (owner) |o| {
-        const menu: *StartMenu = @ptrCast(@alignCast(o));
+    if (owner) |found| {
+        const menu: *StartMenu = @ptrCast(@alignCast(found));
         menu.model.selected_index = id;
         @import("menu_list.zig").activate(menu, id);
     }

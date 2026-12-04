@@ -1,7 +1,7 @@
 //! Files drawing helpers: sizes, text, rounded shapes and damage clips.
 
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
@@ -12,20 +12,20 @@ pub fn formatSize(bytes: i64, buf: []u8) []const u8 {
     if (bytes < 1024) {
         return std.fmt.bufPrint(buf, "{d} B", .{bytes}) catch "—";
     }
-    const kb = @as(f64, @floatFromInt(bytes)) / 1024.0;
-    if (kb < 1024.0) {
-        return std.fmt.bufPrint(buf, "{d:.1} KB", .{kb}) catch "—";
+    const kilobytes = @as(f64, @floatFromInt(bytes)) / 1024.0;
+    if (kilobytes < 1024.0) {
+        return std.fmt.bufPrint(buf, "{d:.1} KB", .{kilobytes}) catch "—";
     }
-    const mb = kb / 1024.0;
-    if (mb < 1024.0) {
-        return std.fmt.bufPrint(buf, "{d:.1} MB", .{mb}) catch "—";
+    const megabytes = kilobytes / 1024.0;
+    if (megabytes < 1024.0) {
+        return std.fmt.bufPrint(buf, "{d:.1} MB", .{megabytes}) catch "—";
     }
-    const gb = mb / 1024.0;
+    const gb = megabytes / 1024.0;
     if (gb < 1024.0) {
         return std.fmt.bufPrint(buf, "{d:.1} GB", .{gb}) catch "—";
     }
-    const tb = gb / 1024.0;
-    return std.fmt.bufPrint(buf, "{d:.1} TB", .{tb}) catch "—";
+    const terabytes = gb / 1024.0;
+    return std.fmt.bufPrint(buf, "{d:.1} TB", .{terabytes}) catch "—";
 }
 
 pub const nowMs = @import("platform").clock.monotonicMs;
@@ -65,9 +65,9 @@ pub fn drawProgressBar(
     c.cairo_fill(cr);
 }
 
-pub fn drawSpinner(cr: *c.cairo_t, cx: f64, cy: f64, r: f64) void {
+pub fn drawSpinner(cr: *c.cairo_t, cx: f64, cy: f64, radius: f64) void {
     const ring = @import("ui").widgets.progress_ring;
-    ring.paintCairo(cr, cx, cy, r, 1, .{ .state = .indeterminate }, ring.angle(nowMs()));
+    ring.paintCairo(cr, cx, cy, radius, 1, .{ .state = .indeterminate }, ring.angle(nowMs()));
 }
 
 /// A damage scissor must cover whole device pixels. Fractional clip edges
@@ -135,19 +135,7 @@ pub fn drawHeadEllipsis(cr: *c.cairo_t, text: []const u8, x: f64, y: f64, width:
     drawText(cr, text[start..], x + dots, y, size, bold);
 }
 
-pub fn drawEllipsis(cr: *c.cairo_t, text: []const u8, x: f64, y: f64, width: f64, size: f64, bold: bool) void {
-    if (width <= 0) return;
-    c.cairo_save(cr);
-    defer c.cairo_restore(cr);
-    c.cairo_rectangle(cr, x, y - size * 1.5, width, size * 2);
-    c.cairo_clip(cr);
-    if (measureText(cr, text, size, bold) <= width) return drawText(cr, text, x, y, size, bold);
-    const dots = measureText(cr, "…", size, bold);
-    var end = text.len;
-    while (end > 0 and measureText(cr, text[0..end], size, bold) + dots > width) end = Editor.prev(text, end);
-    drawText(cr, text[0..end], x, y, size, bold);
-    drawText(cr, "…", x + measureText(cr, text[0..end], size, bold), y, size, bold);
-}
+pub const drawEllipsis = shell_ui.drawEllipsis;
 
 // Text goes through the shell's renderer (text.zig, Manrope), not Cairo's
 // toy font API, so Files reads like the rest of the desktop.

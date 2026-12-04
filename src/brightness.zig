@@ -100,9 +100,9 @@ fn drain(self: *Brightness) void {
     const child = if (self.child) |*child| child else return;
     while (true) {
         var scratch: [1024]u8 = undefined;
-        const n = std.c.read(child.stdout.?.handle, &scratch, scratch.len);
-        if (n <= 0) break;
-        const count: usize = @intCast(n);
+        const got = std.c.read(child.stdout.?.handle, &scratch, scratch.len);
+        if (got <= 0) break;
+        const count: usize = @intCast(got);
         if (count <= self.bytes.len - self.len) {
             @memcpy(self.bytes[self.len..][0..count], scratch[0..count]);
             self.len += count;

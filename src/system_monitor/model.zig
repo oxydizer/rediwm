@@ -55,25 +55,25 @@ pub const Model = struct {
         self.sort = sort;
         self.filter() catch {};
     }
-    fn less(self: *Model, ai: usize, bi: usize) bool {
-        const a = self.snapshot.?.processes[ai];
-        const b = self.snapshot.?.processes[bi];
+    fn less(self: *Model, left_index: usize, right_index: usize) bool {
+        const left = self.snapshot.?.processes[left_index];
+        const right = self.snapshot.?.processes[right_index];
         const order: std.math.Order = switch (self.sort) {
-            .name => std.ascii.orderIgnoreCase(a.name, b.name),
-            .pid => std.math.order(a.identity.pid, b.identity.pid),
-            .user => std.ascii.orderIgnoreCase(a.user, b.user),
-            .cpu => optionalOrder(f64, a.cpu_percent, b.cpu_percent),
-            .memory => optionalOrder(u64, a.resident_bytes, b.resident_bytes),
-            .state => std.math.order(a.state, b.state),
+            .name => std.ascii.orderIgnoreCase(left.name, right.name),
+            .pid => std.math.order(left.identity.pid, right.identity.pid),
+            .user => std.ascii.orderIgnoreCase(left.user, right.user),
+            .cpu => optionalOrder(f64, left.cpu_percent, right.cpu_percent),
+            .memory => optionalOrder(u64, left.resident_bytes, right.resident_bytes),
+            .state => std.math.order(left.state, right.state),
         };
-        if (order == .eq) return a.identity.pid < b.identity.pid;
+        if (order == .eq) return left.identity.pid < right.identity.pid;
         return if (self.descending) order == .gt else order == .lt;
     }
 };
-fn optionalOrder(comptime T: type, a: ?T, b: ?T) std.math.Order {
-    if (a == null) return if (b == null) .eq else .lt;
-    if (b == null) return .gt;
-    return std.math.order(a.?, b.?);
+fn optionalOrder(comptime T: type, left: ?T, right: ?T) std.math.Order {
+    if (left == null) return if (right == null) .eq else .lt;
+    if (right == null) return .gt;
+    return std.math.order(left.?, right.?);
 }
 
 pub const Point = struct { at_ns: u64, cpu: ?f64, memory: ?f64 };

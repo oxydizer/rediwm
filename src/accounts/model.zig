@@ -66,20 +66,20 @@ pub fn load(a: std.mem.Allocator, io: std.Io) !Snapshot {
     var groups: std.ArrayList(Group) = .empty;
     c.setgrent();
     defer c.endgrent();
-    while (c.getgrent()) |gr| {
-        const name = try a.dupe(u8, std.mem.span(gr.*.gr_name));
+    while (c.getgrent()) |group| {
+        const name = try a.dupe(u8, std.mem.span(group.*.gr_name));
         var duplicate_group = false;
         for (groups.items) |existing| duplicate_group = duplicate_group or std.mem.eql(u8, existing.name, name);
         if (duplicate_group) continue;
         var members: std.ArrayList([]const u8) = .empty;
-        const gr_members = gr.*.gr_mem;
+        const gr_members = group.*.gr_mem;
         if (gr_members != null) {
             var i: usize = 0;
             while (gr_members[i]) |member| : (i += 1) try members.append(a, try a.dupe(u8, std.mem.span(member)));
         }
         try groups.append(a, .{
             .name = name,
-            .gid = gr.*.gr_gid,
+            .gid = group.*.gr_gid,
             .local = groupFileContains(local_group_file, name),
             .members = try members.toOwnedSlice(a),
         });
@@ -92,22 +92,22 @@ pub fn load(a: std.mem.Allocator, io: std.Io) !Snapshot {
 
     c.setpwent();
     defer c.endpwent();
-    while (c.getpwent()) |pw| {
-        const shell = if (pw.*.pw_shell) |s| std.mem.span(s) else "";
-        if (!ws.loginAccount(range, pw.*.pw_uid, shell)) continue;
-        const name = std.mem.span(pw.*.pw_name);
+    while (c.getpwent()) |entry| {
+        const shell = if (entry.*.pw_shell) |value| std.mem.span(value) else "";
+        if (!ws.loginAccount(range, entry.*.pw_uid, shell)) continue;
+        const name = std.mem.span(entry.*.pw_name);
         var duplicate = false;
-        for (users.items) |u| duplicate = duplicate or std.mem.eql(u8, u.name, name);
+        for (users.items) |user| duplicate = duplicate or std.mem.eql(u8, user.name, name);
         if (duplicate) continue;
-        const gecos = if (pw.*.pw_gecos) |g| std.mem.span(g) else "";
+        const gecos = if (entry.*.pw_gecos) |value| std.mem.span(value) else "";
         try users.append(a, .{
             .name = try a.dupe(u8, name),
             .full_name = try a.dupe(u8, gecos[0 .. std.mem.indexOfScalar(u8, gecos, ',') orelse gecos.len]),
-            .home = try a.dupe(u8, if (pw.*.pw_dir) |d| std.mem.span(d) else ""),
-            .uid = pw.*.pw_uid,
-            .primary_gid = pw.*.pw_gid,
-            .is_current = pw.*.pw_uid == c.getuid(),
-            .admin = (if (admin_gid) |gid| pw.*.pw_gid == gid else false) or (if (admin_name) |admin| groupMember(groups.items, admin, name) else false),
+            .home = try a.dupe(u8, if (entry.*.pw_dir) |value| std.mem.span(value) else ""),
+            .uid = entry.*.pw_uid,
+            .primary_gid = entry.*.pw_gid,
+            .is_current = entry.*.pw_uid == c.getuid(),
+            .admin = (if (admin_gid) |gid| entry.*.pw_gid == gid else false) or (if (admin_name) |admin| groupMember(groups.items, admin, name) else false),
             .local = localPasswdContains(local_passwd, name),
         });
     }
@@ -193,9 +193,9 @@ fn parseAutologin(a: std.mem.Allocator, bytes: []const u8) !Autologin {
         var line = std.mem.trim(u8, raw, " \t\r");
         if (line.len == 0 or line[0] == '#') continue;
         if (std.mem.indexOfScalar(u8, line, '#')) |hash| line = std.mem.trimEnd(u8, line[0..hash], " \t\r");
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t\r");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t\r");
         if (value.len == 0) continue;
         if (std.mem.eql(u8, key, "autologin_user")) result.user = try a.dupe(u8, value);
         if (std.mem.eql(u8, key, "autologin_session")) result.session = try a.dupe(u8, value);

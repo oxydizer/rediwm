@@ -94,15 +94,15 @@ pub fn start(server: *Server, id: ?protocol.RequestId, maybe_client: ?*Client) !
     errdefer arena.deinit();
     const a = arena.allocator();
     var rows: std.ArrayList(protocol.ProcessData) = .empty;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |t| {
-        const pid = t.clientPid() orelse continue;
-        if (pid <= 0 or !t.in_world) continue;
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |window| {
+        const pid = window.clientPid() orelse continue;
+        if (pid <= 0 or !window.in_world) continue;
         var found = false;
         for (rows.items) |*row| if (row.pid == pid) {
             const ids = try a.alloc(u64, row.window_ids.len + 1);
             @memcpy(ids[0..row.window_ids.len], row.window_ids);
-            ids[ids.len - 1] = t.id;
+            ids[ids.len - 1] = window.id;
             row.window_ids = ids;
             found = true;
             break;
@@ -110,8 +110,8 @@ pub fn start(server: *Server, id: ?protocol.RequestId, maybe_client: ?*Client) !
         if (found) continue;
         if (rows.items.len >= 4096) return error.TooManyProcesses;
         const ids = try a.alloc(u64, 1);
-        ids[0] = t.id;
-        try rows.append(a, .{ .pid = pid, .app_id = try a.dupe(u8, t.appId()), .window_ids = ids });
+        ids[0] = window.id;
+        try rows.append(a, .{ .pid = pid, .app_id = try a.dupe(u8, window.appId()), .window_ids = ids });
     }
     const owned_id: ?protocol.RequestId = if (id) |rid| try rid.clone(a) else null;
     const fd = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
@@ -136,8 +136,8 @@ fn ready(_: c_int, _: wl.EventMask, job: *Job) c_int {
     var response: protocol.Response = .{ .ok = .{ .processes = .{ .processes = job.rows, .sample_ms = job.sample_ms } } };
     // Authorization may have changed while the worker sampled.
     if (server.locker != null) response = .{ .err = "SessionLocked" } else if (server.polkit_dialog != null) response = .{ .err = "AuthenticationActive" };
-    if (client.sandbox) |sb| {
-        if (!server.config.sandboxAllowGroups(sb.app_id, sb.engine).contains(.ipc)) response = .{ .err = "PermissionDenied" };
+    if (client.sandbox) |sandbox| {
+        if (!server.config.sandboxAllowGroups(sandbox.app_id, sandbox.engine).contains(.ipc)) response = .{ .err = "PermissionDenied" };
     }
     const writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
     protocol.stringifyResponseWithId(job.id, response, writer) catch {};

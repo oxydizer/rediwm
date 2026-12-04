@@ -39,10 +39,10 @@ pub fn Heap(
             if (index != not_indexed) siftDown(items, ctx, index);
         }
 
-        fn swap(items: []Item, ctx: Context, a: usize, b: usize) void {
-            std.mem.swap(Item, &items[a], &items[b]);
-            indexOf(ctx, items[a]).* = a;
-            indexOf(ctx, items[b]).* = b;
+        fn swap(items: []Item, ctx: Context, first: usize, second: usize) void {
+            std.mem.swap(Item, &items[first], &items[second]);
+            indexOf(ctx, items[first]).* = first;
+            indexOf(ctx, items[second]).* = second;
         }
 
         fn siftUp(items: []Item, ctx: Context, start: usize) void {

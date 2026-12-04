@@ -93,9 +93,9 @@ pub const Glide = struct {
     }
 
     /// In flight, snapped to `quantum`; at rest, the exact endpoint.
-    fn quantised(a: anim.Anim, now_ms: i64, quantum: f32) f32 {
-        const v = a.value(now_ms);
-        return if (a.settled(now_ms)) v else @round(v / quantum) * quantum;
+    fn quantised(animation: anim.Anim, now_ms: i64, quantum: f32) f32 {
+        const value = animation.value(now_ms);
+        return if (animation.settled(now_ms)) value else @round(value / quantum) * quantum;
     }
 };
 

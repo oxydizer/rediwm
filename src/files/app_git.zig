@@ -8,7 +8,7 @@ const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const git = @import("git.zig");
 const git_ops = @import("git_ops.zig");
 const app_requests = @import("app_requests.zig");
@@ -37,15 +37,15 @@ pub const Pending = union(enum) {
 
     pub fn deinit(self: *Pending, allocator: std.mem.Allocator) void {
         switch (self.*) {
-            .switch_branch => |p| allocator.free(p.name),
-            .old_version => |p| allocator.free(p.path),
+            .switch_branch => |branch| allocator.free(branch.name),
+            .old_version => |version| allocator.free(version.path),
             else => {},
         }
     }
 };
 
-fn send(self: *App, op: @FieldType(io_requests.Git, "op"), pending: Pending) bool {
-    return app_requests.send(self, .{ .git = .{ .environ = self.environ, .op = op } }, .{ .git = pending });
+fn send(self: *App, operation: @FieldType(io_requests.Git, "op"), pending: Pending) bool {
+    return app_requests.send(self, .{ .git = .{ .environ = self.environ, .op = operation } }, .{ .git = pending });
 }
 
 /// "Initialize Git repository" in the View menu.
@@ -84,17 +84,17 @@ pub fn finish(self: *App, pending: *Pending, outcome: git_ops.Outcome) void {
             self.setStatusNotice(tr("Switched to the new branch"), false);
             self.refresh();
         },
-        .switch_branch => |p| {
-            if (outcome.needs_confirmation > 0) return askToSwitch(self, p.name, outcome.needs_confirmation);
+        .switch_branch => |branch| {
+            if (outcome.needs_confirmation > 0) return askToSwitch(self, branch.name, outcome.needs_confirmation);
             if (!outcome.ok) return self.setStatusNotice(outcome.message(), true);
             var buf: [200]u8 = undefined;
-            self.setStatusNotice(i18n.fmt(&buf, tr("Switched to {branch}"), .{ .branch = p.name }) catch tr("Switched branches"), false);
+            self.setStatusNotice(i18n.fmt(&buf, tr("Switched to {branch}"), .{ .branch = branch.name }) catch tr("Switched branches"), false);
             self.refresh();
         },
         .commit => finishCommit(self, outcome),
-        .old_version => |p| {
+        .old_version => |version| {
             if (!outcome.ok) return self.setStatusNotice(outcome.message(), true);
-            openCompare(self, p.path, outcome);
+            openCompare(self, version.path, outcome);
         },
     }
 }
@@ -176,9 +176,9 @@ fn openCompare(self: *App, path: []const u8, outcome: git_ops.Outcome) void {
         branch;
     if (!@import("app_opening.zig").openInEditorComparing(self, path, file, label)) {
         // The editor never gets it: nothing else will remove the file.
-        const z = self.allocator.dupeSentinel(u8, file, 0) catch return;
-        defer self.allocator.free(z);
-        _ = c.unlink(z);
+        const file_z = self.allocator.dupeSentinel(u8, file, 0) catch return;
+        defer self.allocator.free(file_z);
+        _ = c.unlink(file_z);
     }
 }
 
@@ -204,9 +204,9 @@ pub fn openCommitDialog(self: *App) void {
     var paths: std.ArrayList([]u8) = .empty;
     var ok = false;
     defer if (!ok) {
-        for (files.items) |f| a.free(f.path);
+        for (files.items) |file| a.free(file.path);
         files.deinit(a);
-        for (paths.items) |p| a.free(p);
+        for (paths.items) |path| a.free(path);
         paths.deinit(a);
     };
     for (self.items.items) |item| {
@@ -232,7 +232,7 @@ pub fn openCommitDialog(self: *App) void {
         return;
     };
     const owned_paths = paths.toOwnedSlice(a) catch {
-        for (owned_files) |f| a.free(f.path);
+        for (owned_files) |owned_file| a.free(owned_file.path);
         a.free(owned_files);
         a.free(root);
         a.free(branch);
@@ -255,18 +255,18 @@ fn relativeTo(root: []const u8, path: []const u8) ?[]const u8 {
 }
 
 fn state(self: *App) ?*commit_dialog.State {
-    if (self.dialog) |*dlg| if (dlg.git_commit) |*s| return s;
+    if (self.dialog) |*dlg| if (dlg.git_commit) |*dialog_state| return dialog_state;
     return null;
 }
 
 /// Commit: sends the commit; the dialog waits for the reply.
 pub fn commit(self: *App) void {
-    const s = state(self) orelse return;
-    if (!s.canCommit()) return;
-    const paths: []const []const u8 = @ptrCast(s.paths);
-    s.error_len = 0;
-    s.busy = true;
-    if (!send(self, .{ .commit = .{ .root = s.root, .branch = s.branch, .paths = paths, .message = s.message.text.items } }, .commit)) {
+    const dialog_state = state(self) orelse return;
+    if (!dialog_state.canCommit()) return;
+    const paths: []const []const u8 = @ptrCast(dialog_state.paths);
+    dialog_state.error_len = 0;
+    dialog_state.busy = true;
+    if (!send(self, .{ .commit = .{ .root = dialog_state.root, .branch = dialog_state.branch, .paths = paths, .message = dialog_state.message.text.items } }, .commit)) {
         // Sending can finish inline (tests) and close the dialog.
         if (state(self)) |still| {
             still.busy = false;
@@ -277,11 +277,11 @@ pub fn commit(self: *App) void {
 }
 
 fn finishCommit(self: *App, outcome: git_ops.Outcome) void {
-    if (state(self)) |s| {
-        s.busy = false;
+    if (state(self)) |dialog_state| {
+        dialog_state.busy = false;
         if (!outcome.ok) {
             // The dialog stays, with the message the user wrote.
-            s.setError(outcome.message());
+            dialog_state.setError(outcome.message());
             self.invalidate();
             return;
         }
@@ -311,65 +311,65 @@ const Measure = struct {
     }
 };
 
-fn fieldText(self: *App, g: commit_dialog.Geometry) header.Rect {
+fn fieldText(self: *App, geometry: commit_dialog.Geometry) header.Rect {
     _ = self;
-    const area = ui_field.arrange(.{ .x = @floatCast(g.field.x), .y = @floatCast(g.field.y), .w = @floatCast(g.field.w), .h = @floatCast(g.field.h) }, .{}, ui_theme.shellPalette()).text;
+    const area = ui_field.arrange(.{ .x = @floatCast(geometry.field.x), .y = @floatCast(geometry.field.y), .w = @floatCast(geometry.field.w), .h = @floatCast(geometry.field.h) }, .{}, ui_theme.shellPalette()).text;
     // The single-line arrangement centres one line; a multi-line field starts
     // at the top with the same inset.
-    const inset = @max(6, area.x - @as(f32, @floatCast(g.field.x)));
-    return .{ .x = area.x, .y = g.field.y + inset, .w = area.w, .h = g.field.h - 2 * inset };
+    const inset = @max(6, area.x - @as(f32, @floatCast(geometry.field.x)));
+    return .{ .x = area.x, .y = geometry.field.y + inset, .w = area.w, .h = geometry.field.h - 2 * inset };
 }
 
-fn relayout(self: *App, s: *commit_dialog.State, area: header.Rect, measure: text_area.Measure) void {
-    s.layout.update(self.allocator, s.message.text.items, s.message.text_revision, area.w, measure) catch {};
+fn relayout(self: *App, dialog_state: *commit_dialog.State, area: header.Rect, measure: text_area.Measure) void {
+    dialog_state.layout.update(self.allocator, dialog_state.message.text.items, dialog_state.message.text_revision, area.w, measure) catch {};
 }
 
 pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
-    const s = state(self) orelse return;
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
-    const t = ui_theme.shellPalette();
-    s.scale = shell_ui.scaleOf(cr);
+    const dialog_state = state(self) orelse return;
+    const geometry = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement);
+    const colors = ui_theme.shellPalette();
+    dialog_state.scale = shell_ui.scaleOf(cr);
     const size: f64 = shell_ui.textSize();
 
     shell_ui.setSource(cr, ui_dialog.backdropColor());
     c.cairo_rectangle(cr, 0, 0, @floatFromInt(self.w), @floatFromInt(self.h));
     c.cairo_fill(cr);
     // A window like Properties: title bar with the app's chrome and Close.
-    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(g.panel.x), .y = @floatCast(g.panel.y), .w = @floatCast(g.panel.w), .h = @floatCast(g.panel.h) })) |begun| {
+    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(geometry.panel.x), .y = @floatCast(geometry.panel.y), .w = @floatCast(geometry.panel.w), .h = @floatCast(geometry.panel.h) })) |begun| {
         var layer = begun;
-        const r = &layer.renderer;
+        const renderer = &layer.renderer;
         var palette = ui_theme.shellPalette();
         palette.fg = ui_theme.global.window_fg;
         palette.font_size = shell_ui.textSize();
         palette.button_font_size = shell_ui.textSize();
-        r.palette = palette;
-        ui_dialog.paintWindowFrame(r, layer.local(), ui_theme.global.app_toolbar);
-        ui_dialog.paintWindowTitle(r, layer.local(), tr("Commit changes"), .git_branch, null);
-        const close_hovered = !s.busy and g.close.contains(self.mouse_x, self.mouse_y);
-        ui.widgets.button.paint(r, ui_dialog.closeBox(@floatCast(g.panel.w)), .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .pointer = if (s.busy) .disabled else if (close_hovered) .hover else .idle });
+        renderer.palette = palette;
+        ui_dialog.paintWindowFrame(renderer, layer.local(), ui_theme.global.app_toolbar);
+        ui_dialog.paintWindowTitle(renderer, layer.local(), tr("Commit changes"), .git_branch, null);
+        const close_hovered = !dialog_state.busy and geometry.close.contains(self.mouse_x, self.mouse_y);
+        ui.widgets.button.paint(renderer, ui_dialog.closeBox(@floatCast(geometry.panel.w)), .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .pointer = if (dialog_state.busy) .disabled else if (close_hovered) .hover else .idle });
         layer.finish();
     }
-    const x = g.list.x;
-    const right = g.list.x + g.list.w;
+    const x = geometry.list.x;
+    const right = geometry.list.x + geometry.list.w;
     // The branch, accented like the prototype.
-    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(x), .y = @floatCast(g.branch_y - 13), .w = 16, .h = 16 })) |begun| {
+    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(x), .y = @floatCast(geometry.branch_y - 13), .w = 16, .h = 16 })) |begun| {
         var layer = begun;
-        layer.renderer.drawIcon(0, 0, 16, 16, .{ .id = .git_branch, .color = t.accent });
+        layer.renderer.drawIcon(0, 0, 16, 16, .{ .id = .git_branch, .color = colors.accent });
         layer.finish();
     }
-    app_draw.setSource(cr, t.fg);
-    app_draw.drawEllipsis(cr, s.branch, x + 24, g.branch_y, g.list.w - 24, size, false);
-    rule(cr, x, right, g.first_rule_y, t.fg);
+    app_draw.setSource(cr, colors.fg);
+    app_draw.drawEllipsis(cr, dialog_state.branch, x + 24, geometry.branch_y, geometry.list.w - 24, size, false);
+    rule(cr, x, right, geometry.first_rule_y, colors.fg);
 
     var buf: [120]u8 = undefined;
-    app_draw.setSource(cr, t.fg);
-    const count = if (s.files.len == 1) tr("1 selected file") else i18n.fmt(&buf, tr("{count} selected files"), .{ .count = s.files.len }) catch "";
-    app_draw.drawText(cr, count, x, g.count_y, size, true);
+    app_draw.setSource(cr, colors.fg);
+    const count = if (dialog_state.files.len == 1) tr("1 selected file") else i18n.fmt(&buf, tr("{count} selected files"), .{ .count = dialog_state.files.len }) catch "";
+    app_draw.drawText(cr, count, x, geometry.count_y, size, true);
 
     // Files, scrolled when they don't fit.
-    s.list_scroll = @min(s.list_scroll, s.files.len -| g.rows);
-    for (s.files[s.list_scroll..][0..@min(g.rows, s.files.len - s.list_scroll)], 0..) |file, i| {
-        const baseline = g.list.y + @as(f64, @floatFromInt(i)) * commit_dialog.row_height + 18;
+    dialog_state.list_scroll = @min(dialog_state.list_scroll, dialog_state.files.len -| geometry.rows);
+    for (dialog_state.files[dialog_state.list_scroll..][0..@min(geometry.rows, dialog_state.files.len - dialog_state.list_scroll)], 0..) |file, i| {
+        const baseline = geometry.list.y + @as(f64, @floatFromInt(i)) * commit_dialog.row_height + 18;
         var counts_w: f64 = 0;
         if (file.lines) |lines| {
             var added_buf: [32]u8 = undefined;
@@ -384,105 +384,105 @@ pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
             app_draw.drawText(cr, added, right - removed_w - 10 - added_w, baseline, size, false);
             counts_w = removed_w + added_w + 24;
         }
-        app_draw.setSource(cr, t.fg);
+        app_draw.setSource(cr, colors.fg);
         const mark = file.status.label();
         app_draw.drawText(cr, mark, x, baseline, size, true);
-        app_draw.drawEllipsis(cr, file.path, x + 22, baseline, @max(0, g.list.w - 22 - counts_w), size, false);
+        app_draw.drawEllipsis(cr, file.path, x + 22, baseline, @max(0, geometry.list.w - 22 - counts_w), size, false);
     }
-    if (s.files.len > g.rows) {
-        const more = i18n.fmt(&buf, tr("Scroll for {count} more"), .{ .count = s.files.len - g.rows - s.list_scroll }) catch "";
-        if (s.list_scroll + g.rows < s.files.len) {
-            app_draw.setSource(cr, app_draw.withAlpha(t.fg, 0.6));
+    if (dialog_state.files.len > geometry.rows) {
+        const more = i18n.fmt(&buf, tr("Scroll for {count} more"), .{ .count = dialog_state.files.len - geometry.rows - dialog_state.list_scroll }) catch "";
+        if (dialog_state.list_scroll + geometry.rows < dialog_state.files.len) {
+            app_draw.setSource(cr, app_draw.withAlpha(colors.fg, 0.6));
             const w = app_draw.measureText(cr, more, shell_ui.statusSize(), false);
-            app_draw.drawText(cr, more, right - w, g.count_y, shell_ui.statusSize(), false);
+            app_draw.drawText(cr, more, right - w, geometry.count_y, shell_ui.statusSize(), false);
         }
     }
-    rule(cr, x, right, g.second_rule_y, t.fg);
+    rule(cr, x, right, geometry.second_rule_y, colors.fg);
 
-    app_draw.setSource(cr, t.fg);
-    app_draw.drawText(cr, tr("Commit message"), x, g.label_y, size, false);
-    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(g.field.x), .y = @floatCast(g.field.y), .w = @floatCast(g.field.w), .h = @floatCast(g.field.h) })) |begun| {
+    app_draw.setSource(cr, colors.fg);
+    app_draw.drawText(cr, tr("Commit message"), x, geometry.label_y, size, false);
+    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(geometry.field.x), .y = @floatCast(geometry.field.y), .w = @floatCast(geometry.field.w), .h = @floatCast(geometry.field.h) })) |begun| {
         var layer = begun;
-        _ = ui_field.paintFrame(&layer.renderer, layer.local(), .{}, .{ .focused = !s.busy });
+        _ = ui_field.paintFrame(&layer.renderer, layer.local(), .{}, .{ .focused = !dialog_state.busy });
         layer.finish();
     }
-    const area = fieldText(self, g);
-    var measurer: Measure = .{ .size = size, .scale = s.scale };
-    relayout(self, s, area, measurer.get());
-    const preedit: []const u8 = if (self.preedit_editor == &s.message) self.preedit.items else "";
-    s.message.normalize();
-    text_area_paint.paint(cr, .{ .x = area.x, .y = area.y, .w = area.w, .h = area.h }, s.message.text.items, &s.layout, .{
+    const area = fieldText(self, geometry);
+    var measurer: Measure = .{ .size = size, .scale = dialog_state.scale };
+    relayout(self, dialog_state, area, measurer.get());
+    const preedit: []const u8 = if (self.preedit_editor == &dialog_state.message) self.preedit.items else "";
+    dialog_state.message.normalize();
+    text_area_paint.paint(cr, .{ .x = area.x, .y = area.y, .w = area.w, .h = area.h }, dialog_state.message.text.items, &dialog_state.layout, .{
         .size = size,
-        .focused = !s.busy,
-        .selection = s.message.selection(),
-        .cursor = s.message.cursor,
+        .focused = !dialog_state.busy,
+        .selection = dialog_state.message.selection(),
+        .cursor = dialog_state.message.cursor,
         .preedit = preedit,
         .placeholder = tr("Describe your changes…"),
-        .scroll = s.message_scroll,
-        .fg = t.fg,
-        .selection_color = t.selectionColor(),
-        .caret_color = t.caretColor(),
-        .caret_width = t.caret_width,
-        .accent = t.accent,
+        .scroll = dialog_state.message_scroll,
+        .fg = colors.fg,
+        .selection_color = colors.selectionColor(),
+        .caret_color = colors.caretColor(),
+        .caret_width = colors.caret_width,
+        .accent = colors.accent,
     });
 
     // The rules the commit follows, or what went wrong.
-    if (s.errorText()) |message| {
+    if (dialog_state.errorText()) |message| {
         app_draw.setSource(cr, ui_theme.global.danger);
-        app_draw.drawEllipsis(cr, message, x, g.note_y, g.cancel.x - x - 12, shell_ui.statusSize(), false);
+        app_draw.drawEllipsis(cr, message, x, geometry.note_y, geometry.cancel.x - x - 12, shell_ui.statusSize(), false);
     } else {
-        app_draw.setSource(cr, app_draw.withAlpha(t.fg, 0.6));
-        const note = if (s.busy) tr("Committing…") else tr("Files are committed as they are on disk. Hooks are not run.");
-        app_draw.drawEllipsis(cr, note, x, g.note_y, g.cancel.x - x - 12, shell_ui.statusSize(), false);
+        app_draw.setSource(cr, app_draw.withAlpha(colors.fg, 0.6));
+        const note = if (dialog_state.busy) tr("Committing…") else tr("Files are committed as they are on disk. Hooks are not run.");
+        app_draw.drawEllipsis(cr, note, x, geometry.note_y, geometry.cancel.x - x - 12, shell_ui.statusSize(), false);
     }
-    self.renderButton(cr, g.cancel.x, g.cancel.y, g.cancel.w, g.cancel.h, tr("Cancel"), !s.busy, 2);
-    self.renderButton(cr, g.commit.x, g.commit.y, g.commit.w, g.commit.h, tr("Commit"), s.canCommit(), 1);
+    self.renderButton(cr, geometry.cancel.x, geometry.cancel.y, geometry.cancel.w, geometry.cancel.h, tr("Cancel"), !dialog_state.busy, 2);
+    self.renderButton(cr, geometry.commit.x, geometry.commit.y, geometry.commit.w, geometry.commit.h, tr("Commit"), dialog_state.canCommit(), 1);
 }
 
 /// The message caret in window coordinates, for the input method.
 pub fn caretRect(self: *App) ?header.Rect {
-    const s = state(self) orelse return null;
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
-    const area = fieldText(self, g);
-    var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = s.scale };
+    const dialog_state = state(self) orelse return null;
+    const geometry = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement);
+    const area = fieldText(self, geometry);
+    var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = dialog_state.scale };
     const measure = measurer.get();
-    relayout(self, s, area, measure);
-    const caret = s.layout.caret(s.message.text.items, s.message.cursor, measure);
-    const line_h = lineHeight(s);
-    return .{ .x = area.x + caret.x, .y = area.y + @as(f64, @floatFromInt(caret.line)) * line_h - s.message_scroll, .w = 2, .h = line_h };
+    relayout(self, dialog_state, area, measure);
+    const caret = dialog_state.layout.caret(dialog_state.message.text.items, dialog_state.message.cursor, measure);
+    const line_h = lineHeight(dialog_state);
+    return .{ .x = area.x + caret.x, .y = area.y + @as(f64, @floatFromInt(caret.line)) * line_h - dialog_state.message_scroll, .w = 2, .h = line_h };
 }
 
-fn rule(cr: *c.cairo_t, x0: f64, x1: f64, y: f64, fg: [4]f32) void {
-    app_draw.setSource(cr, app_draw.withAlpha(fg, 0.12));
+fn rule(cr: *c.cairo_t, x0: f64, x1: f64, y: f64, foreground: [4]f32) void {
+    app_draw.setSource(cr, app_draw.withAlpha(foreground, 0.12));
     c.cairo_rectangle(cr, x0, y, x1 - x0, 1);
     c.cairo_fill(cr);
 }
 
 /// The commit dialog's buttons for hover: 1 Commit, 2 Cancel, 3 Close.
 pub fn commitButtonAt(self: *App, x: f64, y: f64) ?struct { id: usize, rect: header.Rect } {
-    const s = state(self) orelse return null;
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
-    if (g.commit.contains(x, y) and s.canCommit()) return .{ .id = 1, .rect = g.commit };
-    if (g.cancel.contains(x, y) and !s.busy) return .{ .id = 2, .rect = g.cancel };
-    if (g.close.contains(x, y) and !s.busy) return .{ .id = 3, .rect = g.close };
+    const dialog_state = state(self) orelse return null;
+    const geometry = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement);
+    if (geometry.commit.contains(x, y) and dialog_state.canCommit()) return .{ .id = 1, .rect = geometry.commit };
+    if (geometry.cancel.contains(x, y) and !dialog_state.busy) return .{ .id = 2, .rect = geometry.cancel };
+    if (geometry.close.contains(x, y) and !dialog_state.busy) return .{ .id = 3, .rect = geometry.close };
     return null;
 }
 
 pub fn commitDialogClick(self: *App, x: f64, y: f64) void {
-    const s = state(self) orelse return;
-    if (s.busy) return;
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
-    if (g.commit.contains(x, y)) return commit(self);
-    if (g.cancel.contains(x, y) or g.close.contains(x, y)) return self.closeDialog();
-    if (g.field.contains(x, y)) {
-        const area = fieldText(self, g);
-        var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = s.scale };
+    const dialog_state = state(self) orelse return;
+    if (dialog_state.busy) return;
+    const geometry = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement);
+    if (geometry.commit.contains(x, y)) return commit(self);
+    if (geometry.cancel.contains(x, y) or geometry.close.contains(x, y)) return self.closeDialog();
+    if (geometry.field.contains(x, y)) {
+        const area = fieldText(self, geometry);
+        var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = dialog_state.scale };
         const measure = measurer.get();
-        relayout(self, s, area, measure);
-        const line_h = lineHeight(s);
-        const pos = s.layout.positionAt(s.message.text.items, x - area.x, y - area.y + s.message_scroll, line_h, measure);
-        s.message.move(pos, self.shift);
-        s.goal_x = null;
+        relayout(self, dialog_state, area, measure);
+        const line_h = lineHeight(dialog_state);
+        const pos = dialog_state.layout.positionAt(dialog_state.message.text.items, x - area.x, y - area.y + dialog_state.message_scroll, line_h, measure);
+        dialog_state.message.move(pos, self.shift);
+        dialog_state.goal_x = null;
         self.invalidate();
         return;
     }
@@ -490,74 +490,74 @@ pub fn commitDialogClick(self: *App, x: f64, y: f64) void {
 }
 
 pub fn commitDialogScroll(self: *App, x: f64, y: f64, dy: f64) bool {
-    const s = state(self) orelse return false;
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
-    if (g.list.contains(x, y) and s.files.len > g.rows) {
-        if (dy > 0) s.list_scroll = @min(s.list_scroll + 1, s.files.len - g.rows) else s.list_scroll -|= 1;
+    const dialog_state = state(self) orelse return false;
+    const geometry = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement);
+    if (geometry.list.contains(x, y) and dialog_state.files.len > geometry.rows) {
+        if (dy > 0) dialog_state.list_scroll = @min(dialog_state.list_scroll + 1, dialog_state.files.len - geometry.rows) else dialog_state.list_scroll -|= 1;
         self.invalidate();
         return true;
     }
-    if (g.field.contains(x, y)) {
-        const area = fieldText(self, g);
-        const content = @as(f64, @floatFromInt(s.layout.lines.items.len)) * lineHeight(s);
-        s.message_scroll = std.math.clamp(s.message_scroll + dy * 20, 0, @max(0, content - area.h));
+    if (geometry.field.contains(x, y)) {
+        const area = fieldText(self, geometry);
+        const content = @as(f64, @floatFromInt(dialog_state.layout.lines.items.len)) * lineHeight(dialog_state);
+        dialog_state.message_scroll = std.math.clamp(dialog_state.message_scroll + dy * 20, 0, @max(0, content - area.h));
         self.invalidate();
         return true;
     }
     return false;
 }
 
-fn lineHeight(s: *const commit_dialog.State) f64 {
-    const m = ui.text.verticalMetrics(.manrope, shell_ui.textSize(), s.scale) catch return 20;
-    return @ceil((m.ascent + m.descent) * 1.3);
+fn lineHeight(dialog_state: *const commit_dialog.State) f64 {
+    const vertical = ui.text.verticalMetrics(.manrope, shell_ui.textSize(), dialog_state.scale) catch return 20;
+    return @ceil((vertical.ascent + vertical.descent) * 1.3);
 }
 
 /// Keys while the commit dialog is open. Enter is a new line; Ctrl+Enter
 /// commits; Escape cancels.
 pub fn commitDialogKey(self: *App, sym: u32, utf8: []const u8) void {
-    const s = state(self) orelse return;
+    const dialog_state = state(self) orelse return;
     if (sym == c.XKB_KEY_Escape) {
-        if (!s.busy) self.closeDialog();
+        if (!dialog_state.busy) self.closeDialog();
         return;
     }
-    if (s.busy) return;
+    if (dialog_state.busy) return;
     if ((sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) and self.ctrl) return commit(self);
-    const g = commit_dialog.geometry(self.w, self.h, s.files.len, s.placement);
-    const area = fieldText(self, g);
-    var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = s.scale };
+    const geometry = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement);
+    const area = fieldText(self, geometry);
+    var measurer: Measure = .{ .size = shell_ui.textSize(), .scale = dialog_state.scale };
     const measure = measurer.get();
-    relayout(self, s, area, measure);
-    const text = s.message.text.items;
-    s.message.normalize();
+    relayout(self, dialog_state, area, measure);
+    const text = dialog_state.message.text.items;
+    dialog_state.message.normalize();
     switch (sym) {
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
-            s.message.insert(self.allocator, "\n") catch {};
-            s.goal_x = null;
+            dialog_state.message.insert(self.allocator, "\n") catch {};
+            dialog_state.goal_x = null;
         },
         c.XKB_KEY_Up, c.XKB_KEY_Down => {
-            const moved = s.layout.vertical(text, s.message.cursor, if (sym == c.XKB_KEY_Up) -1 else 1, s.goal_x, measure);
-            s.message.move(moved.pos, self.shift);
-            s.goal_x = moved.goal_x;
+            const moved = dialog_state.layout.vertical(text, dialog_state.message.cursor, if (sym == c.XKB_KEY_Up) -1 else 1, dialog_state.goal_x, measure);
+            dialog_state.message.move(moved.pos, self.shift);
+            dialog_state.goal_x = moved.goal_x;
         },
         c.XKB_KEY_Home, c.XKB_KEY_End => {
-            s.goal_x = null;
+            dialog_state.goal_x = null;
             if (self.ctrl) {
-                s.message.move(if (sym == c.XKB_KEY_Home) 0 else text.len, self.shift);
+                dialog_state.message.move(if (sym == c.XKB_KEY_Home) 0 else text.len, self.shift);
             } else {
-                const bounds = s.layout.lineBounds(text, s.message.cursor);
-                s.message.move(if (sym == c.XKB_KEY_Home) bounds.start else bounds.end, self.shift);
+                const bounds = dialog_state.layout.lineBounds(text, dialog_state.message.cursor);
+                dialog_state.message.move(if (sym == c.XKB_KEY_Home) bounds.start else bounds.end, self.shift);
             }
         },
         c.XKB_KEY_Tab => {},
         else => {
-            s.goal_x = null;
-            self.editKey(&s.message, sym, utf8);
+            dialog_state.goal_x = null;
+            self.editKey(&dialog_state.message, sym, utf8);
         },
     }
     // Keep the caret in view.
-    relayout(self, s, area, measure);
-    const caret = s.layout.caret(s.message.text.items, s.message.cursor, measure);
-    s.message_scroll = text_area.scrollToLine(s.message_scroll, caret.line, lineHeight(s), area.h, s.layout.lines.items.len);
+    relayout(self, dialog_state, area, measure);
+    const caret = dialog_state.layout.caret(dialog_state.message.text.items, dialog_state.message.cursor, measure);
+    dialog_state.message_scroll = text_area.scrollToLine(dialog_state.message_scroll, caret.line, lineHeight(dialog_state), area.h, dialog_state.layout.lines.items.len);
     self.invalidate();
 }
 

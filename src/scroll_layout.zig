@@ -70,14 +70,14 @@ pub const Column = struct {
         return null;
     }
     pub fn activeCount(column: *const Column) usize {
-        var n: usize = 0;
-        for (column.cells.items) |cell| n += @intFromBool(cell.member.active);
-        return n;
+        var count: usize = 0;
+        for (column.cells.items) |cell| count += @intFromBool(cell.member.active);
+        return count;
     }
     pub fn stackCount(column: *const Column) usize {
-        var n: usize = 0;
-        for (column.cells.items) |cell| n += @intFromBool(cell.member.active and cell.member.cover == .none);
-        return n;
+        var count: usize = 0;
+        for (column.cells.items) |cell| count += @intFromBool(cell.member.active and cell.member.cover == .none);
+        return count;
     }
 };
 
@@ -105,17 +105,17 @@ pub const Axes = struct {
         else
             .{ .x = cross_pos, .y = main_pos, .width = cross_len, .height = main_len };
     }
-    pub fn minMain(axes: Axes, m: Member) i32 {
-        return @max(1, if (axes.horizontal) m.min_width else m.min_height);
+    pub fn minMain(axes: Axes, member: Member) i32 {
+        return @max(1, if (axes.horizontal) member.min_width else member.min_height);
     }
-    pub fn minCross(axes: Axes, m: Member) i32 {
-        return @max(1, if (axes.horizontal) m.min_height else m.min_width);
+    pub fn minCross(axes: Axes, member: Member) i32 {
+        return @max(1, if (axes.horizontal) member.min_height else member.min_width);
     }
-    pub fn maxMain(axes: Axes, m: Member) i32 {
-        return if (axes.horizontal) m.max_width else m.max_height;
+    pub fn maxMain(axes: Axes, member: Member) i32 {
+        return if (axes.horizontal) member.max_width else member.max_height;
     }
-    pub fn maxCross(axes: Axes, m: Member) i32 {
-        return if (axes.horizontal) m.max_height else m.max_width;
+    pub fn maxCross(axes: Axes, member: Member) i32 {
+        return if (axes.horizontal) member.max_height else member.max_width;
     }
 };
 
@@ -160,9 +160,9 @@ pub const Strip = struct {
     /// and geometry and client limits are live state.
     pub fn eql(strip: *const Strip, other: *const Strip) bool {
         if (strip.columns.items.len != other.columns.items.len) return false;
-        for (strip.columns.items, other.columns.items) |a, b| {
-            if (a.width != b.width or a.cells.items.len != b.cells.items.len) return false;
-            for (a.cells.items, b.cells.items) |x, y| {
+        for (strip.columns.items, other.columns.items) |mine, theirs| {
+            if (mine.width != theirs.width or mine.cells.items.len != theirs.cells.items.len) return false;
+            for (mine.cells.items, theirs.cells.items) |x, y| {
                 if (!std.meta.eql(x.member.key, y.member.key) or x.weight != y.weight) return false;
             }
         }
@@ -227,22 +227,22 @@ pub const Strip = struct {
     /// anchor's (or at the end). A column whose members no longer fit across
     /// it sends the newest into a column of its own. Then `arrange`.
     pub fn sync(strip: *Strip, allocator: Allocator, members: []const Member, viewport: Box, requested_gap: u32, options: Options) !void {
-        var c = strip.columns.items.len;
-        while (c > 0) {
-            c -= 1;
-            const column = &strip.columns.items[c];
+        var column_index = strip.columns.items.len;
+        while (column_index > 0) {
+            column_index -= 1;
+            const column = &strip.columns.items[column_index];
             var i = column.cells.items.len;
             while (i > 0) {
                 i -= 1;
                 const key = column.cells.items[i].member.key;
-                const live = for (members) |m| {
-                    if (std.meta.eql(m.key, key)) break m;
+                const live = for (members) |member| {
+                    if (std.meta.eql(member.key, key)) break member;
                 } else null;
-                if (live) |m| column.cells.items[i].member = m else _ = column.cells.orderedRemove(i);
+                if (live) |member| column.cells.items[i].member = member else _ = column.cells.orderedRemove(i);
             }
             if (column.cells.items.len == 0) {
                 column.deinit(allocator);
-                _ = strip.columns.orderedRemove(c);
+                _ = strip.columns.orderedRemove(column_index);
             }
         }
         defer for (strip.columns.items) |*column| {
@@ -346,16 +346,16 @@ pub const Strip = struct {
             },
             .previous_column, .next_column => {
                 const source = columns[at.column].cells.items[at.cell].rect;
-                var c = at.column;
+                var column = at.column;
                 while (true) {
                     if (step == .previous_column) {
-                        if (c == 0) return null;
-                        c -= 1;
+                        if (column == 0) return null;
+                        column -= 1;
                     } else {
-                        c += 1;
-                        if (c >= columns.len) return null;
+                        column += 1;
+                        if (column >= columns.len) return null;
                     }
-                    if (strip.memberNear(c, source)) |found| return found;
+                    if (strip.memberNear(column, source)) |found| return found;
                 }
             },
         }
@@ -363,18 +363,18 @@ pub const Strip = struct {
 
     /// The active member of column `c` nearest `source` across the strip.
     /// Enter through the expanded window when it covers the stack.
-    pub fn memberNear(strip: *const Strip, c: usize, source: ?Box) ?Key {
+    pub fn memberNear(strip: *const Strip, column_index: usize, source: ?Box) ?Key {
         const axes = Axes.of(strip.direction);
         var best: ?Key = null;
         var covered = false;
         var distance: u64 = std.math.maxInt(u64);
-        for (strip.columns.items[c].cells.items) |cell| {
+        for (strip.columns.items[column_index].cells.items) |cell| {
             if (!cell.member.active) continue;
             const rect = cell.rect orelse continue;
-            const d: u64 = if (source) |s| @abs(crossCenter(axes, rect) - crossCenter(axes, s)) else 0;
+            const cross_distance: u64 = if (source) |origin| @abs(crossCenter(axes, rect) - crossCenter(axes, origin)) else 0;
             const cover = cell.member.cover != .none;
-            if ((cover and !covered) or (cover == covered and d < distance)) {
-                distance = d;
+            if ((cover and !covered) or (cover == covered and cross_distance < distance)) {
+                distance = cross_distance;
                 best = cell.member.key;
                 covered = cover;
             }
@@ -415,16 +415,16 @@ pub const Strip = struct {
     }
 
     fn nextShown(strip: *const Strip, from: usize, side: Side) ?usize {
-        var c = from;
+        var index = from;
         while (true) {
             if (side == .before) {
-                if (c == 0) return null;
-                c -= 1;
+                if (index == 0) return null;
+                index -= 1;
             } else {
-                c += 1;
-                if (c >= strip.columns.items.len) return null;
+                index += 1;
+                if (index >= strip.columns.items.len) return null;
             }
-            if (strip.columns.items[c].activeCount() > 0) return c;
+            if (strip.columns.items[index].activeCount() > 0) return index;
         }
     }
 
@@ -549,7 +549,7 @@ pub const Strip = struct {
     /// overview: the strip scaled about its start and centred both ways.
     pub fn overviewPoint(strip: *const Strip, x: f64, y: f64) [2]f64 {
         const axes = Axes.of(strip.direction);
-        const s = strip.overviewScale();
+        const scale = strip.overviewScale();
         const gap: f64 = @floatFromInt(strip.gap);
         const main0 = @as(f64, @floatFromInt(axes.main(strip.viewport))) + gap;
         const cross0 = @as(f64, @floatFromInt(axes.cross(strip.viewport))) + gap;
@@ -557,8 +557,8 @@ pub const Strip = struct {
         const across: f64 = @floatFromInt(strip.crossExtent());
         const extent: f64 = @floatFromInt(strip.extent);
         const along = (if (axes.horizontal) x else y) - main0 + strip.view;
-        const main = main0 + (content - extent * s) / 2 + along * s;
-        const cross = cross0 + across * (1 - s) / 2 + ((if (axes.horizontal) y else x) - cross0) * s;
+        const main = main0 + (content - extent * scale) / 2 + along * scale;
+        const cross = cross0 + across * (1 - scale) / 2 + ((if (axes.horizontal) y else x) - cross0) * scale;
         return if (axes.horizontal) .{ main, cross } else .{ cross, main };
     }
 
@@ -602,9 +602,9 @@ pub const Strip = struct {
             const candidates = if (column.cover != .none) [2]f64{ start, start } else if (center == .always or (center == .on_overflow and size > content)) centres else edges;
             for (candidates) |raw| {
                 const view = std.math.clamp(raw, 0, limit);
-                const d = @abs(view - projected);
-                if (d < distance) {
-                    distance = d;
+                const gap_distance = @abs(view - projected);
+                if (gap_distance < distance) {
+                    distance = gap_distance;
                     best = .{ .view = view, .column = index };
                 }
             }
@@ -619,8 +619,8 @@ pub const Strip = struct {
     /// counts as gone already. Null over `moving` itself.
     pub fn dropAt(strip: *const Strip, x: i32, y: i32, moving: ?Key) ?Drop {
         const axes = Axes.of(strip.direction);
-        const p = if (axes.horizontal) x else y;
-        const q = if (axes.horizontal) y else x;
+        const along = if (axes.horizontal) x else y;
+        const across = if (axes.horizontal) y else x;
         const origin = axes.main(strip.viewport) + strip.gap - @as(i32, @intFromFloat(@round(strip.view)));
         var last: ?Key = null;
         for (strip.columns.items) |column| {
@@ -631,26 +631,26 @@ pub const Strip = struct {
             const start = origin + column.start;
             const end = start + column.size;
             const zone = std.math.clamp(@divTrunc(column.size, 5), 24, 120);
-            if (p < start + zone) return .{ .column = .{ .anchor = anchor, .side = .before } };
-            if (p < end - zone) {
+            if (along < start + zone) return .{ .column = .{ .anchor = anchor, .side = .before } };
+            if (along < end - zone) {
                 var nearest: ?Cell = null;
                 var distance: u64 = std.math.maxInt(u64);
                 for (column.cells.items) |cell| {
                     if (!cell.member.active) continue;
                     const rect = cell.rect orelse continue;
-                    const d = @abs(@as(i64, q) * 2 - crossCenter(axes, rect));
-                    if (d < distance) {
-                        distance = d;
+                    const center_distance = @abs(@as(i64, across) * 2 - crossCenter(axes, rect));
+                    if (center_distance < distance) {
+                        distance = center_distance;
                         nearest = cell;
                     }
                 }
                 const cell = nearest orelse return null;
                 if (moving != null and std.meta.eql(cell.member.key, moving.?)) return null;
                 const rect = cell.rect.?;
-                const side: Side = if (@as(i64, q) * 2 < crossCenter(axes, rect)) .before else .after;
+                const side: Side = if (@as(i64, across) * 2 < crossCenter(axes, rect)) .before else .after;
                 return .{ .join = .{ .anchor = cell.member.key, .side = side } };
             }
-            if (p < end) return .{ .column = .{ .anchor = anchor, .side = .after } };
+            if (along < end) return .{ .column = .{ .anchor = anchor, .side = .after } };
             last = anchor;
         }
         return .{ .column = .{ .anchor = last, .side = .after } };
@@ -661,18 +661,18 @@ pub const Strip = struct {
     pub fn insertDrop(strip: *Strip, allocator: Allocator, member: Member, drop: Drop, width: f64) !bool {
         if (strip.contains(member.key)) return false;
         switch (drop) {
-            .column => |d| {
-                var index: usize = if (d.side == .after) strip.columns.items.len else 0;
-                if (d.anchor) |anchor| {
+            .column => |column| {
+                var index: usize = if (column.side == .after) strip.columns.items.len else 0;
+                if (column.anchor) |anchor| {
                     const at = strip.locate(anchor) orelse return false;
-                    index = if (d.side == .before) at.column else at.column + 1;
+                    index = if (column.side == .before) at.column else at.column + 1;
                 }
                 try strip.insertColumn(allocator, member, index, width);
             },
-            .join => |d| {
-                const at = strip.locate(d.anchor) orelse return false;
+            .join => |join| {
+                const at = strip.locate(join.anchor) orelse return false;
                 const cells = &strip.columns.items[at.column].cells;
-                try cells.insert(allocator, if (d.side == .before) at.cell else at.cell + 1, .{ .member = member });
+                try cells.insert(allocator, if (join.side == .before) at.cell else at.cell + 1, .{ .member = member });
             },
         }
         return true;

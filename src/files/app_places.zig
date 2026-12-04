@@ -5,7 +5,7 @@ const io_thread_guard = @import("io_thread_guard.zig");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const recent = @import("recent.zig");
 const volumes_mod = @import("volumes.zig");
@@ -580,17 +580,17 @@ pub fn ejectDevice(self: *App, k: usize) void {
 }
 
 pub fn deviceResult(self: *App, result: *const volumes_mod.Result) void {
-    const op = self.device_op orelse return;
+    const device_op = self.device_op orelse return;
     self.device_op = null;
-    defer self.allocator.free(op.id);
+    defer self.allocator.free(device_op.id);
     var label_buf: [96]u8 = undefined;
     const name = if (self.device_list.find(volumes_mod.resultId(result))) |volume| deviceLabel(volume, &label_buf) else tr("Device");
     var buf: [160]u8 = undefined;
     if (result.ok == 0) {
         self.setStatusNotice(volumes_mod.failureMessage(&buf, result, name), true);
-    } else if (op.unmount) {
+    } else if (device_op.unmount) {
         self.setStatusNotice(i18n.fmt(&buf, tr("{name} can be safely removed"), .{ .name = name }) catch tr("Ejected"), false);
-    } else if (op.open and op.navigation == self.navigation_count and volumes_mod.resultPath(result).len > 0) {
+    } else if (device_op.open and device_op.navigation == self.navigation_count and volumes_mod.resultPath(result).len > 0) {
         self.navigate(volumes_mod.resultPath(result));
     } else {
         self.setStatusNotice(i18n.fmt(&buf, tr("{name} mounted"), .{ .name = name }) catch tr("Mounted"), false);

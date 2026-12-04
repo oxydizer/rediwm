@@ -37,36 +37,36 @@ pub const Endpoint = union(enum) {
 
     fn surface(self: Endpoint) ?*wlr.Surface {
         return switch (self) {
-            .v1 => |v| if (v.entered) v.target else null,
-            .v3 => |v| v.input.focused_surface,
+            .v1 => |protocol| if (protocol.entered) protocol.target else null,
+            .v3 => |protocol| protocol.input.focused_surface,
         };
     }
 
     fn enabled(self: Endpoint) bool {
         return switch (self) {
-            .v1 => |v| v.entered,
-            .v3 => |v| v.input.current_enabled,
+            .v1 => |protocol| protocol.entered,
+            .v3 => |protocol| protocol.input.current_enabled,
         };
     }
 
     fn state(self: Endpoint) *const wlr.TextInputV3.State {
         return switch (self) {
-            .v1 => |v| &v.current,
-            .v3 => |v| &v.input.current,
+            .v1 => |protocol| &protocol.current,
+            .v3 => |protocol| &protocol.input.current,
         };
     }
 
     fn features(self: Endpoint) wlr.TextInputV3.Features {
         return switch (self) {
-            .v1 => |v| v.current.features,
-            .v3 => |v| v.input.active_features,
+            .v1 => |protocol| protocol.current.features,
+            .v3 => |protocol| protocol.input.active_features,
         };
     }
 
     fn caret(self: Endpoint) ?wlr.Box {
         return switch (self) {
-            .v1 => |v| if (v.current.features.cursor_rectangle) v.current.cursor_rectangle else null,
-            .v3 => |v| if (v.cursor_rectangle_seen) v.input.current.cursor_rectangle else null,
+            .v1 => |protocol| if (protocol.current.features.cursor_rectangle) protocol.current.cursor_rectangle else null,
+            .v3 => |protocol| if (protocol.cursor_rectangle_seen) protocol.input.current.cursor_rectangle else null,
         };
     }
 };
@@ -75,17 +75,17 @@ pub fn create(server: *Server) !*Self {
     const self = try gpa.create(Self);
     errdefer gpa.destroy(self);
     // Display destruction cleans up globals on an initialization failure.
-    const ti = try wlr.TextInputManagerV3.create(server.wl_server);
-    const im = try wlr.InputMethodManagerV2.create(server.wl_server);
-    const vk = try wlr.VirtualKeyboardManagerV1.create(server.wl_server);
+    const text_input_manager_v3 = try wlr.TextInputManagerV3.create(server.wl_server);
+    const input_method_manager_v2 = try wlr.InputMethodManagerV2.create(server.wl_server);
+    const virtual_keyboard_manager_v1 = try wlr.VirtualKeyboardManagerV1.create(server.wl_server);
     self.* = .{ .server = server };
     self.inputs.init();
     self.v1_inputs.init();
     self.popups.init();
     if (!server.greeter_mode) self.v1_global = try Legacy.createGlobal(self);
-    ti.events.new_text_input.add(&self.new_input);
-    im.events.new_input_method.add(&self.new_method);
-    vk.events.new_virtual_keyboard.add(&self.new_keyboard);
+    text_input_manager_v3.events.new_text_input.add(&self.new_input);
+    input_method_manager_v2.events.new_input_method.add(&self.new_method);
+    virtual_keyboard_manager_v1.events.new_virtual_keyboard.add(&self.new_keyboard);
     server.input.seat.keyboard_state.events.focus_change.add(&self.focus_change);
     return self;
 }
@@ -185,16 +185,16 @@ pub fn syncFocus(self: *Self) void {
     }
     // Leave every old input before entering the new client. A client may have
     // multiple text-input objects, but only its most recently enabled one wins.
-    var it = self.inputs.iterator(.forward);
-    while (it.next()) |input| {
+    var iterator = self.inputs.iterator(.forward);
+    while (iterator.next()) |input| {
         if (input.input.focused_surface != null and input.input.focused_surface != surface) {
             if (self.isActive(.{ .v3 = input })) self.deactivate();
             input.input.sendLeave();
         }
     }
     if (surface) |focused| {
-        it = self.inputs.iterator(.forward);
-        while (it.next()) |input| {
+        iterator = self.inputs.iterator(.forward);
+        while (iterator.next()) |input| {
             if (input.input.focused_surface == null and input.input.resource.getClient() == focused.resource.getClient()) {
                 input.input.sendEnter(focused);
             }
@@ -386,10 +386,10 @@ fn methodDestroy(listener: *wl.Listener(void)) void {
     const self: *Self = @fieldParentPtr("method_destroy", listener);
     // Clear composition before leaving, so a reconnect cannot strand preedit.
     if (self.active) |active| switch (active) {
-        .v1 => |v| v.clearPreedit(),
-        .v3 => |v| if (v.input.focused_surface != null) {
-            v.input.sendPreeditString("", 0, 0);
-            v.input.sendDone();
+        .v1 => |protocol| protocol.clearPreedit(),
+        .v3 => |protocol| if (protocol.input.focused_surface != null) {
+            protocol.input.sendPreeditString("", 0, 0);
+            protocol.input.sendDone();
         },
     };
     self.detachMethod();
@@ -451,8 +451,8 @@ fn newPopup(listener: *wl.Listener(*wlr.InputPopupSurfaceV2), popup: *wlr.InputP
 
 /// The node showing `surface` under `tree`.
 fn surfaceNode(tree: *sn.Tree, surface: *wlr.Surface) ?*sn.Node {
-    var it = tree.children.iterator(.forward);
-    while (it.next()) |node| {
+    var iterator = tree.children.iterator(.forward);
+    while (iterator.next()) |node| {
         switch (node.type) {
             .tree => if (surfaceNode(@fieldParentPtr("node", node), surface)) |found| return found,
             .buffer => if (node.buffer().?.surface) |scene_surface| {
@@ -465,8 +465,8 @@ fn surfaceNode(tree: *sn.Tree, surface: *wlr.Surface) ?*sn.Node {
 }
 
 pub fn updatePopups(self: *Self) void {
-    var it = self.popups.iterator(.forward);
-    while (it.next()) |popup| {
+    var iterator = self.popups.iterator(.forward);
+    while (iterator.next()) |popup| {
         const visible = visible: {
             const shell = &self.server.input;
             if (self.server.locker != null or self.server.polkit_dialog != null or self.server.switcher.active() or self.server.world.overview.active() or
@@ -502,17 +502,17 @@ pub fn updatePopups(self: *Self) void {
                     if (!out.isAvailable()) continue;
                     var box: wlr.Box = undefined;
                     self.server.output_layout.getBox(out.wlr_output, &box);
-                    if (zone) |v| box = v.logical;
+                    if (zone) |zone_view| box = zone_view.logical;
                     if (frame.x < @as(f64, @floatFromInt(box.x + box.width)) and frame.x + frame_width > @as(f64, @floatFromInt(box.x)) and
                         frame.y < @as(f64, @floatFromInt(box.y + box.height)) and frame.y + frame_height > @as(f64, @floatFromInt(box.y))) on_output = true;
                 }
                 if (!on_output) break :visible false;
                 pane = panorama.membership(top);
                 const layout = self.server.world.toLayout(origin.x, origin.y);
-                const shown = if (zone) |v| v.display(layout.x, layout.y) else layout;
+                const shown = if (zone) |zone_view| zone_view.display(layout.x, layout.y) else layout;
                 x = shown.x;
                 y = shown.y;
-                if (zone) |v| scale *= v.scale;
+                if (zone) |zone_view| scale *= zone_view.scale;
                 scale *= self.server.world.camera.zoom();
             } else if (wlr.LayerSurfaceV1.tryFromWlrSurface(surface.getRootSurface()) == null) break :visible false;
             const rect = active.caret() orelse wlr.Box{ .x = 0, .y = 0, .width = surface.current.width, .height = surface.current.height };
@@ -532,7 +532,7 @@ pub fn updatePopups(self: *Self) void {
             const rh: i64 = @intFromFloat(@round(bounds.bottom - bounds.top));
             const output = home orelse Output.atLayout(self.server, @floatFromInt(wireCoordinate(rx)), @floatFromInt(wireCoordinate(ry))) orelse self.server.getDefaultOutput() orelse break :visible false;
             if (!@import("../projection.zig").setTreeOutput(&popup.tree.node, home)) break :visible false;
-            const usable = if (zone) |v| v.content else output.usableBox();
+            const usable = if (zone) |zone_view| zone_view.content else output.usableBox();
             const pw = popup.popup.surface.current.width;
             const ph = popup.popup.surface.current.height;
             const placement = @import("ime_placement.zig").place(.{ .x = rx, .y = ry, .width = rw, .height = rh }, .{ .x = usable.x, .y = usable.y, .width = usable.width, .height = usable.height }, pw, ph);
@@ -580,15 +580,15 @@ pub fn inspect(self: *Self, allocator: std.mem.Allocator) !@import("../ipc/proto
                 .content_purpose = state.content_type.purpose,
                 .content_hint = state.content_type.hint,
                 .cursor_rectangle = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height },
-                .surrounding_bytes = if (state.surrounding.text) |t| std.mem.len(t) else 0,
+                .surrounding_bytes = if (state.surrounding.text) |text| std.mem.len(text) else 0,
                 .pending = input.surface() == null or self.method == null,
             };
         }
     }
     var popups: std.ArrayList(std.meta.Elem(@FieldType(Result, "popups"))) = .empty;
     errdefer popups.deinit(allocator);
-    var it = self.popups.iterator(.forward);
-    while (it.next()) |popup| {
+    var iterator = self.popups.iterator(.forward);
+    while (iterator.next()) |popup| {
         var x: i32 = 0;
         var y: i32 = 0;
         const visible = popup.tree.node.coords(&x, &y);
@@ -611,8 +611,8 @@ pub fn inspect(self: *Self, allocator: std.mem.Allocator) !@import("../ipc/proto
 fn focusedInput(self: *Self, surface: *wlr.Surface) ?Endpoint {
     if (self.active) |input| if (input.surface() == surface) return input;
     var legacy = self.v1_inputs.iterator(.forward);
-    while (legacy.next()) |v| if (v.target == surface) return .{ .v1 = v };
+    while (legacy.next()) |candidate| if (candidate.target == surface) return .{ .v1 = candidate };
     var inputs = self.inputs.iterator(.forward);
-    while (inputs.next()) |v| if (v.input.resource.getClient() == surface.resource.getClient()) return .{ .v3 = v };
+    while (inputs.next()) |candidate| if (candidate.input.resource.getClient() == surface.resource.getClient()) return .{ .v3 = candidate };
     return null;
 }

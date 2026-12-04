@@ -72,37 +72,37 @@ pub const State = struct {
 
 pub fn open(self: *Switcher, server: *Server) !void {
     _ = projection.setTreeInert(&self.tree.?.node, true);
-    var r: ui.paint.Renderer = undefined;
+    var renderer: ui.paint.Renderer = undefined;
     if (server.config.compositor.switcher_circle_bg) {
         const diameter: f32 = @floatFromInt(self.width);
-        const bg = try PanelBuffer.create(self.width, self.width, self.scale);
-        defer bg.base.drop();
-        r = ui.paint.Renderer.init(bg.pixels, bg.width, bg.height, self.scale);
+        const panel = try PanelBuffer.create(self.width, self.width, self.scale);
+        defer panel.base.drop();
+        renderer = ui.paint.Renderer.init(panel.pixels, panel.width, panel.height, self.scale);
         // Darkness and opacity come from the window chrome, not a switcher-local
         // setting, so the disc matches whatever chrome look the user picked.
         const chrome = theme.global.window_bg;
-        r.fillRect(4, 4, diameter - 8, diameter - 8, .{ .color = .{ chrome[0], chrome[1], chrome[2], 1 }, .radius = diameter / 2, .border_width = 1, .border_color = theme.global.switcher_border });
-        self.background = try self.makeNode(&bg.base, self.width, self.width);
+        renderer.fillRect(4, 4, diameter - 8, diameter - 8, .{ .color = .{ chrome[0], chrome[1], chrome[2], 1 }, .radius = diameter / 2, .border_width = 1, .border_color = theme.global.switcher_border });
+        self.background = try self.makeNode(&panel.base, self.width, self.width);
     }
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |tl| {
-        if (!tl.isMapped() or tl.tab_hidden or !@import("../workspaces.zig").visible(tl)) continue;
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |window| {
+        if (!window.isMapped() or window.tab_hidden or !@import("../workspaces.zig").visible(window)) continue;
         const index = self.cards.items.len;
-        const group_index = try groupFor(self, server, tl.appId(), index);
+        const group_index = try groupFor(self, server, window.appId(), index);
         const group = &self.circle.groups.items[group_index];
         const tree = try self.tree.?.createSceneTree();
         const fill = try col.createRect(tree, 1, 1, col.Straight.fromRgba(theme.global.switcher_item_bg).premultiply());
         const icon_image = try PanelBuffer.create(40, 40, self.scale);
         defer icon_image.base.drop();
-        r = ui.paint.Renderer.init(icon_image.pixels, icon_image.width, icon_image.height, self.scale);
-        r.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcher_icon_bg, .radius = theme.global.switcher_icon_radius });
-        r.drawIcon(5, 5, 30, 30, .{ .id = .generic, .color = theme.global.switcher_fg });
+        renderer = ui.paint.Renderer.init(icon_image.pixels, icon_image.width, icon_image.height, self.scale);
+        renderer.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcher_icon_bg, .radius = theme.global.switcher_icon_radius });
+        renderer.drawIcon(5, 5, 30, 30, .{ .id = .generic, .color = theme.global.switcher_fg });
         const icon = try self.makeNode(&icon_image.base, 40, 40);
         // Only the hub presents an icon. Keep this node as the shared icon
         // loader's storage while the sector itself shows uninterrupted content.
         icon.node.setEnabled(false);
         const card: Switcher.Card = .{
-            .id = tl.id,
+            .id = window.id,
             .icon = icon,
             .icon_buffer = &icon_image.base,
             .icon_source = .{ .x = 0, .y = 0, .width = @floatFromInt(icon_image.width), .height = @floatFromInt(icon_image.height) },
@@ -117,7 +117,7 @@ pub fn open(self: *Switcher, server: *Server) !void {
         group.count += 1;
         const stored = &self.cards.items[index];
         _ = try stored.content.addNode(tree, Switcher.ignoreInput);
-        Switcher.updatePreview(stored, tl);
+        Switcher.updatePreview(stored, window);
     }
     // Seed every card's animated stack slot at its resting depth so an
     // unselected group's cascade renders correctly without having to wait
@@ -305,7 +305,7 @@ pub fn tick(self: *Switcher, output: *Output, now: i64) bool {
     const appear: f64 = self.circle.appear.value(now);
     const growth = cardGrowth(appear);
     const fade = hubFade(appear);
-    if (self.background) |bg| bg.setOpacity(theme.global.window_bg[3] * fade);
+    if (self.background) |background| background.setOpacity(theme.global.window_bg[3] * fade);
     const slots = @min(page_size, self.circle.groups.items.len - self.circle.page * page_size);
     const arc = layout.span(slots);
     const rotation: f64 = self.scroll.value(now);
@@ -410,20 +410,20 @@ fn updateBadge(self: *Switcher, card: *Switcher.Card, sector: layout.Sector) !vo
         return;
     }
     badge.node.setEnabled(true);
-    const s: f32 = @max(0.75, @min(1, @as(f32, @floatFromInt(self.width)) / 600));
-    const d: f32 = 22 * s * 1.3;
+    const factor: f32 = @max(0.75, @min(1, @as(f32, @floatFromInt(self.width)) / 600));
+    const diameter: f32 = 22 * factor * 1.3;
     if (self.circle.badge_key != group.count) {
-        const px: i32 = @intFromFloat(@ceil(d));
+        const px: i32 = @intFromFloat(@ceil(diameter));
         const image = try PanelBuffer.create(px, px, self.scale);
         defer image.base.drop();
-        var r = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
-        r.fillRect(0, 0, d, d, .{ .color = theme.global.switcher_selected_border, .radius = d / 2, .border_width = 1, .border_color = theme.global.switcher_item_bg });
+        var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
+        renderer.fillRect(0, 0, diameter, diameter, .{ .color = theme.global.switcher_selected_border, .radius = diameter / 2, .border_width = 1, .border_color = theme.global.switcher_item_bg });
         var badge_buf: [8]u8 = undefined;
         const badge_text = std.fmt.bufPrint(&badge_buf, "{d}", .{group.count}) catch "";
-        const font_size = 11 * 1.3 * s;
-        const text_width = ui.text.measureWidthF(badge_text, .manrope_heavy, font_size, self.scale) catch d;
+        const font_size = 11 * 1.3 * factor;
+        const text_width = ui.text.measureWidthF(badge_text, .manrope_heavy, font_size, self.scale) catch diameter;
         const text_height = font_size + 6;
-        r.drawText(d / 2 - text_width / 2, d / 2 - text_height / 2, text_width + 4, text_height, .{ .content = badge_text, .font_size = font_size, .weight = 700, .color = theme.global.on_accent });
+        renderer.drawText(diameter / 2 - text_width / 2, diameter / 2 - text_height / 2, text_width + 4, text_height, .{ .content = badge_text, .font_size = font_size, .weight = 700, .color = theme.global.on_accent });
         badge.setBuffer(&image.base);
         _ = image.base.lock();
         if (self.circle.badge_storage) |old| old.unlock();
@@ -433,22 +433,22 @@ fn updateBadge(self: *Switcher, card: *Switcher.Card, sector: layout.Sector) !vo
     }
     const inner_x = sector.arc.center[0] + sector.arc.axis[0] * sector.arc.radii[0];
     const inner_y = sector.arc.center[1] + sector.arc.axis[1] * sector.arc.radii[0];
-    const half_d: f64 = @floatCast(d / 2);
+    const half_d: f64 = @floatCast(diameter / 2);
     badge.node.setPosition(sector.x + @as(i32, @intFromFloat(inner_x - half_d)), sector.y + @as(i32, @intFromFloat(inner_y - half_d)));
 }
 
 fn paintHub(self: *Switcher, server: *Server) !void {
     const card = &self.cards.items[self.hovered orelse self.selected];
     self.refreshIcon(card);
-    const tl = server.findToplevelById(card.id) orelse return;
+    const window = server.findToplevelById(card.id) orelse return;
     const group = self.circle.groups.items[card.group];
-    const key = std.hash.Wyhash.hash(card.id, tl.title()) ^ (@as(u64, tl.workspace_id) << 32);
+    const key = std.hash.Wyhash.hash(card.id, window.title()) ^ (@as(u64, window.workspace_id) << 32);
     const size: i32 = @intFromFloat(@as(f32, @floatFromInt(self.width)) * 0.36 - 16);
     const x = @divTrunc(self.width - size, 2);
-    const s: f32 = @min(1, @as(f32, @floatFromInt(size)) / 210);
-    const text_scale = @max(0.85, s);
-    const d: f32 = @floatFromInt(size);
-    const icon_size: i32 = @intFromFloat(52 * s);
+    const factor: f32 = @min(1, @as(f32, @floatFromInt(size)) / 210);
+    const text_scale = @max(0.85, factor);
+    const diameter: f32 = @floatFromInt(size);
+    const icon_size: i32 = @intFromFloat(52 * factor);
     const icon = self.circle.hub_icon.?;
     if (self.circle.hub_icon_source != card.icon_buffer) {
         icon.setBuffer(card.icon_buffer);
@@ -457,29 +457,29 @@ fn paintHub(self: *Switcher, server: *Server) !void {
     icon.setDestSize(icon_size, icon_size);
     // -78*s keeps the icon's vertical centre where it was before growing it,
     // splitting the extra size between the title below and the arrow above.
-    icon.node.setPosition(@divTrunc(self.width - icon_size, 2), x + @as(i32, @intFromFloat(d / 2 - 78 * s)));
+    icon.node.setPosition(@divTrunc(self.width - icon_size, 2), x + @as(i32, @intFromFloat(diameter / 2 - 78 * factor)));
     if (self.circle.hub_key != key) {
         const image = try PanelBuffer.create(size, size, self.scale);
         defer image.base.drop();
-        var r = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
-        r.fillRect(0, 0, d, d, .{ .color = theme.global.switcher_item_bg, .radius = d / 2, .border_width = 1, .border_color = theme.global.switcher_border });
-        centered(&r, d, d / 2 - 22 * s, tl.title(), theme.global.switcher_title_size * text_scale, theme.global.switcher_fg);
+        var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
+        renderer.fillRect(0, 0, diameter, diameter, .{ .color = theme.global.switcher_item_bg, .radius = diameter / 2, .border_width = 1, .border_color = theme.global.switcher_border });
+        centered(&renderer, diameter, diameter / 2 - 22 * factor, window.title(), theme.global.switcher_title_size * text_scale, theme.global.switcher_fg);
         var workspace_buf: [128]u8 = undefined;
         const workspace = if (server.world.workspaces.active)
-            i18n.fmt(&workspace_buf, i18n.tr("Workspace {n}"), .{ .n = tl.workspace_id }) catch ""
+            i18n.fmt(&workspace_buf, i18n.tr("Workspace {n}"), .{ .n = window.workspace_id }) catch ""
         else
             i18n.tr("Window");
-        centered(&r, d, d / 2 + 2 * s, workspace, theme.global.switcher_app_size * text_scale, theme.global.switcher_dim);
+        centered(&renderer, diameter, diameter / 2 + 2 * factor, workspace, theme.global.switcher_app_size * text_scale, theme.global.switcher_dim);
         var count_buf: [64]u8 = undefined;
         const count = std.fmt.bufPrint(&count_buf, "{d} / {d}", .{ card.member + 1, group.count }) catch "";
-        centered(&r, d, d / 2 + 24 * s, count, theme.global.switcher_app_size * text_scale, theme.global.switcher_fg);
+        centered(&renderer, diameter, diameter / 2 + 24 * factor, count, theme.global.switcher_app_size * text_scale, theme.global.switcher_fg);
         if (self.circle.groups.items.len > page_size) {
             const pages = (self.circle.groups.items.len + page_size - 1) / page_size;
             const shown = @min(5, pages);
             const first = @min(self.circle.page -| 2, pages - shown);
             for (0..shown) |i| {
-                const dot_x = d / 2 + (@as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(shown - 1)) / 2) * 10 - 2;
-                r.fillRect(dot_x, d / 2 + 52 * s, 4, 4, .{ .radius = 2, .color = if (first + i == self.circle.page) theme.global.switcher_selected_border else theme.global.switcher_dim });
+                const dot_x = diameter / 2 + (@as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(shown - 1)) / 2) * 10 - 2;
+                renderer.fillRect(dot_x, diameter / 2 + 52 * factor, 4, 4, .{ .radius = 2, .color = if (first + i == self.circle.page) theme.global.switcher_selected_border else theme.global.switcher_dim });
             }
         }
         self.circle.hub.?.setBuffer(&image.base);
@@ -521,17 +521,17 @@ fn updateArrow(self: *Switcher, now: i64) void {
 
     const size: i32 = @intFromFloat(@as(f32, @floatFromInt(self.width)) * 0.36 - 16);
     const x = @divTrunc(self.width - size, 2);
-    const s: f32 = @min(1, @as(f32, @floatFromInt(size)) / 210);
-    const d: f32 = @floatFromInt(size);
-    const arrow_size = 28 * s;
+    const factor: f32 = @min(1, @as(f32, @floatFromInt(size)) / 210);
+    const diameter: f32 = @floatFromInt(size);
+    const arrow_size = 28 * factor;
     // Generous padding: a square rotated about its own center at any angle
     // still fits a canvas 1.5x its side.
     const canvas: i32 = @intFromFloat(@ceil(arrow_size * 1.5));
     const image = PanelBuffer.create(canvas, canvas, self.scale) catch return;
     defer image.base.drop();
-    var r = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
+    var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
     const off = (@as(f32, @floatFromInt(canvas)) - arrow_size) / 2;
-    r.drawIcon(off, off, arrow_size, arrow_size, .{
+    renderer.drawIcon(off, off, arrow_size, arrow_size, .{
         .id = .caret_up,
         .color = theme.global.switcher_selected_border,
         .rotation = self.circle.arrow_angle.value(now),
@@ -544,8 +544,8 @@ fn updateArrow(self: *Switcher, now: i64) void {
     // Keep the caret just inside the hub's rim, on the angular bisector of
     // the hovered sector. Position and orientation share the eased angle.
     const angle = self.circle.arrow_angle.value(now);
-    const radius = d / 2 - 2 * s - arrow_size / 2;
-    const center = @as(f32, @floatFromInt(x)) + d / 2;
+    const radius = diameter / 2 - 2 * factor - arrow_size / 2;
+    const center = @as(f32, @floatFromInt(x)) + diameter / 2;
     const pivot_x = center + @sin(angle) * radius;
     const pivot_y = center - @cos(angle) * radius;
     const half_canvas: f32 = @as(f32, @floatFromInt(canvas)) / 2;
@@ -555,7 +555,7 @@ fn updateArrow(self: *Switcher, now: i64) void {
     );
 }
 
-fn centered(r: *ui.paint.Renderer, width: f32, y: f32, value: []const u8, size: f32, color: [4]f32) void {
+fn centered(renderer: *ui.paint.Renderer, width: f32, y: f32, value: []const u8, size: f32, color: [4]f32) void {
     const x = @max(12, ui.paint.centeredTextX(0, width, value, size));
-    r.drawText(x, y, width - x - 12, size + 8, .{ .content = value, .font_size = size, .color = color });
+    renderer.drawText(x, y, width - x - 12, size + 8, .{ .content = value, .font_size = size, .color = color });
 }

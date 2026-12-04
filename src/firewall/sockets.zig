@@ -27,8 +27,8 @@ fn hexAddress(a: Allocator, hex: []const u8) ![]const u8 {
         var bytes: [16]u8 = undefined;
         for (0..4) |i| {
             const word = try std.fmt.parseInt(u32, hex[i * 8 .. i * 8 + 8], 16);
-            const le: [4]u8 = @bitCast(std.mem.nativeToLittle(u32, word));
-            @memcpy(bytes[i * 4 .. i * 4 + 4], &le);
+            const word_bytes: [4]u8 = @bitCast(std.mem.nativeToLittle(u32, word));
+            @memcpy(bytes[i * 4 .. i * 4 + 4], &word_bytes);
         }
         if (std.mem.allEqual(u8, &bytes, 0)) return "::";
         if (std.mem.allEqual(u8, bytes[0..15], 0) and bytes[15] == 1) return "::1";
@@ -50,17 +50,17 @@ pub fn parseProcNet(a: Allocator, text: []const u8, proto: model.Proto, out: *st
     var lines = std.mem.splitScalar(u8, text, '\n');
     _ = lines.next();
     while (lines.next()) |line| {
-        var it = std.mem.tokenizeAny(u8, line, " \t");
-        _ = it.next() orelse continue;
-        const local = it.next() orelse continue;
-        const remote = it.next() orelse continue;
-        const state = it.next() orelse continue;
-        _ = it.next();
-        _ = it.next();
-        _ = it.next();
-        const uid_text = it.next() orelse continue;
-        _ = it.next();
-        const inode_text = it.next() orelse continue;
+        var words = std.mem.tokenizeAny(u8, line, " \t");
+        _ = words.next() orelse continue;
+        const local = words.next() orelse continue;
+        const remote = words.next() orelse continue;
+        const state = words.next() orelse continue;
+        _ = words.next();
+        _ = words.next();
+        _ = words.next();
+        const uid_text = words.next() orelse continue;
+        _ = words.next();
+        const inode_text = words.next() orelse continue;
         const listening = if (proto == .tcp) std.mem.eql(u8, state, "0A") else std.mem.eql(u8, state, "07") and std.mem.endsWith(u8, remote, ":0000");
         if (!listening) continue;
         const colon = std.mem.indexOfScalar(u8, local, ':') orelse continue;
@@ -84,14 +84,14 @@ pub fn parseSockstat(a: Allocator, text: []const u8) ![]Socket {
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| {
         var fields: [8][]const u8 = undefined;
-        var n: usize = 0;
-        var it = std.mem.tokenizeAny(u8, line, " \t");
-        while (it.next()) |field| {
-            if (n == fields.len) break;
-            fields[n] = field;
-            n += 1;
+        var count: usize = 0;
+        var words = std.mem.tokenizeAny(u8, line, " \t");
+        while (words.next()) |field| {
+            if (count == fields.len) break;
+            fields[count] = field;
+            count += 1;
         }
-        if (n < 7) continue;
+        if (count < 7) continue;
         if (std.mem.eql(u8, fields[0], "USER")) continue;
         const proto_text = fields[4];
         const proto: model.Proto = if (std.mem.startsWith(u8, proto_text, "tcp")) .tcp else if (std.mem.startsWith(u8, proto_text, "udp")) .udp else continue;
@@ -116,14 +116,14 @@ pub fn parseSockstat(a: Allocator, text: []const u8) ![]Socket {
 /// 0.0.0.0 and :: shows once.
 pub fn listeners(a: Allocator, sockets: []const Socket, status: model.Status) ![]model.Listener {
     var list: std.ArrayList(model.Listener) = .empty;
-    outer: for (sockets) |s| {
+    outer: for (sockets) |socket| {
         for (list.items) |existing| {
-            if (existing.proto == s.proto and existing.port == s.port and std.mem.eql(u8, existing.process, s.process) and
-                (std.mem.eql(u8, existing.address, s.address) or (wildcard(existing.address) and wildcard(s.address)))) continue :outer;
+            if (existing.proto == socket.proto and existing.port == socket.port and std.mem.eql(u8, existing.process, socket.process) and
+                (std.mem.eql(u8, existing.address, socket.address) or (wildcard(existing.address) and wildcard(socket.address)))) continue :outer;
         }
-        var l: model.Listener = .{ .proto = s.proto, .address = s.address, .port = s.port, .process = s.process, .pid = s.pid, .uid = s.uid };
-        l.verdict = model.verdict(status, l);
-        try list.append(a, l);
+        var listener: model.Listener = .{ .proto = socket.proto, .address = socket.address, .port = socket.port, .process = socket.process, .pid = socket.pid, .uid = socket.uid };
+        listener.verdict = model.verdict(status, listener);
+        try list.append(a, listener);
     }
     std.mem.sort(model.Listener, list.items, {}, struct {
         fn less(_: void, x: model.Listener, y: model.Listener) bool {

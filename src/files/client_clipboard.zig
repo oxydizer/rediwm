@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const wl = @import("wayland").client.wl;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const transfer = @import("transfer.zig");
 const max_sends = @import("client_lifecycle.zig").max_sends;
@@ -113,7 +113,7 @@ pub fn cancelReceive(self: *Client) void {
 }
 
 pub fn receiveClipboard(self: *Client) void {
-    const receive = if (self.receiving) |*r| r else return;
+    const receive = if (self.receiving) |*receiving| receiving else return;
     if (app_mod.nowMs() - receive.started > transfer.timeout_ms) {
         self.app.setStatusNotice(@import("i18n").tr("Clipboard transfer timed out"), true);
         self.cancelReceive();

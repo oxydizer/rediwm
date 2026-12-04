@@ -18,358 +18,358 @@ pub fn buildRequest(allocator: std.mem.Allocator, command: Command) !std.ArrayLi
         .outputs => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"outputs\"}\n"),
         .focused_window => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"focused_window\"}\n"),
         .workspaces => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"workspaces\"}\n"),
-        .event_stream => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            if (p.events != null or p.window_id != null or p.output != null) {
-                try bw.writeAll("{\"version\":1,\"command\":\"event_stream\",\"params\":{");
+        .event_stream => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            if (args.events != null or args.window_id != null or args.output != null) {
+                try buffer_writer.writeAll("{\"version\":1,\"command\":\"event_stream\",\"params\":{");
                 var comma = false;
-                if (p.events) |evs| {
-                    try bw.writeAll("\"events\":[");
+                if (args.events) |evs| {
+                    try buffer_writer.writeAll("\"events\":[");
                     for (evs, 0..) |ev, i| {
-                        if (i > 0) try bw.writeByte(',');
-                        try bw.print("{f}", .{std.json.fmt(ev, .{})});
+                        if (i > 0) try buffer_writer.writeByte(',');
+                        try buffer_writer.print("{f}", .{std.json.fmt(ev, .{})});
                     }
-                    try bw.writeByte(']');
+                    try buffer_writer.writeByte(']');
                     comma = true;
                 }
-                if (p.window_id) |wid| {
-                    if (comma) try bw.writeByte(',');
-                    try bw.print("\"window_id\":{d}", .{wid});
+                if (args.window_id) |wid| {
+                    if (comma) try buffer_writer.writeByte(',');
+                    try buffer_writer.print("\"window_id\":{d}", .{wid});
                     comma = true;
                 }
-                if (p.output) |out| {
-                    if (comma) try bw.writeByte(',');
-                    try bw.print("\"output\":{f}", .{std.json.fmt(out, .{})});
+                if (args.output) |out| {
+                    if (comma) try buffer_writer.writeByte(',');
+                    try buffer_writer.print("\"output\":{f}", .{std.json.fmt(out, .{})});
                     comma = true;
                 }
-                try bw.writeAll("}}\n");
+                try buffer_writer.writeAll("}}\n");
             } else {
-                try bw.writeAll("{\"version\":1,\"command\":\"event_stream\"}\n");
+                try buffer_writer.writeAll("{\"version\":1,\"command\":\"event_stream\"}\n");
             }
         },
-        .focus_window => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"focus_window\",\"params\":{{\"id\":{d}}}}}\n", .{p.id});
+        .focus_window => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"focus_window\",\"params\":{{\"id\":{d}}}}}\n", .{args.id});
         },
-        .close_window => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            if (p.id) |id| {
-                try bw.print("{{\"version\":1,\"command\":\"close_window\",\"params\":{{\"id\":{d}}}}}\n", .{id});
+        .close_window => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            if (args.id) |id| {
+                try buffer_writer.print("{{\"version\":1,\"command\":\"close_window\",\"params\":{{\"id\":{d}}}}}\n", .{id});
             } else {
-                try bw.writeAll("{\"version\":1,\"command\":\"close_window\"}\n");
+                try buffer_writer.writeAll("{\"version\":1,\"command\":\"close_window\"}\n");
             }
         },
-        .move_window_to => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"move_window_to\",\"params\":{{\"id\":{d}", .{p.id});
-            if (p.x) |x| if (p.y) |y| try bw.print(",\"x\":{d},\"y\":{d}", .{ x, y });
-            if (p.output) |output| try bw.print(",\"output\":{f}", .{std.json.fmt(output, .{})});
-            try bw.writeAll("}}\n");
+        .move_window_to => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"move_window_to\",\"params\":{{\"id\":{d}", .{args.id});
+            if (args.x) |x| if (args.y) |y| try buffer_writer.print(",\"x\":{d},\"y\":{d}", .{ x, y });
+            if (args.output) |output| try buffer_writer.print(",\"output\":{f}", .{std.json.fmt(output, .{})});
+            try buffer_writer.writeAll("}}\n");
         },
-        .spawn => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.writeAll("{\"version\":1,\"command\":\"spawn\",\"params\":{\"argv\":[");
-            for (p.argv, 0..) |arg, i| {
-                if (i > 0) try bw.writeByte(',');
-                try bw.print("{f}", .{std.json.fmt(arg, .{})});
+        .spawn => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.writeAll("{\"version\":1,\"command\":\"spawn\",\"params\":{\"argv\":[");
+            for (args.argv, 0..) |arg, i| {
+                if (i > 0) try buffer_writer.writeByte(',');
+                try buffer_writer.print("{f}", .{std.json.fmt(arg, .{})});
             }
-            try bw.writeAll("]}}\n");
+            try buffer_writer.writeAll("]}}\n");
         },
-        .move_cursor => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            if (p.output) |out| {
-                try bw.print("{{\"version\":1,\"command\":\"move_cursor\",\"params\":{{\"x\":{d},\"y\":{d},\"output\":{f}}}}}\n", .{ p.x, p.y, std.json.fmt(out, .{}) });
+        .move_cursor => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            if (args.output) |out| {
+                try buffer_writer.print("{{\"version\":1,\"command\":\"move_cursor\",\"params\":{{\"x\":{d},\"y\":{d},\"output\":{f}}}}}\n", .{ args.x, args.y, std.json.fmt(out, .{}) });
             } else {
-                try bw.print("{{\"version\":1,\"command\":\"move_cursor\",\"params\":{{\"x\":{d},\"y\":{d}}}}}\n", .{ p.x, p.y });
+                try buffer_writer.print("{{\"version\":1,\"command\":\"move_cursor\",\"params\":{{\"x\":{d},\"y\":{d}}}}}\n", .{ args.x, args.y });
             }
         },
-        .move_cursor_relative => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"move_cursor_relative\",\"params\":{{\"dx\":{d},\"dy\":{d}}}}}\n", .{ p.dx, p.dy });
+        .move_cursor_relative => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"move_cursor_relative\",\"params\":{{\"dx\":{d},\"dy\":{d}}}}}\n", .{ args.dx, args.dy });
         },
-        .pointer_button => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"pointer_button\",\"params\":{{\"button\":{d},\"pressed\":{s}}}}}\n", .{ p.button, if (p.pressed) "true" else "false" });
+        .pointer_button => |button| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"pointer_button\",\"params\":{{\"button\":{d},\"pressed\":{s}}}}}\n", .{ button.button, if (button.pressed) "true" else "false" });
         },
-        .click => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"click\",\"params\":{{\"button\":{d}}}}}\n", .{p.button});
+        .click => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"click\",\"params\":{{\"button\":{d}}}}}\n", .{args.button});
         },
-        .scroll => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"scroll\",\"params\":{{\"dx\":{d},\"dy\":{d}}}}}\n", .{ p.dx, p.dy });
+        .scroll => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"scroll\",\"params\":{{\"dx\":{d},\"dy\":{d}}}}}\n", .{ args.dx, args.dy });
         },
-        .key => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"key\",\"params\":{{\"keycode\":{d},\"pressed\":{s}}}}}\n", .{ p.keycode, if (p.pressed) "true" else "false" });
+        .key => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"key\",\"params\":{{\"keycode\":{d},\"pressed\":{s}}}}}\n", .{ args.keycode, if (args.pressed) "true" else "false" });
         },
-        .key_press => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"key_press\",\"params\":{{\"key\":{f}}}}}\n", .{std.json.fmt(p.key, .{})});
+        .key_press => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"key_press\",\"params\":{{\"key\":{f}}}}}\n", .{std.json.fmt(args.key, .{})});
         },
-        .type_text => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"type_text\",\"params\":{{\"text\":{f}}}}}\n", .{std.json.fmt(p.text, .{})});
+        .type_text => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"type_text\",\"params\":{{\"text\":{f}}}}}\n", .{std.json.fmt(args.text, .{})});
         },
-        .drag => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            if (p.output) |out| {
-                try bw.print("{{\"version\":1,\"command\":\"drag\",\"params\":{{\"from_x\":{d},\"from_y\":{d},\"to_x\":{d},\"to_y\":{d},\"button\":{d},\"output\":{f}}}}}\n", .{ p.from_x, p.from_y, p.to_x, p.to_y, p.button, std.json.fmt(out, .{}) });
+        .drag => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            if (args.output) |out| {
+                try buffer_writer.print("{{\"version\":1,\"command\":\"drag\",\"params\":{{\"from_x\":{d},\"from_y\":{d},\"to_x\":{d},\"to_y\":{d},\"button\":{d},\"output\":{f}}}}}\n", .{ args.from_x, args.from_y, args.to_x, args.to_y, args.button, std.json.fmt(out, .{}) });
             } else {
-                try bw.print("{{\"version\":1,\"command\":\"drag\",\"params\":{{\"from_x\":{d},\"from_y\":{d},\"to_x\":{d},\"to_y\":{d},\"button\":{d}}}}}\n", .{ p.from_x, p.from_y, p.to_x, p.to_y, p.button });
+                try buffer_writer.print("{{\"version\":1,\"command\":\"drag\",\"params\":{{\"from_x\":{d},\"from_y\":{d},\"to_x\":{d},\"to_y\":{d},\"button\":{d}}}}}\n", .{ args.from_x, args.from_y, args.to_x, args.to_y, args.button });
             }
         },
-        .screenshot => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.writeAll("{\"version\":1,\"command\":\"screenshot\",\"params\":{");
+        .screenshot => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.writeAll("{\"version\":1,\"command\":\"screenshot\",\"params\":{");
             var comma = false;
-            if (p.output) |out| {
-                try bw.print("\"output\":{f}", .{std.json.fmt(out, .{})});
+            if (args.output) |out| {
+                try buffer_writer.print("\"output\":{f}", .{std.json.fmt(out, .{})});
                 comma = true;
             }
-            if (p.window_id) |wid| {
-                if (comma) try bw.writeByte(',');
-                try bw.print("\"window_id\":{d}", .{wid});
+            if (args.window_id) |wid| {
+                if (comma) try buffer_writer.writeByte(',');
+                try buffer_writer.print("\"window_id\":{d}", .{wid});
                 comma = true;
             }
-            if (p.mode) |m| {
-                if (comma) try bw.writeByte(',');
-                try bw.print("\"mode\":{f}", .{std.json.fmt(m, .{})});
+            if (args.mode) |mode| {
+                if (comma) try buffer_writer.writeByte(',');
+                try buffer_writer.print("\"mode\":{f}", .{std.json.fmt(mode, .{})});
                 comma = true;
             }
-            if (p.include_cursor) {
-                if (comma) try bw.writeByte(',');
-                try bw.writeAll("\"include_cursor\":true");
+            if (args.include_cursor) {
+                if (comma) try buffer_writer.writeByte(',');
+                try buffer_writer.writeAll("\"include_cursor\":true");
                 comma = true;
             }
-            if (p.path) |path| {
-                if (comma) try bw.writeByte(',');
-                try bw.print("\"path\":{f}", .{std.json.fmt(path, .{})});
+            if (args.path) |path| {
+                if (comma) try buffer_writer.writeByte(',');
+                try buffer_writer.print("\"path\":{f}", .{std.json.fmt(path, .{})});
                 comma = true;
             }
-            try bw.writeAll("}}\n");
+            try buffer_writer.writeAll("}}\n");
         },
-        .set_master_volume => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"set_master_volume\",\"params\":{{\"volume\":{d}}}}}\n", .{p.volume});
+        .set_master_volume => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"set_master_volume\",\"params\":{{\"volume\":{d}}}}}\n", .{args.volume});
         },
         .toggle_mute => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"toggle_mute\"}\n"),
-        .set_app_volume => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"set_app_volume\",\"params\":{{\"index\":{d},\"volume\":{d}}}}}\n", .{ p.index, p.volume });
+        .set_app_volume => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"set_app_volume\",\"params\":{{\"index\":{d},\"volume\":{d}}}}}\n", .{ args.index, args.volume });
         },
-        .set_app_mute => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"set_app_mute\",\"params\":{{\"index\":{d},\"muted\":{s}}}}}\n", .{ p.index, if (p.muted) "true" else "false" });
+        .set_app_mute => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"set_app_mute\",\"params\":{{\"index\":{d},\"muted\":{s}}}}}\n", .{ args.index, if (args.muted) "true" else "false" });
         },
         .get_audio_state => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_audio_state\"}\n"),
         .get_panel_stats => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_panel_stats\"}\n"),
         .reset_panel_stats => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"reset_panel_stats\"}\n"),
-        .set_anim_time => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            if (p.ms) |ms| {
-                try bw.print("{{\"version\":1,\"command\":\"set_anim_time\",\"params\":{{\"ms\":{d}}}}}\n", .{ms});
+        .set_anim_time => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            if (args.ms) |ms| {
+                try buffer_writer.print("{{\"version\":1,\"command\":\"set_anim_time\",\"params\":{{\"ms\":{d}}}}}\n", .{ms});
             } else {
-                try bw.writeAll("{\"version\":1,\"command\":\"set_anim_time\",\"params\":{\"ms\":null}}\n");
+                try buffer_writer.writeAll("{\"version\":1,\"command\":\"set_anim_time\",\"params\":{\"ms\":null}}\n");
             }
         },
         .open_start_menu => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"open_start_menu\"}\n"),
         .open_control_center => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"open_control_center\"}\n"),
         .open_power_menu => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"open_power_menu\"}\n"),
-        .raw => |r| {
-            try req_buf.appendSlice(allocator, r);
-            if (!std.mem.endsWith(u8, r, "\n")) {
+        .raw => |raw| {
+            try req_buf.appendSlice(allocator, raw);
+            if (!std.mem.endsWith(u8, raw, "\n")) {
                 try req_buf.append(allocator, '\n');
             }
         },
         .state => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_state\"}\n"),
         .describe => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"describe_ipc\"}\n"),
-        .window_debug => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"get_window_debug\",\"params\":{{\"id\":{d}}}}}\n", .{p.id});
+        .window_debug => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"get_window_debug\",\"params\":{{\"id\":{d}}}}}\n", .{args.id});
         },
-        .window_rules => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"get_window_rules\",\"params\":{{\"id\":{d}}}}}\n", .{p.id});
+        .window_rules => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"get_window_rules\",\"params\":{{\"id\":{d}}}}}\n", .{args.id});
         },
-        .match_window_rules => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.writeAll("{\"version\":1,\"command\":\"match_window_rules\",\"params\":{");
+        .match_window_rules => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.writeAll("{\"version\":1,\"command\":\"match_window_rules\",\"params\":{");
             var comma = false;
-            if (p.app_id) |app| {
-                try bw.print("\"app_id\":{f}", .{std.json.fmt(app, .{})});
+            if (args.app_id) |app| {
+                try buffer_writer.print("\"app_id\":{f}", .{std.json.fmt(app, .{})});
                 comma = true;
             }
-            if (p.title) |t| {
-                if (comma) try bw.writeByte(',');
-                try bw.print("\"title\":{f}", .{std.json.fmt(t, .{})});
+            if (args.title) |title| {
+                if (comma) try buffer_writer.writeByte(',');
+                try buffer_writer.print("\"title\":{f}", .{std.json.fmt(title, .{})});
                 comma = true;
             }
-            if (p.x11_class) |cls| {
-                if (comma) try bw.writeByte(',');
-                try bw.print("\"x11_class\":{f}", .{std.json.fmt(cls, .{})});
+            if (args.x11_class) |cls| {
+                if (comma) try buffer_writer.writeByte(',');
+                try buffer_writer.print("\"x11_class\":{f}", .{std.json.fmt(cls, .{})});
                 comma = true;
             }
-            if (p.x11_instance) |inst| {
-                if (comma) try bw.writeByte(',');
-                try bw.print("\"x11_instance\":{f}", .{std.json.fmt(inst, .{})});
+            if (args.x11_instance) |inst| {
+                if (comma) try buffer_writer.writeByte(',');
+                try buffer_writer.print("\"x11_instance\":{f}", .{std.json.fmt(inst, .{})});
                 comma = true;
             }
-            if (p.backend) |b| {
-                if (comma) try bw.writeByte(',');
-                try bw.print("\"backend\":{f}", .{std.json.fmt(b, .{})});
+            if (args.backend) |backend| {
+                if (comma) try buffer_writer.writeByte(',');
+                try buffer_writer.print("\"backend\":{f}", .{std.json.fmt(backend, .{})});
                 comma = true;
             }
-            if (p.dialog) |d| {
-                if (comma) try bw.writeByte(',');
-                try bw.print("\"dialog\":{}", .{d});
+            if (args.dialog) |dialog| {
+                if (comma) try buffer_writer.writeByte(',');
+                try buffer_writer.print("\"dialog\":{}", .{dialog});
             }
-            try bw.writeAll("}}\n");
+            try buffer_writer.writeAll("}}\n");
         },
         .night_light => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_night_light\"}\n"),
         .notifications => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_notifications\"}\n"),
-        .shell_state => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            if (p.output) |out| {
-                try bw.print("{{\"version\":1,\"command\":\"get_shell_state\",\"params\":{{\"output\":{f}}}}}\n", .{std.json.fmt(out, .{})});
+        .shell_state => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            if (args.output) |out| {
+                try buffer_writer.print("{{\"version\":1,\"command\":\"get_shell_state\",\"params\":{{\"output\":{f}}}}}\n", .{std.json.fmt(out, .{})});
             } else {
-                try bw.writeAll("{\"version\":1,\"command\":\"get_shell_state\"}\n");
+                try buffer_writer.writeAll("{\"version\":1,\"command\":\"get_shell_state\"}\n");
             }
         },
         .keyboard_layouts => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_keyboard_layouts\"}\n"),
         .switch_layout => |target| {
-            const bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.writeAll("{\"version\":1,\"command\":\"switch_layout\",\"params\":{\"layout\":");
+            const buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.writeAll("{\"version\":1,\"command\":\"switch_layout\",\"params\":{\"layout\":");
             switch (target) {
-                .next => try bw.writeAll("\"next\""),
-                .prev => try bw.writeAll("\"prev\""),
-                .index => |idx| try bw.print("{d}", .{idx}),
+                .next => try buffer_writer.writeAll("\"next\""),
+                .prev => try buffer_writer.writeAll("\"prev\""),
+                .index => |idx| try buffer_writer.print("{d}", .{idx}),
             }
-            try bw.writeAll("}}\n");
+            try buffer_writer.writeAll("}}\n");
         },
         .input_sources => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_input_sources\"}\n"),
         .switch_input_source => |target| {
-            const bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.writeAll("{\"version\":1,\"command\":\"switch_input_source\",\"params\":{\"source\":");
+            const buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.writeAll("{\"version\":1,\"command\":\"switch_input_source\",\"params\":{\"source\":");
             switch (target) {
-                .next => try bw.writeAll("\"next\""),
-                .prev => try bw.writeAll("\"prev\""),
-                .index => |idx| try bw.print("{d}", .{idx}),
+                .next => try buffer_writer.writeAll("\"next\""),
+                .prev => try buffer_writer.writeAll("\"prev\""),
+                .index => |idx| try buffer_writer.print("{d}", .{idx}),
             }
-            try bw.writeAll("}}\n");
+            try buffer_writer.writeAll("}}\n");
         },
         .text_input => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_text_input\"}\n"),
         .input_state => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_input_state\"}\n"),
-        .hit_test => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            if (p.output) |out| {
-                try bw.print("{{\"version\":1,\"command\":\"hit_test\",\"params\":{{\"x\":{d},\"y\":{d},\"output\":{f}}}}}\n", .{ p.x, p.y, std.json.fmt(out, .{}) });
+        .hit_test => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            if (args.output) |out| {
+                try buffer_writer.print("{{\"version\":1,\"command\":\"hit_test\",\"params\":{{\"x\":{d},\"y\":{d},\"output\":{f}}}}}\n", .{ args.x, args.y, std.json.fmt(out, .{}) });
             } else {
-                try bw.print("{{\"version\":1,\"command\":\"hit_test\",\"params\":{{\"x\":{d},\"y\":{d}}}}}\n", .{ p.x, p.y });
+                try buffer_writer.print("{{\"version\":1,\"command\":\"hit_test\",\"params\":{{\"x\":{d},\"y\":{d}}}}}\n", .{ args.x, args.y });
             }
         },
-        .scene_tree => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            if (p.max_depth) |md| {
-                try bw.print("{{\"version\":1,\"command\":\"get_scene_tree\",\"params\":{{\"max_depth\":{d}}}}}\n", .{md});
+        .scene_tree => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            if (args.max_depth) |max_depth| {
+                try buffer_writer.print("{{\"version\":1,\"command\":\"get_scene_tree\",\"params\":{{\"max_depth\":{d}}}}}\n", .{max_depth});
             } else {
-                try bw.writeAll("{\"version\":1,\"command\":\"get_scene_tree\"}\n");
+                try buffer_writer.writeAll("{\"version\":1,\"command\":\"get_scene_tree\"}\n");
             }
         },
         .layers => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_layer_surfaces\"}\n"),
         .panels => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"list_panels\"}\n"),
-        .widget_tree => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"get_widget_tree\",\"params\":{{\"panel\":{f}}}}}\n", .{std.json.fmt(p.panel, .{})});
+        .widget_tree => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"get_widget_tree\",\"params\":{{\"panel\":{f}}}}}\n", .{std.json.fmt(args.panel, .{})});
         },
         .config => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_config_status\"}\n"),
         .runtime => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_runtime_info\"}\n"),
         .perf => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"get_performance_stats\"}\n"),
         .perf_reset => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"reset_performance_stats\"}\n"),
-        .wait => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"wait_for\",\"params\":{{\"condition\":{f}", .{std.json.fmt(p.condition, .{})});
-            if (p.timeout_ms) |t| try bw.print(",\"timeout_ms\":{d}", .{t});
-            if (p.window_id) |wid| try bw.print(",\"window_id\":{d}", .{wid});
-            if (p.output) |out| try bw.print(",\"output\":{f}", .{std.json.fmt(out, .{})});
-            try bw.writeAll("}}\n");
+        .wait => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"wait_for\",\"params\":{{\"condition\":{f}", .{std.json.fmt(args.condition, .{})});
+            if (args.timeout_ms) |timeout_ms| try buffer_writer.print(",\"timeout_ms\":{d}", .{timeout_ms});
+            if (args.window_id) |wid| try buffer_writer.print(",\"window_id\":{d}", .{wid});
+            if (args.output) |out| try buffer_writer.print(",\"output\":{f}", .{std.json.fmt(out, .{})});
+            try buffer_writer.writeAll("}}\n");
         },
-        .wait_frame => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.writeAll("{\"version\":1,\"command\":\"wait_for_frame\",\"params\":{");
+        .wait_frame => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.writeAll("{\"version\":1,\"command\":\"wait_for_frame\",\"params\":{");
             var comma = false;
-            if (p.output) |out| {
-                try bw.print("\"output\":{f}", .{std.json.fmt(out, .{})});
+            if (args.output) |out| {
+                try buffer_writer.print("\"output\":{f}", .{std.json.fmt(out, .{})});
                 comma = true;
             }
-            if (p.timeout_ms) |t| {
-                if (comma) try bw.writeByte(',');
-                try bw.print("\"timeout_ms\":{d}", .{t});
+            if (args.timeout_ms) |timeout_ms| {
+                if (comma) try buffer_writer.writeByte(',');
+                try buffer_writer.print("\"timeout_ms\":{d}", .{timeout_ms});
             }
-            try bw.writeAll("}}\n");
+            try buffer_writer.writeAll("}}\n");
         },
-        .dump_buffer => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"dump_buffer\",\"params\":{{\"target\":{f}", .{std.json.fmt(p.target, .{})});
-            if (p.window_id) |wid| try bw.print(",\"window_id\":{d}", .{wid});
-            if (p.output) |out| try bw.print(",\"output\":{f}", .{std.json.fmt(out, .{})});
-            try bw.writeAll("}}\n");
+        .dump_buffer => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"dump_buffer\",\"params\":{{\"target\":{f}", .{std.json.fmt(args.target, .{})});
+            if (args.window_id) |wid| try buffer_writer.print(",\"window_id\":{d}", .{wid});
+            if (args.output) |out| try buffer_writer.print(",\"output\":{f}", .{std.json.fmt(out, .{})});
+            try buffer_writer.writeAll("}}\n");
         },
-        .sample_pixels => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"sample_pixels\",\"params\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}", .{ p.x, p.y, p.width, p.height });
-            if (p.output) |out| try bw.print(",\"output\":{f}", .{std.json.fmt(out, .{})});
-            try bw.writeAll("}}\n");
+        .sample_pixels => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"sample_pixels\",\"params\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}", .{ args.x, args.y, args.width, args.height });
+            if (args.output) |out| try buffer_writer.print(",\"output\":{f}", .{std.json.fmt(out, .{})});
+            try buffer_writer.writeAll("}}\n");
         },
-        .output_config => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"set_output_config\",\"params\":{{\"output\":{f}", .{std.json.fmt(p.output, .{})});
+        .output_config => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"set_output_config\",\"params\":{{\"output\":{f}", .{std.json.fmt(args.output, .{})});
             inline for (.{ "width", "height", "refresh_mhz", "x", "y", "scale" }) |field| {
-                if (@field(p, field)) |value| try bw.print(",\"{s}\":{d}", .{ field, value });
+                if (@field(args, field)) |value| try buffer_writer.print(",\"{s}\":{d}", .{ field, value });
             }
-            if (p.auto_scale) try bw.writeAll(",\"scale\":\"auto\"");
-            if (p.auto_position) try bw.writeAll(",\"position\":\"auto\"");
-            if (p.enabled) |value| try bw.print(",\"enabled\":{s}", .{if (value) "true" else "false"});
-            if (p.primary) |value| try bw.print(",\"primary\":{s}", .{if (value) "true" else "false"});
-            if (p.transform) |value| try bw.print(",\"transform\":\"{s}\"", .{protocol.outputTransformName(value)});
-            if (p.adaptive_sync) |value| try bw.print(",\"adaptive_sync\":\"{s}\"", .{@tagName(value)});
-            if (p.hdr) |value| try bw.print(",\"hdr\":\"{s}\"", .{@tagName(value)});
-            if (p.sdr_white) |value| try bw.print(",\"sdr_white\":{d}", .{value});
-            if (p.scroll_direction) |value| try bw.print(",\"scroll_direction\":\"{s}\"", .{@tagName(value)});
-            try bw.writeAll("}}\n");
+            if (args.auto_scale) try buffer_writer.writeAll(",\"scale\":\"auto\"");
+            if (args.auto_position) try buffer_writer.writeAll(",\"position\":\"auto\"");
+            if (args.enabled) |value| try buffer_writer.print(",\"enabled\":{s}", .{if (value) "true" else "false"});
+            if (args.primary) |value| try buffer_writer.print(",\"primary\":{s}", .{if (value) "true" else "false"});
+            if (args.transform) |value| try buffer_writer.print(",\"transform\":\"{s}\"", .{protocol.outputTransformName(value)});
+            if (args.adaptive_sync) |value| try buffer_writer.print(",\"adaptive_sync\":\"{s}\"", .{@tagName(value)});
+            if (args.hdr) |value| try buffer_writer.print(",\"hdr\":\"{s}\"", .{@tagName(value)});
+            if (args.sdr_white) |value| try buffer_writer.print(",\"sdr_white\":{d}", .{value});
+            if (args.scroll_direction) |value| try buffer_writer.print(",\"scroll_direction\":\"{s}\"", .{@tagName(value)});
+            try buffer_writer.writeAll("}}\n");
         },
-        .maximize => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"maximize_window\",\"params\":{{\"id\":{d}}}}}\n", .{p.id});
+        .maximize => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"maximize_window\",\"params\":{{\"id\":{d}}}}}\n", .{args.id});
         },
-        .minimize => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"minimize_window\",\"params\":{{\"id\":{d}}}}}\n", .{p.id});
+        .minimize => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"minimize_window\",\"params\":{{\"id\":{d}}}}}\n", .{args.id});
         },
-        .restore => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"restore_window\",\"params\":{{\"id\":{d}}}}}\n", .{p.id});
+        .restore => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"restore_window\",\"params\":{{\"id\":{d}}}}}\n", .{args.id});
         },
-        .fullscreen => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            if (p.output) |out| {
-                try bw.print("{{\"version\":1,\"command\":\"fullscreen_window\",\"params\":{{\"id\":{d},\"output\":{f}}}}}\n", .{ p.id, std.json.fmt(out, .{}) });
+        .fullscreen => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            if (args.output) |out| {
+                try buffer_writer.print("{{\"version\":1,\"command\":\"fullscreen_window\",\"params\":{{\"id\":{d},\"output\":{f}}}}}\n", .{ args.id, std.json.fmt(out, .{}) });
             } else {
-                try bw.print("{{\"version\":1,\"command\":\"fullscreen_window\",\"params\":{{\"id\":{d}}}}}\n", .{p.id});
+                try buffer_writer.print("{{\"version\":1,\"command\":\"fullscreen_window\",\"params\":{{\"id\":{d}}}}}\n", .{args.id});
             }
         },
-        .set_zoom => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"set_window_zoom\",\"params\":{{\"id\":{d},\"percent\":{d}}}}}\n", .{ p.id, p.percent });
+        .set_zoom => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"set_window_zoom\",\"params\":{{\"id\":{d},\"percent\":{d}}}}}\n", .{ args.id, args.percent });
         },
-        .close_panel => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"close_panel\",\"params\":{{\"panel\":{f}}}}}\n", .{std.json.fmt(p.panel, .{})});
+        .close_panel => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"close_panel\",\"params\":{{\"panel\":{f}}}}}\n", .{std.json.fmt(args.panel, .{})});
         },
         .reload => try req_buf.appendSlice(allocator, "{\"version\":1,\"command\":\"reload_config\"}\n"),
-        .launch => |p| {
-            var bw = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
-            try bw.print("{{\"version\":1,\"command\":\"launch_app\",\"params\":{{\"desktop_id\":{f}}}}}\n", .{std.json.fmt(p.desktop_id, .{})});
+        .launch => |args| {
+            var buffer_writer = protocol.BufferWriter{ .list = &req_buf, .allocator = allocator };
+            try buffer_writer.print("{{\"version\":1,\"command\":\"launch_app\",\"params\":{{\"desktop_id\":{f}}}}}\n", .{std.json.fmt(args.desktop_id, .{})});
         },
     }
     return req_buf;

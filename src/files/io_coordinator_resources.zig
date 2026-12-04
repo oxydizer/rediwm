@@ -2,7 +2,7 @@
 //! (docs/plans/files-io-service-architecture.md §6). Methods of `Coordinator`,
 //! aliased there.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const io_service = @import("io_service.zig");
 const io_runtime = @import("io_runtime.zig");
 const io_resource_ledger = @import("io_resource_ledger.zig");

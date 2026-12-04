@@ -214,7 +214,7 @@ pub fn dragEdge(server: *Server, x: f64, y: f64) void {
         const box = strip.viewport;
         const length: f64 = @floatFromInt(if (horizontal) box.width else box.height);
         const out = server.world.workspaces.slots[id - 1].output orelse continue;
-        const point = if (@import("hybrid_zones.zig").view(out, id)) |v| v.source(x, y) else @import("camera.zig").Vec{ .x = x, .y = y };
+        const point = if (@import("hybrid_zones.zig").view(out, id)) |zone_view| zone_view.source(x, y) else @import("camera.zig").Vec{ .x = x, .y = y };
         const at = if (horizontal) point.x - @as(f64, @floatFromInt(box.x)) else point.y - @as(f64, @floatFromInt(box.y));
         const zone = std.math.clamp(length / 12, 32, 120);
         const depth: f64 = if (at < zone) -(zone - at) / zone else if (at > length - zone) (at - (length - zone)) / zone else 0;
@@ -258,9 +258,9 @@ pub fn tick(server: *Server, now_ms: i64) bool {
         if (motion.source != .none and !live(server, id, motion.source)) end(server, id, true);
         const strip = stripOf(server, id);
         if (motion.edge != 0) {
-            const dt = std.math.clamp(@as(f64, @floatFromInt(now_ms - motion.edge_ms)) / 1000, 0, 0.05);
+            const elapsed = std.math.clamp(@as(f64, @floatFromInt(now_ms - motion.edge_ms)) / 1000, 0, 0.05);
             motion.edge_ms = now_ms;
-            const next = std.math.clamp(strip.view + motion.edge * dt, 0, strip.maxView());
+            const next = std.math.clamp(strip.view + motion.edge * elapsed, 0, strip.maxView());
             if (next != strip.view) {
                 strip.view = next;
                 motion.pending = true;

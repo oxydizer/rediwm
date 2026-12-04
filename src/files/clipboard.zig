@@ -64,7 +64,7 @@ pub const DecodedUris = struct {
     paths: [][]const u8,
 
     pub fn deinit(self: DecodedUris, allocator: Allocator) void {
-        for (self.paths) |p| allocator.free(p);
+        for (self.paths) |path| allocator.free(path);
         allocator.free(self.paths);
     }
 };
@@ -85,14 +85,14 @@ pub fn decodeLocalPath(allocator: Allocator, uri: []const u8) ![]const u8 {
 
     var i: usize = 0;
     while (i < raw.len) : (i += 1) {
-        var ch = raw[i];
-        if (ch == '%') {
+        var char = raw[i];
+        if (char == '%') {
             if (i + 2 >= raw.len) return error.InvalidEscape;
-            ch = std.fmt.parseInt(u8, raw[i + 1 .. i + 3], 16) catch return error.InvalidEscape;
+            char = std.fmt.parseInt(u8, raw[i + 1 .. i + 3], 16) catch return error.InvalidEscape;
             i += 2;
         }
-        if (ch == 0) return error.InvalidPath;
-        try result.append(allocator, ch);
+        if (char == 0) return error.InvalidPath;
+        try result.append(allocator, char);
     }
     return result.toOwnedSlice(allocator);
 }
@@ -105,11 +105,11 @@ pub fn encodeLocalUri(allocator: Allocator, path: []const u8) ![]u8 {
     const hex = "0123456789ABCDEF";
     try out.appendSlice(allocator, "file://");
 
-    for (path) |ch| {
-        if (std.ascii.isAlphanumeric(ch) or ch == '/' or ch == '-' or ch == '_' or ch == '.' or ch == '~') {
-            try out.append(allocator, ch);
+    for (path) |char| {
+        if (std.ascii.isAlphanumeric(char) or char == '/' or char == '-' or char == '_' or char == '.' or char == '~') {
+            try out.append(allocator, char);
         } else {
-            try out.appendSlice(allocator, &.{ '%', hex[ch >> 4], hex[ch & 15] });
+            try out.appendSlice(allocator, &.{ '%', hex[char >> 4], hex[char & 15] });
         }
     }
     return out.toOwnedSlice(allocator);
@@ -159,7 +159,7 @@ pub fn decodeUris(allocator: Allocator, data: []const u8) !DecodedUris {
 
     var list: std.ArrayList([]const u8) = .empty;
     errdefer {
-        for (list.items) |p| allocator.free(p);
+        for (list.items) |item| allocator.free(item);
         list.deinit(allocator);
     }
 

@@ -6,7 +6,7 @@ pub fn applyTimezone(allocator: std.mem.Allocator, zone: []const u8, inherited: 
     if (zone.len != 0) {
         // Only IANA zone files, never paths supplied by the caller or POSIX rules.
         if (zone.len > 255 or zone[0] == '/' or std.mem.indexOf(u8, zone, "..") != null) return error.InvalidTimezone;
-        for (zone) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '/' and ch != '_' and ch != '-' and ch != '+') return error.InvalidTimezone;
+        for (zone) |char| if (!std.ascii.isAlphanumeric(char) and char != '/' and char != '_' and char != '-' and char != '+') return error.InvalidTimezone;
         const path = try std.fmt.allocPrintSentinel(allocator, "/usr/share/zoneinfo/{s}", .{zone}, 0);
         defer allocator.free(path);
         const fd = c.open(path, c.O_RDONLY | c.O_CLOEXEC | c.O_NONBLOCK);
@@ -17,9 +17,9 @@ pub fn applyTimezone(allocator: std.mem.Allocator, zone: []const u8, inherited: 
     }
     const value = if (zone.len != 0) zone else inherited;
     if (value) |name| {
-        const z = try allocator.dupeSentinel(u8, name, 0);
-        defer allocator.free(z);
-        if (c.setenv("TZ", z, 1) != 0) return error.OutOfMemory;
+        const name_z = try allocator.dupeSentinel(u8, name, 0);
+        defer allocator.free(name_z);
+        if (c.setenv("TZ", name_z, 1) != 0) return error.OutOfMemory;
     } else if (c.unsetenv("TZ") != 0) return error.OutOfMemory;
     c.tzset();
 }

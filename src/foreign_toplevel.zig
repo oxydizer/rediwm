@@ -44,8 +44,8 @@ pub const Handle = struct {
 
     pub fn destroy(self: *Handle) void {
         // Children must not keep announcing a parent that no longer exists.
-        var it = self.toplevel.server.world.toplevels.iterator(.forward);
-        while (it.next()) |other| {
+        var iterator = self.toplevel.server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |other| {
             const child = other.wlr_foreign orelse continue;
             if (child.parent == self) {
                 child.handle.setParent(null);
@@ -74,16 +74,16 @@ pub const Handle = struct {
 
         const output: ?*wlr.Output = if (toplevel.minimized)
             self.output
-        else if (toplevel.currentOutput()) |o| o.wlr_output else null;
+        else if (toplevel.currentOutput()) |current| current.wlr_output else null;
         if (output != self.output) {
-            if (self.output) |o| handle.outputLeave(o);
-            if (output) |o| handle.outputEnter(o);
+            if (self.output) |output_value| handle.outputLeave(output_value);
+            if (output) |entered| handle.outputEnter(entered);
             self.output = output;
         }
 
-        const parent = if (toplevel.parentWindow()) |p| p.wlr_foreign else null;
+        const parent = if (toplevel.parentWindow()) |owner| owner.wlr_foreign else null;
         if (parent != self.parent) {
-            handle.setParent(if (parent) |p| p.handle else null);
+            handle.setParent(if (parent) |owner| owner.handle else null);
             self.parent = parent;
         }
     }
@@ -147,7 +147,7 @@ pub const Handle = struct {
         if (self.blocked() or self.toplevel.minimized) return;
         const toplevel = self.toplevel;
         if (event.fullscreen) {
-            const requested = if (event.output) |o| Output.fromWlr(o) else null;
+            const requested = if (event.output) |output| Output.fromWlr(output) else null;
             if (requested) |output| {
                 toplevel.setFullscreenOn(output);
             } else if (!toplevel.isFullscreen()) {

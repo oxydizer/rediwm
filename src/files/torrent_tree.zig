@@ -38,8 +38,8 @@ pub fn base(files: []const Entry) []const u8 {
     const first = files[0].path;
     const slash = std.mem.indexOfScalar(u8, first, '/') orelse return "";
     const root = first[0..slash];
-    for (files) |f| {
-        if (f.path.len <= root.len or f.path[root.len] != '/' or !std.mem.eql(u8, f.path[0..root.len], root)) return "";
+    for (files) |file| {
+        if (file.path.len <= root.len or file.path[root.len] != '/' or !std.mem.eql(u8, file.path[0..root.len], root)) return "";
     }
     return root;
 }
@@ -58,8 +58,8 @@ fn inside(dir: []const u8, rel: []const u8) ?[]const u8 {
     return rel[dir.len + 1 ..];
 }
 
-fn complete(f: Entry) bool {
-    return f.done >= f.size;
+fn complete(entry: Entry) bool {
+    return entry.done >= entry.size;
 }
 
 /// The rows of folder `dir`, in the order first met. A folder sums what is
@@ -71,37 +71,37 @@ pub fn children(allocator: std.mem.Allocator, files: []const Entry, root: []cons
     defer ticked.deinit(allocator);
     var counts: std.ArrayList(usize) = .empty;
     defer counts.deinit(allocator);
-    for (files) |f| {
-        const rel = relative(root, f.path) orelse continue;
+    for (files) |file| {
+        const rel = relative(root, file.path) orelse continue;
         const rest = inside(dir, rel) orelse continue;
         if (rest.len == 0) continue;
         const slash = std.mem.indexOfScalar(u8, rest, '/');
         const name = rest[0 .. slash orelse rest.len];
-        const want = f.index < max_files and wanted.isSet(f.index);
+        const want = file.index < max_files and wanted.isSet(file.index);
         var at: ?usize = null;
         for (rows.items, 0..) |row, i| if (row.is_dir == (slash != null) and std.mem.eql(u8, row.name, name)) {
             at = i;
             break;
         };
         const i = at orelse blk: {
-            try rows.append(allocator, .{ .name = name, .is_dir = slash != null, .index = f.index, .finished = true });
+            try rows.append(allocator, .{ .name = name, .is_dir = slash != null, .index = file.index, .finished = true });
             try ticked.append(allocator, 0);
             try counts.append(allocator, 0);
             break :blk rows.items.len - 1;
         };
         const row = &rows.items[i];
-        row.size +|= f.size;
-        row.done +|= @min(f.done, f.size);
-        row.finished = row.finished and complete(f);
+        row.size +|= file.size;
+        row.done +|= @min(file.done, file.size);
+        row.finished = row.finished and complete(file);
         counts.items[i] += 1;
         if (want) {
             ticked.items[i] += 1;
-            row.wanted_size +|= f.size;
-            row.wanted_done +|= @min(f.done, f.size);
+            row.wanted_size +|= file.size;
+            row.wanted_done +|= @min(file.done, file.size);
         }
     }
-    for (rows.items, ticked.items, counts.items) |*row, n, total| {
-        row.check = if (n == 0) .none else if (n == total) .all else .some;
+    for (rows.items, ticked.items, counts.items) |*row, count, total| {
+        row.check = if (count == 0) .none else if (count == total) .all else .some;
     }
     return rows.toOwnedSlice(allocator);
 }
@@ -115,24 +115,24 @@ pub fn toggle(files: []const Entry, root: []const u8, member: []const u8, wanted
 
 /// The check of `member` (relative to the base): a file or a folder.
 pub fn check(files: []const Entry, root: []const u8, member: []const u8, wanted: *const Wanted) Check {
-    var n: usize = 0;
+    var count: usize = 0;
     var ticked: usize = 0;
-    for (files) |f| {
-        if (!under(root, member, f.path) or f.index >= max_files) continue;
-        n += 1;
-        if (wanted.isSet(f.index)) ticked += 1;
+    for (files) |file| {
+        if (!under(root, member, file.path) or file.index >= max_files) continue;
+        count += 1;
+        if (wanted.isSet(file.index)) ticked += 1;
     }
-    return if (ticked == 0) .none else if (ticked == n) .all else .some;
+    return if (ticked == 0) .none else if (ticked == count) .all else .some;
 }
 
 /// Ticks or unticks every file at or under `member`. Returns whether any
 /// file is there.
 pub fn set(files: []const Entry, root: []const u8, member: []const u8, value: bool, wanted: *Wanted) bool {
     var any = false;
-    for (files) |f| {
-        if (!under(root, member, f.path) or f.index >= max_files) continue;
+    for (files) |file| {
+        if (!under(root, member, file.path) or file.index >= max_files) continue;
         any = true;
-        wanted.setValue(f.index, value);
+        wanted.setValue(file.index, value);
     }
     return any;
 }
@@ -148,8 +148,8 @@ pub fn under(root: []const u8, member: []const u8, path: []const u8) bool {
 /// Whether `dir` (relative to the base) is a folder of the torrent.
 pub fn hasFolder(files: []const Entry, root: []const u8, dir: []const u8) bool {
     if (dir.len == 0) return true;
-    for (files) |f| {
-        const rel = relative(root, f.path) orelse continue;
+    for (files) |file| {
+        const rel = relative(root, file.path) orelse continue;
         if (inside(dir, rel)) |rest| if (rest.len > 0) return true;
     }
     return false;
@@ -164,17 +164,17 @@ pub const Totals = struct {
 };
 
 pub fn totals(files: []const Entry, wanted: *const Wanted) Totals {
-    var t: Totals = .{};
-    for (files) |f| {
-        t.files += 1;
-        t.size +|= f.size;
-        if (f.index < max_files and wanted.isSet(f.index)) {
-            t.ticked += 1;
-            t.wanted_size +|= f.size;
-            t.wanted_done +|= @min(f.done, f.size);
+    var sums: Totals = .{};
+    for (files) |file| {
+        sums.files += 1;
+        sums.size +|= file.size;
+        if (file.index < max_files and wanted.isSet(file.index)) {
+            sums.ticked += 1;
+            sums.wanted_size +|= file.size;
+            sums.wanted_done +|= @min(file.done, file.size);
         }
     }
-    return t;
+    return sums;
 }
 
 test {

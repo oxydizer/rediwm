@@ -27,7 +27,7 @@ pub const Outbox = struct {
         if (self.count == 0) {
             const accepted = if (handle.trySendOwned(command)) |_| true else |err| switch (err) {
                 error.ServiceBusy => false,
-                else => |e| return e,
+                else => |failure| return failure,
             };
             if (accepted) return;
         }
@@ -45,10 +45,10 @@ pub const Outbox = struct {
             const command = &self.commands[self.head];
             handle.trySendOwned(command) catch |err| switch (err) {
                 error.ServiceBusy => return,
-                else => |e| {
+                else => |failure| {
                     command.deinitPayload();
                     self.pop();
-                    return e;
+                    return failure;
                 },
             };
             self.pop();
@@ -85,7 +85,7 @@ pub const Reader = struct {
                 self.pending = true;
                 return null;
             },
-            else => |e| return e,
+            else => |failure| return failure,
         };
         self.pending = result.more;
         return result;

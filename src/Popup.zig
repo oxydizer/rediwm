@@ -134,13 +134,13 @@ fn windowConstraintBox(server: *Server, toplevel: *Toplevel, ox: i32, oy: i32) ?
     const origin = server.world.toLayout(fx + rx * scale, fy + ry * scale);
     const out = @import("workspaces.zig").outputFor(toplevel) orelse Output.atLayout(server, origin.x, origin.y) orelse server.getDefaultOutput() orelse return null;
     const usable = if (@import("hybrid_zones.zig").forWindow(toplevel)) |zone| zone.logical else out.usableBox();
-    const lo = server.world.toWorld(@floatFromInt(usable.x), @floatFromInt(usable.y));
-    const hi = server.world.toWorld(@floatFromInt(usable.x + usable.width), @floatFromInt(usable.y + usable.height));
+    const low = server.world.toWorld(@floatFromInt(usable.x), @floatFromInt(usable.y));
+    const high = server.world.toWorld(@floatFromInt(usable.x + usable.width), @floatFromInt(usable.y + usable.height));
 
-    const left = @floor((lo.x - fx) / scale - rx);
-    const top = @floor((lo.y - fy) / scale - ry);
-    const right = @ceil((hi.x - fx) / scale - rx);
-    const bottom = @ceil((hi.y - fy) / scale - ry);
+    const left = @floor((low.x - fx) / scale - rx);
+    const top = @floor((low.y - fy) / scale - ry);
+    const right = @ceil((high.x - fx) / scale - rx);
+    const bottom = @ceil((high.y - fy) / scale - ry);
     return .{
         .x = wireCoordinate(left),
         .y = wireCoordinate(top),
@@ -158,8 +158,8 @@ fn wireCoordinate(value: f64) i32 {
 fn findRootXdgSurface(xdg_surface: *wlr.XdgSurface) *wlr.XdgSurface {
     var current = xdg_surface;
     while (current.role == .popup) {
-        const p = current.role_data.popup orelse break;
-        const parent_surface = p.parent orelse break;
+        const popup = current.role_data.popup orelse break;
+        const parent_surface = popup.parent orelse break;
         current = wlr.XdgSurface.tryFromWlrSurface(parent_surface) orelse break;
     }
     return current;

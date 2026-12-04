@@ -105,17 +105,17 @@ fn crossMax(widget: *const Widget, dir: Direction) f32 {
 
 fn resolveAxis(constraint: SizeConstraint, available: f32) ?f32 {
     return switch (constraint) {
-        .fixed => |v| v,
-        .percent => |p| p * available,
+        .fixed => |pixels| pixels,
+        .percent => |percent| percent * available,
         .auto, .flex => null,
     };
 }
 
 fn finalize(value: f32, min: ?f32, max: ?f32) f32 {
-    var v = value;
-    if (min) |lo| v = @max(v, lo);
-    if (max) |hi| v = @min(v, hi);
-    return @max(v, 0);
+    var result = value;
+    if (min) |low| result = @max(result, low);
+    if (max) |high| result = @min(result, high);
+    return @max(result, 0);
 }
 
 fn measureLeaf(widget: *Widget, available_width: f32, available_height: f32) void {

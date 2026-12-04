@@ -1,7 +1,7 @@
 //! Rendering: shm buffers, the frame and the client-side titlebar.
 
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const shell_ui = @import("ui").cairo;
 const wl = @import("wayland").client.wl;
 const ui_theme = @import("ui").theme;
@@ -117,8 +117,8 @@ pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
 
     // The menu button lives at the end of the tab strip below, not here.
     const minimize_rect = self.headerButton(.minimize);
-    if (shell_ui.Layer.begin(cr, .{ .x = 16, .y = @floatCast((h_f - 20) / 2), .w = 20, .h = 20 })) |l| {
-        var layer = l;
+    if (shell_ui.Layer.begin(cr, .{ .x = 16, .y = @floatCast((h_f - 20) / 2), .w = 20, .h = 20 })) |layer_value| {
+        var layer = layer_value;
         layer.renderer.drawIcon(0, 0, 20, 20, .{ .id = .edit, .color = ui_theme.global.window_fg });
         layer.finish();
     }
@@ -133,9 +133,9 @@ pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
     c.cairo_restore(cr);
 
     inline for (.{ HeaderControl.minimize, HeaderControl.maximize, HeaderControl.close }) |control| {
-        const r = self.headerButton(control);
-        if (shell_ui.Layer.begin(cr, r)) |l| {
-            var layer = l;
+        const area = self.headerButton(control);
+        if (shell_ui.Layer.begin(cr, area)) |layer_value| {
+            var layer = layer_value;
             layer.renderer.palette = ui_theme.shellPalette();
             button_widget.paint(&layer.renderer, layer.local(), .{
                 .label = if (control == .menu) @import("i18n").tr("Menu") else "",

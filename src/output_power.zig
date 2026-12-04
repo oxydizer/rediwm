@@ -58,14 +58,14 @@ fn setOn(output: *Output, on: bool) void {
 /// wake those, as the user has no other way back.
 pub fn wakeIfAllDark(server: *Server) void {
     var any_off = false;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (output.wlr_output.enabled) return;
         any_off = any_off or output.power_off;
     }
     if (!any_off) return;
-    it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (output.power_off) setOn(output, true);
     }
 }

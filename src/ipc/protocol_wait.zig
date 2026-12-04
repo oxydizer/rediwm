@@ -36,12 +36,12 @@ comptime {
 
 pub fn parseWidgetStateValue(allocator: std.mem.Allocator, val: std.json.Value) ParseError!WidgetStateValue {
     switch (val) {
-        .bool => |b| return .{ .boolean = b },
+        .bool => |boolean| return .{ .boolean = boolean },
         .integer => |i| return .{ .number = @floatFromInt(i) },
-        .float => |f| return .{ .number = f },
-        .string => |s| {
-            if (s.len > 4096) return error.InvalidRequest;
-            const str = allocator.dupe(u8, s) catch return error.OutOfMemory;
+        .float => |number| return .{ .number = number },
+        .string => |string| {
+            if (string.len > 4096) return error.InvalidRequest;
+            const str = allocator.dupe(u8, string) catch return error.OutOfMemory;
             return .{ .string = str };
         },
         .null => return .null_value,
@@ -54,11 +54,11 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
     var selected: ?Tag = null;
     var value: std.json.Value = .null;
     switch (val) {
-        .string => |s| {
+        .string => |string| {
             inline for (@typeInfo(WaitCondition).@"union".field_names) |field_name| {
                 if (@FieldType(WaitCondition, field_name) == void) {
                     inline for (comptime waitNames(field_name)) |name| {
-                        if (std.mem.eql(u8, s, name)) return @unionInit(WaitCondition, field_name, {});
+                        if (std.mem.eql(u8, string, name)) return @unionInit(WaitCondition, field_name, {});
                     }
                 }
             }
@@ -72,9 +72,9 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
                     if ((@FieldType(WaitCondition, field_name) == void) == no_payload) {
                         inline for (comptime waitNames(field_name)) |name| {
                             if (selected == null) {
-                                if (obj.get(name)) |v| {
+                                if (obj.get(name)) |found| {
                                     selected = @field(Tag, field_name);
-                                    value = v;
+                                    value = found;
                                 }
                             }
                         }
@@ -86,19 +86,19 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
     }
     switch (selected orelse return error.InvalidRequest) {
         .window_mapped => {
-            const wm = value;
+            const fields = value;
             var id: ?u64 = null;
             var app_id: ?[]const u8 = null;
             var title: ?[]const u8 = null;
-            if (wm == .object) {
-                if (wm.object.get("id")) |id_v| id = try parseOptU64(id_v);
-                if (wm.object.get("app_id")) |app_v| {
+            if (fields == .object) {
+                if (fields.object.get("id")) |id_v| id = try parseOptU64(id_v);
+                if (fields.object.get("app_id")) |app_v| {
                     if (app_v == .string) {
                         if (app_v.string.len > 256) return error.InvalidRequest;
                         app_id = allocator.dupe(u8, app_v.string) catch return error.OutOfMemory;
                     } else if (app_v != .null) return error.InvalidRequest;
                 }
-                if (wm.object.get("title")) |t_v| {
+                if (fields.object.get("title")) |t_v| {
                     if (t_v == .string) {
                         if (t_v.string.len > 512) return error.InvalidRequest;
                         title = allocator.dupe(u8, t_v.string) catch return error.OutOfMemory;
@@ -108,30 +108,30 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
             return .{ .window_mapped = .{ .id = id, .app_id = app_id, .title = title } };
         },
         .window_closed => {
-            const wc = value;
-            if (wc != .object) return error.InvalidRequest;
-            const id_v = wc.object.get("id") orelse return error.InvalidRequest;
+            const fields = value;
+            if (fields != .object) return error.InvalidRequest;
+            const id_v = fields.object.get("id") orelse return error.InvalidRequest;
             return .{ .window_closed = .{ .id = try parseU64(id_v) } };
         },
         .window_focused => {
-            const wf = value;
+            const fields = value;
             var id: ?u64 = null;
-            if (wf == .object) {
-                if (wf.object.get("id")) |id_v| id = try parseOptU64(id_v);
+            if (fields == .object) {
+                if (fields.object.get("id")) |id_v| id = try parseOptU64(id_v);
             }
             return .{ .window_focused = .{ .id = id } };
         },
         .window_geometry_settled => {
-            const wg = value;
-            if (wg != .object) return error.InvalidRequest;
-            const id_v = wg.object.get("id") orelse return error.InvalidRequest;
+            const fields = value;
+            if (fields != .object) return error.InvalidRequest;
+            const id_v = fields.object.get("id") orelse return error.InvalidRequest;
             return .{ .window_geometry_settled = .{ .id = try parseU64(id_v) } };
         },
         .output_frame => {
-            const of = value;
+            const fields = value;
             var out_name: ?[]const u8 = null;
-            if (of == .object) {
-                if (of.object.get("output")) |out_v| {
+            if (fields == .object) {
+                if (fields.object.get("output")) |out_v| {
                     if (out_v == .string) {
                         if (out_v.string.len > 256) return error.InvalidRequest;
                         out_name = allocator.dupe(u8, out_v.string) catch return error.OutOfMemory;
@@ -141,23 +141,23 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
             return .{ .output_frame = .{ .output = out_name } };
         },
         .notification_count => {
-            const nc = value;
+            const fields = value;
             var count: ?usize = null;
             var app_name: ?[]const u8 = null;
             var summary: ?[]const u8 = null;
-            if (nc == .object) {
-                if (nc.object.get("count")) |cnt_v| {
+            if (fields == .object) {
+                if (fields.object.get("count")) |cnt_v| {
                     if (cnt_v == .integer and cnt_v.integer >= 0) {
                         count = @intCast(cnt_v.integer);
                     } else return error.InvalidRequest;
                 }
-                if (nc.object.get("app_name")) |app_v| {
+                if (fields.object.get("app_name")) |app_v| {
                     if (app_v == .string) {
                         if (app_v.string.len > 256) return error.InvalidRequest;
                         app_name = allocator.dupe(u8, app_v.string) catch return error.OutOfMemory;
                     } else if (app_v != .null) return error.InvalidRequest;
                 }
-                if (nc.object.get("summary")) |sum_v| {
+                if (fields.object.get("summary")) |sum_v| {
                     if (sum_v == .string) {
                         if (sum_v.string.len > 512) return error.InvalidRequest;
                         summary = allocator.dupe(u8, sum_v.string) catch return error.OutOfMemory;
@@ -167,17 +167,17 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
             return .{ .notification_count = .{ .count = count, .app_name = app_name, .summary = summary } };
         },
         .notification_closed => {
-            const nc = value;
-            if (nc != .object) return error.InvalidRequest;
-            const id_v = nc.object.get("id") orelse return error.InvalidRequest;
+            const fields = value;
+            if (fields != .object) return error.InvalidRequest;
+            const id_v = fields.object.get("id") orelse return error.InvalidRequest;
             return .{ .notification_closed = .{ .id = try parseU32(id_v) } };
         },
         .notification_action => {
-            const na = value;
-            if (na != .object) return error.InvalidRequest;
-            const id_v = na.object.get("id") orelse return error.InvalidRequest;
+            const fields = value;
+            if (fields != .object) return error.InvalidRequest;
+            const id_v = fields.object.get("id") orelse return error.InvalidRequest;
             var action_key: ?[]const u8 = null;
-            if (na.object.get("action_key")) |ak_v| {
+            if (fields.object.get("action_key")) |ak_v| {
                 if (ak_v == .string) {
                     if (ak_v.string.len > 256) return error.InvalidRequest;
                     action_key = allocator.dupe(u8, ak_v.string) catch return error.OutOfMemory;
@@ -186,10 +186,10 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
             return .{ .notification_action = .{ .id = try parseU32(id_v), .action_key = action_key } };
         },
         .launch_started => {
-            const ls = value;
+            const fields = value;
             var desktop_id: ?[]const u8 = null;
-            if (ls == .object) {
-                if (ls.object.get("desktop_id")) |d_v| {
+            if (fields == .object) {
+                if (fields.object.get("desktop_id")) |d_v| {
                     if (d_v == .string) {
                         if (d_v.string.len > 256) return error.InvalidRequest;
                         desktop_id = allocator.dupe(u8, d_v.string) catch return error.OutOfMemory;
@@ -199,25 +199,25 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
             return .{ .launch_started = .{ .desktop_id = desktop_id } };
         },
         .launch_matched => {
-            const lm = value;
+            const fields = value;
             var desktop_id: ?[]const u8 = null;
             var window_id: ?u64 = null;
-            if (lm == .object) {
-                if (lm.object.get("desktop_id")) |d_v| {
+            if (fields == .object) {
+                if (fields.object.get("desktop_id")) |d_v| {
                     if (d_v == .string) {
                         if (d_v.string.len > 256) return error.InvalidRequest;
                         desktop_id = allocator.dupe(u8, d_v.string) catch return error.OutOfMemory;
                     } else if (d_v != .null) return error.InvalidRequest;
                 }
-                if (lm.object.get("window_id")) |w_v| window_id = try parseOptU64(w_v);
+                if (fields.object.get("window_id")) |w_v| window_id = try parseOptU64(w_v);
             }
             return .{ .launch_matched = .{ .desktop_id = desktop_id, .window_id = window_id } };
         },
         .launch_timeout => {
-            const lt = value;
+            const fields = value;
             var desktop_id: ?[]const u8 = null;
-            if (lt == .object) {
-                if (lt.object.get("desktop_id")) |d_v| {
+            if (fields == .object) {
+                if (fields.object.get("desktop_id")) |d_v| {
                     if (d_v == .string) {
                         if (d_v.string.len > 256) return error.InvalidRequest;
                         desktop_id = allocator.dupe(u8, d_v.string) catch return error.OutOfMemory;
@@ -232,10 +232,10 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
                 if (value.string.len == 0 or value.string.len > 4096) return error.InvalidRequest;
                 path = try allocator.dupe(u8, value.string);
             } else if (value == .object) {
-                if (value.object.get("path")) |pv| {
-                    if (pv == .string and pv.string.len > 0 and pv.string.len <= 4096) {
-                        path = try allocator.dupe(u8, pv.string);
-                    } else if (pv != .null) return error.InvalidRequest;
+                if (value.object.get("path")) |path_value| {
+                    if (path_value == .string and path_value.string.len > 0 and path_value.string.len <= 4096) {
+                        path = try allocator.dupe(u8, path_value.string);
+                    } else if (path_value != .null) return error.InvalidRequest;
                 }
             }
             return .{ .widget_present = .{ .path = path orelse return error.InvalidRequest } };
@@ -246,10 +246,10 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
                 if (value.string.len == 0 or value.string.len > 4096) return error.InvalidRequest;
                 path = try allocator.dupe(u8, value.string);
             } else if (value == .object) {
-                if (value.object.get("path")) |pv| {
-                    if (pv == .string and pv.string.len > 0 and pv.string.len <= 4096) {
-                        path = try allocator.dupe(u8, pv.string);
-                    } else if (pv != .null) return error.InvalidRequest;
+                if (value.object.get("path")) |path_value| {
+                    if (path_value == .string and path_value.string.len > 0 and path_value.string.len <= 4096) {
+                        path = try allocator.dupe(u8, path_value.string);
+                    } else if (path_value != .null) return error.InvalidRequest;
                 }
             }
             return .{ .widget_absent = .{ .path = path orelse return error.InvalidRequest } };
@@ -278,10 +278,10 @@ pub fn parseWaitCondition(allocator: std.mem.Allocator, val: std.json.Value) Par
                 if (value.string.len == 0 or value.string.len > 64) return error.InvalidRequest;
                 panel = try allocator.dupe(u8, value.string);
             } else if (value == .object) {
-                if (value.object.get("panel")) |pv| {
-                    if (pv == .string and pv.string.len > 0 and pv.string.len <= 64) {
-                        panel = try allocator.dupe(u8, pv.string);
-                    } else if (pv != .null) return error.InvalidRequest;
+                if (value.object.get("panel")) |panel_value| {
+                    if (panel_value == .string and panel_value.string.len > 0 and panel_value.string.len <= 64) {
+                        panel = try allocator.dupe(u8, panel_value.string);
+                    } else if (panel_value != .null) return error.InvalidRequest;
                 }
             }
             return .{ .panel_settled = .{ .panel = panel orelse return error.InvalidRequest } };

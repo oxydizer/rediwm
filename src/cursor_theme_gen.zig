@@ -172,15 +172,15 @@ fn prepare(allocator: std.mem.Allocator, svg: []const u8, spin: ?struct { degree
     const group = std.mem.indexOf(u8, svg, "<g id=\"hotspot\"") orelse return error.MissingHotspot;
     const close = std.mem.indexOfPos(u8, svg, group, "</g>") orelse return error.MissingHotspot;
     const without = try std.mem.concat(allocator, u8, &.{ svg[0..group], svg[close + "</g>".len ..] });
-    const s = spin orelse return without;
+    const spinning = spin orelse return without;
     const tag = "<g id=\"spinner\">";
     const at = std.mem.indexOf(u8, without, tag) orelse return error.MissingSpinner;
-    const rotated = try std.fmt.allocPrint(allocator, "<g id=\"spinner\" transform=\"rotate({d:.4} {d:.4} {d:.4})\">", .{ s.degrees, s.cx, s.cy });
+    const rotated = try std.fmt.allocPrint(allocator, "<g id=\"spinner\" transform=\"rotate({d:.4} {d:.4} {d:.4})\">", .{ spinning.degrees, spinning.cx, spinning.cy });
     return std.mem.concat(allocator, u8, &.{ without[0..at], rotated, without[at + tag.len ..] });
 }
 
-fn easeInOutCubic(t: f64) f64 {
-    return if (t < 0.5) 4 * t * t * t else 1 - std.math.pow(f64, -2 * t + 2, 3) / 2;
+fn easeInOutCubic(amount: f64) f64 {
+    return if (amount < 0.5) 4 * amount * amount * amount else 1 - std.math.pow(f64, -2 * amount + 2, 3) / 2;
 }
 
 fn renderFrame(allocator: std.mem.Allocator, svg: []const u8, size: Size, frame: usize, frames: u32) !Image {
@@ -190,8 +190,8 @@ fn renderFrame(allocator: std.mem.Allocator, svg: []const u8, size: Size, frame:
 
     const source = if (frames == 1) try prepare(allocator, svg, null) else blk: {
         const centre = try spinnerCentre(svg, design);
-        const t = @as(f64, @floatFromInt(frame)) / @as(f64, @floatFromInt(frames));
-        break :blk try prepare(allocator, svg, .{ .degrees = spin_degrees * easeInOutCubic(t), .cx = centre.x, .cy = centre.y });
+        const phase = @as(f64, @floatFromInt(frame)) / @as(f64, @floatFromInt(frames));
+        break :blk try prepare(allocator, svg, .{ .degrees = spin_degrees * easeInOutCubic(phase), .cx = centre.x, .cy = centre.y });
     };
 
     const px: i32 = @intCast(size.nominal);
@@ -211,11 +211,11 @@ fn renderFrame(allocator: std.mem.Allocator, svg: []const u8, size: Size, frame:
     // Xcursor pixel format on little-endian machines.
     const data = c.cairo_image_surface_get_data(surface) orelse return error.CairoFailed;
     const stride: usize = @intCast(c.cairo_image_surface_get_stride(surface));
-    const n: usize = size.nominal;
-    const pixels = try allocator.alloc(u32, n * n);
-    for (0..n) |y| {
+    const nominal: usize = size.nominal;
+    const pixels = try allocator.alloc(u32, nominal * nominal);
+    for (0..nominal) |y| {
         const row: [*]align(4) const u32 = @ptrCast(@alignCast(data + y * stride));
-        @memcpy(pixels[y * n ..][0..n], row[0..n]);
+        @memcpy(pixels[y * nominal ..][0..nominal], row[0..nominal]);
     }
 
     // Spread 1500 ms across the frames without rounding drift.

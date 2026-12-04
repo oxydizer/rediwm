@@ -84,8 +84,8 @@ pub const Manager = struct {
 
     /// Called for each new toplevel: adopts a strip created before the shell role.
     pub fn attach(self: *Manager, toplevel: *Toplevel) void {
-        var it = self.strips.iterator(.forward);
-        while (it.next()) |strip| {
+        var iterator = self.strips.iterator(.forward);
+        while (iterator.next()) |strip| {
             if (strip.surface == toplevel.surface()) {
                 strip.toplevel = toplevel;
                 toplevel.titlebar_tabs = strip;
@@ -107,8 +107,8 @@ pub const Manager = struct {
             .destroy => manager.destroy(),
             .get_titlebar_tabs => |args| {
                 const surface = wlr.Surface.fromWlSurface(args.surface);
-                var it = self.strips.iterator(.forward);
-                while (it.next()) |existing| {
+                var iterator = self.strips.iterator(.forward);
+                while (iterator.next()) |existing| {
                     if (existing.surface == surface) {
                         manager.postError(.already_constructed, "surface already has titlebar tabs");
                         return;
@@ -217,11 +217,11 @@ pub fn sendLeadingActivated(self: *TitlebarTabs, x: f32, y: f32, width: f32, hei
 
 /// Asks the application to select the neighbouring tab, wrapping around.
 pub fn step(self: *TitlebarTabs, forward: bool) void {
-    const n = self.items.items.len;
-    if (n < 2) return;
+    const count = self.items.items.len;
+    if (count < 2) return;
     for (self.items.items, 0..) |item, i| {
         if (item.id != self.selected) continue;
-        const next = if (forward) (i + 1) % n else (i + n - 1) % n;
+        const next = if (forward) (i + 1) % count else (i + count - 1) % count;
         self.resource.sendSelect(self.items.items[next].id);
         return;
     }

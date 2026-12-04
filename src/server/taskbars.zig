@@ -13,8 +13,8 @@ pub fn refreshTaskbars(server: *Server) void {
         return;
     }
     var strip_moved = false;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         output.dock.invalidate();
         if (output.taskbar) |bar| {
             var box: wlr.Box = undefined;
@@ -23,8 +23,8 @@ pub fn refreshTaskbars(server: *Server) void {
                 const strip = bar.reserved;
                 bar.relayout(box);
                 strip_moved = strip_moved or bar.reserved != strip;
-                if (server.input.open_start_menu) |sm| {
-                    if (sm.wlr_output == output.wlr_output) sm.relayout();
+                if (server.input.open_start_menu) |menu| {
+                    if (menu.wlr_output == output.wlr_output) menu.relayout();
                 }
             }
             bar.notifyToplevelsChanged();
@@ -63,8 +63,8 @@ pub fn releaseTaskbars(server: *Server) void {
 // raster pass here is rare and not a hot-path concern.
 pub fn refreshTaskbarsGeometry(server: *Server) void {
     var strip_moved = false;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         output.dock.invalidate();
         if (output.taskbar) |bar| {
             var box: wlr.Box = undefined;
@@ -72,8 +72,8 @@ pub fn refreshTaskbarsGeometry(server: *Server) void {
             const strip = bar.reserved;
             bar.relayout(box);
             strip_moved = strip_moved or bar.reserved != strip;
-            if (server.input.open_start_menu) |sm| {
-                if (sm.wlr_output == output.wlr_output) sm.relayout();
+            if (server.input.open_start_menu) |menu| {
+                if (menu.wlr_output == output.wlr_output) menu.relayout();
             }
         }
     }
@@ -86,8 +86,8 @@ pub fn refreshTaskbarsGeometry(server: *Server) void {
 /// dock's: `Dock.reserves`), to panels, reserved space and fixed layouts.
 pub fn applyTaskbarPosition(server: *Server) void {
     Output.syncLayout(server);
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (toplevel.fullscreen) continue;
         const output = toplevel.resolveTargetOutput() orelse continue;
         if (toplevel.maximized) {
@@ -123,13 +123,13 @@ pub fn updateTaskbarFullscreenVisibility(server: *Server) void {
     // setFullscreenOn/toggleFullscreen. Reading the same flag those setters
     // write keeps the bar in lockstep with the resize instead of flashing
     // on top for a frame.
-    const fullscreen_output: ?*Output = if (focused) |t|
-        (if (t.fullscreen and @import("../workspaces.zig").visible(t)) t.currentOutput() else null)
+    const fullscreen_output: ?*Output = if (focused) |window|
+        (if (window.fullscreen and @import("../workspaces.zig").visible(window)) window.currentOutput() else null)
     else
         null;
 
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         const bar = output.taskbar orelse continue;
         // Remembered for the per-frame tick, which also enables the tree.
         bar.fullscreen_hidden = fullscreen_output == output and server.world.panorama.output != output;

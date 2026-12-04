@@ -12,8 +12,8 @@ const Cue = struct {
     latest_end: i64 = 0,
     text: []const u8,
 
-    fn before(_: void, l: Cue, r: Cue) bool {
-        return l.start < r.start;
+    fn before(_: void, left: Cue, right: Cue) bool {
+        return left.start < right.start;
     }
     fn compareStart(pos: i64, cue: Cue) std.math.Order {
         return std.math.order(pos, cue.start);
@@ -49,9 +49,9 @@ pub const Track = struct {
         var track: Track = .{};
         errdefer track.deinit();
         while (true) {
-            const rc = c.av_read_frame(fmt, pkt);
-            if (rc == c.AVERROR_EOF) break;
-            if (rc < 0) return error.InvalidSubtitles;
+            const result = c.av_read_frame(fmt, pkt);
+            if (result == c.AVERROR_EOF) break;
+            if (result < 0) return error.InvalidSubtitles;
             defer c.av_packet_unref(pkt);
             if (pkt.size <= 0 or pkt.duration <= 0 or pkt.pts < 0) continue;
             const text = pkt.data[0..@intCast(pkt.size)];

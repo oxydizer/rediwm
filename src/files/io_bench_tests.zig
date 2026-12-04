@@ -39,7 +39,7 @@
 //!   other jobs are done, so a stalled job's `waiting_for` (reported after
 //!   30 s) shows in its line.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const io_coordinator = @import("io_coordinator.zig");
 const io_service = @import("io_service.zig");
 const io_thread_guard = @import("io_thread_guard.zig");

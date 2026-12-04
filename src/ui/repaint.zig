@@ -25,22 +25,22 @@ pub const Rect = struct {
         return .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
     }
 
-    fn empty(r: Rect) bool {
-        return r.w <= 0 or r.h <= 0;
+    fn empty(rect: Rect) bool {
+        return rect.w <= 0 or rect.h <= 0;
     }
 
-    fn join(a: Rect, b: Rect) Rect {
-        const x0 = @min(a.x, b.x);
-        const y0 = @min(a.y, b.y);
-        return .{ .x = x0, .y = y0, .w = @max(a.x + a.w, b.x + b.w) - x0, .h = @max(a.y + a.h, b.y + b.h) - y0 };
+    fn join(first: Rect, second: Rect) Rect {
+        const x0 = @min(first.x, second.x);
+        const y0 = @min(first.y, second.y);
+        return .{ .x = x0, .y = y0, .w = @max(first.x + first.w, second.x + second.w) - x0, .h = @max(first.y + first.h, second.y + second.h) - y0 };
     }
 
-    fn touches(a: Rect, b: Rect) bool {
-        return a.x <= b.x + b.w and b.x <= a.x + a.w and a.y <= b.y + b.h and b.y <= a.y + a.h;
+    fn touches(first: Rect, second: Rect) bool {
+        return first.x <= second.x + second.w and second.x <= first.x + first.w and first.y <= second.y + second.h and second.y <= first.y + first.h;
     }
 
-    fn area(r: Rect) i64 {
-        return @as(i64, r.w) * r.h;
+    fn area(rect: Rect) i64 {
+        return @as(i64, rect.w) * rect.h;
     }
 };
 
@@ -63,19 +63,19 @@ pub const Region = struct {
 
     pub fn add(self: *Region, rect: Rect) void {
         if (self.full or rect.empty()) return;
-        var r = rect;
+        var grown = rect;
         // Fold in every rect it touches, repeating as the union grows.
         var i: usize = 0;
         while (i < self.len) {
-            if (self.rects[i].touches(r)) {
-                r = r.join(self.rects[i]);
+            if (self.rects[i].touches(grown)) {
+                grown = grown.join(self.rects[i]);
                 self.len -= 1;
                 self.rects[i] = self.rects[self.len];
                 i = 0;
             } else i += 1;
         }
         if (self.len < capacity) {
-            self.rects[self.len] = r;
+            self.rects[self.len] = grown;
             self.len += 1;
             return;
         }
@@ -83,13 +83,13 @@ pub const Region = struct {
         var best: usize = 0;
         var growth: i64 = std.math.maxInt(i64);
         for (self.rects[0..self.len], 0..) |other, j| {
-            const g = r.join(other).area() - other.area();
-            if (g < growth) {
-                growth = g;
+            const cost = grown.join(other).area() - other.area();
+            if (cost < growth) {
+                growth = cost;
                 best = j;
             }
         }
-        const merged = r.join(self.rects[best]);
+        const merged = grown.join(self.rects[best]);
         self.len -= 1;
         self.rects[best] = self.rects[self.len];
         self.add(merged);
@@ -101,7 +101,7 @@ pub const Region = struct {
             self.len = 0;
             return;
         }
-        for (other.rects[0..other.len]) |r| self.add(r);
+        for (other.rects[0..other.len]) |rect| self.add(rect);
     }
 
     pub fn slice(self: *const Region) []const Rect {
@@ -113,7 +113,7 @@ pub const Region = struct {
     pub fn covers(self: *const Region, w: i32, h: i32, fraction: f64) bool {
         if (self.full) return true;
         var sum: i64 = 0;
-        for (self.slice()) |r| sum += r.area();
+        for (self.slice()) |item| sum += item.area();
         return @as(f64, @floatFromInt(sum)) >= fraction * @as(f64, @floatFromInt(@as(i64, w) * h));
     }
 };

@@ -2,7 +2,7 @@
 //! never execute the image or its AppRun while adding it to the applications.
 const std = @import("std");
 const tr = @import("i18n").tr;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const Allocator = std.mem.Allocator;
 
 extern fn g_key_file_new() *anyopaque;
@@ -40,12 +40,12 @@ pub fn message(err: anyerror) []const u8 {
 }
 
 fn readAt(fd: c_int, bytes: []u8, offset: u64) !void {
-    var n: usize = 0;
-    while (n < bytes.len) {
-        const got = c.pread(fd, bytes[n..].ptr, bytes.len - n, @intCast(offset + n));
+    var length: usize = 0;
+    while (length < bytes.len) {
+        const got = c.pread(fd, bytes[length..].ptr, bytes.len - length, @intCast(offset + length));
         if (got < 0 and std.posix.errno(got) == .INTR) continue;
         if (got <= 0) return error.ReadFailed;
-        n += @intCast(got);
+        length += @intCast(got);
     }
 }
 
@@ -109,9 +109,9 @@ fn get(file: *anyopaque, key: [*:0]const u8) ?[*:0]u8 {
 }
 
 fn set(a: Allocator, file: *anyopaque, key: [*:0]const u8, value: []const u8) !void {
-    const z = try a.dupeSentinel(u8, value, 0);
-    defer a.free(z);
-    g_key_file_set_string(file, "Desktop Entry", key, z);
+    const value_z = try a.dupeSentinel(u8, value, 0);
+    defer a.free(value_z);
+    g_key_file_set_string(file, "Desktop Entry", key, value_z);
 }
 
 /// Quote for Desktop Entry Exec, before the key-file layer escapes backslashes.
@@ -119,11 +119,11 @@ fn quotedExecutable(a: Allocator, path: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
     try out.append(a, '"');
-    for (path) |ch| {
-        if (ch < 32 or ch == 127) return error.InvalidDesktopEntry;
-        if (std.mem.indexOfScalar(u8, "\\\"`$", ch) != null) try out.append(a, '\\');
-        try out.append(a, ch);
-        if (ch == '%') try out.append(a, '%');
+    for (path) |char| {
+        if (char < 32 or char == 127) return error.InvalidDesktopEntry;
+        if (std.mem.indexOfScalar(u8, "\\\"`$", char) != null) try out.append(a, '\\');
+        try out.append(a, char);
+        if (char == '%') try out.append(a, '%');
     }
     try out.append(a, '"');
     return out.toOwnedSlice(a);
@@ -144,13 +144,13 @@ fn launcher(a: Allocator, source: *anyopaque, path: []const u8, icon: []const u8
     var end: usize = 0;
     var quote = false;
     while (end < exec.len) : (end += 1) {
-        const ch = exec[end];
-        if (ch == '\\') {
+        const char = exec[end];
+        if (char == '\\') {
             end += 1;
             if (end == exec.len) return error.InvalidDesktopEntry;
-        } else if (ch == '"') {
+        } else if (char == '"') {
             quote = !quote;
-        } else if (!quote and (ch == ' ' or ch == '\t')) break;
+        } else if (!quote and (char == ' ' or char == '\t')) break;
     }
     if (quote or end == 0) return error.InvalidDesktopEntry;
     const quoted = try quotedExecutable(a, path);
@@ -196,10 +196,10 @@ fn atomicWrite(a: Allocator, io: std.Io, path: []const u8, bytes: []const u8) !v
     defer _ = c.unlink(tmp);
     var sent: usize = 0;
     while (sent < bytes.len) {
-        const n = c.write(fd, bytes[sent..].ptr, bytes.len - sent);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return error.WriteFailed;
-        sent += @intCast(n);
+        const wrote = c.write(fd, bytes[sent..].ptr, bytes.len - sent);
+        if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
+        if (wrote <= 0) return error.WriteFailed;
+        sent += @intCast(wrote);
     }
     try std.Io.Dir.rename(.cwd(), tmp, .cwd(), path, io);
 }

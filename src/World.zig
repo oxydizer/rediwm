@@ -126,8 +126,8 @@ pub fn syncPresentation(world: *World) void {
     while (outputs.next()) |out| out.zone_headers.sync(out);
     if (world.server.xwayland) |xwayland| xwayland.syncGeometry();
     const now = anim.nowMs();
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (world.panorama.output != null or world.overview.active() or toplevel.zoom_boost_value != 0 or world.server.config.compositor.focus_zoom == .camera) {
             toplevel.applyVisualTransform(now);
             toplevel.applyOpacity(now);
@@ -164,8 +164,8 @@ fn presentedKey(world: *const World) PresentedKey {
 /// The overview and focus zoom sample their animations in `syncPresentation`.
 fn presentationFollowsClock(world: *World) bool {
     if (world.overview.active() or world.server.config.compositor.focus_zoom == .camera) return true;
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| if (toplevel.zoom_boost_value != 0) return true;
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| if (toplevel.zoom_boost_value != 0) return true;
     return false;
 }
 pub fn toWorld(world: *const World, x: f64, y: f64) camera_mod.Vec {

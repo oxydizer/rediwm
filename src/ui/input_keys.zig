@@ -15,8 +15,8 @@ const KeyOutcome = input_mod.KeyOutcome;
 
 const type_select_timeout_ms: i64 = 1000;
 
-fn sameFolded(a: []const u8, b: []const u8) bool {
-    return fold.eql(a, b, .{ .turkish = @import("i18n").isTurkish() });
+fn sameFolded(first: []const u8, second: []const u8) bool {
+    return fold.eql(first, second, .{ .turkish = @import("i18n").isTurkish() });
 }
 
 fn typeSelect(self: *Dispatcher, widget: *Widget, chars: []const u8) void {
@@ -106,14 +106,14 @@ pub fn keyEvent(self: *Dispatcher, allocator: Allocator, key: Key, mods: Mods) !
                     select_widget.open(widget);
                     return .{};
                 }
-                const d = widget.kind.select;
+                const select = widget.kind.select;
                 const next = switch (key) {
-                    .up => d.highlighted -| 1,
-                    .down => d.highlighted +| 1,
+                    .up => select.highlighted -| 1,
+                    .down => select.highlighted +| 1,
                     .home => 0,
-                    .end => d.labels.len -| 1,
-                    .page_up => d.highlighted -| select_widget.visibleCount(widget),
-                    else => d.highlighted +| select_widget.visibleCount(widget),
+                    .end => select.labels.len -| 1,
+                    .page_up => select.highlighted -| select_widget.visibleCount(widget),
+                    else => select.highlighted +| select_widget.visibleCount(widget),
                 };
                 select_widget.highlight(widget, next);
             },

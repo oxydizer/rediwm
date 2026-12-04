@@ -1,6 +1,6 @@
 //! Verify allocated capacities and exercise worker interleavings directly.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const tree = @import("sizetree.zig");
 const reclaim = @import("sizetree_reclaim.zig");
 const resolution = @import("sizetree_resolution.zig");

@@ -17,10 +17,10 @@ fn coverBox(strip: *const Strip, cover: auto.Cover) Box {
 pub fn expelOverflow(strip: *Strip, allocator: Allocator, order: enum { admission, strip_order }) !void {
     const axes = Axes.of(strip.direction);
     var moved = false;
-    var c: usize = 0;
-    while (c < strip.columns.items.len) : (c += 1) {
+    var index: usize = 0;
+    while (index < strip.columns.items.len) : (index += 1) {
         while (true) {
-            const column = &strip.columns.items[c];
+            const column = &strip.columns.items[index];
             if (column.stackCount() < 2) break;
             var needed: i32 = -strip.gap;
             var newest: ?usize = null;
@@ -33,8 +33,8 @@ pub fn expelOverflow(strip: *Strip, allocator: Allocator, order: enum { admissio
             var lone: Column = .{ .width = column.width };
             errdefer lone.deinit(allocator);
             if (order == .strip_order) try lone.cells.appendSlice(allocator, column.cells.items[newest.?..]) else try lone.cells.append(allocator, .{ .member = cell.member });
-            try strip.columns.insert(allocator, c + 1, lone);
-            if (order == .strip_order) strip.columns.items[c].cells.shrinkRetainingCapacity(newest.?) else _ = strip.columns.items[c].cells.orderedRemove(newest.?);
+            try strip.columns.insert(allocator, index + 1, lone);
+            if (order == .strip_order) strip.columns.items[index].cells.shrinkRetainingCapacity(newest.?) else _ = strip.columns.items[index].cells.orderedRemove(newest.?);
             moved = true;
         }
     }

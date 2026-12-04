@@ -41,7 +41,7 @@ pub fn tryDefer(output: *Output) bool {
     const gpu_known = server.gpu_timer != null and server.gpu_recent.len() >= late_render.tuning.min_samples;
     const plan = switch (output.late.plan(now, floorNs(output), gpu_known)) {
         .immediate => return false,
-        .wait => |p| p,
+        .wait => |found| found,
     };
     // Whole milliseconds, rounded down: starting early costs a little
     // freshness, starting late could cost the vblank.

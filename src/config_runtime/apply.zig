@@ -25,8 +25,8 @@ pub const applyInactiveOpacity = applyWindowOpacity;
 pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     server.world.overview.cancel(&server.world);
     const pack_changed = !std.mem.eql(u8, old.theme_base, new.theme_base) or
-        !std.mem.eql(u8, if (old.theme_pack) |p| p.root else "", if (new.theme_pack) |p| p.root else "") or
-        !std.mem.eql(u8, if (old.theme_pack) |p| p.bytes else "", if (new.theme_pack) |p| p.bytes else "");
+        !std.mem.eql(u8, if (old.theme_pack) |pack| pack.root else "", if (new.theme_pack) |pack| pack.root else "") or
+        !std.mem.eql(u8, if (old.theme_pack) |pack| pack.bytes else "", if (new.theme_pack) |pack| pack.bytes else "");
     server.window_tabs.reconfigure(server);
     if (old.compositor.window_gap != new.compositor.window_gap or old.compositor.scroll_center != new.compositor.scroll_center or
         old.compositor.scroll_column_width != new.compositor.scroll_column_width) server.world.workspaces.tiler.schedule(server);
@@ -55,7 +55,7 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (!outputsColorEql(old.outputs, new.outputs) or !nightLightEql(old.night_light, new.night_light)) {
         server.night_light.reconfigure(new.night_light);
     }
-    @import("ui").shell_icons.configure(server.io, if (new.theme_pack) |p| p.root else "");
+    @import("ui").shell_icons.configure(server.io, if (new.theme_pack) |pack| pack.root else "");
     if (pack_changed or !std.mem.eql(u8, old.compositor.icon_theme, new.compositor.icon_theme)) @import("theme_pack.zig").configureIcons(server);
     theme_mod.global = new.theme;
     theme_mod.taskbar_override = if (new.taskbar_theme) |chosen| theme_mod.taskbarTokens(chosen) else null;
@@ -71,9 +71,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
             server.world.setZoom(max_index, server.input.cursor.x, server.input.cursor.y);
         }
         var tops = server.world.toplevels.iterator(.forward);
-        while (tops.next()) |t| {
-            if (t.zoom_index > max_index) {
-                t.setZoom(max_index, server.input.cursor.x, server.input.cursor.y);
+        while (tops.next()) |top| {
+            if (top.zoom_index > max_index) {
+                top.setZoom(max_index, server.input.cursor.x, server.input.cursor.y);
             }
         }
     }
@@ -84,9 +84,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (!@import("config").keymap.namesEqual(old.input, new.input)) {
         if (new.keyboard_keymap) |map| {
             var keyboards = server.input.keyboards.iterator(.forward);
-            while (keyboards.next()) |kb| {
-                if (server.virtual_input) |vi| if (kb.device == &vi.keyboard.wlr_kbd.base) continue;
-                _ = kb.device.toKeyboard().setKeymap(map);
+            while (keyboards.next()) |keyboard| {
+                if (server.virtual_input) |virtual_input| if (keyboard.device == &virtual_input.keyboard.wlr_kbd.base) continue;
+                _ = keyboard.device.toKeyboard().setKeymap(map);
             }
         }
     }
@@ -116,8 +116,8 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     }
     server.world.workspaces.tiler.schedule(server);
     var any_taskbar_changed = false;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (!toplevel.rules_resolved) continue;
         const prev_rules = toplevel.live_rules;
         const resolved = window_rules.resolve(new.window_rules, toplevel.currentIdentity());
@@ -126,8 +126,8 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         @import("../auto_tiling.zig").observe(toplevel);
 
         if (toplevel.live_rules.decorations != prev_rules.decorations) {
-            if (toplevel.decoration) |d| d.applyMode();
-            if (toplevel.kde_decoration) |d| d.applyMode(false);
+            if (toplevel.decoration) |decoration| decoration.applyMode();
+            if (toplevel.kde_decoration) |decoration| decoration.applyMode(false);
             toplevel.syncChrome(true, @import("../Toplevel.zig").nowMs()) catch {};
         }
         if (toplevel.live_rules.skip_taskbar != prev_rules.skip_taskbar) {
@@ -171,13 +171,13 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         if (server.input.open_control_center) |cc| cc.refresh();
     }
 
-    if (server.idle) |im| {
+    if (server.idle) |idle| {
         var desired = new.idle;
         if (server.power_policy.enabled()) {
             desired = @import("config").power.idle(new.power.profile(server.power_policy.source orelse .plugged_in), new.idle);
             if (new.power.enabled) |active| desired.enabled = active;
         } else if (new.power.enabled == false) desired.enabled = false;
-        if (!std.meta.eql(im.config, desired)) im.applyConfig(desired);
+        if (!std.meta.eql(idle.config, desired)) idle.applyConfig(desired);
     }
     server.power_policy.reload();
     server.syncDesktop();
@@ -185,9 +185,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     if (!std.mem.eql(u8, old.notifications.daemon, new.notifications.daemon)) {
         log.warn("notification daemon selection changed; restart RediWM to apply it", .{});
     }
-    if (server.notifications) |n| {
-        n.dnd = new.notifications.dnd;
-        n.default_timeout_ms = new.notifications.default_timeout_ms;
+    if (server.notifications) |notifications| {
+        notifications.dnd = new.notifications.dnd;
+        notifications.default_timeout_ms = new.notifications.default_timeout_ms;
     }
     if (!std.mem.eql(u8, old.compositor.wallpaper, new.compositor.wallpaper) or pack_changed) server.reloadWallpaper();
     if (old.compositor.dark_mode != new.compositor.dark_mode) {
@@ -236,9 +236,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
         }
         // Widgets capture colors and metrics at construction time.
         if (server.input.open_control_center) |cc| cc.refresh();
-        if (server.input.open_start_menu) |sm| {
-            sm.buildTree();
-            sm.relayout();
+        if (server.input.open_start_menu) |menu| {
+            menu.buildTree();
+            menu.relayout();
         }
     } else if (taskbar_theme_changed) {
         // Only the bar's colours moved; its picker in Appearance follows.
@@ -306,9 +306,9 @@ pub fn applyDiff(server: *Server, old: Config, new: Config) void {
     }
 }
 
-fn stringListsEql(a: []const []const u8, b: []const []const u8) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| if (!std.mem.eql(u8, left, right)) return false;
+fn stringListsEql(first: []const []const u8, second: []const []const u8) bool {
+    if (first.len != second.len) return false;
+    for (first, second) |left, right| if (!std.mem.eql(u8, left, right)) return false;
     return true;
 }
 
@@ -330,8 +330,8 @@ pub fn applyInputConfig(server: *Server, cfg: InputConfig) void {
     while (pit.next()) |pointer| applyPointerDevice(pointer);
 
     var kit = server.input.keyboards.iterator(.forward);
-    while (kit.next()) |kb| {
-        kb.device.toKeyboard().setRepeatInfo(@intCast(cfg.key_repeat_rate), @intCast(cfg.key_repeat_delay));
+    while (kit.next()) |keyboard| {
+        keyboard.device.toKeyboard().setRepeatInfo(@intCast(cfg.key_repeat_rate), @intCast(cfg.key_repeat_delay));
     }
 }
 
@@ -357,8 +357,8 @@ pub fn applyPointerDevice(pointer: *Pointer) void {
 
 pub fn applyWindowOpacity(server: *Server) void {
     const now_ms = @import("ui").anim.nowMs();
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |t| t.applyOpacity(now_ms);
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| toplevel.applyOpacity(now_ms);
 }
 
 pub fn applyZoomTable(server: *Server) void {
@@ -366,7 +366,7 @@ pub fn applyZoomTable(server: *Server) void {
 }
 
 fn containsCmd(list: []const []const u8, cmd: []const u8) bool {
-    for (list) |c| if (std.mem.eql(u8, c, cmd)) return true;
+    for (list) |item| if (std.mem.eql(u8, item, cmd)) return true;
     return false;
 }
 

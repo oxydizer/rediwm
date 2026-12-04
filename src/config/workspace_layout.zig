@@ -126,32 +126,32 @@ pub const Saved = struct {
 pub fn parse(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
     var parsed = try std.json.parseFromSlice(Saved, a, bytes, .{ .allocate = .alloc_always });
     errdefer parsed.deinit();
-    const s = &parsed.value;
-    if (s.version != 2 and s.version != 3 and s.version != 4) return error.UnsupportedLayoutVersion;
-    if (s.version == 2) {
+    const saved = &parsed.value;
+    if (saved.version != 2 and saved.version != 3 and saved.version != 4) return error.UnsupportedLayoutVersion;
+    if (saved.version == 2) {
         // Version 2 knew only automatic tiling (now split) and floating.
-        const workspaces = try parsed.arena.allocator().dupe(Workspace, s.workspaces);
+        const workspaces = try parsed.arena.allocator().dupe(Workspace, saved.workspaces);
         for (workspaces) |*w| {
             if (w.automatic == false) w.layout = .floating;
             w.automatic = null;
         }
-        s.workspaces = workspaces;
+        saved.workspaces = workspaces;
     }
-    const limit: usize = if (s.version == 4) slot_count else workspace_count;
-    if (s.workspaces.len > limit or s.windows.len > 4096) return error.InvalidLayout;
-    if (!std.math.isFinite(s.camera.offset_x) or !std.math.isFinite(s.camera.offset_y)) return error.InvalidLayout;
-    inline for (@typeInfo(Bounds).@"struct".field_names) |name| if (!std.math.isFinite(@field(s.bounds, name))) return error.InvalidLayout;
+    const limit: usize = if (saved.version == 4) slot_count else workspace_count;
+    if (saved.workspaces.len > limit or saved.windows.len > 4096) return error.InvalidLayout;
+    if (!std.math.isFinite(saved.camera.offset_x) or !std.math.isFinite(saved.camera.offset_y)) return error.InvalidLayout;
+    inline for (@typeInfo(Bounds).@"struct".field_names) |name| if (!std.math.isFinite(@field(saved.bounds, name))) return error.InvalidLayout;
     var seen: [slot_count]bool = @splat(false);
     var paired: [workspace_count]bool = @splat(false);
-    for (s.workspaces) |w| {
+    for (saved.workspaces) |w| {
         if (w.id == 0 or w.id > limit or seen[w.id - 1] or w.nodes.len > 8191) return error.InvalidLayout;
         seen[w.id - 1] = true;
         if (w.zones) |pair| {
-            if (s.version != 4 or w.id > workspace_count or pair.first_percent < 15 or pair.first_percent > 85) return error.InvalidLayout;
+            if (saved.version != 4 or w.id > workspace_count or pair.first_percent < 15 or pair.first_percent > 85) return error.InvalidLayout;
             paired[w.id - 1] = true;
-            for ([_]Zone{ pair.first, pair.second }) |z| {
-                if (z.wallpaper) |path| if (!std.fs.path.isAbsolute(path) or path.len > std.fs.max_path_bytes or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidLayout;
-                if (z.zoom < 50 or z.zoom > 150 or @abs(z.pan_x) > 1 << 20 or @abs(z.pan_y) > 1 << 20) return error.InvalidLayout;
+            for ([_]Zone{ pair.first, pair.second }) |zone| {
+                if (zone.wallpaper) |path| if (!std.fs.path.isAbsolute(path) or path.len > std.fs.max_path_bytes or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidLayout;
+                if (zone.zoom < 50 or zone.zoom > 150 or @abs(zone.pan_x) > 1 << 20 or @abs(zone.pan_y) > 1 << 20) return error.InvalidLayout;
             }
         }
         if (w.id > workspace_count and w.visible) return error.InvalidLayout;
@@ -164,38 +164,38 @@ pub fn parse(a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Saved) {
         try validateColumns(w);
     }
     for (paired, seen[workspace_count..]) |has_pair, has_companion| if (has_pair != has_companion) return error.InvalidLayout;
-    for (s.windows, 0..) |w, i| {
+    for (saved.windows, 0..) |w, i| {
         if (w.workspace == 0 or w.workspace > limit or !seen[w.workspace - 1] or w.order == 0 or w.order == std.math.maxInt(u64) or !validGeometry(w.geometry)) return error.InvalidLayout;
         if (w.app_id.len > 4096 or w.title.len > 16384) return error.InvalidLayout;
-        for (s.windows[0..i]) |previous| if (previous.order == w.order) return error.InvalidLayout;
-        if (w.reinsert) |r| if (r.anchor == 0 or !std.math.isFinite(r.ratio) or r.ratio < 0.05 or r.ratio > 0.95) return error.InvalidLayout;
-        if (w.auto_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-        if (w.maximize_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-        if (w.fullscreen_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-        if (w.tile_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-        if (w.canvas) |c| {
-            if (!validGeometry(c.geometry)) return error.InvalidLayout;
-            if (c.maximize_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-            if (c.tile_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
-            if (c.fullscreen_restore) |g| if (!validGeometry(g)) return error.InvalidLayout;
+        for (saved.windows[0..i]) |previous| if (previous.order == w.order) return error.InvalidLayout;
+        if (w.reinsert) |reinsert| if (reinsert.anchor == 0 or !std.math.isFinite(reinsert.ratio) or reinsert.ratio < 0.05 or reinsert.ratio > 0.95) return error.InvalidLayout;
+        if (w.auto_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+        if (w.maximize_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+        if (w.fullscreen_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+        if (w.tile_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+        if (w.canvas) |canvas| {
+            if (!validGeometry(canvas.geometry)) return error.InvalidLayout;
+            if (canvas.maximize_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+            if (canvas.tile_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
+            if (canvas.fullscreen_restore) |restore| if (!validGeometry(restore)) return error.InvalidLayout;
         }
     }
     return parsed;
 }
 fn validateColumns(w: Workspace) !void {
     if (w.columns.len > 4096 or !std.math.isFinite(w.view) or w.view < 0 or w.view > (1 << 28)) return error.InvalidLayout;
-    for (w.columns, 0..) |column, c| {
+    for (w.columns, 0..) |column, index| {
         if (!std.math.isFinite(column.width) or column.width < 0.05 or column.width > 1 or column.members.len == 0 or column.members.len > 4096) return error.InvalidLayout;
-        for (column.members, 0..) |m, i| {
-            if (m.id == 0 or !std.math.isFinite(m.weight) or m.weight < 0.05 or m.weight > 20) return error.InvalidLayout;
-            for (w.columns[0 .. c + 1], 0..) |earlier, e| for (earlier.members[0..if (e == c) i else earlier.members.len]) |prior| {
-                if (prior.id == m.id and prior.group == m.group) return error.InvalidLayout;
+        for (column.members, 0..) |member, i| {
+            if (member.id == 0 or !std.math.isFinite(member.weight) or member.weight < 0.05 or member.weight > 20) return error.InvalidLayout;
+            for (w.columns[0 .. index + 1], 0..) |earlier, earlier_index| for (earlier.members[0..if (earlier_index == index) i else earlier.members.len]) |prior| {
+                if (prior.id == member.id and prior.group == member.group) return error.InvalidLayout;
             };
         }
     }
 }
-fn validGeometry(g: Geometry) bool {
-    return g.width > 0 and g.height > 0 and g.width <= 65536 and g.height <= 65536 and @abs(@as(i64, g.x)) < (1 << 28) and @abs(@as(i64, g.y)) < (1 << 28);
+fn validGeometry(geometry: Geometry) bool {
+    return geometry.width > 0 and geometry.height > 0 and geometry.width <= 65536 and geometry.height <= 65536 and @abs(@as(i64, geometry.x)) < (1 << 28) and @abs(@as(i64, geometry.y)) < (1 << 28);
 }
 fn validateTree(nodes: []const Node, cursor: *usize, depth: usize) !void {
     if (cursor.* >= nodes.len or depth > 128) return error.InvalidLayout;
@@ -289,9 +289,9 @@ pub fn parseLegacy(a: std.mem.Allocator, bytes: []const u8) ![]const LegacyWindo
             have = false;
             continue;
         }
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         if (std.mem.eql(u8, key, "app_id")) {
             const unquoted = try @import("ui").theme.unquote(value);
             current.app_id = try a.dupe(u8, unquoted);

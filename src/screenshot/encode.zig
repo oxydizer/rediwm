@@ -70,7 +70,7 @@ pub fn encodePng(
     while (y < height) : (y += 1) {
         const row_pixels = pixels[y * stride_px .. y * stride_px + width];
         for (row_pixels, 0..) |pixel, x| {
-            const a: u8 = @intCast((pixel >> 24) & 0xFF);
+            const alpha: u8 = @intCast((pixel >> 24) & 0xFF);
             const r_pm: u8 = @intCast((pixel >> 16) & 0xFF);
             const g_pm: u8 = @intCast((pixel >> 8) & 0xFF);
             const b_pm: u8 = @intCast(pixel & 0xFF);
@@ -79,20 +79,20 @@ pub fn encodePng(
             var g: u8 = g_pm;
             var b: u8 = b_pm;
 
-            if (a == 0) {
+            if (alpha == 0) {
                 r = 0;
                 g = 0;
                 b = 0;
-            } else if (a < 255) {
-                r = @intCast(@min(255, (@as(u32, r_pm) * 255 + a / 2) / a));
-                g = @intCast(@min(255, (@as(u32, g_pm) * 255 + a / 2) / a));
-                b = @intCast(@min(255, (@as(u32, b_pm) * 255 + a / 2) / a));
+            } else if (alpha < 255) {
+                r = @intCast(@min(255, (@as(u32, r_pm) * 255 + alpha / 2) / alpha));
+                g = @intCast(@min(255, (@as(u32, g_pm) * 255 + alpha / 2) / alpha));
+                b = @intCast(@min(255, (@as(u32, b_pm) * 255 + alpha / 2) / alpha));
             }
 
             row_buf[x * 4 + 0] = r;
             row_buf[x * 4 + 1] = g;
             row_buf[x * 4 + 2] = b;
-            row_buf[x * 4 + 3] = a;
+            row_buf[x * 4 + 3] = alpha;
         }
         c.png_write_row(png_ptr, row_buf.ptr);
     }

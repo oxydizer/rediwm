@@ -114,9 +114,9 @@ pub const PageCache = struct {
                 }
             }
         }
-        if (best) |b| {
+        if (best) |found| {
             self.counter += 1;
-            b.last_used = self.counter;
+            found.last_used = self.counter;
         }
         return best;
     }

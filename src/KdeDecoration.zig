@@ -37,8 +37,8 @@ pub const Manager = struct {
     }
 
     pub fn attach(self: *Manager, toplevel: *Toplevel) void {
-        var it = self.decorations.iterator(.forward);
-        while (it.next()) |decoration| {
+        var iterator = self.decorations.iterator(.forward);
+        while (iterator.next()) |decoration| {
             if (decoration.surface == toplevel.surface()) {
                 decoration.toplevel = toplevel;
                 toplevel.kde_decoration = decoration;
@@ -60,8 +60,8 @@ pub const Manager = struct {
         switch (request) {
             .create => |args| {
                 const surface = wlr.Surface.fromWlSurface(args.surface);
-                var it = self.decorations.iterator(.forward);
-                while (it.next()) |existing| {
+                var iterator = self.decorations.iterator(.forward);
+                while (iterator.next()) |existing| {
                     if (existing.surface == surface) {
                         manager.getClient().postImplementationError("surface already has a KDE decoration");
                         return;

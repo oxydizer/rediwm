@@ -65,7 +65,7 @@ pub const Config = struct {
     }
 
     pub fn find(self: Config, name: []const u8) ?Preset {
-        for (self.presets.items) |p| if (std.mem.eql(u8, p.name, name)) return p.value;
+        for (self.presets.items) |preset| if (std.mem.eql(u8, preset.name, name)) return preset.value;
         return if (std.mem.eql(u8, name, "soft_flame")) .{} else null;
     }
 
@@ -96,39 +96,39 @@ pub const Config = struct {
 
     pub fn declare(self: *Config, a: std.mem.Allocator, name: []const u8) !void {
         if (name.len == 0 or name.len > 64 or self.presets.items.len >= 32) return error.InvalidConfig;
-        for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '-') return error.InvalidConfig;
-        for (self.presets.items) |p| if (std.mem.eql(u8, p.name, name)) return error.InvalidConfig;
+        for (name) |char| if (!std.ascii.isAlphanumeric(char) and char != '_' and char != '-') return error.InvalidConfig;
+        for (self.presets.items) |preset| if (std.mem.eql(u8, preset.name, name)) return error.InvalidConfig;
         try self.presets.append(a, .{ .name = try a.dupe(u8, name) });
     }
 
     pub fn apply(self: *Config, key: []const u8, value: []const u8) !void {
-        const p = &self.presets.items[self.presets.items.len - 1].value;
+        const preset = &self.presets.items[self.presets.items.len - 1].value;
         if (std.mem.eql(u8, key, "type")) {
             if (!std.mem.eql(u8, try theme.unquote(value), "flame_ribbon")) return error.InvalidConfig;
         } else if (std.mem.eql(u8, key, "color")) {
-            p.color = try theme.parseColor(try theme.unquote(value));
+            preset.color = try theme.parseColor(try theme.unquote(value));
         } else if (std.mem.eql(u8, key, "core_color")) {
-            p.core_color = try theme.parseColor(try theme.unquote(value));
+            preset.core_color = try theme.parseColor(try theme.unquote(value));
         } else if (std.mem.eql(u8, key, "quality")) {
-            p.quality = std.meta.stringToEnum(Quality, try theme.unquote(value)) orelse return error.InvalidConfig;
+            preset.quality = std.meta.stringToEnum(Quality, try theme.unquote(value)) orelse return error.InvalidConfig;
         } else if (std.mem.eql(u8, key, "lifetime_ms")) {
-            p.lifetime_ms = std.fmt.parseInt(u32, value, 10) catch return error.InvalidConfig;
-            if (p.lifetime_ms < 50 or p.lifetime_ms > 10000) return error.InvalidConfig;
+            preset.lifetime_ms = std.fmt.parseInt(u32, value, 10) catch return error.InvalidConfig;
+            if (preset.lifetime_ms < 50 or preset.lifetime_ms > 10000) return error.InvalidConfig;
         } else {
-            const v = std.fmt.parseFloat(f32, value) catch return error.InvalidConfig;
-            if (!std.math.isFinite(v)) return error.InvalidConfig;
+            const number = std.fmt.parseFloat(f32, value) catch return error.InvalidConfig;
+            if (!std.math.isFinite(number)) return error.InvalidConfig;
             if (std.mem.eql(u8, key, "opacity")) {
-                if (v < 0 or v > 1) return error.InvalidConfig;
-                p.opacity = v;
+                if (number < 0 or number > 1) return error.InvalidConfig;
+                preset.opacity = number;
             } else if (std.mem.eql(u8, key, "width_px")) {
-                if (v < 1 or v > 128) return error.InvalidConfig;
-                p.width_px = v;
+                if (number < 1 or number > 128) return error.InvalidConfig;
+                preset.width_px = number;
             } else if (std.mem.eql(u8, key, "max_length_px")) {
-                if (v < 8 or v > 1024) return error.InvalidConfig;
-                p.max_length_px = v;
+                if (number < 8 or number > 1024) return error.InvalidConfig;
+                preset.max_length_px = number;
             } else if (std.mem.eql(u8, key, "turbulence")) {
-                if (v < 0 or v > 1) return error.InvalidConfig;
-                p.turbulence = v;
+                if (number < 0 or number > 1) return error.InvalidConfig;
+                preset.turbulence = number;
             } else return error.InvalidConfig;
         }
     }

@@ -10,7 +10,7 @@ const ipc_server_mod = @import("server.zig");
 const anim = @import("ui").anim;
 
 fn eventMatchesFilter(filter: ?protocol.EventFilter, event: protocol.Event) bool {
-    const f = filter orelse return true;
+    const wanted = filter orelse return true;
     if (event == .state_snapshot) return true;
 
     const event_name: []const u8 = switch (event) {
@@ -40,7 +40,7 @@ fn eventMatchesFilter(filter: ?protocol.EventFilter, event: protocol.Event) bool
         .state_snapshot => "state_snapshot",
     };
 
-    if (f.events) |evs| {
+    if (wanted.events) |evs| {
         var found = false;
         for (evs) |ev| {
             if (std.mem.eql(u8, ev, event_name)) {
@@ -51,7 +51,7 @@ fn eventMatchesFilter(filter: ?protocol.EventFilter, event: protocol.Event) bool
         if (!found) return false;
     }
 
-    if (f.window_id) |wid| {
+    if (wanted.window_id) |wid| {
         switch (event) {
             .window_opened => |w| if (w.window.id != wid) return false,
             .window_urgency_changed => |w| if (w.id != wid) return false,
@@ -63,11 +63,11 @@ fn eventMatchesFilter(filter: ?protocol.EventFilter, event: protocol.Event) bool
         }
     }
 
-    if (f.output) |out_name| {
+    if (wanted.output) |out_name| {
         switch (event) {
-            .output_added => |o| if (!std.mem.eql(u8, o.output.name, out_name)) return false,
-            .output_changed => |o| if (!std.mem.eql(u8, o.output.name, out_name)) return false,
-            .output_removed => |o| if (!std.mem.eql(u8, o.name, out_name)) return false,
+            .output_added => |output_added| if (!std.mem.eql(u8, output_added.output.name, out_name)) return false,
+            .output_changed => |output_changed| if (!std.mem.eql(u8, output_changed.output.name, out_name)) return false,
+            .output_removed => |output_removed| if (!std.mem.eql(u8, output_removed.name, out_name)) return false,
             else => {},
         }
     }
@@ -84,7 +84,7 @@ pub fn broadcastEvent(ipc: *ipc_server_mod.Server, event: protocol.Event) void {
     // A metadata-free close notification lets existing subscribers discard
     // the old prompt when locking; all other events stay suppressed.
     if (ipc.compositor.locker != null and event != .polkit_prompt_closed) return;
-    var bw = protocol.BufferWriter{ .list = undefined, .allocator = ipc.allocator };
+    var buffer_writer = protocol.BufferWriter{ .list = undefined, .allocator = ipc.allocator };
     var i: usize = 0;
     while (i < ipc.clients.items.len) {
         const client = ipc.clients.items[i];
@@ -93,8 +93,8 @@ pub fn broadcastEvent(ipc: *ipc_server_mod.Server, event: protocol.Event) void {
                 i += 1;
                 continue;
             }
-            bw.list = &client.write_buf;
-            protocol.stringifyEvent(event, bw) catch {
+            buffer_writer.list = &client.write_buf;
+            protocol.stringifyEvent(event, buffer_writer) catch {
                 client.destroy();
                 continue;
             };
@@ -128,7 +128,7 @@ pub fn sendSnapshot(ipc: *ipc_server_mod.Server, client: *ipc_server_mod.Client)
         try outs.append(ipc.allocator, handlers.makeOutputData(compositor, output));
     }
 
-    const focused_id: ?u64 = if (handlers.findFocusedToplevel(compositor)) |t| t.id else null;
+    const focused_id: ?u64 = if (handlers.findFocusedToplevel(compositor)) |window| window.id else null;
 
     // The workspace list owns per-workspace trees and columns.
     var workspace_arena = std.heap.ArenaAllocator.init(ipc.allocator);
@@ -146,8 +146,8 @@ pub fn sendSnapshot(ipc: *ipc_server_mod.Server, client: *ipc_server_mod.Client)
         .shell = handlers.makeShellStateData(compositor),
     };
 
-    const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = ipc.allocator };
-    try protocol.stringifyEvent(.{ .state_snapshot = snap }, bw);
+    const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = ipc.allocator };
+    try protocol.stringifyEvent(.{ .state_snapshot = snap }, buffer_writer);
     var arena = std.heap.ArenaAllocator.init(ipc.allocator);
     defer arena.deinit();
     const initial = [_]protocol.Event{
@@ -155,7 +155,7 @@ pub fn sendSnapshot(ipc: *ipc_server_mod.Server, client: *ipc_server_mod.Client)
         .{ .config_loaded = configLoaded(compositor, ipc.seq) },
     };
     for (initial) |event| if (eventMatchesFilter(client.event_filter, event)) {
-        try protocol.stringifyEvent(event, bw);
+        try protocol.stringifyEvent(event, buffer_writer);
     };
     try client.updateFdInterest();
 }
@@ -164,9 +164,9 @@ pub fn sendSnapshot(ipc: *ipc_server_mod.Server, client: *ipc_server_mod.Client)
 /// value moving between adjacent optional strings changes the digest.
 fn hashWindowValue(hasher: *std.hash.Wyhash, value: anytype) void {
     switch (@typeInfo(@TypeOf(value))) {
-        .optional => if (value) |v| {
+        .optional => if (value) |inner| {
             hasher.update(&.{1});
-            hashWindowValue(hasher, v);
+            hashWindowValue(hasher, inner);
         } else hasher.update(&.{0}),
         .@"struct" => |info| inline for (info.field_names) |name| hashWindowValue(hasher, @field(value, name)),
         .pointer => {

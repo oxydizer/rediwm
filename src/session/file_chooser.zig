@@ -28,13 +28,13 @@ const Request = struct {
         const conn = self.manager.conn;
         conn.unregisterMethodsByOwner(self);
         conn.releaseDeferred(&self.deferred);
-        if (self.source) |s| s.remove();
+        if (self.source) |source| source.remove();
         self.process.signal(.TERM) catch {};
         self.process.close();
         _ = c.close(self.fd);
         self.output.deinit(a);
         self.arena.deinit();
-        for (self.manager.requests.items, 0..) |r, i| if (r == self) {
+        for (self.manager.requests.items, 0..) |request, i| if (request == self) {
             _ = self.manager.requests.swapRemove(i);
             break;
         };
@@ -54,8 +54,8 @@ const Request = struct {
     fn readable(fd: c_int, _: wl.EventMask, self: *Request) c_int {
         while (true) {
             var buf: [8192]u8 = undefined;
-            const n = c.read(fd, &buf, buf.len);
-            if (n < 0) switch (std.posix.errno(n)) {
+            const got = c.read(fd, &buf, buf.len);
+            if (got < 0) switch (std.posix.errno(got)) {
                 .INTR => continue,
                 .AGAIN => return 0,
                 else => {
@@ -63,7 +63,7 @@ const Request = struct {
                     return 0;
                 },
             };
-            if (n == 0) {
+            if (got == 0) {
                 const parsed = std.json.parseFromSlice(model.Result, a, self.output.items, .{}) catch {
                     self.finish(1, null);
                     return 0;
@@ -72,11 +72,11 @@ const Request = struct {
                 self.finish(if (parsed.value.paths.len == 0) 1 else 0, if (parsed.value.paths.len == 0) null else parsed.value);
                 return 0;
             }
-            if (self.output.items.len + @as(usize, @intCast(n)) > 1024 * 1024) {
+            if (self.output.items.len + @as(usize, @intCast(got)) > 1024 * 1024) {
                 self.finish(2, null);
                 return 0;
             }
-            self.output.appendSlice(a, buf[0..@intCast(n)]) catch {
+            self.output.appendSlice(a, buf[0..@intCast(got)]) catch {
                 self.finish(2, null);
                 return 0;
             };
@@ -124,19 +124,19 @@ fn ownerChanged(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !voi
     if (next.len != 0) return;
     var i: usize = 0;
     while (i < self.requests.items.len) {
-        const r = self.requests.items[i];
-        if (std.mem.eql(u8, r.deferred.sender, name)) r.destroy() else i += 1;
+        const requests = self.requests.items[i];
+        if (std.mem.eql(u8, requests.deferred.sender, name)) requests.destroy() else i += 1;
     }
 }
 fn close(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
-    const r: *Request = @ptrCast(@alignCast(owner.?));
-    if (!std.mem.eql(u8, msg.headers.sender orelse "", r.deferred.sender)) {
+    const request: *Request = @ptrCast(@alignCast(owner.?));
+    if (!std.mem.eql(u8, msg.headers.sender orelse "", request.deferred.sender)) {
         try conn.replyError(msg, "org.freedesktop.DBus.Error.AccessDenied", "Request belongs to another caller");
         return;
     }
     const empty: wire.Writer = .{ .allocator = a };
     try conn.reply(msg, "", &empty);
-    r.finish(1, null);
+    request.finish(1, null);
 }
 
 fn open(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
@@ -151,7 +151,7 @@ fn open(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     const alloc = arena.allocator();
     var reader = msg.body;
     const handle = try alloc.dupe(u8, try reader.string());
-    for (self.requests.items) |r| if (std.mem.eql(u8, handle, r.handle)) return error.DuplicateRequest;
+    for (self.requests.items) |request| if (std.mem.eql(u8, handle, request.handle)) return error.DuplicateRequest;
     _ = try reader.string(); // app_id belongs to the frontend, never a command.
     const parent = try alloc.dupe(u8, try reader.string());
     const title = try alloc.dupe(u8, try reader.string());
@@ -178,15 +178,15 @@ fn open(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
     errdefer process.close();
     const fd = child.stdout.?.handle;
     if (c.fcntl(fd, c.F_SETFL, @as(c_int, c.O_NONBLOCK)) < 0) return error.NonblockingFailed;
-    const r = try a.create(Request);
-    errdefer a.destroy(r);
-    r.* = .{ .manager = self, .arena = arena, .handle = handle, .options = opts, .deferred = try conn.deferReply(msg), .fd = fd, .process = process };
-    errdefer conn.releaseDeferred(&r.deferred);
-    try conn.register(.{ .path = handle, .interface = "org.freedesktop.impl.portal.Request", .member = "Close", .owner = r, .callback = close });
-    errdefer conn.unregisterMethodsByOwner(r);
-    r.source = try self.server.wl_server.getEventLoop().addFd(*Request, fd, .{ .readable = true }, Request.readable, r);
-    errdefer r.source.?.remove();
-    try self.requests.append(a, r);
+    const request = try a.create(Request);
+    errdefer a.destroy(request);
+    request.* = .{ .manager = self, .arena = arena, .handle = handle, .options = opts, .deferred = try conn.deferReply(msg), .fd = fd, .process = process };
+    errdefer conn.releaseDeferred(&request.deferred);
+    try conn.register(.{ .path = handle, .interface = "org.freedesktop.impl.portal.Request", .member = "Close", .owner = request, .callback = close });
+    errdefer conn.unregisterMethodsByOwner(request);
+    request.source = try self.server.wl_server.getEventLoop().addFd(*Request, fd, .{ .readable = true }, Request.readable, request);
+    errdefer request.source.?.remove();
+    try self.requests.append(a, request);
     errdefer _ = self.requests.pop();
     _ = try @import("child.zig").watch(a, self.server.wl_server.getEventLoop(), child.id.?, null, null);
 }

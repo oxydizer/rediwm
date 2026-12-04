@@ -54,8 +54,8 @@ pub fn eligible(top: *Top) bool {
 }
 
 pub fn find(world: *World, id: ?u64) ?*Top {
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (id == top.id and eligible(top)) return top;
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (id == top.id and eligible(top)) return top;
     return null;
 }
 
@@ -95,8 +95,8 @@ pub fn toggle(self: *Self, world: *World) void {
     self.returning = false;
     self.activate = null;
     self.boosted = null;
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         @import("../effects/window_minimize.zig").cancelFor(server, top.id);
         if (top.zoom_boost.to > 0) self.boosted = top.id;
         top.setZoomBoost(false);
@@ -105,7 +105,7 @@ pub fn toggle(self: *Self, world: *World) void {
     // A strip overview starts on the focused window.
     if (self.strip != 0) {
         const focused = @import("../ipc/handlers.zig").findFocusedToplevel(server);
-        self.selected = if (focused) |f| (if (cards_mod.find(self, f.id) != null) f.id else null) else null;
+        self.selected = if (focused) |window| (if (cards_mod.find(self, window.id) != null) window.id else null) else null;
         if (self.selected == null) self.selected = self.cards.items[0].id;
     }
     server.switcher.cancel();
@@ -216,8 +216,8 @@ fn finish(self: *Self, world: *World, accepted: bool) void {
         top.setZoomBoost(world.server.config.compositor.focus_zoom == .boost);
     }
     if (chosen == null) if (find(world, boosted)) |top| top.setZoomBoost(true);
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         top.applyVisualTransform(anim.nowMs());
         top.applyOpacity(anim.nowMs());
     }
