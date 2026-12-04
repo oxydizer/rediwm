@@ -204,10 +204,21 @@ pub const Ledger = struct {
     /// code may call this, while it serializes submission and disposal.
     /// Repeated holds by the same job are idempotent.
     pub fn holdForJob(self: *Ledger, handle: Handle, job_id: io_manager.JobId) !void {
+        return self.holdForJobInternal(handle, job_id, false);
+    }
+
+    /// Convert an existing service admission reservation. The coordinator
+    /// must verify the exact (resource, job) reservation under the service
+    /// mutex and retain it until this hold succeeds. Not a new admission.
+    pub fn holdForReservedJob(self: *Ledger, handle: Handle, job_id: io_manager.JobId) !void {
+        return self.holdForJobInternal(handle, job_id, true);
+    }
+
+    fn holdForJobInternal(self: *Ledger, handle: Handle, job_id: io_manager.JobId, reserved: bool) !void {
         const record = try self.recordPtr(handle);
         if (record.kind != .archive_staging or record.owner != .window)
             return error.StagingResourceUnavailable;
-        if (record.disposal_pending)
+        if (record.disposal_pending and !reserved)
             return error.StagingResourceDisposing;
         for (self.job_holds.items) |hold| {
             if (hold.handle_id == handle.id and hold.job_id == job_id) return;
@@ -597,5 +608,24 @@ test "staging admission after disposal request is rejected" {
     try std.testing.expect(try ledger.requestDisposal(handle, 99));
     try std.testing.expectError(error.StagingResourceDisposing, ledger.holdForJob(handle, 7));
     try ledger.takeFromWindow(handle, 99, .operation_worker);
+    try ledger.release(handle, .operation_worker);
+}
+
+test "previously reserved staging consumer can acquire hold during disposal" {
+    var ledger = Ledger.init(std.testing.allocator);
+    defer ledger.deinit();
+    const handle = try ledger.register(1, .archive_staging, .operation_executor);
+    try ledger.handToWindow(handle, .operation_executor, 15);
+    try std.testing.expect(try ledger.requestDisposal(handle, 15));
+    try std.testing.expectError(error.StagingResourceDisposing, ledger.holdForJob(handle, 100));
+    // Simulates the coordinator's verified admission reservation.
+    try ledger.holdForReservedJob(handle, 100);
+    try ledger.holdForReservedJob(handle, 100);
+    try std.testing.expectEqual(@as(usize, 1), ledger.jobHoldCount(100));
+    try std.testing.expectError(error.StagingResourceDisposing, ledger.holdForJob(handle, 101));
+    try std.testing.expect(try ledger.releaseJobHold(handle, 100));
+    try ledger.releaseJob(100);
+    try ledger.takeFromWindow(handle, 15, .operation_worker);
+    try std.testing.expectError(error.StagingResourceUnavailable, ledger.holdForReservedJob(handle, 100));
     try ledger.release(handle, .operation_worker);
 }
