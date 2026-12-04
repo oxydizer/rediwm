@@ -117,6 +117,9 @@ pub fn menuAction(self: *App, row: usize) void {
 pub fn closePicker(self: *App) void {
     if (self.applications) |*picker| picker.deinit();
     self.applications = null;
+    self.open_with_token +%= 1;
+    self.open_with_pending = false;
+    self.open_with_launch_pending = false;
 }
 
 pub fn pickerAction(self: *App, action: @import("../files/open_with.zig").Action) void {
@@ -159,8 +162,25 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         return;
     }
     if (kind == .add_app) self.applications = @import("../files/open_with.zig").State.initShortcuts(a, self.catalog);
+    if (kind == .open_with) {
+        var paths: std.ArrayList([]const u8) = .empty;
+        defer paths.deinit(a);
+        for (self.icons.items) |ic| {
+            if (ic.selected and ic.removed == null) paths.append(a, ic.item.path) catch {
+                self.edit = .none;
+                return;
+            };
+        }
+        if (paths.items.len == 0) {
+            self.edit = .none;
+            return;
+        }
+        self.open_with_token +%= 1;
+        self.open_with_pending = true;
+        self.worker.requestOpenWith(paths.items, self.open_with_token);
+    }
     self.choice = 0;
-    if (kind == .add_app or kind == .open_with) self.worker.enqueue(.{ .kind = .catalog, .path = "" });
+    if (kind == .add_app) self.worker.enqueue(.{ .kind = .catalog, .path = "" });
     self.edit_text.clearRetainingCapacity();
     if (kind == .rename) {
         for (self.icons.items, 0..) |ic, i| if (ic.selected and ic.removed == null and ic.item.builtin == .none) {
@@ -254,7 +274,17 @@ pub fn finishEdit(self: *App) void {
         self.edit = .none;
         return;
     }
-    if (self.edit == .open_with and self.choiceEntry(self.choice) == null) return;
+    if (self.edit == .open_with) {
+        if (self.open_with_pending or self.open_with_launch_pending) return;
+        const picker = self.applications orelse return;
+        var intent = picker.prepareLaunch() catch {
+            picker.message = "Could not prepare this application launch.";
+            return;
+        } orelse return;
+        self.worker.enqueueLaunchIntent(intent, self.open_with_token);
+        self.open_with_launch_pending = true;
+        return;
+    }
     if (self.edit == .file or self.edit == .rename) {
         const name = self.edit_text.items;
         if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return;
@@ -269,13 +299,6 @@ pub fn finishEdit(self: *App) void {
             }
         }
         self.deletion.deinit();
-        return;
-    }
-    if (self.edit == .open_with) {
-        const entry = self.choiceEntry(self.choice) orelse return;
-        for (self.icons.items) |ic| {
-            if (ic.selected) self.worker.enqueue(.{ .kind = .launch, .path = ic.item.path, .value = entry.exec, .terminal = entry.terminal, .launch_file = true });
-        }
         return;
     }
     if (self.edit == .properties) return;
