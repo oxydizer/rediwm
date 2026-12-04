@@ -153,7 +153,7 @@ test "invalid replacement preserves current owner and selection" {
     registry.selected = token;
     var oversized: [256]u8 = @splat('x');
     oversized[0] = ':';
-    try std.testing.expectError(error.InvalidName, registry.observe(name, oversized));
+    try std.testing.expectError(error.InvalidName, registry.observe(name, &oversized));
     try std.testing.expectEqual(token, registry.selected.?);
     try std.testing.expectEqualStrings(":1.2", registry.find(token).?.destination());
     try std.testing.expectEqual(@as(usize, 1), registry.count);
