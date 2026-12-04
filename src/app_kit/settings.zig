@@ -63,6 +63,7 @@ pub const ThemeUpdate = struct {
         @import("ui").shell_icons.configure(self.io, self.pack_root);
         theme.global = self.value.forApp();
         region = self.region;
+        @import("ui").value_format.time_format = region.timeFormat();
         text.setFontPreferences(self.value.font, self.value.mono_font, self.value.font_rendering);
         if (applied_theme) |old| old.deinit();
         applied_theme = self;
@@ -82,6 +83,7 @@ pub fn deinitTheme() void {
     @import("ui").shell_icons.deinitPack();
     theme.global = .{};
     region = .{};
+    @import("ui").value_format.time_format = region.timeFormat();
     if (applied_theme) |t| t.deinit();
     applied_theme = null;
 }
@@ -226,18 +228,7 @@ pub fn dateTime(timestamp: i64, buf: []u8) []const u8 {
 }
 
 fn formatDateTime(timestamp: i64, buf: []u8, prefs: config.RegionConfig) []const u8 {
-    var seconds: c.time_t = @intCast(timestamp);
-    var tm: c.struct_tm = undefined;
-    if (c.localtime_r(&seconds, &tm) == null) return @import("i18n").tr("Unavailable");
-    const date_len = c.strftime(buf.ptr, buf.len, "%Y-%m-%d ", &tm);
-    if (date_len == 0) return @import("i18n").tr("Unavailable");
-    var time_buf: [64]u8 = undefined;
-    const time_len = c.strftime(&time_buf, time_buf.len, prefs.timeFormat(), &tm);
-    if (time_len == 0) return @import("i18n").tr("Unavailable");
-    const time = std.mem.trimStart(u8, time_buf[0..time_len], " ");
-    if (date_len + time.len > buf.len) return @import("i18n").tr("Unavailable");
-    @memcpy(buf[date_len..][0..time.len], time);
-    return buf[0 .. date_len + time.len];
+    return @import("ui").value_format.dateTime(timestamp, buf, prefs.timeFormat());
 }
 
 test "Files follows config edits, theme overrides and file removal" {
