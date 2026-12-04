@@ -29,6 +29,8 @@ pub const Executor = struct {
     thread: std.Thread = undefined,
     stopping: bool = false,
     running: bool = false,
+    // Test-only execution barrier, controlled under mutex.
+    paused: bool = false,
     pending: ?Pending = null,
     completed: ?Completion = null,
 
@@ -108,7 +110,7 @@ pub const Executor = struct {
         _ = c.pthread_mutex_lock(&self.mutex);
         while (true) {
             if (self.stopping and self.pending == null) break;
-            if (self.pending == null or self.completed != null) {
+            if (self.pending == null or self.completed != null or (self.paused and !self.stopping)) {
                 _ = c.pthread_cond_wait(&self.cond, &self.mutex);
                 continue;
             }
@@ -152,4 +154,97 @@ test "executor returns tagged metadata and retires" {
     try std.testing.expectEqual(@as(u64, 42), completion.tag);
     const reply = completion.reply orelse return error.MissingReply;
     try std.testing.expect((try reply.data.properties).isDirectory());
+}
+
+fn waitCompletion(executor: *Executor) !Completion {
+    var pollfd: c.struct_pollfd = .{ .fd = executor.wake, .events = c.POLLIN, .revents = 0 };
+    if (c.poll(&pollfd, 1, 5000) != 1) return error.CompletionTimeout;
+    var count: u64 = 0;
+    if (c.read(executor.wake, &count, @sizeOf(u64)) != @sizeOf(u64)) return error.WakeReadFailed;
+    return executor.take() orelse error.MissingCompletion;
+}
+
+fn pause(executor: *Executor, value: bool) void {
+    _ = c.pthread_mutex_lock(&executor.mutex);
+    executor.paused = value;
+    _ = c.pthread_cond_signal(&executor.cond);
+    _ = c.pthread_mutex_unlock(&executor.mutex);
+}
+
+test "queued metadata is superseded and owns its path" {
+    var reaper: reaping.Reaper = undefined;
+    try reaper.start();
+    defer reaper.deinit();
+    const executor = try Executor.start(std.testing.io, &reaper);
+    defer executor.retire();
+    pause(executor, true);
+    try executor.submit(1, .{ .properties = .{ .paths = &.{"/nonexistent"} } });
+    var path = [_]u8{'/'};
+    try executor.submit(2, .{ .properties = .{ .paths = &.{&path} } });
+    path[0] = 'x';
+    pause(executor, false);
+    const completion = try waitCompletion(executor);
+    defer completion.deinit();
+    try std.testing.expectEqual(@as(u64, 2), completion.tag);
+    try std.testing.expect((try completion.reply.?.data.properties).isDirectory());
+}
+
+test "completion backpressure rejects mutation and retains newest queued read" {
+    var reaper: reaping.Reaper = undefined;
+    try reaper.start();
+    defer reaper.deinit();
+    const executor = try Executor.start(std.testing.io, &reaper);
+    defer executor.retire();
+    try executor.submit(1, .{ .properties = .{ .paths = &.{"/"} } });
+    var pollfd: c.struct_pollfd = .{ .fd = executor.wake, .events = c.POLLIN, .revents = 0 };
+    try std.testing.expectEqual(@as(c_int, 1), c.poll(&pollfd, 1, 5000));
+    const target = @import("../files/properties.zig").PermissionTarget{ .path = "/", .identity = null };
+    try std.testing.expectError(error.Busy, executor.submit(2, .{ .change_permissions = .{ .targets = &.{target}, .bit = 0, .enabled = true } }));
+    try executor.submit(3, .{ .properties = .{ .paths = &.{"/"} } });
+    try executor.submit(4, .{ .properties = .{ .paths = &.{"/"} } });
+    const first = try waitCompletion(executor);
+    defer first.deinit();
+    try std.testing.expectEqual(@as(u64, 1), first.tag);
+    const last = try waitCompletion(executor);
+    defer last.deinit();
+    try std.testing.expectEqual(@as(u64, 4), last.tag);
+}
+
+test "queued permission is not superseded by metadata" {
+    var reaper: reaping.Reaper = undefined;
+    try reaper.start();
+    defer reaper.deinit();
+    const executor = try Executor.start(std.testing.io, &reaper);
+    defer executor.retire();
+    pause(executor, true);
+    const target = @import("../files/properties.zig").PermissionTarget{ .path = "/", .identity = null };
+    try executor.submit(1, .{ .change_permissions = .{ .targets = &.{target}, .bit = 0, .enabled = true } });
+    try std.testing.expectError(error.Busy, executor.submit(2, .{ .properties = .{ .paths = &.{"/"} } }));
+    pause(executor, false);
+    const completion = try waitCompletion(executor);
+    defer completion.deinit();
+    try std.testing.expectEqual(@as(u64, 1), completion.tag);
+    const results = try completion.reply.?.data.permissions;
+    try std.testing.expectEqual(error.StatFailed, results[0].failure.?);
+}
+
+test "retirement discards queued metadata and drains accepted permission" {
+    var reaper: reaping.Reaper = undefined;
+    try reaper.start();
+    defer reaper.deinit();
+    const reader = try Executor.start(std.testing.io, &reaper);
+    pause(reader, true);
+    reader.submit(1, .{ .properties = .{ .paths = &.{"/"} } }) catch |err| {
+        reader.retire();
+        return err;
+    };
+    reader.retire();
+    const writer = try Executor.start(std.testing.io, &reaper);
+    pause(writer, true);
+    const target = @import("../files/properties.zig").PermissionTarget{ .path = "/", .identity = null };
+    writer.submit(2, .{ .change_permissions = .{ .targets = &.{target}, .bit = 0, .enabled = true } }) catch |err| {
+        writer.retire();
+        return err;
+    };
+    writer.retire();
 }
