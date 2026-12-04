@@ -277,6 +277,8 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
 
     var window = try service.registerWindow();
     defer window.close();
+    var submitter = try service.registerWindow();
+    defer submitter.close();
 
     var context: io_service_tasks.Context = .{ .allocator = allocator, .io = std.testing.io };
     var coordinator: Coordinator = .{
