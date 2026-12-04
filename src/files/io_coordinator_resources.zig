@@ -344,5 +344,5 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
         if (runtime.resource_ledger.ownerOf(handle) == null) break;
         _ = std.posix.system.poll(&.{}, 0, 1);
     } else return error.Timeout;
-    try std.testing.expect(c.lstat(root, &stat) != 0);
+    try std.testing.expect(c.lstat(raw, &stat) != 0);
 }
