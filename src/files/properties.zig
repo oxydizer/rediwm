@@ -94,6 +94,7 @@ pub const State = struct {
     permission_pending: bool = false,
     permission_failures: ?usize = null,
     permissions_allowed: bool = true,
+    protected_home: bool = false,
     keyboard_focus: bool = false,
     /// A folder's Size and On disk, added up while the dialog is open
     /// (`dirsize.zig`); a file's come from `stat`.
@@ -450,7 +451,7 @@ pub const State = struct {
             return i18n.fmt(buf, tr("Could not change permissions for {failed} of {total} items"), .{ .failed = failed, .total = self.selection.len }) catch tr("Could not change permissions");
         }
         if (self.message.len != 0) return self.message;
-        if (!self.permissions_allowed) return tr("Trash is read-only");
+        if (!self.permissions_allowed) return if (self.protected_home) tr("Permissions cannot be changed for this selection") else tr("Trash is read-only");
         if (can_edit) return "";
         if (self.selection.len != 0) return tr("Permissions cannot be changed for this selection");
         if (self.stat.st_mode & c.S_IFMT == c.S_IFLNK) return tr("Link permissions cannot be changed");
