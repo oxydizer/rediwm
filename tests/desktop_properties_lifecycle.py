@@ -71,19 +71,23 @@ def run_mode(mode: str, cycles: int = 12) -> None:
                         time.sleep(0.25)
                         disabled_baseline = counts()
                     else:
-                        time.sleep(0.08)
-                        measured = counts()
-                        if measured is not None and disabled_baseline is not None:
-                            fd_limit = disabled_baseline[0] + 12
-                            thread_limit = disabled_baseline[1] + 6
-                            assert measured[0] <= fd_limit, (
-                                f"FD growth after {i + 1} cycles: "
-                                f"{measured[0]} > {fd_limit}"
-                            )
-                            assert measured[1] <= thread_limit, (
-                                f"thread growth after {i + 1} cycles: "
-                                f"{measured[1]} > {thread_limit}"
-                            )
+                        if disabled_baseline is not None:
+                            fd_limit = disabled_baseline[0] + 6
+                            thread_limit = disabled_baseline[1] + 3
+                            deadline = time.monotonic() + 2
+                            while True:
+                                measured = counts()
+                                if measured is None or (
+                                    measured[0] <= fd_limit and measured[1] <= thread_limit
+                                ):
+                                    break
+                                assert_alive()
+                                assert time.monotonic() < deadline, (
+                                    f"resources not retired after {i + 1} cycles: "
+                                    f"FDs {measured[0]} > {fd_limit} or "
+                                    f"threads {measured[1]} > {thread_limit}"
+                                )
+                                time.sleep(0.05)
 
                 # Teardown with an executor still attached to the actual Desktop.
                 # In paused mode its queued metadata read has not executed.
