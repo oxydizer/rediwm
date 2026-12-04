@@ -113,9 +113,6 @@ pub const State = struct {
     apps: associations.Applications,
     /// Borrowed from the desktop worker, whose catalogue outlives the picker.
     shortcut_catalog: ?[]const AppEntry = null,
-    /// Optional host sizing floor. Does not add fake application rows.
-    /// Files retains content-sized dialogs; Desktop can reserve more list space.
-    min_visible_rows: usize = 0,
     query: []const u8 = "",
     search_edit: Editor = .{},
     search_dragging: bool = false,
@@ -128,7 +125,8 @@ pub const State = struct {
 
     fn baseGeometry(self: *const State, w: i32, h: i32) Geometry {
         // Filtering keeps the card still while the user types.
-        const layout_count = if (self.shortcut_catalog) |catalog| catalog.len else @max(self.available(), self.min_visible_rows);
+        // Reserve five normal-layout list rows in both hosts when space permits.
+        const layout_count = if (self.shortcut_catalog) |catalog| catalog.len else @max(self.available(), 6);
         return Geometry.initMode(w, h, layout_count, self.shortcut_catalog != null);
     }
 
