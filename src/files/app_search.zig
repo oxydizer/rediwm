@@ -199,8 +199,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 // continuity. Clear the projected row's identity-dependent
                 // UI state before rebuilding so selection/focus cannot follow
                 // the old object to the new one.
-                clearProjectedIdentity(self, path);
                 const item_mut = &self.recursive_results.items[existing.position];
+                clearProjectedIdentity(self, item_mut.path);
                 item_mut.device_id = entry.metadata.device_id;
                 item_mut.inode_id = entry.metadata.inode_id;
                 item_mut.bytes = @intCast(@min(
@@ -212,7 +212,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 item_mut.is_dir = entry.kind == .directory;
                 item_mut.is_symlink = entry.is_symlink;
                 item_mut.is_broken = false;
-                if (self.recursive_result_index.getPtr(path)) |indexed| {
+                if (self.recursive_result_index.getPtr(item_mut.path)) |indexed| {
                     indexed.device = entry.metadata.device_id;
                     indexed.inode = entry.metadata.inode_id;
                 } else {
