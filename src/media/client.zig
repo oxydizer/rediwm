@@ -86,7 +86,7 @@ pub const Client = struct {
             log.warn("session bus Hello failed: {}", .{err});
             return;
         };
-        if (message.kind != .method_return or message.headers.signature.len != 0) {
+        if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "s")) {
             log.warn("session bus Hello returned an invalid reply", .{});
             return;
         }
