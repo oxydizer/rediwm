@@ -57,6 +57,7 @@ pub const Directory = struct {
     generation: u64,
     priority: Priority,
     depth: usize,
+    revision: u64,
     path: [:0]u8,
 
     pub fn deinit(self: *Directory, allocator: Allocator) void {
@@ -145,6 +146,7 @@ const PathQueue = struct {
 const SeenDirectory = struct {
     priority: ?Priority,
     depth: usize,
+    revision: u64,
 };
 
 const SessionQueue = struct {
@@ -201,6 +203,7 @@ pub const Scheduler = struct {
     sessions: std.ArrayList(SessionQueue) = .empty,
     next_session: [3]usize = .{ 0, 0, 0 },
     cycle_position: usize = 0,
+    next_revision: u64 = 1,
     queued: usize = 0,
     seen_directories: usize = 0,
     seen_path_bytes: usize = 0,
@@ -452,6 +455,7 @@ pub const Scheduler = struct {
                     .generation = session.generation,
                     .priority = priority,
                     .depth = seen.depth,
+                    .revision = seen.revision,
                     .path = path,
                 };
             }
@@ -493,6 +497,15 @@ pub const Scheduler = struct {
             queue.head = 0;
         }
         return removed;
+    }
+
+    /// A removed or replaced record never accepts an older task token.
+    pub fn acceptsRevision(self: *const Scheduler, id: u64, generation: u64, path: []const u8, revision: u64) bool {
+        const index = self.find(id) orelse return false;
+        const session = &self.sessions.items[index];
+        if (session.generation != generation) return false;
+        const seen = session.seen.get(path) orelse return false;
+        return seen.revision == revision and seen.priority == null;
     }
 
     fn subtreeContains(root: []const u8, path: []const u8) bool {
@@ -583,6 +596,8 @@ pub const Scheduler = struct {
         if (path_bytes > self.process_queued_path_bytes_limit -| self.queued_path_bytes)
             return error.ProcessQueueMemoryLimit;
 
+        const revision = self.next_revision;
+        self.next_revision = std.math.add(u64, revision, 1) catch return error.SearchRevisionExhausted;
         const owned_key = try self.allocator.dupe(u8, path);
         errdefer self.allocator.free(owned_key);
         const owned_path = try self.allocator.dupeSentinel(u8, path, 0);
@@ -599,7 +614,7 @@ pub const Scheduler = struct {
         try session.seen.put(
             self.allocator,
             owned_key,
-            .{ .priority = priority, .depth = depth },
+            .{ .priority = priority, .depth = depth, .revision = revision },
         );
         self.queued += 1;
         self.seen_directories += 1;
@@ -1292,4 +1307,26 @@ test "bulk queued subtree pruning preserves dispatched history and sibling order
     defer second.deinit(allocator);
     try std.testing.expectEqualStrings("/ab", first.path);
     try std.testing.expectEqualStrings("/z", second.path);
+}
+
+test "directory revisions reject obsolete tokens after queued removal and requeue" {
+    const allocator = std.testing.allocator;
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+    var scheduler = Scheduler.init(allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+    _ = try scheduler.enqueueRoot(lease, "/a");
+    const old = scheduler.next_revision - 1;
+    _ = try scheduler.pruneQueuedSubtree(lease, "/a");
+    _ = try scheduler.enqueueRoot(lease, "/a");
+    var directory = scheduler.takeNext().?;
+    defer directory.deinit(allocator);
+    try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, "/a", old));
+    try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, "/a", directory.revision));
+    scheduler.cancel(id);
+    try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, "/a", directory.revision));
 }
