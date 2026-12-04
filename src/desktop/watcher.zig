@@ -36,9 +36,10 @@ pub const Snapshot = struct {
 /// asked for it; zero launches untracked (the settings file).
 pub const OwnedPaths = struct {
     items: [][]const u8,
+    len: usize = 0,
 
     pub fn deinit(self: *OwnedPaths) void {
-        for (self.items) |path| a.free(path);
+        for (self.items[0..self.len]) |path| a.free(path);
         a.free(self.items);
         self.* = undefined;
     }
@@ -369,13 +370,14 @@ pub const Worker = struct {
     pub fn requestOpenWith(self: *Worker, paths: []const []const u8, token: u64) void {
         const items = a.alloc([]const u8, paths.len) catch return;
         var owned: OwnedPaths = .{ .items = items };
-        var copied: usize = 0;
-        errdefer owned.deinit();
-        for (paths, 0..) |path, i| {
-            items[i] = a.dupe(u8, path) catch return;
-            copied += 1;
+        for (paths) |path| {
+            const copy = a.dupe(u8, path) catch {
+                owned.deinit();
+                return;
+            };
+            items[owned.len] = copy;
+            owned.len += 1;
         }
-        _ = copied;
         self.enqueue(.{ .kind = .open_with_discover, .path = "", .paths = owned, .token = token });
     }
     fn failedEnqueue(self: *Worker, cmd: Command) void {
