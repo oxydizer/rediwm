@@ -85,6 +85,7 @@ test "retired desktop properties completion cannot update a recreated dialog" {
     defer reaper.deinit();
 
     var dialog: Dialog = .{};
+    defer dialog.close();
     const retired_executor = try executor_mod.Executor.start(std.testing.io, &reaper);
     var retired_executor_handed_off = false;
     defer if (!retired_executor_handed_off) retired_executor.retire();
