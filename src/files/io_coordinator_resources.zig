@@ -205,7 +205,7 @@ pub fn sweepClosedWindows(self: *Coordinator) void {
         } else i += 1;
     }
     for (ledger.records.items) |record| {
-        if (record.owner == .window and !self.service.isWindowOpen(record.holder_window)) {
+        if (record.owner == .window and !ledger.isDisposalPending(record.handle) and !self.service.isWindowOpen(record.holder_window)) {
             sweepClosedWindow(self, record.holder_window);
             return sweepClosedWindows(self);
         }
@@ -240,6 +240,7 @@ test "only the holder disposes a window-owned resource, and closing a window dis
         coordinator.published.deinit(allocator);
         coordinator.task_backlog.deinit(allocator);
         coordinator.staging_backlog.deinit(allocator);
+        coordinator.staging_cleanups.deinit(allocator);
         coordinator.window_held.deinit(allocator);
     }
 
@@ -263,6 +264,7 @@ test "only the holder disposes a window-owned resource, and closing a window dis
     holder.close();
     _ = service.tryReceiveCommand(); // recycles the slot
     coordinator.sweepClosedWindows();
+    _ = coordinator.pumpStagingCleanups(@import("io_workers.zig").monotonicMs());
     for (0..1000) |_| {
         coordinator.pumpTasks();
         if (runtime.resource_ledger.ownerOf(handle) == null) break;
