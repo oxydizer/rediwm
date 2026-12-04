@@ -239,13 +239,25 @@ pub const Engine = struct {
     ///
     /// A failed nonblocking submission retains the task for the next pump;
     /// it never loses a directory or waits for a worker.
+    fn acceptsTask(self: *Engine, task: worker.Task) bool {
+        const path = task.path orelse return false;
+        return self.sessions.accepts(task.lease) and
+            self.scheduler.acceptsRevision(task.lease.id, task.lease.generation, path, task.revision);
+    }
+
+    fn acceptsResult(self: *Engine, result: worker.Result) bool {
+        const path = result.directory_path orelse return false;
+        return self.sessions.accepts(result.lease) and
+            self.scheduler.acceptsRevision(result.lease.id, result.lease.generation, path, result.revision);
+    }
+
     pub fn pump(self: *Engine) !void {
         while (self.inflight < self.capacity) {
             var continuation_index: usize = 0;
             var submitted_continuation = false;
             while (continuation_index < self.pending_continuations.items.len) {
                 const task = self.pending_continuations.items[continuation_index];
-                if (!self.sessions.accepts(task.lease)) {
+                if (!self.acceptsTask(task)) {
                     var stale = self.pending_continuations.orderedRemove(continuation_index);
                     stale.deinit(self.allocator);
                     continue;
@@ -283,13 +295,14 @@ pub const Engine = struct {
             };
 
             if (lease.generation != directory.generation or
-                !self.sessions.accepts(lease))
+                !self.sessions.accepts(lease) or
+                !self.scheduler.acceptsRevision(directory.session_id, directory.generation, directory.path, directory.revision))
             {
                 directory.deinit(self.allocator);
                 continue;
             }
 
-            const task = worker.Task.initPath(
+            var task = worker.Task.initPath(
                 self.allocator,
                 lease,
                 directory.path,
@@ -300,6 +313,7 @@ pub const Engine = struct {
                 self.pending_directory = directory;
                 return err;
             };
+            task.revision = directory.revision;
             directory.deinit(self.allocator);
 
             if (!self.pool.trySubmit(task)) {
@@ -338,7 +352,7 @@ pub const Engine = struct {
             }
             processed += 1;
 
-            if (!self.sessions.accepts(result.lease)) {
+            if (!self.acceptsResult(result)) {
                 result.deinit();
                 continue;
             }
@@ -421,7 +435,7 @@ pub const Engine = struct {
             callback(context, result);
 
             if (continuation) |task| {
-                if (!self.sessions.accepts(task.lease)) {
+                if (!self.acceptsTask(task)) {
                     var stale = task;
                     stale.deinit(self.allocator);
                 } else if (sessionCanDispatch(@ptrCast(self), task.lease.id) and
