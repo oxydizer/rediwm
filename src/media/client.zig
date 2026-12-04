@@ -20,6 +20,7 @@ pub const Client = struct {
     stopped: bool = false,
     pending_owners: [registry_mod.max_players]OwnerRequest = @splat(.{}),
     pending_snapshots: [registry_mod.max_players]SnapshotRequest = @splat(.{}),
+    deferred_snapshots: [registry_mod.max_players]u64 = @splat(0),
     failed: bool = false,
     on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void = null,
     on_change_context: ?*anyopaque = null,
@@ -83,6 +84,7 @@ pub const Client = struct {
         const self: *Client = @ptrCast(@alignCast(context.?));
         if (self.stopped or self.failed) return;
         self.registry.clear();
+        self.deferred_snapshots = @splat(0);
         self.failed = true;
         self.matches_ready = 0;
         self.changed();
@@ -222,7 +224,9 @@ pub const Client = struct {
         const request = slot.*;
         slot.* = .{};
         const self = request.client orelse return;
-        if (!request.valid or self.stopped or self.failed or self.connection != connection) return;
+        if (self.stopped or self.failed or self.connection != connection or connection.closed) return;
+        defer self.drainSnapshots();
+        if (!request.valid) return;
         const message = result catch return;
         if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "s")) return;
         var body = message.body;
@@ -264,7 +268,40 @@ pub const Client = struct {
             _ = try self.connection.call(entry.destination(), "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "GetAll", "s", &body, slot, snapshotReply, 5000);
             return;
         }
+        // Keep demand only for current ownership epochs. Dead owners cannot
+        // consume deferred capacity, even while their calls are outstanding.
+        for (&self.deferred_snapshots) |*queued| {
+            if (queued.* == token) return;
+            if (queued.* != 0 and self.registry.find(queued.*) == null) queued.* = 0;
+        }
+        for (&self.deferred_snapshots) |*queued| {
+            if (queued.* != 0) continue;
+            queued.* = token;
+            return;
+        }
         return error.TooManyPendingSnapshots;
+    }
+
+    fn drainSnapshots(self: *Client) void {
+        if (self.stopped or self.failed or self.connection.closed) return;
+        for (&self.deferred_snapshots) |*queued| {
+            const token = queued.*;
+            if (token == 0) continue;
+            if (self.registry.find(token) == null) {
+                queued.* = 0;
+                continue;
+            }
+            var available = false;
+            for (&self.pending_snapshots) |*slot| {
+                if (slot.client == null) {
+                    available = true;
+                    break;
+                }
+            }
+            if (!available) return;
+            queued.* = 0;
+            self.requestSnapshot(token) catch |err| log.warn("MPRIS deferred snapshot failed: {}", .{err});
+        }
     }
 
     fn snapshotReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
@@ -273,6 +310,7 @@ pub const Client = struct {
         slot.* = .{};
         const self = request.client orelse return;
         if (self.stopped or self.failed or self.connection != connection or connection.closed) return;
+        defer self.drainSnapshots();
         const entry = self.registry.find(request.token) orelse return;
         if (request.refresh or entry.revision != request.revision) {
             self.requestSnapshot(request.token) catch |err| log.warn("MPRIS refresh failed: {}", .{err});
@@ -437,6 +475,21 @@ test "owner discovery requests complete through event loop transport" {
     }
     try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
     try std.testing.expect(client.pending_owners[0].client == null);
+
+    // Occupied slots may belong to departed owners. A current owner must
+    // retain its snapshot demand until one of those callbacks completes.
+    const token = client.registry.entries[0].state.token;
+    for (&client.pending_snapshots) |*slot| slot.* = .{ .client = &client, .token = 999 };
+    try client.requestSnapshot(token);
+    try client.requestSnapshot(token);
+    try std.testing.expectEqual(token, client.deferred_snapshots[0]);
+    try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[1]);
+    Client.snapshotReply(&client.pending_snapshots[0], &connection, error.Timeout);
+    try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[0]);
+    try std.testing.expectEqual(token, client.pending_snapshots[0].token);
+    try std.testing.expectEqual(@as(usize, 1), connection.pending.items.len);
+    // Synthetic occupied slots have no transport callbacks.
+    for (client.pending_snapshots[1..]) |*slot| slot.* = .{};
 
     try client.getOwner(player_prefix ++ "disconnect");
     connection.close();
