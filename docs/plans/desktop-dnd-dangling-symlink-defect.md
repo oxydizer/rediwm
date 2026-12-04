@@ -1,6 +1,6 @@
 # Defect: standalone dangling symlinks silently dropped by Files
 
-Status: reproduced for standalone links. The resolver behavior is verified. Live mixed-selection results are pending.
+Status: reproduced for standalone links and mixed selections (move and Ctrl-copy). The resolver behavior is verified; the exact live canonical reply was not captured. Production fix pending.
 Qualification harness revision: 6668596a. Scope: independent Handoff D QA; no production changes.
 
 ## Reproduction
@@ -42,7 +42,7 @@ if (kept.items.len == 0) return;
 
 At `9fa42a32`, `src/files/io_requests.zig:350` calls libc `realpath` on each complete path and returns a null path when it fails. A direct libc probe on both retained dangling source paths returned `ENOENT` while `lstat` and `readlink` still showed the original link and target text. The same probe on the retained genuine links resolved to their referents. The source trace from `src/files/client_dnd.zig:200–212` through `finishDrop` explains the standalone no-job observation. The private Files observer does not record the live canonical reply.
 
-In a mixed selection, this code predicts that only the valid file reaches the job. Confirm with a new gesture by checking the same destination and kind for a job with `source_count: 1`, then reading its terminal and retirement events and verifying both filesystem objects. Both mixed runs in Handoff D stopped at renderer initialization. Their logs cannot establish a submission or partial completion.
+The initial mixed runs in the sandbox stopped at renderer initialization and could not establish a result. Subsequent live operator tests confirmed partial completion: both file + dangling-symlink move and Ctrl-copy submitted a completed and retired job with `source_count: 1` for two selected entries. The regular file was correctly transferred, while the dangling symlink stayed at the source and never appeared at the destination. Evidence: `/tmp/rediwm-dnd-bcx03f56` (move) and `/tmp/rediwm-dnd-pydx1tqh` (copy). No data loss observed. See `desktop-dnd-integrity-grouped-results.md` for the full six-pass/two-fail matrix.
 
 ## Required behavior and acceptance
 
