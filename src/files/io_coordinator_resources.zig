@@ -146,8 +146,9 @@ pub fn handResourceToWindow(
 }
 
 /// Disposes a window-owned resource at its holder's request or when the
-/// holder closes: ownership goes back to an executor and a worker
-/// destroys it. Only the holder can ask (no origin check).
+/// holder closes: disposal is marked pending and the coordinator returns
+/// ownership to itself once consumers finish; a worker destroys it. Only
+/// the holder can ask (no origin check).
 pub fn disposeWindowResource(
     self: *Coordinator,
     handle: io_resource_ledger.Handle,
