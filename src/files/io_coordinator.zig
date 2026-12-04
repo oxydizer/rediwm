@@ -26,6 +26,10 @@ const ops_mod = @import("ops.zig");
 
 const JobId = io_service.JobId;
 
+fn tryReleaseLedgerJob(ledger: *io_resource_ledger.Ledger, job_id: JobId) void {
+    ledger.releaseJob(job_id) catch |err| std.log.err("Files could not release rejected submit ledger job {d}: {s}", .{ job_id, @errorName(err) });
+}
+
 pub const WindowHeld = struct {
     /// Owned.
     path: []u8,
@@ -487,11 +491,13 @@ pub const Coordinator = struct {
         record.id = job_id;
         record.state = .planning;
         self.acquireStagingHolds(job_id, request.sources) catch |err| {
+            tryReleaseLedgerJob(&self.runtime.resource_ledger, job_id);
             std.debug.assert(manager.discardPlanningJob(job_id));
             return self.failSubmit(&record, err);
         };
         self.preparing.ensureUnusedCapacity(self.allocator, 1) catch |err| {
             self.releaseJobStagingHolds(job_id);
+            tryReleaseLedgerJob(&self.runtime.resource_ledger, job_id);
             std.debug.assert(manager.discardPlanningJob(job_id));
             return self.failSubmit(&record, err);
         };
@@ -502,6 +508,7 @@ pub const Coordinator = struct {
         };
         self.service.createJobRecord(record, true) catch |err| {
             self.releaseJobStagingHolds(job_id);
+            tryReleaseLedgerJob(&self.runtime.resource_ledger, job_id);
             std.log.err("Files job record for job {d} failed: {s}", .{ job_id, @errorName(err) });
             std.debug.assert(manager.discardPlanningJob(job_id));
             return;
