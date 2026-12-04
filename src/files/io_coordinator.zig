@@ -555,6 +555,8 @@ pub const Coordinator = struct {
     /// Ends a job that never left `planning`: discards it and retires its
     /// record as cancelled or failed.
     pub fn endPlanningJob(self: *Coordinator, job_id: JobId, state: io_service.JobState, err: ?anyerror) void {
+        self.releaseJobStagingHolds(job_id);
+        tryReleaseLedgerJob(&self.runtime.resource_ledger, job_id);
         _ = self.runtime.manager.discardPlanningJob(job_id);
         var entry = self.published.fetchRemove(job_id) orelse return;
         entry.value.freePaths(self.allocator);
@@ -740,7 +742,9 @@ pub const Coordinator = struct {
                 if (entry.report_results) self.storeResults(summary.id, next.origin_window_id);
                 notify.jobEnded(self, next);
             }
-            if (next.state.isTerminal()) self.releaseJobStagingHolds(summary.id);
+            if (next.state.isTerminal() and self.runtime.isTerminalJobQuiescent(summary.id) and
+                self.runtime.resource_ledger.jobResourceCount(summary.id) == self.runtime.resource_ledger.jobHoldCount(summary.id))
+                self.releaseJobStagingHolds(summary.id);
             // Retirement is automatic (architecture §6). It happens once the
             // executors are quiescent for the job and the ledger holds
             // nothing it owns; no consumer is waited for.
