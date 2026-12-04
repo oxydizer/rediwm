@@ -1,0 +1,144 @@
+//! Generation-bound staging basenames. No filesystem ownership is granted
+//! by parsing or authenticating a name. Registry validation is separate.
+const std = @import("std");
+const Hmac = std.crypto.auth.hmac.sha2.HmacSha256;
+
+pub const Epoch = [16]u8;
+pub const Key = [32]u8;
+pub const Tag = [16]u8;
+pub const prefix = ".rediwm-staging-v1-";
+pub const name_len = prefix.len + 32 + 1 + 16 + 1 + 32;
+pub const Name = [name_len]u8;
+const domain = "rediwm.files.staging.v1\x00";
+
+pub const Identity = struct {
+    epoch: Epoch,
+    id: u64,
+};
+
+pub const Parsed = struct {
+    identity: Identity,
+    tag: Tag,
+};
+
+pub const Classification = union(enum) {
+    ordinary,
+    ambiguous,
+    stale,
+    // Candidate only: caller must validate registry and object identity.
+    current: Identity,
+};
+
+/// Injectable entropy boundary; never return a partially initialized epoch.
+pub fn generateEpoch(fill: *const fn ([]u8) anyerror!void) !Epoch {
+    var epoch: Epoch = undefined;
+    try fill(&epoch);
+    return epoch;
+}
+
+fn tagFor(key: *const Key, identity: Identity) Tag {
+    var message: [domain.len + 16 + 8]u8 = undefined;
+    @memcpy(message[0..domain.len], domain);
+    @memcpy(message[domain.len..][0..16], &identity.epoch);
+    std.mem.writeInt(u64, message[domain.len + 16 ..][0..8], identity.id, .big);
+    var digest: [Hmac.mac_length]u8 = undefined;
+    Hmac.create(&digest, &message, key);
+    return digest[0..16].*;
+}
+
+pub fn encode(key: *const Key, identity: Identity) !Name {
+    if (identity.id == 0) return error.InvalidIdentity;
+    var id_bytes: [8]u8 = undefined;
+    std.mem.writeInt(u64, &id_bytes, identity.id, .big);
+    const epoch_hex = std.fmt.bytesToHex(identity.epoch, .lower);
+    const id_hex = std.fmt.bytesToHex(id_bytes, .lower);
+    const tag_hex = std.fmt.bytesToHex(tagFor(key, identity), .lower);
+    return prefix.* ++ epoch_hex ++ "-" ++ id_hex ++ "-" ++ tag_hex;
+}
+
+fn lowerHex(bytes: []const u8) bool {
+    for (bytes) |byte| {
+        if (!(byte >= '0' and byte <= '9') and !(byte >= 'a' and byte <= 'f')) return false;
+    }
+    return true;
+}
+
+/// Recognize the reserved grammar even if the ID is invalid or the tag
+/// cannot be authenticated. Such names must not fall through to ordinary.
+pub fn reserved(name: []const u8) bool {
+    if (name.len != name_len or !std.mem.startsWith(u8, name, prefix)) return false;
+    const rest = name[prefix.len..];
+    return rest[32] == '-' and rest[49] == '-' and
+        lowerHex(rest[0..32]) and lowerHex(rest[33..49]) and lowerHex(rest[50..82]);
+}
+
+pub fn parse(name: []const u8) !Parsed {
+    if (!reserved(name)) return error.InvalidName;
+    const rest = name[prefix.len..];
+    var epoch: Epoch = undefined;
+    var id_bytes: [8]u8 = undefined;
+    var tag: Tag = undefined;
+    _ = try std.fmt.hexToBytes(&epoch, rest[0..32]);
+    _ = try std.fmt.hexToBytes(&id_bytes, rest[33..49]);
+    _ = try std.fmt.hexToBytes(&tag, rest[50..82]);
+    const id = std.mem.readInt(u64, &id_bytes, .big);
+    if (id == 0) return error.InvalidIdentity;
+    return .{ .identity = .{ .epoch = epoch, .id = id }, .tag = tag };
+}
+
+pub fn classify(name: []const u8, key: ?*const Key, epoch: Epoch) Classification {
+    if (!reserved(name)) return .ordinary;
+    const parsed = parse(name) catch return .ambiguous;
+    const actual_key = key orelse return .ambiguous;
+    if (!std.crypto.timing_safe.eql(Tag, parsed.tag, tagFor(actual_key, parsed.identity))) return .ambiguous;
+    if (!std.mem.eql(u8, &epoch, &parsed.identity.epoch)) return .stale;
+    return .{ .current = parsed.identity };
+}
+
+test "canonical name round trip and generation classification" {
+    const key: Key = @splat(0x11);
+    const epoch: Epoch = @splat(0x22);
+    const identity: Identity = .{ .epoch = epoch, .id = 42 };
+    const name = try encode(&key, identity);
+    try std.testing.expectEqual(@as(usize, 101), name.len);
+    try std.testing.expectEqual(identity, (try parse(&name)).identity);
+    try std.testing.expectEqual(identity, classify(&name, &key, epoch).current);
+    const other: Epoch = @splat(0x33);
+    try std.testing.expect(classify(&name, &key, other) == .stale);
+    const other_name = try encode(&key, .{ .epoch = other, .id = 42 });
+    try std.testing.expect(!std.mem.eql(u8, &name, &other_name));
+}
+
+test "tampering and unavailable keys fail closed" {
+    const key: Key = @splat(0x11);
+    const epoch: Epoch = @splat(0x22);
+    const name = try encode(&key, .{ .epoch = epoch, .id = 42 });
+    try std.testing.expect(classify(&name, null, epoch) == .ambiguous);
+    var changed = name;
+    changed[name_len - 1] = if (changed[name_len - 1] == '0') '1' else '0';
+    try std.testing.expect(classify(&changed, &key, epoch) == .ambiguous);
+    changed = name;
+    changed[prefix.len + 48] = '3';
+    try std.testing.expect(classify(&changed, &key, epoch) == .ambiguous);
+    changed = name;
+    @memset(changed[prefix.len + 33 ..][0..16], '0');
+    try std.testing.expect(classify(&changed, &key, epoch) == .ambiguous);
+    try std.testing.expectError(error.InvalidIdentity, encode(&key, .{ .epoch = epoch, .id = 0 }));
+    try std.testing.expect(classify("ordinary.txt", &key, epoch) == .ordinary);
+    try std.testing.expect(classify(".rediwm-staging-v1-not-a-name", &key, epoch) == .ordinary);
+    try std.testing.expectError(error.InvalidName, parse(name[0 .. name.len - 1]));
+}
+
+test "epoch generation propagates entropy failure" {
+    const Fake = struct {
+        fn success(bytes: []u8) !void {
+            @memset(bytes, 0x42);
+        }
+        fn failure(bytes: []u8) !void {
+            bytes[0] = 1;
+            return error.EntropyUnavailable;
+        }
+    };
+    try std.testing.expectEqual(@as(Epoch, @splat(0x42)), try generateEpoch(Fake.success));
+    try std.testing.expectError(error.EntropyUnavailable, generateEpoch(Fake.failure));
+}
