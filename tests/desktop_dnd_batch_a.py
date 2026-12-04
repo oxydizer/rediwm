@@ -14,7 +14,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path)
     parser.add_argument("--a2", action="store_true", help="external move/unsupported action cases")
+    parser.add_argument("--a3", action="store_true", help="independent external drag producers")
     args = parser.parse_args()
+    if args.a2 and args.a3:
+        parser.error("choose one batch")
     cases = []
     for direction in ("move", "copy"):
         for mode in ("reject", "copy-only", "disconnect"):
@@ -34,7 +37,17 @@ def main():
                 for mode in ("move-only", "ask-only"):
                     cases.append([f"{origin}-{direction}", "--external", mode,
                                   "--start", *start, "--end", *end])
-    root = Path(tempfile.mkdtemp(prefix="rediwm-dnd-batch-a2-" if args.a2 else "rediwm-dnd-batch-a-"))
+    if args.a3:
+        cases = []
+        for direction, end in (("desktop-copy", ("600", "400")),
+                               ("files-copy", ("1100", "300"))):
+            for producer, gesture in (("source-copy", "normal"),
+                                      ("source-move", "normal"),
+                                      ("source-copy", "escape")):
+                cases.append([direction, "--producer", producer, "--gesture", gesture,
+                              "--start", "190", "350", "--end", *end])
+    batch = "A3" if args.a3 else "A2" if args.a2 else "A"
+    root = Path(tempfile.mkdtemp(prefix=f"rediwm-dnd-batch-{batch.lower()}-"))
     results = []
     print("Batch evidence:", root, flush=True)
     for index, case in enumerate(cases, 1):
@@ -53,7 +66,7 @@ def main():
         results.append(record)
         (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
         print("PASS" if result.returncode == 0 else "FAIL", evidence or log, flush=True)
-    print("\nBatch A2 summary" if args.a2 else "\nBatch A summary")
+    print(f"\nBatch {batch} summary")
     for result in results:
         print("PASS" if result["exit_status"] == 0 else "FAIL",
               " ".join(result["case"]), result["evidence"] or result["log"])
