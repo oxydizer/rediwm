@@ -1,7 +1,7 @@
 # Desktop icons (`[desktop] enabled`)
 
-Desktop keyboard focus and compositor drop targets are in the root
-`AGENTS.md` ("Windows and focus", "Input").
+Desktop keyboard focus and compositor drop targets are in the
+[window notes](../../docs/agent-notes/windows.md).
 
 * `App` (`app.zig`) and its worker (`watcher.zig`) never depend on the
   compositor; the worker is a thread that never calls the host. Tests set

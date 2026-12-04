@@ -129,3 +129,27 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   paints it in `chrome_tabs.zig`. Tab ids are non-zero (0 means none in
   `Strip.hover` and `Drag.id`). `Drag` reorders nothing itself; `release` returns
   the final index for the owner to apply. Plan: `docs/plans/titlebar-tabs.md`.
+* **Client tabs:** `ui.client_tabs.handlerFor` maps the strip's actions to
+  plain functions. The fallback `ui.tab_strip` has the compositor strip's
+  geometry, hit testing and painter (`widgets/title_tabs*.zig`).
+
+## Text entry
+
+For any code that turns key presses into text, here or in an app client.
+
+* **Dead keys:** `xkb_state_key_get_utf8` returns nothing for them, so any
+  code turning xkb presses into text feeds `ui.compose.Compose` first (shared
+  lazy table from the user's language: ´+c is ç in `pt_BR`, ć elsewhere):
+  `Keyboard.composeShell` for compositor fields, `deliverKey` in app clients.
+  Reset on focus loss or Ctrl/Alt, no repeat for a consumed key
+  (`willConsume`/`consumed`), `compose.preload` before a sandbox closes the
+  filesystem (PDF). `tests/dead_keys.py`.
+* **text-input-v3 (IMEs):** an app-side text-input client must send
+  `disable` + `commit` in its `leave` handler. The `enable` belongs to the
+  surface from `enter`; left enabled, the compositor sees no change when the
+  surface is entered again, no enable event reaches `input/text_input.zig`,
+  and the input method is never activated again — composition silently stops
+  after a window switch. `tests/editor.py`. A second `enable` is not a reset:
+  a new field or tab disables + commits first. app_kit's
+  `window_text_input.zig` does all of this for an App with `composition`
+  (RediTerm, `tests/terminal_ime.py`).
