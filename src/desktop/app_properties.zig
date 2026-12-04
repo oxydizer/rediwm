@@ -7,12 +7,14 @@ const icons = @import("../icon_cache.zig");
 pub const Dialog = struct {
     generation: u64 = 0,
     loading: bool = false,
+    protected_home: bool = false,
     state: ?properties.State = null,
     preview: ?icons.Entry = null,
 
     pub fn close(self: *Dialog) void {
         self.generation +%= 1;
         self.loading = false;
+        self.protected_home = false;
         if (self.state) |*state| state.deinit();
         self.state = null;
         if (self.preview) |im| std.heap.c_allocator.free(im.pixels);
@@ -47,6 +49,10 @@ pub const Dialog = struct {
                 null;
             std.heap.c_allocator.free(im.pixels);
             self.preview = null;
+        }
+        if (self.protected_home) {
+            state.permissions_allowed = false;
+            state.protected_home = true;
         }
         self.state = state;
         return .ready;
