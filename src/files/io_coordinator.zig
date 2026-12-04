@@ -305,7 +305,7 @@ pub const Coordinator = struct {
             const now = monotonicMs();
             var deadline = self.publishRecords(now);
             self.pumpPendingWindowDisposals();
-            self.pumpStagingCleanups(now);
+            if (self.pumpStagingCleanups(now)) |at| deadline = earliest(deadline, at);
             if (staging_cleanup_deadline) |at|
                 deadline = earliest(deadline, at);
             if (self.publishDeletions(now)) |at| deadline = earliest(deadline, at);
