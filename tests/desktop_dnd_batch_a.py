@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Batch A: inbound external negotiation and withdrawal, isolated per case."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+RUNNER = Path(__file__).with_name("desktop_dnd_qualification.py")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin-dir", type=Path)
+    args = parser.parse_args()
+    cases = []
+    for direction in ("move", "copy"):
+        for mode in ("reject", "copy-only", "disconnect"):
+            cases.append([f"files-{direction}", "--external", mode,
+                          "--start", "518", "264", "--end", "190", "350"])
+        for gesture in ("leave-release", "reenter"):
+            cases.append([f"files-{direction}", "--gesture", gesture,
+                          "--external", "reject", "--start", "518", "264",
+                          "--end", "1100", "300", "--outside", "190", "350"])
+    root = Path(tempfile.mkdtemp(prefix="rediwm-dnd-batch-a-"))
+    results = []
+    print("Batch evidence:", root, flush=True)
+    for index, case in enumerate(cases, 1):
+        cmd = ["dbus-run-session", "--", sys.executable, str(RUNNER), *case]
+        if args.bin_dir:
+            cmd += ["--bin-dir", str(args.bin_dir.resolve())]
+        log = root / f"{index:02d}.log"
+        print(f"[{index}/{len(cases)}] {' '.join(case)}", flush=True)
+        with log.open("w") as stream:
+            result = subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT)
+        output = log.read_text(errors="replace")
+        evidence = next((line.partition(": ")[2] for line in output.splitlines()
+                         if line.startswith("Evidence directory: ")), None)
+        record = {"case": case, "exit_status": result.returncode,
+                  "log": str(log), "evidence": evidence}
+        results.append(record)
+        (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+        print("PASS" if result.returncode == 0 else "FAIL", evidence or log, flush=True)
+    print("\nBatch A summary")
+    for result in results:
+        print("PASS" if result["exit_status"] == 0 else "FAIL",
+              " ".join(result["case"]), result["evidence"] or result["log"])
+    passed = sum(r["exit_status"] == 0 for r in results)
+    print(f"{passed}/{len(results)} passed; evidence: {root}")
+    return int(passed != len(results))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
