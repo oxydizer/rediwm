@@ -284,7 +284,8 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
     defer runtime.deinit();
 
     var window = try service.registerWindow();
-    defer window.close();
+    var window_open = true;
+    defer if (window_open) window.close();
     var submitter = try service.registerWindow();
     defer submitter.close();
 
@@ -337,6 +338,7 @@ test "transfer holds defer window staging disposal until the cleanup worker runs
 
     // Closing the owner requests disposal, but both receiving jobs still pin it.
     window.close();
+    window_open = false;
     _ = service.tryReceiveCommand();
     coordinator.sweepClosedWindows();
     try std.testing.expect(runtime.resource_ledger.isDisposalPending(handle));
