@@ -690,3 +690,36 @@ test "external submits: ids at admission, a full queue refused, payloads kept by
         command.deinitPayload();
     }
 }
+
+
+test "window staging disposal stays behind earlier transfer submits" {
+    var service: service_mod.Service = .{};
+    try service.init();
+    defer service.deinit();
+
+    var handle = try service.registerWindow();
+    defer handle.close();
+
+    const sources = [_][]const u8{"/tmp/staging/archive/member.txt"};
+    var submit: service_mod.Command = .{
+        .kind = .submit_job,
+        .payload = try service_mod.OwnedPayload.createTransfer(
+            std.testing.allocator,
+            .copy,
+            "/tmp/destination",
+            &sources,
+        ),
+    };
+    defer submit.deinitPayload();
+
+    try handle.trySendOwned(&submit);
+    try handle.trySend(.{ .kind = .dispose_resource, .resource_id = 77 });
+
+    var first = service.tryReceiveCommand().?;
+    defer first.command.deinitPayload();
+    try std.testing.expectEqual(service_mod.CommandKind.submit_job, first.command.kind);
+
+    const second = service.tryReceiveCommand().?;
+    try std.testing.expectEqual(service_mod.CommandKind.dispose_resource, second.command.kind);
+    try std.testing.expectEqual(@as(u64, 77), second.command.resource_id);
+}
