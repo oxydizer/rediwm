@@ -56,6 +56,14 @@ static void enter(void *d, struct wl_data_device *dev, uint32_t serial,
         wl_data_offer_accept(o, serial, "text/uri-list");
         wl_data_offer_set_actions(o, 1, 1);
         puts("accept-copy");
+    } else if (!strcmp(mode, "move-only") && uri) {
+        wl_data_offer_accept(o, serial, "text/uri-list");
+        wl_data_offer_set_actions(o, 2, 2);
+        puts("accept-move");
+    } else if (!strcmp(mode, "ask-only") && uri) {
+        wl_data_offer_accept(o, serial, "text/uri-list");
+        wl_data_offer_set_actions(o, 4, 4);
+        puts("accept-ask");
     } else {
         wl_data_offer_accept(o, serial, NULL);
         wl_data_offer_set_actions(o, 0, 0);
@@ -72,7 +80,8 @@ static void motion(void *d, struct wl_data_device *dev, uint32_t t, wl_fixed_t x
 }
 static void drop(void *d, struct wl_data_device *dev) {
     (void)d; (void)dev; printf("drop %u\n", action);
-    if (!active || strcmp(mode, "copy-only") || action != 1 || !uri) exit(2);
+    if (!active || !uri || !((!strcmp(mode, "copy-only") && action == 1) ||
+                            (!strcmp(mode, "move-only") && action == 2))) exit(2);
     // Capture the offered URI bytes, not the referenced files. Never unlink.
     int fds[2];
     if (pipe(fds)) exit(3);
@@ -128,7 +137,7 @@ static void global(void *d, struct wl_registry *r, uint32_t id, const char *i, u
 static void removed(void *d, struct wl_registry *r, uint32_t id) { (void)d; (void)r; (void)id; }
 static const struct wl_registry_listener registry_listener = {global, removed};
 int main(int argc, char **argv) {
-    if (argc != 2 || (strcmp(argv[1],"reject") && strcmp(argv[1],"copy-only") && strcmp(argv[1],"disconnect"))) return 2;
+    if (argc != 2 || (strcmp(argv[1],"reject") && strcmp(argv[1],"copy-only") && strcmp(argv[1],"disconnect") && strcmp(argv[1],"move-only") && strcmp(argv[1],"ask-only"))) return 2;
     mode=argv[1];
     setvbuf(stdout,NULL,_IONBF,0);
     display=wl_display_connect(NULL);
