@@ -320,6 +320,12 @@ pub const LaunchIntent = struct {
     /// Runs on the host's worker thread. A successful open followed by a
     /// failed default update returns DefaultFailed, preserving Files semantics.
     pub fn execute(self: *const LaunchIntent, why: *Why) !void {
+        return self.executeObserved(null, null, why);
+    }
+
+    /// Like execute, but reports child PIDs for Desktop's app-scope placement.
+    /// D-Bus-activated applications may legitimately produce no PID.
+    pub fn executeObserved(self: *const LaunchIntent, observer: ?LaunchObserver, observer_data: ?*anyopaque, why: *Why) !void {
         const files = try self.allocator.alloc(List, self.paths.len);
         defer self.allocator.free(files);
         for (self.paths, 0..) |path, i| files[i] = .{
@@ -329,7 +335,23 @@ pub const LaunchIntent = struct {
         };
         defer for (files) |file| g_object_unref(file.data);
         var err: ?*GError = null;
-        if (g_app_info_launch(self.app, if (files.len > 0) &files[0] else null, null, &err) == 0) {
+        if (observer != null and g_type_check_instance_is_a(self.app, g_desktop_app_info_get_type()) != 0) {
+            const uris = try self.allocator.alloc(List, files.len);
+            defer self.allocator.free(uris);
+            for (files, 0..) |file, i| {
+                const uri = g_file_get_uri(file.data) orelse return error.LaunchFailed;
+                uris[i] = .{
+                    .data = @ptrCast(uri),
+                    .next = if (i + 1 < uris.len) &uris[i + 1] else null,
+                    .prev = if (i > 0) &uris[i - 1] else null,
+                };
+            }
+            defer for (uris) |uri| g_free(uri.data);
+            if (g_desktop_app_info_launch_uris_as_manager(self.app, if (uris.len > 0) &uris[0] else null, null, 0, null, null, observer, observer_data, &err) == 0) {
+                why.take(err);
+                return error.LaunchFailed;
+            }
+        } else if (g_app_info_launch(self.app, if (files.len > 0) &files[0] else null, null, &err) == 0) {
             why.take(err);
             log.warn("could not open with {s}: {s}", .{ std.mem.span(g_app_info_get_display_name(self.app)), why.text() });
             return error.LaunchFailed;
