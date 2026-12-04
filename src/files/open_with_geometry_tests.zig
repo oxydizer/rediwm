@@ -205,7 +205,10 @@ test "both Open With draw paths paint the same compact search field" {
     defer theme.global = original;
     theme.global.chrome_height = 46;
     theme.global.app_toolbar = .{ 0.1, 0.2, 0.3, 1 };
-    theme.global.app_field_bg = .{ 1, 0, 1, 1 };
+    theme.global.field_bg = .{ 1, 0, 1, 1 };
+    theme.global.app_field_bg = .{ 0, 1, 0, 1 };
+    theme.global.window_fg = .{ 1, 1, 1, 1 };
+    theme.global.app_fg = .{ 1, 0, 0, 1 };
     theme.global.field_relief = .flat;
     const field_color: u32 = 0xffff00ff;
 
@@ -231,6 +234,12 @@ test "both Open With draw paths paint the same compact search field" {
     const files_pixels = searchPixels(surface, w);
     try std.testing.expectEqual(field_color, files_pixels[y + 14][right - 4]);
     const files_field = hashField(files_pixels, x, right, y);
+
+    // App-specific overrides must not alter the original Files field palette.
+    theme.global.app_fg = .{ 0, 0, 1, 1 };
+    theme.global.app_field_bg = .{ 0, 1, 1, 1 };
+    state.draw(cr, w, h, 0, 0, cfg, std.testing.io, "");
+    try std.testing.expectEqual(files_field, hashField(searchPixels(surface, w), x, right, y));
 
     state.draw(cr, w, h, 0, 0, cfg, std.testing.io, "compose");
     try std.testing.expect(files_field != hashField(searchPixels(surface, w), x, right, y));
