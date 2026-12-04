@@ -530,7 +530,10 @@ pub const Worker = struct {
         defer app.deinit();
         var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = app.id() };
         var why: associations.Why = .{};
-        try app.launchObserved(filename, AssociationLaunch.observed, &launch, &why);
+        app.launchObserved(filename, AssociationLaunch.observed, &launch, &why) catch |err| {
+            std.log.warn("Desktop association launch failed for {s} ({s}): {s}", .{ cmd.path, launch.name, why.text() });
+            return err;
+        };
         if (cmd.token != 0) {
             var result = Launched{ .token = cmd.token, .pid = launch.pid };
             result.setApp(launch.name);
