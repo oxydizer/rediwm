@@ -4,10 +4,78 @@ const wl = @import("wayland").server.wl;
 const dbus = @import("dbus");
 const Client = @import("media/client.zig").Client;
 const C = dbus.Connection;
+const wire = dbus.wire;
+const player_path = "/org/mpris/MediaPlayer2";
+const properties = "org.freedesktop.DBus.Properties";
+const player_iface = "org.mpris.MediaPlayer2.Player";
 const name = "org.mpris.MediaPlayer2.rediwm_test";
 
 const Fixture = struct {
     ready: bool = false,
+    status: []const u8 = "Playing",
+    hold: bool = false,
+    calls: usize = 0,
+    deferred: ?C.Deferred = null,
+
+    fn install(self: *Fixture, conn: *C) !void {
+        try conn.register(.{ .path = player_path, .interface = properties, .member = "GetAll", .owner = self, .callback = getAll });
+    }
+
+    fn values(body: *wire.Writer, status: []const u8) !void {
+        const props = try body.beginArray(8);
+        try body.alignTo(8);
+        try body.string("PlaybackStatus");
+        try body.variant("s");
+        try body.string(status);
+        inline for (.{ "CanControl", "CanPlay", "CanPause" }) |key| {
+            try body.alignTo(8);
+            try body.string(key);
+            try body.variant("b");
+            try body.boolean(true);
+        }
+        try body.endArray(props);
+    }
+
+    fn getAll(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
+        const self: *Fixture = @ptrCast(@alignCast(owner.?));
+        var reader = request.body;
+        if (!std.mem.eql(u8, try reader.string(), player_iface)) return error.WrongInterface;
+        try reader.done();
+        self.calls += 1;
+        if (self.hold) {
+            if (self.deferred != null) return error.DuplicateRequest;
+            self.deferred = try conn.deferReply(request);
+            return;
+        }
+        var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+        defer body.deinit();
+        try values(&body, self.status);
+        try conn.reply(request, "a{sv}", &body);
+    }
+
+    fn release(self: *Fixture, conn: *C, status: []const u8) !void {
+        const reply = &self.deferred.?;
+        defer {
+            conn.releaseDeferred(reply);
+            self.deferred = null;
+        }
+        var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+        defer body.deinit();
+        try values(&body, status);
+        try conn.replyDeferred(reply, "a{sv}", &body);
+    }
+
+    fn emit(self: *Fixture, conn: *C, invalidate: bool) !void {
+        var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+        defer body.deinit();
+        try body.string(player_iface);
+        try values(&body, self.status);
+        const invalid = try body.beginArray(4);
+        if (invalidate) try body.string("CanPause");
+        try body.endArray(invalid);
+        try conn.signal(player_path, properties, "PropertiesChanged", "sa{sv}as", &body);
+    }
+
     failed: bool = false,
     fn hello(owner: ?*anyopaque, conn: *C, result: C.Failure!dbus.wire.Message) void {
         const self: *Fixture = @ptrCast(@alignCast(owner.?));
@@ -39,6 +107,24 @@ fn waitFixture(loop: *wl.EventLoop, fixture: *Fixture) !void {
     return error.FixtureTimeout;
 }
 
+fn waitState(loop: *wl.EventLoop, client: *Client, status: @import("media/selection.zig").Playback, can_pause: bool) !void {
+    for (0..100) |_| {
+        if (client.failed) return error.DiscoveryFailed;
+        const registry = client.playerRegistry();
+        if (registry.count == 1 and registry.entries[0].state.playback == status and registry.entries[0].state.can_pause == can_pause) return;
+        try loop.dispatch(50);
+    }
+    return error.StateTimeout;
+}
+
+fn waitCalls(loop: *wl.EventLoop, fixture: *Fixture, count: usize) !void {
+    for (0..100) |_| {
+        if (fixture.calls >= count) return;
+        try loop.dispatch(50);
+    }
+    return error.RequestTimeout;
+}
+
 fn waitCount(loop: *wl.EventLoop, client: *Client, count: usize) !void {
     for (0..100) |_| {
         if (client.failed) return error.DiscoveryFailed;
@@ -57,6 +143,8 @@ pub fn main(init: std.process.Init) !void {
     const first = try C.openSession(allocator, loop, environ);
     defer first.destroy();
     var fixture: Fixture = .{};
+    try fixture.install(first);
+    defer if (fixture.deferred) |*reply| first.releaseDeferred(reply);
     _ = try first.hello(&fixture, Fixture.hello);
     try waitFixture(loop, &fixture);
 
@@ -65,18 +153,44 @@ pub fn main(init: std.process.Init) !void {
     try waitCount(loop, client, 1);
     const old_token = client.playerRegistry().entries[0].state.token;
     if (!std.mem.eql(u8, client.playerRegistry().entries[0].destination(), first.unique_name.?)) return error.WrongOwner;
+    try waitState(loop, client, .playing, true);
+    fixture.status = "Paused";
+    try fixture.emit(first, false);
+    try waitState(loop, client, .paused, true);
+
+    fixture.hold = true;
+    const before = fixture.calls;
+    try fixture.emit(first, true);
+    try waitState(loop, client, .paused, false);
+    try waitCalls(loop, &fixture, before + 1);
+    try fixture.emit(first, true);
+    try fixture.emit(first, true);
+    fixture.status = "Playing";
+    try fixture.emit(first, true);
+    try waitState(loop, client, .playing, false);
+    if (fixture.calls != before + 1) return error.UncoalescedRefresh;
+    fixture.hold = false;
+    try fixture.release(first, "Paused");
+    try waitState(loop, client, .playing, true);
+    if (fixture.calls != before + 2) return error.UnexpectedRefreshCount;
+
+    fixture.hold = true;
+    try fixture.emit(first, true);
+    try waitCalls(loop, &fixture, before + 3);
     first.close();
     try waitCount(loop, client, 0);
 
     const second = try C.openSession(allocator, loop, environ);
     defer second.destroy();
     var replacement: Fixture = .{};
+    try replacement.install(second);
     _ = try second.hello(&replacement, Fixture.hello);
     try waitFixture(loop, &replacement);
     try waitCount(loop, client, 1);
     if (client.playerRegistry().entries[0].state.token <= old_token) return error.StaleToken;
     if (!std.mem.eql(u8, client.playerRegistry().entries[0].destination(), second.unique_name.?)) return error.WrongOwner;
+    try waitState(loop, client, .playing, true);
     second.close();
     try waitCount(loop, client, 0);
-    std.debug.print("PASS: private bus initial discovery, disappearance, reappearance and owner epoch\n", .{});
+    std.debug.print("PASS: private bus discovery, owner epochs, snapshots, signals, invalidation and coalesced refresh\n", .{});
 }
