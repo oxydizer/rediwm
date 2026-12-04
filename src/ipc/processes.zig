@@ -113,10 +113,7 @@ pub fn start(server: *Server, id: ?protocol.RequestId, maybe_client: ?*Client) !
         ids[0] = t.id;
         try rows.append(a, .{ .pid = pid, .app_id = try a.dupe(u8, t.appId()), .window_ids = ids });
     }
-    const owned_id: ?protocol.RequestId = if (id) |rid| switch (rid) {
-        .integer => rid,
-        .string => |value| .{ .string = try a.dupe(u8, value) },
-    } else null;
+    const owned_id: ?protocol.RequestId = if (id) |rid| try rid.clone(a) else null;
     const fd = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
     if (fd < 0) return error.EventFdFailed;
     errdefer _ = c.close(fd);

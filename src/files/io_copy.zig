@@ -8,6 +8,7 @@ const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const c = @import("c.zig").api;
 const executor = @import("io_executor.zig");
+const syncDescriptor = @import("io_common.zig").syncDescriptor;
 const existing_mod = @import("io_copy_existing.zig");
 
 pub const chunk_size: usize = 64 * 1024;
@@ -252,22 +253,6 @@ fn paths(input: *const executor.OwnedPayload) !struct {
     };
 }
 
-fn writeUnsigned(comptime T: type, output: []u8, value: T) void {
-    for (0..@sizeOf(T)) |index| {
-        const shift: std.math.Log2Int(T) = @intCast(index * 8);
-        output[index] = @truncate(value >> shift);
-    }
-}
-
-fn readUnsigned(comptime T: type, input: []const u8) T {
-    var value: T = 0;
-    for (0..@sizeOf(T)) |index| {
-        const shift: std.math.Log2Int(T) = @intCast(index * 8);
-        value |= @as(T, input[index]) << shift;
-    }
-    return value;
-}
-
 fn makeReplacementMarker(
     allocator: Allocator,
     state: *const Continuation,
@@ -287,27 +272,27 @@ fn makeReplacementMarker(
         replacement_marker_header_size + name.len + 1,
     );
     marker[0] = marker_kind;
-    writeUnsigned(u32, marker[1..5], @bitCast(state.parent_fd));
-    writeUnsigned(u32, marker[5..9], @bitCast(state.destination_fd));
-    writeUnsigned(u32, marker[9..13], @bitCast(state.original_fd));
+    std.mem.writeInt(u32, marker[1..5], @bitCast(state.parent_fd), .little);
+    std.mem.writeInt(u32, marker[5..9], @bitCast(state.destination_fd), .little);
+    std.mem.writeInt(u32, marker[9..13], @bitCast(state.original_fd), .little);
     @memcpy(marker[replacement_marker_header_size ..][0..name.len], name);
     marker[replacement_marker_header_size + name.len] = 0;
     return marker;
 }
 
 fn writeContinuationHeader(bytes: []u8, state: Continuation) void {
-    writeUnsigned(u32, bytes[0..4], @bitCast(state.source_fd));
-    writeUnsigned(u32, bytes[4..8], @bitCast(state.destination_fd));
-    writeUnsigned(u32, bytes[8..12], @bitCast(state.parent_fd));
-    writeUnsigned(u64, bytes[12..20], state.offset);
-    writeUnsigned(u64, bytes[20..28], state.size);
+    std.mem.writeInt(u32, bytes[0..4], @bitCast(state.source_fd), .little);
+    std.mem.writeInt(u32, bytes[4..8], @bitCast(state.destination_fd), .little);
+    std.mem.writeInt(u32, bytes[8..12], @bitCast(state.parent_fd), .little);
+    std.mem.writeInt(u64, bytes[12..20], state.offset, .little);
+    std.mem.writeInt(u64, bytes[20..28], state.size, .little);
     bytes[28] = switch (state.strategy) {
         .copy_file_range => 0,
         .buffered => 1,
     };
     bytes[29] = @intFromBool(state.destination_created);
     bytes[30] = @intFromBool(state.flushing);
-    writeUnsigned(u32, bytes[31..35], @bitCast(state.original_fd));
+    std.mem.writeInt(u32, bytes[31..35], @bitCast(state.original_fd), .little);
     bytes[35] = @intFromBool(state.replacement);
 }
 
@@ -331,12 +316,12 @@ fn decodeContinuation(payload: *const executor.OwnedPayload) !Continuation {
     if (bytes[29] > 1 or bytes[30] > 1 or bytes[35] > 1) {
         return error.InvalidContinuation;
     }
-    const source_fd: c_int = @bitCast(readUnsigned(u32, bytes[0..4]));
-    const destination_fd: c_int = @bitCast(readUnsigned(u32, bytes[4..8]));
-    const parent_fd: c_int = @bitCast(readUnsigned(u32, bytes[8..12]));
-    const original_fd: c_int = @bitCast(readUnsigned(u32, bytes[31..35]));
-    const offset = readUnsigned(u64, bytes[12..20]);
-    const size = readUnsigned(u64, bytes[20..28]);
+    const source_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[0..4], .little));
+    const destination_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[4..8], .little));
+    const parent_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[8..12], .little));
+    const original_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[31..35], .little));
+    const offset = std.mem.readInt(u64, bytes[12..20], .little);
+    const size = std.mem.readInt(u64, bytes[20..28], .little);
     // The header alone: buffers belong to worker threads (`threadBuffer`).
     if (bytes.len != continuation_size) return error.InvalidContinuation;
     const replacement = bytes[35] == 1;
@@ -370,13 +355,6 @@ fn closeDescriptors(state: *const Continuation) void {
 
 fn closeSourceDescriptor(state: *const Continuation) void {
     _ = c.close(state.source_fd);
-}
-
-fn syncDescriptor(fd: c_int) bool {
-    while (true) {
-        if (c.fsync(fd) == 0) return true;
-        if (std.c._errno().* != c.EINTR) return false;
-    }
 }
 
 fn descriptorMatchesName(
@@ -501,27 +479,6 @@ fn isFallbackErrno(value: c_int) bool {
         value == c.EPERM;
 }
 
-fn completion(
-    item_arg: executor.WorkItem,
-    outcome: executor.WorkResult,
-    continuation: ?executor.OwnedPayload,
-    result: ?executor.OwnedPayload,
-) executor.WorkCompletion {
-    var item = item_arg;
-    if (item.continuation) |*saved| {
-        saved.deinit();
-        item.continuation = null;
-    }
-    return .{
-        .token = item.token,
-        .outcome = outcome,
-        .operation_kind = item.operation_kind,
-        .input = item.input,
-        .continuation = continuation,
-        .result = result,
-    };
-}
-
 fn completionWithProgress(
     item: executor.WorkItem,
     outcome: executor.WorkResult,
@@ -530,7 +487,8 @@ fn completionWithProgress(
     total_bytes: u64,
     phase: executor.CopyPhase,
 ) executor.WorkCompletion {
-    var result = completion(item, outcome, continuation, null);
+    var result = item.completion(outcome, null);
+    result.continuation = continuation;
     result.progress = .{
         .bytes = bytes,
         .total_bytes = total_bytes,
@@ -546,7 +504,7 @@ fn completionWithResultAndProgress(
     total_bytes: u64,
     phase: executor.CopyPhase,
 ) executor.WorkCompletion {
-    var result = completion(item, .completed, null, result_payload);
+    var result = item.completion(.completed, result_payload);
     result.progress = .{
         .bytes = bytes,
         .total_bytes = total_bytes,
@@ -563,7 +521,7 @@ fn failed(
     if (state) |current| {
         cleanupAndClose(&current, destination_name);
     }
-    return completion(item, .failed, null, null);
+    return item.completion(.failed, null);
 }
 
 fn yieldForFlush(
@@ -613,7 +571,7 @@ fn finishFlushing(
             destination_name,
         ) catch {
             cleanupAndClose(&state, destination_name);
-            return completion(item, .failed, null, null);
+            return item.completion(.failed, null);
         };
         if (!descriptorMatchesName(
                 state.original_fd,
@@ -633,7 +591,7 @@ fn finishFlushing(
         {
             allocator.free(marker);
             cleanupAndClose(&state, destination_name);
-            return completion(item, .failed, null, null);
+            return item.completion(.failed, null);
         }
         if (!syncDescriptor(state.parent_fd)) {
             const rolled_back =
@@ -658,7 +616,7 @@ fn finishFlushing(
             } else {
                 closeDescriptors(&state);
             }
-            return completion(item, .failed, null, null);
+            return item.completion(.failed, null);
         }
         closeSourceDescriptor(&state);
         return completionWithResultAndProgress(
@@ -679,15 +637,10 @@ fn finishFlushing(
         if (publish_errno == c.EEXIST) {
             const marker = allocator.dupe(u8, &.{2}) catch {
                 cleanupAndClose(&state, destination_name);
-                return completion(item, .failed, null, null);
+                return item.completion(.failed, null);
             };
             cleanupAndClose(&state, destination_name);
-            return completion(
-                item,
-                .waiting,
-                null,
-                .{ .allocator = allocator, .bytes = marker },
-            );
+            return item.completion(.waiting, .{ .allocator = allocator, .bytes = marker });
         }
         return failed(item, state, destination_name);
     }
@@ -695,7 +648,7 @@ fn finishFlushing(
     if (!deferred_sync and !syncDescriptor(state.parent_fd)) {
         cleanupDestination(&state, original_destination_name);
         closeDescriptors(&state);
-        return completion(item, .failed, null, null);
+        return item.completion(.failed, null);
     }
 
     closeSourceDescriptor(&state);
@@ -703,11 +656,11 @@ fn finishFlushing(
         cleanupDestination(&state, original_destination_name);
         _ = c.close(state.destination_fd);
         _ = c.close(state.parent_fd);
-        return completion(item, .failed, null, null);
+        return item.completion(.failed, null);
     };
     marker[0] = 1;
-    writeUnsigned(u32, marker[1..5], @bitCast(state.parent_fd));
-    writeUnsigned(u32, marker[5..9], @bitCast(state.destination_fd));
+    std.mem.writeInt(u32, marker[1..5], @bitCast(state.parent_fd), .little);
+    std.mem.writeInt(u32, marker[5..9], @bitCast(state.destination_fd), .little);
     return completionWithResultAndProgress(
         item,
         .{ .allocator = allocator, .bytes = marker },
@@ -742,7 +695,7 @@ fn executeUnit(
 ) executor.WorkCompletion {
     var item = item_arg;
     const operation_paths = paths(&item.input) catch {
-        return completion(item, .failed, null, null);
+        return item.completion(.failed, null);
     };
     const owned_destination_name =
         operation_paths.staging_name orelse operation_paths.destination_name;
@@ -754,7 +707,7 @@ fn executeUnit(
         state = decodeContinuation(saved) catch {
             saved.deinit();
             item.continuation = null;
-            return completion(item, .failed, null, null);
+            return item.completion(.failed, null);
         };
         saved.deinit();
         item.continuation = null;
@@ -764,7 +717,7 @@ fn executeUnit(
             operation_paths.source,
             c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK,
         );
-        if (source_fd < 0) return completion(item, .failed, null, null);
+        if (source_fd < 0) return item.completion(.failed, null);
 
         var stat: c.struct_stat = undefined;
         if (c.fstat(source_fd, &stat) != 0 or
@@ -772,7 +725,7 @@ fn executeUnit(
             stat.st_size < 0)
         {
             _ = c.close(source_fd);
-            return completion(item, .failed, null, null);
+            return item.completion(.failed, null);
         }
 
         const mode: c_uint = @intCast(stat.st_mode & 0o7777);
@@ -785,7 +738,7 @@ fn executeUnit(
             ".";
         const parent_z = allocator.dupeSentinel(u8, parent_path, 0) catch {
             _ = c.close(source_fd);
-            return completion(item, .failed, null, null);
+            return item.completion(.failed, null);
         };
         defer allocator.free(parent_z);
 
@@ -795,7 +748,7 @@ fn executeUnit(
         );
         if (parent_fd < 0) {
             _ = c.close(source_fd);
-            return completion(item, .failed, null, null);
+            return item.completion(.failed, null);
         }
 
         // A name already taken is decided before a byte is written: the
@@ -815,9 +768,9 @@ fn executeUnit(
                     _ = c.close(parent_fd);
                     // The marker that never lets discard unlink the name.
                     const marker = allocator.dupe(u8, &.{2}) catch {
-                        return completion(item, .failed, null, null);
+                        return item.completion(.failed, null);
                     };
-                    return completion(item, .waiting, null, .{ .allocator = allocator, .bytes = marker });
+                    return item.completion(.waiting, .{ .allocator = allocator, .bytes = marker });
                 },
             }
         }
@@ -832,7 +785,7 @@ fn executeUnit(
             if (original_fd < 0) {
                 _ = c.close(source_fd);
                 _ = c.close(parent_fd);
-                return completion(item, .failed, null, null);
+                return item.completion(.failed, null);
             }
 
             var original_stat: c.struct_stat = undefined;
@@ -858,7 +811,7 @@ fn executeUnit(
                 _ = c.close(original_fd);
                 _ = c.close(source_fd);
                 _ = c.close(parent_fd);
-                return completion(item, .failed, null, null);
+                return item.completion(.failed, null);
             }
         }
 
@@ -879,16 +832,11 @@ fn executeUnit(
                 // Distinct from the successful-copy marker: discard must
                 // never unlink a destination that existed before this job.
                 const marker = allocator.dupe(u8, &.{2}) catch {
-                    return completion(item, .failed, null, null);
+                    return item.completion(.failed, null);
                 };
-                return completion(
-                    item,
-                    .waiting,
-                    null,
-                    .{ .allocator = allocator, .bytes = marker },
-                );
+                return item.completion(.waiting, .{ .allocator = allocator, .bytes = marker });
             }
-            return completion(item, .failed, null, null);
+            return item.completion(.failed, null);
         }
 
         state = .{
@@ -951,7 +899,7 @@ fn executeUnit(
         }
     }
 
-    if (!has_state) return completion(item, .failed, null, null);
+    if (!has_state) return item.completion(.failed, null);
 
     if (state.flushing) {
         return finishFlushing(
@@ -1111,9 +1059,9 @@ fn decodeReplacementMarker(bytes: []const u8) ?ReplacementMarker {
     {
         return null;
     }
-    const parent_fd: c_int = @bitCast(readUnsigned(u32, bytes[1..5]));
-    const destination_fd: c_int = @bitCast(readUnsigned(u32, bytes[5..9]));
-    const original_fd: c_int = @bitCast(readUnsigned(u32, bytes[9..13]));
+    const parent_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[1..5], .little));
+    const destination_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[5..9], .little));
+    const original_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[9..13], .little));
     if (parent_fd < 0 or destination_fd < 0 or original_fd < 0) return null;
     return .{
         .parent_fd = parent_fd,
@@ -1147,8 +1095,8 @@ pub fn discard(
         if (result) |payload| {
             const bytes = payload.slice();
             if (bytes.len == 9 and bytes[0] == 1) {
-                const parent_fd: c_int = @bitCast(readUnsigned(u32, bytes[1..5]));
-                const destination_fd: c_int = @bitCast(readUnsigned(u32, bytes[5..9]));
+                const parent_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[1..5], .little));
+                const destination_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[5..9], .little));
                 _ = c.close(destination_fd);
                 _ = c.close(parent_fd);
             } else if (decodeReplacementMarker(bytes)) |marker| {
@@ -1176,8 +1124,8 @@ pub fn discard(
     if (result) |payload| {
         const bytes = payload.slice();
         if (bytes.len == 9 and bytes[0] == 1) {
-            const parent_fd: c_int = @bitCast(readUnsigned(u32, bytes[1..5]));
-            const destination_fd: c_int = @bitCast(readUnsigned(u32, bytes[5..9]));
+            const parent_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[1..5], .little));
+            const destination_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[5..9], .little));
             unlinkOwnedDestination(
                 destination_fd,
                 parent_fd,
@@ -1232,8 +1180,8 @@ pub fn complete(
     if (result) |payload| {
         const bytes = payload.slice();
         if (bytes.len == 9 and bytes[0] == 1) {
-            const parent_fd: c_int = @bitCast(readUnsigned(u32, bytes[1..5]));
-            const destination_fd: c_int = @bitCast(readUnsigned(u32, bytes[5..9]));
+            const parent_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[1..5], .little));
+            const destination_fd: c_int = @bitCast(std.mem.readInt(u32, bytes[5..9], .little));
             _ = c.close(destination_fd);
             _ = c.close(parent_fd);
         } else if (decodeReplacementMarker(bytes)) |marker| {

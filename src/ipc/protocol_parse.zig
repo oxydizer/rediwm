@@ -169,10 +169,7 @@ pub fn parseEnvelopeValue(allocator: std.mem.Allocator, val: std.json.Value) Par
             else => return error.InvalidRequestId,
         };
     }
-    errdefer if (id) |request_id| switch (request_id) {
-        .string => |str| allocator.free(str),
-        .integer => {},
-    };
+    errdefer if (id) |request_id| request_id.free(allocator);
     const request = if (commands.lookup(.query, command.string)) |tag|
         try parseQueryParams(allocator, tag, params)
     else if (commands.lookup(.action, command.string)) |tag|

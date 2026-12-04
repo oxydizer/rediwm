@@ -10,6 +10,18 @@ const parseAnimMs = msg_cli.parseAnimMs;
 const FlagParser = msg_cli.FlagParser;
 const lookupTopCommand = msg_usage.lookupTopCommand;
 
+/// The `next`, `prev` or index that follows a layout command, consuming both.
+fn layoutArgument(cli: FlagParser) !protocol.LayoutTarget {
+    cli.idx.* += 1;
+    if (cli.idx.* >= cli.args.len) return error.InvalidArguments;
+    const value = std.mem.span(cli.args[cli.idx.*]);
+    const target = protocol.LayoutTarget.named(value) orelse protocol.LayoutTarget{
+        .index = std.fmt.parseInt(u32, value, 10) catch return error.InvalidArguments,
+    };
+    cli.idx.* += 1;
+    return target;
+}
+
 /// Parses the subcommand named by `arg` and its arguments into
 /// `cli.opts.command`, advancing `cli.idx`.
 pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
@@ -103,24 +115,12 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
             opts.command = .keyboard_layouts;
             arg_idx.* += 1;
         },
-        .switch_layout => {
-            arg_idx.* += 1;
-            if (arg_idx.* >= raw_args.len) return error.InvalidArguments;
-            const value = std.mem.span(raw_args[arg_idx.*]);
-            opts.command = .{ .switch_layout = if (std.ascii.eqlIgnoreCase(value, "next")) .next else if (std.ascii.eqlIgnoreCase(value, "prev")) .prev else .{ .index = std.fmt.parseInt(u32, value, 10) catch return error.InvalidArguments } };
-            arg_idx.* += 1;
-        },
+        .switch_layout => opts.command = .{ .switch_layout = try layoutArgument(cli) },
         .get_input_sources => {
             opts.command = .input_sources;
             arg_idx.* += 1;
         },
-        .switch_input_source => {
-            arg_idx.* += 1;
-            if (arg_idx.* >= raw_args.len) return error.InvalidArguments;
-            const value = std.mem.span(raw_args[arg_idx.*]);
-            opts.command = .{ .switch_input_source = if (std.ascii.eqlIgnoreCase(value, "next")) .next else if (std.ascii.eqlIgnoreCase(value, "prev")) .prev else .{ .index = std.fmt.parseInt(u32, value, 10) catch return error.InvalidArguments } };
-            arg_idx.* += 1;
-        },
+        .switch_input_source => opts.command = .{ .switch_input_source = try layoutArgument(cli) },
         .get_text_input => {
             opts.command = .text_input;
             arg_idx.* += 1;

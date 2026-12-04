@@ -13,12 +13,6 @@ const rename_only_tag: u8 = 1;
 const collision_tag: u8 = 1;
 const cross_device_tag: u8 = 3;
 
-fn allocZ(allocator: Allocator, value: []const u8) ![:0]u8 {
-    const result = try allocator.allocSentinel(u8, value.len, 0);
-    @memcpy(result, value);
-    return result;
-}
-
 const Paths = struct {
     rename_only: bool,
     source: [*:0]const u8,
@@ -86,16 +80,6 @@ fn parsePaths(input: *const executor.OwnedPayload) !Paths {
     };
 }
 
-fn makeCollisionResult(allocator: Allocator) ?executor.OwnedPayload {
-    const bytes = allocator.dupe(u8, &.{collision_tag}) catch return null;
-    return .{ .allocator = allocator, .bytes = bytes };
-}
-
-fn makeCrossDeviceResult(allocator: Allocator) ?executor.OwnedPayload {
-    const bytes = allocator.dupe(u8, &.{cross_device_tag}) catch return null;
-    return .{ .allocator = allocator, .bytes = bytes };
-}
-
 /// Rename an entry without replacing an existing destination.
 /// Directory renames require an atomic no-replace implementation.
 /// Cross-device moves are handed back to the Manager for fallback.
@@ -105,25 +89,25 @@ pub fn execute(
 ) executor.WorkCompletion {
     var item = item_arg;
     const paths = parsePaths(&item.input) catch {
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     };
 
     var source_stat: c.struct_stat = undefined;
     if (c.lstat(paths.source, &source_stat) != 0) {
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
 
     const source_mode = source_stat.st_mode & c.S_IFMT;
     if (source_mode != c.S_IFREG and source_mode != c.S_IFLNK and
         source_mode != c.S_IFDIR)
     {
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     }
 
     if (paths.rename_only) {
         platform_fs.renameNoReplaceAtomic(paths.source, paths.destination) catch
-            return completion(item, .failed, null);
-        return completion(item, .completed, null);
+            return item.completion(.failed, null);
+        return item.completion(.completed, null);
     }
 
     const rename_result = if (source_mode == c.S_IFDIR)
@@ -133,38 +117,19 @@ pub fn execute(
 
     rename_result catch |err| {
         if (err == error.PathAlreadyExists) {
-            const result = makeCollisionResult(allocator) orelse
-                return completion(item, .failed, null);
-            return completion(item, .waiting, result);
+            const result = executor.OwnedPayload.copy(allocator, &.{collision_tag}) catch
+                return item.completion(.failed, null);
+            return item.completion(.waiting, result);
         }
         if (err == error.CrossDevice) {
-            const result = makeCrossDeviceResult(allocator) orelse
-                return completion(item, .failed, null);
-            return completion(item, .waiting, result);
+            const result = executor.OwnedPayload.copy(allocator, &.{cross_device_tag}) catch
+                return item.completion(.failed, null);
+            return item.completion(.waiting, result);
         }
-        return completion(item, .failed, null);
+        return item.completion(.failed, null);
     };
 
-    return completion(item, .completed, null);
-}
-
-fn completion(
-    item_arg: executor.WorkItem,
-    outcome: executor.WorkResult,
-    result: ?executor.OwnedPayload,
-) executor.WorkCompletion {
-    var item = item_arg;
-    if (item.continuation) |*saved| {
-        saved.deinit();
-        item.continuation = null;
-    }
-    return .{
-        .token = item.token,
-        .outcome = outcome,
-        .operation_kind = item.operation_kind,
-        .input = item.input,
-        .result = result,
-    };
+    return item.completion(.completed, null);
 }
 
 pub fn discard(

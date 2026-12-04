@@ -585,7 +585,6 @@ pub const sortWindows = taskbar_reconcile.sortWindows;
 pub const tick = taskbar_tick.tick;
 pub const captureAnimations = taskbar_tick.captureAnimations;
 pub const appendAnimations = taskbar_tick.appendAnimations;
-pub const appendLive = taskbar_tick.appendLive;
 pub const trayPositions = taskbar_tick.trayPositions;
 
 // taskbar/pointer.zig

@@ -6,6 +6,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const io_manager = @import("io_manager.zig");
 const io_resource_ledger = @import("io_resource_ledger.zig");
+const InFlightByJob = @import("io_common.zig").InFlightByJob;
 
 pub const JobId = io_manager.JobId;
 pub const OperationId = io_manager.OperationId;
@@ -89,6 +90,20 @@ pub const WorkItem = struct {
         self.input.deinit();
         deinitOptional(&self.continuation);
     }
+
+    /// The completion that hands this item back: its input goes along and the
+    /// continuation it came with is released.
+    pub fn completion(item_arg: WorkItem, outcome: WorkResult, result: ?OwnedPayload) WorkCompletion {
+        var item = item_arg;
+        deinitOptional(&item.continuation);
+        return .{
+            .token = item.token,
+            .outcome = outcome,
+            .operation_kind = item.operation_kind,
+            .input = item.input,
+            .result = result,
+        };
+    }
 };
 
 /// A worker result transferred to the pool and then back to the main thread.
@@ -159,7 +174,7 @@ pub const Executor = struct {
     owned_ledger: ?*io_resource_ledger.Ledger = null,
     continuations: std.AutoHashMapUnmanaged(OperationKey, OperationPayloads) = .empty,
     pending: std.AutoHashMapUnmanaged(OperationKey, PendingWork) = .empty,
-    in_flight_by_job: std.AutoHashMapUnmanaged(JobId, usize) = .empty,
+    in_flight_by_job: InFlightByJob = .{},
     profile_enabled: bool = false,
 
     pub fn init(
@@ -294,29 +309,6 @@ pub const Executor = struct {
         return true;
     }
 
-    fn reserveInFlightSlot(self: *Executor, job_id: JobId) !void {
-        if (!self.in_flight_by_job.contains(job_id)) {
-            try self.in_flight_by_job.ensureUnusedCapacity(self.allocator, 1);
-        }
-    }
-
-    fn addInFlightAssumeCapacity(self: *Executor, job_id: JobId) void {
-        if (self.in_flight_by_job.getPtr(job_id)) |count| {
-            count.* += 1;
-        } else {
-            self.in_flight_by_job.putAssumeCapacity(job_id, 1);
-        }
-    }
-
-    fn finishInFlight(self: *Executor, job_id: JobId) void {
-        const count = self.in_flight_by_job.getPtr(job_id) orelse unreachable;
-        if (count.* == 1) {
-            _ = self.in_flight_by_job.remove(job_id);
-        } else {
-            count.* -= 1;
-        }
-    }
-
     pub fn runningTasks(self: *Executor, out: []@import("io_workers.zig").Running) usize {
         return self.pool.runningTasks(out);
     }
@@ -405,7 +397,7 @@ pub const Executor = struct {
                 .operation_worker,
                 .operation_executor,
             ) catch unreachable;
-            defer self.finishInFlight(completion.token.job_id);
+            defer self.in_flight_by_job.finish(completion.token.job_id);
             stats.drained += 1;
 
             // Yielded work resumes the same execution and retains its
@@ -671,7 +663,7 @@ pub const Executor = struct {
 
             const pending_work = self.pending.getPtr(key).?;
             pending_work.item.profile_enabled = self.profile_enabled;
-            self.reserveInFlightSlot(token.job_id) catch |err| {
+            self.in_flight_by_job.reserve(self.allocator, token.job_id) catch |err| {
                 // Keep the prepared item in pending and return the operation
                 // to the scheduler; a later dispatch can retry the reserve.
                 if (!manager.completeWork(token, .yielded)) {
@@ -693,7 +685,7 @@ pub const Executor = struct {
                 // Ownership transfers to the pool. Do not deinit the
                 // removed map value.
                 _ = self.pending.fetchRemove(key).?;
-                self.addInFlightAssumeCapacity(token.job_id);
+                self.in_flight_by_job.addAssumeCapacity(token.job_id);
                 submitted += 1;
                 continue;
             }

@@ -34,6 +34,21 @@ pub const RequestId = union(enum) {
     integer: i64,
     string: []const u8,
 
+    /// A copy that owns its string; release it with `free`.
+    pub fn clone(self: RequestId, allocator: std.mem.Allocator) !RequestId {
+        return switch (self) {
+            .integer => self,
+            .string => |s| .{ .string = try allocator.dupe(u8, s) },
+        };
+    }
+
+    pub fn free(self: RequestId, allocator: std.mem.Allocator) void {
+        switch (self) {
+            .string => |s| allocator.free(s),
+            .integer => {},
+        }
+    }
+
     pub fn stringify(self: RequestId, writer: anytype) !void {
         switch (self) {
             .integer => |i| try writer.print("{d}", .{i}),

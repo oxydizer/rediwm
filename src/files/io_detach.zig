@@ -10,12 +10,6 @@ const c = @import("c.zig").api;
 const executor = @import("io_executor.zig");
 const io_tree = @import("io_tree.zig");
 
-fn allocZ(allocator: Allocator, value: []const u8) ![:0]u8 {
-    const result = try allocator.allocSentinel(u8, value.len, 0);
-    @memcpy(result, value);
-    return result;
-}
-
 /// Build immutable operation input from an absolute source path.
 pub fn makeInput(
     allocator: Allocator,
@@ -95,22 +89,22 @@ pub fn execute(
 ) executor.WorkCompletion {
     var item = item_arg;
     const parsed = parseInput(&item.input) catch {
-        return completion(item, .failed);
+        return item.completion(.failed, null);
     };
     const source_path = parsed.path;
 
     const separator = std.mem.lastIndexOfScalar(u8, source_path, '/') orelse
-        return completion(item, .failed);
+        return item.completion(.failed, null);
     const name = source_path[separator + 1 ..];
     if (name.len == 0 or std.mem.eql(u8, name, ".") or
         std.mem.eql(u8, name, ".."))
     {
-        return completion(item, .failed);
+        return item.completion(.failed, null);
     }
 
     const parent = if (separator == 0) "/" else source_path[0..separator];
-    const parent_z = allocZ(allocator, parent) catch {
-        return completion(item, .failed);
+    const parent_z = allocator.dupeSentinel(u8, parent, 0) catch {
+        return item.completion(.failed, null);
     };
     defer allocator.free(parent_z);
 
@@ -118,14 +112,14 @@ pub fn execute(
         parent_z,
         c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW,
     );
-    if (parent_fd < 0) return completion(item, .failed);
+    if (parent_fd < 0) return item.completion(.failed, null);
     defer _ = c.close(parent_fd);
 
     // The basename remains NUL-terminated in the owned input payload.
     const name_z: [*:0]const u8 = @ptrCast(name.ptr);
     var source_stat: c.struct_stat = undefined;
     if (c.fstatat(parent_fd, name_z, &source_stat, c.AT_SYMLINK_NOFOLLOW) != 0)
-        return completion(item, .failed);
+        return item.completion(.failed, null);
 
     const actual_kind: io_tree.EntryKind = switch (source_stat.st_mode & c.S_IFMT) {
         c.S_IFDIR => .directory,
@@ -133,11 +127,11 @@ pub fn execute(
         c.S_IFLNK => .symlink,
         else => .other,
     };
-    if (actual_kind != parsed.kind) return completion(item, .failed);
+    if (actual_kind != parsed.kind) return item.completion(.failed, null);
     if (@as(u64, @intCast(source_stat.st_dev)) != parsed.device_id or
         @as(u64, @intCast(source_stat.st_ino)) != parsed.inode_id)
     {
-        return completion(item, .failed);
+        return item.completion(.failed, null);
     }
 
     // Directory timestamps naturally change as children are detached. For
@@ -150,31 +144,14 @@ pub fn execute(
             @as(i64, @intCast(source_stat.st_ctim.tv_sec)) != parsed.ctime_sec or
             @as(i64, @intCast(source_stat.st_ctim.tv_nsec)) != parsed.ctime_nsec))
     {
-        return completion(item, .failed);
+        return item.completion(.failed, null);
     }
 
     const flags: c_int = if (parsed.kind == .directory) c.AT_REMOVEDIR else 0;
     if (c.unlinkat(parent_fd, name_z, flags) != 0)
-        return completion(item, .failed);
+        return item.completion(.failed, null);
 
-    return completion(item, .completed);
-}
-
-fn completion(
-    item_arg: executor.WorkItem,
-    outcome: executor.WorkResult,
-) executor.WorkCompletion {
-    var item = item_arg;
-    if (item.continuation) |*saved| {
-        saved.deinit();
-        item.continuation = null;
-    }
-    return .{
-        .token = item.token,
-        .outcome = outcome,
-        .operation_kind = item.operation_kind,
-        .input = item.input,
-    };
+    return item.completion(.completed, null);
 }
 
 pub fn discard(

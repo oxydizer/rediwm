@@ -13,19 +13,10 @@ const protocol = @import("protocol.zig");
 const ui = @import("ui");
 const controlCenterState = @import("handlers_panels.zig").controlCenterState;
 
-pub fn cloneRequestId(rid: protocol.RequestId, allocator: std.mem.Allocator) !protocol.RequestId {
-    return switch (rid) {
-        .integer => |i| .{ .integer = i },
-        .string => |s| .{ .string = try allocator.dupe(u8, s) },
-    };
-}
-
-pub fn freeRequestId(rid: protocol.RequestId, allocator: std.mem.Allocator) void {
-    switch (rid) {
-        .string => |s| allocator.free(s),
-        .integer => {},
-    }
-}
+pub const cloneRequestId = protocol.RequestId.clone;
+pub const freeRequestId = protocol.RequestId.free;
+pub const findToplevelById = Server.findToplevelById;
+pub const findOutputByName = Server.findOutputByName;
 
 pub fn getBackendName(backend: *wlr.Backend) []const u8 {
     if (backend.isWl()) return "wayland";
@@ -277,14 +268,6 @@ pub fn makeShellStateData(server: *Server) protocol.ShellStateData {
     return shell;
 }
 
-pub fn findToplevelById(server: *Server, id: u64) ?*Toplevel {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
-        if (toplevel.id == id) return toplevel;
-    }
-    return null;
-}
-
 pub fn findFocusedToplevel(server: *Server) ?*Toplevel {
     if (server.input.seat.keyboard_state.focused_surface) |surface| {
         const top = Toplevel.fromSurface(server, surface) orelse return null;
@@ -292,14 +275,5 @@ pub fn findFocusedToplevel(server: *Server) ?*Toplevel {
     }
     // The settings window is focused without a wl_surface.
     if (server.input.open_control_center) |cc| if (cc.hasKeyboardFocus()) return cc.toplevel;
-    return null;
-}
-
-pub fn findOutputByName(server: *Server, name: []const u8) ?*Output {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
-        const out_name = std.mem.span(output.wlr_output.name);
-        if (std.mem.eql(u8, out_name, name)) return output;
-    }
     return null;
 }

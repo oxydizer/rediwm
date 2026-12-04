@@ -1,8 +1,8 @@
 # Code cleanup plan
 
-**Status:** steps A and B done on `refactor/maintainability-low-risk`; C onwards
+**Status:** steps A to C done on `refactor/maintainability-low-risk`; D onwards
 not started. The tables below describe `master` at `90348233` (2026-12-04),
-before either step.
+before any step.
 
 ## Goals
 
@@ -133,6 +133,11 @@ Each step is a separate change that can be reviewed and reverted alone.
 | F | Move System Monitor onto `app_kit.window.run`, then Images, then the share picker | Medium | each app's suite, screenshots at scale 1 and 1.5 |
 | G | Clearer names, one file at a time, worst first | Low per file | builds, the file's suites |
 | H | Row widget, tooltip widget, tray menu | Medium: visible | screenshots before and after |
+
+Not in any step yet: `lerpArgb`/`unpack` (`ImageBuffer.zig`, `icon_cache.zig`)
+and the two near-identical caches in `pdf/cache.zig`. Step C also left test
+helpers, which the duplication figure does not count, and the two identical
+test-only worker gates in `files/io_*`.
 
 Editor and PDF can follow F once the first three apps are across. Files and
 Video have much more of their own window handling; look again after that.
