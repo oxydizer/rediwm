@@ -230,6 +230,8 @@ pub const State = struct {
     pub const Totals = struct {
         bytes: i64,
         allocated: i64,
+        files: usize = 0,
+        dirs: usize = 0,
         state: TotalsState,
     };
 
@@ -245,6 +247,8 @@ pub const State = struct {
         return .{
             .bytes = job.bytes.load(.acquire),
             .allocated = job.allocated.load(.acquire),
+            .files = job.files.load(.acquire),
+            .dirs = job.dirs.load(.acquire),
             .state = if (!done) .running else if (job.partial.load(.acquire)) .partial else .exact,
         };
     }
@@ -401,7 +405,12 @@ pub const State = struct {
         var size_buf: [128]u8 = undefined;
         var disk_buf: [64]u8 = undefined;
         const sum = self.totals();
-        const size = sizeText(&size_buf, sum.bytes, sum.state);
+        const size_value = sizeText(&size_buf, sum.bytes, sum.state);
+        var count_buf: [256]u8 = undefined;
+        const size = if ((grouped or self.isDirectory()) and sum.state != .unknown)
+            std.fmt.bufPrint(&count_buf, "{s} · {d} {s}, {d} {s}", .{ size_value, sum.files, tr("Files"), sum.dirs, tr("Folders") }) catch size_value
+        else
+            size_value;
         const on_disk = diskText(&disk_buf, sum.allocated, sum.state);
         var created_buf: [64]u8 = undefined;
         var modified_buf: [64]u8 = undefined;
