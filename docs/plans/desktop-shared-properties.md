@@ -1,6 +1,6 @@
 # Shared Desktop Properties
 
-Status: re-audited; initial adapter committed but not wired or validated. Executor design approved; implementation pending.
+Status: executor and reserved retirement validated at 9d597bfe (683 compositor/UI tests passed; 913 Files tests passed, 5 skipped; Debug and ReleaseSafe builds passed). Shared state adapter committed at 6d29e55 and tests at b8e9fb6; not yet compiled or wired. Phase 3 integration pending.
 Base: upstream master 9dd74c655bcdba3aa29d6f02b25301cfcd0de3c0, integrated by 69b088bedc88f6006545efda66e57805c1793a66.
 Reference: fix/desktop-inbound-dnd:docs/plans/desktop-files-integration.md.
 
@@ -49,13 +49,41 @@ The external Files socket endpoint exposes transfer jobs, not internal Propertie
 
 No DnD, deletion, MIME/opening policy, Open With or broad compositor lifecycle changes are in scope.
 
-## Phase 3 — widget integration
+## Phase 3 — widget integration (approved)
 
-Host properties.State directly; use its draw, geometry, hit, click, key and wheel methods. Route actions to the adapter, including Open using the existing Desktop launch interface with the snapshot path rather than mutable selection. Preserve theme, scaling, focus, Escape, outside-click and damage semantics. Ensure all dismissal paths release state and invalidate pending generations. Preserve Trash Properties separately. Remove the legacy ordinary Properties paint and input paths only after migration.
+### 3.1 — Executor lifecycle
+
+Establish compositor-level retirement ownership, with a lifetime above Desktop. Lazily start the executor, register its eventfd with the Wayland event loop, drain completions on the main thread, and remove the event source before retirement. Test destruction and recreation with outstanding requests. Resolve final process shutdown policy explicitly; do not confuse cooperative cancellation with interruption of a blocked syscall.
+
+Gate: no new synchronous joins during Desktop destruction, dangling callbacks or use-after-free. Existing unrelated watcher teardown is outside scope.
+
+### 3.2 — Shared widget rendering
+
+Snapshot selected ordinary paths and icon previews. Submit asynchronous metadata requests and adopt the returned Files properties.State exactly once. Reuse shared widget geometry, rendering and theme styling, including Desktop's separate overlay layer. Handle loading, failures and stale responses. Preserve Trash Properties independently.
+
+Gate: first visual comparison of Desktop and Files Properties, including theme and scale. Do not claim interaction parity yet.
+
+### 3.3 — Input and interaction
+
+Route pointer motion, clicks, scrolling, keyboard navigation, window dragging, Escape and dismissal through shared widget methods. Preserve focus, outside-click and damage semantics. Open uses the snapshot path and existing Desktop launch interface, without changing application resolution. All dismissal paths invalidate generations and release visible state.
+
+Gate: widget interaction parity with Files, including keyboard and pointer behavior.
+
+### 3.4 — Permissions and directory sizes
+
+Reuse Files permission requests, pinned-inode protection, mixed-selection handling and dirsize.Pool. Accepted mutations survive dismissal safely; stale failures are reported without changing newer dialogs. Cancel obsolete size demand and retire helpers without blocking the compositor. Preserve partial and exact totals.
+
+Gate: correct behavior for regular files, directories, symlinks, broken links and multiple selections, including denied permissions and inode replacement.
+
+### 3.5 — Cleanup and release hardening
+
+Remove legacy ordinary Properties paint/input and redundant adapter code only after parity. Expand lifecycle tests for stalled in-flight work, queue saturation, descriptor lifetime and destruction. Verify Files and Trash regressions. Run the Phase 4 release gate and complete live testing before opening the PR.
+
+Architectural boundaries: Desktop owns presentation and input; Files owns widget behavior and filesystem semantics; the executor owns asynchronous requests; the reaper owns retired resources. No duplicate widgets, second Files service, IPC expansion or unrelated refactoring.
 
 ## Phase 4 — verification
 
-Automated fixtures: regular files, directories, symlinks, broken symlinks, multi-selection, mixed permissions, denied permissions, inode replacement, asynchronous totals, stale replies, dismissal and destruction during pending work. Check existing Files and Trash Properties regressions. Run zig build test, zig build, zig fmt --check on changed Zig files and git diff --check. Record actual results; do not claim unrun tests. Live compare Desktop and Files on disposable fixtures, including scaling, scrolling, Tab/Shift-Tab, Escape and Open. Update Desktop AGENTS.md with verified architecture. Commit on feature branch and provide pull instructions; no merge.
+Automated fixtures: regular files, directories, symlinks, broken symlinks, multi-selection, mixed permissions, denied permissions, inode replacement, asynchronous totals, stale replies, dismissal and destruction during pending work. Check existing Files and Trash Properties regressions. Run zig build test, zig build test-files, zig build, zig build -Doptimize=ReleaseSafe, zig fmt --check on changed Zig files and git diff --check. Record actual results; do not claim unrun tests. Live compare Desktop and Files on disposable fixtures, including scaling, scrolling, Tab/Shift-Tab, Escape and Open. Update Desktop AGENTS.md with verified architecture. Commit on feature branch and provide pull instructions; no merge.
 
 ## Checkpoints
 
