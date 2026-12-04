@@ -1,6 +1,6 @@
 # Desktop DnD qualification: grouped outbound results
 
-Recorded 2026-12-04. Production baseline reported by runner: `9fa42a3270ba1532679aabca3f3e7e6f926fedc1`. Operator ran private headless sessions under dbus-run-session. Local test-only changes from Codex and subsequent harness corrections remain uncommitted at recording time. Evidence paths refer to the operator's machine, not repository artifacts.
+Recorded 2026-12-04. Production baseline reported by runner: `9fa42a3270ba1532679aabca3f3e7e6f926fedc1`. Operator ran private headless sessions under dbus-run-session. Local test-only changes from Codex and subsequent harness corrections were uncommitted when these results were recorded; the operator subsequently pushed them as `b1e07b9f`. Evidence paths refer to the operator's machine, not repository artifacts.
 
 ## Confirmed matrix
 
@@ -29,7 +29,7 @@ Acceptance: both selected entries must be transferred with the requested action,
 
 Codex's six sandbox attempts were blocked by unavailable DRM rendering. The first six operator unattended attempts were blocked before gestures by a Python variable collision: second (coordinates) was overwritten by a fixture Path, also breaking JSON serialization. Renaming the fixture variable to second_source fixed both exceptions. A subsequent unattended attempt (/tmp/rediwm-dnd-auqx297m) selected both icons but produced no Files drag offer or job; Firefox launched, consistent with an accidental double-click. Both sources remained intact. Interactive retry (/tmp/rediwm-dnd-nyt950mo) passed. A one-second grouped pre-drag delay then passed unattended with the original coordinates (1230,48), (1230,160), destination (600,400), followed by the remaining five cases above. Timing explanation is supported by the controlled retry, not a directly captured double-click event.
 
-Six Python oracle tests and git diff --check passed locally before the batch. The outer shell loop's exit zero does not mean every case passed; individual case exit statuses and manifests determine outcomes. No production code changed. Local harness diff review and commit remain pending; do not overwrite those changes when syncing this documentation.
+Six Python oracle tests and git diff --check passed locally before the batch. The outer shell loop's exit zero does not mean every case passed; individual case exit statuses and manifests determine outcomes. No production code changed. The operator subsequently committed and pushed the original harness changes (`b1e07b9f`); QA hardening commits are tracked separately on the same test branch.
 
 ## Remaining scope
 
