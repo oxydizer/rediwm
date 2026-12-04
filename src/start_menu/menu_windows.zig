@@ -61,8 +61,8 @@ pub fn open(menu: *StartMenu, index: usize) bool {
     if (index >= menu.model.results.len) return false;
     const result = menu.model.results[index];
     const entry = result.app_entry orelse return false;
-    var it = menu.server.world.toplevels.iterator(.forward);
-    const any = while (it.next()) |top| {
+    var iterator = menu.server.world.toplevels.iterator(.forward);
+    const any = while (iterator.next()) |top| {
         if (listed(top) and belongs(top, entry.id, entry.startup_wm_class)) break true;
     } else false;
     if (!any or result.id.len > 256) return false;
@@ -112,8 +112,8 @@ pub fn spec(menu: *StartMenu, a: std.mem.Allocator, callbacks: view.Callbacks) ?
     var first_top: ?*Toplevel = null;
     var elsewhere = false;
     const here = hereWorkspace(menu);
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (!listed(top) or drill.isClosing(top.id) or !belongs(top, entry.id, entry.startup_wm_class)) continue;
         const workspace: ?u8 = if (spaces.active and top.workspace_id != 0) zones.owner(top.workspace_id) else null;
         const floating: ?bool = if (canFloat(server, top)) auto_tiling.isFloating(top) else null;
@@ -128,7 +128,7 @@ pub fn spec(menu: *StartMenu, a: std.mem.Allocator, callbacks: view.Callbacks) ?
         }) catch return null;
         if (top == focused) focused_top = top;
         if (first_top == null) first_top = top;
-        if (workspace) |ws| if (here) |h| if (ws != h) {
+        if (workspace) |wanted| if (here) |h| if (wanted != h) {
             elsewhere = true;
         };
     }
@@ -194,8 +194,8 @@ fn shortcutLabel(server: *Server, a: std.mem.Allocator, action: std.meta.Tag(@im
 }
 
 pub fn find(server: *Server, id: u64) ?*Toplevel {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (top.id == id) return top;
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (top.id == id) return top;
     return null;
 }
 
@@ -275,7 +275,7 @@ fn run(menu: *StartMenu, action: view.Action) void {
             const first = windowAt(menu, 0) orelse return;
             const focused = @import("../ipc/handlers.zig").findFocusedToplevel(server);
             const top = splitTarget(server, for (menu.drill_windows) |w| {
-                if (focused) |f| if (f.id == w) break f;
+                if (focused) |window| if (window.id == w) break window;
             } else first) orelse return;
             auto_tiling.execute(server, top, .toggle_split);
             rebuild(menu);
@@ -339,8 +339,8 @@ fn ensureSelectedVisible(menu: *StartMenu) void {
 pub fn signature(server: *Server) u64 {
     var hasher = std.hash.Wyhash.init(0);
     const focused = @import("../ipc/handlers.zig").findFocusedToplevel(server);
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (!listed(top)) continue;
         hasher.update(std.mem.asBytes(&top.id));
         hasher.update(&.{ top.workspace_id, @intFromBool(top.minimized), @intFromBool(top == focused), @intFromBool(auto_tiling.isFloating(top)) });

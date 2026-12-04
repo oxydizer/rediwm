@@ -26,12 +26,12 @@ const measureText = @import("app_draw.zig").measureText;
 /// rightmost components; Ctrl+L always exposes the complete path.
 pub fn breadcrumbs(self: *App, target: ?*c.cairo_t, hit_x: ?f64) ?BreadcrumbHit {
     const surface = if (target == null) c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1) else null;
-    defer if (surface) |s| c.cairo_surface_destroy(s);
+    defer if (surface) |found| c.cairo_surface_destroy(found);
     const cr = target orelse (c.cairo_create(surface) orelse return null);
     defer if (target == null) c.cairo_destroy(cr);
     if (target == null) c.cairo_scale(cr, @floatFromInt(self.scale), @floatFromInt(self.scale));
-    const r = header.field(self.w);
-    const area = App.textArea(r, false, true);
+    const field = header.field(self.w);
+    const area = App.textArea(field, false, true);
     const pad_y = header.field_pad_y;
     const font_size = header.field_font;
     const metrics = @import("app_draw.zig").fontMetrics(cr, font_size);
@@ -56,7 +56,7 @@ pub fn breadcrumbs(self: *App, target: ?*c.cairo_t, hit_x: ?f64) ?BreadcrumbHit 
             start += 1;
             continue;
         }
-        const end = if (std.mem.indexOfScalarPos(u8, path, start, '/')) |n| n else path.len;
+        const end = if (std.mem.indexOfScalarPos(u8, path, start, '/')) |slash| slash else path.len;
         ends[count] = end;
         labels[count] = path[start..end];
         count += 1;
@@ -75,11 +75,11 @@ pub fn breadcrumbs(self: *App, target: ?*c.cairo_t, hit_x: ?f64) ?BreadcrumbHit 
     var first: usize = 0;
     while (first + 1 < count and total - crumb_padding > area.w) : (first += 1) total -= widths[first];
     if (target != null) {
-        var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) }) orelse return null;
+        var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(field.x), .y = @floatCast(field.y), .w = @floatCast(field.w), .h = @floatCast(field.h) }) orelse return null;
         _ = ui_field.paintFrame(&layer.renderer, layer.local(), .{}, .{});
         layer.finish();
         c.cairo_save(cr);
-        c.cairo_rectangle(cr, area.x - crumb_padding, r.y + pad_y, area.w + crumb_padding, r.h - 2 * pad_y);
+        c.cairo_rectangle(cr, area.x - crumb_padding, field.y + pad_y, area.w + crumb_padding, field.h - 2 * pad_y);
         c.cairo_clip(cr);
     }
     defer if (target != null) c.cairo_restore(cr);
@@ -92,14 +92,14 @@ pub fn breadcrumbs(self: *App, target: ?*c.cairo_t, hit_x: ?f64) ?BreadcrumbHit 
         if (target != null) {
             const alpha = self.breadcrumb_hover[i].frame.alpha;
             if (alpha > 0) {
-                roundedRect(cr, x, r.y + pad_y, right - x, r.h - 2 * pad_y, 5);
+                roundedRect(cr, x, field.y + pad_y, right - x, field.h - 2 * pad_y, 5);
                 setSource(cr, withAlpha(ui_theme.global.app_item_hover, alpha));
                 c.cairo_fill(cr);
             }
             setSource(cr, ui_theme.global.window_fg);
             const archive_crumb = ends[i] == self.history.archive_len;
             if (archive_crumb) {
-                if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(x + crumb_padding), .y = @floatCast(r.y + (r.h - archive_icon) / 2), .w = archive_icon, .h = archive_icon })) |icon_layer| {
+                if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(x + crumb_padding), .y = @floatCast(field.y + (field.h - archive_icon) / 2), .w = archive_icon, .h = archive_icon })) |icon_layer| {
                     var layer = icon_layer;
                     layer.renderer.drawIcon(0, 0, archive_icon, archive_icon, .{ .id = .folder, .color = ui_theme.global.window_fg });
                     layer.finish();
@@ -262,7 +262,7 @@ pub fn itemAt(self: *App, x: f64, y: f64) ?usize {
 /// The repository the folder belongs to, whether or not Git View is on.
 pub fn foundRepository(self: *App) ?git.Repository {
     if (self.chooser != null) return null;
-    return if (self.git_result) |g| g.repository else null;
+    return if (self.git_result) |git_result| git_result.repository else null;
 }
 
 /// The repository whose Git View is showing: Details mode with Git View
@@ -278,12 +278,12 @@ pub fn repository(self: *App) ?git.Repository {
 pub fn gitState(self: *App) enum { none, ordinary, repository, unavailable } {
     if (self.chooser != null or self.isRecent() or self.history.archive_len > 0 or
         self.history.torrent or self.transfer_browse_root != null or self.trashRelation() != .none) return .none;
-    const g = self.git_result orelse return .none;
-    if (!std.mem.eql(u8, g.dir, self.history.current)) return .none;
-    return switch (g.state) {
-        .none => if (g.writable_local) .ordinary else .none,
+    const git_result = self.git_result orelse return .none;
+    if (!std.mem.eql(u8, git_result.dir, self.history.current)) return .none;
+    return switch (git_result.state) {
+        .none => if (git_result.writable_local) .ordinary else .none,
         // While the scan runs, the provisional repository holds the layout.
-        .loading, .repository => if (g.repository != null) .repository else .unavailable,
+        .loading, .repository => if (git_result.repository != null) .repository else .unavailable,
         .unavailable => .unavailable,
     };
 }
@@ -527,12 +527,12 @@ pub fn sizeButtonRect(self: *App, idx: usize) ?header.Rect {
     const x: f64 = @floatFromInt(self.sidebarWidth() + self.itemLeftInset() + @mod(i, cols) * cell);
     const y: f64 = @floatFromInt(self.viewTop() + self.itemInset() + @divTrunc(i, cols) * self.rowHeight() - self.scroll_y);
     if (self.list_view) {
-        const sz = self.listColumn(1);
+        const size_column = self.listColumn(1);
         const baseline = self.listBaseline();
         return .{
-            .x = sz.x,
+            .x = size_column.x,
             .y = y + baseline - 15,
-            .w = sz.w,
+            .w = size_column.w,
             .h = 22,
         };
     } else {

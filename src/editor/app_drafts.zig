@@ -32,14 +32,14 @@ fn forget(self: *App) void {
 }
 
 /// A tab with work worth keeping: changed, and not an empty new document.
-fn wants(t: *const Tab) bool {
-    return t.doc.modified() and (t.path != null or t.doc.text.items.len > 0);
+fn wants(tab: *const Tab) bool {
+    return tab.doc.modified() and (tab.path != null or tab.doc.text.items.len > 0);
 }
-fn fits(t: *const Tab, total: usize) bool {
-    return t.doc.text.items.len <= drafts.text_limit and total + t.doc.text.items.len <= drafts.total_limit;
+fn fits(tab: *const Tab, total: usize) bool {
+    return tab.doc.text.items.len <= drafts.text_limit and total + tab.doc.text.items.len <= drafts.total_limit;
 }
 fn anyWanted() bool {
-    for (windows.items) |w| for (w.tabs.items) |t| if (wants(t)) return true;
+    for (windows.items) |w| for (w.tabs.items) |tab| if (wants(tab)) return true;
     return false;
 }
 
@@ -52,11 +52,11 @@ fn signature(self: *App) u64 {
     for (windows.items) |w| {
         // A window boundary, so moving a tab between windows changes the number.
         hash.update(&.{1});
-        for (w.tabs.items) |t| {
-            hash.update(std.mem.asBytes(&@intFromPtr(t)));
-            hash.update(std.mem.asBytes(&t.doc.revision));
-            hash.update(&.{ @intFromBool(t.doc.modified()), 0 });
-            if (t.path) |path| hash.update(path);
+        for (w.tabs.items) |tab| {
+            hash.update(std.mem.asBytes(&@intFromPtr(tab)));
+            hash.update(std.mem.asBytes(&tab.doc.revision));
+            hash.update(&.{ @intFromBool(tab.doc.modified()), 0 });
+            if (tab.path) |path| hash.update(path);
             hash.update(&.{0});
         }
     }
@@ -72,21 +72,21 @@ fn snapshot(self: *App, k: *drafts.Keeper) !drafts.Snapshot {
     }
     var total: usize = 0;
     var selected: usize = 0;
-    for (windows.items) |w| for (w.tabs.items, 0..) |t, i| {
-        if (!wants(t) or !fits(t, total)) continue;
-        total += t.doc.text.items.len;
-        const path = if (t.path) |p| try a.dupe(u8, p) else null;
-        errdefer if (path) |p| a.free(p);
-        const text = if (t.draft_rev == t.doc.revision) null else try a.dupe(u8, t.doc.text.items);
+    for (windows.items) |w| for (w.tabs.items, 0..) |tab, i| {
+        if (!wants(tab) or !fits(tab, total)) continue;
+        total += tab.doc.text.items.len;
+        const path = if (tab.path) |path_value| try a.dupe(u8, path_value) else null;
+        errdefer if (path) |value| a.free(value);
+        const text = if (tab.draft_rev == tab.doc.revision) null else try a.dupe(u8, tab.doc.text.items);
         errdefer if (text) |x| a.free(x);
         try items.append(a, .{
-            .entry = .{ .name = t.draft_name orelse k.next, .path = path, .stamp = t.stamp, .cursor = t.doc.cursor, .anchor = t.doc.anchor, .top = t.doc.top, .bom = t.doc.bom },
-            .tab_id = @intFromPtr(t),
-            .revision = t.doc.revision,
+            .entry = .{ .name = tab.draft_name orelse k.next, .path = path, .stamp = tab.stamp, .cursor = tab.doc.cursor, .anchor = tab.doc.anchor, .top = tab.doc.top, .bom = tab.doc.bom },
+            .tab_id = @intFromPtr(tab),
+            .revision = tab.doc.revision,
             .text = text,
         });
-        if (t.draft_name == null) {
-            t.draft_name = k.next;
+        if (tab.draft_name == null) {
+            tab.draft_name = k.next;
             k.next += 1;
         }
         if (w == self and i == self.selected) selected = items.items.len - 1;
@@ -96,15 +96,15 @@ fn snapshot(self: *App, k: *drafts.Keeper) !drafts.Snapshot {
 
 /// A written snapshot is what the disk holds now. Tabs that left it lost their files.
 fn commit(k: *drafts.Keeper, snap: drafts.Snapshot, sig: u64) void {
-    for (windows.items) |w| for (w.tabs.items) |t| {
+    for (windows.items) |w| for (w.tabs.items) |tab| {
         const item = for (snap.items) |item| {
-            if (item.tab_id == @intFromPtr(t)) break item;
+            if (item.tab_id == @intFromPtr(tab)) break item;
         } else null;
-        if (item) |it| {
-            if (it.text != null) t.draft_rev = it.revision;
+        if (item) |iterator| {
+            if (iterator.text != null) tab.draft_rev = iterator.revision;
         } else {
-            t.draft_name = null;
-            t.draft_rev = null;
+            tab.draft_name = null;
+            tab.draft_rev = null;
         }
     };
     k.written = sig;
@@ -200,26 +200,26 @@ fn restore(self: *App, loaded: *drafts.Loaded) void {
         self.tabs.items[0].doc.text.items.len == 0 and !self.tabs.items[0].doc.modified();
     var selected: usize = 0;
     var count: usize = 0;
-    for (loaded.tabs.items, 0..) |*r, i| {
-        const t = a.create(Tab) catch continue;
-        t.* = .{ .id = self.next_id, .doc = Document.adopt(r.text, r.bom) catch {
-            a.destroy(t);
+    for (loaded.tabs.items, 0..) |*draft, i| {
+        const tab = a.create(Tab) catch continue;
+        tab.* = .{ .id = self.next_id, .doc = Document.adopt(draft.text, draft.bom) catch {
+            a.destroy(tab);
             continue;
         } };
-        r.text = .empty;
-        t.path = r.path;
-        r.path = null;
-        t.stamp = r.stamp;
-        const text = t.doc.text.items;
-        t.doc.cursor = clampToChar(text, r.cursor);
-        t.doc.anchor = clampToChar(text, r.anchor);
-        t.doc.top = t.doc.lineStart(clampToChar(text, r.top));
+        draft.text = .empty;
+        tab.path = draft.path;
+        draft.path = null;
+        tab.stamp = draft.stamp;
+        const text = tab.doc.text.items;
+        tab.doc.cursor = clampToChar(text, draft.cursor);
+        tab.doc.anchor = clampToChar(text, draft.anchor);
+        tab.doc.top = tab.doc.lineStart(clampToChar(text, draft.top));
         // The history did not survive, so there is no state to undo back to.
-        t.doc.saved = null;
-        t.draft_name = r.name;
-        t.draft_rev = t.doc.revision;
-        self.tabs.append(a, t) catch {
-            t.deinit();
+        tab.doc.saved = null;
+        tab.draft_name = draft.name;
+        tab.draft_rev = tab.doc.revision;
+        self.tabs.append(a, tab) catch {
+            tab.deinit();
             continue;
         };
         self.next_id += 1;

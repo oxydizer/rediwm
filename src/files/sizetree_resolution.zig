@@ -162,8 +162,8 @@ fn current(svc: *Service, job: Job) bool {
 
 pub fn resolvePath(svc: *Service, job: Job) bool {
     var buf: [4096]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{job.path}, 0) catch return resolved(svc, job, null, false);
-    const fd = c.open(z.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
+    const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{job.path}, 0) catch return resolved(svc, job, null, false);
+    const fd = c.open(path_z.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
     if (fd < 0) return resolved(svc, job, null, false);
     defer _ = c.close(fd);
     const info = dirwalk.statFd(fd) orelse return resolved(svc, job, null, false);

@@ -13,13 +13,13 @@ pub const Rect = struct {
     y: f64,
     w: f64,
     h: f64,
-    pub fn contains(r: Rect, x: f64, y: f64) bool {
-        return x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h;
+    pub fn contains(rect: Rect, x: f64, y: f64) bool {
+        return x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h;
     }
 };
 
-fn rounded(cr: *c.cairo_t, r: Rect, radius: f64) void {
-    ui.roundedPath(cr, r.x, r.y, r.w, r.h, radius);
+fn rounded(cr: *c.cairo_t, rect: Rect, radius: f64) void {
+    ui.roundedPath(cr, rect.x, rect.y, rect.w, rect.h, radius);
 }
 
 pub fn frame(cr_any: *anyopaque, box: Rect, context: bool) void {
@@ -72,8 +72,8 @@ pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
     }
     if (opts.icon) |id| {
         const size: f32 = if (context) 16 else 14;
-        if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + (if (context) @as(f64, 10) else 4)), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |l| {
-            var layer = l;
+        if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + (if (context) @as(f64, 10) else 4)), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |layer_value| {
+            var layer = layer_value;
             layer.renderer.drawIcon(0, 0, size, size, .{ .id = id, .color = foreground });
             layer.finish();
         }
@@ -83,8 +83,8 @@ pub fn row(cr_any: *anyopaque, box: Rect, opts: Row, context: bool) void {
     ui.drawText(cr, opts.label, box.x + (if (context) @as(f64, 36) else 24), box.y + (box.h + metrics.ascent - metrics.descent) / 2, ui.textSize(), false);
     if (opts.submenu) {
         const size = 14;
-        if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + box.w - 24), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |l| {
-            var layer = l;
+        if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x + box.w - 24), .y = @floatCast(box.y + (box.h - size) / 2), .w = size, .h = size })) |layer_value| {
+            var layer = layer_value;
             var color = foreground;
             color[3] *= 0.6;
             layer.renderer.drawIcon(0, 0, size, size, .{ .id = .chevron_right, .color = color });

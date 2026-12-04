@@ -46,13 +46,13 @@ pub fn padding(context: *anyopaque, seg: lines.Segment) view.Padding {
 
 /// The new line starting at byte `start`, by the diff's line table.
 pub fn lineIndex(table: []const diff.Line, start: usize) ?usize {
-    var lo: usize = 0;
-    var hi: usize = table.len;
-    while (lo < hi) {
-        const mid = (lo + hi) / 2;
-        if (table[mid].start < start) lo = mid + 1 else hi = mid;
+    var low: usize = 0;
+    var high: usize = table.len;
+    while (low < high) {
+        const mid = (low + high) / 2;
+        if (table[mid].start < start) low = mid + 1 else high = mid;
     }
-    return if (lo < table.len and table[lo].start == start) lo else null;
+    return if (low < table.len and table[low].start == start) low else null;
 }
 
 /// The gaps whose padding sits on new line `line` (at most a change ending
@@ -65,24 +65,24 @@ fn gapsAt(ctx: *PadContext, line: usize) [2]?compare_mod.Gap {
         if (hunks[h].b + hunks[h].b_len - 1 == line) out[0] = gap(ctx, h);
     }
     // A deletion before `line`, or after it when `line` is the last.
-    for ([_]usize{ line, line + 1 }) |b| {
-        if (deletionAt(hunks, b)) |h| {
-            const g = gap(ctx, h);
-            if (g.line == line) out[1] = g;
+    for ([_]usize{ line, line + 1 }) |at| {
+        if (deletionAt(hunks, at)) |h| {
+            const measured = gap(ctx, h);
+            if (measured.line == line) out[1] = measured;
         }
     }
     return out;
 }
 
-fn deletionAt(hunks: []const diff.Hunk, b: usize) ?usize {
-    var lo: usize = 0;
-    var hi: usize = hunks.len;
-    while (lo < hi) {
-        const mid = (lo + hi) / 2;
-        if (hunks[mid].b < b) lo = mid + 1 else hi = mid;
+fn deletionAt(hunks: []const diff.Hunk, at: usize) ?usize {
+    var low: usize = 0;
+    var high: usize = hunks.len;
+    while (low < high) {
+        const mid = (low + high) / 2;
+        if (hunks[mid].b < at) low = mid + 1 else high = mid;
     }
-    while (lo < hunks.len and hunks[lo].b == b) : (lo += 1) {
-        if (hunks[lo].b_len == 0) return lo;
+    while (low < hunks.len and hunks[low].b == at) : (low += 1) {
+        if (hunks[low].b_len == 0) return low;
     }
     return null;
 }
@@ -96,9 +96,9 @@ fn gap(ctx: *PadContext, h: usize) compare_mod.Gap {
         cmp.gaps_epoch = ctx.layouts.epoch;
     }
     if (cmp.gaps.get(h)) |cached| return cached;
-    const g = measureGap(ctx, h);
-    cmp.gaps.put(cmp.allocator, h, g) catch {};
-    return g;
+    const measured = measureGap(ctx, h);
+    cmp.gaps.put(cmp.allocator, h, measured) catch {};
+    return measured;
 }
 
 fn measureGap(ctx: *PadContext, h: usize) compare_mod.Gap {
@@ -115,7 +115,7 @@ pub fn linesHeight(layouts: *view.Layouts, text: []const u8, table: []const diff
     for (table) |line| {
         var seg = lines.at(text, line.start, lines.fold);
         while (true) {
-            if (layouts.line(text, seg)) |l| total += l.height;
+            if (layouts.line(text, seg)) |text_line| total += text_line.height;
             if (seg.terminated() or seg.next >= text.len) break;
             seg = lines.after(text, seg, lines.fold) orelse break;
         }
@@ -144,28 +144,28 @@ fn tint(kind: Tint) [4]f32 {
 /// Fills the laid-out text between layout indices `lo` and `hi` of `l`,
 /// drawn with its row's top at (`x`, `y`): one band per visual line, as the
 /// selection is drawn.
-fn fillRanges(cr: *c.cairo_t, l: view.Line, x: f64, y: f64, lo: usize, hi: usize, color: [4]f32) void {
-    if (lo >= hi) return;
-    const iter = p.pango_layout_get_iter(l.layout) orelse return;
+fn fillRanges(cr: *c.cairo_t, text_line: view.Line, x: f64, y: f64, low: usize, high: usize, color: [4]f32) void {
+    if (low >= high) return;
+    const iter = p.pango_layout_get_iter(text_line.layout) orelse return;
     defer p.pango_layout_iter_free(iter);
-    const text_len = l.textLen();
+    const text_len = text_line.textLen();
     var line_index: c_int = 0;
     while (true) : (line_index += 1) {
         var rect: p.Rectangle = undefined;
         p.pango_layout_iter_get_line_extents(iter, null, &rect);
         const line = p.pango_layout_iter_get_line_readonly(iter);
         const first: usize = @intCast(p.pango_layout_line_get_start_index(line));
-        const next = p.pango_layout_get_line_readonly(l.layout, line_index + 1);
-        const end: usize = if (next) |n| @intCast(p.pango_layout_line_get_start_index(n)) else text_len;
-        if (lo < end and hi > first) {
+        const next = p.pango_layout_get_line_readonly(text_line.layout, line_index + 1);
+        const end: usize = if (next) |following| @intCast(p.pango_layout_line_get_start_index(following)) else text_len;
+        if (low < end and high > first) {
             var ranges: ?[*]c_int = null;
             var count: c_int = 0;
-            p.pango_layout_line_get_x_ranges(line, @intCast(@max(lo, first)), @intCast(@min(hi, end)), &ranges, &count);
-            if (ranges) |r| {
-                defer p.g_free(r);
-                var n: usize = 0;
-                while (n < @as(usize, @intCast(count))) : (n += 1) {
-                    fill(cr, x + @as(f64, @floatFromInt(r[n * 2])) / 1024, y + @as(f64, @floatFromInt(rect.y)) / 1024, @as(f64, @floatFromInt(r[n * 2 + 1] - r[n * 2])) / 1024, @as(f64, @floatFromInt(rect.height)) / 1024, color);
+            p.pango_layout_line_get_x_ranges(line, @intCast(@max(low, first)), @intCast(@min(high, end)), &ranges, &count);
+            if (ranges) |found_ranges| {
+                defer p.g_free(found_ranges);
+                var index: usize = 0;
+                while (index < @as(usize, @intCast(count))) : (index += 1) {
+                    fill(cr, x + @as(f64, @floatFromInt(found_ranges[index * 2])) / 1024, y + @as(f64, @floatFromInt(rect.y)) / 1024, @as(f64, @floatFromInt(found_ranges[index * 2 + 1] - found_ranges[index * 2])) / 1024, @as(f64, @floatFromInt(rect.height)) / 1024, color);
                 }
             }
         }
@@ -175,32 +175,32 @@ fn fillRanges(cr: *c.cairo_t, l: view.Line, x: f64, y: f64, lo: usize, hi: usize
 
 /// Tints the changed words of a segment: `spans` are relative to its line's
 /// start, the segment begins `offset` bytes into that line.
-fn fillWords(cr: *c.cairo_t, l: view.Line, x: f64, y: f64, offset: usize, spans: []const diff.words.Span, color: [4]f32) void {
-    const len = l.textLen();
+fn fillWords(cr: *c.cairo_t, line: view.Line, x: f64, y: f64, offset: usize, spans: []const diff.words.Span, color: [4]f32) void {
+    const len = line.textLen();
     for (spans) |span| {
-        const lo = span.start -| offset;
-        const hi = @min(span.start + span.len -| offset, len);
+        const low = span.start -| offset;
+        const high = @min(span.start + span.len -| offset, len);
         if (span.start + span.len <= offset or span.start >= offset + len) continue;
-        fillRanges(cr, l, x, y, lo, hi, color);
+        fillRanges(cr, line, x, y, low, high, color);
     }
 }
 
 /// An old segment the old pane drew: where, for clicks and the selection.
 pub const OldRow = struct { seg: lines.Segment, line: view.Line, y: f64 };
 
-fn record(self: *App, seg: lines.Segment, l: view.Line, y: f64) void {
-    var line = l;
+fn record(self: *App, seg: lines.Segment, laid: view.Line, y: f64) void {
+    var line = laid;
     line.seg = seg;
     self.old_rows.append(std.heap.c_allocator, .{ .seg = seg, .line = line, .y = y }) catch {};
 }
 
 /// The old pane's selection on a segment drawn at `y`, before its text.
-fn fillSelection(cr: *c.cairo_t, cmp: *const Compare, seg: lines.Segment, l: view.Line, x: f64, y: f64) void {
+fn fillSelection(cr: *c.cairo_t, cmp: *const Compare, seg: lines.Segment, line: view.Line, x: f64, y: f64) void {
     const sel = cmp.oldSelection() orelse return;
     if (sel[1] <= seg.start or sel[0] > seg.text_end) return;
     var accent = theme.shellPalette().accent;
     accent[3] = 0.35;
-    fillRanges(cr, l, x, y, sel[0] -| seg.start, @min(sel[1], seg.text_end) - seg.start, accent);
+    fillRanges(cr, line, x, y, sel[0] -| seg.start, @min(sel[1], seg.text_end) - seg.start, accent);
 }
 
 fn fill(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, color: [4]f32) void {
@@ -211,9 +211,9 @@ fn fill(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, color: [4]f32) void {
 }
 
 /// Draws one laid-out segment's text at `y` (its row's top) in a pane.
-fn drawText(cr: *c.cairo_t, l: view.Line, x: f64, y: f64) void {
+fn drawText(cr: *c.cairo_t, line: view.Line, x: f64, y: f64) void {
     ui.setSource(cr, theme.global.window_fg);
-    const iter = p.pango_layout_get_iter(l.layout) orelse return;
+    const iter = p.pango_layout_get_iter(line.layout) orelse return;
     defer p.pango_layout_iter_free(iter);
     while (true) {
         var rect: p.Rectangle = undefined;
@@ -300,10 +300,10 @@ fn paintOld(self: *App, cr: *c.cairo_t, cmp: *Compare, result: diff.Diff) void {
 /// pieces sit below its first.
 fn partialAbove(layouts: *view.Layouts, text: []const u8, seg: lines.Segment) f64 {
     var total: f64 = 0;
-    var s = lines.at(text, seg.line, lines.fold);
-    while (s.start < seg.start) {
-        if (layouts.line(text, s)) |l| total += l.height;
-        s = lines.after(text, s, lines.fold) orelse break;
+    var segment = lines.at(text, seg.line, lines.fold);
+    while (segment.start < seg.start) {
+        if (layouts.line(text, segment)) |text_line| total += text_line.height;
+        segment = lines.after(text, segment, lines.fold) orelse break;
     }
     return total;
 }
@@ -314,7 +314,7 @@ fn paintHunk(self: *App, cr: *c.cairo_t, ctx: *PadContext, result: diff.Diff, h:
     const hunk = result.hunks[h];
     const geometry = self.editorLayout();
     const pane = geometry.old_view;
-    const g = gap(ctx, h);
+    const measured = gap(ctx, h);
     var at = y;
     for (result.a_lines[hunk.a..][0..hunk.a_len], hunk.a..) |line, index| {
         var seg = lines.at(ctx.cmp.old, line.start, lines.fold);
@@ -323,30 +323,30 @@ fn paintHunk(self: *App, cr: *c.cairo_t, ctx: *PadContext, result: diff.Diff, h:
         const k = index - hunk.a;
         const words = if (k < hunk.b_len) ctx.cmp.words(ctx.text, hunk.b + k) else null;
         while (true) {
-            const l = self.layouts.line(ctx.cmp.old, seg) orelse break;
-            if (at + l.height >= pane.y and at <= pane.y + pane.h) {
-                fill(cr, pane.x, at, pane.w, l.height, tint(.removed));
-                if (words) |w| fillWords(cr, l, x, at, seg.start - seg.line, w.a, tint(.removed_words));
-                fillSelection(cr, ctx.cmp, seg, l, x, at);
-                record(self, seg, l, at);
-                drawText(cr, l, x, at);
-                if (first) paintNumber(self, cr, l, index + 1, at);
+            const text_line = self.layouts.line(ctx.cmp.old, seg) orelse break;
+            if (at + text_line.height >= pane.y and at <= pane.y + pane.h) {
+                fill(cr, pane.x, at, pane.w, text_line.height, tint(.removed));
+                if (words) |w| fillWords(cr, text_line, x, at, seg.start - seg.line, w.a, tint(.removed_words));
+                fillSelection(cr, ctx.cmp, seg, text_line, x, at);
+                record(self, seg, text_line, at);
+                drawText(cr, text_line, x, at);
+                if (first) paintNumber(self, cr, text_line, index + 1, at);
             }
-            at += l.height;
+            at += text_line.height;
             first = false;
             if (seg.terminated() or seg.next >= ctx.cmp.old.len) break;
             seg = lines.after(ctx.cmp.old, seg, lines.fold) orelse break;
         }
     }
-    fill(cr, pane.x, at, pane.w, g.left_px, tint(.gap));
-    return at + g.left_px;
+    fill(cr, pane.x, at, pane.w, measured.left_px, tint(.gap));
+    return at + measured.left_px;
 }
 
-fn paintNumber(self: *App, cr: *c.cairo_t, l: view.Line, number: usize, y: f64) void {
+fn paintNumber(self: *App, cr: *c.cairo_t, line: view.Line, number: usize, y: f64) void {
     if (!self.line_numbers) return;
     const gutter = self.editorLayout().old_gutter;
     if (gutter.w <= 0) return;
-    const iter = p.pango_layout_get_iter(l.layout) orelse return;
+    const iter = p.pango_layout_get_iter(line.layout) orelse return;
     defer p.pango_layout_iter_free(iter);
     const baseline = @as(f64, @floatFromInt(p.pango_layout_iter_get_baseline(iter))) / 1024;
     var buf: [32]u8 = undefined;
@@ -465,12 +465,12 @@ pub fn paintHeader(self: *App, cr: *c.cairo_t) void {
     const left_room = @max(0, geometry.old_view.x + geometry.old_view.w - geometry.old_view.x);
     clipped(cr, cmp.label, geometry.old_view.x + 4, baseline, header, left_room);
     var buf: [64]u8 = undefined;
-    const added = if (cmp.result) |r| r.stat().added else 0;
-    const removed = if (cmp.result) |r| r.stat().removed else 0;
+    const added = if (cmp.result) |result| result.stat().added else 0;
+    const removed = if (cmp.result) |result| result.stat().removed else 0;
     const summary = i18n.fmt(&buf, tr("On disk  +{added} −{removed}"), .{ .added = added, .removed = removed }) catch tr("On disk");
     clipped(cr, summary, geometry.viewport.x + 4, baseline, header, @max(0, @as(f64, rects[0].x) - geometry.viewport.x - 12));
     const labels = [_][]const u8{ tr("Previous"), tr("Next"), tr("Close compare") };
-    for (rects, labels) |r, label| self.paintButton(cr, r, label, false);
+    for (rects, labels) |rect, label| self.paintButton(cr, rect, label, false);
 }
 
 /// Text cut to `width`: the header's names are long only when the window
@@ -486,8 +486,8 @@ fn clipped(cr: *c.cairo_t, text: []const u8, x: f64, baseline: f64, header: anyt
 
 pub fn headerHit(self: *App, x: f64, y: f64) ?Control {
     if (currentCompare(self) == null) return null;
-    for (controls(self), [_]Control{ .previous, .next, .close }) |r, control| {
-        if (x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h) return control;
+    for (controls(self), [_]Control{ .previous, .next, .close }) |rect, control| {
+        if (x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h) return control;
     }
     return null;
 }

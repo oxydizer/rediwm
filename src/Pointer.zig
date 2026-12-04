@@ -40,8 +40,8 @@ pub fn create(input: *Input, device: *wlr.InputDevice) !void {
 }
 
 pub fn find(input: *Input, id: u64) ?*Pointer {
-    var it = input.pointers.iterator(.forward);
-    while (it.next()) |pointer| if (pointer.id == id) return pointer;
+    var iterator = input.pointers.iterator(.forward);
+    while (iterator.next()) |pointer| if (pointer.id == id) return pointer;
     return null;
 }
 
@@ -50,8 +50,8 @@ pub fn find(input: *Input, id: u64) ?*Pointer {
 pub fn persistentId(pointer: *const Pointer) ?[]const u8 {
     if (pointer.identity_ambiguous) return null;
     const identity = if (pointer.identity) |*value| value else return null;
-    var it = pointer.input.pointers.iterator(.forward);
-    while (it.next()) |other| {
+    var iterator = pointer.input.pointers.iterator(.forward);
+    while (iterator.next()) |other| {
         if (other == pointer) continue;
         if (other.identity) |other_identity| {
             if (std.mem.eql(u8, &identity.key, &other_identity.key)) return null;
@@ -62,8 +62,8 @@ pub fn persistentId(pointer: *const Pointer) ?[]const u8 {
 
 fn markIdentityCollisions(pointer: *Pointer) void {
     const identity = pointer.identity orelse return;
-    var it = pointer.input.pointers.iterator(.forward);
-    while (it.next()) |other| {
+    var iterator = pointer.input.pointers.iterator(.forward);
+    while (iterator.next()) |other| {
         if (other == pointer) continue;
         if (other.identity) |other_identity| {
             if (std.mem.eql(u8, &identity.key, &other_identity.key)) {
@@ -76,8 +76,8 @@ fn markIdentityCollisions(pointer: *Pointer) void {
 
 fn reapplyIdentityPeers(pointer: *const Pointer) void {
     const identity = pointer.identity orelse return;
-    var it = pointer.input.pointers.iterator(.forward);
-    while (it.next()) |other| {
+    var iterator = pointer.input.pointers.iterator(.forward);
+    while (iterator.next()) |other| {
         if (other == pointer) continue;
         if (other.identity) |other_identity| {
             if (std.mem.eql(u8, &identity.key, &other_identity.key)) config_apply.applyPointerDevice(other);

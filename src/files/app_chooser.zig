@@ -93,8 +93,8 @@ pub fn chooserClick(self: *App, x: f64, y: f64, button: u32) bool {
     } else if (self.chooserRect(3).contains(x, y)) {
         self.focus = .chooser_filter;
         if (self.chooser.?.filters.len > 0) {
-            const r = self.chooserRect(3);
-            self.openMenu(.chooser_filter, r.x, r.y - @as(f64, @floatFromInt(self.chooser.?.filters.len * 30 + 12)));
+            const area = self.chooserRect(3);
+            self.openMenu(.chooser_filter, area.x, area.y - @as(f64, @floatFromInt(self.chooser.?.filters.len * 30 + 12)));
         }
     } else for (self.chooser.?.choices, 0..) |choice, i| {
         if (!self.chooserRect(i + 4).contains(x, y)) continue;
@@ -156,8 +156,8 @@ pub fn chooserKey(self: *App, sym: u32, utf8: []const u8) bool {
     }
     if (self.focus == .chooser_choice) {
         if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_space or sym == c.XKB_KEY_Right) {
-            const r = self.chooserRect(self.chooser_choice_index + 4);
-            _ = self.chooserClick(r.x + 1, r.y + 1, 0x110);
+            const area = self.chooserRect(self.chooser_choice_index + 4);
+            _ = self.chooserClick(area.x + 1, area.y + 1, 0x110);
         }
         return true;
     }
@@ -292,7 +292,7 @@ pub fn renderChooser(self: *App, cr: *c.cairo_t) void {
         drawEllipsis(cr, self.history.current, 96, self.chooserRect(0).y + 23, self.chooserRect(0).w, shell_ui.textSize(), false);
     } else self.renderEditor(cr, &self.filename, self.chooserRect(0), self.focus == .filename, false);
     for (1..4) |i| {
-        const r = self.chooserRect(i);
+        const area = self.chooserRect(i);
         const text = switch (i) {
             1 => if (self.overwrite_pending) tr("Replace") else if (opts.accept_label.len > 0) opts.accept_label else switch (opts.mode) {
                 .open => tr("Open"),
@@ -302,8 +302,8 @@ pub fn renderChooser(self: *App, cr: *c.cairo_t) void {
             2 => tr("Cancel"),
             else => if (opts.filters.len == 0) tr("All files") else opts.filters[opts.filter_index].name,
         };
-        var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) }) orelse continue;
-        ui_button.paint(&layer.renderer, layer.local(), .{ .label = text, .variant = if (i == 1) .primary else .secondary, .alignment = if (i == 3) .left else .center, .trailing_icon = if (i == 3 and opts.filters.len > 0) .chevron_down else null }, .{ .pointer = if (i == 3 and opts.filters.len == 0) .disabled else if (r.contains(self.mouse_x, self.mouse_y)) .hover else .idle, .selected = self.focus == (switch (i) {
+        var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(area.x), .y = @floatCast(area.y), .w = @floatCast(area.w), .h = @floatCast(area.h) }) orelse continue;
+        ui_button.paint(&layer.renderer, layer.local(), .{ .label = text, .variant = if (i == 1) .primary else .secondary, .alignment = if (i == 3) .left else .center, .trailing_icon = if (i == 3 and opts.filters.len > 0) .chevron_down else null }, .{ .pointer = if (i == 3 and opts.filters.len == 0) .disabled else if (area.contains(self.mouse_x, self.mouse_y)) .hover else .idle, .selected = self.focus == (switch (i) {
             1 => Focus.chooser_accept,
             2 => Focus.chooser_cancel,
             else => Focus.chooser_filter,
@@ -318,9 +318,9 @@ pub fn renderChooser(self: *App, cr: *c.cairo_t) void {
             break;
         };
         const label = std.fmt.bufPrint(&buf, "{s}: {s}", .{ choice.label, value_label }) catch choice.label;
-        const r = self.chooserRect(i + 4);
-        var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) }) orelse continue;
-        ui_button.paint(&layer.renderer, layer.local(), .{ .label = label }, .{ .selected = self.focus == .chooser_choice and self.chooser_choice_index == i, .pointer = if (r.contains(self.mouse_x, self.mouse_y)) .hover else .idle });
+        const area = self.chooserRect(i + 4);
+        var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(area.x), .y = @floatCast(area.y), .w = @floatCast(area.w), .h = @floatCast(area.h) }) orelse continue;
+        ui_button.paint(&layer.renderer, layer.local(), .{ .label = label }, .{ .selected = self.focus == .chooser_choice and self.chooser_choice_index == i, .pointer = if (area.contains(self.mouse_x, self.mouse_y)) .hover else .idle });
         layer.finish();
     }
     if (self.overwrite_pending or self.status_notice != null) {

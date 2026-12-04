@@ -1,8 +1,8 @@
 # Code cleanup plan
 
-**Status:** steps A to F done on `refactor/maintainability-low-risk`; G onwards
-not started. The tables below describe `master` at `90348233` (2026-12-04),
-before any step.
+**Status:** steps A to G done on `refactor/maintainability-low-risk`; H not
+started. The tables below describe `master` at `90348233` (2026-12-04), before
+any step.
 
 ## Goals
 
@@ -159,6 +159,14 @@ F also fixed an older bug: apps whose `render` starts with `cairo_paint`
 it invisible where the compositor does not decorate. The host now clips
 `render` to the content below it.
 
+Step G renamed about 6,800 declarations and captures in 794 Zig files, all at
+once rather than file by file. Only identifiers changed (plus two comments that
+quoted an old name), and the code and data sections of all 22 ReleaseSafe
+binaries are byte-identical to before, so no suite could behave differently.
+Left alone: tests, third-party code, `ui/fold_data.zig`, `src/wlr/` and the C
+sources. The files `zig fmt` would already rewrite on `master` were not
+reformatted.
+
 Every code step: Debug and ReleaseSafe builds, `zig build test`, and the listed
 suites, with failures compared against a clean build of the same commit.
 
@@ -176,7 +184,13 @@ These are worth doing but serve none of the four goals:
 
 1. **Short names to keep** (decided 2026-12-04): `i j k x y w h`, colour
    channels, `a` (allocator), `c` (C), `cr` (cairo), `cc`, `sn`, `wl`, `ev`.
-   Rename the rest.
+   Rename the rest. Step G also kept, as already clear:
+   * whole words and common units: `id fd ok ui io os ip up at on to by in ms
+     us ns px dx dy`;
+   * coordinate and size names (`sx`/`sy`, `bw`/`bh`, `x0`, `py`) and colour
+     pairs (`sr`, `da`, `a8`);
+   * type parameters and aliases (`T`, `V`, `C`), `v4`/`v6`, `db` (database),
+     and `b` for `*std.Build` in the build scripts.
 2. **Visible change in step F** (accepted 2026-12-04): Images and the share
    picker draw into a whole-number-scale buffer that the compositor shrinks.
    `app_kit` draws at the real scale, so at 1.5, say, their text and lines will

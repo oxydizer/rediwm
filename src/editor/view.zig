@@ -30,16 +30,16 @@ pub const Line = struct {
     above: f64 = 0,
     below: f64 = 0,
 
-    pub fn textHeight(l: Line) f64 {
-        return l.height - l.above - l.below;
+    pub fn textHeight(row: Line) f64 {
+        return row.height - row.above - row.below;
     }
 
     /// The text laid out, for translating Pango indices.
-    pub fn textLen(l: Line) usize {
-        return l.seg.text_end - l.seg.start;
+    pub fn textLen(row: Line) usize {
+        return row.seg.text_end - row.seg.start;
     }
-    pub fn index(l: Line, pos: usize) c_int {
-        return @intCast(@min(pos -| l.seg.start, l.textLen()));
+    pub fn index(row: Line, pos: usize) c_int {
+        return @intCast(@min(pos -| row.seg.start, row.textLen()));
     }
 };
 
@@ -72,117 +72,117 @@ pub const Layouts = struct {
     /// Changes whenever cached heights stop being valid.
     epoch: usize = 1,
 
-    pub fn deinit(l: *Layouts) void {
-        l.flush();
-        l.map.deinit(a);
-        if (l.font) |f| p.pango_font_description_free(f);
-        if (l.cr) |cr| c.cairo_destroy(cr);
-        if (l.surface) |s| c.cairo_surface_destroy(s);
+    pub fn deinit(layouts: *Layouts) void {
+        layouts.flush();
+        layouts.map.deinit(a);
+        if (layouts.font) |font| p.pango_font_description_free(font);
+        if (layouts.cr) |cr| c.cairo_destroy(cr);
+        if (layouts.surface) |surface| c.cairo_surface_destroy(surface);
     }
 
-    fn flush(l: *Layouts) void {
-        var it = l.map.valueIterator();
-        while (it.next()) |e| p.g_object_unref(e.layout);
-        l.map.clearRetainingCapacity();
-        l.bytes = 0;
-        l.sampled_bytes = 0;
-        l.sampled_height = 0;
-        l.epoch +%= 1;
+    fn flush(layouts: *Layouts) void {
+        var iterator = layouts.map.valueIterator();
+        while (iterator.next()) |entry| p.g_object_unref(entry.layout);
+        layouts.map.clearRetainingCapacity();
+        layouts.bytes = 0;
+        layouts.sampled_bytes = 0;
+        layouts.sampled_height = 0;
+        layouts.epoch +%= 1;
     }
 
     /// Sets how text is laid out; a change drops every cached layout.
     /// `wrap_width` is in logical pixels, null for no wrapping.
-    pub fn configure(l: *Layouts, family: []const u8, size: f64, wrap_width: ?i32, scale: i32) void {
+    pub fn configure(layouts: *Layouts, family: []const u8, size: f64, wrap_width: ?i32, scale: i32) void {
         const hash = std.hash.Wyhash.hash(0, family);
         const width: i32 = if (wrap_width) |w| @max(1, w) * 1024 else -1;
         const rendering = ui.theme.global.font_rendering;
-        if (l.font != null and l.family == hash and l.size == size and l.width == width and l.scale == scale and l.rendering == rendering) return;
-        l.flush();
-        l.family = hash;
-        l.size = size;
-        l.width = width;
-        l.scale = scale;
-        l.rendering = rendering;
+        if (layouts.font != null and layouts.family == hash and layouts.size == size and layouts.width == width and layouts.scale == scale and layouts.rendering == rendering) return;
+        layouts.flush();
+        layouts.family = hash;
+        layouts.size = size;
+        layouts.width = width;
+        layouts.scale = scale;
+        layouts.rendering = rendering;
         const physical_size = ui.text.size26(@floatCast(size), @floatFromInt(scale));
-        l.fractional = rendering.usesQuarterPixels(physical_size);
+        layouts.fractional = rendering.usesQuarterPixels(physical_size);
         var buf: [256:0]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{family}, 0) catch "monospace";
-        if (l.font) |f| p.pango_font_description_free(f);
-        l.font = p.pango_font_description_from_string(name);
-        if (l.font) |f| p.pango_font_description_set_absolute_size(f, size * 1024);
-        if (l.cr) |cr| c.cairo_destroy(cr);
-        if (l.surface) |s| c.cairo_surface_destroy(s);
-        l.surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1);
-        l.cr = c.cairo_create(l.surface);
-        c.cairo_scale(l.cr, @floatFromInt(scale), @floatFromInt(scale));
+        if (layouts.font) |font| p.pango_font_description_free(font);
+        layouts.font = p.pango_font_description_from_string(name);
+        if (layouts.font) |font| p.pango_font_description_set_absolute_size(font, size * 1024);
+        if (layouts.cr) |cr| c.cairo_destroy(cr);
+        if (layouts.surface) |surface| c.cairo_surface_destroy(surface);
+        layouts.surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1);
+        layouts.cr = c.cairo_create(layouts.surface);
+        c.cairo_scale(layouts.cr, @floatFromInt(scale), @floatFromInt(scale));
         const options = c.cairo_font_options_create();
         defer c.cairo_font_options_destroy(options);
         c.cairo_font_options_set_antialias(options, c.CAIRO_ANTIALIAS_GRAY);
         c.cairo_font_options_set_hint_style(options, if (rendering.usesLightHinting(physical_size)) c.CAIRO_HINT_STYLE_SLIGHT else c.CAIRO_HINT_STYLE_FULL);
-        c.cairo_set_font_options(l.cr, options);
+        c.cairo_set_font_options(layouts.cr, options);
     }
 
-    pub fn beginFrame(l: *Layouts) void {
-        l.frame += 1;
+    pub fn beginFrame(layouts: *Layouts) void {
+        layouts.frame += 1;
     }
 
-    fn sweep(l: *Layouts) void {
+    fn sweep(layouts: *Layouts) void {
         var doomed: std.ArrayList(u64) = .empty;
         defer doomed.deinit(a);
-        var it = l.map.iterator();
-        while (it.next()) |kv| {
-            if (kv.value_ptr.used + 1 < l.frame) doomed.append(a, kv.key_ptr.*) catch return;
+        var iterator = layouts.map.iterator();
+        while (iterator.next()) |entry| {
+            if (entry.value_ptr.used + 1 < layouts.frame) doomed.append(a, entry.key_ptr.*) catch return;
         }
-        for (doomed.items) |key| l.drop(key);
+        for (doomed.items) |key| layouts.drop(key);
     }
 
-    fn drop(l: *Layouts, key: u64) void {
-        const e = (l.map.fetchRemove(key) orelse return).value;
-        l.bytes -= e.len;
-        p.g_object_unref(e.layout);
+    fn drop(layouts: *Layouts, key: u64) void {
+        const removed = (layouts.map.fetchRemove(key) orelse return).value;
+        layouts.bytes -= removed.len;
+        p.g_object_unref(removed.layout);
     }
 
     /// The layout of one segment of `text`, or null if memory ran out.
-    pub fn line(l: *Layouts, text: []const u8, seg: lines.Segment) ?Line {
+    pub fn line(layouts: *Layouts, text: []const u8, seg: lines.Segment) ?Line {
         const content = text[seg.start..seg.text_end];
         const key = std.hash.Wyhash.hash(0, content);
-        if (l.map.getPtr(key)) |e| {
-            if (e.len == content.len and std.mem.eql(u8, std.mem.span(p.pango_layout_get_text(e.layout)), content)) {
-                e.used = l.frame;
-                return .{ .seg = seg, .layout = e.layout, .height = e.height };
+        if (layouts.map.getPtr(key)) |entry| {
+            if (entry.len == content.len and std.mem.eql(u8, std.mem.span(p.pango_layout_get_text(entry.layout)), content)) {
+                entry.used = layouts.frame;
+                return .{ .seg = seg, .layout = entry.layout, .height = entry.height };
             }
-            l.drop(key);
+            layouts.drop(key);
         }
-        const cr = l.cr orelse return null;
-        const font = l.font orelse return null;
-        if (l.map.count() >= l.trim_count or l.bytes >= l.trim_bytes) {
-            l.sweep();
-            l.trim_count = @max(max_entries, l.map.count() * 2);
-            l.trim_bytes = @max(max_bytes, l.bytes * 2);
+        const cr = layouts.cr orelse return null;
+        const font = layouts.font orelse return null;
+        if (layouts.map.count() >= layouts.trim_count or layouts.bytes >= layouts.trim_bytes) {
+            layouts.sweep();
+            layouts.trim_count = @max(max_entries, layouts.map.count() * 2);
+            layouts.trim_bytes = @max(max_bytes, layouts.bytes * 2);
         }
         const layout = p.pango_cairo_create_layout(cr) orelse return null;
-        p.pango_context_set_round_glyph_positions(p.pango_layout_get_context(layout), @intFromBool(!l.fractional));
+        p.pango_context_set_round_glyph_positions(p.pango_layout_get_context(layout), @intFromBool(!layouts.fractional));
         p.pango_layout_set_font_description(layout, font);
-        p.pango_layout_set_width(layout, l.width);
+        p.pango_layout_set_width(layout, layouts.width);
         p.pango_layout_set_wrap(layout, 2);
         p.pango_layout_set_text(layout, content.ptr, @intCast(content.len));
         p.pango_cairo_update_layout(cr, layout);
         var extents: p.Rectangle = undefined;
         p.pango_layout_get_extents(layout, null, &extents);
         const height = @max(1, @as(f64, @floatFromInt(extents.height)) / 1024);
-        l.map.put(a, key, .{ .layout = layout, .height = height, .used = l.frame, .len = content.len }) catch {
+        layouts.map.put(a, key, .{ .layout = layout, .height = height, .used = layouts.frame, .len = content.len }) catch {
             p.g_object_unref(layout);
             return null;
         };
-        l.bytes += content.len;
-        l.sampled_bytes += @floatFromInt(content.len + 1);
-        l.sampled_height += height;
+        layouts.bytes += content.len;
+        layouts.sampled_bytes += @floatFromInt(content.len + 1);
+        layouts.sampled_height += height;
         return .{ .seg = seg, .layout = layout, .height = height };
     }
 
     /// Average height per byte of the text laid out so far.
-    pub fn heightPerByte(l: *const Layouts) f64 {
-        return if (l.sampled_bytes > 0) l.sampled_height / l.sampled_bytes else 0.25;
+    pub fn heightPerByte(layouts: *const Layouts) f64 {
+        return if (layouts.sampled_bytes > 0) layouts.sampled_height / layouts.sampled_bytes else 0.25;
     }
 };
 
@@ -224,119 +224,119 @@ pub const Port = struct {
     dy: *f64,
     pad: ?Pad = null,
 
-    fn text(s: Port) []const u8 {
-        return s.doc.text.items;
+    fn text(port: Port) []const u8 {
+        return port.doc.text.items;
     }
-    fn padded(s: Port, line: ?Line) ?Line {
-        var l = line orelse return null;
-        const pad = s.pad orelse return l;
-        const extra = pad.padding(pad.context, l.seg);
-        l.above = extra.above;
-        l.below = extra.below;
-        l.height += extra.above + extra.below;
-        return l;
+    fn padded(port: Port, line: ?Line) ?Line {
+        var padded_line = line orelse return null;
+        const pad = port.pad orelse return padded_line;
+        const extra = pad.padding(pad.context, padded_line.seg);
+        padded_line.above = extra.above;
+        padded_line.below = extra.below;
+        padded_line.height += extra.above + extra.below;
+        return padded_line;
     }
-    fn lineAt(s: Port, pos: usize) ?Line {
-        return s.padded(s.layouts.line(s.text(), s.doc.segmentAt(pos)));
+    fn lineAt(port: Port, pos: usize) ?Line {
+        return port.padded(port.layouts.line(port.text(), port.doc.segmentAt(pos)));
     }
-    fn nextLine(s: Port, l: Line) ?Line {
-        return s.padded(s.layouts.line(s.text(), lines.after(s.text(), l.seg, lines.fold) orelse return null));
+    fn nextLine(port: Port, row: Line) ?Line {
+        return port.padded(port.layouts.line(port.text(), lines.after(port.text(), row.seg, lines.fold) orelse return null));
     }
-    fn prevLine(s: Port, l: Line) ?Line {
-        return s.padded(s.layouts.line(s.text(), lines.before(s.text(), l.seg, lines.fold) orelse return null));
+    fn prevLine(port: Port, row: Line) ?Line {
+        return port.padded(port.layouts.line(port.text(), lines.before(port.text(), row.seg, lines.fold) orelse return null));
     }
     /// The first visible line, snapping `doc.top` onto a segment start.
-    fn topLine(s: Port) ?Line {
-        const l = s.lineAt(s.doc.top) orelse return null;
-        s.doc.top = l.seg.start;
-        return l;
+    fn topLine(port: Port) ?Line {
+        const text_line = port.lineAt(port.doc.top) orelse return null;
+        port.doc.top = text_line.seg.start;
+        return text_line;
     }
 
     /// Keeps `dy` inside the top line by moving the top line itself.
-    fn normalize(s: Port) void {
-        var cur = s.topLine() orelse return;
+    fn normalize(port: Port) void {
+        var cur = port.topLine() orelse return;
         var guard: usize = 0;
         while (guard < 100_000) : (guard += 1) {
-            if (s.dy.* < 0) {
-                const prev = s.prevLine(cur) orelse {
-                    s.dy.* = 0;
+            if (port.dy.* < 0) {
+                const prev = port.prevLine(cur) orelse {
+                    port.dy.* = 0;
                     break;
                 };
                 cur = prev;
-                s.dy.* += prev.height;
-            } else if (s.dy.* >= cur.height) {
-                const next = s.nextLine(cur) orelse break;
-                s.dy.* -= cur.height;
+                port.dy.* += prev.height;
+            } else if (port.dy.* >= cur.height) {
+                const next = port.nextLine(cur) orelse break;
+                port.dy.* -= cur.height;
                 cur = next;
             } else break;
         }
-        s.doc.top = cur.seg.start;
+        port.doc.top = cur.seg.start;
     }
 
     /// Scrolls so the end of the text sits at the bottom of the view (or the
     /// start at the top, if everything fits).
-    pub fn scrollToEnd(s: Port) void {
-        var cur = s.lineAt(s.text().len) orelse return;
+    pub fn scrollToEnd(port: Port) void {
+        var cur = port.lineAt(port.text().len) orelse return;
         var acc = cur.height;
-        while (acc < s.height) {
-            cur = s.prevLine(cur) orelse {
-                s.doc.top = 0;
-                s.dy.* = 0;
+        while (acc < port.height) {
+            cur = port.prevLine(cur) orelse {
+                port.doc.top = 0;
+                port.dy.* = 0;
                 return;
             };
             acc += cur.height;
         }
-        s.doc.top = cur.seg.start;
-        s.dy.* = acc - s.height;
+        port.doc.top = cur.seg.start;
+        port.dy.* = acc - port.height;
     }
 
     /// Normalizes the position and pulls it back if it shows space past the end.
-    pub fn clamp(s: Port) void {
-        s.normalize();
-        var cur = s.topLine() orelse return;
-        var y = -s.dy.*;
+    pub fn clamp(port: Port) void {
+        port.normalize();
+        var cur = port.topLine() orelse return;
+        var y = -port.dy.*;
         while (true) {
             y += cur.height;
-            if (y >= s.height) return;
-            cur = s.nextLine(cur) orelse break;
+            if (y >= port.height) return;
+            cur = port.nextLine(cur) orelse break;
         }
-        s.scrollToEnd();
+        port.scrollToEnd();
     }
 
-    pub fn scrollBy(s: Port, pixels: f64) void {
-        s.dy.* += pixels;
-        s.clamp();
+    pub fn scrollBy(port: Port, pixels: f64) void {
+        port.dy.* += pixels;
+        port.clamp();
     }
 
     /// The lines intersecting the view, with their top edges relative to it.
-    pub fn visible(s: Port, rows: *std.ArrayList(Row)) void {
+    pub fn visible(port: Port, rows: *std.ArrayList(Row)) void {
         rows.clearRetainingCapacity();
-        var cur = s.topLine() orelse return;
-        var y = -s.dy.*;
+        var cur = port.topLine() orelse return;
+        var y = -port.dy.*;
         while (true) {
             rows.append(a, .{ .line = cur, .y = y }) catch return;
             y += cur.height;
-            if (y >= s.height) return;
-            cur = s.nextLine(cur) orelse return;
+            if (y >= port.height) return;
+            cur = port.nextLine(cur) orelse return;
         }
     }
 
     /// The line containing `pos` and its top edge relative to the view, or
     /// null if it is more than a few viewports away.
-    pub fn locate(s: Port, pos: usize) ?Row {
-        const target = s.doc.segmentAt(pos).start;
-        var cur = s.topLine() orelse return null;
-        var y = -s.dy.*;
-        const reach = s.height * reach_views;
+    pub fn locate(port: Port, pos: usize) ?Row {
+        const target = port.doc.segmentAt(pos).start;
+        var cur = port.topLine() orelse return null;
+        var y = -port.dy.*;
+        const reach = port.height * reach_views;
         if (target >= cur.seg.start) {
             while (y <= reach) {
                 if (cur.seg.start == target) return .{ .line = cur, .y = y };
                 y += cur.height;
-                cur = s.nextLine(cur) orelse return null;
+                cur = port.nextLine(cur) orelse return null;
             }
         } else {
             while (y >= -reach) {
-                cur = s.prevLine(cur) orelse return null;
+                cur = port.prevLine(cur) orelse return null;
                 y -= cur.height;
                 if (cur.seg.start == target) return .{ .line = cur, .y = y };
             }
@@ -345,38 +345,38 @@ pub const Port = struct {
     }
 
     /// Scrolls so the line holding `pos` is about a third of the way down.
-    pub fn jumpTo(s: Port, pos: usize) void {
-        var cur = s.lineAt(pos) orelse return;
-        const want = s.height / 3;
+    pub fn jumpTo(port: Port, pos: usize) void {
+        var cur = port.lineAt(pos) orelse return;
+        const want = port.height / 3;
         var above: f64 = 0;
         while (above < want) {
-            cur = s.prevLine(cur) orelse break;
+            cur = port.prevLine(cur) orelse break;
             above += cur.height;
         }
-        s.doc.top = cur.seg.start;
-        s.dy.* = @max(0, above - want);
-        s.clamp();
+        port.doc.top = cur.seg.start;
+        port.dy.* = @max(0, above - want);
+        port.clamp();
     }
 
     /// The byte offset nearest (x, y), both relative to the view's text origin.
-    pub fn indexAt(s: Port, x: f64, y: f64) usize {
-        return s.hitAt(x, y, true);
+    pub fn indexAt(port: Port, x: f64, y: f64) usize {
+        return port.hitAt(x, y, true);
     }
     /// The character under a word-selection click, including its trailing
     /// half. An insertion hit there would select the following separator.
-    pub fn characterAt(s: Port, x: f64, y: f64) usize {
-        return s.hitAt(x, y, false);
+    pub fn characterAt(port: Port, x: f64, y: f64) usize {
+        return port.hitAt(x, y, false);
     }
-    fn hitAt(s: Port, x: f64, y: f64, insertion: bool) usize {
-        var cur = s.topLine() orelse return 0;
-        var top = -s.dy.*;
+    fn hitAt(port: Port, x: f64, y: f64, insertion: bool) usize {
+        var cur = port.topLine() orelse return 0;
+        var top = -port.dy.*;
         var guard: usize = 0;
         while (y < top and guard < 10_000) : (guard += 1) {
-            cur = s.prevLine(cur) orelse break;
+            cur = port.prevLine(cur) orelse break;
             top -= cur.height;
         }
         while (y >= top + cur.height and guard < 10_000) : (guard += 1) {
-            const next = s.nextLine(cur) orelse break;
+            const next = port.nextLine(cur) orelse break;
             top += cur.height;
             cur = next;
         }
@@ -386,75 +386,75 @@ pub const Port = struct {
         var trailing: c_int = 0;
         _ = p.pango_layout_xy_to_index(cur.layout, @intFromFloat(std.math.clamp(x * 1024, -1e9, 1e9)), @intFromFloat(local * 1024), &idx, &trailing);
         var offset = cur.seg.start + @as(usize, @intCast(@max(0, idx)));
-        while (insertion and trailing > 0 and offset < cur.seg.text_end) : (trailing -= 1) offset += std.unicode.utf8ByteSequenceLength(s.text()[offset]) catch 1;
+        while (insertion and trailing > 0 and offset < cur.seg.text_end) : (trailing -= 1) offset += std.unicode.utf8ByteSequenceLength(port.text()[offset]) catch 1;
         return @min(offset, cur.seg.text_end);
     }
 
     /// The scrollable length and the current offset in the same units.
-    pub fn extent(s: Port, memo: *Measure) Extent {
-        const len = s.text().len;
+    pub fn extent(port: Port, memo: *Measure) Extent {
+        const len = port.text().len;
         if (len <= exact_limit) {
-            if (memo.revision != s.doc.revision or memo.epoch != s.layouts.epoch) {
-                memo.* = .{ .revision = s.doc.revision, .epoch = s.layouts.epoch };
+            if (memo.revision != port.doc.revision or memo.epoch != port.layouts.epoch) {
+                memo.* = .{ .revision = port.doc.revision, .epoch = port.layouts.epoch };
                 var total: f64 = 0;
-                var cur = s.lineAt(0);
-                while (cur) |l| : (cur = s.nextLine(l)) total += l.height;
+                var cur = port.lineAt(0);
+                while (cur) |text_line| : (cur = port.nextLine(text_line)) total += text_line.height;
                 memo.total = total;
             }
-            if (memo.top != s.doc.top) {
+            if (memo.top != port.doc.top) {
                 var before: f64 = 0;
-                var cur = s.lineAt(0);
-                while (cur) |l| : (cur = s.nextLine(l)) {
-                    if (l.seg.start >= s.doc.top) break;
-                    before += l.height;
+                var cur = port.lineAt(0);
+                while (cur) |text_line| : (cur = port.nextLine(text_line)) {
+                    if (text_line.seg.start >= port.doc.top) break;
+                    before += text_line.height;
                 }
-                memo.top = s.doc.top;
+                memo.top = port.doc.top;
                 memo.before = before;
             }
-            return .{ .content = memo.total, .viewport = s.height, .offset = memo.before + s.dy.* };
+            return .{ .content = memo.total, .viewport = port.height, .offset = memo.before + port.dy.* };
         }
-        const cur = s.lineAt(s.doc.top) orelse return .{ .content = 0, .viewport = 0, .offset = 0 };
-        const fraction = std.math.clamp(s.dy.* / cur.height, 0, 1);
+        const cur = port.lineAt(port.doc.top) orelse return .{ .content = 0, .viewport = 0, .offset = 0 };
+        const fraction = std.math.clamp(port.dy.* / cur.height, 0, 1);
         const at = @as(f64, @floatFromInt(cur.seg.start)) + fraction * @as(f64, @floatFromInt(cur.seg.len()));
-        return .{ .content = @floatFromInt(len + 1), .viewport = s.height / s.layouts.heightPerByte(), .offset = at };
+        return .{ .content = @floatFromInt(len + 1), .viewport = port.height / port.layouts.heightPerByte(), .offset = at };
     }
 
     /// Scrolls to `offset`, which is in the units `extent` reports.
-    pub fn seek(s: Port, memo: *Measure, offset: f64) void {
-        const e = s.extent(memo);
-        if (offset >= e.content - e.viewport - 0.5) return s.scrollToEnd();
-        if (s.text().len <= exact_limit) {
+    pub fn seek(port: Port, memo: *Measure, offset: f64) void {
+        const scroll_extent = port.extent(memo);
+        if (offset >= scroll_extent.content - scroll_extent.viewport - 0.5) return port.scrollToEnd();
+        if (port.text().len <= exact_limit) {
             var acc: f64 = 0;
-            var cur = s.lineAt(0);
-            while (cur) |l| : (cur = s.nextLine(l)) {
-                if (acc + l.height > offset or s.nextLine(l) == null) {
-                    s.doc.top = l.seg.start;
-                    s.dy.* = offset - acc;
+            var cur = port.lineAt(0);
+            while (cur) |text_line| : (cur = port.nextLine(text_line)) {
+                if (acc + text_line.height > offset or port.nextLine(text_line) == null) {
+                    port.doc.top = text_line.seg.start;
+                    port.dy.* = offset - acc;
                     break;
                 }
-                acc += l.height;
+                acc += text_line.height;
             }
         } else {
-            const at = @min(@max(0, offset), @as(f64, @floatFromInt(s.text().len)));
-            const cur = s.lineAt(@intFromFloat(at)) orelse return;
+            const at = @min(@max(0, offset), @as(f64, @floatFromInt(port.text().len)));
+            const cur = port.lineAt(@intFromFloat(at)) orelse return;
             const fraction = std.math.clamp((at - @as(f64, @floatFromInt(cur.seg.start))) / @as(f64, @floatFromInt(@max(1, cur.seg.len()))), 0, 1);
-            s.doc.top = cur.seg.start;
-            s.dy.* = fraction * cur.height;
+            port.doc.top = cur.seg.start;
+            port.dy.* = fraction * cur.height;
         }
-        s.clamp();
+        port.clamp();
     }
 };
 
 fn testLayouts() Layouts {
-    var l: Layouts = .{};
-    l.configure("monospace", 13, null, 1);
-    return l;
+    var layouts: Layouts = .{};
+    layouts.configure("monospace", 13, null, 1);
+    return layouts;
 }
 
-fn bigText(a_: std.mem.Allocator, lines_n: usize) !std.ArrayList(u8) {
+fn bigText(allocator: std.mem.Allocator, lines_n: usize) !std.ArrayList(u8) {
     var text: std.ArrayList(u8) = .empty;
-    errdefer text.deinit(a_);
-    for (0..lines_n) |i| try text.print(a_, "line {d}: the quick brown fox jumps over the lazy dog\n", .{i});
+    errdefer text.deinit(allocator);
+    for (0..lines_n) |i| try text.print(allocator, "line {d}: the quick brown fox jumps over the lazy dog\n", .{i});
     return text;
 }
 

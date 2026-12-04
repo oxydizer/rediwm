@@ -83,12 +83,12 @@ pub fn proximityChanged(self: *App, old_x: f64, old_y: f64, new_x: f64, new_y: f
 /// The tabs as both strips list them: the titlebar's and the window's own.
 pub fn stripTabs(self: *const App, storage: *[ui_tab_strip.max_tabs]ClientTab) []const ClientTab {
     const count = @min(self.tabs.items.len, ui_tab_strip.max_tabs);
-    for (self.tabs.items[0..count], 0..) |t, i| {
-        const name = t.name();
+    for (self.tabs.items[0..count], 0..) |tab, i| {
+        const name = tab.name();
         storage[i] = .{
-            .id = @truncate(t.id),
+            .id = @truncate(tab.id),
             .title = if (std.unicode.utf8ValidateSlice(name)) name else tr("Text file"),
-            .modified = t.doc.modified(),
+            .modified = tab.doc.modified(),
         };
     }
     return storage[0..count];
@@ -108,7 +108,7 @@ pub fn stripAction(self: *App, action: ui_tab_strip.Action) void {
             self.closeSelected();
         },
         .new_tab => self.act(.new),
-        .leading => |r| self.openMenuAt(r.x),
+        .leading => |area| self.openMenuAt(area.x),
     }
 }
 

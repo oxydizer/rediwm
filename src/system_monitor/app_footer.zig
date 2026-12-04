@@ -72,7 +72,7 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
 
 fn paintMetric(self: *App, cr: *c.cairo_t, index: usize, cell: Rect) void {
     const snap = self.model.snapshot;
-    const system: proc.System = if (snap) |s| s.system else .{};
+    const system: proc.System = if (snap) |current| current.system else .{};
     const labels = [_][]const u8{ tr("CPU"), tr("RAM"), tr("SWAP"), tr("NET"), tr("UPTIME"), tr("TEMP") };
     const colors = [_][4]f32{
         theme.global.danger,                                      theme.global.danger,    theme.global.app_git_added,
@@ -97,23 +97,23 @@ fn paintMetric(self: *App, cr: *c.cairo_t, index: usize, cell: Rect) void {
     switch (index) {
         0 => {
             var count_buf: [48]u8 = undefined;
-            const cpus = if (system.logical_cpus) |n| i18n.fmt(&count_buf, i18n.trn("{n} CPU", "{n} CPUs", n), .{ .n = n }) catch "—" else "—";
+            const cpus = if (system.logical_cpus) |logical_cpus| i18n.fmt(&count_buf, i18n.trn("{n} CPU", "{n} CPUs", logical_cpus), .{ .n = logical_cpus }) catch "—" else "—";
             const value = if (system.frequency_ghz) |ghz| std.fmt.bufPrint(&buf, "{s}  {d:.1} GHz", .{ cpus, ghz }) catch "—" else cpus;
             app.textBox(cr, value, content, cairo.textSize(), false, theme.global.window_fg);
         },
         1, 2 => {
-            const mem = if (snap) |s| s.memory else null;
-            const total: ?u64 = if (mem) |m| if (index == 1) m.total else m.swap_total else null;
-            const used: ?u64 = if (mem) |m| if (index == 1) m.used() else if (m.swap_total != null and m.swap_free != null) m.swap_total.? -| m.swap_free.? else null else null;
+            const mem = if (snap) |current| current.memory else null;
+            const total: ?u64 = if (mem) |usage| if (index == 1) usage.total else usage.swap_total else null;
+            const used: ?u64 = if (mem) |usage| if (index == 1) usage.used() else if (usage.swap_total != null and usage.swap_free != null) usage.swap_total.? -| usage.swap_free.? else null else null;
             memory(cr, content, used, total, colors[index]);
         },
         3 => {
-            const rate = if (snap) |s| s.network_rate else null;
+            const rate = if (snap) |current| current.network_rate else null;
             content.y -= 4;
             content.h = 18;
-            app.textBox(cr, rateLabel(&buf, "↑", if (rate) |r| r.sent else null), content, cairo.statusSize(), false, colors[index]);
+            app.textBox(cr, rateLabel(&buf, "↑", if (rate) |value| value.sent else null), content, cairo.statusSize(), false, colors[index]);
             content.y += 17;
-            app.textBox(cr, rateLabel(&buf, "↓", if (rate) |r| r.received else null), content, cairo.statusSize(), false, theme.global.window_fg);
+            app.textBox(cr, rateLabel(&buf, "↓", if (rate) |value| value.received else null), content, cairo.statusSize(), false, theme.global.window_fg);
         },
         4 => {
             const value = if (system.uptime_seconds) |seconds| i18n.fmt(&buf, tr("{hours}h {minutes}m"), .{ .hours = seconds / 3600, .minutes = seconds / 60 % 60 }) catch "—" else "—";

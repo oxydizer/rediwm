@@ -33,9 +33,9 @@ pub fn statusSize() f32 {
 /// Device pixels per user unit (the matrix's x scale; no rotation or skew).
 pub fn scaleOf(cr_any: *anyopaque) f32 {
     const cr: *c.cairo_t = @ptrCast(cr_any);
-    var m: c.cairo_matrix_t = undefined;
-    c.cairo_get_matrix(cr, &m);
-    return @floatCast(@max(@abs(m.xx), 0.01));
+    var matrix: c.cairo_matrix_t = undefined;
+    c.cairo_get_matrix(cr, &matrix);
+    return @floatCast(@max(@abs(matrix.xx), 0.01));
 }
 
 fn fontOf(bold: bool) text.Font {
@@ -51,9 +51,9 @@ pub fn measureText(cr: *anyopaque, str: []const u8, size: f64, bold: bool) f64 {
 pub const FontMetrics = struct { ascent: f64, descent: f64 };
 
 pub fn fontMetrics(cr: *anyopaque, size: f64) FontMetrics {
-    const m = text.verticalMetrics(.manrope, @floatCast(size), scaleOf(cr)) catch
+    const metrics = text.verticalMetrics(.manrope, @floatCast(size), scaleOf(cr)) catch
         return .{ .ascent = size * 0.8, .descent = size * 0.2 };
-    return .{ .ascent = m.ascent, .descent = m.descent };
+    return .{ .ascent = metrics.ascent, .descent = metrics.descent };
 }
 
 /// Sets a straight-alpha theme colour as the context's source.
@@ -103,11 +103,11 @@ pub fn drawProximityGlowWithPalette(
     clip: ?Rect,
     palette: theme.Theme,
 ) void {
-    const p = pointer orelse return;
-    const t = &palette;
+    const at = pointer orelse return;
+    const tokens = &palette;
     // Callers paint this for every card or row on every repaint, so every
     // reason it would paint nothing is settled before a layer is allocated.
-    if (!button.proximityGlowVisible(t.*)) return;
+    if (!button.proximityGlowVisible(tokens.*)) return;
     const cr: *c.cairo_t = @ptrCast(cr_any);
     const clipping = clip orelse box;
     var visible = button.intersectRect(box, clipping);
@@ -127,12 +127,12 @@ pub fn drawProximityGlowWithPalette(
 
     const sample = button.sampleProximity(
         box,
-        @floatCast(p.x),
-        @floatCast(p.y),
+        @floatCast(at.x),
+        @floatCast(at.y),
         clipping,
     );
     if (sample.distance >= std.math.inf(f32)) return;
-    if (!button.proximityGlowLit(box.w, box.h, radius, sample.x, sample.y, t.border_glow_reach)) return;
+    if (!button.proximityGlowLit(box.w, box.h, radius, sample.x, sample.y, tokens.border_glow_reach)) return;
 
     // Keep the original box as the layer's coordinate system for both
     // complete and partial repaints. Cropping and rebasing the layer changes
@@ -253,12 +253,12 @@ pub fn drawScrollbarAt(cr_any: *anyopaque, look: scrollbar.Look, pointer: ?Point
     const bottom = if (needs_track_layer) @max(track.y + track.h, thumb.y + thumb.h) else thumb.y + thumb.h;
     if (right <= left or bottom <= top) return;
 
-    const s = scaleOf(cr);
+    const density = scaleOf(cr);
     var dx: f64 = left;
     var dy: f64 = top;
     c.cairo_user_to_device(cr, &dx, &dy);
-    const inset_x: f32 = @floatCast((dx - @floor(dx)) / s);
-    const inset_y: f32 = @floatCast((dy - @floor(dy)) / s);
+    const inset_x: f32 = @floatCast((dx - @floor(dx)) / density);
+    const inset_y: f32 = @floatCast((dy - @floor(dy)) / density);
 
     var layer = Layer.begin(cr, .{
         .x = left - inset_x,
@@ -275,7 +275,7 @@ pub fn drawScrollbarAt(cr_any: *anyopaque, look: scrollbar.Look, pointer: ?Point
 
     scrollbar.paintTrack(&layer.renderer, local);
 
-    if (pointer) |p| {
+    if (pointer) |at| {
         if (local.track_relief != .flat) {
             const groove: button.Rect = .{
                 .x = local.track.x,
@@ -285,8 +285,8 @@ pub fn drawScrollbarAt(cr_any: *anyopaque, look: scrollbar.Look, pointer: ?Point
             };
             const sample = button.sampleProximity(
                 groove,
-                @floatCast(p.x - left + inset_x),
-                @floatCast(p.y - top + inset_y),
+                @floatCast(at.x - left + inset_x),
+                @floatCast(at.y - top + inset_y),
                 groove,
             );
             button.paintProximityGlowAt(
@@ -332,18 +332,18 @@ fn drawStyledTextRaster(
     // Spaces have no ink: skip the raster and the composite (blank terminal rows).
     if (std.mem.indexOfNone(u8, str, " ") == null) return;
     const cr: *c.cairo_t = @ptrCast(cr_any);
-    const s = scaleOf(cr);
+    const density = scaleOf(cr);
     const size_f: f32 = @floatCast(size);
-    const m = text.verticalMetrics(font, size_f, s) catch return;
-    const advance = text.measureWidthF(str, font, size_f, s) catch return;
+    const metrics = text.verticalMetrics(font, size_f, density) catch return;
+    const advance = text.measureWidthF(str, font, size_f, density) catch return;
     // Room for glyphs that overhang their pen box on either side.
     const pad: i32 = @max(2, @as(i32, @intFromFloat(@ceil(size_f / 4))));
     const w_logical: i32 = @as(i32, @intFromFloat(@ceil(advance))) + 2 * pad;
-    const h_logical: i32 = @as(i32, @intFromFloat(@ceil(m.ascent + m.descent))) + 2 * pad;
-    const w_dev: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(w_logical)) * s));
-    const h_dev: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(h_logical)) * s));
+    const h_logical: i32 = @as(i32, @intFromFloat(@ceil(metrics.ascent + metrics.descent))) + 2 * pad;
+    const w_dev: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(w_logical)) * density));
+    const h_dev: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(h_logical)) * density));
     if (w_dev <= 0 or h_dev <= 0 or w_dev > 16384 or h_dev > 4096) return;
-    const baseline: i32 = @intFromFloat(@round((@as(f32, @floatFromInt(pad)) + m.ascent) * s));
+    const baseline: i32 = @intFromFloat(@round((@as(f32, @floatFromInt(pad)) + metrics.ascent) * density));
 
     var red: f64 = 1;
     var green: f64 = 1;
@@ -357,7 +357,7 @@ fn drawStyledTextRaster(
     var dx = x;
     var dy = y;
     c.cairo_user_to_device(cr, &dx, &dy);
-    const pad_px: f64 = @round(@as(f32, @floatFromInt(pad)) * s);
+    const pad_px: f64 = @round(@as(f32, @floatFromInt(pad)) * density);
     const surface_x = @round(dx) - pad_px;
     const options: text.DrawOptions = .{
         .rect = .{ .x = pad, .y = 0, .w = w_logical - pad, .h = h_logical },
@@ -367,7 +367,7 @@ fn drawStyledTextRaster(
         .device_pen_x = @floatCast(dx - surface_x),
         .italic = italic,
     };
-    text.drawOpts(pixels, w_dev, h_dev, str, .{ .r = @floatCast(red), .g = @floatCast(green), .b = @floatCast(blue), .a = @floatCast(alpha) }, s, font, size_f, options) catch return;
+    text.drawOpts(pixels, w_dev, h_dev, str, .{ .r = @floatCast(red), .g = @floatCast(green), .b = @floatCast(blue), .a = @floatCast(alpha) }, density, font, size_f, options) catch return;
 
     // The glyph mask carries the fractional X. Composite its surface 1:1.
     composite(cr, pixels, w_dev, h_dev, surface_x, @round(dy) - @as(f64, @floatFromInt(baseline)));
@@ -416,8 +416,8 @@ pub const ClipRects = struct {
         // An empty clip has no rectangle array at all.
         const count: usize = @intCast(@max(0, list.*.num_rectangles));
         if (count == 0) return false;
-        for (list.*.rectangles[0..count]) |r| {
-            if (x < r.x + r.width and x + w > r.x and y < r.y + r.height and y + h > r.y) return true;
+        for (list.*.rectangles[0..count]) |rect| {
+            if (x < rect.x + rect.width and x + w > rect.x and y < rect.y + rect.height and y + h > rect.y) return true;
         }
         return false;
     }
@@ -458,16 +458,16 @@ pub const Layer = struct {
 
     pub fn begin(cr_any: *anyopaque, box: Rect) ?Layer {
         const cr: *c.cairo_t = @ptrCast(cr_any);
-        const s = scaleOf(cr);
+        const density = scaleOf(cr);
         var dx: f64 = box.x;
         var dy: f64 = box.y;
         c.cairo_user_to_device(cr, &dx, &dy);
-        const w: i32 = @intFromFloat(@ceil(box.w * s));
-        const h: i32 = @intFromFloat(@ceil(box.h * s));
+        const w: i32 = @intFromFloat(@ceil(box.w * density));
+        const h: i32 = @intFromFloat(@ceil(box.h * density));
         if (w <= 0 or h <= 0 or w > 16384 or h > 16384) return null;
         const pixels = allocator.alloc(u32, @intCast(w * h)) catch return null;
         @memset(pixels, 0);
-        var renderer = paint.Renderer.init(pixels, w, h, s);
+        var renderer = paint.Renderer.init(pixels, w, h, density);
         renderer.palette = theme.shellPalette();
         return .{ .cr = cr, .pixels = pixels, .width = w, .height = h, .device_x = @round(dx), .device_y = @round(dy), .box = box, .renderer = renderer };
     }

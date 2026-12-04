@@ -5,12 +5,12 @@ const document = @import("document.zig");
 const Document = document.Document;
 const a = std.heap.c_allocator;
 
-pub fn replaceAll(d: *Document, query: []const u8, replacement: []const u8) !usize {
-    if (d.locked) return error.Busy;
+pub fn replaceAll(doc: *Document, query: []const u8, replacement: []const u8) !usize {
+    if (doc.locked) return error.Busy;
     if (query.len == 0) return 0;
     try Document.validate(query);
     try Document.validate(replacement);
-    const text = d.text.items;
+    const text = doc.text.items;
     const first = std.mem.indexOf(u8, text, query) orelse return 0;
     var end = first;
     var count: usize = 0;
@@ -33,15 +33,15 @@ pub fn replaceAll(d: *Document, query: []const u8, replacement: []const u8) !usi
         to += replacement.len;
         from = at + query.len;
     }
-    const cursor = d.cursor;
-    const anchor = d.anchor;
-    d.anchor = first;
-    d.cursor = end;
+    const cursor = doc.cursor;
+    const anchor = doc.anchor;
+    doc.anchor = first;
+    doc.cursor = end;
     errdefer {
-        d.cursor = cursor;
-        d.anchor = anchor;
+        doc.cursor = cursor;
+        doc.anchor = anchor;
     }
-    try d.insert(result);
+    try doc.insert(result);
     return count;
 }
 

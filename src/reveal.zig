@@ -111,8 +111,8 @@ pub fn cover(self: *Reveal, server: *Server, done: *const fn (*Server) void) voi
     self.server = server;
     if (self.phase == .covering or self.phase == .covered) return;
     var any = false;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (veils(output.wlr_output) and output.wlr_output.enabled) any = true;
     }
     const now = anim.nowMs();
@@ -149,12 +149,12 @@ pub fn tick(self: *Reveal, output: *Output, now_ms: i64) bool {
         self.phase = .off;
         startup.markRevealed();
         // Every output, so one that is between frames is not left dark.
-        var it = output.server.outputs.iterator(.forward);
-        while (it.next()) |each| self.setVeil(each, 0);
+        var iterator = output.server.outputs.iterator(.forward);
+        while (iterator.next()) |each| self.setVeil(each, 0);
     } else {
         self.phase = .covered;
-        var it = output.server.outputs.iterator(.forward);
-        while (it.next()) |each| if (veils(each.wlr_output)) self.setVeil(each, 1);
+        var iterator = output.server.outputs.iterator(.forward);
+        while (iterator.next()) |each| if (veils(each.wlr_output)) self.setVeil(each, 1);
         self.armTimer(covered_settle_ms);
     }
     return false;
@@ -178,8 +178,8 @@ fn setVeil(self: *Reveal, output: *Output, alpha: f32) void {
 
 fn scheduleFrames(self: *Reveal) void {
     const server = self.server orelse return;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| output.wlr_output.scheduleFrame();
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| output.wlr_output.scheduleFrame();
 }
 
 fn armTimer(self: *Reveal, ms: c_int) void {

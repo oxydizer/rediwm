@@ -70,11 +70,11 @@ pub const Git = struct {
 
     fn place(self: Git) []const u8 {
         return switch (self.op) {
-            .init => |o| o.dir,
-            .create_branch => |o| o.root,
-            .switch_branch => |o| o.root,
-            .commit => |o| o.root,
-            .old_version => |o| o.root,
+            .init => |args| args.dir,
+            .create_branch => |args| args.root,
+            .switch_branch => |args| args.root,
+            .commit => |args| args.root,
+            .old_version => |old_version| old_version.root,
         };
     }
 };
@@ -82,29 +82,29 @@ pub const Git = struct {
 /// Whether any path used for stall protection matches (worker-pools §4.2).
 pub fn anyPathMatches(request: *const Request, context: anytype, comptime matches: fn (@TypeOf(context), []const u8) bool) bool {
     const path: ?[]const u8 = switch (request.*) {
-        .restore => |r| r.trash_dir,
-        .create_folder => |r| r.dir,
-        .create_file => |r| r.dir,
-        .rename => |r| r.target,
-        .properties => |r| {
-            for (r.paths) |item_path| if (matches(context, item_path)) return true;
+        .restore => |payload| payload.trash_dir,
+        .create_folder => |payload| payload.dir,
+        .create_file => |payload| payload.dir,
+        .rename => |payload| payload.target,
+        .properties => |payload| {
+            for (payload.paths) |item_path| if (matches(context, item_path)) return true;
             return false;
         },
-        .change_permissions => |r| {
-            for (r.targets) |target| if (matches(context, target.path)) return true;
+        .change_permissions => |payload| {
+            for (payload.targets) |target| if (matches(context, target.path)) return true;
             return false;
         },
-        .toggle_permission => |r| r.path,
-        .make_directory => |r| r.path,
-        .path_kinds => |r| if (r.paths.len > 0) r.paths[0] else null,
-        .bookmarks => |r| r.file,
-        .canonical => |r| if (r.paths.len > 0) r.paths[0] else null,
-        .chooser => |r| r.named orelse r.parent,
-        .unique_name => |r| r.dir,
+        .toggle_permission => |payload| payload.path,
+        .make_directory => |payload| payload.path,
+        .path_kinds => |payload| if (payload.paths.len > 0) payload.paths[0] else null,
+        .bookmarks => |payload| payload.file,
+        .canonical => |payload| if (payload.paths.len > 0) payload.paths[0] else null,
+        .chooser => |payload| payload.named orelse payload.parent,
+        .unique_name => |payload| payload.dir,
         .conflict_details, .archive_handoff => null,
-        .git => |r| r.place(),
+        .git => |payload| payload.place(),
     };
-    return if (path) |p| matches(context, p) else false;
+    return if (path) |value| matches(context, value) else false;
 }
 
 /// Requests about Manager state: the coordinator answers them itself.
@@ -209,7 +209,7 @@ pub const Reply = struct {
 
     pub fn destroy(self: *Reply) void {
         switch (self.data) {
-            .properties => |*state| if (state.*) |*s| s.deinit() else |_| {},
+            .properties => |*state| if (state.*) |*state_value| state_value.deinit() else |_| {},
             .permissions => |result| if (result) |results| self.allocator.free(results) else |_| {},
             .kinds => |kinds| self.allocator.free(kinds),
             .bookmarks => |*result| if (result.*) |*value| value.list.deinit(self.allocator) else |_| {},
@@ -217,8 +217,8 @@ pub const Reply = struct {
                 for (entries) |entry| if (entry.path) |path| self.allocator.free(path);
                 self.allocator.free(entries);
             },
-            .unique_name => |name| if (name) |n| self.allocator.free(n) else |_| {},
-            .conflict => |details| if (details) |d| self.allocator.free(d.destination_path),
+            .unique_name => |name| if (name) |unique| self.allocator.free(unique) else |_| {},
+            .conflict => |details| if (details) |found| self.allocator.free(found.destination_path),
             .handoff => |handoff| if (handoff) |h| self.allocator.free(h.staging),
             .chooser => |result| {
                 for (result.paths) |path| self.allocator.free(path);
@@ -236,41 +236,41 @@ pub fn create(allocator: Allocator, request: Request) !Owned {
     errdefer owned.arena.deinit();
     const a = owned.arena.allocator();
     owned.request = switch (request) {
-        .restore => |r| .{ .restore = .{ .trash_dir = try a.dupe(u8, r.trash_dir), .names = try dupeAll(a, r.names), .all = r.all } },
-        .create_folder => |r| .{ .create_folder = .{ .dir = try a.dupe(u8, r.dir), .name = try a.dupe(u8, r.name) } },
-        .create_file => |r| .{ .create_file = .{ .dir = try a.dupe(u8, r.dir), .name = try a.dupe(u8, r.name) } },
-        .rename => |r| .{ .rename = .{ .target = try a.dupe(u8, r.target), .name = try a.dupe(u8, r.name) } },
-        .properties => |r| .{ .properties = .{ .paths = try dupeAll(a, r.paths) } },
-        .change_permissions => |r| change: {
-            const targets = try a.dupe(properties.PermissionTarget, r.targets);
+        .restore => |payload| .{ .restore = .{ .trash_dir = try a.dupe(u8, payload.trash_dir), .names = try dupeAll(a, payload.names), .all = payload.all } },
+        .create_folder => |payload| .{ .create_folder = .{ .dir = try a.dupe(u8, payload.dir), .name = try a.dupe(u8, payload.name) } },
+        .create_file => |payload| .{ .create_file = .{ .dir = try a.dupe(u8, payload.dir), .name = try a.dupe(u8, payload.name) } },
+        .rename => |payload| .{ .rename = .{ .target = try a.dupe(u8, payload.target), .name = try a.dupe(u8, payload.name) } },
+        .properties => |payload| .{ .properties = .{ .paths = try dupeAll(a, payload.paths) } },
+        .change_permissions => |payload| change: {
+            const targets = try a.dupe(properties.PermissionTarget, payload.targets);
             for (targets) |*target| target.path = try a.dupeSentinel(u8, target.path, 0);
-            const fd = if (r.fd) |file| c.fcntl(file, c.F_DUPFD_CLOEXEC, @as(c_int, 0)) else null;
+            const fd = if (payload.fd) |file| c.fcntl(file, c.F_DUPFD_CLOEXEC, @as(c_int, 0)) else null;
             if (fd) |file| if (file < 0) return error.DuplicateFdFailed;
-            break :change .{ .change_permissions = .{ .targets = targets, .bit = r.bit, .enabled = r.enabled, .fd = fd } };
+            break :change .{ .change_permissions = .{ .targets = targets, .bit = payload.bit, .enabled = payload.enabled, .fd = fd } };
         },
-        .toggle_permission => |r| .{ .toggle_permission = .{ .path = try a.dupe(u8, r.path), .bit = r.bit } },
-        .make_directory => |r| .{ .make_directory = .{ .path = try a.dupe(u8, r.path) } },
-        .path_kinds => |r| .{ .path_kinds = .{ .paths = try dupeAll(a, r.paths) } },
-        .bookmarks => |r| .{ .bookmarks = try pins_store.cloneParams(a, r) },
-        .canonical => |r| .{ .canonical = .{ .paths = try dupeAll(a, r.paths) } },
-        .chooser => |r| .{ .chooser = .{
-            .mode = r.mode,
-            .named = if (r.named) |p| try a.dupe(u8, p) else null,
-            .parent = try a.dupe(u8, r.parent),
-            .overwrite_confirmed = r.overwrite_confirmed,
-            .selected = try dupeAll(a, r.selected),
-            .fallback = if (r.fallback) |p| try a.dupe(u8, p) else null,
-            .files = try dupeAll(a, r.files),
+        .toggle_permission => |payload| .{ .toggle_permission = .{ .path = try a.dupe(u8, payload.path), .bit = payload.bit } },
+        .make_directory => |payload| .{ .make_directory = .{ .path = try a.dupe(u8, payload.path) } },
+        .path_kinds => |payload| .{ .path_kinds = .{ .paths = try dupeAll(a, payload.paths) } },
+        .bookmarks => |payload| .{ .bookmarks = try pins_store.cloneParams(a, payload) },
+        .canonical => |payload| .{ .canonical = .{ .paths = try dupeAll(a, payload.paths) } },
+        .chooser => |payload| .{ .chooser = .{
+            .mode = payload.mode,
+            .named = if (payload.named) |named_path| try a.dupe(u8, named_path) else null,
+            .parent = try a.dupe(u8, payload.parent),
+            .overwrite_confirmed = payload.overwrite_confirmed,
+            .selected = try dupeAll(a, payload.selected),
+            .fallback = if (payload.fallback) |fallback_path| try a.dupe(u8, fallback_path) else null,
+            .files = try dupeAll(a, payload.files),
         } },
-        .unique_name => |r| .{ .unique_name = .{ .dir = try a.dupe(u8, r.dir), .name = try a.dupe(u8, r.name) } },
-        .conflict_details => |r| .{ .conflict_details = r },
-        .archive_handoff => |r| .{ .archive_handoff = r },
-        .git => |r| .{ .git = .{ .environ = r.environ, .op = switch (r.op) {
-            .init => |o| .{ .init = .{ .dir = try a.dupe(u8, o.dir) } },
-            .create_branch => |o| .{ .create_branch = .{ .root = try a.dupe(u8, o.root), .name = try a.dupe(u8, o.name) } },
-            .switch_branch => |o| .{ .switch_branch = .{ .root = try a.dupe(u8, o.root), .name = try a.dupe(u8, o.name), .confirmed = o.confirmed } },
-            .commit => |o| .{ .commit = .{ .root = try a.dupe(u8, o.root), .branch = try a.dupe(u8, o.branch), .paths = try dupeAll(a, o.paths), .message = try a.dupe(u8, o.message) } },
-            .old_version => |o| .{ .old_version = .{ .root = try a.dupe(u8, o.root), .path = try a.dupe(u8, o.path), .orig = if (o.orig) |p| try a.dupe(u8, p) else null } },
+        .unique_name => |payload| .{ .unique_name = .{ .dir = try a.dupe(u8, payload.dir), .name = try a.dupe(u8, payload.name) } },
+        .conflict_details => |payload| .{ .conflict_details = payload },
+        .archive_handoff => |payload| .{ .archive_handoff = payload },
+        .git => |payload| .{ .git = .{ .environ = payload.environ, .op = switch (payload.op) {
+            .init => |args| .{ .init = .{ .dir = try a.dupe(u8, args.dir) } },
+            .create_branch => |args| .{ .create_branch = .{ .root = try a.dupe(u8, args.root), .name = try a.dupe(u8, args.name) } },
+            .switch_branch => |args| .{ .switch_branch = .{ .root = try a.dupe(u8, args.root), .name = try a.dupe(u8, args.name), .confirmed = args.confirmed } },
+            .commit => |args| .{ .commit = .{ .root = try a.dupe(u8, args.root), .branch = try a.dupe(u8, args.branch), .paths = try dupeAll(a, args.paths), .message = try a.dupe(u8, args.message) } },
+            .old_version => |old_version| .{ .old_version = .{ .root = try a.dupe(u8, old_version.root), .path = try a.dupe(u8, old_version.path), .orig = if (old_version.orig) |orig_path| try a.dupe(u8, orig_path) else null } },
         } } },
     };
     return owned;
@@ -292,36 +292,36 @@ pub fn execute(allocator: Allocator, io: std.Io, tag: u64, request: *const Reque
 
 fn run(allocator: Allocator, io: std.Io, request: *const Request) ReplyData {
     return switch (request.*) {
-        .restore => |r| .{ .restore = restore(allocator, r.trash_dir, r.names, r.all) },
-        .create_folder => |r| .{ .done = if (ops.createFolder(allocator, r.dir, r.name)) |_| null else |err| err },
-        .create_file => |r| .{ .done = if (ops.createFile(allocator, r.dir, r.name)) |_| null else |err| err },
-        .rename => |r| .{ .done = if (ops.renameItem(allocator, r.target, r.name)) |_| null else |err| err },
-        .properties => |r| .{ .properties = properties.State.initSelection(allocator, r.paths) },
-        .change_permissions => |r| .{ .permissions = changes: {
-            const results = allocator.alloc(properties.PermissionResult, r.targets.len) catch |err| break :changes err;
-            for (r.targets, results) |target, *result| result.* = properties.changePermission(target, r.fd, r.bit, r.enabled);
+        .restore => |payload| .{ .restore = restore(allocator, payload.trash_dir, payload.names, payload.all) },
+        .create_folder => |payload| .{ .done = if (ops.createFolder(allocator, payload.dir, payload.name)) |_| null else |err| err },
+        .create_file => |payload| .{ .done = if (ops.createFile(allocator, payload.dir, payload.name)) |_| null else |err| err },
+        .rename => |payload| .{ .done = if (ops.renameItem(allocator, payload.target, payload.name)) |_| null else |err| err },
+        .properties => |payload| .{ .properties = properties.State.initSelection(allocator, payload.paths) },
+        .change_permissions => |payload| .{ .permissions = changes: {
+            const results = allocator.alloc(properties.PermissionResult, payload.targets.len) catch |err| break :changes err;
+            for (payload.targets, results) |target, *result| result.* = properties.changePermission(target, payload.fd, payload.bit, payload.enabled);
             break :changes results;
         } },
-        .toggle_permission => |r| .{ .mode = properties.togglePathPermission(r.path, r.bit) },
-        .make_directory => |r| .{ .done = makeDirectory(io, r.path) },
-        .path_kinds => |r| .{ .kinds = kinds: {
-            const kinds = allocator.alloc(pins.Kind, r.paths.len) catch break :kinds &.{};
-            for (r.paths, kinds) |path, *kind| kind.* = pins.kindOf(path);
+        .toggle_permission => |payload| .{ .mode = properties.togglePathPermission(payload.path, payload.bit) },
+        .make_directory => |payload| .{ .done = makeDirectory(io, payload.path) },
+        .path_kinds => |payload| .{ .kinds = kinds: {
+            const kinds = allocator.alloc(pins.Kind, payload.paths.len) catch break :kinds &.{};
+            for (payload.paths, kinds) |path, *kind| kind.* = pins.kindOf(path);
             break :kinds kinds;
         } },
-        .canonical => |r| .{ .canonical = canonicalAll(allocator, r.paths) },
-        .bookmarks => |r| .{ .bookmarks = pins_store.run(allocator, io, r) },
-        .chooser => |r| .{ .chooser = checkChooser(allocator, r) catch .{ .verdict = .inaccessible } },
-        .unique_name => |r| .{ .unique_name = ops.generateUniqueName(allocator, r.dir, r.name) },
+        .canonical => |payload| .{ .canonical = canonicalAll(allocator, payload.paths) },
+        .bookmarks => |payload| .{ .bookmarks = pins_store.run(allocator, io, payload) },
+        .chooser => |payload| .{ .chooser = checkChooser(allocator, payload) catch .{ .verdict = .inaccessible } },
+        .unique_name => |payload| .{ .unique_name = ops.generateUniqueName(allocator, payload.dir, payload.name) },
         // Never reaches a worker (`answeredByCoordinator`).
         .conflict_details => .{ .conflict = null },
         .archive_handoff => .{ .handoff = null },
-        .git => |r| .{ .git = switch (r.op) {
-            .init => |o| git_ops.init(allocator, io, r.environ, o.dir),
-            .create_branch => |o| git_ops.createBranch(allocator, io, r.environ, o.root, o.name),
-            .switch_branch => |o| git_ops.switchBranch(allocator, io, r.environ, o.root, o.name, o.confirmed),
-            .commit => |o| git_ops.commitSelected(allocator, io, r.environ, o.root, o.branch, o.paths, o.message),
-            .old_version => |o| git_ops.oldVersion(allocator, io, r.environ, o.root, o.path, o.orig),
+        .git => |payload| .{ .git = switch (payload.op) {
+            .init => |args| git_ops.init(allocator, io, payload.environ, args.dir),
+            .create_branch => |args| git_ops.createBranch(allocator, io, payload.environ, args.root, args.name),
+            .switch_branch => |args| git_ops.switchBranch(allocator, io, payload.environ, args.root, args.name, args.confirmed),
+            .commit => |args| git_ops.commitSelected(allocator, io, payload.environ, args.root, args.branch, args.paths, args.message),
+            .old_version => |old_version| git_ops.oldVersion(allocator, io, payload.environ, old_version.root, old_version.path, old_version.orig),
         } },
     };
 }
@@ -372,21 +372,21 @@ fn checkChooser(allocator: Allocator, check: ChooserCheck) !ChooserResult {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     var stat: c.struct_stat = undefined;
     if (check.named) |path| {
-        const z = try zPath(&buf, path);
-        const exists = c.stat(z, &stat) == 0;
+        const path_z = try zPath(&buf, path);
+        const exists = c.stat(path_z, &stat) == 0;
         if (exists and stat.st_mode & c.S_IFMT == c.S_IFDIR) return .{ .verdict = .navigate };
-        if (check.mode == .open and (!exists or c.access(z, c.R_OK) != 0)) return .{ .verdict = .inaccessible };
+        if (check.mode == .open and (!exists or c.access(path_z, c.R_OK) != 0)) return .{ .verdict = .inaccessible };
         if (check.mode == .save) {
             var parent_buf: [std.fs.max_path_bytes]u8 = undefined;
             if (c.access(try zPath(&parent_buf, check.parent), c.W_OK | c.X_OK) != 0) return .{ .verdict = .inaccessible };
             // lstat also detects a dangling symlink, which saving would replace.
-            if (!check.overwrite_confirmed and c.lstat(z, &stat) == 0) return .{ .verdict = .confirm_overwrite };
+            if (!check.overwrite_confirmed and c.lstat(path_z, &stat) == 0) return .{ .verdict = .confirm_overwrite };
         }
         try paths.append(allocator, try allocator.dupe(u8, path));
     } else {
         for (check.selected) |path| {
-            const z = try zPath(&buf, path);
-            if (c.stat(z, &stat) != 0 or c.access(z, c.R_OK) != 0 or
+            const path_z = try zPath(&buf, path);
+            if (c.stat(path_z, &stat) != 0 or c.access(path_z, c.R_OK) != 0 or
                 (stat.st_mode & c.S_IFMT == c.S_IFDIR) != (check.mode == .folder)) return .{ .verdict = .inaccessible };
             try paths.append(allocator, try allocator.dupe(u8, path));
         }

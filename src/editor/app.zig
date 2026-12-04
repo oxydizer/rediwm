@@ -60,14 +60,14 @@ pub const Tab = struct {
     draft_rev: ?usize = null,
     /// Shown side by side with another version of its text (`compare.zig`).
     compare: ?*@import("compare.zig").Compare = null,
-    pub fn deinit(t: *Tab) void {
-        if (t.compare) |cmp| cmp.deinit();
-        t.doc.deinit();
-        if (t.path) |path| a.free(path);
-        a.destroy(t);
+    pub fn deinit(tab: *Tab) void {
+        if (tab.compare) |cmp| cmp.deinit();
+        tab.doc.deinit();
+        if (tab.path) |path| a.free(path);
+        a.destroy(tab);
     }
-    pub fn name(t: *Tab) []const u8 {
-        return if (t.path) |path| std.fs.path.basename(path) else tr("Untitled");
+    pub fn name(tab: *Tab) []const u8 {
+        return if (tab.path) |path| std.fs.path.basename(path) else tr("Untitled");
     }
 };
 pub const App = struct {
@@ -187,7 +187,7 @@ pub const App = struct {
         self.deinitDrafts();
         self.deinitRecent();
         if (self.operation) |job| job.deinit();
-        for (self.tabs.items) |t| t.deinit();
+        for (self.tabs.items) |tab| tab.deinit();
         self.tabs.deinit(a);
         for (self.queue.items) |path| a.free(path);
         self.queue.deinit(a);
@@ -215,26 +215,26 @@ pub const App = struct {
         return &self.current().doc;
     }
     pub fn findTab(self: *App, id: usize) ?usize {
-        for (self.tabs.items, 0..) |t, i| if (t.id == id) return i;
+        for (self.tabs.items, 0..) |tab, i| if (tab.id == id) return i;
         return null;
     }
     pub fn newTab(self: *App) !void {
         if (self.close_tab != null) return;
-        const t = try a.create(Tab);
-        errdefer a.destroy(t);
-        t.* = .{ .id = self.next_id };
+        const tab = try a.create(Tab);
+        errdefer a.destroy(tab);
+        tab.* = .{ .id = self.next_id };
         self.next_id += 1;
-        try self.tabs.append(a, t);
+        try self.tabs.append(a, tab);
         self.selected = self.tabs.items.len - 1;
         self.changed();
     }
     pub fn changed(self: *App) void {
         self.dirty = true;
         if (self.tabs.items.len == 0) return;
-        const t = self.current();
-        const name = if (std.unicode.utf8ValidateSlice(t.name())) t.name() else tr("Text file");
+        const tab = self.current();
+        const name = if (std.unicode.utf8ValidateSlice(tab.name())) tab.name() else tr("Text file");
         var title: [1024:0]u8 = undefined;
-        const value = i18n.fmtZ(&title, tr("{modified}{name} — Text Editor ({tab}/{tabs})"), .{ .modified = if (t.doc.modified()) "* " else "", .name = name, .tab = self.selected + 1, .tabs = self.tabs.items.len }) catch "";
+        const value = i18n.fmtZ(&title, tr("{modified}{name} — Text Editor ({tab}/{tabs})"), .{ .modified = if (tab.doc.modified()) "* " else "", .name = name, .tab = self.selected + 1, .tabs = self.tabs.items.len }) catch "";
         // Resizing and moving the caret do not change the window title. Avoid
         // sending a redundant set_title alongside every resize buffer commit.
         if (!std.mem.eql(u8, std.mem.span(self.getTitle()), value)) {

@@ -201,10 +201,10 @@ pub fn launchImageList(self: *App, fd: c_int, index: usize) !void {
 pub fn writePreviewBytes(fd: c_int, bytes: []const u8) !void {
     var offset: usize = 0;
     while (offset < bytes.len) {
-        const n = c.write(fd, bytes.ptr + offset, bytes.len - offset);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return error.WriteFailed;
-        offset += @intCast(n);
+        const wrote = c.write(fd, bytes.ptr + offset, bytes.len - offset);
+        if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
+        if (wrote <= 0) return error.WriteFailed;
+        offset += @intCast(wrote);
     }
 }
 
@@ -401,8 +401,8 @@ pub fn extractionFolderReady(self: *App) void {
     const fd = self.extract_picker_fd orelse return;
     var buffer: [4096]u8 = undefined;
     while (true) {
-        const n = c.read(fd, &buffer, buffer.len);
-        if (n < 0) switch (std.posix.errno(n)) {
+        const got = c.read(fd, &buffer, buffer.len);
+        if (got < 0) switch (std.posix.errno(got)) {
             .INTR => continue,
             .AGAIN => return,
             else => {
@@ -411,13 +411,13 @@ pub fn extractionFolderReady(self: *App) void {
                 return;
             },
         };
-        if (n == 0) break;
-        if (self.extract_picker_bytes.items.len + @as(usize, @intCast(n)) > 65536) {
+        if (got == 0) break;
+        if (self.extract_picker_bytes.items.len + @as(usize, @intCast(got)) > 65536) {
             self.closeExtractPicker();
             self.setStatusNotice(tr("Invalid folder picker result"), true);
             return;
         }
-        self.extract_picker_bytes.appendSlice(self.allocator, buffer[0..@intCast(n)]) catch {
+        self.extract_picker_bytes.appendSlice(self.allocator, buffer[0..@intCast(got)]) catch {
             self.closeExtractPicker();
             return;
         };
@@ -456,7 +456,7 @@ pub fn activateItem(self: *App, idx: usize) void {
     // A torrent is a folder that has not materialized yet: it opens as one.
     if (@import("app_torrents.zig").enabled and self.chooser == null and self.history.archive_len == 0) {
         if (item.transfer_stub) {
-            if (self.torrentForItem(idx)) |t| if (self.browseTransfer(t.id)) return;
+            if (self.torrentForItem(idx)) |transfer| if (self.browseTransfer(transfer.id)) return;
         } else if (!item.is_dir and !item.missing and std.ascii.endsWithIgnoreCase(item.name, ".torrent")) {
             self.browseTorrent(item.path);
             return;
@@ -471,7 +471,7 @@ pub fn activateItem(self: *App, idx: usize) void {
         self.navigate(item.path);
     } else if (self.chooser != null) {
         self.setChooserName(item.name);
-        for (self.items.items, 0..) |*it, i| it.selected = i == idx or (self.chooser.?.multiple and it.selected);
+        for (self.items.items, 0..) |*entry, i| entry.selected = i == idx or (self.chooser.?.multiple and entry.selected);
         self.acceptChooser();
     } else if (self.history.archive_len > 0) {
         self.openArchiveMember(item.path, false);
@@ -487,8 +487,8 @@ pub fn activateSelected(self: *App) void {
         self.activateItem(idx);
         return;
     }
-    for (self.items.items, 0..) |it, idx| {
-        if (it.selected and !it.missing) {
+    for (self.items.items, 0..) |entry, idx| {
+        if (entry.selected and !entry.missing) {
             self.activateItem(idx);
             return;
         }

@@ -101,10 +101,10 @@ const WorkerContext = struct {
     }
 
     pub fn deinit(self: *WorkerContext) void {
-        for (&self.buffers) |*b| {
-            if (b.*) |slice| {
+        for (&self.buffers) |*buffer| {
+            if (buffer.*) |slice| {
                 self.allocator.free(slice);
-                b.* = null;
+                buffer.* = null;
             }
         }
     }
@@ -173,13 +173,13 @@ pub const Pool = struct {
             _ = c.pthread_mutex_lock(&self.mutex);
             _ = c.pthread_cond_broadcast(&self.cond);
             _ = c.pthread_mutex_unlock(&self.mutex);
-            for (spawned.items) |t| t.join();
+            for (spawned.items) |thread| thread.join();
             spawned.deinit(allocator);
         }
 
         for (0..thread_count) |_| {
-            const t = try std.Thread.spawn(.{}, workerLoop, .{ self, allocator });
-            try spawned.append(allocator, t);
+            const thread = try std.Thread.spawn(.{}, workerLoop, .{ self, allocator });
+            try spawned.append(allocator, thread);
         }
 
         self.threads = try spawned.toOwnedSlice(allocator);
@@ -197,7 +197,7 @@ pub const Pool = struct {
 
     pub fn deinit(self: *Pool) void {
         self.requestStop();
-        for (self.threads) |t| t.join();
+        for (self.threads) |thread| thread.join();
         self.allocator.free(self.threads);
 
         while (self.queue_count > 0) {

@@ -68,11 +68,11 @@ fn unitName(pid: i32, app_id: []const u8) Unit {
     var w: std.Io.Writer = .fixed(&unit.buf);
     w.writeAll(prefix) catch unreachable;
     const id = if (app_id.len > 0) app_id else "app";
-    for (id) |ch| {
-        const plain = std.ascii.isAlphanumeric(ch) or ch == ':' or ch == '_' or ch == '.';
+    for (id) |char| {
+        const plain = std.ascii.isAlphanumeric(char) or char == ':' or char == '_' or char == '.';
         const width: usize = if (plain) 1 else 4;
         if (w.end + width + tail.len > max_unit) break;
-        if (plain) w.writeByte(ch) catch unreachable else w.print("\\x{x:0>2}", .{ch}) catch unreachable;
+        if (plain) w.writeByte(char) catch unreachable else w.print("\\x{x:0>2}", .{char}) catch unreachable;
     }
     w.writeAll(tail) catch unreachable;
     unit.len = w.end;

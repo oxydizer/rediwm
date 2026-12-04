@@ -21,8 +21,8 @@ pub const Candidate = struct {
         c.FcCharSetDestroy(self.charset);
     }
 
-    pub fn hasChar(self: Candidate, cp: u32) bool {
-        return c.FcCharSetHasChar(self.charset, cp) != 0;
+    pub fn hasChar(self: Candidate, codepoint: u32) bool {
+        return c.FcCharSetHasChar(self.charset, codepoint) != 0;
     }
 
     /// Drop the charset copy after the path has been interned by the caller.
@@ -93,8 +93,8 @@ pub fn listFamilies(allocator: Allocator) ![][]const u8 {
         }
     }
     std.mem.sort([]const u8, names.items[1..], {}, struct {
-        fn less(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
+        fn less(_: void, first: []const u8, second: []const u8) bool {
+            return std.mem.lessThan(u8, first, second);
         }
     }.less);
     return names.toOwnedSlice(allocator);
@@ -138,16 +138,16 @@ pub fn findCovering(
     color: bool,
 ) ?Candidate {
     if (!ensureInit()) return null;
-    const cs = c.FcCharSetCreate() orelse return null;
-    defer c.FcCharSetDestroy(cs);
-    _ = c.FcCharSetAddChar(cs, codepoint);
+    const wanted = c.FcCharSetCreate() orelse return null;
+    defer c.FcCharSetDestroy(wanted);
+    _ = c.FcCharSetAddChar(wanted, codepoint);
 
     const pat = c.FcPatternCreate() orelse return null;
     defer c.FcPatternDestroy(pat);
     _ = c.FcPatternAddString(pat, c.FC_FAMILY, family);
     _ = c.FcPatternAddInteger(pat, c.FC_WEIGHT, c.FcWeightFromOpenType(@intCast(ot_weight)));
     _ = c.FcPatternAddInteger(pat, c.FC_SLANT, c.FC_SLANT_ROMAN);
-    _ = c.FcPatternAddCharSet(pat, c.FC_CHARSET, cs);
+    _ = c.FcPatternAddCharSet(pat, c.FC_CHARSET, wanted);
     if (color) _ = c.FcPatternAddBool(pat, c.FC_COLOR, c.FcTrue);
     _ = c.FcConfigSubstitute(null, pat, c.FcMatchPattern);
     c.FcDefaultSubstitute(pat);
@@ -175,13 +175,13 @@ pub fn findCovering(
 
 fn patternHasFamily(pat: *c.FcPattern, name: []const u8) bool {
     const trimmed = std.mem.trim(u8, name, " \t");
-    var n: c_int = 0;
-    while (true) : (n += 1) {
+    var count: c_int = 0;
+    while (true) : (count += 1) {
         var fam: [*c]c.FcChar8 = undefined;
-        if (c.FcPatternGetString(pat, c.FC_FAMILY, n, &fam) != c.FcResultMatch) break;
+        if (c.FcPatternGetString(pat, c.FC_FAMILY, count, &fam) != c.FcResultMatch) break;
         if (fam == null) break;
-        const s = std.mem.span(@as([*:0]const u8, @ptrCast(fam)));
-        if (std.ascii.eqlIgnoreCase(s, trimmed)) return true;
+        const family = std.mem.span(@as([*:0]const u8, @ptrCast(fam)));
+        if (std.ascii.eqlIgnoreCase(family, trimmed)) return true;
     }
     return false;
 }
@@ -206,9 +206,9 @@ fn candidateFromPattern(allocator: Allocator, font: *c.FcPattern) ?Candidate {
     var color: c.FcBool = 0;
     _ = c.FcPatternGetBool(font, c.FC_COLOR, 0, &color);
 
-    var cs: ?*c.FcCharSet = null;
-    if (c.FcPatternGetCharSet(font, c.FC_CHARSET, 0, &cs) != c.FcResultMatch) return null;
-    const copied = c.FcCharSetCopy(cs orelse return null) orelse return null;
+    var fc_char_set: ?*c.FcCharSet = null;
+    if (c.FcPatternGetCharSet(font, c.FC_CHARSET, 0, &fc_char_set) != c.FcResultMatch) return null;
+    const copied = c.FcCharSetCopy(fc_char_set orelse return null) orelse return null;
     const path = allocator.dupeSentinel(u8, file, 0) catch {
         c.FcCharSetDestroy(copied);
         return null;

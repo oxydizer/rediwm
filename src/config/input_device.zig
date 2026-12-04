@@ -27,7 +27,7 @@ pub const Effective = struct {
 /// Do not accept escaping: the config's small string parser does not decode it.
 pub fn validId(id: []const u8) bool {
     if (id.len == 0 or id.len > 1024) return false;
-    for (id) |ch| if (ch < 0x21 or ch > 0x7e or ch == '"' or ch == '\\') return false;
+    for (id) |char| if (char < 0x21 or char > 0x7e or char == '"' or char == '\\') return false;
     return true;
 }
 
@@ -75,9 +75,9 @@ pub fn hasOverrides(records: []const Record, id: ?[]const u8) bool {
     return false;
 }
 
-pub fn eql(a: []const Record, b: []const Record) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| {
+pub fn eql(first: []const Record, second: []const Record) bool {
+    if (first.len != second.len) return false;
+    for (first, second) |left, right| {
         if (!std.mem.eql(u8, left.id, right.id)) return false;
         inline for (@typeInfo(Effective).@"struct".field_names) |key| {
             if (@field(left, key) != @field(right, key)) return false;

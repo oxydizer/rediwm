@@ -34,13 +34,13 @@ const scratch_len = 3 * proto.max_frame;
 
 fn defaultUserValidator(user: []const u8, range: ws.UidRange) bool {
     var buf: [16384]u8 = undefined;
-    var pw: c.struct_passwd = undefined;
+    var passwd: c.struct_passwd = undefined;
     var res: ?*c.struct_passwd = null;
     var name_buf: [256:0]u8 = undefined;
     const name_z = std.fmt.bufPrintSentinel(&name_buf, "{s}", .{user}, 0) catch return false;
-    if (c.getpwnam_r(name_z.ptr, &pw, &buf, buf.len, &res) != 0 or res == null) return false;
-    const shell = if (pw.pw_shell) |s| std.mem.span(s) else "";
-    return ws.loginAccount(range, pw.pw_uid, shell);
+    if (c.getpwnam_r(name_z.ptr, &passwd, &buf, buf.len, &res) != 0 or res == null) return false;
+    const shell = if (passwd.pw_shell) |pw_shell| std.mem.span(pw_shell) else "";
+    return ws.loginAccount(range, passwd.pw_uid, shell);
 }
 
 /// `--test` accounts need not exist; PAM (a test stack) decides.
@@ -129,21 +129,21 @@ pub const Daemon = struct {
 
         while (true) {
             var fds: [6]linux.pollfd = undefined;
-            var n: usize = 0;
+            var count: usize = 0;
             for ([_]c_int{
                 self.signal_fd,
                 self.timer_fd,
                 if (self.greeter_conn) |conn| conn.fd else -1,
-                if (self.greeter) |g| g.ctrl else -1,
-                if (self.user) |u| u.ctrl else -1,
+                if (self.greeter) |greeter| greeter.ctrl else -1,
+                if (self.user) |user| user.ctrl else -1,
                 self.children.fd,
             }) |fd| {
-                fds[n] = .{ .fd = fd, .events = linux.POLL.IN, .revents = 0 };
-                n += 1;
+                fds[count] = .{ .fd = fd, .events = linux.POLL.IN, .revents = 0 };
+                count += 1;
             }
-            const rc = linux.poll(&fds, n, -1);
-            if (linux.errno(rc) == .INTR) continue;
-            _ = try check(rc);
+            const ready = linux.poll(&fds, count, -1);
+            if (linux.errno(ready) == .INTR) continue;
+            _ = try check(ready);
 
             if (fds[0].revents != 0 and self.handleSignals()) {
                 self.stopAll();
@@ -154,8 +154,8 @@ pub const Daemon = struct {
             // Earlier handlers may have closed or replaced these; only act
             // on the fd that was polled.
             if (fds[2].revents != 0) if (self.greeter_conn) |conn| if (conn.fd == fds[2].fd) self.pumpGreeter();
-            if (fds[3].revents != 0) if (self.greeter) |g| if (g.ctrl == fds[3].fd) self.pumpGreeterWorker();
-            if (fds[4].revents != 0) if (self.user) |u| if (u.ctrl == fds[4].fd) self.pumpUserWorker();
+            if (fds[3].revents != 0) if (self.greeter) |greeter| if (greeter.ctrl == fds[3].fd) self.pumpGreeterWorker();
+            if (fds[4].revents != 0) if (self.user) |user| if (user.ctrl == fds[4].fd) self.pumpUserWorker();
         }
     }
 
@@ -208,7 +208,7 @@ pub const Daemon = struct {
         _ = try check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, fds[0..2]));
         if (kind == .greeter) _ = try check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, fds[2..4]));
         const client: ?*dm_ipc.Client = if (kind == .greeter) try self.gpa.create(dm_ipc.Client) else null;
-        errdefer if (client) |cl| self.gpa.destroy(cl);
+        errdefer if (client) |created| self.gpa.destroy(created);
 
         const pid: linux.pid_t = @intCast(try check(linux.fork()));
         if (pid == 0) self.execWorker(fds[1], fds[3]);
@@ -245,11 +245,11 @@ pub const Daemon = struct {
 
         switch (kind) {
             .greeter => {
-                const cl = client.?;
-                cl.* = .fromFd(conn);
-                _ = c.mlock(&cl.buf, cl.buf.len);
+                const created = client.?;
+                created.* = .fromFd(conn);
+                _ = c.mlock(&created.buf, created.buf.len);
                 self.greeter = worker;
-                self.greeter_conn = cl;
+                self.greeter_conn = created;
                 self.relay.greeter_fd = conn;
                 self.greeter_started_at = monotonicMs();
             },
@@ -273,26 +273,26 @@ pub const Daemon = struct {
         var greeter_buf: [16]u8 = undefined;
         var confdir_buf: [std.fs.max_path_bytes:0]u8 = undefined;
         var args: [8:null]?[*:0]const u8 = @splat(null);
-        var n: usize = 0;
+        var count: usize = 0;
         for ([_]?[*:0]const u8{
             "rediwm-dm",
             "--worker",
             (std.fmt.bufPrintSentinel(&ctrl_buf, "{d}", .{ctrl_fd}, 0) catch linux.exit_group(1)).ptr,
         }) |arg| {
-            args[n] = arg;
-            n += 1;
+            args[count] = arg;
+            count += 1;
         }
         if (greeter_fd >= 0) {
-            args[n] = "--greeter-fd";
-            args[n + 1] = (std.fmt.bufPrintSentinel(&greeter_buf, "{d}", .{greeter_fd}, 0) catch linux.exit_group(1)).ptr;
-            n += 2;
+            args[count] = "--greeter-fd";
+            args[count + 1] = (std.fmt.bufPrintSentinel(&greeter_buf, "{d}", .{greeter_fd}, 0) catch linux.exit_group(1)).ptr;
+            count += 2;
         }
         if (self.confdir) |dir| {
-            args[n] = "--confdir";
-            args[n + 1] = (std.fmt.bufPrintSentinel(&confdir_buf, "{s}", .{dir}, 0) catch linux.exit_group(1)).ptr;
-            n += 2;
+            args[count] = "--confdir";
+            args[count + 1] = (std.fmt.bufPrintSentinel(&confdir_buf, "{s}", .{dir}, 0) catch linux.exit_group(1)).ptr;
+            count += 2;
         }
-        if (self.is_test) args[n] = "--test";
+        if (self.is_test) args[count] = "--test";
         platform.exe.execSelf(&args, @ptrCast(std.c.environ));
         linux.exit_group(127);
     }
@@ -375,7 +375,7 @@ pub const Daemon = struct {
     /// The greeter hung up, broke the protocol, or cannot be answered: its
     /// connection cannot be re-established, so replace the greeter.
     fn dropGreeter(self: *Daemon, reason: ?[]const u8) void {
-        if (reason) |r| log.warn("dropping the greeter: {s}", .{r});
+        if (reason) |why| log.warn("dropping the greeter: {s}", .{why});
         self.closeGreeterConn();
         if (self.handoff) return;
         self.killLogin();
@@ -509,8 +509,8 @@ pub const Daemon = struct {
 
     fn handleExits(self: *Daemon) void {
         while (self.children.next()) |exit| {
-            if (self.greeter) |g| if (g.pid == exit.pid) self.greeterExited();
-            if (self.user) |u| if (u.pid == exit.pid) self.userExited();
+            if (self.greeter) |greeter| if (greeter.pid == exit.pid) self.greeterExited();
+            if (self.user) |user| if (user.pid == exit.pid) self.userExited();
         }
     }
 
@@ -578,9 +578,9 @@ pub const Daemon = struct {
                 log.warn("the greeter did not exit after sign-in; stopping it", .{});
                 self.stopGreeter();
             },
-            .greeter_kill => if (self.greeter) |g| {
+            .greeter_kill => if (self.greeter) |greeter| {
                 log.warn("the greeter's worker ignored SIGTERM; killing it", .{});
-                _ = linux.kill(g.pid, .KILL);
+                _ = linux.kill(greeter.pid, .KILL);
             },
             .greeter_restart => if (self.greeter == null and !self.handoff) self.startGreeter(),
         }
@@ -616,9 +616,9 @@ pub const Daemon = struct {
     }
 };
 
-fn check(rc: usize) !usize {
-    return switch (linux.errno(rc)) {
-        .SUCCESS => rc,
+fn check(result: usize) !usize {
+    return switch (linux.errno(result)) {
+        .SUCCESS => result,
         else => |err| {
             log.err("system call failed: {t}", .{err});
             return error.SystemCallFailed;

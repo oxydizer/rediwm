@@ -40,26 +40,26 @@ const thread_flags: u64 = linux.CLONE.VM | linux.CLONE.FS | linux.CLONE.FILES | 
 
 /// The program for a process `pid` whose only socket is `display`.
 pub fn program(buf: []seccomp.Insn, display: u64, pid: u64) seccomp.Builder.Error![]const seccomp.Insn {
-    var b = try seccomp.Builder.init(buf);
+    var builder = try seccomp.Builder.init(buf);
     inline for (allowed) |name| {
-        const nr = comptime seccomp.number(name) orelse @compileError("no syscall " ++ name);
-        try b.rule(nr, seccomp.allow);
+        const syscall_number = comptime seccomp.number(name) orelse @compileError("no syscall " ++ name);
+        try builder.rule(syscall_number, seccomp.allow);
     }
     inline for (legacy) |name| {
-        if (comptime seccomp.number(name)) |nr| try b.rule(nr, seccomp.allow);
+        if (comptime seccomp.number(name)) |syscall_number| try builder.rule(syscall_number, seccomp.allow);
     }
     for (fcntl_commands) |command| {
-        try b.ruleArg(seccomp.number("fcntl").?, seccomp.allow, .{ .index = 1, .value = command });
+        try builder.ruleArg(seccomp.number("fcntl").?, seccomp.allow, .{ .index = 1, .value = command });
     }
     // MFD_CLOEXEC and MFD_ALLOW_SEALING only.
-    try b.ruleArg(seccomp.number("memfd_create").?, seccomp.allow, .{ .index = 1, .value = 0, .mask = ~@as(u64, 3) });
+    try builder.ruleArg(seccomp.number("memfd_create").?, seccomp.allow, .{ .index = 1, .value = 0, .mask = ~@as(u64, 3) });
     // glibc retries pthread_create with clone when clone3 returns ENOSYS.
-    try b.rule(seccomp.number("clone3").?, seccomp.errno(.NOSYS));
-    try b.ruleArg(seccomp.number("clone").?, seccomp.allow, .{ .index = 0, .value = thread_flags });
-    try b.ruleArg(seccomp.number("tgkill").?, seccomp.allow, .{ .index = 0, .value = pid });
-    try b.ruleArg(seccomp.number("sendmsg").?, seccomp.allow, .{ .index = 0, .value = display });
-    try b.ruleArg(seccomp.number("recvmsg").?, seccomp.allow, .{ .index = 0, .value = display });
-    return b.finish(seccomp.errno(.PERM));
+    try builder.rule(seccomp.number("clone3").?, seccomp.errno(.NOSYS));
+    try builder.ruleArg(seccomp.number("clone").?, seccomp.allow, .{ .index = 0, .value = thread_flags });
+    try builder.ruleArg(seccomp.number("tgkill").?, seccomp.allow, .{ .index = 0, .value = pid });
+    try builder.ruleArg(seccomp.number("sendmsg").?, seccomp.allow, .{ .index = 0, .value = display });
+    try builder.ruleArg(seccomp.number("recvmsg").?, seccomp.allow, .{ .index = 0, .value = display });
+    return builder.finish(seccomp.errno(.PERM));
 }
 
 fn install(display: c_int) !void {
@@ -77,9 +77,9 @@ export fn rediwm_pdf_syscall_policy(display: c_int) c_int {
 
 const Call = linux.SECCOMP.data;
 
-fn call(nr: u32, args: [6]u64) Call {
+fn call(syscall_number: u32, args: [6]u64) Call {
     return .{
-        .nr = @bitCast(nr),
+        .nr = @bitCast(syscall_number),
         .arch = seccomp.audit_arch,
         .instruction_pointer = 0,
         .arg0 = args[0],

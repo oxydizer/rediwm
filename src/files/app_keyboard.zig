@@ -38,9 +38,9 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
 
 const type_select_timeout_ms: i64 = 1000;
 
-fn sameFoldedText(a: []const u8, b: []const u8) bool {
+fn sameFoldedText(first: []const u8, second: []const u8) bool {
     const options: fold.Options = .{ .turkish = @import("i18n").isTurkish() };
-    return fold.startsWith(a, b, options) and fold.startsWith(b, a, options);
+    return fold.startsWith(first, second, options) and fold.startsWith(second, first, options);
 }
 
 /// Select a matching visible name without opening it. The timestamp parameter
@@ -102,7 +102,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     if (@import("app_audio_playlist.zig").key(self, sym)) return;
     self.cancelWheel();
     if (sym == c.XKB_KEY_Escape and self.selection_band != null) {
-        for (self.items.items) |*it| it.selected = it.selected_before_band;
+        for (self.items.items) |*item| item.selected = item.selected_before_band;
         self.cancelDrag();
         return;
     }
@@ -182,8 +182,8 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
     if (!self.ctrl and !self.alt and sym == c.XKB_KEY_space) {
         // Inside a torrent, Space ticks what is selected.
         if (@import("app_torrent_browse.zig").toggleSelected(self)) return;
-        if (self.focused_index) |index| if (self.torrentForItem(index)) |t| {
-            self.toggleTorrent(t);
+        if (self.focused_index) |index| if (self.torrentForItem(index)) |transfer| {
+            self.toggleTorrent(transfer);
             return;
         };
     }
@@ -235,7 +235,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
             self.toggleHidden();
             return;
         } else if (sym == c.XKB_KEY_a or sym == c.XKB_KEY_A) {
-            for (self.items.items) |*it| it.selected = true;
+            for (self.items.items) |*item| item.selected = true;
             self.invalidate();
             return;
         }
@@ -264,7 +264,7 @@ pub fn handleKey(self: *App, sym: u32, utf8: []const u8) void {
             self.runHeader(.search);
             return;
         }
-        for (self.items.items) |*it| it.selected = false;
+        for (self.items.items) |*item| item.selected = false;
         self.selection_anchor = null;
         self.focused_index = null;
         self.invalidate();
@@ -311,12 +311,12 @@ pub fn selectIndex(self: *App, index: usize) void {
     if (self.shift and (self.chooser == null or self.chooser.?.multiple)) {
         const anchor = self.selection_anchor orelse self.focused_index orelse index;
         self.selection_anchor = anchor;
-        for (self.items.items, 0..) |*it, i| {
+        for (self.items.items, 0..) |*item, i| {
             const in_range = i >= @min(anchor, index) and i <= @max(anchor, index);
-            it.selected = in_range or (self.ctrl and it.selected);
+            item.selected = in_range or (self.ctrl and item.selected);
         }
     } else if (!self.ctrl or (self.chooser != null and !self.chooser.?.multiple)) {
-        for (self.items.items, 0..) |*it, i| it.selected = i == index;
+        for (self.items.items, 0..) |*item, i| item.selected = i == index;
         self.selection_anchor = index;
     }
     self.focused_index = index;

@@ -194,9 +194,9 @@ const Reader = struct {
         }
         output[0] = &input.buffer;
         while (true) {
-            const n = c.read(input.fd, &input.buffer, input.buffer.len);
-            if (n < 0 and std.posix.errno(n) == .INTR) continue;
-            return n;
+            const got = c.read(input.fd, &input.buffer, input.buffer.len);
+            if (got < 0 and std.posix.errno(got) == .INTR) continue;
+            return got;
         }
     }
     fn seekCallback(_: ?*a.struct_archive, data: ?*anyopaque, offset: i64, whence: c_int) callconv(.c) i64 {
@@ -378,20 +378,20 @@ fn openDirectory(root: c_int, path: []const u8, metrics: ?*ExtractMetrics) !c_in
         var buf: [4096]u8 = undefined;
         const name = try std.fmt.bufPrintSentinel(&buf, "{s}", .{part}, 0);
         const component_started = if (metrics != null) benchmarkNowNs() else 0;
-        if (metrics) |m| {
-            m.directory_components += 1;
-            m.mkdir_calls += 1;
+        if (metrics) |counters| {
+            counters.directory_components += 1;
+            counters.mkdir_calls += 1;
         }
         if (c.mkdirat(fd, name, @as(c_uint, 0o700)) != 0) {
             const errno = std.c._errno().*;
             if (errno == c.ENOSPC) return error.InsufficientSpace;
             if (errno != c.EEXIST) return error.WriteFailed;
-            if (metrics) |m| m.mkdir_existing += 1;
+            if (metrics) |counters| counters.mkdir_existing += 1;
         }
-        if (metrics) |m| m.directory_open_calls += 1;
+        if (metrics) |counters| counters.directory_open_calls += 1;
         const next = c.openat(fd, name, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
         if (next < 0) return if (std.c._errno().* == c.ENOSPC) error.InsufficientSpace else error.UnsafeArchivePath;
-        if (metrics) |m| addElapsed(&m.directory_component_ns, component_started);
+        if (metrics) |counters| addElapsed(&counters.directory_component_ns, component_started);
         _ = c.close(fd);
         fd = next;
     }
@@ -425,15 +425,15 @@ const DirectoryFdCache = struct {
                 if (!std.mem.eql(u8, cached_path, path)) continue;
                 self.clock +%= 1;
                 slot.last_used = self.clock;
-                if (self.metrics) |m| {
-                    m.directory_cache_hits += 1;
-                    addElapsed(&m.directory_lookup_ns, started);
+                if (self.metrics) |metrics| {
+                    metrics.directory_cache_hits += 1;
+                    addElapsed(&metrics.directory_lookup_ns, started);
                 }
                 return slot.fd;
             }
         }
 
-        if (self.metrics) |m| m.directory_cache_misses += 1;
+        if (self.metrics) |metrics| metrics.directory_cache_misses += 1;
         const next_path = try self.allocator.dupe(u8, path);
         errdefer self.allocator.free(next_path);
 
@@ -455,7 +455,7 @@ const DirectoryFdCache = struct {
         if (slot.path) |old_path| {
             _ = c.close(slot.fd);
             self.allocator.free(old_path);
-            if (self.metrics) |m| m.directory_cache_evictions += 1;
+            if (self.metrics) |metrics| metrics.directory_cache_evictions += 1;
         }
         slot.path = null;
         slot.fd = -1;
@@ -466,7 +466,7 @@ const DirectoryFdCache = struct {
         slot.path = next_path;
         slot.fd = next_fd;
         slot.last_used = self.clock;
-        if (self.metrics) |m| addElapsed(&m.directory_lookup_ns, started);
+        if (self.metrics) |metrics| addElapsed(&metrics.directory_lookup_ns, started);
         return next_fd;
     }
 
@@ -652,12 +652,12 @@ fn extractSelected(
     while (true) {
         const header_started = if (metrics != null) benchmarkNowNs() else 0;
         const next_entry = reader.next(cancel) catch |err| {
-            if (metrics) |m| addElapsed(&m.header_ns, header_started);
+            if (metrics) |counters| addElapsed(&counters.header_ns, header_started);
             return err;
         };
-        if (metrics) |m| {
-            m.header_calls += 1;
-            addElapsed(&m.header_ns, header_started);
+        if (metrics) |counters| {
+            counters.header_calls += 1;
+            addElapsed(&counters.header_ns, header_started);
         }
         const entry = next_entry orelse break;
         if (a.archive_entry_is_encrypted(entry) > 0 and passphrase == null)
@@ -717,26 +717,26 @@ fn extractSelected(
         const zname = try mem.dupeSentinel(u8, std.fs.path.basename(name), 0);
         defer mem.free(zname);
         const create_started = if (metrics != null) benchmarkNowNs() else 0;
-        if (metrics) |m| m.file_create_calls += 1;
+        if (metrics) |counters| counters.file_create_calls += 1;
         const fd = c.openat(parent, zname, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_NOFOLLOW | c.O_CLOEXEC, @as(c_uint, 0o600));
         if (fd < 0) return if (std.c._errno().* == c.ENOSPC) error.InsufficientSpace else error.WriteFailed;
-        if (metrics) |m| addElapsed(&m.file_create_ns, create_started);
+        if (metrics) |counters| addElapsed(&counters.file_create_ns, create_started);
         defer _ = c.close(fd);
         var buffer: [65536]u8 = undefined;
         while (true) {
             try check(cancel);
-            const n = a.archive_read_data(reader.handle, &buffer, buffer.len);
+            const got = a.archive_read_data(reader.handle, &buffer, buffer.len);
             try check(cancel);
-            if (n == 0) break;
-            if (n < 0) return if (a.archive_read_has_encrypted_entries(reader.handle) > 0)
+            if (got == 0) break;
+            if (got < 0) return if (a.archive_read_has_encrypted_entries(reader.handle) > 0)
                 error.InvalidPassphrase
             else
                 error.InvalidArchive;
-            if (metrics) |m| m.extracted_bytes += @intCast(n);
+            if (metrics) |counters| counters.extracted_bytes += @intCast(got);
             var offset: usize = 0;
-            while (offset < @as(usize, @intCast(n))) {
+            while (offset < @as(usize, @intCast(got))) {
                 try check(cancel);
-                const pending: usize = @as(usize, @intCast(n)) - offset;
+                const pending: usize = @as(usize, @intCast(got)) - offset;
                 try budget.ensure(@intCast(pending));
                 const written = c.write(fd, buffer[offset..].ptr, pending);
                 if (written < 0) {
@@ -753,9 +753,9 @@ fn extractSelected(
         // Keep ordinary executable bits, never set-id or archive ownership.
         if (member == null) {
             const chmod_started = if (metrics != null) benchmarkNowNs() else 0;
-            if (metrics) |m| m.chmod_calls += 1;
+            if (metrics) |counters| counters.chmod_calls += 1;
             _ = c.fchmod(fd, @intCast(@as(c_uint, @intCast(a.archive_entry_perm(entry) & 0o777)) | 0o600));
-            if (metrics) |m| addElapsed(&m.chmod_ns, chmod_started);
+            if (metrics) |counters| addElapsed(&counters.chmod_ns, chmod_started);
         }
         found = true;
         if (member != null) break;

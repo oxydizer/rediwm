@@ -24,32 +24,32 @@ pub const Clipboard = struct {
     find: bool = false,
     search_activity: usize = 0,
     pub fn deinit(self: *Clipboard) void {
-        if (self.receive) |*r| r.deinit();
-        for (self.sends.items) |*s| s.deinit();
+        if (self.receive) |*receive| receive.deinit();
+        for (self.sends.items) |*send| send.deinit();
         self.sends.deinit(a);
-        if (self.source) |s| {
-            s.proxy.destroy();
-            a.free(s.bytes);
-            a.destroy(s);
+        if (self.source) |source| {
+            source.proxy.destroy();
+            a.free(source.bytes);
+            a.destroy(source);
         }
-        for (self.offers.items) |o| {
-            o.proxy.destroy();
-            a.destroy(o);
+        for (self.offers.items) |offer| {
+            offer.proxy.destroy();
+            a.destroy(offer);
         }
         self.offers.deinit(a);
-        if (self.device) |d| d.release();
-        if (self.manager) |m| m.destroy();
+        if (self.device) |device| device.release();
+        if (self.manager) |manager| manager.destroy();
     }
     pub fn setup(self: *Clipboard, seat: *wl.Seat) !void {
-        if (self.manager) |m| {
-            self.device = try m.getDataDevice(seat);
+        if (self.manager) |manager| {
+            self.device = try manager.getDataDevice(seat);
             self.device.?.setListener(*Clipboard, deviceEvent, self);
         }
     }
     fn offerEvent(_: *wl.DataOffer, event: wl.DataOffer.Event, offer: *Offer) void {
         switch (event) {
-            .offer => |e| {
-                const mime = std.mem.span(e.mime_type);
+            .offer => |args| {
+                const mime = std.mem.span(args.mime_type);
                 if (std.mem.eql(u8, mime, "text/plain;charset=utf-8")) offer.utf8 = true;
                 if (std.mem.eql(u8, mime, "text/plain")) offer.text = true;
             },
@@ -58,25 +58,25 @@ pub const Clipboard = struct {
     }
     fn deviceEvent(_: *wl.DataDevice, event: wl.DataDevice.Event, self: *Clipboard) void {
         switch (event) {
-            .data_offer => |e| {
+            .data_offer => |args| {
                 const offer = a.create(Offer) catch {
-                    e.id.destroy();
+                    args.id.destroy();
                     return;
                 };
-                offer.* = .{ .proxy = e.id };
+                offer.* = .{ .proxy = args.id };
                 self.offers.append(a, offer) catch {
-                    e.id.destroy();
+                    args.id.destroy();
                     a.destroy(offer);
                     return;
                 };
-                e.id.setListener(*Offer, offerEvent, offer);
+                args.id.setListener(*Offer, offerEvent, offer);
             },
-            .selection => |e| {
+            .selection => |args| {
                 self.selection = null;
                 var i: usize = 0;
                 while (i < self.offers.items.len) {
                     const offer = self.offers.items[i];
-                    if (offer.proxy == e.id) {
+                    if (offer.proxy == args.id) {
                         self.selection = offer;
                         i += 1;
                     } else {
@@ -86,8 +86,8 @@ pub const Clipboard = struct {
                     }
                 }
             },
-            .enter => |e| {
-                if (e.id) |offer| offer.accept(e.serial, null);
+            .enter => |enter| {
+                if (enter.id) |offer| offer.accept(enter.serial, null);
             },
             else => {},
         }
@@ -95,13 +95,13 @@ pub const Clipboard = struct {
     fn sourceEvent(_: *wl.DataSource, event: wl.DataSource.Event, source: *Source) void {
         const self = source.owner;
         switch (event) {
-            .send => |e| {
-                const mime = std.mem.span(e.mime_type);
+            .send => |args| {
+                const mime = std.mem.span(args.mime_type);
                 if ((!std.mem.eql(u8, mime, "text/plain") and !std.mem.eql(u8, mime, "text/plain;charset=utf-8")) or self.sends.items.len >= 8) {
-                    _ = c.close(e.fd);
+                    _ = c.close(args.fd);
                     return;
                 }
-                var send = transfer.Send.init(e.fd, source.bytes, now()) catch return;
+                var send = transfer.Send.init(args.fd, source.bytes, now()) catch return;
                 self.sends.append(a, send) catch {
                     send.deinit();
                 };
@@ -151,10 +151,10 @@ pub const Clipboard = struct {
         self.source = source;
     }
     fn paste(self: *Clipboard) !void {
-        if (self.receive) |*r| r.deinit();
+        if (self.receive) |*receive| receive.deinit();
         self.receive = null;
-        if (self.source) |s| {
-            self.app.pasteText(s.bytes);
+        if (self.source) |source| {
+            self.app.pasteText(source.bytes);
             return;
         }
         const offer = self.selection orelse return;
@@ -174,20 +174,20 @@ pub const Clipboard = struct {
     }
     pub fn addPoll(self: *Clipboard, fds: []c.struct_pollfd) usize {
         var count: usize = 0;
-        if (self.receive) |r| {
-            fds[count] = .{ .fd = r.fd, .events = c.POLLIN, .revents = 0 };
+        if (self.receive) |receive| {
+            fds[count] = .{ .fd = receive.fd, .events = c.POLLIN, .revents = 0 };
             count += 1;
         }
-        for (self.sends.items) |s| {
-            fds[count] = .{ .fd = s.fd, .events = c.POLLOUT, .revents = 0 };
+        for (self.sends.items) |send| {
+            fds[count] = .{ .fd = send.fd, .events = c.POLLOUT, .revents = 0 };
             count += 1;
         }
         return count;
     }
     pub fn timeout(self: *Clipboard, initial: c_int) c_int {
         var ms = initial;
-        if (self.receive) |r| ms = deadline(ms, r.started);
-        for (self.sends.items) |s| ms = deadline(ms, s.started);
+        if (self.receive) |receive| ms = deadline(ms, receive.started);
+        for (self.sends.items) |send| ms = deadline(ms, send.started);
         return ms;
     }
     fn deadline(current: c_int, started: i64) c_int {
@@ -195,24 +195,24 @@ pub const Clipboard = struct {
         return if (current < 0) remaining else @min(current, remaining);
     }
     pub fn dispatch(self: *Clipboard) void {
-        if (self.receive) |*r| {
-            const expired = now() - r.started >= transfer.timeout_ms;
+        if (self.receive) |*receive| {
+            const expired = now() - receive.started >= transfer.timeout_ms;
             var failed = false;
-            const done = if (expired) true else r.read() catch blk: {
+            const done = if (expired) true else receive.read() catch blk: {
                 failed = true;
                 self.app.message("Clipboard transfer failed or exceeded 1 MiB.");
                 break :blk true;
             };
             if (done) {
-                if (!expired and !failed and self.app.tabId() == self.tab_id and self.app.editRevision() == r.revision and self.app.document().cursor == self.cursor and self.app.document().anchor == self.anchor and self.app.find_open == self.find and (!self.find or self.app.caret_activity == self.search_activity)) self.app.pasteText(r.bytes.items);
-                r.deinit();
+                if (!expired and !failed and self.app.tabId() == self.tab_id and self.app.editRevision() == receive.revision and self.app.document().cursor == self.cursor and self.app.document().anchor == self.anchor and self.app.find_open == self.find and (!self.find or self.app.caret_activity == self.search_activity)) self.app.pasteText(receive.bytes.items);
+                receive.deinit();
                 self.receive = null;
             }
         }
         var i: usize = 0;
         while (i < self.sends.items.len) {
-            const s = &self.sends.items[i];
-            if (now() - s.started >= transfer.timeout_ms or (s.write() catch true)) {
+            const sends = &self.sends.items[i];
+            if (now() - sends.started >= transfer.timeout_ms or (sends.write() catch true)) {
                 var ended = self.sends.swapRemove(i);
                 ended.deinit();
             } else i += 1;

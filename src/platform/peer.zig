@@ -49,8 +49,8 @@ pub fn of(fd: std.posix.fd_t) ?Credentials {
         .linux => {
             var cred: Ucred = undefined;
             var len: linux.socklen_t = @sizeOf(Ucred);
-            const rc = linux.getsockopt(fd, linux.SOL.SOCKET, linux.SO.PEERCRED, @ptrCast(&cred), &len);
-            if (linux.errno(rc) != .SUCCESS or len != @sizeOf(Ucred)) return null;
+            const result = linux.getsockopt(fd, linux.SOL.SOCKET, linux.SO.PEERCRED, @ptrCast(&cred), &len);
+            if (linux.errno(result) != .SUCCESS or len != @sizeOf(Ucred)) return null;
             return .{ .uid = cred.uid, .pid = cred.pid };
         },
         .freebsd => {

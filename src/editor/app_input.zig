@@ -56,17 +56,17 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         @import("compare_view.zig").dragOld(self, x, y);
     }
     if (self.dragging) {
-        const t = self.current();
+        const tab = self.current();
         if (y < self.viewTop()) self.port().scrollBy(-18) else if (y > self.viewTop() + self.viewHeight()) self.port().scrollBy(18);
         if (x < self.textOriginX()) return;
-        const text_x = x - self.textOriginX() + t.scroll_x;
+        const text_x = x - self.textOriginX() + tab.scroll_x;
         const pos = self.indexAt(text_x, y - self.viewTop());
         if (self.drag_word) |initial| {
-            const range = t.doc.wordRange(self.port().characterAt(text_x, y - self.viewTop()));
+            const range = tab.doc.wordRange(self.port().characterAt(text_x, y - self.viewTop()));
             const backwards = pos < initial[0];
-            t.doc.anchor = if (backwards) initial[1] else initial[0];
-            t.doc.cursor = if (backwards) range[0] else @max(initial[1], range[1]);
-        } else t.doc.move(pos, true);
+            tab.doc.anchor = if (backwards) initial[1] else initial[0];
+            tab.doc.cursor = if (backwards) range[0] else @max(initial[1], range[1]);
+        } else tab.doc.move(pos, true);
         self.changed();
     }
     if (self.scroll_drag.active) {
@@ -146,20 +146,20 @@ pub fn handleButton(self: *App, code: u32, pressed: bool) void {
         if (self.px < self.textOriginX()) return;
         @import("compare_view.zig").leaveOld(self);
         self.find_open = false;
-        const t = self.current();
-        const text_x = self.px - self.textOriginX() + t.scroll_x;
+        const tab = self.current();
+        const text_x = self.px - self.textOriginX() + tab.scroll_x;
         const pos = self.indexAt(text_x, text_y);
         const now = @import("ui").key_repeat.nowMs();
-        const double = if (last_click) |last| last.tab == t.id and now - last.time <= input.multi_click_ms and
+        const double = if (last_click) |last| last.tab == tab.id and now - last.time <= input.multi_click_ms and
             @abs(self.px - last.x) <= input.multi_click_slop and @abs(self.py - last.y) <= input.multi_click_slop else false;
         if (double and !self.shift) {
-            const range = t.doc.wordRange(self.port().characterAt(text_x, text_y));
-            t.doc.anchor = range[0];
-            t.doc.cursor = range[1];
+            const range = tab.doc.wordRange(self.port().characterAt(text_x, text_y));
+            tab.doc.anchor = range[0];
+            tab.doc.cursor = range[1];
             self.drag_word = range;
         } else {
-            t.doc.move(pos, self.shift);
-            self.last_text_click = .{ .time = now, .x = self.px, .y = self.py, .tab = t.id };
+            tab.doc.move(pos, self.shift);
+            self.last_text_click = .{ .time = now, .x = self.px, .y = self.py, .tab = tab.id };
         }
         self.dragging = true;
         self.changed();

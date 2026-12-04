@@ -170,23 +170,23 @@ pub fn handleHorizontalScroll(self: *App, delta_px: f64) void {
 pub fn stepScrollbar(self: *App, now: i64) void {
     const bar = self.scrollbarGeometry();
     const idle = self.menu == null and self.dialog == null;
-    const hovered = if (bar) |b| idle and b.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
+    const hovered = if (bar) |found| idle and found.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
     if (self.scroll_appearance.step(now, self.scroll_y != self.scroll_observed, hovered, self.scroll_drag.active, bar != null)) {
         const viewport: f64 = @floatFromInt(@max(0, self.contentBottom() - self.viewTop()));
         self.addDamage(.{ .x = @floatFromInt(self.w - self.scrollbarGutter()), .y = @floatFromInt(self.viewTop()), .w = @floatFromInt(self.scrollbarGutter()), .h = viewport });
     }
     self.scroll_observed = self.scroll_y;
     const side = self.sidebarScrollbar();
-    const side_hovered = if (side) |b| idle and b.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
+    const side_hovered = if (side) |found| idle and found.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
     if (self.sidebar_scroll_appearance.step(now, self.sidebar_scroll != self.sidebar_scroll_observed, side_hovered, self.sidebar_scroll_drag.active, side != null)) {
-        if (side) |b| self.addDamage(.{ .x = b.track.x, .y = b.track.y, .w = b.track.w, .h = b.track.h });
+        if (side) |found| self.addDamage(.{ .x = found.track.x, .y = found.track.y, .w = found.track.w, .h = found.track.h });
     }
     self.sidebar_scroll_observed = self.sidebar_scroll;
     const horizontal = self.horizontalScrollbar();
-    const horizontal_hovered = if (horizontal) |b| idle and b.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
+    const horizontal_hovered = if (horizontal) |found| idle and found.overThumb(@floatCast(self.mouse_x), @floatCast(self.mouse_y)) else false;
     const offset = self.horizontalOffset();
     if (self.horizontal_appearance.step(now, offset != self.horizontal_observed, horizontal_hovered, self.horizontal_drag.active, horizontal != null)) {
-        if (horizontal) |b| self.addDamage(.{ .x = b.track.x, .y = b.track.y, .w = b.track.w, .h = b.track.h });
+        if (horizontal) |found| self.addDamage(.{ .x = found.track.x, .y = found.track.y, .w = found.track.w, .h = found.track.h });
     }
     self.horizontal_observed = offset;
 }

@@ -37,10 +37,10 @@ const textColor = Taskbar.textColor;
 /// The chip title's box in raster-local logical pixels, or null when the chip
 /// is too narrow to show one. `cx` is the chip's rounded left edge.
 pub fn chipTitleRect(cx: i32, bar_h: i32, chip_width: f32, origin_x: i32, origin_y: i32) ?text.Rect {
-    const tw: i32 = @as(i32, @intFromFloat(@round(chip_width))) - chipPad() - tileSize() - icon_text_gap - title_pad_right;
-    if (tw < 16) return null;
+    const text_width: i32 = @as(i32, @intFromFloat(@round(chip_width))) - chipPad() - tileSize() - icon_text_gap - title_pad_right;
+    if (text_width < 16) return null;
     const cy = @divTrunc(bar_h - chipSize(), 2);
-    return .{ .x = cx + chipPad() + tileSize() + icon_text_gap - origin_x, .y = cy - origin_y, .w = tw, .h = chipSize() };
+    return .{ .x = cx + chipPad() + tileSize() + icon_text_gap - origin_x, .y = cy - origin_y, .w = text_width, .h = chipSize() };
 }
 
 pub fn chipTitleColor(bar: *Taskbar, chip: *const ChipState) text.Color {
@@ -62,17 +62,17 @@ pub fn drawChipTitle(pixels: []u32, width: i32, height: i32, rect: text.Rect, ti
 fn titleColumns(rect: text.Rect, width: i32, scale: f32) [2]usize {
     const x0: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(rect.x)) * scale));
     const x1: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(rect.x + rect.w)) * scale));
-    const lo: usize = @intCast(std.math.clamp(x0, 0, width));
-    return .{ lo, @max(lo, @as(usize, @intCast(std.math.clamp(x1, 0, width)))) };
+    const low: usize = @intCast(std.math.clamp(x0, 0, width));
+    return .{ low, @max(low, @as(usize, @intCast(std.math.clamp(x1, 0, width)))) };
 }
 
 /// The chip's cached title-box background, painted again when the raster
 /// key, the memo (title aside) or the box changed.
 fn titleBackground(bar: *Taskbar, now_ms: i64, chip: *ChipState, key: ChipRasterKey, memo: ChipMemo, columns: [2]usize, raster_width: i32, height: i32, scale: f32) ?*const Taskbar.TitleBackground {
-    if (chip.title_background) |*bg| {
-        if (bg.x0 == columns[0] and bg.x1 == columns[1] and bg.height == height and
-            std.meta.eql(bg.key, key) and std.meta.eql(bg.memo, memo)) return bg;
-        gpa.free(bg.pixels);
+    if (chip.title_background) |*title_background| {
+        if (title_background.x0 == columns[0] and title_background.x1 == columns[1] and title_background.height == height and
+            std.meta.eql(title_background.key, key) and std.meta.eql(title_background.memo, memo)) return title_background;
+        gpa.free(title_background.pixels);
         chip.title_background = null;
     }
     const paint = ChipPaint.init(bar, now_ms, chip);
@@ -135,8 +135,8 @@ pub fn repaintChipTitle(bar: *Taskbar, now_ms: i64, chip: *ChipState, memo: Chip
         return false;
     }
     @memcpy(buf.pixels, previous.pixels);
-    const cx: i32 = @intFromFloat(@round(chip.renderX(now_ms)));
-    if (chipTitleRect(cx, bar.box.height, chip.width, key.left, 0)) |rect| {
+    const chip_x: i32 = @intFromFloat(@round(chip.renderX(now_ms)));
+    if (chipTitleRect(chip_x, bar.box.height, chip.width, key.left, 0)) |rect| {
         var background_memo = memo;
         background_memo.title_hash = 0;
         const columns = titleColumns(rect, buf.width, scale);
@@ -177,7 +177,7 @@ pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
         .clock => {
             const time = std.mem.trimStart(u8, std.mem.sliceTo(&bar.clock_time, 0), " ");
             const date = std.mem.sliceTo(&bar.clock_date, 0);
-            const dw = text.measureWidth(date, clockFont(), clock_date_size, scale) catch 0;
+            const date_width = text.measureWidth(date, clockFont(), clock_date_size, scale) catch 0;
             const left: i32 = @intFromFloat(@round(bar.clockX()));
             const width: i32 = @intFromFloat(bar.clockColumnWidth());
             const clock_h: i32 = if (date.len == 0) 20 else 37;
@@ -198,7 +198,7 @@ pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
                 }
             } else |_| {}
             if (date.len != 0) text.drawOpts(buf.pixels, buf.width, buf.height, date, Color.clock_date(), scale, clockFont(), clock_date_size, .{
-                .rect = local(left + @divTrunc(width - dw - 1, 2), date_y, dw + 1, 16, ox, oy),
+                .rect = local(left + @divTrunc(width - date_width - 1, 2), date_y, date_width + 1, 16, ox, oy),
                 .clip = local(left, date_y, width, 16, ox, oy),
                 .italic = ui_theme.taskbar(.clock_italic),
                 .center_ink = true,
@@ -217,14 +217,14 @@ pub fn drawPartText(bar: *Taskbar, now_ms: i64, part: Part, buf: *BarBuffer, ox:
         },
         .tray => {},
         .capture => {
-            const tx: i32 = @intFromFloat(@round(bar.captureX()));
-            const tw = bar.captureWidth();
+            const capture_x: i32 = @intFromFloat(@round(bar.captureX()));
+            const capture_width = bar.captureWidth();
             const label_w = text.measureWidth(capture_label, .manrope, 12, scale) catch 0;
             drawCenteredText(
                 buf.pixels,
                 buf.width,
                 buf.height,
-                local(tx + @divTrunc(tw - label_w, 2), @divTrunc(bar.box.height - trayHit(), 2), tw, trayHit(), ox, oy),
+                local(capture_x + @divTrunc(capture_width - label_w, 2), @divTrunc(bar.box.height - trayHit(), 2), capture_width, trayHit(), ox, oy),
                 capture_label,
                 .{ .r = 1, .g = 1, .b = 1, .a = 1 },
                 scale,

@@ -4,33 +4,33 @@ const std = @import("std");
 /// timestamp and geographic coordinates (latitude and longitude in degrees), using
 /// the NOAA Solar Calculations algorithm.
 pub fn elevation(unix_seconds: i64, lat_deg: f64, lon_deg: f64) f64 {
-    const jd = @as(f64, @floatFromInt(unix_seconds)) / 86400.0 + 2440587.5;
-    const t = (jd - 2451545.0) / 36525.0;
+    const julian_day = @as(f64, @floatFromInt(unix_seconds)) / 86400.0 + 2440587.5;
+    const century = (julian_day - 2451545.0) / 36525.0;
 
     const rad = std.math.rad_per_deg;
 
     // Geometric mean longitude of the sun (degrees)
-    var l0 = @mod(280.46646 + t * (36000.76983 + 0.0003032 * t), 360.0);
-    if (l0 < 0.0) l0 += 360.0;
+    var mean_longitude = @mod(280.46646 + century * (36000.76983 + 0.0003032 * century), 360.0);
+    if (mean_longitude < 0.0) mean_longitude += 360.0;
 
     // Mean anomaly of the sun (degrees)
-    const m = 357.52911 + t * (35999.05029 - 0.0001537 * t);
+    const mean_anomaly = 357.52911 + century * (35999.05029 - 0.0001537 * century);
 
     // Eccentricity of Earth orbit
-    const e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t);
+    const eccentricity = 0.016708634 - century * (0.000042037 + 0.0000001267 * century);
 
     // Sun equation of center
-    const c = @sin(m * rad) * (1.914602 - t * (0.004817 + 0.000014 * t)) +
-        @sin(2.0 * m * rad) * (0.019993 - 0.000101 * t) +
-        @sin(3.0 * m * rad) * 0.000289;
+    const center_equation = @sin(mean_anomaly * rad) * (1.914602 - century * (0.004817 + 0.000014 * century)) +
+        @sin(2.0 * mean_anomaly * rad) * (0.019993 - 0.000101 * century) +
+        @sin(3.0 * mean_anomaly * rad) * 0.000289;
 
     // Sun true longitude and apparent longitude (degrees)
-    const sun_true_long = l0 + c;
-    const sun_app_long = sun_true_long - 0.00569 - 0.00478 * @sin((125.04 - 1934.136 * t) * rad);
+    const sun_true_long = mean_longitude + center_equation;
+    const sun_app_long = sun_true_long - 0.00569 - 0.00478 * @sin((125.04 - 1934.136 * century) * rad);
 
     // Mean obliquity of the ecliptic (degrees)
-    const mean_obliq = 23.0 + (26.0 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60.0) / 60.0;
-    const obliq_corr = mean_obliq + 0.00256 * @cos((125.04 - 1934.136 * t) * rad);
+    const mean_obliq = 23.0 + (26.0 + (21.448 - century * (46.815 + century * (0.00059 - century * 0.001813))) / 60.0) / 60.0;
+    const obliq_corr = mean_obliq + 0.00256 * @cos((125.04 - 1934.136 * century) * rad);
 
     // Sun declination (radians)
     const sin_declin = @sin(obliq_corr * rad) * @sin(sun_app_long * rad);
@@ -38,11 +38,11 @@ pub fn elevation(unix_seconds: i64, lat_deg: f64, lon_deg: f64) f64 {
 
     // Equation of time (minutes)
     const y = std.math.pow(f64, @tan(obliq_corr * rad / 2.0), 2.0);
-    const eq_of_time = 4.0 * std.math.deg_per_rad * (y * @sin(2.0 * l0 * rad) -
-        2.0 * e * @sin(m * rad) +
-        4.0 * e * y * @sin(m * rad) * @cos(2.0 * l0 * rad) -
-        0.5 * y * y * @sin(4.0 * l0 * rad) -
-        1.25 * e * e * @sin(2.0 * m * rad));
+    const eq_of_time = 4.0 * std.math.deg_per_rad * (y * @sin(2.0 * mean_longitude * rad) -
+        2.0 * eccentricity * @sin(mean_anomaly * rad) +
+        4.0 * eccentricity * y * @sin(mean_anomaly * rad) * @cos(2.0 * mean_longitude * rad) -
+        0.5 * y * y * @sin(4.0 * mean_longitude * rad) -
+        1.25 * eccentricity * eccentricity * @sin(2.0 * mean_anomaly * rad));
 
     // True solar time in minutes from midnight
     const time_of_day_s = @mod(unix_seconds, 86400);

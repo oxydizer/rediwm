@@ -88,16 +88,16 @@ pub fn testPdf(a: A, media: Media, kind: PdfKind) ![]u8 {
     if (kind == .page and (w < 88 or h < 110)) return error.MediaTooSmall;
     var stream: std.Io.Writer.Allocating = .init(a);
     defer stream.deinit();
-    const sw = &stream.writer;
-    try sw.print("0 G 0.5 w 8 8 {d:.3} {d:.3} re S\n", .{ w - 16, h - 16 });
+    const sink = &stream.writer;
+    try sink.print("0 G 0.5 w 8 8 {d:.3} {d:.3} re S\n", .{ w - 16, h - 16 });
     if (kind == .ruler) {
-        try sw.writeAll("12 12 144 216 re S\nBT /F1 9 Tf 16 222 Td (2 x 3 inches / 50.8 x 76.2 mm) Tj ET\n");
+        try sink.writeAll("12 12 144 216 re S\nBT /F1 9 Tf 16 222 Td (2 x 3 inches / 50.8 x 76.2 mm) Tj ET\n");
         // Quarter-inch tick marks along the known-size rectangle.
-        for (1..8) |n| try sw.print("{d} 12 m {d} 17 l S\n", .{ 12 + n * 18, 12 + n * 18 });
-        for (1..12) |n| try sw.print("12 {d} m 17 {d} l S\n", .{ 12 + n * 18, 12 + n * 18 });
+        for (1..8) |tick| try sink.print("{d} 12 m {d} 17 l S\n", .{ 12 + tick * 18, 12 + tick * 18 });
+        for (1..12) |tick| try sink.print("12 {d} m 17 {d} l S\n", .{ 12 + tick * 18, 12 + tick * 18 });
     } else {
-        try sw.writeAll("12 12 72 72 re S\nBT /F1 9 Tf 12 92 Td (1 inch / 25.4 mm square) Tj ET\n");
-        try sw.print("BT /F1 10 Tf 12 {d:.3} Td (RediWM printer test - print at 100%) Tj ET\n", .{h - 24});
+        try sink.writeAll("12 12 72 72 re S\nBT /F1 9 Tf 12 92 Td (1 inch / 25.4 mm square) Tj ET\n");
+        try sink.print("BT /F1 10 Tf 12 {d:.3} Td (RediWM printer test - print at 100%) Tj ET\n", .{h - 24});
     }
     var out: std.Io.Writer.Allocating = .init(a);
     defer out.deinit();

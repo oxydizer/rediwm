@@ -25,12 +25,12 @@ pub fn isVpn(kind: []const u8) bool {
     return std.mem.eql(u8, kind, "vpn") or std.mem.eql(u8, kind, "wireguard");
 }
 
-fn collect(m: *const network.Manager, out: *[max_rows]Entry) usize {
+fn collect(manager: *const network.Manager, out: *[max_rows]Entry) usize {
     var count: usize = 0;
-    for (m.saved[0..m.saved_count]) |saved| {
+    for (manager.saved[0..manager.saved_count]) |saved| {
         if (!saved.loaded or !isVpn(saved.kind.slice()) or count == max_rows) continue;
         out[count] = .{ .profile = saved.path, .name = saved.id };
-        for (m.actives[0..m.active_count]) |act| if (std.mem.eql(u8, act.profile.slice(), saved.path.slice())) {
+        for (manager.actives[0..manager.active_count]) |act| if (std.mem.eql(u8, act.profile.slice(), saved.path.slice())) {
             out[count].active = act.path;
             out[count].state = act.state;
         };
@@ -50,12 +50,12 @@ fn stateLabel(state: u32, active: bool) []const u8 {
 }
 
 pub fn build(cc: *panel.ControlCenter, a: Allocator) !W {
-    const m = cc.server.network;
+    const manager = cc.server.network;
     var items: std.ArrayList(W) = .empty;
     try items.append(a, text(i18n.tr("VPN"), 20, false));
     var entries: [max_rows]Entry = undefined;
-    const count = if (m) |n| collect(n, &entries) else 0;
-    const locked = if (m) |n| n.access == .locked or n.access == .denied or n.unlocking or n.edit_busy else true;
+    const count = if (manager) |found| collect(found, &entries) else 0;
+    const locked = if (manager) |found| found.access == .locked or found.access == .denied or found.unlocking or found.edit_busy else true;
     for (entries[0..count], 0..) |entry, i| {
         const connected = entry.active.len != 0 and entry.state == 2;
         var labels = try group(a, .column, &.{ text(try a.dupe(u8, entry.name.slice()), 15, false), text(stateLabel(entry.state, entry.active.len != 0), 12, true) });
@@ -84,8 +84,8 @@ fn owner(raw: ?*anyopaque) *panel.ControlCenter {
 }
 
 fn entryAt(cc: *panel.ControlCenter, index: usize, out: *[max_rows]Entry) ?Entry {
-    const m = cc.server.network orelse return null;
-    const count = collect(m, out);
+    const manager = cc.server.network orelse return null;
+    const count = collect(manager, out);
     return if (index < count) out[index] else null;
 }
 
@@ -93,8 +93,8 @@ fn toggleClicked(raw: ?*anyopaque, index: usize) void {
     const cc = owner(raw);
     var entries: [max_rows]Entry = undefined;
     const entry = entryAt(cc, index, &entries) orelse return;
-    const m = cc.server.network.?;
-    if (entry.active.len != 0) m.deactivate(entry.active.slice()) else m.activate(entry.profile.slice());
+    const manager = cc.server.network.?;
+    if (entry.active.len != 0) manager.deactivate(entry.active.slice()) else manager.activate(entry.profile.slice());
     cc.refresh();
 }
 

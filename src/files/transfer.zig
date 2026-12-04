@@ -24,15 +24,15 @@ pub const Receive = struct {
         var buf: [65536]u8 = undefined;
         // One chunk per event-loop iteration keeps large offers fair to input.
         while (true) {
-            const n = c.read(self.fd, &buf, buf.len);
-            if (n == 0) return true;
-            if (n < 0) switch (std.posix.errno(n)) {
+            const got = c.read(self.fd, &buf, buf.len);
+            if (got == 0) return true;
+            if (got < 0) switch (std.posix.errno(got)) {
                 .INTR => continue,
                 .AGAIN => return false,
                 else => return error.ReadFailed,
             };
-            if (self.bytes.items.len + @as(usize, @intCast(n)) > limit) return error.TooLarge;
-            try self.bytes.appendSlice(a, buf[0..@intCast(n)]);
+            if (self.bytes.items.len + @as(usize, @intCast(got)) > limit) return error.TooLarge;
+            try self.bytes.appendSlice(a, buf[0..@intCast(got)]);
             return false;
         }
     }
@@ -57,14 +57,14 @@ pub const Send = struct {
     pub fn write(self: *Send) !bool {
         if (self.offset == self.bytes.len) return true;
         while (true) {
-            const n = c.write(self.fd, self.bytes.ptr + self.offset, @min(65536, self.bytes.len - self.offset));
-            if (n < 0) switch (std.posix.errno(n)) {
+            const wrote = c.write(self.fd, self.bytes.ptr + self.offset, @min(65536, self.bytes.len - self.offset));
+            if (wrote < 0) switch (std.posix.errno(wrote)) {
                 .INTR => continue,
                 .AGAIN => return false,
                 else => return error.WriteFailed,
             };
-            if (n == 0) return error.WriteFailed;
-            self.offset += @intCast(n);
+            if (wrote == 0) return error.WriteFailed;
+            self.offset += @intCast(wrote);
             return self.offset == self.bytes.len;
         }
     }

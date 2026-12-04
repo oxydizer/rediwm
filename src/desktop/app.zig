@@ -131,9 +131,9 @@ pub const App = struct {
         self.damage.rubberband(self.presented_selection, if (self.rubber) self.selectionRect() else null);
     }
     pub fn themeChanged(self: *App) void {
-        for (self.icons.items) |*ic| {
-            ic.raster.deinit();
-            ic.name_cache.deinit();
+        for (self.icons.items) |*icon| {
+            icon.raster.deinit();
+            icon.name_cache.deinit();
         }
         self.invalidate();
     }
@@ -143,21 +143,21 @@ pub const App = struct {
         self.damage.clear();
         self.dirty = false;
     }
-    pub fn damageRect(self: *App, r: grid.Rect) void {
+    pub fn damageRect(self: *App, rect: grid.Rect) void {
         self.dirty = true;
-        self.damage.add(r);
+        self.damage.add(rect);
     }
     pub fn damageIcon(self: *App, index: usize) void {
         if (index >= self.icons.items.len) return;
         self.damageRect(self.iconRect(index));
     }
     pub fn iconRect(self: *App, index: usize) grid.Rect {
-        var r = self.geometry.rect(self.icons.items[index].cell);
+        var cell = self.geometry.rect(self.icons.items[index].cell);
         if (self.dragging and self.pressed == index) {
-            r.x = @intFromFloat(self.x - @as(f64, @floatFromInt(r.w)) / 2);
-            r.y = @intFromFloat(self.y - 40);
+            cell.x = @intFromFloat(self.x - @as(f64, @floatFromInt(cell.w)) / 2);
+            cell.y = @intFromFloat(self.y - 40);
         }
-        return r;
+        return cell;
     }
     /// Shared membership for the preview and the Trash operation.
     pub fn dragMember(self: *const App, index: usize) bool {
@@ -181,15 +181,15 @@ pub const App = struct {
         self.closeTrashCard();
         self.deletion.deinit();
         self.rename_editor.deinit();
-        if (self.wallpaper) |im| a.free(im.pixels);
-        for (self.icons.items) |*ic| {
-            ic.name_cache.deinit();
-            ic.raster.deinit();
-            freeItem(ic.item);
+        if (self.wallpaper) |wallpaper| a.free(wallpaper.pixels);
+        for (self.icons.items) |*icon| {
+            icon.name_cache.deinit();
+            icon.raster.deinit();
+            freeItem(icon.item);
         }
         self.icons.deinit(a);
         self.edit_text.deinit(a);
-        for (self.clipboard.items) |p| a.free(p);
+        for (self.clipboard.items) |item| a.free(item);
         self.clipboard.deinit(a);
     }
     pub fn sync(self: *App) void {
@@ -199,12 +199,12 @@ pub const App = struct {
         // Every rescan reloads the wallpaper; only a different image counts
         // as a change for hosts that draw it elsewhere too.
         if (!sameImage(self.wallpaper, snap.wallpaper)) {
-            if (self.wallpaper) |im| a.free(im.pixels);
+            if (self.wallpaper) |wallpaper| a.free(wallpaper.pixels);
             self.wallpaper = null;
             self.wallpaper_revision +%= 1;
-            if (snap.wallpaper) |im| {
-                var owned = im;
-                owned.pixels = a.dupe(u32, im.pixels) catch return;
+            if (snap.wallpaper) |wallpaper| {
+                var owned = wallpaper;
+                owned.pixels = a.dupe(u32, wallpaper.pixels) catch return;
                 self.wallpaper = owned;
             }
         }
@@ -213,25 +213,25 @@ pub const App = struct {
         self.icon_only = snap.icon_only;
         self.catalog = snap.catalog;
         if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
-        for (self.icons.items) |*ic| {
+        for (self.icons.items) |*icon| {
             var found = false;
-            for (snap.items) |item| if (std.mem.eql(u8, item.path, ic.item.path)) {
+            for (snap.items) |item| if (std.mem.eql(u8, item.path, icon.item.path)) {
                 found = true;
                 break;
             };
-            if (!found and ic.removed == null) {
-                ic.removed = now;
-                if (self.edit == .rename and ic.selected) self.edit = .none;
+            if (!found and icon.removed == null) {
+                icon.removed = now;
+                if (self.edit == .rename and icon.selected) self.edit = .none;
             }
         }
         var layout_changed = false;
         for (snap.items) |item| {
             var found = false;
-            for (self.icons.items) |*ic| if (std.mem.eql(u8, item.path, ic.item.path) or (ic.removed != null and item.inode != 0 and item.inode == ic.item.inode and item.device == ic.item.device)) {
+            for (self.icons.items) |*icon| if (std.mem.eql(u8, item.path, icon.item.path) or (icon.removed != null and item.inode != 0 and item.inode == icon.item.inode and item.device == icon.item.device)) {
                 const owned = copyItem(item) catch continue;
-                if (!std.mem.eql(u8, item.path, ic.item.path)) layout_changed = true;
-                ic.replaceItem(owned);
-                ic.removed = null;
+                if (!std.mem.eql(u8, item.path, icon.item.path)) layout_changed = true;
+                icon.replaceItem(owned);
+                icon.removed = null;
                 found = true;
                 break;
             };
@@ -248,8 +248,8 @@ pub const App = struct {
         if (snap.created_folder) |created| {
             if (self.edit == .folder and created.token == self.folder_token) {
                 self.edit = .none;
-                for (self.icons.items, 0..) |ic, i| {
-                    if (ic.removed == null and std.mem.eql(u8, ic.item.path, created.path)) {
+                for (self.icons.items, 0..) |icon, i| {
+                    if (icon.removed == null and std.mem.eql(u8, icon.item.path, created.path)) {
                         self.deselect();
                         self.icons.items[i].selected = true;
                         self.beginEdit(.rename);
@@ -291,12 +291,12 @@ pub const App = struct {
     pub fn persist(self: *App) void {
         var positions: std.ArrayList(config.Position) = .empty;
         defer positions.deinit(a);
-        for (self.icons.items) |ic| if (ic.removed == null) {
-            if (ic.item.builtin != .none) {
-                const home = self.defaultCell(ic.item.builtin);
-                if (ic.cell.col == home.col and ic.cell.row == home.row) continue;
+        for (self.icons.items) |icon| if (icon.removed == null) {
+            if (icon.item.builtin != .none) {
+                const home = self.defaultCell(icon.item.builtin);
+                if (icon.cell.col == home.col and icon.cell.row == home.row) continue;
             }
-            positions.append(a, .{ .path = ic.item.path, .cell = ic.cell }) catch return;
+            positions.append(a, .{ .path = icon.item.path, .cell = icon.cell }) catch return;
         };
         const data = config.encode(a, positions.items) catch return;
         defer a.free(data);
@@ -342,7 +342,7 @@ pub const App = struct {
         if (self.notice_until != 0) deadline = self.notice_until;
         if (self.pressed != null and !self.dragging and now < self.down_at + 150) {
             const drag_at = self.down_at + 150;
-            deadline = if (deadline) |d| @min(d, drag_at) else drag_at;
+            deadline = if (deadline) |at| @min(at, drag_at) else drag_at;
         }
         return deadline;
     }
@@ -381,21 +381,21 @@ pub const App = struct {
         const step_ms = if (self.last_tick_active) now - previous_tick else @min(now - previous_tick, 16);
         const delta = std.math.clamp(@as(f64, @floatFromInt(step_ms)) / 150.0, 0, 1);
         self.last_tick = now;
-        for (self.icons.items, 0..) |*ic, index| {
+        for (self.icons.items, 0..) |*icon, index| {
             const target_hover: f64 = if (self.hover == index) 1 else 0;
-            const target_selection: f64 = if (ic.selected) 1 else 0;
-            const previous_hover = ic.hover_amount;
-            const previous_selection = ic.selection_amount;
-            ic.hover_amount += std.math.clamp(target_hover - ic.hover_amount, -delta, delta);
-            ic.selection_amount += std.math.clamp(target_selection - ic.selection_amount, -delta, delta);
-            if (previous_hover != ic.hover_amount or previous_selection != ic.selection_amount or (now < self.launching_until and ic.selected)) self.damageIcon(index);
-            if (ic.hover_amount != target_hover or ic.selection_amount != target_selection) active = true;
+            const target_selection: f64 = if (icon.selected) 1 else 0;
+            const previous_hover = icon.hover_amount;
+            const previous_selection = icon.selection_amount;
+            icon.hover_amount += std.math.clamp(target_hover - icon.hover_amount, -delta, delta);
+            icon.selection_amount += std.math.clamp(target_selection - icon.selection_amount, -delta, delta);
+            if (previous_hover != icon.hover_amount or previous_selection != icon.selection_amount or (now < self.launching_until and icon.selected)) self.damageIcon(index);
+            if (icon.hover_amount != target_hover or icon.selection_amount != target_selection) active = true;
         }
         var i: usize = 0;
         while (i < self.icons.items.len) {
-            const ic = self.icons.items[i];
-            if (ic.removed) |t| {
-                if (now - t >= 150) {
+            const icons = self.icons.items[i];
+            if (icons.removed) |removed_value| {
+                if (now - removed_value >= 150) {
                     var removed = self.icons.orderedRemove(i);
                     removed.name_cache.deinit();
                     removed.raster.deinit();
@@ -412,8 +412,8 @@ pub const App = struct {
                 }
                 active = true;
                 self.damageIcon(i);
-            } else if (previous_tick - ic.born < 200) {
-                active = now - ic.born < 200 or active;
+            } else if (previous_tick - icons.born < 200) {
+                active = now - icons.born < 200 or active;
                 self.damageIcon(i);
             }
             i += 1;

@@ -280,13 +280,13 @@ pub fn sync(self: *App) void {
         if (!ok) self.setStatusNotice(tr("Could not save the Files setting."), true);
         self.invalidate();
     }
-    if (new_theme) |t| {
-        self.single_click_open = t.single_click_open;
-        self.audio_player = t.audio_player;
-        self.setDefaultFoldersFirst(t.folders_first);
-        self.setAutoFolderSizes(t.auto_folder_sizes);
+    if (new_theme) |theme_update| {
+        self.single_click_open = theme_update.single_click_open;
+        self.audio_player = theme_update.audio_player;
+        self.setDefaultFoldersFirst(theme_update.folders_first);
+        self.setAutoFolderSizes(theme_update.auto_folder_sizes);
         self.open_on_release = null;
-        t.apply();
+        theme_update.apply();
         self.theme_cfg.override_root = @import("app_kit").settings.iconRoot();
         const base = @import("app_kit").settings.iconTheme();
         self.theme_cfg.theme_name = if (base.len > 0) base else if (std.c.getenv("REDIWM_ICON_THEME")) |name| std.mem.span(name) else "Adwaita";
@@ -319,7 +319,7 @@ pub fn sync(self: *App) void {
         return;
     }
     const snap = self.worker.takeSnapshot() orelse {
-        if (self.worker.takeGit()) |g| return applyGit(self, g);
+        if (self.worker.takeGit()) |result| return applyGit(self, result);
         if (self.torrents.rows_changed or self.transfer_rows_dirty) {
             self.transfer_rows_dirty = false;
             self.rebuildView();
@@ -327,7 +327,7 @@ pub fn sync(self: *App) void {
         return;
     };
     applySnapshot(self, snap);
-    if (self.worker.takeGit()) |g| applyGit(self, g);
+    if (self.worker.takeGit()) |result| applyGit(self, result);
 }
 
 /// A Git result for the folder on screen replaces the window's; one for an
@@ -366,11 +366,11 @@ pub fn applySnapshot(self: *App, snap: *worker_mod.Snapshot) void {
     self.snapshot = snap;
     // A listing carries a Git result on entering a folder; a rescan keeps
     // the window's until the Git thread publishes the next.
-    if (snap.git) |g| {
+    if (snap.git) |git| {
         snap.git = null;
-        replaceGit(self, g);
-    } else if (self.git_result) |g| {
-        if (!std.mem.eql(u8, g.dir, snap.dir)) replaceGit(self, null);
+        replaceGit(self, git);
+    } else if (self.git_result) |git_result| {
+        if (!std.mem.eql(u8, git_result.dir, snap.dir)) replaceGit(self, null);
     }
     self.column_resize = null;
     self.clampSidebarScroll();
@@ -482,37 +482,37 @@ pub fn matches(self: *App, item: worker_mod.Item) bool {
     return fold.contains(searchable, self.search.text.items, .{ .turkish = @import("i18n").isTurkish() });
 }
 
-pub fn lessThan(mode: Sort, a: ViewItem, b: ViewItem) bool {
-    return ordered(.{ .mode = mode, .folders_first = true }, a, b);
+pub fn lessThan(mode: Sort, left: ViewItem, right: ViewItem) bool {
+    return ordered(.{ .mode = mode, .folders_first = true }, left, right);
 }
 
 pub const Order = struct { mode: Sort, folders_first: bool };
 
-pub fn ordered(order_by: Order, a: ViewItem, b: ViewItem) bool {
+pub fn ordered(order_by: Order, left: ViewItem, right: ViewItem) bool {
     const mode = order_by.mode;
     // Directories ahead of files for every sort mode, unless turned off.
-    if (order_by.folders_first and a.is_dir != b.is_dir) return a.is_dir;
+    if (order_by.folders_first and left.is_dir != right.is_dir) return left.is_dir;
     if (mode == .size or mode == .size_asc) {
-        if (a.is_dir and b.is_dir) {
-            const a_calc = a.bytes >= 0;
-            const b_calc = b.bytes >= 0;
+        if (left.is_dir and right.is_dir) {
+            const a_calc = left.bytes >= 0;
+            const b_calc = right.bytes >= 0;
             if (a_calc != b_calc) return a_calc;
-            if (a_calc and b_calc and a.bytes != b.bytes) {
-                return if (mode == .size) a.bytes > b.bytes else a.bytes < b.bytes;
+            if (a_calc and b_calc and left.bytes != right.bytes) {
+                return if (mode == .size) left.bytes > right.bytes else left.bytes < right.bytes;
             }
-        } else if (a.bytes != b.bytes) {
-            return if (mode == .size) a.bytes > b.bytes else a.bytes < b.bytes;
+        } else if (left.bytes != right.bytes) {
+            return if (mode == .size) left.bytes > right.bytes else left.bytes < right.bytes;
         }
     }
-    const a_date = if (a.opened != 0) a.opened else a.mtime;
-    const b_date = if (b.opened != 0) b.opened else b.mtime;
+    const a_date = if (left.opened != 0) left.opened else left.mtime;
+    const b_date = if (right.opened != 0) right.opened else right.mtime;
     if (mode == .modified and a_date != b_date) return a_date > b_date;
     if (mode == .modified_asc and a_date != b_date) return a_date < b_date;
     if (mode == .type or mode == .type_desc) {
-        const order = std.mem.order(u8, itemType(a), itemType(b));
+        const order = std.mem.order(u8, itemType(left), itemType(right));
         if (order != .eq) return if (mode == .type) order == .lt else order == .gt;
     }
-    const order = collation.order(a.sort_key orelse a.text(), b.sort_key orelse b.text(), a.text(), b.text(), a.path, b.path);
+    const order = collation.order(left.sort_key orelse left.text(), right.sort_key orelse right.text(), left.text(), right.text(), left.path, right.path);
     return if (mode == .name_desc) order == .gt else order == .lt;
 }
 
@@ -521,8 +521,8 @@ fn oldItem(items: []const ViewItem, index: ?usize) ?*const ViewItem {
     return if (i < items.len) &items[i] else null;
 }
 
-fn sameEntry(a: ViewItem, b: ViewItem) bool {
-    return std.mem.eql(u8, a.path, b.path) and std.meta.eql(a.entry_key, b.entry_key);
+fn sameEntry(left: ViewItem, right: ViewItem) bool {
+    return std.mem.eql(u8, left.path, right.path) and std.meta.eql(left.entry_key, right.entry_key);
 }
 
 pub fn rebuildView(self: *App) void {
@@ -567,24 +567,24 @@ pub fn rebuildView(self: *App) void {
     self.last_click_index = null;
     if (self.error_message == null) {
         if (self.recursive_search_active) {
-            for (self.recursive_results.items) |it| {
-                if (!self.matches(it)) continue;
-                const previous = if (selected_paths.get(it.path)) |item| prev: {
-                    break :prev if (std.meta.eql(item.entry_key, it.entry_key)) item else null;
+            for (self.recursive_results.items) |result| {
+                if (!self.matches(result)) continue;
+                const previous = if (selected_paths.get(result.path)) |item| prev: {
+                    break :prev if (std.meta.eql(item.entry_key, result.entry_key)) item else null;
                 } else null;
                 self.items.append(allocator, .{
-                    .name = mem.dupe(u8, it.name) catch continue,
-                    .label = mem.dupe(u8, it.label) catch continue,
-                    .path = mem.dupe(u8, it.path) catch continue,
-                    .is_dir = it.is_dir,
-                    .is_symlink = it.is_symlink,
-                    .is_broken = it.is_broken,
-                    .bytes = it.bytes,
-                    .mtime = it.mtime,
-                    .mode = it.mode,
-                    .owner_uid = it.owner_uid,
+                    .name = mem.dupe(u8, result.name) catch continue,
+                    .label = mem.dupe(u8, result.label) catch continue,
+                    .path = mem.dupe(u8, result.path) catch continue,
+                    .is_dir = result.is_dir,
+                    .is_symlink = result.is_symlink,
+                    .is_broken = result.is_broken,
+                    .bytes = result.bytes,
+                    .mtime = result.mtime,
+                    .mode = result.mode,
+                    .owner_uid = result.owner_uid,
                     .permissions_text = mem.dupe(u8, "") catch continue,
-                    .icon_name = mem.dupe(u8, it.icon_name) catch continue,
+                    .icon_name = mem.dupe(u8, result.icon_name) catch continue,
                     .selected = if (previous) |item| item.selected else false,
                     .selection_fill = if (previous) |item| item.selection_fill else .{},
                     .selection_border = if (previous) |item| item.selection_border else .{},
@@ -597,55 +597,55 @@ pub fn rebuildView(self: *App) void {
             // Git comes apart from the listing (`worker_git.zig`): statuses
             // by name, deleted files as extra rows, the flat changed list.
             const git_result = self.git_result;
-            const repo: ?@import("git.zig").Repository = if (git_result) |g| g.repository else null;
-            const missing: []const worker_mod.Item = if (git_result) |g| g.missing else &.{};
+            const repo: ?@import("git.zig").Repository = if (git_result) |found| found.repository else null;
+            const missing: []const worker_mod.Item = if (git_result) |found| found.missing else &.{};
             var listed: std.StringHashMapUnmanaged(void) = .empty;
             defer listed.deinit(self.allocator);
-            if (missing.len > 0) for (snap.items) |it| listed.put(self.allocator, it.name, {}) catch {};
+            if (missing.len > 0) for (snap.items) |present| listed.put(self.allocator, present.name, {}) catch {};
             const changed_only = self.changedOnly();
             const sources: [2][]const worker_mod.Item = if (changed_only)
-                .{ if (git_result) |g| g.changed else &.{}, &.{} }
+                .{ if (git_result) |found| found.changed else &.{}, &.{} }
             else
                 .{ snap.items, missing };
-            for (sources, 0..) |source, part| for (source) |it| {
+            for (sources, 0..) |source, part| for (source) |candidate| {
                 // A file deleted in Git but present again on disk is a listing row.
-                if (part == 1 and listed.contains(it.name)) continue;
-                if (!self.matches(it)) continue;
+                if (part == 1 and listed.contains(candidate.name)) continue;
+                if (!self.matches(candidate)) continue;
                 const from_listing = part == 0 and !changed_only;
-                const previous = if (selected_paths.get(it.path)) |item| prev: {
-                    break :prev if (std.meta.eql(item.entry_key, it.entry_key)) item else null;
+                const previous = if (selected_paths.get(candidate.path)) |item| prev: {
+                    break :prev if (std.meta.eql(item.entry_key, candidate.entry_key)) item else null;
                 } else null;
                 const selected = if (previous) |item| item.selected else false;
-                var bytes = it.bytes;
-                if (it.is_dir and !it.is_symlink) {
+                var bytes = candidate.bytes;
+                if (candidate.is_dir and !candidate.is_symlink) {
                     // Folders sort by what is known of their size, unknown last.
                     bytes = -1;
                     if (self.size_service orelse @import("app_folder_size.zig").sharedService()) |svc| {
-                        const info = svc.lookupIdentity(null, it.path, it.directory_key);
+                        const info = svc.lookupIdentity(null, candidate.path, candidate.directory_key);
                         if (info.known()) bytes = info.bytes;
                     }
                 }
                 self.items.append(allocator, .{
-                    .name = mem.dupe(u8, it.name) catch continue,
-                    .label = mem.dupe(u8, if (self.changedOnly() and self.full_paths) it.label else "") catch continue,
-                    .sort_key = if (if (self.changedOnly() and self.full_paths and it.label.len > 0) it.label_key else it.name_key) |key| mem.dupe(u8, key) catch continue else null,
-                    .path = mem.dupe(u8, it.path) catch continue,
-                    .is_dir = it.is_dir,
-                    .is_symlink = it.is_symlink,
-                    .is_broken = it.is_broken,
-                    .entry_key = it.entry_key,
-                    .directory_key = it.directory_key,
-                    .git_status = if (from_listing) (if (repo) |r| r.status(it.name) else it.git_status) else it.git_status,
-                    .git_lines = if (from_listing) (if (repo) |r| r.lines(it.name) else it.git_lines) else it.git_lines,
-                    .missing = it.missing,
+                    .name = mem.dupe(u8, candidate.name) catch continue,
+                    .label = mem.dupe(u8, if (self.changedOnly() and self.full_paths) candidate.label else "") catch continue,
+                    .sort_key = if (if (self.changedOnly() and self.full_paths and candidate.label.len > 0) candidate.label_key else candidate.name_key) |key| mem.dupe(u8, key) catch continue else null,
+                    .path = mem.dupe(u8, candidate.path) catch continue,
+                    .is_dir = candidate.is_dir,
+                    .is_symlink = candidate.is_symlink,
+                    .is_broken = candidate.is_broken,
+                    .entry_key = candidate.entry_key,
+                    .directory_key = candidate.directory_key,
+                    .git_status = if (from_listing) (if (repo) |repository| repository.status(candidate.name) else candidate.git_status) else candidate.git_status,
+                    .git_lines = if (from_listing) (if (repo) |repository| repository.lines(candidate.name) else candidate.git_lines) else candidate.git_lines,
+                    .missing = candidate.missing,
                     .bytes = bytes,
-                    .mtime = it.mtime,
-                    .opened = it.opened,
-                    .mode = it.mode,
-                    .owner_uid = it.owner_uid,
-                    .permissions_text = std.fmt.allocPrint(mem, "{s} ({s})", .{ formatPermissions(it.mode), it.owner }) catch continue,
-                    .icon_name = mem.dupe(u8, it.icon_name) catch continue,
-                    .icon_candidates = @import("associations.zig").dupeCandidates(mem, it.icon_candidates) catch continue,
+                    .mtime = candidate.mtime,
+                    .opened = candidate.opened,
+                    .mode = candidate.mode,
+                    .owner_uid = candidate.owner_uid,
+                    .permissions_text = std.fmt.allocPrint(mem, "{s} ({s})", .{ formatPermissions(candidate.mode), candidate.owner }) catch continue,
+                    .icon_name = mem.dupe(u8, candidate.icon_name) catch continue,
+                    .icon_candidates = @import("associations.zig").dupeCandidates(mem, candidate.icon_candidates) catch continue,
                     .selected = selected,
                     .selection_fill = if (previous) |item| item.selection_fill else .{},
                     .selection_border = if (previous) |item| item.selection_border else .{},

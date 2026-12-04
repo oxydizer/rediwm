@@ -60,18 +60,18 @@ pub fn deinitIcons() void {
     builtin_icons = .empty;
 }
 fn builtinIcon(glyph: @import("ui").layout.IconId, size: i32, generation: u64) ?icons.Entry {
-    for (builtin_icons.items) |s| if (s.glyph == glyph and s.entry.size == size and s.generation == generation) return s.entry;
+    for (builtin_icons.items) |builtin_icon| if (builtin_icon.glyph == glyph and builtin_icon.entry.size == size and builtin_icon.generation == generation) return builtin_icon.entry;
     const inner = @divTrunc(size * 3, 4);
     const mask = @import("ui").shell_icons.getOwned(glyph, inner) orelse return null;
     defer a.free(mask.alpha);
-    const n: usize = @intCast(size);
-    const pixels = a.alloc(u32, n * n) catch return null;
+    const edge: usize = @intCast(size);
+    const pixels = a.alloc(u32, edge * edge) catch return null;
     @memset(pixels, 0);
     const pad: usize = @intCast(@divTrunc(size - mask.size, 2));
-    const m: usize = @intCast(mask.size);
-    for (0..m) |y| for (0..m) |x| {
-        const v: u32 = mask.alpha[y * m + x];
-        pixels[(y + pad) * n + x + pad] = v << 24 | v << 16 | v << 8 | v; // premultiplied white
+    const mask_size: usize = @intCast(mask.size);
+    for (0..mask_size) |y| for (0..mask_size) |x| {
+        const alpha: u32 = mask.alpha[y * mask_size + x];
+        pixels[(y + pad) * edge + x + pad] = alpha << 24 | alpha << 16 | alpha << 8 | alpha; // premultiplied white
     };
     const entry = icons.Entry{ .pixels = pixels, .size = size };
     builtin_icons.append(a, .{ .glyph = glyph, .entry = entry, .generation = generation }) catch {
@@ -122,7 +122,7 @@ pub const Worker = struct {
     pub fn init(io: std.Io, env: std.process.Environ, child_env: std.process.Environ.Map) !*Worker {
         const self = try a.create(Worker);
         const home = env.getPosix("HOME") orelse return error.NoHome;
-        const dir = if (env.getPosix("REDIWM_DESKTOP_DIR")) |d| try a.dupe(u8, d) else try std.fmt.allocPrint(a, "{s}/Desktop", .{home});
+        const dir = if (env.getPosix("REDIWM_DESKTOP_DIR")) |value| try a.dupe(u8, value) else try std.fmt.allocPrint(a, "{s}/Desktop", .{home});
         const config_home = env.getPosix("XDG_CONFIG_HOME") orelse try std.fmt.allocPrint(a, "{s}/.config", .{home});
         defer if (env.getPosix("XDG_CONFIG_HOME") == null) a.free(config_home);
         self.* = .{ .io = io, .environ = env, .child_env = child_env, .dir = dir, .layout = try std.fmt.allocPrint(a, "{s}/rediwm-desktop/layout.toml", .{config_home}), .theme_cfg = try theme.resolveConfig(a, env) };
@@ -137,7 +137,7 @@ pub const Worker = struct {
     pub fn stopAndJoin(self: *Worker) void {
         self.stop.store(true, .release);
         signal(self.wake_worker);
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
         self.thread = null;
     }
     pub fn deinit(self: *Worker) void {
@@ -149,7 +149,7 @@ pub const Worker = struct {
         }
         if (self.wake_worker >= 0) _ = c.close(self.wake_worker);
         if (self.wake_main >= 0) _ = c.close(self.wake_main);
-        if (self.pending) |s| s.destroy();
+        if (self.pending) |pending| pending.destroy();
         if (self.created_folder) |created| a.free(created.path);
         for (self.commands.items) |cmd| {
             a.free(cmd.path);
@@ -168,7 +168,7 @@ pub const Worker = struct {
             a.free(self.theme_cfg.override_root);
         }
         self.child_env.deinit();
-        for (self.theme_cfg.base_dirs) |d| a.free(d);
+        for (self.theme_cfg.base_dirs) |base_dir| a.free(base_dir);
         a.free(self.theme_cfg.base_dirs);
         a.free(self.dir);
         a.free(self.layout);
@@ -221,10 +221,10 @@ pub const Worker = struct {
     pub fn takeError(self: *Worker, out: []u8) usize {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const n = @min(out.len, self.error_len);
-        @memcpy(out[0..n], self.error_message[0..n]);
+        const length = @min(out.len, self.error_len);
+        @memcpy(out[0..length], self.error_message[0..length]);
         self.error_len = 0;
-        return n;
+        return length;
     }
     fn reportError(self: *Worker, operation: []const u8, err: anyerror) void {
         _ = c.pthread_mutex_lock(&self.mutex);
@@ -238,10 +238,10 @@ pub const Worker = struct {
     pub fn takeStarted(self: *Worker, out: *[8]Launched) []const Launched {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const n = self.started_len;
-        @memcpy(out[0..n], self.started[0..n]);
+        const length = self.started_len;
+        @memcpy(out[0..length], self.started[0..length]);
         self.started_len = 0;
-        return out[0..n];
+        return out[0..length];
     }
     /// A process another thread of the desktop started (`transfers.zig`
     /// starting Files): handed to the main loop like a launch.
@@ -308,9 +308,9 @@ pub const Worker = struct {
     }
     /// Home and Trash, listed first. `REDIWM_DESKTOP_BUILTINS=0` omits them.
     fn appendBuiltins(self: *Worker, mem: std.mem.Allocator, list: *std.ArrayList(Item), saved: []const u8) !void {
-        if (self.environ.getPosix("REDIWM_DESKTOP_BUILTINS")) |v| if (std.mem.eql(u8, v, "0")) return;
+        if (self.environ.getPosix("REDIWM_DESKTOP_BUILTINS")) |value| if (std.mem.eql(u8, value, "0")) return;
         const home = self.environ.getPosix("HOME") orelse return;
-        const data_home = if (self.environ.getPosix("XDG_DATA_HOME")) |d| try mem.dupe(u8, d) else try std.fmt.allocPrint(mem, "{s}/.local/share", .{home});
+        const data_home = if (self.environ.getPosix("XDG_DATA_HOME")) |value| try mem.dupe(u8, value) else try std.fmt.allocPrint(mem, "{s}/.local/share", .{home});
         const trash_files = try std.fmt.allocPrint(mem, "{s}/Trash/files", .{data_home});
         // Files browses the trash by path; it must exist before the first deletion.
         std.Io.Dir.cwd().createDirPath(self.io, trash_files) catch {};
@@ -320,7 +320,7 @@ pub const Worker = struct {
             .{ .kind = .trash, .name = i18n.tr("Trash"), .path = trash_files, .glyph = .trash_can },
         };
         // Only a pack's own artwork replaces the glyph, as in the Files sidebar; an installed theme's user-home is a folder.
-        for (entries) |e| try list.append(mem, .{ .path = try mem.dupe(u8, e.path), .name = e.name, .icon = icons.getPack(self.theme_cfg, self.io, if (e.kind == .home) "user-home" else "user-trash", size) orelse builtinIcon(e.glyph, size, self.theme_cfg.generation), .folder = true, .cell = config.lookup(mem, saved, e.path), .builtin = e.kind });
+        for (entries) |entry| try list.append(mem, .{ .path = try mem.dupe(u8, entry.path), .name = entry.name, .icon = icons.getPack(self.theme_cfg, self.io, if (entry.kind == .home) "user-home" else "user-trash", size) orelse builtinIcon(entry.glyph, size, self.theme_cfg.generation), .folder = true, .cell = config.lookup(mem, saved, entry.path), .builtin = entry.kind });
     }
     fn scan(self: *Worker) !*Snapshot {
         _ = c.pthread_mutex_lock(&self.mutex);
@@ -347,9 +347,9 @@ pub const Worker = struct {
         var wallpaper_mode: @import("wallpaper.zig").Mode = .fill;
         var lines = std.mem.splitScalar(u8, settings, '\n');
         while (lines.next()) |line| {
-            const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-            const key = std.mem.trim(u8, line[0..eq], " \t");
-            const value = std.mem.trim(u8, line[eq + 1 ..], " \t\r");
+            const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const key = std.mem.trim(u8, line[0..equals], " \t");
+            const value = std.mem.trim(u8, line[equals + 1 ..], " \t\r");
             if (std.mem.eql(u8, key, "wallpaper")) {
                 const parsed = std.json.parseFromSlice([]const u8, mem, value, .{ .allocate = .alloc_always }) catch continue;
                 wallpaper_path = parsed.value;
@@ -361,8 +361,8 @@ pub const Worker = struct {
         try self.appendBuiltins(mem, &list, saved);
         var dir = try std.Io.Dir.cwd().openDir(self.io, self.dir, .{ .iterate = true });
         defer dir.close(self.io);
-        var it = dir.iterate();
-        while (try it.next(self.io)) |entry| {
+        var entries = dir.iterate();
+        while (try entries.next(self.io)) |entry| {
             if (std.mem.startsWith(u8, entry.name, ".")) continue;
             const path = try std.fmt.allocPrintSentinel(mem, "{s}/{s}", .{ self.dir, entry.name }, 0);
             var stat: c.struct_stat = undefined;
@@ -393,10 +393,10 @@ pub const Worker = struct {
             try list.append(mem, item);
         }
         std.mem.sort(Item, list.items, {}, struct {
-            fn less(_: void, l: Item, r: Item) bool {
-                if ((l.builtin != .none) != (r.builtin != .none)) return l.builtin != .none;
-                if (l.builtin != .none) return @backingInt(l.builtin) < @backingInt(r.builtin);
-                return std.ascii.lessThanIgnoreCase(l.name, r.name);
+            fn less(_: void, left: Item, right: Item) bool {
+                if ((left.builtin != .none) != (right.builtin != .none)) return left.builtin != .none;
+                if (left.builtin != .none) return @backingInt(left.builtin) < @backingInt(right.builtin);
+                return std.ascii.lessThanIgnoreCase(left.name, right.name);
             }
         }.less);
         snap.items = try list.toOwnedSlice(mem);
@@ -484,7 +484,7 @@ pub const Worker = struct {
                     self.pending = snap;
                     _ = c.pthread_mutex_unlock(&self.mutex);
                     signal(self.wake_main);
-                    if (old) |s| s.destroy();
+                    if (old) |previous| previous.destroy();
                 } else |err| std.log.warn("desktop scan: {}", .{err});
             }
             var fds = [2]c.struct_pollfd{
@@ -499,8 +499,8 @@ pub const Worker = struct {
             if (fds[1].revents & c.POLLIN != 0) {
                 var events: struct {
                     watch: platform.watch.Watch,
-                    fn event(s: *@This(), ev: platform.watch.Event) void {
-                        if (ev.flags.lost()) s.watch = platform.watch.none;
+                    fn event(pending_events: *@This(), ev: platform.watch.Event) void {
+                        if (ev.flags.lost()) pending_events.watch = platform.watch.none;
                     }
                 } = .{ .watch = watch };
                 watcher.drain(&events, @TypeOf(events).event) catch {};
@@ -516,11 +516,11 @@ pub const Worker = struct {
                 _ = c.fcntl(cmd.fd, c.F_SETFL, @as(c_int, c.O_NONBLOCK));
                 var offset: usize = 0;
                 while (offset < cmd.value.len) {
-                    var p = c.struct_pollfd{ .fd = cmd.fd, .events = c.POLLOUT, .revents = 0 };
-                    if (c.poll(&p, 1, 1000) <= 0) return error.TransferTimeout;
-                    const n = c.write(cmd.fd, cmd.value.ptr + offset, cmd.value.len - offset);
-                    if (n <= 0) return error.TransferFailed;
-                    offset += @intCast(n);
+                    var waiting = c.struct_pollfd{ .fd = cmd.fd, .events = c.POLLOUT, .revents = 0 };
+                    if (c.poll(&waiting, 1, 1000) <= 0) return error.TransferTimeout;
+                    const written = c.write(cmd.fd, cmd.value.ptr + offset, cmd.value.len - offset);
+                    if (written <= 0) return error.TransferFailed;
+                    offset += @intCast(written);
                 }
             },
             .catalog => {
@@ -557,13 +557,13 @@ pub const Worker = struct {
                 const mem = arena.allocator();
                 var data: std.ArrayList(u8) = .empty;
                 while (data.items.len < 1024 * 1024) {
-                    var p = c.struct_pollfd{ .fd = cmd.fd, .events = c.POLLIN, .revents = 0 };
-                    if (c.poll(&p, 1, 2000) <= 0) return error.TransferTimeout;
+                    var waiting = c.struct_pollfd{ .fd = cmd.fd, .events = c.POLLIN, .revents = 0 };
+                    if (c.poll(&waiting, 1, 2000) <= 0) return error.TransferTimeout;
                     var buf: [4096]u8 = undefined;
-                    const n = c.read(cmd.fd, &buf, buf.len);
-                    if (n == 0) break;
-                    if (n < 0) return error.TransferFailed;
-                    try data.appendSlice(mem, buf[0..@intCast(n)]);
+                    const got = c.read(cmd.fd, &buf, buf.len);
+                    if (got == 0) break;
+                    if (got < 0) return error.TransferFailed;
+                    try data.appendSlice(mem, buf[0..@intCast(got)]);
                 }
                 if (data.items.len >= 1024 * 1024) return error.TransferTooLarge;
                 // Trash, copy and move are Files I/O jobs (`transfers.zig`);
@@ -598,15 +598,15 @@ pub const Worker = struct {
                         return err;
                     };
                 }
-                if (operation) |op| if (sources.items.len > 0) {
+                if (operation) |current| if (sources.items.len > 0) {
                     const list = try sources.toOwnedSlice(a);
-                    const destination: ?[]const u8 = if (op == .trash) null else a.dupe(u8, cmd.path) catch |err| {
+                    const destination: ?[]const u8 = if (current == .trash) null else a.dupe(u8, cmd.path) catch |err| {
                         for (list) |source| a.free(source);
                         a.free(list);
                         return err;
                     };
                     // Submitted: the transfer thread owns them now.
-                    self.transfers.submit(.{ .operation = op, .sources = list, .destination = destination });
+                    self.transfers.submit(.{ .operation = current, .sources = list, .destination = destination });
                 };
                 self.drop_success.store(true, .release);
             },
@@ -698,16 +698,16 @@ pub const Worker = struct {
                 }
             },
             .trust => { // Allow Launching: the user's own `chmod u+x`.
-                const p = try a.dupeSentinel(u8, cmd.path, 0);
-                defer a.free(p);
+                const path_z = try a.dupeSentinel(u8, cmd.path, 0);
+                defer a.free(path_z);
                 var stat: c.struct_stat = undefined;
-                if (c.stat(p, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG or stat.st_uid != c.getuid()) return error.NotYourFile;
-                if (c.chmod(p, @intCast((stat.st_mode & 0o7777) | c.S_IXUSR)) != 0) return error.PermissionChangeFailed;
+                if (c.stat(path_z, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG or stat.st_uid != c.getuid()) return error.NotYourFile;
+                if (c.chmod(path_z, @intCast((stat.st_mode & 0o7777) | c.S_IXUSR)) != 0) return error.PermissionChangeFailed;
             },
             .file => {
-                const p = try a.dupeSentinel(u8, cmd.path, 0);
-                defer a.free(p);
-                const fd = c.open(p, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o644));
+                const path_z = try a.dupeSentinel(u8, cmd.path, 0);
+                defer a.free(path_z);
+                const fd = c.open(path_z, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o644));
                 if (fd < 0) return error.CreateFailed;
                 _ = c.close(fd);
             },
@@ -745,10 +745,10 @@ fn sameText(x: ?[]const u8, y: ?[]const u8) bool {
 }
 fn executable(env: std.process.Environ, name: []const u8) bool {
     var paths = std.mem.splitScalar(u8, env.getPosix("PATH") orelse "", ':');
-    while (paths.next()) |p| {
+    while (paths.next()) |path| {
         var buf: [4096]u8 = undefined;
-        const z = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ p, name }, 0) catch continue;
-        if (c.access(z, c.X_OK) == 0) return true;
+        const path_z = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ path, name }, 0) catch continue;
+        if (c.access(path_z, c.X_OK) == 0) return true;
     }
     return false;
 }

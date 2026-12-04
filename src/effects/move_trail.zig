@@ -17,13 +17,13 @@ pub fn between(trails: *const [2]ribbon.Geometry) ribbon.Geometry {
     var row: usize = 0;
     while (row < count) : (row += 2) {
         for (trails, 0..) |*trail, side| {
-            const a = trail.mesh.vertices[row];
-            const b = trail.mesh.vertices[row + 1];
+            const start = trail.mesh.vertices[row];
+            const stop = trail.mesh.vertices[row + 1];
             result.mesh.vertices[row + side] = .{
-                @as(f32, @floatFromInt(trail.x)) + (a[0] + b[0]) * 0.5 * @as(f32, @floatFromInt(trail.width)),
-                @as(f32, @floatFromInt(trail.y)) + (a[1] + b[1]) * 0.5 * @as(f32, @floatFromInt(trail.height)),
+                @as(f32, @floatFromInt(trail.x)) + (start[0] + stop[0]) * 0.5 * @as(f32, @floatFromInt(trail.width)),
+                @as(f32, @floatFromInt(trail.y)) + (start[1] + stop[1]) * 0.5 * @as(f32, @floatFromInt(trail.height)),
                 if (side == 0) -1 else 1,
-                a[3],
+                start[3],
             };
         }
     }

@@ -49,8 +49,8 @@ pub const Loader = struct {
         _ = c.pthread_mutex_unlock(&self.mutex);
         self.thread.?.join();
         for (&self.results) |*slot| {
-            if (slot.*) |r| {
-                if (r.image) |im| im.deinit();
+            if (slot.*) |result| {
+                if (result.image) |image| image.deinit();
                 slot.* = null;
             }
         }
@@ -71,12 +71,12 @@ pub const Loader = struct {
         var i: usize = 0;
         while (i < self.results_count) {
             const idx = (self.head + i) % self.results.len;
-            if (self.results[idx]) |r| {
-                if (r.generation != self.generation) {
-                    if (r.image) |im| im.deinit();
+            if (self.results[idx]) |results| {
+                if (results.generation != self.generation) {
+                    if (results.image) |image| image.deinit();
                     self.results[idx] = null;
-                    var b: [1]u8 = undefined;
-                    _ = c.read(self.fds[0], &b, 1);
+                    var byte: [1]u8 = undefined;
+                    _ = c.read(self.fds[0], &byte, 1);
                 }
             }
             i += 1;
@@ -94,12 +94,12 @@ pub const Loader = struct {
         if (self.results_count == 0) return null;
         var byte: [1]u8 = undefined;
         _ = c.read(self.fds[0], &byte, 1);
-        const r = self.results[self.head];
+        const results = self.results[self.head];
         self.results[self.head] = null;
         self.head = (self.head + 1) % self.results.len;
         self.results_count -= 1;
         _ = c.pthread_cond_signal(&self.cond);
-        return r;
+        return results;
     }
     fn run(self: *Loader) void {
         _ = c.pthread_mutex_lock(&self.mutex);
@@ -115,22 +115,22 @@ pub const Loader = struct {
             _ = c.pthread_mutex_unlock(&self.mutex);
             const stamp = Stamp.read(self.paths[job.index]);
             var err: ?anyerror = null;
-            const im = load(self.paths[job.index], job.thumbnail) catch |e| blk: {
-                err = e;
+            const decoded = load(self.paths[job.index], job.thumbnail) catch |failure| blk: {
+                err = failure;
                 break :blk null;
             };
             _ = c.pthread_mutex_lock(&self.mutex);
             if (self.stop) {
-                if (im) |image| image.deinit();
+                if (decoded) |image| image.deinit();
                 continue;
             }
             if (self.results_count < self.results.len) {
-                self.results[self.tail] = .{ .job = job, .generation = generation, .image = im, .err = err, .stamp = stamp };
+                self.results[self.tail] = .{ .job = job, .generation = generation, .image = decoded, .err = err, .stamp = stamp };
                 self.tail = (self.tail + 1) % self.results.len;
                 self.results_count += 1;
                 _ = c.write(self.fds[1], "x", 1);
             } else {
-                if (im) |image| image.deinit();
+                if (decoded) |image| image.deinit();
             }
         }
     }

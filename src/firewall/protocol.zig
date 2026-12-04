@@ -52,6 +52,6 @@ pub const Reply = struct {
 };
 
 /// Which operations the read-only polkit action may run.
-pub fn readOnly(op: Op) bool {
-    return op == .status or op == .blocks;
+pub fn readOnly(operation: Op) bool {
+    return operation == .status or operation == .blocks;
 }

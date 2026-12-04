@@ -69,18 +69,18 @@ fn titlebarHeight() f64 {
     return @floatFromInt((chrome.Metrics{}).titlebarHeight());
 }
 
-fn toUi(r: header.Rect) @import("ui").widgets.field.Rect {
-    return .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) };
+fn toUi(rect: header.Rect) @import("ui").widgets.field.Rect {
+    return .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) };
 }
 
 pub fn centeredPanel(w: i32, h: i32) header.Rect {
-    const wf: f64 = @floatFromInt(w);
-    const hf: f64 = @floatFromInt(h);
-    const width = @min(540, wf - 24);
-    const height = @min(440, hf - 24);
+    const window_width: f64 = @floatFromInt(w);
+    const window_height: f64 = @floatFromInt(h);
+    const width = @min(540, window_width - 24);
+    const height = @min(440, window_height - 24);
     return .{
-        .x = @round((wf - width) / 2),
-        .y = @round((hf - height) / 2),
+        .x = @round((window_width - width) / 2),
+        .y = @round((window_height - height) / 2),
         .w = width,
         .h = height,
     };

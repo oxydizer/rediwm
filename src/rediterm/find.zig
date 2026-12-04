@@ -124,8 +124,8 @@ fn step(self: *App, backwards: bool) void {
     self.dirty = true;
 }
 
-fn sameSpan(a: search.Span, b: search.Span) bool {
-    return a.start.line == b.start.line and a.start.col == b.start.col and a.end.line == b.end.line and a.end.col == b.end.col;
+fn sameSpan(first: search.Span, second: search.Span) bool {
+    return first.start.line == second.start.line and first.start.col == second.start.col and first.end.line == second.end.line and first.end.col == second.end.col;
 }
 
 /// Rows of the grid hidden behind the bar. The match is brought at least
@@ -213,16 +213,16 @@ fn cutQuery(self: *App) void {
 
 pub fn pasteQuery(self: *App, bytes: []const u8) void {
     var buf: [16382]u8 = undefined;
-    var n: usize = 0;
+    var count: usize = 0;
     for (bytes) |byte| {
         if (byte == 0) continue;
-        if (n == buf.len) break;
-        buf[n] = if (byte == '\n' or byte == '\r' or byte == '\t') ' ' else byte;
-        n += 1;
+        if (count == buf.len) break;
+        buf[count] = if (byte == '\n' or byte == '\r' or byte == '\t') ' ' else byte;
+        count += 1;
     }
-    if (!std.unicode.utf8ValidateSlice(buf[0..n])) return;
+    if (!std.unicode.utf8ValidateSlice(buf[0..count])) return;
     const before = self.find_query.text_revision;
-    self.find_query.insert(gpa, buf[0..n]) catch return;
+    self.find_query.insert(gpa, buf[0..count]) catch return;
     noteEdit(self, before);
 }
 
@@ -239,7 +239,7 @@ fn scrollPage(self: *App, up: bool) void {
 pub fn onKey(self: *App, sym: u32, text: []const u8) void {
     if (sym == c.XKB_KEY_Escape) return close(self);
     const action = @import("input.zig").shortcutOf(self, sym);
-    if (action) |a| switch (a) {
+    if (action) |wanted| switch (wanted) {
         .find => return step(self, false),
         .hints => return @import("hints.zig").open(self),
         .new_tab => return self.newTab(),
@@ -260,7 +260,7 @@ pub fn onKey(self: *App, sym: u32, text: []const u8) void {
         .page_up => return scrollPage(self, true),
         .page_down => return scrollPage(self, false),
         // Without prompt marks these stay the plain Up/Down match steps.
-        .previous_prompt, .next_prompt => if (@import("input.zig").jumpToPrompt(self, a == .previous_prompt)) return,
+        .previous_prompt, .next_prompt => if (@import("input.zig").jumpToPrompt(self, wanted == .previous_prompt)) return,
         .new_window, .zoom_in, .zoom_out, .zoom_reset => unreachable,
     };
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_x or sym == c.XKB_KEY_X)) return cutQuery(self);
@@ -376,11 +376,11 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     }
 }
 
-fn queryWidth(r: *ui.paint.Renderer, bytes: []const u8, font_size: f32) f64 {
-    return r.textWidth(.{ .content = bytes, .font_size = font_size, .color = .{ 1, 1, 1, 1 } });
+fn queryWidth(renderer: *ui.paint.Renderer, bytes: []const u8, font_size: f32) f64 {
+    return renderer.textWidth(.{ .content = bytes, .font_size = font_size, .color = .{ 1, 1, 1, 1 } });
 }
 
-fn paintQuery(r: *ui.paint.Renderer, arranged: field.Layout, edit: *Editor) void {
+fn paintQuery(renderer: *ui.paint.Renderer, arranged: field.Layout, edit: *Editor) void {
     const area = arranged.text;
     if (area.w <= 0 or area.h <= 0) return;
     const size = shell.textSize();
@@ -388,35 +388,35 @@ fn paintQuery(r: *ui.paint.Renderer, arranged: field.Layout, edit: *Editor) void
     const text = edit.text.items;
     const view_w: f64 = area.w;
     const caret = @min(edit.cursor, text.len);
-    const pen = queryWidth(r, text[0..caret], size);
-    const text_w = queryWidth(r, text, size);
+    const pen = queryWidth(renderer, text[0..caret], size);
+    const text_w = queryWidth(renderer, text, size);
     const margin = @min(view_w / 4, 12);
     if (pen - edit.scroll > view_w - margin) edit.scroll = pen - view_w + margin;
     if (pen - edit.scroll < margin) edit.scroll = pen - margin;
     edit.scroll = @round(std.math.clamp(edit.scroll, 0, @max(0, text_w - view_w + margin)));
 
-    const metrics = ui.text.verticalMetrics(.manrope, size, r.scale) catch
+    const metrics = ui.text.verticalMetrics(.manrope, size, renderer.scale) catch
         ui.text.VMetrics{ .ascent = size * 0.8, .descent = size * 0.2 };
     const ink_h = @min(area.h, metrics.ascent + metrics.descent);
     const top = area.y + (area.h - ink_h) / 2;
     const origin: f64 = area.x;
     const sel = edit.selection();
     if (sel[0] != sel[1]) {
-        const left = queryWidth(r, text[0..sel[0]], size) - edit.scroll;
-        const right = queryWidth(r, text[0..sel[1]], size) - edit.scroll;
+        const left = queryWidth(renderer, text[0..sel[0]], size) - edit.scroll;
+        const right = queryWidth(renderer, text[0..sel[1]], size) - edit.scroll;
         const x0: f32 = @floatCast(origin + @max(left, 0));
         const x1: f32 = @floatCast(origin + @min(right, view_w));
-        if (x1 > x0) r.fillRect(x0, top, x1 - x0, ink_h, .{ .color = palette.selectionColor(), .radius = 2 });
+        if (x1 > x0) renderer.fillRect(x0, top, x1 - x0, ink_h, .{ .color = palette.selectionColor(), .radius = 2 });
     }
     const color = palette.fg;
     if (text.len == 0) {
-        r.drawText(area.x, area.y, area.w, area.h, .{
+        renderer.drawText(area.x, area.y, area.w, area.h, .{
             .content = tr("Find"),
             .font_size = size,
             .color = .{ color[0], color[1], color[2], color[3] * 0.5 },
         });
     } else {
-        r.drawTextScrolled(.{
+        renderer.drawTextScrolled(.{
             .x = area.x,
             .y = area.y,
             .w = area.w,
@@ -427,6 +427,6 @@ fn paintQuery(r: *ui.paint.Renderer, arranged: field.Layout, edit: *Editor) void
     }
     const caret_x: f32 = @floatCast(origin + pen - edit.scroll);
     if (caret_x >= area.x and caret_x < area.x + area.w) {
-        r.fillRect(caret_x, top, palette.caret_width, ink_h, .{ .color = palette.caretColor() });
+        renderer.fillRect(caret_x, top, palette.caret_width, ink_h, .{ .color = palette.caretColor() });
     }
 }

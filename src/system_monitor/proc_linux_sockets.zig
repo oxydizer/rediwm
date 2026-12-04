@@ -44,9 +44,9 @@ pub fn socketOwners(a: std.mem.Allocator) ![]Owner {
             var link_buf: [64]u8 = undefined;
             var target_buf: [64]u8 = undefined;
             const link = std.fmt.bufPrintSentinel(&link_buf, "/proc/{d}/fd/{s}", .{ pid, fd_name }, 0) catch continue;
-            const n = c.readlink(link, &target_buf, target_buf.len);
-            if (n <= 0) continue;
-            const target = target_buf[0..@intCast(n)];
+            const length = c.readlink(link, &target_buf, target_buf.len);
+            if (length <= 0) continue;
+            const target = target_buf[0..@intCast(length)];
             if (!std.mem.startsWith(u8, target, "socket:[") or target[target.len - 1] != ']') continue;
             const inode = std.fmt.parseInt(u64, target[8 .. target.len - 1], 10) catch continue;
             if (name.len == 0) name = comm(a, pid) catch "";

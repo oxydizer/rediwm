@@ -68,12 +68,12 @@ pub const Placeholder = struct {
     }
 
     pub fn deinit(self: *Placeholder) void {
-        if (self.delay_timer) |t| {
-            t.remove();
+        if (self.delay_timer) |timer| {
+            timer.remove();
             self.delay_timer = null;
         }
-        if (self.timeout_timer) |t| {
-            t.remove();
+        if (self.timeout_timer) |timeout_timer| {
+            timeout_timer.remove();
             self.timeout_timer = null;
         }
         if (self.child) |child| child.cancel();
@@ -88,9 +88,9 @@ pub const Placeholder = struct {
     pub fn cancel(self: *Placeholder, toplevel: *Toplevel) void {
         if (self.cancelled or self.matched) return;
         self.cancelled = true;
-        if (self.pid) |p| {
-            if (p > 0) {
-                _ = std.posix.kill(p, std.posix.SIG.TERM) catch {};
+        if (self.pid) |pid| {
+            if (pid > 0) {
+                _ = std.posix.kill(pid, std.posix.SIG.TERM) catch {};
             }
         }
         if (toplevel.server.ipc) |ipc| {

@@ -35,30 +35,30 @@ pub const State = struct {
     extension: ui.anim.Anim = .{},
 };
 
-fn enabled(t: *const Toplevel) bool {
+fn enabled(toplevel: *const Toplevel) bool {
     const palette = ui.theme.global;
-    return chrome.shapes and !t.minimized and !t.closing and t.hasServerDecorations() and !t.isMaximized() and !t.isFullscreen() and
+    return chrome.shapes and !toplevel.minimized and !toplevel.closing and toplevel.hasServerDecorations() and !toplevel.isMaximized() and !toplevel.isFullscreen() and
         palette.window_corner_accent[3] > 0 and palette.window_corner_extent > 0 and palette.window_corner_width > 0;
 }
 
 /// Start feedback even if a held pointer or an unresponsive client never
 /// changes the geometry. Release/cancel gets its first frame the same way.
-pub fn wakeCornerAccents(t: *Toplevel) void {
-    if (enabled(t) and ui.theme.global.window_corner_resize_extra > 0) t.server.scheduleFrames();
+pub fn wakeCornerAccents(toplevel: *Toplevel) void {
+    if (enabled(toplevel) and ui.theme.global.window_corner_resize_extra > 0) toplevel.server.scheduleFrames();
 }
 
-fn retarget(t: *Toplevel, now_ms: i64) void {
-    const input = &t.server.input;
+fn retarget(toplevel: *Toplevel, now_ms: i64) void {
+    const input = &toplevel.server.input;
     // The grab, rather than pending client configure acknowledgements, owns
     // the feedback. This also includes automatic-tile split resizing.
-    const resizing = input.cursor_mode == .resize and input.grabbed_toplevel == t;
+    const resizing = input.cursor_mode == .resize and input.grabbed_toplevel == toplevel;
     const target: f32 = if (resizing) ui.theme.global.window_corner_resize_extra else 0;
     const palette = ui.theme.global;
     const curve: ui.anim.Curve = .{ .duration = .{
         .ms = @intFromFloat(if (resizing) palette.window_corner_resize_ms else palette.window_corner_restore_ms),
         .ease = std.meta.stringToEnum(ui.anim.Ease, palette.window_corner_resize_ease) orelse .out_cubic,
     } };
-    const extension = &t.corner_accents.extension;
+    const extension = &toplevel.corner_accents.extension;
     // An instant transition must stay at its endpoint if reduced motion or
     // disabled animations are subsequently turned off.
     if (extension.active() and extension.completesInstantly()) extension.cancel(extension.to);
@@ -68,44 +68,44 @@ fn retarget(t: *Toplevel, now_ms: i64) void {
         extension.continueFrom(now_ms, extension.value(now_ms), target, extension.velocity(now_ms), curve);
     } else extension.retargetTo(now_ms, target, curve);
     if (extension.completesInstantly()) extension.cancel(target);
-    t.server.scheduleFrames();
+    toplevel.server.scheduleFrames();
 }
 
-pub fn tickCornerAccents(t: *Toplevel, now_ms: i64) bool {
-    const state = &t.corner_accents;
-    if (!enabled(t)) {
-        if (state.memo != null) t.syncCornerAccents() catch {};
+pub fn tickCornerAccents(toplevel: *Toplevel, now_ms: i64) bool {
+    const state = &toplevel.corner_accents;
+    if (!enabled(toplevel)) {
+        if (state.memo != null) toplevel.syncCornerAccents() catch {};
         state.extension.cancel(0);
         return false;
     }
-    retarget(t, now_ms);
-    if (state.extension.sampleChanged(now_ms, 1 / t.chromeDensity())) {
-        t.syncCornerAccents() catch |err| std.log.scoped(.chrome).warn("corner accents: {}", .{err});
+    retarget(toplevel, now_ms);
+    if (state.extension.sampleChanged(now_ms, 1 / toplevel.chromeDensity())) {
+        toplevel.syncCornerAccents() catch |err| std.log.scoped(.chrome).warn("corner accents: {}", .{err});
     }
     return !state.extension.settled(now_ms);
 }
 
-pub fn syncCornerAccents(t: *Toplevel) !void {
+pub fn syncCornerAccents(toplevel: *Toplevel) !void {
     const palette = ui.theme.global;
-    const state = &t.corner_accents;
-    if (!enabled(t)) {
-        for (state.nodes) |node| if (node) |n| n.node.setEnabled(false);
+    const state = &toplevel.corner_accents;
+    if (!enabled(toplevel)) {
+        for (state.nodes) |node| if (node) |found| found.node.setEnabled(false);
         state.memo = null;
         state.extension.cancel(0);
         return;
     }
     const now_ms = Toplevel.nowMs();
-    retarget(t, now_ms);
-    const density = t.chromeDensity();
-    const width = t.chrome_width;
-    const height = t.chrome_height;
+    retarget(toplevel, now_ms);
+    const density = toplevel.chromeDensity();
+    const width = toplevel.chrome_width;
+    const height = toplevel.chrome_height;
     // The small raster's bounds are whole logical pixels, so subpixel animation
     // changes cannot reraster a held bar.
     const wanted = @ceil((palette.window_corner_extent + state.extension.value(now_ms)) * density);
     const extent: i32 = @intFromFloat(@ceil(@min(wanted, @as(f32, @floatFromInt(@min(width, height))) / 2)));
     const seen: Seen = .{
         .memo = .{
-            .scale = t.render_scale,
+            .scale = toplevel.render_scale,
             .density = density,
             .color = palette.window_corner_accent,
             .extent = extent,
@@ -122,21 +122,21 @@ pub fn syncCornerAccents(t: *Toplevel) !void {
         },
         .width = width,
         .height = height,
-        .radius = t.cornerRadius(),
-        .shape = t.shapeKey(),
-        .opacity = t.shape_opacity,
+        .radius = toplevel.cornerRadius(),
+        .shape = toplevel.shapeKey(),
+        .opacity = toplevel.shape_opacity,
     };
     if (state.memo) |previous| if (std.meta.eql(previous, seen)) return;
     if (extent <= 0) return;
     const memo = seen.memo;
     const repaint = if (state.memo) |previous| !std.meta.eql(previous.memo, memo) else true;
-    const polygon = t.shapePolygon(width, height);
+    const polygon = toplevel.shapePolygon(width, height);
     for (&state.nodes, 0..) |*slot, i| {
         const x = if (i % 2 == 0) 0 else width - extent;
         const y = if (i < 2) 0 else height - extent;
         const key = cornerKey(memo, polygon, seen.radius, x, y, width, height);
         if (slot.* == null) {
-            const node = try t.frame_tree.createSceneBuffer(null);
+            const node = try toplevel.frame_tree.createSceneBuffer(null);
             node.point_accepts_input = struct {
                 fn accepts(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
                     return false;
@@ -170,7 +170,7 @@ fn reach(memo: Memo) f32 {
 /// What the corner whose square starts at (`x`, `y`) shows of the outline. A
 /// rounded frame's corner depends on its radius alone (capped by a small frame).
 fn cornerKey(memo: Memo, polygon: ?ui.window_shape.Resolved, radius: f32, x: i32, y: i32, width: i32, height: i32) u64 {
-    if (polygon) |p| return ui.window_shape.localKey(p, @floatFromInt(x), @floatFromInt(y), @floatFromInt(memo.extent), @floatFromInt(memo.extent), reach(memo)) | 1;
+    if (polygon) |shape| return ui.window_shape.localKey(shape, @floatFromInt(x), @floatFromInt(y), @floatFromInt(memo.extent), @floatFromInt(memo.extent), reach(memo)) | 1;
     const capped: u32 = @bitCast(@min(radius, @as(f32, @floatFromInt(@min(width, height))) / 2));
     return @as(u64, capped) << 1;
 }
@@ -208,13 +208,13 @@ fn paint(buffer: *PanelBuffer, memo: Memo, polygon: ?ui.window_shape.Resolved, r
     const box = 2 * @max(extent, capped) + 2;
     for (0..@intCast(buffer.height)) |dy| {
         const py = (@as(f32, @floatFromInt(dy)) + 0.5) / memo.scale;
-        const wy = @as(f64, py) + @as(f64, @floatFromInt(y));
+        const world_y = @as(f64, py) + @as(f64, @floatFromInt(y));
         const along_y = if (y == 0) py else extent - py;
         var dx: usize = 0;
         while (dx < stride) : (dx += 1) {
             const px = (@as(f32, @floatFromInt(dx)) + 0.5) / memo.scale;
             const along_x = if (x == 0) px else extent - px;
-            const distance: f32 = if (polygon) |p| @floatCast(ui.window_shape.sdPolygon(p, @as(f64, px) + @as(f64, @floatFromInt(x)), wy)) else ui.sdf.sdRoundedBox(along_x, along_y, 0, 0, box, box, capped);
+            const distance: f32 = if (polygon) |shape| @floatCast(ui.window_shape.sdPolygon(shape, @as(f64, px) + @as(f64, @floatFromInt(x)), world_y)) else ui.sdf.sdRoundedBox(along_x, along_y, 0, 0, box, box, capped);
             // Most of the square is clear of the band, and a distance changes by
             // at most one per pixel: skip to where the band can next be.
             const clear = (@abs(distance - centre) - half) * memo.scale - 1e-3;

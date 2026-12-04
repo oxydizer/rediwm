@@ -28,14 +28,14 @@ pub const Ime = struct {
     method_change: bool = false,
     rectangle: @import("pango.zig").Rectangle = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     pub fn setup(self: *Ime, seat: *wl.Seat) !void {
-        if (self.manager) |m| {
-            self.input = try m.getTextInput(seat);
+        if (self.manager) |manager| {
+            self.input = try manager.getTextInput(seat);
             self.input.?.setListener(*Ime, event, self);
         }
     }
     pub fn deinit(self: *Ime) void {
         if (self.input) |i| i.destroy();
-        if (self.manager) |m| m.destroy();
+        if (self.manager) |manager| manager.destroy();
         self.commit.deinit(a);
         self.preedit.deinit(a);
     }
@@ -74,44 +74,44 @@ pub const Ime = struct {
                 self.app.preedit.clearRetainingCapacity();
                 self.app.dirty = true;
             },
-            .preedit_string => |e| {
+            .preedit_string => |args| {
                 self.preedit.clearRetainingCapacity();
-                if (e.text) |s| {
-                    const bytes = std.mem.span(s);
+                if (args.text) |text| {
+                    const bytes = std.mem.span(text);
                     if (bytes.len <= 4096 and std.unicode.utf8ValidateSlice(bytes)) self.preedit.appendSlice(a, bytes) catch {};
                 }
                 self.has_preedit = true;
             },
-            .commit_string => |e| {
+            .commit_string => |args| {
                 self.commit.clearRetainingCapacity();
-                if (e.text) |s| {
-                    const bytes = std.mem.span(s);
+                if (args.text) |text| {
+                    const bytes = std.mem.span(text);
                     if (bytes.len <= 4096 and std.unicode.utf8ValidateSlice(bytes)) self.commit.appendSlice(a, bytes) catch {};
                 }
                 self.has_commit = true;
             },
-            .delete_surrounding_text => |e| {
-                self.before = e.before_length;
-                self.after = e.after_length;
+            .delete_surrounding_text => |args| {
+                self.before = args.before_length;
+                self.after = args.after_length;
             },
-            .done => |e| {
+            .done => |args| {
                 defer self.clear();
-                self.waiting_for_done = e.serial != self.serial;
+                self.waiting_for_done = args.serial != self.serial;
                 if (!self.enabled or self.app.closed or self.app.tabId() != self.tab or self.app.editRevision() != self.revision or self.app.document().cursor != self.cursor or self.app.document().anchor != self.anchor) return;
                 self.app.preedit.clearRetainingCapacity();
                 self.app.dirty = true;
                 self.method_change = true;
-                const d = self.app.document();
+                const doc = self.app.document();
                 if (self.before > 0 or self.after > 0) {
-                    const selected = d.selection();
-                    if (self.before > selected[0] or self.after > d.text.items.len - selected[1]) return;
+                    const selected = doc.selection();
+                    if (self.before > selected[0] or self.after > doc.text.items.len - selected[1]) return;
                     const start = selected[0] - self.before;
                     const end = selected[1] + self.after;
-                    if ((start < d.text.items.len and d.text.items[start] & 0xc0 == 0x80) or (end < d.text.items.len and d.text.items[end] & 0xc0 == 0x80)) return;
-                    d.anchor = start;
-                    d.cursor = end;
+                    if ((start < doc.text.items.len and doc.text.items[start] & 0xc0 == 0x80) or (end < doc.text.items.len and doc.text.items[end] & 0xc0 == 0x80)) return;
+                    doc.anchor = start;
+                    doc.cursor = end;
                 }
-                if (self.has_commit or self.before > 0 or self.after > 0 or (self.has_preedit and self.preedit.items.len > 0 and d.cursor != d.anchor)) self.app.pasteText(self.commit.items);
+                if (self.has_commit or self.before > 0 or self.after > 0 or (self.has_preedit and self.preedit.items.len > 0 and doc.cursor != doc.anchor)) self.app.pasteText(self.commit.items);
                 if (self.has_preedit) {
                     self.app.preedit.clearRetainingCapacity();
                     self.app.preedit.appendSlice(a, self.preedit.items) catch {};
@@ -135,10 +135,10 @@ pub const Ime = struct {
             return;
         }
         if (self.waiting_for_done) return;
-        const d = self.app.document();
+        const doc = self.app.document();
         var rect = self.app.inputRectangle();
         rect.y += titlebar;
-        if (self.enabled and self.tab == self.app.tabId() and self.revision == d.revision and self.cursor == d.cursor and self.anchor == d.anchor and std.meta.eql(rect, self.rectangle)) return;
+        if (self.enabled and self.tab == self.app.tabId() and self.revision == doc.revision and self.cursor == doc.cursor and self.anchor == doc.anchor and std.meta.eql(rect, self.rectangle)) return;
         if (!self.enabled or self.tab != self.app.tabId()) {
             input.enable();
             self.app.preedit.clearRetainingCapacity();
@@ -146,22 +146,22 @@ pub const Ime = struct {
         }
         self.enabled = true;
         self.tab = self.app.tabId();
-        self.revision = d.revision;
-        self.cursor = d.cursor;
-        self.anchor = d.anchor;
-        const selected = d.selection();
+        self.revision = doc.revision;
+        self.cursor = doc.cursor;
+        self.anchor = doc.anchor;
+        const selected = doc.selection();
         // Protocol requires the whole selection. Re-enable without surrounding
         // text when it exceeds the message limit, rather than advertising a false anchor.
         if (selected[1] - selected[0] > 3800) input.enable();
         if (selected[1] - selected[0] <= 3800) {
             const spare = (3800 - (selected[1] - selected[0])) / 2;
             var start = selected[0] -| spare;
-            while (start < d.text.items.len and d.text.items[start] & 0xc0 == 0x80) start += 1;
-            var end = @min(d.text.items.len, start + 3800);
-            while (end < d.text.items.len and d.text.items[end] & 0xc0 == 0x80) end -= 1;
+            while (start < doc.text.items.len and doc.text.items[start] & 0xc0 == 0x80) start += 1;
+            var end = @min(doc.text.items.len, start + 3800);
+            while (end < doc.text.items.len and doc.text.items[end] & 0xc0 == 0x80) end -= 1;
             var surrounding: [4000:0]u8 = @splat(0);
-            @memcpy(surrounding[0 .. end - start], d.text.items[start..end]);
-            input.setSurroundingText(&surrounding, @intCast(d.cursor - start), @intCast(d.anchor - start));
+            @memcpy(surrounding[0 .. end - start], doc.text.items[start..end]);
+            input.setSurroundingText(&surrounding, @intCast(doc.cursor - start), @intCast(doc.anchor - start));
         }
         input.setTextChangeCause(if (self.method_change) .input_method else .other);
         self.method_change = false;

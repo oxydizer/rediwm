@@ -60,9 +60,9 @@ pub const Store = struct {
         errdefer _ = c.pthread_mutex_destroy(&self.mutex);
         if (c.pthread_cond_init(&self.cond, null) != 0) return error.CondInitFailed;
         errdefer _ = c.pthread_cond_destroy(&self.cond);
-        if (path) |p| {
-            self.path = try a.dupe(u8, p);
-            self.load(p);
+        if (path) |value| {
+            self.path = try a.dupe(u8, value);
+            self.load(value);
             self.thread = try std.Thread.spawn(.{}, run, .{self});
         }
     }
@@ -75,10 +75,10 @@ pub const Store = struct {
         _ = c.pthread_mutex_unlock(&self.mutex);
         if (self.thread) |thread| thread.join();
         if (self.pending) |bytes| a.free(bytes);
-        var it = self.map.keyIterator();
-        while (it.next()) |key| a.free(key.*);
+        var iterator = self.map.keyIterator();
+        while (iterator.next()) |key| a.free(key.*);
         self.map.deinit(a);
-        if (self.path) |p| a.free(p);
+        if (self.path) |path| a.free(path);
         _ = c.pthread_cond_destroy(&self.cond);
         _ = c.pthread_mutex_destroy(&self.mutex);
         self.* = undefined;
@@ -116,10 +116,10 @@ pub const Store = struct {
     fn evictOldest(self: *Store) void {
         var oldest: ?[]const u8 = null;
         var oldest_stamp: u64 = std.math.maxInt(u64);
-        var it = self.map.iterator();
-        while (it.next()) |kv| if (kv.value_ptr.stamp < oldest_stamp) {
-            oldest_stamp = kv.value_ptr.stamp;
-            oldest = kv.key_ptr.*;
+        var iterator = self.map.iterator();
+        while (iterator.next()) |item| if (item.value_ptr.stamp < oldest_stamp) {
+            oldest_stamp = item.value_ptr.stamp;
+            oldest = item.key_ptr.*;
         };
         if (oldest) |key| if (self.map.fetchRemove(key)) |removed| a.free(removed.key);
     }
@@ -138,28 +138,28 @@ pub const Store = struct {
 
     /// Oldest first, so a reload hands out stamps in the same order.
     pub fn serialize(self: *const Store) ![]u8 {
-        const Kv = struct { key: []const u8, entry: Entry };
-        var entries: std.ArrayList(Kv) = .empty;
+        const Pair = struct { key: []const u8, entry: Entry };
+        var entries: std.ArrayList(Pair) = .empty;
         defer entries.deinit(a);
-        var it = self.map.iterator();
-        while (it.next()) |kv| try entries.append(a, .{ .key = kv.key_ptr.*, .entry = kv.value_ptr.* });
-        std.mem.sort(Kv, entries.items, {}, struct {
-            fn less(_: void, x: Kv, y: Kv) bool {
+        var iterator = self.map.iterator();
+        while (iterator.next()) |item| try entries.append(a, .{ .key = item.key_ptr.*, .entry = item.value_ptr.* });
+        std.mem.sort(Pair, entries.items, {}, struct {
+            fn less(_: void, x: Pair, y: Pair) bool {
                 return x.entry.stamp < y.entry.stamp;
             }
         }.less);
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(a);
         try out.appendSlice(a, header);
-        for (entries.items) |kv| {
-            const v = kv.entry.view;
-            try out.append(a, if (v.list) |on| '0' + @as(u8, @intFromBool(on)) else '-');
+        for (entries.items) |pair| {
+            const view = pair.entry.view;
+            try out.append(a, if (view.list) |on| '0' + @as(u8, @intFromBool(on)) else '-');
             try out.append(a, ' ');
-            try out.append(a, if (v.sort) |s| '0' + s else '-');
+            try out.append(a, if (view.sort) |sort| '0' + sort else '-');
             try out.append(a, ' ');
-            try out.append(a, if (v.folders_first) |on| '0' + @as(u8, @intFromBool(on)) else '-');
+            try out.append(a, if (view.folders_first) |on| '0' + @as(u8, @intFromBool(on)) else '-');
             try out.append(a, '\t');
-            try out.appendSlice(a, kv.key);
+            try out.appendSlice(a, pair.key);
             try out.append(a, '\n');
         }
         return out.toOwnedSlice(a);

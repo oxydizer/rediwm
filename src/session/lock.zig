@@ -144,7 +144,7 @@ pub const Lock = struct {
         server.locker = self;
         @import("../world/panorama.zig").close(server);
         server.input.start_key = null;
-        if (server.xwayland) |xw| xw.pointer_queue.reset(xw);
+        if (server.xwayland) |xwayland| xwayland.pointer_queue.reset(xwayland);
         self.refreshLayoutLabel();
         if (server.bluetooth) |bluetooth| bluetooth.closed();
         if (server.input.open_control_center) |cc| {
@@ -176,8 +176,8 @@ pub const Lock = struct {
         server.input.seat.pointerClearFocus();
         server.input.setDefaultCursor();
         ui.input.reset();
-        var it = server.outputs.iterator(.forward);
-        while (it.next()) |out| {
+        var iterator = server.outputs.iterator(.forward);
+        while (iterator.next()) |out| {
             out.closeStartMenu();
             out.closePowerMenu();
             out.closeBattery();
@@ -215,8 +215,8 @@ pub const Lock = struct {
     /// Whether every available output has committed a frame with the lock
     /// covering it (`Output.lock_commit_pending`).
     pub fn covered(self: *const Lock) bool {
-        var it = self.server.outputs.iterator(.forward);
-        while (it.next()) |out| {
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |out| {
             if (out.lock_commit_pending and out.isAvailable()) return false;
         }
         return true;
@@ -281,8 +281,8 @@ pub const Lock = struct {
         server.locker = null;
         // Clear undo across the lock boundary.
         server.undo.clear();
-        var it = server.outputs.iterator(.forward);
-        while (it.next()) |out| {
+        var iterator = server.outputs.iterator(.forward);
+        while (iterator.next()) |out| {
             out.lock_view.hide();
             out.lock_commit_pending = false;
         }

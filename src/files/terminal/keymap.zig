@@ -12,8 +12,8 @@ pub fn controlSymbol(state: *c.xkb_state, key: u32, sym: u32, shift: bool) u32 {
         const level = c.xkb_state_key_get_level(state, key, layout);
         var syms: [*c]const c.xkb_keysym_t = null;
         if (c.xkb_keymap_key_get_syms_by_level(map, key, layout, level, &syms) != 1) continue;
-        const ch = c.xkb_keysym_to_utf32(syms[0]);
-        if (ch >= ' ' and ch <= '~') return syms[0];
+        const char = c.xkb_keysym_to_utf32(syms[0]);
+        if (char >= ' ' and char <= '~') return syms[0];
     }
 
     // A Cyrillic-only keymap has no Latin group. Use the physical XKB

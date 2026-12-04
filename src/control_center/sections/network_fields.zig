@@ -41,20 +41,20 @@ pub fn Slots(comptime Field: type) type {
                 slot.* = .{};
             }
         }
-        pub fn value(self: *const Self, f: Field) []const u8 {
-            const slot = self.items[@intFromEnum(f)];
+        pub fn value(self: *const Self, field: Field) []const u8 {
+            const slot = self.items[@intFromEnum(field)];
             if (slot.widget) |w| return w.kind.text_input.value;
-            if (slot.data) |d| return d.value;
+            if (slot.data) |data| return data.value;
             return "";
         }
-        pub fn set(self: *Self, cc: *panel.ControlCenter, f: Field, content: []const u8, placeholder: []const u8) void {
-            const slot = &self.items[@intFromEnum(f)];
+        pub fn set(self: *Self, cc: *panel.ControlCenter, field: Field, content: []const u8, placeholder: []const u8) void {
+            const slot = &self.items[@intFromEnum(field)];
             if (slot.data) |old| gpa.free(old.value);
-            slot.data = .{ .placeholder = placeholder, .value = gpa.dupe(u8, content) catch @constCast(&[_]u8{}), .owner = cc, .id = @intFromEnum(f), .on_change = typed };
+            slot.data = .{ .placeholder = placeholder, .value = gpa.dupe(u8, content) catch @constCast(&[_]u8{}), .owner = cc, .id = @intFromEnum(field), .on_change = typed };
         }
         /// A captioned field bound to `f`, for the tree being built.
-        pub fn input(self: *Self, a: Allocator, f: Field, name: []const u8, title: []const u8) !W {
-            const slot = &self.items[@intFromEnum(f)];
+        pub fn input(self: *Self, a: Allocator, field: Field, name: []const u8, title: []const u8) !W {
+            const slot = &self.items[@intFromEnum(field)];
             const control: W = .{ .name = name, .kind = .{ .text_input = slot.data.? }, .width = .{ .percent = 1 }, .height = .{ .fixed = 36 } };
             const column = try labeled(a, title, control);
             slot.widget = &column.children[1];

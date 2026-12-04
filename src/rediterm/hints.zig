@@ -142,7 +142,7 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
     const tab = self.current() orelse return;
     const session = tab.session orelse return;
     const grid = self.selectionGrid();
-    const m = self.metrics;
+    const metrics = self.metrics;
     const top = tc.ft_line(session) - tc.ft_offset(session);
     const rows = tc.ft_rows(session);
     const palette = ui.theme.shellPalette();
@@ -153,19 +153,19 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
         if (!std.mem.startsWith(u8, name, typed)) continue;
         const row = hint.line - top;
         if (row < 0 or row >= rows) continue;
-        const x = grid.x + @as(f64, @floatFromInt(hint.col)) * m.cell_w;
-        const y = grid.y + @as(f64, @floatFromInt(row)) * m.cell_h;
-        const right = @min(x + @as(f64, @floatFromInt(name.len)) * m.cell_w, grid.x + @as(f64, @floatFromInt(state.cols)) * m.cell_w);
+        const x = grid.x + @as(f64, @floatFromInt(hint.col)) * metrics.cell_w;
+        const y = grid.y + @as(f64, @floatFromInt(row)) * metrics.cell_h;
+        const right = @min(x + @as(f64, @floatFromInt(name.len)) * metrics.cell_w, grid.x + @as(f64, @floatFromInt(state.cols)) * metrics.cell_w);
         shell.setSource(cr, palette.accent);
-        shell.pixelRect(cr, x, y, right, y + m.cell_h);
+        shell.pixelRect(cr, x, y, right, y + metrics.cell_h);
         c.cairo_fill(cr);
         var faded = palette.on_accent;
         faded[3] *= 0.5;
         for (name, 0..) |letter, k| {
             shell.setSource(cr, if (k < typed.len) faded else palette.on_accent);
-            const pen = x + @as(f64, @floatFromInt(k)) * m.cell_w;
+            const pen = x + @as(f64, @floatFromInt(k)) * metrics.cell_w;
             if (pen >= right) break;
-            shell.drawStyledText(cr, &.{letter}, pen, y + m.ascent, m.fontSize(), .mono_bold, false);
+            shell.drawStyledText(cr, &.{letter}, pen, y + metrics.ascent, metrics.fontSize(), .mono_bold, false);
         }
     }
 }

@@ -699,25 +699,25 @@ pub const Service = struct {
     /// the UI is gone. Never on the UI thread (threading §3).
     pub fn lock(self: *Service) void {
         assertNotHolding();
-        const rc = c.pthread_mutex_lock(&self.mutex);
-        if (rc != 0) std.debug.panic("Files service mutex lock failed: {d}", .{rc});
+        const result = c.pthread_mutex_lock(&self.mutex);
+        if (result != 0) std.debug.panic("Files service mutex lock failed: {d}", .{result});
         holding_service_mutex = true;
     }
 
     /// Fail-fast acquisition for UI-side calls.
     pub fn tryLock(self: *Service) bool {
         assertNotHolding();
-        const rc = c.pthread_mutex_trylock(&self.mutex);
-        if (rc == c.EBUSY) return false;
-        if (rc != 0) std.debug.panic("Files service mutex trylock failed: {d}", .{rc});
+        const result = c.pthread_mutex_trylock(&self.mutex);
+        if (result == c.EBUSY) return false;
+        if (result != 0) std.debug.panic("Files service mutex trylock failed: {d}", .{result});
         holding_service_mutex = true;
         return true;
     }
 
     pub fn unlock(self: *Service) void {
         holding_service_mutex = false;
-        const rc = c.pthread_mutex_unlock(&self.mutex);
-        if (rc != 0) std.debug.panic("Files service mutex unlock failed: {d}", .{rc});
+        const result = c.pthread_mutex_unlock(&self.mutex);
+        if (result != 0) std.debug.panic("Files service mutex unlock failed: {d}", .{result});
     }
 
     fn assertNotHolding() void {
@@ -728,17 +728,17 @@ pub const Service = struct {
     pub fn signalWake(fd: std.posix.fd_t) void {
         const one: u64 = 1;
         while (true) {
-            const rc = std.posix.system.write(fd, std.mem.asBytes(&one), @sizeOf(u64));
-            switch (std.posix.errno(rc)) {
+            const result = std.posix.system.write(fd, std.mem.asBytes(&one), @sizeOf(u64));
+            switch (std.posix.errno(result)) {
                 .SUCCESS => {
-                    std.debug.assert(rc == @sizeOf(u64));
+                    std.debug.assert(result == @sizeOf(u64));
                     return;
                 },
                 .INTR => continue,
                 // A saturated eventfd is already readable.
                 .AGAIN => return,
                 else => std.debug.panic("Files service eventfd write failed: {s}", .{
-                    @tagName(std.posix.errno(rc)),
+                    @tagName(std.posix.errno(result)),
                 }),
             }
         }
@@ -749,16 +749,16 @@ pub fn drainWake(fd: std.posix.fd_t) u64 {
     var count: u64 = 0;
     while (true) {
         var value: u64 = 0;
-        const rc = std.posix.system.read(fd, std.mem.asBytes(&value), @sizeOf(u64));
-        switch (std.posix.errno(rc)) {
+        const result = std.posix.system.read(fd, std.mem.asBytes(&value), @sizeOf(u64));
+        switch (std.posix.errno(result)) {
             .SUCCESS => {
-                std.debug.assert(rc == @sizeOf(u64));
+                std.debug.assert(result == @sizeOf(u64));
                 count +|= value;
             },
             .INTR => continue,
             .AGAIN => return count,
             else => std.debug.panic("Files service eventfd read failed: {s}", .{
-                @tagName(std.posix.errno(rc)),
+                @tagName(std.posix.errno(result)),
             }),
         }
     }

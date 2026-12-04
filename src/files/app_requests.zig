@@ -54,16 +54,16 @@ pub const Pending = union(enum) {
 
     fn deinit(self: *Pending, allocator: std.mem.Allocator) void {
         switch (self.*) {
-            .toggle_permission => |p| allocator.free(p.path),
-            .open_trash => |p| allocator.free(p.path),
-            .place_window => |p| allocator.free(p.path),
-            .folder_tab => |p| allocator.free(p.path),
-            .open_pin => |p| allocator.free(p.path),
-            .drop => |p| freeAll(allocator, p.paths),
-            .chooser => |p| if (p.named) |path| allocator.free(path),
-            .conflict_rename => |p| allocator.free(p.dir),
-            .properties => |p| if (p.preview) |im| allocator.free(im.pixels),
-            .git => |*p| p.deinit(allocator),
+            .toggle_permission => |args| allocator.free(args.path),
+            .open_trash => |args| allocator.free(args.path),
+            .place_window => |args| allocator.free(args.path),
+            .folder_tab => |args| allocator.free(args.path),
+            .open_pin => |args| allocator.free(args.path),
+            .drop => |args| freeAll(allocator, args.paths),
+            .chooser => |args| if (args.named) |path| allocator.free(path),
+            .conflict_rename => |args| allocator.free(args.dir),
+            .properties => |args| if (args.preview) |image| allocator.free(image.pixels),
+            .git => |*args| args.deinit(allocator),
             else => {},
         }
     }
@@ -170,22 +170,22 @@ pub fn deinitPending(self: *App) void {
 
 fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
     switch (pending.*) {
-        .restore => |p| {
+        .restore => |args| {
             const summary = reply.data.restore;
-            if (p.all and summary.restored + summary.no_metadata + summary.failed == 0)
+            if (args.all and summary.restored + summary.no_metadata + summary.failed == 0)
                 return self.setStatusNotice(tr("Trash is empty"), false);
             app_trash.reportRestore(self, summary);
             self.refresh();
         },
         .create_folder, .create_file, .rename => finishMutation(self, pending.*, reply.data.done),
-        .properties => |p| finishProperties(self, p.preview, p.permissions_allowed, &reply.data.properties),
-        .change_permissions => |p| finishPermissions(self, p.revision, reply.data.permissions),
-        .toggle_permission => |p| finishToggle(self, p.path, reply.data.mode),
-        .open_trash => |p| {
+        .properties => |args| finishProperties(self, args.preview, args.permissions_allowed, &reply.data.properties),
+        .change_permissions => |args| finishPermissions(self, args.revision, reply.data.permissions),
+        .toggle_permission => |args| finishToggle(self, args.path, reply.data.mode),
+        .open_trash => |args| {
             if (reply.data.done != null) return self.setStatusNotice(tr("Could not open Trash"), true);
-            if (self.navigation_count == p.navigation) self.navigate(p.path);
+            if (self.navigation_count == args.navigation) self.navigate(args.path);
         },
-        .place_window => |p| {
+        .place_window => |args| {
             // The Trash place made its folder; any other place was looked at.
             const folder = switch (reply.data) {
                 .done => |err| err == null,
@@ -193,36 +193,36 @@ fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
                 else => false,
             };
             if (!folder) return self.setStatusNotice(tr("Could not open folder"), true);
-            self.openPlaceWindowNow(p.path);
+            self.openPlaceWindowNow(args.path);
         },
-        .folder_tab => |p| {
+        .folder_tab => |args| {
             const kinds = reply.data.kinds;
-            if (kinds.len == 1 and kinds[0] == .dir) self.openTab(p.path, false);
+            if (kinds.len == 1 and kinds[0] == .dir) self.openTab(args.path, false);
         },
-        .open_pin => |p| {
+        .open_pin => |args| {
             const kinds = reply.data.kinds;
             if (kinds.len != 1) return;
-            _ = self.setPinKind(p.path, kinds[0]);
-            self.openPinNow(p.path, kinds[0]);
+            _ = self.setPinKind(args.path, kinds[0]);
+            self.openPinNow(args.path, kinds[0]);
         },
         .bookmarks => |edited| self.applyBookmarks(reply.data.bookmarks, edited),
-        .terminal_directory => |p| finishTerminal(self, p.navigation, reply.data.canonical),
-        .drop => |p| finishDrop(self, p.paths, p.move, reply.data.canonical),
-        .chooser => |p| self.finishChooser(p.named, &reply.data.chooser),
+        .terminal_directory => |args| finishTerminal(self, args.navigation, reply.data.canonical),
+        .drop => |args| finishDrop(self, args.paths, args.move, reply.data.canonical),
+        .chooser => |args| self.finishChooser(args.named, &reply.data.chooser),
         .conflict => app_transfers.showConflict(self, reply.data.conflict),
-        .conflict_rename => |p| {
+        .conflict_rename => |args| {
             const name = reply.data.unique_name catch return self.setStatusNotice(tr("Could not resolve file conflict"), true);
-            const path = std.fs.path.join(self.allocator, &.{ p.dir, name }) catch return;
+            const path = std.fs.path.join(self.allocator, &.{ args.dir, name }) catch return;
             defer self.allocator.free(path);
-            app_transfers.sendResolution(self, p.conflict_id, .rename, path);
+            app_transfers.sendResolution(self, args.conflict_id, .rename, path);
         },
-        .archive_handoff => |p| {
+        .archive_handoff => |args| {
             // The lease takes the staging string; the reply must not free it.
             const handoff = reply.data.handoff;
             reply.data.handoff = null;
-            @import("app_archives.zig").finishHandoff(self, p.tag, handoff);
+            @import("app_archives.zig").finishHandoff(self, args.tag, handoff);
         },
-        .git => |*p| @import("app_git.zig").finish(self, p, reply.data.git),
+        .git => |*args| @import("app_git.zig").finish(self, args, reply.data.git),
     }
 }
 
@@ -262,8 +262,8 @@ fn finishProperties(self: *App, preview: ?icons.Entry, permissions_allowed: bool
     taken.permissions_allowed = taken.selection.len == 0 or permissions_allowed;
     // The dialog frees its preview when it closes, so it gets its own copy:
     // the pending request keeps (and frees) the one it was sent with.
-    taken.preview = if (preview) |im|
-        if (taken.allocator.dupe(u32, im.pixels)) |pixels| .{ .pixels = pixels, .size = im.size } else |_| null
+    taken.preview = if (preview) |image|
+        if (taken.allocator.dupe(u32, image.pixels)) |pixels| .{ .pixels = pixels, .size = image.size } else |_| null
     else
         null;
     self.closeDialog();

@@ -83,9 +83,9 @@ pub const Browse = struct {
     }
 
     fn setId(self: *Browse, value: []const u8) void {
-        const n: u8 = @intCast(@min(value.len, self.id_buf.len));
-        @memcpy(self.id_buf[0..n], value[0..n]);
-        self.id_len = n;
+        const length: u8 = @intCast(@min(value.len, self.id_buf.len));
+        @memcpy(self.id_buf[0..length], value[0..length]);
+        self.id_len = length;
     }
 
     /// Takes a copy of `list`; with `ticks`, its wanted flags too.
@@ -94,7 +94,7 @@ pub const Browse = struct {
         errdefer next.deinit();
         const mem = next.allocator();
         const files = try mem.alloc(torrents.Entry, list.files.len);
-        for (list.files, files) |f, *copy| copy.* = .{ .index = f.index, .path = try mem.dupe(u8, f.path), .size = f.size, .done = f.done, .wanted = f.wanted };
+        for (list.files, files) |file, *copy| copy.* = .{ .index = file.index, .path = try mem.dupe(u8, file.path), .size = file.size, .done = file.done, .wanted = file.wanted };
         const name = try mem.dupe(u8, if (list.name.len > 0) list.name else self.name);
         self.arena.deinit();
         self.arena = next;
@@ -104,14 +104,14 @@ pub const Browse = struct {
         if (self.name.len == 0) self.name = self.base;
         if (ticks) {
             self.wanted = .empty;
-            for (files) |f| if (f.wanted and f.index < tree.max_files) self.wanted.set(f.index);
+            for (files) |file| if (file.wanted and file.index < tree.max_files) self.wanted.set(file.index);
         }
     }
 
     fn fail(self: *Browse, message: []const u8) void {
-        const n = @min(message.len, self.failure_buf.len);
-        @memcpy(self.failure_buf[0..n], message[0..n]);
-        self.failure_len = n;
+        const length = @min(message.len, self.failure_buf.len);
+        @memcpy(self.failure_buf[0..length], message[0..length]);
+        self.failure_len = length;
         self.phase = .failed;
     }
 
@@ -127,8 +127,8 @@ pub fn active(self: *const App) bool {
 
 fn current(self: *App) ?*Browse {
     if (!active(self)) return null;
-    const b = self.torrent_browse orelse return null;
-    return if (std.mem.eql(u8, b.root, self.history.current[0..self.history.archive_len])) b else null;
+    const browse = self.torrent_browse orelse return null;
+    return if (std.mem.eql(u8, browse.root, self.history.current[0..self.history.archive_len])) browse else null;
 }
 
 /// The folder shown, relative to the torrent's top.
@@ -148,16 +148,16 @@ pub fn browseTorrent(self: *App, path: []const u8) void {
 
 /// The location of a download: its torrent file, else a name in its
 /// destination folder that only this browse knows.
-fn rootOf(t: torrents.Transfer, buf: []u8) ?[]const u8 {
-    if (t.source.len > 0 and t.source[0] == '/') return t.source;
-    return std.fmt.bufPrint(buf, "{s}/{s}", .{ t.download_directory, t.id }) catch null;
+fn rootOf(entry: torrents.Transfer, buf: []u8) ?[]const u8 {
+    if (entry.source.len > 0 and entry.source[0] == '/') return entry.source;
+    return std.fmt.bufPrint(buf, "{s}/{s}", .{ entry.download_directory, entry.id }) catch null;
 }
 
 /// Enters download `id`'s files.
 pub fn browseTransfer(self: *App, transfer_id: []const u8) bool {
-    for (self.torrents.items()) |t| if (std.mem.eql(u8, t.id, transfer_id)) {
+    for (self.torrents.items()) |torrent| if (std.mem.eql(u8, torrent.id, transfer_id)) {
         var buf: [4200]u8 = undefined;
-        const root = rootOf(t, &buf) orelse return false;
+        const root = rootOf(torrent, &buf) orelse return false;
         self.rememberView();
         self.history.navigateTorrent(root) catch return false;
         self.applyHistoryNav(self.history.current);
@@ -176,11 +176,11 @@ pub fn stepPending(self: *App) void {
 }
 
 /// The download this browse is (once added), from the latest snapshot.
-fn transfer(self: *App, b: *const Browse) ?torrents.Transfer {
-    for (self.torrents.items()) |t| {
-        if (b.id_len > 0 and std.mem.eql(u8, t.id, b.id())) return t;
+fn transfer(self: *App, browse: *const Browse) ?torrents.Transfer {
+    for (self.torrents.items()) |torrent| {
+        if (browse.id_len > 0 and std.mem.eql(u8, torrent.id, browse.id())) return torrent;
         var buf: [4200]u8 = undefined;
-        if (rootOf(t, &buf)) |root| if (std.mem.eql(u8, root, b.root)) return t;
+        if (rootOf(torrent, &buf)) |root| if (std.mem.eql(u8, root, browse.root)) return torrent;
     }
     return null;
 }
@@ -191,101 +191,101 @@ pub fn enter(self: *App) void {
     if (current(self) != null) return request(self);
     if (self.torrent_browse) |old| old.destroy();
     self.torrent_browse = Browse.create(self.allocator, self.history.current[0..self.history.archive_len]) catch null;
-    const b = self.torrent_browse orelse return;
-    b.seen_reply = self.torrents.reply_generation;
-    b.seen_error = self.torrents.error_generation;
-    if (transfer(self, b)) |t| {
-        b.setId(t.id);
+    const browse = self.torrent_browse orelse return;
+    browse.seen_reply = self.torrents.reply_generation;
+    browse.seen_error = self.torrents.error_generation;
+    if (transfer(self, browse)) |torrent| {
+        browse.setId(torrent.id);
         // The files come with the first reply.
-        b.phase = if (t.metadata) .inspecting else .fetching;
-        b.name = b.arena.allocator().dupe(u8, t.name) catch "";
+        browse.phase = if (torrent.metadata) .inspecting else .fetching;
+        browse.name = browse.arena.allocator().dupe(u8, torrent.name) catch "";
         self.updateTitle();
-    } else if (!self.torrents.send(.{ .op = "inspect", .source = b.root })) {
+    } else if (!self.torrents.send(.{ .op = "inspect", .source = browse.root })) {
         // Not connected yet: `step` asks once it is.
-        b.requested_at = 0;
-    } else b.requested_at = draw.nowMs();
+        browse.requested_at = 0;
+    } else browse.requested_at = draw.nowMs();
     request(self);
 }
 
 /// Leaving the torrent: the browse goes with it.
 pub fn leave(self: *App) void {
     if (active(self)) return;
-    if (self.torrent_browse) |b| b.destroy();
+    if (self.torrent_browse) |browse| browse.destroy();
     self.torrent_browse = null;
 }
 
 /// Asks for the download's files: once on entering, then as snapshots come.
 fn request(self: *App) void {
-    const b = current(self) orelse return;
-    const t = transfer(self, b) orelse return;
-    if (!t.metadata) return;
-    if (self.torrents.send(.{ .op = "files", .id = t.id })) {
-        b.inflight += 1;
-        b.requested_at = draw.nowMs();
+    const browse = current(self) orelse return;
+    const torrent = transfer(self, browse) orelse return;
+    if (!torrent.metadata) return;
+    if (self.torrents.send(.{ .op = "files", .id = torrent.id })) {
+        browse.inflight += 1;
+        browse.requested_at = draw.nowMs();
     }
 }
 
 /// Once a loop: takes replies, errors and snapshots in.
 pub fn step(self: *App) void {
-    const b = current(self) orelse return;
+    const browse = current(self) orelse return;
     const client = &self.torrents;
-    if (client.error_generation != b.seen_error) {
-        b.seen_error = client.error_generation;
-        if (b.phase == .inspecting) {
-            b.fail(client.message());
+    if (client.error_generation != browse.seen_error) {
+        browse.seen_error = client.error_generation;
+        if (browse.phase == .inspecting) {
+            browse.fail(client.message());
             self.rebuildView();
-        } else if (b.adding) {
+        } else if (browse.adding) {
             // `stepTorrents` shows why.
-            b.adding = false;
-            b.dirty = false;
+            browse.adding = false;
+            browse.dirty = false;
             self.invalidate();
         }
     }
-    if (client.reply_generation != b.seen_reply) {
-        b.seen_reply = client.reply_generation;
-        if (client.reply) |reply| takeReply(self, b, reply.value);
+    if (client.reply_generation != browse.seen_reply) {
+        browse.seen_reply = client.reply_generation;
+        if (client.reply) |reply| takeReply(self, browse, reply.value);
     }
-    const t = transfer(self, b) orelse {
+    const torrent = transfer(self, browse) orelse {
         // Not connected when entering: look now.
-        if (b.phase == .inspecting and b.requested_at == 0 and client.fd >= 0 and client.send(.{ .op = "inspect", .source = b.root }))
-            b.requested_at = draw.nowMs();
+        if (browse.phase == .inspecting and browse.requested_at == 0 and client.fd >= 0 and client.send(.{ .op = "inspect", .source = browse.root }))
+            browse.requested_at = draw.nowMs();
         return;
     };
-    if (b.id_len == 0) b.setId(t.id);
+    if (browse.id_len == 0) browse.setId(torrent.id);
     // A magnet's name comes with its metadata.
-    if (t.metadata and t.name.len > 0 and !std.mem.eql(u8, b.name, t.name)) {
-        b.name = b.arena.allocator().dupe(u8, t.name) catch b.name;
+    if (torrent.metadata and torrent.name.len > 0 and !std.mem.eql(u8, browse.name, torrent.name)) {
+        browse.name = browse.arena.allocator().dupe(u8, torrent.name) catch browse.name;
         self.updateTitle();
     }
-    if (b.adding) {
-        b.adding = false;
-        if (b.dirty) select(self, b);
+    if (browse.adding) {
+        browse.adding = false;
+        if (browse.dirty) select(self, browse);
     }
-    if (!t.metadata) {
-        if (b.phase != .fetching) {
-            b.phase = .fetching;
+    if (!torrent.metadata) {
+        if (browse.phase != .fetching) {
+            browse.phase = .fetching;
             self.rebuildView();
         }
         return;
     }
-    if (client.generation != b.seen_generation) {
-        b.seen_generation = client.generation;
+    if (client.generation != browse.seen_generation) {
+        browse.seen_generation = client.generation;
         // Snapshots come every second while it runs; a reply a second.
-        if (b.inflight == 0 or draw.nowMs() - b.requested_at > 5000) {
+        if (browse.inflight == 0 or draw.nowMs() - browse.requested_at > 5000) {
             // Lost replies are not coming: neither are their old ticks.
-            b.inflight = 0;
-            b.stale = 0;
+            browse.inflight = 0;
+            browse.stale = 0;
             request(self);
         }
     }
 }
 
-fn takeReply(self: *App, b: *Browse, reply: torrents.Snapshot) void {
+fn takeReply(self: *App, browse: *Browse, reply: torrents.Snapshot) void {
     if (reply.inspect) |list| {
-        if (b.phase != .inspecting or !std.mem.eql(u8, list.source, b.root)) return;
-        b.take(list, false) catch return;
-        b.setId(list.id);
-        b.phase = .ready;
+        if (browse.phase != .inspecting or !std.mem.eql(u8, list.source, browse.root)) return;
+        browse.take(list, false) catch return;
+        browse.setId(list.id);
+        browse.phase = .ready;
         self.updateTitle();
         // Added already, under another path: its ticks come with `files`.
         request(self);
@@ -293,19 +293,19 @@ fn takeReply(self: *App, b: *Browse, reply: torrents.Snapshot) void {
         return;
     }
     const list = reply.detail orelse return;
-    if (b.id_len == 0 or !std.mem.eql(u8, list.id, b.id())) return;
-    b.inflight -|= 1;
-    const ticks = b.stale == 0 and !b.dirty;
-    b.stale -|= 1;
-    const shape = sameShape(b.files, list.files);
-    b.take(list, ticks) catch return;
-    b.phase = if (list.metadata) .ready else .fetching;
-    if (shape) refreshRows(self, b) else self.rebuildView();
+    if (browse.id_len == 0 or !std.mem.eql(u8, list.id, browse.id())) return;
+    browse.inflight -|= 1;
+    const ticks = browse.stale == 0 and !browse.dirty;
+    browse.stale -|= 1;
+    const shape = sameShape(browse.files, list.files);
+    browse.take(list, ticks) catch return;
+    browse.phase = if (list.metadata) .ready else .fetching;
+    if (shape) refreshRows(self, browse) else self.rebuildView();
 }
 
-fn sameShape(a: []const torrents.Entry, b: []const torrents.Entry) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |x, y| if (x.index != y.index or !std.mem.eql(u8, x.path, y.path)) return false;
+fn sameShape(left: []const torrents.Entry, right: []const torrents.Entry) bool {
+    if (left.len != right.len) return false;
+    for (left, right) |x, y| if (x.index != y.index or !std.mem.eql(u8, x.path, y.path)) return false;
     return true;
 }
 
@@ -332,8 +332,8 @@ fn fillItem(item: *ViewItem, row: tree.Child) void {
 }
 
 /// Progress only: the rows keep their places, selection and scrolling.
-fn refreshRows(self: *App, b: *Browse) void {
-    const rows = tree.children(self.allocator, b.files, b.base, folder(self), &b.wanted) catch return;
+fn refreshRows(self: *App, browse: *Browse) void {
+    const rows = tree.children(self.allocator, browse.files, browse.base, folder(self), &browse.wanted) catch return;
     defer self.allocator.free(rows);
     var matched: usize = 0;
     for (self.items.items) |*item| {
@@ -350,9 +350,9 @@ fn refreshRows(self: *App, b: *Browse) void {
 
 /// The rows of the folder shown, for `rebuildView`.
 pub fn appendRows(self: *App, mem: std.mem.Allocator, old: *const std.StringHashMap(ViewItem)) void {
-    const b = current(self) orelse return;
-    if (b.phase != .ready) return;
-    const rows = tree.children(self.allocator, b.files, b.base, folder(self), &b.wanted) catch return;
+    const browse = current(self) orelse return;
+    if (browse.phase != .ready) return;
+    const rows = tree.children(self.allocator, browse.files, browse.base, folder(self), &browse.wanted) catch return;
     defer self.allocator.free(rows);
     for (rows) |row| {
         if (self.folders_only and !row.is_dir) continue;
@@ -368,9 +368,9 @@ pub fn appendRows(self: *App, mem: std.mem.Allocator, old: *const std.StringHash
             .bytes = row.size,
             .mtime = 0,
             .icon_name = mimeIcon(row.name, row.is_dir, false, false),
-            .selected = if (previous) |p| p.selected else false,
-            .selection_fill = if (previous) |p| p.selection_fill else .{},
-            .selection_border = if (previous) |p| p.selection_border else .{},
+            .selected = if (previous) |earlier| earlier.selected else false,
+            .selection_fill = if (previous) |earlier| earlier.selection_fill else .{},
+            .selection_border = if (previous) |earlier| earlier.selection_border else .{},
         };
         fillItem(&item, row);
         self.items.append(self.listingAllocator(), item) catch continue;
@@ -379,31 +379,31 @@ pub fn appendRows(self: *App, mem: std.mem.Allocator, old: *const std.StringHash
 
 /// What the empty view says instead of "This folder is empty".
 pub fn emptyText(self: *App) ?[]const u8 {
-    const b = current(self) orelse return null;
-    return switch (b.phase) {
+    const browse = current(self) orelse return null;
+    return switch (browse.phase) {
         .inspecting => tr("Reading torrent…"),
         .fetching => tr("Fetching file list…"),
-        .failed => b.failure(),
+        .failed => browse.failure(),
         .ready => null,
     };
 }
 
 /// The breadcrumb of the torrent itself: its name.
 pub fn crumbLabel(self: *App, fallback: []const u8) []const u8 {
-    const b = current(self) orelse return fallback;
-    return if (b.name.len > 0) b.name else fallback;
+    const browse = current(self) orelse return fallback;
+    return if (browse.name.len > 0) browse.name else fallback;
 }
 
 /// The status bar: what is ticked, of how much, and where it goes.
 pub fn statusText(self: *App, buf: []u8) ?[]const u8 {
-    const b = current(self) orelse return null;
-    if (b.phase != .ready) return emptyText(self);
-    const totals = tree.totals(b.files, &b.wanted);
+    const browse = current(self) orelse return null;
+    if (browse.phase != .ready) return emptyText(self);
+    const totals = tree.totals(browse.files, &browse.wanted);
     var size_buf: [32]u8 = undefined;
     var total_buf: [32]u8 = undefined;
     var done_buf: [32]u8 = undefined;
-    const t = transfer(self, b);
-    const into = if (t) |x| x.download_directory else std.fs.path.dirname(b.root) orelse "/";
+    const torrent = transfer(self, browse);
+    const into = if (torrent) |x| x.download_directory else std.fs.path.dirname(browse.root) orelse "/";
     if (totals.ticked == 0) return i18n.fmt(buf, i18n.trn("{count} file · {size} · tick files to download them into {path}", "{count} files · {size} · tick files to download them into {path}", totals.files), .{
         .count = totals.files,
         .size = draw.formatSize(totals.size, &total_buf),
@@ -429,15 +429,15 @@ fn member(self: *App, index: usize) ?[]const u8 {
 
 /// Space: ticks every selected row, or unticks them when all are ticked.
 pub fn toggleSelected(self: *App) bool {
-    const b = current(self) orelse return false;
-    if (b.phase != .ready) return false;
+    const browse = current(self) orelse return false;
+    if (browse.phase != .ready) return false;
     var all = true;
     var any = false;
     for (self.items.items, 0..) |item, i| {
         if (!item.selected) continue;
-        const m = member(self, i) orelse continue;
+        const entry_path = member(self, i) orelse continue;
         any = true;
-        all = all and tree.check(b.files, b.base, m, &b.wanted) == .all;
+        all = all and tree.check(browse.files, browse.base, entry_path, &browse.wanted) == .all;
     }
     if (!any) {
         const index = self.focused_index orelse return true;
@@ -445,83 +445,83 @@ pub fn toggleSelected(self: *App) bool {
     }
     for (self.items.items, 0..) |item, i| {
         if (!item.selected) continue;
-        _ = tree.set(b.files, b.base, member(self, i) orelse continue, !all, &b.wanted);
+        _ = tree.set(browse.files, browse.base, member(self, i) orelse continue, !all, &browse.wanted);
     }
-    changed(self, b);
+    changed(self, browse);
     return true;
 }
 
 /// A click on row `index`'s checkbox.
 pub fn toggleItem(self: *App, index: usize) bool {
-    const b = current(self) orelse return false;
-    if (b.phase != .ready) return false;
-    const m = member(self, index) orelse return false;
-    if (!tree.toggle(b.files, b.base, m, &b.wanted)) return false;
-    changed(self, b);
+    const browse = current(self) orelse return false;
+    if (browse.phase != .ready) return false;
+    const entry_path = member(self, index) orelse return false;
+    if (!tree.toggle(browse.files, browse.base, entry_path, &browse.wanted)) return false;
+    changed(self, browse);
     return true;
 }
 
-fn changed(self: *App, b: *Browse) void {
-    if (transfer(self, b) != null) select(self, b) else if (b.adding) {
-        b.dirty = true;
-    } else add(self, b);
-    refreshRows(self, b);
+fn changed(self: *App, browse: *Browse) void {
+    if (transfer(self, browse) != null) select(self, browse) else if (browse.adding) {
+        browse.dirty = true;
+    } else add(self, browse);
+    refreshRows(self, browse);
 }
 
-fn chosen(b: *const Browse, out: *[tree.max_files]usize) []usize {
-    var n: usize = 0;
-    for (b.files) |f| if (f.index < tree.max_files and b.wanted.isSet(f.index)) {
-        out[n] = f.index;
-        n += 1;
+fn chosen(browse: *const Browse, out: *[tree.max_files]usize) []usize {
+    var count: usize = 0;
+    for (browse.files) |file| if (file.index < tree.max_files and browse.wanted.isSet(file.index)) {
+        out[count] = file.index;
+        count += 1;
     };
-    return out[0..n];
+    return out[0..count];
 }
 
-fn select(self: *App, b: *Browse) void {
+fn select(self: *App, browse: *Browse) void {
     var buf: [tree.max_files]usize = undefined;
-    b.dirty = false;
-    if (!self.torrents.send(.{ .op = "select", .id = b.id(), .files = chosen(b, &buf) }))
+    browse.dirty = false;
+    if (!self.torrents.send(.{ .op = "select", .id = browse.id(), .files = chosen(browse, &buf) }))
         return self.setStatusNotice(self.torrents.message(), true);
-    b.stale = b.inflight;
+    browse.stale = browse.inflight;
     request(self);
 }
 
 /// The first tick of a torrent file: add it, downloading what is ticked
 /// into the folder it is in.
-fn add(self: *App, b: *Browse) void {
+fn add(self: *App, browse: *Browse) void {
     var buf: [tree.max_files]usize = undefined;
-    const files = chosen(b, &buf);
+    const files = chosen(browse, &buf);
     if (files.len == 0) return;
-    const destination = std.fs.path.dirname(b.root) orelse return;
-    if (!self.torrents.send(.{ .op = "add", .source = b.root, .destination = destination, .files = files }))
+    const destination = std.fs.path.dirname(browse.root) orelse return;
+    if (!self.torrents.send(.{ .op = "add", .source = browse.root, .destination = destination, .files = files }))
         return self.setStatusNotice(self.torrents.message(), true);
-    b.adding = true;
+    browse.adding = true;
     self.setStatusNotice(tr("Starting download…"), false);
 }
 
 /// Opens row `index`: a folder of the torrent, or a file that has arrived.
 /// Whether the row was the torrent's.
 pub fn activate(self: *App, index: usize) bool {
-    const b = current(self) orelse return false;
+    const browse = current(self) orelse return false;
     if (index >= self.items.items.len) return true;
     const item = self.items.items[index];
     if (item.is_dir) {
         self.navigate(item.path);
         return true;
     }
-    const m = member(self, index) orelse return true;
-    const t = transfer(self, b) orelse {
+    const entry_path = member(self, index) orelse return true;
+    const torrent = transfer(self, browse) orelse {
         self.setStatusNotice(tr("Tick the file to download it"), false);
         return true;
     };
     if (item.missing) {
-        self.setStatusNotice(if (tree.check(b.files, b.base, m, &b.wanted) == .all) tr("Still downloading") else tr("Tick the file to download it"), false);
+        self.setStatusNotice(if (tree.check(browse.files, browse.base, entry_path, &browse.wanted) == .all) tr("Still downloading") else tr("Tick the file to download it"), false);
         return true;
     }
-    const path = if (b.base.len > 0)
-        std.fs.path.join(self.allocator, &.{ t.storage, b.base, m }) catch return true
+    const path = if (browse.base.len > 0)
+        std.fs.path.join(self.allocator, &.{ torrent.storage, browse.base, entry_path }) catch return true
     else
-        std.fs.path.join(self.allocator, &.{ t.storage, m }) catch return true;
+        std.fs.path.join(self.allocator, &.{ torrent.storage, entry_path }) catch return true;
     defer self.allocator.free(path);
     _ = self.openFile(path);
     return true;
@@ -553,17 +553,17 @@ pub fn checkRect(self: *App, index: usize) ?header.Rect {
 pub fn checkHit(self: *App, x: f64, y: f64) ?usize {
     if (!active(self) or self.dialog != null or self.menu != null) return null;
     const index = self.itemAt(x, y) orelse return null;
-    const r = checkRect(self, index) orelse return null;
+    const rect = checkRect(self, index) orelse return null;
     // A little slack around the square.
-    return if (x >= r.x - 4 and x < r.x + r.w + 4 and y >= r.y - 4 and y < r.y + r.h + 4) index else null;
+    return if (x >= rect.x - 4 and x < rect.x + rect.w + 4 and y >= rect.y - 4 and y < rect.y + rect.h + 4) index else null;
 }
 
 pub fn renderCheck(self: *App, cr: *c.cairo_t, index: usize) void {
-    const b = current(self) orelse return;
-    const r = checkRect(self, index) orelse return;
-    const m = member(self, index) orelse return;
-    const state = tree.check(b.files, b.base, m, &b.wanted);
-    var layer = ui.Layer.begin(cr, .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) }) orelse return;
+    const browse = current(self) orelse return;
+    const rect = checkRect(self, index) orelse return;
+    const entry_path = member(self, index) orelse return;
+    const state = tree.check(browse.files, browse.base, entry_path, &browse.wanted);
+    var layer = ui.Layer.begin(cr, .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) }) orelse return;
     defer layer.finish();
     var palette = theme.shellPalette();
     palette.fg = theme.global.window_fg;

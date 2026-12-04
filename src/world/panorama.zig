@@ -32,45 +32,45 @@ pub const View = extern struct {
     /// top right for window controls; zoomed out, centered. Matches
     /// `rediwm_pane_shown`.
     fn shown(view: View, pane: Pane) struct { x: f64, y: f64, width: f64, height: f64 } {
-        const s = view.edges(pane).sample;
+        const sample = view.edges(pane).sample;
         const span: f64 = view.sample_span[@backingInt(pane) - 1];
         const ax: f64 = if (span > 1) 0.5 else 1;
         const ay: f64 = if (span > 1) 0.5 else 0;
         return .{
-            .x = f(s.x) + f(s.width) * ax * (1 - span),
-            .y = f(s.y) + f(s.height) * ay * (1 - span),
-            .width = f(s.width) * span,
-            .height = f(s.height) * span,
+            .x = f(sample.x) + f(sample.width) * ax * (1 - span),
+            .y = f(sample.y) + f(sample.height) * ay * (1 - span),
+            .width = f(sample.width) * span,
+            .height = f(sample.height) * span,
         };
     }
 
     fn inverse(view: View, pane: Pane, x: f64, y: f64) Vec {
-        const p = view.edges(pane);
-        const span = p.right - p.left;
+        const quad = view.edges(pane);
+        const span = quad.right - quad.left;
         if (span <= 0) return .{ .x = x, .y = y };
-        const edge_x = std.math.clamp(x, p.left, p.right);
-        const edge = (edge_x - p.left) / span;
-        const h = p.left_height + (p.right_height - p.left_height) * edge;
+        const edge_x = std.math.clamp(x, quad.left, quad.right);
+        const edge = (edge_x - quad.left) / span;
+        const h = quad.left_height + (quad.right_height - quad.left_height) * edge;
         // A pane can be subpixel-wide during the opening/closing animation.
         const beyond = (x - edge_x) / @max(span, 1);
-        const u = edge * p.right_height / h + beyond * (p.left_height * p.right_height) / (h * h);
-        const v = 0.5 + (y - view.mid()) / h;
-        const s = view.shown(pane);
-        return .{ .x = s.x + s.width * u, .y = s.y + s.height * v };
+        const across = edge * quad.right_height / h + beyond * (quad.left_height * quad.right_height) / (h * h);
+        const down = 0.5 + (y - view.mid()) / h;
+        const onscreen = view.shown(pane);
+        return .{ .x = onscreen.x + onscreen.width * across, .y = onscreen.y + onscreen.height * down };
     }
 
     fn forward(view: View, pane: Pane, point: Vec) Vec {
-        const p = view.edges(pane);
-        const span = p.right - p.left;
+        const quad = view.edges(pane);
+        const span = quad.right - quad.left;
         if (span <= 0) return point;
-        const s = view.shown(pane);
-        const u = (point.x - s.x) / s.width;
-        const v = (point.y - s.y) / s.height;
-        const edge = std.math.clamp(u, 0, 1);
-        const t = edge * p.left_height / (p.right_height + (p.left_height - p.right_height) * edge);
-        const h = p.left_height + (p.right_height - p.left_height) * t;
-        const beyond = (u - edge) * h * h / (p.left_height * p.right_height);
-        return .{ .x = p.left + t * span + beyond * @max(span, 1), .y = view.mid() + (v - 0.5) * h };
+        const onscreen = view.shown(pane);
+        const across = (point.x - onscreen.x) / onscreen.width;
+        const down = (point.y - onscreen.y) / onscreen.height;
+        const edge = std.math.clamp(across, 0, 1);
+        const fraction = edge * quad.left_height / (quad.right_height + (quad.left_height - quad.right_height) * edge);
+        const h = quad.left_height + (quad.right_height - quad.left_height) * fraction;
+        const beyond = (across - edge) * h * h / (quad.left_height * quad.right_height);
+        return .{ .x = quad.left + fraction * span + beyond * @max(span, 1), .y = view.mid() + (down - 0.5) * h };
     }
 
     fn mid(view: View) f64 {
@@ -78,18 +78,18 @@ pub const View = extern struct {
     }
 
     fn at(view: View, x: f64, y: f64) Pane {
-        for (view.panes, [_]Pane{ .left, .center, .right }) |p, pane| {
-            if (x < p.left or x >= p.right) continue;
-            const u = (x - p.left) / (p.right - p.left);
-            const height = p.left_height + (p.right_height - p.left_height) * u;
+        for (view.panes, [_]Pane{ .left, .center, .right }) |bounds, pane| {
+            if (x < bounds.left or x >= bounds.right) continue;
+            const across = (x - bounds.left) / (bounds.right - bounds.left);
+            const height = bounds.left_height + (bounds.right_height - bounds.left_height) * across;
             if (@abs(y - view.mid()) < height / 2) return pane;
         }
         return .none;
     }
 
     fn contains(view: View, x: f64, y: f64) bool {
-        const s = view.source;
-        return x >= f(s.x) and x < f(s.x + s.width) and y >= f(s.y) and y < f(s.y + s.height);
+        const source = view.source;
+        return x >= f(source.x) and x < f(source.x + source.width) and y >= f(source.y) and y < f(source.y + source.height);
     }
 };
 
@@ -177,9 +177,9 @@ pub fn close(server: *Server) void {
     if (self.wallpaper) |wallpaper| wallpaper.tree.node.destroy();
     const refocus = server.world.workspaces.active and if (@import("../ipc/handlers.zig").findFocusedToplevel(server)) |top| side(membership(top)) else false;
     self.output = null;
-    if (!server.world.workspaces.active) if (server.xwayland) |xw| {
-        xw.pointer_queue.reset(xw);
-        xw.preferWorkspace(0);
+    if (!server.world.workspaces.active) if (server.xwayland) |xwayland| {
+        xwayland.pointer_queue.reset(xwayland);
+        xwayland.preferWorkspace(0);
     };
     self.mat = null;
     self.anchor = null;
@@ -293,9 +293,9 @@ fn shape(area: wlr.Box, config: *const Config, progress: f64, turn: f64, widenin
     // The center shares both seams for input and paint.
     const shift = side_span * widening * turn;
     const grow = @min(side_span * 0.15, (perspective_height - rest_height) * width / height) * @abs(turn);
-    const b = f(area.x) + side_span + shift - (if (turn < 0) grow else 0);
-    const c = f(area.x + area.width) - side_span + shift + (if (turn > 0) grow else 0);
-    const taper = height * (c - b) / (width * perspective_height);
+    const left_edge = f(area.x) + side_span + shift - (if (turn < 0) grow else 0);
+    const right_edge = f(area.x + area.width) - side_span + shift + (if (turn > 0) grow else 0);
+    const taper = height * (right_edge - left_edge) / (width * perspective_height);
     const overall_scale = 1 + (f(config.panorama_height) / 100 - 1) * progress;
     const peripheral_scale = 1 + (f(config.panorama_peripheral_height) / 100 - 1) * progress;
     const center_height = height * taper * overall_scale;
@@ -311,8 +311,8 @@ fn shape(area: wlr.Box, config: *const Config, progress: f64, turn: f64, widenin
     const left: f64 = @max(0, turn);
     const right: f64 = @max(0, -turn);
     return .{
-        .b = b,
-        .c = c,
+        .b = left_edge,
+        .c = right_edge,
         .left_outer = side_outer + (full_height - side_outer) * left,
         .left_fold = side_inner + (full_height - side_inner) * left,
         .right_fold = side_inner + (full_height - side_inner) * right,
@@ -352,7 +352,7 @@ pub fn sync(self: *Self, server: *Server) void {
     const progress = self.progress;
     const x1 = f(area.x);
     const x2 = f(area.x + area.width);
-    const s = shape(area, config, progress, self.look_value, turnWidening(area, config));
+    const shaped = shape(area, config, progress, self.look_value, turnWidening(area, config));
     const side_box = sideBox(area, config);
     const center_span = sampleSpan(config.panorama_zoom, progress);
     const peripheral_span = sampleSpan(config.panorama_peripheral_zoom, progress);
@@ -368,9 +368,9 @@ pub fn sync(self: *Self, server: *Server) void {
     const view: View = .{
         .source = area,
         .panes = .{
-            .{ .left = x1, .right = s.b, .left_height = s.left_outer, .right_height = s.left_fold, .sample = side_box, .capture = side_capture },
-            .{ .left = s.b, .right = s.c, .left_height = s.left_fold, .right_height = s.right_fold, .sample = area, .capture = capture(area, config.panorama_zoom) },
-            .{ .left = s.c, .right = x2, .left_height = s.right_fold, .right_height = s.right_outer, .sample = side_box, .capture = side_capture },
+            .{ .left = x1, .right = shaped.b, .left_height = shaped.left_outer, .right_height = shaped.left_fold, .sample = side_box, .capture = side_capture },
+            .{ .left = shaped.b, .right = shaped.c, .left_height = shaped.left_fold, .right_height = shaped.right_fold, .sample = area, .capture = capture(area, config.panorama_zoom) },
+            .{ .left = shaped.c, .right = x2, .left_height = shaped.right_fold, .right_height = shaped.right_outer, .sample = side_box, .capture = side_capture },
         },
         .accent = accent[0..3].*,
         .progress = @floatCast(progress),
@@ -431,8 +431,8 @@ fn paneReach(box: wlr.Box, zoom: u32) wlr.Box {
 /// while the panes fold, so the texture is not reallocated each frame.
 fn capture(sample: wlr.Box, zoom: u32) wlr.Box {
     if (zoom >= 100) return sample;
-    const r = paneReach(sample, zoom);
-    return .{ .x = r.x - 1, .y = r.y - 1, .width = r.width + 2, .height = r.height + 2 };
+    const reach = paneReach(sample, zoom);
+    return .{ .x = reach.x - 1, .y = reach.y - 1, .width = reach.width + 2, .height = reach.height + 2 };
 }
 
 fn sampleSpan(zoom: u32, progress: f64) f32 {
@@ -581,24 +581,24 @@ pub const Bounds = struct { left: f64, top: f64, right: f64, bottom: f64 };
 
 pub fn displayBounds(server: *const Server, pane: Pane, box: Bounds) Bounds {
     if (pane == .none) return box;
-    const a = displayPoint(server, pane, .{ .x = box.left, .y = box.top });
-    const b = displayPoint(server, pane, .{ .x = box.right, .y = box.top });
-    const c = displayPoint(server, pane, .{ .x = box.left, .y = box.bottom });
-    const d = displayPoint(server, pane, .{ .x = box.right, .y = box.bottom });
-    return .{ .left = a.x, .top = @min(a.y, b.y), .right = b.x, .bottom = @max(c.y, d.y) };
+    const top_left = displayPoint(server, pane, .{ .x = box.left, .y = box.top });
+    const top_right = displayPoint(server, pane, .{ .x = box.right, .y = box.top });
+    const bottom_left = displayPoint(server, pane, .{ .x = box.left, .y = box.bottom });
+    const bottom_right = displayPoint(server, pane, .{ .x = box.right, .y = box.bottom });
+    return .{ .left = top_left.x, .top = @min(top_left.y, top_right.y), .right = top_right.x, .bottom = @max(bottom_left.y, bottom_right.y) };
 }
 
 pub fn layoutBoxFor(top: *const Top, box: wlr.Box) wlr.Box {
-    if (@import("../hybrid_zones.zig").forWindow(top)) |v| {
-        const a = v.display(f(box.x), f(box.y));
-        const b = v.display(f(box.x + box.width), f(box.y + box.height));
+    if (@import("../hybrid_zones.zig").forWindow(top)) |zone| {
+        const top_left = zone.display(f(box.x), f(box.y));
+        const bottom_right = zone.display(f(box.x + box.width), f(box.y + box.height));
         const round = @import("../hybrid_zones.zig").round;
-        return .{ .x = round(a.x), .y = round(a.y), .width = round(b.x) - round(a.x), .height = round(b.y) - round(a.y) };
+        return .{ .x = round(top_left.x), .y = round(top_left.y), .width = round(bottom_right.x) - round(top_left.x), .height = round(bottom_right.y) - round(top_left.y) };
     }
-    const b = displayBounds(top.server, membership(top), .{ .left = f(box.x), .top = f(box.y), .right = f(box.x) + f(box.width), .bottom = f(box.y) + f(box.height) });
-    const x: i32 = @intFromFloat(@round(b.left));
-    const y: i32 = @intFromFloat(@round(b.top));
-    return .{ .x = x, .y = y, .width = @as(i32, @intFromFloat(@round(b.right))) - x, .height = @as(i32, @intFromFloat(@round(b.bottom))) - y };
+    const bounds = displayBounds(top.server, membership(top), .{ .left = f(box.x), .top = f(box.y), .right = f(box.x) + f(box.width), .bottom = f(box.y) + f(box.height) });
+    const x: i32 = @intFromFloat(@round(bounds.left));
+    const y: i32 = @intFromFloat(@round(bounds.top));
+    return .{ .x = x, .y = y, .width = @as(i32, @intFromFloat(@round(bounds.right))) - x, .height = @as(i32, @intFromFloat(@round(bounds.bottom))) - y };
 }
 
 /// Maximize in the part of `box` sampled by a fully opened pane. Keep
@@ -636,15 +636,15 @@ fn paneBox(output: *Output, pane: Pane) wlr.Box {
 
 /// The box workspace `id` is laid out in on `output`.
 pub fn workspaceBox(output: *Output, id: u8) wlr.Box {
-    if (@import("../hybrid_zones.zig").view(output, id)) |v| return v.logical;
+    if (@import("../hybrid_zones.zig").view(output, id)) |zone| return zone.logical;
     return paneBox(output, paneOf(output, id));
 }
 
 /// The usable box `top` is maximized in on `output`.
-pub fn maximizeFor(top: *const Top, output: *Output) wlr.Box {
-    if (@import("../hybrid_zones.zig").view(output, top.workspace_id)) |v| return v.logical;
-    if (top.server.world.panorama.output != output) return output.usableBox();
-    const pane = membership(top);
+pub fn maximizeFor(zone: *const Top, output: *Output) wlr.Box {
+    if (@import("../hybrid_zones.zig").view(output, zone.workspace_id)) |zone_view| return zone_view.logical;
+    if (zone.server.world.panorama.output != output) return output.usableBox();
+    const pane = membership(zone);
     return zoomedInBox(paneBox(output, pane), zoomOn(output, pane));
 }
 
@@ -687,9 +687,9 @@ fn refitCovers(server: *Server, output: *Output, previous: [3]u8, center: bool, 
 }
 
 pub fn worldFor(top: *const Top, x: f64, y: f64) Vec {
-    if (@import("../hybrid_zones.zig").forWindow(top)) |v| return v.source(x, y);
-    const p = sourcePoint(top.server, membership(top), x, y);
-    return top.server.world.toWorld(p.x, p.y);
+    if (@import("../hybrid_zones.zig").forWindow(top)) |zone| return zone.source(x, y);
+    const point = sourcePoint(top.server, membership(top), x, y);
+    return top.server.world.toWorld(point.x, point.y);
 }
 
 fn destination(top: *const Top) Pane {
@@ -707,12 +707,12 @@ pub fn dropPreview(top: *Top) bool {
 fn preview(server: *Server, pane: Pane) bool {
     if (pane == .none or server.world.panorama.ids[@backingInt(pane) - 1] == 0) return false;
     const view = server.world.panorama.view.?;
-    const p = view.edges(pane);
-    const height = @min(p.left_height, p.right_height);
+    const quad = view.edges(pane);
+    const height = @min(quad.left_height, quad.right_height);
     const rect: wlr.Box = .{
-        .x = @intFromFloat(@round(p.left + 4)),
+        .x = @intFromFloat(@round(quad.left + 4)),
         .y = @intFromFloat(@round(view.mid() - height / 2 + 4)),
-        .width = @intFromFloat(@max(1, @round(p.right - p.left - 8))),
+        .width = @intFromFloat(@max(1, @round(quad.right - quad.left - 8))),
         .height = @intFromFloat(@max(1, @round(height - 8))),
     };
     server.input.move_snap.preview.show(server.overlay_tree, rect);
@@ -728,8 +728,8 @@ pub fn drop(top: *Top, offset: ?Vec) bool {
     const id = self.ids[@backingInt(pane) - 1];
     if (id == 0) return false;
     if (pane == .center) if (offset) |grab| {
-        const p = self.view.?.inverse(pane, server.input.cursor.x, server.input.cursor.y);
-        const world = server.world.toWorld(p.x, p.y);
+        const point = self.view.?.inverse(pane, server.input.cursor.x, server.input.cursor.y);
+        const world = server.world.toWorld(point.x, point.y);
         top.setPosition(@intFromFloat(@round(world.x - grab.x)), @intFromFloat(@round(world.y - grab.y)));
         const output = self.output.?;
         _ = top.moveFromUsableToOutput(output.usableBox(), output);

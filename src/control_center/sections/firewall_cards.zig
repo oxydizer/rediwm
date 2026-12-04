@@ -23,8 +23,8 @@ fn heading(a: Allocator, title: []const u8, note: []const u8) !W {
     return column;
 }
 
-fn verdictLabel(v: model.Verdict) []const u8 {
-    return switch (v) {
+fn verdictLabel(verdict: model.Verdict) []const u8 {
+    return switch (verdict) {
         .local => i18n.tr("This computer only"),
         .blocked => i18n.tr("Blocked"),
         .home => i18n.tr("Home or local networks"),
@@ -37,25 +37,25 @@ pub fn listeners(cc: *panel.ControlCenter, a: Allocator, status: *const model.St
     try items.append(a, try heading(a, i18n.tr("Listening programs"), i18n.tr("Programs waiting for connections, and who can reach them through the firewall.")));
     if (status.listeners.len == 0) try items.append(a, text(i18n.tr("No program is listening."), 13, true));
     const edit = status.capabilities.edit;
-    for (status.listeners, 0..) |l, i| {
+    for (status.listeners, 0..) |listener, i| {
         if (i >= 64) break;
-        const name = if (l.process.len != 0) try a.dupe(u8, l.process) else i18n.tr("Unknown program");
-        const where = try std.fmt.allocPrint(a, "{s} {d} · {s}", .{ if (l.proto == .tcp) "TCP" else "UDP", l.port, l.address });
+        const name = if (listener.process.len != 0) try a.dupe(u8, listener.process) else i18n.tr("Unknown program");
+        const where = try std.fmt.allocPrint(a, "{s} {d} · {s}", .{ if (listener.proto == .tcp) "TCP" else "UDP", listener.port, listener.address });
         var labels = try group(a, .column, &.{ text(name, 14, false), text(where, 12, true) });
         labels.gap = 3;
         labels.width = .{ .flex = 1 };
-        var verdict = text(verdictLabel(l.verdict), 12, l.verdict != .everywhere);
-        if (l.verdict == .everywhere) verdict.kind.text.color = panel.palette().danger;
+        var verdict = text(verdictLabel(listener.verdict), 12, listener.verdict != .everywhere);
+        if (listener.verdict == .everywhere) verdict.kind.text.color = panel.palette().danger;
         verdict.width = .{ .fixed = @max(150, ui.measure.textNaturalAtScale(verdict.kind.text.content, .sans, verdict.kind.text.weight, 12, cc.toplevel.render_scale).w + 12) };
         var row: std.ArrayList(W) = .empty;
         try row.appendSlice(a, &.{ labels, verdict });
-        if (edit and (l.verdict == .everywhere or l.verdict == .home)) {
+        if (edit and (listener.verdict == .everywhere or listener.verdict == .home)) {
             var block = action(cc, "firewall_listener_block", i18n.tr("Block"), firewall.block_base + i, firewall.clicked, !firewall.editable(cc));
             block.kind.button.variant = .ghost;
             block.width = .auto;
             try row.append(a, block);
         }
-        if (edit and l.verdict == .blocked) {
+        if (edit and listener.verdict == .blocked) {
             var allow = action(cc, "firewall_listener_allow", i18n.tr("Allow on home networks"), firewall.allow_base + i, firewall.clicked, !firewall.editable(cc));
             allow.kind.button.variant = .ghost;
             allow.width = .auto;
@@ -77,16 +77,16 @@ fn trustLabels() []const []const u8 {
 pub fn networks(cc: *panel.ControlCenter, a: Allocator, status: *const model.Status) !W {
     var items: std.ArrayList(W) = .empty;
     try items.append(a, try heading(a, i18n.tr("Networks"), if (status.capabilities.trust) i18n.tr("Home networks also get the rules marked \"home networks only\", such as sharing and device discovery. New networks are Public.") else i18n.tr("This firewall applies the same rules on every network.")));
-    for (status.networks, 0..) |n, i| {
+    for (status.networks, 0..) |network, i| {
         if (i >= 32) break;
-        const subtitle = if (n.iface.len != 0 and !std.mem.eql(u8, n.iface, n.name)) try a.dupe(u8, n.iface) else "";
-        var labels = try group(a, .column, &.{ text(try a.dupe(u8, n.name), 14, false), text(subtitle, 12, true) });
+        const subtitle = if (network.iface.len != 0 and !std.mem.eql(u8, network.iface, network.name)) try a.dupe(u8, network.iface) else "";
+        var labels = try group(a, .column, &.{ text(try a.dupe(u8, network.name), 14, false), text(subtitle, 12, true) });
         labels.gap = 3;
         labels.width = .{ .flex = 1 };
         var row: std.ArrayList(W) = .empty;
         try row.append(a, labels);
         if (status.capabilities.trust) {
-            const trust: W = .{ .name = "firewall_trust", .kind = .{ .select = .{ .labels = trustLabels(), .selected = @backingInt(n.trust), .owner = cc, .id = firewall.trust_base + i, .on_change = selected, .disabled = !firewall.editable(cc) } }, .width = .{ .fixed = 140 }, .height = .{ .fixed = 34 } };
+            const trust: W = .{ .name = "firewall_trust", .kind = .{ .select = .{ .labels = trustLabels(), .selected = @backingInt(network.trust), .owner = cc, .id = firewall.trust_base + i, .on_change = selected, .disabled = !firewall.editable(cc) } }, .width = .{ .fixed = 140 }, .height = .{ .fixed = 34 } };
             try row.append(a, trust);
         }
         try items.append(a, try group(a, .row, row.items));
@@ -169,11 +169,11 @@ pub fn advanced(cc: *panel.ControlCenter, a: Allocator, status: *const model.Sta
 pub fn foreign(a: Allocator, status: *const model.Status) !W {
     var items: std.ArrayList(W) = .empty;
     try items.append(a, try heading(a, i18n.tr("Other programs' rules"), i18n.tr("Loaded by other programs. RediWM never changes them, and they apply in addition to the rules above.")));
-    for (status.foreign) |f| {
-        const who = if (f.owner.len != 0) try a.dupe(u8, f.owner) else i18n.tr("Unknown");
+    for (status.foreign) |rule| {
+        const who = if (rule.owner.len != 0) try a.dupe(u8, rule.owner) else i18n.tr("Unknown");
         var buffer: [64]u8 = undefined;
-        const count = try a.dupe(u8, i18n.fmt(&buffer, i18n.tr("{count} rules"), .{ .count = f.rules }) catch "");
-        var labels = try group(a, .column, &.{ text(who, 14, false), text(try a.dupe(u8, f.name), 12, true) });
+        const count = try a.dupe(u8, i18n.fmt(&buffer, i18n.tr("{count} rules"), .{ .count = rule.rules }) catch "");
+        var labels = try group(a, .column, &.{ text(who, 14, false), text(try a.dupe(u8, rule.name), 12, true) });
         labels.gap = 3;
         labels.width = .{ .flex = 1 };
         try items.append(a, try group(a, .row, &.{ labels, text(count, 12, true) }));
@@ -193,17 +193,17 @@ pub fn blocks(cc: *panel.ControlCenter, a: Allocator, status: *const model.Statu
     try items.append(a, try group(a, .row, &.{ title, show }));
     if (cc.firewall.show_blocks) {
         if (status.blocks.len == 0) try items.append(a, text(if (firewall.busy(cc)) i18n.tr("Reading…") else i18n.tr("Nothing was blocked recently."), 13, true));
-        for (status.blocks, 0..) |b, i| {
+        for (status.blocks, 0..) |block, i| {
             if (i >= 40) break;
             const line = try std.fmt.allocPrint(a, "{s} · {s} {s} {d} · {s} {s}{s}{s}", .{
-                b.time,
-                if (b.direction == .in) i18n.tr("in") else i18n.tr("out"),
-                b.proto,
-                b.port,
-                if (b.direction == .in) i18n.tr("from") else i18n.tr("to"),
-                b.source,
-                if (b.iface.len != 0) " · " else "",
-                b.iface,
+                block.time,
+                if (block.direction == .in) i18n.tr("in") else i18n.tr("out"),
+                block.proto,
+                block.port,
+                if (block.direction == .in) i18n.tr("from") else i18n.tr("to"),
+                block.source,
+                if (block.iface.len != 0) " · " else "",
+                block.iface,
             });
             try items.append(a, text(line, 12, true));
         }
@@ -219,8 +219,8 @@ fn selected(raw: ?*anyopaque, id: usize, index: usize) void {
     if (id >= firewall.trust_base) {
         const i = id - firewall.trust_base;
         if (i >= status.networks.len) return;
-        const n = status.networks[i];
-        firewall.change(cc, .{ .op = .set_trust, .uuid = n.uuid, .iface = n.iface, .trust = if (index == 1) .home else .public });
+        const network = status.networks[i];
+        firewall.change(cc, .{ .op = .set_trust, .uuid = network.uuid, .iface = network.iface, .trust = if (index == 1) .home else .public });
         return;
     }
     switch (id) {
@@ -230,12 +230,12 @@ fn selected(raw: ?*anyopaque, id: usize, index: usize) void {
             else => .drop,
         } }),
         select_outgoing => {
-            const p: model.Policy = switch (index) {
+            const policy: model.Policy = switch (index) {
                 1 => .drop,
                 2 => .reject,
                 else => .accept,
             };
-            firewall.change(cc, .{ .op = .set_defaults, .outgoing = p, .revert_after = if (p == .accept) 0 else 20 });
+            firewall.change(cc, .{ .op = .set_defaults, .outgoing = policy, .revert_after = if (policy == .accept) 0 else 20 });
         },
         select_forward => firewall.change(cc, .{ .op = .set_defaults, .forward = if (index == 1) .accept else .drop }),
         select_logging => firewall.change(cc, .{ .op = .set_option, .option = .logging, .logging = @fromBackingInt(@intCast(@min(index, 3))) }),
@@ -255,15 +255,15 @@ fn toggled(raw: ?*anyopaque, id: usize, on: bool) void {
 }
 
 fn plainComment(buffer: []u8, name: []const u8) []const u8 {
-    var n: usize = 0;
-    for (name) |ch| {
-        if (n == buffer.len) break;
-        if (std.ascii.isAlphanumeric(ch) or ch == ' ' or ch == '-' or ch == '_' or ch == '.') {
-            buffer[n] = ch;
-            n += 1;
+    var count: usize = 0;
+    for (name) |char| {
+        if (count == buffer.len) break;
+        if (std.ascii.isAlphanumeric(char) or char == ' ' or char == '-' or char == '_' or char == '.') {
+            buffer[count] = char;
+            count += 1;
         }
     }
-    return buffer[0..n];
+    return buffer[0..count];
 }
 
 /// Allows SSH in? Removing such a rule waits for confirmation (D8).
@@ -274,13 +274,13 @@ fn allowsSsh(rule: model.Rule) bool {
 
 /// Buttons in rows: Remove a rule, Block or Allow a listening program.
 pub fn rowClicked(cc: *panel.ControlCenter, id: usize) void {
-    const s = &cc.firewall;
-    const status = (s.client orelse return).status() orelse return;
+    const state = &cc.firewall;
+    const status = (state.client orelse return).status() orelse return;
     if (id >= firewall.remove_base and id < firewall.block_base) {
         const i = id - firewall.remove_base;
         if (i >= status.rules.len) return;
-        if (s.remove_armed != i) {
-            s.remove_armed = i;
+        if (state.remove_armed != i) {
+            state.remove_armed = i;
             return;
         }
         const rule = status.rules[i];
@@ -290,32 +290,32 @@ pub fn rowClicked(cc: *panel.ControlCenter, id: usize) void {
     if (id >= firewall.block_base and id < firewall.allow_base) {
         const i = id - firewall.block_base;
         if (i >= status.listeners.len) return;
-        const l = status.listeners[i];
+        const listener = status.listeners[i];
         if (status.incoming == .accept) {
             var buffer: [32]u8 = undefined;
-            const port = std.fmt.bufPrint(&buffer, "{d}", .{l.port}) catch return;
-            firewall.change(cc, .{ .op = .add_rule, .rule = .{ .action = .deny, .port = port, .proto = l.proto } });
+            const port = std.fmt.bufPrint(&buffer, "{d}", .{listener.port}) catch return;
+            firewall.change(cc, .{ .op = .add_rule, .rule = .{ .action = .deny, .port = port, .proto = listener.proto } });
             return;
         }
         // Blocked by default: take away the rule that lets it through.
         for (status.rules) |rule| {
             if (rule.action != .allow and rule.action != .limit) continue;
             if (rule.port.len == 0 and rule.service.len == 0) continue;
-            if (!model.about(rule, l)) continue;
+            if (!model.about(rule, listener)) continue;
             firewall.change(cc, .{ .op = .remove_rule, .rule = rule, .revert_after = if (allowsSsh(rule)) 20 else 0 });
             return;
         }
-        s.message = i18n.tr("No single rule opens this port; check the rules list.");
+        state.message = i18n.tr("No single rule opens this port; check the rules list.");
         return;
     }
     if (id >= firewall.allow_base and id < firewall.trust_base) {
         const i = id - firewall.allow_base;
         if (i >= status.listeners.len) return;
-        const l = status.listeners[i];
+        const listener = status.listeners[i];
         var port_buffer: [32]u8 = undefined;
         var comment_buffer: [32]u8 = undefined;
-        const port = std.fmt.bufPrint(&port_buffer, "{d}", .{l.port}) catch return;
-        var rule: model.Rule = .{ .port = port, .proto = l.proto, .comment = plainComment(&comment_buffer, l.process) };
+        const port = std.fmt.bufPrint(&port_buffer, "{d}", .{listener.port}) catch return;
+        var rule: model.Rule = .{ .port = port, .proto = listener.proto, .comment = plainComment(&comment_buffer, listener.process) };
         if (status.capabilities.trust) rule.scope = .home else if (status.capabilities.sources) rule.source = "lan";
         firewall.change(cc, .{ .op = .add_rule, .rule = rule });
     }

@@ -179,7 +179,7 @@ pub const Service = struct {
     fn stopWorkers(self: *Service) void {
         self.requestStop();
         for (&self.threads) |*thread| {
-            if (thread.*) |t| t.join();
+            if (thread.*) |thread_value| thread_value.join();
             thread.* = null;
         }
     }

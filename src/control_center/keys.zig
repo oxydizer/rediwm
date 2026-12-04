@@ -40,7 +40,7 @@ pub fn selectSearchPage(cc: *ControlCenter, page: Page) void {
     }
     if (cc.page == .network and page != .network) cc.network.clearForm();
     if (cc.page == .bluetooth and page != .bluetooth) {
-        if (cc.server.bluetooth) |m| m.closed();
+        if (cc.server.bluetooth) |manager| manager.closed();
         cc.bluetooth.clearPin();
     }
     if (cc.page != page) if (cc.navIndex(page)) |row| cc.nav_selection.retargetTo(anim.nowMs(), @floatFromInt(row), anim.curveFor(.start_glide));
@@ -48,7 +48,7 @@ pub fn selectSearchPage(cc: *ControlCenter, page: Page) void {
     if (page == .power) cc.server.keyboard_brightness.query(cc.server);
     if (page == .bluetooth and !cc.server.greeter_mode) {
         if (cc.panel_box.width == default_width) _ = cc.toplevel.requestSize(1120, cc.panel_box.height);
-        if (cc.server.bluetooth) |m| m.opened() else cc.server.bluetooth = @import("../bluetooth.zig").Manager.create(cc.server) catch null;
+        if (cc.server.bluetooth) |manager| manager.opened() else cc.server.bluetooth = @import("../bluetooth.zig").Manager.create(cc.server) catch null;
     }
     if (page == .network or page == .printers) {
         // Start wide enough for the two columns; narrower resized windows

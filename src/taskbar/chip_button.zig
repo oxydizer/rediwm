@@ -31,36 +31,36 @@ pub const Proximity = struct {
 
 /// The proximity sample of a chip occupying `box` (bar-local logical px) for
 /// a pointer at (`px`, `py`), or `none` when the glow is off or out of reach.
-pub fn sampleProximity(box: button.Rect, bar_box: button.Rect, px: f32, py: f32, scale: f32, t: ui_theme.Theme) Proximity {
-    if (!button.proximityGlowVisible(t)) return .none;
-    const sample = ui.interaction_surface.sampleButtonProximity(box, px, py, bar_box, t.border_glow_reach);
+pub fn sampleProximity(box: button.Rect, bar_box: button.Rect, px: f32, py: f32, scale: f32, theme: ui_theme.Theme) Proximity {
+    if (!button.proximityGlowVisible(theme)) return .none;
+    const sample = ui.interaction_surface.sampleButtonProximity(box, px, py, bar_box, theme.border_glow_reach);
     if (std.math.isInf(sample.distance)) return .none;
-    const s = @max(scale, 0.01);
+    const density = @max(scale, 0.01);
     return .{
-        .distance = @round(sample.distance * s) / s,
-        .x = @round(sample.x * s) / s,
-        .y = @round(sample.y * s) / s,
+        .distance = @round(sample.distance * density) / density,
+        .x = @round(sample.x * density) / density,
+        .y = @round(sample.y * density) / density,
     };
 }
 
 /// The button palette a chip paints with: the main theme (relief, glow, accent,
 /// radius) with the taskbar's colour tokens over it.
 pub fn palette() ui_theme.Theme {
-    var t = ui_theme.global;
-    t.surface = ui_theme.taskbar(.taskbar_surface);
-    t.surface_hover = ui_theme.taskbar(.taskbar_hover);
-    t.border_soft = ui_theme.taskbar(.taskbar_border);
+    var global = ui_theme.global;
+    global.surface = ui_theme.taskbar(.taskbar_surface);
+    global.surface_hover = ui_theme.taskbar(.taskbar_hover);
+    global.border_soft = ui_theme.taskbar(.taskbar_border);
     // The hovered outline: the taskbar border brought forward, as chips always
     // brightened it, rather than the main theme's `border`.
     const border = ui_theme.taskbar(.taskbar_border);
-    t.border = .{ border[0], border[1], border[2], @min(1, border[3] * 2) };
-    t.fg = ui_theme.taskbar(.window_fg);
-    t.danger = ui_theme.taskbar(.danger);
-    t.window_fg = ui_theme.taskbar(.window_fg);
-    t.window_dim = ui_theme.taskbar(.window_dim);
-    t.button_relief = t.taskbar_chip_relief;
-    t.button_pressed_relief = t.taskbar_chip_active_relief;
-    return t;
+    global.border = .{ border[0], border[1], border[2], @min(1, border[3] * 2) };
+    global.fg = ui_theme.taskbar(.window_fg);
+    global.danger = ui_theme.taskbar(.danger);
+    global.window_fg = ui_theme.taskbar(.window_fg);
+    global.window_dim = ui_theme.taskbar(.window_dim);
+    global.button_relief = global.taskbar_chip_relief;
+    global.button_pressed_relief = global.taskbar_chip_active_relief;
+    return global;
 }
 
 /// Everything of a palette a chip raster depends on, for `ChipMemo`: a theme
@@ -83,24 +83,24 @@ pub const Look = struct {
     glow: [4]f32,
     glow_shape: [3]f32,
 
-    pub fn of(t: ui_theme.Theme) Look {
+    pub fn of(theme: ui_theme.Theme) Look {
         return .{
-            .surface = t.surface,
-            .surface_hover = t.surface_hover,
-            .border = t.border,
-            .border_soft = t.border_soft,
-            .accent = t.accent,
-            .fg = t.window_fg,
-            .dim = t.window_dim,
-            .danger = t.danger,
-            .selected_alpha = .{ t.button_selected_alpha, t.button_selected_hover_alpha },
-            .radius = t.radius,
-            .relief = .{ t.button_relief, t.button_pressed_relief },
-            .relief_look = .{ t.relief_depth, t.relief_softness, t.relief_light_angle },
-            .relief_colors = .{ t.relief_dark, t.relief_light },
-            .glow_enabled = t.button_hover_glow_enabled,
-            .glow = t.border_glow,
-            .glow_shape = .{ t.border_glow_length, t.border_glow_reach, t.border_glow_depth },
+            .surface = theme.surface,
+            .surface_hover = theme.surface_hover,
+            .border = theme.border,
+            .border_soft = theme.border_soft,
+            .accent = theme.accent,
+            .fg = theme.window_fg,
+            .dim = theme.window_dim,
+            .danger = theme.danger,
+            .selected_alpha = .{ theme.button_selected_alpha, theme.button_selected_hover_alpha },
+            .radius = theme.radius,
+            .relief = .{ theme.button_relief, theme.button_pressed_relief },
+            .relief_look = .{ theme.relief_depth, theme.relief_softness, theme.relief_light_angle },
+            .relief_colors = .{ theme.relief_dark, theme.relief_light },
+            .glow_enabled = theme.button_hover_glow_enabled,
+            .glow = theme.border_glow,
+            .glow_shape = .{ theme.border_glow_length, theme.border_glow_reach, theme.border_glow_depth },
         };
     }
 };
@@ -109,10 +109,10 @@ pub const Look = struct {
 /// raised chip's shadows (`relief.Spec.reach`) and at least the 2 px edge
 /// feather chips always had. Neighbouring rasters overlap by this much; their
 /// shadows are translucent, so the overlap blends.
-pub fn rasterPad(t: ui_theme.Theme) i32 {
+pub fn rasterPad(theme: ui_theme.Theme) i32 {
     const min_pad: i32 = 2;
-    if (t.taskbar_chip_relief != .raised and t.taskbar_chip_active_relief != .raised) return min_pad;
-    const spec = relief.Spec.from(t, 1);
+    if (theme.taskbar_chip_relief != .raised and theme.taskbar_chip_active_relief != .raised) return min_pad;
+    const spec = relief.Spec.from(theme, 1);
     if (!spec.enabled()) return min_pad;
     return @max(min_pad, @as(i32, @intFromFloat(@ceil(spec.reach()))) + 1);
 }
@@ -131,37 +131,37 @@ pub const Sample = struct {
     /// The shared button state this sample stands for. The press pulse is
     /// short, so it is shown as the button's discrete pressed look while it is
     /// past halfway; hover is eased (`hover_amount`) as chips always were.
-    pub fn state(s: Sample) button.State {
-        const pointer: ui.layout.ButtonState = if (s.press > 0.5) .press else if (s.hover >= 0.5) .hover else .idle;
+    pub fn state(sample: Sample) button.State {
+        const pointer: ui.layout.ButtonState = if (sample.press > 0.5) .press else if (sample.hover >= 0.5) .hover else .idle;
         return .{
             .pointer = pointer,
-            .selected = s.active,
-            .hover_amount = s.hover,
-            .hover_elevation = s.hover,
-            .proximity_distance = s.proximity.distance,
-            .proximity_x = s.proximity.x,
-            .proximity_y = s.proximity.y,
+            .selected = sample.active,
+            .hover_amount = sample.hover,
+            .hover_elevation = sample.hover,
+            .proximity_distance = sample.proximity.distance,
+            .proximity_x = sample.proximity.x,
+            .proximity_y = sample.proximity.y,
         };
     }
 };
 
 /// The chip's button background into a raster that is otherwise blank:
 /// `pixels` is cleared first. `box` is the chip in raster-local logical px.
-pub fn paintBody(pixels: []u32, width: i32, height: i32, scale: f32, box: button.Rect, t: ui_theme.Theme, sample: Sample) void {
+pub fn paintBody(pixels: []u32, width: i32, height: i32, scale: f32, box: button.Rect, theme: ui_theme.Theme, sample: Sample) void {
     @memset(pixels, 0);
-    var r = Renderer.init(pixels, width, height, scale);
-    r.palette = t;
-    r.clean = true;
-    button.paintBackground(&r, box, .{ .variant = .secondary, .radius = t.radius }, sample.state());
+    var renderer = Renderer.init(pixels, width, height, scale);
+    renderer.palette = theme;
+    renderer.clean = true;
+    button.paintBackground(&renderer, box, .{ .variant = .secondary, .radius = theme.radius }, sample.state());
     if (sample.attention) {
         // A window asking for attention keeps its danger outline over
         // whatever the button state draws.
-        const a = @min(1, t.danger[3] * (2.5 + 0.8 * sample.hover));
-        r.fillRect(box.x, box.y, box.w, box.h, .{
+        const alpha = @min(1, theme.danger[3] * (2.5 + 0.8 * sample.hover));
+        renderer.fillRect(box.x, box.y, box.w, box.h, .{
             .color = .{ 0, 0, 0, 0 },
-            .radius = t.radius,
+            .radius = theme.radius,
             .border_width = 1,
-            .border_color = .{ t.danger[0], t.danger[1], t.danger[2], a },
+            .border_color = .{ theme.danger[0], theme.danger[1], theme.danger[2], alpha },
         });
     }
 }

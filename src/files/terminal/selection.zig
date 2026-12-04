@@ -123,21 +123,21 @@ fn scrollStep(distance: f64, cell_h: f64) i32 {
     return @intFromFloat(std.math.clamp(@ceil(distance / cell_h), 1, 8));
 }
 
-fn cell(session: *tc.FT, p: Point) ?tc.FT_Cell {
+fn cell(session: *tc.FT, point: Point) ?tc.FT_Cell {
     var result: tc.FT_Cell = undefined;
-    return if (tc.ft_cell_at(session, p.line, p.col, &result)) result else null;
+    return if (tc.ft_cell_at(session, point.line, point.col, &result)) result else null;
 }
 
-fn boundary(session: *tc.FT, p: Point) Point {
-    if (cell(session, p)) |c| if (c.width == 0 and p.col > 0) return .{ .line = p.line, .col = p.col - 1 };
-    return p;
+fn boundary(session: *tc.FT, point: Point) Point {
+    if (cell(session, point)) |found| if (found.width == 0 and point.col > 0) return .{ .line = point.line, .col = point.col - 1 };
+    return point;
 }
 
 fn range(session: *tc.FT, point: Point, mode: Mode) Selection {
     return switch (mode) {
         .character => blk: {
-            const p = boundary(session, point);
-            break :blk .{ .anchor = p, .end = p };
+            const snapped = boundary(session, point);
+            break :blk .{ .anchor = snapped, .end = snapped };
         },
         .word => word(session, point),
         .line => line(session, point.line),
@@ -154,29 +154,29 @@ fn line(session: *tc.FT, row: i64) Selection {
 }
 
 const WordClass = enum { space, word, punctuation };
-fn wordClass(ch: u32) WordClass {
-    return switch (ch) {
+fn wordClass(char: u32) WordClass {
+    return switch (char) {
         0, ' ', 0x85, 0xa0, 0x1680, 0x2000...0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000 => .space,
         'a'...'z', 'A'...'Z', '0'...'9', '_' => .word,
-        else => if (ch < 0x80) .punctuation else .word,
+        else => if (char < 0x80) .punctuation else .word,
     };
 }
 
-fn previousGlyph(session: *tc.FT, p: Point) ?Point {
-    if (p.col > 0) return boundary(session, .{ .line = p.line, .col = p.col - 1 });
-    if (!tc.ft_wrapped_at(session, p.line - 1)) return null;
-    var prev: Point = .{ .line = p.line - 1, .col = tc.ft_cols(session) - 1 };
+fn previousGlyph(session: *tc.FT, point: Point) ?Point {
+    if (point.col > 0) return boundary(session, .{ .line = point.line, .col = point.col - 1 });
+    if (!tc.ft_wrapped_at(session, point.line - 1)) return null;
+    var prev: Point = .{ .line = point.line - 1, .col = tc.ft_cols(session) - 1 };
     // A wide glyph that did not fit can leave a single unprinted cell at
     // the end of the preceding row.
-    if (cell(session, p).?.width == 2 and cell(session, prev).?.chars[0] == 0) prev.col -= 1;
+    if (cell(session, point).?.width == 2 and cell(session, prev).?.chars[0] == 0) prev.col -= 1;
     return boundary(session, prev);
 }
 
-fn nextGlyph(session: *tc.FT, p: Point, width: u8) ?Point {
+fn nextGlyph(session: *tc.FT, point: Point, width: u8) ?Point {
     const cols = tc.ft_cols(session);
-    const following: Point = .{ .line = p.line + 1, .col = 0 };
-    const next: Point = .{ .line = p.line, .col = p.col + width };
-    if (tc.ft_wrapped_at(session, p.line)) {
+    const following: Point = .{ .line = point.line + 1, .col = 0 };
+    const next: Point = .{ .line = point.line, .col = point.col + width };
+    if (tc.ft_wrapped_at(session, point.line)) {
         if (next.col == cols) return following;
         if (next.col == cols - 1 and cell(session, next).?.chars[0] == 0 and cell(session, following).?.width == 2)
             return following;
@@ -185,11 +185,11 @@ fn nextGlyph(session: *tc.FT, p: Point, width: u8) ?Point {
 }
 
 fn word(session: *tc.FT, point: Point) Selection {
-    const p = boundary(session, .{ .line = point.line, .col = @min(point.col, tc.ft_cols(session) - 1) });
-    const hit = cell(session, p) orelse return .{ .anchor = p, .end = p };
+    const snapped = boundary(session, .{ .line = point.line, .col = @min(point.col, tc.ft_cols(session) - 1) });
+    const hit = cell(session, snapped) orelse return .{ .anchor = snapped, .end = snapped };
     const class = wordClass(hit.chars[0]);
-    var first = p;
-    var last = p;
+    var first = snapped;
+    var last = snapped;
     var width = @max(1, hit.width);
     if (class != .punctuation) {
         while (previousGlyph(session, first)) |prev| {

@@ -51,14 +51,14 @@ pub fn workerLoop(self: *Service) void {
                 resolution.deinit(self.allocator);
                 self.lockAt(@src());
             },
-            .scan => |s| {
+            .scan => |scan| {
                 // The path is in this worker's `path_buf`: read it unlocked.
                 self.unlock();
                 scratch.found.clearRetainingCapacity();
                 scratch.names.clearRetainingCapacity();
-                const result = readDirectory(self.allocator, job.path.?, s.ref.key, dir_buf, &scratch.found, &scratch.names);
+                const result = readDirectory(self.allocator, job.path.?, scan.ref.key, dir_buf, &scratch.found, &scratch.names);
                 self.lockAt(@src());
-                if (self.liveId(s.ref)) |id| {
+                if (self.liveId(scan.ref)) |id| {
                     if (result) |read| {
                         if (!read.opened) {
                             if (read.missing) self.lostScan(id, job.path.?) else self.failScan(id);

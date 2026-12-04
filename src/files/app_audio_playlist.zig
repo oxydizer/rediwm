@@ -33,21 +33,21 @@ fn box(self: *App) menu.Rect {
 
 fn damage(self: *App) void {
     if (!active(self)) return;
-    const b = box(self);
-    self.addDamage(.{ .x = b.x - 8, .y = b.y - 8, .w = b.w + 16, .h = b.h + 16 });
+    const bounds = box(self);
+    self.addDamage(.{ .x = bounds.x - 8, .y = bounds.y - 8, .w = bounds.w + 16, .h = bounds.h + 16 });
 }
 
 fn scrollGeometry(self: *App) ?scrollbar.Geometry {
-    const b = box(self);
+    const bounds = box(self);
     const gutter = scrollbar.gutter(self.scrollbar_width);
-    return scrollbar.Geometry.compute(.vertical, .{ .x = @floatCast(b.x + b.w - gutter), .y = @floatCast(b.y + heading), .w = gutter, .h = @floatFromInt(rows(self) * row_height) }, @floatFromInt(rows(self)), @floatFromInt(count(self)), @floatFromInt(self.audio_bar.playlist_first));
+    return scrollbar.Geometry.compute(.vertical, .{ .x = @floatCast(bounds.x + bounds.w - gutter), .y = @floatCast(bounds.y + heading), .w = gutter, .h = @floatFromInt(rows(self) * row_height) }, @floatFromInt(rows(self)), @floatFromInt(count(self)), @floatFromInt(self.audio_bar.playlist_first));
 }
 
 fn rowAt(self: *App, x: f64, y: f64) ?usize {
-    const b = box(self);
+    const bounds = box(self);
     const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
-    if (x < b.x + 6 or x >= b.x + b.w - 6 - gutter or y < b.y + heading or y >= b.y + b.h - 6) return null;
-    const index = self.audio_bar.playlist_first + @as(usize, @intFromFloat((y - b.y - heading) / row_height));
+    if (x < bounds.x + 6 or x >= bounds.x + bounds.w - 6 - gutter or y < bounds.y + heading or y >= bounds.y + bounds.h - 6) return null;
+    const index = self.audio_bar.playlist_first + @as(usize, @intFromFloat((y - bounds.y - heading) / row_height));
     return if (index < count(self)) index else null;
 }
 
@@ -111,7 +111,7 @@ pub fn motion(self: *App, x: f64, y: f64) bool {
     self.mouse_x = x;
     self.mouse_y = y;
     if (self.audio_bar.playlist_drag.active) {
-        if (scrollGeometry(self)) |g| self.audio_bar.playlist_first = @intFromFloat(@round(self.audio_bar.playlist_drag.offsetAt(g, @floatCast(x), @floatCast(y))));
+        if (scrollGeometry(self)) |geo| self.audio_bar.playlist_first = @intFromFloat(@round(self.audio_bar.playlist_drag.offsetAt(geo, @floatCast(x), @floatCast(y))));
         damage(self);
     } else if (rowAt(self, x, y)) |index| {
         if (index != self.audio_bar.playlist_selected) {
@@ -135,10 +135,10 @@ pub fn button(self: *App, code: u32, pressed: bool) bool {
         return true;
     }
     if (code != 0x110) return true;
-    if (scrollGeometry(self)) |g| {
-        if (scrollbar.press(g, @floatCast(x), @floatCast(y), @floatFromInt(self.audio_bar.playlist_first))) |press| {
+    if (scrollGeometry(self)) |geo| {
+        if (scrollbar.press(geo, @floatCast(x), @floatCast(y), @floatFromInt(self.audio_bar.playlist_first))) |press| {
             switch (press) {
-                .grab => self.audio_bar.playlist_drag.begin(g, @floatCast(x), @floatCast(y), @floatFromInt(self.audio_bar.playlist_first)),
+                .grab => self.audio_bar.playlist_drag.begin(geo, @floatCast(x), @floatCast(y), @floatFromInt(self.audio_bar.playlist_first)),
                 .page => |offset| self.audio_bar.playlist_first = @intFromFloat(@round(offset)),
             }
             damage(self);
@@ -163,14 +163,14 @@ pub fn wheel(self: *App, delta: f64) bool {
 
 pub fn key(self: *App, sym: u32) bool {
     if (!active(self)) return false;
-    const n = count(self);
+    const total = count(self);
     switch (sym) {
         c.XKB_KEY_Escape => toggle(self),
         c.XKB_KEY_Return, c.XKB_KEY_space => activate(self, self.audio_bar.playlist_selected),
         c.XKB_KEY_Up => self.audio_bar.playlist_selected -|= 1,
-        c.XKB_KEY_Down => self.audio_bar.playlist_selected = @min(n -| 1, self.audio_bar.playlist_selected + 1),
+        c.XKB_KEY_Down => self.audio_bar.playlist_selected = @min(total -| 1, self.audio_bar.playlist_selected + 1),
         c.XKB_KEY_Home => self.audio_bar.playlist_selected = 0,
-        c.XKB_KEY_End => self.audio_bar.playlist_selected = n -| 1,
+        c.XKB_KEY_End => self.audio_bar.playlist_selected = total -| 1,
         else => {},
     }
     if (active(self)) reveal(self);

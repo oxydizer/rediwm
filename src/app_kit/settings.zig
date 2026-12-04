@@ -26,13 +26,13 @@ pub const ThemeUpdate = struct {
     auto_folder_sizes: bool = false,
     terminal_opacity: ?f32 = null,
 
-    fn init(a: std.mem.Allocator, t: theme.Theme, prefs: config.RegionConfig, root: []const u8, icon_name: []const u8, io: std.Io) !ThemeUpdate {
-        var value = t;
-        value.font = try a.dupe(u8, t.font);
+    fn init(a: std.mem.Allocator, source: theme.Theme, prefs: config.RegionConfig, root: []const u8, icon_name: []const u8, io: std.Io) !ThemeUpdate {
+        var value = source;
+        value.font = try a.dupe(u8, source.font);
         errdefer a.free(value.font);
-        value.mono_font = try a.dupe(u8, t.mono_font);
+        value.mono_font = try a.dupe(u8, source.mono_font);
         errdefer a.free(value.mono_font);
-        value.start_button_icon = try a.dupe(u8, t.start_button_icon);
+        value.start_button_icon = try a.dupe(u8, source.start_button_icon);
         errdefer a.free(value.start_button_icon);
         var owned = prefs;
         owned.timezone = try a.dupe(u8, prefs.timezone);
@@ -82,7 +82,7 @@ pub fn deinitTheme() void {
     @import("ui").shell_icons.deinitPack();
     theme.global = .{};
     region = .{};
-    if (applied_theme) |t| t.deinit();
+    if (applied_theme) |applied| applied.deinit();
     applied_theme = null;
 }
 
@@ -101,17 +101,17 @@ pub const Settings = struct {
 
     pub fn init(a: std.mem.Allocator, env: std.process.Environ) !Settings {
         const path = @import("config").path.resolvePath(env, a) catch null;
-        defer if (path) |p| a.free(p);
+        defer if (path) |value| a.free(value);
         var self: Settings = .{ .env = env };
         errdefer self.deinit(a);
-        if (path) |p| self.config_path = try a.dupeSentinel(u8, p, 0);
-        if (theme.resolvePath(env)) |p| self.theme_path = try a.dupeSentinel(u8, p, 0);
+        if (path) |value| self.config_path = try a.dupeSentinel(u8, value, 0);
+        if (theme.resolvePath(env)) |value| self.theme_path = try a.dupeSentinel(u8, value, 0);
         return self;
     }
 
     pub fn deinit(self: *Settings, a: std.mem.Allocator) void {
-        if (self.config_path) |p| a.free(p);
-        if (self.theme_path) |p| a.free(p);
+        if (self.config_path) |path| a.free(path);
+        if (self.theme_path) |path| a.free(path);
     }
 
     /// Watches the directories holding the config and theme files, so atomic
@@ -141,9 +141,9 @@ pub const Settings = struct {
         var changed = !self.initialized;
         for (paths, 0..) |path, i| {
             var stamp: ?Stamp = null;
-            if (path) |p| {
-                var st: c.struct_stat = undefined;
-                if (c.stat(p, &st) == 0) stamp = .{ .ino = st.st_ino, .size = st.st_size, .sec = st.st_mtim.tv_sec, .nsec = st.st_mtim.tv_nsec };
+            if (path) |config_file| {
+                var stat: c.struct_stat = undefined;
+                if (c.stat(config_file, &stat) == 0) stamp = .{ .ino = stat.st_ino, .size = stat.st_size, .sec = stat.st_mtim.tv_sec, .nsec = stat.st_mtim.tv_nsec };
             }
             changed = changed or !std.meta.eql(self.stamps[i], stamp);
             self.stamps[i] = stamp;
@@ -152,7 +152,7 @@ pub const Settings = struct {
         if (!changed) return null;
         var arena = std.heap.ArenaAllocator.init(a);
         defer arena.deinit();
-        var t: theme.Theme = .{};
+        var result: theme.Theme = .{};
         var icon_name: []const u8 = "";
         var root: []const u8 = "";
         var prefs: config.RegionConfig = .{};
@@ -165,11 +165,11 @@ pub const Settings = struct {
         self.caret_motion_ms = (config.InputConfig{}).caret_motion_ms;
         self.region = .{};
         for (paths, 0..) |path, i| {
-            const p = path orelse continue;
-            const bytes = std.Io.Dir.cwd().readFileAlloc(io, p, arena.allocator(), .limited(1 << 20)) catch continue;
+            const file = path orelse continue;
+            const bytes = std.Io.Dir.cwd().readFileAlloc(io, file, arena.allocator(), .limited(1 << 20)) catch continue;
             if (i == 0) {
                 self.animations = parseAnimations(bytes);
-                var cfg = if (self.env) |env| config.loadFromBytes(arena.allocator(), bytes, p, env, io) catch null else config.parse(arena.allocator(), bytes, p) catch null;
+                var cfg = if (self.env) |env| config.loadFromBytes(arena.allocator(), bytes, file, env, io) catch null else config.parse(arena.allocator(), bytes, file) catch null;
                 if (cfg) |*value| {
                     defer value.deinit();
                     self.caret_motion_ms = value.input.caret_motion_ms;
@@ -178,28 +178,28 @@ pub const Settings = struct {
                         icon_name = pack.icon_theme;
                     };
                     icon_name = arena.allocator().dupe(u8, icon_name) catch return null;
-                    t = value.theme;
+                    result = value.theme;
                     single_click_open = value.compositor.files_single_click_open;
                     audio_player = value.compositor.files_audio_player;
                     folders_first = value.compositor.files_folders_first;
                     auto_folder_sizes = value.compositor.files_auto_folder_sizes;
                     terminal_opacity = value.compositor.terminal_opacity;
                     if (value.theme_pack) |pack| root = arena.allocator().dupe(u8, pack.root) catch return null;
-                    inline for (.{ "font", "mono_font", "start_button_icon" }) |field| @field(t, field) = arena.allocator().dupe(u8, @field(t, field)) catch return null;
+                    inline for (.{ "font", "mono_font", "start_button_icon" }) |field| @field(result, field) = arena.allocator().dupe(u8, @field(result, field)) catch return null;
                     prefs = value.region;
                     prefs.timezone = arena.allocator().dupe(u8, prefs.timezone) catch return null;
                     prefs.language = arena.allocator().dupe(u8, prefs.language) catch return null;
                     prefs.formats = arena.allocator().dupe(u8, prefs.formats) catch return null;
                 }
             }
-            var next = t;
+            var next = result;
             theme.overlay(arena.allocator(), &next, bytes) catch continue;
-            t = next;
+            result = next;
         }
         // Settings only retains scalar preferences; returned updates own strings.
         self.region.clock_24h = prefs.clock_24h;
         self.region.first_day_of_week = prefs.first_day_of_week;
-        var update = ThemeUpdate.init(a, t, prefs, root, icon_name, io) catch return null;
+        var update = ThemeUpdate.init(a, result, prefs, root, icon_name, io) catch return null;
         update.single_click_open = single_click_open;
         update.audio_player = audio_player;
         update.folders_first = folders_first;
@@ -213,11 +213,11 @@ pub const Settings = struct {
 pub fn loadTheme(a: std.mem.Allocator, io: std.Io, env: std.process.Environ) void {
     var settings = Settings.init(a, env) catch return;
     defer settings.deinit(a);
-    if (settings.poll(a, io)) |t| t.apply();
+    if (settings.poll(a, io)) |update| update.apply();
 }
 
 pub fn terminalOpacity() ?f32 {
-    return if (applied_theme) |t| t.terminal_opacity else null;
+    return if (applied_theme) |applied| applied.terminal_opacity else null;
 }
 
 /// File timestamps use the same clock preference as the shell.
@@ -227,12 +227,12 @@ pub fn dateTime(timestamp: i64, buf: []u8) []const u8 {
 
 fn formatDateTime(timestamp: i64, buf: []u8, prefs: config.RegionConfig) []const u8 {
     var seconds: c.time_t = @intCast(timestamp);
-    var tm: c.struct_tm = undefined;
-    if (c.localtime_r(&seconds, &tm) == null) return @import("i18n").tr("Unavailable");
-    const date_len = c.strftime(buf.ptr, buf.len, "%Y-%m-%d ", &tm);
+    var local_time: c.struct_tm = undefined;
+    if (c.localtime_r(&seconds, &local_time) == null) return @import("i18n").tr("Unavailable");
+    const date_len = c.strftime(buf.ptr, buf.len, "%Y-%m-%d ", &local_time);
     if (date_len == 0) return @import("i18n").tr("Unavailable");
     var time_buf: [64]u8 = undefined;
-    const time_len = c.strftime(&time_buf, time_buf.len, prefs.timeFormat(), &tm);
+    const time_len = c.strftime(&time_buf, time_buf.len, prefs.timeFormat(), &local_time);
     if (time_len == 0) return @import("i18n").tr("Unavailable");
     const time = std.mem.trimStart(u8, time_buf[0..time_len], " ");
     if (date_len + time.len > buf.len) return @import("i18n").tr("Unavailable");
@@ -349,9 +349,9 @@ fn parseAnimations(bytes: []const u8) anim.Settings {
             section = if (std.mem.eql(u8, line, "[animations]")) .global else if (std.mem.eql(u8, line, "[animations.wheel_scroll]")) .wheel else .other;
             continue;
         }
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         switch (section) {
             .global => anim_config.applyGlobalKey(&settings, key, value) catch {},
             .wheel => anim_config.applyTargetKey(&settings, .wheel_scroll, &flags, key, value) catch {},
@@ -370,24 +370,24 @@ test "Files reads the shell wheel animation and reduced motion settings" {
 }
 
 pub fn iconRoot() []const u8 {
-    return if (applied_theme) |t| t.pack_root else "";
+    return if (applied_theme) |applied| applied.pack_root else "";
 }
 pub fn iconTheme() []const u8 {
-    return if (applied_theme) |t| t.icon_theme else "";
+    return if (applied_theme) |applied| applied.icon_theme else "";
 }
 
 pub fn audioPlayer() bool {
-    return if (applied_theme) |t| t.audio_player else true;
+    return if (applied_theme) |applied| applied.audio_player else true;
 }
 
 pub fn foldersFirst() bool {
-    return if (applied_theme) |t| t.folders_first else true;
+    return if (applied_theme) |applied| applied.folders_first else true;
 }
 
 pub fn autoFolderSizes() bool {
-    return if (applied_theme) |t| t.auto_folder_sizes else false;
+    return if (applied_theme) |applied| applied.auto_folder_sizes else false;
 }
 
 pub fn singleClickOpen() bool {
-    return if (applied_theme) |t| t.single_click_open else true;
+    return if (applied_theme) |applied| applied.single_click_open else true;
 }

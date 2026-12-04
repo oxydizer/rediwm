@@ -101,20 +101,20 @@ comptime {
 const monotonicMs = @import("platform").clock.monotonicMs;
 
 pub fn wallClockMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_REALTIME, &ts);
-    return @as(i64, @intCast(ts.tv_sec)) * 1000 + @divTrunc(@as(i64, @intCast(ts.tv_nsec)), 1_000_000);
+    var timespec: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_REALTIME, &timespec);
+    return @as(i64, @intCast(timespec.tv_sec)) * 1000 + @divTrunc(@as(i64, @intCast(timespec.tv_nsec)), 1_000_000);
 }
 
 /// Manager and record states share names and order; the record has more
 /// after them (`seeding`, a download's, not the Manager's).
 fn recordState(state: io_manager.JobState) io_service.JobState {
     comptime {
-        const a = @typeInfo(io_manager.JobState).@"enum";
-        const b = @typeInfo(io_service.JobState).@"enum";
-        std.debug.assert(a.field_names.len <= b.field_names.len);
-        for (a.field_names, b.field_names[0..a.field_names.len], a.field_values, b.field_values[0..a.field_values.len]) |x, y, xv, yv|
-            std.debug.assert(std.mem.eql(u8, x, y) and xv == yv);
+        const first = @typeInfo(io_manager.JobState).@"enum";
+        const second = @typeInfo(io_service.JobState).@"enum";
+        std.debug.assert(first.field_names.len <= second.field_names.len);
+        for (first.field_names, second.field_names[0..first.field_names.len], first.field_values, second.field_values[0..first.field_values.len]) |x, y, first_value, second_value|
+            std.debug.assert(std.mem.eql(u8, x, y) and first_value == second_value);
     }
     return @fromBackingInt(@intCast(@backingInt(state)));
 }
@@ -387,13 +387,13 @@ pub const Coordinator = struct {
         else
             -1;
         while (true) {
-            const rc = std.posix.system.poll(&fds, fds.len, timeout);
-            switch (std.posix.errno(rc)) {
+            const result = std.posix.system.poll(&fds, fds.len, timeout);
+            switch (std.posix.errno(result)) {
                 .SUCCESS => return,
                 .INTR => continue,
                 else => std.debug.panic(
                     "Files I/O coordinator poll failed: {s}",
-                    .{@tagName(std.posix.errno(rc))},
+                    .{@tagName(std.posix.errno(result))},
                 ),
             }
         }
@@ -538,7 +538,7 @@ pub const Coordinator = struct {
         entry.value.freePaths(self.allocator);
         var record = entry.value.record;
         record.state = state;
-        record.error_code = if (err) |e| @backingInt(rejectionCode(e)) else 0;
+        record.error_code = if (err) |failure| @backingInt(rejectionCode(failure)) else 0;
         record.finished_at_ms = wallClockMs();
         self.service.updateJobRecord(record) catch {};
         self.service.retireJobRecord(job_id) catch {};

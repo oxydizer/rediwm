@@ -66,9 +66,9 @@ pub fn parseDesktopEntry(bytes: []const u8) ?DesktopEntry {
             continue;
         }
         if (!in_group) continue;
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         if (std.mem.eql(u8, key, "Name")) entry.name = value;
         if (std.mem.eql(u8, key, "Exec")) entry.exec = value;
         if (std.mem.eql(u8, key, "TryExec")) entry.try_exec = value;
@@ -109,23 +109,23 @@ fn isExecutable(path_z: [:0]const u8) bool {
 pub fn executable(program: []const u8, search: []const u8) bool {
     var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
     if (std.mem.indexOfScalar(u8, program, '/') != null) {
-        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{program}, 0) catch return false;
-        return isExecutable(z);
+        const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{program}, 0) catch return false;
+        return isExecutable(path_z);
     }
     var dirs = std.mem.tokenizeScalar(u8, search, ':');
     while (dirs.next()) |dir| {
-        const z = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, program }, 0) catch continue;
-        if (isExecutable(z)) return true;
+        const path_z = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, program }, 0) catch continue;
+        if (isExecutable(path_z)) return true;
     }
     return false;
 }
 
 /// RediWM first, then by display name.
 pub fn sessionLess(_: void, x: Session, y: Session) bool {
-    const xr = std.mem.startsWith(u8, x.id, "rediwm");
-    const yr = std.mem.startsWith(u8, y.id, "rediwm");
-    if (xr != yr) return xr;
-    if (xr and x.id.len != y.id.len) return x.id.len < y.id.len;
+    const first_ours = std.mem.startsWith(u8, x.id, "rediwm");
+    const second_ours = std.mem.startsWith(u8, y.id, "rediwm");
+    if (first_ours != second_ours) return first_ours;
+    if (first_ours and x.id.len != y.id.len) return x.id.len < y.id.len;
     return std.ascii.lessThanIgnoreCase(x.name, y.name);
 }
 
@@ -133,8 +133,8 @@ pub fn sessionLess(_: void, x: Session, y: Session) bool {
 pub fn validateSessionId(id: []const u8) bool {
     if (id.len == 0) return false;
     if (std.mem.eql(u8, id, ".") or std.mem.eql(u8, id, "..")) return false;
-    for (id) |b| {
-        if (b == '/' or b == '\\' or b == 0) return false;
+    for (id) |byte| {
+        if (byte == '/' or byte == '\\' or byte == 0) return false;
     }
     return true;
 }
@@ -184,13 +184,13 @@ pub fn loadSessions(a: std.mem.Allocator, io: std.Io, data_dirs: []const u8, sea
         defer a.free(path);
         var dir = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch continue;
         defer dir.close(io);
-        var it = dir.iterate();
-        while (it.next(io) catch null) |entry| {
+        var entries = dir.iterate();
+        while (entries.next(io) catch null) |entry| {
             if (!std.mem.endsWith(u8, entry.name, ".desktop")) continue;
             const id = entry.name[0 .. entry.name.len - ".desktop".len];
             if (!validateSessionId(id)) continue;
             var seen = false;
-            for (sessions.items) |s| seen = seen or std.mem.eql(u8, s.id, id);
+            for (sessions.items) |session| seen = seen or std.mem.eql(u8, session.id, id);
             // Earlier data directories take precedence, as for any XDG lookup.
             if (seen) continue;
             const bytes = dir.readFileAlloc(io, entry.name, a, .limited(64 * 1024)) catch continue;

@@ -6,36 +6,36 @@ const c = text.c;
 
 pub fn nextCodepoint(bytes: []const u8, i: *usize) ?u21 {
     if (i.* >= bytes.len) return null;
-    const n = std.unicode.utf8ByteSequenceLength(bytes[i.*]) catch {
+    const length = std.unicode.utf8ByteSequenceLength(bytes[i.*]) catch {
         i.* += 1;
         return null;
     };
-    if (i.* + n > bytes.len) {
+    if (i.* + length > bytes.len) {
         i.* = bytes.len;
         return null;
     }
-    const cp = std.unicode.utf8Decode(bytes[i.*..][0..n]) catch {
+    const codepoint = std.unicode.utf8Decode(bytes[i.*..][0..length]) catch {
         i.* += 1;
         return null;
     };
-    i.* += n;
-    return cp;
+    i.* += length;
+    return codepoint;
 }
 
-pub fn isRegionalIndicator(cp: u21) bool {
-    return cp >= 0x1F1E6 and cp <= 0x1F1FF;
+pub fn isRegionalIndicator(codepoint: u21) bool {
+    return codepoint >= 0x1F1E6 and codepoint <= 0x1F1FF;
 }
 
-pub fn isSkinTone(cp: u21) bool {
-    return cp >= 0x1F3FB and cp <= 0x1F3FF;
+pub fn isSkinTone(codepoint: u21) bool {
+    return codepoint >= 0x1F3FB and codepoint <= 0x1F3FF;
 }
 
-pub fn isVariationSelector(cp: u21) bool {
-    return (cp >= 0xFE00 and cp <= 0xFE0F) or (cp >= 0xE0100 and cp <= 0xE01EF);
+pub fn isVariationSelector(codepoint: u21) bool {
+    return (codepoint >= 0xFE00 and codepoint <= 0xFE0F) or (codepoint >= 0xE0100 and codepoint <= 0xE01EF);
 }
 
-pub fn isMark(cp: u21) bool {
-    const cat = c.hb_unicode_general_category(c.hb_unicode_funcs_get_default(), cp);
+pub fn isMark(codepoint: u21) bool {
+    const cat = c.hb_unicode_general_category(c.hb_unicode_funcs_get_default(), codepoint);
     return cat == c.HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK or
         cat == c.HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK or
         cat == c.HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK;
@@ -45,8 +45,8 @@ pub fn consumeExtenders(bytes: []const u8, start: usize) usize {
     var i = start;
     while (i < bytes.len) {
         var j = i;
-        const cp = nextCodepoint(bytes, &j) orelse break;
-        if (isMark(cp) or isVariationSelector(cp) or isSkinTone(cp) or cp == 0x20E3) {
+        const codepoint = nextCodepoint(bytes, &j) orelse break;
+        if (isMark(codepoint) or isVariationSelector(codepoint) or isSkinTone(codepoint) or codepoint == 0x20E3) {
             i = j;
             continue;
         }
@@ -73,8 +73,8 @@ pub fn nextClusterEnd(bytes: []const u8, start: usize) usize {
     i = consumeExtenders(bytes, i);
     while (i < bytes.len) {
         var j = i;
-        const cp = nextCodepoint(bytes, &j) orelse break;
-        if (cp != 0x200D) break;
+        const codepoint = nextCodepoint(bytes, &j) orelse break;
+        if (codepoint != 0x200D) break;
         i = j;
         if (i >= bytes.len) break;
         _ = nextCodepoint(bytes, &i);
@@ -86,9 +86,9 @@ pub fn nextClusterEnd(bytes: []const u8, start: usize) usize {
 pub fn clusterBase(bytes: []const u8) ?u32 {
     var i: usize = 0;
     while (i < bytes.len) {
-        const cp = nextCodepoint(bytes, &i) orelse break;
-        if (cp == 0x200D or isMark(cp) or isVariationSelector(cp) or isSkinTone(cp)) continue;
-        return cp;
+        const codepoint = nextCodepoint(bytes, &i) orelse break;
+        if (codepoint == 0x200D or isMark(codepoint) or isVariationSelector(codepoint) or isSkinTone(codepoint)) continue;
+        return codepoint;
     }
     return null;
 }
@@ -98,9 +98,9 @@ pub fn clusterWantsColor(bytes: []const u8) bool {
     var vs16 = false;
     var pictographic = false;
     while (i < bytes.len) {
-        const cp = nextCodepoint(bytes, &i) orelse break;
-        if (cp == 0xFE0F) vs16 = true;
-        if (cp >= 0x1F000 and cp <= 0x1FFFF) pictographic = true;
+        const codepoint = nextCodepoint(bytes, &i) orelse break;
+        if (codepoint == 0xFE0F) vs16 = true;
+        if (codepoint >= 0x1F000 and codepoint <= 0x1FFFF) pictographic = true;
     }
     return pictographic or vs16;
 }

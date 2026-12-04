@@ -95,7 +95,7 @@ pub const Pipeline = struct {
         self.broadcast();
         self.unlock();
         signal(self.space_fd);
-        for (self.threads) |thread| if (thread) |t| t.join();
+        for (self.threads) |thread| if (thread) |running| running.join();
         self.threads = @splat(null);
         self.clear();
     }
@@ -245,14 +245,14 @@ pub const Pipeline = struct {
                 self.unlock();
                 return;
             }
-            const n = self.output.?.rv_audio_write(pcm[offset * 2 ..].ptr, @intCast(pcm.len / 2 - offset), begin + @as(i64, @intCast(offset)));
-            if (n > 0 and !self.audio_ready) {
+            const wrote = self.output.?.rv_audio_write(pcm[offset * 2 ..].ptr, @intCast(pcm.len / 2 - offset), begin + @as(i64, @intCast(offset)));
+            if (wrote > 0 and !self.audio_ready) {
                 self.audio_ready = true;
                 signal(self.main_fd);
             }
             self.unlock();
-            offset += n;
-            if (n > 0) continue;
+            offset += wrote;
+            if (wrote > 0) continue;
             var fds = [_]std.posix.pollfd{.{ .fd = self.space_fd, .events = std.posix.POLL.IN, .revents = 0 }};
             _ = try std.posix.poll(&fds, -1);
             drain(self.space_fd);

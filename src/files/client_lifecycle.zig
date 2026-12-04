@@ -243,7 +243,7 @@ pub fn pollFill(self: *Client, fds: *[poll_slots]c.struct_pollfd) void {
     fds[slot.preview_return].fd = self.app.preview_return_fd orelse -1;
     fds[slot.receive].fd = if (self.receiving) |receive| receive.fd else -1;
     fds[slot.worker].fd = self.app.worker.wake_main;
-    fds[slot.dirsize].fd = if (self.app.dirsize_pool) |p| p.done_fd else -1;
+    fds[slot.dirsize].fd = if (self.app.dirsize_pool) |pool| pool.done_fd else -1;
     fds[slot.devices].fd = self.app.devicesWakeFd();
     fds[slot.drop_receive].fd = if (self.drop_receiving) |receive| receive.fd else -1;
     fds[slot.children].fd = self.app.children.fd;
@@ -272,7 +272,7 @@ pub fn pollDrain(self: *Client, fds: *const [poll_slots]c.struct_pollfd) void {
     }
     if (fds[slot.worker].revents & c.POLLIN != 0) self.app.worker.drainMain();
     if (fds[slot.dirsize].revents & c.POLLIN != 0) {
-        if (self.app.dirsize_pool) |p| p.drainDone();
+        if (self.app.dirsize_pool) |pool| pool.drainDone();
     }
     if (fds[slot.devices].revents & c.POLLIN != 0) self.app.drainDevices();
     if (fds[slot.audio].revents & c.POLLIN != 0) self.app.drainAudio();
@@ -300,7 +300,7 @@ pub fn destroy(self: *Client) void {
     // lands in freed memory.
     self.primary.deinit();
     if (self.keyboard) |k| if (k.getVersion() >= 3) k.release() else k.destroy();
-    if (self.pointer) |p| if (p.getVersion() >= 3) p.release() else p.destroy();
+    if (self.pointer) |pointer| if (pointer.getVersion() >= 3) pointer.release() else pointer.destroy();
     if (self.seat) |seat| if (seat.getVersion() >= 5) seat.release() else seat.destroy();
     self.keyboard = null;
     self.pointer = null;
@@ -313,9 +313,9 @@ pub fn destroy(self: *Client) void {
     self.tooltip_subsurface = null;
     if (self.tooltip_surface) |surface| surface.destroy();
     self.tooltip_surface = null;
-    for (self.offers.items) |o| {
-        o.proxy.destroy();
-        a.destroy(o);
+    for (self.offers.items) |offer| {
+        offer.proxy.destroy();
+        a.destroy(offer);
     }
     self.offers.deinit(a);
     self.outputs.deinit();
@@ -330,7 +330,7 @@ pub fn destroy(self: *Client) void {
     self.detachParent();
     self.xdg_toplevel.destroy();
     self.xdg_surface.destroy();
-    if (self.wm_base) |wm| wm.destroy();
+    if (self.wm_base) |wm_base| wm_base.destroy();
     self.wm_base = null;
     if (self.importer) |importer| importer.destroy();
     self.importer = null;

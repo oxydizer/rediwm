@@ -26,8 +26,8 @@ pub const Geometry = struct {
     submit: header.Rect,
 };
 
-fn toUi(r: header.Rect) ui.widgets.field.Rect {
-    return .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) };
+fn toUi(rect: header.Rect) ui.widgets.field.Rect {
+    return .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) };
 }
 
 fn titlebarHeight() f64 {
@@ -35,11 +35,11 @@ fn titlebarHeight() f64 {
 }
 
 pub fn centeredPanel(w: i32, h: i32) header.Rect {
-    const wf: f64 = @floatFromInt(w);
-    const hf: f64 = @floatFromInt(h);
-    const width = @min(460, wf - 24);
-    const height = @min(252, hf - 24);
-    return .{ .x = @round((wf - width) / 2), .y = @round((hf - height) / 2), .w = width, .h = height };
+    const window_width: f64 = @floatFromInt(w);
+    const window_height: f64 = @floatFromInt(h);
+    const width = @min(460, window_width - 24);
+    const height = @min(252, window_height - 24);
+    return .{ .x = @round((window_width - width) / 2), .y = @round((window_height - height) / 2), .w = width, .h = height };
 }
 
 pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
@@ -94,7 +94,7 @@ pub fn open(self: *App, archive_tag: u64, wrong_password: bool) void {
 pub fn render(self: *App, cr: *c.cairo_t) void {
     const dlg = self.dialog orelse return;
     const state = dlg.archive_password orelse return;
-    const g = geometry(self.w, self.h, state.placement);
+    const geo = geometry(self.w, self.h, state.placement);
     const palette = ui_theme.shellPalette();
     const size = shell_ui.textSize();
 
@@ -103,10 +103,10 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     c.cairo_fill(cr);
 
     if (shell_ui.Layer.begin(cr, .{
-        .x = @floatCast(g.panel.x),
-        .y = @floatCast(g.panel.y),
-        .w = @floatCast(g.panel.w),
-        .h = @floatCast(g.panel.h),
+        .x = @floatCast(geo.panel.x),
+        .y = @floatCast(geo.panel.y),
+        .w = @floatCast(geo.panel.w),
+        .h = @floatCast(geo.panel.h),
     })) |begun| {
         var layer = begun;
         var layer_palette = palette;
@@ -116,21 +116,21 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         layer.renderer.palette = layer_palette;
         ui_dialog.paintWindowFrame(&layer.renderer, layer.local(), ui_theme.global.app_toolbar);
         ui_dialog.paintWindowTitle(&layer.renderer, layer.local(), tr("Archive Password"), .lock, null);
-        ui_button.paint(&layer.renderer, ui_dialog.closeBox(@floatCast(g.panel.w)), .{
+        ui_button.paint(&layer.renderer, ui_dialog.closeBox(@floatCast(geo.panel.w)), .{
             .icon = .close,
             .variant = .chrome,
             .label = tr("Close"),
-        }, .{ .pointer = if (g.close.contains(self.mouse_x, self.mouse_y)) .hover else .idle });
+        }, .{ .pointer = if (geo.close.contains(self.mouse_x, self.mouse_y)) .hover else .idle });
         layer.finish();
     }
 
     app_draw.setSource(cr, palette.fg);
-    app_draw.drawText(cr, tr("Password"), g.field.x, g.field_label_y, size, false);
+    app_draw.drawText(cr, tr("Password"), geo.field.x, geo.field_label_y, size, false);
     if (shell_ui.Layer.begin(cr, .{
-        .x = @floatCast(g.field.x),
-        .y = @floatCast(g.field.y),
-        .w = @floatCast(g.field.w),
-        .h = @floatCast(g.field.h),
+        .x = @floatCast(geo.field.x),
+        .y = @floatCast(geo.field.y),
+        .w = @floatCast(geo.field.w),
+        .h = @floatCast(geo.field.h),
     })) |begun| {
         var layer = begun;
         layer.renderer.palette = palette;
@@ -141,7 +141,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
             .{
                 .focused = true,
                 .revealed = state.revealed,
-                .trailing_focused = g.field.contains(self.mouse_x, self.mouse_y),
+                .trailing_focused = geo.field.contains(self.mouse_x, self.mouse_y),
             },
             &state.password,
             tr("Enter archive password"),
@@ -155,36 +155,36 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
             tr("That password did not work. Try again.")
         else
             tr("This archive is password-protected."),
-        g.panel.x + 20,
-        g.note_y,
-        g.panel.w - 40,
+        geo.panel.x + 20,
+        geo.note_y,
+        geo.panel.w - 40,
         shell_ui.statusSize(),
         false,
     );
 
     if (shell_ui.Layer.begin(cr, .{
-        .x = @floatCast(g.cancel.x),
-        .y = @floatCast(g.cancel.y),
-        .w = @floatCast(g.cancel.w),
-        .h = @floatCast(g.cancel.h),
+        .x = @floatCast(geo.cancel.x),
+        .y = @floatCast(geo.cancel.y),
+        .w = @floatCast(geo.cancel.w),
+        .h = @floatCast(geo.cancel.h),
     })) |begun| {
         var layer = begun;
         layer.renderer.palette = palette;
         ui_button.paint(&layer.renderer, layer.local(), .{ .label = tr("Cancel"), .variant = .secondary }, .{
-            .pointer = if (g.cancel.contains(self.mouse_x, self.mouse_y)) .hover else .idle,
+            .pointer = if (geo.cancel.contains(self.mouse_x, self.mouse_y)) .hover else .idle,
         });
         layer.finish();
     }
     if (shell_ui.Layer.begin(cr, .{
-        .x = @floatCast(g.submit.x),
-        .y = @floatCast(g.submit.y),
-        .w = @floatCast(g.submit.w),
-        .h = @floatCast(g.submit.h),
+        .x = @floatCast(geo.submit.x),
+        .y = @floatCast(geo.submit.y),
+        .w = @floatCast(geo.submit.w),
+        .h = @floatCast(geo.submit.h),
     })) |begun| {
         var layer = begun;
         layer.renderer.palette = palette;
         ui_button.paint(&layer.renderer, layer.local(), .{ .label = tr("Retry"), .variant = .primary }, .{
-            .pointer = if (g.submit.contains(self.mouse_x, self.mouse_y)) .hover else .idle,
+            .pointer = if (geo.submit.contains(self.mouse_x, self.mouse_y)) .hover else .idle,
         });
         layer.finish();
     }
@@ -193,17 +193,17 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
 pub fn click(self: *App, x: f64, y: f64) void {
     const dlg = self.dialog orelse return;
     const state = if (dlg.kind == .archive_password) &self.dialog.?.archive_password.? else return;
-    const g = geometry(self.w, self.h, state.placement);
-    if (g.close.contains(x, y) or g.cancel.contains(x, y)) {
+    const geo = geometry(self.w, self.h, state.placement);
+    if (geo.close.contains(x, y) or geo.cancel.contains(x, y)) {
         cancel(self);
         return;
     }
-    if (g.submit.contains(x, y)) {
+    if (geo.submit.contains(x, y)) {
         submit(self);
         return;
     }
-    if (g.field.contains(x, y)) {
-        const layout = ui_field.arrange(toUi(g.field), .{ .trailing = .reveal }, ui_theme.shellPalette());
+    if (geo.field.contains(x, y)) {
+        const layout = ui_field.arrange(toUi(geo.field), .{ .trailing = .reveal }, ui_theme.shellPalette());
         if (layout.trailing) |eye| {
             if (x >= eye.x and x < eye.x + eye.w and y >= eye.y and y < eye.y + eye.h) {
                 state.revealed = !state.revealed;

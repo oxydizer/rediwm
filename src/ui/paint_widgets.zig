@@ -29,7 +29,7 @@ const paintTree = @import("paint.zig").paintTree;
 
 pub fn paintRow(widget: *const Widget, data: RowData, renderer: *Renderer) void {
     if (data.underlay) return;
-    const t = renderer.palette orelse theme.global;
+    const palette = renderer.palette orelse theme.global;
     if (data.background) |base| {
         const style = if (data.selected) data.hover_background orelse base else switch (data.state) {
             .hover => data.hover_background orelse base,
@@ -41,25 +41,25 @@ pub fn paintRow(widget: *const Widget, data: RowData, renderer: *Renderer) void 
     }
     if (data.selected) {
         renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
-            .color = t.start_menu_selected_bg,
-            .radius = t.radius,
+            .color = palette.start_menu_selected_bg,
+            .radius = palette.radius,
             .border_width = 1,
-            .border_color = t.start_menu_selected_border,
-            .relief = t.row_selected_relief,
+            .border_color = palette.start_menu_selected_border,
+            .relief = palette.row_selected_relief,
         });
         const marker_h = @max(10, widget.computed_height - 18);
         const marker_y = widget.computed_y + (widget.computed_height - marker_h) / 2;
         renderer.fillRect(widget.computed_x + 3, marker_y, 3, marker_h, .{
-            .color = t.start_menu_selected_marker,
+            .color = palette.start_menu_selected_marker,
             .radius = 1.5,
         });
     } else if (data.state == .hover or data.state == .press) {
         renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
-            .color = t.surface_hover,
-            .radius = t.radius,
+            .color = palette.surface_hover,
+            .radius = palette.radius,
             .border_width = 1,
-            .border_color = t.border_soft,
-            .relief = t.row_hover_relief,
+            .border_color = palette.border_soft,
+            .relief = palette.row_hover_relief,
         });
     }
 }
@@ -101,16 +101,16 @@ fn paintProximitySample(widget: *const Widget, renderer: *Renderer) void {
         .w = sample.rect.w,
         .h = sample.rect.h,
     };
-    const t = renderer.palette orelse theme.global;
+    const palette = renderer.palette orelse theme.global;
     const radius: f32 = switch (widget.kind) {
-        .row => |data| if (data.background) |style| style.radius else t.radius,
-        .checkbox => t.checkbox_radius,
-        .text_input => |data| field_widget.metrics(data.field.size, t).radius,
-        .secret_input => |data| field_widget.metrics(data.field.size, t).radius,
-        .toggle => |data| if (data.style == .settings) t.toggle_radius else box.h / 2,
+        .row => |data| if (data.background) |style| style.radius else palette.radius,
+        .checkbox => palette.checkbox_radius,
+        .text_input => |data| field_widget.metrics(data.field.size, palette).radius,
+        .secret_input => |data| field_widget.metrics(data.field.size, palette).radius,
+        .toggle => |data| if (data.style == .settings) palette.toggle_radius else box.h / 2,
         .slider => box.h / 2,
-        .select, .segmented, .stepper, .arrangement => t.radius,
-        .swatch => t.swatch_radius,
+        .select, .segmented, .stepper, .arrangement => palette.radius,
+        .swatch => palette.swatch_radius,
         else => return,
     };
 
@@ -150,7 +150,7 @@ pub fn paintCheckbox(widget: *const Widget, data: CheckboxData, renderer: *Rende
 }
 
 pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Renderer) void {
-    const t = renderer.palette orelse theme.global;
+    const palette = renderer.palette orelse theme.global;
     const focused = ui_input.isFocused(widget);
     const frame = field_widget.paintFrame(renderer, .{
         .x = widget.computed_x,
@@ -185,7 +185,7 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
     const text_style = TextStyle{
         .content = shown,
         .font_size = font_size,
-        .color = if (data.value.len > 0) t.fg else t.faint,
+        .color = if (data.value.len > 0) palette.fg else palette.faint,
     };
     const field_clip = intersectClip(
         renderer.clip,
@@ -224,7 +224,7 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
     if (selection) |rect| {
         const prev = renderer.clip;
         renderer.clip = field_clip;
-        renderer.fillRect(rect.x, rect.y, rect.w, rect.h, .{ .color = t.selectionColor() });
+        renderer.fillRect(rect.x, rect.y, rect.w, rect.h, .{ .color = palette.selectionColor() });
         renderer.clip = prev;
     }
 
@@ -256,7 +256,7 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
     // Selected text in its own colour, if the theme asks for one: the same run
     // again, clipped to the highlight, so nothing is reshaped or re-measured
     // and the two passes cannot disagree about where a glyph sits.
-    if (t.selection_fg) |selected_color| {
+    if (palette.selection_fg) |selected_color| {
         if (selection) |rect| renderer.drawTextScrolled(.{
             .x = inner_x,
             .y = widget.computed_y,
@@ -279,7 +279,7 @@ pub fn paintTextInput(widget: *const Widget, data: TextInputData, renderer: *Ren
     // not paint over the field's padding or its border.
     const prev_clip = renderer.clip;
     renderer.clip = field_clip;
-    renderer.fillRect(caret_x, caret_y, t.caret_width, ink_h, .{ .color = t.caretColor() });
+    renderer.fillRect(caret_x, caret_y, palette.caret_width, ink_h, .{ .color = palette.caretColor() });
     renderer.clip = prev_clip;
 }
 
@@ -300,36 +300,36 @@ pub fn paintToggle(widget: *const Widget, data: ToggleData, renderer: *Renderer)
 
 /// Shared slider styling and feedback, using the surface's theme palette.
 pub fn paintSlider(widget: *const Widget, data: SliderData, renderer: *Renderer) void {
-    const t = renderer.palette orelse theme.global;
-    if (t.slider_shaded) return @import("widgets/slider.zig").paintShaded(widget, data, renderer);
+    const palette = renderer.palette orelse theme.global;
+    if (palette.slider_shaded) return @import("widgets/slider.zig").paintShaded(widget, data, renderer);
     const w = widget.computed_width;
     const cy = widget.computed_y + widget.computed_height / 2;
     const settings = data.style == .settings;
-    const track_h = (if (settings) t.slider_settings_track_height else t.slider_track_height) * (1 + t.slider_track_grow * data.feel.wide);
-    const thumb_w: f32 = t.slider_thumb_size;
-    const thumb_h: f32 = if (settings) t.slider_settings_thumb_height else t.slider_thumb_size;
+    const track_h = (if (settings) palette.slider_settings_track_height else palette.slider_track_height) * (1 + palette.slider_track_grow * data.feel.wide);
+    const thumb_w: f32 = palette.slider_thumb_size;
+    const thumb_h: f32 = if (settings) palette.slider_settings_thumb_height else palette.slider_thumb_size;
     const track_y = cy - track_h / 2;
 
     // The scrollbar's feedback: `accent` is 1 under the pointer or a drag and a
     // faint hold after a change (`widgets/slider.zig`).
     const tint = data.feel.accent;
-    const track_color = lerp4(t.slider_track, .{ t.accent[0], t.accent[1], t.accent[2], t.slider_track_tint_alpha * t.accent[3] }, tint);
-    renderer.fillRect(widget.computed_x, track_y, w, track_h, .{ .relief = t.slider_track_relief, .color = track_color, .radius = track_h / 2 });
+    const track_color = lerp4(palette.slider_track, .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.slider_track_tint_alpha * palette.accent[3] }, tint);
+    renderer.fillRect(widget.computed_x, track_y, w, track_h, .{ .relief = palette.slider_track_relief, .color = track_color, .radius = track_h / 2 });
 
     const frac = if (data.max > data.min) std.math.clamp((data.value - data.min) / (data.max - data.min), 0, 1) else 0;
     const fill_w = frac * w;
-    const fill_rest: f32 = if (settings) 1 else t.slider_fill_alpha;
-    const fill_color: [4]f32 = .{ t.accent[0], t.accent[1], t.accent[2], t.accent[3] * (fill_rest + (1 - fill_rest) * tint) };
+    const fill_rest: f32 = if (settings) 1 else palette.slider_fill_alpha;
+    const fill_color: [4]f32 = .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.accent[3] * (fill_rest + (1 - fill_rest) * tint) };
     if (fill_w > 0) renderer.fillRect(widget.computed_x, track_y, fill_w, track_h, .{ .color = fill_color, .radius = track_h / 2 });
 
     const thumb_x = widget.computed_x + fill_w - thumb_w / 2;
-    renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = t.slider_thumb_relief, .color = t.control_thumb, .radius = if (settings) t.slider_thumb_radius else t.slider_thumb_size / 2 });
+    renderer.fillRect(thumb_x, cy - thumb_h / 2, thumb_w, thumb_h, .{ .relief = palette.slider_thumb_relief, .color = palette.control_thumb, .radius = if (settings) palette.slider_thumb_radius else palette.slider_thumb_size / 2 });
 }
 
 /// A slider's value readout: the text centred in a rounded label that fades
 /// toward the accent while the slider is dragged (`style.glow`).
 pub fn paintPill(widget: *const Widget, style: TextStyle, renderer: *Renderer) void {
-    const t = renderer.palette orelse theme.global;
+    const palette = renderer.palette orelse theme.global;
     const x = widget.computed_x;
     const y = widget.computed_y;
     const w = widget.computed_width;
@@ -337,16 +337,16 @@ pub fn paintPill(widget: *const Widget, style: TextStyle, renderer: *Renderer) v
     // An unavailable slider's readout is empty: no label at all.
     if (w <= 0 or h <= 0 or style.content.len == 0) return;
     const glow = std.math.clamp(style.glow, 0, 1);
-    const wash = lerp4(t.pill_bg, .{ t.accent[0], t.accent[1], t.accent[2], t.pill_active_alpha * t.accent[3] }, glow);
+    const wash = lerp4(palette.pill_bg, .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.pill_active_alpha * palette.accent[3] }, glow);
     renderer.fillRect(x, y, w, h, .{
         .color = wash,
         .radius = h / 2,
-        .relief = t.pill_relief,
+        .relief = palette.pill_relief,
         .border_width = 1,
-        .border_color = lerp4(t.border, .{ t.accent[0], t.accent[1], t.accent[2], t.pill_border_active_alpha * t.accent[3] }, glow),
+        .border_color = lerp4(palette.border, .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.pill_border_active_alpha * palette.accent[3] }, glow),
     });
     var text = style;
-    text.color = lerp4(style.color, t.fg, glow);
+    text.color = lerp4(style.color, palette.fg, glow);
     renderer.drawTextCentered(x, y, w, h, text);
 }
 
@@ -360,13 +360,13 @@ pub fn labelWidth(label: []const u8, font_size: f32) f32 {
 }
 
 pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Renderer) void {
-    const t = renderer.palette orelse theme.global;
+    const palette = renderer.palette orelse theme.global;
     renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
-        .color = t.surface,
-        .radius = t.radius,
+        .color = palette.surface,
+        .radius = palette.radius,
         .border_width = 1,
-        .border_color = t.border,
-        .relief = t.segmented_relief,
+        .border_color = palette.border,
+        .relief = palette.segmented_relief,
     });
     if (data.labels.len == 0) return;
     const cell_w = widget.computed_width / @as(f32, @floatFromInt(data.labels.len));
@@ -374,32 +374,32 @@ pub fn paintSegmented(widget: *const Widget, data: SegmentedData, renderer: *Ren
         const cell_x = widget.computed_x + cell_w * @as(f32, @floatFromInt(i));
         const selected = i == data.selected;
         if (selected) {
-            const accent_wash: [4]f32 = .{ t.accent[0], t.accent[1], t.accent[2], t.segmented_selected_alpha * t.accent[3] };
+            const accent_wash: [4]f32 = .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.segmented_selected_alpha * palette.accent[3] };
             renderer.fillRect(cell_x + 2, widget.computed_y + 2, cell_w - 4, widget.computed_height - 4, .{
                 .color = accent_wash,
-                .radius = @max(0, t.radius - 2),
-                .relief = t.segmented_selected_relief,
+                .radius = @max(0, palette.radius - 2),
+                .relief = palette.segmented_selected_relief,
                 .border_width = 1,
-                .border_color = t.accent,
+                .border_color = palette.accent,
             });
         }
         renderer.drawTextCentered(cell_x, widget.computed_y, cell_w, widget.computed_height, .{
             .content = label,
-            .font_size = t.font_size,
+            .font_size = palette.font_size,
             .weight = 600,
-            .color = if (selected) t.fg else t.dim,
+            .color = if (selected) palette.fg else palette.dim,
         });
     }
 }
 
 pub fn paintSwatch(widget: *const Widget, data: SwatchData, renderer: *Renderer) void {
-    const t = renderer.palette orelse theme.global;
+    const palette = renderer.palette orelse theme.global;
     const border_width: f32 = if (data.selected) 2 else 1;
-    const border_color: [4]f32 = if (data.selected) t.swatch_border_selected else t.swatch_border;
+    const border_color: [4]f32 = if (data.selected) palette.swatch_border_selected else palette.swatch_border;
     renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
         .color = data.color,
-        .radius = t.swatch_radius,
-        .relief = t.swatch_relief,
+        .radius = palette.swatch_radius,
+        .relief = palette.swatch_relief,
         .border_width = border_width,
         .border_color = border_color,
     });
@@ -407,7 +407,7 @@ pub fn paintSwatch(widget: *const Widget, data: SwatchData, renderer: *Renderer)
         // A 2px inset glow in the swatch's own color, approximated as an
         // inset ring rather than an actual blurred glow (no blur primitive
         // in this CPU rasterizer).
-        const glow: [4]f32 = .{ data.color[0], data.color[1], data.color[2], t.swatch_glow_alpha * data.color[3] };
+        const glow: [4]f32 = .{ data.color[0], data.color[1], data.color[2], palette.swatch_glow_alpha * data.color[3] };
         renderer.fillRect(widget.computed_x + 3, widget.computed_y + 3, widget.computed_width - 6, widget.computed_height - 6, .{
             .color = .{ 0, 0, 0, 0 },
             .radius = 4,
@@ -420,16 +420,16 @@ pub fn paintSwatch(widget: *const Widget, data: SwatchData, renderer: *Renderer)
 pub const stepper_button_width: f32 = 28;
 
 pub fn paintStepper(widget: *const Widget, data: StepperData, renderer: *Renderer) void {
-    const t = renderer.palette orelse theme.global;
+    const palette = renderer.palette orelse theme.global;
     renderer.fillRect(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
-        .color = t.surface,
-        .radius = t.radius,
+        .color = palette.surface,
+        .radius = palette.radius,
         .border_width = 1,
-        .border_color = t.border,
-        .relief = t.stepper_relief,
+        .border_color = palette.border,
+        .relief = palette.stepper_relief,
     });
-    renderer.drawIcon(widget.computed_x, widget.computed_y, stepper_button_width, widget.computed_height, .{ .id = .minimize, .color = t.fg });
-    renderer.drawIcon(widget.computed_x + widget.computed_width - stepper_button_width, widget.computed_y, stepper_button_width, widget.computed_height, .{ .id = .plus, .color = t.fg });
+    renderer.drawIcon(widget.computed_x, widget.computed_y, stepper_button_width, widget.computed_height, .{ .id = .minimize, .color = palette.fg });
+    renderer.drawIcon(widget.computed_x + widget.computed_width - stepper_button_width, widget.computed_y, stepper_button_width, widget.computed_height, .{ .id = .plus, .color = palette.fg });
 
     var buf: [32]u8 = undefined;
     const label = std.fmt.bufPrint(&buf, "{d} {s}", .{ @as(i32, @intFromFloat(@round(data.value))), data.unit }) catch "";
@@ -437,9 +437,9 @@ pub fn paintStepper(widget: *const Widget, data: StepperData, renderer: *Rendere
     const mid_w = @max(0, widget.computed_width - 2 * stepper_button_width);
     renderer.drawTextCentered(mid_x, widget.computed_y, mid_w, widget.computed_height, .{
         .content = label,
-        .font_size = t.font_size,
+        .font_size = palette.font_size,
         .weight = 600,
-        .color = t.fg,
+        .color = palette.fg,
     });
 }
 
@@ -485,66 +485,66 @@ pub fn paintScrollContainer(widget: *const Widget, state: ScrollState, renderer:
     }
     renderer.clip = prev_clip;
 
-    const g = @import("widgets/scroll_container.zig").geometry(widget) orelse return;
-    const t = renderer.palette orelse theme.global;
-    const look = scrollbar.look(g, state.bar, theme.global.scrollbar_width, t);
+    const scroll = @import("widgets/scroll_container.zig").geometry(widget) orelse return;
+    const palette = renderer.palette orelse theme.global;
+    const look = scrollbar.look(scroll, state.bar, theme.global.scrollbar_width, palette);
     scrollbar.paintTrack(renderer, look);
     paintScrollbarGrooveProximity(widget, look, renderer);
     scrollbar.paintThumb(renderer, look);
 }
 
-pub fn intersectClip(a: ?ClipRect, b: ClipRect) ClipRect {
-    const base = a orelse return b;
-    const x0 = @max(base.x, b.x);
-    const y0 = @max(base.y, b.y);
-    const x1 = @min(base.x + base.w, b.x + b.w);
-    const y1 = @min(base.y + base.h, b.y + b.h);
+pub fn intersectClip(first: ?ClipRect, second: ClipRect) ClipRect {
+    const base = first orelse return second;
+    const x0 = @max(base.x, second.x);
+    const y0 = @max(base.y, second.y);
+    const x1 = @min(base.x + base.w, second.x + second.w);
+    const y1 = @min(base.y + base.h, second.y + second.h);
     return .{ .x = x0, .y = y0, .w = @max(0, x1 - x0), .h = @max(0, y1 - y0) };
 }
 
-pub fn paintSelect(widget: *const Widget, data: layout.SelectData, r: *Renderer) void {
-    const t = r.palette orelse theme.global;
+pub fn paintSelect(widget: *const Widget, data: layout.SelectData, renderer: *Renderer) void {
+    const palette = renderer.palette orelse theme.global;
     const hovered = ui_input.activeDispatcher().hovered == widget;
     const focused = ui_input.isFocused(widget) and !data.disabled;
     const x = widget.computed_x;
     const y = widget.computed_y;
     const w = widget.computed_width;
     const h = widget.computed_height;
-    r.fillRect(x, y, w, h, .{ .relief = if (data.disabled) .flat else if (data.open) t.button_pressed_relief else t.select_relief, .color = if (hovered and !data.disabled) t.surface_hover else t.surface, .radius = t.radius, .border_width = 1, .border_color = if (focused or data.open) t.accent else if (hovered and !data.disabled) t.border_hover else t.border });
+    renderer.fillRect(x, y, w, h, .{ .relief = if (data.disabled) .flat else if (data.open) palette.button_pressed_relief else palette.select_relief, .color = if (hovered and !data.disabled) palette.surface_hover else palette.surface, .radius = palette.radius, .border_width = 1, .border_color = if (focused or data.open) palette.accent else if (hovered and !data.disabled) palette.border_hover else palette.border });
     const valid = if (data.selected) |i| i < data.labels.len else false;
     const icon_width: f32 = if (valid and data.selected.? < data.icons.len) 24 else 0;
-    if (icon_width > 0) r.drawIcon(x + 12, y + (h - 16) / 2, 16, 16, .{ .id = data.icons[data.selected.?], .color = if (data.disabled) t.faint else t.dim });
-    r.drawText(x + 12 + icon_width, y, @max(0, w - 48 - icon_width), h, .{ .content = if (valid) data.labels[data.selected.?] else data.placeholder, .font_size = t.font_size, .weight = 600, .color = if (data.disabled) t.faint else if (valid) t.fg else t.dim });
-    r.drawIcon(x + w - 28, y + (h - 16) / 2, 16, 16, .{ .id = if (data.open) .chevron_up else .chevron_down, .color = if (data.disabled) t.faint else t.dim });
+    if (icon_width > 0) renderer.drawIcon(x + 12, y + (h - 16) / 2, 16, 16, .{ .id = data.icons[data.selected.?], .color = if (data.disabled) palette.faint else palette.dim });
+    renderer.drawText(x + 12 + icon_width, y, @max(0, w - 48 - icon_width), h, .{ .content = if (valid) data.labels[data.selected.?] else data.placeholder, .font_size = palette.font_size, .weight = 600, .color = if (data.disabled) palette.faint else if (valid) palette.fg else palette.dim });
+    renderer.drawIcon(x + w - 28, y + (h - 16) / 2, 16, 16, .{ .id = if (data.open) .chevron_up else .chevron_down, .color = if (data.disabled) palette.faint else palette.dim });
 }
 
 /// Paint after the entire ordinary tree, outside scroll-container clips.
 pub fn paintOverlays(widget: *const Widget, r: *Renderer) void {
     if (widget.kind == .select and widget.kind.select.open) {
         const select = @import("widgets/select.zig");
-        const d = widget.kind.select;
+        const menu = widget.kind.select;
         const b = select.popupBounds(widget);
-        const t = r.palette orelse theme.global;
-        var bg = t.bg;
-        bg[3] = 1;
-        r.fillRect(b.x, b.y, b.w, b.h, .{ .relief = t.select_popup_relief, .color = bg, .radius = t.radius, .border_width = 1, .border_color = t.border_hover });
+        const palette = r.palette orelse theme.global;
+        var background = palette.bg;
+        background[3] = 1;
+        r.fillRect(b.x, b.y, b.w, b.h, .{ .relief = palette.select_popup_relief, .color = background, .radius = palette.radius, .border_width = 1, .border_color = palette.border_hover });
         const row_h = select.rowHeight();
         const visible = select.visibleCount(widget);
-        const end = @min(d.labels.len, d.first_visible + visible);
-        for (d.first_visible..end) |i| {
-            const y = b.y + select.padding + @as(f32, @floatFromInt(i - d.first_visible)) * row_h;
-            if (i == d.highlighted) r.fillRect(b.x + 4, y, b.w - 8, row_h, .{ .color = .{ t.accent[0], t.accent[1], t.accent[2], 0.18 }, .radius = @max(0, t.radius - 3) });
-            const disabled = std.mem.indexOfScalar(usize, d.disabled_options, i) != null;
-            const icon_width: f32 = if (i < d.icons.len) 24 else 0;
-            if (icon_width > 0) r.drawIcon(b.x + 12, y + (row_h - 16) / 2, 16, 16, .{ .id = d.icons[i], .color = if (disabled) t.faint else t.dim });
-            r.drawText(b.x + 12 + icon_width, y, @max(0, b.w - 46 - icon_width), row_h, .{ .content = d.labels[i], .font_size = t.font_size, .weight = if (d.selected == i) 600 else 400, .color = if (disabled) t.faint else t.fg });
-            if (d.selected == i) r.drawIcon(b.x + b.w - 28, y + (row_h - 16) / 2, 16, 16, .{ .id = .checkmark, .color = t.accent });
+        const end = @min(menu.labels.len, menu.first_visible + visible);
+        for (menu.first_visible..end) |i| {
+            const y = b.y + select.padding + @as(f32, @floatFromInt(i - menu.first_visible)) * row_h;
+            if (i == menu.highlighted) r.fillRect(b.x + 4, y, b.w - 8, row_h, .{ .color = .{ palette.accent[0], palette.accent[1], palette.accent[2], 0.18 }, .radius = @max(0, palette.radius - 3) });
+            const disabled = std.mem.indexOfScalar(usize, menu.disabled_options, i) != null;
+            const icon_width: f32 = if (i < menu.icons.len) 24 else 0;
+            if (icon_width > 0) r.drawIcon(b.x + 12, y + (row_h - 16) / 2, 16, 16, .{ .id = menu.icons[i], .color = if (disabled) palette.faint else palette.dim });
+            r.drawText(b.x + 12 + icon_width, y, @max(0, b.w - 46 - icon_width), row_h, .{ .content = menu.labels[i], .font_size = palette.font_size, .weight = if (menu.selected == i) 600 else 400, .color = if (disabled) palette.faint else palette.fg });
+            if (menu.selected == i) r.drawIcon(b.x + b.w - 28, y + (row_h - 16) / 2, 16, 16, .{ .id = .checkmark, .color = palette.accent });
         }
         if (visible > 0) {
             const strip = scrollbar.gutter(theme.global.scrollbar_width);
             const track: scrollbar.Rect = .{ .x = b.x + b.w - strip, .y = b.y + 6, .w = strip, .h = b.h - 12 };
-            if (scrollbar.Geometry.compute(.vertical, track, @floatFromInt(visible), @floatFromInt(d.labels.len), @floatFromInt(d.first_visible))) |g|
-                scrollbar.paint(r, scrollbar.look(g, .{}, theme.global.scrollbar_width, t));
+            if (scrollbar.Geometry.compute(.vertical, track, @floatFromInt(visible), @floatFromInt(menu.labels.len), @floatFromInt(menu.first_visible))) |g|
+                scrollbar.paint(r, scrollbar.look(g, .{}, theme.global.scrollbar_width, palette));
         }
         paintSelectPopupProximity(widget, r);
     }

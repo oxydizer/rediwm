@@ -15,10 +15,10 @@ const Offer = struct {
 
     fn event(_: *wl.DataOffer, ev: wl.DataOffer.Event, self: *Offer) void {
         switch (ev) {
-            .offer => |e| if (std.mem.eql(u8, std.mem.span(e.mime_type), mime)) {
+            .offer => |args| if (std.mem.eql(u8, std.mem.span(args.mime_type), mime)) {
                 self.uri = true;
             },
-            .action => |e| self.copy = e.dnd_action.copy,
+            .action => |args| self.copy = args.dnd_action.copy,
             else => {},
         }
     }
@@ -52,21 +52,21 @@ pub const Drop = struct {
 
     fn event(_: *wl.DataDevice, ev: wl.DataDevice.Event, self: *Drop) void {
         switch (ev) {
-            .data_offer => |e| {
+            .data_offer => |args| {
                 const offer = a.create(Offer) catch {
-                    e.id.destroy();
+                    args.id.destroy();
                     return;
                 };
-                offer.* = .{ .proxy = e.id };
-                e.id.setListener(*Offer, Offer.event, offer);
+                offer.* = .{ .proxy = args.id };
+                args.id.setListener(*Offer, Offer.event, offer);
             },
-            .selection => |e| if (fromProxy(e.id)) |offer| offer.destroy(),
-            .enter => |e| {
+            .selection => |args| if (fromProxy(args.id)) |offer| offer.destroy(),
+            .enter => |enter| {
                 if (self.drag) |old| old.destroy();
-                self.drag = fromProxy(e.id);
+                self.drag = fromProxy(enter.id);
                 const offer = self.drag orelse return;
                 const accept = offer.uri and self.reading == null;
-                offer.proxy.accept(e.serial, if (accept) mime else null);
+                offer.proxy.accept(enter.serial, if (accept) mime else null);
                 if (offer.proxy.getVersion() >= 3) offer.proxy.setActions(.{ .copy = accept }, .{ .copy = accept });
             },
             .leave => {
@@ -112,14 +112,14 @@ pub const Drop = struct {
     pub fn read(self: *Drop) !?[:0]u8 {
         errdefer self.end(false);
         var buf: [16384]u8 = undefined;
-        const n = c.read(self.fd, &buf, buf.len);
-        if (n < 0) return switch (std.posix.errno(n)) {
+        const got = c.read(self.fd, &buf, buf.len);
+        if (got < 0) return switch (std.posix.errno(got)) {
             .INTR, .AGAIN => null,
             else => error.DropFailed,
         };
-        if (n > 0) {
-            if (self.bytes.items.len + @as(usize, @intCast(n)) > transfer.limit) return error.DropTooLarge;
-            try self.bytes.appendSlice(a, buf[0..@intCast(n)]);
+        if (got > 0) {
+            if (self.bytes.items.len + @as(usize, @intCast(got)) > transfer.limit) return error.DropTooLarge;
+            try self.bytes.appendSlice(a, buf[0..@intCast(got)]);
             return null;
         }
         const decoded = try clipboard.decodeUris(a, self.bytes.items);

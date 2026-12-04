@@ -170,10 +170,10 @@ fn proximityTarget(
     return .{ .rect = rect, .clip = target_clip };
 }
 
-fn sameProximity(a: layout.ProximityData, b: layout.ProximityData) bool {
-    return a.distance == b.distance and a.x == b.x and a.y == b.y and
-        a.rect.x == b.rect.x and a.rect.y == b.rect.y and
-        a.rect.w == b.rect.w and a.rect.h == b.rect.h;
+fn sameProximity(first: layout.ProximityData, second: layout.ProximityData) bool {
+    return first.distance == second.distance and first.x == second.x and first.y == second.y and
+        first.rect.x == second.rect.x and first.rect.y == second.rect.y and
+        first.rect.w == second.rect.w and first.rect.h == second.rect.h;
 }
 
 fn clearWidgetProximity(widget: *Widget) bool {
@@ -291,8 +291,8 @@ pub const HitResult = struct {
 
 pub fn hitTestWithScrollAncestor(root: *Widget, x: f32, y: f32) HitResult {
     if (openSelect(root)) |w| {
-        const b = select_widget.popupBounds(w);
-        if (x >= b.x and x < b.x + b.w and y >= b.y and y < b.y + b.h)
+        const bounds = select_widget.popupBounds(w);
+        if (x >= bounds.x and x < bounds.x + bounds.w and y >= bounds.y and y < bounds.y + bounds.h)
             return .{ .widget = w, .scroll_ancestor = null };
     }
     return hitTestInner(root, x, y, null);
@@ -433,8 +433,8 @@ pub fn fireRowClick(widget: *Widget) void {
     switch (widget.kind) {
         .row => |data| {
             if (data.state != .disabled) {
-                if (data.on_click) |cb| {
-                    cb(data.owner, data.id);
+                if (data.on_click) |on_click| {
+                    on_click(data.owner, data.id);
                 }
             }
         },
@@ -535,8 +535,8 @@ pub const Dispatcher = struct {
         const next = focusableAt(root, next_index, 0).?;
         self.setFocused(next);
         var parent = next.parent;
-        while (parent) |p| : (parent = p.parent) {
-            if (p.kind == .scroll_container) scroll_widget.ensureVisibleChild(p, next);
+        while (parent) |ancestor| : (parent = ancestor.parent) {
+            if (ancestor.kind == .scroll_container) scroll_widget.ensureVisibleChild(ancestor, next);
         }
         return true;
     }

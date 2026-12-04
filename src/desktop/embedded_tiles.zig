@@ -120,7 +120,7 @@ pub fn paint(self: *Desktop) void {
         const reached = self.app.damage;
         for (self.tiles.items) |*tile| {
             if (tile.valid) continue;
-            for (reached.rects[0..reached.len]) |r| if (self.touches(tile.*, r)) {
+            for (reached.rects[0..reached.len]) |rect| if (self.touches(tile.*, rect)) {
                 self.app.damage.add(tile.logical);
                 tile.valid = true;
                 grew = true;
@@ -138,8 +138,8 @@ pub fn paint(self: *Desktop) void {
     counters.paints +%= 1;
     if (self.app.damage.full) {
         counters.damage_pixels +%= @intCast(self.box.width * self.box.height);
-    } else for (self.app.damage.rects[0..self.app.damage.len]) |r| {
-        counters.damage_pixels +%= @intCast(@max(0, r.w) * @max(0, r.h));
+    } else for (self.app.damage.rects[0..self.app.damage.len]) |rect| {
+        counters.damage_pixels +%= @intCast(@max(0, rect.w) * @max(0, rect.h));
     }
     self.app.paint(cr, &self.app.damage);
     c.cairo_destroy(cr);
@@ -158,12 +158,12 @@ pub fn publish(self: *Desktop, damage: *const app_mod.Damage) void {
         region.init();
         defer region.deinit();
         if (!damage.full) {
-            for (damage.rects[0..damage.len]) |r| {
-                const d = self.deviceRect(r);
-                const x0 = @max(d.x, tile.x);
-                const y0 = @max(d.y, tile.y);
-                const x1 = @min(d.x + d.w, tile.x + tile.w);
-                const y1 = @min(d.y + d.h, tile.y + tile.h);
+            for (damage.rects[0..damage.len]) |rect| {
+                const device = self.deviceRect(rect);
+                const x0 = @max(device.x, tile.x);
+                const y0 = @max(device.y, tile.y);
+                const x1 = @min(device.x + device.w, tile.x + tile.w);
+                const y1 = @min(device.y + device.h, tile.y + tile.h);
                 if (x1 <= x0 or y1 <= y0) continue;
                 _ = region.unionRect(&region, x0 - tile.x, y0 - tile.y, @intCast(x1 - x0), @intCast(y1 - y0));
             }
@@ -216,18 +216,18 @@ pub fn tileEmpty(self: *const Desktop, tile: Tile) bool {
 /// error (240 x 1.6f is 384.0000057) stays there: Cairo may paint the
 /// pixel past it, with what was there, but it is not damage, and it must
 /// not reach into a tile the canvas does not hold.
-pub fn deviceRect(self: *const Desktop, r: grid.Rect) grid.Rect {
-    const s: f64 = self.scale;
+pub fn deviceRect(self: *const Desktop, rect: grid.Rect) grid.Rect {
+    const scale: f64 = self.scale;
     const slack = 1e-3;
-    const x0: i32 = @intFromFloat(@floor(@as(f64, @floatFromInt(r.x)) * s + slack));
-    const y0: i32 = @intFromFloat(@floor(@as(f64, @floatFromInt(r.y)) * s + slack));
-    const x1: i32 = @intFromFloat(@ceil(@as(f64, @floatFromInt(r.x + r.w)) * s - slack));
-    const y1: i32 = @intFromFloat(@ceil(@as(f64, @floatFromInt(r.y + r.h)) * s - slack));
+    const x0: i32 = @intFromFloat(@floor(@as(f64, @floatFromInt(rect.x)) * scale + slack));
+    const y0: i32 = @intFromFloat(@floor(@as(f64, @floatFromInt(rect.y)) * scale + slack));
+    const x1: i32 = @intFromFloat(@ceil(@as(f64, @floatFromInt(rect.x + rect.w)) * scale - slack));
+    const y1: i32 = @intFromFloat(@ceil(@as(f64, @floatFromInt(rect.y + rect.h)) * scale - slack));
     return .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
 }
 
 /// Whether a damage rect reaches the tile's device pixels.
-pub fn touches(self: *const Desktop, tile: Tile, r: grid.Rect) bool {
-    const d = self.deviceRect(r);
-    return d.x < tile.x + tile.w and tile.x < d.x + d.w and d.y < tile.y + tile.h and tile.y < d.y + d.h;
+pub fn touches(self: *const Desktop, tile: Tile, rect: grid.Rect) bool {
+    const device = self.deviceRect(rect);
+    return device.x < tile.x + tile.w and tile.x < device.x + device.w and device.y < tile.y + tile.h and tile.y < device.y + device.h;
 }

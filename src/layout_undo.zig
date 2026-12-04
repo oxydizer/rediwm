@@ -42,8 +42,8 @@ fn captureOwned(server: *Server, ids: []const u8) !*Snapshot {
         errdefer strip.deinit(gpa);
         try snapshot.workspaces.append(gpa, .{ .id = id, .layout = slot.layout, .tree = tree, .strip = strip });
     }
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top.workspace_id == 0 or !affected[top.workspace_id - 1]) continue;
         try snapshot.windows.append(gpa, .{
             .id = top.id,
@@ -114,8 +114,8 @@ pub fn commitGesture(server: *Server, resized: ?Resize) bool {
 fn find(server: *Server, saved: Snapshot.Window) ?*Top {
     if (server.findToplevelById(saved.id)) |top| return top;
     // Placeholder replacement hands its insertion identity to the real client.
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (top.workspace_order == saved.order) return top;
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (top.workspace_order == saved.order) return top;
     return null;
 }
 
@@ -275,8 +275,8 @@ pub fn apply(server: *Server, snapshot: *Snapshot) void {
         top.tile_restore = saved.tile_restore;
     }
     // Tabs or dialogs opened after capture follow their surviving group/owner.
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top.parentWindow()) |owner| top.workspace_id = owner.workspace_id;
         if (top.tab_group == 0) continue;
         for (snapshot.windows.items) |saved| {

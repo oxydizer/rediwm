@@ -165,8 +165,8 @@ pub fn syncGeometry(self: *Xwayland) void {
     self.root_y = y;
     self.root_zoom = zoom;
     if (self.output_manager) |mgr| mgr.refreshAll();
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (toplevel.backend != .xwayland or toplevel.backend_gone) continue;
         const adapter = &toplevel.backend.xwayland;
         const surface = adapter.xsurface;
@@ -306,8 +306,8 @@ fn applyScaleHints(xwayland: *Xwayland) void {
     const screen = iter.data orelse return;
 
     var prop_buf: [256]u8 = undefined;
-    const n = xwayland.scale;
-    const dpi = 96 * n;
+    const factor = xwayland.scale;
+    const dpi = 96 * factor;
     // X11 clients load their own cursors; name the compositor's theme.
     const theme = @import("cursor_theme.zig").managerTheme(xwayland.server.config.input.cursor_theme);
     const prop_str = if (theme) |name|
@@ -417,8 +417,8 @@ pub fn globalVisible(xwayland: *const Xwayland, client: *const wl.Client, global
 
 fn xwaylandOnPath(io: std.Io, environ: std.process.Environ) bool {
     const path = environ.getPosix("PATH") orelse "/usr/local/bin:/usr/bin:/bin";
-    var it = std.mem.splitScalar(u8, path, ':');
-    while (it.next()) |dir| {
+    var parts = std.mem.splitScalar(u8, path, ':');
+    while (parts.next()) |dir| {
         if (dir.len == 0) continue;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
         const full = std.fmt.bufPrint(buf[0..], "{s}/Xwayland", .{dir}) catch continue;

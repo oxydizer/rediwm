@@ -88,9 +88,9 @@ fn readable(fd: c_int, _: wl.EventMask, self: *Self) c_int {
     var budget: usize = 64 * 1024;
     while (budget > 0) {
         var buffer: [4096]u8 = undefined;
-        const n = std.c.read(fd, &buffer, buffer.len);
-        if (n > 0) {
-            const len: usize = @intCast(n);
+        const got = std.c.read(fd, &buffer, buffer.len);
+        if (got > 0) {
+            const len: usize = @intCast(got);
             budget -|= len;
             if (self.data.items.len + len > max_list) {
                 self.abandon();
@@ -102,11 +102,11 @@ fn readable(fd: c_int, _: wl.EventMask, self: *Self) c_int {
             };
             continue;
         }
-        if (n == 0) {
+        if (got == 0) {
             self.received();
             return 0;
         }
-        switch (std.posix.errno(n)) {
+        switch (std.posix.errno(got)) {
             .INTR => continue,
             .AGAIN => return 0,
             else => {

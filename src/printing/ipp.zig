@@ -346,8 +346,8 @@ fn checkVersion(version: [2]u8) Error!void {
 }
 fn validName(name: []const u8) bool {
     if (name.len == 0 or name[0] < 'a' or name[0] > 'z') return false;
-    for (name[1..]) |ch| {
-        if (!(ch >= 'a' and ch <= 'z') and !std.ascii.isDigit(ch) and ch != '-' and ch != '_' and ch != '.') return false;
+    for (name[1..]) |char| {
+        if (!(char >= 'a' and char <= 'z') and !std.ascii.isDigit(char) and char != '-' and char != '_' and char != '.') return false;
     }
     return true;
 }
@@ -358,7 +358,7 @@ fn languageText(value: []const u8) Error![]const u8 {
     if (value.len < 4) return error.InvalidMessage;
     const language_len = std.mem.readInt(u16, value[0..2], .big);
     if (language_len == 0 or language_len > 63 or language_len > value.len - 4) return error.InvalidMessage;
-    for (value[2..][0..language_len]) |ch| if (ch <= 0x20 or ch >= 0x7f) return error.InvalidMessage;
+    for (value[2..][0..language_len]) |char| if (char <= 0x20 or char >= 0x7f) return error.InvalidMessage;
     const tail = value[2 + language_len ..];
     const text_len = std.mem.readInt(u16, tail[0..2], .big);
     if (text_len != tail.len - 2 or !validText(tail[2..])) return error.InvalidMessage;
@@ -381,7 +381,7 @@ fn validateValue(tag: Tag, value: []const u8) Error!void {
         .text, .name => if (!validText(value)) return error.InvalidMessage,
         .text_with_language, .name_with_language => _ = try languageText(value),
         .keyword, .uri, .uri_scheme, .charset, .natural_language, .mime_type => {
-            for (value) |ch| if (ch < 0x20 or ch >= 0x7f) return error.InvalidMessage;
+            for (value) |char| if (char < 0x20 or char >= 0x7f) return error.InvalidMessage;
         },
         .extension => if (value.len < 4) return error.InvalidMessage,
         else => if (@intFromEnum(tag) >= 0x10 and @intFromEnum(tag) < 0x20 and value.len != 0) return error.InvalidMessage,

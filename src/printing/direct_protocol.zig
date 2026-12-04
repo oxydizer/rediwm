@@ -97,7 +97,7 @@ pub const Receiver = struct {
     pub fn read(self: *Receiver, fd: c_int, chooser: anytype) Result {
         if (self.complete) self.* = .{};
         while (self.have < header_len) switch (chunk(fd, self.head[self.have..])) {
-            .data => |n| self.have += n,
+            .data => |count| self.have += count,
             .again => return .again,
             .closed => return .closed,
         };
@@ -109,7 +109,7 @@ pub const Receiver = struct {
             self.parsed = true;
         }
         while (self.got < self.len) switch (chunk(fd, self.body[self.got..self.len])) {
-            .data => |n| self.got += n,
+            .data => |count| self.got += count,
             .again => return .again,
             .closed => return .closed,
         };
@@ -127,10 +127,10 @@ const Chunk = union(enum) { data: usize, again, closed };
 
 fn chunk(fd: c_int, buffer: []u8) Chunk {
     while (true) {
-        const n = c.recv(fd, buffer.ptr, buffer.len, c.MSG_DONTWAIT);
-        if (n > 0) return .{ .data = @intCast(n) };
-        if (n == 0) return .closed;
-        switch (std.posix.errno(n)) {
+        const got = c.recv(fd, buffer.ptr, buffer.len, c.MSG_DONTWAIT);
+        if (got > 0) return .{ .data = @intCast(got) };
+        if (got == 0) return .closed;
+        switch (std.posix.errno(got)) {
             .INTR => continue,
             .AGAIN => return .again,
             else => return .closed,

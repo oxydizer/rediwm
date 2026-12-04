@@ -29,10 +29,10 @@ pub const Options = struct {
 /// letters, digits and `_` (any non-ASCII UTF-8 sequence counts as a letter),
 /// runs of spaces and tabs, and single other characters. A change that only
 /// leaves whitespace unchanged between two changes is joined to them.
-pub fn diff(gpa: std.mem.Allocator, a: []const u8, b: []const u8, options: Options) !Words {
-    const tokens_a = try tokenize(gpa, a);
+pub fn diff(gpa: std.mem.Allocator, old_text: []const u8, new_text: []const u8, options: Options) !Words {
+    const tokens_a = try tokenize(gpa, old_text);
     defer gpa.free(tokens_a);
-    const tokens_b = try tokenize(gpa, b);
+    const tokens_b = try tokenize(gpa, new_text);
     defer gpa.free(tokens_b);
 
     var a_spans: std.ArrayList(Span) = .empty;
@@ -41,8 +41,8 @@ pub fn diff(gpa: std.mem.Allocator, a: []const u8, b: []const u8, options: Optio
     errdefer b_spans.deinit(gpa);
 
     if (tokens_a.len > options.max_tokens or tokens_b.len > options.max_tokens) {
-        if (a.len > 0) try a_spans.append(gpa, .{ .start = 0, .len = a.len });
-        if (b.len > 0) try b_spans.append(gpa, .{ .start = 0, .len = b.len });
+        if (old_text.len > 0) try a_spans.append(gpa, .{ .start = 0, .len = old_text.len });
+        if (new_text.len > 0) try b_spans.append(gpa, .{ .start = 0, .len = new_text.len });
         return .{ .a = try a_spans.toOwnedSlice(gpa), .b = try b_spans.toOwnedSlice(gpa) };
     }
 
@@ -54,16 +54,16 @@ pub fn diff(gpa: std.mem.Allocator, a: []const u8, b: []const u8, options: Optio
         var interned: std.StringHashMapUnmanaged(u32) = .empty;
         defer interned.deinit(gpa);
         try interned.ensureTotalCapacity(gpa, @intCast(tokens_a.len + tokens_b.len));
-        for (tokens_a, ids_a) |t, *id| id.* = intern(&interned, a[t.start..][0..t.len]);
-        for (tokens_b, ids_b) |t, *id| id.* = intern(&interned, b[t.start..][0..t.len]);
+        for (tokens_a, ids_a) |token, *id| id.* = intern(&interned, old_text[token.start..][0..token.len]);
+        for (tokens_b, ids_b) |token, *id| id.* = intern(&interned, new_text[token.start..][0..token.len]);
     }
     // Lines are short: always the minimal answer.
     const result = try lines_mod.compareIds(gpa, ids_a, ids_b, .{ .max_cost = std.math.maxInt(usize), .cancel = options.cancel }, &.{}, "", &.{}, "");
     defer gpa.free(result.hunks);
 
     for (result.hunks) |h| {
-        if (h.a_len > 0) try appendJoined(gpa, &a_spans, tokens_a[h.a..][0..h.a_len], a);
-        if (h.b_len > 0) try appendJoined(gpa, &b_spans, tokens_b[h.b..][0..h.b_len], b);
+        if (h.a_len > 0) try appendJoined(gpa, &a_spans, tokens_a[h.a..][0..h.a_len], old_text);
+        if (h.b_len > 0) try appendJoined(gpa, &b_spans, tokens_b[h.b..][0..h.b_len], new_text);
     }
     return .{ .a = try a_spans.toOwnedSlice(gpa), .b = try b_spans.toOwnedSlice(gpa) };
 }

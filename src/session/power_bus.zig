@@ -12,9 +12,9 @@ const call_timeout_ms = power_mod.call_timeout_ms;
 const onDisconnect = Manager.onDisconnect;
 
 pub fn connection(self: *Manager) !*dbus.Connection {
-    if (self.conn) |c| {
-        if (!c.closed) return c;
-        c.destroy();
+    if (self.conn) |conn| {
+        if (!conn.closed) return conn;
+        conn.destroy();
         self.conn = null;
         self.resetSignalOwner();
         self.owner_changed = false;

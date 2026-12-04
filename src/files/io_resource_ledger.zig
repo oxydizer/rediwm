@@ -192,9 +192,9 @@ pub const Ledger = struct {
         const record = try self.recordPtr(handle);
         if (window_id == 0) return error.InvalidWindow;
         var held: usize = 0;
-        for (self.borrows.items) |b| {
-            if (b.window_id != window_id) continue;
-            if (b.handle_id == handle.id) return error.AlreadyBorrowed;
+        for (self.borrows.items) |lent| {
+            if (lent.window_id != window_id) continue;
+            if (lent.handle_id == handle.id) return error.AlreadyBorrowed;
             held += 1;
         }
         if (held >= max_borrows_per_window) return error.TooManyBorrows;
@@ -206,8 +206,8 @@ pub const Ledger = struct {
     }
 
     pub fn releaseBorrow(self: *Ledger, handle: Handle, window_id: u64) !void {
-        for (self.borrows.items, 0..) |b, i| {
-            if (b.handle_id == handle.id and b.window_id == window_id) {
+        for (self.borrows.items, 0..) |lent, i| {
+            if (lent.handle_id == handle.id and lent.window_id == window_id) {
                 _ = self.borrows.swapRemove(i);
                 return;
             }
@@ -230,15 +230,15 @@ pub const Ledger = struct {
 
     pub fn jobBorrowCount(self: *const Ledger, job_id: io_manager.JobId) usize {
         var count: usize = 0;
-        for (self.borrows.items) |b| {
-            if (b.job_id == job_id) count += 1;
+        for (self.borrows.items) |lent| {
+            if (lent.job_id == job_id) count += 1;
         }
         return count;
     }
 
     pub fn isBorrowed(self: *const Ledger, handle: Handle) bool {
-        for (self.borrows.items) |b| {
-            if (b.handle_id == handle.id) return true;
+        for (self.borrows.items) |lent| {
+            if (lent.handle_id == handle.id) return true;
         }
         return false;
     }

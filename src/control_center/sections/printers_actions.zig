@@ -111,8 +111,8 @@ pub fn disableClicked(raw: ?*anyopaque, _: usize) void {
 
 pub fn acceptingClicked(raw: ?*anyopaque, _: usize) void {
     const cc = owner(raw);
-    const p = chosen(cc) orelse return;
-    runAdmin(cc, .{ .accepting = .{ .name = p.name, .value = p.accepting == false } });
+    const printer = chosen(cc) orelse return;
+    runAdmin(cc, .{ .accepting = .{ .name = printer.name, .value = printer.accepting == false } });
 }
 
 pub fn defaultClicked(raw: ?*anyopaque, _: usize) void {

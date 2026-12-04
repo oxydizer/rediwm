@@ -52,29 +52,29 @@ pub const Handler = struct {
 pub fn handlerFor(ctx: anytype, comptime ops: type) Handler {
     const Ctx = @TypeOf(ctx);
     const H = struct {
-        fn get(p: *anyopaque) Ctx {
-            return @ptrCast(@alignCast(p));
+        fn get(context: *anyopaque) Ctx {
+            return @ptrCast(@alignCast(context));
         }
-        fn select(p: *anyopaque, id: u32) void {
-            ops.select(get(p), id);
+        fn select(context: *anyopaque, id: u32) void {
+            ops.select(get(context), id);
         }
-        fn close(p: *anyopaque, id: u32) void {
-            ops.close(get(p), id);
+        fn close(context: *anyopaque, id: u32) void {
+            ops.close(get(context), id);
         }
-        fn newTab(p: *anyopaque) void {
-            ops.newTab(get(p));
+        fn newTab(context: *anyopaque) void {
+            ops.newTab(get(context));
         }
-        fn move(p: *anyopaque, id: u32, index: u32) void {
-            ops.move(get(p), id, index);
+        fn move(context: *anyopaque, id: u32, index: u32) void {
+            ops.move(get(context), id, index);
         }
-        fn leading(p: *anyopaque, x: i32, _: i32, _: i32, _: i32) void {
-            ops.leading(get(p), @floatFromInt(@max(0, x)));
+        fn leading(context: *anyopaque, x: i32, _: i32, _: i32, _: i32) void {
+            ops.leading(get(context), @floatFromInt(@max(0, x)));
         }
-        fn tearOff(p: *anyopaque, id: u32, _: i32, _: i32) void {
-            ops.tearOff(get(p), id);
+        fn tearOff(context: *anyopaque, id: u32, _: i32, _: i32) void {
+            ops.tearOff(get(context), id);
         }
-        fn dropOn(p: *anyopaque, id: u32, target: ?*rediwm.TitlebarTabsV1, index: u32) void {
-            ops.dropOn(get(p), id, target orelse return, index);
+        fn dropOn(context: *anyopaque, id: u32, target: ?*rediwm.TitlebarTabsV1, index: u32) void {
+            ops.dropOn(get(context), id, target orelse return, index);
         }
     };
     return .{
@@ -172,13 +172,13 @@ pub fn deinit(self: *Self) void {
 fn event(_: *rediwm.TitlebarTabsV1, ev: rediwm.TitlebarTabsV1.Event, self: *Self) void {
     const h = self.handler orelse return;
     switch (ev) {
-        .select => |e| h.select(h.ctx, e.id),
-        .close => |e| h.close(h.ctx, e.id),
+        .select => |action| h.select(h.ctx, action.id),
+        .close => |action| h.close(h.ctx, action.id),
         .new_tab => h.new_tab(h.ctx),
-        .move => |e| h.move(h.ctx, e.id, e.index),
-        .leading_activated => |e| h.leading(h.ctx, e.x, e.y, e.width, e.height),
-        .tear_off => |e| if (h.tear_off) |f| f(h.ctx, e.id, e.x, e.y),
-        .drop_on => |e| if (h.drop_on) |f| f(h.ctx, e.id, e.target, e.index),
+        .move => |action| h.move(h.ctx, action.id, action.index),
+        .leading_activated => |action| h.leading(h.ctx, action.x, action.y, action.width, action.height),
+        .tear_off => |action| if (h.tear_off) |callback| callback(h.ctx, action.id, action.x, action.y),
+        .drop_on => |action| if (h.drop_on) |callback| callback(h.ctx, action.id, action.target, action.index),
     }
 }
 
@@ -203,8 +203,8 @@ fn signature(tabs: []const Tab, selected: u32, leading: bool) u64 {
         h.update(std.mem.asBytes(&tab.attention));
         h.update(std.mem.asBytes(&tab.progress));
         // Titles are length-prefixed so "ab","c" differs from "a","bc".
-        const n: u32 = @intCast(tab.title.len);
-        h.update(std.mem.asBytes(&n));
+        const length: u32 = @intCast(tab.title.len);
+        h.update(std.mem.asBytes(&length));
         h.update(tab.title);
     }
     return h.final();

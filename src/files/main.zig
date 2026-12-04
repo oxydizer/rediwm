@@ -339,9 +339,9 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         };
         break :blk created;
     } else null;
-    defer if (endpoint) |e| {
-        e.deinit();
-        a.destroy(e);
+    defer if (endpoint) |active| {
+        active.deinit();
+        a.destroy(active);
     };
 
     // Closing windows hand their helper threads here. It is finished after the
@@ -354,15 +354,15 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
     const folder_views = @import("folder_views.zig");
     var views: folder_views.Store = undefined;
     const views_path = folder_views.statePath(a, init.minimal.environ) catch null;
-    defer if (views_path) |p| a.free(p);
+    defer if (views_path) |value| a.free(value);
     try views.start(init.io, views_path);
     defer views.deinit();
 
     // Search scope is process-wide; preferences.zig owns its persistence.
     const search_preferences_path = @import("preferences.zig").Preferences.path(a, init.minimal.environ) catch null;
-    defer if (search_preferences_path) |p| a.free(p);
-    const search_preferences = if (search_preferences_path) |p|
-        @import("preferences.zig").Preferences.load(a, init.io, p)
+    defer if (search_preferences_path) |value| a.free(value);
+    const search_preferences = if (search_preferences_path) |value|
+        @import("preferences.zig").Preferences.load(a, init.io, value)
     else
         @import("preferences.zig").Preferences{};
     const search_scope_mod = @import("search_scope.zig");
@@ -472,13 +472,13 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
             // Transfers panel keeps seeing it with every window closed.
             // A connection that submitted jobs is waiting for their final
             // records: it closes when done (`Endpoint.holdsSubmitters`).
-            const serving = if (endpoint) |e| e.serving() else false;
-            const submitters = if (endpoint) |e| e.holdsSubmitters() else false;
+            const serving = if (endpoint) |active| active.serving() else false;
+            const submitters = if (endpoint) |active| active.holdsSubmitters() else false;
             const in_grace = @import("app_draw.zig").nowMs() < grace_until;
             if (!serving or (service.isWorkIdle() and !torrent_bridge.active() and !submitters and !in_grace)) {
                 // Stop serving first, then open what was accepted before that:
                 // those launchers were told yes and have exited.
-                if (endpoint) |e| e.stop();
+                if (endpoint) |active| active.stop();
                 if (openRequested(endpoint, windows, display, setup, &service, &torrent_bridge) == 0) break;
                 continue;
             }
@@ -612,7 +612,7 @@ fn pollWindows(
     const service_slot = 1 + windows.items.len * Client.poll_slots;
     fds[service_slot] = .{ .fd = service.updateWakeFd(), .events = c.POLLIN, .revents = 0 };
     // Launches handed over by the endpoint; drained by `openRequested`.
-    const endpoint_fd: c_int = if (endpoint) |e| (if (e.serving()) e.openWakeFd() else -1) else -1;
+    const endpoint_fd: c_int = if (endpoint) |active| (if (active.serving()) active.openWakeFd() else -1) else -1;
     const endpoint_slot = service_slot + 1;
     fds[endpoint_slot] = .{ .fd = endpoint_fd, .events = c.POLLIN, .revents = 0 };
     // The transfer helper's snapshots, for the torrent bridge.
@@ -678,9 +678,9 @@ fn jobWindow(windows: []const *Client, job: u64) ?*Client {
 /// Opens a window for each launch the endpoint handed over. Returns how many
 /// it opened. A launch beyond `max_windows` is dropped with a notice.
 fn openRequested(endpoint: ?*io_endpoint.Endpoint, windows: *std.ArrayList(*Client), display: *wl.Display, setup: Setup, service: *io_service_mod.Service, bridge: *const io_torrent_bridge.Bridge) usize {
-    const e = endpoint orelse return 0;
+    const active = endpoint orelse return 0;
     var opened: usize = 0;
-    while (e.takeOpen()) |taken| {
+    while (active.takeOpen()) |taken| {
         var request = taken;
         defer request.deinit(a);
         if (request.job_id) |job| if (jobWindow(windows.items, job)) |owner| {

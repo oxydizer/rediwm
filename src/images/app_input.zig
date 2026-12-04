@@ -24,8 +24,8 @@ pub fn canvas(self: *const App) Rect {
 pub fn buttonRect(self: *const App, action: Action) Rect {
     const columns: usize = if (self.w < 740) 6 else 12;
     const width = (@as(f64, @floatFromInt(self.w)) - 24) / @as(f64, @floatFromInt(columns));
-    const n = @intFromEnum(action);
-    return .{ .x = 12 + @as(f64, @floatFromInt(n % columns)) * width, .y = 8 + @as(f64, @floatFromInt(n / columns)) * 40, .w = width - 4, .h = 36 };
+    const ordinal = @intFromEnum(action);
+    return .{ .x = 12 + @as(f64, @floatFromInt(ordinal % columns)) * width, .y = 8 + @as(f64, @floatFromInt(ordinal / columns)) * 40, .w = width - 4, .h = 36 };
 }
 
 pub fn buttonProximity(
@@ -138,12 +138,12 @@ pub fn hit(self: *const App, x: f64, y: f64) ?Action {
 }
 
 pub fn clamp(self: *App) void {
-    if (self.image) |im| self.view.clamp(self.canvas(), @floatFromInt(im.w), @floatFromInt(im.h));
+    if (self.image) |image| self.view.clamp(self.canvas(), @floatFromInt(image.w), @floatFromInt(image.h));
 }
 
 pub fn zoom(self: *App, factor: f64, x: f64, y: f64) void {
-    if (self.image) |im| {
-        self.view.zoomAt(factor, x, y, self.canvas(), @floatFromInt(im.w), @floatFromInt(im.h));
+    if (self.image) |image| {
+        self.view.zoomAt(factor, x, y, self.canvas(), @floatFromInt(image.w), @floatFromInt(image.h));
         self.dirty = true;
     }
 }
@@ -163,7 +163,7 @@ pub fn perform(self: *App, act: Action) void {
         .previous => self.navigate(false),
         .next => self.navigate(true),
         .rotate => {
-            if (self.image) |im| self.replaceImage(edit.rotate(im) catch {
+            if (self.image) |image| self.replaceImage(edit.rotate(image) catch {
                 self.message(tr("Could not rotate: not enough memory."));
                 return;
             });
@@ -273,8 +273,8 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     const old_y = self.py;
     if (self.dialog == .trash) {
         if (self.deletion.motion(self.w, self.h, x, y)) self.dirty = true;
-        const g = self.deletion.geometry(self.w, self.h);
-        if (g.target(self.px, self.py) != g.target(x, y)) self.dirty = true;
+        const geo = self.deletion.geometry(self.w, self.h);
+        if (geo.target(self.px, self.py) != geo.target(x, y)) self.dirty = true;
     }
     const hover = if (self.dialog == .none and self.operation == null) self.hit(x, y) else null;
     if (hover != self.hover) {
@@ -296,8 +296,8 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         self.placeCaret(true);
         self.dirty = true;
     } else if (self.strip_drag.active) self.dragStrip(x, y) else if (self.crop_drag) {
-        const p = self.imagePoint(x, y);
-        self.crop_rect = .{ .x = @min(p[0], self.crop_start[0]), .y = @min(p[1], self.crop_start[1]), .w = @abs(p[0] - self.crop_start[0]), .h = @abs(p[1] - self.crop_start[1]) };
+        const point = self.imagePoint(x, y);
+        self.crop_rect = .{ .x = @min(point[0], self.crop_start[0]), .y = @min(point[1], self.crop_start[1]), .w = @abs(point[0] - self.crop_start[0]), .h = @abs(point[1] - self.crop_start[1]) };
         self.dirty = true;
     } else if (self.dragging) {
         self.view.pan_x += x - self.px;
@@ -414,9 +414,9 @@ pub fn enabled(self: *const App, act: Action) bool {
 }
 
 pub fn message(self: *App, msg: []const u8) void {
-    const n = @min(msg.len, self.notice.len);
-    @memcpy(self.notice[0..n], msg[0..n]);
-    self.notice_len = n;
+    const length = @min(msg.len, self.notice.len);
+    @memcpy(self.notice[0..length], msg[0..length]);
+    self.notice_len = length;
     self.dirty = true;
 }
 

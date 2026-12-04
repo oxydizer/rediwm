@@ -99,7 +99,7 @@ fn act(self: *App, action: ui.tab_strip.Action) void {
         .select => |id| self.selectTab(id),
         .close => |id| self.closeTab(id),
         .new_tab => self.newTab(),
-        .leading => |r| menus.toggleTitlebar(self, r.x),
+        .leading => |area| menus.toggleTitlebar(self, area.x),
     }
 }
 

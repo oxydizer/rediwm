@@ -14,11 +14,11 @@ pub const Probe = struct {
 /// the pointer is `reach` or more from the edge, on either side of it.
 pub fn probe(width: f32, height: f32, radius: f32, px: f32, py: f32, reach: f32) ?Probe {
     if (!(reach > 0) or !(width > 0) or !(height > 0)) return null;
-    const r = @min(radius, 0.5 * @min(width, height));
-    const qx = @abs(px - 0.5 * width) - (0.5 * width - r);
-    const qy = @abs(py - 0.5 * height) - (0.5 * height - r);
+    const corner = @min(radius, 0.5 * @min(width, height));
+    const qx = @abs(px - 0.5 * width) - (0.5 * width - corner);
+    const qy = @abs(py - 0.5 * height) - (0.5 * height - corner);
     const outside = std.math.hypot(@max(qx, 0), @max(qy, 0));
-    const distance = @abs(outside + @min(@max(qx, qy), 0) - r);
+    const distance = @abs(outside + @min(@max(qx, qy), 0) - corner);
     if (!(distance < reach)) return null;
 
     var ex: f32 = undefined;
@@ -37,6 +37,6 @@ pub fn probe(width: f32, height: f32, radius: f32, px: f32, py: f32, reach: f32)
         ey = py;
         if (nearest == to_left) ex = 0 else if (nearest == to_right) ex = width else if (nearest == to_top) ey = 0 else ey = height;
     }
-    const n = 1 - distance / reach;
-    return .{ .near = n * n * (3 - 2 * n), .x = ex, .y = ey };
+    const falloff = 1 - distance / reach;
+    return .{ .near = falloff * falloff * (3 - 2 * falloff), .x = ex, .y = ey };
 }

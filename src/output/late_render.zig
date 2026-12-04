@@ -158,26 +158,26 @@ pub const State = struct {
         const path = @max(cpu, gpu);
         self.cost.push(path);
         self.pending = .{};
-        if (from) |p| {
+        if (from) |prior| {
             self.late_frames +|= 1;
             // The frame is ready when the commit has returned and the GPU is done.
-            self.pending = .{ .commit_seq = commit_seq, .vblank_ns = p.vblank_ns, .done_ns = start_ns + path, .margin_ns = p.margin_ns };
+            self.pending = .{ .commit_seq = commit_seq, .vblank_ns = prior.vblank_ns, .done_ns = start_ns + path, .margin_ns = prior.margin_ns };
         }
     }
 
     /// A presentation report. `fallback_period_ns` is the mode's own period,
     /// used when the report predicts none.
-    pub fn presented(self: *State, now: u64, p: Present, fallback_period_ns: u64) void {
-        const period = if (p.refresh_ns >= 2 * ms and p.refresh_ns <= 100 * ms) p.refresh_ns else fallback_period_ns;
-        if (!p.presented or p.when_ns == 0 or p.flags & usable_flags != usable_flags or
+    pub fn presented(self: *State, now: u64, present: Present, fallback_period_ns: u64) void {
+        const period = if (present.refresh_ns >= 2 * ms and present.refresh_ns <= 100 * ms) present.refresh_ns else fallback_period_ns;
+        if (!present.presented or present.when_ns == 0 or present.flags & usable_flags != usable_flags or
             period < 2 * ms or period > 100 * ms or
-            (self.timeline_valid and p.when_ns <= self.last_when_ns))
+            (self.timeline_valid and present.when_ns <= self.last_when_ns))
         {
             self.invalidate();
             return;
         }
-        if (self.pending.vblank_ns != 0 and self.pending.commit_seq == p.commit_seq) self.judge(now, p.when_ns, period);
-        self.last_when_ns = p.when_ns;
+        if (self.pending.vblank_ns != 0 and self.pending.commit_seq == present.commit_seq) self.judge(now, present.when_ns, period);
+        self.last_when_ns = present.when_ns;
         self.period_ns = period;
         self.timeline_valid = true;
     }

@@ -7,8 +7,8 @@ pub const Rect = struct {
     y: f64,
     w: f64,
     h: f64,
-    pub fn contains(r: Rect, x: f64, y: f64) bool {
-        return x >= r.x and y >= r.y and x < r.x + r.w and y < r.y + r.h;
+    pub fn contains(rect: Rect, x: f64, y: f64) bool {
+        return x >= rect.x and y >= rect.y and x < rect.x + rect.w and y < rect.y + rect.h;
     }
 };
 pub const Map = struct {
@@ -24,21 +24,21 @@ pub const Map = struct {
         const scale = @min(max_w / @max(1, w), max_h / @max(1, h));
         return .{ .world = .{ .x = bounds.origin_x + (bounds.width - w) / 2, .y = bounds.origin_y + (bounds.height - h) / 2, .w = w, .h = h }, .width = w * scale, .height = h * scale, .scale = scale };
     }
-    pub fn project(m: Map, r: Rect) Rect {
-        return .{ .x = (r.x - m.world.x) * m.scale, .y = (r.y - m.world.y) * m.scale, .w = r.w * m.scale, .h = r.h * m.scale };
+    pub fn project(map: Map, rect: Rect) Rect {
+        return .{ .x = (rect.x - map.world.x) * map.scale, .y = (rect.y - map.world.y) * map.scale, .w = rect.w * map.scale, .h = rect.h * map.scale };
     }
-    pub fn point(m: Map, x: f64, y: f64) camera.Vec {
-        return .{ .x = m.world.x + x / m.scale, .y = m.world.y + y / m.scale };
+    pub fn point(map: Map, x: f64, y: f64) camera.Vec {
+        return .{ .x = map.world.x + x / map.scale, .y = map.world.y + y / map.scale };
     }
-    pub fn viewport(m: Map, cam: camera.Camera, bounds: camera.Bounds, output: Rect) Rect {
-        const p = cam.toWorld(bounds, output.x, output.y);
-        return m.project(.{ .x = p.x, .y = p.y, .w = output.w / cam.zoom(), .h = output.h / cam.zoom() });
+    pub fn viewport(map: Map, cam: camera.Camera, bounds: camera.Bounds, output: Rect) Rect {
+        const corner = cam.toWorld(bounds, output.x, output.y);
+        return map.project(.{ .x = corner.x, .y = corner.y, .w = output.w / cam.zoom(), .h = output.h / cam.zoom() });
     }
-    pub fn drag(m: Map, cam: camera.Camera, bounds: camera.Bounds, output: Rect, x: f64, y: f64, anchor: camera.Vec) camera.Camera {
-        const p = m.point(x - anchor.x, y - anchor.y);
+    pub fn drag(map: Map, cam: camera.Camera, bounds: camera.Bounds, output: Rect, x: f64, y: f64, anchor: camera.Vec) camera.Camera {
+        const spot = map.point(x - anchor.x, y - anchor.y);
         var result = cam;
-        result.offset_x = p.x - bounds.origin_x - (output.x - bounds.origin_x) / cam.zoom();
-        result.offset_y = p.y - bounds.origin_y - (output.y - bounds.origin_y) / cam.zoom();
+        result.offset_x = spot.x - bounds.origin_x - (output.x - bounds.origin_x) / cam.zoom();
+        result.offset_y = spot.y - bounds.origin_y - (output.y - bounds.origin_y) / cam.zoom();
         result.clamp(bounds);
         return result;
     }

@@ -85,15 +85,15 @@ fn handleToggle(listener: *wl.Listener(*wlr.Switch.event.Toggle), event: *wlr.Sw
 
 fn update(self: *Self, act: bool) void {
     var closed = false;
-    var it = self.devices.iterator(.forward);
-    while (it.next()) |tracked| closed = closed or tracked.closed;
+    var iterator = self.devices.iterator(.forward);
+    while (iterator.next()) |tracked| closed = closed or tracked.closed;
     if (closed == self.closed) return;
     self.closed = closed;
     if (!closed) self.closed_on_arrival = false;
     const server = self.input.server;
     log.info("lid {s}", .{if (closed) "closed" else "opened"});
     // Opening the lid is user activity: wake blanked displays.
-    if (!closed) if (server.idle) |im| im.notifyActivity(.lid);
+    if (!closed) if (server.idle) |idle| idle.notifyActivity(.lid);
     // Decide before the panel goes off: afterwards it no longer counts.
     const docked = Output.otherDisplayOn(server);
     Output.applyLid(server);
@@ -105,13 +105,13 @@ fn update(self: *Self, act: bool) void {
             if (server.power_policy.lockOnSuspend(server)) @import("../session/lock.zig").Lock.start(server);
             // Undocked, logind handles the lid itself; asking too could
             // suspend a second time right after resume.
-            const owns_lid = if (server.power) |pm| pm.lid_fd != null else false;
-            if (docked or owns_lid) if (server.power) |pm| pm.requestSuspendAuto();
+            const owns_lid = if (server.power) |power| power.lid_fd != null else false;
+            if (docked or owns_lid) if (server.power) |power| power.requestSuspendAuto();
         },
         .power_off => {
             // Without the lid inhibitor logind would suspend as well.
-            const owns_lid = if (server.power) |pm| pm.lid_fd != null else false;
-            if (owns_lid and !self.closed_on_arrival) if (server.power) |pm| pm.requestPowerOffAuto();
+            const owns_lid = if (server.power) |power| power.lid_fd != null else false;
+            if (owns_lid and !self.closed_on_arrival) if (server.power) |power| power.requestPowerOffAuto();
         },
     }
 }

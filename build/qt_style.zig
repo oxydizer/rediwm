@@ -19,8 +19,8 @@ pub fn add(ctx: Context) void {
     // The system compiler and Qt are the host's; cross builds skip the style.
     if (!ctx.target.query.isNative()) return;
     var built = false;
-    for (versions) |qt| {
-        if (!present(b, qt)) continue;
+    for (versions) |version| {
+        if (!present(b, version)) continue;
         built = true;
         const script = b.fmt(
             \\set -e
@@ -28,20 +28,20 @@ pub fn add(ctx: Context) void {
             \\{s} $(pkg-config --cflags-only-I {s}) -o "$tmp/rediwm_style.moc" "$1"
             \\exec c++ -std=c++17 -shared -fPIC -Wall -Wextra -Werror -fstack-protector-strong {s} -I"$tmp" \
             \\  $(pkg-config --cflags {s}) "$1" -o "$2" -Wl,--as-needed $(pkg-config --libs {s})
-        , .{ qt.moc, qt.widgets, if (ctx.optimize == .debug) "-O0 -g" else "-O2 -g -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3", qt.widgets, qt.widgets });
-        const run = b.addSystemCommand(&.{ "sh", "-c", script, b.fmt("build-qt{d}-style", .{qt.major}) });
+        , .{ version.moc, version.widgets, if (ctx.optimize == .debug) "-O0 -g" else "-O2 -g -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3", version.widgets, version.widgets });
+        const run = b.addSystemCommand(&.{ "sh", "-c", script, b.fmt("build-qt{d}-style", .{version.major}) });
         run.addFileArg(b.path("src/qt_style/rediwm_style.cpp"));
         run.addFileInput(b.path("src/qt_style/rediwm_style.json"));
         const plugin = run.addOutputFileArg("librediwm-style.so");
-        const install = b.addInstallFileWithDir(plugin, .lib, b.fmt("rediwm/qt{d}/styles/librediwm-style.so", .{qt.major}));
+        const install = b.addInstallFileWithDir(plugin, .lib, b.fmt("rediwm/qt{d}/styles/librediwm-style.so", .{version.major}));
         b.getInstallStep().dependOn(&install.step);
     }
     if (wanted == true and !built) std.debug.panic("-Dqt-style needs Qt5Widgets or Qt6Widgets development files and moc", .{});
 }
 
-fn present(b: *std.Build, qt: Qt) bool {
+fn present(build: *std.Build, version: Qt) bool {
     var code: u8 = 0;
-    const probe = b.fmt("pkg-config --exists {s} && test -x {s}", .{ qt.widgets, qt.moc });
-    _ = b.runAllowFail(&.{ "sh", "-c", probe }, &code, .ignore) catch return false;
+    const probe = build.fmt("pkg-config --exists {s} && test -x {s}", .{ version.widgets, version.moc });
+    _ = build.runAllowFail(&.{ "sh", "-c", probe }, &code, .ignore) catch return false;
     return true;
 }

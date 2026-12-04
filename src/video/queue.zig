@@ -44,14 +44,14 @@ pub const Packets = struct {
         self.duration += duration;
     }
     pub fn pop(self: *Packets) ?*c.AVPacket {
-        const p = self.ring.pop() orelse return null;
-        self.bytes -= @intCast(p.ptr.size);
-        self.duration -= p.duration;
-        return p.ptr;
+        const packet = self.ring.pop() orelse return null;
+        self.bytes -= @intCast(packet.ptr.size);
+        self.duration -= packet.duration;
+        return packet.ptr;
     }
     pub fn clear(self: *Packets) void {
-        while (self.pop()) |p| {
-            var ptr: ?*c.AVPacket = p;
+        while (self.pop()) |packet| {
+            var ptr: ?*c.AVPacket = packet;
             c.av_packet_free(&ptr);
         }
     }

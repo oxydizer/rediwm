@@ -113,21 +113,21 @@ pub fn focusOrder(self: *const Lock, buf: *[7]u8) []const u8 {
         buf[0..5].* = .{ 0, 1, 2, 3, 4 };
         return buf[0..5];
     };
-    var n: usize = 0;
+    var count: usize = 0;
     if (greeter.users.len > 1) {
-        buf[n] = focus_account;
-        n += 1;
+        buf[count] = focus_account;
+        count += 1;
     }
-    for ([_]u8{ 0, 1, 2 }) |f| {
-        buf[n] = f;
-        n += 1;
+    for ([_]u8{ 0, 1, 2 }) |field| {
+        buf[count] = field;
+        count += 1;
     }
     if (greeter.sessions.len > 1) {
-        buf[n] = focus_session;
-        n += 1;
+        buf[count] = focus_session;
+        count += 1;
     }
-    buf[n..][0..2].* = .{ 3, 4 };
-    return buf[0 .. n + 2];
+    buf[count..][0..2].* = .{ 3, 4 };
+    return buf[0 .. count + 2];
 }
 
 pub fn moveFocus(self: *Lock, backward: bool) void {
@@ -251,10 +251,10 @@ pub fn click(self: *Lock, x: f64, y: f64) void {
         return;
     }
     const out = Output.atLayout(self.server, x, y) orelse return;
-    const b = out.cached_box;
-    const geo = Geometry.init(@floatFromInt(b.width), @floatFromInt(b.height));
-    const px: f32 = @floatCast(x - @as(f64, @floatFromInt(b.x)));
-    const py: f32 = @floatCast(y - @as(f64, @floatFromInt(b.y)));
+    const cached = out.cached_box;
+    const geo = Geometry.init(@floatFromInt(cached.width), @floatFromInt(cached.height));
+    const px: f32 = @floatCast(x - @as(f64, @floatFromInt(cached.x)));
+    const py: f32 = @floatCast(y - @as(f64, @floatFromInt(cached.y)));
     // Design units, as the field is laid out.
     const dx = px / geo.s;
     const dy = py / geo.s;
@@ -271,13 +271,13 @@ pub fn click(self: *Lock, x: f64, y: f64) void {
         }
     }
     if (self.greeter) |greeter| if (!self.busy()) {
-        const ay = geo.top + 214 * geo.s;
-        const cx = geo.w / 2;
-        if (greeter.users.len > 1 and py >= ay and py <= ay + 120 * geo.s) {
-            if (px >= cx - 150 * geo.s and px <= cx - 70 * geo.s) {
+        const row_y = geo.top + 214 * geo.s;
+        const center_x = geo.w / 2;
+        if (greeter.users.len > 1 and py >= row_y and py <= row_y + 120 * geo.s) {
+            if (px >= center_x - 150 * geo.s and px <= center_x - 70 * geo.s) {
                 self.focus = focus_account;
                 self.choose(focus_account, -1);
-            } else if (px >= cx + 70 * geo.s and px <= cx + 150 * geo.s) {
+            } else if (px >= center_x + 70 * geo.s and px <= center_x + 150 * geo.s) {
                 self.focus = focus_account;
                 self.choose(focus_account, 1);
             }

@@ -66,10 +66,10 @@ pub const Outcome = struct {
     }
     fn setMessage(self: *Outcome, text: []const u8) void {
         // Cut on a UTF-8 boundary.
-        var n = @min(text.len, self.message_buf.len);
-        while (n > 0 and n < text.len and text[n] & 0xc0 == 0x80) n -= 1;
-        @memcpy(self.message_buf[0..n], text[0..n]);
-        self.message_len = n;
+        var length = @min(text.len, self.message_buf.len);
+        while (length > 0 and length < text.len and text[length] & 0xc0 == 0x80) length -= 1;
+        @memcpy(self.message_buf[0..length], text[0..length]);
+        self.message_len = length;
     }
 };
 
@@ -104,8 +104,8 @@ const Output = struct {
     /// Git's first line of complaint, without "fatal:"/"error:".
     fn complaint(self: Output) ?[]const u8 {
         var lines = std.mem.splitScalar(u8, self.stderr, '\n');
-        while (lines.next()) |l| {
-            var text = std.mem.trim(u8, l, " \t\r");
+        while (lines.next()) |line| {
+            var text = std.mem.trim(u8, line, " \t\r");
             if (text.len == 0 or std.mem.startsWith(u8, text, "hint:")) continue;
             for ([_][]const u8{ "fatal:", "error:" }) |prefix| {
                 if (std.mem.startsWith(u8, text, prefix)) text = std.mem.trimStart(u8, text[prefix.len..], " ");
@@ -322,15 +322,15 @@ pub fn cleanMessage(mem: Allocator, text: []const u8) !?[]u8 {
     var pending_blank: usize = 0;
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
-        const l = std.mem.trimEnd(u8, raw, " \t\r");
-        if (l.len == 0) {
+        const text_line = std.mem.trimEnd(u8, raw, " \t\r");
+        if (text_line.len == 0) {
             if (out.items.len > 0) pending_blank += 1;
             continue;
         }
         // Runs of blank lines inside become one, as `git commit` does.
         if (pending_blank > 0) try out.append(mem, '\n');
         pending_blank = 0;
-        try out.appendSlice(mem, l);
+        try out.appendSlice(mem, text_line);
         try out.append(mem, '\n');
     }
     if (out.items.len == 0) {
@@ -463,10 +463,10 @@ pub fn commitSelected(mem: Allocator, io: std.Io, environ: std.process.Environ, 
 
     // The real index: only the committed paths follow the new commit.
     const reset = run(mem, io, &env, root, &.{ "reset", "--quiet", new, spec_arg, "--pathspec-file-nul" }, 30) catch null;
-    if (reset) |r| {
-        defer r.deinit(mem);
-        if (!r.ok) {
-            log.warn("commit {s}: index not updated: {s}", .{ short, r.complaint() orelse "" });
+    if (reset) |found| {
+        defer found.deinit(mem);
+        if (!found.ok) {
+            log.warn("commit {s}: index not updated: {s}", .{ short, found.complaint() orelse "" });
             result.setMessage(tr("Committed, but the index could not be updated"));
         }
     } else result.setMessage(tr("Committed, but the index could not be updated"));
@@ -513,7 +513,7 @@ pub fn oldVersion(mem: Allocator, io: std.Io, environ: std.process.Environ, root
     var result: Outcome = .{ .ok = true };
     var text: []const u8 = "";
     var owned: ?Output = null;
-    defer if (owned) |o| o.deinit(mem);
+    defer if (owned) |found| found.deinit(mem);
     const head = run(mem, io, &env, root, &.{ "rev-parse", "--verify", "--quiet", "HEAD^{commit}" }, 5) catch return Outcome.failed(tr("Could not run git"));
     defer head.deinit(mem);
     if (head.ok) {
@@ -557,12 +557,12 @@ fn writeCompare(mem: Allocator, text: []const u8) ![]u8 {
     _ = c.fchmod(fd, 0o600);
     var written: usize = 0;
     while (written < text.len) {
-        const n = c.write(fd, text.ptr + written, text.len - written);
-        if (n <= 0) {
+        const wrote = c.write(fd, text.ptr + written, text.len - written);
+        if (wrote <= 0) {
             _ = c.unlink(template.ptr);
             return error.WriteFailed;
         }
-        written += @intCast(n);
+        written += @intCast(wrote);
     }
     const name = try mem.dupe(u8, template);
     mem.free(template);
@@ -579,12 +579,12 @@ fn insideBoundary(mem: Allocator, root: []const u8, path: []const u8) ?[]const u
     while (std.mem.indexOfScalarPos(u8, path, end, '/')) |slash| : (end = slash + 1) {
         const folder = std.fmt.allocPrintSentinel(mem, "{s}/{s}", .{ root, path[0..slash] }, 0) catch return tr("Out of memory");
         defer mem.free(folder);
-        var st: c.struct_stat = undefined;
-        if (c.lstat(folder, &st) != 0) return null;
-        if (st.st_mode & c.S_IFMT == c.S_IFLNK) return tr("A selected file is behind a symbolic link");
+        var stat: c.struct_stat = undefined;
+        if (c.lstat(folder, &stat) != 0) return null;
+        if (stat.st_mode & c.S_IFMT == c.S_IFLNK) return tr("A selected file is behind a symbolic link");
         const marker = std.fmt.allocPrintSentinel(mem, "{s}/.git", .{folder}, 0) catch return tr("Out of memory");
         defer mem.free(marker);
-        if (c.lstat(marker, &st) == 0) return tr("A selected file belongs to a submodule or another repository");
+        if (c.lstat(marker, &stat) == 0) return tr("A selected file belongs to a submodule or another repository");
     }
     return null;
 }
@@ -594,8 +594,8 @@ fn writePathspec(mem: Allocator, dir: []const u8, paths: []const []const u8) ![]
     errdefer mem.free(file);
     var data: std.ArrayList(u8) = .empty;
     defer data.deinit(mem);
-    for (paths) |p| {
-        try data.appendSlice(mem, p);
+    for (paths) |path| {
+        try data.appendSlice(mem, path);
         try data.append(mem, 0);
     }
     const zfile = try mem.dupeSentinel(u8, file, 0);
@@ -605,9 +605,9 @@ fn writePathspec(mem: Allocator, dir: []const u8, paths: []const []const u8) ![]
     defer _ = c.close(fd);
     var written: usize = 0;
     while (written < data.items.len) {
-        const n = c.write(fd, data.items.ptr + written, data.items.len - written);
-        if (n <= 0) return error.WriteFailed;
-        written += @intCast(n);
+        const wrote = c.write(fd, data.items.ptr + written, data.items.len - written);
+        if (wrote <= 0) return error.WriteFailed;
+        written += @intCast(wrote);
     }
     return file;
 }
@@ -634,10 +634,10 @@ fn sweepStale(mem: Allocator) void {
         defer mem.free(path);
         const zpath = mem.dupeSentinel(u8, path, 0) catch continue;
         defer mem.free(zpath);
-        var st: c.struct_stat = undefined;
-        if (c.lstat(zpath, &st) != 0 or st.st_uid != c.getuid()) continue;
-        if (st.st_mode & c.S_IFMT != (if (commit_dir) c.S_IFDIR else c.S_IFREG)) continue;
-        if (now.tv_sec - st.st_mtim.tv_sec < stale_after_s) continue;
+        var stat: c.struct_stat = undefined;
+        if (c.lstat(zpath, &stat) != 0 or stat.st_uid != c.getuid()) continue;
+        if (stat.st_mode & c.S_IFMT != (if (commit_dir) c.S_IFDIR else c.S_IFREG)) continue;
+        if (now.tv_sec - stat.st_mtim.tv_sec < stale_after_s) continue;
         // A compare file the editor never read (it removes those it reads).
         if (commit_dir) removeTemp(mem, path) else _ = c.unlink(zpath);
     }

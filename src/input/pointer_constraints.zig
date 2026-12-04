@@ -62,8 +62,8 @@ pub fn deinit(self: *Self) void {
     self.keyboard_focus.link.remove();
     self.pointer_focus.link.remove();
     self.active = null;
-    var it = self.manager.constraints.iterator(.forward);
-    while (it.next()) |wlr_constraint| {
+    var iterator = self.manager.constraints.iterator(.forward);
+    while (iterator.next()) |wlr_constraint| {
         const data = wlr_constraint.data orelse continue;
         const constraint: *Constraint = @ptrCast(@alignCast(data));
         constraint.release();

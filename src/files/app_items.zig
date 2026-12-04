@@ -66,16 +66,16 @@ const rim_strength: f32 = 0.7;
 /// the card and a softer inward bleed `border_glow_depth` deep, both kept
 /// inside the card so its damage covers them.
 fn drawHoverRim(cr: *c.cairo_t, box: header.Rect) void {
-    const t = &ui_theme.global;
+    const tokens = &ui_theme.global;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     roundedRect(cr, box.x, box.y, box.w, box.h, item_radius);
     c.cairo_clip_preserve(cr);
     // Strokes are centred on the path; the clip keeps their inner half.
-    setSource(cr, withAlpha(t.border_glow, rim_strength * 0.35));
-    c.cairo_set_line_width(cr, 2 * @as(f64, t.border_glow_depth));
+    setSource(cr, withAlpha(tokens.border_glow, rim_strength * 0.35));
+    c.cairo_set_line_width(cr, 2 * @as(f64, tokens.border_glow_depth));
     c.cairo_stroke_preserve(cr);
-    setSource(cr, withAlpha(t.border_glow, rim_strength));
+    setSource(cr, withAlpha(tokens.border_glow, rim_strength));
     c.cairo_set_line_width(cr, 2);
     c.cairo_stroke(cr);
 }
@@ -213,29 +213,29 @@ pub fn renderFileItems(self: *App, cr: *c.cairo_t, viewport_h: i32) void {
         if (self.list_view and self.repository() != null) {
             self.renderGitStatus(cr, item, y);
         } else if (self.list_view) {
-            const sz = self.listColumn(1);
+            const size_column = self.listColumn(1);
             if (disp.is_running) {
-                const text_w = @max(0.0, sz.w - 24);
+                const text_w = @max(0.0, size_column.w - 24);
                 setSource(cr, metadata);
-                drawEllipsis(cr, disp.text, sz.x + 4, y + baseline, text_w, shell_ui.textSize(), false);
-                drawSpinner(cr, sz.x + sz.w - 10, y + baseline - 4, 4.5);
+                drawEllipsis(cr, disp.text, size_column.x + 4, y + baseline, text_w, shell_ui.textSize(), false);
+                drawSpinner(cr, size_column.x + size_column.w - 10, y + baseline - 4, 4.5);
             } else if (item.is_dir and !item.is_symlink and is_size_hovered and std.mem.eql(u8, disp.text, "—")) {
-                roundedRect(cr, sz.x + 2, y + baseline - 14, 24, 18, 4);
+                roundedRect(cr, size_column.x + 2, y + baseline - 14, 24, 18, 4);
                 setSource(cr, ui_theme.global.surface_hover);
                 c.cairo_fill(cr);
                 setSource(cr, ui_theme.global.window_fg);
-                drawEllipsis(cr, "—", sz.x + 8, y + baseline, sz.w - 12, shell_ui.textSize(), false);
+                drawEllipsis(cr, "—", size_column.x + 8, y + baseline, size_column.w - 12, shell_ui.textSize(), false);
             } else {
                 setSource(cr, metadata);
-                drawEllipsis(cr, disp.text, sz.x + 4, y + baseline, sz.w - 8, shell_ui.textSize(), false);
+                drawEllipsis(cr, disp.text, size_column.x + 4, y + baseline, size_column.w - 8, shell_ui.textSize(), false);
             }
             setSource(cr, metadata);
-            const ty = self.listColumn(2);
-            drawEllipsis(cr, if (item.transfer_stub) @import("i18n").tr("Download") else itemType(item), ty.x + 4, y + baseline, ty.w - 8, shell_ui.textSize(), false);
-            const mt = self.listColumn(3);
+            const type_column = self.listColumn(2);
+            drawEllipsis(cr, if (item.transfer_stub) @import("i18n").tr("Download") else itemType(item), type_column.x + 4, y + baseline, type_column.w - 8, shell_ui.textSize(), false);
+            const time_column = self.listColumn(3);
             const virtual = item.transfer_stub or torrent_browse.active(self);
             const timestamp = if (virtual) "—" else @import("app_kit").settings.dateTime(if (self.isRecent()) item.opened else item.mtime, &buf);
-            drawEllipsis(cr, timestamp, mt.x + 4, y + baseline, mt.w - 8, shell_ui.textSize(), false);
+            drawEllipsis(cr, timestamp, time_column.x + 4, y + baseline, time_column.w - 8, shell_ui.textSize(), false);
             const permissions = self.listColumn(4);
             if (virtual or item.transfer_ghost) {
                 drawEllipsis(cr, "—", permissions.x + 4, y + baseline, permissions.w - 8, shell_ui.textSize(), false);
@@ -284,8 +284,8 @@ pub fn renderFileItems(self: *App, cr: *c.cairo_t, viewport_h: i32) void {
                 if (disp.is_running) {
                     setSource(cr, metadata);
                     drawText(cr, disp.text, label_x, y + GridCard.detail_baseline, shell_ui.textSize(), false);
-                    const tw = measureText(cr, disp.text, shell_ui.textSize(), false);
-                    drawSpinner(cr, label_x + tw + 10, y + GridCard.detail_baseline - 4, 4.5);
+                    const text_width = measureText(cr, disp.text, shell_ui.textSize(), false);
+                    drawSpinner(cr, label_x + text_width + 10, y + GridCard.detail_baseline - 4, 4.5);
                 } else if (is_size_hovered and std.mem.eql(u8, disp.text, "—")) {
                     roundedRect(cr, label_x - 4, y + GridCard.detail_baseline - 14, 24, 18, 4);
                     setSource(cr, ui_theme.global.surface_hover);
@@ -699,8 +699,8 @@ pub fn drawItemIcon(self: *App, cr: *c.cairo_t, item: ViewItem, x: f64, y: f64, 
             c.cairo_save(cr);
             defer c.cairo_restore(cr);
             c.cairo_translate(cr, x, y);
-            const s = size / @as(f64, @floatFromInt(entry.size));
-            c.cairo_scale(cr, s, s);
+            const ratio = size / @as(f64, @floatFromInt(entry.size));
+            c.cairo_scale(cr, ratio, ratio);
             c.cairo_set_source_surface(cr, surf, 0, 0);
             c.cairo_paint(cr);
             if (item.is_symlink) self.drawSymlinkEmblem(cr, size);
@@ -746,8 +746,8 @@ pub fn drawItemIcon(self: *App, cr: *c.cairo_t, item: ViewItem, x: f64, y: f64, 
 pub fn drawSymlinkEmblem(_: *App, cr: *c.cairo_t, size: f64) void {
     const lx = size - 9;
     const ly = size - 9;
-    const bg = ui_theme.global.app_bg;
-    setSource(cr, .{ bg[0], bg[1], bg[2], 0.85 });
+    const fill = ui_theme.global.app_bg;
+    setSource(cr, .{ fill[0], fill[1], fill[2], 0.85 });
     c.cairo_arc(cr, lx + 4, ly + 4, 5, 0, 2 * std.math.pi);
     c.cairo_fill(cr);
 

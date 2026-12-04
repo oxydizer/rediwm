@@ -124,10 +124,10 @@ fn readStdin() ![]u8 {
     errdefer buf.deinit(a);
     var chunk: [4096]u8 = undefined;
     while (true) {
-        const n = std.posix.system.read(std.posix.STDIN_FILENO, &chunk, chunk.len);
-        if (n == 0) break;
-        if (n < 0) return error.StdinReadFailed;
-        try buf.appendSlice(a, chunk[0..@intCast(n)]);
+        const got = std.posix.system.read(std.posix.STDIN_FILENO, &chunk, chunk.len);
+        if (got == 0) break;
+        if (got < 0) return error.StdinReadFailed;
+        try buf.appendSlice(a, chunk[0..@intCast(got)]);
     }
     return buf.toOwnedSlice(a);
 }
@@ -143,11 +143,11 @@ fn printDiagnose(io: std.Io, environ: std.process.Environ) !u8 {
     try printCheck("WAYLAND_DISPLAY", wayland != null, wayland orelse "unset");
     if (wayland == null) failed += 1;
 
-    const desktop_ok = if (desktop) |d| std.mem.indexOf(u8, d, child_env.desktop_name) != null else false;
+    const desktop_ok = if (desktop) |name| std.mem.indexOf(u8, name, child_env.desktop_name) != null else false;
     try printCheck("XDG_CURRENT_DESKTOP", desktop_ok, desktop orelse "unset (want rediwm)");
     if (!desktop_ok) failed += 1;
 
-    const session_ok = if (session) |s| std.mem.eql(u8, s, child_env.session_type) else false;
+    const session_ok = if (session) |value| std.mem.eql(u8, value, child_env.session_type) else false;
     try printCheck("XDG_SESSION_TYPE", session_ok, session orelse "unset (want wayland)");
 
     try printCheck("XDG_RUNTIME_DIR", runtime != null, runtime orelse "unset");

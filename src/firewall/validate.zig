@@ -11,16 +11,16 @@ pub fn port(text: []const u8) bool {
     if (text.len > 11) return false;
     const sep = std.mem.indexOfAny(u8, text, "-:");
     if (sep) |i| {
-        const lo = number(text[0..i]) orelse return false;
-        const hi = number(text[i + 1 ..]) orelse return false;
-        return lo < hi;
+        const low = number(text[0..i]) orelse return false;
+        const high = number(text[i + 1 ..]) orelse return false;
+        return low < high;
     }
     return number(text) != null;
 }
 
 fn number(text: []const u8) ?u16 {
     if (text.len == 0 or text.len > 5) return null;
-    for (text) |ch| if (!std.ascii.isDigit(ch)) return null;
+    for (text) |char| if (!std.ascii.isDigit(char)) return null;
     const value = std.fmt.parseInt(u16, text, 10) catch return null;
     return if (value == 0) null else value;
 }
@@ -56,14 +56,14 @@ pub fn source(text: []const u8) bool {
 /// A kernel interface name: 1–15 of [A-Za-z0-9._-], not starting with '-'.
 pub fn iface(text: []const u8) bool {
     if (text.len == 0 or text.len > 15 or text[0] == '-' or text[0] == '.') return false;
-    for (text) |ch| if (!(std.ascii.isAlphanumeric(ch) or ch == '.' or ch == '_' or ch == '-')) return false;
+    for (text) |char| if (!(std.ascii.isAlphanumeric(char) or char == '.' or char == '_' or char == '-')) return false;
     return true;
 }
 
 /// A service or application profile name: [A-Za-z0-9._+-], up to 48.
 pub fn service(text: []const u8) bool {
     if (text.len == 0 or text.len > 48 or text[0] == '-') return false;
-    for (text) |ch| if (!(std.ascii.isAlphanumeric(ch) or ch == '.' or ch == '_' or ch == '-' or ch == '+')) return false;
+    for (text) |char| if (!(std.ascii.isAlphanumeric(char) or char == '.' or char == '_' or char == '-' or char == '+')) return false;
     return true;
 }
 
@@ -71,9 +71,9 @@ pub fn service(text: []const u8) bool {
 /// without quotes, backslashes or anything a ruleset treats specially.
 pub fn comment(text: []const u8) bool {
     if (text.len > 64) return false;
-    for (text) |ch| {
-        if (ch < 0x20 or ch > 0x7e) return false;
-        if (std.mem.indexOfScalar(u8, "\"'\\`$;{}#", ch) != null) return false;
+    for (text) |char| {
+        if (char < 0x20 or char > 0x7e) return false;
+        if (std.mem.indexOfScalar(u8, "\"'\\`$;{}#", char) != null) return false;
     }
     return true;
 }
@@ -81,26 +81,26 @@ pub fn comment(text: []const u8) bool {
 /// A NetworkManager connection uuid.
 pub fn uuid(text: []const u8) bool {
     if (text.len != 36) return false;
-    for (text, 0..) |ch, i| {
+    for (text, 0..) |char, i| {
         if (i == 8 or i == 13 or i == 18 or i == 23) {
-            if (ch != '-') return false;
-        } else if (!std.ascii.isHex(ch)) return false;
+            if (char != '-') return false;
+        } else if (!std.ascii.isHex(char)) return false;
     }
     return true;
 }
 
 /// A whole rule from a request. A rule needs a port or a service, except an
 /// address rule (`source` set, any port) which allows or blocks a host.
-pub fn rule(r: model.Rule) bool {
-    if (!port(r.port) or !source(r.source) or !comment(r.comment)) return false;
-    if (r.service.len != 0 and !service(r.service)) return false;
-    if (r.iface.len != 0 and !iface(r.iface)) return false;
-    if (r.raw.len != 0) return false;
-    if (r.port.len == 0 and r.service.len == 0 and r.source.len == 0) return false;
-    if (r.port.len != 0 and r.proto == .both and r.action == .limit) return false;
-    if (r.source.len != 0 and !std.mem.eql(u8, r.source, "lan")) {
-        if (r.family == .v4 and isV6(r.source)) return false;
-        if (r.family == .v6 and !isV6(r.source)) return false;
+pub fn rule(candidate: model.Rule) bool {
+    if (!port(candidate.port) or !source(candidate.source) or !comment(candidate.comment)) return false;
+    if (candidate.service.len != 0 and !service(candidate.service)) return false;
+    if (candidate.iface.len != 0 and !iface(candidate.iface)) return false;
+    if (candidate.raw.len != 0) return false;
+    if (candidate.port.len == 0 and candidate.service.len == 0 and candidate.source.len == 0) return false;
+    if (candidate.port.len != 0 and candidate.proto == .both and candidate.action == .limit) return false;
+    if (candidate.source.len != 0 and !std.mem.eql(u8, candidate.source, "lan")) {
+        if (candidate.family == .v4 and isV6(candidate.source)) return false;
+        if (candidate.family == .v6 and !isV6(candidate.source)) return false;
     }
     return true;
 }
@@ -109,16 +109,16 @@ pub fn rule(r: model.Rule) bool {
 /// list ("80,443", from a manager's service), and a rule we could not map
 /// carries the manager's own text in `raw` (matched against the manager's
 /// listing before use).
-pub fn removal(r: model.Rule) bool {
-    if (r.raw.len != 0) {
-        if (r.raw.len > 512) return false;
-        for (r.raw) |ch| if (ch < 0x20 or ch > 0x7e or std.mem.indexOfScalar(u8, "\\`$;", ch) != null) return false;
+pub fn removal(candidate: model.Rule) bool {
+    if (candidate.raw.len != 0) {
+        if (candidate.raw.len > 512) return false;
+        for (candidate.raw) |char| if (char < 0x20 or char > 0x7e or std.mem.indexOfScalar(u8, "\\`$;", char) != null) return false;
         return true;
     }
-    if (r.port.len > 128) return false;
-    var parts = std.mem.splitScalar(u8, r.port, ',');
-    while (parts.next()) |part| if (!port(part) or (part.len == 0 and r.port.len != 0)) return false;
-    var copy = r;
+    if (candidate.port.len > 128) return false;
+    var parts = std.mem.splitScalar(u8, candidate.port, ',');
+    while (parts.next()) |part| if (!port(part) or (part.len == 0 and candidate.port.len != 0)) return false;
+    var copy = candidate;
     copy.port = "";
     if (copy.service.len == 0 and copy.source.len == 0) copy.service = "x";
     return rule(copy);

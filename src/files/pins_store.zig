@@ -277,9 +277,9 @@ test "restoring defaults repairs metadata without changing bookmark order or lab
 fn defaultPath(a: Allocator, home: []const u8, data: []const u8, fallback: []const u8, key: []const u8) ![]const u8 {
     var lines = std.mem.splitScalar(u8, if (key.len != 0) data else "", '\n');
     while (lines.next()) |raw| {
-        const eq = std.mem.indexOfScalar(u8, raw, '=') orelse continue;
-        if (!std.mem.eql(u8, std.mem.trim(u8, raw[0..eq], " \t"), key)) continue;
-        const value = unquote(std.mem.trim(u8, raw[eq + 1 ..], " \t\r")) catch continue;
+        const equals = std.mem.indexOfScalar(u8, raw, '=') orelse continue;
+        if (!std.mem.eql(u8, std.mem.trim(u8, raw[0..equals], " \t"), key)) continue;
+        const value = unquote(std.mem.trim(u8, raw[equals + 1 ..], " \t\r")) catch continue;
         if (std.mem.eql(u8, value, "$HOME")) return home;
         if (std.mem.startsWith(u8, value, "$HOME/")) return try std.fs.path.join(a, &.{ home, value[6..] });
         if (std.fs.path.isAbsolute(value)) return value;

@@ -41,7 +41,7 @@ pub fn render(self: *Client) !void {
     var frame: repaint.Region = .{};
     if (!glow_only or self.applied_scale != self.scale) frame = .whole else {
         if (self.app.toolbar_dirty) frame.add(.{ .x = 0, .y = tbh, .w = w, .h = @intFromFloat(@ceil(self.app.toolbarRect().h)) });
-        for (self.app.pointer_damage.slice()) |r| frame.add(.{ .x = r.x, .y = r.y + tbh, .w = r.w, .h = r.h });
+        for (self.app.pointer_damage.slice()) |damaged| frame.add(.{ .x = damaged.x, .y = damaged.y + tbh, .w = damaged.w, .h = damaged.h });
     }
     var paint = buffer.stale;
     paint.merge(&frame);
@@ -53,7 +53,7 @@ pub fn render(self: *Client) !void {
     c.api.cairo_scale(cr, @floatFromInt(self.scale), @floatFromInt(self.scale));
 
     if (!paint.full) {
-        for (paint.slice()) |r| c.api.cairo_rectangle(cr, @floatFromInt(r.x), @floatFromInt(r.y), @floatFromInt(r.w), @floatFromInt(r.h));
+        for (paint.slice()) |damaged| c.api.cairo_rectangle(cr, @floatFromInt(damaged.x), @floatFromInt(damaged.y), @floatFromInt(damaged.w), @floatFromInt(damaged.h));
         // Content only: the titlebar repaints on full frames.
         c.api.cairo_clip(cr);
         c.api.cairo_rectangle(cr, 0, @floatFromInt(tbh), @floatFromInt(w), @floatFromInt(h - tbh));
@@ -83,7 +83,7 @@ pub fn render(self: *Client) !void {
         } else |_| {}
     }
     self.surface.attach(buffer.wl_buffer, 0, 0);
-    if (frame.full) self.surface.damage(0, 0, w, h) else for (frame.slice()) |r| self.surface.damage(r.x, r.y, r.w, r.h);
+    if (frame.full) self.surface.damage(0, 0, w, h) else for (frame.slice()) |damaged| self.surface.damage(damaged.x, damaged.y, damaged.w, damaged.h);
     self.surface.commit();
     self.app.dirty = false;
     self.app.toolbar_dirty = false;
@@ -111,11 +111,11 @@ pub fn renderTitlebar(self: *Client, cr: *c.api.cairo_t, w: i32, h: i32) void {
 
     const title = std.mem.span(self.app.getTitle());
     shell_ui.setSource(cr, ui_theme.global.window_fg);
-    const tw = shell_ui.measureText(cr, title, 12, true);
+    const text_width = shell_ui.measureText(cr, title, 12, true);
     c.api.cairo_save(cr);
     c.api.cairo_rectangle(cr, 36, 0, @max(0, w_f - 72), h_f);
     c.api.cairo_clip(cr);
-    shell_ui.drawText(cr, title, @max(36.0, (w_f - tw) / 2.0), h_f / 2.0 + 4, 12, true);
+    shell_ui.drawText(cr, title, @max(36.0, (w_f - text_width) / 2.0), h_f / 2.0 + 4, 12, true);
     c.api.cairo_restore(cr);
 
     const close_w: f64 = @min(h_f, 32.0);

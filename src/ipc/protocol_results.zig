@@ -12,7 +12,7 @@ pub const WidgetStateValue = union(enum) {
 
 pub fn freeWidgetStateValue(allocator: std.mem.Allocator, val: WidgetStateValue) void {
     switch (val) {
-        .string => |s| allocator.free(s),
+        .string => |string| allocator.free(string),
         else => {},
     }
 }

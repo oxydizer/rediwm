@@ -129,8 +129,8 @@ fn buttonBox(rect: header.Rect) ui_button.Rect {
 fn renderToolbarChip(self: *App, cr: *c.cairo_t) void {
     const hover = self.toolbar_hover;
     if (hover.opacity > 0) {
-        const r = hover.frame;
-        if (shell_ui.Layer.beginVisible(cr, .{ .x = r[0], .y = r[1], .w = r[2], .h = r[3] })) |value| {
+        const frame = hover.frame;
+        if (shell_ui.Layer.beginVisible(cr, .{ .x = frame[0], .y = frame[1], .w = frame[2], .h = frame[3] })) |value| {
             var layer = value;
             var palette = layer.renderer.palette.?;
             palette.surface_hover[3] *= hover.opacity;
@@ -146,11 +146,11 @@ pub fn renderToolbarHover(self: *App, cr: *c.cairo_t) void {
     if (!ui_theme.global.button_hover_glow_enabled) return;
     for (std.meta.tags(header.Action)) |action| {
         if (!self.toolbarButtonVisible(action) or !self.toolbarButtonEnabled(action)) continue;
-        const r = header.rect(self.w, action);
+        const action_rect = header.rect(self.w, action);
         const sample = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
         if (sample.distance >= std.math.inf(f32)) continue;
 
-        var layer = shell_ui.Layer.beginVisible(cr, buttonBox(r)) orelse continue;
+        var layer = shell_ui.Layer.beginVisible(cr, buttonBox(action_rect)) orelse continue;
         ui_button.paintBackground(&layer.renderer, layer.local(), .{ .variant = .ghost }, .{
             .proximity_distance = sample.distance,
             .proximity_x = sample.x,
@@ -455,8 +455,8 @@ pub fn renameCard(self: *App) ?RenameCard {
 }
 
 pub fn renderRenameCard(self: *App, cr: *c.cairo_t, card: RenameCard) void {
-    const p = card.panel;
-    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(p.x), .y = @floatCast(p.y), .w = @floatCast(p.w), .h = @floatCast(p.h) })) |begun| {
+    const panel = card.panel;
+    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(panel.x), .y = @floatCast(panel.y), .w = @floatCast(panel.w), .h = @floatCast(panel.h) })) |begun| {
         var layer = begun;
         ui_dialog.paintFrameWithBackground(&layer.renderer, layer.local(), ui_theme.global.app_toolbar);
         layer.finish();
@@ -483,8 +483,8 @@ pub fn editorRect(self: *App) header.Rect {
         return @import("app_archive_create.zig").fieldRect(self);
     if (self.dialog) |*dlg| if (dlg.applications) |*picker| return picker.searchRect(self.w, self.h);
     if (self.dialog != null) {
-        const dw: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
-        return .{ .x = (@as(f64, @floatFromInt(self.w)) - dw) / 2 + 16, .y = (@as(f64, @floatFromInt(self.h)) - 130) / 2 + 42, .w = dw - 32, .h = 30 };
+        const dialog_width: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
+        return .{ .x = (@as(f64, @floatFromInt(self.w)) - dialog_width) / 2 + 16, .y = (@as(f64, @floatFromInt(self.h)) - 130) / 2 + 42, .w = dialog_width - 32, .h = 30 };
     }
     if (self.focus == .filename and self.chooser != null) return self.chooserRect(0);
     return header.field(self.w);
@@ -502,16 +502,16 @@ pub fn placeCaret(self: *App, x: f64, extend: bool) void {
     const rect = self.editorTextArea();
     if (self.text_dragging) edit.scroll = @max(0, edit.scroll + if (x < rect.x) @as(f64, -24) else if (x > rect.x + rect.w) @as(f64, 24) else @as(f64, 0));
     const target = x - rect.x + edit.scroll;
-    var p: usize = 0;
+    var offset: usize = 0;
     var previous: f64 = 0;
-    while (p < edit.text.items.len) {
-        const n = Editor.next(edit.text.items, p);
-        const pen = measureText(cr, edit.text.items[0..n], self.fieldFontSize(edit), false);
+    while (offset < edit.text.items.len) {
+        const next_offset = Editor.next(edit.text.items, offset);
+        const pen = measureText(cr, edit.text.items[0..next_offset], self.fieldFontSize(edit), false);
         if (target < (previous + pen) / 2) break;
         previous = pen;
-        p = n;
+        offset = next_offset;
     }
-    edit.move(p, extend);
+    edit.move(offset, extend);
 }
 
 /// The focused field's caret in app coordinates. text-input-v3 anchors the
@@ -544,7 +544,7 @@ pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect
         _ = ui_field.paintFrame(&layer.renderer, layer.local(), fieldOptions(search, compact), .{ .focused = focused });
         layer.finish();
     }
-    const t = ui_theme.shellPalette();
+    const palette = ui_theme.shellPalette();
     const area = textArea(rect, search, compact);
     const text = edit.text.items;
     const sel = edit.selection();
@@ -573,7 +573,7 @@ pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect
     if (focused and sel[0] != sel[1]) {
         const left = measureText(cr, text[0..sel[0]], font_size, false);
         const right = measureText(cr, text[0..sel[1]], font_size, false);
-        setSource(cr, t.selectionColor());
+        setSource(cr, palette.selectionColor());
         c.cairo_rectangle(cr, x + left, top, right - left, ink_h);
         c.cairo_fill(cr);
     }
@@ -585,23 +585,23 @@ pub fn renderEditor(self: *App, cr: *c.cairo_t, edit: *Editor, rect: header.Rect
         null;
     const placeholder = hint != null and text.len == 0 and preedit.len == 0;
     // Half-strength white, not the shell's blue-grey `faint`.
-    setSource(cr, if (placeholder) withAlpha(t.fg, 0.5) else t.fg);
+    setSource(cr, if (placeholder) withAlpha(palette.fg, 0.5) else palette.fg);
     if (preedit.len == 0) {
         drawText(cr, if (placeholder) hint.? else text, x, top + metrics.ascent, font_size, false);
     } else {
         // Compose at the caret: the preedit is not part of the text yet, so
         // the suffix is drawn after it and the composition is underlined.
         drawText(cr, text[0..caret], x, top + metrics.ascent, font_size, false);
-        setSource(cr, t.accent);
+        setSource(cr, palette.accent);
         drawText(cr, preedit, x + pen, top + metrics.ascent, font_size, false);
         c.cairo_rectangle(cr, x + pen, top + ink_h - 1, preedit_w, 1);
         c.cairo_fill(cr);
-        setSource(cr, t.fg);
+        setSource(cr, palette.fg);
         drawText(cr, text[caret..], x + pen + preedit_w, top + metrics.ascent, font_size, false);
     }
     if (focused) {
-        setSource(cr, t.caretColor());
-        c.cairo_rectangle(cr, x + pen, top, t.caret_width, ink_h);
+        setSource(cr, palette.caretColor());
+        c.cairo_rectangle(cr, x + pen, top, palette.caret_width, ink_h);
         c.cairo_fill(cr);
     }
 }
@@ -644,17 +644,17 @@ pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
         setSource(cr, ui_theme.global.window_fg);
         var sel_count: usize = 0;
         var sel_bytes: i64 = 0;
-        for (self.items.items) |it| {
-            if (it.selected and !it.missing) {
+        for (self.items.items) |item| {
+            if (item.selected and !item.missing) {
                 sel_count += 1;
-                if (!it.is_dir) sel_bytes += it.bytes;
+                if (!item.is_dir) sel_bytes += item.bytes;
             }
         }
 
         if (sel_count > 0) {
             var size_buf: [64]u8 = undefined;
-            const sz = formatSize(sel_bytes, &size_buf);
-            status_text = i18n.fmt(&status_buf, i18n.trn("{count} item selected  ·  {size}", "{count} items selected  ·  {size}", sel_count), .{ .count = sel_count, .size = sz }) catch tr("Selected items");
+            const size_text = formatSize(sel_bytes, &size_buf);
+            status_text = i18n.fmt(&status_buf, i18n.trn("{count} item selected  ·  {size}", "{count} items selected  ·  {size}", sel_count), .{ .count = sel_count, .size = size_text }) catch tr("Selected items");
         } else {
             const more = if (self.changedOnly() and self.git_result != null and self.git_result.?.changed_truncated) "+" else "";
             const count = self.items.items.len;
@@ -721,10 +721,10 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
         ui_dialog.paintFrameWithBackground(&layer.renderer, layer.local(), ui_theme.global.app_toolbar);
         layer.finish();
     }
-    const t = ui_theme.shellPalette();
+    const palette = ui_theme.shellPalette();
 
     // Title
-    setSource(cr, t.fg);
+    setSource(cr, palette.fg);
     drawText(cr, dlg.title, dx + 16, dy + 26, shell_ui.textSize(), true);
 
     var buf: [256]u8 = undefined;
@@ -746,7 +746,7 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
     } else if (dlg.kind == .conflict) {
         const conflict_str = dlg.conflict_name orelse "";
         const conflict_msg = i18n.fmt(&buf, tr("File '{value}' already exists in destination."), .{ .value = conflict_str }) catch tr("Conflict");
-        setSource(cr, t.fg);
+        setSource(cr, palette.fg);
         drawEllipsis(cr, conflict_msg, dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
 
         if (self.managerConflictCanMerge()) {
@@ -761,12 +761,12 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
             self.renderConflictButton(cr, dx + 32 + 2 * (dw - 48) / 3, dy + 84, (dw - 48) / 3, 28, tr("Cancel"), 'C', 3);
         }
         if (dlg.service_conflict) {
-            const r = self.applyAllRect();
-            if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) })) |begun| {
+            const apply_rect = self.applyAllRect();
+            if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(apply_rect.x), .y = @floatCast(apply_rect.y), .w = @floatCast(apply_rect.w), .h = @floatCast(apply_rect.h) })) |begun| {
                 var layer = begun;
                 ui_checkbox.paint(&layer.renderer, layer.local(), tr("Apply to all"), .{
                     .checked = dlg.conflict_apply_all,
-                    .focused = r.contains(self.mouse_x, self.mouse_y),
+                    .focused = apply_rect.contains(self.mouse_x, self.mouse_y),
                 });
                 layer.finish();
             }
@@ -774,7 +774,7 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
     } else {
         self.renderEditor(cr, &self.dialog.?.edit, self.editorRect(), true, false);
 
-        setSource(cr, t.fg);
+        setSource(cr, palette.fg);
         if (dw >= 420) drawText(cr, tr("Enter confirms · Esc cancels"), dx + 16, dy + 102, shell_ui.textSize(), false);
 
         self.renderButton(cr, dx + dw - 184, dy + 84, 80, 28, if (dlg.kind == .new_folder_from_selection) tr("Create") else tr("OK"), true, 1);

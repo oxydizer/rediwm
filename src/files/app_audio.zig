@@ -229,7 +229,7 @@ pub fn stepAudio(self: *App, now: i64) void {
     const at = progressDeadline(self) orelse return;
     if (now < at) return;
     self.audio_tick_at = now + tick_ms;
-    if (@import("app_audio_bar.zig").rect(self)) |r| self.addDamage(r);
+    if (@import("app_audio_bar.zig").rect(self)) |bar| self.addDamage(bar);
     for (self.items.items, 0..) |item, i| {
         if (!self.audio_state.isTrack(item.path)) continue;
         if (buttonRect(self, i)) |rect| self.addDamage(.{ .x = rect.x - 2, .y = rect.y - 2, .w = rect.w + 4, .h = rect.h + 4 });

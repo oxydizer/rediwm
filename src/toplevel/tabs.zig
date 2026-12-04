@@ -92,8 +92,8 @@ pub fn tabPress(toplevel: *Toplevel, sx: f64, sy: f64, lx: f64) bool {
     };
     var storage: [@import("../window_tabs.zig").max_tabs]chrome_tabs.Tab = undefined;
     const strip = toplevel.tabStrip(&storage);
-    const g = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
-    return toplevel.tab_drag.press(strip, g, id, @floatCast(lx));
+    const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
+    return toplevel.tab_drag.press(strip, layout, id, @floatCast(lx));
 }
 
 /// The pointer moved while a tab is pressed; true once that is a reorder. A
@@ -131,8 +131,8 @@ pub fn tabRelease(toplevel: *Toplevel) void {
     if (toplevel.titlebar_tabs) |published| if (published.active() and published.has(id)) {
         var storage: [@import("../window_tabs.zig").max_tabs]chrome_tabs.Tab = undefined;
         const strip = toplevel.tabStrip(&storage);
-        const g = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
-        if (toplevel.tab_drag.release(g)) |move| {
+        const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
+        if (toplevel.tab_drag.release(layout)) |move| {
             published.sendMove(move.id, move.index);
         } else if (!dragged) published.sendSelect(id);
     };
@@ -147,9 +147,9 @@ pub fn activateLeading(toplevel: *Toplevel) void {
     const published = toplevel.titlebar_tabs orelse return;
     var storage: [@import("../window_tabs.zig").max_tabs]chrome_tabs.Tab = undefined;
     const strip = toplevel.tabStrip(&storage);
-    const g = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
-    const r = g.leading orelse return;
-    published.sendLeadingActivated(r.x, r.y, r.w, r.h, toplevel.borderWidth(), toplevel.titlebarHeight());
+    const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
+    const leading = layout.leading orelse return;
+    published.sendLeadingActivated(leading.x, leading.y, leading.w, leading.h, toplevel.borderWidth(), toplevel.titlebarHeight());
 }
 
 /// Another strip of the same client that a dragged-out tab would join.
@@ -163,8 +163,8 @@ pub fn tabDropIndex(toplevel: *Toplevel, sx: f64) ?usize {
     if (!published.active()) return null;
     var storage: [@import("../window_tabs.zig").max_tabs]chrome_tabs.Tab = undefined;
     const strip = toplevel.tabStrip(&storage);
-    const g = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
-    return @import("ui").widgets.title_tabs.dropIndex(g, @floatCast(sx));
+    const layout = chrome_tabs.geometry(toplevel.chrome_width - toplevel.controlInsets().right, toplevel.chromeDensity(), strip);
+    return @import("ui").widgets.title_tabs.dropIndex(layout, @floatCast(sx));
 }
 
 /// Shows (or removes) the marker for a tab about to be dropped here.
@@ -182,8 +182,8 @@ pub fn tabDetach(toplevel: *Toplevel, target: ?DropTarget, x: f64, y: f64) void 
     if (!toplevel.tab_drag.out) return toplevel.tabRelease();
     const id = toplevel.tab_drag.id;
     if (toplevel.titlebar_tabs) |published| if (published.active() and published.has(id)) {
-        if (target) |t| {
-            if (t.toplevel.titlebar_tabs) |destination| _ = published.sendDropOn(id, destination, t.index);
+        if (target) |found| {
+            if (found.toplevel.titlebar_tabs) |destination| _ = published.sendDropOn(id, destination, found.index);
         } else _ = published.sendTearOff(&toplevel.server.shell.titlebar_tabs, id, x, y);
     };
     toplevel.tab_drag.cancel();

@@ -10,9 +10,9 @@ const Registry = struct {
 
     fn event(registry: *wl.Registry, ev: wl.Registry.Event, self: *Registry) void {
         switch (ev) {
-            .global => |g| {
-                if (std.mem.eql(u8, std.mem.span(g.interface), "wp_security_context_manager_v1"))
-                    self.manager = registry.bind(g.name, wp.SecurityContextManagerV1, 1) catch null;
+            .global => |global| {
+                if (std.mem.eql(u8, std.mem.span(global.interface), "wp_security_context_manager_v1"))
+                    self.manager = registry.bind(global.name, wp.SecurityContextManagerV1, 1) catch null;
             },
             else => {},
         }

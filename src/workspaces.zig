@@ -287,12 +287,12 @@ fn enter(self: *Self, server: *Server, mode: DesktopMode) void {
     self.saved_bounds = server.world.bounds;
     var memory = self.memory;
     self.memory = null;
-    defer if (memory) |*m| m.deinit();
+    defer if (memory) |*remembered| remembered.deinit();
     // Capture before changing the camera: currentOutput uses presentation.
-    if (memory) |*m| m.restoreSlots(server);
+    if (memory) |*remembered| remembered.restoreSlots(server);
     self.assignOutputs(server);
-    var it = server.world.toplevels.iterator(.reverse);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.reverse);
+    while (iterator.next()) |top| {
         top.finishMoveAnimation();
         top.finishZoomAnimation();
         top.canvas_state = .{
@@ -314,15 +314,15 @@ fn enter(self: *Self, server: *Server, mode: DesktopMode) void {
         top.workspace_order = self.next_order;
         self.next_order += 1;
     }
-    if (memory) |*m| m.restoreWindows(server);
+    if (memory) |*remembered| remembered.restoreWindows(server);
     self.active = true;
     self.mode = mode;
     server.world.camera = .{ .focus_zoom = 1 };
     server.world.snapCamera();
-    if (memory) |*m| m.restoreFloating(server);
-    it = server.world.toplevels.iterator(.reverse);
-    while (it.next()) |top| self.mapped(top);
-    if (memory) |*m| m.restoreDialogs(server);
+    if (memory) |*remembered| remembered.restoreFloating(server);
+    iterator = server.world.toplevels.iterator(.reverse);
+    while (iterator.next()) |top| self.mapped(top);
+    if (memory) |*remembered| remembered.restoreDialogs(server);
     if (server.layout_autosave) |autosave| autosave.entered();
     @import("scroll_tiling.zig").arrangeExisting(server, true);
     self.last_tiled = mode;
@@ -345,13 +345,13 @@ fn leave(self: *Self, server: *Server, mode: DesktopMode) void {
     const topology_changed = self.saved_bounds.origin_x != server.world.bounds.origin_x or
         self.saved_bounds.origin_y != server.world.bounds.origin_y or
         self.saved_bounds.width != server.world.bounds.width or self.saved_bounds.height != server.world.bounds.height;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         restoreCanvas(top, topology_changed);
     }
-    if (server.xwayland) |xw| {
-        xw.pointer_queue.reset(xw);
-        xw.preferWorkspace(0);
+    if (server.xwayland) |xwayland| {
+        xwayland.pointer_queue.reset(xwayland);
+        xwayland.preferWorkspace(0);
     }
     for (self.slots) |slot| if (slot.zones) |pair| pair.deinit(gpa);
     self.slots = @splat(.{});
@@ -448,7 +448,7 @@ pub fn syncOutputs(self: *Self, server: *Server) void {
         if (primary.zones != null) {
             peer.output = primary.output;
             peer.displaced = primary.displaced;
-            if (peer.displaced) |*d| d.shown = false;
+            if (peer.displaced) |*displaced| displaced.shown = false;
         }
     }
     for (&self.slots, 0..) |*slot, index| {
@@ -466,10 +466,10 @@ pub fn syncOutputs(self: *Self, server: *Server) void {
                 // Independently fitting either would clamp away their offset.
                 if (@import("scroll_tiling.zig").memberOf(top) != null and
                     ((!top.fullscreen and !top.maximized) or top.scroll_cover)) continue;
-                if (zones.settings(self, top.workspace_id)) |z| {
+                if (zones.settings(self, top.workspace_id)) |zone| {
                     // A canvas can contain windows outside the current view.
                     // Carry their positions with the connector's origin.
-                    if (z.mode == .canvas and slot.box.width > 0) top.setPosition(top.x + box.x - slot.box.x, top.y + box.y - slot.box.y);
+                    if (zone.mode == .canvas and slot.box.width > 0) top.setPosition(top.x + box.x - slot.box.x, top.y + box.y - slot.box.y);
                 } else _ = top.moveFromUsableToOutput(slot.box, output);
                 fit(top, output);
             };

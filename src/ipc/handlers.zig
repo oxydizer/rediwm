@@ -77,8 +77,8 @@ pub fn handleRequest(
 ) !protocol.Response {
     if (server.locker != null) return .{ .err = "SessionLocked" };
     if (client) |c_ptr| {
-        if (c_ptr.sandbox) |sb| {
-            const groups = server.config.sandboxAllowGroups(sb.app_id, sb.engine);
+        if (c_ptr.sandbox) |sandbox| {
+            const groups = server.config.sandboxAllowGroups(sandbox.app_id, sandbox.engine);
             if (!groups.contains(.ipc)) {
                 return .{ .err = "PermissionDenied: sandboxed caller lacks ipc allowance" };
             }
@@ -106,7 +106,7 @@ pub fn handleRequest(
             var result: protocol.ResponsePayload = .{ .theme_packs = .{ .active = server.config.theme_base, .packs = &.{} } };
             const T = @typeInfo(@TypeOf(result.theme_packs.packs)).pointer.child;
             const rows = try allocator.alloc(T, packs.len);
-            for (packs, rows) |p, *row| row.* = .{ .id = p.id, .name = p.name, .version = p.version, .user_installed = p.user_installed };
+            for (packs, rows) |args, *row| row.* = .{ .id = args.id, .name = args.name, .version = args.version, .user_installed = args.user_installed };
             result.theme_packs.packs = rows;
             return .{ .ok = result };
         },
@@ -142,8 +142,8 @@ pub fn handleRequest(
         },
         .windows => {
             var list = std.ArrayList(protocol.WindowData).empty;
-            var it = server.world.toplevels.iterator(.forward);
-            while (it.next()) |toplevel| {
+            var iterator = server.world.toplevels.iterator(.forward);
+            while (iterator.next()) |toplevel| {
                 const win = makeWindowData(server, toplevel);
                 try list.append(allocator, win);
             }
@@ -152,8 +152,8 @@ pub fn handleRequest(
         },
         .outputs => {
             var list = std.ArrayList(protocol.OutputData).empty;
-            var it = server.outputs.iterator(.forward);
-            while (it.next()) |output| {
+            var iterator = server.outputs.iterator(.forward);
+            while (iterator.next()) |output| {
                 const out = makeOutputData(server, output);
                 try list.append(allocator, out);
             }
@@ -184,11 +184,11 @@ pub fn handleRequest(
         .get_capture_state => {
             return getCaptureState(server, allocator);
         },
-        .get_window_rules => |p| {
-            return getWindowRules(server, p.id, allocator);
+        .get_window_rules => |args| {
+            return getWindowRules(server, args.id, allocator);
         },
-        .match_window_rules => |p| {
-            return matchWindowRules(server, p, allocator);
+        .match_window_rules => |args| {
+            return matchWindowRules(server, args, allocator);
         },
         .get_night_light => {
             return getNightLight(server, allocator);
@@ -211,33 +211,33 @@ pub fn handleAction(
     client: ?*Client,
 ) !protocol.Response {
     switch (action) {
-        .set_service_mode => |p| {
+        .set_service_mode => |args| {
             const systemd = server.getSystemd() catch return .{ .err = "ServicesUnavailable" };
-            systemd.setMode(p.service, p.mode) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .{ .service_mode = .{ .service = p.service, .mode = p.mode } } };
+            systemd.setMode(args.service, args.mode) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = .{ .service_mode = .{ .service = args.service, .mode = args.mode } } };
         },
-        .play_sound => |p| {
-            const pid = @import("../audio/sounds.zig").play(server, allocator, p.event) catch |err| return .{ .err = @errorName(err) };
-            return .{ .ok = .{ .sound_playback = .{ .event = p.event, .pid = pid } } };
+        .play_sound => |args| {
+            const pid = @import("../audio/sounds.zig").play(server, allocator, args.event) catch |err| return .{ .err = @errorName(err) };
+            return .{ .ok = .{ .sound_playback = .{ .event = args.event, .pid = pid } } };
         },
-        .theme_apply => |p| {
-            @import("../config_runtime/theme_pack.zig").apply(server, p.id) catch |err| return .{ .err = @errorName(err) };
+        .theme_apply => |args| {
+            @import("../config_runtime/theme_pack.zig").apply(server, args.id) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .handled };
         },
-        .theme_install => |p| {
-            @import("../config_runtime/theme_job.zig").start(server, if (p.replace) &.{ "install", p.path, "--replace" } else &.{ "install", p.path }, client, request_id) catch |err| return .{ .err = @errorName(err) };
+        .theme_install => |args| {
+            @import("../config_runtime/theme_job.zig").start(server, if (args.replace) &.{ "install", args.path, "--replace" } else &.{ "install", args.path }, client, request_id) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .async_pending };
         },
-        .set_wallpaper => |p| {
-            @import("settings.zig").setWallpaper(server, p.path, p.persist) catch |err| return .{ .err = @errorName(err) };
+        .set_wallpaper => |args| {
+            @import("settings.zig").setWallpaper(server, args.path, args.persist) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .handled };
         },
-        .set_accent_color => |p| {
-            @import("settings.zig").setAccent(server, p.color, p.persist) catch |err| return .{ .err = @errorName(err) };
+        .set_accent_color => |args| {
+            @import("settings.zig").setAccent(server, args.color, args.persist) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .handled };
         },
-        .set_night_light => |p| {
-            @import("settings.zig").setNightLight(server, p.enabled, p.temperature, p.persist) catch |err| return .{ .err = @errorName(err) };
+        .set_night_light => |args| {
+            @import("settings.zig").setNightLight(server, args.enabled, args.temperature, args.persist) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .handled };
         },
         .open_appearance => {
@@ -251,16 +251,16 @@ pub fn handleAction(
             const cam = makeCameraData(server);
             return .{ .ok = .{ .camera = .{ .x = cam.x, .y = cam.y, .max_x = cam.max_x, .max_y = cam.max_y, .zoom_percent = cam.zoom_percent } } };
         },
-        .set_camera => |p| {
+        .set_camera => |args| {
             if (!server.input.canZoom() or server.input.cursor_mode == .pan) return .{ .err = "Busy" };
-            server.world.springPan(@floatFromInt(p.x), @floatFromInt(p.y), .camera_pan);
+            server.world.springPan(@floatFromInt(args.x), @floatFromInt(args.y), .camera_pan);
             server.scheduleFrames();
             return .{ .ok = .handled };
         },
-        .set_zoom => |p| {
+        .set_zoom => |args| {
             if (!server.input.canZoom()) return .{ .err = "Busy" };
             for (@import("../camera.zig").zoom_levels, 0..) |percent, index| {
-                if (@min(percent, 100) == p.percent) {
+                if (@min(percent, 100) == args.percent) {
                     server.world.setZoom(index, server.input.cursor.x, server.input.cursor.y);
                     return .{ .ok = .handled };
                 }
@@ -273,9 +273,9 @@ pub fn handleAction(
             server.scheduleFrames();
             return .{ .ok = .handled };
         },
-        .set_master_volume => |p| {
+        .set_master_volume => |args| {
             const mgr = server.audio orelse return .{ .err = "Unsupported" };
-            mgr.setMasterVolume(p.volume);
+            mgr.setMasterVolume(args.volume);
             return .{ .ok = .handled };
         },
         .toggle_mute => {
@@ -283,14 +283,14 @@ pub fn handleAction(
             mgr.toggleMasterMute();
             return .{ .ok = .handled };
         },
-        .set_app_volume => |p| {
+        .set_app_volume => |args| {
             const mgr = server.audio orelse return .{ .err = "Unsupported" };
-            mgr.setSinkInputVolume(p.index, p.volume);
+            mgr.setSinkInputVolume(args.index, args.volume);
             return .{ .ok = .handled };
         },
-        .set_app_mute => |p| {
+        .set_app_mute => |args| {
             const mgr = server.audio orelse return .{ .err = "Unsupported" };
-            mgr.setSinkInputMute(p.index, p.muted);
+            mgr.setSinkInputMute(args.index, args.muted);
             return .{ .ok = .handled };
         },
         .get_audio_state => {
@@ -313,8 +313,8 @@ pub fn handleAction(
             @import("../panel_present.zig").reset();
             return .{ .ok = .handled };
         },
-        .set_anim_time => |p| {
-            @import("ui").anim.setNowMs(p.ms);
+        .set_anim_time => |args| {
+            @import("ui").anim.setNowMs(args.ms);
             server.scheduleFrames();
             return .{ .ok = .handled };
         },
@@ -339,9 +339,9 @@ pub fn handleAction(
             return .{ .ok = .handled };
         },
 
-        .close_panel => |p| {
+        .close_panel => |args| {
             const out = server.getDefaultOutput() orelse return .{ .err = "NoOutput" };
-            const panel = std.meta.stringToEnum(enum { start_menu, control_center, power_menu }, p.panel) orelse
+            const panel = std.meta.stringToEnum(enum { start_menu, control_center, power_menu }, args.panel) orelse
                 return .{ .err = "UnknownPanel" };
             switch (panel) {
                 .start_menu => out.closeStartMenu(),
@@ -372,13 +372,13 @@ pub fn handleAction(
             @import("../config_runtime/watcher.zig").reloadConfig(server);
             return .{ .ok = .handled };
         },
-        .launch_app => |p| {
+        .launch_app => |args| {
             const launch_mod = @import("../start_menu/launch.zig");
             const snap = server.start_menu_catalog.retainSnapshot();
             defer snap.release();
             for (snap.entries) |*entry| {
-                if (std.mem.eql(u8, entry.id, p.desktop_id)) {
-                    try launch_mod.launchUris(allocator, server, entry, p.uris);
+                if (std.mem.eql(u8, entry.id, args.desktop_id)) {
+                    try launch_mod.launchUris(allocator, server, entry, args.uris);
                     return .{ .ok = .handled };
                 }
             }
@@ -387,28 +387,28 @@ pub fn handleAction(
         .get_idle_state => {
             return getIdleState(server, allocator);
         },
-        .set_output_config => |p| {
-            const output = findOutputByName(server, p.output) orelse return .{ .err = "UnknownOutput" };
-            output.applyAndPersist(p) catch |err| return .{ .err = @errorName(err) };
+        .set_output_config => |args| {
+            const output = findOutputByName(server, args.output) orelse return .{ .err = "UnknownOutput" };
+            output.applyAndPersist(args) catch |err| return .{ .err = @errorName(err) };
             return .{ .ok = .handled };
         },
-        .set_idle_config => |p| {
-            if (server.idle) |im| {
-                if (p.enabled) |e| im.config.enabled = e;
-                if (p.blank_after_seconds) |b| im.config.blank_after_seconds = b;
-                if (p.suspend_after_seconds) |s| im.config.suspend_after_seconds = s;
-                im.recheckInhibitors();
-                im.armNextTimeout();
+        .set_idle_config => |args| {
+            if (server.idle) |idle| {
+                if (args.enabled) |enabled| idle.config.enabled = enabled;
+                if (args.blank_after_seconds) |blank_after_seconds| idle.config.blank_after_seconds = blank_after_seconds;
+                if (args.suspend_after_seconds) |suspend_after_seconds| idle.config.suspend_after_seconds = suspend_after_seconds;
+                idle.recheckInhibitors();
+                idle.armNextTimeout();
                 return .{ .ok = .handled };
             }
             return .{ .err = "IdleManagerNotAvailable" };
         },
-        .advance_idle_time => |p| {
-            if (server.idle) |im| {
-                const current = im.clock.nowMs();
-                const target = current + (@as(i64, p.seconds) * 1000);
-                im.clock.mock_now_ms = target;
-                im.tickTimer();
+        .advance_idle_time => |args| {
+            if (server.idle) |idle| {
+                const current = idle.clock.nowMs();
+                const target = current + (@as(i64, args.seconds) * 1000);
+                idle.clock.mock_now_ms = target;
+                idle.tickTimer();
                 return .{ .ok = .handled };
             }
             return .{ .err = "IdleManagerNotAvailable" };
@@ -416,24 +416,24 @@ pub fn handleAction(
         .get_night_light => {
             return getNightLight(server, allocator);
         },
-        .set_night_light_clock => |p| {
-            server.night_light.setClockOverride(p.unix_seconds);
+        .set_night_light_clock => |args| {
+            server.night_light.setClockOverride(args.unix_seconds);
             return .{ .ok = .handled };
         },
-        .dismiss_notification => |p| {
+        .dismiss_notification => |args| {
             const notif_mgr = server.notifications orelse return .{ .err = "NotificationsUnavailable" };
-            const reason = p.reason orelse 2;
-            notif_mgr.closeNotification(p.id, reason);
+            const reason = args.reason orelse 2;
+            notif_mgr.closeNotification(args.id, reason);
             return .{ .ok = .handled };
         },
-        .invoke_notification_action => |p| {
+        .invoke_notification_action => |args| {
             const notif_mgr = server.notifications orelse return .{ .err = "NotificationsUnavailable" };
-            notif_mgr.invokeAction(p.id, p.action_key);
+            notif_mgr.invokeAction(args.id, args.action_key);
             return .{ .ok = .handled };
         },
-        .set_dnd => |p| {
+        .set_dnd => |args| {
             const notif_mgr = server.notifications orelse return .{ .err = "NotificationsUnavailable" };
-            notif_mgr.dnd = p.enabled;
+            notif_mgr.dnd = args.enabled;
             return .{ .ok = .handled };
         },
         .clear_notifications => {

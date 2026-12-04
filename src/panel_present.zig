@@ -49,8 +49,8 @@ pub fn addPaint(ns: u64) void {
 
 pub const nowNs = @import("platform").clock.monotonicNs;
 
-pub fn slideOffset(t: f32, slide_distance: f32) i32 {
-    const clamped = std.math.clamp(t, 0, 1);
+pub fn slideOffset(progress: f32, slide_distance: f32) i32 {
+    const clamped = std.math.clamp(progress, 0, 1);
     return @intFromFloat(@round((1 - clamped) * slide_distance));
 }
 
@@ -58,8 +58,8 @@ pub fn slideOffset(t: f32, slide_distance: f32) i32 {
 /// so animation frames do not have to repaint pixels. No-ops when the node
 /// already has this position and opacity, so settled panels are not damaged
 /// on unrelated output frames.
-pub fn applySlide(buffer_node: *sn.Buffer, box: wlr.Box, t: f32, slide_distance: f32) void {
-    const clamped = std.math.clamp(t, 0, 1);
+pub fn applySlide(buffer_node: *sn.Buffer, box: wlr.Box, progress: f32, slide_distance: f32) void {
+    const clamped = std.math.clamp(progress, 0, 1);
     const x = box.x;
     const y = box.y + slideOffset(clamped, slide_distance);
     if (buffer_node.node.x != x or buffer_node.node.y != y) {

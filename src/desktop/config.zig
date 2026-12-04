@@ -5,10 +5,10 @@ pub const Position = struct { path: []const u8, cell: grid.Cell };
 pub fn encode(a: std.mem.Allocator, positions: []const Position) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(a);
     errdefer out.deinit();
-    for (positions) |p| {
+    for (positions) |position| {
         try out.writer.writeAll("[[icons]]\npath = ");
-        try std.json.Stringify.value(p.path, .{}, &out.writer);
-        try out.writer.print("\ncell_col = {d}\ncell_row = {d}\n\n", .{ p.cell.col, p.cell.row });
+        try std.json.Stringify.value(position.path, .{}, &out.writer);
+        try out.writer.print("\ncell_col = {d}\ncell_row = {d}\n\n", .{ position.cell.col, position.cell.row });
     }
     return out.toOwnedSlice();
 }
@@ -23,9 +23,9 @@ pub fn lookup(a: std.mem.Allocator, data: []const u8, path: []const u8) ?grid.Ce
             matching = false;
             cell = .{};
         }
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         if (std.mem.eql(u8, key, "path")) {
             const parsed = std.json.parseFromSlice([]const u8, a, value, .{}) catch continue;
             defer parsed.deinit();

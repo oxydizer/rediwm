@@ -24,7 +24,7 @@ pub const ArchiveCache = struct {
     stat: c.struct_stat = undefined,
     index: ?archive.Index = null,
     pub fn clear(self: *ArchiveCache, mem: Allocator) void {
-        if (self.path) |p| mem.free(p);
+        if (self.path) |path| mem.free(path);
         if (self.index) |*index| index.deinit();
         self.* = .{};
     }
@@ -143,12 +143,12 @@ pub fn scan(self: *Worker, dir_path: []const u8, show_hidden: bool, req_id: u64)
     else
         dir.readFileAlloc(self.io, ".hidden", mem, .limited(1 << 20)) catch "";
 
-    var it = dir.iterate();
+    var entries = dir.iterate();
     var list: std.ArrayList(Item) = .empty;
     var owners: std.AutoHashMapUnmanaged(c.uid_t, []const u8) = .empty;
     var associations: @import("associations.zig").Resolver = .{ .allocator = mem };
 
-    while (it.next(self.io) catch null) |entry| {
+    while (entries.next(self.io) catch null) |entry| {
         if (!show_hidden and (std.mem.startsWith(u8, entry.name, ".") or isHiddenEntry(hidden_entries, entry.name))) continue;
         const full_path = listingPath(mem, dir_path, entry.name) catch continue;
         var item = statItem(mem, &owners, &associations, entry.name, full_path) orelse continue;
@@ -190,9 +190,9 @@ pub fn prepareCollation(self: *Worker, snap: *Snapshot) !void {
     // Freeze expensive libc transformations once, also for archive and
     // Recent listings. UI re-sorts compare these byte keys only.
     std.mem.sort(Item, snap.items, {}, struct {
-        fn less(_: void, a: Item, b: Item) bool {
-            if (a.is_dir != b.is_dir) return a.is_dir;
-            return collation.order(a.name_key.?, b.name_key.?, a.name, b.name, a.path, b.path) == .lt;
+        fn less(_: void, first: Item, second: Item) bool {
+            if (first.is_dir != second.is_dir) return first.is_dir;
+            return collation.order(first.name_key.?, second.name_key.?, first.name, second.name, first.path, second.path) == .lt;
         }
     }.less);
 }

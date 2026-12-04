@@ -116,9 +116,9 @@ pub const ClipboardSource = struct {
 
     pub fn event(proxy: *wl.DataSource, ev: wl.DataSource.Event, self: *ClipboardSource) void {
         switch (ev) {
-            .send => |s| {
-                defer _ = c.api.close(s.fd);
-                _ = c.api.write(s.fd, self.text.ptr, self.text.len);
+            .send => |send| {
+                defer _ = c.api.close(send.fd);
+                _ = c.api.write(send.fd, self.text.ptr, self.text.len);
             },
             .cancelled => {
                 if (self.client.clipboard_source == self) {
@@ -384,8 +384,8 @@ pub fn run(init: std.process.Init.Minimal) !void {
         self.repeatDue();
     }
 
-    if (self.clipboard_source) |cs| cs.destroy();
-    if (self.data_device) |dd| dd.release();
+    if (self.clipboard_source) |clipboard_source| clipboard_source.destroy();
+    if (self.data_device) |data_device| data_device.release();
 
     self.outputs.deinit();
     if (self.xkb_state) |state| c.api.xkb_state_unref(state);

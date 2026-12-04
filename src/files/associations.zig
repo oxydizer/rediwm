@@ -148,13 +148,13 @@ pub const Why = struct {
     }
 
     fn take(self: *Why, err: ?*GError) void {
-        const e = err orelse return;
-        defer g_error_free(e);
-        const message = std.mem.span(e.message orelse return);
-        var n = @min(message.len, self.buf.len);
-        while (n > 0 and n < message.len and message[n] & 0xc0 == 0x80) n -= 1;
-        @memcpy(self.buf[0..n], message[0..n]);
-        self.len = n;
+        const failure = err orelse return;
+        defer g_error_free(failure);
+        const message = std.mem.span(failure.message orelse return);
+        var length = @min(message.len, self.buf.len);
+        while (length > 0 and length < message.len and message[length] & 0xc0 == 0x80) length -= 1;
+        @memcpy(self.buf[0..length], message[0..length]);
+        self.len = length;
     }
 };
 
@@ -207,11 +207,11 @@ pub const Applications = struct {
     fn appendList(self: *Applications, list: ?*List, default: ?*anyopaque, visible_only: bool) !void {
         defer {
             var node = list;
-            while (node) |it| : (node = it.next) g_object_unref(it.data);
+            while (node) |iterator| : (node = iterator.next) g_object_unref(iterator.data);
             g_list_free(list);
         }
         var node = list;
-        while (node) |it| : (node = it.next) try self.append(it.data, default, visible_only);
+        while (node) |iterator| : (node = iterator.next) try self.append(iterator.data, default, visible_only);
     }
 
     fn append(self: *Applications, app: *anyopaque, default: ?*anyopaque, visible_only: bool) !void {
@@ -226,7 +226,7 @@ pub const Applications = struct {
             .name = try a.dupe(u8, std.mem.span(g_app_info_get_display_name(app))),
             .id = if (g_app_info_get_id(app)) |id| try a.dupe(u8, std.mem.span(id)) else "",
             .icons = try names.toOwnedSlice(a),
-            .is_default = if (default) |d| g_app_info_equal(app, d) != 0 else false,
+            .is_default = if (default) |current| g_app_info_equal(app, current) != 0 else false,
         });
         _ = g_object_ref(app);
     }
@@ -327,9 +327,9 @@ pub fn choosesOther(value: []const u8, bundled_id: []const u8, isInstalled: *con
 extern fn g_desktop_app_info_new(desktop_id: [*:0]const u8) ?*anyopaque;
 
 fn installed(id: []const u8) bool {
-    const z = std.heap.c_allocator.dupeSentinel(u8, id, 0) catch return false;
-    defer std.heap.c_allocator.free(z);
-    const app = g_desktop_app_info_new(z) orelse return false;
+    const id_z = std.heap.c_allocator.dupeSentinel(u8, id, 0) catch return false;
+    defer std.heap.c_allocator.free(id_z);
+    const app = g_desktop_app_info_new(id_z) orelse return false;
     g_object_unref(app);
     return true;
 }

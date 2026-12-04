@@ -26,18 +26,18 @@ pub const Spec = struct {
     dark: [4]f32,
     light: [4]f32,
 
-    pub fn from(t: theme.Theme, scale: f32) Spec {
+    pub fn from(tokens: theme.Theme, scale: f32) Spec {
         // The angle reads like a protractor (counter-clockwise from +x, y up):
         // 135 is the upper left, the usual neumorphic light.
-        const radians = t.relief_light_angle * (std.math.pi / 180.0);
-        const soft = if (t.relief_softness > 0) t.relief_softness else t.relief_depth * 1.5;
+        const radians = tokens.relief_light_angle * (std.math.pi / 180.0);
+        const soft = if (tokens.relief_softness > 0) tokens.relief_softness else tokens.relief_depth * 1.5;
         return .{
-            .depth = @max(t.relief_depth, 0) * scale,
+            .depth = @max(tokens.relief_depth, 0) * scale,
             .softness = @max(soft * scale, 1),
             .light_x = @cos(radians),
             .light_y = -@sin(radians),
-            .dark = t.relief_dark,
-            .light = t.relief_light,
+            .dark = tokens.relief_dark,
+            .light = tokens.relief_light,
         };
     }
 
@@ -69,16 +69,16 @@ inline fn shifted(shape: Shape, px: f32, py: f32, dx: f32, dy: f32) f32 {
 /// smoothstep between: the ramp of the compositor's window shadow, so a
 /// control and a window frame fall off the same way.
 pub inline fn falloff(distance: f32, softness: f32) f32 {
-    const s = std.math.clamp(1 - distance / softness, 0, 1);
-    return s * s * (3 - 2 * s);
+    const remaining = std.math.clamp(1 - distance / softness, 0, 1);
+    return remaining * remaining * (3 - 2 * remaining);
 }
 
 /// The shadows a raised `shape` casts on the surface around it. They are kept
 /// out of the shape itself, so a translucent fill does not show them.
 pub fn raised(spec: Spec, shape: Shape, px: f32, py: f32) Pair {
-    const d = shifted(shape, px, py, 0, 0);
-    if (d >= spec.reach()) return none;
-    const outside = 1 - sdf.coverage(d);
+    const distance = shifted(shape, px, py, 0, 0);
+    if (distance >= spec.reach()) return none;
+    const outside = 1 - sdf.coverage(distance);
     if (outside <= 0) return none;
     const ox = spec.light_x * spec.depth;
     const oy = spec.light_y * spec.depth;
@@ -91,9 +91,9 @@ pub fn raised(spec: Spec, shape: Shape, px: f32, py: f32) Pair {
 /// The shadows inside an inset `shape`: what the shape, moved by the offset,
 /// no longer covers, softened inward.
 pub fn inset(spec: Spec, shape: Shape, px: f32, py: f32) Pair {
-    const d = shifted(shape, px, py, 0, 0);
-    if (d < -spec.reach()) return none;
-    const inside = sdf.coverage(d);
+    const distance = shifted(shape, px, py, 0, 0);
+    if (distance < -spec.reach()) return none;
+    const inside = sdf.coverage(distance);
     if (inside <= 0) return none;
     const ox = spec.light_x * spec.depth;
     const oy = spec.light_y * spec.depth;

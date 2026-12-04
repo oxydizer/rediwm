@@ -72,8 +72,8 @@ fn clearThemeOverrides(allocator: std.mem.Allocator, original: []const u8) ![]u8
         const line = theme.stripComment(std.mem.trim(u8, raw, " \t\r"));
         if (std.mem.startsWith(u8, line, "[")) section = line;
         var remove = std.mem.eql(u8, section, "[theme]") or std.mem.eql(u8, section, "[taskbar_theme]");
-        if (std.mem.indexOfScalar(u8, line, '=')) |eq| {
-            const key = std.mem.trim(u8, line[0..eq], " \t\"");
+        if (std.mem.indexOfScalar(u8, line, '=')) |equals| {
+            const key = std.mem.trim(u8, line[0..equals], " \t\"");
             if (std.mem.eql(u8, section, "[compositor]")) {
                 inline for (@import("theme_pack.zig").Layout.keys ++ .{ "wallpaper", "dark_mode" }) |appearance_key| {
                     if (std.mem.eql(u8, key, appearance_key)) remove = true;
@@ -267,8 +267,8 @@ fn patch(allocator: std.mem.Allocator, original: []const u8, comptime section: [
                 continue;
             }
         }
-        const eq = std.mem.indexOfScalar(u8, line, '=');
-        const matches = in_section and if (eq) |i| std.mem.eql(u8, std.mem.trim(u8, line[0..i], " \t\""), key) else false;
+        const equals = std.mem.indexOfScalar(u8, line, '=');
+        const matches = in_section and if (equals) |i| std.mem.eql(u8, std.mem.trim(u8, line[0..i], " \t\""), key) else false;
         if (!matches) {
             try result.appendSlice(allocator, original[offset..end]);
         } else if (std.mem.indexOfScalar(u8, raw, '#')) |comment| {
@@ -432,13 +432,13 @@ fn serializeStrings(a: std.mem.Allocator, values: []const []const u8) ![]u8 {
     for (values, 0..) |value, i| {
         if (i != 0) try out.appendSlice(a, ", ");
         try out.append(a, '"');
-        for (value) |ch| switch (ch) {
+        for (value) |char| switch (char) {
             '"', '\\' => {
                 try out.append(a, '\\');
-                try out.append(a, ch);
+                try out.append(a, char);
             },
             0...31, 127 => return error.InvalidValue,
-            else => try out.append(a, ch),
+            else => try out.append(a, char),
         };
         try out.append(a, '"');
     }

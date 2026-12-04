@@ -124,7 +124,7 @@ pub fn destroy(self: *Client) void {
     // connection outlives it, so each one goes first, or the next event for it
     // lands in freed memory.
     if (self.keyboard) |k| if (k.getVersion() >= 3) k.release() else k.destroy();
-    if (self.pointer) |p| if (p.getVersion() >= 3) p.release() else p.destroy();
+    if (self.pointer) |pointer| if (pointer.getVersion() >= 3) pointer.release() else pointer.destroy();
     if (self.seat) |seat| if (seat.getVersion() >= 5) seat.release() else seat.destroy();
     self.keyboard = null;
     self.pointer = null;
@@ -140,7 +140,7 @@ pub fn destroy(self: *Client) void {
     if (self.decoration) |dec| dec.destroy();
     self.xdg_toplevel.destroy();
     self.xdg_surface.destroy();
-    if (self.wm_base) |wm| wm.destroy();
+    if (self.wm_base) |wm_base| wm_base.destroy();
     self.wm_base = null;
     self.tabs.deinit();
     self.cursor.deinit();

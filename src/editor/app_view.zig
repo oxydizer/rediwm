@@ -59,8 +59,8 @@ pub fn scrollbarGeometry(self: *App) ?scrollbar.Geometry {
     if (self.tabs.items.len == 0) return null;
     const strip = scrollbar.gutter(theme.global.scrollbar_width);
     const track: scrollbar.Rect = .{ .x = @as(f32, @floatFromInt(self.w)) - strip, .y = @floatCast(self.viewTop()), .w = strip, .h = @floatCast(self.viewHeight()) };
-    const e = self.port().extent(&self.current().measure);
-    return scrollbar.Geometry.compute(.vertical, track, @floatCast(e.viewport), @floatCast(e.content), @floatCast(e.offset));
+    const scroll_extent = self.port().extent(&self.current().measure);
+    return scrollbar.Geometry.compute(.vertical, track, @floatCast(scroll_extent.viewport), @floatCast(scroll_extent.content), @floatCast(scroll_extent.offset));
 }
 
 /// The current tab's scroll offset in the scrollbar's units.
@@ -74,17 +74,17 @@ pub fn seekScroll(self: *App, offset: f32) void {
 
 /// The current tab as something to scroll, lay out and hit-test.
 pub fn port(self: *App) view.Port {
-    const t = self.current();
+    const tab = self.current();
     const text_width = @max(1, @as(i32, @intFromFloat(self.editorLayout().viewport.w)) - 10);
     self.layouts.configure(theme.global.mono_font, ui.textSize(), if (self.wrap) text_width else null, self.scale);
-    var pt: view.Port = .{ .doc = &t.doc, .layouts = &self.layouts, .height = self.viewHeight(), .dy = &t.dy };
+    var viewport: view.Port = .{ .doc = &tab.doc, .layouts = &self.layouts, .height = self.viewHeight(), .dy = &tab.dy };
     // A compare pads rows so the old pane lines up; the diff follows edits.
-    if (t.compare) |cmp| {
-        cmp.refresh(t.doc.text.items, t.doc.revision);
-        self.pad_context = .{ .cmp = cmp, .layouts = &self.layouts, .text = t.doc.text.items };
-        pt.pad = .{ .context = &self.pad_context, .padding = @import("compare_view.zig").padding };
+    if (tab.compare) |cmp| {
+        cmp.refresh(tab.doc.text.items, tab.doc.revision);
+        self.pad_context = .{ .cmp = cmp, .layouts = &self.layouts, .text = tab.doc.text.items };
+        viewport.pad = .{ .context = &self.pad_context, .padding = @import("compare_view.zig").padding };
     }
-    return pt;
+    return viewport;
 }
 
 /// Advances the scrollbar's hover and scroll feedback.
@@ -97,7 +97,7 @@ pub fn stepBar(self: *App, now: i64) void {
         self.bar_tab = tab;
         self.bar_observed = position;
     }
-    const hovered = !self.menu_open and self.close_tab == null and if (bar) |b| b.overThumb(@floatCast(self.px), @floatCast(self.py)) else false;
+    const hovered = !self.menu_open and self.close_tab == null and if (bar) |thumb_bar| thumb_bar.overThumb(@floatCast(self.px), @floatCast(self.py)) else false;
     if (self.bar_appearance.step(now, position != self.bar_observed, hovered, self.scroll_drag.active, bar != null)) self.dirty = true;
     self.bar_observed = position;
 }
@@ -126,39 +126,39 @@ pub fn handleScroll(self: *App, amount: f64) void {
 /// of the text view. A cursor too far away to measure without scrolling
 /// is reported well outside the view, above or below it.
 pub fn caretRect(self: *App) p.Rectangle {
-    const d = self.document();
-    const row = self.port().locate(d.cursor) orelse return .{ .x = 0, .y = if (d.cursor < d.top) -far else far, .width = 0, .height = 18 * 1024 };
-    var r: p.Rectangle = undefined;
-    p.pango_layout_get_cursor_pos(row.line.layout, row.line.index(d.cursor), &r, null);
-    r.y += @intFromFloat((row.y + row.line.above) * 1024);
-    return r;
+    const doc = self.document();
+    const row = self.port().locate(doc.cursor) orelse return .{ .x = 0, .y = if (doc.cursor < doc.top) -far else far, .width = 0, .height = 18 * 1024 };
+    var rectangle: p.Rectangle = undefined;
+    p.pango_layout_get_cursor_pos(row.line.layout, row.line.index(doc.cursor), &rectangle, null);
+    rectangle.y += @intFromFloat((row.y + row.line.above) * 1024);
+    return rectangle;
 }
 
 /// Like `caretRect`, but first scrolls to a cursor that is far away.
 pub fn caretRectNear(self: *App) p.Rectangle {
-    var r = self.caretRect();
-    if (r.y <= -far / 2 or r.y >= far / 2) {
+    var caret = self.caretRect();
+    if (caret.y <= -far / 2 or caret.y >= far / 2) {
         self.port().jumpTo(self.document().cursor);
-        r = self.caretRect();
+        caret = self.caretRect();
     }
-    return r;
+    return caret;
 }
 
 pub fn inputRectangle(self: *App) p.Rectangle {
-    const r = self.caretRect();
-    return .{ .x = @intFromFloat(@as(f64, @floatFromInt(r.x)) / 1024 + self.textOriginX() - self.current().scroll_x), .y = @intFromFloat(@as(f64, @floatFromInt(r.y)) / 1024 + self.viewTop()), .width = 2, .height = @max(1, @divTrunc(r.height, 1024)) };
+    const caret = self.caretRect();
+    return .{ .x = @intFromFloat(@as(f64, @floatFromInt(caret.x)) / 1024 + self.textOriginX() - self.current().scroll_x), .y = @intFromFloat(@as(f64, @floatFromInt(caret.y)) / 1024 + self.viewTop()), .width = 2, .height = @max(1, @divTrunc(caret.height, 1024)) };
 }
 
 pub fn reveal(self: *App) void {
-    const r = self.caretRectNear();
-    const t = self.current();
-    const y = @as(f64, @floatFromInt(r.y)) / 1024;
-    const h = @as(f64, @floatFromInt(r.height)) / 1024;
-    const pt = self.port();
-    if (y < 0) pt.scrollBy(y) else if (y + h > pt.height) pt.scrollBy(y + h - pt.height);
+    const caret = self.caretRectNear();
+    const tab = self.current();
+    const y = @as(f64, @floatFromInt(caret.y)) / 1024;
+    const h = @as(f64, @floatFromInt(caret.height)) / 1024;
+    const viewport = self.port();
+    if (y < 0) viewport.scrollBy(y) else if (y + h > viewport.height) viewport.scrollBy(y + h - viewport.height);
     if (!self.wrap) {
-        const x = @as(f64, @floatFromInt(r.x)) / 1024;
-        t.scroll_x = @max(0, @max(x - (self.editorLayout().viewport.w - 10) + 8, @min(t.scroll_x, x)));
+        const x = @as(f64, @floatFromInt(caret.x)) / 1024;
+        tab.scroll_x = @max(0, @max(x - (self.editorLayout().viewport.w - 10) + 8, @min(tab.scroll_x, x)));
     }
     self.changed();
 }

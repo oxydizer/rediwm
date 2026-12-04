@@ -77,8 +77,8 @@ fn fold(byte: u8, ascii_case: bool) u8 {
     return if (ascii_case and byte >= 'A' and byte <= 'Z') byte + ('a' - 'A') else byte;
 }
 
-fn same(a: Span, b: Span) bool {
-    return a.start.line == b.start.line and a.start.col == b.start.col and a.end.line == b.end.line and a.end.col == b.end.col;
+fn same(first: Span, second: Span) bool {
+    return first.start.line == second.start.line and first.start.col == second.start.col and first.end.line == second.end.line and first.end.col == second.end.col;
 }
 
 fn logicalStart(session: *tc.FT, line: i64) i64 {
@@ -117,9 +117,9 @@ fn appendCell(allocator: std.mem.Allocator, scratch: *Scratch, line: i64, col: i
         return;
     }
     var encoded: [4]u8 = undefined;
-    for (cell.chars) |ch| {
-        if (ch == 0 or ch == std.math.maxInt(u32)) break;
-        const len = std.unicode.utf8Encode(@intCast(ch), &encoded) catch continue;
+    for (cell.chars) |char| {
+        if (char == 0 or char == std.math.maxInt(u32)) break;
+        const len = std.unicode.utf8Encode(@intCast(char), &encoded) catch continue;
         try appendBytes(allocator, scratch, encoded[0..len], line, col, width);
     }
 }

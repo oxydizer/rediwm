@@ -29,8 +29,8 @@ pub const Offset = struct {
     alpha: f32 = 1,
 
     /// Whole device pixels: a fractional offset re-hints every glyph.
-    pub fn snapped(o: Offset, scale: f32) Offset {
-        return .{ .dx = @round(o.dx * scale) / scale, .dy = @round(o.dy * scale) / scale, .alpha = o.alpha };
+    pub fn snapped(offset: Offset, scale: f32) Offset {
+        return .{ .dx = @round(offset.dx * scale) / scale, .dy = @round(offset.dy * scale) / scale, .alpha = offset.alpha };
     }
 };
 
@@ -52,49 +52,49 @@ pub const Reflow = struct {
     /// Length of the text `shown` describes; null until a frame was seen.
     len: ?usize = null,
 
-    pub fn deinit(r: *Reflow) void {
-        r.shown.deinit(a);
-        r.moves.deinit(a);
+    pub fn deinit(reflow: *Reflow) void {
+        reflow.shown.deinit(a);
+        reflow.moves.deinit(a);
     }
 
     /// Drops what was remembered and whatever is moving.
-    pub fn forget(r: *Reflow) void {
-        r.shown.clearRetainingCapacity();
-        r.moves.clearRetainingCapacity();
-        r.len = null;
+    pub fn forget(reflow: *Reflow) void {
+        reflow.shown.clearRetainingCapacity();
+        reflow.moves.clearRetainingCapacity();
+        reflow.len = null;
     }
 
-    pub fn moving(r: *const Reflow, now: i64) bool {
-        return r.moves.items.len > 0 and !r.clock.settled(now);
+    pub fn moving(reflow: *const Reflow, now: i64) bool {
+        return reflow.moves.items.len > 0 and !reflow.clock.settled(now);
     }
 
     /// Ends a finished animation. True once, when it ends, so the rows are
     /// drawn once more at rest.
-    pub fn settle(r: *Reflow, now: i64) bool {
-        if (r.moves.items.len == 0 or !r.clock.settled(now)) return false;
-        r.moves.clearRetainingCapacity();
+    pub fn settle(reflow: *Reflow, now: i64) bool {
+        if (reflow.moves.items.len == 0 or !reflow.clock.settled(now)) return false;
+        reflow.moves.clearRetainingCapacity();
         return true;
     }
 
     /// Where the row beginning at byte `start` is drawn now, relative to rest.
-    pub fn offset(r: *const Reflow, start: usize, now: i64) Offset {
-        if (!r.moving(now)) return .{};
-        const left = r.clock.value(now);
-        for (r.moves.items) |m| {
-            if (m.start != start) continue;
-            return .{ .dx = m.dx * left, .dy = m.dy * left, .alpha = if (m.fade) 1 - left else 1 };
+    pub fn offset(reflow: *const Reflow, start: usize, now: i64) Offset {
+        if (!reflow.moving(now)) return .{};
+        const left = reflow.clock.value(now);
+        for (reflow.moves.items) |move| {
+            if (move.start != start) continue;
+            return .{ .dx = move.dx * left, .dy = move.dy * left, .alpha = if (move.fade) 1 - left else 1 };
         }
         return .{};
     }
 
     /// Remembers the rows just laid out, so the next edit can start from
     /// where they are on screen. Call it when a frame is drawn.
-    pub fn remember(r: *Reflow, key: Key, len: usize, rows: []const view.Row) void {
-        r.shown.clearRetainingCapacity();
-        r.key = key;
-        r.len = len;
+    pub fn remember(reflow: *Reflow, key: Key, len: usize, rows: []const view.Row) void {
+        reflow.shown.clearRetainingCapacity();
+        reflow.key = key;
+        reflow.len = len;
         for (rows) |row| {
-            r.shown.append(a, .{ .start = row.line.seg.start, .next = row.line.seg.next, .y = row.y }) catch return r.forget();
+            reflow.shown.append(a, .{ .start = row.line.seg.start, .next = row.line.seg.next, .y = row.y }) catch return reflow.forget();
         }
     }
 
@@ -102,17 +102,17 @@ pub const Reflow = struct {
     const Found = struct { start: usize, dx: f64, y: f64 };
 
     /// The remembered row holding old offset `o`, as drawn at `now`.
-    fn find(r: *const Reflow, o: usize, now: i64) ?Found {
+    fn find(reflow: *const Reflow, position: usize, now: i64) ?Found {
         var low: usize = 0;
-        var high = r.shown.items.len;
+        var high = reflow.shown.items.len;
         while (low < high) {
             const mid = (low + high) / 2;
-            if (r.shown.items[mid].start <= o) low = mid + 1 else high = mid;
+            if (reflow.shown.items[mid].start <= position) low = mid + 1 else high = mid;
         }
         if (low == 0) return null;
-        const row = r.shown.items[low - 1];
-        if (o > row.next or (o == row.next and row.next != r.len)) return null;
-        const at = r.offset(row.start, now);
+        const row = reflow.shown.items[low - 1];
+        if (position > row.next or (position == row.next and row.next != reflow.len)) return null;
+        const at = reflow.offset(row.start, now);
         return .{ .start = row.start, .dx = at.dx, .y = row.y + at.dy };
     }
 
@@ -120,44 +120,44 @@ pub const Reflow = struct {
     /// of the new text, at rest. Returns whether anything glides. If not
     /// (nothing moved, it moved too far, lines with new text appeared, motion
     /// is off) every row is at rest. Either way the new rows are remembered.
-    pub fn apply(r: *Reflow, now: i64, ms: u32, key: Key, edit: Change, rows: []const view.Row) bool {
-        const glided = r.plan(now, ms, key, edit, rows);
-        if (!glided) r.moves.clearRetainingCapacity();
-        r.remember(key, edit.new_len, rows);
+    pub fn apply(reflow: *Reflow, now: i64, ms: u32, key: Key, edit: Change, rows: []const view.Row) bool {
+        const glided = reflow.plan(now, ms, key, edit, rows);
+        if (!glided) reflow.moves.clearRetainingCapacity();
+        reflow.remember(key, edit.new_len, rows);
         return glided;
     }
 
-    fn plan(r: *Reflow, now: i64, ms: u32, key: Key, edit: Change, rows: []const view.Row) bool {
-        const known = r.len orelse return false;
-        if (known != edit.old_len or r.key.tab != key.tab or r.key.epoch != key.epoch) return false;
+    fn plan(reflow: *Reflow, now: i64, ms: u32, key: Key, edit: Change, rows: []const view.Row) bool {
+        const known = reflow.len orelse return false;
+        if (known != edit.old_len or reflow.key.tab != key.tab or reflow.key.epoch != key.epoch) return false;
         const clock = anim.Anim.initDuration(1, 0, now, ms, .out_cubic);
         if (ms == 0 or clock.completesInstantly()) return false;
         var moves: std.ArrayList(Move) = .empty;
         var keep = false;
         defer if (!keep) moves.deinit(a);
-        const lo = edit.lo;
-        const hi = edit.hi();
+        const low = edit.lo;
+        const high = edit.hi();
         // Where the previous row was drawn relative to rest: the text after a
         // line break starts where the text before it ended.
         var before: Offset = .{};
         for (rows, 0..) |row, i| {
-            const n = row.line.seg.start;
-            const m = row.line.seg.next;
+            const start = row.line.seg.start;
+            const next = row.line.seg.next;
             var here: Offset = .{};
             var fade = false;
-            if (n < lo or (n == lo and m > hi)) {
+            if (start < low or (start == low and next > high)) {
                 // Before the edit, or the line it happened in: the same line.
-                if (r.find(n, now)) |at| if (at.start == n) {
+                if (reflow.find(start, now)) |at| if (at.start == start) {
                     here = .{ .dx = @floatCast(at.dx), .dy = @floatCast(at.y - row.y) };
                 };
-            } else if (n < hi or (n == lo and m <= hi)) {
+            } else if (start < high or (start == low and next <= high)) {
                 // A line the edit made: nothing to glide from, and drawing
                 // it at once would overprint the line it pushes down.
                 if (row.line.textLen() > 0) return false;
-            } else if (r.find(edit.oldAfter(n), now)) |at| {
-                if (at.start == edit.oldAfter(n)) {
+            } else if (reflow.find(edit.oldAfter(start), now)) |at| {
+                if (at.start == edit.oldAfter(start)) {
                     here = .{ .dx = @floatCast(at.dx), .dy = @floatCast(at.y - row.y) };
-                } else if (n == hi and i > 0 and rows[i - 1].line.seg.next == n and rows[i - 1].line.seg.terminated()) {
+                } else if (start == high and i > 0 and rows[i - 1].line.seg.next == start and rows[i - 1].line.seg.terminated()) {
                     // The rest of a line that was split starts where the
                     // text before the break now ends.
                     const above = rows[i - 1];
@@ -173,21 +173,21 @@ pub const Reflow = struct {
             before = here;
             if (@abs(here.dy) > max_glide or @abs(here.dx) > key.width) return false;
             if (!fade and @abs(here.dx) < 0.5 and @abs(here.dy) < 0.5) continue;
-            moves.append(a, .{ .start = n, .dx = here.dx, .dy = here.dy, .fade = fade }) catch return false;
+            moves.append(a, .{ .start = start, .dx = here.dx, .dy = here.dy, .fade = fade }) catch return false;
         }
         if (moves.items.len == 0) return false;
         keep = true;
-        r.moves.deinit(a);
-        r.moves = moves;
-        r.clock = clock;
+        reflow.moves.deinit(a);
+        reflow.moves = moves;
+        reflow.clock = clock;
         return true;
     }
 };
 
 fn testLayouts() view.Layouts {
-    var l: view.Layouts = .{};
-    l.configure("monospace", 13, 400, 1);
-    return l;
+    var layouts: view.Layouts = .{};
+    layouts.configure("monospace", 13, 400, 1);
+    return layouts;
 }
 
 /// A document, the layouts of its rows and a `Reflow` watching them.
@@ -201,35 +201,35 @@ const Scene = struct {
     fn init(text: []const u8) !Scene {
         return .{ .doc = try @import("document.zig").Document.init(text), .layouts = testLayouts() };
     }
-    fn deinit(s: *Scene) void {
-        s.reflow.deinit();
-        s.rows.deinit(a);
-        s.layouts.deinit();
-        s.doc.deinit();
+    fn deinit(scene: *Scene) void {
+        scene.reflow.deinit();
+        scene.rows.deinit(a);
+        scene.layouts.deinit();
+        scene.doc.deinit();
     }
-    fn key(s: *const Scene) Key {
-        return .{ .tab = 1, .epoch = s.layouts.epoch, .width = 400 };
+    fn key(scene: *const Scene) Key {
+        return .{ .tab = 1, .epoch = scene.layouts.epoch, .width = 400 };
     }
-    fn show(s: *Scene) void {
-        const port: view.Port = .{ .doc = &s.doc, .layouts = &s.layouts, .height = 300, .dy = &s.dy };
+    fn show(scene: *Scene) void {
+        const port: view.Port = .{ .doc = &scene.doc, .layouts = &scene.layouts, .height = 300, .dy = &scene.dy };
         port.clamp();
-        port.visible(&s.rows);
+        port.visible(&scene.rows);
     }
-    fn height(s: *const Scene) f32 {
-        return @floatCast(s.rows.items[0].line.height);
+    fn height(scene: *const Scene) f32 {
+        return @floatCast(scene.rows.items[0].line.height);
     }
     /// Draws the first frame, so there is something to glide from.
-    fn start(s: *Scene) void {
-        s.show();
-        s.reflow.forget();
-        s.reflow.remember(s.key(), s.doc.text.items.len, s.rows.items);
+    fn start(scene: *Scene) void {
+        scene.show();
+        scene.reflow.forget();
+        scene.reflow.remember(scene.key(), scene.doc.text.items.len, scene.rows.items);
     }
-    fn edit(s: *Scene, now: i64) bool {
-        s.show();
-        return s.reflow.apply(now, 120, s.key(), s.doc.takeChange().?, s.rows.items);
+    fn edit(scene: *Scene, now: i64) bool {
+        scene.show();
+        return scene.reflow.apply(now, 120, scene.key(), scene.doc.takeChange().?, scene.rows.items);
     }
-    fn at(s: *const Scene, row: usize, now: i64) Offset {
-        return s.reflow.offset(s.rows.items[row].line.seg.start, now);
+    fn at(scene: *const Scene, row: usize, now: i64) Offset {
+        return scene.reflow.offset(scene.rows.items[row].line.seg.start, now);
     }
 };
 

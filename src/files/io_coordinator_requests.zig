@@ -22,8 +22,8 @@ pub fn handleRequest(self: *Coordinator, routed: *io_service.RoutedCommand) void
 fn answerRequest(self: *Coordinator, window_id: io_service.WindowId, tag: u64, request: *const io_requests.Request) void {
     const reply = self.allocator.create(io_requests.Reply) catch return self.service.cancelReplyReservation(window_id);
     reply.* = .{ .allocator = self.allocator, .tag = tag, .data = switch (request.*) {
-        .conflict_details => |r| .{ .conflict = conflictDetails(self, r.conflict_id) },
-        .archive_handoff => |r| .{ .handoff = self.takeHandoff(window_id, r.job_id) },
+        .conflict_details => |conflict_details| .{ .conflict = conflictDetails(self, conflict_details.conflict_id) },
+        .archive_handoff => |archive_handoff| .{ .handoff = self.takeHandoff(window_id, archive_handoff.job_id) },
         else => unreachable,
     } };
     self.service.deliverReply(window_id, reply);

@@ -252,8 +252,8 @@ fn parentStat(allocator: std.mem.Allocator, path: []const u8) !c.struct_stat {
     return stat;
 }
 
-fn sameDirectory(a: c.struct_stat, b: c.struct_stat) bool {
-    return a.st_dev == b.st_dev and a.st_ino == b.st_ino;
+fn sameDirectory(first: c.struct_stat, second: c.struct_stat) bool {
+    return first.st_dev == second.st_dev and first.st_ino == second.st_ino;
 }
 
 fn landsOnSource(allocator: std.mem.Allocator, destination: []const u8, name: []const u8, source: []const u8) !bool {

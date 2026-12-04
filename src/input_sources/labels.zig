@@ -15,10 +15,10 @@ pub const Text = struct {
 
     pub fn set(self: *Text, value: []const u8) void {
         // Never cut a UTF-8 sequence in half.
-        var n = @min(value.len, max_bytes);
-        while (n > 0 and n < value.len and value[n] & 0xc0 == 0x80) n -= 1;
-        @memcpy(self.bytes[0..n], value[0..n]);
-        self.len = @intCast(n);
+        var length = @min(value.len, max_bytes);
+        while (length > 0 and length < value.len and value[length] & 0xc0 == 0x80) length -= 1;
+        @memcpy(self.bytes[0..length], value[0..length]);
+        self.len = @intCast(length);
     }
 
     fn append(self: *Text, value: []const u8) void {
@@ -36,19 +36,19 @@ pub fn base(brief: []const u8, layout: []const u8) Text {
     const source = full[0 .. std.mem.indexOfAny(u8, full, "_-@.") orelse full.len];
     var out: Text = .{};
     var ascii: [3]u8 = undefined;
-    var n: usize = 0;
-    for (source) |ch| {
-        if (n == ascii.len) break;
-        if (ch >= 0x80) {
+    var count: usize = 0;
+    for (source) |char| {
+        if (count == ascii.len) break;
+        if (char >= 0x80) {
             // A non-Latin brief is shown as written.
             out.set(source);
             return out;
         }
-        if (!std.ascii.isAlphanumeric(ch)) continue;
-        ascii[n] = std.ascii.toUpper(ch);
-        n += 1;
+        if (!std.ascii.isAlphanumeric(char)) continue;
+        ascii[count] = std.ascii.toUpper(char);
+        count += 1;
     }
-    out.set(ascii[0..n]);
+    out.set(ascii[0..count]);
     return out;
 }
 
@@ -71,8 +71,8 @@ pub fn disambiguate(texts: []Text, explicit: []const bool) void {
     }
     for (texts, 0..) |*text, i| {
         if (i >= numbered.len) break;
-        const n = numbered[i] orelse continue;
-        text.append(subscripts[@min(n, 9)]);
+        const digit = numbered[i] orelse continue;
+        text.append(subscripts[@min(digit, 9)]);
     }
 }
 

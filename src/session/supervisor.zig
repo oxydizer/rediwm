@@ -102,7 +102,7 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
                 parent_open = false;
                 status = stopGroup(allocator, pid, process, &preexisting);
                 process.close();
-                if (options.publication) |p| p.restore() catch |err| sys.diagnostic("activation cleanup pending: {t}", .{err});
+                if (options.publication) |publication_value| publication_value.restore() catch |err| sys.diagnostic("activation cleanup pending: {t}", .{err});
             }
             stopping = try waitForExit(allocator, pid, parent, process, &signals, options.publication, &locked);
         }
@@ -130,7 +130,7 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             .{ .fd = signals.fd, .events = std.posix.POLL.IN, .revents = 0 },
             .{ .fd = if (parent_open) parent else -1, .events = std.posix.POLL.IN, .revents = 0 },
         };
-        const timeout: i32 = if (deadline) |d| @intCast(@max(0, d - sys.monotonicMs())) else -1;
+        const timeout: i32 = if (deadline) |at| @intCast(@max(0, at - sys.monotonicMs())) else -1;
         const ready = try sys.retry(c.poll, .{ &fds, fds.len, timeout });
         if (ready == 0) {
             sys.diagnostic("compositor readiness timed out", .{});
@@ -149,19 +149,19 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             return true;
         }
         if (fds[2].revents == 0) continue;
-        const n = sys.retry(c.recvfrom, .{ parent, &packet, packet.len, 0, null, null }) catch |err| switch (err) {
+        const got = sys.retry(c.recvfrom, .{ parent, &packet, packet.len, 0, null, null }) catch |err| switch (err) {
             error.ConnectionReset => return false,
             else => return err,
         };
-        if (n == 0) {
+        if (got == 0) {
             parent_open = false;
             continue;
         }
-        if (lockReport(packet[0..n])) |state| {
+        if (lockReport(packet[0..got])) |state| {
             locked.* = state;
             continue;
         }
-        if (maybe_publication) |p| publish(allocator, p, packet[0..n]);
+        if (maybe_publication) |target| publish(allocator, target, packet[0..got]);
         _ = sys.retry(c.sendto, .{ parent, "ready", 5, std.posix.MSG.NOSIGNAL, null, 0 }) catch |err| switch (err) {
             error.BrokenPipe, error.ConnectionReset => return false,
             else => return err,
@@ -183,23 +183,23 @@ const reapAdopted = login_process.reapAdopted;
 fn drainLockReports(parent: i32, locked: *bool) void {
     var packet: [16]u8 = undefined;
     while (true) {
-        const n = sys.retry(c.recvfrom, .{ parent, &packet, packet.len, std.posix.MSG.DONTWAIT, null, null }) catch return;
-        if (n == 0) return;
-        if (lockReport(packet[0..n])) |state| locked.* = state;
+        const got = sys.retry(c.recvfrom, .{ parent, &packet, packet.len, std.posix.MSG.DONTWAIT, null, null }) catch return;
+        if (got == 0) return;
+        if (lockReport(packet[0..got])) |state| locked.* = state;
     }
 }
 
 /// Publication failures never block direct launches: the ack is sent regardless.
-fn publish(allocator: std.mem.Allocator, p: anytype, packet: []const u8) void {
+fn publish(allocator: std.mem.Allocator, target: anytype, packet: []const u8) void {
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
     const values = parseReadiness(arena.allocator(), packet) catch |err| {
         sys.diagnostic("activation unavailable: invalid readiness message ({t}); direct launches remain usable", .{err});
         return;
     };
-    p.publish(values) catch |err| {
+    target.publish(values) catch |err| {
         sys.diagnostic("activation unavailable: {t}; direct launches remain usable", .{err});
-        p.restore() catch |cleanup| sys.diagnostic("activation rollback pending: {t}", .{cleanup});
+        target.restore() catch |cleanup| sys.diagnostic("activation rollback pending: {t}", .{cleanup});
     };
 }
 
@@ -281,7 +281,7 @@ fn awaitExit(allocator: std.mem.Allocator, handles: *const std.AutoArrayHashMapU
     const fds = allocator.alloc(std.posix.pollfd, handles.count() + 1) catch return;
     defer allocator.free(fds);
     fds[0] = .{ .fd = compositor_handle.fd, .events = std.posix.POLL.IN, .revents = 0 };
-    for (handles.values(), fds[1..]) |handle, *p| p.* = .{ .fd = handle.fd, .events = std.posix.POLL.IN, .revents = 0 };
+    for (handles.values(), fds[1..]) |handle, *poll_fd| poll_fd.* = .{ .fd = handle.fd, .events = std.posix.POLL.IN, .revents = 0 };
     const deadline = sys.monotonicMs() + timeout_ms;
     while (true) {
         const remaining = deadline - sys.monotonicMs();
@@ -289,9 +289,9 @@ fn awaitExit(allocator: std.mem.Allocator, handles: *const std.AutoArrayHashMapU
         _ = sys.retry(c.poll, .{ fds.ptr, @as(c.nfds_t, @intCast(fds.len)), @as(i32, @intCast(remaining)) }) catch return;
         // An exited process stays readable; stop watching it.
         var live = false;
-        for (fds) |*p| {
-            if (p.revents != 0) p.fd = -1;
-            if (p.fd >= 0) live = true;
+        for (fds) |*poll_fd| {
+            if (poll_fd.revents != 0) poll_fd.fd = -1;
+            if (poll_fd.fd >= 0) live = true;
         }
         if (!live) return;
     }

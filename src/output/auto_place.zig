@@ -60,8 +60,8 @@ const Connected = struct {
     server: *Server,
 
     pub fn has(self: Connected, name: []const u8) bool {
-        var it = self.server.output_layout.outputs.iterator(.forward);
-        while (it.next()) |entry| {
+        var iterator = self.server.output_layout.outputs.iterator(.forward);
+        while (iterator.next()) |entry| {
             if (std.mem.eql(u8, std.mem.span(entry.output.name), name)) return true;
         }
         return false;
@@ -96,8 +96,8 @@ fn width(out: *wlr.Output) i32 {
 }
 
 fn layoutPosition(server: *Server, out: *wlr.Output) ?[2]i32 {
-    var it = server.output_layout.outputs.iterator(.forward);
-    while (it.next()) |entry| {
+    var iterator = server.output_layout.outputs.iterator(.forward);
+    while (iterator.next()) |entry| {
         if (entry.output == out) return .{ entry.x, entry.y };
     }
     return null;
@@ -115,8 +115,8 @@ pub fn arrange(server: *Server) void {
     var count: usize = 0;
     var right: ?i32 = null;
     var top: i32 = 0;
-    var it = server.output_layout.outputs.iterator(.forward);
-    while (it.next()) |entry| {
+    var iterator = server.output_layout.outputs.iterator(.forward);
+    while (iterator.next()) |entry| {
         if (savedPosition(server, entry.output) == null) {
             if (count < autos.len) {
                 autos[count] = entry;
@@ -131,9 +131,9 @@ pub fn arrange(server: *Server) void {
         }
     }
     const ByOrder = struct {
-        fn lessThan(order: *const Order, a: *Entry, b: *Entry) bool {
+        fn lessThan(order: *const Order, first: *Entry, second: *Entry) bool {
             const max = std.math.maxInt(usize);
-            return (order.rank(std.mem.span(a.output.name)) orelse max) < (order.rank(std.mem.span(b.output.name)) orelse max);
+            return (order.rank(std.mem.span(first.output.name)) orelse max) < (order.rank(std.mem.span(second.output.name)) orelse max);
         }
     };
     // Stable: names the order can't hold keep their layout order, last.
@@ -214,13 +214,13 @@ fn shift(server: *Server, toplevel: *Toplevel, dx: i32, dy: i32) void {
     const waiting = toplevel.hasOutputDisconnect();
     inline for (.{ "fullscreen_target", "maximize_target", "tile_target", "auto_target" }) |field| {
         if (@field(toplevel, field)) |*target| {
-            const p = shifted(server, target.x, target.y, dx, dy);
-            target.x = p[0];
-            target.y = p[1];
+            const moved = shifted(server, target.x, target.y, dx, dy);
+            target.x = moved[0];
+            target.y = moved[1];
         }
     }
-    const p = shifted(server, toplevel.x, toplevel.y, dx, dy);
-    toplevel.setPosition(p[0], p[1]);
+    const moved = shifted(server, toplevel.x, toplevel.y, dx, dy);
+    toplevel.setPosition(moved[0], moved[1]);
     if (waiting) toplevel.markOutputDisconnectPosition();
 }
 

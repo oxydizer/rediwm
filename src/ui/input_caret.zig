@@ -148,10 +148,10 @@ pub const Caret = struct {
         // Never let the caret sit flush against either edge, where the field's
         // padding or border would cut it in half.
         const margin = @min(view_w / 4, 12);
-        var s = std.math.clamp(self.scroll, 0, max_scroll);
-        if (pen - s > view_w - margin) s = pen - view_w + margin;
-        if (pen - s < margin) s = pen - margin;
-        self.scroll = @round(std.math.clamp(s, 0, max_scroll));
+        var shift = std.math.clamp(self.scroll, 0, max_scroll);
+        if (pen - shift > view_w - margin) shift = pen - view_w + margin;
+        if (pen - shift < margin) shift = pen - margin;
+        self.scroll = @round(std.math.clamp(shift, 0, max_scroll));
         return self.scroll;
     }
 

@@ -249,21 +249,21 @@ pub const AppKind = enum { file_explorer, notes, terminal, settings, text_doc, b
 
 pub const Target = union(enum) { none, clock, battery, start_button, chip: *Toplevel, tray: usize, capture_indicator };
 
-pub fn targetEql(a: Target, b: Target) bool {
-    return switch (a) {
-        .none => b == .none,
-        .clock => b == .clock,
-        .battery => b == .battery,
-        .start_button => b == .start_button,
-        .chip => |t| switch (b) {
-            .chip => |t2| t == t2,
+pub fn targetEql(first: Target, second: Target) bool {
+    return switch (first) {
+        .none => second == .none,
+        .clock => second == .clock,
+        .battery => second == .battery,
+        .start_button => second == .start_button,
+        .chip => |chip| switch (second) {
+            .chip => |other| chip == other,
             else => false,
         },
-        .tray => |i| switch (b) {
+        .tray => |i| switch (second) {
             .tray => |other| i == other,
             else => false,
         },
-        .capture_indicator => b == .capture_indicator,
+        .capture_indicator => second == .capture_indicator,
     };
 }
 
@@ -339,10 +339,10 @@ pub fn destroy(bar: *Taskbar) void {
     if (bar.blink_timer) |timer| timer.remove();
     if (bar.reveal_timer) |timer| timer.remove();
     if (bar.clock_locale) |locale| c_time.freelocale(locale);
-    if (bar.start_logo) |e| bar.server.iconRelease(e.id);
+    if (bar.start_logo) |entry| bar.server.iconRelease(entry.id);
     for (bar.chips.items) |*chip| {
         chip.releaseRasters();
-        if (chip.icon) |e| bar.server.iconRelease(e.id);
+        if (chip.icon) |entry| bar.server.iconRelease(entry.id);
     }
     bar.chips.deinit(gpa);
     bar.chip_order.deinit(gpa);

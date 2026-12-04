@@ -57,9 +57,9 @@ pub const SceneData = struct {
 
     pub fn fromNodeOrParents(node: *sn.Node) ?*SceneData {
         var current: ?*sn.Node = node;
-        while (current) |n| {
-            if (fromNode(n)) |data| return data;
-            current = if (n.parent) |tree| &tree.node else null;
+        while (current) |at| {
+            if (fromNode(at)) |data| return data;
+            current = if (at.parent) |tree| &tree.node else null;
         }
         return null;
     }
@@ -190,9 +190,9 @@ fn shellHit(data: *SceneData, lx: f64, ly: f64) Hit {
                 const local = toNodeLocal(&menu.buffer_node.node, lx, ly);
                 break :blk .{ .power_menu = .{ .menu = menu, .sx = local.x, .sy = local.y } };
             },
-            .toast => |t| blk: {
-                const local = toNodeLocal(&t.buffer_node.node, lx, ly);
-                break :blk .{ .toast = .{ .toast = t, .sx = local.x, .sy = local.y } };
+            .toast => |toast| blk: {
+                const local = toNodeLocal(&toast.buffer_node.node, lx, ly);
+                break :blk .{ .toast = .{ .toast = toast, .sx = local.x, .sy = local.y } };
             },
             .zone_control => |target| .{ .zone_control = target },
             .mini_map => |map| .{ .mini_map = map },
@@ -220,8 +220,8 @@ pub fn hitTest(server: *@import("Server.zig"), lx: f64, ly: f64) Hit {
     if (server.world.peekTarget()) |selected| {
         if (SceneData.fromNodeOrParents(hit.own)) |data| {
             const owner: ?*Toplevel = switch (data.role) {
-                .toplevel => |t| t,
-                .chrome => |t| t,
+                .toplevel => |toplevel| toplevel,
+                .chrome => |value| value,
                 else => null,
             };
             if (owner != null and owner != selected) {

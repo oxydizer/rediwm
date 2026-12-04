@@ -178,8 +178,8 @@ fn keyboardFocus(
     return if (format == .tar_gz and focus != .name) .name else focus;
 }
 
-fn compressionAt(state: *State, x: f64, y: f64, g: @import("archive_create_dialog.zig").Geometry) bool {
-    for (g.compressions, 0..) |rect, index| {
+fn compressionAt(state: *State, x: f64, y: f64, geo: @import("archive_create_dialog.zig").Geometry) bool {
+    for (geo.compressions, 0..) |rect, index| {
         if (!rect.contains(x, y)) continue;
         state.compression = switch (index) {
             0 => .store,
@@ -300,8 +300,8 @@ fn paintDropdown(
 pub fn render(self: *App, cr: *c.cairo_t) void {
     const dlg = self.dialog orelse return;
     const state = dlg.archive_create orelse return;
-    const g = @import("archive_create_dialog.zig").geometry(self.w, self.h, state.placement);
-    const t = ui_theme.shellPalette();
+    const geo = @import("archive_create_dialog.zig").geometry(self.w, self.h, state.placement);
+    const tokens = ui_theme.shellPalette();
     const size = shell_ui.textSize();
 
     app_draw.setSource(cr, ui_dialog.backdropColor());
@@ -309,25 +309,25 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     c.cairo_fill(cr);
 
     if (shell_ui.Layer.begin(cr, .{
-        .x = @floatCast(g.panel.x),
-        .y = @floatCast(g.panel.y),
-        .w = @floatCast(g.panel.w),
-        .h = @floatCast(g.panel.h),
+        .x = @floatCast(geo.panel.x),
+        .y = @floatCast(geo.panel.y),
+        .w = @floatCast(geo.panel.w),
+        .h = @floatCast(geo.panel.h),
     })) |begun| {
         var layer = begun;
-        var palette = t;
+        var palette = tokens;
         palette.fg = ui_theme.global.window_fg;
         palette.font_size = size;
         palette.button_font_size = size;
         layer.renderer.palette = palette;
         ui_dialog.paintWindowFrame(&layer.renderer, layer.local(), ui_theme.global.app_toolbar);
         ui_dialog.paintWindowTitle(&layer.renderer, layer.local(), tr("Create Archive"), .folder, null);
-        ui_button.paint(&layer.renderer, ui_dialog.closeBox(@floatCast(g.panel.w)), .{
+        ui_button.paint(&layer.renderer, ui_dialog.closeBox(@floatCast(geo.panel.w)), .{
             .icon = .close,
             .variant = .chrome,
             .label = tr("Close"),
         }, .{
-            .pointer = if (g.close.contains(self.mouse_x, self.mouse_y)) .hover else .idle,
+            .pointer = if (geo.close.contains(self.mouse_x, self.mouse_y)) .hover else .idle,
         });
         layer.finish();
     }
@@ -338,43 +338,43 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     else
         i18n.fmt(&count_buf, tr("{count} selected items"), .{ .count = state.paths.len }) catch tr("Selected items");
 
-    app_draw.setSource(cr, t.fg);
-    app_draw.drawText(cr, count, g.panel.x + 20, g.selection_y, size, true);
+    app_draw.setSource(cr, tokens.fg);
+    app_draw.drawText(cr, count, geo.panel.x + 20, geo.selection_y, size, true);
     app_draw.setSource(cr, ui_theme.global.app_divider);
-    c.cairo_rectangle(cr, g.panel.x + 20, g.selection_y + 14, g.panel.w - 40, 1);
+    c.cairo_rectangle(cr, geo.panel.x + 20, geo.selection_y + 14, geo.panel.w - 40, 1);
     c.cairo_fill(cr);
 
-    app_draw.setSource(cr, t.fg);
-    app_draw.drawText(cr, tr("Archive name"), g.name.x, g.name_label_y, size, false);
-    self.renderEditor(cr, &self.dialog.?.edit, g.name, true, false);
+    app_draw.setSource(cr, tokens.fg);
+    app_draw.drawText(cr, tr("Archive name"), geo.name.x, geo.name_label_y, size, false);
+    self.renderEditor(cr, &self.dialog.?.edit, geo.name, true, false);
 
-    app_draw.setSource(cr, t.fg);
-    app_draw.drawText(cr, tr("Format"), g.format.x, g.format_label_y, size, false);
+    app_draw.setSource(cr, tokens.fg);
+    app_draw.drawText(cr, tr("Format"), geo.format.x, geo.format_label_y, size, false);
     paintOption(
         cr,
-        g.format,
+        geo.format,
         formatLabel(state.format),
         true,
         true,
-        g.format.contains(self.mouse_x, self.mouse_y),
+        geo.format.contains(self.mouse_x, self.mouse_y),
     );
 
-    app_draw.setSource(cr, t.fg);
-    app_draw.drawText(cr, tr("Compression"), g.compression.x, g.compression_label_y, size, false);
+    app_draw.setSource(cr, tokens.fg);
+    app_draw.drawText(cr, tr("Compression"), geo.compression.x, geo.compression_label_y, size, false);
     paintOption(
         cr,
-        g.compression,
+        geo.compression,
         compressionLabel(state.compression),
         true,
         false,
-        g.compression.contains(self.mouse_x, self.mouse_y),
+        geo.compression.contains(self.mouse_x, self.mouse_y),
     );
 
-    if (g.password.h > 0) {
-        app_draw.setSource(cr, t.fg);
-        app_draw.drawText(cr, tr("Password protection"), g.password.x, g.password_label_y, size, false);
+    if (geo.password.h > 0) {
+        app_draw.setSource(cr, tokens.fg);
+        app_draw.drawText(cr, tr("Password protection"), geo.password.x, geo.password_label_y, size, false);
         const secret_options: ui_field.Options = .{ .trailing = .reveal };
-        for ([_]header.Rect{ g.password, g.password_confirm }, 0..) |rect, index| {
+        for ([_]header.Rect{ geo.password, geo.password_confirm }, 0..) |rect, index| {
             if (shell_ui.Layer.begin(cr, .{
                 .x = @floatCast(rect.x),
                 .y = @floatCast(rect.y),
@@ -382,7 +382,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
                 .h = @floatCast(rect.h),
             })) |begun| {
                 var layer = begun;
-                layer.renderer.palette = t;
+                layer.renderer.palette = tokens;
                 const is_confirmation = index == 1;
                 const password_focus: @TypeOf(state.input_focus) =
                     if (is_confirmation) .password_confirm else .password;
@@ -395,9 +395,9 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
                         .disabled = state.format != .zip,
                         .revealed = if (is_confirmation) state.password_confirm_revealed else state.password_revealed,
                         .trailing_focused = if (is_confirmation)
-                            state.input_focus == .password_confirm and g.password_confirm.contains(self.mouse_x, self.mouse_y)
+                            state.input_focus == .password_confirm and geo.password_confirm.contains(self.mouse_x, self.mouse_y)
                         else
-                            state.input_focus == .password and g.password.contains(self.mouse_x, self.mouse_y),
+                            state.input_focus == .password and geo.password.contains(self.mouse_x, self.mouse_y),
                     },
                     if (is_confirmation) &state.password_confirm else &state.password,
                     if (is_confirmation) tr("Confirm password") else tr("Password"),
@@ -407,22 +407,22 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
         }
     }
 
-    app_draw.setSource(cr, app_draw.withAlpha(t.fg, 0.62));
+    app_draw.setSource(cr, app_draw.withAlpha(tokens.fg, 0.62));
     app_draw.drawEllipsis(
         cr,
         if (state.format == .zip)
             tr("ZIP uses AES-256 encryption when a password is set. File names remain visible.")
         else
             tr("Password protection is available for ZIP archives only."),
-        g.panel.x + 20,
-        g.note_y,
-        g.panel.w - 40,
+        geo.panel.x + 20,
+        geo.note_y,
+        geo.panel.w - 40,
         shell_ui.statusSize(),
         false,
     );
 
-    self.renderButton(cr, g.cancel.x, g.cancel.y, g.cancel.w, g.cancel.h, tr("Cancel"), true, 2);
-    self.renderButton(cr, g.create.x, g.create.y, g.create.w, g.create.h, tr("Create"), true, 1);
+    self.renderButton(cr, geo.cancel.x, geo.cancel.y, geo.cancel.w, geo.cancel.h, tr("Cancel"), true, 2);
+    self.renderButton(cr, geo.create.x, geo.create.y, geo.create.w, geo.create.h, tr("Create"), true, 1);
 
     // Popovers are painted last so they remain above the other form fields.
     if (state.open_dropdown) |dropdown| {
@@ -436,7 +436,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
                 };
                 paintDropdown(
                     cr,
-                    &g.format_options,
+                    &geo.format_options,
                     &labels,
                     &enabled,
                     selected,
@@ -460,7 +460,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
                 };
                 paintDropdown(
                     cr,
-                    &g.compression_options,
+                    &geo.compression_options,
                     &labels,
                     &enabled,
                     selected,
@@ -474,11 +474,11 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
 
 pub fn click(self: *App, x: f64, y: f64) void {
     const state = if (self.dialog) |*dlg| &dlg.archive_create.? else return;
-    const g = @import("archive_create_dialog.zig").geometry(self.w, self.h, state.placement);
+    const geo = @import("archive_create_dialog.zig").geometry(self.w, self.h, state.placement);
 
-    if (g.close.contains(x, y) or g.cancel.contains(x, y)) return self.closeDialog();
-    if (g.create.contains(x, y)) return confirm(self);
-    if (g.name.contains(x, y)) {
+    if (geo.close.contains(x, y) or geo.cancel.contains(x, y)) return self.closeDialog();
+    if (geo.create.contains(x, y)) return confirm(self);
+    if (geo.name.contains(x, y)) {
         state.input_focus = .name;
         self.placeCaret(x, self.shift);
         self.text_dragging = true;
@@ -487,9 +487,9 @@ pub fn click(self: *App, x: f64, y: f64) void {
     }
     if (state.format == .zip) {
         const secret_options: ui_field.Options = .{ .trailing = .reveal };
-        if (g.password.contains(x, y)) {
+        if (geo.password.contains(x, y)) {
             const layout = ui_field.arrange(
-                .{ .x = @floatCast(g.password.x), .y = @floatCast(g.password.y), .w = @floatCast(g.password.w), .h = @floatCast(g.password.h) },
+                .{ .x = @floatCast(geo.password.x), .y = @floatCast(geo.password.y), .w = @floatCast(geo.password.w), .h = @floatCast(geo.password.h) },
                 secret_options,
                 ui_theme.shellPalette(),
             );
@@ -504,9 +504,9 @@ pub fn click(self: *App, x: f64, y: f64) void {
             self.invalidate();
             return;
         }
-        if (g.password_confirm.contains(x, y)) {
+        if (geo.password_confirm.contains(x, y)) {
             const layout = ui_field.arrange(
-                .{ .x = @floatCast(g.password_confirm.x), .y = @floatCast(g.password_confirm.y), .w = @floatCast(g.password_confirm.w), .h = @floatCast(g.password_confirm.h) },
+                .{ .x = @floatCast(geo.password_confirm.x), .y = @floatCast(geo.password_confirm.y), .w = @floatCast(geo.password_confirm.w), .h = @floatCast(geo.password_confirm.h) },
                 secret_options,
                 ui_theme.shellPalette(),
             );
@@ -526,7 +526,7 @@ pub fn click(self: *App, x: f64, y: f64) void {
     if (state.open_dropdown) |dropdown| {
         switch (dropdown) {
             .format => {
-                for (g.format_options, 0..) |rect, index| {
+                for (geo.format_options, 0..) |rect, index| {
                     if (!rect.contains(x, y)) continue;
                     switch (index) {
                         0, 1 => {
@@ -569,7 +569,7 @@ pub fn click(self: *App, x: f64, y: f64) void {
                 }
             },
             .compression => {
-                for (g.compression_options, 0..) |rect, index| {
+                for (geo.compression_options, 0..) |rect, index| {
                     if (!rect.contains(x, y)) continue;
                     state.compression = switch (index) {
                         0 => .store,
@@ -586,12 +586,12 @@ pub fn click(self: *App, x: f64, y: f64) void {
         }
     }
 
-    if (g.format.contains(x, y)) {
+    if (geo.format.contains(x, y)) {
         state.open_dropdown = if (state.open_dropdown == .format) null else .format;
         self.invalidate();
         return;
     }
-    if (g.compression.contains(x, y)) {
+    if (geo.compression.contains(x, y)) {
         state.open_dropdown = if (state.open_dropdown == .compression) null else .compression;
         self.invalidate();
         return;

@@ -72,9 +72,9 @@ pub fn main(init: std.process.Init) void {
         if (!restart) return;
         // start's defers have released the seat and removed the IPC/Wayland sockets.
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, true);
-        const rc = std.c.execve(executable.ptr, argv.ptr, init.minimal.environ.block.slice.ptr);
+        const result = std.c.execve(executable.ptr, argv.ptr, init.minimal.environ.block.slice.ptr);
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, false);
-        log.err("restart execve failed ({t}); restoring the current compositor", .{std.posix.errno(rc)});
+        log.err("restart execve failed ({t}); restoring the current compositor", .{std.posix.errno(result)});
     }
 }
 

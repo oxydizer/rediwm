@@ -150,18 +150,18 @@ pub const Snapshot = struct {
         const charge = number(contents, "POWER_SUPPLY_CHARGE_FULL");
         const full = energy orelse charge;
         const design = number(contents, if (energy != null) "POWER_SUPPLY_ENERGY_FULL_DESIGN" else "POWER_SUPPLY_CHARGE_FULL_DESIGN");
-        if (full) |f| if (design) |d| {
-            if (d > 0 and f > 0) {
-                self.health_sum += @intFromFloat(@round(@min(100, f / d * 100)));
+        if (full) |full_value| if (design) |design_value| {
+            if (design_value > 0 and full_value > 0) {
+                self.health_sum += @intFromFloat(@round(@min(100, full_value / design_value * 100)));
                 self.health_count += 1;
             }
         };
         // Charge-only drivers need the nominal voltage to express Wh.
-        const wh = if (energy) |e| e / 1_000_000 else if (charge) |q| blk: {
+        const capacity_wh = if (energy) |value| value / 1_000_000 else if (charge) |coulombs| blk: {
             const voltage = number(contents, "POWER_SUPPLY_VOLTAGE_MIN_DESIGN") orelse break :blk null;
-            break :blk @as(?f64, q * voltage / 1_000_000_000_000);
+            break :blk @as(?f64, coulombs * voltage / 1_000_000_000_000);
         } else null;
-        if (wh) |value| if (value > 0) {
+        if (capacity_wh) |value| if (value > 0) {
             self.energy_sum += value;
             self.energy_count += 1;
         };
@@ -275,8 +275,8 @@ pub fn scan(io: std.Io, allocator: std.mem.Allocator) ?Snapshot {
     var dir = std.Io.Dir.cwd().openDir(io, "/sys/class/power_supply", .{ .iterate = true }) catch return null;
     defer dir.close(io);
     var snapshot: Snapshot = .{};
-    var it = dir.iterate();
-    while (it.next(io) catch return null) |entry| {
+    var entries = dir.iterate();
+    while (entries.next(io) catch return null) |entry| {
         var path_buf: [512]u8 = undefined;
         // A HID peripheral battery's uevent can send a synchronous GET_REPORT
         // to the device; `scope` is static, so check it before reading that.

@@ -11,8 +11,8 @@ pub const local_commands = .{
 
 pub const TopCommandTag = blk: {
     @setEvalBranchQuota(20_000);
-    for (protocol.commands.specs) |s| {
-        if (s.cli) |cli| {
+    for (protocol.commands.specs) |spec| {
+        if (spec.cli) |cli| {
             for (@typeInfo(@TypeOf(local_commands)).@"struct".field_names) |local| {
                 for (&[_][]const u8{cli.name} ++ cli.aliases) |name| {
                     if (std.mem.eql(u8, local, name)) @compileError("CLI name shadows local command: " ++ name);
@@ -51,15 +51,15 @@ pub fn printUsage() void {
         \\
     , .{});
     inline for (@typeInfo(@TypeOf(local_commands)).@"struct".field_names) |name| {
-        const c = @field(local_commands, name);
-        std.debug.print("  {s} {s}  {s}\n", .{ name, c.synopsis, c.description });
+        const command = @field(local_commands, name);
+        std.debug.print("  {s} {s}  {s}\n", .{ name, command.synopsis, command.description });
     }
-    inline for (protocol.commands.specs) |s| {
-        if (comptime s.cli) |cli| printCommandHelp("", cli, s.description);
+    inline for (protocol.commands.specs) |spec| {
+        if (comptime spec.cli) |cli| printCommandHelp("", cli, spec.description);
     }
     std.debug.print("\nActions:\n", .{});
-    inline for (protocol.commands.specs) |s| {
-        if (comptime s.action_cli) |cli| printCommandHelp("action ", cli, s.description);
+    inline for (protocol.commands.specs) |spec| {
+        if (comptime spec.action_cli) |cli| printCommandHelp("action ", cli, spec.description);
     }
     std.debug.print(
         "\nOther IPC commands (via raw JSON):\n" ++
@@ -67,9 +67,9 @@ pub fn printUsage() void {
             "  rediwm-msg raw '{{\"version\":1,\"command\":\"set_dnd\",\"params\":{{\"enabled\":true}}}}'\n",
         .{},
     );
-    inline for (protocol.commands.specs) |s| {
-        if (comptime s.cli == null and s.action_cli == null)
-            std.debug.print("  {s}  {s}\n", .{ s.wire(), s.description });
+    inline for (protocol.commands.specs) |spec| {
+        if (comptime spec.cli == null and spec.action_cli == null)
+            std.debug.print("  {s}  {s}\n", .{ spec.wire(), spec.description });
     }
     std.debug.print("  Use 'rediwm-msg describe' for parameter schemas.\n", .{});
 }

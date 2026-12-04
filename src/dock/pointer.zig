@@ -76,14 +76,14 @@ pub fn paintTooltip(self: *Self) !void {
     const width: i32 = @intFromFloat(@min(@as(f32, @floatFromInt(max_width)), @max(80, (ui.text.measureWidthF(value, .manrope, pal.font_size, 1) catch 100) + 24)));
     const image = try PanelBuffer.create(width, 30, self.scale);
     defer image.base.drop();
-    var r = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
-    r.palette = pal;
-    var bg = pal.window_bg;
-    bg[3] = 0.72;
+    var renderer = ui.paint.Renderer.init(image.pixels, image.width, image.height, self.scale);
+    renderer.palette = pal;
+    var fill = pal.window_bg;
+    fill[3] = 0.72;
     var border = pal.accent;
     border[3] = 0.65;
-    r.fillRect(0, 0, @floatFromInt(width), 30, .{ .color = bg, .radius = 8, .border_width = 1, .border_color = border });
-    r.drawText(10, 0, @floatFromInt(width - 20), 30, .{ .content = value, .font_size = pal.font_size, .color = pal.window_fg });
+    renderer.fillRect(0, 0, @floatFromInt(width), 30, .{ .color = fill, .radius = 8, .border_width = 1, .border_color = border });
+    renderer.drawText(10, 0, @floatFromInt(width - 20), 30, .{ .content = value, .font_size = pal.font_size, .color = pal.window_fg });
     self.tooltip.?.setBuffer(&image.base);
     self.tooltip.?.setDestSize(width, 30);
     glass.Effect.configure(self.tooltip_glass_effect, 8, 1);
@@ -131,9 +131,9 @@ pub fn press(self: *Self, x: f64, y: f64) void {
     // A pinned icon can be dragged to another place among the pins, so it acts
     // when released in place (`clickPin`); the other launchers act on press, like
     // the taskbar.
-    if (self.buttonAt(@floatCast(x), @floatCast(y))) |index| if (self.pin_of[index]) |p| {
+    if (self.buttonAt(@floatCast(x), @floatCast(y))) |index| if (self.pin_of[index]) |pin_of| {
         const input = &self.output.?.server.input;
-        input.dock_drag.armReorder(input, self.pins[p].id, self.pins[p].icon, self.scale);
+        input.dock_drag.armReorder(input, self.pins[pin_of].id, self.pins[pin_of].icon, self.scale);
         return;
     };
     self.dispatcher.pointerButtonDown(&self.input_root, @floatCast(x), @floatCast(y));
@@ -160,8 +160,8 @@ pub fn clickPin(self: *Self, x: f64, y: f64, app_id: []const u8) void {
     const local_x: f32 = @floatCast(x - @as(f64, @floatFromInt(self.box.x)));
     const local_y: f32 = @floatCast(y - @as(f64, @floatFromInt(self.box.y)));
     const index = self.buttonAt(local_x, local_y) orelse return;
-    const p = self.pin_of[index] orelse return;
-    if (!std.mem.eql(u8, self.pins[p].id, app_id)) return;
+    const pin_of = self.pin_of[index] orelse return;
+    if (!std.mem.eql(u8, self.pins[pin_of].id, app_id)) return;
     clicked(self, index);
     self.repaint();
 }
@@ -173,7 +173,7 @@ pub fn contextMenu(self: *Self, x: f64, y: f64, screen_x: i32) bool {
     const index = button.kind.button.id;
     const target = self.topAt(index);
     const shortcut = self.shortcuts[index];
-    const pin: ?[]const u8 = if (self.pin_of[index]) |p| self.pins[p].id else null;
+    const pin: ?[]const u8 = if (self.pin_of[index]) |pin_of| self.pins[pin_of].id else null;
     if (target == null and shortcut == null and pin == null) return false;
     const input = &self.output.?.server.input;
     input.window_menu.openDock(self, target, shortcut, pin, screen_x, self.box.y + @as(i32, @intFromFloat(y)));
@@ -193,8 +193,8 @@ pub fn removeShortcut(self: *Self, shortcut: Shortcut) void {
         std.log.warn("could not remove dock shortcut: {}", .{err});
         return;
     };
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| output.dock.invalidate();
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| output.dock.invalidate();
 }
 
 pub fn saveHidden(self: *Self, comptime key: []const u8, name: []const u8) !void {

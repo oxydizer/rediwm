@@ -129,7 +129,7 @@ pub fn deliverKey(self: *Client, key: u32) void {
     const state = self.xkb_state orelse return;
     const sym = c.api.xkb_state_key_get_one_sym(state, key + 8);
     var buf: [64]u8 = undefined;
-    const n = c.api.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
+    const length = c.api.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
     // Dead keys have no text of their own: sequences resolve here, and a
     // shortcut modifier abandons a half-typed one.
     if (!self.app.ctrl and !self.app.alt) {
@@ -139,15 +139,15 @@ pub fn deliverKey(self: *Client, key: u32) void {
             return;
         }
     } else self.compose.reset();
-    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 pub fn appRepeats(self: *Client, key: u32) bool {
     if (self.compose.consumed) return false;
     const state = self.xkb_state orelse return false;
     var buf: [64]u8 = undefined;
-    const n = c.api.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
-    return self.app.keyRepeats(c.api.xkb_state_key_get_one_sym(state, key + 8), buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+    const length = c.api.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
+    return self.app.keyRepeats(c.api.xkb_state_key_get_one_sym(state, key + 8), buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 pub fn repeatDue(self: *Client) void {

@@ -9,9 +9,9 @@ extern fn xkb_keysym_get_name(u32, [*]u8, usize) c_int;
 
 pub fn format(a: std.mem.Allocator, bind: keys.Keybind) ![]const u8 {
     var name: [128]u8 = undefined;
-    const n = xkb_keysym_get_name(@backingInt(bind.sym), &name, name.len);
-    if (n <= 0) return error.InvalidKeybind;
-    return std.fmt.allocPrint(a, "{s}{s}{s}{s}{s}", .{ if (bind.modifiers.logo) "Super+" else "", if (bind.modifiers.ctrl) "Ctrl+" else "", if (bind.modifiers.alt) "Alt+" else "", if (bind.modifiers.shift) "Shift+" else "", name[0..@intCast(n)] });
+    const length = xkb_keysym_get_name(@backingInt(bind.sym), &name, name.len);
+    if (length <= 0) return error.InvalidKeybind;
+    return std.fmt.allocPrint(a, "{s}{s}{s}{s}{s}", .{ if (bind.modifiers.logo) "Super+" else "", if (bind.modifiers.ctrl) "Ctrl+" else "", if (bind.modifiers.alt) "Alt+" else "", if (bind.modifiers.shift) "Shift+" else "", name[0..@intCast(length)] });
 }
 
 pub fn patch(a: std.mem.Allocator, original: []const u8, binds: []const keys.Keybind, index: usize, replacement: keys.Keybind) ![]u8 {
@@ -306,10 +306,10 @@ fn writeBinding(a: std.mem.Allocator, writer: *std.Io.Writer, bind: keys.Keybind
     const key = try format(a, bind);
     defer a.free(key);
     const action_buf = try a.alloc(u8, switch (bind.action) {
-        .spawn => |v| v.len + 32,
-        .custom_command => |v| v.len + 32,
-        .save_layout => |v| v.len + 32,
-        .restore_layout => |v| v.len + 32,
+        .spawn => |spawn| spawn.len + 32,
+        .custom_command => |custom_command| custom_command.len + 32,
+        .save_layout => |save_layout| save_layout.len + 32,
+        .restore_layout => |restore_layout| restore_layout.len + 32,
         else => 128,
     });
     defer a.free(action_buf);
@@ -345,8 +345,8 @@ fn patchBindings(a: std.mem.Allocator, original: []const u8, binds: []const keys
             }
         }
         if (in_section) {
-            if (std.mem.indexOfScalar(u8, clean, '=')) |eq| {
-                const raw_key = trim(u8, clean[0..eq], " \t");
+            if (std.mem.indexOfScalar(u8, clean, '=')) |equals| {
+                const raw_key = trim(u8, clean[0..equals], " \t");
                 const key = @import("ui").theme.unquote(raw_key) catch raw_key;
                 const spec = try keys.parseKeybind(key);
                 const bind: keys.Keybind = .{ .modifiers = spec.modifiers, .sym = spec.sym, .action = .noop };
@@ -606,9 +606,9 @@ pub fn saveCustomCommand(a: std.mem.Allocator, io: std.Io, cfg: *const loader.Co
     try writeConfig(a, io, path, result);
 }
 
-fn sameBindings(a: []const keys.Keybind, b: []const keys.Keybind) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |x, y| {
+fn sameBindings(first: []const keys.Keybind, second: []const keys.Keybind) bool {
+    if (first.len != second.len) return false;
+    for (first, second) |x, y| {
         if (chord(x) != chord(y) or !keys.actionEql(x.action, y.action)) return false;
     }
     return true;

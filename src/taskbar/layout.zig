@@ -75,8 +75,8 @@ pub fn bleedFor(bar: *Taskbar, output_box: wlr.Box, placed: wlr.Box) Bleed {
     return bleed;
 }
 
-pub fn boxesOverlap(a: wlr.Box, b: wlr.Box) bool {
-    return a.x < b.x + b.width and b.x < a.x + a.width and a.y < b.y + b.height and b.y < a.y + a.height;
+pub fn boxesOverlap(first: wlr.Box, second: wlr.Box) bool {
+    return first.x < second.x + second.width and second.x < first.x + first.width and first.y < second.y + second.height and second.y < first.y + first.height;
 }
 
 /// The polygon outline of the bar as the clip of its tree: every item, and the
@@ -216,8 +216,8 @@ pub fn itemShown(bar: *Taskbar, item: taskbar_items.Item) bool {
 
 pub fn capturing(bar: *Taskbar) bool {
     if (!bar.itemShown(.capture)) return false;
-    const cm = bar.server.capture_mgr orelse return false;
-    return cm.activeCount() > 0;
+    const capture_mgr = bar.server.capture_mgr orelse return false;
+    return capture_mgr.activeCount() > 0;
 }
 
 pub fn captureWidth(bar: *Taskbar) i32 {

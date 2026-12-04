@@ -16,7 +16,7 @@ const player = "paplay";
 
 fn validName(name: []const u8) bool {
     if (name.len == 0 or name.len > 128 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return false;
-    for (name) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '-' and ch != '_' and ch != '.') return false;
+    for (name) |char| if (!std.ascii.isAlphanumeric(char) and char != '-' and char != '_' and char != '.') return false;
     return true;
 }
 /// The player on `PATH` (the session's, so ports under /usr/local count).
@@ -35,8 +35,8 @@ fn roots(server: *Server, a: std.mem.Allocator) ![]const []const u8 {
         if (server.environ.getPosix("HOME")) |home| try result.append(a, try std.fmt.allocPrint(a, "{s}/.local/share", .{home})) else {}
     }
     const dirs = server.environ.getPosix("XDG_DATA_DIRS") orelse "/usr/local/share:/usr/share";
-    var it = std.mem.splitScalar(u8, dirs, ':');
-    while (it.next()) |dir| if (std.fs.path.isAbsolute(dir)) {
+    var parts = std.mem.splitScalar(u8, dirs, ':');
+    while (parts.next()) |dir| if (std.fs.path.isAbsolute(dir)) {
         try result.append(a, dir);
     };
     return result.items;

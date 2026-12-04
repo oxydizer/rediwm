@@ -15,11 +15,11 @@ pub const Rect = struct {
     y: i32,
     w: i32 = width,
     h: i32 = height,
-    pub fn contains(r: Rect, x: f64, y: f64) bool {
-        return x >= @as(f64, @floatFromInt(r.x)) and y >= @as(f64, @floatFromInt(r.y)) and x < @as(f64, @floatFromInt(r.x + r.w)) and y < @as(f64, @floatFromInt(r.y + r.h));
+    pub fn contains(rect: Rect, x: f64, y: f64) bool {
+        return x >= @as(f64, @floatFromInt(rect.x)) and y >= @as(f64, @floatFromInt(rect.y)) and x < @as(f64, @floatFromInt(rect.x + rect.w)) and y < @as(f64, @floatFromInt(rect.y + rect.h));
     }
-    pub fn intersects(a: Rect, b: Rect) bool {
-        return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h;
+    pub fn intersects(first: Rect, second: Rect) bool {
+        return first.x < second.x + second.w and second.x < first.x + first.w and first.y < second.y + second.h and second.y < first.y + first.h;
     }
 };
 pub const Grid = struct {
@@ -27,30 +27,30 @@ pub const Grid = struct {
     h: i32,
     bottom: i32 = 64,
     top: i32 = 0,
-    pub fn rows(g: Grid) i32 {
-        return @max(1, @divFloor(g.h - top_margin - g.top - g.bottom, height));
+    pub fn rows(grid: Grid) i32 {
+        return @max(1, @divFloor(grid.h - top_margin - grid.top - grid.bottom, height));
     }
-    pub fn cols(g: Grid) i32 {
-        return @max(1, @divFloor(g.w - reserve, width));
+    pub fn cols(grid: Grid) i32 {
+        return @max(1, @divFloor(grid.w - reserve, width));
     }
     /// Column `position.col` counts from the right edge. The columns share the
     /// whole width, so neighbouring cells differ by at most a pixel.
-    pub fn rect(g: Grid, position: Cell) Rect {
-        const n = g.cols();
-        const from_left = n - 1 - position.col;
-        const x0 = @divFloor(from_left * g.w, n);
-        const x1 = @divFloor((from_left + 1) * g.w, n);
-        return .{ .x = x0, .w = x1 - x0, .y = g.top + top_margin + position.row * height };
+    pub fn rect(grid: Grid, position: Cell) Rect {
+        const count = grid.cols();
+        const from_left = count - 1 - position.col;
+        const x0 = @divFloor(from_left * grid.w, count);
+        const x1 = @divFloor((from_left + 1) * grid.w, count);
+        return .{ .x = x0, .w = x1 - x0, .y = grid.top + top_margin + position.row * height };
     }
-    pub fn snap(g: Grid, x: f64, y: f64) Cell {
-        const n = g.cols();
-        const from_left: i32 = @intFromFloat(@floor(x * @as(f64, @floatFromInt(n)) / @as(f64, @floatFromInt(@max(1, g.w)))));
-        const row: i32 = @intFromFloat(@floor((y - @as(f64, @floatFromInt(g.top + top_margin))) / height));
-        return .{ .col = n - 1 - std.math.clamp(from_left, 0, n - 1), .row = std.math.clamp(row, 0, g.rows() - 1) };
+    pub fn snap(grid: Grid, x: f64, y: f64) Cell {
+        const count = grid.cols();
+        const from_left: i32 = @intFromFloat(@floor(x * @as(f64, @floatFromInt(count)) / @as(f64, @floatFromInt(@max(1, grid.w)))));
+        const row: i32 = @intFromFloat(@floor((y - @as(f64, @floatFromInt(grid.top + top_margin))) / height));
+        return .{ .col = count - 1 - std.math.clamp(from_left, 0, count - 1), .row = std.math.clamp(row, 0, grid.rows() - 1) };
     }
-    pub fn cell(g: Grid, index: usize) Cell {
-        const n: i32 = @intCast(index);
-        return .{ .col = @divFloor(n, g.rows()), .row = @mod(n, g.rows()) };
+    pub fn cell(grid: Grid, index: usize) Cell {
+        const ordinal: i32 = @intCast(index);
+        return .{ .col = @divFloor(ordinal, grid.rows()), .row = @mod(ordinal, grid.rows()) };
     }
 };
 test "the columns fill the whole width, so both edges get the same gap" {

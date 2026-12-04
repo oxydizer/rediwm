@@ -19,7 +19,7 @@ const top_count = 4;
 
 pub fn paint(self: *App, cr: *c.cairo_t, box: Rect) void {
     const snap = self.model.snapshot;
-    const mem = if (snap) |s| s.memory else null;
+    const mem = if (snap) |current| current.memory else null;
     const info_w = std.math.clamp(box.w * 0.22, 190, 240);
     const text_x = box.x + 62;
     const text_w = info_w - 76;
@@ -27,7 +27,7 @@ pub fn paint(self: *App, cr: *c.cairo_t, box: Rect) void {
     summary.label(cr, tr("RAM"), .{ .x = text_x, .y = box.y + 10, .w = text_w, .h = 24 }, cairo.headingSize() * 1.25, true);
     summary.paintPercent(cr, summary.memoryPercent(self), .{ .x = text_x, .y = box.y + 34, .w = text_w, .h = 40 }, 2.6);
     var buf: [128]u8 = undefined;
-    summary.label(cr, if (mem) |m| app.bytesPair(&buf, m.used(), m.total) else "—", .{ .x = box.x + 16, .y = box.y + 76, .w = info_w - 28, .h = 20 }, cairo.textSize(), false);
+    summary.label(cr, if (mem) |memory| app.bytesPair(&buf, memory.used(), memory.total) else "—", .{ .x = box.x + 16, .y = box.y + 76, .w = info_w - 28, .h = 20 }, cairo.textSize(), false);
     paintComposition(cr, .{ .x = box.x + 16, .y = box.y + 101, .w = info_w - 28, .h = 8 }, mem);
 
     const right = box.x + box.w - summary.collapse_room;
@@ -39,7 +39,7 @@ pub fn paint(self: *App, cr: *c.cairo_t, box: Rect) void {
     const list_w = @min(room, 210);
     paintLargest(self, cr, .{ .x = x, .y = box.y + 12, .w = list_w, .h = box.h - 24 });
     x += list_w + 28;
-    const axis_w = summary.axisWidth(cr, 1, if (mem) |m| m.total else null);
+    const axis_w = summary.axisWidth(cr, 1, if (mem) |memory| memory.total else null);
     const graph_w = right - x - axis_w - 8;
     if (graph_w >= 120) summary.paintGraph(self, cr, 1, .{ .x = x, .y = box.y + 18, .w = graph_w, .h = 84 }, false);
 }
@@ -57,12 +57,12 @@ fn paintComposition(cr: *c.cairo_t, box: Rect, mem: ?proc.Memory) void {
     var layer = layer_value;
     defer layer.finish();
     layer.renderer.fillRect(0, 0, box.w, box.h, .{ .color = theme.global.app_divider, .radius = box.h / 2 });
-    const m = mem orelse return;
-    if (m.total == 0) return;
-    const total: f32 = @floatFromInt(m.total);
-    const used = @as(f32, @floatFromInt(m.used())) / total;
-    const room = @as(f32, @floatFromInt(m.total -| m.used() -| (m.free orelse 0))) / total;
-    const cached = @min(room, @as(f32, @floatFromInt(m.cached orelse 0)) / total);
+    const memory = mem orelse return;
+    if (memory.total == 0) return;
+    const total: f32 = @floatFromInt(memory.total);
+    const used = @as(f32, @floatFromInt(memory.used())) / total;
+    const room = @as(f32, @floatFromInt(memory.total -| memory.used() -| (memory.free orelse 0))) / total;
+    const cached = @min(room, @as(f32, @floatFromInt(memory.cached orelse 0)) / total);
     const end = box.w * std.math.clamp(used + cached, 0, 1);
     if (end > 0) layer.renderer.fillRect(0, 0, end, box.h, .{ .color = cachedColor(), .radius = @min(end, box.h) / 2 });
     const used_w = box.w * std.math.clamp(used, 0, 1);
@@ -98,17 +98,17 @@ fn paintDetails(cr: *c.cairo_t, region: Rect, mem: ?proc.Memory) void {
 }
 
 fn detailValue(buf: []u8, mem: ?proc.Memory, index: usize) []const u8 {
-    const m = mem orelse return "—";
+    const memory = mem orelse return "—";
     const bytes: ?u64 = switch (index) {
-        0 => m.used(),
-        1 => m.available,
-        2 => m.cached,
-        3 => m.free,
-        4 => m.shared,
+        0 => memory.used(),
+        1 => memory.available,
+        2 => memory.cached,
+        3 => memory.free,
+        4 => memory.shared,
         else => {
-            const total = m.swap_total orelse return "—";
+            const total = memory.swap_total orelse return "—";
             if (total == 0) return tr("None");
-            return app.bytesPair(buf, total -| (m.swap_free orelse total), total);
+            return app.bytesPair(buf, total -| (memory.swap_free orelse total), total);
         },
     };
     return if (bytes) |value| app.bytesLabel(buf, value) else "—";

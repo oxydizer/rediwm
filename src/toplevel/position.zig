@@ -181,7 +181,7 @@ pub fn commitPosition(toplevel: *Toplevel, x: i32, y: i32, update_scene: bool) v
                 .xwayland => |*adapter| {
                     const geom = toplevel.clientSurfaceGeometry();
                     if (geom.width > 0 and geom.height > 0) {
-                        const n = toplevel.surfaceScale();
+                        const factor = toplevel.surfaceScale();
                         const target = if (toplevel.scroll_cover)
                             toplevel.forcedGeometry()
                         else if (!toplevel.maximized and !toplevel.fullscreen)
@@ -189,10 +189,10 @@ pub fn commitPosition(toplevel: *Toplevel, x: i32, y: i32, update_scene: bool) v
                         else
                             null;
                         adapter.configure(
-                            xscale.surfacePosition((x + toplevel.borderWidth()), n),
-                            xscale.surfacePosition((y + toplevel.titlebarHeight()), n),
-                            if (target) |size| xscale.surfaceLength(size.width, n) else geom.width,
-                            if (target) |size| xscale.surfaceLength(size.height, n) else geom.height,
+                            xscale.surfacePosition((x + toplevel.borderWidth()), factor),
+                            xscale.surfacePosition((y + toplevel.titlebarHeight()), factor),
+                            if (target) |size| xscale.surfaceLength(size.width, factor) else geom.width,
+                            if (target) |size| xscale.surfaceLength(size.height, factor) else geom.height,
                         );
                     }
                 },
@@ -203,8 +203,8 @@ pub fn commitPosition(toplevel: *Toplevel, x: i32, y: i32, update_scene: bool) v
         if (toplevel.server.ipc) |ipc| {
             events.onWindowMoved(ipc, toplevel.id, x, y);
         }
-        if (toplevel.server.idle) |im| {
-            im.recheckInhibitors();
+        if (toplevel.server.idle) |idle| {
+            idle.recheckInhibitors();
         }
     }
 }

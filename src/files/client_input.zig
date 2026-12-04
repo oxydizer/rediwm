@@ -105,9 +105,9 @@ pub fn flushScroll(self: *Client) void {
         if (self.axis_delta != 0) self.app.handleScroll(self.axis_delta);
     } else if (self.axis_source == .wheel or self.axis_source == .wheel_tilt) {
         const pixels_per_notch = 100.0;
-        const pixels = if (self.axis_notches) |n| n * pixels_per_notch else self.axis_delta * (pixels_per_notch / 15.0);
+        const pixels = if (self.axis_notches) |notches| notches * pixels_per_notch else self.axis_delta * (pixels_per_notch / 15.0);
         self.app.handleWheel(pixels, app_mod.nowMs());
-        self.app.handleHorizontalScroll(if (self.horizontal_notches) |n| n * pixels_per_notch else self.horizontal_delta * (pixels_per_notch / 15.0));
+        self.app.handleHorizontalScroll(if (self.horizontal_notches) |notches| notches * pixels_per_notch else self.horizontal_delta * (pixels_per_notch / 15.0));
     } else {
         if (self.axis_delta != 0) self.app.handleScroll(self.axis_delta);
         self.app.handleHorizontalScroll(self.horizontal_delta);
@@ -194,7 +194,7 @@ pub fn deliverKey(self: *Client, key: u32) void {
     const state = self.xkb_state orelse return;
     const sym = keysym(self, state, key + 8);
     var buf: [64]u8 = undefined;
-    const n = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
+    const length = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
     // Dead keys have no text of their own: sequences resolve here, and a
     // shortcut modifier abandons a half-typed one.
     if (!self.app.ctrl and !self.app.alt) {
@@ -204,15 +204,15 @@ pub fn deliverKey(self: *Client, key: u32) void {
             return;
         }
     } else self.compose.reset();
-    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 pub fn appRepeats(self: *Client, key: u32) bool {
     if (self.compose.consumed) return false;
     const state = self.xkb_state orelse return false;
     var buf: [64]u8 = undefined;
-    const n = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
-    return self.app.keyRepeats(keysym(self, state, key + 8), buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+    const length = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
+    return self.app.keyRepeats(keysym(self, state, key + 8), buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 /// A due repeat of the held key, if the app still takes it where its

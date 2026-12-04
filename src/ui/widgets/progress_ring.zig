@@ -60,24 +60,24 @@ pub fn paintCairo(cr: *c.cairo_t, cx: f64, cy: f64, radius: f64, density: f64, p
 }
 
 /// Reuses the Cairo arc in the shared strip's premultiplied ARGB32 raster.
-pub fn paint(r: *Renderer, cx: f32, cy: f32, density: f32, progress: Progress, phase: u5) void {
+pub fn paint(renderer: *Renderer, cx: f32, cy: f32, density: f32, progress: Progress, phase: u5) void {
     const radius = 4.5 * density;
-    const reach = radius + density + 1 / r.scale;
-    const clip = r.effectiveClip();
+    const reach = radius + density + 1 / renderer.scale;
+    const clip = renderer.effectiveClip();
     if (clip) |box| {
         if (cx + reach <= box.x or cx - reach >= box.x + box.w or
             cy + reach <= box.y or cy - reach >= box.y + box.h) return;
     }
-    const surface = c.cairo_image_surface_create_for_data(@ptrCast(r.pixels.ptr), c.CAIRO_FORMAT_ARGB32, r.width, r.height, r.width * 4) orelse return;
+    const surface = c.cairo_image_surface_create_for_data(@ptrCast(renderer.pixels.ptr), c.CAIRO_FORMAT_ARGB32, renderer.width, renderer.height, renderer.width * 4) orelse return;
     defer c.cairo_surface_destroy(surface);
     const cr = c.cairo_create(surface) orelse return;
     defer c.cairo_destroy(cr);
-    if (r.textClip(clip)) |box| {
+    if (renderer.textClip(clip)) |box| {
         c.cairo_rectangle(cr, @floatFromInt(box.x), @floatFromInt(box.y), @floatFromInt(box.w), @floatFromInt(box.h));
         c.cairo_clip(cr);
     }
-    c.cairo_scale(cr, r.scale, r.scale);
+    c.cairo_scale(cr, renderer.scale, renderer.scale);
     paintCairo(cr, cx, cy, radius, density, progress, @as(f64, @floatFromInt(phase)) * (turn / 32.0));
     c.cairo_surface_flush(surface);
-    r.clean = false;
+    renderer.clean = false;
 }

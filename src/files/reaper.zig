@@ -105,6 +105,6 @@ pub const Reaper = struct {
 /// build an App on its own).
 pub fn retire(reaper: ?*Reaper, helper: anytype, comptime finish: fn (@TypeOf(helper)) void) void {
     helper.requestStop();
-    const r = reaper orelse return finish(helper);
-    r.hand(Item.of(helper, finish));
+    const owner = reaper orelse return finish(helper);
+    owner.hand(Item.of(helper, finish));
 }

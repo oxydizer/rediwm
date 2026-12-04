@@ -159,8 +159,8 @@ pub const focus_zoom_descriptions = [_]i18n.Message{
     i18n.msg("Zoom the desktop to the selected window's level; fade windows passed by the camera."),
 };
 
-pub fn indexOfReducedMotion(m: anim.ReducedMotion) usize {
-    return switch (m) {
+pub fn indexOfReducedMotion(reduced_motion: anim.ReducedMotion) usize {
+    return switch (reduced_motion) {
         .auto => 0,
         .on => 1,
         .off => 2,
@@ -363,7 +363,7 @@ pub fn startLogoImage(out: *Section, a: std.mem.Allocator, logical: i32) StartLo
         lookup = server.iconLookup(start_button.builtin_logo, size_px);
     }
     const entry = switch (lookup) {
-        .ready => |e| e,
+        .ready => |entry| entry,
         .pending => {
             out.start_logo_pending = true;
             return result;
@@ -374,9 +374,9 @@ pub fn startLogoImage(out: *Section, a: std.mem.Allocator, logical: i32) StartLo
     if (custom.len == 0) {
         if (theme.taskbar(.start_button_logo_color)) |tint| {
             for (pixels) |*pixel| {
-                var c = col.Straight.fromRgba(tint);
-                c.a *= @as(f32, @floatFromInt(pixel.* >> 24)) / 255.0;
-                pixel.* = c.argb();
+                var color = col.Straight.fromRgba(tint);
+                color.a *= @as(f32, @floatFromInt(pixel.* >> 24)) / 255.0;
+                pixel.* = color.argb();
             }
         }
     }
@@ -385,17 +385,17 @@ pub fn startLogoImage(out: *Section, a: std.mem.Allocator, logical: i32) StartLo
 }
 
 /// A decode finished: a preview that was waiting for one can now show it.
-pub fn iconsReady(s: *Section) void {
-    if ((s.start_logo_pending or s.theme_preview_pending) and s.cc.page == .appearance) s.cc.refresh();
+pub fn iconsReady(self: *Section) void {
+    if ((self.start_logo_pending or self.theme_preview_pending) and self.cc.page == .appearance) self.cc.refresh();
 }
 
-pub fn indexOfNearest(values: []const f32, v: f32) usize {
+pub fn indexOfNearest(values: []const f32, wanted: f32) usize {
     var best: usize = 0;
-    var best_d = @abs(values[0] - v);
+    var best_d = @abs(values[0] - wanted);
     for (values, 0..) |candidate, i| {
-        const d = @abs(candidate - v);
-        if (d < best_d) {
-            best_d = d;
+        const distance = @abs(candidate - wanted);
+        if (distance < best_d) {
+            best_d = distance;
             best = i;
         }
     }
@@ -403,13 +403,13 @@ pub fn indexOfNearest(values: []const f32, v: f32) usize {
 }
 
 pub fn labelWidget(content: []const u8) Widget {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = content, .font_size = theme.global.app_text_size, .weight = 600, .color = t.fg } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = content, .font_size = theme.global.app_text_size, .weight = 600, .color = palette.fg } } };
 }
 
 pub fn valueWidget(content: []const u8) Widget {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = content, .font_size = theme.global.app_text_size, .color = t.dim } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = content, .font_size = theme.global.app_text_size, .color = palette.dim } } };
 }
 
 /// The readout beside a slider, in a rounded label.
@@ -418,8 +418,8 @@ pub fn pillWidget(content: []const u8) Widget {
 }
 
 pub fn sectionLabel(content: []const u8) Widget {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = content, .font_size = theme.global.app_heading_size, .weight = 700, .color = t.dim } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = content, .font_size = theme.global.app_heading_size, .weight = 700, .color = palette.dim } } };
 }
 
 /// Builds one "label ... value / slider" pixel-value row and formats its
@@ -455,11 +455,11 @@ pub fn PxHandler(comptime idx: usize, comptime field: []const u8, comptime taskb
 pub fn UnitHandler(comptime idx: usize, comptime field: []const u8, comptime taskbar_geometry: bool, comptime unit: []const u8) type {
     return struct {
         pub fn changed(owner: ?*anyopaque, _: usize, value: f32) void {
-            const s = section(owner);
+            const self = section(owner);
             @field(theme.global, field) = value;
-            const formatted = std.fmt.bufPrint(&s.px[idx].value_buf, "{d}" ++ unit, .{@as(i32, @intFromFloat(@round(value)))}) catch "?";
-            s.px[idx].header_children[1].kind.text.content = formatted;
-            s.px[idx].header_children[1].markDirty();
+            const formatted = std.fmt.bufPrint(&self.px[idx].value_buf, "{d}" ++ unit, .{@as(i32, @intFromFloat(@round(value)))}) catch "?";
+            self.px[idx].header_children[1].kind.text.content = formatted;
+            self.px[idx].header_children[1].markDirty();
             applyThemeChangeImpl(section(owner), taskbar_geometry);
         }
     };
@@ -470,7 +470,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
     out.cc = cc;
     if (out.tabs_built and out.tabs_children[2].kind == .scroll_container) out.tabs_scroll = out.tabs_children[2].kind.scroll_container;
     _ = out.arena.reset(.free_all);
-    const t = theme.global;
+    const tokens = theme.global;
     const server = out.cc.server;
     const arena = out.arena.allocator();
 
@@ -484,9 +484,9 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
     buildBehaviorRows(out, pal);
     buildEffectRows(out, pal);
 
-    buildFontRows(out, arena, t, pal);
+    buildFontRows(out, arena, tokens, pal);
 
-    const chrome_row = buildChromeRow(out, t);
+    const chrome_row = buildChromeRow(out, tokens);
 
     const inactive_opacity_row = inactiveOpacityRow(out);
 
@@ -495,9 +495,9 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
     const gap_val: f32 = @floatFromInt(@min(out.cc.server.config.compositor.windowGap(), max_window_gap));
     const window_gap_row = pxGroup(out, px_window_gap, i18n.tr("Snapped window gap"), gap_val, 0, max_window_gap, 1, &onWindowGapChanged);
 
-    const taskbar_section = buildTaskbarSection(out, t, pal);
+    const taskbar_section = buildTaskbarSection(out, tokens, pal);
 
-    const start_menu_section = buildStartMenuSection(out, arena, t, pal);
+    const start_menu_section = buildStartMenuSection(out, arena, tokens, pal);
 
     const pack_controls = buildThemePackRows(out, arena, server, pal, matched_index);
     buildDockRows(out, server);
@@ -535,7 +535,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter) void {
         inactive_opacity_row,
         terminal_opacity_row,
         window_gap_row,
-        pxGroup(out, px_scrollbar_width, i18n.tr("Scrollbar width"), t.scrollbar_width, 4, 24, 1, &PxHandler(px_scrollbar_width, "scrollbar_width", false).changed),
+        pxGroup(out, px_scrollbar_width, i18n.tr("Scrollbar width"), tokens.scrollbar_width, 4, 24, 1, &PxHandler(px_scrollbar_width, "scrollbar_width", false).changed),
         .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.dock_group_children },
         taskbar_section,
         start_menu_section,

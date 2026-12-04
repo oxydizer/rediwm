@@ -43,10 +43,10 @@ pub fn appTrayBox(bar: *Taskbar, index: usize) wlr.Box {
 
 pub fn appTrayAt(bar: *Taskbar, sx: f64, sy: f64) ?usize {
     for (0..bar.appTrayCount()) |i| {
-        const b = bar.appTrayBox(i);
-        const x: f64 = @floatFromInt(b.x - bar.box.x);
-        const y: f64 = @floatFromInt(b.y - bar.box.y);
-        if (sx >= x and sx < x + @as(f64, @floatFromInt(b.width)) and sy >= y and sy < y + @as(f64, @floatFromInt(b.height))) return i;
+        const area = bar.appTrayBox(i);
+        const x: f64 = @floatFromInt(area.x - bar.box.x);
+        const y: f64 = @floatFromInt(area.y - bar.box.y);
+        if (sx >= x and sx < x + @as(f64, @floatFromInt(area.width)) and sy >= y and sy < y + @as(f64, @floatFromInt(area.height))) return i;
     }
     return null;
 }
@@ -107,14 +107,14 @@ pub fn renderAppTray(bar: *Taskbar) void {
             text.draw(buf.pixels, buf.width, buf.height, .{ .x = x, .y = y, .w = size, .h = size }, "●", Color.clock_time(), scale, .manrope, 16) catch {};
             continue;
         }
-        const dw: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size)) * scale));
+        const device_width: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(size)) * scale));
         const dx: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(x)) * scale));
         const dy: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(y)) * scale));
         var py: i32 = 0;
-        while (py < dw) : (py += 1) {
+        while (py < device_width) : (py += 1) {
             var px: i32 = 0;
-            while (px < dw) : (px += 1) {
-                const src: usize = @intCast(@divTrunc(py * sh, dw) * sw + @divTrunc(px * sw, dw));
+            while (px < device_width) : (px += 1) {
+                const src: usize = @intCast(@divTrunc(py * sh, device_width) * sw + @divTrunc(px * sw, device_width));
                 const dest: usize = @intCast((dy + py) * buf.width + dx + px);
                 buf.pixels[dest] = pixels[src];
             }

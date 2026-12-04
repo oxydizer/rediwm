@@ -420,7 +420,7 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
             const path = self.placePath(i, &buf) orelse continue;
             const pin: ?pins_mod.Pin = if (self.pinIndex(i)) |j| self.pins.items.items[j] else null;
             const label = switch (self.rowKind(i)) {
-                .builtin => |b| App.place_labels[b].get(),
+                .builtin => |builtin| App.place_labels[builtin].get(),
                 .pin => bookmarkLabel(pin.?),
                 .device => unreachable,
             };

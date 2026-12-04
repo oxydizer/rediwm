@@ -40,9 +40,9 @@ pub const LineCounts = struct {
     added: u64 = 0,
     removed: u64 = 0,
 
-    pub fn merge(a: ?LineCounts, b: ?LineCounts) ?LineCounts {
-        const left = a orelse return b;
-        const right = b orelse return a;
+    pub fn merge(first: ?LineCounts, second: ?LineCounts) ?LineCounts {
+        const left = first orelse return second;
+        const right = second orelse return first;
         return .{ .added = left.added +| right.added, .removed = left.removed +| right.removed };
     }
 };
@@ -166,10 +166,10 @@ fn untrackedLines(mem: Allocator, root: []const u8, path: []const u8, allowance:
     var added: u64 = 0;
     var last: u8 = '\n';
     while (true) {
-        const n = c.read(fd, &buf, buf.len);
-        if (n < 0) return null;
-        if (n == 0) break;
-        const bytes = buf[0..@intCast(n)];
+        const got = c.read(fd, &buf, buf.len);
+        if (got < 0) return null;
+        if (got == 0) break;
+        const bytes = buf[0..@intCast(got)];
         total += bytes.len;
         read.* += bytes.len;
         if (total > limit or std.mem.indexOfScalar(u8, bytes, 0) != null) return null;
@@ -193,7 +193,7 @@ pub const Limits = struct {
     const per_process_ms: i64 = 5000;
 
     fn check(self: *const Limits) !i64 {
-        if (self.cancelled) |f| if (f(self.context.?)) return error.Cancelled;
+        if (self.cancelled) |cancelled| if (cancelled(self.context.?)) return error.Cancelled;
         const deadline = self.deadline_ms orelse return per_process_ms;
         const left = deadline - nowMs();
         if (left <= 0) return error.TimedOut;
@@ -239,8 +239,8 @@ fn commandWithin(mem: Allocator, io: std.Io, env: *const std.process.Environ.Map
 /// Git's first non-hint line of complaint, for the log.
 fn firstLine(stderr: []const u8) []const u8 {
     var lines = std.mem.splitScalar(u8, stderr, '\n');
-    while (lines.next()) |l| {
-        const text = std.mem.trim(u8, l, " \t\r");
+    while (lines.next()) |line_value| {
+        const text = std.mem.trim(u8, line_value, " \t\r");
         if (text.len > 0 and !std.mem.startsWith(u8, text, "hint:")) return text;
     }
     return "(no message)";
@@ -489,8 +489,8 @@ pub fn parse(mem: Allocator, bytes: []const u8) !Repository {
             for (0..fields) |_| {
                 offset = (std.mem.indexOfScalarPos(u8, record, offset, ' ') orelse return error.InvalidStatus) + 1;
             }
-            const xy = record[2..4];
-            const status: Status = if (record[0] == 'u') .conflict else if (std.mem.indexOfScalar(u8, xy, 'D') != null) .deleted else if (std.mem.indexOfScalar(u8, xy, 'R') != null) .renamed else if (std.mem.indexOfScalar(u8, xy, 'A') != null or std.mem.indexOfScalar(u8, xy, 'C') != null) .added else .modified;
+            const status_codes = record[2..4];
+            const status: Status = if (record[0] == 'u') .conflict else if (std.mem.indexOfScalar(u8, status_codes, 'D') != null) .deleted else if (std.mem.indexOfScalar(u8, status_codes, 'R') != null) .renamed else if (std.mem.indexOfScalar(u8, status_codes, 'A') != null or std.mem.indexOfScalar(u8, status_codes, 'C') != null) .added else .modified;
             const orig = if (record[0] == '2') records.next() else null;
             try changes.append(mem, .{ .path = record[offset..], .status = status, .orig = orig });
         }

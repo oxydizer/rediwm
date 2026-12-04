@@ -77,11 +77,11 @@ pub fn stepNavHighlights(cc: *ControlCenter, now_ms: i64) bool {
     const list = &cc.sidebar_children[1];
     if (list.children.len == 0) return false;
     const pitch = @max(1, list.children[0].computed_height + list.gap);
-    const q = anim.rasterPixelQuantum(cc.toplevel.render_scale) / pitch;
+    const quantum = anim.rasterPixelQuantum(cc.toplevel.render_scale) / pitch;
     const pos = cc.nav_selection.value(now_ms);
-    const selected = if (cc.nav_selection.settled(now_ms)) pos else @round(pos / q) * q;
+    const selected = if (cc.nav_selection.settled(now_ms)) pos else @round(pos / quantum) * quantum;
     const before = cc.nav_hover.frame;
-    const hover_changed = cc.nav_hover.step(now_ms, 1, q);
+    const hover_changed = cc.nav_hover.step(now_ms, 1, quantum);
     const selection_changed = selected != cc.nav_selected_row;
     if (!selection_changed and !hover_changed) return false;
     // Repaint the rows the highlights left and reached, not the whole
@@ -110,40 +110,40 @@ pub fn markNavRows(list: *Widget, pos: f32) void {
 pub fn paintNavHighlights(owner: ?*anyopaque, list: *const Widget, renderer: *ui.paint.Renderer) void {
     const cc: *ControlCenter = @ptrCast(@alignCast(owner orelse return));
     if (list.children.len == 0) return;
-    const t = renderer.palette orelse palette();
+    const colors = renderer.palette orelse palette();
     const hover = cc.nav_hover.frame;
     const apart = std.math.clamp(@abs(hover.row - cc.nav_selected_row), 0, 1);
     const alpha = std.math.clamp(hover.alpha, 0, 1) * apart;
     if (alpha > 0) {
         const box = navRowBox(list, hover.row);
         ui.widgets.highlight.paint(renderer, box, .{
-            .color = scaleAlpha(t.sidebarHover(), alpha),
-            .radius = t.radius,
+            .color = scaleAlpha(colors.sidebarHover(), alpha),
+            .radius = colors.radius,
             .border_width = 1,
-            .border_color = scaleAlpha(t.border_soft, alpha),
+            .border_color = scaleAlpha(colors.border_soft, alpha),
         });
     }
     const box = navRowBox(list, cc.nav_selected_row);
     ui.widgets.highlight.paint(renderer, box, .{
-        .color = t.sidebarSelected(),
-        .radius = t.radius,
+        .color = colors.sidebarSelected(),
+        .radius = colors.radius,
         .border_width = 1,
-        .border_color = t.start_menu_selected_border,
+        .border_color = colors.start_menu_selected_border,
     });
     const marker_h = @max(10, box.h - 18);
     renderer.fillRect(box.x + 3, box.y + (box.h - marker_h) / 2, 3, marker_h, .{
-        .color = t.start_menu_selected_marker,
+        .color = colors.start_menu_selected_marker,
         .radius = 1.5,
     });
 }
 
 pub fn navRowBox(list: *const Widget, pos: f32) ui.paint.ClipRect {
     const clamped = std.math.clamp(pos, 0, @as(f32, @floatFromInt(list.children.len - 1)));
-    const lo: usize = @intFromFloat(@floor(clamped));
-    const a = &list.children[lo];
-    const b = &list.children[@min(lo + 1, list.children.len - 1)];
-    const f = clamped - @as(f32, @floatFromInt(lo));
-    return .{ .x = a.computed_x, .y = a.computed_y + (b.computed_y - a.computed_y) * f, .w = a.computed_width, .h = a.computed_height };
+    const low: usize = @intFromFloat(@floor(clamped));
+    const lower = &list.children[low];
+    const upper = &list.children[@min(low + 1, list.children.len - 1)];
+    const fraction = clamped - @as(f32, @floatFromInt(low));
+    return .{ .x = lower.computed_x, .y = lower.computed_y + (upper.computed_y - lower.computed_y) * fraction, .w = lower.computed_width, .h = lower.computed_height };
 }
 
 pub fn scaleAlpha(color: [4]f32, alpha: f32) [4]f32 {
@@ -171,11 +171,11 @@ pub fn paintContent(cc: *ControlCenter) void {
         return;
     };
 
-    const t0 = panel_present.nowNs();
+    const started = panel_present.nowNs();
     var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
     renderer.palette = palette();
     cc.background.paintIncremental(gpa, &cc.root, &renderer, &buf.stamp);
-    const elapsed_ns = panel_present.nowNs() -| t0;
+    const elapsed_ns = panel_present.nowNs() -| started;
 
     // A world node reaches its projected view only with the damage we
     // report (AGENTS.md, "Damage and retained pixels"); buffer-local, at the real raster scale.

@@ -151,8 +151,8 @@ pub const Db = struct {
         }
     }
 
-    fn intern(self: *Db, s: []const u8) Allocator.Error![]const u8 {
-        return self.arena.allocator().dupe(u8, s);
+    fn intern(self: *Db, text: []const u8) Allocator.Error![]const u8 {
+        return self.arena.allocator().dupe(u8, text);
     }
 
     fn putGlob(
@@ -194,35 +194,35 @@ pub const Db = struct {
         // Literal names beat suffix globs, which beat general patterns: a
         // lower-weight literal still wins over a heavier wildcard, as in GIO.
         var best: ?Glob = null;
-        if (self.literals.get(base)) |g| self.consider(&best, g);
-        if (self.literals_ci.get(lower)) |g| self.consider(&best, g);
+        if (self.literals.get(base)) |glob| self.consider(&best, glob);
+        if (self.literals_ci.get(lower)) |glob| self.consider(&best, glob);
         if (best == null) {
             var i: usize = 0;
             while (i < base.len) : (i += 1) {
-                if (self.suffixes.get(base[i..])) |g| self.consider(&best, g);
-                if (self.suffixes_ci.get(lower[i..])) |g| self.consider(&best, g);
+                if (self.suffixes.get(base[i..])) |glob| self.consider(&best, glob);
+                if (self.suffixes_ci.get(lower[i..])) |glob| self.consider(&best, glob);
             }
         }
         if (best == null) {
-            for (self.patterns.items) |p| {
-                const name = if (p.case_sensitive) base_z else lower_z;
-                if (fnmatch(p.pattern, name, 0) == 0) self.consider(&best, p.glob);
+            for (self.patterns.items) |pattern| {
+                const name = if (pattern.case_sensitive) base_z else lower_z;
+                if (fnmatch(pattern.pattern, name, 0) == 0) self.consider(&best, pattern.glob);
             }
         }
-        return if (best) |g| g.mime else null;
+        return if (best) |glob| glob.mime else null;
     }
 
-    fn consider(self: *const Db, best: *?Glob, g: Glob) void {
-        if (self.no_globs.get(g.mime)) |dir| if (g.dir > dir) return;
-        if (best.* == null or better(g, best.*.?)) best.* = g;
+    fn consider(self: *const Db, best: *?Glob, glob: Glob) void {
+        if (self.no_globs.get(glob.mime)) |dir| if (glob.dir > dir) return;
+        if (best.* == null or better(glob, best.*.?)) best.* = glob;
     }
 
     pub fn unalias(self: *const Db, mime: []const u8) []const u8 {
         return self.aliases.get(mime) orelse mime;
     }
 
-    pub fn equals(self: *const Db, a: []const u8, b: []const u8) bool {
-        return std.mem.eql(u8, self.unalias(a), self.unalias(b));
+    pub fn equals(self: *const Db, first: []const u8, second: []const u8) bool {
+        return std.mem.eql(u8, self.unalias(first), self.unalias(second));
     }
 
     pub fn isA(self: *const Db, mime: []const u8, parent: []const u8) bool {
@@ -251,8 +251,8 @@ pub const Db = struct {
         if (self.icons.get(canonical)) |name| count = appendUnique(buf, count, name);
         if (mime.len <= buf.dashed.len) {
             @memcpy(buf.dashed[0..mime.len], mime);
-            for (buf.dashed[0..mime.len]) |*ch| {
-                if (ch.* == '/') ch.* = '-';
+            for (buf.dashed[0..mime.len]) |*char| {
+                if (char.* == '/') char.* = '-';
             }
             count = appendUnique(buf, count, buf.dashed[0..mime.len]);
         }
@@ -277,8 +277,8 @@ fn appendUnique(buf: *IconBuffer, count: usize, name: []const u8) usize {
     return count + 1;
 }
 
-fn better(a: Glob, b: Glob) bool {
-    return a.weight > b.weight or (a.weight == b.weight and a.len > b.len);
+fn better(first: Glob, second: Glob) bool {
+    return first.weight > second.weight or (first.weight == second.weight and first.len > second.len);
 }
 
 pub const IconBuffer = struct {
@@ -303,11 +303,11 @@ fn now() i64 {
 
 fn current() ?*Db {
     const db = state.load(.acquire) orelse return load();
-    const t = now();
-    if (t - last_check.load(.monotonic) < recheck_seconds) return db;
+    const time = now();
+    if (time - last_check.load(.monotonic) < recheck_seconds) return db;
     if (!mutex.tryLock()) return db;
     defer mutex.unlock(io());
-    last_check.store(t, .monotonic);
+    last_check.store(time, .monotonic);
     if (!stale(db)) return db;
     return reload();
 }
@@ -334,9 +334,9 @@ fn dataDirs(db: *Db) Allocator.Error!void {
     } else if (std.c.getenv("HOME")) |h| {
         try db.dirs.append(a, try std.fmt.allocPrintSentinel(a, "{s}/.local/share/mime", .{std.mem.span(h)}, 0));
     }
-    const list = if (std.c.getenv("XDG_DATA_DIRS")) |v| std.mem.span(v) else "";
-    var it = std.mem.tokenizeScalar(u8, if (list.len > 0) list else "/usr/local/share:/usr/share", ':');
-    while (it.next()) |dir| {
+    const list = if (std.c.getenv("XDG_DATA_DIRS")) |value| std.mem.span(value) else "";
+    var words = std.mem.tokenizeScalar(u8, if (list.len > 0) list else "/usr/local/share:/usr/share", ':');
+    while (words.next()) |dir| {
         if (dir[0] != '/') continue;
         try db.dirs.append(a, try std.fmt.allocPrintSentinel(a, "{s}/mime", .{std.mem.trimEnd(u8, dir, "/")}, 0));
     }
@@ -411,9 +411,9 @@ pub fn isA(mime: []const u8, parent: []const u8) bool {
 }
 
 /// Same type after resolving aliases (`video/x-matroska` = `video/matroska`).
-pub fn equals(a: []const u8, b: []const u8) bool {
-    const db = current() orelse return std.mem.eql(u8, a, b);
-    return db.equals(a, b);
+pub fn equals(first: []const u8, second: []const u8) bool {
+    const db = current() orelse return std.mem.eql(u8, first, second);
+    return db.equals(first, second);
 }
 
 /// Icon names to try for a type, best first. Valid until `buf` is reused.
@@ -433,8 +433,8 @@ fn languages(a: Allocator, out: *std.ArrayList([]const u8)) Allocator.Error!void
     const locale = firstSet(&.{ "LC_ALL", "LC_MESSAGES", "LANG" });
     if (std.c.getenv("LANGUAGE")) |list| {
         if (locale != null and !std.mem.eql(u8, locale.?, "C") and !std.mem.eql(u8, locale.?, "POSIX")) {
-            var it = std.mem.tokenizeScalar(u8, std.mem.span(list), ':');
-            while (it.next()) |name| try variants(a, out, name);
+            var words = std.mem.tokenizeScalar(u8, std.mem.span(list), ':');
+            while (words.next()) |name| try variants(a, out, name);
         }
     }
     if (locale) |name| try variants(a, out, name);
@@ -443,7 +443,7 @@ fn languages(a: Allocator, out: *std.ArrayList([]const u8)) Allocator.Error!void
 
 fn firstSet(names: []const [:0]const u8) ?[]const u8 {
     for (names) |name| {
-        if (std.c.getenv(name)) |v| if (v[0] != 0) return std.mem.span(v);
+        if (std.c.getenv(name)) |value| if (value[0] != 0) return std.mem.span(value);
     }
     return null;
 }
@@ -486,7 +486,7 @@ fn variants(a: Allocator, out: *std.ArrayList([]const u8), locale: []const u8) A
 /// next to the database; `"<type> type"` when no description exists.
 pub fn description(a: Allocator, mime: []const u8) Allocator.Error![]u8 {
     const db = current();
-    const type_name = if (db) |d| d.unalias(mime) else mime;
+    const type_name = if (db) |database| database.unalias(mime) else mime;
     if (std.mem.indexOfAny(u8, type_name, "\\\x00") != null or std.mem.indexOf(u8, type_name, "..") != null) {
         return std.fmt.allocPrint(a, "{s} type", .{type_name});
     }
@@ -494,10 +494,10 @@ pub fn description(a: Allocator, mime: []const u8) Allocator.Error![]u8 {
     defer arena.deinit();
     var langs: std.ArrayList([]const u8) = .empty;
     try languages(arena.allocator(), &langs);
-    if (db) |d| {
+    if (db) |database| {
         var name_buf: [256]u8 = undefined;
         const file = std.fmt.bufPrint(&name_buf, "{s}.xml", .{type_name}) catch return std.fmt.allocPrint(a, "{s} type", .{type_name});
-        for (d.dirs.items) |dir| {
+        for (database.dirs.items) |dir| {
             const xml = readFile(arena.allocator(), dir, file) orelse continue;
             if (pickComment(arena.allocator(), xml, langs.items)) |text| return a.dupe(u8, text);
             break;
@@ -556,10 +556,10 @@ fn unescape(a: Allocator, text: []const u8) Allocator.Error![]const u8 {
         if (text[i] == '&') {
             const entities = [_]struct { []const u8, u8 }{ .{ "&amp;", '&' }, .{ "&lt;", '<' }, .{ "&gt;", '>' }, .{ "&quot;", '"' }, .{ "&apos;", '\'' } };
             var matched = false;
-            for (entities) |e| {
-                if (std.mem.startsWith(u8, text[i..], e[0])) {
-                    try out.append(a, e[1]);
-                    i += e[0].len;
+            for (entities) |entity| {
+                if (std.mem.startsWith(u8, text[i..], entity[0])) {
+                    try out.append(a, entity[1]);
+                    i += entity[0].len;
                     matched = true;
                     break;
                 }

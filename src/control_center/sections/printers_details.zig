@@ -67,10 +67,10 @@ pub fn showReasons(a: A, content: *std.ArrayList(W), values: []const u8) !void {
 }
 
 pub fn resolution(value: ?cups.ipp.Resolution) ?ladder.Resolution {
-    const r = value orelse return null;
-    if (r.x <= 0 or r.y <= 0) return null;
-    const x = if (r.units == .dpi) r.x else @divTrunc(@as(i64, r.x) * 254 + 50, 100);
-    const y = if (r.units == .dpi) r.y else @divTrunc(@as(i64, r.y) * 254 + 50, 100);
+    const pair = value orelse return null;
+    if (pair.x <= 0 or pair.y <= 0) return null;
+    const x = if (pair.units == .dpi) pair.x else @divTrunc(@as(i64, pair.x) * 254 + 50, 100);
+    const y = if (pair.units == .dpi) pair.y else @divTrunc(@as(i64, pair.y) * 254 + 50, 100);
     if (x > std.math.maxInt(u32) or y > std.math.maxInt(u32)) return null;
     return .{ .x_dpi = @intCast(x), .y_dpi = @intCast(y) };
 }
@@ -114,7 +114,7 @@ pub fn diagnostic(a: A, state: *const printing.State, data: cups.Snapshot, print
                 9 => .completed,
                 else => .unknown,
             },
-            .sheets_completed = if (job.sheets) |n| if (n >= 0) @intCast(n) else null else null,
+            .sheets_completed = if (job.sheets) |sheets| if (sheets >= 0) @intCast(sheets) else null else null,
             .reasons = try splitReasons(a, job.reasons),
             .message = job.message,
         };
@@ -134,7 +134,7 @@ pub fn details(self: *Section, cc: *panel.ControlCenter, a: A, content: *std.Arr
         try setField(self, .loaded_height, if (media.height_mm > 0) try std.fmt.allocPrint(a, "{d:.2}", .{media.height_mm}) else "");
         try setField(self, .measured_width, "");
         try setField(self, .measured_height, "");
-        try setField(self, .raw_dpi, if (resolution(printer.resolution)) |r| try std.fmt.allocPrint(a, "{d}", .{r.x_dpi}) else "");
+        try setField(self, .raw_dpi, if (resolution(printer.resolution)) |found| try std.fmt.allocPrint(a, "{d}", .{found.x_dpi}) else "");
         self.inches = false;
         self.language = printer.user.language;
         if (self.language == null) {
@@ -266,8 +266,8 @@ pub fn printingOptions(self: *Section, cc: *panel.ControlCenter, a: A, state: *c
     };
     if (common[@intFromEnum(Preference.paper)] == null) try options.append(a, text(try i18n.allocPrint(a, i18n.tr("Paper: {paper}"), .{ .paper = if (printer.media.len > 0) printer.media else i18n.tr("Unavailable") }), true));
     if (common[@intFromEnum(Preference.resolution)] == null) {
-        if (resolution(printer.resolution)) |r| {
-            try options.append(a, text(try i18n.allocPrint(a, i18n.tr("Resolution: {x} × {y} dpi"), .{ .x = r.x_dpi, .y = r.y_dpi }), true));
+        if (resolution(printer.resolution)) |found| {
+            try options.append(a, text(try i18n.allocPrint(a, i18n.tr("Resolution: {x} × {y} dpi"), .{ .x = found.x_dpi, .y = found.y_dpi }), true));
         } else try options.append(a, text(i18n.tr("Resolution: Unavailable"), true));
     }
     if (common[@intFromEnum(Preference.colour)] == null and printer.color.len > 0) try options.append(a, text(try i18n.allocPrint(a, i18n.tr("Colour: {colour}"), .{ .colour = printer.color }), true));

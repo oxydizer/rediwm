@@ -61,9 +61,9 @@ pub fn initial(mem_dir: []const u8, request_id: u64) ?*GitResult {
 }
 
 fn canonicalPath(mem: Allocator, path: []const u8) ?[]const u8 {
-    const z = mem.dupeSentinel(u8, path, 0) catch return null;
+    const path_z = mem.dupeSentinel(u8, path, 0) catch return null;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    if (c.realpath(z, &buf) == null) return null;
+    if (c.realpath(path_z, &buf) == null) return null;
     return mem.dupe(u8, std.mem.sliceTo(&buf, 0)) catch null;
 }
 
@@ -191,16 +191,16 @@ fn scan(w: *Worker, job: *const Job) void {
         Worker.freePaths(w.allocator, watch);
         return;
     }
-    if (old) |o| o.destroy();
-    if (old_watch) |p| Worker.freePaths(w.allocator, p);
+    if (old) |previous| previous.destroy();
+    if (old_watch) |paths| Worker.freePaths(w.allocator, paths);
     Worker.notify(w.wake_main);
     w.signal();
 }
 
 fn watchPaths(a: Allocator, paths: []const []const u8) ?[][]u8 {
     const list = a.alloc([]u8, paths.len) catch return null;
-    for (paths, 0..) |p, i| {
-        list[i] = a.dupe(u8, p) catch {
+    for (paths, 0..) |path, i| {
+        list[i] = a.dupe(u8, path) catch {
             for (list[0..i]) |done| a.free(done);
             a.free(list);
             return null;

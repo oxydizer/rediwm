@@ -85,20 +85,20 @@ pub fn formatMatchRule(buf: []u8, handler: SignalHandler) ![]const u8 {
     if (buf.len < prefix.len) return error.NoSpaceLeft;
     @memcpy(buf[0..prefix.len], prefix);
     offset += prefix.len;
-    if (handler.sender) |s| {
-        const part = try std.fmt.bufPrint(buf[offset..], ",sender='{s}'", .{s});
+    if (handler.sender) |sender| {
+        const part = try std.fmt.bufPrint(buf[offset..], ",sender='{s}'", .{sender});
         offset += part.len;
     }
     if (handler.interface) |i| {
         const part = try std.fmt.bufPrint(buf[offset..], ",interface='{s}'", .{i});
         offset += part.len;
     }
-    if (handler.member) |m| {
-        const part = try std.fmt.bufPrint(buf[offset..], ",member='{s}'", .{m});
+    if (handler.member) |member| {
+        const part = try std.fmt.bufPrint(buf[offset..], ",member='{s}'", .{member});
         offset += part.len;
     }
-    if (handler.path) |p| {
-        const part = try std.fmt.bufPrint(buf[offset..], ",path='{s}'", .{p});
+    if (handler.path) |path| {
+        const part = try std.fmt.bufPrint(buf[offset..], ",path='{s}'", .{path});
         offset += part.len;
     }
     return buf[0..offset];
@@ -161,9 +161,9 @@ pub fn callWithFlags(self: *Connection, destination: []const u8, path: []const u
 pub fn callInternal(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, is_hello: bool, flags: u8) !u32 {
     if (self.closed) return error.Disconnected;
     const serial = self.allocateSerial();
-    if (callback) |cb| {
+    if (callback) |notify| {
         if (self.pending.items.len == pending_limit) return error.TooManyPendingCalls;
-        try self.pending.append(self.allocator, .{ .serial = serial, .deadline = nowMs() + @as(i64, @max(1, timeout_ms)), .owner = owner, .callback = cb, .hello = is_hello });
+        try self.pending.append(self.allocator, .{ .serial = serial, .deadline = nowMs() + @as(i64, @max(1, timeout_ms)), .owner = owner, .callback = notify, .hello = is_hello });
         errdefer _ = self.pending.pop();
         try self.armTimer();
         try self.send(.method_call, flags, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body);

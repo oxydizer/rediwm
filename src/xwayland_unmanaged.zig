@@ -108,8 +108,8 @@ fn parentToplevel(self: *Unmanaged) ?*@import("Toplevel.zig") {
     // A submenu can be transient for another override-redirect window.
     for (0..32) |_| {
         const parent = ancestor orelse return null;
-        var it = self.server.world.toplevels.iterator(.forward);
-        while (it.next()) |toplevel| {
+        var iterator = self.server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |toplevel| {
             if (toplevel.backend == .xwayland and toplevel.backend.xwayland.xsurface == parent) return toplevel;
         }
         ancestor = parent.parent;
@@ -118,7 +118,7 @@ fn parentToplevel(self: *Unmanaged) ?*@import("Toplevel.zig") {
 }
 
 fn syncPosition(self: *Unmanaged) void {
-    const n = self.server.xwaylandScale();
+    const factor = self.server.xwaylandScale();
     if (parentToplevel(self)) |parent| {
         const px = parent.x + parent.borderWidth();
         const py = parent.y + parent.titlebarHeight();
@@ -126,19 +126,19 @@ fn syncPosition(self: *Unmanaged) void {
         const parent_y: i32 = parent.backend.xwayland.xsurface.y;
         const dx = @as(i32, self.xsurface.x) - parent_x;
         const dy = @as(i32, self.xsurface.y) - parent_y;
-        self.tree.node.setPosition(px + xscale.worldFloor(dx, n), py + xscale.worldFloor(dy, n));
+        self.tree.node.setPosition(px + xscale.worldFloor(dx, factor), py + xscale.worldFloor(dy, factor));
         return;
     }
     const xwayland = self.server.xwayland;
-    const root_x = if (xwayland) |xw| xw.root_x else 0;
-    const root_y = if (xwayland) |xw| xw.root_y else 0;
-    self.tree.node.setPosition(xscale.worldFloor(@as(i32, self.xsurface.x) + root_x, n), xscale.worldFloor(@as(i32, self.xsurface.y) + root_y, n));
+    const root_x = if (xwayland) |found| found.root_x else 0;
+    const root_y = if (xwayland) |found| found.root_y else 0;
+    self.tree.node.setPosition(xscale.worldFloor(@as(i32, self.xsurface.x) + root_x, factor), xscale.worldFloor(@as(i32, self.xsurface.y) + root_y, factor));
 }
 
 pub fn rebase(self: *Unmanaged, dx: i32, dy: i32) void {
     const clamp = @import("xwayland_surface.zig").clampPos;
-    const xs = self.xsurface;
-    xs.configure(clamp(@as(i32, xs.x) + dx), clamp(@as(i32, xs.y) + dy), xs.width, xs.height);
+    const xsurface = self.xsurface;
+    xsurface.configure(clamp(@as(i32, xsurface.x) + dx), clamp(@as(i32, xsurface.y) + dy), xsurface.width, xsurface.height);
     self.syncPosition();
 }
 
@@ -249,7 +249,7 @@ fn restoreFocus(self: *Unmanaged) void {
     const focused = seat.keyboard_state.focused_surface orelse return;
     if (focused != own_surface) return;
     const parent_toplevel = parentToplevel(self) orelse self.server.world.toplevels.first();
-    const target = if (parent_toplevel) |t| (if (@import("workspaces.zig").visible(t)) t.surface() else null) else null;
+    const target = if (parent_toplevel) |window| (if (@import("workspaces.zig").visible(window)) window.surface() else null) else null;
     if (target) |surface| {
         @import("Keyboard.zig").enter(self.server, surface);
     } else {
@@ -272,13 +272,13 @@ pub fn paneMembership(self: *Unmanaged) @import("world/panorama.zig").Pane {
 pub fn syncWorkspaceVisibility(self: *Unmanaged) void {
     const mapped = if (self.xsurface.surface) |surface| surface.mapped else false;
     const parent = parentToplevel(self);
-    const pane = if (parent) |p| @import("world/panorama.zig").membership(p) else .none;
-    const home = if (pane != .none) self.server.world.panorama.output else if (parent) |p| @import("workspaces.zig").outputFor(p) else null;
+    const pane = if (parent) |owner| @import("world/panorama.zig").membership(owner) else .none;
+    const home = if (pane != .none) self.server.world.panorama.output else if (parent) |owner| @import("workspaces.zig").outputFor(owner) else null;
     const projection = @import("projection.zig");
-    const zone = if (parent) |p| @import("hybrid_zones.zig").forWindow(p) else null;
+    const zone = if (parent) |owner| @import("hybrid_zones.zig").forWindow(owner) else null;
     const shown = projection.setTreeViewport(&self.tree.node, zone) and projection.setTreeOutput(&self.tree.node, home) and
         projection.setTreePane(&self.tree.node, pane) and
-        (if (parent) |p| @import("workspaces.zig").visible(p) else true);
+        (if (parent) |owner| @import("workspaces.zig").visible(owner) else true);
     self.tree.node.setEnabled(mapped and shown);
     if (!shown) if (self.xsurface.surface) |surface| {
         if (self.server.input.seat.keyboard_state.focused_surface == surface) self.server.input.seat.keyboardNotifyClearFocus();

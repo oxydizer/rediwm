@@ -12,20 +12,20 @@ pub fn formatSize(bytes: i64, buf: []u8) []const u8 {
     if (bytes < 1024) {
         return std.fmt.bufPrint(buf, "{d} B", .{bytes}) catch "—";
     }
-    const kb = @as(f64, @floatFromInt(bytes)) / 1024.0;
-    if (kb < 1024.0) {
-        return std.fmt.bufPrint(buf, "{d:.1} KB", .{kb}) catch "—";
+    const kilobytes = @as(f64, @floatFromInt(bytes)) / 1024.0;
+    if (kilobytes < 1024.0) {
+        return std.fmt.bufPrint(buf, "{d:.1} KB", .{kilobytes}) catch "—";
     }
-    const mb = kb / 1024.0;
-    if (mb < 1024.0) {
-        return std.fmt.bufPrint(buf, "{d:.1} MB", .{mb}) catch "—";
+    const megabytes = kilobytes / 1024.0;
+    if (megabytes < 1024.0) {
+        return std.fmt.bufPrint(buf, "{d:.1} MB", .{megabytes}) catch "—";
     }
-    const gb = mb / 1024.0;
+    const gb = megabytes / 1024.0;
     if (gb < 1024.0) {
         return std.fmt.bufPrint(buf, "{d:.1} GB", .{gb}) catch "—";
     }
-    const tb = gb / 1024.0;
-    return std.fmt.bufPrint(buf, "{d:.1} TB", .{tb}) catch "—";
+    const terabytes = gb / 1024.0;
+    return std.fmt.bufPrint(buf, "{d:.1} TB", .{terabytes}) catch "—";
 }
 
 pub const nowMs = @import("platform").clock.monotonicMs;
@@ -65,9 +65,9 @@ pub fn drawProgressBar(
     c.cairo_fill(cr);
 }
 
-pub fn drawSpinner(cr: *c.cairo_t, cx: f64, cy: f64, r: f64) void {
+pub fn drawSpinner(cr: *c.cairo_t, cx: f64, cy: f64, radius: f64) void {
     const ring = @import("ui").widgets.progress_ring;
-    ring.paintCairo(cr, cx, cy, r, 1, .{ .state = .indeterminate }, ring.angle(nowMs()));
+    ring.paintCairo(cr, cx, cy, radius, 1, .{ .state = .indeterminate }, ring.angle(nowMs()));
 }
 
 /// A damage scissor must cover whole device pixels. Fractional clip edges

@@ -48,9 +48,9 @@ pub fn startHelper(cc: *panel.ControlCenter, request: anytype, is_authorization:
     sockets[0] = -1;
     var written: usize = 0;
     while (written < encoded.len) {
-        const n = c.send(sockets[1], encoded.ptr + written, encoded.len - written, c.MSG_NOSIGNAL);
-        if (n <= 0) return error.RequestWriteFailed;
-        written += @intCast(n);
+        const wrote = c.send(sockets[1], encoded.ptr + written, encoded.len - written, c.MSG_NOSIGNAL);
+        if (wrote <= 0) return error.RequestWriteFailed;
+        written += @intCast(wrote);
     }
     _ = c.close(sockets[1]);
     sockets[1] = -1;

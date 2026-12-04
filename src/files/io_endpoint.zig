@@ -61,8 +61,8 @@ pub const OpenRequest = struct {
         errdefer allocator.free(dir);
         const select = if (open.select) |path| try allocator.dupe(u8, path) else null;
         errdefer if (select) |path| allocator.free(path);
-        const token = if (open.activation_token) |t| try allocator.dupe(u8, t) else null;
-        errdefer if (token) |t| allocator.free(t);
+        const token = if (open.activation_token) |value| try allocator.dupe(u8, value) else null;
+        errdefer if (token) |value| allocator.free(value);
         const torrent = if (open.torrent) |source| try allocator.dupe(u8, source) else null;
         return .{ .dir = dir, .select = select, .activation_token = token, .job_id = open.job_id, .torrent = torrent };
     }
@@ -102,11 +102,11 @@ pub const Paths = struct {
 };
 
 fn privateDirectory(allocator: Allocator, path: []const u8) bool {
-    const z = allocator.dupeSentinel(u8, path, 0) catch return false;
-    defer allocator.free(z);
-    var st: c.struct_stat = undefined;
-    return c.lstat(z, &st) == 0 and st.st_mode & c.S_IFMT == c.S_IFDIR and
-        st.st_uid == c.getuid() and st.st_mode & 0o077 == 0;
+    const path_z = allocator.dupeSentinel(u8, path, 0) catch return false;
+    defer allocator.free(path_z);
+    var stat: c.struct_stat = undefined;
+    return c.lstat(path_z, &stat) == 0 and stat.st_mode & c.S_IFMT == c.S_IFDIR and
+        stat.st_uid == c.getuid() and stat.st_mode & 0o077 == 0;
 }
 
 /// What a launch is after `claim`.
@@ -169,9 +169,9 @@ fn handOver(allocator: Allocator, fd: std.posix.fd_t, open: wire.OpenWindow) boo
     var sent: usize = 0;
     while (sent < line.len) {
         if (!waitFor(fd, c.POLLOUT, deadline)) return false;
-        const n = c.send(fd, line[sent..].ptr, line.len - sent, c.MSG_NOSIGNAL);
-        if (n <= 0) return false;
-        sent += @intCast(n);
+        const wrote = c.send(fd, line[sent..].ptr, line.len - sent, c.MSG_NOSIGNAL);
+        if (wrote <= 0) return false;
+        sent += @intCast(wrote);
     }
     var lines: wire.Lines = .{};
     var out: [wire.max_line]u8 = undefined;
@@ -179,9 +179,9 @@ fn handOver(allocator: Allocator, fd: std.posix.fd_t, open: wire.OpenWindow) boo
         if (lines.next(&out) catch return false) |response| return wire.isOk(allocator, response, id);
         if (!waitFor(fd, c.POLLIN, deadline)) return false;
         const room = lines.free();
-        const n = c.recv(fd, room.ptr, room.len, 0);
-        if (n <= 0) return false;
-        lines.commit(@intCast(n));
+        const got = c.recv(fd, room.ptr, room.len, 0);
+        if (got <= 0) return false;
+        lines.commit(@intCast(got));
     }
 }
 
@@ -190,10 +190,10 @@ fn waitFor(fd: std.posix.fd_t, events: c_int, deadline: i64) bool {
         const left = deadline - nowMs();
         if (left <= 0) return false;
         var pfd = [_]c.struct_pollfd{.{ .fd = fd, .events = @intCast(events), .revents = 0 }};
-        const rc = c.poll(&pfd, 1, @intCast(left));
-        if (rc > 0) return pfd[0].revents & (events | c.POLLHUP | c.POLLERR) != 0;
-        if (rc == 0) return false;
-        if (std.posix.errno(rc) != .INTR) return false;
+        const result = c.poll(&pfd, 1, @intCast(left));
+        if (result > 0) return pfd[0].revents & (events | c.POLLHUP | c.POLLERR) != 0;
+        if (result == 0) return false;
+        if (std.posix.errno(result) != .INTR) return false;
     }
 }
 
@@ -360,8 +360,8 @@ pub const Endpoint = struct {
                     timeout = if (timeout < 0) left else @min(timeout, left);
                 }
             }
-            const rc = c.poll(&fds, fds.len, timeout);
-            if (rc < 0 and std.posix.errno(rc) != .INTR) return;
+            const result = c.poll(&fds, fds.len, timeout);
+            if (result < 0 and std.posix.errno(result) != .INTR) return;
             if (fds[0].revents != 0) return;
             if (fds[1].revents & c.POLLIN != 0) self.accept();
             const table_changed = fds[2].revents & c.POLLIN != 0;
@@ -409,12 +409,12 @@ pub const Endpoint = struct {
     fn serve(self: *Endpoint, conn: *Connection, now: i64) void {
         const room = conn.lines.free(self.allocator) catch return self.closeConnection(conn);
         if (room.len > 0) {
-            const n = c.recv(conn.fd, room.ptr, room.len, 0);
-            if (n == 0) return self.closeConnection(conn);
-            if (n < 0) {
-                const err = std.posix.errno(n);
+            const got = c.recv(conn.fd, room.ptr, room.len, 0);
+            if (got == 0) return self.closeConnection(conn);
+            if (got < 0) {
+                const err = std.posix.errno(got);
                 if (err != .AGAIN and err != .INTR) return self.closeConnection(conn);
-            } else conn.lines.commit(@intCast(n));
+            } else conn.lines.commit(@intCast(got));
         }
         var served: usize = 0;
         while (served < requests_per_pass) : (served += 1) {
@@ -567,14 +567,14 @@ pub const Endpoint = struct {
             return;
         }
         while (conn.output.items.len > 0) {
-            const n = c.send(conn.fd, conn.output.items.ptr, conn.output.items.len, c.MSG_NOSIGNAL | c.MSG_DONTWAIT);
-            if (n < 0) {
-                const err = std.posix.errno(n);
+            const wrote = c.send(conn.fd, conn.output.items.ptr, conn.output.items.len, c.MSG_NOSIGNAL | c.MSG_DONTWAIT);
+            if (wrote < 0) {
+                const err = std.posix.errno(wrote);
                 if (err == .AGAIN or err == .INTR) return;
                 return self.closeConnection(conn);
             }
-            if (n == 0) return;
-            conn.output.replaceRangeAssumeCapacity(0, @intCast(n), &.{});
+            if (wrote == 0) return;
+            conn.output.replaceRangeAssumeCapacity(0, @intCast(wrote), &.{});
             conn.last_drain_ms = now;
         }
     }

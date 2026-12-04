@@ -17,7 +17,7 @@ pub fn terminate(server: *Server) void {
     if (server.shutting_down) return;
     server.shutting_down = true;
     log.info("terminating compositor session", .{});
-    if (server.layout_autosave) |as| as.saveNow();
+    if (server.layout_autosave) |autosave| autosave.saveNow();
     // Unwind the event callback before tearing down clients. deinit destroys
     // the owned Xwayland server first; disconnecting its Wayland client here
     // would trigger wlroots' crash recovery and start it again during logout.
@@ -54,8 +54,8 @@ pub fn deactivateSession(server: *Server) void {
     server.input.setDefaultCursor();
     @import("ui").input.reset();
 
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |out| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |out| {
         out.closeStartMenu();
         out.closePowerMenu();
         out.closeBattery();
@@ -64,7 +64,7 @@ pub fn deactivateSession(server: *Server) void {
     }
     if (server.input.open_control_center) |cc| cc.pointer_down = false;
 
-    if (server.layout_autosave) |as| as.saveNow();
+    if (server.layout_autosave) |autosave| autosave.saveNow();
 }
 
 pub fn reactivateSession(server: *Server) void {
@@ -74,10 +74,10 @@ pub fn reactivateSession(server: *Server) void {
     Output.syncLayout(server);
     server.input.refreshOutputScales();
 
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
-        if (server.scene_outputs.get(output.wlr_output)) |so| {
-            so.damageWhole();
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
+        if (server.scene_outputs.get(output.wlr_output)) |scene_output| {
+            scene_output.damageWhole();
         }
         output.wlr_output.scheduleFrame();
     }
@@ -106,9 +106,9 @@ pub fn handleSecurityContextDestroy(listener: *wl.Listener(void)) void {
 
 pub fn handleSecurityContextCommit(listener: *wl.Listener(*wlr.SecurityContextManagerV1.event.Commit), event: *wlr.SecurityContextManagerV1.event.Commit) void {
     _ = listener;
-    const engine = if (event.state.sandbox_engine) |s| std.mem.span(s) else "<unspecified>";
-    const app_id = if (event.state.app_id) |s| std.mem.span(s) else "<unspecified>";
-    const instance_id = if (event.state.instance_id) |s| std.mem.span(s) else "<unspecified>";
+    const engine = if (event.state.sandbox_engine) |sandbox_engine| std.mem.span(sandbox_engine) else "<unspecified>";
+    const app_id = if (event.state.app_id) |app_id_value| std.mem.span(app_id_value) else "<unspecified>";
+    const instance_id = if (event.state.instance_id) |instance_id_value| std.mem.span(instance_id_value) else "<unspecified>";
     log.info("security-context: commit engine='{s}' app_id='{s}' instance_id='{s}'", .{ engine, app_id, instance_id });
 }
 

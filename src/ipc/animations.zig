@@ -22,7 +22,7 @@ pub fn snapshot(server: *Server, allocator: std.mem.Allocator) ![]const protocol
             try appendLive(allocator, &list, "start_menu.hover", menu.hover_pos, now_ms);
             try appendLive(allocator, &list, "start_menu.hover_alpha", menu.hover_alpha, now_ms);
         }
-        if (output.power_menu) |pm| try appendLive(allocator, &list, "power_menu.slide", pm.slide, now_ms);
+        if (output.power_menu) |power_menu| try appendLive(allocator, &list, "power_menu.slide", power_menu.slide, now_ms);
         if (output.osd.state != null) {
             try appendLive(allocator, &list, "osd.level", output.osd.level_anim, now_ms);
         }
@@ -117,17 +117,17 @@ pub fn appendLive(
     allocator: std.mem.Allocator,
     list: *std.ArrayList(protocol.AnimationData),
     site: []const u8,
-    a: anim.Anim,
+    animation: anim.Anim,
     now_ms: i64,
 ) !void {
-    if (!a.active()) return;
+    if (!animation.active()) return;
     try list.append(allocator, .{
         .site = site,
-        .value = a.value(now_ms),
-        .velocity = a.velocity(now_ms),
-        .target = a.to,
-        .settled = a.settled(now_ms),
-        .curve = a.curveName(),
+        .value = animation.value(now_ms),
+        .velocity = animation.velocity(now_ms),
+        .target = animation.to,
+        .settled = animation.settled(now_ms),
+        .curve = animation.curveName(),
     });
 }
 
@@ -164,7 +164,7 @@ fn captureLive(server: *Server, allocator: std.mem.Allocator, now_ms: i64) ![]an
             try anim.captureIfLive(allocator, &list, &menu.hover_pos, .start_glide, now_ms);
             try anim.captureIfLive(allocator, &list, &menu.hover_alpha, .start_glide_fade, now_ms);
         }
-        if (output.power_menu) |pm| try anim.captureIfLive(allocator, &list, &pm.slide, .panel_slide, now_ms);
+        if (output.power_menu) |power_menu| try anim.captureIfLive(allocator, &list, &power_menu.slide, .panel_slide, now_ms);
         if (output.osd.state != null) {
             try anim.captureIfLive(allocator, &list, &output.osd.level_anim, .osd_level, now_ms);
         }

@@ -35,15 +35,15 @@ pub const State = struct {
     keyboard_focus: bool = false,
 
     pub fn geometry(self: *const State, w: i32, h: i32) Geometry {
-        var g = Geometry.init(w, h);
-        const box = self.placement.box(g.box(), w, h);
-        g.x = box.x;
-        g.y = box.y;
+        var geo = Geometry.init(w, h);
+        const box = self.placement.box(geo.box(), w, h);
+        geo.x = box.x;
+        geo.y = box.y;
         if (self.fixedChoice()) {
-            g.toggle.w = 0;
-            g.toggle.h = 0;
+            geo.toggle.w = 0;
+            geo.toggle.h = 0;
         }
-        return g;
+        return geo;
     }
 
     /// Nothing to choose between: the action is permanent either way.
@@ -63,7 +63,7 @@ pub const State = struct {
         for (self.paths.items) |path| a.free(path);
         self.paths.deinit(a);
         a.free(self.name);
-        if (self.preview) |im| a.free(im.pixels);
+        if (self.preview) |preview| a.free(preview.pixels);
         self.* = .{};
     }
 
@@ -76,7 +76,7 @@ pub const State = struct {
             self.name = owned_name;
             self.folder = folder;
             self.bytes = bytes;
-            if (preview) |im| self.preview = .{ .pixels = try a.dupe(u32, im.pixels), .size = im.size };
+            if (preview) |image| self.preview = .{ .pixels = try a.dupe(u32, image.pixels), .size = image.size };
         }
         try self.paths.append(a, owned);
     }
@@ -85,8 +85,8 @@ pub const State = struct {
         if (sym == c.XKB_KEY_Escape) return .cancel;
         if (sym == c.XKB_KEY_Tab or sym == c.XKB_KEY_ISO_Left_Tab) {
             self.keyboard_focus = true;
-            const n: usize = @intFromEnum(self.focus);
-            self.focus = if (self.fixedChoice()) (if (self.focus == .cancel) .confirm else .cancel) else @enumFromInt((n + (if (sym == c.XKB_KEY_Tab) @as(usize, 1) else 2)) % 3);
+            const current: usize = @intFromEnum(self.focus);
+            self.focus = if (self.fixedChoice()) (if (self.focus == .cancel) .confirm else .cancel) else @enumFromInt((current + (if (sym == c.XKB_KEY_Tab) @as(usize, 1) else 2)) % 3);
         }
         if (sym == c.XKB_KEY_space or ((sym == c.XKB_KEY_Return or sym == c.XKB_KEY_KP_Enter) and self.keyboard_focus)) return switch (self.focus) {
             .cancel => .cancel,
@@ -112,52 +112,52 @@ pub const State = struct {
         const cr: *c.cairo_t = @ptrCast(ctx);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
-        const g = self.geometry(w, h);
-        c.cairo_translate(cr, g.x, g.y);
-        var layer = shell_ui.Layer.begin(cr, .{ .x = 0, .y = 0, .w = g.width, .h = g.height }) orelse return;
+        const geo = self.geometry(w, h);
+        c.cairo_translate(cr, geo.x, geo.y);
+        var layer = shell_ui.Layer.begin(cr, .{ .x = 0, .y = 0, .w = geo.width, .h = geo.height }) orelse return;
         defer layer.finish();
-        const r = &layer.renderer;
-        var t = theme.shellPalette();
-        t.font_size = shell_ui.textSize();
-        t.button_font_size = shell_ui.textSize();
-        r.palette = t;
-        dialog.paintWindowFrame(r, layer.local(), background);
-        dialog.paintWindowTitle(r, layer.local(), if (self.empty_trash) i18n.tr("Empty Trash?") else if (self.paths.items.len > 1) i18n.tr("Delete items?") else if (self.folder) i18n.tr("Delete folder?") else i18n.tr("Delete file?"), .trash, null);
-        const hover = g.target(mx, my);
-        button.paint(r, g.close, .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Close") }, .{ .pointer = if (hover == .close) .hover else .idle });
+        const renderer = &layer.renderer;
+        var palette = theme.shellPalette();
+        palette.font_size = shell_ui.textSize();
+        palette.button_font_size = shell_ui.textSize();
+        renderer.palette = palette;
+        dialog.paintWindowFrame(renderer, layer.local(), background);
+        dialog.paintWindowTitle(renderer, layer.local(), if (self.empty_trash) i18n.tr("Empty Trash?") else if (self.paths.items.len > 1) i18n.tr("Delete items?") else if (self.folder) i18n.tr("Delete folder?") else i18n.tr("Delete file?"), .trash, null);
+        const hover = geo.target(mx, my);
+        button.paint(renderer, geo.close, .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Close") }, .{ .pointer = if (hover == .close) .hover else .idle });
         // The body is the app surface: it takes the app's foreground, not the dark chrome's.
         const app = theme.global.forApp();
-        t.fg = app.window_fg;
-        t.dim = app.window_dim;
-        t.field_bg = app.field_bg;
-        t.field_border = app.field_border;
-        t.surface_hover = app.surface_hover;
-        r.palette = t;
-        r.drawText(16, g.header + 16, g.width - 32, 24, .{
+        palette.fg = app.window_fg;
+        palette.dim = app.window_dim;
+        palette.field_bg = app.field_bg;
+        palette.field_border = app.field_border;
+        palette.surface_hover = app.surface_hover;
+        renderer.palette = palette;
+        renderer.drawText(16, geo.header + 16, geo.width - 32, 24, .{
             .content = if (self.permanent) i18n.tr("This cannot be undone.") else if (self.paths.items.len == 1) i18n.tr("You can restore it later from Trash.") else i18n.tr("You can restore them later from Trash."),
             .font_size = shell_ui.textSize(),
-            .color = t.fg,
+            .color = palette.fg,
         });
-        const inset_y = g.header + 50;
-        const inset_h = @min(80, g.toggle.y - inset_y - 16);
-        r.fillRect(16, inset_y, g.width - 32, inset_h, .{ .color = t.app_toolbar, .radius = t.radius_md, .border_width = 1, .border_color = t.app_item_border });
+        const inset_y = geo.header + 50;
+        const inset_h = @min(80, geo.toggle.y - inset_y - 16);
+        renderer.fillRect(16, inset_y, geo.width - 32, inset_h, .{ .color = palette.app_toolbar, .radius = palette.radius_md, .border_width = 1, .border_color = palette.app_item_border });
         const icon_size = @min(32, inset_h - 12);
         const icon_y = inset_y + (inset_h - icon_size) / 2;
-        if (self.preview) |im| {
-            r.drawImageCover(28, icon_y, icon_size, icon_size, 0, .{ .pixels = im.pixels, .width = @intCast(im.size), .height = @intCast(im.size) });
-        } else r.drawIcon(28, icon_y, icon_size, icon_size, .{ .id = if (self.empty_trash) .trash else if (self.folder) .folder else .document, .color = t.fg });
+        if (self.preview) |preview| {
+            renderer.drawImageCover(28, icon_y, icon_size, icon_size, 0, .{ .pixels = preview.pixels, .width = @intCast(preview.size), .height = @intCast(preview.size) });
+        } else renderer.drawIcon(28, icon_y, icon_size, icon_size, .{ .id = if (self.empty_trash) .trash else if (self.folder) .folder else .document, .color = palette.fg });
         var buf: [256]u8 = undefined;
         const name = if (self.empty_trash) i18n.tr("All items in Trash") else if (self.paths.items.len == 1) self.name else i18n.fmt(&buf, i18n.trn("{count} selected item", "{count} selected items", self.paths.items.len), .{ .count = self.paths.items.len }) catch i18n.tr("Selected items");
-        r.drawText(76, inset_y + @max(0, (inset_h - 48) / 2), g.width - 108, @min(24, inset_h), .{ .content = name, .font_size = shell_ui.textSize(), .weight = 600, .color = t.fg });
+        renderer.drawText(76, inset_y + @max(0, (inset_h - 48) / 2), geo.width - 108, @min(24, inset_h), .{ .content = name, .font_size = shell_ui.textSize(), .weight = 600, .color = palette.fg });
         var detail_buf: [128]u8 = undefined;
         var size_buffer: [48]u8 = undefined;
         const size = std.fmt.bufPrint(&size_buffer, "{d:.1}", .{@as(f64, @floatFromInt(@max(0, self.bytes))) / (if (self.bytes >= 1048576) @as(f64, 1048576) else if (self.bytes >= 1024) @as(f64, 1024) else 1)}) catch "";
         const detail = if (self.empty_trash) i18n.tr("Permanently delete all trashed files and folders") else if (self.paths.items.len > 1) i18n.tr("Files and folders in this selection") else if (self.folder) i18n.tr("Folder · includes its contents") else i18n.fmt(&detail_buf, i18n.tr("{kind} · {size} {unit}"), .{ .kind = if (std.ascii.eqlIgnoreCase(std.fs.path.extension(self.name), ".pdf")) i18n.tr("PDF document") else i18n.tr("File"), .size = size, .unit = if (self.bytes >= 1048576) "MB" else if (self.bytes >= 1024) "KB" else i18n.tr("bytes") }) catch i18n.tr("File");
-        if (inset_h >= 48) r.drawText(76, inset_y + (inset_h - 48) / 2 + 28, g.width - 108, 20, .{ .content = detail, .font_size = shell_ui.textSize(), .color = t.fg });
+        if (inset_h >= 48) renderer.drawText(76, inset_y + (inset_h - 48) / 2 + 28, geo.width - 108, 20, .{ .content = detail, .font_size = shell_ui.textSize(), .color = palette.fg });
         const focus = if (self.keyboard_focus) self.focus else null;
-        if (!self.fixedChoice()) checkbox.paint(r, g.toggle, i18n.tr("Delete permanently"), .{ .checked = self.permanent, .focused = focus == .toggle });
-        button.paint(r, g.cancel, .{ .size = .sm, .label = i18n.tr("Cancel") }, .{ .focused = focus == .cancel, .pointer = if (hover == .cancel) .hover else .idle });
-        button.paint(r, g.confirm, .{ .variant = .primary, .size = .sm, .leading_icon = .trash, .label = if (self.empty_trash) i18n.tr("Empty Trash") else if (self.permanent) i18n.tr("Delete permanently") else i18n.tr("Move to Trash") }, .{ .focused = focus == .confirm, .pointer = if (hover == .confirm) .hover else .idle });
+        if (!self.fixedChoice()) checkbox.paint(renderer, geo.toggle, i18n.tr("Delete permanently"), .{ .checked = self.permanent, .focused = focus == .toggle });
+        button.paint(renderer, geo.cancel, .{ .size = .sm, .label = i18n.tr("Cancel") }, .{ .focused = focus == .cancel, .pointer = if (hover == .cancel) .hover else .idle });
+        button.paint(renderer, geo.confirm, .{ .variant = .primary, .size = .sm, .leading_icon = .trash, .label = if (self.empty_trash) i18n.tr("Empty Trash") else if (self.permanent) i18n.tr("Delete permanently") else i18n.tr("Move to Trash") }, .{ .focused = focus == .confirm, .pointer = if (hover == .confirm) .hover else .idle });
     }
 };
 

@@ -79,8 +79,8 @@ pub fn owner(raw: ?*anyopaque) *panel.ControlCenter {
     return @ptrCast(@alignCast(raw.?));
 }
 pub fn text(value: []const u8, dim: bool) W {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = t.app_text_size, .weight = if (dim) 400 else 600, .color = if (dim) t.dim else t.fg } }, .width = .{ .percent = 1 } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = palette.app_text_size, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } }, .width = .{ .percent = 1 } };
 }
 pub fn group(a: A, items: []const W) !W {
     return .{ .kind = .container, .direction = .column, .gap = 10, .width = .{ .percent = 1 }, .children = try a.dupe(W, items) };

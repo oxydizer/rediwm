@@ -163,8 +163,8 @@ fn frameRect(toplevel: *const Toplevel) Rect {
 fn coversWindow(toplevel: *Toplevel, frame: Rect) bool {
     const parent = toplevel.frame_tree.node.parent orelse return false;
     // Siblings run bottom to top, so everything before this window is below it.
-    var it = parent.children.iterator(.forward);
-    while (it.next()) |node| {
+    var iterator = parent.children.iterator(.forward);
+    while (iterator.next()) |node| {
         if (node == &toplevel.frame_tree.node) return false;
         const data = scene_data.SceneData.fromNode(node) orelse continue;
         if (data.role != .toplevel) continue;
@@ -181,8 +181,8 @@ pub const Rect = struct {
     w: f64,
     h: f64,
 
-    fn inflated(self: Rect, by: f64) Rect {
-        return .{ .x = self.x - by, .y = self.y - by, .w = self.w + 2 * by, .h = self.h + 2 * by };
+    fn inflated(self: Rect, margin: f64) Rect {
+        return .{ .x = self.x - margin, .y = self.y - margin, .w = self.w + 2 * margin, .h = self.h + 2 * margin };
     }
 
     fn contains(self: Rect, px: f64, py: f64) bool {

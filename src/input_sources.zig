@@ -239,7 +239,7 @@ pub const Manager = struct {
         };
         var texts: [config_sources.max_layouts + 32]labels.Text = undefined;
         var explicit: [config_sources.max_layouts + 32]bool = @splat(false);
-        const n = @min(total, texts.len);
+        const count = @min(total, texts.len);
         for (self.configuredLayouts(), 0..) |layout, i| {
             if (layout.label.len > 0) {
                 texts[i] = .{};
@@ -260,7 +260,7 @@ pub const Manager = struct {
         }
         for (methods, 0..) |method, j| {
             const i = self.layout_count + j;
-            if (i >= n) break;
+            if (i >= count) break;
             if (method.label.len > 0) {
                 texts[i] = .{};
                 texts[i].set(method.label);
@@ -269,9 +269,9 @@ pub const Manager = struct {
             // The client's strings go with its next refresh; keep our own.
             list[i] = .{ .kind = .fcitx, .id = a.dupe(u8, method.name) catch "", .name = a.dupe(u8, method.display) catch "", .label = "" };
         }
-        labels.disambiguate(texts[0..n], explicit[0..n]);
-        for (list[0..n], 0..) |*source, i| source.label = a.dupe(u8, texts[i].slice()) catch "";
-        self.list = list[0..n];
+        labels.disambiguate(texts[0..count], explicit[0..count]);
+        for (list[0..count], 0..) |*source, i| source.label = a.dupe(u8, texts[i].slice()) catch "";
+        self.list = list[0..count];
         self.announce();
     }
 
@@ -321,8 +321,8 @@ pub const Manager = struct {
     /// their own.
     fn follows(self: *const Manager, keyboard: *Keyboard) bool {
         if (keyboard.synthetic or text_input.isVirtual(keyboard.device)) return false;
-        const kb = keyboard.device.toKeyboard();
-        const keymap = kb.keymap orelse return false;
+        const device_keyboard = keyboard.device.toKeyboard();
+        const keymap = device_keyboard.keymap orelse return false;
         return keymap.numLayouts() == self.layout_count;
     }
 
@@ -330,16 +330,16 @@ pub const Manager = struct {
         if (self.sync_idle) |source| source.remove();
         self.sync_idle = null;
         // The active keyboard last, so the seat ends on the keyboard in use.
-        var it = self.server.input.keyboards.iterator(.forward);
-        while (it.next()) |keyboard| if (keyboard != self.server.layout_keyboard) self.apply(keyboard);
+        var iterator = self.server.input.keyboards.iterator(.forward);
+        while (iterator.next()) |keyboard| if (keyboard != self.server.layout_keyboard) self.apply(keyboard);
         if (self.server.layout_keyboard) |keyboard| self.apply(keyboard);
     }
 
     fn apply(self: *Manager, keyboard: *Keyboard) void {
         if (!self.follows(keyboard)) return;
-        const kb = keyboard.device.toKeyboard();
-        if (kb.modifiers.group == self.active_group) return;
-        kb.setLayoutGroup(self.active_group);
+        const device_keyboard = keyboard.device.toKeyboard();
+        if (device_keyboard.modifiers.group == self.active_group) return;
+        device_keyboard.setLayoutGroup(self.active_group);
     }
 
     pub fn scheduleSync(self: *Manager) void {

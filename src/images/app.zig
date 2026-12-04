@@ -109,16 +109,16 @@ pub const App = struct {
     }
     pub fn deinit(self: *App) void {
         self.deletion.deinit();
-        if (self.operation) |op| op.deinit();
-        if (self.original) |im| im.deinit();
+        if (self.operation) |operation| operation.deinit();
+        if (self.original) |image| image.deinit();
         self.filename.deinit(a);
         self.order.deinit(a);
         self.loader.deinit();
         self.thumbnail_loader.deinit();
         self.image_cache.deinit();
-        if (self.image) |im| im.deinit();
-        for (self.thumbs) |t| if (t) |thumb| {
-            if (thumb.image) |im| im.deinit();
+        if (self.image) |image| image.deinit();
+        for (self.thumbs) |item| if (item) |thumb| {
+            if (thumb.image) |image| image.deinit();
         };
     }
     pub fn getTitle(self: *App) [*:0]const u8 {
@@ -218,50 +218,50 @@ pub const App = struct {
     pub const returnFocusAppId = app_host.returnFocusAppId;
     pub const returnFocusToken = app_host.returnFocusToken;
 };
-pub fn clippedText(cr: *c.cairo_t, str: []const u8, r: Rect, size: f64, bold: bool) void {
+pub fn clippedText(cr: *c.cairo_t, str: []const u8, rect: Rect, size: f64, bold: bool) void {
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
-    c.cairo_rectangle(cr, r.x, r.y, r.w, r.h);
+    c.cairo_rectangle(cr, rect.x, rect.y, rect.w, rect.h);
     c.cairo_clip(cr);
-    drawText(cr, str, r.x, r.y + (r.h + size) / 2 - 2, size, bold);
+    drawText(cr, str, rect.x, rect.y + (rect.h + size) / 2 - 2, size, bold);
 }
-pub fn rounded(cr: *c.cairo_t, r: Rect, radius: f64) void {
-    shell_ui.roundedPath(cr, r.x, r.y, r.w, r.h, radius);
+pub fn rounded(cr: *c.cairo_t, rect: Rect, radius: f64) void {
+    shell_ui.roundedPath(cr, rect.x, rect.y, rect.w, rect.h, radius);
 }
-pub fn paintImage(cr: *c.cairo_t, im: decoder.Image, r: Rect) void {
-    const surface = c.cairo_image_surface_create_for_data(@ptrCast(im.pixels.ptr), c.CAIRO_FORMAT_ARGB32, im.w, im.h, im.w * 4);
+pub fn paintImage(cr: *c.cairo_t, image: decoder.Image, rect: Rect) void {
+    const surface = c.cairo_image_surface_create_for_data(@ptrCast(image.pixels.ptr), c.CAIRO_FORMAT_ARGB32, image.w, image.h, image.w * 4);
     defer c.cairo_surface_destroy(surface);
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
-    c.cairo_translate(cr, r.x, r.y);
-    c.cairo_scale(cr, r.w / @as(f64, @floatFromInt(im.w)), r.h / @as(f64, @floatFromInt(im.h)));
+    c.cairo_translate(cr, rect.x, rect.y);
+    c.cairo_scale(cr, rect.w / @as(f64, @floatFromInt(image.w)), rect.h / @as(f64, @floatFromInt(image.h)));
     c.cairo_set_source_surface(cr, surface, 0, 0);
     c.cairo_pattern_set_filter(c.cairo_get_source(cr), c.CAIRO_FILTER_BILINEAR);
-    c.cairo_rectangle(cr, 0, 0, @floatFromInt(im.w), @floatFromInt(im.h));
+    c.cairo_rectangle(cr, 0, 0, @floatFromInt(image.w), @floatFromInt(image.h));
     c.cairo_fill(cr);
 }
-pub fn checker(cr: *c.cairo_t, r: Rect) void {
+pub fn checker(cr: *c.cairo_t, rect: Rect) void {
     setSource(cr, ui_theme.global.image_checker_dark);
     c.cairo_paint(cr);
     setSource(cr, ui_theme.global.image_checker_light);
     const cell: f64 = ui_theme.global.image_checker_size;
     if (cell <= 0) return;
-    // Only the cells inside the clip: the grid stays anchored at `r`, and a
+    // Only the cells inside the clip: the grid stays anchored at `rect`, and a
     // partial repaint builds a few rectangles instead of thousands.
     var x0: f64 = 0;
     var y0: f64 = 0;
     var x1: f64 = 0;
     var y1: f64 = 0;
     c.cairo_clip_extents(cr, &x0, &y0, &x1, &y1);
-    const right = @min(r.x + r.w, x1);
-    const bottom = @min(r.y + r.h, y1);
-    const first_col: usize = @intFromFloat(@max(0, @floor((x0 - r.x) / cell)));
-    var row: usize = @intFromFloat(@max(0, @floor((y0 - r.y) / cell)));
-    var y: f64 = r.y + @as(f64, @floatFromInt(row)) * cell;
+    const right = @min(rect.x + rect.w, x1);
+    const bottom = @min(rect.y + rect.h, y1);
+    const first_col: usize = @intFromFloat(@max(0, @floor((x0 - rect.x) / cell)));
+    var row: usize = @intFromFloat(@max(0, @floor((y0 - rect.y) / cell)));
+    var y: f64 = rect.y + @as(f64, @floatFromInt(row)) * cell;
     while (y < bottom) : (y += cell) {
         // Light cells sit where column and row parity match.
         const col = first_col + (first_col + row) % 2;
-        var x = r.x + @as(f64, @floatFromInt(col)) * cell;
+        var x = rect.x + @as(f64, @floatFromInt(col)) * cell;
         while (x < right) : (x += cell * 2) c.cairo_rectangle(cr, x, y, cell, cell);
         row += 1;
     }
@@ -283,8 +283,8 @@ pub fn glyph(act: Action) IconId {
     };
 }
 
-pub fn shellRect(r: Rect) shell_ui.Rect {
-    return .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) };
+pub fn shellRect(rect: Rect) shell_ui.Rect {
+    return .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) };
 }
 
 pub fn setSource(cr: *c.cairo_t, color: [4]f32) void {

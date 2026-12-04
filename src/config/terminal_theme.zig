@@ -8,17 +8,17 @@ const names = .{ "bg", "fg", "black", "red", "green", "yellow", "blue", "magenta
 const options = .{ "background", "foreground", "regular0", "regular1", "regular2", "regular3", "regular4", "regular5", "regular6", "regular7", "bright0", "bright1", "bright2", "bright3", "bright4", "bright5", "bright6", "bright7" };
 
 /// `opacity` is `[compositor] terminal_opacity`: null keeps Foot's own `alpha`.
-pub fn enabled(t: Theme, opacity: ?f32) bool {
-    inline for (names) |name| if (@field(t, "terminal_" ++ name) != null) return true;
-    return t.terminal_cursor != null or opacity != null;
+pub fn enabled(theme: Theme, opacity: ?f32) bool {
+    inline for (names) |name| if (@field(theme, "terminal_" ++ name) != null) return true;
+    return theme.terminal_cursor != null or opacity != null;
 }
 
 /// Uses the caller's short-lived launch arena; original arguments are borrowed.
 /// The helper probes Foot's config dialect outside the compositor, then execs
 /// Foot in the same process/scope. Terminals with a launch flag for background
 /// opacity get only that (`opacityArgv`); the rest keep their argv.
-pub fn wrap(a: A, io: std.Io, args: []const []const u8, t: Theme, opacity: ?f32) ![]const []const u8 {
-    if (args.len == 0 or !enabled(t, opacity)) return args;
+pub fn wrap(a: A, io: std.Io, args: []const []const u8, theme: Theme, opacity: ?f32) ![]const []const u8 {
+    if (args.len == 0 or !enabled(theme, opacity)) return args;
     if (!std.mem.eql(u8, std.fs.path.basename(args[0]), "foot")) return opacityArgv(a, args, opacity);
     const directory = try std.process.executableDirPathAlloc(io, a);
     const result = try a.alloc([]const u8, args.len + 2);
@@ -61,7 +61,7 @@ fn hex(a: A, color: [4]f32) ![]const u8 {
 /// Newer Foot has dark/light palettes; older Foot has a single [colors].
 /// Strings are owned by the caller's arena. Pack overrides precede explicit
 /// command-line overrides, so a custom launcher can still choose its colours.
-pub fn argv(a: A, args: []const []const u8, t: Theme, opacity: ?f32, modern: bool) ![]const []const u8 {
+pub fn argv(a: A, args: []const []const u8, theme: Theme, opacity: ?f32, modern: bool) ![]const []const u8 {
     var result: std.ArrayList([]const u8) = .empty;
     try result.append(a, args[0]);
     const sections: []const []const u8 = if (modern) &.{ "colors-dark", "colors-light" } else &.{"colors"};
@@ -70,18 +70,18 @@ pub fn argv(a: A, args: []const []const u8, t: Theme, opacity: ?f32, modern: boo
             try result.append(a, try std.fmt.allocPrint(a, "--override={s}.alpha={d:.2}", .{ section, std.math.clamp(alpha, 0, 1) }));
         }
         inline for (names, options) |name, option| {
-            if (@field(t, "terminal_" ++ name)) |color| {
+            if (@field(theme, "terminal_" ++ name)) |color| {
                 try result.append(a, try std.fmt.allocPrint(a, "--override={s}.{s}={s}", .{ section, option, try hex(a, color) }));
             }
         }
-        if (t.terminal_cursor) |color| {
-            const bg = try hex(a, t.terminal_bg orelse t.window_bg);
-            const fg = try hex(a, color);
-            if (modern) try result.append(a, try std.fmt.allocPrint(a, "--override={s}.cursor={s} {s}", .{ section, bg, fg }));
+        if (theme.terminal_cursor) |color| {
+            const background = try hex(a, theme.terminal_bg orelse theme.window_bg);
+            const foreground = try hex(a, color);
+            if (modern) try result.append(a, try std.fmt.allocPrint(a, "--override={s}.cursor={s} {s}", .{ section, background, foreground }));
         }
     }
-    if (!modern) if (t.terminal_cursor) |color| {
-        try result.append(a, try std.fmt.allocPrint(a, "--override=cursor.color={s} {s}", .{ try hex(a, t.terminal_bg orelse t.window_bg), try hex(a, color) }));
+    if (!modern) if (theme.terminal_cursor) |color| {
+        try result.append(a, try std.fmt.allocPrint(a, "--override=cursor.color={s} {s}", .{ try hex(a, theme.terminal_bg orelse theme.window_bg), try hex(a, color) }));
     };
     try result.appendSlice(a, args[1..]);
     return result.toOwnedSlice(a);

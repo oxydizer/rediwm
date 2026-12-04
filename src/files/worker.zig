@@ -109,7 +109,7 @@ pub const Snapshot = struct {
     collation_name: []const u8 = "C",
 
     pub fn destroy(self: *Snapshot) void {
-        if (self.git) |g| g.destroy();
+        if (self.git) |git_value| git_value.destroy();
         self.arena.deinit();
         std.heap.c_allocator.destroy(self);
     }
@@ -183,7 +183,7 @@ pub const Worker = struct {
 
         const theme_cfg = try theme.resolveConfig(allocator, environ);
         errdefer {
-            for (theme_cfg.base_dirs) |d| allocator.free(d);
+            for (theme_cfg.base_dirs) |dir| allocator.free(dir);
             allocator.free(theme_cfg.base_dirs);
         }
 
@@ -212,10 +212,10 @@ pub const Worker = struct {
         if (@import("install_paths").git_integration) {
             self.git_thread = try std.Thread.spawn(.{}, @import("worker_git.zig").run, .{self});
         }
-        errdefer if (self.git_thread) |t| {
+        errdefer if (self.git_thread) |git_thread| {
             self.stop.store(true, .release);
             notify(self.git_wake);
-            t.join();
+            git_thread.join();
         };
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
@@ -232,28 +232,28 @@ pub const Worker = struct {
 
     pub fn deinit(self: *Worker) void {
         self.requestStop();
-        if (self.thread) |t| t.join();
-        if (self.git_thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
+        if (self.git_thread) |git_thread| git_thread.join();
         self.collate.deinit();
         _ = c.close(self.wake);
         _ = c.close(self.wake_main);
         _ = c.close(self.git_wake);
-        if (self.pending_snapshot) |s| s.destroy();
-        if (self.pending_git) |g| g.destroy();
+        if (self.pending_snapshot) |pending_snapshot| pending_snapshot.destroy();
+        if (self.pending_git) |pending_git| pending_git.destroy();
         if (self.git_job) |*job| job.deinit(self.allocator);
         if (self.git_watch_request) |paths| freePaths(self.allocator, paths);
-        if (self.theme) |t| t.deinit();
+        if (self.theme) |theme_value| theme_value.deinit();
         for (self.history_actions.items) |action| switch (action) {
-            .record, .forget => |p| self.allocator.free(p),
+            .record, .forget => |path| self.allocator.free(path),
             .clear => {},
         };
         self.history_actions.deinit(self.allocator);
-        for (self.theme_installs.items) |p| self.allocator.free(p);
+        for (self.theme_installs.items) |install| self.allocator.free(install);
         self.theme_installs.deinit(self.allocator);
-        if (self.theme_notice) |p| self.allocator.free(p);
-        if (self.application_pending) |p| self.allocator.free(p);
+        if (self.theme_notice) |notice| self.allocator.free(notice);
+        if (self.application_pending) |pending| self.allocator.free(pending);
 
-        for (self.theme_cfg.base_dirs) |d| self.allocator.free(d);
+        for (self.theme_cfg.base_dirs) |dir| self.allocator.free(dir);
         self.allocator.free(self.theme_cfg.base_dirs);
         self.allocator.free(self.current_dir);
         _ = c.pthread_mutex_destroy(&self.mutex);
@@ -477,7 +477,7 @@ pub const Worker = struct {
     }
 
     pub fn freePaths(allocator: Allocator, paths: [][]u8) void {
-        for (paths) |p| allocator.free(p);
+        for (paths) |path| allocator.free(path);
         allocator.free(paths);
     }
 
@@ -505,7 +505,7 @@ pub const Worker = struct {
         var theme_changed = true;
 
         var watched_dir: ?[]u8 = null;
-        defer if (watched_dir) |d| self.allocator.free(d);
+        defer if (watched_dir) |dir| self.allocator.free(dir);
 
         var archive_cache: ArchiveCache = .{};
         defer archive_cache.clear(self.allocator);
@@ -513,7 +513,7 @@ pub const Worker = struct {
         var git_watches: [4]platform.watch.Watch = @splat(platform.watch.none);
         // The folder the window's Git result belongs to.
         var git_dir: ?[]u8 = null;
-        defer if (git_dir) |d| self.allocator.free(d);
+        defer if (git_dir) |dir| self.allocator.free(dir);
 
         while (true) {
             self.runQueued();
@@ -532,7 +532,7 @@ pub const Worker = struct {
             else
                 null;
             theme_changed = false;
-            if (update) |t| self.applyTheme(t, settings.animations);
+            if (update) |theme_update| self.applyTheme(theme_update, settings.animations);
             if (saved) |ok| {
                 _ = c.pthread_mutex_lock(&self.mutex);
                 self.auto_sizes_saved = ok;
@@ -565,13 +565,13 @@ pub const Worker = struct {
                     dir_watcher.remove(dir_watch);
                     dir_watch = platform.watch.none;
                 }
-                if (watched_dir) |d| self.allocator.free(d);
+                if (watched_dir) |dir| self.allocator.free(dir);
                 watched_dir = self.allocator.dupe(u8, cur_dir) catch null;
 
                 if (dir_watcher.fd >= 0 and watched_dir != null) {
                     const recent_path = if (recent.isLocation(cur_dir)) recent.path(self.allocator, self.environ) catch null else null;
-                    defer if (recent_path) |p| self.allocator.free(p);
-                    const watch_path = if (recent_path) |p| std.fs.path.dirname(p).? else if (cur_archive_len > 0) std.fs.path.dirname(cur_dir[0..cur_archive_len]) orelse "/" else watched_dir.?;
+                    defer if (recent_path) |path| self.allocator.free(path);
+                    const watch_path = if (recent_path) |path| std.fs.path.dirname(path).? else if (cur_archive_len > 0) std.fs.path.dirname(cur_dir[0..cur_archive_len]) orelse "/" else watched_dir.?;
                     // A first-run data directory may not exist yet. Watch
                     // its nearest existing parent until it is created.
                     const found = if (recent_path != null) dir_watcher.addOrParent(watch_path, .listing) else dir_watcher.add(watch_path, .listing);
@@ -611,7 +611,7 @@ pub const Worker = struct {
                         if (recent.isLocation(cur_dir)) {
                             // Re-establish the watch after creation or replacement
                             // of the data directory, without a periodic rescan.
-                            if (watched_dir) |d| self.allocator.free(d);
+                            if (watched_dir) |dir| self.allocator.free(dir);
                             watched_dir = null;
                         }
                     }
@@ -635,9 +635,9 @@ pub const Worker = struct {
             defer self.allocator.free(path);
             if (!self.stop.load(.acquire)) self.processApplication(path);
         }
-        for (installs.items) |p| {
-            self.processTheme(p);
-            self.allocator.free(p);
+        for (installs.items) |install| {
+            self.processTheme(install);
+            self.allocator.free(install);
         }
         var install_storage = installs;
         install_storage.deinit(self.allocator);
@@ -654,8 +654,8 @@ pub const Worker = struct {
 
         for (history_actions.items) |action| {
             const result = switch (action) {
-                .record => |p| recent.record(self.allocator, self.io, self.environ, p),
-                .forget => |p| recent.forgetPath(self.allocator, self.io, self.environ, p),
+                .record => |path| recent.record(self.allocator, self.io, self.environ, path),
+                .forget => |path| recent.forgetPath(self.allocator, self.io, self.environ, path),
                 .clear => recent.clear(self.allocator, self.io, self.environ),
             };
             if (result) |_| {
@@ -665,7 +665,7 @@ pub const Worker = struct {
                 self.finishHistory(action, if (result) |_| false else |_| true);
             }
             switch (action) {
-                .record, .forget => |p| self.allocator.free(p),
+                .record, .forget => |path| self.allocator.free(path),
                 .clear => {},
             }
         }
@@ -674,19 +674,19 @@ pub const Worker = struct {
     }
 
     /// A changed theme: the collation follows its formats locale.
-    fn applyTheme(self: *Worker, t: @import("app_kit").settings.ThemeUpdate, animations: @import("ui").anim.Settings) void {
-        const requested = collation.Locale.requested(t.region.formats, self.environ);
+    fn applyTheme(self: *Worker, update: @import("app_kit").settings.ThemeUpdate, animations: @import("ui").anim.Settings) void {
+        const requested = collation.Locale.requested(update.region.formats, self.environ);
         if (!std.mem.eql(u8, requested, self.collate.name())) {
             self.collate.deinit();
-            self.collate = collation.Locale.fromPreferences(t.region.formats, self.environ);
+            self.collate = collation.Locale.fromPreferences(update.region.formats, self.environ);
             self.rescan_requested.store(true, .release);
         }
         _ = c.pthread_mutex_lock(&self.mutex);
         self.animation_settings = animations;
         if (self.theme) |old| old.deinit();
-        self.theme = t;
+        self.theme = update;
         _ = c.pthread_mutex_unlock(&self.mutex);
-        self.scrollbar_width.store(@bitCast(t.value.scrollbar_width), .release);
+        self.scrollbar_width.store(@bitCast(update.value.scrollbar_width), .release);
         notify(self.wake_main);
     }
 
@@ -724,20 +724,20 @@ pub const Worker = struct {
             worker_git.cancel(self);
             self.watchGit(dir_watcher, git_watches, &.{});
         }
-        if (git_dir.*) |d| self.allocator.free(d);
+        if (git_dir.*) |dir| self.allocator.free(dir);
         git_dir.* = self.allocator.dupe(u8, cur_dir) catch null;
         _ = c.pthread_mutex_lock(&self.mutex);
         const old = self.pending_snapshot;
         // A rescan that replaces a listing the window has not taken keeps
         // that listing's Git result: it is the window's first for the folder.
-        if (old) |o| if (snap.git == null and o.git != null and std.mem.eql(u8, o.dir, snap.dir)) {
-            snap.git = o.git;
-            o.git = null;
+        if (old) |previous| if (snap.git == null and previous.git != null and std.mem.eql(u8, previous.dir, snap.dir)) {
+            snap.git = previous.git;
+            previous.git = null;
         };
         self.pending_snapshot = snap;
         _ = c.pthread_mutex_unlock(&self.mutex);
         notify(self.wake_main);
-        if (old) |o| o.destroy();
+        if (old) |previous| previous.destroy();
         if (scan_git) worker_git.queue(self, cur_req_id, cur_dir, cur_show_hidden, snap.collation_name);
     }
 

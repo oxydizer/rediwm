@@ -45,17 +45,17 @@ pub fn detailsActions(self: *App) []const DetailsAction {
 
 /// Opens the View menu under the Details button.
 pub fn openDetailsMenu(self: *App) void {
-    const r = header.rect(self.w, .list);
+    const area = header.rect(self.w, .list);
     self.focus = .file_view;
-    self.openMenu(.details, r.x, r.y + r.h + 4);
+    self.openMenu(.details, area.x, area.y + area.h + 4);
     self.invalidate();
 }
 
 /// Opens the scope menu from the Search split button.
 pub fn openSearchScopeMenu(self: *App) void {
-    const r = header.rect(self.w, .search);
+    const area = header.rect(self.w, .search);
     self.focus = .file_view;
-    self.openMenu(.search_scope, r.x, r.y + r.h + 4);
+    self.openMenu(.search_scope, area.x, area.y + area.h + 4);
     self.invalidate();
 }
 
@@ -107,12 +107,12 @@ pub fn runHeader(self: *App, action: header.Action) void {
             if (self.focused_index) |idx| self.revealIndex(idx);
         },
         .new, .sort, .filter => {
-            const r = header.rect(self.w, action);
+            const area = header.rect(self.w, action);
             self.openMenu(switch (action) {
                 .new => .new,
                 .sort => .sort,
                 else => .filter,
-            }, r.x, r.y + r.h + 4);
+            }, area.x, area.y + area.h + 4);
         },
         .search => {
             self.search_visible = !self.search_visible;

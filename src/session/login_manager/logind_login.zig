@@ -6,9 +6,9 @@ fn sessionString(self: anytype, arena: std.mem.Allocator, path: []const u8, fiel
     var reply = try self.loginCall(.{ .session_field = .{ .path = path, .field = field } });
     defer reply.deinit(self.allocator);
     try reply.expect("v");
-    var r = reply.reader();
-    if (!std.mem.eql(u8, try r.variant(), "s")) return error.InvalidReply;
-    return arena.dupe(u8, try r.string());
+    var reader = reply.reader();
+    if (!std.mem.eql(u8, try reader.variant(), "s")) return error.InvalidReply;
+    return arena.dupe(u8, try reader.string());
 }
 
 /// Only a verified local Wayland user login of this desktop may publish.
@@ -17,25 +17,25 @@ pub fn login(self: anytype, arena: std.mem.Allocator, _: types.Context) ![]const
     var reply = try self.loginCall(.{ .session_for_pid = @intCast(std.posix.system.getpid()) });
     defer reply.deinit(self.allocator);
     try reply.expect("o");
-    var r = reply.reader();
-    const path = try arena.dupe(u8, try r.objectPath());
+    var reader = reply.reader();
+    const path = try arena.dupe(u8, try reader.objectPath());
 
     const uid = blk: {
         var user = try self.loginCall(.{ .session_field = .{ .path = path, .field = .uid } });
         defer user.deinit(self.allocator);
         try user.expect("v");
-        var ur = user.reader();
-        if (!std.mem.eql(u8, try ur.variant(), "(uo)")) return error.InvalidReply;
-        try ur.alignTo(8);
-        break :blk try ur.uint32();
+        var user_reader = user.reader();
+        if (!std.mem.eql(u8, try user_reader.variant(), "(uo)")) return error.InvalidReply;
+        try user_reader.alignTo(8);
+        break :blk try user_reader.uint32();
     };
     const remote = blk: {
         var value = try self.loginCall(.{ .session_field = .{ .path = path, .field = .remote } });
         defer value.deinit(self.allocator);
         try value.expect("v");
-        var vr = value.reader();
-        if (!std.mem.eql(u8, try vr.variant(), "b")) return error.InvalidReply;
-        break :blk try vr.boolean();
+        var value_reader = value.reader();
+        if (!std.mem.eql(u8, try value_reader.variant(), "b")) return error.InvalidReply;
+        break :blk try value_reader.boolean();
     };
     const desktop = try sessionString(self, arena, path, .desktop);
     const desktop_ok = std.ascii.eqlIgnoreCase(desktop, "rediwm") or std.ascii.eqlIgnoreCase(desktop, "rediwm-release-safe");
@@ -54,8 +54,8 @@ pub fn conflict(self: anytype, arena: std.mem.Allocator, session: []const u8) !?
     var reply = try self.loginCall(.list_sessions);
     defer reply.deinit(self.allocator);
     try reply.expect("a(susso)");
-    var r = reply.reader();
-    var rows = try r.array(8);
+    var reader = reply.reader();
+    var rows = try reader.array(8);
     const Row = struct { sid: []const u8, path: []const u8 };
     var candidates: std.ArrayList(Row) = .empty;
     while (rows.offset < rows.bytes.len) {

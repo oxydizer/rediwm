@@ -83,8 +83,8 @@ pub const Barriers = struct {
     }
 
     /// `a` was committed after `b` (wrapping).
-    fn after(a: u32, b: u32) bool {
-        return @as(i32, @bitCast(a -% b)) > 0;
+    fn after(first: u32, second: u32) bool {
+        return @as(i32, @bitCast(first -% second)) > 0;
     }
 
     /// Whether the condition set by commit `seq` has cleared.
@@ -194,8 +194,8 @@ pub const Manager = struct {
     /// barriers of the surfaces it paces that were applied before it.
     pub fn latched(self: *Manager, output: *wlr.Output, latch: u64, content_current: bool) void {
         var any = false;
-        var it = self.fifos.iterator(.forward);
-        while (it.next()) |fifo| {
+        var iterator = self.fifos.iterator(.forward);
+        while (iterator.next()) |fifo| {
             const surface = fifo.surface orelse continue;
             if (!fifo.barriers.armed) continue;
             if (rediwm_surface_frame_pacing_output(surface) != output) continue;
@@ -222,8 +222,8 @@ pub const Manager = struct {
 
     fn releaseIdle(self: *Manager) void {
         self.release_idle = null;
-        var it = self.fifos.iterator(.forward);
-        while (it.next()) |fifo| {
+        var iterator = self.fifos.iterator(.forward);
+        while (iterator.next()) |fifo| {
             if (!fifo.release_pending) continue;
             fifo.release_pending = false;
             fifo.release();
@@ -244,8 +244,8 @@ pub const Manager = struct {
     /// Arms the timer for the earliest deadline, or disarms it.
     fn rearm(self: *Manager) void {
         var earliest: u64 = 0;
-        var it = self.fifos.iterator(.forward);
-        while (it.next()) |fifo| {
+        var iterator = self.fifos.iterator(.forward);
+        while (iterator.next()) |fifo| {
             const deadline = deadlineOf(fifo) orelse continue;
             if (earliest == 0 or deadline < earliest) earliest = deadline;
         }
@@ -268,8 +268,8 @@ pub const Manager = struct {
     fn handleTimer(self: *Manager) c_int {
         self.deadline_ns = 0;
         const now = stats.nowNs();
-        var it = self.fifos.iterator(.forward);
-        while (it.next()) |fifo| {
+        var iterator = self.fifos.iterator(.forward);
+        while (iterator.next()) |fifo| {
             const deadline = deadlineOf(fifo) orelse continue;
             if (deadline > now) continue;
             const hidden = rediwm_surface_frame_pacing_output(fifo.surface.?) == null;
@@ -295,8 +295,8 @@ pub const Manager = struct {
             .destroy => manager.destroy(),
             .get_fifo => |args| {
                 const surface = wlr.Surface.fromWlSurface(args.surface);
-                var it = self.fifos.iterator(.forward);
-                while (it.next()) |existing| {
+                var iterator = self.fifos.iterator(.forward);
+                while (iterator.next()) |existing| {
                     if (existing.surface == surface) {
                         manager.postError(.already_exists, "the surface already has a wp_fifo_v1");
                         return;
@@ -376,10 +376,10 @@ fn handleCommit(listener: *wl.Listener(*wlr.Surface), surface: *wlr.Surface) voi
     fifo.armed_ns = stats.nowNs();
     const output = rediwm_surface_frame_pacing_output(surface);
     fifo.armed_output = output;
-    fifo.armed_latch = if (output) |o| latchOf(o) else 0;
+    fifo.armed_latch = if (output) |found| latchOf(found) else 0;
     // An update that changed nothing builds no frame; this either finds
     // one coming or arms the skipped-commit vblank, which latches.
-    if (output) |o| Output.frameCallbacksWanted(o);
+    if (output) |found| Output.frameCallbacksWanted(found);
     if (fifo.barriers.waitingOnArmed()) fifo.manager.rearm();
 }
 

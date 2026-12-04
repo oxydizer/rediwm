@@ -186,7 +186,7 @@ pub const Config = struct {
             order[index] = item;
             result.visible[id] = visible;
             if (item.canAutomate()) result.auto[id] = automatic or (renamed and visible);
-            if (zone) |s| result.sections[id] = s;
+            if (zone) |target| result.sections[id] = target;
             index += 1;
         }
         if (legacy and index == 4) {
@@ -313,8 +313,8 @@ pub const Layout = struct {
     widths: [count]f32 = @splat(0),
 };
 
-fn spacing(a: Item, b: Item, gap: f32, clock_gap: f32) f32 {
-    return if (a == .clock or b == .clock) clock_gap else gap;
+fn spacing(first: Item, second: Item, gap: f32, clock_gap: f32) f32 {
+    return if (first == .clock or second == .clock) clock_gap else gap;
 }
 
 /// Center the middle group on the output, moving it only to avoid the edges.
@@ -327,7 +327,7 @@ pub fn arrange(config: Config, left: f32, right: f32, center: f32, widths: [coun
         const id = @intFromEnum(item);
         if (!config.shown(item) or widths[id] <= 0) continue;
         const zone = @intFromEnum(config.section(item));
-        if (previous[zone]) |p| totals[zone] += spacing(p, item, gap, clock_gap);
+        if (previous[zone]) |earlier| totals[zone] += spacing(earlier, item, gap, clock_gap);
         totals[zone] += widths[id];
         result.widths[id] = widths[id];
         previous[zone] = item;
@@ -350,7 +350,7 @@ pub fn arrange(config: Config, left: f32, right: f32, center: f32, widths: [coun
         const id = @intFromEnum(item);
         if (!config.shown(item) or widths[id] <= 0) continue;
         const zone = @intFromEnum(config.section(item));
-        if (previous[zone]) |p| cursor[zone] += spacing(p, item, gap, clock_gap);
+        if (previous[zone]) |earlier| cursor[zone] += spacing(earlier, item, gap, clock_gap);
         result.x[id] = cursor[zone];
         cursor[zone] += result.widths[id];
         previous[zone] = item;

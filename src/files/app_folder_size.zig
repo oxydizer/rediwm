@@ -11,17 +11,17 @@ const ViewItem = @import("app_model.zig").ViewItem;
 const formatSize = @import("app_draw.zig").formatSize;
 
 pub fn getOrInitDirsizePool(self: *App) !*dirsize.Pool {
-    if (self.dirsize_pool) |p| return p;
-    const p = try dirsize.Pool.init(self.allocator);
-    self.dirsize_pool = p;
-    return p;
+    if (self.dirsize_pool) |dirsize_pool| return dirsize_pool;
+    const pool = try dirsize.Pool.init(self.allocator);
+    self.dirsize_pool = pool;
+    return pool;
 }
 
 /// Properties adds up the selection's Size and On disk while it is open; the
 /// dialog cancels the walk when it closes (`properties.State.deinit`).
 pub fn startPropertiesSizes(self: *App) void {
-    const dlg = if (self.dialog) |*d| d else return;
-    const props = if (dlg.properties) |*p| p else return;
+    const dlg = if (self.dialog) |*dialog| dialog else return;
+    const props = if (dlg.properties) |*properties| properties else return;
     if (props.sizes != null or (props.selection.len == 0 and !props.isDirectory())) return;
     const pool = self.getOrInitDirsizePool() catch return;
     if (props.selection.len != 0) {
@@ -142,32 +142,32 @@ fn sizable(self: *App, item: ViewItem) bool {
 
 pub fn startFolderSize(self: *App, idx: usize) void {
     if (idx >= self.items.items.len) return;
-    const it = self.items.items[idx];
-    if (!sizable(self, it)) return;
+    const item = self.items.items[idx];
+    if (!sizable(self, item)) return;
     const owner = sizeOwner(self) orelse return;
-    owner.service.request(owner, it.path, .background, .{
+    owner.service.request(owner, item.path, .background, .{
         .force = true,
-        .directory_key = it.directory_key,
+        .directory_key = item.directory_key,
     });
     self.size_viewport = null;
-    self.damagePathSize(it.path);
+    self.damagePathSize(item.path);
 }
 
 pub fn cancelFolderSize(self: *App, idx: usize) void {
     if (idx >= self.items.items.len) return;
-    const it = self.items.items[idx];
-    if (!sizable(self, it)) return;
+    const item = self.items.items[idx];
+    if (!sizable(self, item)) return;
     const owner = if (self.size_owner) |*owner| owner else return;
-    owner.service.stopPath(owner, it.path);
-    self.damagePathSize(it.path);
+    owner.service.stopPath(owner, item.path);
+    self.damagePathSize(item.path);
 }
 
 /// A click on a folder's size: measure it, or stop it while it runs.
 pub fn toggleFolderSize(self: *App, idx: usize) void {
     if (idx >= self.items.items.len) return;
-    const it = self.items.items[idx];
-    if (!sizable(self, it)) return;
-    switch (self.folderSizeInfo(it).status) {
+    const item = self.items.items[idx];
+    if (!sizable(self, item)) return;
+    switch (self.folderSizeInfo(item).status) {
         .measuring, .revalidating => self.cancelFolderSize(idx),
         .partial, .exact => {},
         .unknown, .idle, .stale => self.startFolderSize(idx),
@@ -216,10 +216,10 @@ pub fn hasRunningFolderSize(self: *App) bool {
 }
 
 pub fn damagePathSize(self: *App, path: []const u8) void {
-    for (self.items.items, 0..) |it, idx| {
-        if (std.mem.eql(u8, it.path, path)) {
-            if (self.sizeButtonRect(idx)) |r| {
-                var rect = r;
+    for (self.items.items, 0..) |item, idx| {
+        if (std.mem.eql(u8, item.path, path)) {
+            if (self.sizeButtonRect(idx)) |found| {
+                var rect = found;
                 rect.x -= 2;
                 rect.y -= 2;
                 rect.w += 4;
@@ -242,15 +242,15 @@ pub fn syncFolderSizes(self: *App) void {
 
 /// Damages the size of every folder on screen.
 fn damageVisibleSizes(self: *App) void {
-    const rh = @max(1, self.rowHeight());
+    const row_height = @max(1, self.rowHeight());
     const cols: usize = @intCast(@max(1, self.columns()));
-    const first_row: usize = @intCast(@max(0, @divTrunc(self.scroll_y - self.itemInset(), rh)));
-    const rows: usize = @intCast(@divTrunc(@max(0, self.h), rh) + 2);
+    const first_row: usize = @intCast(@max(0, @divTrunc(self.scroll_y - self.itemInset(), row_height)));
+    const rows: usize = @intCast(@divTrunc(@max(0, self.h), row_height) + 2);
     const first = @min(self.items.items.len, first_row * cols);
     const last = @min(self.items.items.len, first + rows * cols);
     for (first..last) |idx| {
-        if (self.sizeButtonRect(idx)) |r| {
-            var rect = r;
+        if (self.sizeButtonRect(idx)) |found| {
+            var rect = found;
             rect.x -= 2;
             rect.y -= 2;
             rect.w += 4;

@@ -111,8 +111,8 @@ pub fn headerButton(self: *const Client, control: HeaderControl) shell_ui.Rect {
 }
 
 pub fn overHeaderButton(self: *const Client, control: HeaderControl) bool {
-    const r = self.headerButton(control);
-    return self.inside and self.pointer_x >= r.x and self.pointer_x < r.x + r.w and self.pointer_y >= r.y and self.pointer_y < r.y + r.h;
+    const area = self.headerButton(control);
+    return self.inside and self.pointer_x >= area.x and self.pointer_x < area.x + area.w and self.pointer_y >= area.y and self.pointer_y < area.y + area.h;
 }
 
 pub fn toggleMaximized(self: *Client) void {
@@ -144,7 +144,7 @@ pub fn deliverKey(self: *Client, key: u32) void {
     const state = self.xkb_state orelse return;
     const sym = c.xkb_state_key_get_one_sym(state, key + 8);
     var buf: [64]u8 = undefined;
-    const n = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
+    const length = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
     if (!self.app.ctrl and !self.app.alt and !self.app.menu_open) {
         var composed: [128]u8 = undefined;
         if (self.compose.feed(self.locale, sym, &composed)) |value| {
@@ -152,15 +152,15 @@ pub fn deliverKey(self: *Client, key: u32) void {
             return;
         }
     } else self.compose.reset();
-    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+    self.app.handleKey(sym, buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 pub fn appRepeats(self: *Client, key: u32) bool {
     if (self.compose.consumed) return false;
     const state = self.xkb_state orelse return false;
     var buf: [64]u8 = undefined;
-    const n = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
-    return self.app.keyRepeats(c.xkb_state_key_get_one_sym(state, key + 8), buf[0..@intCast(std.math.clamp(n, 0, 63))]);
+    const length = c.xkb_state_key_get_utf8(state, key + 8, &buf, buf.len);
+    return self.app.keyRepeats(c.xkb_state_key_get_one_sym(state, key + 8), buf[0..@intCast(std.math.clamp(length, 0, 63))]);
 }
 
 /// A due repeat of the held key, if the app still takes it where its

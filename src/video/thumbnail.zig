@@ -40,9 +40,9 @@ pub fn run(path: [:0]const u8) !void {
 
     var found = false;
     while (true) {
-        const rc = c.av_read_frame(media.format, packet);
-        if (rc == c.AVERROR_EOF) break;
-        if (rc < 0) return error.DemuxFailed;
+        const result = c.av_read_frame(media.format, packet);
+        if (result == c.AVERROR_EOF) break;
+        if (result < 0) return error.DemuxFailed;
         defer c.av_packet_unref(packet);
 
         if (packet.stream_index != media.video.index) continue;
@@ -76,9 +76,9 @@ fn capture(
     const frame = raw.?;
 
     while (true) {
-        const rc = c.avcodec_receive_frame(decoder, frame);
-        if (rc == c.AVERROR(c.EAGAIN) or rc == c.AVERROR_EOF) return false;
-        if (rc < 0) return error.DecodeFailed;
+        const result = c.avcodec_receive_frame(decoder, frame);
+        if (result == c.AVERROR(c.EAGAIN) or result == c.AVERROR_EOF) return false;
+        if (result < 0) return error.DecodeFailed;
 
         const pts = if (frame.best_effort_timestamp == c.AV_NOPTS_VALUE)
             target
