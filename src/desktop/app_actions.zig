@@ -282,8 +282,16 @@ pub fn finishEdit(self: *App) void {
                 picker.message = "Could not prepare this application launch.";
                 return;
             } orelse return;
-            self.worker.enqueueLaunchIntent(intent, self.open_with_token);
-            self.open_with_launch_pending = true;
+            self.launch_token = self.open_with_token;
+            self.launch_after_id = self.host.newestWindow();
+            self.launched = null;
+            self.launching_until = @import("app_draw.zig").nowMs() + 30000;
+            self.syncCursor();
+            self.open_with_launch_pending = self.worker.enqueueLaunchIntent(intent, self.open_with_token);
+            if (!self.open_with_launch_pending) {
+                self.endLaunch();
+                picker.message = "Could not queue the application launch.";
+            }
         }
         return;
     }
