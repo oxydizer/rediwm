@@ -370,6 +370,7 @@ fn walkSelection(pool: *Pool, ctx: *WorkerContext, job: *Job, roots: []const [:0
         };
         if (entry.kind != .directory) {
             _ = job.bytes.fetchAdd(@intCast(entry.size), .monotonic);
+            if (entry.kind == .regular) _ = job.files.fetchAdd(1, .monotonic);
             if (firstSighting(job, entry)) _ = job.allocated.fetchAdd(blockBytes(entry.blocks), .monotonic);
             continue;
         }
