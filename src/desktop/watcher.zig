@@ -388,18 +388,19 @@ pub const Worker = struct {
     }
 
     /// Copies selected paths before queueing MIME/application discovery.
-    pub fn requestOpenWith(self: *Worker, paths: []const []const u8, token: u64) void {
-        const items = a.alloc([]const u8, paths.len) catch return;
+    pub fn requestOpenWith(self: *Worker, paths: []const []const u8, token: u64) bool {
+        const items = a.alloc([]const u8, paths.len) catch return false;
         var owned: OwnedPaths = .{ .items = items };
         for (paths) |path| {
             const copy = a.dupe(u8, path) catch {
                 owned.deinit();
-                return;
+                return false;
             };
             items[owned.len] = copy;
             owned.len += 1;
         }
         self.enqueue(.{ .kind = .open_with_discover, .path = "", .paths = owned, .token = token });
+        return true;
     }
     fn failedEnqueue(self: *Worker, cmd: Command) void {
         if (cmd.fd >= 0) _ = c.close(cmd.fd);
