@@ -388,3 +388,5 @@ test "reported relocation and removal reconcile both parents and old paths" {
     try std.testing.expectEqual(@as(i64, 2), ask(&owner, b, .{}).bytes);
     try std.testing.expectEqual(st.Status.exact, svc.lookup(a).status);
 }
+
+test { _ = @import("mutation_hub.zig"); }

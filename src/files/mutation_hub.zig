@@ -1,0 +1,159 @@
+//! Consumer-neutral mutation lifetime and publication ordering.
+//! No allocation or filesystem I/O while the hub is locked.
+const std = @import("std");
+const c = @import("c_gfx");
+
+pub const Hub = struct {
+    pub const capacity = 64;
+    pub const precise_capacity = 32;
+    pub const path_capacity = 4096;
+    pub const Token = struct { slot: usize, generation: u64 };
+    const Slot = struct {
+        generation: u64 = 0,
+        active: bool = false,
+        len: usize = 0,
+        path: [path_capacity]u8 = undefined,
+    };
+    mutex: c.pthread_mutex_t = undefined,
+    slots: [capacity]Slot = @splat(.{}),
+    epoch: u64 = 0,
+    closed: bool = false,
+
+    // Initialize in final storage; never copy an initialized hub.
+    pub fn init(self: *Hub) !void {
+        self.* = .{};
+        if (c.pthread_mutex_init(&self.mutex, null) != 0) return error.MutexInitFailed;
+    }
+    pub fn deinit(self: *Hub) void {
+        std.debug.assert(self.closed);
+        for (&self.slots) |*slot| std.debug.assert(!slot.active);
+        _ = c.pthread_mutex_destroy(&self.mutex);
+    }
+    fn lock(self: *Hub) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+    }
+    pub fn unlock(self: *Hub) void {
+        _ = c.pthread_mutex_unlock(&self.mutex);
+    }
+    pub fn close(self: *Hub) void {
+        self.lock();
+        defer self.unlock();
+        self.closed = true;
+    }
+    fn advance(self: *Hub) void {
+        // Never wrap an epoch and accidentally authorize an obsolete read.
+        self.epoch += 1;
+    }
+    pub fn begin(self: *Hub, path: []const u8) !Token {
+        self.lock();
+        defer self.unlock();
+        if (self.closed) return error.Closed;
+        // Reserve epoch space for every outstanding end and this begin/end.
+        if (self.epoch >= std.math.maxInt(u64) - capacity - 2) return error.EpochExhausted;
+        for (&self.slots, 0..) |*slot, i| {
+            if (slot.active or slot.generation == std.math.maxInt(u64)) continue;
+            slot.generation += 1;
+            slot.active = true;
+            const scope = std.mem.trimEnd(u8, path, "/");
+            slot.len = 0;
+            // Empty, nonabsolute, root and oversized scopes are global.
+            if (i < precise_capacity and scope.len > 0 and scope.len <= path_capacity and scope[0] == '/') {
+                @memcpy(slot.path[0..scope.len], scope);
+                slot.len = scope.len;
+            }
+            self.advance();
+            return .{ .slot = i, .generation = slot.generation };
+        }
+        return error.ScopeCapacity;
+    }
+    pub fn end(self: *Hub, token: Token) !void {
+        self.lock();
+        defer self.unlock();
+        if (token.slot >= capacity) return error.InvalidToken;
+        const slot = &self.slots[token.slot];
+        if (!slot.active or slot.generation != token.generation) return error.InvalidToken;
+        slot.active = false;
+        self.advance();
+    }
+    pub fn currentEpoch(self: *Hub) u64 {
+        self.lock();
+        defer self.unlock();
+        return self.epoch;
+    }
+    fn covers(a: []const u8, b: []const u8) bool {
+        return std.mem.eql(u8, a, b) or
+            (b.len > a.len and std.mem.startsWith(u8, b, a) and b[a.len] == '/');
+    }
+    fn blocked(self: *Hub, path: []const u8) bool {
+        const scope = std.mem.trimEnd(u8, path, "/");
+        for (&self.slots) |*slot| {
+            if (!slot.active) continue;
+            if (slot.len == 0 or scope.len == 0 or scope[0] != '/') return true;
+            const active = slot.path[0..slot.len];
+            if (covers(active, scope) or covers(scope, active)) return true;
+        }
+        return false;
+    }
+    /// On success the caller owns the hub lock until its bounded publication
+    /// completes. The consumer must already hold its own state lock and check
+    /// its local revision. No callbacks or I/O while authorized.
+    pub fn authorize(self: *Hub, applied_epoch: u64, path: []const u8) bool {
+        self.lock();
+        if (self.closed or applied_epoch != self.epoch or self.blocked(path)) {
+            self.unlock();
+            return false;
+        }
+        return true;
+    }
+};
+
+test "mutation scope lifetimes overlap independently and reject stale tokens" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const a = try hub.begin("/root/a");
+    const b = try hub.begin("/root/a/sub");
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/root/a"));
+    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/root/ab"));
+    hub.unlock();
+    try hub.end(a);
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/root/a"));
+    const replacement = try hub.begin("/other");
+    try std.testing.expectError(error.InvalidToken, hub.end(a));
+    try hub.end(b);
+    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/root/a"));
+    hub.unlock();
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/other"));
+    try hub.end(replacement);
+}
+
+test "mutation epoch rejects delayed delivery even after scope ends" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const old = hub.currentEpoch();
+    const token = try hub.begin("/a");
+    try hub.end(token);
+    try std.testing.expect(!hub.authorize(old, "/b"));
+    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/b"));
+    hub.unlock();
+}
+
+test "mutation capacity degrades globally without losing token lifetimes" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    var tokens: [Hub.capacity]Hub.Token = undefined;
+    for (&tokens) |*token| token.* = try hub.begin("/a");
+    try std.testing.expectError(error.ScopeCapacity, hub.begin("/b"));
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
+    for (tokens[Hub.precise_capacity..]) |token| try hub.end(token);
+    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/b"));
+    hub.unlock();
+    for (tokens[0..Hub.precise_capacity]) |token| try hub.end(token);
+    hub.close();
+    try std.testing.expectError(error.Closed, hub.begin("/a"));
+}
