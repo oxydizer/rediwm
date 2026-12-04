@@ -172,9 +172,9 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     self.invalidate();
     if (self.edit == .add_app or self.edit == .open_with) {
         if (button_code == 272) {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
             if (self.applications) |*picker| {
-                const w = self.geometry.w;
-                const h = self.geometry.h - self.geometry.bottom;
                 if (picker.pointerButton(w, h, self.x, self.y, pressed)) return;
                 if (pressed) {
                     const bounds = picker.geometry(w, h).box;
@@ -183,9 +183,21 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
                         self.closePicker();
                         self.edit = .none;
                     } else {
-                        const action = picker.click(w, h, self.x, self.y);
-                        self.pickerAction(action);
+                        const search = picker.searchRect(w, h);
+                        if (self.x >= search.x and self.y >= search.y and self.x < search.x + search.w and self.y < search.y + search.h) {
+                            picker.focus = .search;
+                        } else {
+                            const action = picker.click(w, h, self.x, self.y);
+                            self.pickerAction(action);
+                        }
                     }
+                }
+            } else if (self.edit == .open_with and pressed) {
+                const px = @divTrunc(w - 420, 2);
+                const py = @divTrunc(h - 120, 2);
+                if (self.x < px or self.y < py or self.x >= px + 420 or self.y >= py + 120) {
+                    self.closePicker();
+                    self.edit = .none;
                 }
             }
         }
