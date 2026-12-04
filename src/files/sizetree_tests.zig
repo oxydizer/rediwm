@@ -301,3 +301,38 @@ test "mutation invalidation preserves totals and rejects obsolete scan" {
     try std.testing.expectEqual(@as(i64, 20), s.nodes.items[root].total);
     try std.testing.expectEqual(@as(u32, 0), s.nodes.items[root].pending);
 }
+
+test "dormant mutation remains stale until demand returns" {
+    var tmp_buf: [256]u8 = undefined;
+    const root = try makeTestDir(&tmp_buf);
+    defer ops.deleteRecursive(std.testing.allocator, root) catch unreachable;
+    var child_buf: [512]u8 = undefined;
+    const child = try std.fmt.bufPrint(&child_buf, "{s}/child", .{root});
+    try sh(root, "mkdir child && printf 12345 > child/file && printf abc > other");
+    const svc = try st.Service.create(std.testing.allocator, 1, yes);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    try std.testing.expectEqual(@as(i64, 8), ask(&owner, root, .{}).bytes);
+    try std.testing.expectEqual(@as(i64, 5), ask(&owner, child, .{}).bytes);
+    const key = blk: {
+        svc.lock();
+        defer svc.unlock();
+        break :blk svc.nodes.items[svc.paths.get(child).?.node].key;
+    };
+    owner.clear();
+    settle(svc);
+    try sh(root, "rm child/file");
+    svc.invalidateDirectory(key, false);
+    svc.invalidateDirectory(key, false);
+    try std.testing.expect(!svc.busy());
+    const dormant = svc.lookup(root);
+    try std.testing.expectEqual(st.Status.stale, dormant.status);
+    try std.testing.expectEqual(@as(i64, 8), dormant.bytes);
+    try std.testing.expectEqual(st.Status.stale, svc.lookup(child).status);
+    const resumed = ask(&owner, root, .{});
+    try std.testing.expectEqual(st.Status.exact, resumed.status);
+    try std.testing.expectEqual(@as(i64, 3), resumed.bytes);
+    try std.testing.expectEqual(st.Status.exact, svc.lookup(child).status);
+    try std.testing.expectEqual(@as(i64, 0), svc.lookup(child).bytes);
+}
