@@ -131,6 +131,15 @@ fn waitCount(loop: *wl.EventLoop, client: *Client, count: usize) !void {
         if (client.playerRegistry().count == count) return;
         try loop.dispatch(50);
     }
+    std.debug.print(
+        "MPRIS registry timeout: expected={d} actual={d} failed={} listing={} reconcile_needed={} pending_calls={d}\\n",
+        .{ count, client.playerRegistry().count, client.failed, client.listing, client.reconcile_needed, client.connection.pending.items.len },
+    );
+    for (client.playerRegistry().entries[0..@min(client.playerRegistry().count, 6)]) |*entry| {
+        std.debug.print("  remaining: {s} owner={s} token={d}\\n", .{
+            entry.busName(), entry.destination(), entry.state.token,
+        });
+    }
     return error.DiscoveryTimeout;
 }
 
