@@ -172,6 +172,8 @@ pub const Coordinator = struct {
     aborting: bool = false,
     /// What disposing a window-owned resource needs, by ledger handle id.
     window_held: std.AutoHashMapUnmanaged(u64, WindowHeld) = .empty,
+    /// Archive staging pinned by each transfer until that job reaches a terminal state.
+    job_staging_holds: std.AutoHashMapUnmanaged(JobId, std.ArrayList(io_resource_ledger.Handle)) = .empty,
     /// Archive jobs until their staging is published, handed off or gone.
     archives: std.AutoHashMapUnmanaged(JobId, archives.Archive) = .empty,
     /// Member and export staging waiting for its window to take it.
@@ -242,6 +244,9 @@ pub const Coordinator = struct {
         var held = self.window_held.valueIterator();
         while (held.next()) |entry| self.allocator.free(entry.path);
         self.window_held.deinit(self.allocator);
+        var job_holds = self.job_staging_holds.valueIterator();
+        while (job_holds.next()) |handles| handles.deinit(self.allocator);
+        self.job_staging_holds.deinit(self.allocator);
         self.task_backlog.deinit(self.allocator);
         self.staging_backlog.deinit(self.allocator);
         self.prepare_backlog.deinit(self.allocator);
@@ -479,6 +484,10 @@ pub const Coordinator = struct {
             return self.failSubmit(&record, err);
         record.id = job_id;
         record.state = .planning;
+        self.acquireStagingHolds(job_id, routed.window_id, request.sources) catch |err| {
+            std.debug.assert(manager.discardPlanningJob(job_id));
+            return self.failSubmit(&record, err);
+        };
         self.preparing.ensureUnusedCapacity(self.allocator, 1) catch |err| {
             std.debug.assert(manager.discardPlanningJob(job_id));
             return self.failSubmit(&record, err);
