@@ -557,3 +557,34 @@ test "owner discovery requests complete through event loop transport" {
     try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
     try std.testing.expect(client.pending_owners[0].client == null);
 }
+
+test "registry and owner pool capacity preserve reconciliation demand" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    client.matches_ready = 2;
+    var name_buf: [255]u8 = undefined;
+    for (0..registry_mod.max_players) |i| {
+        const name = try std.fmt.bufPrint(&name_buf, player_prefix ++ "capacity_{d}", .{i});
+        _ = try client.registry.observe(name, ":1.7");
+        client.pending_owners[i] = .{ .client = &client };
+    }
+    try std.testing.expectError(error.TooManyPlayers, client.getOwner(player_prefix ++ "overflow"));
+    try std.testing.expectError(error.RegistryFull, client.registry.observe(player_prefix ++ "overflow", ":1.8"));
+    client.reconcile_needed = true;
+    client.reconcile();
+    try std.testing.expect(client.reconcile_needed);
+    try std.testing.expect(!client.listing);
+    _ = try client.registry.observe(player_prefix ++ "capacity_0", "");
+    client.reconcile();
+    try std.testing.expect(client.reconcile_needed);
+    try std.testing.expect(!client.listing);
+    for (&client.pending_owners) |*slot| slot.* = .{};
+    // The connection is deliberately unregistered: a failed enumeration
+    // must retain demand rather than silently discard it.
+    client.reconcile();
+    try std.testing.expect(client.reconcile_needed);
+    try std.testing.expect(!client.listing);
+    _ = try client.registry.observe(player_prefix ++ "overflow", ":1.8");
+    try std.testing.expectEqual(@as(usize, registry_mod.max_players), client.registry.count);
+}
