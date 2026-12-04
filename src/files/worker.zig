@@ -18,6 +18,9 @@ pub const Item = struct {
     git_status: git.Status = .clean,
     git_lines: ?git.LineCounts = null,
     missing: bool = false,
+    /// lstat identity for recursive-search result deduplication.
+    device_id: u64 = 0,
+    inode_id: u64 = 0,
     name: []const u8,
     /// Path relative to the listed folder, for the flat list of changed files.
     label: []const u8 = "",
