@@ -95,6 +95,8 @@ test "staging job holds block consumer retirement and defer disposal" {
     try std.testing.expectEqual(@as(usize, 1), ledger.jobResourceCount(100));
     try std.testing.expectEqual(@as(usize, 1), ledger.jobResourceCount(101));
     try std.testing.expect(!(try ledger.requestDisposal(staging, 15)));
+    var pending: [1]ledger_mod.Handle = undefined;
+    try std.testing.expectEqual(@as(usize, 0), ledger.windowResources(15, &pending));
     try std.testing.expectError(error.StagingResourceDisposing, ledger.holdForJob(staging, 102));
     try std.testing.expectError(error.ResourceHeldByJob, ledger.takeFromWindow(staging, 15, .operation_worker));
 
