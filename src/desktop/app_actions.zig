@@ -278,7 +278,7 @@ pub fn finishEdit(self: *App) void {
     if (self.edit == .open_with) {
         if (self.open_with_pending or self.open_with_launch_pending) return;
         if (self.applications) |*picker| {
-            var intent = picker.prepareLaunch() catch {
+            const intent = picker.prepareLaunch() catch {
                 picker.message = "Could not prepare this application launch.";
                 return;
             } orelse return;
