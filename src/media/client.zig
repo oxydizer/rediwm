@@ -215,3 +215,32 @@ pub const Client = struct {
         if (!std.mem.eql(u8, iface, "org.mpris.MediaPlayer2.Player")) return;
     }
 };
+
+test "owner callback releases failed and invalidated request slots" {
+    var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
+    var client: Client = .{ .allocator = std.testing.allocator, .connection = &connection };
+    const name = player_prefix ++ "test";
+    const slot = &client.pending_owners[0];
+    slot.* = .{ .client = &client, .valid = true, .len = name.len };
+    @memcpy(slot.name[0..name.len], name);
+    Client.ownerReply(slot, &connection, error.Timeout);
+    try std.testing.expect(slot.client == null);
+    slot.* = .{ .client = &client, .valid = true, .len = name.len };
+    @memcpy(slot.name[0..name.len], name);
+    client.invalidateOwner(name);
+    try std.testing.expect(!slot.valid);
+    try std.testing.expect(slot.client != null);
+    Client.ownerReply(slot, &connection, error.Disconnected);
+    try std.testing.expect(slot.client == null);
+    try std.testing.expectEqual(@as(usize, 0), client.registry.count);
+}
+
+test "disconnect clears registry and disables discovery" {
+    var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
+    var client: Client = .{ .allocator = std.testing.allocator, .connection = &connection };
+    _ = try client.registry.observe(player_prefix ++ "test", ":1.2");
+    Client.disconnected(&client);
+    try std.testing.expect(client.failed);
+    try std.testing.expectEqual(@as(usize, 0), client.registry.count);
+    try std.testing.expectEqual(@as(u8, 0), client.matches_ready);
+}
