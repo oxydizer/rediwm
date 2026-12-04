@@ -49,6 +49,8 @@
 //!   transferTab(*App, *App, u32, u32) !bool, deinit(*App), and a `tab_transfer`
 //!   field of type ?TabTransfer for moving live tabs between windows. The host
 //!   owns and deinitializes the apps it creates for detached tabs;
+//!   takeNewWindow(*App) !?App and deinit(*App) to open a new app window.
+//!   The host consumes requests between event-loop iterations and owns the result;
 //!   composition(*App) ?Composition, commitComposition(*App, []const u8) and
 //!   setPreedit(*App, Preedit) for input methods (window_text_input.zig).
 //!   keyEvent(*App, KeyEvent): each press, repeat and release, before handleKey.
@@ -763,7 +765,7 @@ pub fn Host(comptime App: type) type {
             self.cursor_surface.destroy();
             self.surface.destroy();
             self.deinit();
-            if (@hasDecl(App, "initDetached") and self.owned_app) {
+            if ((@hasDecl(App, "initDetached") or @hasDecl(App, "takeNewWindow")) and self.owned_app) {
                 self.app.deinit();
                 a.destroy(self.app);
             }

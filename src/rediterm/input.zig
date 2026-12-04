@@ -44,7 +44,7 @@ fn isModifier(sym: u32) bool {
     };
 }
 
-pub const Shortcut = enum { copy, paste, page_up, page_down, previous_prompt, next_prompt, new_tab, close_tab, zoom_in, zoom_out, zoom_reset, find, hints };
+pub const Shortcut = enum { copy, paste, page_up, page_down, previous_prompt, next_prompt, new_window, new_tab, close_tab, zoom_in, zoom_out, zoom_reset, find, hints };
 
 const TabShortcut = union(enum) {
     cycle: bool,
@@ -77,6 +77,7 @@ pub fn shortcutOf(self: *const App, sym: u32) ?Shortcut {
         c.XKB_KEY_0, c.XKB_KEY_KP_0 => return .zoom_reset,
         else => {},
     };
+    if (self.ctrl and !self.shift and !self.alt and (sym == c.XKB_KEY_n or sym == c.XKB_KEY_N)) return .new_window;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_t or sym == c.XKB_KEY_T)) return .new_tab;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_w or sym == c.XKB_KEY_W)) return .close_tab;
     if (self.ctrl and self.shift and !self.alt and (sym == c.XKB_KEY_f or sym == c.XKB_KEY_F)) return .find;
@@ -137,12 +138,15 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
         return;
     }
     if (takeZoom(self, sym)) return;
+    if (shortcutOf(self, sym) == .new_window) return menus.activate(self, .new_window);
     if (self.menu.isOpen()) {
         if (shortcutOf(self, sym) == .find) return menus.activate(self, .find);
         switch (sym) {
             c.XKB_KEY_Escape => menus.dismiss(self),
             c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => menus.activateSelected(self),
             c.XKB_KEY_Up, c.XKB_KEY_Down => menus.moveSelection(self, sym == c.XKB_KEY_Up),
+            c.XKB_KEY_Right => menus.enterOptions(self),
+            c.XKB_KEY_Left => menus.leaveOptions(self),
             else => if (shortcutOf(self, sym) == .new_tab) menus.activate(self, .new_tab),
         }
         return;
@@ -172,7 +176,7 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
             tc.ft_scroll(session, if (a == .page_up) page else -page);
             self.dirty = true;
         },
-        .previous_prompt, .next_prompt, .new_tab, .close_tab, .zoom_in, .zoom_out, .zoom_reset, .find, .hints => unreachable,
+        .previous_prompt, .next_prompt, .new_window, .new_tab, .close_tab, .zoom_in, .zoom_out, .zoom_reset, .find, .hints => unreachable,
     } else if (running) {
         if (tab.selection != null) self.dirty = true;
         tab.selection = null;
@@ -189,7 +193,7 @@ pub fn keyRepeats(self: *App, sym: u32, text: []const u8) bool {
         .zoom_in, .zoom_out => return true,
         .find => return self.find_open,
         .page_up, .page_down, .previous_prompt, .next_prompt => if (self.find_open) return true,
-        .zoom_reset, .copy, .paste, .new_tab, .close_tab, .hints => return false,
+        .zoom_reset, .copy, .paste, .new_window, .new_tab, .close_tab, .hints => return false,
     } else if (self.find_open) {
         switch (sym) {
             c.XKB_KEY_Return,

@@ -1,8 +1,34 @@
-"""RediTerm's saved paste shortcut and live PTY moves between titlebar strips."""
+"""RediTerm windows, saved paste shortcut and live PTY moves between titlebar strips."""
 import base64
 from pathlib import Path
 
 from xwayland_support import wait_for
+
+
+def check_new_windows(ipc, work, windows, chord, run, open_menu, original):
+    # Both New Window actions start an independent shell in the active tab's directory.
+    directory = work / "new-window"
+    directory.mkdir()
+    run("cd new-window; window_value=original; touch ready")
+    wait_for(lambda: (directory / "ready").exists(), "the shell did not change directories")
+    for method in ("menu", "shortcut"):
+        if method == "menu":
+            client = open_menu()
+            ipc.click_at(client["x"] + 55, client["y"] + 28)
+        else:
+            chord(29, 49)  # Ctrl+N.
+        new = wait_for(lambda: next((w["id"] for w in windows() if w["id"] != original), None),
+                       f"New Window via {method} did not open")
+        assert len(windows()) == 2
+        ipc.focus_window(new)
+        ipc.wait_for("window_focused", window_id=new)
+        result = f"new-window-{method}"
+        run(f"pwd > ../{result}; printf %s ${{window_value-unset}} >> ../{result}; exit")
+        ipc.wait_for("window_closed", window_id=new)
+        assert (work / result).read_text() == f"{directory}\nunset"
+        ipc.focus_window(original)
+        ipc.wait_for("window_focused", window_id=original)
+    run("cd ..")
 
 
 def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
@@ -17,13 +43,22 @@ def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
         b = wait_for(lambda: box(wid, name), f"missing {name} in {wid}")
         return b["x"] + min(18, b["width"] // 2), b["y"] + b["height"] // 2
 
-    def toggle_paste(wid):
+    def toggle_paste(wid, pointer=False):
         b = ipc.get_window_debug(wid)
         ipc.click_at(b["chrome_box"]["x"] + 18, b["chrome_box"]["y"] + b["titlebar_height"] // 2)
         ipc.wait_for_frame()
-        for _ in range(4):
+        if pointer:
+            client = b["client_box"]
+            ipc.move_cursor(client["x"] + 55, client["y"] + 124)  # Options.
+            ipc.wait_for_frame()
+            ipc.click_at(client["x"] + 265, client["y"] + 156)  # Paste with Ctrl+V.
+        else:
+            for _ in range(4):
+                ipc.key_down_up(108)  # Down to Options.
+            ipc.key_down_up(106)  # Right opens the submenu.
+            ipc.key_down_up(108)
             ipc.key_down_up(108)  # Down to Paste with Ctrl+V.
-        ipc.key_down_up(28)
+            ipc.key_down_up(28)
 
     def expect_file(name, expected):
         path = work / name
@@ -101,7 +136,7 @@ def check_tab_transfer(ipc, work, launch, windows, chord, run, env):
     ipc.focus_window(wid)
     ipc.wait_for("window_geometry_settled", window_id=wid)
     check_paste("reopened-paste")
-    toggle_paste(wid)
+    toggle_paste(wid, pointer=True)
     wait_for(lambda: preference.read_text().strip() == "false", "Ctrl+V was not disabled")
     run("exit")
     assert app.wait(timeout=5) == 0

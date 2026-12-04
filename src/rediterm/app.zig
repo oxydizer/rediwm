@@ -53,6 +53,8 @@ pub const App = struct {
 
     /// Where the shell starts, and the command run instead of it (`-e`).
     directory: [:0]const u8,
+    /// The initial tab's directory when opened from another window.
+    initial_directory: ?[:0]u8 = null,
     io: std.Io,
     environ: std.process.Environ,
     children: platform.child.Set = .{},
@@ -68,6 +70,7 @@ pub const App = struct {
     failure: ?[]const u8 = null,
     tabs: std.ArrayList(sessions.Tab) = .empty,
     next_id: u32 = 1,
+    new_window_requested: bool = false,
     tab_transfer: ?@import("app_kit").window.TabTransfer = null,
     selected: usize = 0,
     closing: bool = false,
@@ -159,6 +162,7 @@ pub const App = struct {
     pub fn deinit(self: *App) void {
         for (self.tabs.items) |tab| tab.deinit();
         self.tabs.deinit(gpa);
+        if (self.initial_directory) |path| gpa.free(path);
         self.clipboard.deinit(gpa);
         self.osc52.deinit();
         self.preedit.deinit(gpa);
@@ -176,6 +180,7 @@ pub const App = struct {
     pub const current = sessions.current;
     pub const inputTab = sessions.inputTab;
     pub const newTab = sessions.newTab;
+    pub const takeNewWindow = sessions.takeNewWindow;
     pub const selectTab = sessions.selectTab;
     pub const closeTab = sessions.closeTab;
     pub const canTransferTab = sessions.canTransferTab;

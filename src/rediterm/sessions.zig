@@ -171,8 +171,8 @@ pub fn add(self: *App, command: App.Command, hold: bool, title: ?[:0]const u8) v
         return;
     };
     var dir_buf: directory.Buffer = undefined;
-    const inherited = if (self.inputTab()) |active| active.workingDirectory(self, &dir_buf) else self.directory;
-    const launch_directory = if (std.mem.eql(u8, inherited, self.directory)) null else gpa.dupeSentinel(u8, inherited, 0) catch null;
+    const launch_directory = self.initial_directory orelse copyCurrentDirectory(self, &dir_buf) catch null;
+    self.initial_directory = null;
     self.leaveTab();
     const id = nextTabId(self);
     const tab = self.tabs.addOneAssumeCapacity();
@@ -181,6 +181,25 @@ pub fn add(self: *App, command: App.Command, hold: bool, title: ?[:0]const u8) v
     self.failure = null;
     self.selected = self.tabs.items.len - 1;
     self.viewChanged();
+}
+
+fn copyCurrentDirectory(self: *App, buf: *directory.Buffer) !?[:0]u8 {
+    const active = self.inputTab() orelse return null;
+    const path = active.workingDirectory(self, buf);
+    if (std.mem.eql(u8, path, self.directory)) return null;
+    return try gpa.dupeSentinel(u8, path, 0);
+}
+
+pub fn takeNewWindow(self: *App) !?App {
+    if (!self.new_window_requested) return null;
+    self.new_window_requested = false;
+    if (self.closed or self.closing or self.close_dialog.target != null) return null;
+
+    var dir_buf: directory.Buffer = undefined;
+    var app = self.initDetached();
+    app.started = false;
+    app.initial_directory = try copyCurrentDirectory(self, &dir_buf);
+    return app;
 }
 
 fn nextTabId(self: *App) u32 {

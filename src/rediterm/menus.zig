@@ -11,13 +11,18 @@ const menu = ui.context_menu;
 const Rect = menu.Rect;
 
 const Kind = enum { titlebar, terminal };
-pub const Item = enum { new_tab, find, auto_copy, ctrl_v_paste, busy_caret, copy, paste, copy_link };
+const Item = enum { new_window, new_tab, find, options, auto_copy, ctrl_v_paste, busy_caret, back, copy, paste, copy_link };
+const titlebar_items = [_]Item{ .new_window, .new_tab, .find, .options };
+const terminal_items = [_]Item{ .copy, .paste, .copy_link, .find };
+const option_items = [_]Item{ .auto_copy, .ctrl_v_paste, .busy_caret, .back };
 
 pub const Menu = struct {
     kind: ?Kind = null,
     x: f64 = 0,
     y: f64 = 0,
-    selected: ?usize = null,
+    selected: ?Item = null,
+    options_open: bool = false,
+    option_selected: ?Item = null,
     link: [links.buffer_size]u8 = undefined,
     link_len: usize = 0,
 
@@ -26,24 +31,51 @@ pub const Menu = struct {
     }
 };
 
-fn items(kind: Kind) []const Item {
-    return switch (kind) {
-        .titlebar => &.{ .new_tab, .find, .auto_copy, .ctrl_v_paste, .busy_caret },
-        .terminal => &.{ .copy, .paste, .copy_link, .find },
-    };
-}
+const Panel = struct {
+    box: Rect,
+    items: []const Item,
 
-fn boxFor(self: *const App, count: usize) Rect {
+    fn hit(self: Panel, x: f64, y: f64) ?Item {
+        for (self.items, 0..) |item, i| {
+            if (rowFor(self.box, self.items.len, i).contains(x, y)) return item;
+        }
+        return null;
+    }
+};
+
+fn boxFor(self: *const App, count: usize, x: f64, y: f64) Rect {
     const width = @min(menu.width, @max(1, self.w - 12));
     const height = @min(count * menu.row_height + 2 * menu.padding, @as(usize, @intCast(@max(1, self.h - 12))));
     const max_x: f64 = @floatFromInt(@max(6, self.w - width - 6));
     const max_y: f64 = @floatFromInt(@max(6, self.h - @as(i32, @intCast(height)) - 6));
     return .{
-        .x = std.math.clamp(self.menu.x, 6, max_x),
-        .y = std.math.clamp(self.menu.y, @min(controls.inset(self) + 6, max_y), max_y),
+        .x = std.math.clamp(x, 6, max_x),
+        .y = std.math.clamp(y, @min(controls.inset(self) + 6, max_y), max_y),
         .w = @floatFromInt(width),
         .h = @floatFromInt(height),
     };
+}
+
+fn mainPanel(self: *const App, kind: Kind) Panel {
+    const items: []const Item = switch (kind) {
+        .titlebar => &titlebar_items,
+        .terminal => &terminal_items,
+    };
+    return .{ .box = boxFor(self, items.len, self.menu.x, self.menu.y), .items = items };
+}
+
+const OptionsPanel = struct { panel: Panel, compact: bool };
+
+fn optionsPanel(self: *const App, main: Panel) OptionsPanel {
+    const overlap = menu.padding;
+    const right = main.box.x + main.box.w - overlap;
+    const left = main.box.x - main.box.w + overlap;
+    const window_width: f64 = @floatFromInt(self.w);
+    // In narrow windows, show Options in the main menu's space with a Back row.
+    const x = if (right + main.box.w <= window_width - 6) right else if (left >= 6) left else return .{ .panel = .{ .box = main.box, .items = &option_items }, .compact = true };
+    const anchor = rowFor(main.box, titlebar_items.len, titlebar_items.len - 1);
+    const items = option_items[0 .. option_items.len - 1];
+    return .{ .panel = .{ .box = boxFor(self, items.len, x, anchor.y - menu.padding), .items = items }, .compact = false };
 }
 
 fn rowFor(box: Rect, count: usize, index: usize) Rect {
@@ -61,9 +93,15 @@ fn damageRect(box: Rect) Rect {
 }
 
 fn damage(self: *App, kind: Kind) void {
-    const rect = damageRect(boxFor(self, items(kind).len));
-    self.damage.add(.around(rect.x, rect.y, rect.w, rect.h));
+    const main = mainPanel(self, kind);
+    damageBox(self, main.box);
+    if (self.menu.options_open) damageBox(self, optionsPanel(self, main).panel.box);
     self.dirty = true;
+}
+
+fn damageBox(self: *App, box: Rect) void {
+    const rect = damageRect(box);
+    self.damage.add(.around(rect.x, rect.y, rect.w, rect.h));
 }
 
 fn open(self: *App, kind: Kind, x: f64, y: f64) void {
@@ -96,9 +134,11 @@ pub fn openTerminal(self: *App) void {
 
 pub fn dismiss(self: *App) void {
     const kind = self.menu.kind orelse return;
+    damage(self, kind);
     self.menu.kind = null;
     self.menu.link_len = 0;
-    damage(self, kind);
+    self.menu.options_open = false;
+    self.menu.option_selected = null;
     self.damageStrip();
 }
 
@@ -115,15 +155,18 @@ fn disabled(self: *App, item: Item) bool {
             break :blk if (tab.session) |session| !tc.ft_running(session) else true;
         },
         .copy_link => self.menu.link_len == 0,
-        .auto_copy, .ctrl_v_paste, .busy_caret, .find => false,
+        .new_window, .options, .back, .auto_copy, .ctrl_v_paste, .busy_caret, .find => false,
     };
 }
 
 pub fn activate(self: *App, item: Item) void {
     if (disabled(self, item)) return;
+    if (item == .options) return showOptions(self);
+    if (item == .back) return leaveOptions(self);
     const link = self.menu.link[0..self.menu.link_len];
     dismiss(self);
     switch (item) {
+        .new_window => self.new_window_requested = true,
         .new_tab => self.newTab(),
         .find => @import("find.zig").open(self),
         .auto_copy => self.auto_copy_selection = !self.auto_copy_selection,
@@ -135,69 +178,137 @@ pub fn activate(self: *App, item: Item) void {
         .copy => self.copySelection(),
         .paste => self.requestPaste(),
         .copy_link => self.copyText(link),
+        .options, .back => unreachable,
     }
 }
 
 pub fn activateSelected(self: *App) void {
     const kind = self.menu.kind orelse return;
-    activate(self, items(kind)[self.menu.selected orelse 0]);
+    const main = mainPanel(self, kind);
+    if (self.menu.options_open) {
+        activate(self, self.menu.option_selected orelse option_items[0]);
+    } else {
+        activate(self, self.menu.selected orelse main.items[0]);
+    }
 }
 
-fn select(self: *App, kind: Kind, index: ?usize) void {
-    if (self.menu.selected == index) return;
-    self.menu.selected = index;
+fn showOptions(self: *App) void {
+    if (self.menu.options_open) return;
+    self.menu.selected = .options;
+    self.menu.options_open = true;
+    damage(self, .titlebar);
+}
+
+pub fn enterOptions(self: *App) void {
+    if (self.menu.selected == .options) showOptions(self);
+}
+
+pub fn leaveOptions(self: *App) void {
+    if (!self.menu.options_open) return;
+    damage(self, .titlebar);
+    self.menu.options_open = false;
+    self.menu.option_selected = null;
+}
+
+fn select(self: *App, kind: Kind, item: ?Item) void {
+    const selected = if (self.menu.options_open) &self.menu.option_selected else &self.menu.selected;
+    if (selected.* == item) return;
+    selected.* = item;
     damage(self, kind);
 }
 
 pub fn moveSelection(self: *App, backwards: bool) void {
     const kind = self.menu.kind orelse return;
-    const entries = items(kind);
-    var index = self.menu.selected orelse (if (backwards) 0 else entries.len - 1);
-    for (entries) |_| {
-        index = if (backwards) (index + entries.len - 1) % entries.len else (index + 1) % entries.len;
-        if (!disabled(self, entries[index])) return select(self, kind, index);
+    const main = mainPanel(self, kind);
+    const panel = if (self.menu.options_open) optionsPanel(self, main).panel else main;
+    const selected = if (self.menu.options_open) self.menu.option_selected else self.menu.selected;
+    var index = if (backwards) @as(usize, 0) else panel.items.len - 1;
+    for (panel.items, 0..) |item, i| {
+        if (item == selected) index = i;
     }
-}
-
-fn hit(self: *const App, kind: Kind) ?usize {
-    const count = items(kind).len;
-    const box = boxFor(self, count);
-    for (0..count) |i| if (rowFor(box, count, i).contains(self.mouse_x, self.mouse_y)) return i;
-    return null;
+    for (panel.items) |_| {
+        index = if (backwards) (index + panel.items.len - 1) % panel.items.len else (index + 1) % panel.items.len;
+        const item = panel.items[index];
+        if (!disabled(self, item)) return select(self, kind, item);
+    }
 }
 
 pub fn motion(self: *App) void {
     const kind = self.menu.kind orelse return;
-    select(self, kind, if (self.pointer_hover) hit(self, kind) else null);
+    if (!self.pointer_hover) return select(self, kind, null);
+    const main = mainPanel(self, kind);
+    const options = optionsPanel(self, main);
+    const x = self.mouse_x;
+    const y = self.mouse_y;
+    if (self.menu.options_open) {
+        if (options.panel.box.contains(x, y) or options.compact) {
+            return select(self, kind, options.panel.hit(x, y));
+        }
+        if (main.hit(x, y)) |item| {
+            if (item != .options) leaveOptions(self);
+        }
+        if (self.menu.options_open) return select(self, kind, null);
+    }
+    const item = main.hit(x, y);
+    if (item == .options and !options.compact) return showOptions(self);
+    select(self, kind, item);
 }
 
 pub fn press(self: *App, primary: bool) bool {
     const kind = self.menu.kind orelse return false;
-    const index = if (primary) hit(self, kind) else null;
-    if (index) |i| activate(self, items(kind)[i]) else dismiss(self);
+    const main = mainPanel(self, kind);
+    if (primary) {
+        const x = self.mouse_x;
+        const y = self.mouse_y;
+        if (self.menu.options_open) {
+            const options = optionsPanel(self, main);
+            if (options.panel.box.contains(x, y)) {
+                if (options.panel.hit(x, y)) |item| activate(self, item);
+                return true;
+            }
+            if (options.compact) {
+                dismiss(self);
+                return true;
+            }
+        }
+        if (main.hit(x, y)) |item| {
+            activate(self, item);
+            return true;
+        }
+    }
+    dismiss(self);
     return true;
 }
 
 pub fn render(self: *App, cr: *c.cairo_t) void {
     const kind = self.menu.kind orelse return;
-    const entries = items(kind);
-    const box = boxFor(self, entries.len);
-    const rect = damageRect(box);
+    const main = mainPanel(self, kind);
+    if (!self.menu.options_open) return paintPanel(self, cr, main, self.menu.selected);
+    const options = optionsPanel(self, main);
+    if (!options.compact) paintPanel(self, cr, main, .options);
+    paintPanel(self, cr, options.panel, self.menu.option_selected);
+}
+
+fn paintPanel(self: *App, cr: *c.cairo_t, panel: Panel, selected: ?Item) void {
+    const rect = damageRect(panel.box);
     if (!ui.cairo.clipTouches(cr, .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) })) return;
-    menu.frame(cr, box, true);
-    for (entries, 0..) |item, i| {
+    menu.frame(cr, panel.box, true);
+    for (panel.items, 0..) |item, i| {
         var row: menu.Row = switch (item) {
+            .new_window => .{ .label = tr("New Window"), .hint = "CTRL+N", .icon = .plus },
             .new_tab => .{ .label = tr("New tab"), .hint = "CTRL+SHIFT+T", .icon = .plus },
             .find => .{ .label = tr("Find"), .hint = "CTRL+SHIFT+F", .icon = .search },
+            .options => .{ .label = tr("Options"), .icon = .settings, .submenu = true },
             .auto_copy => .{ .label = tr("Auto copy selection"), .icon = if (self.auto_copy_selection) .checkmark else null },
             .ctrl_v_paste => .{ .label = tr("Paste with Ctrl+V"), .icon = if (self.paste_preference.on) .checkmark else null },
             .busy_caret => .{ .label = tr("Animate busy cursor"), .icon = if (self.busy_preference.on) .checkmark else null },
+            .back => .{ .label = tr("Back"), .icon = .chevron_left },
             .copy => .{ .label = tr("Copy"), .hint = "CTRL+SHIFT+C", .icon = .copy },
             .paste => .{ .label = tr("Paste"), .hint = if (self.paste_preference.on) "CTRL+V" else "CTRL+SHIFT+V", .icon = .paste },
             .copy_link => .{ .label = tr("Copy link"), .icon = .globe },
         };
-        row.selected = self.menu.selected == i;
+        row.selected = selected == item;
         row.disabled = disabled(self, item);
-        menu.row(cr, rowFor(box, entries.len, i), row, true);
+        menu.row(cr, rowFor(panel.box, panel.items.len, i), row, true);
     }
 }

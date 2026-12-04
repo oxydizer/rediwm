@@ -15,6 +15,7 @@ const usage =
     \\  --app-id APP_ID            Set the Wayland application ID
     \\  --osc52-copy               Allow the focused tab to copy to the clipboard via OSC 52
     \\
+    \\Ctrl+N: open a window in the current directory
     \\Ctrl+Shift+T: open a tab in the current directory    Ctrl+Shift+W: close tab
     \\Ctrl+Page Up / Page Down or Ctrl+Shift+Tab / Ctrl+Tab: previous / next tab
     \\Alt+1 through Alt+9: select tab by position

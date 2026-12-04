@@ -5553,6 +5553,10 @@ msgstr ""
 msgid "Optional"
 msgstr ""
 
+#: src/rediterm/menus.zig
+msgid "Options"
+msgstr ""
+
 #: src/files/app_menu.zig
 msgid "Original location unknown: these items have no Trash information"
 msgstr ""
