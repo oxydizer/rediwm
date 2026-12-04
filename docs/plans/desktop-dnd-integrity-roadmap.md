@@ -1,6 +1,6 @@
 # Desktop DnD integrity — living QA roadmap
 
-Checkpoint: 2026-12-04. Repository: oxydizer/rediwm. Branch: `test/desktop-dnd-integrity`. Last qualified runner: `50055351`; external results recorded at `70bc1bb5`.
+Checkpoint: 2026-12-04. Repository: oxydizer/rediwm. Branch: `test/desktop-dnd-integrity`. Latest live-tested runner: `80890fa8`; Batch A first run 8/10, both failures classified.
 
 This is the continuation breadcrumb for Handoff D. The original audit contract is [desktop-dnd-integrity.md](desktop-dnd-integrity.md). Independent QA owns tests, fixtures, scripts and evidence only; production fixes belong to the implementation workstreams. Do not merge to master.
 
@@ -19,7 +19,7 @@ This is the continuation breadcrumb for Handoff D. The original audit contract i
 | Desktop → Files Escape, withdrawal and re-entry | PASS |
 | Desktop → external reject, copy-only, disconnect, both modifier states | 6/6 PASS |
 | Files → external reject, copy-only, disconnect, and withdrawal | 8/8 PASS; no mutation |
-| Files → Desktop re-entry via rejecting target | 0/2 PASS; underlying failure needs retained-log review |
+| Files → Desktop re-entry via rejecting target | 0/2 PASS; confirmed implicit-symlink defect, no qualifying job |
 | Integrity and action/isolation Python unit suites | 6/6 + 6/6 PASS at last checkpoint |
 
 The initial report of original-file disappearance was corrected: ordinary originals were retained. No actual data loss was established by these runs. Do not conflate observed defects with potential staging or external-source cleanup risks.
@@ -30,7 +30,7 @@ The initial report of original-file disappearance was corrected: ordinary origin
 - [x] Extend and live-test Files → Desktop Ctrl press/release during active drag, without subsequent pointer motion; both reproduce the implicit-link failure (see inbound gesture results).
 - [x] Qualify Files → Desktop Escape: PASS, source unchanged and no destination.
 - [x] Qualify withdrawal/release over a rejecting target from Files: move and Ctrl-copy both PASS.
-- [ ] Resolve Files → Desktop re-entry results: both FAIL in first Batch A run; inspect existing retained logs before classifying cause.
+- [x] Qualify Files → Desktop re-entry: both FAIL with confirmed implicit-symlink assertion; retain for candidate regression.
 - [x] Record baseline failures without relaxing expected move/copy or no-implicit-link assertions.
 - [ ] Cover external move-capable targets and unsupported action combinations; verify source ownership and completion. Extend external-source coverage where needed.
 - Acceptance: exact negotiated action and intended filesystem outcome, one completed/retired job where required; cancellation preserves originals. A copy-only target must never trigger a move. External copy-only fixture currently consumes URIs, not file contents.
