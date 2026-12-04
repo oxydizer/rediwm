@@ -650,7 +650,7 @@ pub const Desktop = struct {
             switch (self.properties_dialog.accept(completion)) {
                 .stale => {},
                 .ready => self.app.invalidate(),
-                .failed => self.app.notify("{s}", .{@import("../i18n.zig").tr("Could not read file properties")}),
+                .failed => self.app.notify("{s}", .{@import("i18n").tr("Could not read file properties")}),
             }
         }
         self.schedule();
