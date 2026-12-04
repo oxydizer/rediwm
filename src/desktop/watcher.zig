@@ -361,15 +361,19 @@ pub const Worker = struct {
         return result;
     }
     pub fn enqueue(self: *Worker, cmd: Command) void {
+        _ = self.enqueueOwned(cmd);
+    }
+
+    fn enqueueOwned(self: *Worker, cmd: Command) bool {
         var owned = cmd;
         owned.path = a.dupe(u8, cmd.path) catch {
             self.failedEnqueue(cmd);
-            return;
+            return false;
         };
         owned.value = a.dupe(u8, cmd.value) catch {
             a.free(owned.path);
             self.failedEnqueue(cmd);
-            return;
+            return false;
         };
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -377,9 +381,10 @@ pub const Worker = struct {
             a.free(owned.path);
             a.free(owned.value);
             self.failedEnqueue(cmd);
-            return;
+            return false;
         };
         signal(self.wake_worker);
+        return true;
     }
     /// Transfers an owned picker request to the worker; no GIO launch runs on
     /// the compositor thread.
@@ -399,8 +404,7 @@ pub const Worker = struct {
             items[owned.len] = copy;
             owned.len += 1;
         }
-        self.enqueue(.{ .kind = .open_with_discover, .path = "", .paths = owned, .token = token });
-        return true;
+        return self.enqueueOwned(.{ .kind = .open_with_discover, .path = "", .paths = owned, .token = token });
     }
     fn failedEnqueue(self: *Worker, cmd: Command) void {
         if (cmd.fd >= 0) _ = c.close(cmd.fd);
