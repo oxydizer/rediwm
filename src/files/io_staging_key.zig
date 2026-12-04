@@ -1,0 +1,105 @@
+//! Persistent namespace key, separate from the pure codec.
+//! Caller supplies a pinned, private state directory. No service mutex held.
+const std = @import("std");
+const ns = @import("io_staging_namespace.zig");
+const c = @import("c.zig").api;
+const libc = struct {
+    extern "c" fn getentropy(?*anyopaque, usize) c_int;
+};
+
+pub fn entropy(bytes: []u8) !void {
+    if (bytes.len > 256) return error.EntropyRequestTooLarge;
+    while (libc.getentropy(bytes.ptr, bytes.len) != 0) {
+        if (std.posix.errno(@as(c_int, -1)) != .INTR) return error.EntropyUnavailable;
+    }
+}
+
+pub fn directoryPath(a: std.mem.Allocator, env: std.process.Environ) ![]u8 {
+    if (env.getPosix("XDG_STATE_HOME")) |base| {
+        if (std.fs.path.isAbsolute(base)) return std.fs.path.join(a, &.{ base, "rediwm", "files-staging" });
+    }
+    const home = env.getPosix("HOME") orelse return error.NoHome;
+    if (!std.fs.path.isAbsolute(home)) return error.InvalidHome;
+    return std.fs.path.join(a, &.{ home, ".local/state/rediwm/files-staging" });
+}
+
+fn validateDirectory(dir: c_int) !void {
+    var st: c.struct_stat = undefined;
+    if (c.fstat(dir, &st) != 0) return error.StatFailed;
+    if (st.st_mode & c.S_IFMT != c.S_IFDIR or st.st_uid != c.getuid() or
+        st.st_mode & 0o7777 != 0o700) return error.UnsafeKeyDirectory;
+}
+
+fn load(dir: c_int) !ns.Key {
+    const fd = c.openat(dir, "namespace.key", c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
+    if (fd < 0) return if (std.posix.errno(fd) == .NOENT) error.KeyMissing else error.KeyOpenFailed;
+    defer _ = c.close(fd);
+    var st: c.struct_stat = undefined;
+    if (c.fstat(fd, &st) != 0) return error.StatFailed;
+    if (st.st_mode & c.S_IFMT != c.S_IFREG or st.st_uid != c.getuid() or
+        st.st_mode & 0o7777 != 0o600 or st.st_size != 32 or st.st_nlink != 1)
+        return error.InvalidKey;
+    var key: ns.Key = undefined;
+    errdefer @memset(&key, 0);
+    var offset: usize = 0;
+    while (offset < key.len) {
+        const n = c.read(fd, key[offset..].ptr, key.len - offset);
+        if (n < 0 and std.posix.errno(n) == .INTR) continue;
+        if (n <= 0) return error.KeyReadFailed;
+        offset += @intCast(n);
+    }
+    var extra: [1]u8 = undefined;
+    while (true) {
+        const n = c.read(fd, &extra, 1);
+        if (n < 0 and std.posix.errno(n) == .INTR) continue;
+        if (n != 0) return error.InvalidKey;
+        break;
+    }
+    if (c.fsync(fd) != 0 or c.fsync(dir) != 0) return error.KeySyncFailed;
+    return key;
+}
+
+/// Serialize cooperating initializers on a separately opened directory fd.
+/// A missing key is created only with explicit caller permission. Invalid
+/// existing keys are never replaced. Directory creation/path walking is
+/// deliberately left to the service startup integration.
+pub fn loadOrCreate(dir: c_int, allow_create: bool) !ns.Key {
+    try validateDirectory(dir);
+    while (c.flock(dir, c.LOCK_EX) != 0) {
+        if (std.posix.errno(@as(c_int, -1)) != .INTR) return error.KeyLockFailed;
+    }
+    defer _ = c.flock(dir, c.LOCK_UN);
+    return load(dir) catch |err| {
+        if (err != error.KeyMissing or !allow_create) return err;
+        return create(dir);
+    };
+}
+
+fn create(dir: c_int) !ns.Key {
+    var key: ns.Key = undefined;
+    try entropy(&key);
+    defer @memset(&key, 0);
+    var nonce: [16]u8 = undefined;
+    try entropy(&nonce);
+    const hex = std.fmt.bytesToHex(nonce, .lower);
+    var buffer: [64]u8 = undefined;
+    const temp = try std.fmt.bufPrintSentinel(&buffer, ".namespace-{s}.tmp", .{&hex}, 0);
+    const fd = c.openat(dir, temp, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
+    if (fd < 0) return error.KeyCreateFailed;
+    defer _ = c.close(fd);
+    defer _ = c.unlinkat(dir, temp, 0);
+    if (c.fchmod(fd, 0o600) != 0) return error.KeyCreateFailed;
+    var offset: usize = 0;
+    while (offset < key.len) {
+        const n = c.write(fd, key[offset..].ptr, key.len - offset);
+        if (n < 0 and std.posix.errno(n) == .INTR) continue;
+        if (n <= 0) return error.KeyWriteFailed;
+        offset += @intCast(n);
+    }
+    if (c.fsync(fd) != 0) return error.KeySyncFailed;
+    // Atomic no-replace publication. Never overwrite a competing key.
+    if (c.linkat(dir, temp, dir, "namespace.key", 0) != 0) return error.KeyPublishFailed;
+    if (c.unlinkat(dir, temp, 0) != 0) return error.KeyPublishFailed;
+    if (c.fsync(dir) != 0) return error.KeySyncFailed;
+    return load(dir);
+}
