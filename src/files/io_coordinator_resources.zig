@@ -74,16 +74,24 @@ pub fn acquireStagingHolds(
 /// The caller then pumps pending disposals so the final hold can release a
 /// window-owned tree to the cleanup worker.
 pub fn releaseJobStagingHolds(self: *Coordinator, job_id: JobId) void {
-    const removed = self.job_staging_holds.fetchRemove(job_id) orelse return;
-    for (removed.value.items) |handle| {
+    const handles = self.job_staging_holds.getPtr(job_id) orelse return;
+    var index: usize = 0;
+    while (index < handles.items.len) {
+        const handle = handles.items[index];
         self.runtime.resource_ledger.releaseJobHold(handle, job_id) catch |err| {
             std.log.err("Files job {d} could not release staging hold {d}: {s}", .{
                 job_id, handle.id, @errorName(err),
             });
+            index += 1;
+            continue;
         };
+        _ = handles.orderedRemove(index);
     }
-    var handles = removed.value;
-    handles.deinit(self.allocator);
+    if (handles.items.len == 0) {
+        const removed = self.job_staging_holds.fetchRemove(job_id).?;
+        var released = removed.value;
+        released.deinit(self.allocator);
+    }
 }
 
 /// A disposal request may be waiting for one or more transfer jobs. Once its
