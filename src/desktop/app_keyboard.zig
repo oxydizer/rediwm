@@ -17,6 +17,7 @@ pub fn keyboardLeft(self: *App, refocusing: bool) void {
         self.deletion.deinit();
         self.closeTrashCard();
         self.closePicker();
+        self.properties_dialog.close();
         self.edit = .none;
     }
     self.invalidate();
@@ -41,6 +42,13 @@ pub fn keyRepeats(self: *const App, sym: u32, utf8: []const u8) bool {
 pub fn key(self: *App, sym: u32, utf8: []const u8) void {
     defer self.syncCursor();
     self.invalidate();
+    if (self.edit == .properties) {
+        if (sym == c.XKB_KEY_Escape) {
+            self.properties_dialog.close();
+            self.edit = .none;
+        }
+        return;
+    }
     if (self.edit == .trash) {
         self.deleteAction(self.deletion.key(sym));
         return;
@@ -73,6 +81,7 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
         return;
     }
     if (sym == c.XKB_KEY_Escape) {
+        self.properties_dialog.close();
         self.edit = .none;
         self.menu = false;
         self.deselect();
