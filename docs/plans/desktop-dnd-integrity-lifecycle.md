@@ -1,0 +1,20 @@
+# DnD lifecycle audit — harness readiness
+
+Inspected checkpoint 6ac465f5bd2576e97aa3499e9d9b56bff6fbc4aa. Files is the intended semantic authority. Original incident was a link, not deletion. Source audit only; no live reproduction.
+
+## Lifecycle
+- io_coordinator.zig applyCommand: cancellation during planning marks the plan cancelled; active jobs go through Runtime.cancelJob, which sets archive cancellation flag and cancels manager/executor. Cancellation acknowledgement is not rollback or proof of quiescence.
+- publishRecords stores per-source results before terminal publication; retirement waits for executor quiescence and ledger ownership to clear. Terminal state and removed/retired event are distinct. Planning failure can retire without ordinary transfer results.
+- io_detach.zig execute uses parent fd with O_NOFOLLOW, fstatat AT_SYMLINK_NOFOLLOW, kind/device/inode and non-directory size/mtime/ctime checks before unlinkat. Cross-device moves must test source identity and content, not assume all cancellation is atomic.
+- io_coordinator_resources.zig: handResourceToWindow removes staging from job ownership; disposal by holder or window closure schedules delete_tree on worker. No receiver acknowledgement is checked here. Source drag completion releases lease; early finish can therefore race consumption. This is a source-supported risk, not a reproduced failure.
+- io_coordinator_tasks.zig: retained archive cleanup has authoritative path and retry ownership on mismatch/failure; ordinary window-owned staging disposal uses worker release, not this retry scheduler. Do not conflate the two.
+- desktop/transfers.zig handleLine correlates submit admission to job ID; jobChanged handles four terminal states and optional placement results; lost clears local tracking while accepted jobs carry on. Desktop drop success remains independent of these outcomes.
+
+## Evidence contract
+- Subscribe scope all to Files NDJSON endpoint before each gesture; capture snapshot and jobs events with sequence, job id, kind, destination, source_count, state, revision, removed, error and timestamps. Isolate one gesture at a time and correlate new IDs with unique destination and expected kind/count. Ambiguous correlation is inconclusive, never pass. Observer cannot obtain per-source results for UI-originated jobs; results are sent once only to the submitting external connection. Do not impersonate the submitter or replace real gestures with SubmitJob. Use filesystem oracle for per-source outcomes. Direct API control tests may separately capture own results.
+- Require terminal outcome and retirement where available for successful service-backed transfers; terminal error/cancel may leave partial committed work, so verify case-specific expectations and all surviving content. Missing job on a baseline implicit-link drop is a failure, not a timeout pass. No-job negative cases require bounded observation and unchanged fixture, not a claim of proof for all future time. Disconnect is inconclusive unless reconnect/history resolves the outcome.
+- tests/ipc_client.py provides spawn_compositor/stop_process, hit_test, widget tree, move_cursor, pointer_button, key, wait_for_frame and wait_for_panel_settled. Use explicit press/move/modifier/release sequence, not atomic drag helper for modifier tests. Existing APIs do not establish Files row coordinates automatically; validate geometry in live fixture before claiming automation coverage.
+- Private HOME, XDG directories/runtime, Desktop and Trash; unique disposable fixture paths, no real user files. lstat + SHA256 for regular files, readlink for symlinks, recursive manifest without following links. Keep logs on failure. No production hooks.
+
+## Status
+Targeted source audit complete for harness design. Remaining uncertainties require live evidence: actual archive staging race, exact UI geometry and endpoint observation timing, cancellation/disconnect outcomes. No builds or runtime tests executed. Next commit should implement the filesystem oracle and endpoint observer, then gesture qualification.
