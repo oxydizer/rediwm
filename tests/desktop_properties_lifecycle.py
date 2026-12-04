@@ -4,7 +4,6 @@
 The temporary test hook is scoped to REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE.
 No user files or permission bits are modified; the metadata request reads "/".
 """
-import os
 from pathlib import Path
 import tempfile
 import time
