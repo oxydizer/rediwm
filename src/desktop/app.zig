@@ -252,7 +252,9 @@ pub const App = struct {
         self.refreshBottom();
         self.icon_only = snap.icon_only;
         self.catalog = snap.catalog;
-        if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
+        if (self.edit == .add_app) {
+            if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
+        }
         for (self.icons.items) |*ic| {
             var found = false;
             for (snap.items) |item| if (std.mem.eql(u8, item.path, ic.item.path)) {
