@@ -18,6 +18,55 @@ const NameCache = @import("app_draw.zig").NameCache;
 const drawName = @import("app_draw.zig").drawName;
 const label = @import("app_draw.zig").label;
 
+test "Open With accepts only current outstanding discovery and launch" {
+    var app = App{
+        .worker = undefined,
+        .edit = .open_with,
+        .open_with_token = 23,
+        .open_with_pending = true,
+    };
+    try std.testing.expect(app.acceptsOpenWithDiscovery(23));
+    try std.testing.expect(!app.acceptsOpenWithDiscovery(22));
+    try std.testing.expect(!app.acceptsOpenWithLaunch(23));
+
+    app.open_with_pending = false;
+    app.open_with_launch_pending = true;
+    try std.testing.expect(!app.acceptsOpenWithDiscovery(23));
+    try std.testing.expect(app.acceptsOpenWithLaunch(23));
+    try std.testing.expect(!app.acceptsOpenWithLaunch(24));
+
+    // Dismissing the picker invalidates both kinds of outstanding result.
+    app.closePicker();
+    try std.testing.expectEqual(@as(u64, 24), app.open_with_token);
+    try std.testing.expect(!app.open_with_pending);
+    try std.testing.expect(!app.open_with_launch_pending);
+    try std.testing.expect(!app.acceptsOpenWithDiscovery(23));
+    try std.testing.expect(!app.acceptsOpenWithLaunch(23));
+
+    app.edit = .none;
+    app.open_with_pending = true;
+    try std.testing.expect(!app.acceptsOpenWithDiscovery(24));
+}
+
+test "Desktop launches share a nonzero monotonically advancing token sequence" {
+    var app = App{ .worker = undefined, .launch_token = 40 };
+    try std.testing.expectEqual(@as(u64, 41), app.nextLaunchToken());
+    // Open With reserves from the same counter instead of reusing discovery IDs.
+    app.open_with_token = app.nextLaunchToken();
+    try std.testing.expectEqual(@as(u64, 42), app.open_with_token);
+    try std.testing.expectEqual(@as(u64, 43), app.nextLaunchToken());
+
+    app.launch_token = std.math.maxInt(u64);
+    try std.testing.expectEqual(@as(u64, 1), app.nextLaunchToken());
+}
+
+test "Open With distinguishes failed launch from failed default persistence" {
+    const Result = @import("watcher.zig").OpenWithLaunchResult;
+    try std.testing.expect(!(@as(Result, .{ .token = 1 }).opened()));
+    try std.testing.expect((@as(Result, .{ .token = 1, .succeeded = true }).opened()));
+    try std.testing.expect((@as(Result, .{ .token = 1, .default_failed = true }).opened()));
+}
+
 test "button release does not cancel the launch triggered by its press" {
     var app = App{ .worker = undefined, .launching_until = 30000 };
     app.button(272, false);
