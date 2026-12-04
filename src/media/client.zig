@@ -296,6 +296,9 @@ pub const Client = struct {
         for (&self.pending_snapshots) |*slot| {
             if (slot.client != null and slot.token == token) {
                 slot.refresh = true;
+                for (&self.deferred_snapshots) |*queued| {
+                    if (queued.* == token) queued.* = 0;
+                }
                 return;
             }
         }
@@ -311,6 +314,9 @@ pub const Client = struct {
                 slot.* = .{};
                 break;
             };
+            for (&self.deferred_snapshots) |*queued| {
+                if (queued.* == token) queued.* = 0;
+            }
             return;
         }
         // Keep demand only for current ownership epochs. Dead owners cannot
@@ -344,8 +350,13 @@ pub const Client = struct {
                 }
             }
             if (!available) return;
-            queued.* = 0;
-            self.requestSnapshot(token) catch |err| log.warn("MPRIS deferred snapshot failed: {}", .{err});
+            self.requestSnapshot(token) catch |err| {
+                queued.* = 0;
+                log.warn("MPRIS deferred snapshot failed: {}", .{err});
+            };
+            // A full transport leaves the token queued. Do not spin or
+            // reorder it; a later completion will retry.
+            if (queued.* != 0) return;
         }
     }
 
@@ -550,7 +561,30 @@ test "owner discovery requests complete through event loop transport" {
     try std.testing.expect(client.listing);
     try std.testing.expect(!client.reconcile_needed);
 
-    try client.getOwner(player_prefix ++ "disconnect");
+    // Fill the real pending-call table, not merely the media slot arrays.
+    // The already outstanding snapshot and enumeration remain live.
+    const Filler = struct {
+        fn complete(_: ?*anyopaque, _: *dbus.Connection, _: dbus.Connection.Failure!wire.Message) void {}
+    };
+    var empty: wire.Writer = .{ .allocator = allocator };
+    defer empty.deinit();
+    while (true) {
+        _ = connection.call(bus_name, bus_path, bus_name, "ListNames", "", &empty, null, Filler.complete, 5000) catch |err| {
+            try std.testing.expectEqual(error.TooManyPendingCalls, err);
+            break;
+        };
+    }
+    const overflow_token = (try client.registry.observe(player_prefix ++ "transport_overflow", ":1.8")).?;
+    try client.requestSnapshot(overflow_token);
+    try std.testing.expectEqual(overflow_token, client.deferred_snapshots[0]);
+    client.drainSnapshots();
+    try std.testing.expectEqual(overflow_token, client.deferred_snapshots[0]);
+    // Expire the real media snapshot. Its callback must use the released
+    // transport capacity to submit the deferred request.
+    connection.pending.items[0].deadline = 0;
+    _ = dbus.Connection.onTimer(&connection);
+    try std.testing.expectEqual(@as(u64, 0), client.deferred_snapshots[0]);
+    try std.testing.expectEqual(overflow_token, client.pending_snapshots[0].token);
     connection.close();
     try std.testing.expect(client.failed);
     try std.testing.expectEqual(@as(usize, 0), client.registry.count);
