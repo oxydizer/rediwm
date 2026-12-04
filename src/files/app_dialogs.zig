@@ -235,7 +235,7 @@ pub fn openWithDialog(self: *App) void {
 }
 
 pub fn openWithPaths(self: *App, paths: []const []const u8, archive_paths: bool) bool {
-    const state = open_with.State.init(self.allocator, paths) catch {
+    const state = open_with.State.init(self.allocator, paths, @import("app_kit").settings.formatsLocale()) catch {
         self.setStatusNotice(tr("Could not load applications"), true);
         return false;
     };
