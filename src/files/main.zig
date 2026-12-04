@@ -279,6 +279,9 @@ pub fn run(init: std.process.Init, target_dir: []const u8, selected_file: ?[]con
         };
         switch (io_endpoint.claim(a, &paths, launch)) {
             .handed_over => {
+                // Said, so a build under test that finds the installed
+                // Files serving does not leave its tester guessing.
+                if (service_only) std.debug.print("rediwm-files: --service: another Files process already serves this display; its jobs go there\n", .{});
                 paths.deinit(a);
                 return;
             },
