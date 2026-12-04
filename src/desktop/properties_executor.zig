@@ -231,7 +231,7 @@ test "queued permission is not superseded by metadata" {
 test "retirement discards queued metadata and drains accepted permission" {
     var reaper: reaping.Reaper = undefined;
     try reaper.start();
-    defer reaper.deinit();
+    errdefer reaper.deinit();
     const reader = try Executor.start(std.testing.io, &reaper);
     pause(reader, true);
     reader.submit(1, .{ .properties = .{ .paths = &.{"/"} } }) catch |err| {
@@ -247,4 +247,15 @@ test "retirement discards queued metadata and drains accepted permission" {
         return err;
     };
     writer.retire();
+
+    // Reaper FIFO gives us a completion barrier: reaching this marker proves
+    // both retired executors (including the accepted permission job) finished.
+    var drained = false;
+    reaper.hand(reaping.Item.of(&drained, struct {
+        fn mark(value: *bool) void {
+            value.* = true;
+        }
+    }.mark));
+    reaper.deinit();
+    try std.testing.expect(drained);
 }
