@@ -5,6 +5,7 @@ Run under dbus-run-session. Coordinates are logical output pixels.
 No host Desktop or Files service is used. Evidence is retained on every run.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -65,6 +66,22 @@ def checkout_revision(directory):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def checkout_dirty(directory):
+    result = subprocess.run(
+        ["git", "-C", str(directory), "status", "--porcelain"],
+        capture_output=True, text=True, check=False)
+    return bool(result.stdout.strip()) if result.returncode == 0 else None
+
+
+def executable_identity(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {"path": str(path.resolve()), "size": path.stat().st_size,
+            "sha256": digest.hexdigest()}
+
+
 def save_json(path, data):
     path.write_text(json.dumps(data, indent=2) + "\n")
 
@@ -83,18 +100,22 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
     bin_dir = Path(bin_dir or ROOT / "zig-out/bin").resolve()
     run_data = {"argv": sys.orig_argv, "case": case, "fixture": fixture,
                 "runner_checkout": checkout_revision(ROOT),
+                "runner_checkout_dirty": checkout_dirty(ROOT),
                 "binary_checkout": checkout_revision(bin_dir) if bin_dir.is_dir() else None,
+                "binary_checkout_dirty": checkout_dirty(bin_dir) if bin_dir.is_dir() else None,
                 "bin_dir": str(bin_dir), "stage": "startup", "exit_status": 1}
     dirs = {name: root / name for name in
             ("runtime", "home", "config", "data", "cache", "state", "desktop", "files")}
     for path in dirs.values():
         path.mkdir(mode=0o700)
-    env = dict(os.environ)
+    # Explicit allowlist: no host session display/activation or service sockets.
+    env = {
+        name: value for name, value in os.environ.items()
+        if name in ("LANG", "LANGUAGE", "TZ", "DBUS_SESSION_BUS_ADDRESS",
+                    "WLR_RENDER_DRM_DEVICE", "USER", "LOGNAME")
+        or name.startswith("LC_")
+    }
     # The launcher supplies the headless backend, one output and scale 1.
-    for name in ("WAYLAND_DISPLAY", "DISPLAY", "REDIWM_SOCKET",
-                 "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID",
-                 "WLR_BACKENDS", "WLR_HEADLESS_OUTPUTS", "WLR_RENDERER", "REDIWM_SCALE"):
-        env.pop(name, None)
     env.update(HOME=str(dirs["home"]), XDG_RUNTIME_DIR=str(dirs["runtime"]),
                XDG_CONFIG_HOME=str(dirs["config"]), XDG_DATA_HOME=str(dirs["data"]),
                XDG_CACHE_HOME=str(dirs["cache"]), XDG_STATE_HOME=str(dirs["state"]),
@@ -145,9 +166,14 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
     move = case.endswith("-move")
     compositor = files = None
     try:
+        run_data["executables"] = {
+            name: executable_identity(bin_dir / name)
+            for name in ("rediwm", "rediwm-files")
+        }
         compositor, comp_log = spawn_compositor(
             dirs["runtime"], config_content="[compositor]\nxwayland = false\n[desktop]\nenabled = true\n",
-            env_extra=env, binary=bin_dir / "rediwm")
+            env_extra=env, binary=bin_dir / "rediwm",
+            base_env=env, renderer="gles2")
         # Distinguish an early compositor exit from an IPC readiness timeout.
         def ipc_ready():
             if compositor.poll() is not None:
