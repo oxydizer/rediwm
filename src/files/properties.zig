@@ -198,6 +198,19 @@ pub const State = struct {
     }
 
     /// Whether the folder's totals are still being added up.
+    /// Queue roots without opening a directory on the UI thread.
+    pub fn startSizes(self: *State, pool: *dirsize.Pool) void {
+        if (self.sizes != null or (self.selection.len == 0 and !self.isDirectory())) return;
+        if (self.selection.len == 0) {
+            self.sizes = pool.startSelection(&.{self.path}) catch null;
+            return;
+        }
+        const paths = self.allocator.alloc([]const u8, self.selection.len) catch return;
+        defer self.allocator.free(paths);
+        for (paths, self.selection) |*path, item| path.* = item.target.path;
+        self.sizes = pool.startSelection(paths) catch null;
+    }
+
     pub fn sizesRunning(self: *const State) bool {
         const job = self.sizes orelse return false;
         return !job.isDone();
