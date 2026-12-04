@@ -168,6 +168,22 @@ pub const Desktop = struct {
         self.wake = try loop.addFd(*Desktop, worker.wake_main, .{ .readable = true }, workerWake, self);
         errdefer self.wake.?.remove();
         self.timer = try loop.addTimer(*Desktop, deadline, self);
+        errdefer self.timer.?.remove();
+        // Explicit headless-test hook until the Properties menu submits requests.
+        // Use the real event-loop registration and retirement paths. "paused"
+        // leaves a queued metadata read for Desktop.destroy to cancel.
+        if (server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE")) |mode| {
+            if (std.mem.eql(u8, mode, "active") or std.mem.eql(u8, mode, "paused")) {
+                const executor = try self.ensurePropertiesExecutor();
+                errdefer self.retireProperties();
+                if (std.mem.eql(u8, mode, "paused")) {
+                    _ = c.pthread_mutex_lock(&executor.mutex);
+                    executor.paused = true;
+                    _ = c.pthread_mutex_unlock(&executor.mutex);
+                }
+                try self.properties_dialog.open(executor, &.{"/"}, null);
+            }
+        }
         self.syncLayout();
         return self;
     }
