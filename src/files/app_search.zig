@@ -190,10 +190,38 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                     self.recursive_search_dirty = true;
                 }
             } else {
-                // A path now names a different object. Do not transfer the
-                // old result's selection/identity implicitly; stage 2's
-                // replacement handling will resolve this case explicitly.
-                self.recursive_search_failed = true;
+                // The current directory batch has freshly resolved this
+                // namespace entry without following symlinks. Replace the
+                // identity and metadata in place: the path allocation and
+                // index key remain valid, and result ordering is unchanged.
+                //
+                // A different device/inode pair is a replacement, never
+                // continuity. Clear the projected row's identity-dependent
+                // UI state before rebuilding so selection/focus cannot follow
+                // the old object to the new one.
+                clearProjectedIdentity(self, path);
+                const item_mut = &self.recursive_results.items[existing.position];
+                item_mut.device_id = entry.metadata.device_id;
+                item_mut.inode_id = entry.metadata.inode_id;
+                item_mut.bytes = @intCast(@min(
+                    entry.metadata.size,
+                    @as(u64, @intCast(std.math.maxInt(i64))),
+                ));
+                item_mut.mtime = entry.metadata.mtime_sec;
+                item_mut.mode = @intCast(entry.metadata.mode);
+                item_mut.is_dir = entry.kind == .directory;
+                item_mut.is_symlink = entry.is_symlink;
+                item_mut.is_broken = false;
+                if (self.recursive_result_index.getPtr(path)) |indexed| {
+                    indexed.device = entry.metadata.device_id;
+                    indexed.inode = entry.metadata.inode_id;
+                } else {
+                    // The result/index pair was already inconsistent. Do not
+                    // publish further assumptions about this result.
+                    self.recursive_search_failed = true;
+                    continue;
+                }
+                self.recursive_search_dirty = true;
             }
             continue;
         }
@@ -275,7 +303,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             .inode = entry.metadata.inode_id,
         });
         self.recursive_result_bytes += result_bytes + index_bytes;
-        added = true;        added = true;
+        added = true;
     }
 
     if (added) {
@@ -406,6 +434,26 @@ pub const ResultIndexEntry = struct {
     device: u64,
     inode: u64,
 };
+
+/// Drop UI state associated with a path before its filesystem identity is
+/// replaced. The next projection rebuild must not carry selection, focus,
+/// anchor or click state from the old object to its replacement.
+fn clearProjectedIdentity(self: *App, path: []const u8) void {
+    var invalidated_index: ?usize = null;
+    for (self.items.items, 0..) |*item, index| {
+        if (!std.mem.eql(u8, item.path, path)) continue;
+        item.selected = false;
+        item.selection_fill = .{};
+        item.selection_border = .{};
+        invalidated_index = index;
+        break;
+    }
+    if (invalidated_index) |index| {
+        if (self.focused_index == index) self.focused_index = null;
+        if (self.selection_anchor == index) self.selection_anchor = null;
+        if (self.last_click_index == index) self.last_click_index = null;
+    }
+}
 
 fn clearResults(self: *App) void {
     // Release borrowed keys before releasing their backing strings.
