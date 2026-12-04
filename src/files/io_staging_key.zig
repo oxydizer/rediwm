@@ -103,3 +103,55 @@ fn create(dir: c_int) !ns.Key {
     if (c.fsync(dir) != 0) return error.KeySyncFailed;
     return load(dir);
 }
+
+test "persistent key creation and reload preserve identity" {
+    var template = "/tmp/rediwm-staging-key-XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(raw);
+    const dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (dir < 0) return error.OpenFailed;
+    defer _ = c.close(dir);
+    defer _ = c.unlinkat(dir, "namespace.key", 0);
+    try std.testing.expectError(error.KeyMissing, loadOrCreate(dir, false));
+    const first = try loadOrCreate(dir, true);
+    try std.testing.expectEqual(first, try loadOrCreate(dir, false));
+    try std.testing.expectEqual(first, try loadOrCreate(dir, true));
+    const epoch = try ns.generateEpoch(entropy);
+    const name = try ns.encode(&first, .{ .epoch = epoch, .id = 1 });
+    try std.testing.expect(ns.classify(&name, &first, epoch) == .current);
+    const fd = c.openat(dir, "namespace.key", c.O_RDONLY | c.O_NOFOLLOW | c.O_CLOEXEC);
+    if (fd < 0) return error.OpenFailed;
+    defer _ = c.close(fd);
+    if (c.fchmod(fd, 0o644) != 0) return error.ChmodFailed;
+    try std.testing.expectError(error.InvalidKey, loadOrCreate(dir, true));
+    if (c.fchmod(fd, 0o600) != 0) return error.ChmodFailed;
+    try std.testing.expectEqual(first, try loadOrCreate(dir, false));
+}
+
+test "invalid key is never replaced and symlink is rejected" {
+    var template = "/tmp/rediwm-staging-key-XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(raw);
+    const dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (dir < 0) return error.OpenFailed;
+    defer _ = c.close(dir);
+    defer _ = c.unlinkat(dir, "namespace.key", 0);
+    const fd = c.openat(dir, "namespace.key", c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.OpenFailed;
+    _ = c.close(fd);
+    try std.testing.expectError(error.InvalidKey, loadOrCreate(dir, true));
+    if (c.unlinkat(dir, "namespace.key", 0) != 0) return error.UnlinkFailed;
+    if (c.symlinkat("/dev/null", dir, "namespace.key") != 0) return error.SymlinkFailed;
+    try std.testing.expectError(error.KeyOpenFailed, loadOrCreate(dir, true));
+}
+
+test "unsafe state directory rejects initialization" {
+    var template = "/tmp/rediwm-staging-key-XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(raw);
+    const dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (dir < 0) return error.OpenFailed;
+    defer _ = c.close(dir);
+    if (c.fchmod(dir, 0o755) != 0) return error.ChmodFailed;
+    try std.testing.expectError(error.UnsafeKeyDirectory, loadOrCreate(dir, true));
+}
