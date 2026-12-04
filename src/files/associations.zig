@@ -363,7 +363,8 @@ pub const LaunchIntent = struct {
             log.warn("could not open with {s}: {s}", .{ std.mem.span(g_app_info_get_display_name(self.app)), why.text() });
             return error.LaunchFailed;
         }
-        if (self.remember) try saveDefaultForType(self.allocator, self.app, self.content_type);
+        // Any persistence error after a successful launch is partial success.
+        if (self.remember) saveDefaultForType(self.allocator, self.app, self.content_type) catch return error.DefaultFailed;
     }
 };
 
