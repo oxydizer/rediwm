@@ -37,6 +37,14 @@ pub const Owner = enum {
 /// Borrows a window may hold at once on resources it does not own.
 pub const max_borrows_per_window = 4;
 
+/// A receiving job independently pins a staging resource after the source
+/// window has advertised it. A disposal request cannot start deletion until
+/// every receiving job releases its hold.
+const JobHold = struct {
+    handle_id: u64,
+    job_id: io_manager.JobId,
+};
+
 const Borrow = struct {
     handle_id: u64,
     job_id: io_manager.JobId,
@@ -66,6 +74,8 @@ pub const Ledger = struct {
     index_by_id: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     resource_count_by_job: std.AutoHashMapUnmanaged(io_manager.JobId, usize) = .empty,
     borrows: std.ArrayListUnmanaged(Borrow) = .empty,
+    job_holds: std.ArrayListUnmanaged(JobHold) = .empty,
+    pending_disposals: std.AutoHashMapUnmanaged(u64, void) = .empty,
     next_resource_id: u64 = 1,
 
     pub fn init(allocator: Allocator) Ledger {
@@ -77,6 +87,8 @@ pub const Ledger = struct {
         self.index_by_id.deinit(self.allocator);
         self.resource_count_by_job.deinit(self.allocator);
         self.borrows.deinit(self.allocator);
+        self.job_holds.deinit(self.allocator);
+        self.pending_disposals.deinit(self.allocator);
         self.* = undefined;
     }
 
@@ -183,6 +195,50 @@ pub const Ledger = struct {
         return count;
     }
 
+    /// Reserve a staging resource for a consuming job. Only coordinator
+    /// code may call this, while it serializes submission and disposal.
+    /// Repeated holds by the same job are idempotent.
+    pub fn holdForJob(self: *Ledger, handle: Handle, job_id: io_manager.JobId) !void {
+        const record = try self.recordPtr(handle);
+        if (record.kind != .archive_staging or record.owner != .window)
+            return error.StagingResourceUnavailable;
+        if (self.pending_disposals.contains(handle.id))
+            return error.StagingResourceDisposing;
+        for (self.job_holds.items) |hold| {
+            if (hold.handle_id == handle.id and hold.job_id == job_id) return;
+        }
+        try self.job_holds.append(self.allocator, .{ .handle_id = handle.id, .job_id = job_id });
+    }
+
+    pub fn releaseJobHold(self: *Ledger, handle: Handle, job_id: io_manager.JobId) !bool {
+        for (self.job_holds.items, 0..) |hold, i| {
+            if (hold.handle_id != handle.id or hold.job_id != job_id) continue;
+            _ = self.job_holds.swapRemove(i);
+            return self.pending_disposals.contains(handle.id) and !self.hasJobHolds(handle);
+        }
+        return error.JobHoldNotFound;
+    }
+
+    pub fn hasJobHolds(self: *const Ledger, handle: Handle) bool {
+        for (self.job_holds.items) |hold| {
+            if (hold.handle_id == handle.id) return true;
+        }
+        return false;
+    }
+
+    /// Mark a resource as unavailable to new jobs immediately. The caller
+    /// can schedule cleanup only once this returns true.
+    pub fn requestDisposal(self: *Ledger, handle: Handle, window_id: u64) !bool {
+        if (self.holderOf(handle) != window_id) return error.ResourceHolderMismatch;
+        if (self.pending_disposals.contains(handle.id)) return !self.hasJobHolds(handle);
+        try self.pending_disposals.put(self.allocator, handle.id, {});
+        return !self.hasJobHolds(handle);
+    }
+
+    pub fn isDisposalPending(self: *const Ledger, handle: Handle) bool {
+        return self.pending_disposals.contains(handle.id);
+    }
+
     // ---- borrows ----
 
     /// Lets a window read a resource it does not own. A borrowed resource
@@ -287,7 +343,9 @@ pub const Ledger = struct {
         if (record.owner != expected_owner) return error.ResourceOwnerMismatch;
         // Never destroyed under a borrower.
         if (self.isBorrowed(handle)) return error.ResourceBorrowed;
+        if (self.hasJobHolds(handle)) return error.ResourceHeldByJob;
 
+        _ = self.pending_disposals.remove(handle.id);
         const last_index = self.records.items.len - 1;
         if (index != last_index) {
             const moved = self.records.items[last_index];
@@ -484,4 +542,33 @@ test "ledger supports multiple resource families and independent jobs" {
     try ledger.releaseJob(2);
     try std.testing.expect(ledger.isJobEmpty(1));
     try std.testing.expect(ledger.isJobEmpty(2));
+}
+
+test "staging job holds delay disposal until all consumers finish" {
+    var ledger = Ledger.init(std.testing.allocator);
+    defer ledger.deinit();
+    const handle = try ledger.register(1, .archive_staging, .operation_executor);
+    try ledger.handToWindow(handle, .operation_executor, 15);
+    try ledger.holdForJob(handle, 100);
+    try ledger.holdForJob(handle, 101);
+    try ledger.holdForJob(handle, 100);
+    try std.testing.expect(!(try ledger.requestDisposal(handle, 15)));
+    try std.testing.expectError(error.StagingResourceDisposing, ledger.holdForJob(handle, 102));
+    try std.testing.expectError(error.ResourceHeldByJob, ledger.release(handle, .window));
+    try std.testing.expect(!(try ledger.releaseJobHold(handle, 100)));
+    try std.testing.expect(try ledger.releaseJobHold(handle, 101));
+    try ledger.takeFromWindow(handle, 15, .operation_worker);
+    try ledger.release(handle, .operation_worker);
+    try std.testing.expect(!ledger.isDisposalPending(handle));
+}
+
+test "staging admission after disposal request is rejected" {
+    var ledger = Ledger.init(std.testing.allocator);
+    defer ledger.deinit();
+    const handle = try ledger.register(4, .archive_staging, .operation_executor);
+    try ledger.handToWindow(handle, .operation_executor, 99);
+    try std.testing.expect(try ledger.requestDisposal(handle, 99));
+    try std.testing.expectError(error.StagingResourceDisposing, ledger.holdForJob(handle, 7));
+    try ledger.takeFromWindow(handle, 99, .operation_worker);
+    try ledger.release(handle, .operation_worker);
 }
