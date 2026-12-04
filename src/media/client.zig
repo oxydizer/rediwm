@@ -1,0 +1,210 @@
+//! Event-driven session-bus discovery for MPRIS players. The caller owns the
+//! Wayland event loop; this client owns its D-Bus connection and registry.
+const std = @import("std");
+const wl = @import("wayland").server.wl;
+const dbus = @import("../dbus/mod.zig");
+const wire = dbus.wire;
+const protocol = @import("protocol.zig");
+const registry_mod = @import("registry.zig");
+
+const log = std.log.scoped(.media_dbus);
+const bus_name = "org.freedesktop.DBus";
+const bus_path = "/org/freedesktop/DBus";
+const player_prefix = "org.mpris.MediaPlayer2.";
+
+pub const Client = struct {
+    allocator: std.mem.Allocator,
+    connection: *dbus.Connection,
+    registry: registry_mod.Registry = .{},
+    matches_ready: u8 = 0,
+    stopped: bool = false,
+    pending_owners: [registry_mod.max_players]OwnerRequest = undefined,
+    pending_count: usize = 0,
+    on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void = null,
+    on_change_context: ?*anyopaque = null,
+
+    const OwnerRequest = struct {
+        serial: u32,
+        name: [255]u8,
+        len: usize,
+    };
+
+    pub fn create(
+        allocator: std.mem.Allocator,
+        loop: *wl.EventLoop,
+        environ: std.process.Environ,
+        context: ?*anyopaque,
+        on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void,
+    ) !*Client {
+        const self = try allocator.create(Client);
+        errdefer allocator.destroy(self);
+        const connection = try dbus.Connection.openSession(allocator, loop, environ);
+        errdefer connection.destroy();
+        self.* = .{
+            .allocator = allocator,
+            .connection = connection,
+            .on_change = on_change,
+            .on_change_context = context,
+        };
+        connection.on_disconnect = .{ .owner = self, .callback = disconnected };
+        _ = try connection.hello(self, helloReply);
+        return self;
+    }
+
+    /// Call only after the Wayland event loop has returned from any callback
+    /// currently dispatching this connection.
+    pub fn destroy(self: *Client) void {
+        if (self.stopped) return;
+        self.stopped = true;
+        self.connection.on_disconnect = null;
+        self.connection.unregisterSignalsByOwner(self);
+        self.connection.destroy();
+        self.allocator.destroy(self);
+    }
+
+    pub fn playerRegistry(self: *const Client) *const registry_mod.Registry {
+        return &self.registry;
+    }
+
+    fn changed(self: *Client) void {
+        if (self.on_change) |callback| callback(self.on_change_context, &self.registry);
+    }
+
+    fn disconnected(context: ?*anyopaque) void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        if (self.stopped) return;
+        self.registry.clear();
+        self.pending_count = 0;
+        self.matches_ready = 0;
+        self.changed();
+    }
+
+    fn helloReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        if (self.stopped or self.connection != connection) return;
+        const message = result catch |err| {
+            log.warn("session bus Hello failed: {}", .{err});
+            return;
+        };
+        if (message.kind != .method_return or message.headers.signature.len != 0) {
+            log.warn("session bus Hello returned an invalid reply", .{});
+            return;
+        }
+        self.installMatches() catch |err| log.warn("could not subscribe to MPRIS discovery: {}", .{err});
+    }
+
+    fn installMatches(self: *Client) !void {
+        const owner_signal: dbus.Connection.SignalHandler = .{
+            .sender = bus_name,
+            .path = bus_path,
+            .interface = bus_name,
+            .member = "NameOwnerChanged",
+            .owner = self,
+            .callback = ownerChanged,
+        };
+        const property_signal: dbus.Connection.SignalHandler = .{
+            .path = "/org/mpris/MediaPlayer2",
+            .interface = "org.freedesktop.DBus.Properties",
+            .member = "PropertiesChanged",
+            .owner = self,
+            .callback = propertiesChanged,
+        };
+        _ = try self.connection.subscribe(owner_signal, self, matchReply);
+        _ = try self.connection.subscribe(property_signal, self, matchReply);
+    }
+
+    fn matchReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        if (self.stopped or self.connection != connection) return;
+        const message = result catch |err| {
+            log.warn("MPRIS signal subscription failed: {}", .{err});
+            return;
+        };
+        if (message.kind != .method_return) {
+            log.warn("MPRIS signal subscription returned an error", .{});
+            return;
+        }
+        self.matches_ready += 1;
+        if (self.matches_ready == 2) self.listNames() catch |err| log.warn("MPRIS name enumeration failed: {}", .{err});
+    }
+
+    fn listNames(self: *Client) !void {
+        var body: wire.Writer = .{ .allocator = self.allocator };
+        defer body.deinit();
+        _ = try self.connection.call(bus_name, bus_path, bus_name, "ListNames", "", &body, self, namesReply, 5000);
+    }
+
+    fn namesReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        if (self.stopped or self.connection != connection) return;
+        const message = result catch |err| {
+            log.warn("MPRIS ListNames failed: {}", .{err});
+            return;
+        };
+        if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "as")) return;
+        var body = message.body;
+        var names = body.array(4) catch return;
+        while (names.offset < names.bytes.len) {
+            const name = names.string() catch break;
+            if (!std.mem.startsWith(u8, name, player_prefix) or std.mem.eql(u8, name, player_prefix ++ "playerctld")) continue;
+            self.getOwner(name) catch |err| log.warn("MPRIS owner lookup failed for {s}: {}", .{ name, err });
+        }
+        names.done() catch return;
+        body.done() catch return;
+    }
+
+    fn getOwner(self: *Client, name: []const u8) !void {
+        if (self.pending_count == self.pending_owners.len) return error.TooManyPlayers;
+        var body: wire.Writer = .{ .allocator = self.allocator };
+        defer body.deinit();
+        try body.string(name);
+        const serial = try self.connection.call(bus_name, bus_path, bus_name, "GetNameOwner", "s", &body, self, ownerReply, 5000);
+        var slot = &self.pending_owners[self.pending_count];
+        @memcpy(slot.name[0..name.len], name);
+        slot.len = name.len;
+        slot.serial = serial;
+        self.pending_count += 1;
+    }
+
+    fn ownerReply(context: ?*anyopaque, connection: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        if (self.stopped or self.connection != connection) return;
+        const message = result catch return;
+        const serial = message.headers.reply_serial orelse return;
+        var i: usize = 0;
+        while (i < self.pending_count and self.pending_owners[i].serial != serial) : (i += 1) {}
+        if (i == self.pending_count) return;
+        const request = self.pending_owners[i];
+        self.pending_count -= 1;
+        if (i != self.pending_count) self.pending_owners[i] = self.pending_owners[self.pending_count];
+        if (message.kind != .method_return or !std.mem.eql(u8, message.headers.signature, "s")) return;
+        var body = message.body;
+        const owner = body.string() catch return;
+        body.done() catch return;
+        _ = self.registry.observe(request.name[0..request.len], owner) catch |err| {
+            log.warn("invalid MPRIS owner for {s}: {}", .{ request.name[0..request.len], err });
+            return;
+        };
+        self.changed();
+    }
+
+    fn ownerChanged(context: ?*anyopaque, _: *dbus.Connection, message: wire.Message) !void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        if (self.stopped) return;
+        const change = try protocol.nameOwnerChanged(message);
+        if (!std.mem.startsWith(u8, change.name, player_prefix) or std.mem.eql(u8, change.name, player_prefix ++ "playerctld")) return;
+        _ = try self.registry.observe(change.name, change.new_owner);
+        self.changed();
+    }
+
+    fn propertiesChanged(context: ?*anyopaque, _: *dbus.Connection, message: wire.Message) !void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        if (self.stopped) return;
+        // Property snapshots are attached in the next increment. Receiving
+        // and filtering this signal here establishes the event-driven path.
+        if (!std.mem.eql(u8, message.headers.signature, "sa{sv}as")) return error.InvalidSignal;
+        var body = message.body;
+        const iface = try body.string();
+        if (!std.mem.eql(u8, iface, "org.mpris.MediaPlayer2.Player")) return;
+    }
+};
