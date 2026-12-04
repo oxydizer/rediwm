@@ -284,11 +284,20 @@ pub const Client = struct {
         // daemon has not delivered each individual NameOwnerChanged yet.
         if (std.mem.startsWith(u8, change.name, ":")) {
             if (change.new_owner.len != 0) return;
-            for (self.registry.entries[0..self.registry.count]) |*entry| {
-                if (!std.mem.eql(u8, entry.destination(), change.name)) continue;
-                self.invalidateOwner(entry.busName());
+            // Pending GetNameOwner calls do not yet know their unique owner.
+            // Conservatively invalidate the whole in-flight batch: a reply
+            // captured before this disconnect must not resurrect a departed
+            // service. Reconciliation will re-query names against current
+            // bus ownership after those callbacks release their slots.
+            var invalidated_pending = false;
+            for (&self.pending_owners) |*slot| {
+                if (slot.client == null) continue;
+                slot.valid = false;
+                invalidated_pending = true;
             }
-            if (self.registry.forgetOwner(change.name) != 0) {
+            const removed = self.registry.forgetOwner(change.name);
+            if (removed != 0 or invalidated_pending) {
+                if (invalidated_pending) self.reconcile_needed = true;
                 self.reconcile();
                 self.changed();
             }
@@ -442,6 +451,44 @@ test "unique owner disappearance clears all aliases without per-name loss signal
     try std.testing.expect(client.registry.find(b) == null);
     try std.testing.expect(client.registry.selected == null);
     try std.testing.expect(client.registry.find(other) != null);
+}
+
+test "unique owner loss invalidates unresolved owner lookups before stale replies" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const name = player_prefix ++ "not_yet_registered";
+    const slot = &client.pending_owners[0];
+    slot.* = .{ .client = &client, .valid = true, .len = name.len };
+    @memcpy(slot.name[0..name.len], name);
+
+    var signal_body: wire.Writer = .{ .allocator = allocator };
+    defer signal_body.deinit();
+    try signal_body.string(":1.7");
+    try signal_body.string(":1.7");
+    try signal_body.string("");
+    var signal = try wire.encode(allocator, .signal, 0, 1, .{
+        .path = bus_path,
+        .interface = bus_name,
+        .member = "NameOwnerChanged",
+        .signature = "sss",
+    }, &signal_body);
+    defer signal.deinit();
+    try Client.ownerChanged(&client, &connection, try wire.decode(signal.bytes.items));
+
+    try std.testing.expect(!slot.valid);
+    try std.testing.expect(client.reconcile_needed);
+    var reply_body: wire.Writer = .{ .allocator = allocator };
+    defer reply_body.deinit();
+    try reply_body.string(":1.7");
+    var reply = try wire.encode(allocator, .method_return, 0, 2, .{
+        .reply_serial = 1,
+        .signature = "s",
+    }, &reply_body);
+    defer reply.deinit();
+    Client.ownerReply(slot, &connection, try wire.decode(reply.bytes.items));
+    try std.testing.expect(slot.client == null);
+    try std.testing.expectEqual(@as(usize, 0), client.registry.count);
 }
 
 test "owner callback releases failed and invalidated request slots" {
