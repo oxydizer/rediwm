@@ -134,15 +134,17 @@ def check_external(log, mode, source, process):
     if lines.count("enter") != 1 or "mime text/uri-list" not in lines:
         raise AssertionError("external target did not receive exactly one URI drag")
     drops = [line for line in lines if line.startswith("drop ")]
-    if mode == "copy-only":
-        if drops != ["drop 1"] or lines.count("finish") != 1 or "accept-copy" not in lines:
-            raise AssertionError("copy-only target did not complete exactly one copy")
+    if mode in ("copy-only", "move-only"):
+        expected = 1 if mode == "copy-only" else 2
+        marker = "accept-copy" if expected == 1 else "accept-move"
+        if drops != [f"drop {expected}"] or lines.count("finish") != 1 or marker not in lines:
+            raise AssertionError(f"{mode} target did not complete exactly one action {expected}")
         uris = [urlsplit(line) for line in lines if line.startswith("file:")]
         if len(uris) != 1 or uris[0].netloc not in ("", "localhost") or unquote(uris[0].path) != str(source):
             raise AssertionError("external target received unexpected URI payload")
     elif drops or "finish" in lines:
         raise AssertionError("rejected or disconnected target completed a drop")
-    elif mode == "reject" and ("reject" not in lines or "leave" not in lines):
+    elif mode in ("reject", "ask-only") and (("reject" if mode == "reject" else "accept-ask") not in lines or "leave" not in lines):
         raise AssertionError("explicit rejection/leave not established")
     elif mode == "disconnect" and ("disconnect" not in lines or process.poll() != 0):
         raise AssertionError("target disconnect not established")
@@ -374,7 +376,8 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                         ipc.screenshot(path=str(root / "drag-target.png"))
                         if external_drop:
                             marker = {"reject": "reject", "copy-only": "accept-copy",
-                                      "disconnect": "disconnect"}[external]
+                                      "disconnect": "disconnect", "move-only": "accept-move",
+                                      "ask-only": "accept-ask"}[external]
                             wait_until(lambda: marker in (root / "external.log").read_text(errors="replace").splitlines(),
                                        "external target did not negotiate")
                         if gesture in ("ctrl-press", "ctrl-release"):
@@ -439,7 +442,7 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                             raise AssertionError("cancelled or withdrawn drop changed filesystem")
                         if external:
                             check_external(root / "external.log", external, source, external_process)
-                        if not outbound and (not external_drop or external == "reject"):
+                        if not outbound and (not external_drop or external in ("reject", "ask-only")):
 
                             trace = (root / "files.log").read_text(errors="replace")
                             starts = re.findall(r"wl_data_device[#@]\d+\.start_drag\((wl_data_source[#@]\d+),", trace)
@@ -523,7 +526,7 @@ if __name__ == "__main__":
     parser.add_argument("--bin-dir", type=Path, help="directory containing both compositor and Files binaries")
     parser.add_argument("--gesture", choices=("normal", "ctrl-press", "ctrl-release", "escape", "leave-release", "reenter"), default="normal")
     parser.add_argument("--outside", nargs=2, type=int, metavar=("X", "Y"))
-    parser.add_argument("--external", choices=("reject", "copy-only", "disconnect"))
+    parser.add_argument("--external", choices=("reject", "copy-only", "disconnect", "move-only", "ask-only"))
     args = parser.parse_args()
     run(args.case, args.fixture, start=args.start, second=args.second, end=args.end, bin_dir=args.bin_dir,
         gesture=args.gesture, outside=args.outside, external=args.external)
