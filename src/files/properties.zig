@@ -722,3 +722,24 @@ test "malformed permission completion clears pending without changing mode" {
     try std.testing.expect(!state.permission_pending);
     try std.testing.expectEqual(@as(c.mode_t, c.S_IFREG | 0o600), state.stat.st_mode);
 }
+
+
+test "permission identity mismatch rejects a different inode before chmod" {
+    // Read-only fixture: deliberately mismatch the identity of an open directory.
+    const fd = c.open("/", c.O_PATH | c.O_DIRECTORY | c.O_CLOEXEC);
+    if (fd < 0) return error.OpenFailed;
+    defer _ = c.close(fd);
+    var st: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.fstat(fd, &st));
+    var identity = Identity.of(st);
+    identity.inode +%= 1;
+    const result = changePermission(.{ .path = "/", .identity = identity }, fd, 0, true);
+    try std.testing.expectEqual(error.Replaced, result.failure.?);
+    try std.testing.expect(!result.changed);
+}
+
+test "missing permission identity fails closed" {
+    const result = changePermission(.{ .path = "/", .identity = null }, null, 0, true);
+    try std.testing.expectEqual(error.StatFailed, result.failure.?);
+    try std.testing.expect(!result.changed);
+}
