@@ -89,6 +89,12 @@ def run_mode(mode: str, cycles: int = 12) -> None:
                 # In paused mode its queued metadata read has not executed.
                 set_desktop(ipc, True)
                 assert_alive()
+                if mode == "active":
+                    deadline = time.monotonic() + 5
+                    while "properties lifecycle: metadata ready" not in log_path.read_text():
+                        assert_alive()
+                        assert time.monotonic() < deadline, "metadata callback never reached the Wayland event loop"
+                        time.sleep(0.05)
 
             process.terminate()  # RediWM's SIGTERM handler requests clean exit.
             process.wait(timeout=15)
@@ -96,6 +102,10 @@ def run_mode(mode: str, cycles: int = 12) -> None:
                 f"compositor did not shut down cleanly: {process.returncode}"
             )
             result = log_path.read_text()
+            if mode == "paused":
+                assert "properties lifecycle: metadata ready" not in result, (
+                    "paused metadata unexpectedly executed"
+                )
             expected = cycles + 1
             for event, number in (
                 ("properties lifecycle: reaper created", 1),
