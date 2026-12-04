@@ -18,6 +18,7 @@ pub const Task = struct {
     path: ?[:0]u8 = null,
     cursor: ?*discovery.Cursor = null,
     depth: usize = 0,
+    revision: u64 = 0,
 
     pub fn initPath(
         allocator: Allocator,
@@ -59,6 +60,7 @@ pub const Result = struct {
     directory_path: ?[:0]u8 = null,
     cursor: ?*discovery.Cursor = null,
     depth: usize = 0,
+    revision: u64 = 0,
     complete: bool = false,
     failed: bool = false,
     truncated: bool = false,
@@ -77,6 +79,7 @@ pub const Result = struct {
             .path = path,
             .cursor = cursor,
             .depth = self.depth,
+            .revision = self.revision,
         };
         self.owns_lease = false;
         return task;
@@ -182,6 +185,7 @@ fn runTask(input: Task) Result {
         .lease = task.lease,
         .directory_path = task.path,
         .depth = task.depth,
+        .revision = task.revision,
         .batch = .{ .allocator = allocator },
     };
     task.lease = undefined;
@@ -379,6 +383,7 @@ test "search worker returns a bounded directory batch and continuation" {
 
     try lease.setRootPath(root);
     var task = try Task.initPath(allocator, lease, root, 7);
+    task.revision = 42;
     var result = runTask(task);
     task = undefined;
     defer result.deinit();
@@ -394,6 +399,7 @@ test "search worker returns a bounded directory batch and continuation" {
     try std.testing.expect(continuation.cursor != null);
     try std.testing.expectEqual(lease.generation, continuation.lease.generation);
     try std.testing.expectEqual(@as(usize, 7), continuation.depth);
+    try std.testing.expectEqual(@as(u64, 42), continuation.revision);
 }
 
 test "search worker rejects a replaced search root" {
