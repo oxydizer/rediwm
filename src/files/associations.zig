@@ -375,6 +375,11 @@ pub const DefaultApplication = struct {
         return .{ .handle = g_app_info_get_default_for_type(content_type, 0) orelse return error.NoDefaultApplication };
     }
 
+    pub fn id(self: *const DefaultApplication) []const u8 {
+        const value = g_app_info_get_id(self.handle) orelse return "";
+        return std.fs.path.stem(std.mem.span(value));
+    }
+
     pub fn deinit(self: *DefaultApplication) void {
         g_object_unref(self.handle);
         self.* = undefined;
