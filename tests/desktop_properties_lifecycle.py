@@ -68,12 +68,12 @@ def run_mode(mode: str, cycles: int = 12) -> None:
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 disabled_baseline = None
                 for i in range(cycles):
-                    before = log_path.read_text().count("properties lifecycle: scanner started")
+                    before = log_path.read_text().count("properties lifecycle: scanner worker held")
                     set_desktop(ipc, True)
                     # Alternate immediate teardown with delivery opportunities.
                     if i % 2 and mode == "active":
                         deadline = time.monotonic() + 5
-                        while log_path.read_text().count("properties lifecycle: scanner started") <= before:
+                        while log_path.read_text().count("properties lifecycle: scanner worker held") <= before:
                             assert_alive()
                             assert time.monotonic() < deadline, "scanner did not start"
                             time.sleep(0.01)
@@ -105,12 +105,12 @@ def run_mode(mode: str, cycles: int = 12) -> None:
 
                 # Teardown with an executor still attached to the actual Desktop.
                 # In paused mode its queued metadata read has not executed.
-                before = log_path.read_text().count("properties lifecycle: scanner started")
+                before = log_path.read_text().count("properties lifecycle: scanner worker held")
                 set_desktop(ipc, True)
                 assert_alive()
                 if mode == "active":
                     deadline = time.monotonic() + 5
-                    while log_path.read_text().count("properties lifecycle: scanner started") <= before:
+                    while log_path.read_text().count("properties lifecycle: scanner worker held") <= before:
                         assert_alive()
                         assert time.monotonic() < deadline, "scanner never started on final Desktop instance"
                         time.sleep(0.05)
@@ -125,6 +125,13 @@ def run_mode(mode: str, cycles: int = 12) -> None:
                 assert "properties lifecycle: metadata ready" not in result, (
                     "paused metadata unexpectedly executed"
                 )
+            held = result.count("properties lifecycle: scanner worker held")
+            cancelled = result.count("properties lifecycle: held scanner cancelled")
+            if mode == "active":
+                assert held >= cycles // 2 + 1, "insufficient outstanding scanner jobs"
+                assert cancelled == held, f"held scanner jobs not cancelled: {cancelled}/{held}"
+            else:
+                assert held == cancelled == 0, "paused metadata started a scanner"
             expected = cycles + 1
             for event, number in (
                 ("properties lifecycle: reaper created", 1),
