@@ -134,6 +134,28 @@ fn waitCount(loop: *wl.EventLoop, client: *Client, count: usize) !void {
     return error.DiscoveryTimeout;
 }
 
+const CapacityReply = struct {
+    done: bool = false,
+    ok: bool = false,
+    fn complete(owner: ?*anyopaque, _: *C, result: C.Failure!wire.Message) void {
+        const self: *CapacityReply = @ptrCast(@alignCast(owner.?));
+        self.done = true;
+        var msg = result catch return;
+        self.ok = msg.kind == .method_return and (msg.body.uint32() catch 0) == 1;
+    }
+};
+
+fn waitCapacityReply(loop: *wl.EventLoop, reply: *CapacityReply) !void {
+    for (0..100) |_| {
+        if (reply.done) {
+            if (!reply.ok) return error.CapacityRequestFailed;
+            return;
+        }
+        try loop.dispatch(50);
+    }
+    return error.CapacityRequestTimeout;
+}
+
 pub fn main(init: std.process.Init) !void {
     const allocator = std.heap.c_allocator;
     const display = try wl.Server.create();
@@ -190,7 +212,33 @@ pub fn main(init: std.process.Init) !void {
     if (client.playerRegistry().entries[0].state.token <= old_token) return error.StaleToken;
     if (!std.mem.eql(u8, client.playerRegistry().entries[0].destination(), second.unique_name.?)) return error.WrongOwner;
     try waitState(loop, client, .playing, true);
+    // Use multiple well-known names on one service to exercise the actual
+    // registry limit without opening 129 sockets.
+    const limit = @import("media/registry.zig").max_players;
+    var name_buf: [255]u8 = undefined;
+    for (0..limit) |i| {
+        const alias = try std.fmt.bufPrint(&name_buf, "org.mpris.MediaPlayer2.capacity_{d}", .{i});
+        var reply: CapacityReply = .{};
+        _ = try second.requestName(alias, 4, &reply, CapacityReply.complete);
+        try waitCapacityReply(loop, &reply);
+    }
+    try waitCount(loop, client, limit);
+    // Release the original name. The excluded alias must be discovered
+    // without any further appearance signal.
+    var release: CapacityReply = .{};
+    var release_body: wire.Writer = .{ .allocator = allocator };
+    defer release_body.deinit();
+    try release_body.string(name);
+    _ = try second.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName", "s", &release_body, &release, CapacityReply.complete, 5000);
+    try waitCapacityReply(loop, &release);
+    for (0..100) |_| {
+        if (client.failed) return error.DiscoveryFailed;
+        if (client.playerRegistry().count == limit and client.playerRegistry().index(name) == null) break;
+        try loop.dispatch(50);
+    }
+    if (client.playerRegistry().count != limit or client.playerRegistry().index(name) != null) return error.CapacityRecoveryFailed;
     second.close();
     try waitCount(loop, client, 0);
+    std.debug.print("PASS: private bus registry capacity and excluded player recovery\\n", .{});
     std.debug.print("PASS: private bus discovery, owner epochs, snapshots, signals, invalidation and coalesced refresh\n", .{});
 }
