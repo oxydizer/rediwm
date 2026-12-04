@@ -317,6 +317,11 @@ pub const LaunchIntent = struct {
         self.* = undefined;
     }
 
+    pub fn appId(self: *const LaunchIntent) []const u8 {
+        const value = g_app_info_get_id(self.app) orelse return "";
+        return std.mem.span(value);
+    }
+
     /// Runs on the host's worker thread. A successful open followed by a
     /// failed default update returns DefaultFailed, preserving Files semantics.
     pub fn execute(self: *const LaunchIntent, why: *Why) !void {
