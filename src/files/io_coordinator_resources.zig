@@ -14,7 +14,7 @@ const JobId = io_service.JobId;
 /// Component-aware lexical containment. Staging paths are private absolute
 /// roots and transfer sources retain the exact paths handed to the window.
 fn pathIsWithin(root_value: []const u8, candidate: []const u8) bool {
-    const root = std.fs.path.trim右(root_value, "/");
+    const root = std.mem.trimEnd(u8, root_value, "/");
     if (root.len == 0) return false;
     if (!std.mem.startsWith(u8, candidate, root)) return false;
     if (candidate.len == root.len) return true;
