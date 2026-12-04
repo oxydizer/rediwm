@@ -153,9 +153,10 @@ pub fn build(b: *std.Build) void {
     dbus_mod.addImport("wayland", wayland);
     dbus_mod.addImport("platform", platform_mod);
     dbus_mod.linkSystemLibrary("wayland-server", .{});
-    const media_mod = b.createModule(.{ .root_source_file = b.path("src/media/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const media_mod = b.createModule(.{ .root_source_file = b.path("src/media_module.zig"), .target = target, .optimize = optimize, .link_libc = true });
     media_mod.addImport("dbus", dbus_mod);
     media_mod.addImport("wayland", wayland);
+    media_mod.addImport("platform", platform_mod);
     const config_mod = b.createModule(.{ .root_source_file = b.path("src/config/mod.zig"), .target = target, .optimize = optimize, .link_libc = true });
     config_mod.addImport("ui", ui_mod);
     config_mod.addImport("i18n", i18n_mod);
@@ -326,6 +327,7 @@ pub fn build(b: *std.Build) void {
     @import("build/firewall.zig").add(ctx, zig_tests.test_step, &.{ compositor.root_module, zig_tests.ui_tests_module });
     @import("build/printing.zig").add(ctx);
     const ui_tests_module = zig_tests.ui_tests_module;
+    ui_tests_module.addImport("media", media_mod);
     const ipc_tests_module = zig_tests.ipc_tests_module;
     const files_tests = zig_tests.files_tests;
     const images_tests = zig_tests.images_tests;
