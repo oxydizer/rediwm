@@ -32,27 +32,17 @@ Relevant implementation:
 
 **Classification:** production behavior matches the current `desktop-dnd.md` statement that a copy drop on empty Desktop makes a link. However, it conflicts with this integrity qualification's stated acceptance contract, which requires an actual independent copy and rejects implicit symlinks. This is a **specification conflict requiring an explicit product decision**, not a harness calibration failure. Keep it red against the QA acceptance contract until the contract is resolved; do not silently relax the assertion.
 
-### A3 external MOVE → empty Desktop
+### A3 external MOVE-only → empty Desktop
 
-**Observed:** the fixture negotiates MOVE (trace: `source-action 2`, `source-drop 2`), but Desktop discards the negotiated action, follows the same symlink path, and calls `dndFinish` as if the drop succeeded. No Files move job is submitted and the original remains in this fixture.
+**Observed:** the fixture negotiates MOVE (trace: `source-action 2`, `source-drop 2`) even though empty Desktop prefers COPY. `Desktop.dragHover` and `Desktop.drop` both allow fallback negotiation for every destination except Trash. The worker then follows the empty-space symlink path and reports success. The fixture's negative-case oracle detects the filesystem mutation and missing cancellation.
 
-**Classification:** **confirmed production correctness and data-integrity defect.** A source is entitled to treat successful MOVE completion as permission to remove its original. Since the receiver has only created a symlink and has not moved the payload, a compliant external source could delete the only original. The fixture deliberately does not unlink, so actual deletion/data loss has not been demonstrated; the unsafe completion signal is directly established by source flow and fixture trace.
+**Classification:** **confirmed production negotiation and data-integrity defect.** The current product design says a copy drop on empty Desktop creates a symlink; it does not define a MOVE operation there. A MOVE-only producer must therefore be rejected, not accepted as a fallback. A compliant external source may treat successful MOVE completion as permission to remove its original. Since Desktop created only a symlink, that can delete the only original. The fixture deliberately does not unlink, so actual deletion/data loss has not been demonstrated; the unsafe acceptance and completion path are directly established by source flow and fixture trace.
 
-The receiver must not acknowledge MOVE unless it has completed the negotiated move semantics. The production workstream should either submit a real Files move and finish only after its successful result, or refuse/cancel the MOVE. It must not report success after creating a symlink.
+The production fix should make empty Desktop COPY-only by disabling fallback for the `.link` destination in both hover negotiation and drop-time `Target.take`. The release path must refuse/cancel MOVE-only offers. Do not silently convert the negotiated MOVE into a symlink and call `dndFinish`.
 
-## Harness defect found during audit
+## Harness review
 
-In `tests/desktop_dnd_qualification.py`, the expected operation is currently derived as:
-
-```python
-move = case.endswith("-move") and not producer
-```
-
-For producer-driven cases, this always makes `move` false. Therefore the external MOVE case is incorrectly configured to expect a COPY job. In addition, the producer completion assertion currently requires `source-drop 1` for every producer, even though the MOVE fixture correctly logs `source-drop 2`.
-
-This is a **test-harness defect independent of the production defect**. Correct the expected action from the producer mode and validate the corresponding source action/drop event. Do not weaken the filesystem oracle. After correction, rerun the affected producer cases when the production behavior is ready; preserve the current run as baseline evidence.
-
-The case names are also counterintuitive: `desktop-copy` means external → Files, while `files-copy` means external → Desktop. Rename or annotate these cases in a future harness cleanup, without changing their tested coordinates or evidence.
+The producer harness logic is intentional and correct for the current test contract: `source-move` is a negative case (`negative = producer == "source-move"`) and must be refused/cancelled. Its oracle requires `source-cancelled` and forbids both `source-drop` and `source-finished`. The observed `source-drop 2` / `source-finished` is therefore a production failure, not a test expectation bug. No harness defect was identified in this audit.
 
 ## Evidence limits
 
