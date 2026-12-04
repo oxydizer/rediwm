@@ -50,6 +50,39 @@ test "Open With geometry keeps normal and compact controls separate" {
     try std.testing.expectEqual(tight.divider, tight.list.y + tight.list.h);
 }
 
+test "Open With desktop can reserve five list rows without changing Files sizing" {
+    const original = theme.global.chrome_height;
+    defer theme.global.chrome_height = original;
+    theme.global.chrome_height = 46;
+
+    const a = std.testing.allocator;
+    var entries: [1]associations.Applications.Entry = .{.{
+        .app = @ptrFromInt(1),
+        .name = "Editor",
+        .icons = &.{},
+        .is_default = true,
+    }};
+    var state: picker.State = .{ .apps = .{ .arena = std.heap.ArenaAllocator.init(a), .recommended = entries.len } };
+    defer state.deinit();
+    state.apps.entries = .fromOwnedSlice(&entries);
+    defer state.apps.entries = .empty;
+
+    const files_size = state.geometry(960, 540);
+    try std.testing.expectEqual(@as(usize, 1), files_size.rows);
+
+    state.min_visible_rows = 6;
+    const desktop_size = state.geometry(960, 540);
+    try std.testing.expectEqual(@as(usize, 5), desktop_size.rows);
+    try std.testing.expect(desktop_size.box.h > files_size.box.h);
+    try std.testing.expectEqual(@as(f32, 486), desktop_size.box.h);
+    try expectLayout(desktop_size, 540);
+
+    // Short outputs still clamp the dialog to the available height.
+    const constrained = state.geometry(360, 280);
+    try expectLayout(constrained, 280);
+    try std.testing.expect(constrained.box.h <= 264);
+}
+
 test "Open With geometry shares compact hit targets with keyboard navigation" {
     const original = theme.global.chrome_height;
     defer theme.global.chrome_height = original;
