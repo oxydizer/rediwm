@@ -111,3 +111,34 @@ test "staging job holds block consumer retirement and defer disposal" {
     try ledger.release(staging, .operation_worker);
     try std.testing.expect(ledger.isEmpty());
 }
+
+test "mass window disposal needs no allocation and respects independent consumers" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var ledger = Ledger.init(failing.allocator());
+    defer ledger.deinit();
+    var handles: [64]ledger_mod.Handle = undefined;
+    for (&handles) |*handle| {
+        handle.* = try ledger.register(1, .archive_staging, .operation_executor);
+        try ledger.handToWindow(handle.*, .operation_executor, 15);
+        try ledger.holdForJob(handle.*, 100);
+        try ledger.holdForJob(handle.*, 101);
+    }
+    failing.fail_index = failing.alloc_index;
+    for (handles) |handle| {
+        try std.testing.expect(!(try ledger.requestDisposal(handle, 15)));
+        try std.testing.expectError(error.StagingResourceDisposing, ledger.holdForJob(handle, 102));
+        try std.testing.expectError(error.ResourceHeldByJob, ledger.takeFromWindow(handle, 15, .operation_worker));
+        try std.testing.expect(!(try ledger.releaseJobHold(handle, 101)));
+    }
+    try std.testing.expectEqual(@as(usize, 64), ledger.jobHoldCount(100));
+    try std.testing.expect(ledger.isJobEmpty(101));
+    for (handles) |handle| {
+        try std.testing.expect(try ledger.releaseJobHold(handle, 100));
+        try ledger.takeFromWindow(handle, 15, .operation_worker);
+        try ledger.release(handle, .operation_worker);
+    }
+    try std.testing.expect(ledger.isEmpty());
+    try ledger.releaseJob(100);
+    try ledger.releaseJob(101);
+    try ledger.releaseJob(1);
+}
