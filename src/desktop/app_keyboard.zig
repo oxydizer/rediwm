@@ -123,14 +123,12 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
             return;
         }
         if (sym == c.XKB_KEY_BackSpace) {
-            self.choice = 0;
             if (self.edit_text.items.len > 0) {
                 var n = self.edit_text.items.len - 1;
                 while (n > 0 and self.edit_text.items[n] & 0xc0 == 0x80) n -= 1;
                 self.edit_text.shrinkRetainingCapacity(n);
             }
         } else if (utf8.len > 0 and utf8[0] >= 32 and self.edit_text.items.len + utf8.len < 255) {
-            self.choice = 0;
             self.edit_text.appendSlice(a, utf8) catch {};
         }
         return;
