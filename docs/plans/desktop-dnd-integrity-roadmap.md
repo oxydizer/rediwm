@@ -34,8 +34,12 @@ The initial report of original-file disappearance was corrected: ordinary origin
 - [x] Qualify Files → Desktop re-entry: both FAIL with confirmed implicit-symlink assertion; retain for candidate regression.
 - [x] Record baseline failures without relaxing expected move/copy or no-implicit-link assertions.
 - [x] Cover move-only and unsupported ASK-only external *receivers*: Batch A2 8/8 PASS, using URI-only target with no source unlink.
-- [ ] Implement and qualify true external *drag sources* → Files and Desktop (move/copy, rejection/cancel), including source ownership and completion semantics. Batch A3 first live run: 4/6 PASS; external → Desktop copy and move remain unclassified until retained logs reviewed.
-- Acceptance: exact negotiated action and intended filesystem outcome, one completed/retired job where required; cancellation preserves originals. A copy-only target must never trigger a move. External copy-only fixture currently consumes URIs, not file contents.
+- [x] Live-test external *drag sources* → Files and Desktop (copy/move, Escape). Batch A3: 4/6 PASS. External → Files copy, move-only refusal and Escape passed; external → Desktop Escape passed.
+- [x] Audit both external → Desktop failures against the production source path. They are not Files-receiver failures: empty Desktop resolves to `.link`, ordinary URI-list drops create symlinks, and the negotiated action is discarded. See [Batch A3 source audit](desktop-dnd-integrity-batch-a3-source-audit.md).
+- [ ] Resolve the contract conflict for external COPY → empty Desktop: existing `desktop-dnd.md` specifies a symlink, while integrity QA requires an independent copy. Keep the case red until the product contract is explicit.
+- [ ] Fix external MOVE → empty Desktop: current path can create a symlink and still send `dndFinish`; propagate the negotiated action and only acknowledge a completed move, or refuse it. Confirmed production data-integrity blocker; actual source deletion was not exercised.
+- [ ] Correct A3 producer harness expectations: producer MOVE is currently treated as COPY, and completion parsing hardcodes `source-drop 1`. Preserve strict filesystem assertions.
+- Acceptance: exact negotiated action and intended filesystem outcome, one completed/retired job where required; cancellation preserves originals. A copy-only target must never trigger a move. External fixture is URI-only and does not consume file contents.
 
 ### 2. Conflict handling — critical
 - [ ] Skip, replace, rename and cancel with existing destination entries.
@@ -93,5 +97,6 @@ Existing runner: `tests/desktop_dnd_qualification.py`; oracle: `tests/desktop_dn
 - [Batch A first live results](desktop-dnd-integrity-batch-a-results.md)
 - [Batch A2 move-only / ASK-only results](desktop-dnd-integrity-batch-a2-results.md)
 - [Batch A3 external producer first results](desktop-dnd-integrity-batch-a3-results.md)
+- [Batch A3 external Desktop receiver source audit](desktop-dnd-integrity-batch-a3-source-audit.md)
 
 Update this roadmap after each qualified batch. Keep detailed results in separate evidence documents. Resume at the first unchecked work package unless a dependency blocks it; record the blocker rather than silently skipping it.
