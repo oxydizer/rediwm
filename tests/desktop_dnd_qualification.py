@@ -8,7 +8,9 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -36,21 +38,62 @@ def point(prompt):
     return tuple(map(int, values))
 
 
-def run(case, fixture="file"):
+def check_drop_action(log_path, *, outbound, move):
+    """Require the action reported to Files at its Wayland drop event."""
+    action_object, drop_event = (
+        ("wl_data_offer", "wl_data_device") if outbound
+        else ("wl_data_source", "wl_data_source")
+    )
+    drop_method = "drop" if outbound else "dnd_drop_performed"
+    action_pattern = re.compile(rf"\b{action_object}[#@]\d+\.action\((\d+)\)")
+    drop_pattern = re.compile(rf"\b{drop_event}[#@]\d+\.{drop_method}\(\)")
+    action = None
+    drops = []
+    for line in log_path.read_text(errors="replace").splitlines():
+        if match := action_pattern.search(line):
+            action = int(match[1])
+        if drop_pattern.search(line):
+            drops.append(action)
+    expected = 2 if move else 1
+    if drops != [expected]:
+        raise AssertionError(f"Expected one Wayland drop with action {expected}, observed {drops}")
+
+
+def checkout_revision(directory):
+    result = subprocess.run(["git", "-C", str(directory), "rev-parse", "HEAD"],
+                            capture_output=True, text=True, check=False)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def save_json(path, data):
+    path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None):
     grouped = fixture.startswith("multi")
+    calibrated = any(value is not None for value in (start, end, second))
+    if calibrated and (start is None or end is None or grouped != (second is not None)):
+        raise ValueError("provide --start and --end together, with --second for grouped fixtures only")
     if grouped and not case.startswith("desktop-"):
         raise ValueError("grouped calibration currently supports Desktop sources only")
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         raise RuntimeError("run using dbus-run-session")
     root = Path(tempfile.mkdtemp(prefix="rediwm-dnd-"))
     print(f"Evidence directory: {root}", flush=True)
+    bin_dir = Path(bin_dir or ROOT / "zig-out/bin").resolve()
+    run_data = {"argv": sys.orig_argv, "case": case, "fixture": fixture,
+                "runner_checkout": checkout_revision(ROOT),
+                "binary_checkout": checkout_revision(bin_dir) if bin_dir.is_dir() else None,
+                "bin_dir": str(bin_dir), "stage": "startup", "exit_status": 1}
     dirs = {name: root / name for name in
             ("runtime", "home", "config", "data", "cache", "state", "desktop", "files")}
     for path in dirs.values():
         path.mkdir(mode=0o700)
     env = dict(os.environ)
+    # The launcher supplies the headless backend, one output and scale 1.
     for name in ("WAYLAND_DISPLAY", "DISPLAY", "REDIWM_SOCKET",
-                 "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"):
+                 "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID",
+                 "WLR_BACKENDS", "WLR_HEADLESS_OUTPUTS", "WLR_RENDERER", "REDIWM_SCALE"):
         env.pop(name, None)
     env.update(HOME=str(dirs["home"]), XDG_RUNTIME_DIR=str(dirs["runtime"]),
                XDG_CONFIG_HOME=str(dirs["config"]), XDG_DATA_HOME=str(dirs["data"]),
@@ -59,15 +102,7 @@ def run(case, fixture="file"):
                REDIWM_DESKTOP_BUILTINS="0", XDG_CONFIG_DIRS=str(dirs["config"]),
                XDG_DATA_DIRS=str(dirs["data"]),
                DBUS_SYSTEM_BUS_ADDRESS="unix:path=/nonexistent-rediwm-test-system-bus",
-               PATH=str(ROOT / "zig-out/bin") + os.pathsep + env["PATH"])
-    # spawn_compositor inherits the host environment, so override all relevant
-    # values and prevent accidental connection to the host display.
-    # An empty REDIWM_SOCKET is NOT equivalent to an unset variable: the
-    # compositor treats its presence as an explicit pathname. Leaving it
-    # empty prevents the IPC socket from being created.
-    for name in ("DISPLAY", "WAYLAND_DISPLAY", "REDIWM_SOCKET",
-                 "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"):
-        env.pop(name, None)
+               DISPLAY="", GIO_USE_VFS="local", PATH=str(bin_dir) + os.pathsep + os.defpath)
     env["WAYLAND_DEBUG"] = "client"
     env["REDIWM_CONFIG"] = str(dirs["runtime"] / "rediwm-config.toml")
     source_dir, dest_dir = (dirs["files"], dirs["desktop"]) if case.startswith("files-") else (dirs["desktop"], dirs["files"])
@@ -85,27 +120,34 @@ def run(case, fixture="file"):
             if fixture == "symlink":
                 referent.write_bytes(b"untouched referent")
             source.symlink_to(referent)
-    referent_before = manifest(root / "referent")
     sources = [source]
     if grouped:
-        second = source_dir / "second-fixture.txt"
+        second_source = source_dir / "second-fixture.txt"
         if fixture == "multi-directory":
-            second.mkdir()
-            (second / "payload").write_bytes(b"second nested payload")
+            second_source.mkdir()
+            (second_source / "payload").write_bytes(b"second nested payload")
         elif fixture in ("multi-symlink", "multi-dangling"):
             if fixture == "multi-symlink":
                 (root / "referent").write_bytes(b"untouched referent")
-            second.symlink_to(root / "referent")
+            second_source.symlink_to(root / "referent")
         else:
-            second.write_bytes(b"distinct second payload")
-        sources.append(second)
+            second_source.write_bytes(b"distinct second payload")
+        sources.append(second_source)
     referent_before = manifest(root / "referent")
     fixtures = [(manifest(p), p, dest_dir / p.name) for p in sources]
     before = manifest(source)
+
+    def snapshot():
+        return {"source": manifest(source_dir), "destination": manifest(dest_dir),
+                "referent": manifest(root / "referent")}
+
+    save_json(root / "before.json", snapshot())
     move = case.endswith("-move")
     compositor = files = None
     try:
-        compositor, comp_log = spawn_compositor(dirs["runtime"], config_content="[desktop]\nenabled = true\n", env_extra=env)
+        compositor, comp_log = spawn_compositor(
+            dirs["runtime"], config_content="[compositor]\nxwayland = false\n[desktop]\nenabled = true\n",
+            env_extra=env, binary=bin_dir / "rediwm")
         # Distinguish an early compositor exit from an IPC readiness timeout.
         def ipc_ready():
             if compositor.poll() is not None:
@@ -120,7 +162,7 @@ def run(case, fixture="file"):
                                  "private Wayland socket missing")
             env["WAYLAND_DISPLAY"] = display
             with (root / "files.log").open("w") as log:
-                files = subprocess.Popen([str(ROOT / "zig-out/bin/rediwm-files"), str(dirs["files"])],
+                files = subprocess.Popen([str(bin_dir / "rediwm-files"), str(dirs["files"])],
                                          env=env, stdout=log, stderr=log)
                 window = wait_until(lambda: next((w for w in ipc.get_windows()
                                                   if "files" in w.get("app_id", "").lower()), None),
@@ -131,30 +173,34 @@ def run(case, fixture="file"):
                 ipc.wait_for("window_geometry_settled", window_id=wid)
                 ipc.wait_for_frame()
                 wait_until(lambda: list(dirs["runtime"].glob("files-io-*.sock")), "Files endpoint missing")
+                run_data["stage"] = "calibration"
                 shot = root / "before.png"
                 ipc.screenshot(path=str(shot))
                 print(f"Open screenshot: {shot}", flush=True)
                 print(json.dumps(ipc.get_window_debug(wid), indent=2), flush=True)
-                start = point("Fixture icon center")
-                second_point = point("Second fixture icon center") if grouped else None
-                if grouped and (second_point == start or ipc.hit_test(*second_point).get("target_type") != "desktop"):
+                if not calibrated:
+                    start = point("Fixture icon center")
+                    second = point("Second fixture icon center") if grouped else None
+                    end = point("Empty destination area")
+                run_data["points"] = {"start": start, "second": second, "end": end}
+                if grouped and (second == start or ipc.hit_test(*second).get("target_type") != "desktop"):
                     raise RuntimeError("second fixture must hit a distinct Desktop location")
-                end = point("Empty destination area")
                 source_hit = ipc.hit_test(*start)
                 target_hit = ipc.hit_test(*end)
                 print("Source hit:", source_hit)
                 print("Target hit:", target_hit)
                 outbound = case.startswith("desktop-")
                 desktop_hit, files_hit = (source_hit, target_hit) if outbound else (target_hit, source_hit)
-                if desktop_hit.get("target_type") != "desktop" or files_hit.get("window_id") != wid:
+                if (desktop_hit.get("target_type") != "desktop" or
+                        files_hit.get("target_type") != "window" or files_hit.get("window_id") != wid):
                     raise RuntimeError("calibration does not hit Desktop and Files as required")
-                if input("Confirm screenshot and coordinates (yes): ") != "yes":
+                if not calibrated and input("Confirm screenshot and coordinates (yes): ") != "yes":
                     raise RuntimeError("calibration declined")
                 with (root / "jobs.jsonl").open("w") as events, JobObserver(dirs["runtime"], events) as observer:
                     baseline = observer.baseline()
                     evidence = JobEvidence(baseline, "move" if move else "copy", dest_dir, len(fixtures))
                     if grouped:
-                        ipc.move_cursor(*second_point)
+                        ipc.move_cursor(*second)
                         ipc.pointer_button(LEFT, True)
                         ipc.pointer_button(LEFT, False)
                         ipc.key(CTRL, True)
@@ -167,8 +213,11 @@ def run(case, fixture="file"):
                         ipc.wait_for_frame()
                         ipc.screenshot(path=str(root / "selection.png"))
                         print(f"Confirm both icons selected in {root / 'selection.png'}", flush=True)
-                        if input("Both selected (yes): ") != "yes":
+                        if not calibrated and input("Both selected (yes): ") != "yes":
                             raise RuntimeError("group selection calibration declined")
+                    run_data["stage"] = "gesture"
+                    if grouped:
+                        time.sleep(1.0)
                     ipc.move_cursor(*start)
                     try:
                         if not move:
@@ -196,34 +245,44 @@ def run(case, fixture="file"):
                         ipc.pointer_button(LEFT, False)
                         if not move:
                             ipc.key(CTRL, False)
+                    run_data["stage"] = "observation"
                     try:
-                        observer.observe(evidence, timeout=15)
+                        run_data["job_id"] = observer.observe(evidence, timeout=15)
                     except TimeoutError as err:
                         actual = manifest(target)
                         if actual is not None and actual[0] == "symlink" and before[0] != "symlink":
-                            raise AssertionError("Desktop created an implicit symlink instead of a transfer") from err
-                        raise
+                            raise AssertionError("Desktop created an implicit symlink instead of a transfer. "
+                                                 + evidence.describe_timeout()) from err
+                        raise TimeoutError(evidence.describe_timeout()) from err
                     finally:
                         ipc.screenshot(path=str(root / "after.png"))
                         for _, src, dst in fixtures:
                             print(src.name, "Source:", manifest(src), "Destination:", manifest(dst))
+                    run_data["stage"] = "integrity"
                     for original, src, dst in fixtures:
                         verify_transfer(original, src, dst, move=move)
                     if set(p.name for p in dest_dir.iterdir()) != {p.name for p in sources}:
                         raise AssertionError("unexpected destination entries")
                     if manifest(root / "referent") != referent_before:
                         raise AssertionError("symlink referent changed")
+                    check_drop_action(root / "files.log", outbound=outbound, move=move)
+                    run_data.update(stage="completed", exit_status=0)
                     print("PASS", case, fixture)
-    except Exception:
+    except BaseException as err:
+        run_data["error"] = f"{type(err).__name__}: {err}"
+        if isinstance(err, KeyboardInterrupt):
+            run_data["exit_status"] = 130
         log_path = dirs["runtime"] / "compositor.log"
         if log_path.exists():
-            print("Compositor log tail:\\n" + "\\n".join(log_path.read_text(errors="replace").splitlines()[-35:]), flush=True)
+            print("Compositor log tail:\n" + "\n".join(log_path.read_text(errors="replace").splitlines()[-35:]), flush=True)
         raise
     finally:
         if files is not None:
             stop_process(files)
         if compositor is not None:
             stop_process(compositor)
+        save_json(root / "run.json", run_data)
+        save_json(root / "after.json", snapshot())
         print(f"Retained evidence: {root}", flush=True)
 
 
@@ -231,5 +290,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=("files-move", "files-copy", "desktop-move", "desktop-copy"))
     parser.add_argument("--fixture", choices=("file", "directory", "symlink", "dangling", "multi-file", "multi-directory", "multi-symlink", "multi-dangling"), default="file")
+    parser.add_argument("--start", nargs=2, type=int, metavar=("X", "Y"), help="pre-calibrated source")
+    parser.add_argument("--second", nargs=2, type=int, metavar=("X", "Y"), help="pre-calibrated second source")
+    parser.add_argument("--end", nargs=2, type=int, metavar=("X", "Y"), help="pre-calibrated destination")
+    parser.add_argument("--bin-dir", type=Path, help="directory containing both compositor and Files binaries")
     args = parser.parse_args()
-    run(args.case, args.fixture)
+    run(args.case, args.fixture, start=args.start, second=args.second, end=args.end, bin_dir=args.bin_dir)

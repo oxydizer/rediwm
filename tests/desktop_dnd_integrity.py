@@ -67,6 +67,7 @@ class JobEvidence:
         self.kind = kind
         self.destination = str(destination)
         self.source_count = source_count
+        self.related = {}
         self.matches = {}
         self.retired = set()
 
@@ -75,6 +76,9 @@ class JobEvidence:
             ident = job["id"]
             if ident in self.baseline:
                 continue
+            if ident in self.related or (job.get("kind"), job.get("destination")) == (
+                    self.kind, self.destination):
+                self.related[ident] = job
             if ident not in self.matches:
                 if (job.get("kind"), job.get("destination"),
                     job.get("source_count")) != (
@@ -91,6 +95,16 @@ class JobEvidence:
         if job.get("state") != "completed" or ident not in self.retired:
             raise AssertionError(f"job not successfully retired: {job}")
         return ident
+
+    def describe_timeout(self):
+        if not self.related:
+            return "No job with the expected kind and destination was observed"
+        summaries = ", ".join(
+            f"id={ident} source_count={job.get('source_count')} "
+            f"state={job.get('state')} retired={bool(job.get('removed'))}"
+            for ident, job in self.related.items()
+        )
+        return f"Expected {self.source_count} sources and completed retirement. Observed {summaries}"
 
 
 class JobObserver:
@@ -215,6 +229,16 @@ class OracleTests(unittest.TestCase):
         evidence = JobEvidence(set(), "copy", "/fixture", 1)
         evidence.ingest([dict(id=1, kind="copy", destination="/fixture",
                               source_count=1, state="failed", removed=True)])
+        with self.assertRaises(AssertionError):
+            evidence.require_completed()
+
+    def test_retired_partial_job_is_reported_but_cannot_pass(self):
+        evidence = JobEvidence(set(), "move", "/fixture", 2)
+        self.assertIn("No job", evidence.describe_timeout())
+        evidence.ingest([dict(id=3, kind="move", destination="/fixture",
+                              source_count=1, state="completed", removed=True)])
+        self.assertIn("id=3 source_count=1 state=completed retired=True",
+                      evidence.describe_timeout())
         with self.assertRaises(AssertionError):
             evidence.require_completed()
 

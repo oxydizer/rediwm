@@ -1,6 +1,6 @@
 # Defect: standalone dangling symlinks silently dropped by Files
 
-Status: reproduced; root cause candidate identified; production fix pending.
+Status: reproduced for standalone links. The resolver behavior is verified. Live mixed-selection results are pending.
 Qualification harness revision: 6668596a. Scope: independent Handoff D QA; no production changes.
 
 ## Reproduction
@@ -26,7 +26,7 @@ Confirm screenshot and use source (1230,48), destination (600,400). Fixture is a
 
 Both failing sessions offered text/uri-list and application/x-rediwm-file-transfer, negotiated the expected action (move=2, copy=1), received drop, requested URI data, and finished/destroyed the offer. The observer log contained only the subscription acknowledgement and empty initial snapshot (sequence 0). Both source links remained intact; destination directories remained empty. No observed data loss. The protocol trace does not establish the decoded URI payload or canonical response.
 
-## Suspected code path
+## Resolver and drop filtering
 
 In src/files/client_dnd.zig, receiveDrop decodes URI paths and requests canonical resolution of destination, sources and source parents. In src/files/app_requests.zig, finishDrop skips a source when entries[1 + i].path is null:
 
@@ -40,7 +40,9 @@ If no sources survive, it returns without submitting a transfer:
 if (kept.items.len == 0) return;
 ```
 
-A canonical resolver that follows the final symlink and fails on a missing referent would explain the observations. Verify resolver implementation and actual response before declaring root cause. Also inspect URI decoding and request failure handling. A Wayland finish is not proof of filesystem success.
+At `9fa42a32`, `src/files/io_requests.zig:350` calls libc `realpath` on each complete path and returns a null path when it fails. A direct libc probe on both retained dangling source paths returned `ENOENT` while `lstat` and `readlink` still showed the original link and target text. The same probe on the retained genuine links resolved to their referents. The source trace from `src/files/client_dnd.zig:200–212` through `finishDrop` explains the standalone no-job observation. The private Files observer does not record the live canonical reply.
+
+In a mixed selection, this code predicts that only the valid file reaches the job. Confirm with a new gesture by checking the same destination and kind for a job with `source_count: 1`, then reading its terminal and retirement events and verifying both filesystem objects. Both mixed runs in Handoff D stopped at renderer initialization. Their logs cannot establish a submission or partial completion.
 
 ## Required behavior and acceptance
 
