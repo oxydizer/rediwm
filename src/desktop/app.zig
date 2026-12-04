@@ -91,6 +91,11 @@ pub const App = struct {
     trash_card: ?trash_properties.State = null,
     catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
     applications: ?@import("../files/open_with.zig").State = null,
+    open_with_token: u64 = 0,
+    open_with_pending: bool = false,
+    open_with_launch_pending: bool = false,
+    open_with_error: [256]u8 = undefined,
+    open_with_error_len: usize = 0,
     picker_theme: @import("../icon_theme.zig").Config = .{ .theme_name = "", .base_dirs = &.{} },
     menu_labels: [8][]const u8 = undefined,
     choice: usize = 0,
@@ -193,6 +198,37 @@ pub const App = struct {
         self.clipboard.deinit(a);
     }
     pub fn sync(self: *App) void {
+        if (self.worker.takeOpenWithResult()) |result_value| {
+            var result = result_value;
+            defer result.deinit();
+            if (result.token == self.open_with_token and self.edit == .open_with and self.open_with_pending) {
+                self.open_with_pending = false;
+                if (result.apps) |apps| {
+                    self.closePicker();
+                    self.applications = @import("../files/open_with.zig").State.fromApplications(apps);
+                    result.apps = null;
+                    self.open_with_error_len = 0;
+                } else {
+                    self.notify("Could not load applications: {s}", .{result.errorText()});
+                    self.edit = .none;
+                }
+                self.invalidate();
+            }
+        }
+        if (self.worker.takeOpenWithLaunchResult()) |result| {
+            if (result.token == self.open_with_token and self.edit == .open_with and self.open_with_launch_pending) {
+                self.open_with_launch_pending = false;
+                if (result.succeeded) {
+                    self.closePicker();
+                    self.edit = .none;
+                } else {
+                    self.open_with_error_len = @min(result.errorText().len, self.open_with_error.len);
+                    @memcpy(self.open_with_error[0..self.open_with_error_len], result.errorText()[0..self.open_with_error_len]);
+                    if (self.applications) |*picker| picker.message = self.open_with_error[0..self.open_with_error_len];
+                }
+                self.invalidate();
+            }
+        }
         const snap = self.worker.take() orelse return;
         defer snap.destroy();
         const now = nowMs();
