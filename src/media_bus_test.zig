@@ -132,11 +132,11 @@ fn waitCount(loop: *wl.EventLoop, client: *Client, count: usize) !void {
         try loop.dispatch(50);
     }
     std.debug.print(
-        "MPRIS registry timeout: expected={d} actual={d} failed={} listing={} reconcile_needed={} pending_calls={d}\\n",
+        "MPRIS registry timeout: expected={d} actual={d} failed={} listing={} reconcile_needed={} pending_calls={d}\n",
         .{ count, client.playerRegistry().count, client.failed, client.listing, client.reconcile_needed, client.connection.pending.items.len },
     );
     for (client.playerRegistry().entries[0..@min(client.playerRegistry().count, 6)]) |*entry| {
-        std.debug.print("  remaining: {s} owner={s} token={d}\\n", .{
+        std.debug.print("  remaining: {s} owner={s} token={d}\n", .{
             entry.busName(), entry.destination(), entry.state.token,
         });
     }
@@ -248,6 +248,6 @@ pub fn main(init: std.process.Init) !void {
     if (client.playerRegistry().count != limit or client.playerRegistry().index(name) != null) return error.CapacityRecoveryFailed;
     second.close();
     try waitCount(loop, client, 0);
-    std.debug.print("PASS: private bus registry capacity and excluded player recovery\\n", .{});
+    std.debug.print("PASS: private bus registry capacity and excluded player recovery\n", .{});
     std.debug.print("PASS: private bus discovery, owner epochs, snapshots, signals, invalidation and coalesced refresh\n", .{});
 }
