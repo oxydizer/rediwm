@@ -671,7 +671,7 @@ pub const Worker = struct {
             .open_with_discover => {
                 const selected = cmd.paths orelse return error.MissingOpenWithPaths;
                 var result = OpenWithResult{ .token = cmd.token };
-                result.apps = associations.Applications.init(a, selected.items) catch |err| {
+                result.apps = associations.Applications.init(a, selected.items, "") catch |err| {
                     const message = @errorName(err);
                     result.error_len = @min(message.len, result.error_buf.len);
                     @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
