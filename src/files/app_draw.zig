@@ -7,26 +7,7 @@ const shell_ui = @import("ui").cairo;
 const ui_theme = @import("ui").theme;
 const Editor = @import("editor.zig").Editor;
 
-pub fn formatSize(bytes: i64, buf: []u8) []const u8 {
-    if (bytes < 0) return "—";
-    if (bytes < 1024) {
-        return std.fmt.bufPrint(buf, "{d} B", .{bytes}) catch "—";
-    }
-    const kb = @as(f64, @floatFromInt(bytes)) / 1024.0;
-    if (kb < 1024.0) {
-        return std.fmt.bufPrint(buf, "{d:.1} KB", .{kb}) catch "—";
-    }
-    const mb = kb / 1024.0;
-    if (mb < 1024.0) {
-        return std.fmt.bufPrint(buf, "{d:.1} MB", .{mb}) catch "—";
-    }
-    const gb = mb / 1024.0;
-    if (gb < 1024.0) {
-        return std.fmt.bufPrint(buf, "{d:.1} GB", .{gb}) catch "—";
-    }
-    const tb = gb / 1024.0;
-    return std.fmt.bufPrint(buf, "{d:.1} TB", .{tb}) catch "—";
-}
+pub const formatSize = @import("ui").value_format.formatSize;
 
 pub const nowMs = @import("platform").clock.monotonicMs;
 
