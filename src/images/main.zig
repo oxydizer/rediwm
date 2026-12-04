@@ -2,6 +2,7 @@
 const std = @import("std");
 const platform = @import("platform");
 const ClientCursor = @import("ui").client_cursor;
+const Outputs = @import("app_kit").Outputs;
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
@@ -17,42 +18,14 @@ const a = std.heap.c_allocator;
 // stays usable (movable, closable) on compositors that don't implement
 // zxdg-decoration, e.g. GNOME/Mutter. See plan-file-manager.md section 1.
 const CSD_TITLEBAR_H: i32 = 32;
-const RESIZE_MARGIN: f64 = 6;
 
 const DecorationMode = enum { unknown, client_side, server_side };
-
-const OutputInfo = struct {
-    client: *Client,
-    proxy: *wl.Output,
-    name: u32,
-    scale: i32 = 1,
-    logical: ?*zxdg.OutputV1 = null,
-    logical_width: i32 = 0,
-    logical_height: i32 = 0,
-    mode_width: i32 = 0,
-    mode_height: i32 = 0,
-
-    /// Physical pixels per logical pixel. `wl_output.scale` is the integer
-    /// ceiling, so a 1.5 output reads as 2; the mode and the logical size
-    /// give the real factor. Anything outside (scale - 1, scale] (a rotated
-    /// or nested output) falls back to the integer.
-    fn density(self: OutputInfo) f64 {
-        const whole: f64 = @floatFromInt(self.scale);
-        const logical = @max(self.logical_width, self.logical_height);
-        const mode = @max(self.mode_width, self.mode_height);
-        if (logical <= 0 or mode <= 0) return whole;
-        const real = @as(f64, @floatFromInt(mode)) / @as(f64, @floatFromInt(logical));
-        return if (real > whole - 1 and real <= whole + 0.01) real else whole;
-    }
-};
 
 pub const Client = struct {
     display: *wl.Display,
     compositor: ?*wl.Compositor = null,
     shm: ?*wl.Shm = null,
-    output_manager: ?*zxdg.OutputManagerV1 = null,
-    outputs: std.ArrayList(*OutputInfo) = .empty,
-    entered_outputs: std.ArrayList(*OutputInfo) = .empty,
+    outputs: Outputs = .{},
     scale: i32 = 1,
     density: f64 = 1,
     seat: ?*wl.Seat = null,
@@ -73,11 +46,7 @@ pub const Client = struct {
     decoration_mode: DecorationMode = .unknown,
     pointer_x: f64 = 0,
     pointer_y: f64 = 0,
-    cursor_shape: ClientCursor = .{},
-    cursor_surface: *wl.Surface = undefined,
-    cursor_theme: ?*wl.CursorTheme = null,
-    cursor_serial: u32 = 0,
-    cursor_name: [*:0]const u8 = "",
+    cursor: ClientCursor = .{},
     inside: bool = false,
     configured: bool = false,
     running: bool = true,
@@ -99,27 +68,15 @@ pub const Client = struct {
         switch (event) {
             .global => |g| {
                 const iface = std.mem.span(g.interface);
-                self.cursor_shape.bind(registry, g.name, iface, g.version);
+                self.cursor.bind(registry, g.name, iface, g.version);
                 if (std.mem.eql(u8, iface, "wl_compositor")) {
                     self.compositor = registry.bind(g.name, wl.Compositor, @min(g.version, 5)) catch null;
                 } else if (std.mem.eql(u8, iface, "wl_shm")) {
                     self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
                 } else if (std.mem.eql(u8, iface, "wl_output")) {
-                    if (registry.bind(g.name, wl.Output, @min(g.version, 4)) catch null) |proxy| {
-                        const info = a.create(OutputInfo) catch {
-                            proxy.destroy();
-                            return;
-                        };
-                        info.* = .{ .client = self, .proxy = proxy, .name = g.name };
-                        self.outputs.append(a, info) catch {
-                            proxy.destroy();
-                            a.destroy(info);
-                            return;
-                        };
-                        proxy.setListener(*OutputInfo, outputEvent, info);
-                    }
+                    self.outputs.add(registry, g.name, g.version);
                 } else if (std.mem.eql(u8, iface, "zxdg_output_manager_v1")) {
-                    self.output_manager = registry.bind(g.name, zxdg.OutputManagerV1, @min(g.version, 3)) catch null;
+                    self.outputs.setManager(registry, g.name, g.version);
                 } else if (std.mem.eql(u8, iface, "wl_seat") and self.seat == null) {
                     self.seat = registry.bind(g.name, wl.Seat, @min(g.version, 7)) catch null;
                     if (self.seat) |seat| seat.setListener(*Client, seatEvent, self);
@@ -132,19 +89,7 @@ pub const Client = struct {
                     self.decoration_manager = registry.bind(g.name, zxdg.DecorationManagerV1, 1) catch null;
                 }
             },
-            .global_remove => |ev| {
-                for (self.outputs.items, 0..) |info, i| {
-                    if (info.name == ev.name) {
-                        _ = self.outputs.swapRemove(i);
-                        self.removeEnteredOutput(info);
-                        if (info.logical) |logical| logical.destroy();
-                        info.proxy.destroy();
-                        a.destroy(info);
-                        self.recomputeScale();
-                        break;
-                    }
-                }
-            },
+            .global_remove => |ev| self.outputs.remove(ev.name),
         }
     }
 
@@ -195,83 +140,29 @@ pub const Client = struct {
         }
     }
 
-    fn logicalOutputEvent(_: *zxdg.OutputV1, event: zxdg.OutputV1.Event, info: *OutputInfo) void {
-        if (event == .logical_size) {
-            info.logical_width = event.logical_size.width;
-            info.logical_height = event.logical_size.height;
-            info.client.recomputeScale();
-        }
-    }
-
-    fn outputEvent(_: *wl.Output, event: wl.Output.Event, info: *OutputInfo) void {
-        switch (event) {
-            .scale => |ev| {
-                info.scale = std.math.clamp(ev.factor, 1, 4);
-                info.client.recomputeScale();
-            },
-            .mode => |ev| if (ev.flags.current) {
-                info.mode_width = ev.width;
-                info.mode_height = ev.height;
-                info.client.recomputeScale();
-            },
-            else => {},
-        }
-    }
-
     // The window may span multiple outputs at different scales; use the
     // largest scale among outputs the surface currently overlaps, per the
     // usual Wayland client convention. Falls back to 1 before the first
     // wl_surface.enter is received.
     fn recomputeScale(self: *Client) void {
-        var new_scale: i32 = 1;
-        var new_density: f64 = 1;
-        for (self.entered_outputs.items) |info| {
-            new_scale = @max(new_scale, info.scale);
-            new_density = @max(new_density, info.density());
-        }
-        if (new_scale != self.scale or new_density != self.density) {
-            self.scale = new_scale;
+        const now = self.outputs.current();
+        const new_density = now.density;
+        if (now.scale != self.scale or new_density != self.density) {
+            self.scale = now.scale;
             self.density = new_density;
-            self.app.scale = new_scale;
+            self.app.scale = now.scale;
             self.app.density = new_density;
             self.app.dirty = true;
-        }
-    }
-
-    fn removeEnteredOutput(self: *Client, info: *OutputInfo) void {
-        for (self.entered_outputs.items, 0..) |o, i| {
-            if (o == info) {
-                _ = self.entered_outputs.swapRemove(i);
-                return;
-            }
         }
     }
 
     fn surfaceEvent(_: *wl.Surface, event: wl.Surface.Event, self: *Client) void {
         switch (event) {
             .enter => |ev| {
-                if (ev.output) |out| {
-                    for (self.outputs.items) |info| {
-                        if (info.proxy == out) {
-                            self.entered_outputs.append(a, info) catch {};
-                            self.recomputeScale();
-                            break;
-                        }
-                    }
-                }
+                if (ev.output) |out| self.outputs.enter(out);
                 self.app.dirty = true;
             },
-            .leave => |ev| {
-                if (ev.output) |out| {
-                    for (self.outputs.items) |info| {
-                        if (info.proxy == out) {
-                            self.removeEnteredOutput(info);
-                            self.recomputeScale();
-                            break;
-                        }
-                    }
-                }
-            },
+            .leave => |ev| if (ev.output) |out| self.outputs.leave(out),
         }
     }
 
@@ -283,7 +174,7 @@ pub const Client = struct {
                     if (self.pointer) |p| p.setListener(*Client, pointerEvent, self);
                 }
                 if (!ev.capabilities.pointer) {
-                    self.cursor_shape.clearPointer();
+                    self.cursor.clearPointer();
                     if (self.pointer) |p| p.release();
                     self.pointer = null;
                     self.app.cancelDrag();
@@ -346,11 +237,9 @@ pub const Client = struct {
                 } else if (!self.configured) {
                     var width: i32 = 960;
                     var height: i32 = 500;
-                    if (self.outputs.items.len > 0) {
-                        const output = self.outputs.items[0];
-                        if (output.logical_width > 0) width = std.math.clamp(output.logical_width - 160, 360, 1080);
-                        if (output.logical_height > 0) height = std.math.clamp(output.logical_height - 200, 240, 640);
-                    }
+                    const output = self.outputs.firstLogicalSize();
+                    if (output.w > 0) width = std.math.clamp(output.w - 160, 360, 1080);
+                    if (output.h > 0) height = std.math.clamp(output.h - 200, 240, 640);
                     self.app.resize(width, height);
                 }
                 self.xdg_toplevel.setMinSize(360, 240 + tbh);
@@ -366,13 +255,9 @@ pub const Client = struct {
     fn pointerEvent(_: *wl.Pointer, event: wl.Pointer.Event, self: *Client) void {
         switch (event) {
             .enter => |ev| {
-                self.cursor_serial = ev.serial;
+                self.cursor.entered(ev.serial);
                 self.input_serial = ev.serial;
                 self.inside = true;
-                // Force the next setCursor to reassert the image: another
-                // surface may have changed the shared per-seat pointer
-                // cursor while we weren't hovered.
-                self.cursor_name = "";
                 self.handlePointerMotion(ev.surface_x.toDouble(), ev.surface_y.toDouble());
             },
             .leave => {
@@ -418,45 +303,14 @@ pub const Client = struct {
         }
     }
 
-    fn edgeAt(x: f64, y: f64, w: f64, h: f64) ?xdg.Toplevel.ResizeEdge {
-        const left = x <= RESIZE_MARGIN;
-        const right = x >= w - RESIZE_MARGIN;
-        const top = y <= RESIZE_MARGIN;
-        const bottom = y >= h - RESIZE_MARGIN;
-        if (top and left) return .top_left;
-        if (top and right) return .top_right;
-        if (bottom and left) return .bottom_left;
-        if (bottom and right) return .bottom_right;
-        if (top) return .top;
-        if (bottom) return .bottom;
-        if (left) return .left;
-        if (right) return .right;
-        return null;
-    }
-
-    fn cursorNameForEdge(edge: xdg.Toplevel.ResizeEdge) [*:0]const u8 {
-        return switch (edge) {
-            .top => "n-resize",
-            .bottom => "s-resize",
-            .left => "w-resize",
-            .right => "e-resize",
-            .top_left => "nw-resize",
-            .top_right => "ne-resize",
-            .bottom_left => "sw-resize",
-            .bottom_right => "se-resize",
-            .none => "default",
-            else => "default",
-        };
-    }
-
     // Only the CSD titlebar and its resize border are handled here; anything
     // below is forwarded to the App with the titlebar height subtracted so
     // its hardcoded content-area layout stays oblivious to decorations.
     fn updateCursor(self: *Client) void {
         if (self.wantsCsd()) {
             const tbh: f64 = @floatFromInt(self.titlebarHeight());
-            if (edgeAt(self.pointer_x, self.pointer_y, @floatFromInt(self.app.w), @as(f64, @floatFromInt(self.app.h)) + tbh)) |edge| {
-                self.setCursor(cursorNameForEdge(edge));
+            if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, @floatFromInt(self.app.w), @as(f64, @floatFromInt(self.app.h)) + tbh)) |edge| {
+                self.setCursor(ClientCursor.nameForEdge(edge));
                 return;
             }
             if (self.pointer_y < tbh) {
@@ -480,7 +334,7 @@ pub const Client = struct {
             const tbh_f: f64 = @floatFromInt(self.titlebarHeight());
             const w_f: f64 = @floatFromInt(self.app.w);
             const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
-            if (edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+            if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
                 if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
                 return;
             }
@@ -597,23 +451,7 @@ pub const Client = struct {
 
     fn setCursor(self: *Client, name: [*:0]const u8) void {
         if (!self.inside) return;
-        if (std.mem.eql(u8, std.mem.span(self.cursor_name), std.mem.span(name))) return;
-        const pointer = self.pointer orelse return;
-        if (self.cursor_shape.set(pointer, self.cursor_serial, std.mem.span(name))) {
-            self.cursor_name = name;
-            return;
-        }
-        const theme_ptr = self.cursor_theme orelse return;
-        const cursor = theme_ptr.getCursor(name) orelse theme_ptr.getCursor("default") orelse theme_ptr.getCursor("left_ptr") orelse return;
-        if (cursor.image_count == 0) return;
-        const img = cursor.images[0];
-        const buffer = img.getBuffer() catch return;
-
-        pointer.setCursor(self.cursor_serial, self.cursor_surface, @intCast(img.hotspot_x), @intCast(img.hotspot_y));
-        self.cursor_surface.attach(buffer, 0, 0);
-        self.cursor_surface.damage(0, 0, @intCast(img.width), @intCast(img.height));
-        self.cursor_surface.commit();
-        self.cursor_name = name;
+        if (self.pointer) |pointer| self.cursor.show(pointer, name);
     }
 
     fn acquireBuffer(self: *Client, w: i32, h: i32) !?*Buffer {
@@ -837,6 +675,7 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, selected: usize,
 
     const registry = try display.getRegistry();
     defer registry.destroy();
+    self.outputs.onChange(*Client, &self, Client.recomputeScale);
     registry.setListener(*Client, Client.registryEvent, &self);
 
     if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
@@ -844,23 +683,15 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, selected: usize,
         return error.MissingWaylandGlobals;
     }
 
-    if (self.output_manager) |manager| {
-        for (self.outputs.items) |info| {
-            info.logical = try manager.getXdgOutput(info.proxy);
-            info.logical.?.setListener(*OutputInfo, Client.logicalOutputEvent, info);
-        }
-        if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
-    }
+    // Logical output sizes, for density and the first window size.
+    if (self.outputs.manager != null and display.roundtrip() != .SUCCESS) return error.DisplayFailed;
 
     self.surface = try self.compositor.?.createSurface();
     defer self.surface.destroy();
     self.surface.setListener(*Client, Client.surfaceEvent, &self);
 
-    self.cursor_surface = try self.compositor.?.createSurface();
-    defer self.cursor_surface.destroy();
-    defer self.cursor_shape.deinit();
-    if (self.cursor_shape.manager == null) self.cursor_theme = ClientCursor.loadFallback(self.shm.?);
-    defer if (self.cursor_theme) |theme_ptr| theme_ptr.destroy();
+    try self.cursor.createFallback(self.compositor.?, self.shm.?);
+    defer self.cursor.deinit();
 
     self.xdg_surface = try self.wm_base.?.getXdgSurface(self.surface);
     defer self.xdg_surface.destroy();
@@ -942,13 +773,7 @@ pub fn run(init: std.process.Init, paths: []const [:0]const u8, selected: usize,
         self.repeatDue();
     }
 
-    for (self.outputs.items) |info| {
-        if (info.logical) |logical| logical.destroy();
-        info.proxy.destroy();
-        a.destroy(info);
-    }
-    self.outputs.deinit(a);
-    self.entered_outputs.deinit(a);
+    self.outputs.deinit();
     if (self.xkb_state) |state| c.xkb_state_unref(state);
     if (self.xkb_context) |context| c.xkb_context_unref(context);
 }

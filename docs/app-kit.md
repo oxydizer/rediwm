@@ -15,8 +15,9 @@ the compositor doesn't decorate windows).
 |---|---|
 | `window.run(App, &app, init, options)` | One xdg-toplevel window: fractional scale, decorations, cursors, keyboard with dead keys and key repeat, live theme reloads, an idle-silent render loop |
 | `window_buffer` | Reusable, release-tracked ARGB shm buffers for app surfaces |
+| `Outputs` | For an app with its own window code: the outputs it is on, and the scale and density to draw at |
 | `settings`, `settings_watch` | The user's theme, icon pack and app settings, as Files and Calculator read them |
-| `ui` | Widgets, layout, input dispatch, Cairo drawing with theme tokens, text, icons |
+| `ui` | Widgets, layout, input dispatch, Cairo drawing with theme tokens, text, icons, pointer cursors and resize edges |
 | `i18n`, `c` (libc, cairo, xkbcommon, …), `wayland`, `memory` | The modules those depend on |
 
 The host drives an `App` you own. The fields and methods it needs are

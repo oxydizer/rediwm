@@ -6,7 +6,6 @@
 
 const std = @import("std");
 const wl = @import("wayland").client.wl;
-const ClientCursor = @import("ui").client_cursor;
 const c = @import("c.zig").api;
 const app_mod = @import("app.zig");
 const io_service_mod = @import("io_service.zig");
@@ -116,6 +115,7 @@ pub fn create(
 
     const registry = try display.getRegistry();
     self.registry = registry;
+    self.outputs.onChange(*Client, self, Client.recomputeScale);
     registry.setListener(*Client, Client.registryEvent, self);
 
     if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
@@ -155,8 +155,7 @@ pub fn create(
     // window's own count.
     self.ime.surface = self.surface;
 
-    self.cursor_surface = try self.compositor.?.createSurface();
-    if (self.cursor_shape.manager == null) self.cursor_theme = ClientCursor.loadFallback(self.shm.?);
+    try self.cursor.createFallback(self.compositor.?, self.shm.?);
 
     // Before the shell role: the compositor adopts the strip when the toplevel appears.
     client_tabs.attach(self);
@@ -319,12 +318,7 @@ pub fn destroy(self: *Client) void {
         a.destroy(o);
     }
     self.offers.deinit(a);
-    for (self.outputs.items) |info| {
-        info.proxy.destroy();
-        a.destroy(info);
-    }
-    self.outputs.deinit(a);
-    self.entered_outputs.deinit(a);
+    self.outputs.deinit();
     self.destroyClipboardSource();
     self.destroyDragSource();
     if (self.data_device) |device| device.release();
@@ -343,9 +337,7 @@ pub fn destroy(self: *Client) void {
     if (self.wm_dialog) |manager| manager.destroy();
     self.wm_dialog = null;
     self.tabs.deinit();
-    if (self.cursor_theme) |theme_ptr| theme_ptr.destroy();
-    self.cursor_shape.deinit();
-    self.cursor_surface.destroy();
+    self.cursor.deinit();
     self.surface.destroy();
     @import("tooltip_retirement.zig").Queue(main.Buffer, 2).destroyActive(self.tooltip_buffer);
     self.tooltip_buffer = null;

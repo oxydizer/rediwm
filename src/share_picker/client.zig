@@ -10,6 +10,7 @@ const zxdg = @import("wayland").client.zxdg;
 const c = @import("c.zig").api;
 const sources = @import("sources.zig");
 const shell_ui = @import("ui").cairo;
+const Outputs = @import("app_kit").Outputs;
 const ui_button = @import("ui").widgets.button;
 const ui_theme = @import("ui").theme;
 
@@ -23,19 +24,11 @@ pub const pad: i32 = 16;
 
 const CSD_TITLEBAR_H: i32 = 32;
 
-const OutputInfo = struct {
-    client: *Client,
-    proxy: *wl.Output,
-    name: u32,
-    scale: i32 = 1,
-};
-
 const Client = struct {
     display: *wl.Display,
     compositor: ?*wl.Compositor = null,
     shm: ?*wl.Shm = null,
-    outputs: std.ArrayList(*OutputInfo) = .empty,
-    entered_outputs: std.ArrayList(*OutputInfo) = .empty,
+    outputs: Outputs = .{},
     scale: i32 = 1,
     seat: ?*wl.Seat = null,
     pointer: ?*wl.Pointer = null,
@@ -80,19 +73,7 @@ const Client = struct {
                 } else if (std.mem.eql(u8, iface, "wl_shm")) {
                     self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
                 } else if (std.mem.eql(u8, iface, "wl_output")) {
-                    if (registry.bind(g.name, wl.Output, @min(g.version, 4)) catch null) |proxy| {
-                        const info = a.create(OutputInfo) catch {
-                            proxy.destroy();
-                            return;
-                        };
-                        info.* = .{ .client = self, .proxy = proxy, .name = g.name };
-                        self.outputs.append(a, info) catch {
-                            proxy.destroy();
-                            a.destroy(info);
-                            return;
-                        };
-                        proxy.setListener(*OutputInfo, outputEvent, info);
-                    }
+                    self.outputs.add(registry, g.name, g.version);
                 } else if (std.mem.eql(u8, iface, "wl_seat") and self.seat == null) {
                     self.seat = registry.bind(g.name, wl.Seat, @min(g.version, 7)) catch null;
                     if (self.seat) |seat| seat.setListener(*Client, seatEvent, self);
@@ -103,18 +84,7 @@ const Client = struct {
                     self.decoration_manager = registry.bind(g.name, zxdg.DecorationManagerV1, 1) catch null;
                 }
             },
-            .global_remove => |ev| {
-                for (self.outputs.items, 0..) |info, i| {
-                    if (info.name == ev.name) {
-                        _ = self.outputs.swapRemove(i);
-                        self.removeEnteredOutput(info);
-                        info.proxy.destroy();
-                        a.destroy(info);
-                        self.recomputeScale();
-                        break;
-                    }
-                }
-            },
+            .global_remove => |ev| self.outputs.remove(ev.name),
         }
     }
 
@@ -124,56 +94,21 @@ const Client = struct {
         }
     }
 
-    fn outputEvent(_: *wl.Output, event: wl.Output.Event, info: *OutputInfo) void {
-        if (event == .scale) {
-            info.scale = std.math.clamp(event.scale.factor, 1, 4);
-            info.client.recomputeScale();
-        }
-    }
-
     fn recomputeScale(self: *Client) void {
-        var new_scale: i32 = 1;
-        for (self.entered_outputs.items) |info| new_scale = @max(new_scale, info.scale);
+        const new_scale = self.outputs.current().scale;
         if (new_scale != self.scale) {
             self.scale = new_scale;
             self.dirty = true;
         }
     }
 
-    fn removeEnteredOutput(self: *Client, info: *OutputInfo) void {
-        for (self.entered_outputs.items, 0..) |o, i| {
-            if (o == info) {
-                _ = self.entered_outputs.swapRemove(i);
-                return;
-            }
-        }
-    }
-
     fn surfaceEvent(_: *wl.Surface, event: wl.Surface.Event, self: *Client) void {
         switch (event) {
             .enter => |ev| {
-                if (ev.output) |out| {
-                    for (self.outputs.items) |info| {
-                        if (info.proxy == out) {
-                            self.entered_outputs.append(a, info) catch {};
-                            self.recomputeScale();
-                            break;
-                        }
-                    }
-                }
+                if (ev.output) |out| self.outputs.enter(out);
                 self.dirty = true;
             },
-            .leave => |ev| {
-                if (ev.output) |out| {
-                    for (self.outputs.items) |info| {
-                        if (info.proxy == out) {
-                            self.removeEnteredOutput(info);
-                            self.recomputeScale();
-                            break;
-                        }
-                    }
-                }
-            },
+            .leave => |ev| if (ev.output) |out| self.outputs.leave(out),
         }
     }
 
@@ -559,6 +494,7 @@ pub fn run(labels: []const []const u8) !sources.Decision {
 
     const registry = try display.getRegistry();
     defer registry.destroy();
+    self.outputs.onChange(*Client, &self, Client.recomputeScale);
     registry.setListener(*Client, Client.registryEvent, &self);
     if (display.roundtrip() != .SUCCESS) return error.DisplayFailed;
     if (self.compositor == null or self.shm == null or self.wm_base == null) return error.MissingWaylandGlobals;
@@ -615,12 +551,7 @@ pub fn run(labels: []const []const u8) !sources.Decision {
         if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
     }
 
-    for (self.outputs.items) |info| {
-        info.proxy.destroy();
-        a.destroy(info);
-    }
-    self.outputs.deinit(a);
-    self.entered_outputs.deinit(a);
+    self.outputs.deinit();
     if (self.xkb_state) |state| c.xkb_state_unref(state);
     if (self.xkb_context) |context| c.xkb_context_unref(context);
     if (self.seat) |seat| seat.release();

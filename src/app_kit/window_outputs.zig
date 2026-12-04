@@ -70,9 +70,20 @@ pub const Outputs = struct {
     all: std.ArrayList(*Output) = .empty,
     entered: std.ArrayList(*Output) = .empty,
     manager: ?*zxdg.OutputManagerV1 = null,
-    /// Told whenever the scale inputs may have changed.
+    /// Told whenever the scale inputs may have changed (`onChange`).
     owner: *anyopaque = undefined,
     on_change: *const fn (*anyopaque) void = undefined,
+
+    /// Calls `handler` with `owner` whenever the scale or density may have
+    /// changed. Set it before the first `add`; `owner` must outlive this.
+    pub fn onChange(self: *Outputs, comptime Owner: type, owner: Owner, comptime handler: fn (Owner) void) void {
+        self.owner = owner;
+        self.on_change = struct {
+            fn call(data: *anyopaque) void {
+                handler(@ptrCast(@alignCast(data)));
+            }
+        }.call;
+    }
 
     fn changed(self: *Outputs) void {
         self.on_change(self.owner);

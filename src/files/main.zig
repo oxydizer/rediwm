@@ -37,16 +37,8 @@ pub const Offer = struct {
 // stays usable (movable, closable) on compositors that don't implement
 // zxdg-decoration, e.g. GNOME/Mutter. See plan-file-manager.md section 1.
 pub const CSD_TITLEBAR_H: i32 = 32;
-pub const RESIZE_MARGIN: f64 = 6;
 
 pub const DecorationMode = enum { unknown, client_side, server_side };
-
-pub const OutputInfo = struct {
-    client: *Client,
-    proxy: *wl.Output,
-    name: u32,
-    scale: i32 = 1,
-};
 
 pub const ClipboardSource = struct {
     client: *Client,

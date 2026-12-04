@@ -333,7 +333,7 @@ pub fn build(b: *std.Build) void {
     const dbus_service = zig_tests.dbus_service;
     const polkit_service = zig_tests.polkit_service;
 
-    inline for (.{ files.root_module, images.root_module, editor.root_module, pdf.root_module, monitor.root_module, calculator.root_module, rediterm.root_module, files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module }) |module| {
+    inline for (.{ files.root_module, images.root_module, editor.root_module, pdf.root_module, share_picker.root_module, monitor.root_module, calculator.root_module, rediterm.root_module, files_tests.root_module, images_tests.root_module, editor_tests.root_module, pdf_tests.root_module }) |module| {
         module.addImport("app_kit", app_kit_mod);
     }
     // Hosts also rasterize app-specific content through their own C imports.

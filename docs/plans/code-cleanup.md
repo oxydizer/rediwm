@@ -1,6 +1,6 @@
 # Code cleanup plan
 
-**Status:** steps A to D done on `refactor/maintainability-low-risk`; E onwards
+**Status:** steps A to E done on `refactor/maintainability-low-risk`; F onwards
 not started. The tables below describe `master` at `90348233` (2026-12-04),
 before any step.
 
@@ -138,6 +138,14 @@ Not in any step yet: `lerpArgb`/`unpack` (`ImageBuffer.zig`, `icon_cache.zig`)
 and the two near-identical caches in `pdf/cache.zig`. Step C also left test
 helpers, which the duplication figure does not count, and the two identical
 test-only worker gates in `files/io_*`.
+
+Step E put the cursor and resize edges in `ui/client_cursor.zig` and made the
+host's output tracker public as `app_kit.Outputs`. Video uses the shared cursor
+too.
+
+`images_viewer.py`, `editor.py` and `screencast.py` stop early on `master`, so
+they cover little of those apps. Fix them before F, or compare the app's
+requests and screenshots against `master` side by side, as step E did.
 
 Editor and PDF can follow F once the first three apps are across. Files and
 Video have much more of their own window handling; look again after that.

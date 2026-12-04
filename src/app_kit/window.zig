@@ -86,7 +86,6 @@ const a = std.heap.c_allocator;
 // stays usable (movable, closable) on compositors that don't implement
 // zxdg-decoration, e.g. GNOME/Mutter.
 const CSD_TITLEBAR_H: i32 = 32;
-const RESIZE_MARGIN: f64 = 6;
 
 const DecorationMode = enum { unknown, client_side, server_side };
 
@@ -136,11 +135,7 @@ pub fn Host(comptime App: type) type {
         tabs: ui.client_tabs = .{},
         pointer_x: f64 = 0,
         pointer_y: f64 = 0,
-        cursor_shape: ClientCursor = .{},
-        cursor_surface: *wl.Surface = undefined,
-        cursor_theme: ?*wl.CursorTheme = null,
-        cursor_serial: u32 = 0,
-        cursor_name: [*:0]const u8 = "",
+        cursor: ClientCursor = .{},
         inside: bool = false,
         configured: bool = false,
         owned_app: bool = false,
@@ -232,7 +227,7 @@ pub fn Host(comptime App: type) type {
             switch (event) {
                 .global => |g| {
                     const iface = std.mem.span(g.interface);
-                    self.cursor_shape.bind(registry, g.name, iface, g.version);
+                    self.cursor.bind(registry, g.name, iface, g.version);
                     if (has_tabs) self.tabs.bind(registry, g.name, iface, g.version);
                     if (has_bell and std.mem.eql(u8, iface, "xdg_system_bell_v1")) self.system_bell = registry.bind(g.name, xdg.SystemBellV1, 1) catch null;
                     if (std.mem.eql(u8, iface, "wl_compositor")) {
@@ -284,11 +279,6 @@ pub fn Host(comptime App: type) type {
             }
         }
 
-        fn outputsChanged(owner: *anyopaque) void {
-            const self: *Client = @ptrCast(@alignCast(owner));
-            self.recomputeScale();
-        }
-
         // The window may span outputs at different scales; draw at the
         // largest, or at the fractional-scale preference when a viewport
         // can present it.
@@ -324,7 +314,7 @@ pub fn Host(comptime App: type) type {
                         if (self.pointer) |p| p.setListener(*Client, pointerEvent, self);
                     }
                     if (!ev.capabilities.pointer) {
-                        self.cursor_shape.clearPointer();
+                        self.cursor.clearPointer();
                         if (self.pointer) |p| p.release();
                         self.pointer = null;
                         self.app.cancelDrag();
@@ -420,13 +410,9 @@ pub fn Host(comptime App: type) type {
             switch (event) {
                 .enter => |ev| {
                     if (!self.configured or ev.surface != self.surface) return;
-                    self.cursor_serial = ev.serial;
+                    self.cursor.entered(ev.serial);
                     self.input_serial = ev.serial;
                     self.inside = true;
-                    // Force the next setCursor to reassert the image: another
-                    // surface may have changed the shared per-seat pointer
-                    // cursor while we weren't hovered.
-                    self.cursor_name = "";
                     self.handlePointerMotion(ev.surface_x.toDouble(), ev.surface_y.toDouble());
                 },
                 .leave => |ev| {
@@ -454,45 +440,14 @@ pub fn Host(comptime App: type) type {
             }
         }
 
-        fn edgeAt(x: f64, y: f64, w: f64, h: f64) ?xdg.Toplevel.ResizeEdge {
-            const left = x <= RESIZE_MARGIN;
-            const right = x >= w - RESIZE_MARGIN;
-            const top = y <= RESIZE_MARGIN;
-            const bottom = y >= h - RESIZE_MARGIN;
-            if (top and left) return .top_left;
-            if (top and right) return .top_right;
-            if (bottom and left) return .bottom_left;
-            if (bottom and right) return .bottom_right;
-            if (top) return .top;
-            if (bottom) return .bottom;
-            if (left) return .left;
-            if (right) return .right;
-            return null;
-        }
-
-        fn cursorNameForEdge(edge: xdg.Toplevel.ResizeEdge) [*:0]const u8 {
-            return switch (edge) {
-                .top => "n-resize",
-                .bottom => "s-resize",
-                .left => "w-resize",
-                .right => "e-resize",
-                .top_left => "nw-resize",
-                .top_right => "ne-resize",
-                .bottom_left => "sw-resize",
-                .bottom_right => "se-resize",
-                .none => "default",
-                else => "default",
-            };
-        }
-
         // Only the CSD titlebar and its resize border are handled here; anything
         // below is forwarded to the App with the titlebar height subtracted so
         // its content-area layout stays oblivious to decorations.
         pub fn updateCursor(self: *Client) void {
             if (self.wantsCsd()) {
                 const tbh: f64 = @floatFromInt(self.titlebarHeight());
-                if (edgeAt(self.pointer_x, self.pointer_y, @floatFromInt(self.app.w), @as(f64, @floatFromInt(self.app.h)) + tbh)) |edge| {
-                    self.setCursor(cursorNameForEdge(edge));
+                if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, @floatFromInt(self.app.w), @as(f64, @floatFromInt(self.app.h)) + tbh)) |edge| {
+                    self.setCursor(ClientCursor.nameForEdge(edge));
                     return;
                 }
                 if (self.pointer_y < tbh) {
@@ -526,7 +481,7 @@ pub fn Host(comptime App: type) type {
                 const tbh_f: f64 = @floatFromInt(self.titlebarHeight());
                 const w_f: f64 = @floatFromInt(self.app.w);
                 const h_f: f64 = @as(f64, @floatFromInt(self.app.h)) + tbh_f;
-                if (edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
+                if (ClientCursor.edgeAt(self.pointer_x, self.pointer_y, w_f, h_f)) |edge| {
                     if (self.seat) |seat| self.xdg_toplevel.resize(seat, self.input_serial, edge);
                     return;
                 }
@@ -561,23 +516,7 @@ pub fn Host(comptime App: type) type {
 
         fn setCursor(self: *Client, name: [*:0]const u8) void {
             if (!self.inside) return;
-            if (std.mem.eql(u8, std.mem.span(self.cursor_name), std.mem.span(name))) return;
-            const pointer = self.pointer orelse return;
-            if (self.cursor_shape.set(pointer, self.cursor_serial, std.mem.span(name))) {
-                self.cursor_name = name;
-                return;
-            }
-            const theme_ptr = self.cursor_theme orelse return;
-            const cursor = theme_ptr.getCursor(name) orelse theme_ptr.getCursor("default") orelse theme_ptr.getCursor("left_ptr") orelse return;
-            if (cursor.image_count == 0) return;
-            const img = cursor.images[0];
-            const buffer = img.getBuffer() catch return;
-
-            pointer.setCursor(self.cursor_serial, self.cursor_surface, @intCast(img.hotspot_x), @intCast(img.hotspot_y));
-            self.cursor_surface.attach(buffer, 0, 0);
-            self.cursor_surface.damage(0, 0, @intCast(img.width), @intCast(img.height));
-            self.cursor_surface.commit();
-            self.cursor_name = name;
+            if (self.pointer) |pointer| self.cursor.show(pointer, name);
         }
 
         /// Resends the App's title when it changed; a drawn titlebar repaints.
@@ -651,6 +590,7 @@ pub fn Host(comptime App: type) type {
             self.outputs.deinit();
             if (self.xkb_state) |state| c.xkb_state_unref(state);
             if (self.xkb_context) |context| c.xkb_context_unref(context);
+            self.cursor.deinit();
             if (self.pointer) |pointer| pointer.release();
             if (self.keyboard) |keyboard| keyboard.release();
             if (self.seat) |seat| seat.release();
@@ -661,7 +601,6 @@ pub fn Host(comptime App: type) type {
             if (self.activation) |activation| activation.destroy();
             if (self.shm) |shm| shm.destroy();
             if (self.compositor) |compositor| compositor.destroy();
-            self.cursor_shape.deinit();
         }
 
         pub fn run(app: *App, init: std.process.Init, options: Options) !void {
@@ -672,8 +611,7 @@ pub fn Host(comptime App: type) type {
             const self = try a.create(Client);
             errdefer a.destroy(self);
             self.* = .{ .options = options, .app = app, .locale = locale, .selections = selections, .owned_app = owned_app };
-            self.outputs.owner = self;
-            self.outputs.on_change = outputsChanged;
+            self.outputs.onChange(*Client, self, recomputeScale);
             self.buffers.name = options.app_id;
             errdefer self.deinit();
 
@@ -693,10 +631,7 @@ pub fn Host(comptime App: type) type {
             errdefer self.surface.destroy();
             self.surface.setListener(*Client, surfaceEvent, self);
 
-            self.cursor_surface = try self.compositor.?.createSurface();
-            errdefer self.cursor_surface.destroy();
-            if (self.cursor_shape.manager == null) self.cursor_theme = ClientCursor.loadFallback(self.shm.?);
-            errdefer if (self.cursor_theme) |theme_ptr| theme_ptr.destroy();
+            try self.cursor.createFallback(self.compositor.?, self.shm.?);
 
             if (self.viewporter) |manager| self.viewport = try manager.getViewport(self.surface);
             errdefer if (self.viewport) |viewport| viewport.destroy();
@@ -761,8 +696,6 @@ pub fn Host(comptime App: type) type {
             self.xdg_surface.destroy();
             if (self.fractional) |fractional| fractional.destroy();
             if (self.viewport) |viewport| viewport.destroy();
-            if (self.cursor_theme) |theme_ptr| theme_ptr.destroy();
-            self.cursor_surface.destroy();
             self.surface.destroy();
             self.deinit();
             if ((@hasDecl(App, "initDetached") or @hasDecl(App, "takeNewWindow")) and self.owned_app) {
