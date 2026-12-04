@@ -499,6 +499,39 @@ pub const Scheduler = struct {
         return removed;
     }
 
+    /// Retire both queued and dispatched records. Restarting iteration after
+    /// each removal would be quadratic; use a bounded snapshot of matching
+    /// keys before modifying the hash table. Allocation failure leaves
+    /// dispatched records untouched and requires conservative recovery.
+    pub fn invalidateSubtree(self: *Scheduler, lease: sessions.SessionLease, root: []const u8) !usize {
+        if (lease.isCancelled()) return error.CancelledSession;
+        const index = self.find(lease.id) orelse return error.UnknownSession;
+        const session = &self.sessions.items[index];
+        if (session.generation != lease.generation) return error.StaleGeneration;
+
+        var keys: std.ArrayList([]const u8) = .empty;
+        defer keys.deinit(self.allocator);
+        var iterator = session.seen.iterator();
+        while (iterator.next()) |entry| {
+            if (entry.value_ptr.priority == null and subtreeContains(root, entry.key_ptr.*)) {
+                // Bound temporary pointer storage independently of path bytes.
+                if (keys.items.len >= max_session_queued_directories) return error.ReconciliationScopeLimit;
+                try keys.append(self.allocator, entry.key_ptr.*);
+            }
+        }
+        var removed = try self.pruneQueuedSubtree(lease, root);
+        for (keys.items) |key| {
+            const entry = session.seen.fetchRemove(key) orelse unreachable;
+            const bytes = entry.key.len + 1;
+            self.allocator.free(entry.key);
+            session.seen_path_bytes -= bytes;
+            self.seen_path_bytes -= bytes;
+            self.seen_directories -= 1;
+            removed += 1;
+        }
+        return removed;
+    }
+
     /// A removed or replaced record never accepts an older task token.
     pub fn acceptsRevision(self: *const Scheduler, id: u64, generation: u64, path: []const u8, revision: u64) bool {
         const index = self.find(id) orelse return false;
@@ -1329,4 +1362,33 @@ test "directory revisions reject obsolete tokens after queued removal and requeu
     try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, "/a", directory.revision));
     scheduler.cancel(id);
     try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, "/a", directory.revision));
+}
+
+test "subtree invalidation retires dispatched revisions without touching siblings" {
+    const allocator = std.testing.allocator;
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+    var scheduler = Scheduler.init(allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+    _ = try scheduler.enqueueRoot(lease, "/a");
+    _ = try scheduler.enqueueRoot(lease, "/ab");
+    var old = scheduler.takeNext().?;
+    defer old.deinit(allocator);
+    var sibling = scheduler.takeNext().?;
+    defer sibling.deinit(allocator);
+    _ = try scheduler.enqueueRoot(lease, "/a/child");
+    try std.testing.expectEqual(@as(usize, 2), try scheduler.invalidateSubtree(lease, "/a"));
+    try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, old.path, old.revision));
+    try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, sibling.path, sibling.revision));
+    try std.testing.expectEqual(@as(usize, 4), scheduler.seen_path_bytes);
+    try std.testing.expectEqual(@as(usize, 0), scheduler.queued_path_bytes);
+    _ = try scheduler.enqueueRoot(lease, "/a");
+    var replacement = scheduler.takeNext().?;
+    defer replacement.deinit(allocator);
+    try std.testing.expect(replacement.revision != old.revision);
+    try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, replacement.path, replacement.revision));
 }
