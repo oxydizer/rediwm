@@ -156,12 +156,12 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
     negative = gesture in ("escape", "leave-release") or external is not None
     if external and (not case.startswith("desktop-") or fixture != "file" or gesture != "normal"):
         raise ValueError("external target requires a single Desktop file and normal gesture")
-    if gesture != "normal" and not case.startswith("desktop-"):
-        raise ValueError("extended gestures currently qualify Desktop to Files only")
+    if not case.startswith("desktop-") and gesture in ("leave-release", "reenter"):
+        raise ValueError("inbound withdrawal requires a separate rejecting target; not yet supported")
     if gesture == "ctrl-press" and not case.endswith("-copy"):
-        raise ValueError("ctrl-press requires desktop-copy")
+        raise ValueError("ctrl-press requires a copy case")
     if gesture == "ctrl-release" and not case.endswith("-move"):
-        raise ValueError("ctrl-release requires desktop-move")
+        raise ValueError("ctrl-release requires a move case")
     if (gesture in ("leave-release", "reenter")) != (outside is not None):
         raise ValueError("provide --outside only for leave-release or reenter")
     calibrated = any(value is not None for value in (start, end, second))
@@ -351,16 +351,14 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                         dx = 12 if start[0] < 1260 else -12
                         ipc.move_cursor(start[0] + dx, start[1])
                         ipc.wait_for_frame()
-                        if outbound:
-                            time.sleep(.25)
-                            ipc.wait_for_frame()
-                            ipc.screenshot(path=str(root / "drag-source.png"))
+                        time.sleep(.25)
+                        ipc.wait_for_frame()
+                        ipc.screenshot(path=str(root / "drag-source.png"))
                         ipc.move_cursor(*end)
                         ipc.wait_for_frame()
-                        if outbound:
-                            time.sleep(.25)
-                            ipc.wait_for_frame()
-                            ipc.screenshot(path=str(root / "drag-target.png"))
+                        time.sleep(.25)
+                        ipc.wait_for_frame()
+                        ipc.screenshot(path=str(root / "drag-target.png"))
                         if external:
                             marker = {"reject": "reject", "copy-only": "accept-copy",
                                       "disconnect": "disconnect"}[external]
@@ -423,6 +421,15 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                             raise AssertionError("cancelled or withdrawn drop changed filesystem")
                         if external:
                             check_external(root / "external.log", external, source, external_process)
+                        elif not outbound:
+                            trace = (root / "files.log").read_text(errors="replace")
+                            starts = re.findall(r"wl_data_device[#@]\d+\.start_drag\((wl_data_source[#@]\d+),", trace)
+                            if len(starts) != 1:
+                                raise AssertionError(f"expected one Files drag source, observed {starts}")
+                            if not re.search(re.escape(starts[0]) + r"\.cancelled\(\)", trace):
+                                raise AssertionError("Files drag source cancellation not established")
+                            if parse_drop_actions(trace.splitlines(), outbound=False):
+                                raise AssertionError("unexpected Files source drop")
                         else:
                             trace = (root / "files.log").read_text(errors="replace")
                             if not re.search(r"wl_data_device[#@]\d+\.enter\(", trace):
@@ -444,7 +451,7 @@ def run(case, fixture="file", *, start=None, end=None, second=None, bin_dir=None
                             if len(re.findall(r"wl_data_device[#@]\d+\.enter\(", trace)) < 2 or not re.search(r"wl_data_device[#@]\d+\.leave\(", trace):
                                 raise AssertionError("Files leave/re-entry not established")
                     run_data.update(stage="completed", exit_status=0)
-                    print("PASS", case, fixture)
+                    print("PASS", case, fixture, gesture, external or "native")
     except BaseException as err:
         run_data["error"] = f"{type(err).__name__}: {err}"
         if isinstance(err, KeyboardInterrupt):
