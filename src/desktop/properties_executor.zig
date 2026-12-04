@@ -231,7 +231,8 @@ test "queued permission is not superseded by metadata" {
 test "retirement discards queued metadata and drains accepted permission" {
     var reaper: reaping.Reaper = undefined;
     try reaper.start();
-    errdefer reaper.deinit();
+    var reaper_stopped = false;
+    errdefer if (!reaper_stopped) reaper.deinit();
     const reader = try Executor.start(std.testing.io, &reaper);
     pause(reader, true);
     reader.submit(1, .{ .properties = .{ .paths = &.{"/"} } }) catch |err| {
@@ -257,5 +258,6 @@ test "retirement discards queued metadata and drains accepted permission" {
         }
     }.mark));
     reaper.deinit();
+    reaper_stopped = true;
     try std.testing.expect(drained);
 }
