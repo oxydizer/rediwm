@@ -300,6 +300,8 @@ pub const Coordinator = struct {
 
             const now = monotonicMs();
             var deadline = self.publishRecords(now);
+            self.pumpPendingWindowDisposals();
+            self.pumpStagingCleanups(now);
             if (staging_cleanup_deadline) |at|
                 deadline = earliest(deadline, at);
             if (self.publishDeletions(now)) |at| deadline = earliest(deadline, at);
@@ -617,6 +619,9 @@ pub const Coordinator = struct {
     pub const handResourceToWindow = resources.handResourceToWindow;
     pub const disposeWindowResource = resources.disposeWindowResource;
     pub const sweepClosedWindows = resources.sweepClosedWindows;
+    pub const acquireStagingHolds = resources.acquireStagingHolds;
+    pub const releaseJobStagingHolds = resources.releaseJobStagingHolds;
+    pub const pumpPendingWindowDisposals = resources.pumpPendingWindowDisposals;
 
     fn startDiscovery(
         self: *Coordinator,
@@ -719,6 +724,7 @@ pub const Coordinator = struct {
                 std.log.info("Files job {d} waits on conflict {d}{s}", .{ summary.id, next.pending_conflict, if (next.conflict_orphaned) " (its window is gone)" else "" });
             if (next.state.isTerminal() and next.finished_at_ms == 0) {
                 next.finished_at_ms = wallClockMs();
+                self.releaseJobStagingHolds(summary.id);
                 // Before the final record is written, so the submitter
                 // finds them when it reads that record.
                 if (entry.report_results) self.storeResults(summary.id, next.origin_window_id);
