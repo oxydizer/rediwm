@@ -314,7 +314,13 @@ fn validate(input: Task) Result {
         return result;
     }
     const root_identity = identityFromStat(root_stat, birthTimeFd(root_cursor.fd));
-    if (!result.lease.setOrCheckRootIdentity(root_identity.device, root_identity.inode)) {
+    if (!result.lease.setOrCheckRootIdentity(
+        root_identity.device,
+        root_identity.inode,
+        root_identity.birthtime_sec,
+        root_identity.birthtime_nsec,
+        root_identity.birthtime_valid,
+    )) {
         result.outcome = .{ .replaced = .{ .scope = .root, .observed = root_identity } };
         return result;
     }
@@ -472,7 +478,13 @@ test "validation distinguishes present entries from verified absence" {
     var root_stat: c.struct_stat = undefined;
     if (c.fstat(root_cursor.fd, &root_stat) != 0) return error.StatFailed;
     const root_identity = identityFromStat(root_stat);
-    try std.testing.expect(lease.setOrCheckRootIdentity(root_identity.device, root_identity.inode));
+    try std.testing.expect(lease.setOrCheckRootIdentity(
+        root_identity.device,
+        root_identity.inode,
+        root_identity.birthtime_sec,
+        root_identity.birthtime_nsec,
+        root_identity.birthtime_valid,
+    ));
 
     var file_stat: c.struct_stat = undefined;
     if (c.fstatat(root_cursor.fd, "present.txt", &file_stat, c.AT_SYMLINK_NOFOLLOW) != 0)
