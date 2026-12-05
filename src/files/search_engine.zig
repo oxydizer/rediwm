@@ -610,6 +610,7 @@ pub const Engine = struct {
         generation: u64,
         path: []const u8,
         parent_revision: u64,
+        target_revision: ?u64,
         expected: validation.Identity,
         expected_parent: validation.Identity,
     ) bool {
