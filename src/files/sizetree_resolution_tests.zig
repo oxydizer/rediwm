@@ -629,3 +629,35 @@ test "sizetree queues re-resolution of a missing root without allocation" {
     try std.testing.expect(new_id != id);
     try std.testing.expectEqual(@as(?tree.Level, .visible), svc.nodes.items[new_id].queued);
 }
+
+
+test "sizetree path resolution retries when mutation epoch changes after dispatch" {
+    const a = std.testing.allocator;
+    var hub: @import("mutation_hub.zig").Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+
+    const svc = try Service.create(a, 0, auto);
+    defer svc.destroy();
+    svc.mutation_hub = &hub;
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+
+    svc.request(&owner, "/root", .visible, .{});
+    const obsolete = try takeResolution(svc);
+    defer obsolete.deinit(a);
+
+    const mutation = try hub.begin("/root");
+    try hub.end(mutation);
+    try std.testing.expect(svc.resolved(obsolete, key(1), true));
+    try std.testing.expectEqual(@as(u32, 0), svc.by_key.count());
+    try std.testing.expect(@import("sizetree_resolution.zig").hasReady(svc));
+
+    const current = try takeResolution(svc);
+    defer current.deinit(a);
+    try std.testing.expect(current.hub_epoch != obsolete.hub_epoch);
+    try std.testing.expect(!svc.resolved(current, key(1), true));
+    try std.testing.expectEqual(@as(u32, 1), svc.by_key.count());
+    try std.testing.expectEqual(@as(?u64, null), svc.paths.get("/root").?.resolution);
+}
