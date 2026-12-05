@@ -1,0 +1,336 @@
+//! Bounded asynchronous validation for uncertain live-search namespace paths.
+const std = @import("std");
+const discovery = @import("io_discovery.zig");
+const sessions = @import("search_sessions.zig");
+const workers = @import("io_workers.zig");
+const c = @import("c_gfx");
+const io_thread_guard = @import("io_thread_guard.zig");
+const Allocator = std.mem.Allocator;
+
+pub const Identity = struct {
+    device: u64,
+    inode: u64,
+    ctime_sec: i64,
+    ctime_nsec: i64,
+
+    pub fn eql(self: Identity, other: Identity) bool {
+        return self.device == other.device and self.inode == other.inode and
+            self.ctime_sec == other.ctime_sec and self.ctime_nsec == other.ctime_nsec;
+    }
+};
+
+pub const Failure = struct {
+    errno: c_int,
+};
+
+pub const NamespaceEvidence = struct {
+    root: Identity,
+    parent: ?Identity = null,
+};
+
+pub const Observation = struct {
+    identity: Identity,
+    size: u64,
+    mode: u32,
+    mtime_sec: i64,
+    mtime_nsec: i64,
+    parent: Identity,
+    parent_changed: bool,
+};
+
+pub const ReplacementScope = enum { root, parent, entry };
+
+pub const Replacement = struct {
+    scope: ReplacementScope,
+    observed: ?Identity = null,
+};
+
+pub const Outcome = union(enum) {
+    absent: NamespaceEvidence,
+    present: Observation,
+    replaced: Replacement,
+    inaccessible: Failure,
+    transient_failure: Failure,
+    cancelled: void,
+    superseded: void,
+};
+
+pub const Task = struct {
+    lease: sessions.SessionLease,
+    path: ?[:0]u8 = null,
+    parent_path: ?[:0]u8 = null,
+    expected: Identity,
+    expected_parent: Identity,
+    expected_parent_ctime_sec: i64,
+    expected_parent_ctime_nsec: i64,
+    parent_revision: u64,
+
+    pub fn init(
+        lease: sessions.SessionLease,
+        path: []const u8,
+        expected: Identity,
+        expected_parent: Identity,
+        parent_ctime_sec: i64,
+        parent_ctime_nsec: i64,
+        parent_revision: u64,
+    ) !Task {
+        if (path.len == 0 or path[0] != '/') return error.InvalidValidationPath;
+        const separator = std.mem.lastIndexOfScalar(u8, path, '/') orelse return error.InvalidValidationPath;
+        const parent = if (separator == 0) "/" else path[0..separator];
+        const owned_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
+        errdefer std.heap.c_allocator.free(owned_path);
+        const owned_parent = try std.heap.c_allocator.dupeSentinel(u8, parent, 0);
+        return .{
+            .lease = lease.retain(),
+            .path = owned_path,
+            .parent_path = owned_parent,
+            .expected = expected,
+            .expected_parent = expected_parent,
+            .expected_parent_ctime_sec = parent_ctime_sec,
+            .expected_parent_ctime_nsec = parent_ctime_nsec,
+            .parent_revision = parent_revision,
+        };
+    }
+
+    pub fn deinit(self: *Task, _: Allocator) void {
+        if (self.path) |path| std.heap.c_allocator.free(path);
+        if (self.parent_path) |path| std.heap.c_allocator.free(path);
+        self.lease.release();
+        self.* = undefined;
+    }
+};
+
+pub const Result = struct {
+    lease: sessions.SessionLease,
+    path: [:0]u8,
+    parent_path: [:0]u8,
+    parent_revision: u64,
+    outcome: Outcome,
+
+    pub fn deinit(self: *Result) void {
+        std.heap.c_allocator.free(self.path);
+        std.heap.c_allocator.free(self.parent_path);
+        self.lease.release();
+        self.* = undefined;
+    }
+};
+
+pub const Pool = struct {
+    const Inner = workers.WorkerPool(Task, Result);
+    inner: *Inner,
+
+    pub fn init(allocator: Allocator, target_workers: usize, max_workers: usize, capacity: usize) !Pool {
+        return .{
+            .inner = try Inner.initElastic(
+                allocator,
+                target_workers,
+                max_workers,
+                capacity,
+                null,
+                execute,
+                discard,
+            ),
+        };
+    }
+
+    pub fn deinit(self: *Pool) void {
+        self.inner.deinit();
+        self.* = undefined;
+    }
+
+    /// False leaves task ownership with the caller.
+    pub fn trySubmit(self: *Pool, task: Task) bool {
+        return self.inner.trySubmit(task);
+    }
+
+    pub fn tryPopResult(self: *Pool) ?Result {
+        return self.inner.tryPopResult();
+    }
+
+    pub fn wakeFd(self: *const Pool) std.posix.fd_t {
+        return self.inner.wakeFd();
+    }
+
+    pub fn drainWake(self: *const Pool) u64 {
+        return self.inner.drainWake();
+    }
+
+    pub fn isIdle(self: *const Pool) bool {
+        return self.inner.isIdle();
+    }
+
+    fn execute(_: ?*anyopaque, task: Task) Result {
+        return validate(task);
+    }
+
+    fn discard(_: ?*anyopaque, result: Result) void {
+        var owned = result;
+        owned.deinit();
+    }
+};
+
+fn relativeToRoot(root: []const u8, path: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, root, path)) return "";
+    if (std.mem.eql(u8, root, "/")) {
+        if (!std.mem.startsWith(u8, path, "/")) return null;
+        return path[1..];
+    }
+    if (!std.mem.startsWith(u8, path, root)) return null;
+    if (path.len <= root.len or path[root.len] != '/') return null;
+    return path[root.len + 1 ..];
+}
+
+fn identityFromStat(stat: c.struct_stat) Identity {
+    return .{
+        .device = @intCast(stat.st_dev),
+        .inode = @intCast(stat.st_ino),
+        .ctime_sec = @intCast(stat.st_ctim.tv_sec),
+        .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
+    };
+}
+
+fn classifyFailure(errno: c_int) Outcome {
+    if (errno == c.EACCES or errno == c.EPERM) return .{ .inaccessible = .{ .errno = errno } };
+    return .{ .transient_failure = .{ .errno = errno } };
+}
+
+fn validate(input: Task) Result {
+    var task = input;
+    const path = task.path orelse unreachable;
+    const parent_path = task.parent_path orelse unreachable;
+    var result: Result = .{
+        .lease = task.lease,
+        .path = path,
+        .parent_path = parent_path,
+        .parent_revision = task.parent_revision,
+        .outcome = .cancelled,
+    };
+    task.lease = undefined;
+    task.path = null;
+    task.parent_path = null;
+    defer task.deinit(std.heap.c_allocator);
+
+    io_thread_guard.blocking("search_validation.validate");
+    if (result.lease.isCancelled()) return result;
+
+    const root_path = result.lease.rootPath() orelse {
+        result.outcome = .{ .transient_failure = .{ .errno = c.EINVAL } };
+        return result;
+    };
+    var root_cursor = discovery.Cursor.open(root_path) catch {
+        result.outcome = classifyFailure(std.c._errno().*);
+        return result;
+    };
+    defer root_cursor.deinit();
+    if (result.lease.isCancelled()) return result;
+
+    var root_stat: c.struct_stat = undefined;
+    if (c.fstat(root_cursor.fd, &root_stat) != 0) {
+        result.outcome = classifyFailure(std.c._errno().*);
+        return result;
+    }
+    const root_identity = identityFromStat(root_stat);
+    if (!result.lease.setOrCheckRootIdentity(root_identity.device, root_identity.inode)) {
+        result.outcome = .{ .replaced = .{ .scope = .root, .observed = root_identity } };
+        return result;
+    }
+
+    const relative = relativeToRoot(root_path, result.path) orelse {
+        result.outcome = .{ .replaced = .{ .scope = .root, .observed = root_identity } };
+        return result;
+    };
+    if (relative.len == 0) {
+        const expected_root = task.expected;
+        result.outcome = if (root_identity.device == expected_root.device and root_identity.inode == expected_root.inode)
+            .{ .present = .{
+                .identity = root_identity,
+                .size = @intCast(@max(root_stat.st_size, 0)),
+                .mode = @intCast(root_stat.st_mode),
+                .mtime_sec = @intCast(root_stat.st_mtim.tv_sec),
+                .mtime_nsec = @intCast(root_stat.st_mtim.tv_nsec),
+                .parent = root_identity,
+                .parent_changed = false,
+            } }
+        else
+            .{ .replaced = .{ .scope = .root, .observed = root_identity } };
+        return result;
+    }
+
+    const separator = std.mem.lastIndexOfScalar(u8, relative, '/');
+    const parent_relative = if (separator) |index| relative[0..index] else "";
+    const basename = if (separator) |index| relative[index + 1 ..] else relative;
+    if (basename.len == 0 or std.mem.eql(u8, basename, ".") or std.mem.eql(u8, basename, "..")) {
+        result.outcome = .{ .transient_failure = .{ .errno = c.EINVAL } };
+        return result;
+    }
+
+    var parent_cursor = discovery.Cursor.openRelativeAt(root_cursor.fd, parent_relative) catch {
+        const errno = std.c._errno().*;
+        if (errno == c.ENOENT) {
+            result.outcome = .{ .absent = .{ .root = root_identity } };
+        } else if (errno == c.ENOTDIR) {
+            result.outcome = .{ .replaced = .{ .scope = .parent } };
+        } else {
+            result.outcome = classifyFailure(errno);
+        }
+        return result;
+    };
+    defer parent_cursor.deinit();
+    if (result.lease.isCancelled()) return result;
+
+    var parent_stat: c.struct_stat = undefined;
+    if (c.fstat(parent_cursor.fd, &parent_stat) != 0) {
+        result.outcome = classifyFailure(std.c._errno().*);
+        return result;
+    }
+    const parent_identity = identityFromStat(parent_stat);
+    if (parent_identity.device != task.expected_parent.device or
+        parent_identity.inode != task.expected_parent.inode)
+    {
+        result.outcome = .{ .replaced = .{ .scope = .parent, .observed = parent_identity } };
+        return result;
+    }
+
+    const basename_z = std.heap.c_allocator.dupeSentinel(u8, basename, 0) catch {
+        result.outcome = .{ .transient_failure = .{ .errno = c.ENOMEM } };
+        return result;
+    };
+    defer std.heap.c_allocator.free(basename_z);
+
+    var target_stat: c.struct_stat = undefined;
+    if (c.fstatat(parent_cursor.fd, basename_z, &target_stat, c.AT_SYMLINK_NOFOLLOW) != 0) {
+        const errno = std.c._errno().*;
+        if (errno == c.ENOENT) {
+            result.outcome = .{ .absent = .{ .root = root_identity, .parent = parent_identity } };
+        } else if (errno == c.ENOTDIR) {
+            result.outcome = .{ .replaced = .{ .scope = .parent, .observed = parent_identity } };
+        } else {
+            result.outcome = classifyFailure(errno);
+        }
+        return result;
+    }
+    if (result.lease.isCancelled()) return result;
+
+    const target_identity = identityFromStat(target_stat);
+    const observation: Observation = .{
+        .identity = target_identity,
+        .size = @intCast(@max(target_stat.st_size, 0)),
+        .mode = @intCast(target_stat.st_mode),
+        .mtime_sec = @intCast(target_stat.st_mtim.tv_sec),
+        .mtime_nsec = @intCast(target_stat.st_mtim.tv_nsec),
+        .parent = parent_identity,
+        .parent_changed = parent_stat.st_ctim.tv_sec != task.expected_parent_ctime_sec or
+            parent_stat.st_ctim.tv_nsec != task.expected_parent_ctime_nsec,
+    };
+    result.outcome = if (target_identity.eql(task.expected))
+        .{ .present = observation }
+    else
+        .{ .replaced = .{ .scope = .entry, .observed = target_identity } };
+    return result;
+}
+
+test "validation path matching respects component boundaries" {
+    try std.testing.expectEqualStrings("child/file", relativeToRoot("/root", "/root/child/file").?);
+    try std.testing.expect(relativeToRoot("/root", "/rooted/file") == null);
+    try std.testing.expectEqualStrings("child", relativeToRoot("/", "/child").?);
+}
