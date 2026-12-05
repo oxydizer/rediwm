@@ -538,7 +538,7 @@ test "validation distinguishes present entries from verified absence" {
 test "birth time keeps an in-place file metadata change from becoming replacement" {
     const allocator = std.testing.allocator;
     var buffer: [256]u8 = undefined;
-    const template = "/tmp/rediwm_search_validation_birthtime_XXXXXX\\x00";
+    const template = "/tmp/rediwm_search_validation_birthtime_XXXXXX\x00";
     @memcpy(buffer[0..template.len], template);
     const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse return error.MkdtempFailed;
     const root = try allocator.dupeSentinel(u8, std.mem.span(root_ptr), 0);
