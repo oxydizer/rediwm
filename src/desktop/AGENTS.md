@@ -59,7 +59,6 @@ Desktop keyboard focus and compositor drop targets are in the
   polls it. Open reuses
   `openSelected`, so the Trash icon must stay selected under the window.
 
-
 * Ordinary icon Properties uses the shared Files widget
   (`files/properties.zig` and `properties_card.zig`) through
   `app_properties.zig`. Metadata and permission requests run on the bounded
