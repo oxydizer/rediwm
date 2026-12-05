@@ -572,6 +572,18 @@ fn dispatchSearchResult(raw: ?*anyopaque, result: @import("search_worker.zig").R
     discarded.deinit();
 }
 
+/// Routes a validation outcome to the live window that owns its session.
+fn dispatchSearchValidationResult(raw: ?*anyopaque, result: @import("search_validation.zig").Result) void {
+    const windows: *std.ArrayList(*Client) = @ptrCast(@alignCast(raw.?));
+    for (windows.items) |window| {
+        if (window.app.search_session_id != result.lease.id) continue;
+        window.app.acceptValidationResult(result);
+        return;
+    }
+    var discarded = result;
+    discarded.deinit();
+}
+
 fn pollWindows(
     display: *wl.Display,
     windows: *std.ArrayList(*Client),
@@ -593,8 +605,8 @@ fn pollWindows(
         return error.DisplayFailed;
     }
 
-    // The process-wide wakes: service, endpoint, transfer, search and thumbnails.
-    const process_wakes = 5;
+    // The process-wide wakes: service, endpoint, transfer, search, validation and thumbnails.
+    const process_wakes = 6;
     var fds: [1 + max_windows * Client.poll_slots + process_wakes]c.struct_pollfd = undefined;
     fds[0] = .{ .fd = display.getFd(), .events = @intCast(c.POLLIN | @as(c_int, if (flushed == .AGAIN) c.POLLOUT else 0)), .revents = 0 };
     var timeout: c_int = -1;
@@ -620,7 +632,9 @@ fn pollWindows(
     fds[transfer_slot] = .{ .fd = torrent_fd, .events = c.POLLIN, .revents = 0 };
     const search_slot = service_slot + 3;
     fds[search_slot] = .{ .fd = search_engine.wakeFd(), .events = c.POLLIN, .revents = 0 };
-    const thumbs_slot = service_slot + 4;
+    const validation_slot = service_slot + 4;
+    fds[validation_slot] = .{ .fd = search_engine.validationWakeFd(), .events = c.POLLIN, .revents = 0 };
+    const thumbs_slot = service_slot + 5;
     fds[thumbs_slot] = .{ .fd = if (thumbs) |shared| shared.wakeFd() else -1, .events = c.POLLIN, .revents = 0 };
     const result = c.poll(&fds, @intCast(service_slot + process_wakes), timeout);
     if (result > 0 and (fds[0].revents & c.POLLIN != 0)) {
@@ -649,6 +663,14 @@ fn pollWindows(
                 window.app.finishRecursiveSearch();
             }
         }
+    }
+    if (fds[validation_slot].revents & c.POLLIN != 0) {
+        _ = search_engine.drainValidationWake();
+        _ = search_engine.drainValidationResults(
+            search_engine_mod.validation_capacity,
+            @ptrCast(windows),
+            dispatchSearchValidationResult,
+        );
     }
     if (fds[thumbs_slot].revents & c.POLLIN != 0) {
         if (thumbs) |shared| damageThumbnails(windows.items, shared.drain());
