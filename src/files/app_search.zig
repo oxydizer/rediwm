@@ -131,6 +131,15 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
     const directory = owned.directory_path orelse return;
     const root = self.recursive_root orelse return;
     const query = self.recursive_query orelse return;
+    if (owned.batch.entries.items.len != 0 and !owned.directory_identity_valid) {
+        self.recursive_search_failed = true;
+        return;
+    }
+    const parent_device_id = owned.directory_device_id;
+    const parent_inode_id = owned.directory_inode_id;
+    const parent_ctime_sec = owned.directory_ctime_sec;
+    const parent_ctime_nsec = owned.directory_ctime_nsec;
+    const parent_revision = owned.revision;
 
     var added = false;
     for (owned.batch.entries.items) |entry| {
@@ -193,14 +202,24 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             const same_path = std.mem.eql(u8, item.path, path);
             freeSentinel(self.allocator, path);
             if (!same_path or item.device_id != existing.device or item.inode_id != existing.inode or
-                item.ctime_sec != existing.ctime_sec or item.ctime_nsec != existing.ctime_nsec) {
+                item.ctime_sec != existing.ctime_sec or item.ctime_nsec != existing.ctime_nsec or
+                existing.parent_identity_valid != owned.directory_identity_valid or
+                existing.parent_device_id != parent_device_id or
+                existing.parent_inode_id != parent_inode_id or
+                existing.parent_ctime_sec != parent_ctime_sec or
+                existing.parent_ctime_nsec != parent_ctime_nsec) {
                 self.recursive_search_failed = true;
                 continue;
             }
             if (!entry.identity_replaced and existing.device == device_id and
                 existing.inode == inode_id and
                 existing.ctime_sec == entry.metadata.ctime_sec and
-                existing.ctime_nsec == entry.metadata.ctime_nsec)
+                existing.ctime_nsec == entry.metadata.ctime_nsec and
+                existing.parent_identity_valid and
+                existing.parent_device_id == parent_device_id and
+                existing.parent_inode_id == parent_inode_id and
+                existing.parent_ctime_sec == parent_ctime_sec and
+                existing.parent_ctime_nsec == parent_ctime_nsec)
             {
                 const next_bytes: i64 = @intCast(@min(
                     entry.metadata.size,
@@ -292,6 +311,12 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                     indexed.inode = inode_id;
                     indexed.ctime_sec = entry.metadata.ctime_sec;
                     indexed.ctime_nsec = entry.metadata.ctime_nsec;
+                    indexed.parent_identity_valid = owned.directory_identity_valid;
+                    indexed.parent_device_id = parent_device_id;
+                    indexed.parent_inode_id = parent_inode_id;
+                    indexed.parent_ctime_sec = parent_ctime_sec;
+                    indexed.parent_ctime_nsec = parent_ctime_nsec;
+                    indexed.parent_revision = parent_revision;
                 } else {
                     // The result/index pair was already inconsistent. Do not
                     // publish further assumptions about this result.
@@ -322,7 +347,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             continue;
         };
 
-        admitResult(self, entry, device_id, inode_id, name, label, path) catch |err| {
+        admitResult(self, entry, device_id, inode_id, parent_device_id, parent_inode_id, parent_ctime_sec, parent_ctime_nsec, parent_revision, name, label, path) catch |err| {
             self.allocator.free(name);
             self.allocator.free(label);
             freeSentinel(self.allocator, path);
@@ -426,6 +451,11 @@ fn admitResult(
     entry: @import("io_discovery.zig").SearchEntry,
     device_id: u64,
     inode_id: u64,
+    parent_device_id: u64,
+    parent_inode_id: u64,
+    parent_ctime_sec: i64,
+    parent_ctime_nsec: i64,
+    parent_revision: u64,
     name: []u8,
     label: []u8,
     path: [:0]u8,
@@ -467,6 +497,12 @@ fn admitResult(
         .inode = inode_id,
         .ctime_sec = entry.metadata.ctime_sec,
         .ctime_nsec = entry.metadata.ctime_nsec,
+        .parent_identity_valid = true,
+        .parent_device_id = parent_device_id,
+        .parent_inode_id = parent_inode_id,
+        .parent_ctime_sec = parent_ctime_sec,
+        .parent_ctime_nsec = parent_ctime_nsec,
+        .parent_revision = parent_revision,
     });
     self.recursive_result_bytes += result_bytes + index_bytes;
 }
@@ -527,6 +563,12 @@ pub const ResultIndexEntry = struct {
     inode: u64,
     ctime_sec: i64 = 0,
     ctime_nsec: i64 = 0,
+    parent_identity_valid: bool = false,
+    parent_device_id: u64 = 0,
+    parent_inode_id: u64 = 0,
+    parent_ctime_sec: i64 = 0,
+    parent_ctime_nsec: i64 = 0,
+    parent_revision: u64 = 0,
 };
 
 fn resultIndexConsistent(self: *const App) bool {
