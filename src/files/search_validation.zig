@@ -408,10 +408,10 @@ fn validate(input: Task) Result {
 
     const target_identity = identityFromStat(target_stat, birthTimeAt(parent_cursor.fd, basename_z));
     const target_is_directory = (target_stat.st_mode & c.S_IFMT) == c.S_IFDIR;
-    // ctime is intentionally included for directories as well. It is
-    // mutable when children change, so this may conservatively classify a
-    // changed directory as replaced and trigger a scoped subtree recovery;
-    // that is safer than treating a reused inode as continuity.
+    // Birth time is the preferred incarnation discriminator because ctime
+    // changes during ordinary writes and directory-content updates. On
+    // filesystems without birth-time support, Identity.eql() falls back to
+    // ctime and conservatively classifies such changes as replacements.
     const same_object = target_identity.eql(task.expected) and
         target_is_directory == task.expected_is_directory;
     const observation: Observation = .{
