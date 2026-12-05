@@ -13,6 +13,7 @@
 //! taskbar uses its tray height, `default_height` at the defaults); the glyph
 //! stays centred and the frame stretches.
 const std = @import("std");
+const blend = @import("../blend.zig");
 const paint_mod = @import("../paint.zig");
 const sdf = @import("../sdf.zig");
 const text = @import("../text.zig");
@@ -81,16 +82,7 @@ pub const Rgba = struct {
         return .{ .r = color.r, .g = color.g, .b = color.b, .a = std.math.clamp(color.a * alpha, 0, 1) };
     }
 
-    fn over(source: Rgba, destination: Rgba) Rgba {
-        const alpha = source.a + destination.a * (1 - source.a);
-        if (alpha == 0) return .{ .r = 0, .g = 0, .b = 0, .a = 0 };
-        return .{
-            .r = (source.r * source.a + destination.r * destination.a * (1 - source.a)) / alpha,
-            .g = (source.g * source.a + destination.g * destination.a * (1 - source.a)) / alpha,
-            .b = (source.b * source.a + destination.b * destination.a * (1 - source.a)) / alpha,
-            .a = alpha,
-        };
-    }
+    const over = blend.sourceOver(Rgba);
 
     fn ink(color: Rgba) text.Color {
         return .{ .r = color.r, .g = color.g, .b = color.b, .a = color.a };
