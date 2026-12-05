@@ -17,7 +17,8 @@ fn testPolicy(_: u32, _: u32, _: ?u64) ?bool {
 /// Called with the service mutex held. Keep the worker accounted as
 /// active while parked, but let mutation delivery acquire the service lock.
 fn waitAndRequeueScan(self: *Service, hub: *mutation_hub.Hub, ref: anytype, path: []const u8) void {
-    self.nodes.items[ref.id].scanning = false;
+    const before_wait = self.liveId(ref) orelse return;
+    self.nodes.items[before_wait].scanning = false;
     self.unlock();
     const open = hub.waitForUnblocked(path);
     self.lockAt(@src());
