@@ -24,6 +24,9 @@ pub const Item = struct {
     /// ctime supplements device/inode to distinguish rapid inode reuse.
     ctime_sec: i64 = 0,
     ctime_nsec: i64 = 0,
+    birthtime_sec: i64 = 0,
+    birthtime_nsec: i64 = 0,
+    birthtime_valid: bool = false,
     name: []const u8,
     /// Path relative to the listed folder, for the flat list of changed files.
     label: []const u8 = "",
