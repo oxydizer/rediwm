@@ -115,9 +115,10 @@ pub const Hub = struct {
     /// the consumer's commit. Producers cannot begin a mutation lifetime
     /// until every active publication lease has been released.
     ///
-    /// The consumer must hold its own state lock, validate its local revision,
-    /// and keep the commit bounded. No allocation, I/O or callbacks belong in
-    /// the leased interval.
+    /// The consumer must hold its own state lock and validate its local
+    /// revision. The commit may traverse consumer-owned cached state, but must
+    /// not allocate, perform I/O, or invoke callbacks. The hub mutex is not
+    /// held during the leased interval.
     pub fn beginPublication(self: *Hub, captured_epoch: u64, path: []const u8) bool {
         self.lock();
         defer self.unlock();
