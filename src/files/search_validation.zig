@@ -520,6 +520,7 @@ test "validation distinguishes present entries from verified absence" {
         root_identity.ctime_sec,
         root_identity.ctime_nsec,
         1,
+        null,
     );
     var present_result = validate(present_task);
     present_task = undefined;
@@ -537,6 +538,7 @@ test "validation distinguishes present entries from verified absence" {
         root_identity.ctime_sec,
         root_identity.ctime_nsec,
         1,
+        null,
     );
     var replaced_result = validate(replaced_task);
     replaced_task = undefined;
@@ -562,6 +564,7 @@ test "validation distinguishes present entries from verified absence" {
         root_identity.ctime_sec,
         root_identity.ctime_nsec,
         1,
+        null,
     );
     var link_result = validate(link_task);
     link_task = undefined;
@@ -583,6 +586,7 @@ test "validation distinguishes present entries from verified absence" {
         root_identity.ctime_sec,
         root_identity.ctime_nsec,
         1,
+        null,
     );
     var missing_result = validate(missing_task);
     missing_task = undefined;
@@ -639,6 +643,7 @@ test "birth time keeps an in-place file metadata change from becoming replacemen
         parent_identity.ctime_sec,
         parent_identity.ctime_nsec,
         1,
+        null,
     );
     var result = validate(task);
     task = undefined;
