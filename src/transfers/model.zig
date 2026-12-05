@@ -377,6 +377,18 @@ pub const Model = struct {
         self.revision +%= 1;
     }
 
+    /// Dismiss one retired record without touching live jobs or Files.
+    pub fn dismissDone(self: *Model, id: u64) bool {
+        for (self.doneJobs(), 0..) |job, i| {
+            if (job.id != id) continue;
+            std.mem.copyForwards(Job, self.done[i .. self.done_len - 1], self.done[i + 1 .. self.done_len]);
+            self.done_len -= 1;
+            self.revision +%= 1;
+            return true;
+        }
+        return false;
+    }
+
     pub fn clearDone(self: *Model) void {
         self.done_len = 0;
         self.revision +%= 1;

@@ -289,6 +289,10 @@ pub const Client = struct {
         return 0;
     }
 
+    pub fn dismissDone(self: *Client, id: u64) void {
+        if (self.model.dismissDone(id)) self.repaint();
+    }
+
     /// Clears the panel's done list.
     pub fn clearDone(self: *Client) void {
         self.model.clearDone();
