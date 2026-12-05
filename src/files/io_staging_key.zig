@@ -253,6 +253,44 @@ fn create(dir: c_int, fill: *const fn ([]u8) anyerror!void) !ns.Key {
     return load(dir);
 }
 
+test "independent concurrent initializers converge on one persistent key" {
+    const Task = struct {
+        dir: c_int,
+        key: ?ns.Key = null,
+        failed: bool = false,
+        fn run(task: *@This()) void {
+            task.key = loadOrCreate(task.dir, true) catch {
+                task.failed = true;
+                return;
+            };
+        }
+    };
+
+    var template = "/tmp/rediwm-staging-key-XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(raw);
+    const first_dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (first_dir < 0) return error.OpenFailed;
+    defer _ = c.close(first_dir);
+    const second_dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (second_dir < 0) return error.OpenFailed;
+    defer _ = c.close(second_dir);
+    defer _ = c.unlinkat(first_dir, "namespace.key", 0);
+
+    var first: Task = .{ .dir = first_dir };
+    var second: Task = .{ .dir = second_dir };
+    const first_thread = try std.Thread.spawn(.{}, Task.run, .{&first});
+    errdefer first_thread.join();
+    const second_thread = try std.Thread.spawn(.{}, Task.run, .{&second});
+    first_thread.join();
+    second_thread.join();
+
+    try std.testing.expect(!first.failed);
+    try std.testing.expect(!second.failed);
+    try std.testing.expect(first.key != null and second.key != null);
+    try std.testing.expectEqual(first.key.?, second.key.?);
+}
+
 test "key entropy failure leaves no key or temporary entry" {
     const Fake = struct {
         fn fail(_: []u8) anyerror!void {
