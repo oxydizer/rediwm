@@ -104,6 +104,7 @@ fn requestProperties(self: *App, paths: []const []const u8, preview: ?icons.Entr
 }
 
 pub fn openSelectedProperties(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (self.history.archive_len > 0 or app_requests.waiting(self, .properties)) return;
     var paths: std.ArrayList([]const u8) = .empty;
     defer paths.deinit(self.allocator);
@@ -213,6 +214,7 @@ pub fn canOpenWith(self: *const App) bool {
 }
 
 pub fn openWithDialog(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (!self.canOpenWith()) return;
     if (self.history.archive_len > 0) {
         self.startArchiveOpenWith() catch |err| {
@@ -301,6 +303,7 @@ pub fn openNewFileDialog(self: *App) void {
 }
 
 pub fn openRenameDialog(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (self.history.archive_len > 0 or self.trashReadOnly()) return;
     const idx = self.focused_index orelse blk: {
         for (self.items.items, 0..) |item, i| {
@@ -362,6 +365,7 @@ pub fn openTrashConfirmDialog(self: *App) void {
 }
 
 pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (self.history.archive_len > 0) return;
     // Entries already in Trash can only be deleted for good; the ones inside
     // a trashed folder belong to it and go with it.
