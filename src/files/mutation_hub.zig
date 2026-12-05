@@ -112,11 +112,27 @@ pub const Hub = struct {
         }
         return false;
     }
-    /// Park a consumer until the conflicting mutation scope has ended.
-    /// Returns false when shutdown closes the hub.
-    pub fn waitForUnblocked(self: *Hub, path: []const u8) bool {
+    /// The dispatcher advances the consumer watermark only after every
+    /// mutation lifetime (including delivery) has ended.
+    pub fn synchronizedEpoch(self: *Hub) ?u64 {
         self.lock();
-        while (!self.closed and self.blocked(path))
+        defer self.unlock();
+        for (&self.slots) |*slot| if (slot.active) return null;
+        return self.epoch;
+    }
+
+    /// Wake parked consumers after the service has advanced its applied epoch.
+    pub fn notifyApplied(self: *Hub) void {
+        self.lock();
+        _ = c.pthread_cond_broadcast(&self.cond);
+        self.unlock();
+    }
+
+    /// Park until the service's applied watermark is current and the requested
+    /// path is unblocked. Returns false when shutdown closes the hub.
+    pub fn waitForPublicationReady(self: *Hub, applied_epoch: u64, path: []const u8) bool {
+        self.lock();
+        while (!self.closed and (self.epoch != applied_epoch or self.blocked(path)))
             _ = c.pthread_cond_wait(&self.cond, &self.mutex);
         const open = !self.closed;
         self.unlock();
