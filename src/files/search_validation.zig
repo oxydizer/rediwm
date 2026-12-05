@@ -14,10 +14,17 @@ pub const Identity = struct {
     inode: u64,
     ctime_sec: i64,
     ctime_nsec: i64,
+    birthtime_sec: i64 = 0,
+    birthtime_nsec: i64 = 0,
+    birthtime_valid: bool = false,
 
     pub fn eql(self: Identity, other: Identity) bool {
-        return self.device == other.device and self.inode == other.inode and
-            self.ctime_sec == other.ctime_sec and self.ctime_nsec == other.ctime_nsec;
+        if (self.device != other.device or self.inode != other.inode) return false;
+        if (self.birthtime_valid and other.birthtime_valid) {
+            return self.birthtime_sec == other.birthtime_sec and
+                self.birthtime_nsec == other.birthtime_nsec;
+        }
+        return self.ctime_sec == other.ctime_sec and self.ctime_nsec == other.ctime_nsec;
     }
 };
 
@@ -198,12 +205,53 @@ fn relativeToRoot(root: []const u8, path: []const u8) ?[]const u8 {
     return path[root.len + 1 ..];
 }
 
-fn identityFromStat(stat: c.struct_stat) Identity {
+const BirthTime = struct {
+    sec: i64 = 0,
+    nsec: i64 = 0,
+    valid: bool = false,
+};
+
+fn birthTimeFd(fd: c_int) BirthTime {
+    if (comptime @hasDecl(c, "struct_statx")) {
+        var extended: c.struct_statx = undefined;
+        if (c.statx(fd, "", c.AT_EMPTY_PATH | c.AT_SYMLINK_NOFOLLOW, c.STATX_BTIME, &extended) == 0 and
+            extended.stx_mask & c.STATX_BTIME != 0)
+        {
+            return .{
+                .sec = @intCast(extended.stx_btime.tv_sec),
+                .nsec = @intCast(extended.stx_btime.tv_nsec),
+                .valid = true,
+            };
+        }
+    }
+    return .{};
+}
+
+fn birthTimeAt(dir_fd: c_int, name: [*:0]const u8) BirthTime {
+    if (comptime @hasDecl(c, "struct_statx")) {
+        var extended: c.struct_statx = undefined;
+        if (c.statx(dir_fd, name, c.AT_SYMLINK_NOFOLLOW, c.STATX_BTIME, &extended) == 0 and
+            extended.stx_mask & c.STATX_BTIME != 0)
+        {
+            return .{
+                .sec = @intCast(extended.stx_btime.tv_sec),
+                .nsec = @intCast(extended.stx_btime.tv_nsec),
+                .valid = true,
+            };
+        }
+    }
+    return .{};
+}
+
+fn identityFromStat(stat: c.struct_stat, birthtime: BirthTime = .{}) Identity {
     return .{
         .device = @intCast(stat.st_dev),
         .inode = @intCast(stat.st_ino),
         .ctime_sec = @intCast(stat.st_ctim.tv_sec),
         .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
+        .birthtime_sec = birthtime.sec,
+        .birthtime_nsec = birthtime.nsec,
+        .birthtime_valid = birthtime.valid,
     };
 }
 
@@ -265,7 +313,7 @@ fn validate(input: Task) Result {
         result.outcome = classifyFailure(std.c._errno().*);
         return result;
     }
-    const root_identity = identityFromStat(root_stat);
+    const root_identity = identityFromStat(root_stat, birthTimeFd(root_cursor.fd));
     if (!result.lease.setOrCheckRootIdentity(root_identity.device, root_identity.inode)) {
         result.outcome = .{ .replaced = .{ .scope = .root, .observed = root_identity } };
         return result;
@@ -332,7 +380,7 @@ fn validate(input: Task) Result {
         return result;
     }
     if (result.lease.isCancelled()) return result;
-    const parent_identity = identityFromStat(parent_stat);
+    const parent_identity = identityFromStat(parent_stat, birthTimeFd(parent_cursor.fd));
     if (parent_identity.device != task.expected_parent.device or
         parent_identity.inode != task.expected_parent.inode)
     {
@@ -360,7 +408,7 @@ fn validate(input: Task) Result {
     }
     if (result.lease.isCancelled()) return result;
 
-    const target_identity = identityFromStat(target_stat);
+    const target_identity = identityFromStat(target_stat, birthTimeAt(parent_cursor.fd, basename_z));
     const target_is_directory = (target_stat.st_mode & c.S_IFMT) == c.S_IFDIR;
     // ctime is intentionally included for directories as well. It is
     // mutable when children change, so this may conservatively classify a
