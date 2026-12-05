@@ -79,6 +79,7 @@ pub const Job = struct {
     entry: *PathEntry,
     path: []const u8,
     id: u64,
+    hub_epoch: u64,
 
     pub fn deinit(self: Job, a: std.mem.Allocator) void {
         self.entry.release(a);
@@ -184,7 +185,8 @@ pub fn take(svc: *Service) ?Job {
         const entry = ready.first orelse continue;
         unlink(svc, entry);
         _ = entry.refs.fetchAdd(1, .monotonic);
-        return .{ .entry = entry, .path = entry.path, .id = entry.resolution.? };
+        const hub_epoch = if (svc.mutation_hub) |hub| hub.currentEpoch() else 0;
+        return .{ .entry = entry, .path = entry.path, .id = entry.resolution.?, .hub_epoch = hub_epoch };
     }
     return null;
 }
@@ -226,18 +228,57 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
     const entry = job.entry;
     entry.resolution = null;
     defer svc.bump();
-    const k = key orelse {
+
+    const k = key;
+    const level = demand.resolutionLevel(entry);
+    var prepared_name: ?[]u8 = null;
+    defer if (prepared_name) |name| svc.allocator.free(name);
+
+    if (k != null and svc.by_key.get(k.?) == null) {
+        const wanted_level = level orelse return false;
+        prepared_name = svc.allocator.dupe(u8, job.path) catch {
+            svc.queueResolution(entry);
+            return true;
+        };
+        svc.by_key.ensureUnusedCapacity(svc.allocator, 1) catch {
+            svc.queueResolution(entry);
+            return true;
+        };
+        if (svc.free_head == no_id) {
+            svc.reserveNodeSlots(1) catch {
+                svc.queueResolution(entry);
+                return true;
+            };
+        }
+        _ = wanted_level;
+    }
+
+    var publication_hub: ?*@import("mutation_hub.zig").Hub = null;
+    if (svc.mutation_hub) |hub| {
+        if (!hub.beginPublication(job.hub_epoch, job.path)) {
+            svc.queueResolution(entry);
+            return true;
+        }
+        publication_hub = hub;
+    }
+    defer if (publication_hub) |hub| hub.endPublication();
+
+    const resolved_key = k orelse {
         if (entry.node != no_id) {
             demand.adjustDirect(svc, entry.node, demand.pathLevel(entry), null);
             demand.unbind(entry, svc);
         }
+        if (svc.mutation_hub != null) svc.mutation_applied_epoch = job.hub_epoch;
         return false;
     };
-    const level = demand.resolutionLevel(entry).?;
-    const id = svc.by_key.get(k) orelse (svc.newNode(k, job.path, level) catch {
-        svc.queueResolution(entry);
-        return true;
-    });
+    const wanted_level = level orelse return false;
+    const id = svc.by_key.get(resolved_key) orelse blk: {
+        const owned = prepared_name orelse unreachable;
+        prepared_name = null;
+        const created = svc.newNodePrepared(resolved_key, owned, wanted_level);
+        eviction.syncRoot(svc, created);
+        break :blk created;
+    };
     if (entry.node == id) {
         const before = demand.pathLevel(entry);
         entry.auto_allowed = auto;
@@ -260,6 +301,14 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
         svc.propagate(id, 0, 1, 0);
     }
     if (node.self_pending and !node.paused and !node.scanning) svc.enqueue(id, node.level);
+
+    if (svc.mutation_hub != null) {
+        svc.mutation_applied_epoch = job.hub_epoch;
+        if (publication_hub) |hub| {
+            hub.endPublication();
+            publication_hub = null;
+        }
+    }
     svc.maintainBudget();
     return false;
 }
