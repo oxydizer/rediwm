@@ -1,9 +1,10 @@
 # Plan: choosing the rendering backend (Vulkan beside GLES2)
 
-Status: 2026-12-01. D1–D8 decided; D7a, D9 and D10 are open. Shader sharing
-has been investigated. The Stage 0a spike passed on Intel and NVIDIA, with
-caveats (see "Stage 0a results"). Next is Stage 0b; nothing is built in the
-compositor.
+Status: reviewed 2026-12-05 against `85b4fa84`. The rebuilt Stage 0a interop
+spike passed on Intel and NVIDIA with wlroots 0.20.2. **Stage 0b
+is next.** Start with today's GLES2 output as the baseline, including
+Panorama and Cover Flow. The compositor still requires GLES2. D1–D8 stand.
+D7a, D9 and D10 remain open.
 
 The request: Settings → Displays gets a **Graphics & Rendering** card with a
 **Rendering backend** choice:
@@ -25,9 +26,9 @@ The request: Settings → Displays gets a **Graphics & Rendering** card with a
     four-line prelude.
   * Much of the **per-draw calculation is renderer-neutral** but sits
     interleaved with GL calls.
-  * So the plan splits the pass into a shared front and two thin backends.
-    It does this on GLES2 first, where the output must stay byte-identical,
-    and decides on Vulkan only after that.
+  * Keep one output pass with shared draw calculations and shaders. Each
+    backend owns its targets, texture imports and synchronization. Do the
+    extraction on GLES2 first, where the output must stay byte-identical.
 * **This reverses a decision.** On 2026-11-24 the HDR plan dropped Vulkan,
   "not even as an opt-in renderer". HDR has since shipped in the GLES2 pass
   (d7d2cfeb … e6f10772). That makes "with HDR support" the wrong thing to say
@@ -63,17 +64,19 @@ The request: Settings → Displays gets a **Graphics & Rendering** card with a
   (`:96`), so no config key can choose the renderer.
 * There is one renderer per process, chosen at startup. Switching it means
   restarting the compositor, which closes every app.
-* **GL is confined to a few files.**
-  * `scene_pass*.c/h` hold about 1,740 non-blank lines. About 270 of them are
-    GLSL, and about 450 call GL or EGL.
-  * The rest is validation (`shape_usable`), parameter packing, geometry and
-    the state rules for redirects, backdrops, panes and the linear encode,
-    interleaved with those calls.
-  * GL outside the pass: `gpu_timing.c` (18 calls), `extra_protocols.c:355`,
-    `ipc/handlers_data.zig:39` and `setup.zig`.
-  * Everything above the pass (`scene_output*.c`, projection, `glass.c`,
-    `capture_sdr.c`) calls the 27 entry points of `scene_pass.h` and doesn't
-    depend on the renderer.
+* **The public pass boundary still fits.** Output traversal, damage, pane
+  geometry and card draw order live above [scene_pass.h](../../src/scene_pass.h).
+  The header now takes a pane sample rectangle and has card begin, end and
+  release operations. Panorama caches a wallpaper blur through the existing
+  backdrop path. Cover Flow reuses the pane shader and composes successive
+  cards into one texture sized for the largest card. The draw clamps sampling
+  to the part written for the current card. Both backends need those semantics.
+* The cleanup named and checked the program bits in
+  [scene_pass_internal.h](../../src/scene_pass_internal.h). They track which
+  GLES programs have received the target size. Validation, parameter packing
+  and redirect state are still mixed with GL calls in the pass, and the shaders
+  are still C strings. GPU timing and the protocol's YCbCr capability check
+  also call GLES directly. Startup and IPC each identify the renderer.
 * **The programs:**
   * One shaped program covers texture, colour, shadow and backdrop draws.
     Variants are `#define`d in front of it: `POLY`, `LINEAR`, `CLIENT_COLOR`
@@ -115,7 +118,14 @@ prelude and one renamed name:
   since `gl_` names can't be macros.
 
 All the shape, polygon, sector, shadow, glow, dim, PQ, blur, pane and flame
-code compiled as it is.
+code in the December 1 sample compiled. On December 5 the current pane/card
+vertex and fragment sources also linked as GLSL ES 1.00 and, with the spike
+prelude and output rename, as Vulkan shaders. Both SPIR-V stages passed
+`spirv-val --target-env vulkan1.1` with glslang 16.6.0 used for compilation.
+The current GLES2 scene-pass and HDR fixtures also passed on Intel, including
+pane strokes and card reflections. The Panorama, switcher and scrolling
+Cover Flow integration cases passed on the same GPU. Vulkan pixel parity
+for these effects belongs to Stage 3.
 
 **Differences the compiler doesn't report:**
 
@@ -332,41 +342,73 @@ Other findings:
   Debian, and therefore Ubuntu, don't. **Our own `scripts/build-wlroots.sh`
   passes `-Drenderers=gles2`**, so no release tarball has a Vulkan renderer
   (D9).
-* **lavapipe and the validation layer** aren't installed, so neither was run.
+* **lavapipe and the Khronos validation layer** were unavailable for the
+  original runs. Both remain unverified.
+
+**December 5 recheck.** Regenerated the shaped SPIR-V from `85b4fa84` and
+rebuilt the spike against wlroots 0.20.2. Its default headless run passed on
+Intel and NVIDIA, including tiled target import, visible shm uploads after
+the empty pass, fenced client dmabufs, NV12 sampling and wlroots readback.
+The linear-only run and the startup measurements above are from December 1.
 
 **Stage 0b: the sharing refactor, on GLES2 only.**
 
-* Move the shaders into `shaders/*.glsl` with preludes, add the uniform list
-  (D8), and split out the front and the GL backend.
-* Add `scripts/shaders.sh`, the committed SPIR-V, the manifest, the
-  `zig build test` staleness check and the CI step (D7).
-* **Gate:** frames byte-identical to before (the parity and shape tests plus
-  IPC buffer dumps of a busy scene) and no per-frame CPU regression in the
-  cost gate.
-* This is worth merging even if Vulkan stops here.
+1. Record a repeatable baseline on the same GPU and driver. Run
+   `zig build test-scene-pass test-hdr` and capture a busy scene twice before
+   extracting anything. Include `pane_strokes`, `card_edges`, the ribbon
+   and linear gates, plus Panorama's cached wallpaper blur. Run
+   `tests/panorama.py`, `tests/switcher.py` and `tests/scrolling.py cover-flow`.
+   Record ReleaseSafe frame cost with `tests/scene_baseline.py`.
+2. Extract the shader bodies and preludes, preserving lazy program creation.
+   Generate uniform declarations and offsets (D8), compile every variant,
+   and add shader regeneration, the manifest and CI checks (D7). Include the
+   pane/card uniforms and the linear ribbon wrapper.
+3. Extract validation, parameter packing and redirect ordering behind the
+   current public pass interface. Leave traversal, the wallpaper cache and
+   card layout with their existing owners. GLES keeps its GL state restoration
+   and per-program target-size cache.
+
+**Gate:** repeat the same-GPU captures and require byte-identical pixels in
+the deterministic scenes. Keep the existing tolerances for comparisons with
+wlroots and the CPU references. Compare per-frame CPU cost against the
+ReleaseSafe baseline under the same workload. Shader extraction and the front
+end can each be reviewed and measured independently.
 
 **Commitment point:** Vulkan goes ahead if 0a(a) holds and 0b passed its
 gate. If 0a fails, 0b stays on its own merits and the card isn't built.
 
 **Stage 1: setting, startup and fallback.** Everything under "Config, startup
 and fallback", plus `sections/display_rendering.zig` and the radio widget.
+Use the shared [row painter](../../src/ui/widgets/row.zig) for hover and
+selection. Keep the radio group's selection and disabled-option behaviour
+in `ui/widgets/`.
 Tests: a config case. A headless start with `renderer = "vulkan"` and no
 Vulkan device should fall back and report it. `control_center.py` gets
 Displays assertions. This stays on its branch until Stage 3 (D6).
 
 **Stage 2: the Vulkan backend's core.** Targets, textures, the shaped
 pipelines (rects, textures, shapes, polygons, sectors, shadows, dimming),
-scissors and explicit sync. The CPU-reference tests run on both backends, and
-the integration suites gain `REDIWM_TEST_RENDERER=vulkan` runs.
+scissors and explicit sync. First adapt the pixel fixture. Both Zig test
+targets force GLES2, and [scene_pass_test.c](../../src/scene_pass_test.c)
+includes the GL implementation, allocates targets with `DRM_FORMAT_MOD_INVALID`
+and reads a GLES FBO directly. Give the shared pixel cases a target with a
+negotiated explicit modifier and a readback path for Vulkan. Keep the GL
+state-restoration cases on GLES2. Run the CPU-reference cases on both and
+check the active renderer in Vulkan integration runs so fallback cannot pass
+them. Exercise shm upload visibility, dmabuf fences and buffer release from
+the 0a spike on each wlroots bump.
 
-**Stage 3: effects and captures.** Glass, ribbons, panes and panorama, the
-veil, YUV, screenshot and screencopy readback, `capture_sdr`, GPU timing and
-late render. At the end of this stage Vulkan becomes selectable as
-*Experimental*, and the card ships. Run the full cost gate.
+**Stage 3: effects and captures.** Glass, ribbons, Panorama's pane sampling
+and cached wallpaper blur, Cover Flow's shared card target, antialiased edges
+and reflections, the veil, YUV, screenshot and screencopy readback, GPU timing
+and late render. Repeat the Stage 0b effect cases on Vulkan, including a
+smaller card after a larger card. At the end of this stage Vulkan becomes
+selectable as *Experimental*, and the card ships. Run the full cost gate.
 
 **Stage 4: colour and HDR.** The linear FP16 target and the encode, from the
-shared shaders. One real gain is a hardware cursor on HDR outputs: GLES2
-ignores `color_transform`, while wlroots' Vulkan renderer applies it.
+shared shaders. Verify SDR capture from the retained linear target here,
+including `tests/hdr_linear.py --ten-bit-capture`. Check hardware cursor
+colour on a physical HDR output before lifting the software cursor lock.
 
 **Stage 5: the Automatic policy.** Automatic picks Vulkan once the gate
 passes, and only on known-good drivers (`VkPhysicalDeviceDriverProperties`).
@@ -389,7 +431,9 @@ Everywhere else it picks GLES2. At this point *Experimental* is dropped.
 * **D9. A Vulkan renderer in the wlroots we ship.**
   * `scripts/build-wlroots.sh` builds the bundled wlroots for every release
     tarball and every Debian or Ubuntu source build, with
-    `-Drenderers=gles2`.
+    `-Drenderers=gles2`. [The Nix derivation](../../nix/wlroots.nix) also
+    sets that flag. Apply the decision to both build paths and retain a
+    GLES2-only build check for systems without Vulkan support in wlroots.
   * *Recommended:* switch to `gles2,vulkan` when the card ships (Stage 3), not
     before. That adds Vulkan headers and glslang to that script's build
     dependencies, since wlroots compiles its own shaders, and `libvulkan` at
