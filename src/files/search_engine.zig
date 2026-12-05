@@ -1167,3 +1167,40 @@ test "search engine pauses queued work and resumes it on demand" {
     try std.testing.expectEqual(@as(usize, 0), context.collected.failures);
     try std.testing.expect(engine.isIdle());
 }
+
+
+test "search engine replaces directories and recovers a parent without duplicate traversal" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const nested = try std.fmt.allocPrintSentinel(allocator, "{s}/nested", .{root}, 0);
+    defer allocator.free(nested);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+
+    var context: TestContext = .{};
+    try drainUntilIdle(&engine, &context);
+    try std.testing.expectEqual(@as(usize, 2), context.results);
+    try std.testing.expectEqual(@as(usize, 3), context.entries);
+
+    context = .{};
+    try engine.replaceDirectory(session_id, nested, 1);
+    try drainUntilIdle(&engine, &context);
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(@as(usize, 1), context.entries);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+
+    try std.testing.expectEqual(@as(usize, 1), try engine.invalidateSubtree(session_id, nested));
+    try std.testing.expect(engine.sessionIsIdle(session_id));
+
+    context = .{};
+    try std.testing.expect(try engine.reopenDirectory(session_id, root));
+    try drainUntilIdle(&engine, &context);
+    try std.testing.expectEqual(@as(usize, 2), context.results);
+    try std.testing.expectEqual(@as(usize, 3), context.entries);
+    try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.sessionIsIdle(session_id));
+}
