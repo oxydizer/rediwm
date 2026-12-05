@@ -31,6 +31,9 @@ pub const Tab = struct {
     title: [256:0]u8 = @splat(0),
     selection: ?model.Selection = null,
     progress: ui.widgets.progress_ring.Progress = .{},
+    /// A long-running command completed while this tab was not selected.
+    completion_attention: bool = false,
+    completion_result: ui.widgets.title_tabs.Attention = .none,
     command_notice: command_notice.Tracker = .{},
     hangup_at: ?i64 = null,
     forced: bool = false,
@@ -219,6 +222,8 @@ pub fn selectTab(self: *App, id: u32) void {
     if (i == self.selected or self.tabs.items[i].hangup_at != null) return;
     self.leaveTab();
     self.selected = i;
+    self.tabs.items[i].completion_attention = false;
+    self.tabs.items[i].completion_result = .none;
     self.viewChanged();
 }
 
