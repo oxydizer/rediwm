@@ -158,6 +158,7 @@ pub fn launchEditor(self: *App, token: []const u8) void {
 }
 
 pub fn launchPreview(self: *App, selected: usize) !void {
+    if (selected >= self.items.items.len or !@import("app_search.zig").projectedRowCurrent(self, &self.items.items[selected])) return error.StaleSearchTarget;
     // A seekable anonymous file avoids argv limits and blocking the UI on
     // a pipe. stdin carries NUL-separated absolute paths, including newlines.
     const fd = c.memfd_create("rediwm-image-list", c.MFD_CLOEXEC);
@@ -168,6 +169,7 @@ pub fn launchPreview(self: *App, selected: usize) !void {
     var size: usize = 0;
     for (self.items.items, 0..) |item, i| {
         if (item.is_dir or !@import("../images/formats.zig").candidate(item.path)) continue;
+        if (!@import("app_search.zig").projectedRowCurrent(self, &item)) return error.StaleSearchTarget;
         if (i == selected) index = current;
         current += 1;
         size += item.path.len + 1;
@@ -443,6 +445,7 @@ pub fn canRunAppImage(self: *const App, item: @import("app_model.zig").ViewItem)
 
 pub fn activateDoubleClick(self: *App, idx: usize) void {
     if (idx >= self.items.items.len) return;
+    if (!@import("app_search.zig").projectedRowCurrent(self, &self.items.items[idx])) return;
     const item = self.items.items[idx];
     if (self.canRunAppImage(item)) {
         runExecutable(self, item.path);
@@ -453,6 +456,7 @@ pub fn activateDoubleClick(self: *App, idx: usize) void {
 
 pub fn activateItem(self: *App, idx: usize) void {
     if (idx >= self.items.items.len) return;
+    if (!@import("app_search.zig").projectedRowCurrent(self, &self.items.items[idx])) return;
     const item = self.items.items[idx];
     if (@import("app_torrent_browse.zig").activate(self, idx)) return;
     // A torrent is a folder that has not materialized yet: it opens as one.
