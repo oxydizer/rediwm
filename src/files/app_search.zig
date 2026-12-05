@@ -430,6 +430,10 @@ pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
         .birthtime_nsec = indexed.parent_birthtime_nsec,
         .birthtime_valid = indexed.parent_birthtime_valid,
     };
+    const target_revision = if (item.is_dir and !item.is_symlink) blk: {
+        const lease = engine.leases.get(self.search_session_id) orelse return error.UnknownSearchSession;
+        break :blk engine.scheduler.revisionForPath(lease, item.path) orelse return error.UnknownDirectoryRevision;
+    } else null;
     try engine.validatePath(
         self.search_session_id,
         item.path,
@@ -439,6 +443,7 @@ pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
         indexed.parent_ctime_sec,
         indexed.parent_ctime_nsec,
         indexed.parent_revision,
+        target_revision,
     );
 }
 
