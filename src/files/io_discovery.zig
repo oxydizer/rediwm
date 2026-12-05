@@ -31,7 +31,7 @@ pub const Batch = struct {
 };
 
 /// One no-follow stat result, including an optional stable incarnation time.
-const EntryStat = struct {
+pub const EntryStat = struct {
     size: u64,
     mode: u32,
     device_id: u64,
@@ -55,7 +55,7 @@ fn linuxDeviceId(major: u32, minor: u32) u64 {
 
 /// Prefer one statx call for both basic metadata and birth time. This avoids
 /// doubling per-entry metadata syscalls on large recursive searches.
-fn inspectStatAt(dir_fd: c_int, name: [*:0]const u8) ?EntryStat {
+pub fn inspectStatAt(dir_fd: c_int, name: [*:0]const u8) ?EntryStat {
     if (comptime @hasDecl(c, "struct_statx")) {
         var extended: c.struct_statx = undefined;
         const required = c.STATX_TYPE | c.STATX_MODE | c.STATX_INO |
