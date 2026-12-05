@@ -665,6 +665,24 @@ pub const Service = struct {
         defer self.unlock();
         for (directories) |dir| self.invalidateDirectoryLocked(dir.key, dir.recursive);
         for (scopes) |scope| resolution.invalidateScopeLocked(self, scope);
+        self.advanceMutationWatermarkLocked();
+    }
+
+    /// Call after the mutation token has ended and its cache delivery has been
+    /// applied. If another mutation is still active, the watermark stays put;
+    /// the final delivery completion advances it and wakes parked workers.
+    pub fn mutationDeliveryComplete(self: *Service) void {
+        self.lockAt(@src());
+        defer self.unlock();
+        self.advanceMutationWatermarkLocked();
+    }
+
+    fn advanceMutationWatermarkLocked(self: *Service) void {
+        const hub = self.mutation_hub orelse return;
+        if (hub.synchronizedEpoch()) |epoch| {
+            self.mutation_applied_epoch = epoch;
+            hub.notifyApplied();
+        }
     }
 
     /// Called under the mutex before interpreting any scan outcome.
