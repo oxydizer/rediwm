@@ -29,8 +29,12 @@ pub const Executor = struct {
     thread: std.Thread = undefined,
     stopping: bool = false,
     running: bool = false,
-    // Test-only execution barrier, controlled under mutex.
+    // Test-only queue barrier, controlled under mutex.
     paused: bool = false,
+    // Models an in-flight request blocked in a non-cancellable operation.
+    test_hold_running_until_release: bool = false,
+    test_release_running: bool = false,
+    test_running_held: bool = false,
     pending: ?Pending = null,
     completed: ?Completion = null,
 
@@ -50,6 +54,27 @@ pub const Executor = struct {
         errdefer _ = c.pthread_cond_destroy(&self.cond);
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
+    }
+
+    /// Hold a request after it has left the queue, until explicitly released.
+    /// Retirement must not release this barrier or join the worker on its caller.
+    pub fn holdRunningUntilTestRelease(self: *Executor) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        self.test_hold_running_until_release = true;
+        _ = c.pthread_mutex_unlock(&self.mutex);
+    }
+
+    pub fn releaseRunningForTest(self: *Executor) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        self.test_release_running = true;
+        _ = c.pthread_cond_broadcast(&self.cond);
+        _ = c.pthread_mutex_unlock(&self.mutex);
+    }
+
+    pub fn testWorkerIsHeld(self: *Executor) bool {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        return self.test_running_held;
     }
 
     /// One outstanding request/completion, plus a replaceable queued read.
@@ -117,7 +142,17 @@ pub const Executor = struct {
             var pending = self.pending.?;
             self.pending = null;
             self.running = true;
+            const hold_for_test = self.test_hold_running_until_release;
             _ = c.pthread_mutex_unlock(&self.mutex);
+            if (hold_for_test) {
+                _ = c.pthread_mutex_lock(&self.mutex);
+                self.test_running_held = true;
+                _ = c.pthread_cond_broadcast(&self.cond);
+                while (!self.test_release_running) {
+                    _ = c.pthread_cond_wait(&self.cond, &self.mutex);
+                }
+                _ = c.pthread_mutex_unlock(&self.mutex);
+            }
             const reply = requests.execute(a, self.io, pending.tag, &pending.owned.request);
             pending.owned.deinit();
             _ = c.pthread_mutex_lock(&self.mutex);
