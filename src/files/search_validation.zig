@@ -409,6 +409,11 @@ test "validation distinguishes present entries from verified absence" {
     if (fd < 0) return error.FileCreateFailed;
     _ = c.close(fd);
 
+    const link_path = try std.fmt.allocPrintSentinel(allocator, "{s}/link", .{root}, 0);
+    defer allocator.free(link_path);
+    defer _ = c.unlink(link_path);
+    if (c.symlink("/etc", link_path) != 0) return error.SymlinkCreateFailed;
+
     var service = sessions.Service.init(allocator);
     defer service.deinit();
     const id = try service.createSession();
@@ -442,6 +447,28 @@ test "validation distinguishes present entries from verified absence" {
     present_task = undefined;
     defer present_result.deinit();
     try std.testing.expect(present_result.outcome == .present);
+
+    var link_stat: c.struct_stat = undefined;
+    if (c.fstatat(root_cursor.fd, "link", &link_stat, c.AT_SYMLINK_NOFOLLOW) != 0)
+        return error.StatFailed;
+    const link_identity = identityFromStat(link_stat);
+    var link_task = try Task.init(
+        lease,
+        link_path,
+        link_identity,
+        root_identity,
+        false,
+        root_identity.ctime_sec,
+        root_identity.ctime_nsec,
+        1,
+    );
+    var link_result = validate(link_task);
+    link_task = undefined;
+    defer link_result.deinit();
+    try std.testing.expect(link_result.outcome == .present);
+    if (link_result.outcome == .present) |observation| {
+        try std.testing.expect((observation.mode & c.S_IFMT) == c.S_IFLNK);
+    }
 
     const missing_path = try std.fmt.allocPrintSentinel(allocator, "{s}/missing.txt", .{root}, 0);
     defer allocator.free(missing_path);
