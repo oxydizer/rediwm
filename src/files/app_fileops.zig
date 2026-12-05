@@ -25,6 +25,7 @@ pub fn startArchiveOpenWith(self: *App) !void {
 }
 
 pub fn copySelected(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     // A torrent's files are not here to copy (an arrived one opens).
     if (self.history.torrent) return;
     if (self.history.archive_len > 0) {
@@ -56,6 +57,7 @@ pub fn copySelected(self: *App) void {
 }
 
 pub fn cutSelected(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (self.history.archive_len > 0 or self.trashReadOnly()) return;
     if (!self.hasSelection()) return;
     self.clipboard_is_text = false;
@@ -77,6 +79,7 @@ pub fn cutSelected(self: *App) void {
 }
 
 pub fn calculateSizeSelected(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (self.history.archive_len > 0) return;
     var any = false;
     for (self.items.items, 0..) |item, idx| {
