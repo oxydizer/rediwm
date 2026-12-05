@@ -255,6 +255,29 @@ pub fn main(init: std.process.Init) !void {
     try waitCount(loop, client, 0);
     // The registry must be clean before another ownership epoch begins.
     if (client.playerRegistry().selected != null) return error.StaleSelectionAfterDisconnect;
+
+    // Repeatedly reuse the same well-known MPRIS name across fresh D-Bus
+    // connections. Every ownership epoch must receive a strictly newer token,
+    // and every disconnect must drain the registry and explicit selection.
+    var last_serial = client.playerRegistry().serial;
+    for (0..4) |_| {
+        const churn = try C.openSession(allocator, loop, environ);
+        defer churn.destroy();
+        var churn_fixture: Fixture = .{};
+        try churn_fixture.install(churn);
+        _ = try churn.hello(&churn_fixture, Fixture.hello);
+        try waitFixture(loop, &churn_fixture);
+        try waitCount(loop, client, 1);
+        const token = client.playerRegistry().entries[0].state.token;
+        if (token <= last_serial) return error.StaleToken;
+        last_serial = token;
+        if (!std.mem.eql(u8, client.playerRegistry().entries[0].destination(), churn.unique_name.?)) return error.WrongOwner;
+        client.registry.selected = token;
+        churn.close();
+        try waitCount(loop, client, 0);
+        if (client.playerRegistry().selected != null) return error.StaleSelectionAfterDisconnect;
+    }
+
     std.debug.print("PASS: private bus registry capacity and excluded player recovery\n", .{});
     std.debug.print("PASS: private bus discovery, owner epochs, snapshots, signals, invalidation and coalesced refresh\n", .{});
 }
