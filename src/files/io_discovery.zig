@@ -66,8 +66,8 @@ fn inspectStatAt(dir_fd: c_int, name: [*:0]const u8) ?EntryStat {
             c.STATX_BASIC_STATS | c.STATX_BTIME,
             &extended,
         ) == 0) {
-            const required = c.STATX_TYPE | c.STATX_INO | c.STATX_SIZE |
-                c.STATX_MTIME | c.STATX_CTIME;
+            const required = c.STATX_TYPE | c.STATX_MODE | c.STATX_INO |
+                c.STATX_SIZE | c.STATX_MTIME | c.STATX_CTIME;
             if (extended.stx_mask & required == required) {
                 return .{
                     .size = extended.stx_size,
@@ -78,8 +78,8 @@ fn inspectStatAt(dir_fd: c_int, name: [*:0]const u8) ?EntryStat {
                     .mtime_nsec = @intCast(extended.stx_mtime.tv_nsec),
                     .ctime_sec = @intCast(extended.stx_ctime.tv_sec),
                     .ctime_nsec = @intCast(extended.stx_ctime.tv_nsec),
-                    .birthtime_sec = @intCast(extended.stx_btime.tv_sec),
-                    .birthtime_nsec = @intCast(extended.stx_btime.tv_nsec),
+                    .birthtime_sec = if (extended.stx_mask & c.STATX_BTIME != 0) @intCast(extended.stx_btime.tv_sec) else 0,
+                    .birthtime_nsec = if (extended.stx_mask & c.STATX_BTIME != 0) @intCast(extended.stx_btime.tv_nsec) else 0,
                     .birthtime_valid = extended.stx_mask & c.STATX_BTIME != 0,
                 };
             }
