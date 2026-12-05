@@ -1140,6 +1140,12 @@ test "recursive result descendant pruning preserves index positions and accounti
         expected_bytes += resultPayloadCharge(item.name.len, item.label.len, item.path.len);
     }
     try std.testing.expectEqual(expected_bytes, app.recursive_result_bytes);
+
+    clearResults(&app);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_results.capacity);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_index.count());
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
 }
 
 
