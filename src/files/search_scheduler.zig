@@ -358,16 +358,14 @@ pub const Scheduler = struct {
         // Validate the complete batch before mutating scheduler state. A
         // malformed later entry must not leave earlier children queued.
         for (batch.entries.items) |entry| {
-            if (entry.kind != .directory) continue;
             if (!isValidChildName(entry.name))
                 return error.InvalidDirectoryName;
-            if (parent_depth >= self.depth_limit) return error.SearchDepthLimit;
+            if (entry.kind == .directory and parent_depth >= self.depth_limit)
+                return error.SearchDepthLimit;
         }
 
         var added: usize = 0;
         for (batch.entries.items) |*entry| {
-            if (entry.kind != .directory) continue;
-
             const separator: []const u8 =
                 if (std.mem.endsWith(u8, parent_path, "/")) "" else "/";
             const path = try std.fmt.allocPrint(
@@ -378,21 +376,26 @@ pub const Scheduler = struct {
             defer self.allocator.free(path);
             if (path.len > self.path_limit) return error.SearchPathTooLong;
 
-            const device_id = entry.metadata.device_id orelse {
-                const outcome = try self.enqueuePath(lease.id, lease.generation, path, priority, parent_depth + 1);
-                if (outcome == .added) added += 1;
-                continue;
-            };
-            const inode_id = entry.metadata.inode_id orelse {
-                const outcome = try self.enqueuePath(lease.id, lease.generation, path, priority, parent_depth + 1);
-                if (outcome == .added) added += 1;
-                continue;
-            };
             const session_index = self.find(lease.id) orelse return error.UnknownSession;
             const previous = self.sessions.items[session_index].seen.get(path);
+
+            // A path that was previously a traversed directory but is now a
+            // file or symlink has lost its old subtree, regardless of whether
+            // its own name matches the search query.
+            if (entry.kind != .directory) {
+                if (previous != null) {
+                    _ = try self.invalidateSubtree(lease, path);
+                    entry.identity_replaced = true;
+                }
+                continue;
+            }
+
+            const device_id = entry.metadata.device_id;
+            const inode_id = entry.metadata.inode_id;
             const replaced = if (previous) |seen|
                 seen.identity_valid and
-                    (seen.device_id != device_id or seen.inode_id != inode_id or
+                    (device_id == null or inode_id == null or
+                    seen.device_id != device_id.? or seen.inode_id != inode_id.? or
                     seen.ctime_sec != entry.metadata.ctime_sec or
                     seen.ctime_nsec != entry.metadata.ctime_nsec)
             else
@@ -414,13 +417,15 @@ pub const Scheduler = struct {
             );
             if (outcome == .added) added += 1;
 
-            const refreshed_index = self.find(lease.id) orelse return error.UnknownSession;
-            const current = self.sessions.items[refreshed_index].seen.getPtr(path) orelse return error.SchedulerQueueCorrupt;
-            current.identity_valid = true;
-            current.device_id = device_id;
-            current.inode_id = inode_id;
-            current.ctime_sec = entry.metadata.ctime_sec;
-            current.ctime_nsec = entry.metadata.ctime_nsec;
+            if (device_id) |device| if (inode_id) |inode| {
+                const refreshed_index = self.find(lease.id) orelse return error.UnknownSession;
+                const current = self.sessions.items[refreshed_index].seen.getPtr(path) orelse return error.SchedulerQueueCorrupt;
+                current.identity_valid = true;
+                current.device_id = device;
+                current.inode_id = inode;
+                current.ctime_sec = entry.metadata.ctime_sec;
+                current.ctime_nsec = entry.metadata.ctime_nsec;
+            };
         }
         return added;
     }
