@@ -141,6 +141,8 @@ pub const Pool = struct {
     queue_head: usize = 0,
     queue_tail: usize = 0,
     queue_count: usize = 0,
+    // Lifecycle qualification only: hold dequeued work until retirement.
+    test_hold_worker: bool = false,
 
     pub fn init(allocator: Allocator) !*Pool {
         const self = try allocator.create(Pool);
@@ -184,6 +186,13 @@ pub const Pool = struct {
 
         self.threads = try spawned.toOwnedSlice(allocator);
         return self;
+    }
+
+    /// Arm before submitting any work. Retirement releases the barrier.
+    pub fn holdWorkerForLifecycleTest(self: *Pool) void {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        self.test_hold_worker = true;
     }
 
     /// Asks the workers to stop and returns at once (`reaper.retire`).
@@ -349,6 +358,20 @@ fn workerLoop(self: *Pool, allocator: Allocator) void {
             entry.job.unref();
         }
 
+        {
+            _ = c.pthread_mutex_lock(&self.mutex);
+            defer _ = c.pthread_mutex_unlock(&self.mutex);
+            if (self.test_hold_worker) {
+                std.log.info("properties lifecycle: scanner worker held", .{});
+                while (!self.stop.load(.acquire)) {
+                    _ = c.pthread_cond_wait(&self.cond, &self.mutex);
+                }
+                if (entry.job.cancelled.load(.acquire)) {
+                    std.log.info("properties lifecycle: held scanner cancelled", .{});
+                }
+            }
+        }
+
         if (entry.job.cancelled.load(.acquire)) {
             continue;
         }
@@ -370,6 +393,7 @@ fn walkSelection(pool: *Pool, ctx: *WorkerContext, job: *Job, roots: []const [:0
         };
         if (entry.kind != .directory) {
             _ = job.bytes.fetchAdd(@intCast(entry.size), .monotonic);
+            if (entry.kind == .regular) _ = job.files.fetchAdd(1, .monotonic);
             if (firstSighting(job, entry)) _ = job.allocated.fetchAdd(blockBytes(entry.blocks), .monotonic);
             continue;
         }

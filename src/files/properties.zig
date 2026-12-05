@@ -16,7 +16,7 @@ const icons = @import("../icon_cache.zig");
 const icon_theme = @import("../icon_theme.zig");
 const card = @import("properties_card.zig");
 const dirsize = @import("dirsize.zig");
-const formatSize = @import("app.zig").formatSize;
+const formatSize = @import("ui").value_format.formatSize;
 const Rect = ui.Rect;
 const centeredTextX = @import("ui").paint.centeredTextX;
 
@@ -116,6 +116,7 @@ pub const State = struct {
     permission_pending: bool = false,
     permission_failures: ?usize = null,
     permissions_allowed: bool = true,
+    protected_home: bool = false,
     keyboard_focus: bool = false,
     /// A folder's Size and On disk, added up while the dialog is open
     /// (`dirsize.zig`); a file's come from `stat`.
@@ -215,11 +216,62 @@ pub const State = struct {
         };
     }
 
+    /// The host must deep-copy targets before releasing this request.
+    pub fn preparePermission(self: *State, bit: usize) !?[]PermissionTarget {
+        if (bit >= 9 or self.permission_pending or !self.editable()) return null;
+        const targets = try self.allocator.alloc(PermissionTarget, @max(1, self.selection.len));
+        if (self.selection.len == 0) {
+            targets[0] = self.singleTarget();
+        } else {
+            for (targets, self.selection) |*target, item| target.* = item.target;
+        }
+        self.permission_pending = true;
+        self.permission_failures = null;
+        self.message = "";
+        return targets;
+    }
+
+    pub fn permissionFailed(self: *State) void {
+        self.permission_pending = false;
+        self.permission_failures = null;
+        self.message = tr("Could not change permissions");
+    }
+
+    pub fn applyPermissionResults(self: *State, results: []const PermissionResult) void {
+        self.permission_pending = false;
+        if (results.len != @max(1, self.selection.len)) return self.permissionFailed();
+        if (self.selection.len == 0) {
+            const item = results[0];
+            if (item.mode) |mode| self.stat.st_mode = mode;
+            self.message = if (item.failure) |err| permissionError(err) else tr("Permissions updated");
+        } else {
+            var failed: usize = 0;
+            for (self.selection, results) |*selected, item| {
+                selected.mode = item.mode;
+                failed += @intFromBool(item.failure != null);
+            }
+            self.permission_failures = failed;
+        }
+    }
+
     pub fn singleTarget(self: *const State) PermissionTarget {
         return .{ .path = self.path, .identity = Identity.of(self.stat) };
     }
 
     /// Whether the folder's totals are still being added up.
+    /// Queue roots without opening a directory on the UI thread.
+    pub fn startSizes(self: *State, pool: *dirsize.Pool) void {
+        if (self.sizes != null or (self.selection.len == 0 and !self.isDirectory())) return;
+        if (self.selection.len == 0) {
+            self.sizes = pool.startSelection(&.{self.path}) catch null;
+            return;
+        }
+        const paths = self.allocator.alloc([]const u8, self.selection.len) catch return;
+        defer self.allocator.free(paths);
+        for (paths, self.selection) |*path, item| path.* = item.target.path;
+        self.sizes = pool.startSelection(paths) catch null;
+    }
+
     pub fn sizesRunning(self: *const State) bool {
         const job = self.sizes orelse return false;
         return !job.isDone();
@@ -238,6 +290,8 @@ pub const State = struct {
     pub const Totals = struct {
         bytes: i64,
         allocated: i64,
+        files: usize = 0,
+        dirs: usize = 0,
         state: TotalsState,
     };
 
@@ -253,6 +307,8 @@ pub const State = struct {
         return .{
             .bytes = job.bytes.load(.acquire),
             .allocated = job.allocated.load(.acquire),
+            .files = job.files.load(.acquire),
+            .dirs = job.dirs.load(.acquire),
             .state = if (!done) .running else if (job.partial.load(.acquire)) .partial else .exact,
         };
     }
@@ -375,10 +431,18 @@ pub const State = struct {
     }
 
     pub fn draw(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        const placed = self.geometry(w, h);
-        self.scroll = placed.scroll;
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
         @import("ui").cairo.setSource(cr, frame.backdropColor());
         c.cairo_paint(cr);
+        self.drawWindow(cr, w, h, mx, my, cfg, io);
+    }
+
+    pub fn drawWindow(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        const placed = self.geometry(w, h);
+        self.scroll = placed.scroll;
         var layer = ui.Layer.begin(cr, placed.box) orelse return;
         defer layer.finish();
         const renderer = &layer.renderer;
@@ -412,7 +476,12 @@ pub const State = struct {
         var size_buf: [128]u8 = undefined;
         var disk_buf: [64]u8 = undefined;
         const sum = self.totals();
-        const size = sizeText(&size_buf, sum.bytes, sum.state);
+        const size_value = sizeText(&size_buf, sum.bytes, sum.state);
+        var count_buf: [256]u8 = undefined;
+        const size = if ((grouped or self.isDirectory()) and sum.state != .unknown)
+            std.fmt.bufPrint(&count_buf, "{s} · {d} {s}, {d} {s}", .{ size_value, sum.files, tr("Files"), sum.dirs, tr("Folders") }) catch size_value
+        else
+            size_value;
         const on_disk = diskText(&disk_buf, sum.allocated, sum.state);
         var created_buf: [64]u8 = undefined;
         var modified_buf: [64]u8 = undefined;
@@ -462,7 +531,7 @@ pub const State = struct {
             return i18n.fmt(buf, tr("Could not change permissions for {failed} of {total} items"), .{ .failed = failed, .total = self.selection.len }) catch tr("Could not change permissions");
         }
         if (self.message.len != 0) return self.message;
-        if (!self.permissions_allowed) return tr("Trash is read-only");
+        if (!self.permissions_allowed) return if (self.protected_home) tr("Permissions cannot be changed for this selection") else tr("Trash is read-only");
         if (can_edit) return "";
         if (self.selection.len != 0) return tr("Permissions cannot be changed for this selection");
         if (self.stat.st_mode & c.S_IFMT == c.S_IFLNK) return tr("Link permissions cannot be changed");
@@ -626,7 +695,7 @@ pub fn togglePathPermission(path: []const u8, index: usize) !c.mode_t {
 }
 
 fn date(timestamp: ?i64, buf: []u8) []const u8 {
-    return @import("app_kit").settings.dateTime(timestamp orelse return tr("Unavailable"), buf);
+    return @import("ui").value_format.dateTime(timestamp orelse return tr("Unavailable"), buf, @import("ui").value_format.time_format);
 }
 
 fn describe(a: std.mem.Allocator, path: [:0]const u8, mode: c.mode_t) ![]const u8 {
@@ -644,4 +713,63 @@ fn describe(a: std.mem.Allocator, path: [:0]const u8, mode: c.mode_t) ![]const u
 
 fn contains(rect: Rect, x: f32, y: f32) bool {
     return x >= rect.x and y >= rect.y and x < rect.x + rect.w and y < rect.y + rect.h;
+}
+
+pub fn permissionError(err: anyerror) []const u8 {
+    return switch (err) {
+        error.NotOwner => tr("Only the owner can change permissions"),
+        error.Symlink => tr("Symbolic link permissions cannot be changed"),
+        error.OpenFailed => tr("Could not open file to change permissions"),
+        error.StatFailed => tr("Could not read file permissions"),
+        error.ChmodFailed => tr("Could not apply permission changes"),
+        else => tr("Could not change permissions"),
+    };
+}
+
+test "protected properties reject permission preparation" {
+    var state: State = .{ .allocator = std.testing.allocator, .permissions_allowed = false, .protected_home = true };
+    try std.testing.expect((try state.preparePermission(0)) == null);
+    try std.testing.expect(!state.permission_pending);
+}
+
+test "permission preparation rejects invalid bits and duplicate requests" {
+    var state: State = .{ .allocator = std.testing.allocator };
+    state.stat.st_uid = c.geteuid();
+    state.stat.st_mode = c.S_IFREG | 0o600;
+    try std.testing.expect((try state.preparePermission(9)) == null);
+    const targets = (try state.preparePermission(0)).?;
+    defer state.allocator.free(targets);
+    try std.testing.expect(state.permission_pending);
+    try std.testing.expect((try state.preparePermission(0)) == null);
+    state.applyPermissionResults(&.{.{ .mode = c.S_IFREG | 0o700, .changed = true }});
+    try std.testing.expect(!state.permission_pending);
+    try std.testing.expectEqual(@as(c.mode_t, c.S_IFREG | 0o700), state.stat.st_mode);
+}
+
+test "malformed permission completion clears pending without changing mode" {
+    var state: State = .{ .allocator = std.testing.allocator, .permission_pending = true };
+    state.stat.st_mode = c.S_IFREG | 0o600;
+    state.applyPermissionResults(&.{});
+    try std.testing.expect(!state.permission_pending);
+    try std.testing.expectEqual(@as(c.mode_t, c.S_IFREG | 0o600), state.stat.st_mode);
+}
+
+test "permission identity mismatch rejects a different inode before chmod" {
+    // Read-only fixture: deliberately mismatch the identity of an open directory.
+    const fd = c.open("/", c.O_PATH | c.O_DIRECTORY | c.O_CLOEXEC);
+    if (fd < 0) return error.OpenFailed;
+    defer _ = c.close(fd);
+    var st: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.fstat(fd, &st));
+    var identity = Identity.of(st);
+    identity.inode +%= 1;
+    const result = changePermission(.{ .path = "/", .identity = identity }, fd, 0, true);
+    try std.testing.expectEqual(error.Replaced, result.failure.?);
+    try std.testing.expect(!result.changed);
+}
+
+test "missing permission identity fails closed" {
+    const result = changePermission(.{ .path = "/", .identity = null }, null, 0, true);
+    try std.testing.expectEqual(error.StatFailed, result.failure.?);
+    try std.testing.expect(!result.changed);
 }

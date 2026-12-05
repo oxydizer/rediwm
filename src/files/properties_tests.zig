@@ -159,6 +159,8 @@ test "Properties adds multiple roots, sparse and empty files without following l
 
     const files = try measure(pool, &.{ sparse, empty });
     try std.testing.expectEqual(.exact, files.state);
+    try std.testing.expectEqual(@as(usize, 2), files.files);
+    try std.testing.expectEqual(@as(usize, 0), files.dirs);
     try std.testing.expectEqual(@as(i64, sparse_size), files.bytes);
     try std.testing.expectEqual(try blocks(&.{ sparse, empty }), files.allocated);
     try std.testing.expect(files.allocated < files.bytes);
@@ -171,10 +173,13 @@ test "Properties adds multiple roots, sparse and empty files without following l
 
     const mixed = try measure(pool, &.{ sparse, one, two, empty });
     try std.testing.expectEqual(.exact, mixed.state);
+    try std.testing.expectEqual(@as(usize, 4), mixed.files);
+    try std.testing.expectEqual(@as(usize, 1), mixed.dirs);
     try std.testing.expectEqual(@as(i64, 2 * sparse_size + 3), mixed.bytes);
     try std.testing.expectEqual(directory_blocks + try blocks(&.{empty}), mixed.allocated);
     const selected_link = try measure(pool, &.{ link, empty });
     try std.testing.expectEqual((try info(link)).st_size, selected_link.bytes);
+    try std.testing.expectEqual(@as(usize, 1), selected_link.files);
 }
 
 test "Properties keeps the readable totals when a nested folder cannot be opened" {
@@ -273,4 +278,95 @@ test "Properties permission edit reports a non-owner without changing the mode" 
     try std.testing.expectEqual(@as(?anyerror, error.NotOwner), result.failure);
     try std.testing.expectEqual(@as(?c.mode_t, state.stat.st_mode), result.mode);
     try std.testing.expect(!result.changed);
+}
+
+test "Properties rejects replacement files and symlinks but retains pinned inode identity" {
+    var storage: [256]u8 = undefined;
+    const root = try fixtures.makeTestDir(&storage);
+    defer ops.deleteRecursive(allocator, root) catch {};
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const original = try path(a, root, "original");
+    const moved = try path(a, root, "moved");
+    const unrelated = try path(a, root, "unrelated");
+    try fixtures.writeTestFile(original, "original");
+    try fixtures.writeTestFile(unrelated, "unrelated");
+    try std.testing.expectEqual(0, c.chmod(original, 0o600));
+    try std.testing.expectEqual(0, c.chmod(unrelated, 0o600));
+    var state = try properties.State.init(allocator, original, null);
+    defer state.deinit();
+    const target = state.singleTarget();
+    try std.testing.expectEqual(0, c.rename(original, moved));
+    try fixtures.writeTestFile(original, "replacement");
+    try std.testing.expectEqual(0, c.chmod(original, 0o600));
+
+    const replaced = properties.changePermission(target, null, 2, true);
+    try std.testing.expectEqual(@as(?anyerror, error.Replaced), replaced.failure);
+    try std.testing.expect(!replaced.changed);
+    try std.testing.expectEqual(@as(c.mode_t, 0o600), (try info(original)).st_mode & 0o7777);
+
+    const pinned = properties.changePermission(target, state.fd, 2, true);
+    try std.testing.expectEqual(@as(?anyerror, null), pinned.failure);
+    try std.testing.expect(pinned.changed);
+    try std.testing.expectEqual(@as(c.mode_t, 0o700), (try info(moved)).st_mode & 0o7777);
+    try std.testing.expectEqual(@as(c.mode_t, 0o600), (try info(original)).st_mode & 0o7777);
+
+    try std.testing.expectEqual(0, c.unlink(original));
+    try std.testing.expectEqual(0, c.symlink(unrelated, original));
+    const substituted = properties.changePermission(target, null, 2, true);
+    try std.testing.expectEqual(@as(?anyerror, error.Replaced), substituted.failure);
+    try std.testing.expect(!substituted.changed);
+    try std.testing.expectEqual(@as(c.mode_t, 0o600), (try info(unrelated)).st_mode & 0o7777);
+    try std.testing.expectEqual(@as(c.mode_t, c.S_IFLNK), (try info(original)).st_mode & c.S_IFMT);
+}
+
+test "Properties shared scanner cancels on close and isolates reopened totals" {
+    var storage: [256]u8 = undefined;
+    const root = try fixtures.makeTestDir(&storage);
+    defer ops.deleteRecursive(allocator, root) catch {};
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first = try path(a, root, "first");
+    const second = try path(a, root, "second");
+    const nested = try path(a, second, "nested");
+    const old_file = try path(a, first, "old");
+    const new_file = try path(a, nested, "new");
+    try std.testing.expectEqual(0, c.mkdir(first, 0o700));
+    try std.testing.expectEqual(0, c.mkdir(second, 0o700));
+    try std.testing.expectEqual(0, c.mkdir(nested, 0o700));
+    try fixtures.writeTestFile(old_file, "old");
+    try fixtures.writeTestFile(new_file, "new payload");
+    const pool = try dirsize.Pool.init(allocator);
+    defer pool.deinit();
+
+    const old_job = blk: {
+        var state = try properties.State.init(allocator, first, null);
+        defer state.deinit();
+        state.startSizes(pool);
+        const job = state.sizes orelse return error.MissingSizeJob;
+        job.ref();
+        break :blk job;
+    };
+    defer old_job.unref();
+    try std.testing.expect(old_job.cancelled.load(.acquire));
+
+    var reopened = try properties.State.init(allocator, second, null);
+    defer reopened.deinit();
+    reopened.startSizes(pool);
+    const current = reopened.sizes orelse return error.MissingSizeJob;
+    try std.testing.expect(current != old_job);
+    reopened.startSizes(pool);
+    try std.testing.expect(reopened.sizes.? == current);
+    try waitForSize(old_job);
+    try waitForSize(current);
+    const totals = reopened.totals();
+    try std.testing.expectEqual(.exact, totals.state);
+    try std.testing.expectEqual(@as(i64, 11), totals.bytes);
+    try std.testing.expectEqual(try blocks(&.{ second, nested, new_file }), totals.allocated);
+    try std.testing.expectEqual(@as(usize, 1), totals.files);
+    try std.testing.expect(reopened.pollSizes());
+    try std.testing.expect(!reopened.pollSizes());
+    try std.testing.expect(!reopened.sizesRunning());
 }

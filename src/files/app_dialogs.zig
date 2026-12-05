@@ -137,30 +137,20 @@ pub fn propertiesAction(self: *App, action: properties.Action) void {
 
 fn requestPermission(self: *App, bit: usize) void {
     const props = &self.dialog.?.properties.?;
-    if (props.permission_pending) return;
-    const single = [1]properties.PermissionTarget{props.singleTarget()};
-    const grouped = props.selection.len != 0;
-    const selection = if (grouped) self.allocator.alloc(properties.PermissionTarget, props.selection.len) catch {
-        props.message = tr("Could not change permissions");
-        props.permission_failures = null;
+    const targets = (props.preparePermission(bit) catch {
+        props.permissionFailed();
         self.invalidate();
         return;
-    } else null;
-    defer if (selection) |targets| self.allocator.free(targets);
-    if (selection) |targets| for (targets, props.selection) |*target, item| {
-        target.* = item.target;
-    };
-    props.permission_pending = true;
-    props.permission_failures = null;
-    props.message = "";
+    }) orelse return;
+    defer props.allocator.free(targets);
+    const grouped = props.selection.len != 0;
     if (!app_requests.send(self, .{ .change_permissions = .{
-        .targets = if (selection) |targets| targets else &single,
+        .targets = targets,
         .bit = bit,
         .enabled = if (grouped) props.permissionState(bit) != .on else null,
         .fd = if (grouped) null else props.fd,
     } }, .{ .change_permissions = .{ .revision = self.edit_revision } })) {
-        props.permission_pending = false;
-        props.message = tr("Could not change permissions");
+        props.permissionFailed();
     }
     self.invalidate();
 }
