@@ -632,11 +632,20 @@ fn admitResult(
     if (result_bytes +| index_bytes > max_result_memory_bytes -| self.recursive_result_bytes)
         return error.ResultMemoryLimit;
 
-    try self.recursive_results.ensureUnusedCapacity(self.allocator, 1);
-    try self.recursive_result_index.ensureTotalCapacity(
+    self.recursive_results.ensureUnusedCapacity(self.allocator, 1) catch |err| {
+        // Capacity reservation may have changed allocator state even when a
+        // later admission step fails. Retain a full conservative slot/index
+        // reservation so the 64 MiB budget never forgets possible growth.
+        self.recursive_result_bytes += 3 * @sizeOf(Item) + result_index_charge;
+        return err;
+    };
+    self.recursive_result_index.ensureTotalCapacity(
         self.allocator,
         self.recursive_result_index.count() + 1,
-    );
+    ) catch |err| {
+        self.recursive_result_bytes += 3 * @sizeOf(Item) + result_index_charge;
+        return err;
+    };
 
     const position = self.recursive_results.items.len;
     self.recursive_results.appendAssumeCapacity(.{
