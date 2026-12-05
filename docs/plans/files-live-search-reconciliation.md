@@ -47,11 +47,11 @@ Stage 1 primitives and the initial Stage 2 scheduler/result-index work are commi
 - A persistent per-window result index keyed by borrowed result paths, with device/inode identity and array position.
 - Transactional admission: result-array and index capacity are reserved before either logical structure is changed.
 - Stable result compaction with index-position repair and matching result/index memory charges.
-- Identity replacement handling that clears identity-dependent projection state.
+- Identity replacement handling that clears identity-dependent projection state. The incarnation tuple includes device, inode and ctime (seconds plus nanoseconds); ctime supplements inode identity to reduce false continuity when inode numbers are reused.
 - Directory-to-file invalidation, directory-to-directory traversal replacement at the original depth, and file-to-directory admission.
 - Engine APIs for subtree invalidation, directory replacement/admission and exact parent reopening.
 - Allocation-safe scheduler reopening: the existing dispatched record remains intact if queue allocation fails.
-- Regression coverage for result-index pruning/accounting, admission reservation failures, scheduler reopening allocation failure, and engine-level directory replacement/parent recovery.
+- Regression coverage for result-index pruning/accounting, duplicate parent-batch admission, ctime-based inode-reuse detection, candidate-string and reservation allocation failures, scheduler reopening allocation failure, and engine-level directory replacement/parent recovery.
 
 The implementation deliberately keeps filesystem identity separate from pathname equality. A replacement is never treated as continuity merely because it occupies the same path. Descendants are retired when a directory identity changes, and the replacement directory is scheduled as new work.
 
