@@ -337,11 +337,14 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
     const svc = try Service.create(a, 0, testPolicy);
     defer svc.destroy();
     svc.attachMutationHub(&hub);
-    const root = try svc.newNode(root_key, path, .visible);
-    svc.enqueue(root, .visible);
-
     var path_buf: [4096]u8 = undefined;
-    const first = svc.take(&path_buf) orelse return error.TestSetupFailed;
+    const first = blk: {
+        svc.lock();
+        defer svc.unlock();
+        const root = try svc.newNode(root_key, path, .visible);
+        svc.enqueue(root, .visible);
+        break :blk svc.take(&path_buf) orelse return error.TestSetupFailed;
+    };
     const first_scan = switch (first.work) {
         .scan => |scan| scan,
         .resolve => return error.TestSetupFailed,
@@ -370,7 +373,11 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
         svc.retryScan(first_id);
     }
 
-    const second = svc.take(&path_buf) orelse return error.TestSetupFailed;
+    const second = blk: {
+        svc.lock();
+        defer svc.unlock();
+        break :blk svc.take(&path_buf) orelse return error.TestSetupFailed;
+    };
     const second_scan = switch (second.work) {
         .scan => |scan| scan,
         .resolve => return error.TestSetupFailed,
