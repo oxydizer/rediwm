@@ -465,10 +465,11 @@ test "validation distinguishes present entries from verified absence" {
     var link_result = validate(link_task);
     link_task = undefined;
     defer link_result.deinit();
-    try std.testing.expect(link_result.outcome == .present);
-    if (link_result.outcome == .present) |observation| {
-        try std.testing.expect((observation.mode & c.S_IFMT) == c.S_IFLNK);
-    }
+    const link_observation = switch (link_result.outcome) {
+        .present => |observation| observation,
+        else => return error.ExpectedPresentSymlink,
+    };
+    try std.testing.expect((link_observation.mode & c.S_IFMT) == c.S_IFLNK);
 
     const missing_path = try std.fmt.allocPrintSentinel(allocator, "{s}/missing.txt", .{root}, 0);
     defer allocator.free(missing_path);
