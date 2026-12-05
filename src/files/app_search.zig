@@ -949,7 +949,7 @@ fn pruneDescendants(self: *App, directory: []const u8) usize {
         const descendant = !std.mem.eql(u8, directory, item.path) and
             removalMatches(directory, true, item.path);
         if (descendant) {
-            self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
+            self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
             if (self.recursive_result_index.fetchRemove(item.path) == null) {
                 self.recursive_search_failed = true;
             }
