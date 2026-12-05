@@ -384,6 +384,38 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
     }
 }
 
+/// Queue bounded asynchronous validation for one indexed result.
+/// This performs no filesystem I/O and is intended for uncertain mutation scopes.
+pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
+    const engine = self.search_engine orelse return error.SearchEngineUnavailable;
+    const indexed = self.recursive_result_index.get(path) orelse return error.UnknownSearchResult;
+    if (!indexed.parent_identity_valid) return error.MissingParentIdentity;
+    if (indexed.position >= self.recursive_results.items.len) return error.SearchIndexCorrupt;
+    const item = self.recursive_results.items[indexed.position];
+    const expected: search_validation.Identity = .{
+        .device = indexed.device,
+        .inode = indexed.inode,
+        .ctime_sec = indexed.ctime_sec,
+        .ctime_nsec = indexed.ctime_nsec,
+    };
+    const expected_parent: search_validation.Identity = .{
+        .device = indexed.parent_device_id,
+        .inode = indexed.parent_inode_id,
+        .ctime_sec = indexed.parent_ctime_sec,
+        .ctime_nsec = indexed.parent_ctime_nsec,
+    };
+    try engine.validatePath(
+        self.search_session_id,
+        item.path,
+        expected,
+        item.is_dir and !item.is_symlink,
+        expected_parent,
+        indexed.parent_ctime_sec,
+        indexed.parent_ctime_nsec,
+        indexed.parent_revision,
+    );
+}
+
 /// Applies an asynchronous namespace validation only if the indexed
 /// target and parent still describe the exact observation that was submitted.
 pub fn acceptValidationResult(self: *App, result: search_validation.Result) void {
