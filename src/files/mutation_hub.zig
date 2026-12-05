@@ -136,6 +136,12 @@ pub const Hub = struct {
         }
         return null;
     }
+    pub fn waitingProducerCount(self: *Hub) usize {
+        self.lock();
+        defer self.unlock();
+        return self.waiting_producers;
+    }
+
     pub fn currentEpoch(self: *Hub) u64 {
         self.lock();
         defer self.unlock();
