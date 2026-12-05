@@ -32,29 +32,72 @@ pub const Batch = struct {
 
 /// Entry returned to recursive search. Metadata is collected without
 /// following symlinks so thumbnail requests can validate their cache keys.
-const BirthTime = struct {
-    sec: i64 = 0,
-    nsec: i64 = 0,
-    valid: bool = false,
+const EntryStat = struct {
+    size: u64,
+    mode: u32,
+    device_id: u64,
+    inode_id: u64,
+    mtime_sec: i64,
+    mtime_nsec: i64,
+    ctime_sec: i64,
+    ctime_nsec: i64,
+    birthtime_sec: i64 = 0,
+    birthtime_nsec: i64 = 0,
+    birthtime_valid: bool = false,
 };
 
-/// statx birth time is stable across ordinary content/metadata changes, unlike
-/// ctime. Filesystems that do not expose STATX_BTIME use the conservative ctime
-/// fallback in the identity comparison layer.
-fn birthTimeAt(dir_fd: c_int, name: [*:0]const u8) BirthTime {
+fn linuxDeviceId(major: u32, minor: u32) u64 {
+    const maj: u64 = major;
+    const min: u64 = minor;
+    return ((maj & 0xfff) << 8) | (min & 0xff) |
+        ((min & ~@as(u64, 0xff)) << 12) |
+        ((maj & ~@as(u64, 0xfff)) << 32);
+}
+
+/// Prefer one statx call for both basic metadata and birth time. This avoids
+/// doubling per-entry metadata syscalls on large recursive searches.
+fn inspectStatAt(dir_fd: c_int, name: [*:0]const u8) ?EntryStat {
     if (comptime @hasDecl(c, "struct_statx")) {
         var extended: c.struct_statx = undefined;
-        if (c.statx(dir_fd, name, c.AT_SYMLINK_NOFOLLOW, c.STATX_BTIME, &extended) == 0 and
-            extended.stx_mask & c.STATX_BTIME != 0)
-        {
-            return .{
-                .sec = @intCast(extended.stx_btime.tv_sec),
-                .nsec = @intCast(extended.stx_btime.tv_nsec),
-                .valid = true,
-            };
+        if (c.statx(
+            dir_fd,
+            name,
+            c.AT_SYMLINK_NOFOLLOW,
+            c.STATX_BASIC_STATS | c.STATX_BTIME,
+            &extended,
+        ) == 0) {
+            const required = c.STATX_TYPE | c.STATX_INO | c.STATX_SIZE |
+                c.STATX_MTIME | c.STATX_CTIME;
+            if (extended.stx_mask & required == required) {
+                return .{
+                    .size = extended.stx_size,
+                    .mode = @intCast(extended.stx_mode),
+                    .device_id = linuxDeviceId(extended.stx_dev_major, extended.stx_dev_minor),
+                    .inode_id = extended.stx_ino,
+                    .mtime_sec = @intCast(extended.stx_mtime.tv_sec),
+                    .mtime_nsec = @intCast(extended.stx_mtime.tv_nsec),
+                    .ctime_sec = @intCast(extended.stx_ctime.tv_sec),
+                    .ctime_nsec = @intCast(extended.stx_ctime.tv_nsec),
+                    .birthtime_sec = @intCast(extended.stx_btime.tv_sec),
+                    .birthtime_nsec = @intCast(extended.stx_btime.tv_nsec),
+                    .birthtime_valid = extended.stx_mask & c.STATX_BTIME != 0,
+                };
+            }
         }
     }
-    return .{};
+
+    var stat: c.struct_stat = undefined;
+    if (c.fstatat(dir_fd, name, &stat, c.AT_SYMLINK_NOFOLLOW) != 0) return null;
+    return .{
+        .size = @intCast(@max(stat.st_size, 0)),
+        .mode = @intCast(stat.st_mode),
+        .device_id = @intCast(stat.st_dev),
+        .inode_id = @intCast(stat.st_ino),
+        .mtime_sec = @intCast(stat.st_mtim.tv_sec),
+        .mtime_nsec = @intCast(stat.st_mtim.tv_nsec),
+        .ctime_sec = @intCast(stat.st_ctim.tv_sec),
+        .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
+    };
 }
 
 pub const SearchEntry = struct {
@@ -424,43 +467,35 @@ pub const Cursor = struct {
             if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, ".."))
                 continue;
 
-            // Stat every result without following symlinks. Recursive
-            // results need the same size/mtime identity as normal listings:
-            // the thumbnail service uses both to reject stale cache entries.
-            var stat: c.struct_stat = undefined;
-            const inspected = c.fstatat(
-                self.fd,
-                name_z,
-                &stat,
-                c.AT_SYMLINK_NOFOLLOW,
-            ) == 0;
-            const file_type = if (inspected) stat.st_mode & c.S_IFMT else 0;
-            const kind: SearchEntryKind = if (!inspected)
+            // Stat every result without following symlinks. statx supplies
+            // basic metadata and birth time in one syscall where available.
+            const inspected = inspectStatAt(self.fd, name_z);
+            const file_type = if (inspected) |stat| stat.mode & c.S_IFMT else 0;
+            const kind: SearchEntryKind = if (inspected == null)
                 .unavailable
             else if (file_type == c.S_IFDIR)
                 .directory
             else
                 .other;
-            const birthtime = if (inspected) birthTimeAt(self.fd, name_z) else .{};
 
             try batch.entries.ensureUnusedCapacity(allocator, 1);
             batch.entries.appendAssumeCapacity(.{
                 .name = try allocator.dupe(u8, name),
                 .kind = kind,
-                .metadata = if (inspected) .{
-                    .size = @intCast(@max(stat.st_size, 0)),
-                    .mode = @intCast(stat.st_mode),
-                    .device_id = @intCast(stat.st_dev),
-                    .inode_id = @intCast(stat.st_ino),
-                    .mtime_sec = @intCast(stat.st_mtim.tv_sec),
-                    .mtime_nsec = @intCast(stat.st_mtim.tv_nsec),
-                    .ctime_sec = @intCast(stat.st_ctim.tv_sec),
-                    .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
-                    .birthtime_sec = birthtime.sec,
-                    .birthtime_nsec = birthtime.nsec,
-                    .birthtime_valid = birthtime.valid,
+                .metadata = if (inspected) |stat| .{
+                    .size = stat.size,
+                    .mode = stat.mode,
+                    .device_id = stat.device_id,
+                    .inode_id = stat.inode_id,
+                    .mtime_sec = stat.mtime_sec,
+                    .mtime_nsec = stat.mtime_nsec,
+                    .ctime_sec = stat.ctime_sec,
+                    .ctime_nsec = stat.ctime_nsec,
+                    .birthtime_sec = stat.birthtime_sec,
+                    .birthtime_nsec = stat.birthtime_nsec,
+                    .birthtime_valid = stat.birthtime_valid,
                 } else .{},
-                .is_symlink = inspected and file_type == c.S_IFLNK,
+                .is_symlink = inspected != null and file_type == c.S_IFLNK,
             });
         }
 
@@ -480,27 +515,24 @@ fn inspectEntry(allocator: Allocator, dir_fd: c_int, name_z: [*:0]const u8) !Rec
     };
     errdefer record.deinit(allocator);
 
-    var stat: c.struct_stat = undefined;
-    if (c.fstatat(dir_fd, name_z, &stat, c.AT_SYMLINK_NOFOLLOW) != 0) {
+    const stat = inspectStatAt(dir_fd, name_z) orelse {
         record.entry_error = true;
         return record;
-    }
-
-    const birthtime = birthTimeAt(dir_fd, name_z);
-    record.metadata = .{
-        .size = @intCast(@max(stat.st_size, 0)),
-        .mode = @intCast(stat.st_mode),
-        .device_id = @intCast(stat.st_dev),
-        .inode_id = @intCast(stat.st_ino),
-        .mtime_sec = @intCast(stat.st_mtim.tv_sec),
-        .mtime_nsec = @intCast(stat.st_mtim.tv_nsec),
-        .ctime_sec = @intCast(stat.st_ctim.tv_sec),
-        .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
-        .birthtime_sec = birthtime.sec,
-        .birthtime_nsec = birthtime.nsec,
-        .birthtime_valid = birthtime.valid,
     };
-    const file_type = stat.st_mode & c.S_IFMT;
+    record.metadata = .{
+        .size = stat.size,
+        .mode = stat.mode,
+        .device_id = stat.device_id,
+        .inode_id = stat.inode_id,
+        .mtime_sec = stat.mtime_sec,
+        .mtime_nsec = stat.mtime_nsec,
+        .ctime_sec = stat.ctime_sec,
+        .ctime_nsec = stat.ctime_nsec,
+        .birthtime_sec = stat.birthtime_sec,
+        .birthtime_nsec = stat.birthtime_nsec,
+        .birthtime_valid = stat.birthtime_valid,
+    };
+    const file_type = stat.mode & c.S_IFMT;
     if (file_type == c.S_IFDIR) {
         record.kind = .directory;
     } else if (file_type == c.S_IFREG) {
