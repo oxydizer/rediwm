@@ -3,6 +3,7 @@
   stdenv,
   callPackage,
   zig_0_17,
+  python3,
   pkg-config,
   wayland-scanner,
   makeWrapper,
@@ -40,6 +41,8 @@
   ffmpeg,
   libdrm,
   libGL,
+  vulkan-loader,
+  vulkan-headers,
   libva,
   xwayland,
   xdg-utils,
@@ -92,6 +95,7 @@ stdenv.mkDerivation {
   strictDeps = true;
   nativeBuildInputs = [
     zig_0_17
+    python3
     pkg-config
     wayland-scanner
     makeWrapper
@@ -134,6 +138,8 @@ stdenv.mkDerivation {
     ffmpeg
     libdrm
     libGL
+    vulkan-loader
+    vulkan-headers
     libva
   ]
   ++ wlroots.buildInputs; # wlroots.pc's Requires.private is needed for C headers too.
@@ -165,6 +171,8 @@ stdenv.mkDerivation {
     runHook preBuild
     zig build -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" \
       -Dinstall-prefix="$out" --prefix "$out"
+    # Exercise the renderer fallback build in CI alongside the packaged binary.
+    zig build rediwm -Dvulkan=false -Doptimize=ReleaseSafe -Dcpu=baseline -j"$NIX_BUILD_CORES" -Dinstall-prefix="$out"
     runHook postBuild
   '';
   installPhase = ''

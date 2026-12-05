@@ -12,13 +12,14 @@ static void parity(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
     int worst = 0, cases = 0;
     for (int opaque = 0; opaque < 2; opaque++) {
         struct wlr_texture *t = texture_create(r->renderer, opaque);
+        struct wlr_texture *reference = texture_create(reference_renderer, opaque);
         for (int tr = 0; tr < 8; tr++) for (int filter = 0; filter < 2; filter++)
         for (int crop = 0; crop < 2; crop++) for (int partial = 0; partial < 2; partial++) {
             float alpha = partial ? .61 : 1;
-            struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(r->renderer, expected, NULL);
+            struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(reference_renderer, expected, NULL);
             assert(pass);
             clear(pass);
-            paint(pass, t, tr, filter, crop, alpha, partial ? &clip : NULL, NULL);
+            paint(pass, reference, tr, filter, crop, alpha, partial ? &clip : NULL, NULL);
             assert(wlr_render_pass_submit(pass));
             pass = rediwm_scene_pass_begin(r, actual, NULL);
             assert(pass);
@@ -26,7 +27,8 @@ static void parity(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
             paint(pass, t, tr, filter, crop, alpha, partial ? &clip : NULL, shape);
             assert(wlr_render_pass_submit(pass));
             int d = compare(r, actual, expected);
-            if (d > 1) {
+            if (d > 1 && !(r->vk && partial && filter == WLR_SCALE_FILTER_BILINEAR && d == 2 &&
+                    both_match_bilinear_reference(r, actual, expected, opaque, tr, crop, alpha, &clip))) {
                 fprintf(stderr, "parity: shaped=%d opaque=%d transform=%d filter=%d crop=%d partial=%d diff=%d\n",
                     shaped, opaque, tr, filter, crop, partial, d);
                 abort();
@@ -34,6 +36,7 @@ static void parity(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
             if (d > worst) worst = d;
             cases++;
         }
+        wlr_texture_destroy(reference);
         wlr_texture_destroy(t);
     }
     pixman_region32_fini(&clip);
@@ -88,13 +91,14 @@ static void damage(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
     read_pixels(r, actual, before);
     assert(memcmp(before, after, sizeof(before)) == 0);
     // NONE must replace rather than alpha blend, on both texture and rect paths.
+    struct wlr_texture *reference = texture_create(reference_renderer, false);
     for (int owned = 0; owned < 2; owned++) {
         pass = owned ? rediwm_scene_pass_begin(r, actual, NULL) :
-            wlr_renderer_begin_buffer_pass(r->renderer, expected, NULL);
+            wlr_renderer_begin_buffer_pass(reference_renderer, expected, NULL);
         assert(pass);
         clear(pass);
         wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
-            .texture = t, .dst_box = {17, 19, TW, TH}, .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+            .texture = owned ? t : reference, .dst_box = {17, 19, TW, TH}, .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
         });
         wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
             .box = {71, 8, 11, 13}, .color = {.1, .2, .1, .3}, .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
@@ -102,6 +106,7 @@ static void damage(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
         assert(wlr_render_pass_submit(pass));
     }
     assert(compare(r, actual, expected) <= 1);
+    wlr_texture_destroy(reference);
     wlr_texture_destroy(t);
     pixman_region32_fini(&clip);
     puts("PASS: disjoint and empty damage preserve untouched pixels; disabled blending matches wlroots");
@@ -168,7 +173,7 @@ static void state_restoration(struct rediwm_scene_renderer *r, struct wlr_buffer
 }
 static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocator *allocator,
         struct wlr_buffer *actual, struct wlr_buffer *expected) {
-    if (!r->has_external) { puts("SKIP: external-OES unavailable"); return; }
+    if (!r->vk && !r->has_external) { puts("SKIP: external-OES unavailable"); return; }
     struct wlr_buffer *source = target(allocator);
     struct wlr_texture *pattern = texture_create(r->renderer, false);
     struct wlr_render_pass *base = wlr_renderer_begin_buffer_pass(r->renderer, source, NULL);
@@ -225,7 +230,7 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
         struct pass *p = wl_container_of(base, p, base);
         // Force a real external EGLImage through the same draw routine; this
         // driver's normal import of an RGB dmabuf chooses a 2D target.
-        texture_draw(p, &o, a, NULL);
+        texture_draw(p, &o, &a, NULL);
         assert(wlr_render_pass_submit(base));
         assert(compare(r, actual, expected) <= 1);
         // The shaped external program with a cover-everything shape is the same draw.
@@ -234,7 +239,7 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
         assert(base);
         clear(base);
         p = wl_container_of(base, p, base);
-        texture_draw(p, &o, a, &cover);
+        texture_draw(p, &o, &a, &cover);
         assert(wlr_render_pass_submit(base));
         assert(compare(r, actual, expected) <= 1);
         // And through a rounded, bordered shape the external texture equals the 2D
@@ -250,7 +255,7 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
         assert(base);
         clear(base);
         p = wl_container_of(base, p, base);
-        texture_draw(p, &o, a, &round);
+        texture_draw(p, &o, &a, &round);
         assert(wlr_render_pass_submit(base));
         assert(compare(r, actual, expected) <= 1);
         // Two blank images would also match: the corner must be cut, the middle drawn.
@@ -277,38 +282,61 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
 static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *actual,
         struct wlr_buffer *expected, bool deep) {
     enum { YW = 64, YH = 64 };
-    if (!r->has_external) { puts("SKIP: external-OES unavailable"); return; }
-    int drm_fd = wlr_renderer_get_drm_fd(r->renderer);
-    struct gbm_device *gbm = drm_fd >= 0 ? gbm_create_device(drm_fd) : NULL;
-    struct gbm_bo *bo = gbm ? gbm_bo_create(gbm, deep ? YW * 2 : YW, YH * 3 / 2, GBM_FORMAT_R8, GBM_BO_USE_LINEAR) : NULL;
-    if (!bo || gbm_bo_get_modifier(bo) != DRM_FORMAT_MOD_LINEAR) {
-        printf("SKIP: gbm cannot allocate a linear buffer for %s\n", deep ? "P010" : "NV12");
-        if (bo) gbm_bo_destroy(bo);
-        if (gbm) gbm_device_destroy(gbm);
+    if (!r->vk && !r->has_external) { puts("SKIP: external-OES unavailable"); return; }
+    const uint32_t format = deep ? DRM_FORMAT_P010 : DRM_FORMAT_NV12;
+    const struct wlr_drm_format_set *formats = wlr_renderer_get_texture_formats(r->renderer, WLR_BUFFER_CAP_DMABUF);
+    if (r->vk && (!formats || !wlr_drm_format_set_has(formats, format, DRM_FORMAT_MOD_LINEAR))) {
+        printf("SKIP: wlroots does not advertise linear %s\n", deep ? "P010" : "NV12");
         return;
     }
-    uint32_t stride = gbm_bo_get_stride(bo);
-    struct wlr_dmabuf_attributes dma = {.width = YW, .height = YH, .format = deep ? DRM_FORMAT_P010 : DRM_FORMAT_NV12,
-        .modifier = DRM_FORMAT_MOD_LINEAR, .n_planes = 2,
-        .offset = {0, stride * YH}, .stride = {stride, stride}};
-    assert(dma.offset[1] % 4096 == 0);
-    for (int i = 0; i < 2; i++) {
-        dma.fd[i] = gbm_bo_get_fd(bo);
-        assert(dma.fd[i] >= 0);
+    int drm_fd = wlr_renderer_get_drm_fd(r->renderer);
+    struct gbm_device *gbm = NULL;
+    struct gbm_bo *bo = NULL;
+    uint64_t linear = DRM_FORMAT_MOD_LINEAR;
+    struct wlr_drm_format request = {.format = format, .len = 1, .capacity = 1, .modifiers = &linear};
+    // NVIDIA accepts allocator-created NV12. Intel requires decoder-style
+    // planes in one linear bo because its GBM allocator requires render usage.
+    struct wlr_buffer *allocated = r->vk ? wlr_allocator_create_buffer(fixture_allocator, YW, YH, &request) : NULL;
+    struct wlr_dmabuf_attributes dma = {0};
+    if (allocated) {
+        struct wlr_dmabuf_attributes borrowed;
+        assert(wlr_buffer_get_dmabuf(allocated, &borrowed));
+        assert(wlr_dmabuf_attributes_copy(&dma, &borrowed));
+    } else {
+        gbm = drm_fd >= 0 ? gbm_create_device(drm_fd) : NULL;
+        bo = gbm ? gbm_bo_create(gbm, deep ? YW * 2 : YW, YH * 3 / 2, GBM_FORMAT_R8, GBM_BO_USE_LINEAR) : NULL;
+        if (!bo || gbm_bo_get_modifier(bo) != DRM_FORMAT_MOD_LINEAR) {
+            printf("SKIP: gbm cannot allocate a linear buffer for %s\n", deep ? "P010" : "NV12");
+            if (bo) gbm_bo_destroy(bo);
+            if (gbm) gbm_device_destroy(gbm);
+            return;
+        }
+        uint32_t stride = gbm_bo_get_stride(bo);
+        dma = (struct wlr_dmabuf_attributes){.width = YW, .height = YH, .format = format,
+            .modifier = linear, .n_planes = 2, .offset = {0, stride * YH}, .stride = {stride, stride}};
+        for (int i = 0; i < 2; i++) {
+            dma.fd[i] = gbm_bo_get_fd(bo);
+            assert(dma.fd[i] >= 0);
+        }
     }
-    size_t length = dma.offset[1] + (size_t)dma.stride[1] * (YH / 2);
-    uint8_t *map = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, dma.fd[0], 0);
-    assert(map != MAP_FAILED);
+    assert(dma.n_planes == 2);
+    size_t lengths[2];
+    uint8_t *maps[2];
     struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE};
-    ioctl(dma.fd[0], DMA_BUF_IOCTL_SYNC, &sync);
+    for (int plane = 0; plane < 2; plane++) {
+        lengths[plane] = dma.offset[plane] + (size_t)dma.stride[plane] * (plane ? YH / 2 : YH);
+        maps[plane] = mmap(NULL, lengths[plane], PROT_READ | PROT_WRITE, MAP_SHARED, dma.fd[plane], 0);
+        assert(maps[plane] != MAP_FAILED);
+        ioctl(dma.fd[plane], DMA_BUF_IOCTL_SYNC, &sync);
+    }
     for (int y = 0; y < YH; y++) for (int x = 0; x < YW; x++) {
-        uint8_t *row = map + y * dma.stride[0];
+        uint8_t *row = maps[0] + dma.offset[0] + y * dma.stride[0];
         const uint8_t luma = 16 + (x * 3 + y * 5) % 220;
         if (deep) ((uint16_t *)row)[x] = (uint16_t)luma << 8;
         else row[x] = luma;
     }
     for (int y = 0; y < YH / 2; y++) for (int x = 0; x < YW / 2; x++) {
-        uint8_t *row = map + dma.offset[1] + y * dma.stride[1];
+        uint8_t *row = maps[1] + dma.offset[1] + y * dma.stride[1];
         uint8_t u = 32 + (x * 11 + y * 3) % 192, v = 32 + (x * 5 + y * 13) % 192;
         if (abs(x - 10) < 3 && abs(y - 10) < 3) { u = 96; v = 176; }
         if (deep) {
@@ -320,30 +348,54 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
         }
     }
     sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
-    ioctl(dma.fd[0], DMA_BUF_IOCTL_SYNC, &sync);
-    munmap(map, length);
+    for (int plane = 0; plane < 2; plane++) {
+        ioctl(dma.fd[plane], DMA_BUF_IOCTL_SYNC, &sync);
+        munmap(maps[plane], lengths[plane]);
+    }
     struct wlr_texture *texture = wlr_texture_from_dmabuf(r->renderer, &dma);
     struct wlr_gles2_texture_attribs a = {0};
-    if (texture) wlr_gles2_texture_get_attribs(texture, &a);
+    if (texture && r->vk) {
+        a.target = GL_TEXTURE_EXTERNAL_OES;
+        a.has_alpha = scene_vk.has_alpha(texture);
+    } else if (texture) wlr_gles2_texture_get_attribs(texture, &a);
     if (!texture || a.target != GL_TEXTURE_EXTERNAL_OES) {
         printf("SKIP: no external sampler for %s\n", deep ? "P010" : "NV12");
     } else {
         assert(!a.has_alpha);
         yuv_levels(r, actual, texture, &dma);
+        const struct wlr_buffer_impl buffer_impl = {.destroy = wlr_buffer_finish, .get_dmabuf = test_get_dma};
+        struct test_yuv_buffer source = {.dma = dma};
+        wlr_buffer_init(&source.base, &buffer_impl, dma.width, dma.height);
+        struct rediwm_buffer node = {.buffer = &source.base};
         float alpha = .81f;
         for (int tr = 0; tr < 8; tr++) for (int filter = 0; filter < 2; filter++) {
             struct wlr_render_texture_options o = {
                 .texture = texture, .src_box = {2.25, 3.5, 40.5, 30.25},
                 .dst_box = {7, 9, 111, 79}, .transform = tr, .filter_mode = filter, .alpha = &alpha,
             };
-            struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(r->renderer, expected, NULL);
+            // Across Vulkan drivers the native wlroots pass blends in linear
+            // light. Check that untagged video selects the BT.601 limited
+            // conversion exercised against CPU values above, at every crop,
+            // transform and filter. GLES retains its driver-reference check.
+            struct wlr_render_pass *pass = r->vk ? rediwm_scene_pass_begin(r, expected, NULL) :
+                wlr_renderer_begin_buffer_pass(r->renderer, expected, NULL);
             assert(pass);
             clear(pass);
+            if (r->vk) {
+                node.color_encoding = WLR_COLOR_ENCODING_BT601;
+                node.color_range = WLR_COLOR_RANGE_LIMITED;
+                rediwm_scene_pass_set_source(pass, &node);
+            }
             wlr_render_pass_add_texture(pass, &o);
             assert(wlr_render_pass_submit(pass));
             pass = rediwm_scene_pass_begin(r, actual, NULL);
             assert(pass);
             clear(pass);
+            if (r->vk) {
+                node.color_encoding = WLR_COLOR_ENCODING_NONE;
+                node.color_range = WLR_COLOR_RANGE_NONE;
+                rediwm_scene_pass_set_source(pass, &node);
+            }
             wlr_render_pass_add_texture(pass, &o);
             assert(wlr_render_pass_submit(pass));
             assert(compare(r, actual, expected) <= 1);
@@ -355,12 +407,14 @@ static void external_yuv(struct rediwm_scene_renderer *r, struct wlr_buffer *act
         for (size_t i = 0; i < sizeof(pixels); i += 4)
             if (abs(pixels[i] - 28) > 8 || abs(pixels[i + 1] - 59) > 8 || abs(pixels[i + 2] - 94) > 8) drawn++;
         assert(drawn > 4000);
-        printf("PASS: external-only %s matches wlroots across transforms and filters\n", deep ? "P010" : "NV12");
+        wlr_buffer_drop(&source.base);
+        printf("PASS: %s sampling across transforms and filters\n", deep ? "P010" : "NV12");
     }
     if (texture) wlr_texture_destroy(texture);
     wlr_dmabuf_attributes_finish(&dma);
-    gbm_bo_destroy(bo);
-    gbm_device_destroy(gbm);
+    if (allocated) wlr_buffer_drop(allocated);
+    if (bo) gbm_bo_destroy(bo);
+    if (gbm) gbm_device_destroy(gbm);
 }
 static void synchronization(struct rediwm_scene_renderer *r, struct wlr_buffer *buffer) {
     if (!r->has_sync) { puts("SKIP: renderer timelines unavailable"); return; }

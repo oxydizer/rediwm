@@ -1,0 +1,381 @@
+// Queue ownership, explicit/implicit fences, and retirement on the Wayland
+// event loop. The last frame's buffers are released even if the desktop idles.
+#include "internal.h"
+#include <poll.h>
+#include "../scene_texture_ref.h"
+#include "../platform/dmabuf_sync.h"
+
+void vk_barrier(VkCommandBuffer cmd, VkImage image, uint32_t from_family, uint32_t to_family, VkImageLayout from,
+                VkImageLayout to, VkAccessFlags before, VkAccessFlags after) {
+    const VkImageMemoryBarrier barrier = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                                          .srcAccessMask = before,
+                                          .dstAccessMask = after,
+                                          .oldLayout = from,
+                                          .newLayout = to,
+                                          .srcQueueFamilyIndex = from_family,
+                                          .dstQueueFamilyIndex = to_family,
+                                          .image = image,
+                                          .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0,
+                         NULL, 1, &barrier);
+}
+
+bool vk_keep_image(struct vk_frame *frame, struct vk_image *image) {
+    struct vk_frame_image *entry;
+    wl_list_for_each(entry, &frame->images, link) if (entry->image == image) return true;
+    entry = calloc(1, sizeof(*entry));
+    if (!entry) return false;
+    entry->image = image;
+    image->refs++;
+    entry->initialize = !image->external && !image->initialized;
+    wl_list_insert(&frame->images, &entry->link);
+    return true;
+}
+
+bool vk_wait_fd(struct vk_frame *frame, int fd) {
+    if (fd < 0) return false;
+    struct pollfd ready = {.fd = fd, .events = POLLIN};
+    if (poll(&ready, 1, 0) == 1 && ready.revents == POLLIN) {
+        close(fd);
+        return true;
+    }
+    VkSemaphore *sem = wl_array_add(&frame->waits, sizeof(*sem));
+    if (!sem) {
+        close(fd);
+        return false;
+    }
+    *sem = VK_NULL_HANDLE;
+    if (!vk_ok(frame->device,
+               vkCreateSemaphore(frame->device->dev,
+                                 &(VkSemaphoreCreateInfo){.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}, NULL,
+                                 sem),
+               "create acquire semaphore") ||
+        !vk_ok(frame->device,
+               frame->device->import_sync(
+                   frame->device->dev,
+                   &(VkImportSemaphoreFdInfoKHR){.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
+                                                 .semaphore = *sem,
+                                                 .flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
+                                                 .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+                                                 .fd = fd}),
+               "import acquire fence")) {
+        close(fd);
+        return false;
+    }
+    return true;
+}
+
+void vk_commands_destroy(struct vk_device *device, struct vk_commands *batch) {
+    wl_list_remove(&batch->link);
+    vkDestroyCommandPool(device->dev, batch->pool, NULL);
+    vkDestroySemaphore(device->dev, batch->complete, NULL);
+    vkDestroyFence(device->dev, batch->fence, NULL);
+    free(batch);
+}
+
+static struct vk_commands *take_commands(struct vk_device *device) {
+    struct vk_commands *batch;
+    if (!wl_list_empty(&device->spare_commands)) {
+        batch = wl_container_of(device->spare_commands.next, batch, link);
+        wl_list_remove(&batch->link);
+        wl_list_init(&batch->link);
+        device->command_count--;
+        return batch;
+    }
+    batch = calloc(1, sizeof(*batch));
+    if (!batch) return NULL;
+    wl_list_init(&batch->link);
+    VkCommandBuffer commands[2];
+    const VkExportSemaphoreCreateInfo export = {.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
+                                                .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+    if (!vk_ok(device,
+               vkCreateCommandPool(device->dev,
+                                   &(VkCommandPoolCreateInfo){.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                                                              .queueFamilyIndex = device->family,
+                                                              .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT},
+                                   NULL, &batch->pool),
+               "create frame command pool") ||
+        !vk_ok(device,
+               vkAllocateCommandBuffers(
+                   device->dev,
+                   &(VkCommandBufferAllocateInfo){.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                                                  .commandPool = batch->pool,
+                                                  .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+                                                  .commandBufferCount = 2},
+                   commands),
+               "allocate frame commands") ||
+        !vk_ok(device,
+               vkCreateSemaphore(
+                   device->dev,
+                   &(VkSemaphoreCreateInfo){.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &export},
+                   NULL, &batch->complete),
+               "create release semaphore") ||
+        !vk_ok(device,
+               vkCreateFence(device->dev, &(VkFenceCreateInfo){.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}, NULL,
+                             &batch->fence),
+               "create frame fence")) {
+        vk_commands_destroy(device, batch);
+        return NULL;
+    }
+    batch->acquire = commands[0];
+    batch->draws = commands[1];
+    return batch;
+}
+
+void vk_frame_destroy(struct vk_frame *frame) {
+    if (!frame) return;
+    wl_list_remove(&frame->link);
+    if (frame->completion) wl_event_source_remove(frame->completion);
+    if (frame->sync_fd >= 0) close(frame->sync_fd);
+    VkDevice dev = frame->device->dev;
+    if (frame->batch) {
+        // Exporting a SYNC_FD consumes the semaphore payload. Reuse it only
+        // after that successful export and completion of the frame fence.
+        if (frame->sync_fd >= 0 && frame->device->command_count < 3 &&
+            vkResetFences(dev, 1, &frame->fence) == VK_SUCCESS &&
+            vkResetCommandPool(dev, frame->batch->pool, 0) == VK_SUCCESS) {
+            wl_list_insert(&frame->device->spare_commands, &frame->batch->link);
+            frame->device->command_count++;
+        } else
+            vk_commands_destroy(frame->device, frame->batch);
+    }
+    struct vk_chunk *chunk, *next_chunk;
+    wl_list_for_each_safe(chunk, next_chunk, &frame->chunks, link) {
+        if (chunk->mapped && chunk->pool && frame->device->spare_count < 3 &&
+            vkResetDescriptorPool(dev, chunk->pool, 0) == VK_SUCCESS) {
+            wl_list_remove(&chunk->link);
+            wl_list_insert(&frame->device->spare_chunks, &chunk->link);
+            frame->device->spare_count++;
+        } else
+            vk_chunk_destroy(frame->device, chunk);
+    }
+    struct vk_sample *sample, *next_sample;
+    wl_list_for_each_safe(sample, next_sample, &frame->samples, link) {
+        wl_list_remove(&sample->link);
+        vkDestroyImageView(dev, sample->view, NULL);
+        if (sample->owned) wlr_texture_destroy(sample->owned);
+        if (sample->buffer) wlr_buffer_unlock(sample->buffer);
+        wlr_drm_syncobj_timeline_unref(sample->wait_timeline);
+        scene_texture_unref(sample->ref);
+        free(sample);
+    }
+    struct vk_frame_image *image, *next_image;
+    wl_list_for_each_safe(image, next_image, &frame->images, link) {
+        wl_list_remove(&image->link);
+        vk_image_unref(image->image);
+        free(image);
+    }
+    VkSemaphore *wait;
+    wl_array_for_each(wait, &frame->waits) vkDestroySemaphore(dev, *wait, NULL);
+    wl_array_release(&frame->waits);
+    wlr_buffer_unlock(frame->buffer);
+    free(frame);
+}
+
+static int completed(int fd, uint32_t mask, void *data) {
+    (void)fd;
+    (void)mask;
+    struct vk_frame *frame = data;
+    // The exported semaphore becomes readable on GPU completion. A fence
+    // also covers completion of the queue submission containing that signal.
+    vkWaitForFences(frame->device->dev, 1, &frame->fence, VK_TRUE, UINT64_MAX);
+    vk_frame_destroy(frame);
+    return 0;
+}
+
+struct vk_frame *vk_frame_begin(struct vk_device *device, struct wlr_buffer *buffer) {
+    // An integration caller may submit several passes without dispatching
+    // Wayland between them. Reclaim completed submissions before allocating.
+    struct vk_frame *pending, *next;
+    wl_list_for_each_safe(pending, next, &device->pending,
+                          link) if (vkGetFenceStatus(device->dev, pending->fence) == VK_SUCCESS)
+        vk_frame_destroy(pending);
+    struct vk_frame *frame = calloc(1, sizeof(*frame));
+    if (!frame) return NULL;
+    frame->device = device;
+    frame->sync_fd = -1;
+    wl_list_init(&frame->link);
+    wl_list_init(&frame->images);
+    wl_list_init(&frame->samples);
+    wl_list_init(&frame->chunks);
+    wl_array_init(&frame->waits);
+    frame->buffer = wlr_buffer_lock(buffer);
+    frame->output = vk_output_image(device, buffer);
+    if (!frame->output || !vk_keep_image(frame, frame->output) || !vk_keep_image(frame, device->dummy)) goto fail;
+    struct wlr_dmabuf_attributes dma;
+    if (!wlr_buffer_get_dmabuf(buffer, &dma)) goto fail;
+    for (int i = 0; i < dma.n_planes; i++)
+        if (!vk_wait_fd(frame, dmabuf_export_fence(dma.fd[i], true))) goto fail;
+    frame->batch = take_commands(device);
+    if (!frame->batch) goto fail;
+    frame->acquire = frame->batch->acquire;
+    frame->commands = frame->batch->draws;
+    frame->fence = frame->batch->fence;
+    frame->complete = frame->batch->complete;
+    const VkCommandBufferBeginInfo start = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    if (!vk_ok(frame->device, vkBeginCommandBuffer(frame->acquire, &start), "begin acquire commands") ||
+        !vk_ok(frame->device, vkBeginCommandBuffer(frame->commands, &start), "begin drawing commands"))
+        goto fail;
+    if (!device->dummy->initialized && (!vk_target(frame, device->dummy, 1, 1) || !vk_clear(frame, 0))) goto fail;
+    if (!vk_target(frame, frame->output, buffer->width, buffer->height)) goto fail;
+    return frame;
+fail:
+    vk_frame_destroy(frame);
+    return NULL;
+}
+
+void vk_render_end(struct vk_frame *frame) {
+    if (frame->rendering) vkCmdEndRenderPass(frame->commands);
+    frame->rendering = false;
+}
+bool vk_target(struct vk_frame *frame, struct vk_image *image, int width, int height) {
+    if (!image) image = frame->output;
+    if (!vk_keep_image(frame, image) || width < 1 || height < 1 || width > image->width || height > image->height)
+        return false;
+    vk_render_end(frame);
+    frame->target = image;
+    frame->width = width;
+    frame->height = height;
+    return true;
+}
+bool vk_render_begin(struct vk_frame *frame) {
+    if (!frame->rendering) {
+        struct vk_image *target = frame->target;
+        vkCmdBeginRenderPass(frame->commands,
+                             &(VkRenderPassBeginInfo){.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+                                                      .renderPass = target->format->pass,
+                                                      .framebuffer = target->framebuffer,
+                                                      .renderArea = {{0, 0}, {target->width, target->height}}},
+                             VK_SUBPASS_CONTENTS_INLINE);
+        frame->rendering = true;
+    }
+    return true;
+}
+bool vk_clear(struct vk_frame *frame, float alpha) {
+    vk_render_begin(frame);
+    vkCmdClearAttachments(
+        frame->commands, 1,
+        &(VkClearAttachment){.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .clearValue.color.float32 = {0, 0, 0, alpha}},
+        1, &(VkClearRect){.rect = {{0, 0}, {frame->target->width, frame->target->height}}, .layerCount = 1});
+    return true;
+}
+
+static bool publish_fence(struct wlr_buffer *buffer, int fd, bool write_access) {
+    struct wlr_dmabuf_attributes dma;
+    if (!wlr_buffer_get_dmabuf(buffer, &dma)) return false;
+    for (int i = 0; i < dma.n_planes; i++)
+        if (!dmabuf_import_fence(dma.fd[i], fd, write_access)) return false;
+    return true;
+}
+
+static bool first_use(const struct vk_frame *frame, const struct vk_sample *sample) {
+    const struct vk_sample *other;
+    wl_list_for_each(other, &frame->samples, link) {
+        if (other == sample) return true;
+        if (other->image == sample->image) return false;
+    }
+    return false;
+}
+
+static void frame_barriers(struct vk_frame *frame) {
+    uint32_t family = frame->device->family;
+    vk_barrier(frame->acquire, frame->output->image, VK_QUEUE_FAMILY_FOREIGN_EXT, family, VK_IMAGE_LAYOUT_GENERAL,
+               VK_IMAGE_LAYOUT_GENERAL, 0,
+               VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    vk_barrier(frame->commands, frame->output->image, family, VK_QUEUE_FAMILY_FOREIGN_EXT, VK_IMAGE_LAYOUT_GENERAL,
+               VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0);
+    struct vk_frame_image *image;
+    wl_list_for_each(image, &frame->images, link) if (image->initialize)
+        vk_barrier(frame->acquire, image->image->image, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
+                   VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0,
+                   VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+    struct vk_sample *sample;
+    wl_list_for_each(sample, &frame->samples, link) {
+        if (!sample->external || !first_use(frame, sample)) continue;
+        vk_barrier(frame->acquire, sample->image, VK_QUEUE_FAMILY_FOREIGN_EXT, family, VK_IMAGE_LAYOUT_GENERAL,
+                   sample->layout, 0, VK_ACCESS_SHADER_READ_BIT);
+        vk_barrier(frame->commands, sample->image, family, VK_QUEUE_FAMILY_FOREIGN_EXT, sample->layout,
+                   VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT, 0);
+    }
+    const VkMemoryBarrier visible = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                     .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                                     .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+    vkCmdPipelineBarrier(frame->acquire, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                         1, &visible, 0, NULL, 0, NULL);
+}
+
+bool vk_frame_submit(struct pass *pass) {
+    struct vk_frame *frame = pass->vk;
+    struct vk_device *device = frame->device;
+    bool ok = !pass->failed;
+    if (!ok) goto discard;
+    if (frame->flush_uploads) {
+        struct wlr_render_pass *flush =
+            wlr_renderer_begin_buffer_pass(device->renderer, device->upload_target, NULL);
+        if (!flush || !wlr_render_pass_submit(flush)) goto discard;
+    }
+    vk_render_end(frame);
+    frame_barriers(frame);
+    if (!vk_ok(device, vkEndCommandBuffer(frame->commands), "end drawing") ||
+        !vk_ok(device, vkEndCommandBuffer(frame->acquire), "end acquire"))
+        goto discard;
+    size_t count = frame->waits.size / sizeof(VkSemaphore);
+    VkPipelineStageFlags *stages = calloc(count, sizeof(*stages));
+    if (!stages && count) goto discard;
+    for (size_t i = 0; i < count; i++)
+        stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    ok =
+        vk_ok(frame->device,
+              vkQueueSubmit(device->queue, 1,
+                            &(VkSubmitInfo){.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                                            .commandBufferCount = 2,
+                                            .pCommandBuffers = (VkCommandBuffer[]){frame->acquire, frame->commands},
+                                            .waitSemaphoreCount = count,
+                                            .pWaitSemaphores = frame->waits.data,
+                                            .pWaitDstStageMask = stages,
+                                            .signalSemaphoreCount = 1,
+                                            .pSignalSemaphores = &frame->complete},
+                            frame->fence),
+              "submit scene");
+    free(stages);
+    if (!ok) goto discard;
+    struct vk_frame_image *image;
+    wl_list_for_each(image, &frame->images, link) image->image->initialized = true;
+    ok = vk_ok(
+        frame->device,
+        device->export_sync(device->dev,
+                            &(VkSemaphoreGetFdInfoKHR){.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
+                                                       .semaphore = frame->complete,
+                                                       .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT},
+                            &frame->sync_fd),
+        "export frame fence");
+    if (ok && frame->sync_fd >= 0) {
+        ok = publish_fence(frame->buffer, frame->sync_fd, true);
+        struct vk_sample *sample;
+        wl_list_for_each(sample, &frame->samples, link) if (sample->external && first_use(frame, sample)) ok =
+            publish_fence(sample->buffer, frame->sync_fd, false) && ok;
+        if (pass->signal_timeline)
+            ok = wlr_drm_syncobj_timeline_import_sync_file(pass->signal_timeline, pass->signal_point,
+                                                           frame->sync_fd) &&
+                 ok;
+        if (ok)
+            frame->completion =
+                wl_event_loop_add_fd(device->loop, frame->sync_fd, WL_EVENT_READABLE, completed, frame);
+    }
+    if (frame->completion) {
+        wl_list_insert(&device->pending, &frame->link);
+        return true;
+    }
+    // No fd (already complete), or fence export/registration failed after
+    // submit. Retire synchronously before callers can reuse the buffers.
+    bool finished =
+        vk_ok(frame->device, vkWaitForFences(device->dev, 1, &frame->fence, VK_TRUE, UINT64_MAX), "retire frame");
+    if (finished && pass->signal_timeline && frame->sync_fd < 0)
+        ok = wlr_drm_syncobj_timeline_signal(pass->signal_timeline, pass->signal_point) && ok;
+    vk_frame_destroy(frame);
+    return ok && finished;
+discard:
+    vk_frame_destroy(frame);
+    return false;
+}

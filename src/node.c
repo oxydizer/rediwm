@@ -1,6 +1,7 @@
 // Own scene nodes: see node.h.
 #define WLR_USE_UNSTABLE
 #include "node.h"
+#include "scene_texture_ref.h"
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/render/drm_syncobj.h>
@@ -273,7 +274,9 @@ static void texture_renderer_destroyed(struct wl_listener *listener, void *data)
 
 static void buffer_set_texture(struct rediwm_buffer *b, struct wlr_texture *texture) {
   wl_list_remove(&b->renderer_destroy.link);
-  wlr_texture_destroy(b->texture);
+  if (b->uploaded) scene_texture_unref(b->uploaded);
+  else wlr_texture_destroy(b->texture);
+  b->uploaded = NULL;
   b->texture = texture;
 
   if (texture != NULL) {

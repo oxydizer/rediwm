@@ -204,7 +204,7 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     // has no glass and no clients, and each program it skips is a compile the
     // login screen would wait for (no shader cache there: main.zig).
     const want_glass = !greeter and environ.getPosix("REDIWM_NO_GLASS") == null;
-    server.output_renderer = scene_output_mod.Renderer.create(renderer) orelse return error.RendererInitFailed;
+    server.output_renderer = scene_output_mod.Renderer.create(renderer, server.allocator, wl_server.getEventLoop()) orelse return error.RendererInitFailed;
     errdefer scene_output_mod.Renderer.destroy(server.output_renderer);
     @import("../effects/window_move.zig").configure(server);
     if (!greeter and !server.output_renderer.enableExternal()) return error.RendererInitFailed;
