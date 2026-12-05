@@ -1359,3 +1359,149 @@ test "replayed parent batches update indexed results without duplicating them" {
     try std.testing.expectEqual(@as(u64, 11), indexed.parent_device_id);
     try std.testing.expectEqual(@as(u64, 12), indexed.parent_inode_id);
 }
+
+
+test "directory-to-file identity replacement prunes descendants and repairs the result index" {
+    const allocator = std.testing.allocator;
+    var service = @import("search_sessions.zig").Service.init(allocator);
+    defer service.deinit();
+    const session_id = try service.createSession();
+    var lease = try service.begin(session_id);
+    defer lease.release();
+
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/" },
+        .home_dir = "/",
+        .items_arena = std.heap.ArenaAllocator.init(allocator),
+        .search_session_id = session_id,
+        .recursive_generation = lease.generation,
+        .recursive_search_active = true,
+        .recursive_root = try allocator.dupe(u8, "/root"),
+        .recursive_query = try allocator.dupe(u8, "needle"),
+    };
+    defer app.items_arena.deinit();
+    defer app.recursive_results.deinit(allocator);
+    defer clearResults(&app);
+    defer app.search.text.deinit(allocator);
+    defer allocator.free(app.recursive_root.?);
+    defer allocator.free(app.recursive_query.?);
+
+    const directory_name = try allocator.dupe(u8, "needle");
+    const directory_label = try allocator.dupe(u8, "needle");
+    const directory_path = try allocator.dupeSentinel(u8, "/root/needle", 0);
+    try app.recursive_results.append(allocator, .{
+        .name = directory_name,
+        .label = directory_label,
+        .path = directory_path,
+        .is_dir = true,
+        .is_symlink = false,
+        .is_broken = false,
+        .bytes = 0,
+        .mtime = 1,
+        .icon_name = "",
+        .device_id = 4,
+        .inode_id = 9,
+        .ctime_sec = 1,
+        .ctime_nsec = 2,
+    });
+    try app.recursive_result_index.put(allocator, directory_path, .{
+        .position = 0,
+        .device = 4,
+        .inode = 9,
+        .ctime_sec = 1,
+        .ctime_nsec = 2,
+        .parent_identity_valid = true,
+        .parent_device_id = 11,
+        .parent_inode_id = 12,
+        .parent_ctime_sec = 13,
+        .parent_ctime_nsec = 14,
+        .parent_revision = 17,
+    });
+    app.recursive_result_bytes += resultCharge(directory_name.len, directory_label.len, directory_path.len) + result_index_charge;
+
+    const child_name = try allocator.dupe(u8, "needle-child.txt");
+    const child_label = try allocator.dupe(u8, "needle/needle-child.txt");
+    const child_path = try allocator.dupeSentinel(u8, "/root/needle/needle-child.txt", 0);
+    try app.recursive_results.append(allocator, .{
+        .name = child_name,
+        .label = child_label,
+        .path = child_path,
+        .is_dir = false,
+        .is_symlink = false,
+        .is_broken = false,
+        .bytes = 7,
+        .mtime = 3,
+        .icon_name = "",
+        .device_id = 4,
+        .inode_id = 10,
+        .ctime_sec = 3,
+        .ctime_nsec = 4,
+    });
+    try app.recursive_result_index.put(allocator, child_path, .{
+        .position = 1,
+        .device = 4,
+        .inode = 10,
+        .ctime_sec = 3,
+        .ctime_nsec = 4,
+        .parent_identity_valid = true,
+        .parent_device_id = 4,
+        .parent_inode_id = 9,
+        .parent_ctime_sec = 1,
+        .parent_ctime_nsec = 2,
+        .parent_revision = 18,
+    });
+    app.recursive_result_bytes += resultCharge(child_name.len, child_label.len, child_path.len) + result_index_charge;
+
+    var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
+    try batch.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "needle"),
+        .kind = .other,
+        .metadata = .{
+            .size = 23,
+            .mode = 0o100644,
+            .device_id = 5,
+            .inode_id = 99,
+            .mtime_sec = 8,
+            .ctime_sec = 9,
+            .ctime_nsec = 10,
+        },
+        .identity_replaced = true,
+    });
+
+    acceptResult(&app, .{
+        .allocator = allocator,
+        .lease = lease.retain(),
+        .batch = batch,
+        .directory_path = try allocator.dupeSentinel(u8, "/root", 0),
+        .directory_device_id = 11,
+        .directory_inode_id = 12,
+        .directory_ctime_sec = 13,
+        .directory_ctime_nsec = 14,
+        .directory_identity_valid = true,
+        .revision = 17,
+        .depth = 0,
+        .complete = true,
+    });
+
+    try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
+    const replacement = app.recursive_results.items[0];
+    try std.testing.expectEqualStrings("/root/needle", replacement.path);
+    try std.testing.expect(!replacement.is_dir);
+    try std.testing.expectEqual(@as(u64, 5), replacement.device_id);
+    try std.testing.expectEqual(@as(u64, 99), replacement.inode_id);
+    try std.testing.expectEqual(@as(i64, 9), replacement.ctime_sec);
+    try std.testing.expectEqual(@as(i64, 10), replacement.ctime_nsec);
+    try std.testing.expectEqual(@as(i64, 23), replacement.bytes);
+    try std.testing.expect(app.recursive_result_index.get("/root/needle/needle-child.txt") == null);
+    try std.testing.expectEqual(@as(usize, 1), app.recursive_result_index.count());
+    try std.testing.expect(resultIndexConsistent(&app));
+    try std.testing.expectEqual(
+        resultCharge(replacement.name.len, replacement.label.len, replacement.path.len) + result_index_charge,
+        app.recursive_result_bytes,
+    );
+}
