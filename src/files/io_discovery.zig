@@ -429,8 +429,9 @@ pub const Cursor = struct {
     /// collect no-follow metadata for every entry so recursive results retain
     /// the size and modification-time identity required by thumbnail caching.
     ///
-    /// Directory classification and metadata inspection use fstatat() with
-    /// AT_SYMLINK_NOFOLLOW. A directory is still opened later with openAt(),
+    /// Directory classification and metadata inspection use statx() (or the
+    /// fstatat() fallback) with AT_SYMLINK_NOFOLLOW. A directory is still
+    /// opened later with openAt(),
     /// which uses O_NOFOLLOW and remains safe against replacement races
     /// between readdir() and traversal.
     pub fn nextSearchBatch(
