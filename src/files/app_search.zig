@@ -472,6 +472,12 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
     // target row. Reconcile them even if that row was pruned after validation
     // was submitted.
     switch (owned.outcome) {
+        .absent => |evidence| {
+            if (evidence.parent == null) {
+                reconcileAbsentParent(self, owned.parent_path);
+                return;
+            }
+        },
         .replaced => |replacement| switch (replacement.scope) {
             .root => {
                 if (replacement.observed) |_| {
