@@ -91,6 +91,7 @@ pub const Hub = struct {
         if (!slot.active or slot.generation != token.generation) return error.InvalidToken;
         slot.active = false;
         self.advance();
+        _ = c.pthread_cond_broadcast(&self.cond);
     }
     pub fn currentEpoch(self: *Hub) u64 {
         self.lock();
@@ -111,6 +112,17 @@ pub const Hub = struct {
         }
         return false;
     }
+    /// Park a consumer until the conflicting mutation scope has ended.
+    /// Returns false when shutdown closes the hub.
+    pub fn waitForUnblocked(self: *Hub, path: []const u8) bool {
+        self.lock();
+        while (!self.closed and self.blocked(path))
+            _ = c.pthread_cond_wait(&self.cond, &self.mutex);
+        const open = !self.closed;
+        self.unlock();
+        return open;
+    }
+
     /// Reserve a publication interval without holding the hub mutex during
     /// the consumer's commit. Producers cannot begin a mutation lifetime
     /// until every active publication lease has been released.
