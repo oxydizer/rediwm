@@ -221,9 +221,9 @@ fn paintDone(popup: *Popup, renderer: *paint.Renderer, job: *const Job, y: f32) 
     const palette = renderer.palette.?;
     const has_place = job.destination.len > 0;
     const row_box: Rect = .{ .x = 12, .y = y, .w = width - 24, .h = done_height };
-    const inset: f32 = 8;
-    const side = done_height - 4 - 2 * inset;
-    const close_box: Rect = .{ .x = row_box.x + row_box.w - inset - side, .y = y + 2 + inset, .w = side, .h = side };
+    const close_padding: f32 = 8;
+    const side = done_height - 4 - 2 * close_padding;
+    const close_box: Rect = .{ .x = row_box.x + row_box.w - close_padding - side, .y = y + 2 + close_padding, .w = side, .h = side };
     const state = if (has_place) popup.addHit(row_box, .done_row, job.id) else button.State{};
     const close_state = popup.addHit(close_box, .dismiss_done, job.id);
     row_widget.paint(renderer, .{ .x = row_box.x, .y = y + 2, .w = row_box.w, .h = done_height - 4 }, .{ .hover = state.pointer == .hover or close_state.pointer == .hover, .focused = state.focused }, done_height - 4);
