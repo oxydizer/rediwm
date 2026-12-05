@@ -426,6 +426,49 @@ pub const Engine = struct {
         self.pumpValidations();
     }
 
+    /// Validate a traversed directory even when its own name did not match
+    /// the query and therefore has no visible result-index entry.
+    pub fn validateDirectoryPath(self: *Engine, session_id: u64, path: []const u8) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const root_path = lease.rootPath() orelse return error.MissingSearchRoot;
+        if (std.mem.eql(u8, root_path, path)) return error.RootValidationNotSupported;
+        const parent_path = std.fs.path.dirname(path) orelse return error.InvalidValidationPath;
+        const target = self.scheduler.identityForPath(lease, path) orelse return error.UnknownDirectoryIdentity;
+        const root_identity = lease.rootIdentity() orelse return error.RootIdentityUnavailable;
+        const parent = if (std.mem.eql(u8, parent_path, root_path))
+            validation.Identity{
+                .device = root_identity.device,
+                .inode = root_identity.inode,
+                .ctime_sec = 0,
+                .ctime_nsec = 0,
+            }
+        else blk: {
+            const identity = self.scheduler.identityForPath(lease, parent_path) orelse return error.UnknownParentDirectoryIdentity;
+            break :blk validation.Identity{
+                .device = identity.device,
+                .inode = identity.inode,
+                .ctime_sec = identity.ctime_sec,
+                .ctime_nsec = identity.ctime_nsec,
+            };
+        };
+        const parent_revision = self.scheduler.revisionForPath(lease, parent_path) orelse return error.UnknownParentDirectory;
+        try self.validatePath(
+            session_id,
+            path,
+            .{
+                .device = target.device,
+                .inode = target.inode,
+                .ctime_sec = target.ctime_sec,
+                .ctime_nsec = target.ctime_nsec,
+            },
+            true,
+            parent,
+            parent.ctime_sec,
+            parent.ctime_nsec,
+            parent_revision,
+        );
+    }
+
     /// Collects validation outcomes and rejects work whose parent traversal
     /// revision or session generation has since been superseded.
     pub fn drainValidationResults(
