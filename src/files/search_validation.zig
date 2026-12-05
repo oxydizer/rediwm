@@ -492,7 +492,7 @@ test "validation distinguishes present entries from verified absence" {
     defer root_cursor.deinit();
     var root_stat: c.struct_stat = undefined;
     if (c.fstat(root_cursor.fd, &root_stat) != 0) return error.StatFailed;
-    const root_identity = identityFromStat(root_stat);
+    const root_identity = identityFromStat(root_stat, birthTimeFd(root_cursor.fd));
     try std.testing.expect(lease.setOrCheckRootIdentity(
         root_identity.device,
         root_identity.inode,
@@ -504,7 +504,7 @@ test "validation distinguishes present entries from verified absence" {
     var file_stat: c.struct_stat = undefined;
     if (c.fstatat(root_cursor.fd, "present.txt", &file_stat, c.AT_SYMLINK_NOFOLLOW) != 0)
         return error.StatFailed;
-    const file_identity = identityFromStat(file_stat);
+    const file_identity = identityFromStat(file_stat, birthTimeAt(root_cursor.fd, "present.txt"));
 
     var present_task = try Task.init(
         lease,
@@ -547,7 +547,7 @@ test "validation distinguishes present entries from verified absence" {
     var link_stat: c.struct_stat = undefined;
     if (c.fstatat(root_cursor.fd, "link", &link_stat, c.AT_SYMLINK_NOFOLLOW) != 0)
         return error.StatFailed;
-    const link_identity = identityFromStat(link_stat);
+    const link_identity = identityFromStat(link_stat, birthTimeAt(root_cursor.fd, "link"));
     var link_task = try Task.init(
         lease,
         link_path,
