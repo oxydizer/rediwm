@@ -308,6 +308,11 @@ fn runTask(input: Task) Result {
             return result;
         }
 
+        result.lease.updateRootChangeTime(
+            @intCast(root_stat.st_ctim.tv_sec),
+            @intCast(root_stat.st_ctim.tv_nsec),
+        );
+
         if (relative_path.len == 0) {
             cursor.* = root_cursor;
         } else {
