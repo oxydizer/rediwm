@@ -242,7 +242,11 @@ test "signal handler registration, duplicate prevention, and unregistration" {
         fn cb(_: ?*anyopaque, _: *Connection, _: wire.Message) !void {}
     }.cb;
     const dummy_fn2 = struct {
-        fn cb(_: ?*anyopaque, _: *Connection, _: wire.Message) !void {}
+        // Keep this callback observably distinct so identical-code folding
+        // cannot make the function-identity test depend on optimizer choices.
+        fn cb(_: ?*anyopaque, _: *Connection, _: wire.Message) !void {
+            return error.DistinctCallback;
+        }
     }.cb;
 
     var owner1: u32 = 1;
