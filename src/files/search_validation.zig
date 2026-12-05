@@ -43,6 +43,7 @@ pub const ReplacementScope = enum { root, parent, entry };
 pub const Replacement = struct {
     scope: ReplacementScope,
     observed: ?Identity = null,
+    observation: ?Observation = null,
 };
 
 pub const Outcome = union(enum) {
@@ -108,6 +109,9 @@ pub const Result = struct {
     path: [:0]u8,
     parent_path: [:0]u8,
     parent_revision: u64,
+    expected: Identity,
+    expected_parent: Identity,
+    expected_is_directory: bool,
     outcome: Outcome,
 
     pub fn deinit(self: *Result) void {
@@ -206,6 +210,9 @@ fn validate(input: Task) Result {
         .path = path,
         .parent_path = parent_path,
         .parent_revision = task.parent_revision,
+        .expected = task.expected,
+        .expected_parent = task.expected_parent,
+        .expected_is_directory = task.expected_is_directory,
         .outcome = .cancelled,
     };
     task.lease = undefined;
@@ -342,7 +349,7 @@ fn validate(input: Task) Result {
     result.outcome = if (same_object)
         .{ .present = observation }
     else
-        .{ .replaced = .{ .scope = .entry, .observed = target_identity } };
+        .{ .replaced = .{ .scope = .entry, .observed = target_identity, .observation = observation } };
     return result;
 }
 
