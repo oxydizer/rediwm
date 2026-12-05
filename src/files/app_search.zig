@@ -499,6 +499,8 @@ pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usi
             items[kept] = item;
             if (self.recursive_result_index.getPtr(item.path)) |indexed| {
                 indexed.position = kept;
+            } else {
+                self.recursive_search_failed = true;
             }
             kept += 1;
         }
