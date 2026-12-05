@@ -28,6 +28,15 @@ pub fn projectedRowCurrent(self: *const App, row: *const @import("app_model.zig"
     return std.meta.eql(expected, @import("app_model.zig").SearchIncarnation.fromResult(item));
 }
 
+/// Reject the complete selection if any intended row is no longer current.
+/// This is an in-memory fence, not worker-side filesystem authorization.
+pub fn selectedRowsCurrent(self: *const App) bool {
+    for (self.items.items) |*row| {
+        if (row.selected and !projectedRowCurrent(self, row)) return false;
+    }
+    return true;
+}
+
 pub fn sync(self: *App) void {
     const recursive_scope = if (self.search_scope) |store|
         store.get() == .recursive
