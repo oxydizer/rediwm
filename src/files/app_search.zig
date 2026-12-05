@@ -398,6 +398,7 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
     const indexed = self.recursive_result_index.get(owned.path) orelse return;
     if (indexed.device != owned.expected.device or indexed.inode != owned.expected.inode or
         indexed.ctime_sec != owned.expected.ctime_sec or indexed.ctime_nsec != owned.expected.ctime_nsec or
+        !indexed.parent_identity_valid or
         indexed.parent_device_id != owned.expected_parent.device or
         indexed.parent_inode_id != owned.expected_parent.inode or
         indexed.parent_revision != owned.parent_revision or
@@ -495,7 +496,15 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
                 }
             }
             clearProjectedIdentity(self, owned.path);
-            const item = &self.recursive_results.items[indexed.position];
+            const current_index = self.recursive_result_index.get(owned.path) orelse {
+                self.recursive_search_failed = true;
+                return;
+            };
+            if (current_index.position >= self.recursive_results.items.len) {
+                self.recursive_search_failed = true;
+                return;
+            }
+            const item = &self.recursive_results.items[current_index.position];
             item.device_id = observation.identity.device;
             item.inode_id = observation.identity.inode;
             item.ctime_sec = observation.identity.ctime_sec;
