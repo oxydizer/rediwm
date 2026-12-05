@@ -13,6 +13,8 @@ const Self = @This();
 pub const max_title = 256;
 pub const flag_modified: u32 = 1;
 pub const flag_attention: u32 = 2;
+pub const flag_attention_success: u32 = 4;
+pub const flag_attention_failure: u32 = 8;
 
 /// Ids are the app's own and must not be zero.
 pub const Tab = struct {
