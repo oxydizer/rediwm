@@ -522,7 +522,9 @@ fn oldItem(items: []const ViewItem, index: ?usize) ?*const ViewItem {
 }
 
 fn sameEntry(left: ViewItem, right: ViewItem) bool {
-    return std.mem.eql(u8, left.path, right.path) and std.meta.eql(left.entry_key, right.entry_key);
+    return std.mem.eql(u8, left.path, right.path) and
+        std.meta.eql(left.entry_key, right.entry_key) and
+        std.meta.eql(left.search_incarnation, right.search_incarnation);
 }
 
 pub fn rebuildView(self: *App) void {
@@ -569,10 +571,12 @@ pub fn rebuildView(self: *App) void {
         if (self.recursive_search_active) {
             for (self.recursive_results.items) |result| {
                 if (!self.matches(result)) continue;
+                const incarnation = @import("app_model.zig").SearchIncarnation.fromResult(result);
                 const previous = if (selected_paths.get(result.path)) |item| prev: {
-                    break :prev if (std.meta.eql(item.entry_key, result.entry_key)) item else null;
+                    break :prev if (std.meta.eql(item.search_incarnation, @as(?@import("app_model.zig").SearchIncarnation, incarnation))) item else null;
                 } else null;
                 self.items.append(allocator, .{
+                    .search_incarnation = incarnation,
                     .name = mem.dupe(u8, result.name) catch continue,
                     .label = mem.dupe(u8, result.label) catch continue,
                     .path = mem.dupe(u8, result.path) catch continue,
@@ -613,7 +617,7 @@ pub fn rebuildView(self: *App) void {
                 if (!self.matches(candidate)) continue;
                 const from_listing = part == 0 and !changed_only;
                 const previous = if (selected_paths.get(candidate.path)) |item| prev: {
-                    break :prev if (std.meta.eql(item.entry_key, candidate.entry_key)) item else null;
+                    break :prev if (item.search_incarnation == null and std.meta.eql(item.entry_key, candidate.entry_key)) item else null;
                 } else null;
                 const selected = if (previous) |item| item.selected else false;
                 var bytes = candidate.bytes;
