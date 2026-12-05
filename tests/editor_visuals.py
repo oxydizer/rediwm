@@ -216,9 +216,14 @@ def run():
                     top=round(text_top*factor)
                     right=round((box['x']+box['width']-8)*factor)
                     bottom=round((text_top+28)*factor)
-                    for _ in range(8):
-                        first=capture().crop((left,top,right,bottom))
-                        time.sleep(.57)
+                    # Restart the blink from a known input event, then sample
+                    # repeatedly. Screenshot requests are frame-synchronised,
+                    # so a fixed pair can otherwise land in the same blink phase.
+                    ipc.key_down_up(106)  # Right; at end of document this is harmless.
+                    time.sleep(.08)
+                    first=capture().crop((left,top,right,bottom))
+                    time.sleep(.57)
+                    for _ in range(7):
                         second=capture().crop((left,top,right,bottom))
                         changed=ImageChops.difference(first,second).convert('L').point(
                             lambda value:255 if value>80 else 0)
@@ -229,6 +234,8 @@ def run():
                             assert width<=max(5,round(5*factor)), f'caret blink spans {width}px'
                             assert height>=round(10*factor), f'caret blink is not a vertical caret: {bounds}'
                             return (left+bounds[0]+bounds[2])/2
+                        time.sleep(.2)
+                        first=second
                     raise AssertionError('could not isolate blinking document caret')
 
                 plain_caret=rendered_caret_x()
