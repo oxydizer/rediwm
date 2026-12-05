@@ -230,12 +230,20 @@ fn validate(input: Task) Result {
         "/",
         root_path[1..],
         result.lease.cancellationFlag(),
-    ) catch {
-        const errno = std.c._errno().*;
-        result.outcome = if (errno == c.ENOENT or errno == c.ENOTDIR)
-            .{ .replaced = .{ .scope = .root } }
-        else
-            classifyFailure(errno);
+    ) catch |err| {
+        if (err == error.Cancelled) {
+            result.outcome = .cancelled;
+        } else if (err == error.OutOfMemory) {
+            result.outcome = .{ .transient_failure = .{ .errno = c.ENOMEM } };
+        } else if (err == error.InvalidRelativePath) {
+            result.outcome = .{ .transient_failure = .{ .errno = c.EINVAL } };
+        } else {
+            const errno = std.c._errno().*;
+            result.outcome = if (errno == c.ENOENT or errno == c.ENOTDIR)
+                .{ .replaced = .{ .scope = .root } }
+            else
+                classifyFailure(errno);
+        }
         return result;
     };
     defer root_cursor.deinit();
@@ -281,14 +289,26 @@ fn validate(input: Task) Result {
         return result;
     }
 
-    var parent_cursor = discovery.Cursor.openRelativeAt(root_cursor.fd, parent_relative) catch {
-        const errno = std.c._errno().*;
-        if (errno == c.ENOENT) {
-            result.outcome = .{ .absent = .{ .root = root_identity } };
-        } else if (errno == c.ENOTDIR) {
-            result.outcome = .{ .replaced = .{ .scope = .parent } };
+    var parent_cursor = discovery.Cursor.openRelativeAtCancellable(
+        root_cursor.fd,
+        parent_relative,
+        result.lease.cancellationFlag(),
+    ) catch |err| {
+        if (err == error.Cancelled) {
+            result.outcome = .cancelled;
+        } else if (err == error.OutOfMemory) {
+            result.outcome = .{ .transient_failure = .{ .errno = c.ENOMEM } };
+        } else if (err == error.InvalidRelativePath) {
+            result.outcome = .{ .transient_failure = .{ .errno = c.EINVAL } };
         } else {
-            result.outcome = classifyFailure(errno);
+            const errno = std.c._errno().*;
+            if (errno == c.ENOENT) {
+                result.outcome = .{ .absent = .{ .root = root_identity } };
+            } else if (errno == c.ENOTDIR) {
+                result.outcome = .{ .replaced = .{ .scope = .parent } };
+            } else {
+                result.outcome = classifyFailure(errno);
+            }
         }
         return result;
     };
@@ -300,6 +320,7 @@ fn validate(input: Task) Result {
         result.outcome = classifyFailure(std.c._errno().*);
         return result;
     }
+    if (result.lease.isCancelled()) return result;
     const parent_identity = identityFromStat(parent_stat);
     if (parent_identity.device != task.expected_parent.device or
         parent_identity.inode != task.expected_parent.inode)
