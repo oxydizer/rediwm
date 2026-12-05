@@ -87,6 +87,8 @@ pub const Command = struct {
     fd: i32 = -1,
     launch_file: bool = false,
     token: u64 = 0,
+    /// Explicit operation negotiated by an inbound desktop drop.
+    drop_operation: ?@import("transfers.zig").Operation = null,
     /// Ownership transfers to the worker when this command is enqueued.
     launch_intent: ?associations.LaunchIntent = null,
     paths: ?OwnedPaths = null,
@@ -756,8 +758,9 @@ pub const Worker = struct {
                 try self.execute(.{ .kind = .launch, .path = path });
             },
             .drop => {
-                defer {
-                    _ = c.close(cmd.fd);
+                defer _ = c.close(cmd.fd);
+                errdefer {
+                    self.drop_success.store(false, .release);
                     self.drop_done.store(true, .release);
                     signal(self.wake_main);
                 }
@@ -779,9 +782,13 @@ pub const Worker = struct {
                 // Trash, copy and move are Files I/O jobs (`transfers.zig`);
                 // a link on empty desktop space is not a transfer and stays
                 // here.
-                const operation: ?@import("transfers.zig").Operation = if (std.mem.eql(u8, cmd.value, "trash"))
+                const is_cut = std.mem.startsWith(u8, data.items, "cut\n") or
+                    std.mem.startsWith(u8, data.items, "cut\r\n");
+                const operation: ?@import("transfers.zig").Operation = if (cmd.drop_operation) |explicit|
+                    explicit
+                else if (std.mem.eql(u8, cmd.value, "trash"))
                     .trash
-                else if (cmd.folder or std.mem.startsWith(u8, data.items, "cut\n"))
+                else if (cmd.folder or is_cut)
                     .move
                 else if (std.mem.eql(u8, cmd.value, "paste"))
                     .copy
@@ -792,14 +799,18 @@ pub const Worker = struct {
                     for (sources.items) |source| a.free(source);
                     sources.deinit(a);
                 }
+                var linked = false;
                 var lines = std.mem.splitScalar(u8, data.items, '\n');
                 while (lines.next()) |raw| {
                     const uri = std.mem.trim(u8, raw, " \t\r");
-                    if (uri.len == 0 or uri[0] == '#' or std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut")) continue;
+                    if (uri.len == 0 or uri[0] == '#') continue;
+                    if (cmd.drop_operation == null and
+                        (std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut"))) continue;
                     const path = try @import("dnd.zig").localPath(mem, uri);
                     if (operation == null) {
                         const dest = try std.fmt.allocPrint(mem, "{s}/{s}", .{ cmd.path, std.fs.path.basename(path) });
                         try self.execute(.{ .kind = .link, .path = path, .value = dest });
+                        linked = true;
                         continue;
                     }
                     const owned = try a.dupe(u8, path);
@@ -808,7 +819,8 @@ pub const Worker = struct {
                         return err;
                     };
                 }
-                if (operation) |current| if (sources.items.len > 0) {
+                if (operation) |current| {
+                    if (sources.items.len == 0) return error.EmptyTransfer;
                     const list = try sources.toOwnedSlice(a);
                     const destination: ?[]const u8 = if (current == .trash) null else a.dupe(u8, cmd.path) catch |err| {
                         for (list) |source| a.free(source);
@@ -816,9 +828,18 @@ pub const Worker = struct {
                         return err;
                     };
                     // Submitted: the transfer thread owns them now.
-                    self.transfers.submit(.{ .operation = current, .sources = list, .destination = destination });
-                };
-                self.drop_success.store(true, .release);
+                    self.transfers.submit(.{
+                        .operation = current,
+                        .sources = list,
+                        .destination = destination,
+                        .tracked_drop = true,
+                    });
+                } else {
+                    if (!linked) return error.EmptyTransfer;
+                    self.drop_success.store(true, .release);
+                    self.drop_done.store(true, .release);
+                    signal(self.wake_main);
+                }
             },
             .save => {
                 try std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(self.layout).?);

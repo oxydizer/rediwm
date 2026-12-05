@@ -588,8 +588,11 @@ pub const Desktop = struct {
     /// only Trash forbids negotiation fallback to another action.
     pub fn dragHover(self: *Desktop) void {
         const target = self.dropAt();
-        const preferred: @import("../desktop_drop.zig").Action = if (target.destination == .link) .copy else .move;
-        self.drop_target.hover(self.server.input.seat, preferred, target.destination != .trash);
+        const seat = self.server.input.seat;
+        const ctrl = if (seat.getKeyboard()) |keyboard| keyboard.getModifiers().ctrl else false;
+        const preferred = self.drop_target.preferredAction(seat, target.destination == .trash, ctrl);
+        if (target.destination == .trash and !self.drop_target.nativeSource(seat)) return self.drop_target.refuse(seat);
+        self.drop_target.hover(self.server.input.seat, preferred, preferred == .move and target.destination != .trash);
     }
 
     /// Receives a client drag released over the desktop. False leaves the
@@ -601,14 +604,16 @@ pub const Desktop = struct {
         const target = self.dropAt();
         const is_trash = target.destination == .trash;
         const is_folder = target.destination == .folder;
-        const preferred: @import("../desktop_drop.zig").Action = if (target.destination == .link) .copy else .move;
-        const taken = self.drop_target.take(self.server.input.seat, button, preferred, !is_trash) orelse return false;
+        const seat = self.server.input.seat;
+        const ctrl = if (seat.getKeyboard()) |keyboard| keyboard.getModifiers().ctrl else false;
+        const preferred = self.drop_target.preferredAction(seat, target.destination == .trash, ctrl);
+        if (is_trash and !self.drop_target.nativeSource(seat)) return false;
+        const taken = self.drop_target.take(self.server.input.seat, button, preferred, preferred == .move and !is_trash) orelse return false;
         self.worker.drop_done.store(false, .release);
         self.worker.enqueue(.{
             .kind = .drop,
             .path = if (is_folder) target.path.? else self.worker.dir,
-            .folder = is_folder and taken.action == .move,
-            .value = if (is_trash) "trash" else if (is_folder) "paste" else "",
+            .drop_operation = if (is_trash) .trash else if (taken.action == .move) .move else .copy,
             .fd = taken.fd,
         });
         self.transfer = .drop;
