@@ -98,3 +98,8 @@ Idle notification rearming from inside the callback is intentionally deferred to
 ## 2026-12-06 Debug qualification update
 
 User pulled branch through `1bd1aaba`. `zig build test-dbus --summary all` succeeded: 44/44 unit and integration tests passed (30 transport tests, 14 supporting tests); `git diff --check` succeeded. No new runtime failures. Previous first run through `f2703ba9` failed at compile time because local variables named `interest` shadowed the existing `Connection.interest` declaration, fixed in commit `1bd1aaba`. Media unit and private-bus targets have **not** been rerun after that fix: their prior attempt encountered the same compile-time shadowing error, so 2.5 cross-consumer qualification remains open. The user's uncommitted `src/media/selection.zig` has not been modified by this branch work. ReleaseSafe deferred to pre-PR.
+
+
+## Post-qualification review checkpoint
+
+Review after the user's 44/44 Debug transport pass uncovered a failure propagation mismatch: `Connection.write()` treated an `addIdle` scheduling allocation failure like a socket I/O failure; the `onFd` caller would then close a healthy D-Bus connection. Commit `ea093fdc` makes idle scheduling failure callback-free and nonfatal for successful socket progress, logging it and retaining armed demand for explicit retry or later progress. Added a non-opted/registered-but-unarmed write regression (`951797ad`) so the ordinary socket path remains unaffected. **These follow-up commits remain unqualified by local Debug tests.**
