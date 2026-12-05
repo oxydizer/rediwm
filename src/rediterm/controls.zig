@@ -12,7 +12,7 @@ fn selectedId(self: *const App) u32 {
 
 /// The tabs as both strips list them: the titlebar's and the window's own.
 fn tabList(self: *const App, storage: *[sessions.max_tabs]ui.client_tabs.Tab) []const ui.client_tabs.Tab {
-    for (self.tabs.items, 0..) |*tab, i| storage[i] = .{ .id = tab.id, .title = tab.name(), .progress = tab.progress };
+    for (self.tabs.items, 0..) |*tab, i| storage[i] = .{ .id = tab.id, .title = tab.name(), .attention = tab.completion_attention, .progress = tab.progress };
     return storage[0..self.tabs.items.len];
 }
 
