@@ -20,7 +20,7 @@ fn waitAndRequeueScan(self: *Service, hub: *mutation_hub.Hub, ref: anytype, path
     const before_wait = self.liveId(ref) orelse return;
     self.nodes.items[before_wait].scanning = false;
     self.unlock();
-    const open = hub.waitForPublicationReady(path);
+    const open = hub.waitForPublicationReady(path, &self.park_stop);
     self.lockAt(@src());
     if (!open) return;
     const id = self.liveId(ref) orelse return;
