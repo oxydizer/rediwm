@@ -90,3 +90,18 @@ Integration sequence:
 6. Test delayed dispatch, overlapping tokens, registration during active mutation, publication versus producer begin, cancellation, overflow, completed/paused sessions and shutdown. Preserve the existing result/queue budgets and defer ReleaseSafe until explicitly requested.
 
 Status: dependency and API audit complete; implementation of the shared gate is blocked on authoritative hub/dispatcher integration. No production code or master changes at this checkpoint.
+
+## Stage 4 synchronization agreement
+
+The folder-size workstream reports agreement at 5c24ef91: global epoch remains the ordering clock, bounded component-aware conflict history will permit unrelated intervening mutations, and missing history must return unknown. Dispatcher, registration, producer reporting and conflict history are pending. Production integration and cross-branch imports remain held until a reviewed qualified shared API is published.
+
+Search-specific requirements for API review:
+
+- Distinguish enumeration of direct entries from recursive subtree coverage and exact entry validation. A child creation/removal/rename conflicts with enumeration of its parent; ancestor replacement or access changes may invalidate descendant observations. Multi-path coverage is a union, not an arbitrary common prefix.
+- Authorize all coverage required by one logical commit atomically (or use a conservative superset); never acquire separate leases with an intervening reporting gap. Include root/ancestor identity dependencies and unresolved aliases conservatively. Lexical path disjointness alone is insufficient where aliases are possible.
+- Capture an admission baseline before the filesystem observation, preserve it through continuation and validation, and check active scopes as well as intervening history. Pending undelivered coverage must not permit stale publication. A history miss is unknown, not proof of conflict or absence.
+- Separate short logical retirement/publication from potentially expensive result compaction, projection rebuild and reclamation. A staged projection must not become authoritative after a conflicting report; stale selection/gesture targets must be fenced. Do not hold a publication lease across UI turns, allocation-heavy preparation or filesystem work.
+- History must be bounded by bytes and count, including long-lived paused cursors; no consumer can pin history indefinitely. Unknown history requires bounded conservative recovery without resetting cumulative budgets. Do not spin on active scopes or unknown history.
+- Test sibling disjointness, direct-parent entry changes, ancestor replacement, multi-path rename, active/pending scopes, history expiry, and a mutation between staged preparation and final publication.
+
+No production wiring or cross-branch merge is authorized by this agreement.
