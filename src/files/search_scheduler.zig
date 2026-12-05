@@ -1468,3 +1468,49 @@ test "reopening a parent preserves dispatched descendant revisions" {
     try std.testing.expect(reopened.revision != parent.revision);
     try std.testing.expectEqual(EnqueueResult.already_dispatched, try scheduler.enqueueRoot(lease, child.path));
 }
+
+test "reopening a directory preserves its dispatched record when queue allocation fails" {
+    var service = sessions.Service.init(std.testing.allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    var scheduler = Scheduler.init(failing.allocator());
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+    _ = try scheduler.enqueueRoot(lease, "/root/parent");
+    var dispatched = scheduler.takeNext().?;
+    defer dispatched.deinit(std.testing.allocator);
+
+    failing.fail_index = failing.alloc_index;
+    failing.resize_fail_index = failing.resize_index;
+    try std.testing.expectError(
+        error.OutOfMemory,
+        scheduler.reopenDirectory(lease, dispatched.path),
+    );
+    try std.testing.expect(failing.has_induced_failure);
+    try std.testing.expect(scheduler.acceptsRevision(
+        id,
+        lease.generation,
+        dispatched.path,
+        dispatched.revision,
+    ));
+    try std.testing.expectEqual(@as(usize, 0), scheduler.queuedCount());
+    try std.testing.expectEqual(@as(usize, 1), scheduler.seen_directories);
+
+    failing.fail_index = std.math.maxInt(usize);
+    failing.resize_fail_index = std.math.maxInt(usize);
+    try std.testing.expect(try scheduler.reopenDirectory(lease, dispatched.path));
+    try std.testing.expect(!scheduler.acceptsRevision(
+        id,
+        lease.generation,
+        dispatched.path,
+        dispatched.revision,
+    ));
+    try std.testing.expectEqual(@as(usize, 1), scheduler.queuedCount());
+    var reopened = scheduler.takeNext().?;
+    defer reopened.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings(dispatched.path, reopened.path);
+}
