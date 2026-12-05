@@ -1730,6 +1730,7 @@ test "validation workers reject results after the parent traversal revision chan
         parent.ctime_sec,
         parent.ctime_nsec,
         parent_revision,
+        null,
     );
     try engine.validatePath(
         session_id,
@@ -1740,6 +1741,7 @@ test "validation workers reject results after the parent traversal revision chan
         parent.ctime_sec,
         parent.ctime_nsec,
         parent_revision,
+        null,
     );
     try std.testing.expectEqual(@as(usize, 1), engine.active_validations.items.len);
     for (1..max_session_validation_inflight) |offset| {
