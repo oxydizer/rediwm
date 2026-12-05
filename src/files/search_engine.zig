@@ -567,7 +567,7 @@ pub const Engine = struct {
             };
             const parent_path = task.parent_path orelse {
                 var invalid = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, path, invalid.parent_revision, invalid.expected, invalid.expected_parent);
+                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, path, invalid.parent_revision, invalid.target_revision, invalid.expected, invalid.expected_parent);
                 invalid.deinit(self.allocator);
                 continue;
             };
@@ -648,7 +648,7 @@ pub const Engine = struct {
         while (index < self.pending_validations.items.len) {
             if (self.pending_validations.items[index].lease.id == session_id) {
                 var stale = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision, stale.expected, stale.expected_parent);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision, stale.target_revision, stale.expected, stale.expected_parent);
                 stale.deinit(self.allocator);
             } else {
                 index += 1;
