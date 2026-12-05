@@ -442,6 +442,16 @@ pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
     );
 }
 
+/// Queue validation for a visible result or a traversed directory whose
+/// name does not match the active query.
+pub fn validateRecursivePath(self: *App, path: []const u8) !void {
+    if (self.recursive_result_index.contains(path)) {
+        return self.validateRecursiveResult(path);
+    }
+    const engine = self.search_engine orelse return error.SearchEngineUnavailable;
+    try engine.validateDirectoryPath(self.search_session_id, path);
+}
+
 /// Applies an asynchronous namespace validation only if the indexed
 /// target and parent still describe the exact observation that was submitted.
 pub fn acceptValidationResult(self: *App, result: search_validation.Result) void {
@@ -453,7 +463,66 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
         owned.lease.generation != self.recursive_generation)
         return;
 
-    const indexed = self.recursive_result_index.get(owned.path) orelse return;
+    const indexed_opt = self.recursive_result_index.get(owned.path);
+    if (indexed_opt == null) {
+        if (!owned.expected_is_directory) return;
+        const engine = self.search_engine orelse {
+            self.recursive_search_failed = true;
+            return;
+        };
+        switch (owned.outcome) {
+            .absent => {
+                _ = engine.invalidateSubtree(self.search_session_id, owned.path) catch {
+                    self.recursive_search_failed = true;
+                    return;
+                };
+                _ = pruneConfirmedRemoval(self, owned.path, true);
+                _ = engine.reopenDirectory(self.search_session_id, owned.parent_path) catch {
+                    self.recursive_search_failed = true;
+                };
+            },
+            .present => |observation| {
+                if (observation.parent_changed) {
+                    _ = engine.reopenDirectory(self.search_session_id, owned.parent_path) catch {
+                        self.recursive_search_failed = true;
+                    };
+                }
+            },
+            .replaced => |replacement| {
+                if (replacement.scope != .entry or replacement.observation == null) {
+                    self.recursive_search_failed = true;
+                    return;
+                }
+                const observation = replacement.observation.?;
+                const mode_type = observation.mode & @import("c_gfx").S_IFMT;
+                if (mode_type == @import("c_gfx").S_IFDIR) {
+                    engine.replaceDirectoryUnderParent(
+                        self.search_session_id,
+                        owned.path,
+                        owned.parent_path,
+                    ) catch {
+                        self.recursive_search_failed = true;
+                        return;
+                    };
+                } else {
+                    _ = engine.invalidateSubtree(self.search_session_id, owned.path) catch {
+                        self.recursive_search_failed = true;
+                        return;
+                    };
+                }
+                _ = pruneDescendants(self, owned.path);
+                if (observation.parent_changed) {
+                    _ = engine.reopenDirectory(self.search_session_id, owned.parent_path) catch {
+                        self.recursive_search_failed = true;
+                    };
+                }
+            },
+            .inaccessible, .transient_failure => self.recursive_search_failed = true,
+            .cancelled, .superseded => {},
+        }
+        return;
+    }
+    const indexed = indexed_opt.?;
     if (indexed.device != owned.expected.device or indexed.inode != owned.expected.inode or
         indexed.ctime_sec != owned.expected.ctime_sec or indexed.ctime_nsec != owned.expected.ctime_nsec or
         indexed.birthtime_sec != owned.expected.birthtime_sec or
