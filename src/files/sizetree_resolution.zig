@@ -262,7 +262,7 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
                 prepared_name = null;
             }
             svc.unlock();
-            const ready = hub.waitForPublicationReady(job.path);
+            const ready = hub.waitForPublicationReady(job.path, &svc.park_stop);
             svc.lockAt(@src());
             if (!ready or !current(svc, job)) return false;
             entry.resolution = null;
