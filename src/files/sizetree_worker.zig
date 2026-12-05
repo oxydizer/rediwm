@@ -336,7 +336,7 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
 
     const svc = try Service.create(a, 0, testPolicy);
     defer svc.destroy();
-    svc.mutation_hub = &hub;
+    svc.attachMutationHub(&hub);
     const root = try svc.newNode(root_key, path, .visible);
     svc.enqueue(root, .visible);
 
