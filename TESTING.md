@@ -15,6 +15,10 @@ and read pixels back. The Vulkan target is available when the selected
 wlroots and development libraries support it. Run `scripts/shaders.sh check`
 after editing shader code or layouts. [Renderer qualification](docs/plans/rendering-backend.md)
 
+`python3 tests/arctic_wallpaper.py` checks Arctic Blue's taskbar logo tint,
+default wallpaper, ambient fog, the wake from a window drag, reduced motion
+and wallpaper overrides. Repeat with `REDIWM_TEST_RENDERER=vulkan REDIWM_TEST_SCALE=1.5`.
+
 `python3 tests/rendering_backend.py` checks config precedence and fallback.
 Use `--gles-only --binary /path/to/rediwm` for a `-Dvulkan=false` build.
 Use `REDIWM_TEST_RENDERER=vulkan` with `tests/panorama.py`,

@@ -129,7 +129,8 @@ static bool wait_point(struct pass *p, struct wlr_drm_syncobj_timeline *timeline
     return ok;
 }
 static void texture_draw(struct pass *p, const struct wlr_render_texture_options *o,
-        const struct wlr_gles2_texture_attribs *gl, const struct rediwm_pass_shape *shape) {
+        const struct wlr_gles2_texture_attribs *gl, const struct rediwm_pass_shape *shape,
+        const struct rediwm_wallpaper_fog *fog) {
     const bool external = gl && gl->target == GL_TEXTURE_EXTERNAL_OES;
     struct program *program = !gl || gl->target == GL_TEXTURE_2D || external ? scene_pass_color_program(p, shape, external) : NULL;
     if (!program || !program->id || (shape && !shape_usable(shape))) { p->failed = true; return; }
@@ -156,19 +157,24 @@ static void texture_draw(struct pass *p, const struct wlr_render_texture_options
     const bool polar = shape && shape->sector_texture_height > 0;
     uniform_4fv(program, program->loc.coords, 2, uv);
     if (polar && program->loc.sector_coords.location >= 0) uniform_4fv(program, program->loc.sector_coords, 2, uv);
-    uniform_1f(program, program->loc.mode, 0.f);
+    uniform_1f(program, program->loc.mode, fog ? -1.f : 0.f);
+    if (fog) {
+        uniform_1f(program, program->loc.fog_phase, fog->phase);
+        uniform_4f(program, program->loc.fog_wake, fog->center[0], fog->center[1],
+            fog->displacement[0], fog->displacement[1]);
+    }
     if (shape) scene_pass_set_shape(p, program, shape);
     else uniform_1f(program, program->loc.use_shape, 0.f);
     apply_dim(p, program);
     scene_pass_draw(p, o->clip);
 }
 static void texture_add(struct wlr_render_pass *base, const struct wlr_render_texture_options *o,
-        const struct rediwm_pass_shape *shape) {
+        const struct rediwm_pass_shape *shape, const struct rediwm_wallpaper_fog *fog) {
     struct pass *p = wl_container_of(base, p, base);
     if (p->failed || (o->clip && !pixman_region32_not_empty(o->clip))) return;
     if (p->vk) {
         if (o->texture->renderer != p->renderer->renderer) { p->failed = true; return; }
-        texture_draw(p, o, NULL, shape);
+        texture_draw(p, o, NULL, shape, fog);
         return;
     }
     if (!wlr_texture_is_gles2(o->texture) || o->texture->renderer != p->renderer->renderer ||
@@ -182,10 +188,10 @@ static void texture_add(struct wlr_render_pass *base, const struct wlr_render_te
         wlr_log(WLR_ERROR, "Cannot import declared YCbCr representation; using driver-default conversion");
         p->renderer->yuv_warned = true;
     }
-    texture_draw(p, o, &a, shape);
+    texture_draw(p, o, &a, shape, fog);
 }
 static void add_texture(struct wlr_render_pass *base, const struct wlr_render_texture_options *o) {
-    texture_add(base, o, NULL);
+    texture_add(base, o, NULL, NULL);
 }
 static bool submit(struct wlr_render_pass *base) {
     struct pass *p = wl_container_of(base, p, base);
@@ -276,7 +282,12 @@ void rediwm_scene_pass_add_rect_shaped(struct wlr_render_pass *base,
 void rediwm_scene_pass_add_texture_shaped(struct wlr_render_pass *base,
         const struct wlr_render_texture_options *o, const struct rediwm_pass_shape *shape) {
     owned_pass(base);
-    texture_add(base, o, shape);
+    texture_add(base, o, shape, NULL);
+}
+void rediwm_scene_pass_add_wallpaper_fog(struct wlr_render_pass *base,
+        const struct wlr_render_texture_options *o, const struct rediwm_wallpaper_fog *fog) {
+    owned_pass(base);
+    texture_add(base, o, NULL, fog);
 }
 void rediwm_scene_pass_add_shadow(struct wlr_render_pass *base,
         const struct rediwm_pass_shape *shape, const struct rediwm_pass_shadow *shadow) {

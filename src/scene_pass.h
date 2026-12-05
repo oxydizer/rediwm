@@ -124,6 +124,12 @@ void rediwm_scene_pass_add_rect_shaped(struct wlr_render_pass *,
     const struct wlr_render_rect_options *, const struct rediwm_pass_shape *);
 void rediwm_scene_pass_add_texture_shaped(struct wlr_render_pass *,
     const struct wlr_render_texture_options *, const struct rediwm_pass_shape *);
+struct rediwm_wallpaper_fog {
+    float phase; // one full drift cycle, from 0 to 1
+    float center[2], displacement[2]; // in wallpaper texture coordinates
+};
+void rediwm_scene_pass_add_wallpaper_fog(struct wlr_render_pass *,
+    const struct wlr_render_texture_options *, const struct rediwm_wallpaper_fog *);
 // The shape's shadow. The quad reaches the softness and the offset past the box.
 void rediwm_scene_pass_add_shadow(struct wlr_render_pass *, const struct rediwm_pass_shape *,
     const struct rediwm_pass_shadow *);

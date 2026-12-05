@@ -315,6 +315,11 @@ chrome, capture, or retained panel painting. General rules remain in
   the SDR buffer in the commit event and leaves damage tracking and frame
   cleanup to wlroots. `tests/hdr_linear.py --ten-bit-capture` checks both
   capture protocols and the screencopy buffer release.
+* **Arctic Blue's wallpaper fog** samples the same image UVs as the wallpaper,
+  including its output crop and transform. `output/wallpaper.zig` advances it
+  on a 67 ms deadline while the background is visible, and reports damage to
+  the wallpaper leaf so glass can refresh. Keep the start of moving fog in
+  `wallpaper_fog.glsl` aligned with that source-space damage bound.
 * **The veil** (`rediwm_scene_output_set_veil`, driven by `reveal.zig`) is
   black drawn over every entry and under the software cursor: the session's
   fade in from black and the greeter's fade out. It exists only on DRM and

@@ -383,7 +383,10 @@ bool scene_output_render_entry(struct rediwm_output_renderer *r, struct entry *e
                 device_region(&blend, v, false);
                 pixman_region32_subtract(&blend, &clip, &blend);
                 t.blend_mode = pixman_region32_not_empty(&blend) ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED : WLR_RENDER_BLEND_MODE_NONE;
-                wlr_render_pass_add_texture(pass, &t);
+                if (e->transport == out->fog_wallpaper)
+                    rediwm_scene_pass_add_wallpaper_fog(pass, &t, &out->wallpaper_fog);
+                else
+                    wlr_render_pass_add_texture(pass, &t);
             }
         }
         e->sampled = true;

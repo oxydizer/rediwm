@@ -10,6 +10,7 @@
 #pragma once
 #include "scene_cover_flow.h"
 #include "scene_panorama.h"
+#include "scene_pass.h"
 #include <pixman.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -28,6 +29,9 @@ struct rediwm_scene_outputs;
 struct rediwm_scene_output {
     struct rediwm_panorama panorama;
     struct rediwm_cover_flow cover_flow;
+  const struct rediwm_node *fog_wallpaper; // owned by Output
+  struct rediwm_wallpaper_fog wallpaper_fog;
+  bool fog_visible;
   struct wlr_output *output;
   struct wl_list link; // rediwm_scene_outputs.outputs, by index
   struct rediwm_scene_outputs *outputs;
@@ -59,6 +63,10 @@ struct rediwm_scene_output {
   struct wlr_output_layout_output *layout_output; // NULL once the layout dropped it
   struct wl_listener layout_output_destroy, output_commit, output_damage, output_needs_frame;
 };
+
+void rediwm_scene_output_set_wallpaper_fog(struct rediwm_scene_output *,
+    const struct rediwm_node *, const struct rediwm_wallpaper_fog *);
+bool rediwm_scene_output_wallpaper_fog_visible(const struct rediwm_scene_output *);
 
 struct rediwm_scene_outputs {
   struct wl_list outputs; // rediwm_scene_output.link

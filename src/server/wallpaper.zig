@@ -39,6 +39,7 @@ pub const Wallpaper = struct {
     buffer: *wlr.Buffer,
     /// Without alpha: hides what is below, as the decoded image's format said.
     opaque_image: bool,
+    arctic_fog: bool = false,
 
     pub fn width(w: Wallpaper) i32 {
         return w.buffer.width;
@@ -104,11 +105,12 @@ pub const Wallpaper = struct {
     }
 };
 
-pub fn applyDecodedWallpaper(server: *Server, decoded: png.Image) void {
-    const shown = Wallpaper.fromDecoded(server, decoded) orelse {
+fn applyDecodedWallpaper(server: *Server, decoded: png.Image, path: []const u8) void {
+    var shown = Wallpaper.fromDecoded(server, decoded) orelse {
         startup.markWallpaperFailed();
         return;
     };
+    shown.arctic_fog = isArcticMountains(server, path);
     const old = server.wallpaper;
     server.wallpaper = shown;
     var iterator = server.outputs.iterator(.forward);
@@ -117,6 +119,14 @@ pub fn applyDecodedWallpaper(server: *Server, decoded: png.Image) void {
     }
     server.world.panorama.syncWallpaper(server);
     if (old) |prev| prev.release();
+}
+
+fn isArcticMountains(server: *Server, path: []const u8) bool {
+    if (server.greeter_mode or !std.mem.eql(u8, std.fs.path.basename(path), "arctic-mountains.webp")) return false;
+    const allocator = @import("../main.zig").gpa;
+    const dir = wallpapers.bundledDir(allocator, server.io) catch return false;
+    defer allocator.free(dir);
+    return std.mem.eql(u8, dir, std.fs.path.dirname(path) orelse "");
 }
 
 pub fn handleCatalogWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
@@ -219,7 +229,7 @@ pub fn handleWallpaperWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int
         if (server.wallpaper_displayed_path) |path| gpa.free(path);
         server.wallpaper_displayed_path = gpa.dupe(u8, loader.paths[result.path_index]) catch null;
         server.wallpaper_failed = result.path_index != 0;
-        applyDecodedWallpaper(server, result.image);
+        applyDecodedWallpaper(server, result.image, loader.paths[result.path_index]);
         if (server.wallpaper_thumb) |old| old.deinit(gpa);
         server.wallpaper_thumb = result.thumb;
     } else if (loader.takeFailed()) {

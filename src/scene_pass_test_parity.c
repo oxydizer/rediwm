@@ -230,7 +230,7 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
         struct pass *p = wl_container_of(base, p, base);
         // Force a real external EGLImage through the same draw routine; this
         // driver's normal import of an RGB dmabuf chooses a 2D target.
-        texture_draw(p, &o, &a, NULL);
+        texture_draw(p, &o, &a, NULL, NULL);
         assert(wlr_render_pass_submit(base));
         assert(compare(r, actual, expected) <= 1);
         // The shaped external program with a cover-everything shape is the same draw.
@@ -239,7 +239,7 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
         assert(base);
         clear(base);
         p = wl_container_of(base, p, base);
-        texture_draw(p, &o, &a, &cover);
+        texture_draw(p, &o, &a, &cover, NULL);
         assert(wlr_render_pass_submit(base));
         assert(compare(r, actual, expected) <= 1);
         // And through a rounded, bordered shape the external texture equals the 2D
@@ -255,7 +255,7 @@ static void external_texture(struct rediwm_scene_renderer *r, struct wlr_allocat
         assert(base);
         clear(base);
         p = wl_container_of(base, p, base);
-        texture_draw(p, &o, &a, &round);
+        texture_draw(p, &o, &a, &round, NULL);
         assert(wlr_render_pass_submit(base));
         assert(compare(r, actual, expected) <= 1);
         // Two blank images would also match: the corner must be cut, the middle drawn.

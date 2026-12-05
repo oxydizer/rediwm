@@ -70,6 +70,7 @@ greeter_unveiled: bool = true,
 server: *Server,
 wlr_output: *wlr.Output,
 wallpaper: ?*sn.Buffer = null,
+wallpaper_fog: output_wallpaper.Fog = .{},
 taskbar: ?*Taskbar = null,
 dock: @import("Dock.zig") = .{},
 zone_headers: @import("zone_headers.zig") = .{},
@@ -601,6 +602,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     output.osd.deinit();
     output.lock_view.tree.node.destroy();
 
+    output_wallpaper.stopFog(output);
     if (output.wallpaper) |node| node.node.destroy();
     output.dock.deinit();
     if (output.taskbar) |bar| {
