@@ -167,15 +167,15 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         };
 
         if (self.recursive_result_index.get(path)) |existing| {
-            freeSentinel(self.allocator, path);
             if (existing.position >= self.recursive_results.items.len) {
+                freeSentinel(self.allocator, path);
                 self.recursive_search_failed = true;
                 continue;
             }
             const item = &self.recursive_results.items[existing.position];
-            if (!std.mem.eql(u8, item.path, path) or
-                item.device_id != existing.device or item.inode_id != existing.inode)
-            {
+            const same_path = std.mem.eql(u8, item.path, path);
+            freeSentinel(self.allocator, path);
+            if (!same_path or item.device_id != existing.device or item.inode_id != existing.inode) {
                 self.recursive_search_failed = true;
                 continue;
             }
