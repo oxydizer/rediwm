@@ -800,7 +800,6 @@ test "capacity observer cancellation precedes pending callbacks on close" {
 test "socket writes remain successful without armed capacity demand" {
     const display = try wl.Server.create();
     defer display.destroy();
-    const loop = display.getEventLoop();
     var fds: [2]c_int = undefined;
     try std.testing.expectEqual(@as(c_int, 0), c.socketpair(
         std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &fds,
@@ -809,7 +808,7 @@ test "socket writes remain successful without armed capacity demand" {
     const Owner = struct {
         fn notified(_: ?*anyopaque, _: *Connection) void {}
     };
-    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = fds[0], .event_loop = loop };
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = fds[0], .event_loop = display.getEventLoop() };
     defer {
         conn.unregisterCapacityObserver();
         _ = c.close(fds[0]);
