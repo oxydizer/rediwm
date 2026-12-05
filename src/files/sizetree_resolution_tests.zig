@@ -640,7 +640,7 @@ test "sizetree path resolution retries when mutation epoch changes after dispatc
 
     const svc = try Service.create(a, 0, auto);
     defer svc.destroy();
-    svc.attachMutationHub(&hub);
+    try svc.attachMutationHub(&hub);
     var owner = svc.registerOwner();
     defer owner.deinit();
 
@@ -661,4 +661,22 @@ test "sizetree path resolution retries when mutation epoch changes after dispatc
     try std.testing.expect(!svc.resolved(current, key(1), true));
     try std.testing.expectEqual(@as(u32, 1), svc.by_key.count());
     try std.testing.expectEqual(@as(?u64, null), svc.paths.get("/root").?.resolution);
+}
+
+test "sizetree rejects mutation hub attachment after measurement starts" {
+    var hub: @import("mutation_hub.zig").Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const a = std.testing.allocator;
+    const svc = try Service.create(a, 0, auto);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    svc.request(&owner, "/root", .visible, .{});
+    const job = try takeResolution(svc);
+    defer job.deinit(a);
+    _ = svc.resolved(job, key(1), true);
+    try std.testing.expectError(error.MeasurementAlreadyStarted, svc.attachMutationHub(&hub));
+    try std.testing.expect(svc.mutation_hub == null);
 }
