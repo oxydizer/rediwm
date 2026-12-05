@@ -1743,7 +1743,7 @@ test "subtree invalidation scans queued and dispatched records linearly" {
     try std.testing.expect(scheduler.reconciliation_scan_steps <= 2 * total);
 }
 
-test "birth time distinguishes directory replacement from ordinary ctime changes" {
+test "birth time distinguishes directory replacement from content change while preserving descendants" {
     const allocator = std.testing.allocator;
     var service = sessions.Service.init(allocator);
     defer service.deinit();
@@ -1776,6 +1776,9 @@ test "birth time distinguishes directory replacement from ordinary ctime changes
     _ = try scheduler.enqueueChildren(lease, "/root", 0, &first);
     var original = scheduler.takeNext().?;
     defer original.deinit(allocator);
+    _ = try scheduler.enqueueRoot(lease, "/root/child/grandchild");
+    var grandchild = scheduler.takeNext().?;
+    defer grandchild.deinit(allocator);
 
     var content_change: discovery.SearchBatch = .{ .allocator = allocator };
     defer content_change.deinit();
@@ -1794,8 +1797,13 @@ test "birth time distinguishes directory replacement from ordinary ctime changes
     });
     _ = try scheduler.enqueueChildren(lease, "/root", 0, &content_change);
     try std.testing.expect(!content_change.entries.items[0].identity_replaced);
-    try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, original.path, original.revision));
-    try std.testing.expectEqual(@as(usize, 0), scheduler.queuedCount());
+    try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, original.path, original.revision));
+    try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, grandchild.path, grandchild.revision));
+    try std.testing.expectEqual(@as(usize, 1), scheduler.queuedCount());
+    var reopened = scheduler.takeNext().?;
+    defer reopened.deinit(allocator);
+    try std.testing.expectEqualStrings(original.path, reopened.path);
+    try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, grandchild.path, grandchild.revision));
 
     var replacement: discovery.SearchBatch = .{ .allocator = allocator };
     defer replacement.deinit();
@@ -1815,5 +1823,7 @@ test "birth time distinguishes directory replacement from ordinary ctime changes
     _ = try scheduler.enqueueChildren(lease, "/root", 0, &replacement);
     try std.testing.expect(replacement.entries.items[0].identity_replaced);
     try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, original.path, original.revision));
+    try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, reopened.path, reopened.revision));
+    try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, grandchild.path, grandchild.revision));
     try std.testing.expectEqual(@as(usize, 1), scheduler.queuedCount());
 }
