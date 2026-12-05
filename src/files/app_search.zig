@@ -479,6 +479,18 @@ pub const ResultIndexEntry = struct {
     inode: u64,
 };
 
+fn resultIndexConsistent(self: *const App) bool {
+    if (self.recursive_result_index.count() != self.recursive_results.items.len) return false;
+    for (self.recursive_results.items, 0..) |item, position| {
+        const indexed = self.recursive_result_index.get(item.path) orelse return false;
+        if (indexed.position != position or indexed.device != item.device_id or indexed.inode != item.inode_id)
+            return false;
+        const key = self.recursive_result_index.getKey(item.path) orelse return false;
+        if (@intFromPtr(key.ptr) != @intFromPtr(item.path.ptr)) return false;
+    }
+    return true;
+}
+
 /// Remove only descendants of a replaced directory, retaining the
 /// replacement row itself. Stable compaction keeps the persistent index
 /// positions synchronized without rebuilding the hash map.
@@ -860,4 +872,10 @@ test "recursive result descendant pruning preserves index positions and accounti
         expected_bytes += resultCharge(item.name.len, item.label.len, item.path.len) + result_index_charge;
     }
     try std.testing.expectEqual(expected_bytes, app.recursive_result_bytes);
+    try std.testing.expect(resultIndexConsistent(&app));
+
+    try std.testing.expectEqual(@as(usize, 1), pruneConfirmedRemoval(&app, "/root/sibling.txt", false));
+    try std.testing.expect(resultIndexConsistent(&app));
+    try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
+    try std.testing.expectEqual(@as(usize, 2), app.recursive_result_index.count());
 }
