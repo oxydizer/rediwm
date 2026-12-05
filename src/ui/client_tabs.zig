@@ -20,6 +20,7 @@ pub const Tab = struct {
     title: []const u8,
     modified: bool = false,
     attention: bool = false,
+    attention_kind: @import("widgets/title_tabs.zig").Attention = .none,
     progress: @import("widgets/progress_ring.zig").Progress = .{},
 };
 
@@ -153,6 +154,11 @@ pub fn publish(self: *Self, tabs: []const Tab, selected: u32, leading: bool) voi
         var flags: u32 = 0;
         if (tab.modified) flags |= flag_modified;
         if (tab.attention) flags |= flag_attention;
+        switch (tab.attention_kind) {
+            .success => flags |= 4,
+            .failure => flags |= 8,
+            .none, .neutral => {},
+        }
         strip.addTab(tab.id, title, null, flags);
         if (strip.getVersion() >= 3 and tab.progress.state != .hidden) {
             strip.setTabProgress(tab.id, @backingInt(tab.progress.state), tab.progress.percent);
@@ -201,6 +207,7 @@ fn signature(tabs: []const Tab, selected: u32, leading: bool) u64 {
         h.update(std.mem.asBytes(&tab.id));
         h.update(std.mem.asBytes(&tab.modified));
         h.update(std.mem.asBytes(&tab.attention));
+        h.update(std.mem.asBytes(&tab.attention_kind));
         h.update(std.mem.asBytes(&tab.progress));
         // Titles are length-prefixed so "ab","c" differs from "a","bc".
         const length: u32 = @intCast(tab.title.len);
