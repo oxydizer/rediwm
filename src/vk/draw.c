@@ -21,7 +21,7 @@ static struct vk_chunk *new_chunk(struct vk_frame *frame, size_t minimum) {
         if (chunk->capacity < minimum) continue;
         wl_list_remove(&chunk->link);
         wl_list_insert(&frame->chunks, &chunk->link);
-        device->spare_count--;
+        device->spare_chunk_count--;
         chunk->used = sizeof(positions);
         chunk->texture_sets = 0;
         goto descriptors;
@@ -164,24 +164,25 @@ bool vk_draw(struct pass *pass, const pixman_region32_t *clip, const float *vert
         memcpy(frame->last_bindings, bindings, sizeof(bindings));
     }
     vk_render_begin(frame);
+    VkCommandBuffer draw_commands = frame->commands->draws;
     if (pipeline != frame->bound_pipeline) {
-        vkCmdBindPipeline(frame->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdBindPipeline(draw_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         frame->bound_pipeline = pipeline;
     }
-    vkCmdSetViewport(frame->commands, 0, 1, &(VkViewport){0, 0, frame->width, frame->height, 0, 1});
+    vkCmdSetViewport(draw_commands, 0, 1, &(VkViewport){0, 0, frame->width, frame->height, 0, 1});
     const uint32_t dynamic_offset = offset;
-    vkCmdBindDescriptorSets(frame->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout->layout, 0, 2, sets, 1,
+    vkCmdBindDescriptorSets(draw_commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout->layout, 0, 2, sets, 1,
                             &dynamic_offset);
-    vkCmdBindVertexBuffers(frame->commands, 0, 1, &chunk->buffer, &vertex_offset);
-    int n = 1;
-    const pixman_box32_t *boxes = clip ? pixman_region32_rectangles((pixman_region32_t *)clip, &n) : NULL;
-    for (int i = 0; i < n; i++) {
+    vkCmdBindVertexBuffers(draw_commands, 0, 1, &chunk->buffer, &vertex_offset);
+    int scissor_count = 1;
+    const pixman_box32_t *boxes = clip ? pixman_region32_rectangles((pixman_region32_t *)clip, &scissor_count) : NULL;
+    for (int i = 0; i < scissor_count; i++) {
         if (boxes) {
             const struct wlr_box scissor = scene_pass_scissor(pass, boxes[i]);
             if (!wlr_box_intersection(&box, &viewport, &scissor)) continue;
         }
-        vkCmdSetScissor(frame->commands, 0, 1, &(VkRect2D){{box.x, box.y}, {box.width, box.height}});
-        vkCmdDraw(frame->commands, count, 1, 0, 0);
+        vkCmdSetScissor(draw_commands, 0, 1, &(VkRect2D){{box.x, box.y}, {box.width, box.height}});
+        vkCmdDraw(draw_commands, count, 1, 0, 0);
     }
     return true;
 }
