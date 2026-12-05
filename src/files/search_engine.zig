@@ -367,7 +367,7 @@ pub const Engine = struct {
         parent_ctime_sec: i64,
         parent_ctime_nsec: i64,
         parent_revision: u64,
-        target_revision: ?u64 = null,
+        target_revision: ?u64,
     ) !void {
         const lease = self.leases.get(session_id) orelse return error.UnknownSession;
         if (!self.sessions.accepts(lease)) return error.CancelledSession;
@@ -1754,6 +1754,7 @@ test "validation workers reject results after the parent traversal revision chan
             parent.ctime_sec,
             parent.ctime_nsec,
             parent_revision,
+            null,
         );
     }
     try std.testing.expectEqual(max_session_validation_inflight, engine.active_validations.items.len);
@@ -1769,6 +1770,7 @@ test "validation workers reject results after the parent traversal revision chan
         parent.ctime_sec,
         parent.ctime_nsec,
         parent_revision,
+        null,
     ));
 
     // This advances the parent revision after submission but before result
