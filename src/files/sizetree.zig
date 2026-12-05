@@ -402,7 +402,10 @@ pub const Service = struct {
         defer self.unlock();
         std.debug.assert(self.mutation_hub == null or self.mutation_hub.? == hub);
         self.mutation_hub = hub;
-        if (hub.synchronizedEpoch()) |epoch| self.mutation_applied_epoch = epoch;
+        if (hub.synchronizedEpoch()) |epoch| {
+            self.mutation_applied_epoch = epoch;
+            self.bump();
+        }
     }
 
     /// The caller owns this registration and releases it before the service.
@@ -686,8 +689,10 @@ pub const Service = struct {
         self.lockAt(@src());
         defer self.unlock();
         const hub = self.mutation_hub orelse return error.NoMutationHub;
-        if (try hub.completeDelivery(token)) |epoch|
+        if (try hub.completeDelivery(token)) |epoch| {
             self.mutation_applied_epoch = epoch;
+            self.bump();
+        }
     }
 
     /// Called under the mutex before interpreting any scan outcome.
