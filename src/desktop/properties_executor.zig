@@ -275,6 +275,70 @@ test "completion backpressure rejects mutation and retains newest queued read" {
     try std.testing.expectEqual(@as(u64, 4), last.tag);
 }
 
+test "accepted permission survives dialog close and path replacement" {
+    // A paused executor models the time between acceptance and execution.
+    // The request must pin the old inode even after its original dialog
+    // closes and the pathname begins referring to a replacement.
+    const fixtures = @import("../files_tests.zig");
+    const ops = @import("../files/ops.zig");
+    const properties = @import("../files/properties.zig");
+    var storage: [256]u8 = undefined;
+    const root = try fixtures.makeTestDir(&storage);
+    defer ops.deleteRecursive(std.testing.allocator, root) catch {};
+
+    const original = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/original", .{root}, 0);
+    defer std.testing.allocator.free(original);
+    const moved = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/moved", .{root}, 0);
+    defer std.testing.allocator.free(moved);
+
+    try fixtures.writeTestFile(original, "original");
+    try std.testing.expectEqual(@as(c_int, 0), c.chmod(original, 0o600));
+    var dialog = try properties.State.init(std.testing.allocator, original, null);
+    var dialog_closed = false;
+    defer if (!dialog_closed) dialog.deinit();
+
+    var reaper: reaping.Reaper = undefined;
+    try reaper.start();
+    defer reaper.deinit();
+    const executor = try Executor.start(std.testing.io, &reaper);
+    defer executor.retire();
+    pause(executor, true);
+
+    const target = dialog.singleTarget();
+    try executor.submit(73, .{ .change_permissions = .{
+        .targets = &.{target},
+        .bit = 2,
+        .enabled = true,
+        .fd = dialog.fd,
+    } });
+
+    // This is the lifetime boundary: the source fd and snapshot are gone,
+    // but the accepted request still owns its duplicated fd and identity.
+    dialog.deinit();
+    dialog_closed = true;
+    try std.testing.expectEqual(@as(c_int, 0), c.rename(original, moved));
+    try fixtures.writeTestFile(original, "replacement");
+    try std.testing.expectEqual(@as(c_int, 0), c.chmod(original, 0o600));
+
+    pause(executor, false);
+    const completion = try waitCompletion(executor);
+    defer completion.deinit();
+    try std.testing.expectEqual(@as(u64, 73), completion.tag);
+    const reply = completion.reply orelse return error.MissingReply;
+    const results = try reply.data.permissions;
+    try std.testing.expectEqual(@as(usize, 1), results.len);
+    try std.testing.expect(results[0].failure == null);
+    try std.testing.expect(results[0].changed);
+
+    var old_stat: c.struct_stat = undefined;
+    var new_stat: c.struct_stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.lstat(moved, &old_stat));
+    try std.testing.expectEqual(@as(c_int, 0), c.lstat(original, &new_stat));
+    try std.testing.expect(old_stat.st_ino != new_stat.st_ino or old_stat.st_dev != new_stat.st_dev);
+    try std.testing.expectEqual(@as(c.mode_t, 0o700), old_stat.st_mode & 0o7777);
+    try std.testing.expectEqual(@as(c.mode_t, 0o600), new_stat.st_mode & 0o7777);
+}
+
 test "queued permission is not superseded by metadata" {
     var reaper: reaping.Reaper = undefined;
     try reaper.start();
