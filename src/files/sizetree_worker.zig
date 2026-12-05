@@ -14,6 +14,20 @@ fn testPolicy(_: u32, _: u32, _: ?u64) ?bool {
     return true;
 }
 
+/// Called with the service mutex held. Keep the worker accounted as
+/// active while parked, but let mutation delivery acquire the service lock.
+fn waitAndRequeueScan(self: *Service, hub: *mutation_hub.Hub, ref: anytype, path: []const u8) void {
+    self.nodes.items[ref.id].scanning = false;
+    self.unlock();
+    const open = hub.waitForUnblocked(path);
+    self.lockAt(@src());
+    if (!open) return;
+    const id = self.liveId(ref) orelse return;
+    const node = &self.nodes.items[id];
+    if (node.self_pending and !node.scanning and node.queued == null)
+        self.enqueue(id, node.level);
+}
+
 pub const Scratch = struct {
     found: std.ArrayList(Service.Child) = .empty,
     names: std.ArrayList(u8) = .empty,
@@ -96,9 +110,9 @@ pub fn workerLoop(self: *Service) void {
                                     self.mutation_applied_epoch = scan.hub_epoch;
                                 } else {
                                     // A mutation began or completed after this
-                                    // scan was dispatched. Discard its plan.
-                                    self.retryScan(id);
-                                    retry = true;
+                                    // scan was dispatched. Park until its scope
+                                    // is clear, then dispatch a fresh read.
+                                    waitAndRequeueScan(self, hub, scan.ref, job.path.?);
                                 }
                             }
                         } else {
