@@ -106,6 +106,39 @@ test "desktop Open With search supports keyboard focus and pointer selection" {
     try std.testing.expectEqual(.open_with, app.edit);
 }
 
+test "desktop picker damages buttons on approach and clears their glow on leave" {
+    const picker = @import("../files/open_with.zig");
+    const theme = @import("ui").theme;
+    const saved_theme = theme.global;
+    defer theme.global = saved_theme;
+    theme.global = .{ .button_relief = .flat, .border_glow_reach = 16, .border_glow = .{ 1, 0, 0, 1 } };
+    var app = App{
+        .worker = undefined,
+        .geometry = .{ .w = 940, .h = 540, .bottom = 0 },
+        .edit = .add_app,
+        .applications = picker.State.initShortcuts(a, &.{}),
+    };
+    defer app.closePicker();
+    const geo = app.applications.?.geometry(940, 540);
+    const x = geo.box.x + geo.cancel.x + geo.cancel.w / 2;
+    const y = geo.box.y + geo.cancel.y + geo.cancel.h + 2;
+    app.motion(10, 10);
+    app.presented();
+    app.motion(x, y);
+    const cancel = &app.applications.?.cancel_button;
+    try std.testing.expectEqual(.idle, cancel.state.pointer);
+    try std.testing.expectEqual(@as(f32, 2), cancel.state.proximity_distance);
+    try std.testing.expect(app.dirty and !app.damage.full);
+    app.presented();
+    app.motion(x, y);
+    try std.testing.expect(!app.dirty);
+    app.leave();
+    try std.testing.expect(app.dirty and std.math.isInf(cancel.state.proximity_distance));
+    app.presented();
+    app.leave();
+    try std.testing.expect(!app.dirty);
+}
+
 test "button release does not cancel the launch triggered by its press" {
     var app = App{ .worker = undefined, .launching_until = 30000 };
     app.button(272, false);

@@ -108,6 +108,16 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   or leave the damage bounds. `Renderer.reliefActive` tells it whether to drop
   the hand-made rim or cast shadow the relief replaces; flat keys must leave
   its pixels byte-identical.
+* Hand-laid dialog buttons keep one `ui.button_interaction.Control` per
+  button. Before painting, step them with `Frame` on the host's existing
+  animation clock. Supply panel-local boxes and the visible clip, pass null
+  for a hidden button, and use the returned window-space damage and active
+  flag. Layout and theme changes still invalidate the host. The button
+  painter owns the variant policy: secondary buttons can lift, focus,
+  selection and press keep their treatments, and primary, ghost and chrome
+  controls can glow without animated relief. Popup menu entries retain their
+  menu highlight. Files toolbar relief follows distance and taskbar chips
+  use their existing hover curve.
 * **Pointer effects in Cairo app clients repaint only what they change.**
   `cairo.drawProximityGlow` returns before allocating a layer when the glow is
   off, unlit, or outside the context's clip, and sizes its layer to the visible
