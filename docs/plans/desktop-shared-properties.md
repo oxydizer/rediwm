@@ -92,6 +92,12 @@ Gate: correct behavior for regular files, directories, symlinks, broken links an
 
 Remove legacy ordinary Properties paint/input and redundant adapter code only after parity. Expand lifecycle tests for stalled in-flight work, queue saturation, descriptor lifetime and destruction. Verify Files and Trash regressions. Run the Phase 4 release gate and complete live testing before opening the PR.
 
+#### Stalled-worker qualification
+
+The existing headless lifecycle harness exercises a cooperative scanner barrier: Desktop teardown requests stop, the worker wakes, and the process reaper joins it. That verifies the handoff path but does not model a worker that cannot respond to cancellation.
+
+A deterministic non-cooperative barrier now holds a dequeued directory-size job until the test explicitly releases it. The regression test cancels the job, requests pool stop, hands the pool to the reserved reaper slot, and verifies that the handoff returns while the reaper is still blocked joining the worker. It then releases the worker and verifies that retirement completes. This proves the ownership/handoff contract under a stalled worker; it is not a kernel-level blocked syscall or a FUSE/hung-mount test. The real filesystem-syscall case remains an explicit qualification limitation.
+
 Architectural boundaries: Desktop owns presentation and input; Files owns widget behavior and filesystem semantics; the executor owns asynchronous requests; the reaper owns retired resources. No duplicate widgets, second Files service, IPC expansion or unrelated refactoring.
 
 ## Phase 4 — verification
