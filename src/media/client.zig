@@ -492,6 +492,64 @@ test "unique owner loss invalidates unresolved owner lookups before stale replie
     try std.testing.expect(client.reconcile_needed);
 }
 
+test "alias departure preserves replacement owner and rejects stale snapshot" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const replaced_name = player_prefix ++ "shared";
+    const old_token = (try client.registry.observe(replaced_name, ":1.7")).?;
+    const sibling = (try client.registry.observe(player_prefix ++ "sibling", ":1.7")).?;
+    const unrelated = (try client.registry.observe(player_prefix ++ "unrelated", ":1.8")).?;
+    client.registry.selected = old_token;
+
+    // An owner replacement invalidates the old token and selection while
+    // leaving other aliases of the departing service for bulk cleanup.
+    const fresh = (try client.registry.observe(replaced_name, ":1.9")).?;
+    try std.testing.expect(client.registry.selected == null);
+    try std.testing.expect(fresh > old_token);
+
+    // The delayed snapshot from the old ownership epoch must not change
+    // the newly installed player, even if it arrives successfully.
+    const slot = &client.pending_snapshots[0];
+    slot.* = .{ .client = &client, .token = old_token, .revision = 0 };
+    var reply_body: wire.Writer = .{ .allocator = allocator };
+    defer reply_body.deinit();
+    const props = try reply_body.beginArray(8);
+    try reply_body.alignTo(8);
+    try reply_body.string("PlaybackStatus");
+    try reply_body.variant("s");
+    try reply_body.string("Playing");
+    try reply_body.endArray(props);
+    var reply = try wire.encode(allocator, .method_return, 0, 2, .{
+        .sender = ":1.7",
+        .reply_serial = 1,
+        .signature = "a{sv}",
+    }, &reply_body);
+    defer reply.deinit();
+    Client.snapshotReply(slot, &connection, try wire.decode(reply.bytes.items));
+    try std.testing.expect(slot.client == null);
+    try std.testing.expectEqual(@as(u64, 0), client.registry.find(fresh).?.revision);
+    try std.testing.expectEqual(@as(usize, 3), client.registry.count);
+
+    var signal_body: wire.Writer = .{ .allocator = allocator };
+    defer signal_body.deinit();
+    try signal_body.string(":1.7");
+    try signal_body.string(":1.7");
+    try signal_body.string("");
+    var signal = try wire.encode(allocator, .signal, 0, 3, .{
+        .path = bus_path,
+        .interface = bus_name,
+        .member = "NameOwnerChanged",
+        .signature = "sss",
+    }, &signal_body);
+    defer signal.deinit();
+    try Client.ownerChanged(&client, &connection, try wire.decode(signal.bytes.items));
+    try std.testing.expectEqual(@as(usize, 2), client.registry.count);
+    try std.testing.expect(client.registry.find(sibling) == null);
+    try std.testing.expect(client.registry.find(fresh) != null);
+    try std.testing.expect(client.registry.find(unrelated) != null);
+}
+
 test "owner callback releases failed and invalidated request slots" {
     var connection: dbus.Connection = .{ .allocator = std.testing.allocator, .fd = -1 };
     var client: Client = .{ .allocator = std.testing.allocator, .connection = &connection };
