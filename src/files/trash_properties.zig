@@ -57,6 +57,7 @@ fn contains(rect: Rect, x: f32, y: f32) bool {
 }
 
 pub const State = struct {
+    buttons: card.Buttons = .{},
     placement: dialog.Placement = .{},
     /// The Trash's `files` directory, shown as its location.
     path: []const u8 = "",
@@ -111,6 +112,10 @@ pub const State = struct {
         return self.placement.motion(Geometry.init(w, h).box, w, h, x, y);
     }
 
+    pub fn stepButtons(self: *State, now: i64, w: i32, h: i32, x: f64, y: f64) @import("ui").button_interaction.Frame {
+        return self.buttons.step(now, self.geometry(w, h), x, y, contentShift(), true, self.keyboard_focus and self.focus == .close, self.keyboard_focus and self.focus == .open);
+    }
+
     pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) Target {
         const geo = self.geometry(w, h);
         const px: f32 = @floatCast(x - geo.box.x);
@@ -143,17 +148,17 @@ pub const State = struct {
     }
 
     /// Dims the host window behind the card, then draws it.
-    pub fn draw(self: *const State, ctx: anytype, w: i32, h: i32, mx: f64, my: f64, background: ?[4]f32, cfg: icon_theme.Config, io: std.Io) void {
+    pub fn draw(self: *const State, ctx: anytype, w: i32, h: i32, background: ?[4]f32, cfg: icon_theme.Config, io: std.Io) void {
         const cr: *c.cairo_t = @ptrCast(ctx);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
         shell_ui.setSource(cr, dialog.backdropColor());
         c.cairo_paint(cr);
-        self.drawWindow(ctx, w, h, mx, my, background, cfg, io);
+        self.drawWindow(ctx, w, h, background, cfg, io);
     }
 
     /// Floating compositor prompts have no app-sized backdrop to dim.
-    pub fn drawWindow(self: *const State, ctx: anytype, w: i32, h: i32, mx: f64, my: f64, background: ?[4]f32, cfg: icon_theme.Config, io: std.Io) void {
+    pub fn drawWindow(self: *const State, ctx: anytype, w: i32, h: i32, background: ?[4]f32, cfg: icon_theme.Config, io: std.Io) void {
         const cr: *c.cairo_t = @ptrCast(ctx);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
@@ -167,12 +172,11 @@ pub const State = struct {
         renderer.palette = palette;
         dialog.paintWindowFrame(renderer, layer.local(), background);
         dialog.paintWindowTitle(renderer, layer.local(), tr("Properties"), .trash_can, null);
-        const hover = self.hit(w, h, mx, my);
-        button.paint(renderer, geo.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .focused = self.keyboard_focus and self.focus == .close, .pointer = if (hover == .close) .hover else .idle });
+        button.paint(renderer, geo.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, self.buttons.close.state);
         // The body is the app surface: it takes the app's foreground, not the dark chrome's.
         palette.fg = theme.global.forApp().window_fg;
         renderer.palette = palette;
-        renderer.clip = .{ .x = 12, .y = 49 + contentShift(), .w = geo.box.w - 24, .h = geo.box.h - 59 - contentShift() };
+        renderer.clip = card.bodyClip(geo.box, contentShift());
         const shift = -contentShift();
         // The same artwork the desktop and sidebar show: a pack's, else the glyph.
         const art = icons.getPack(cfg, io, "user-trash", @intFromFloat(44 * shell_ui.scaleOf(cr)));
@@ -182,7 +186,7 @@ pub const State = struct {
             .name = tr("Trash"),
             .kind = tr("Deleted files and folders"),
         });
-        card.paintOpen(renderer, geo.box.w, shift, tr("Open"), self.keyboard_focus and self.focus == .open, hover == .open);
+        card.paintOpen(renderer, geo.open, tr("Open"), self.buttons.open.state);
         var items_buf: [64]u8 = undefined;
         var size_buf: [128]u8 = undefined;
         var short_buf: [32]u8 = undefined;

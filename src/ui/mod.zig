@@ -7,6 +7,7 @@ pub const window_chrome = @import("window_chrome.zig");
 pub const theme = @import("theme.zig");
 pub const border_glow = @import("border_glow");
 pub const input = @import("input.zig");
+pub const button_interaction = @import("button_interaction.zig");
 pub const interaction_surface = @import("interaction_surface.zig");
 pub const trackpad_navigation = @import("trackpad_navigation.zig");
 

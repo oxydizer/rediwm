@@ -98,6 +98,7 @@ pub const Geometry = struct {
 };
 
 pub const State = struct {
+    buttons: card.Buttons = .{},
     placement: frame.Placement = .{},
     allocator: std.mem.Allocator,
     path: [:0]const u8 = "",
@@ -312,6 +313,10 @@ pub const State = struct {
         return .{ date(self.created, created_buf), date(self.stat.st_mtim.tv_sec, modified_buf), std.fs.path.dirname(self.path) orelse "/", self.owner, self.group };
     }
 
+    pub fn stepButtons(self: *State, now: i64, w: i32, h: i32, x: f64, y: f64) @import("ui").button_interaction.Frame {
+        return self.buttons.step(now, self.geometry(w, h), x, y, contentShift(), self.selection.len == 0, self.keyboard_focus and self.focus == .close, self.keyboard_focus and self.focus == .open);
+    }
+
     pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) Target {
         const placed = self.geometry(w, h);
         const px: f32 = @floatCast(x - placed.box.x);
@@ -387,8 +392,8 @@ pub const State = struct {
         const icon = icons.get(cfg, io, "text-x-generic", @intFromFloat(@as(f32, @floatFromInt(metrics.iconSize())) * ui.scaleOf(cr)));
         frame.paintWindowTitle(renderer, layer.local(), tr("Properties"), .view_list, if (icon) |image| .{ .pixels = image.pixels, .width = @intCast(image.size), .height = @intCast(image.size) } else null);
         const hover = self.hit(w, h, mx, my);
-        button.paint(renderer, placed.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .focused = self.keyboard_focus and self.focus == .close, .pointer = if (hover == .close) .hover else .idle });
-        renderer.clip = .{ .x = 12, .y = 49 + contentShift(), .w = placed.box.w - 24, .h = placed.box.h - 59 - contentShift() };
+        button.paint(renderer, placed.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, self.buttons.close.state);
+        renderer.clip = card.bodyClip(placed.box, contentShift());
         const shift = placed.scroll - contentShift();
         const grouped = self.selection.len != 0;
         const preview = if (grouped) null else self.preview orelse icons.get(cfg, io, if (self.isDirectory()) "folder" else "text-x-generic", @intFromFloat(44 * ui.scaleOf(cr)));
@@ -403,7 +408,7 @@ pub const State = struct {
             .name = name,
             .kind = self.description,
         });
-        if (!grouped) card.paintOpen(renderer, placed.box.w, shift, tr("Open"), self.keyboard_focus and self.focus == .open, hover == .open);
+        if (!grouped) card.paintOpen(renderer, placed.open, tr("Open"), self.buttons.open.state);
         var size_buf: [128]u8 = undefined;
         var disk_buf: [64]u8 = undefined;
         const sum = self.totals();

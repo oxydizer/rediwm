@@ -336,17 +336,25 @@ test "Files keeps theme colours and font names alive after parsing" {
 }
 
 // Reuse the shell's value parsers, without importing compositor dependencies
-// into the standalone client. Only the global and wheel animation tables apply.
+// into the standalone client. Buttons share the shell hover curve.
 fn parseAnimations(bytes: []const u8) anim.Settings {
     var settings: anim.Settings = .{};
-    var flags: anim_config.TargetFlags = .{};
-    var section: enum { other, global, wheel } = .other;
+    var wheel_flags: anim_config.TargetFlags = .{};
+    var hover_flags: anim_config.TargetFlags = .{};
+    var section: enum { other, global, wheel, hover } = .other;
     var lines = std.mem.splitScalar(u8, bytes, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw[0 .. std.mem.indexOfScalar(u8, raw, '#') orelse raw.len], " \t\r");
         if (line.len == 0) continue;
         if (line[0] == '[') {
-            section = if (std.mem.eql(u8, line, "[animations]")) .global else if (std.mem.eql(u8, line, "[animations.wheel_scroll]")) .wheel else .other;
+            section = if (std.mem.eql(u8, line, "[animations]"))
+                .global
+            else if (std.mem.eql(u8, line, "[animations.wheel_scroll]"))
+                .wheel
+            else if (std.mem.eql(u8, line, "[animations.taskbar_hover]"))
+                .hover
+            else
+                .other;
             continue;
         }
         const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
@@ -354,19 +362,21 @@ fn parseAnimations(bytes: []const u8) anim.Settings {
         const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         switch (section) {
             .global => anim_config.applyGlobalKey(&settings, key, value) catch {},
-            .wheel => anim_config.applyTargetKey(&settings, .wheel_scroll, &flags, key, value) catch {},
+            .wheel => anim_config.applyTargetKey(&settings, .wheel_scroll, &wheel_flags, key, value) catch {},
+            .hover => anim_config.applyTargetKey(&settings, .taskbar_hover, &hover_flags, key, value) catch {},
             .other => {},
         }
     }
     return settings;
 }
 
-test "Files reads the shell wheel animation and reduced motion settings" {
-    const settings = parseAnimations("[animations]\nenabled = false\nspeed = 1.5\nreduced_motion = \"on\"\n[animations.wheel_scroll]\noff = true\n");
+test "Files reads independent wheel and button hover curves and reduced motion" {
+    const settings = parseAnimations("[animations]\nenabled = false\nspeed = 1.5\nreduced_motion = \"on\"\n[animations.wheel_scroll]\noff = true\n[animations.taskbar_hover]\nduration_ms = 850\n");
     try std.testing.expect(!settings.enabled);
     try std.testing.expectEqual(@as(f32, 1.5), settings.speed);
     try std.testing.expectEqual(anim.ReducedMotion.on, settings.reduced_motion);
     try std.testing.expect(settings.targets[@intFromEnum(anim.Target.wheel_scroll)].curve == .off);
+    try std.testing.expectEqual(@as(i64, 850), settings.targets[@intFromEnum(anim.Target.taskbar_hover)].curve.duration.ms);
 }
 
 pub fn iconRoot() []const u8 {

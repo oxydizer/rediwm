@@ -126,8 +126,7 @@ pub fn hoverKey(self: *App) usize {
                 }
             }
         }
-        if (self.dialog_surface.hovered) |target| return @intCast(target.id);
-        return 0;
+        return dlg.buttons.hoverKey();
     }
     if (self.menu != null) return 100 + (self.menuHit(x, y) orelse 99);
     if (self.terminalHit(x, y)) |index| return 900 + index;
@@ -324,7 +323,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.updateToolbarSurface();
     self.updateSidebarSurface();
     self.updateColumnSurface();
-    self.updateDialogSurface();
+    _ = @import("app_dialog_buttons.zig").step(self, nowMs());
     self.updateItemSurface();
     self.damageToolbarProximity(old_x, old_y, x, y);
     self.damageSidebarProximity(old_x, old_y, x, y);

@@ -26,10 +26,6 @@ pub const Geometry = struct {
     submit: header.Rect,
 };
 
-fn toUi(rect: header.Rect) ui.widgets.field.Rect {
-    return .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) };
-}
-
 fn titlebarHeight() f64 {
     return @floatFromInt((ui.window_chrome.Metrics{}).titlebarHeight());
 }
@@ -44,7 +40,7 @@ pub fn centeredPanel(w: i32, h: i32) header.Rect {
 
 pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
     const centered = centeredPanel(w, h);
-    const placed = placement.box(toUi(centered), w, h);
+    const placed = placement.box(centered.ui(), w, h);
     const panel = header.Rect{ .x = placed.x, .y = placed.y, .w = placed.w, .h = placed.h };
     const top = panel.y + titlebarHeight();
     const pad: f64 = 20;
@@ -65,12 +61,12 @@ pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
 
 pub fn pointerButton(self: *App, x: f64, y: f64, pressed: bool) bool {
     const state = if (self.dialog) |*dlg| &dlg.archive_password.? else return false;
-    return state.placement.button(toUi(centeredPanel(self.w, self.h)), self.w, self.h, x, y, pressed);
+    return state.placement.button(centeredPanel(self.w, self.h).ui(), self.w, self.h, x, y, pressed);
 }
 
 pub fn motion(self: *App, x: f64, y: f64) bool {
     const state = if (self.dialog) |*dlg| &dlg.archive_password.? else return false;
-    return state.placement.motion(toUi(centeredPanel(self.w, self.h)), self.w, self.h, x, y);
+    return state.placement.motion(centeredPanel(self.w, self.h).ui(), self.w, self.h, x, y);
 }
 
 pub fn open(self: *App, archive_tag: u64, wrong_password: bool) void {
@@ -92,7 +88,7 @@ pub fn open(self: *App, archive_tag: u64, wrong_password: bool) void {
 }
 
 pub fn render(self: *App, cr: *c.cairo_t) void {
-    const dlg = self.dialog orelse return;
+    const dlg = if (self.dialog) |*active_dialog| active_dialog else return;
     const state = dlg.archive_password orelse return;
     const geo = geometry(self.w, self.h, state.placement);
     const palette = ui_theme.shellPalette();
@@ -120,7 +116,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
             .icon = .close,
             .variant = .chrome,
             .label = tr("Close"),
-        }, .{ .pointer = if (geo.close.contains(self.mouse_x, self.mouse_y)) .hover else .idle });
+        }, dlg.buttons.close.state);
         layer.finish();
     }
 
@@ -170,9 +166,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     })) |begun| {
         var layer = begun;
         layer.renderer.palette = palette;
-        ui_button.paint(&layer.renderer, layer.local(), .{ .label = tr("Cancel"), .variant = .secondary }, .{
-            .pointer = if (geo.cancel.contains(self.mouse_x, self.mouse_y)) .hover else .idle,
-        });
+        ui_button.paint(&layer.renderer, layer.local(), .{ .label = tr("Cancel"), .variant = .secondary }, dlg.buttons.footer[1].state);
         layer.finish();
     }
     if (shell_ui.Layer.begin(cr, .{
@@ -183,9 +177,7 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
     })) |begun| {
         var layer = begun;
         layer.renderer.palette = palette;
-        ui_button.paint(&layer.renderer, layer.local(), .{ .label = tr("Retry"), .variant = .primary }, .{
-            .pointer = if (geo.submit.contains(self.mouse_x, self.mouse_y)) .hover else .idle,
-        });
+        ui_button.paint(&layer.renderer, layer.local(), .{ .label = tr("Retry"), .variant = .primary }, dlg.buttons.footer[0].state);
         layer.finish();
     }
 }
@@ -203,7 +195,7 @@ pub fn click(self: *App, x: f64, y: f64) void {
         return;
     }
     if (geo.field.contains(x, y)) {
-        const layout = ui_field.arrange(toUi(geo.field), .{ .trailing = .reveal }, ui_theme.shellPalette());
+        const layout = ui_field.arrange(geo.field.ui(), .{ .trailing = .reveal }, ui_theme.shellPalette());
         if (layout.trailing) |eye| {
             if (x >= eye.x and x < eye.x + eye.w and y >= eye.y and y < eye.y + eye.h) {
                 state.revealed = !state.revealed;

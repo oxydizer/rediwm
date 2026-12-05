@@ -208,8 +208,14 @@ pub fn storeThumbStamped(self: *App, index: usize, image: ?decoder.Image, stamp:
 }
 
 pub fn stepAnimations(self: *App, now: i64) void {
+    var dialog_active = false;
+    if (self.dialog == .trash) {
+        const frame = self.deletion.stepButtons(now, self.w, self.h, self.px, self.py);
+        self.pointer_damage.merge(&frame.damage);
+        dialog_active = frame.active;
+    }
     if (self.count() == 0) {
-        self.animation_active = false;
+        self.animation_active = dialog_active;
         self.strip_appearance = .{};
         return;
     }
@@ -223,7 +229,7 @@ pub fn stepAnimations(self: *App, now: i64) void {
     const hovered = self.dialog == .none and if (bar) |thumb_bar| thumb_bar.overThumb(@floatCast(self.px), @floatCast(self.py)) else false;
     if (self.strip_appearance.step(now, start != self.strip_observed, hovered, self.strip_drag.active, bar != null)) self.dirty = true;
     self.strip_observed = start;
-    self.animation_active = self.selection_glide.animating(now) or self.strip_appearance.active;
+    self.animation_active = dialog_active or self.selection_glide.animating(now) or self.strip_appearance.active;
 }
 
 pub fn animationTimeout(self: *const App, now: i64) ?u32 {
