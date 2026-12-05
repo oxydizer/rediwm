@@ -204,16 +204,15 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             freeSentinel(self.allocator, path);
             if (!same_path or item.device_id != existing.device or item.inode_id != existing.inode or
                 item.ctime_sec != existing.ctime_sec or item.ctime_nsec != existing.ctime_nsec or
+                item.birthtime_sec != existing.birthtime_sec or item.birthtime_nsec != existing.birthtime_nsec or
+                item.birthtime_valid != existing.birthtime_valid or
                 existing.parent_identity_valid != owned.directory_identity_valid or
                 existing.parent_device_id != parent_device_id or
                 existing.parent_inode_id != parent_inode_id) {
                 self.recursive_search_failed = true;
                 continue;
             }
-            if (!entry.identity_replaced and existing.device == device_id and
-                existing.inode == inode_id and
-                existing.ctime_sec == entry.metadata.ctime_sec and
-                existing.ctime_nsec == entry.metadata.ctime_nsec and
+            if (!entry.identity_replaced and sameIncarnation(existing, entry.metadata) and
                 existing.parent_identity_valid and
                 existing.parent_device_id == parent_device_id and
                 existing.parent_inode_id == parent_inode_id)
@@ -234,9 +233,17 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                     item.is_symlink = entry.is_symlink;
                     item.ctime_sec = entry.metadata.ctime_sec;
                     item.ctime_nsec = entry.metadata.ctime_nsec;
+                    item.birthtime_sec = entry.metadata.birthtime_sec;
+                    item.birthtime_nsec = entry.metadata.birthtime_nsec;
+                    item.birthtime_valid = entry.metadata.birthtime_valid;
                     self.recursive_search_dirty = true;
                 }
                 if (self.recursive_result_index.getPtr(item.path)) |indexed| {
+                    indexed.ctime_sec = entry.metadata.ctime_sec;
+                    indexed.ctime_nsec = entry.metadata.ctime_nsec;
+                    indexed.birthtime_sec = entry.metadata.birthtime_sec;
+                    indexed.birthtime_nsec = entry.metadata.birthtime_nsec;
+                    indexed.birthtime_valid = entry.metadata.birthtime_valid;
                     indexed.parent_ctime_sec = parent_ctime_sec;
                     indexed.parent_ctime_nsec = parent_ctime_nsec;
                     indexed.parent_revision = parent_revision;
@@ -301,6 +308,9 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 replacement_item.inode_id = inode_id;
                 replacement_item.ctime_sec = entry.metadata.ctime_sec;
                 replacement_item.ctime_nsec = entry.metadata.ctime_nsec;
+                replacement_item.birthtime_sec = entry.metadata.birthtime_sec;
+                replacement_item.birthtime_nsec = entry.metadata.birthtime_nsec;
+                replacement_item.birthtime_valid = entry.metadata.birthtime_valid;
                 replacement_item.bytes = @intCast(@min(
                     entry.metadata.size,
                     @as(u64, @intCast(std.math.maxInt(i64))),
@@ -315,6 +325,9 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                     indexed.inode = inode_id;
                     indexed.ctime_sec = entry.metadata.ctime_sec;
                     indexed.ctime_nsec = entry.metadata.ctime_nsec;
+                    indexed.birthtime_sec = entry.metadata.birthtime_sec;
+                    indexed.birthtime_nsec = entry.metadata.birthtime_nsec;
+                    indexed.birthtime_valid = entry.metadata.birthtime_valid;
                     indexed.parent_identity_valid = owned.directory_identity_valid;
                     indexed.parent_device_id = parent_device_id;
                     indexed.parent_inode_id = parent_inode_id;
@@ -838,6 +851,9 @@ fn admitResult(
         .inode_id = inode_id,
         .ctime_sec = entry.metadata.ctime_sec,
         .ctime_nsec = entry.metadata.ctime_nsec,
+        .birthtime_sec = entry.metadata.birthtime_sec,
+        .birthtime_nsec = entry.metadata.birthtime_nsec,
+        .birthtime_valid = entry.metadata.birthtime_valid,
     });
     self.recursive_result_index.putAssumeCapacity(path, .{
         .position = position,
@@ -909,6 +925,9 @@ pub const ResultIndexEntry = struct {
     inode: u64,
     ctime_sec: i64 = 0,
     ctime_nsec: i64 = 0,
+    birthtime_sec: i64 = 0,
+    birthtime_nsec: i64 = 0,
+    birthtime_valid: bool = false,
     parent_identity_valid: bool = false,
     parent_device_id: u64 = 0,
     parent_inode_id: u64 = 0,
@@ -917,13 +936,28 @@ pub const ResultIndexEntry = struct {
     parent_revision: u64 = 0,
 };
 
+fn sameIncarnation(indexed: ResultIndexEntry, metadata: @import("io_tree.zig").Metadata) bool {
+    const device = metadata.device_id orelse return false;
+    const inode = metadata.inode_id orelse return false;
+    if (indexed.device != device or indexed.inode != inode) return false;
+    if (indexed.birthtime_valid and metadata.birthtime_valid) {
+        return indexed.birthtime_sec == metadata.birthtime_sec and
+            indexed.birthtime_nsec == metadata.birthtime_nsec;
+    }
+    // On filesystems without birth-time support, retain the conservative
+    // ctime fallback to avoid treating rapid inode reuse as continuity.
+    return indexed.ctime_sec == metadata.ctime_sec and
+        indexed.ctime_nsec == metadata.ctime_nsec;
+}
+
 fn resultIndexConsistent(self: *const App) bool {
     if (self.recursive_result_index.count() != self.recursive_results.items.len) return false;
     for (self.recursive_results.items, 0..) |item, position| {
         const indexed = self.recursive_result_index.get(item.path) orelse return false;
         if (indexed.position != position or indexed.device != item.device_id or indexed.inode != item.inode_id or
             indexed.ctime_sec != item.ctime_sec or indexed.ctime_nsec != item.ctime_nsec or
-            !indexed.parent_identity_valid)
+            indexed.birthtime_sec != item.birthtime_sec or indexed.birthtime_nsec != item.birthtime_nsec or
+            indexed.birthtime_valid != item.birthtime_valid or !indexed.parent_identity_valid)
             return false;
         var borrowed_key: ?[]const u8 = null;
         var iterator = self.recursive_result_index.iterator();
