@@ -340,13 +340,15 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
     try hub.end(mutation);
 
     svc.lock();
-    const first_id = svc.acceptScan(first_scan.ref, first_scan.revision) orelse return error.TestSetupFailed;
-    var rejected: reconcile.Plan = .{};
-    defer rejected.deinit(a);
-    try rejected.prepare(svc, first_id, scratch.found.items);
-    try std.testing.expect(!hub.beginPublication(first_scan.hub_epoch, path));
-    svc.retryScan(first_id);
-    svc.unlock();
+    {
+        defer svc.unlock();
+        const first_id = svc.acceptScan(first_scan.ref, first_scan.revision) orelse return error.TestSetupFailed;
+        var rejected: reconcile.Plan = .{};
+        defer rejected.deinit(a);
+        try rejected.prepare(svc, first_id, scratch.found.items);
+        try std.testing.expect(!hub.beginPublication(first_scan.hub_epoch, path));
+        svc.retryScan(first_id);
+    }
 
     const second = svc.take(&path_buf) orelse return error.TestSetupFailed;
     const second_scan = switch (second.work) {
@@ -360,15 +362,17 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
     try std.testing.expect(second_read.opened);
 
     svc.lock();
-    const second_id = svc.acceptScan(second_scan.ref, second_scan.revision) orelse return error.TestSetupFailed;
-    var accepted: reconcile.Plan = .{};
-    defer accepted.deinit(a);
-    try accepted.prepare(svc, second_id, scratch.found.items);
-    try std.testing.expect(hub.beginPublication(second_scan.hub_epoch, path));
-    accepted.commit(svc, second_id, second_read.own, second_read.unreadable);
-    svc.mutation_applied_epoch = second_scan.hub_epoch;
-    hub.endPublication();
-    svc.unlock();
+    {
+        defer svc.unlock();
+        const second_id = svc.acceptScan(second_scan.ref, second_scan.revision) orelse return error.TestSetupFailed;
+        var accepted: reconcile.Plan = .{};
+        defer accepted.deinit(a);
+        try accepted.prepare(svc, second_id, scratch.found.items);
+        try std.testing.expect(hub.beginPublication(second_scan.hub_epoch, path));
+        accepted.commit(svc, second_id, second_read.own, second_read.unreadable);
+        svc.mutation_applied_epoch = second_scan.hub_epoch;
+        hub.endPublication();
+    }
 
     try std.testing.expectEqual(@as(i64, 3), svc.nodes.items[root].own);
     try std.testing.expectEqual(@as(u32, 1), svc.by_key.count());
