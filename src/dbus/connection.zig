@@ -26,6 +26,9 @@ pub const Connection = struct {
     capacity_observer: ?CapacityObserver = null,
     capacity_interest: ?CapacityInterest = null,
     capacity_idle: ?*wl.EventSource = null,
+    /// Rearming from an executing capacity callback must not add a new idle
+    /// to the same dispatchIdle() drain, which otherwise can spin forever.
+    capacity_callback_active: bool = false,
     read_buf: std.ArrayList(u8) = .empty,
     write_buf: std.ArrayList(u8) = .empty,
     write_offset: usize = 0,
@@ -190,7 +193,10 @@ pub const Connection = struct {
         if (interest.outbound_bytes > queue_limit) return error.MessageTooLarge;
         self.cancelCapacityInterest();
         self.capacity_interest = interest;
-        try self.checkCapacityInterest();
+        // libwayland drains newly added idle sources in the current idle
+        // dispatch. Do not immediately schedule from inside the observer.
+        // The next explicit progress/check may schedule this demand.
+        if (!self.capacity_callback_active) try self.checkCapacityInterest();
     }
 
     /// Transport-progress hook; never invokes the observer synchronously.
@@ -213,7 +219,11 @@ pub const Connection = struct {
         // Disarm before callback so rearming is always a new demand.
         self.capacity_interest = null;
         self.callback_depth += 1;
-        defer self.callback_depth -= 1;
+        self.capacity_callback_active = true;
+        defer {
+            self.capacity_callback_active = false;
+            self.callback_depth -= 1;
+        }
         observer.callback(observer.owner, self);
     }
 
