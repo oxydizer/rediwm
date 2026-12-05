@@ -1120,7 +1120,8 @@ fn sameIncarnation(indexed: ResultIndexEntry, metadata: @import("io_tree.zig").M
     const device = metadata.device_id orelse return false;
     const inode = metadata.inode_id orelse return false;
     if (indexed.device != device or indexed.inode != inode) return false;
-    if (indexed.birthtime_valid and metadata.birthtime_valid) {
+    if (indexed.birthtime_valid != metadata.birthtime_valid) return false;
+    if (indexed.birthtime_valid) {
         return indexed.birthtime_sec == metadata.birthtime_sec and
             indexed.birthtime_nsec == metadata.birthtime_nsec;
     }
@@ -1134,7 +1135,8 @@ fn sameParentIncarnation(indexed: ResultIndexEntry, result: search_worker.Result
     if (indexed.parent_device_id != result.directory_device_id or
         indexed.parent_inode_id != result.directory_inode_id)
         return false;
-    if (indexed.parent_birthtime_valid and result.directory_birthtime_valid) {
+    if (indexed.parent_birthtime_valid != result.directory_birthtime_valid) return false;
+    if (indexed.parent_birthtime_valid) {
         return indexed.parent_birthtime_sec == result.directory_birthtime_sec and
             indexed.parent_birthtime_nsec == result.directory_birthtime_nsec;
     }
