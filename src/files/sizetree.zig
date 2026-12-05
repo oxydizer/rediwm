@@ -191,6 +191,7 @@ pub const Service = struct {
     lock_caller: std.builtin.SourceLocation = undefined,
     cond: c.pthread_cond_t = undefined,
     stop: bool = false,
+    park_stop: std.atomic.Value(bool) = .init(false),
     policy: AutoPolicy,
     /// Results older than this are measured again on a `revalidate` request.
     revalidate_ms: i64 = revalidate_after_ms,
@@ -272,6 +273,8 @@ pub const Service = struct {
     pub fn requestStop(self: *Service) void {
         self.lockAt(@src());
         self.stop = true;
+        self.park_stop.store(true, .release);
+        if (self.mutation_hub) |hub| hub.wakeWaiters();
         _ = c.pthread_cond_broadcast(&self.cond);
         self.unlock();
     }
