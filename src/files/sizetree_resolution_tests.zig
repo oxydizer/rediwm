@@ -707,3 +707,39 @@ test "sizetree overlapping mutation deliveries advance watermark only after fina
     try std.testing.expect(hub.beginPublication(svc.mutation_applied_epoch, "/root"));
     hub.endPublication();
 }
+
+test "sizetree resolution allocation failure preserves demand across mutation epoch" {
+    var hub: @import("mutation_hub.zig").Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+    const a = failing.allocator();
+    const svc = try Service.create(a, 0, auto);
+    defer svc.destroy();
+    try svc.attachMutationHub(&hub);
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    svc.request(&owner, "/root", .visible, .{});
+    const old = try takeResolution(svc);
+    defer old.deinit(a);
+    const token = try hub.begin("/root");
+    try hub.end(token);
+    try svc.mutationDeliveryComplete(token);
+
+    failing.fail_index = failing.alloc_index;
+    failing.resize_fail_index = failing.resize_index;
+    const retry = svc.resolved(old, key(1), true);
+    failing.fail_index = std.math.maxInt(usize);
+    failing.resize_fail_index = std.math.maxInt(usize);
+    try std.testing.expect(retry);
+    try std.testing.expect(failing.has_induced_failure);
+    try std.testing.expectEqual(@as(u32, 0), svc.by_key.count());
+    try std.testing.expectEqual(tree.Status.measuring, svc.lookup("/root").status);
+    const fresh = try takeResolution(svc);
+    defer fresh.deinit(a);
+    try std.testing.expect(fresh.hub_epoch != old.hub_epoch);
+    try std.testing.expect(!svc.resolved(fresh, key(2), true));
+    try std.testing.expect(svc.by_key.get(key(1)) == null);
+    try std.testing.expect(svc.by_key.get(key(2)) != null);
+}
