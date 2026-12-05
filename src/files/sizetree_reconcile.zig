@@ -103,7 +103,6 @@ pub const Plan = struct {
                 svc.enqueue(child, node.level);
         }
     }
-};
 
     pub fn commit(self: *Plan, svc: *Service, id: Id, own: i64, unreadable: bool) void {
         self.apply(svc, id);
