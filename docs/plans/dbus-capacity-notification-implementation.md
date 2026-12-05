@@ -37,7 +37,7 @@ Clear the idle source handle and disarm satisfied interest before invoking the o
 - [x] 2.2 Observer foundation (Debug qualified through `1bd1aaba`): connection.zig. Registration, arming, readiness, cancellation and constant-size observer state.
 - [x] 2.3 Event-loop integration (Debug qualified through `1bd1aaba`): connection_io.zig. Pending-slot release and socket write progress trigger one-shot delivery, including explicit flush without synchronous callbacks.
 - [x] 2.4 Lifecycle hardening (initial Debug qualified; remaining edge cases under review): connection.zig and connection_tests.zig. Reentrancy, cancellation, callback-triggered closure, allocation failure and destruction ordering.
-- [ ] 2.5 Batched qualification: transport and private-bus tests, public contract documentation, existing consumer compatibility.
+- [x] 2.5 Batched Debug qualification (pre-PR ReleaseSafe and remaining failure injection deferred): transport and private-bus tests, public contract documentation, existing consumer compatibility.
 
 Each implementation checkpoint gets a focused commit with accompanying regression tests. Local test runs are batched after the implementation checkpoints. No checkpoint is qualified merely by committing code.
 
@@ -103,3 +103,10 @@ User pulled branch through `1bd1aaba`. `zig build test-dbus --summary all` succe
 ## Post-qualification review checkpoint
 
 Review after the user's 44/44 Debug transport pass uncovered a failure propagation mismatch: `Connection.write()` treated an `addIdle` scheduling allocation failure like a socket I/O failure; the `onFd` caller would then close a healthy D-Bus connection. Commit `ea093fdc` makes idle scheduling failure callback-free and nonfatal for successful socket progress, logging it and retaining armed demand for explicit retry or later progress. Added a non-opted/registered-but-unarmed write regression (`951797ad`) so the ordinary socket path remains unaffected. **These follow-up commits remain unqualified by local Debug tests.**
+
+
+## 2026-12-06 cross-consumer Debug qualification
+
+User pulled through `d66ff8e5` and ran `zig build test-dbus --summary all`: **45/45 passed** (31 D-Bus transport/module tests and 14 supporting tests). `zig build test-media --summary all`: **20/20 passed**. `zig build test-media-bus --summary all`: private-bus registry capacity/excluded-player recovery and discovery/owner epochs/snapshot/signals/invalidation/coalescing both passed. `git diff --check`: passed. `git status --short` showed only the pre-existing uncommitted `src/media/selection.zig`. D-Bus systemd activation refusal and MPRIS disconnected/not-registered warning diagnostics were nonfatal fixture outputs.
+
+This qualifies current Debug transport and existing media consumer compatibility at `d66ff8e5`, but **does not** qualify the future media dispatcher or complete pre-PR ReleaseSafe/fault-injection tests. Continue media discovery/lifecycle implementation on the feature branch, preserving the user's local edit. ReleaseSafe remains deferred by request.
