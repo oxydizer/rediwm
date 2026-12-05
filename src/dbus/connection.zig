@@ -181,6 +181,7 @@ pub const Connection = struct {
         if (interest.pending_slot and self.pending.items.len >= pending_limit) return false;
         if (interest.outbound_bytes > queue_limit) return false;
         const queued = self.write_buf.items.len - self.write_offset;
+        if (queued > queue_limit) return false;
         return interest.outbound_bytes <= queue_limit - queued;
     }
 
