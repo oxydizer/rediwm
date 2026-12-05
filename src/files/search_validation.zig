@@ -351,12 +351,12 @@ fn validate(input: Task) Result {
 
     const target_identity = identityFromStat(target_stat);
     const target_is_directory = (target_stat.st_mode & c.S_IFMT) == c.S_IFDIR;
-    const same_object = target_identity.device == task.expected.device and
-        target_identity.inode == task.expected.inode and
-        target_is_directory == task.expected_is_directory and
-        (target_is_directory or
-        (target_identity.ctime_sec == task.expected.ctime_sec and
-        target_identity.ctime_nsec == task.expected.ctime_nsec));
+    // ctime is intentionally included for directories as well. It is
+    // mutable when children change, so this may conservatively classify a
+    // changed directory as replaced and trigger a scoped subtree recovery;
+    // that is safer than treating a reused inode as continuity.
+    const same_object = target_identity.eql(task.expected) and
+        target_is_directory == task.expected_is_directory;
     const observation: Observation = .{
         .identity = target_identity,
         .size = @intCast(@max(target_stat.st_size, 0)),
