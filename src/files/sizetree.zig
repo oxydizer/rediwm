@@ -402,7 +402,7 @@ pub const Service = struct {
         defer self.unlock();
         std.debug.assert(self.mutation_hub == null or self.mutation_hub.? == hub);
         self.mutation_hub = hub;
-        self.advanceMutationWatermarkLocked();
+        if (hub.synchronizedEpoch()) |epoch| self.mutation_applied_epoch = epoch;
     }
 
     /// The caller owns this registration and releases it before the service.
@@ -678,24 +678,16 @@ pub const Service = struct {
         defer self.unlock();
         for (directories) |dir| self.invalidateDirectoryLocked(dir.key, dir.recursive);
         for (scopes) |scope| resolution.invalidateScopeLocked(self, scope);
-        self.advanceMutationWatermarkLocked();
     }
 
-    /// Call after the mutation token has ended and its cache delivery has been
-    /// applied. If another mutation is still active, the watermark stays put;
-    /// the final delivery completion advances it and wakes parked workers.
-    pub fn mutationDeliveryComplete(self: *Service) void {
+    /// Acknowledge a mutation only after its cache delivery has been applied.
+    /// The hub advances the watermark only when every token's delivery is done.
+    pub fn mutationDeliveryComplete(self: *Service, token: @import("mutation_hub.zig").Hub.Token) !void {
         self.lockAt(@src());
         defer self.unlock();
-        self.advanceMutationWatermarkLocked();
-    }
-
-    fn advanceMutationWatermarkLocked(self: *Service) void {
-        const hub = self.mutation_hub orelse return;
-        if (hub.synchronizedEpoch()) |epoch| {
+        const hub = self.mutation_hub orelse return error.NoMutationHub;
+        if (try hub.completeDelivery(token)) |epoch|
             self.mutation_applied_epoch = epoch;
-            hub.notifyApplied(epoch);
-        }
     }
 
     /// Called under the mutex before interpreting any scan outcome.
