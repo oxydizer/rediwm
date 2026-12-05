@@ -2013,6 +2013,7 @@ test "unavailable recursive root clears stale results but preserves the query" {
         .recursive_query = try allocator.dupe(u8, "needle"),
     };
     defer app.items_arena.deinit();
+    defer if (app.status_notice) |notice| allocator.free(notice);
     defer app.recursive_results.deinit(allocator);
     defer clearResults(&app);
     defer app.search.text.deinit(allocator);
