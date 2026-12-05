@@ -36,7 +36,7 @@ Clear the idle source handle and disarm satisfied interest before invoking the o
 - [x] 2.1 Submission accounting (Debug qualified through `a2996d55`; pre-PR ReleaseSafe pending): connection_calls.zig and connection_io.zig. Distinguish retryable queue exhaustion from impossible message size, expose required bytes, preserve rollback and correct timer accounting.
 - [x] 2.2 Observer foundation (source checkpoint, Debug qualification pending): connection.zig. Registration, arming, readiness, cancellation and constant-size observer state.
 - [x] 2.3 Event-loop integration (source checkpoint, Debug qualification pending): connection_io.zig. Pending-slot release and socket write progress trigger one-shot delivery, including explicit flush without synchronous callbacks.
-- [ ] 2.4 Lifecycle hardening: connection.zig and connection_tests.zig. Reentrancy, cancellation, callback-triggered closure, allocation failure and destruction ordering.
+- [x] 2.4 Lifecycle hardening (source checkpoint; Debug qualification pending): connection.zig and connection_tests.zig. Reentrancy, cancellation, callback-triggered closure, allocation failure and destruction ordering.
 - [ ] 2.5 Batched qualification: transport and private-bus tests, public contract documentation, existing consumer compatibility.
 
 Each implementation checkpoint gets a focused commit with accompanying regression tests. Local test runs are batched after the implementation checkpoints. No checkpoint is qualified merely by committing code.
@@ -88,3 +88,8 @@ Committed opt-in connection-local observer state (`7313dec5`), readiness checks 
 ## 2.3 event-loop integration source checkpoint
 
 Connection reply dispatch, pending timeouts and successful socket writes now request capacity scheduling only when an observer is armed, with coalesced one-shot idle delivery. `flush` continues to invoke no callbacks synchronously; write progress merely schedules an idle notification. Regressions cover a previously full pending table, asynchronous reply delivery, and outbound queue recovery after flush. Commits `39f4c820` and `69cddcff` are source checkpoints and have not been compiled by the user. 2.4 must examine callback closure, idle rearm loops, schedule failures, and destructor ordering before batched Debug qualification.
+
+
+## 2.4 lifecycle hardening source checkpoint
+
+Idle notification rearming from inside the callback is intentionally deferred to a subsequent external transport-progress event or explicit `checkCapacityInterest()`, avoiding libwayland's same-dispatch idle drain loop. `capacityReady()` protects queue arithmetic against inconsistent oversized state. Added deterministic regressions for rearm, callback-triggered unregistration/close, cancellation before pending completions, and callback-free `flush`. Public opt-in lifecycle documented in `src/dbus/README.md`. Relevant commits: `74f971f1`, `738bace5`, `a4aed32c`, `cb927f00`, `70d6c03a`, `8617fab1`. **All 2.2–2.4 changes still require user-side Debug tests.** ReleaseSafe is reserved for the pre-PR qualification per user preference.
