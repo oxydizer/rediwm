@@ -71,6 +71,41 @@ required; the module uses libc and the existing Wayland event loop.
    completed, while the connection remains alive. It may cancel consumer work
    and release deferred handles, but must not destroy the connection or dispatch.
 
+## Opt-in transport capacity notifications
+
+`callWithCapacity(..., required_bytes)` provides an optional caller-owned
+encoded byte requirement when a submission encounters retryable `QueueFull`.
+A message exceeding the entire 8 MiB outbound budget fails permanently with
+`MessageTooLarge`. The 256-entry pending limit separately reports
+`TooManyPendingCalls`. The existing `call` / `callWithFlags` interfaces
+remain unchanged.
+
+Register a single `Connection.CapacityObserver` using
+`registerCapacityObserver(.{ .owner = owner, .callback = callback })`.
+`armCapacityInterest(.{ .pending_slot = true, .outbound_bytes = required })`
+requests a one-shot callback when **all** specified resources are available.
+Zero values impose no condition. `cancelCapacityInterest()` withdraws the
+current demand and `unregisterCapacityObserver()` also removes the observer;
+the owner must remain alive until unregistration. Registration is optional
+and allocates no additional event source until ready demand is armed.
+
+Readiness is checked again on delivery. Notifications use a cancellable,
+coalesced, one-shot Wayland idle; the callback is not invoked synchronously
+from a call, reply dispatch, timeout, socket write or `flush`. The connection
+disarms the interest before invoking the callback. The observer may submit
+more messages, arm new demand, cancel, unregister or close the connection.
+It must not destroy the connection or recursively dispatch the Wayland loop.
+Arming inside the callback defers scheduling until subsequent transport
+progress or an explicit `checkCapacityInterest()` call outside the callback
+to avoid libwayland's same-dispatch idle loop. An idle-source allocation
+failure propagates from `armCapacityInterest()` or
+`checkCapacityInterest()`; demand stays armed for a later retry.
+Closure cancels demand and the queued idle before completing pending calls.
+
+Notifications are advisory, not queue reservations: another submission may
+consume capacity before the callback retries. The transport stores no
+deferred messages and does not poll for capacity.
+
 Writers expose `byte`, `int(T, value)`, `uint32`, `boolean`, `double`, `string`,
 `objectPath`, `signature`, `alignTo`, `variant`, `beginArray` and `endArray`.
 After `variant(sig)` write one value; pair each `beginArray(element_alignment)`
