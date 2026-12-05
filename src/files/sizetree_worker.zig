@@ -352,6 +352,7 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
 
     const mutation = try hub.begin(path);
     try hub.end(mutation);
+    svc.mutationDeliveryComplete();
 
     svc.lock();
     {
