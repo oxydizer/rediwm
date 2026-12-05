@@ -31,6 +31,10 @@ pub const Metadata = struct {
     mtime_nsec: i64 = 0,
     ctime_sec: i64 = 0,
     ctime_nsec: i64 = 0,
+    /// Stable object-incarnation timestamp when the filesystem exposes it.
+    birthtime_sec: i64 = 0,
+    birthtime_nsec: i64 = 0,
+    birthtime_valid: bool = false,
 };
 
 pub const Entry = struct {
