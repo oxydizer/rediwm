@@ -471,7 +471,11 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
             return;
         };
         switch (owned.outcome) {
-            .absent => {
+            .absent => |evidence| {
+                if (evidence.parent == null) {
+                    reconcileAbsentParent(self, owned.parent_path);
+                    return;
+                }
                 _ = engine.invalidateSubtree(self.search_session_id, owned.path) catch {
                     self.recursive_search_failed = true;
                     return;
@@ -547,7 +551,11 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
 
     const engine = self.search_engine;
     switch (owned.outcome) {
-        .absent => {
+        .absent => |evidence| {
+            if (evidence.parent == null) {
+                reconcileAbsentParent(self, owned.parent_path);
+                return;
+            }
             if (owned.expected_is_directory) {
                 if (engine) |active| {
                     _ = active.invalidateSubtree(self.search_session_id, owned.path) catch {
@@ -771,6 +779,28 @@ fn markRecursiveRootUnavailable(self: *App) void {
         self.recursive_search_dirty = false;
         self.rebuildView();
     }
+}
+
+/// The validated target's parent directory itself is absent. Retire the
+/// whole vanished namespace subtree, then reopen its surviving grandparent
+/// so the search can discover the current sibling set without a root rescan.
+fn reconcileAbsentParent(self: *App, parent_path: []const u8) void {
+    const engine = self.search_engine orelse {
+        self.recursive_search_failed = true;
+        return;
+    };
+    const grandparent = std.fs.path.dirname(parent_path) orelse {
+        self.recursive_search_failed = true;
+        return;
+    };
+    _ = engine.invalidateSubtree(self.search_session_id, parent_path) catch {
+        self.recursive_search_failed = true;
+        return;
+    };
+    _ = pruneConfirmedRemoval(self, parent_path, true);
+    _ = engine.reopenDirectory(self.search_session_id, grandparent) catch {
+        self.recursive_search_failed = true;
+    };
 }
 
 /// A parent replacement invalidates only that directory's descendants. The
