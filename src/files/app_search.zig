@@ -844,12 +844,12 @@ test "recursive result descendant pruning preserves index positions and accounti
             .mtime = 0,
             .icon_name = "",
             .device_id = 1,
-            .inode_id = position + 1,
+            .inode_id = @intCast(position + 1),
         });
         try app.recursive_result_index.put(allocator, owned_path, .{
             .position = position,
             .device = 1,
-            .inode = position + 1,
+            .inode = @intCast(position + 1),
         });
         app.recursive_result_bytes += resultCharge(name.len, label.len, owned_path.len) + result_index_charge;
     }
