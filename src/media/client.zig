@@ -715,7 +715,7 @@ test "owner discovery requests complete through event loop transport" {
     try std.testing.expect(client.reconcile_needed);
 
     // Fill the real pending-call table, not merely the media slot arrays.
-    // The already outstanding snapshot and enumeration remain live.
+    // The outstanding snapshot remains live while reconciliation is deferred.
     const Filler = struct {
         fn complete(_: ?*anyopaque, _: *dbus.Connection, _: dbus.Connection.Failure!wire.Message) void {}
     };
