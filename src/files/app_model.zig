@@ -224,7 +224,26 @@ pub const ToolbarHover = struct {
     }
 };
 
+pub const SearchIncarnation = struct {
+    device: u64,
+    inode: u64,
+    birthtime_valid: bool,
+    seconds: i64,
+    nanoseconds: i64,
+
+    pub fn fromResult(result: @import("worker.zig").Item) SearchIncarnation {
+        return .{
+            .device = result.device_id,
+            .inode = result.inode_id,
+            .birthtime_valid = result.birthtime_valid,
+            .seconds = if (result.birthtime_valid) result.birthtime_sec else result.ctime_sec,
+            .nanoseconds = if (result.birthtime_valid) result.birthtime_nsec else result.ctime_nsec,
+        };
+    }
+};
+
 pub const ViewItem = struct {
+    search_incarnation: ?SearchIncarnation = null,
     entry_key: ?@import("sizetree.zig").Key = null,
     directory_key: ?@import("sizetree.zig").Key = null,
     git_status: git.Status = .clean,
