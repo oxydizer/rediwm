@@ -33,7 +33,7 @@ Clear the idle source handle and disarm satisfied interest before invoking the o
 
 ## Checkpoints
 
-- [x] 2.1 Submission accounting (code checkpoint; awaiting qualification): connection_calls.zig and connection_io.zig. Distinguish retryable queue exhaustion from impossible message size, expose required bytes, preserve rollback and correct timer accounting.
+- [x] 2.1 Submission accounting (initial Debug/ReleaseSafe qualification passed; edge-case regression follow-up pending): connection_calls.zig and connection_io.zig. Distinguish retryable queue exhaustion from impossible message size, expose required bytes, preserve rollback and correct timer accounting.
 - [ ] 2.2 Observer foundation: connection.zig. Registration, arming, readiness, cancellation and constant-size observer state.
 - [ ] 2.3 Event-loop integration: connection_io.zig. Pending-slot release and socket write progress trigger one-shot delivery, including explicit flush without synchronous callbacks.
 - [ ] 2.4 Lifecycle hardening: connection.zig and connection_tests.zig. Reentrancy, cancellation, callback-triggered closure, allocation failure and destruction ordering.
@@ -70,3 +70,14 @@ No media dispatcher changes, metadata or command expansion, unrelated consumer m
 Pinned dependency verification completed against ifreund/zig-wayland v0.7.0, `src/wayland_server_core.zig`: `EventLoop.addIdle(T, callback, data)` returns `error.OutOfMemory` on failed source allocation and an `*EventSource` on success. `EventSource.remove()` wraps `wl_event_source_remove`. The libwayland server event-loop source documents and implements one-shot idle callbacks, automatic source destruction after callback return, and undefined behavior for removing an idle source from or after its callback. Thus, clear the stored handle on entry and never remove the currently executing idle source. Cancellation is valid only before callback entry. This finding applies to 2.2–2.4.
 
 Checkpoint 2.1 source and regression changes were committed on the GitHub feature branch (commits `e2f805d1`, `9646680e`, `0c2b76ac`, `451a2f62`). They are not compiled or runtime-qualified in this context. Opt-in `callWithCapacity` reports encoded bytes on retryable `QueueFull`; `MessageTooLarge` is permanent and `TooManyPendingCalls` remains distinct. On failed send, pending state is removed and timer state recalculated without replacing the original submission error. The following phase is observer foundation and event-loop integration. Local uncommitted files were not accessed.
+
+
+## 2026-12-05 qualification evidence
+
+The user pulled `a9de8f68` and ran all six tests successfully:
+- `test-dbus`: 37/37 tests in Debug and ReleaseSafe.
+- `test-media`: 20/20 tests in Debug and ReleaseSafe (expected nonfatal disconnected/not-registered fixture warnings).
+- `test-media-bus`: both private-bus integration scenarios passed in Debug and ReleaseSafe.
+- `git diff --check` passed. Local `src/media/selection.zig` remained modified and untouched.
+
+Follow-up code review identified that timer rollback failure after a rejected send could previously invoke unrelated callbacks by closing the connection. This was corrected in subsequent branch commits: retain existing timer and pending ownership, preserve the original send error, and never synchronously close during rollback. A targeted regression now checks rejection does not invoke or remove unrelated pending work. **The follow-up commits are not yet rerun locally; the successful qualification above applies only to `a9de8f68`.**
