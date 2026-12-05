@@ -645,6 +645,17 @@ pub const Scheduler = struct {
             (path.len > trimmed.len and std.mem.startsWith(u8, path, trimmed) and path[trimmed.len] == '/');
     }
 
+    /// Returns the recorded traversal depth for a queued or dispatched
+    /// directory. Used when a validated replacement is admitted beneath its
+    /// existing parent without resetting the search depth budget.
+    pub fn depthForPath(self: *const Scheduler, lease: sessions.SessionLease, path: []const u8) ?usize {
+        const index = self.find(lease.id) orelse return null;
+        const session = &self.sessions.items[index];
+        if (session.generation != lease.generation) return null;
+        const seen = session.seen.get(path) orelse return null;
+        return seen.depth;
+    }
+
     pub fn queuedCount(self: *const Scheduler) usize {
         return self.queued;
     }
