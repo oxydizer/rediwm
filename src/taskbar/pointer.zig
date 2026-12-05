@@ -343,10 +343,7 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
                 @import("../config_runtime/workspace_controls.zig").toggleMode(bar.server);
             }
             if (@as(TrayKind, @fromBackingInt(@intCast(i))) == .volume) {
-                if (bar.server.audio) |mgr| {
-                    mgr.toggleMasterMute();
-                    bar.audio_muted = mgr.isMasterMuted();
-                }
+                if (Output.fromWlr(bar.wlr_output)) |out| @import("../volume_popup.zig").toggle(out);
             }
         },
         .capture_indicator => {

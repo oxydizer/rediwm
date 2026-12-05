@@ -136,6 +136,7 @@ fn openSystemMonitor(server: *Server) void {
         output.closePowerMenu();
         output.closeWifi();
         output.closeTransfers();
+        if (output.volume_popup) |popup| popup.close();
         output.closeBattery();
         output.closeCalendar();
     }
