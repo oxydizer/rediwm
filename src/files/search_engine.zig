@@ -418,7 +418,7 @@ pub const Engine = struct {
         } else {
             self.pending_validations.append(self.allocator, task) catch {
                 task.deinit(self.allocator);
-                self.removeActiveValidation(session_id, lease.generation, path, parent_revision);
+                self.removeActiveValidation(session_id, lease.generation, path, parent_revision, expected, expected_parent);
                 return error.OutOfMemory;
             };
         }
@@ -564,7 +564,7 @@ pub const Engine = struct {
         while (index < self.pending_validations.items.len) {
             if (self.pending_validations.items[index].lease.id == session_id) {
                 var stale = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision, stale.expected, stale.expected_parent);
                 stale.deinit(self.allocator);
             } else {
                 index += 1;
