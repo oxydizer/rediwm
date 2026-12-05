@@ -15,18 +15,24 @@ pub const Hub = struct {
         path: [path_capacity]u8 = undefined,
     };
     mutex: c.pthread_mutex_t = undefined,
+    cond: c.pthread_cond_t = undefined,
     slots: [capacity]Slot = @splat(.{}),
     epoch: u64 = 0,
+    active_publications: usize = 0,
     closed: bool = false,
 
     // Initialize in final storage; never copy an initialized hub.
     pub fn init(self: *Hub) !void {
         self.* = .{};
         if (c.pthread_mutex_init(&self.mutex, null) != 0) return error.MutexInitFailed;
+        errdefer _ = c.pthread_mutex_destroy(&self.mutex);
+        if (c.pthread_cond_init(&self.cond, null) != 0) return error.CondInitFailed;
     }
     pub fn deinit(self: *Hub) void {
         std.debug.assert(self.closed);
+        std.debug.assert(self.active_publications == 0);
         for (&self.slots) |*slot| std.debug.assert(!slot.active);
+        _ = c.pthread_cond_destroy(&self.cond);
         _ = c.pthread_mutex_destroy(&self.mutex);
     }
     fn lock(self: *Hub) void {
@@ -37,8 +43,11 @@ pub const Hub = struct {
     }
     pub fn close(self: *Hub) void {
         self.lock();
-        defer self.unlock();
         self.closed = true;
+        _ = c.pthread_cond_broadcast(&self.cond);
+        while (self.active_publications != 0)
+            _ = c.pthread_cond_wait(&self.cond, &self.mutex);
+        self.unlock();
     }
     fn advance(self: *Hub) void {
         // Never wrap an epoch and accidentally authorize an obsolete read.
@@ -53,6 +62,8 @@ pub const Hub = struct {
         const path = if (paths.len == 1) paths[0] else "";
         self.lock();
         defer self.unlock();
+        while (self.active_publications != 0 and !self.closed)
+            _ = c.pthread_cond_wait(&self.cond, &self.mutex);
         if (self.closed) return error.Closed;
         // Reserve epoch space for every outstanding end and this begin/end.
         if (self.epoch >= std.math.maxInt(u64) - capacity - 2) return error.EpochExhausted;
@@ -100,9 +111,31 @@ pub const Hub = struct {
         }
         return false;
     }
-    /// On success the caller owns the hub lock until its bounded publication
-    /// completes. The consumer must already hold its own state lock and check
-    /// its local revision. No callbacks or I/O while authorized.
+    /// Reserve a publication interval without holding the hub mutex during
+    /// the consumer's commit. Producers cannot begin a mutation lifetime
+    /// until every active publication lease has been released.
+    ///
+    /// The consumer must hold its own state lock, validate its local revision,
+    /// and keep the commit bounded. No allocation, I/O or callbacks belong in
+    /// the leased interval.
+    pub fn beginPublication(self: *Hub, captured_epoch: u64, path: []const u8) bool {
+        self.lock();
+        defer self.unlock();
+        if (self.closed or captured_epoch != self.epoch or self.blocked(path)) return false;
+        self.active_publications += 1;
+        return true;
+    }
+
+    pub fn endPublication(self: *Hub) void {
+        self.lock();
+        std.debug.assert(self.active_publications != 0);
+        self.active_publications -= 1;
+        if (self.active_publications == 0) _ = c.pthread_cond_broadcast(&self.cond);
+        self.unlock();
+    }
+
+    /// Legacy bounded publication gate. Prefer beginPublication for commits
+    /// that cannot safely execute while holding the hub mutex.
     pub fn authorize(self: *Hub, applied_epoch: u64, path: []const u8) bool {
         self.lock();
         if (self.closed or applied_epoch != self.epoch or self.blocked(path)) {
@@ -229,3 +262,41 @@ test "mutation producer cannot pass an authorized publication" {
     try std.testing.expect(!hub.authorize(epoch, "/a"));
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/a"));
 }
+
+
+const LeaseRace = struct {
+    hub: *Hub,
+    started: std.atomic.Value(bool) = .init(false),
+    finished: std.atomic.Value(bool) = .init(false),
+    token: ?Hub.Token = null,
+
+    fn producer(self: *LeaseRace) void {
+        self.started.store(true, .release);
+        self.token = self.hub.begin("/a") catch unreachable;
+        self.finished.store(true, .release);
+    }
+};
+
+test "mutation producer waits for publication lease without holding hub mutex" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const epoch = hub.currentEpoch();
+    try std.testing.expect(hub.beginPublication(epoch, "/a"));
+
+    var race: LeaseRace = .{ .hub = &hub };
+    const thread = try std.Thread.spawn(.{}, LeaseRace.producer, .{&race});
+    while (!race.started.load(.acquire)) std.atomic.spinLoopHint();
+
+    // The producer is waiting on the condition variable, not holding the
+    // hub mutex: readers can still inspect the epoch while publication runs.
+    try std.testing.expectEqual(epoch, hub.currentEpoch());
+    try std.testing.expect(!race.finished.load(.acquire));
+
+    hub.endPublication();
+    thread.join();
+    defer hub.end(race.token.?) catch unreachable;
+    try std.testing.expect(race.finished.load(.acquire));
+    try std.testing.expect(!hub.beginPublication(epoch, "/a"));
+};
