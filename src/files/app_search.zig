@@ -197,7 +197,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 self.recursive_search_failed = true;
                 continue;
             }
-            if (existing.device == device_id and existing.inode == inode_id and
+            if (!entry.identity_replaced and existing.device == device_id and
+                existing.inode == inode_id and
                 existing.ctime_sec == entry.metadata.ctime_sec and
                 existing.ctime_nsec == entry.metadata.ctime_nsec)
             {
