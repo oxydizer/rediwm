@@ -104,6 +104,14 @@ The existing headless lifecycle harness exercises a cooperative scanner barrier:
 
 A deterministic non-cooperative barrier now holds a dequeued directory-size job until the test explicitly releases it. The regression test cancels the job, requests pool stop, hands the pool to the reserved reaper slot, and verifies that the handoff returns while the reaper is still blocked joining the worker. It then releases the worker and verifies that retirement completes. This proves the ownership/handoff contract under a stalled worker; it is not a kernel-level blocked syscall or a FUSE/hung-mount test. The real filesystem-syscall case remains an explicit qualification limitation.
 
+The executor now also has a focused descriptor-ownership regression: it
+creates an owned permission request from an open descriptor, closes the
+originating descriptor (as dialog teardown does), verifies the request's
+duplicate remains valid, then verifies request destruction closes that
+duplicate. This checks the request boundary's fd ownership independently of
+permission mutation behavior; an end-to-end accepted chmod after dialog close
+and inode replacement remains part of the remaining matrix.
+
 Architectural boundaries: Desktop owns presentation and input; Files owns widget behavior and filesystem semantics; the executor owns asynchronous requests; the reaper owns retired resources. No duplicate widgets, second Files service, IPC expansion or unrelated refactoring.
 
 ## Phase 4 — verification
