@@ -304,3 +304,64 @@ test "mutation rejects old scans in either relocation reconciliation order" {
         try std.testing.expectEqual(@as(i64, 7), svc.nodes.items[dest].total);
     }
 }
+
+const BenchProducer = struct {
+    hub: *@import("mutation_hub.zig").Hub,
+    elapsed_ns: u64 = 0,
+    fn run(self: *BenchProducer) void {
+        const start = @import("platform").clock.monotonicNs();
+        const token = self.hub.begin("/unrelated") catch unreachable;
+        self.elapsed_ns = @intCast(@import("platform").clock.monotonicNs() - start);
+        self.hub.end(token) catch unreachable;
+        _ = self.hub.completeDelivery(token) catch unreachable;
+    }
+};
+
+test "sizetree publication latency benchmark" {
+    const c = @import("c_gfx");
+    const enabled = c.getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
+    if (!std.mem.eql(u8, std.mem.span(enabled), "1")) return error.SkipZigTest;
+    const now = @import("platform").clock.monotonicNs;
+    for ([_]usize{ 1000, 10000, 100000 }) |count| {
+        for ([_]usize{ 1, 32 }) |depth| {
+            for (0..5) |sample| {
+                var hub: @import("mutation_hub.zig").Hub = undefined;
+                try hub.init();
+                defer hub.deinit();
+                defer hub.close();
+                const svc = try Service.create(std.heap.c_allocator, 0, auto);
+                defer svc.destroy();
+                const root = try svc.newNode(key(1), "/root", .visible);
+                var parent = root;
+                for (0..count) |i| {
+                    if (i % depth == 0) parent = root;
+                    const child = try svc.newNode(key(@intCast(i + 2)), "child", .visible);
+                    try svc.attach(parent, child);
+                    parent = child;
+                }
+                var plan: @import("sizetree_reconcile.zig").Plan = .{};
+                defer plan.deinit(svc.allocator);
+                const prep_start = now();
+                try plan.prepare(svc, root, &.{});
+                const prep_ns = now() - prep_start;
+                const epoch = hub.currentEpoch();
+                try std.testing.expect(hub.beginPublication(epoch, "/root"));
+                var producer: BenchProducer = .{ .hub = &hub };
+                const thread = std.Thread.spawn(.{}, BenchProducer.run, .{&producer}) catch |err| {
+                    hub.endPublication();
+                    return err;
+                };
+                // Synchronize with actual registration, not thread startup.
+                while (hub.waitingProducerCount() == 0) std.atomic.spinLoopHint();
+                const commit_start = now();
+                plan.commit(svc, root, 0, false);
+                const commit_ns = now() - commit_start;
+                hub.endPublication();
+                thread.join();
+                try std.testing.expectEqual(@as(usize, 1), svc.liveNodeCount());
+                try checkTree(svc);
+                std.debug.print("size-publication nodes={d} depth={d} sample={d} prep_ns={d} commit_ns={d} producer_ns={d}\n", .{ count, depth, sample, prep_ns, commit_ns, producer.elapsed_ns });
+            }
+        }
+    }
+}
