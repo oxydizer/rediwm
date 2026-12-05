@@ -1479,7 +1479,7 @@ test "recursive result admission rolls back both structures on reservation failu
         failing.resize_fail_index = std.math.maxInt(usize);
         try std.testing.expectError(
             error.OutOfMemory,
-            admitResult(&app, entry, 4, 9, 11, 12, 13, 14, 0, name, label, path),
+            admitResult(&app, entry, 4, 9, 11, 12, 13, 14, 0, 0, false, 0, name, label, path),
         );
         try std.testing.expect(failing.has_induced_failure);
         induced += 1;
