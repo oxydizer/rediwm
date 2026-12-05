@@ -138,6 +138,36 @@ if n == 2:
     print("rediwm-session: a crash while locked restarts locked; a crash after unlocking does not")
 
 
+def test_renderer_fallback():
+    for outcome in ("before-ready", "after-ready", "device-lost"):
+        with tempfile.TemporaryDirectory(prefix="rediwm-session-renderer-") as directory:
+            tmp = Path(directory)
+            wrapper, fake = build_wrapper(tmp, "")
+            fake.write_text(f'''#!{sys.executable}
+import os, signal, socket
+from pathlib import Path
+marker = Path({str(tmp / "attempt")!r})
+sock = socket.socket(fileno=int(os.environ["REDIWM_SESSION_FD"]))
+if not marker.exists():
+    marker.touch()
+    sock.send(b"renderer-vulkan")
+    if {outcome!r} != "before-ready":
+        sock.send(b"{{}}")
+        assert sock.recv(32) == b"ready"
+    sock.send(b"locked")
+    if {outcome!r} == "device-lost":
+        sock.send(b"renderer-lost")
+        raise SystemExit(1)
+    os.kill(os.getpid(), signal.SIGABRT)
+assert os.environ["WLR_RENDERER"] == "gles2"
+assert sock.recv(32) == b"lock"
+assert sock.recv(32) == b"renderer-fallback"
+''')
+            code, log = run_wrapper(tmp, wrapper)
+            assert code == 0, (code, log)
+    print("rediwm-session: Vulkan crashes and device loss restart locked on GLES2")
+
+
 def test_previous_log_rotated_once_per_login():
     with tempfile.TemporaryDirectory(prefix="rediwm-session-test-") as directory:
         tmp = Path(directory)
@@ -228,5 +258,6 @@ if __name__ == "__main__":
     test_persistent_crash_gives_up()
     test_crash_while_locked_restarts_locked()
     test_previous_log_rotated_once_per_login()
+    test_renderer_fallback()
     test_compositor_environment()
     test_adopted_orphans_are_reaped()

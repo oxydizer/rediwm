@@ -13,29 +13,29 @@ const keyboardEvent = Client.keyboardEvent;
 
 pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Client) void {
     switch (event) {
-        .global => |g| {
-            const iface = std.mem.span(g.interface);
-            self.cursor.bind(registry, g.name, iface, g.version);
+        .global => |global| {
+            const iface = std.mem.span(global.interface);
+            self.cursor.bind(registry, global.name, iface, global.version);
             if (std.mem.eql(u8, iface, "wl_compositor")) {
-                self.compositor = registry.bind(g.name, wl.Compositor, @min(g.version, 5)) catch null;
+                self.compositor = registry.bind(global.name, wl.Compositor, @min(global.version, 5)) catch null;
             } else if (std.mem.eql(u8, iface, "wl_shm")) {
-                self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
+                self.shm = registry.bind(global.name, wl.Shm, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_output")) {
-                self.outputs.add(registry, g.name, g.version);
+                self.outputs.add(registry, global.name, global.version);
             } else if (std.mem.eql(u8, iface, "zxdg_output_manager_v1")) {
-                self.outputs.setManager(registry, g.name, g.version);
+                self.outputs.setManager(registry, global.name, global.version);
             } else if (std.mem.eql(u8, iface, "wl_seat") and self.seat == null) {
-                self.seat = registry.bind(g.name, wl.Seat, @min(g.version, 7)) catch null;
+                self.seat = registry.bind(global.name, wl.Seat, @min(global.version, 7)) catch null;
                 if (self.seat) |seat| seat.setListener(*Client, seatEvent, self);
             } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
-                self.activation = registry.bind(g.name, xdg.ActivationV1, 1) catch null;
+                self.activation = registry.bind(global.name, xdg.ActivationV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
-                self.wm_base = registry.bind(g.name, xdg.WmBase, @min(g.version, 2)) catch null;
-                if (self.wm_base) |wm| wm.setListener(*Client, wmBaseEvent, self);
+                self.wm_base = registry.bind(global.name, xdg.WmBase, @min(global.version, 2)) catch null;
+                if (self.wm_base) |wm_base| wm_base.setListener(*Client, wmBaseEvent, self);
             } else if (std.mem.eql(u8, iface, "zxdg_decoration_manager_v1")) {
-                self.decoration_manager = registry.bind(g.name, zxdg.DecorationManagerV1, 1) catch null;
+                self.decoration_manager = registry.bind(global.name, zxdg.DecorationManagerV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_data_device_manager")) {
-                self.data_manager = registry.bind(g.name, wl.DataDeviceManager, @min(g.version, 3)) catch null;
+                self.data_manager = registry.bind(global.name, wl.DataDeviceManager, @min(global.version, 3)) catch null;
             }
         },
         .global_remove => |ev| self.outputs.remove(ev.name),
@@ -58,9 +58,9 @@ pub fn recomputeScale(self: *Client) void {
     }
 }
 
-pub fn wmBaseEvent(wm: *xdg.WmBase, event: xdg.WmBase.Event, _: *Client) void {
+pub fn wmBaseEvent(wm_base: *xdg.WmBase, event: xdg.WmBase.Event, _: *Client) void {
     switch (event) {
-        .ping => |ev| wm.pong(ev.serial),
+        .ping => |ev| wm_base.pong(ev.serial),
     }
 }
 
@@ -69,11 +69,11 @@ pub fn seatEvent(_: *wl.Seat, event: wl.Seat.Event, self: *Client) void {
         .capabilities => |ev| {
             if (ev.capabilities.pointer and self.pointer == null) {
                 self.pointer = self.seat.?.getPointer() catch null;
-                if (self.pointer) |p| p.setListener(*Client, pointerEvent, self);
+                if (self.pointer) |pointer| pointer.setListener(*Client, pointerEvent, self);
             }
             if (!ev.capabilities.pointer) {
                 self.cursor.clearPointer();
-                if (self.pointer) |p| p.release();
+                if (self.pointer) |pointer| pointer.release();
                 self.pointer = null;
             }
             if (ev.capabilities.keyboard and self.keyboard == null) {

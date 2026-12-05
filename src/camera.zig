@@ -47,16 +47,16 @@ pub fn zoomAtIndex(index: usize) f64 {
 
 /// Closest discrete zoom table entry to a continuous scale. Ties keep the
 /// earlier (typically larger) step so a pinch that lands halfway snaps out.
-pub fn nearestIndex(z: f64) usize {
+pub fn nearestIndex(value: f64) usize {
     if (zoom_levels.len == 0) return 0;
     var best: usize = 0;
     var best_d: f64 = std.math.inf(f64);
     for (zoom_levels, 0..) |pct, i| {
         const step = @as(f64, @floatFromInt(@min(pct, 100))) / 100;
-        const d = @abs(z - step);
-        if (d < best_d) {
+        const distance = @abs(value - step);
+        if (distance < best_d) {
             best = i;
-            best_d = d;
+            best_d = distance;
         }
     }
     return best;
@@ -71,27 +71,27 @@ pub const Limits = struct {
 
 /// Offset range that keeps the expanded world reachable at `zoom`.
 pub fn offsetLimits(bounds: Bounds, zoom: f64) Limits {
-    const z = if (zoom > 1e-6) zoom else 1;
+    const scale = if (zoom > 1e-6) zoom else 1;
     return .{
         .lo_x = -bounds.max_x,
-        .hi_x = bounds.max_x - bounds.width * (1 / z - 1),
+        .hi_x = bounds.max_x - bounds.width * (1 / scale - 1),
         .lo_y = -bounds.max_y,
-        .hi_y = bounds.max_y - bounds.height * (1 / z - 1),
+        .hi_y = bounds.max_y - bounds.height * (1 / scale - 1),
     };
 }
 
 /// Apple-style rubber band in camera-offset space. `dimension` is the
 /// viewport size along that axis (`bounds.width` / `bounds.height`).
-pub fn rubberBand(value: f64, lo: f64, hi: f64, dimension: f64) f64 {
-    const c: f64 = anim.rubber_c;
-    const d = if (dimension > 0) dimension else 1;
-    if (value < lo) {
-        const x = lo - value;
-        return lo - (1.0 - 1.0 / (x * c / d + 1.0)) * d;
+pub fn rubberBand(value: f64, low: f64, high: f64, dimension: f64) f64 {
+    const stiffness: f64 = anim.rubber_c;
+    const span = if (dimension > 0) dimension else 1;
+    if (value < low) {
+        const x = low - value;
+        return low - (1.0 - 1.0 / (x * stiffness / span + 1.0)) * span;
     }
-    if (value > hi) {
-        const x = value - hi;
-        return hi + (1.0 - 1.0 / (x * c / d + 1.0)) * d;
+    if (value > high) {
+        const x = value - high;
+        return high + (1.0 - 1.0 / (x * stiffness / span + 1.0)) * span;
     }
     return value;
 }
@@ -133,10 +133,10 @@ pub const Camera = struct {
     }
     /// Keep `world_point` under `anchor` at `zoom`, then clamp.
     pub fn placeZoom(self: *Camera, bounds: Bounds, zoom_scale: f64, world_point: Vec, anchor: Vec) void {
-        const z = if (zoom_scale > 1e-6) @min(zoom_scale, self.zoom_limit) else 1;
-        self.zoom_value = z;
-        self.offset_x = world_point.x - bounds.origin_x - (anchor.x - bounds.origin_x) / z;
-        self.offset_y = world_point.y - bounds.origin_y - (anchor.y - bounds.origin_y) / z;
+        const scale = if (zoom_scale > 1e-6) @min(zoom_scale, self.zoom_limit) else 1;
+        self.zoom_value = scale;
+        self.offset_x = world_point.x - bounds.origin_x - (anchor.x - bounds.origin_x) / scale;
+        self.offset_y = world_point.y - bounds.origin_y - (anchor.y - bounds.origin_y) / scale;
         self.clamp(bounds);
     }
     pub fn clamp(self: *Camera, bounds: Bounds) void {
@@ -151,24 +151,24 @@ pub const Camera = struct {
 /// prototype. A small visible sliver is not enough to skip navigation.
 pub fn focusOffset(cam: Camera, bounds: Bounds, origin: Vec, size: Vec, usable: Vec, area: Vec, force: bool) ?Vec {
     if (size.x <= 0 or size.y <= 0 or area.x <= 0 or area.y <= 0) return null;
-    const a = cam.toLayout(bounds, origin.x, origin.y);
+    const corner = cam.toLayout(bounds, origin.x, origin.y);
     const w = size.x * cam.zoom();
     const h = size.y * cam.zoom();
-    const overlap_x = @max(0, @min(a.x + w, usable.x + area.x) - @max(a.x, usable.x));
-    const overlap_y = @max(0, @min(a.y + h, usable.y + area.y) - @max(a.y, usable.y));
+    const overlap_x = @max(0, @min(corner.x + w, usable.x + area.x) - @max(corner.x, usable.x));
+    const overlap_y = @max(0, @min(corner.y + h, usable.y + area.y) - @max(corner.y, usable.y));
     if (!force and overlap_x * overlap_y >= 0.35 * @min(w * h, area.x * area.y)) return null;
     const x = usable.x + @max(0, (area.x - w) / 2);
     const y = usable.y + @max(0, (area.y - h) / 2);
     var result = cam;
-    result.offset_x += (a.x - x) / cam.zoom();
-    result.offset_y += (a.y - y) / cam.zoom();
+    result.offset_x += (corner.x - x) / cam.zoom();
+    result.offset_y += (corner.y - y) / cam.zoom();
     result.clamp(bounds);
     // A frame hanging off the canvas edge may be as revealed as it gets.
     if (result.offset_x == cam.offset_x and result.offset_y == cam.offset_y) return null;
     return .{ .x = result.offset_x, .y = result.offset_y };
 }
-fn clampAxis(value: f64, lo: f64, hi: f64) f64 {
-    return if (hi < lo) (lo + hi) / 2 else std.math.clamp(value, lo, hi);
+fn clampAxis(value: f64, low: f64, high: f64) f64 {
+    return if (high < low) (low + high) / 2 else std.math.clamp(value, low, high);
 }
 /// Minimum world extents are origin-max through origin+layout_size+max.
 pub const Bounds = struct {
@@ -242,9 +242,9 @@ pub fn computeBounds(
 /// stops at the edge. At `zoom` < 1 the chosen desktop is centred.
 pub fn desktopOffset(offset: f64, size: f64, count: u32, zoom: f64, step: i32) f64 {
     if (size <= 0) return offset;
-    const z = if (zoom > 1e-6) zoom else 1;
+    const scale = if (zoom > 1e-6) zoom else 1;
     const last: f64 = @floatFromInt(@max(count, 1) - 1);
-    const first = -size * last / 2 - size * (1 / z - 1) / 2;
+    const first = -size * last / 2 - size * (1 / scale - 1) / 2;
     const current = std.math.clamp(@round((offset - first) / size), 0, last);
     const next = std.math.clamp(current + @as(f64, @floatFromInt(step)), 0, last);
     return first + next * size;

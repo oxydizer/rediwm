@@ -8,8 +8,8 @@ const log = std.log.scoped(.input);
 
 pub fn createCursorManager(theme: []const u8, size: u32) ?*wlr.XcursorManager {
     var buf: [128]u8 = undefined;
-    const name: ?[*:0]const u8 = if (cursor_theme.managerTheme(theme)) |t|
-        (std.fmt.bufPrintSentinel(&buf, "{s}", .{t}, 0) catch return null).ptr
+    const name: ?[*:0]const u8 = if (cursor_theme.managerTheme(theme)) |found|
+        (std.fmt.bufPrintSentinel(&buf, "{s}", .{found}, 0) catch return null).ptr
     else
         null;
     return wlr.XcursorManager.create(name, size) catch null;
@@ -49,8 +49,8 @@ pub fn applyCursorThemeImpl(input: *Input, theme: []const u8, size: u32, force: 
     input.cursor_mgr = mgr;
     input.rememberCursorTheme(theme, size);
     mgr.load(1) catch {};
-    var it = input.server.outputs.iterator(.forward);
-    while (it.next()) |out| mgr.load(out.wlr_output.scale) catch {};
+    var iterator = input.server.outputs.iterator(.forward);
+    while (iterator.next()) |out| mgr.load(out.wlr_output.scale) catch {};
     if (input.server.xwayland) |xwayland| xwayland.applyCursor();
     switch (input.cursor_source) {
         .theme => if (input.cursor_name) |name| input.showXcursor(name),
@@ -66,8 +66,8 @@ pub fn applyCursorThemeImpl(input: *Input, theme: []const u8, size: u32, force: 
 
 /// Load the configured theme at every output scale.
 pub fn refreshOutputScales(input: *Input) void {
-    var it = input.server.outputs.iterator(.forward);
-    while (it.next()) |out| {
+    var iterator = input.server.outputs.iterator(.forward);
+    while (iterator.next()) |out| {
         input.cursor_mgr.load(out.wlr_output.scale) catch |err| {
             log.warn("cursor theme at scale {d}: {}", .{ out.wlr_output.scale, err });
         };

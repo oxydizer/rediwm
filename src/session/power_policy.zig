@@ -83,10 +83,10 @@ fn estimate(self: *Self, snapshot: battery.Snapshot) battery.State {
         self.rate.reset();
         return state;
     }
-    var ts: std.posix.timespec = undefined;
-    if (std.posix.errno(std.posix.system.clock_gettime(@import("platform").system.boot_clock, &ts)) != .SUCCESS) return state;
-    const t = @as(f64, @floatFromInt(ts.sec)) + @as(f64, @floatFromInt(ts.nsec)) / std.time.ns_per_s;
-    state.remaining_minutes = self.rate.feed(t, snapshot.level(), BatteryRate.directionOf(state)) orelse state.remaining_minutes;
+    var timespec: std.posix.timespec = undefined;
+    if (std.posix.errno(std.posix.system.clock_gettime(@import("platform").system.boot_clock, &timespec)) != .SUCCESS) return state;
+    const seconds = @as(f64, @floatFromInt(timespec.sec)) + @as(f64, @floatFromInt(timespec.nsec)) / std.time.ns_per_s;
+    state.remaining_minutes = self.rate.feed(seconds, snapshot.level(), BatteryRate.directionOf(state)) orelse state.remaining_minutes;
     return state;
 }
 
@@ -103,8 +103,8 @@ pub fn update(self: *Self, state: battery.State) void {
     self.serviceReady();
     server.battery_warning.threshold = server.config.power.low_battery_percent;
     server.updateBatteryWarning(state);
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| if (output.taskbar) |bar| bar.applyBattery(state);
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| if (output.taskbar) |bar| bar.applyBattery(state);
     if (!std.meta.eql(previous, state)) self.refreshSettings();
 }
 

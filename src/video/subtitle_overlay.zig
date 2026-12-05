@@ -20,11 +20,11 @@ pub const Overlay = struct {
     bottom: i32 = 0,
     scale: f32 = 0,
 
-    pub fn create(self: *Overlay, compositor: *wl.Compositor, subs: *wl.Subcompositor, vp: *wp.Viewporter, root: *wl.Surface, shm: *wl.Shm) !void {
+    pub fn create(self: *Overlay, compositor: *wl.Compositor, subs: *wl.Subcompositor, viewporter: *wp.Viewporter, root: *wl.Surface, shm: *wl.Shm) !void {
         self.surface = try compositor.createSurface();
         self.sub = try subs.getSubsurface(self.surface, root);
         self.sub.setDesync();
-        self.viewport = try vp.getViewport(self.surface);
+        self.viewport = try viewporter.getViewport(self.surface);
         self.pool.shm = shm;
         const empty = try compositor.createRegion();
         self.surface.setInputRegion(empty);
@@ -39,9 +39,9 @@ pub const Overlay = struct {
     }
 
     pub fn draw(self: *Overlay, root: *wl.Surface, text: []const u8, scale: f32, controls_top: ?i32) !void {
-        const v = self.video;
-        const bottom = @min(v.y + v.h, controls_top orelse v.y + v.h) - @max(2, @divTrunc(v.h, 30));
-        if (text.len == 0 or bottom <= v.y or v.w < 8) {
+        const video = self.video;
+        const bottom = @min(video.y + video.h, controls_top orelse video.y + video.h) - @max(2, @divTrunc(video.h, 30));
+        if (text.len == 0 or bottom <= video.y or video.w < 8) {
             if (self.attached) {
                 self.surface.attach(null, 0, 0);
                 self.surface.commit();
@@ -50,27 +50,27 @@ pub const Overlay = struct {
             return;
         }
         if (self.attached and !self.dirty and self.scale == scale and self.bottom == bottom) return;
-        const size = ui.cairo.textSize() * @max(1, @as(f32, @floatFromInt(v.h)) / 360);
+        const size = ui.cairo.textSize() * @max(1, @as(f32, @floatFromInt(video.h)) / 360);
         const line_h: i32 = @intFromFloat(@ceil(try ui.text.lineHeight(font, size, scale)) + 2);
         const outline: i32 = @max(1, @as(i32, @intFromFloat(@round(size / 16))));
-        const pad = @max(outline + 1, @divTrunc(v.w, 24));
-        const width = @max(1, v.w - 2 * pad);
+        const pad = @max(outline + 1, @divTrunc(video.w, 24));
+        const width = @max(1, video.w - 2 * pad);
         var lines: std.ArrayList([]const u8) = .empty;
         defer lines.deinit(std.heap.c_allocator);
-        const available = bottom - v.y;
+        const available = bottom - video.y;
         const max_lines: usize = @intCast(@max(1, @divTrunc(available - 2 * outline, line_h)));
         var paragraphs = std.mem.splitScalar(u8, text, '\n');
         while (paragraphs.next()) |paragraph| {
             var rest = std.mem.trim(u8, paragraph, " \r\t");
             while (rest.len > 0 and lines.items.len < max_lines) {
-                const n = try lineBreak(rest, width, size, scale);
-                try lines.append(std.heap.c_allocator, std.mem.trimEnd(u8, rest[0..n], " \t"));
-                rest = std.mem.trimStart(u8, rest[n..], " \t");
+                const length = try lineBreak(rest, width, size, scale);
+                try lines.append(std.heap.c_allocator, std.mem.trimEnd(u8, rest[0..length], " \t"));
+                rest = std.mem.trimStart(u8, rest[length..], " \t");
             }
             if (lines.items.len == max_lines) break;
         }
         const height = @min(available, @as(i32, @intCast(lines.items.len)) * line_h + 2 * outline);
-        const px: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(v.w)) * scale));
+        const px: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(video.w)) * scale));
         const py: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(height)) * scale));
         const buf = try self.pool.acquire(px, py) orelse return;
         const ptr: [*]u32 = @ptrCast(@alignCast(buf.memory));
@@ -78,9 +78,9 @@ pub const Overlay = struct {
         @memset(pixels, 0);
         for (lines.items, 0..) |line, i| {
             const w = try ui.text.measureWidth(line, font, size, scale);
-            const x = @max(pad, @divTrunc(v.w - w, 2));
+            const x = @max(pad, @divTrunc(video.w - w, 2));
             const y = @as(i32, @intCast(i)) * line_h + outline;
-            const rect: ui.text.Rect = .{ .x = x, .y = y, .w = v.w - x, .h = line_h };
+            const rect: ui.text.Rect = .{ .x = x, .y = y, .w = video.w - x, .h = line_h };
             for ([_]i32{ -outline, 0, outline }) |dy| {
                 for ([_]i32{ -outline, 0, outline }) |dx| {
                     if (dx == 0 and dy == 0) continue;
@@ -92,8 +92,8 @@ pub const Overlay = struct {
             }
             try ui.text.draw(pixels, px, py, rect, line, white, scale, font, size);
         }
-        self.sub.setPosition(v.x, bottom - height);
-        self.viewport.setDestination(v.w, height);
+        self.sub.setPosition(video.x, bottom - height);
+        self.viewport.setDestination(video.w, height);
         self.pool.submit(buf);
         self.surface.attach(buf.wl_buffer, 0, 0);
         self.surface.damageBuffer(0, 0, px, py);

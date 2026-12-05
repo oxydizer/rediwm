@@ -31,8 +31,8 @@ fn fits(width: i32, height: i32, native_width: i32, native_height: i32) bool {
 
 fn nativeMode(output: *wlr.Output) ?*wlr.Output.Mode {
     var best: ?*wlr.Output.Mode = null;
-    var it = output.modes.iterator(.forward);
-    while (it.next()) |mode| {
+    var iterator = output.modes.iterator(.forward);
+    while (iterator.next()) |mode| {
         const area = @as(i64, mode.width) * mode.height;
         const best_area = if (best) |previous| @as(i64, previous.width) * previous.height else 0;
         if (best == null or area > best_area or (area == best_area and mode.refresh > best.?.refresh)) best = mode;

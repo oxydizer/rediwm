@@ -5,6 +5,8 @@ const std = @import("std");
 const CHeaders = @import("support.zig").CHeaders;
 
 pub const Context = struct {
+    vulkan: bool,
+    shader_headers: std.Build.LazyPath,
     b: *std.Build,
     layout: @import("install_paths.zig").Layout,
     target: std.Build.ResolvedTarget,

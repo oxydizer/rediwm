@@ -108,9 +108,9 @@ pub fn watchStalls(self: *Coordinator, now: i64) ?i64 {
     }
     const report_held = longest >= report_after_ms;
     var entries = self.published.iterator();
-    while (entries.next()) |kv| {
-        const job_id = kv.key_ptr.*;
-        const entry = kv.value_ptr;
+    while (entries.next()) |item| {
+        const job_id = item.key_ptr.*;
+        const entry = item.value_ptr;
         var oldest: ?i64 = null;
         for (running[0..count]) |task| {
             if (task.key != job_id) continue;
@@ -215,21 +215,21 @@ fn contains(points: []const []u8, point: []const u8) bool {
     return false;
 }
 
-fn sameSet(a: []const []u8, b: []const []u8) bool {
-    if (a.len != b.len) return false;
-    for (a) |point| if (!contains(b, point)) return false;
+fn sameSet(first: []const []u8, second: []const []u8) bool {
+    if (first.len != second.len) return false;
+    for (first) |point| if (!contains(second, point)) return false;
     return true;
 }
 
 /// Holds every job that touches a suspect mount, and lets the others go.
 fn updateHolds(self: *Coordinator) void {
     var entries = self.published.iterator();
-    while (entries.next()) |kv| {
-        const entry = kv.value_ptr;
+    while (entries.next()) |item| {
+        const entry = item.value_ptr;
         const held = touchesSuspect(self, entry.source_path) or touchesSuspect(self, entry.destination_path);
         if (held == entry.held) continue;
         entry.held = held;
-        _ = self.runtime.manager.setJobHeld(kv.key_ptr.*, held);
+        _ = self.runtime.manager.setJobHeld(item.key_ptr.*, held);
         self.stalls.changed = true;
     }
 }
@@ -243,7 +243,7 @@ pub fn isSuspect(self: *const Coordinator, path: []const u8) bool {
 }
 
 fn touchesSuspect(self: *const Coordinator, path: ?[]const u8) bool {
-    return if (path) |p| isSuspect(self, p) else false;
+    return if (path) |value| isSuspect(self, value) else false;
 }
 
 /// Whether a service task must wait because what it touches is suspect.
@@ -292,10 +292,10 @@ fn mountName(table: ?*const platform.mounts.Table, entry: *const Published, buf:
 }
 
 fn choose(source: ?Mount, destination: ?Mount, is_planning: bool) ?Mount {
-    const s = source orelse return destination;
-    const d = destination orelse return s;
-    if (s.anonymous != d.anonymous) return if (s.anonymous) s else d;
-    return if (is_planning) s else d;
+    const from = source orelse return destination;
+    const to = destination orelse return from;
+    if (from.anonymous != to.anonymous) return if (from.anonymous) from else to;
+    return if (is_planning) from else to;
 }
 
 /// No mount table: the folder itself.

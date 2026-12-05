@@ -36,83 +36,83 @@ pub const Node = struct {
     split: ?Split = null,
 
     fn destroy(node: *Node, allocator: Allocator) void {
-        if (node.children) |c| {
-            c.a.destroy(allocator);
-            c.b.destroy(allocator);
+        if (node.children) |children| {
+            children.a.destroy(allocator);
+            children.b.destroy(allocator);
         }
         allocator.destroy(node);
     }
     fn find(node: *Node, key: Key) ?*Node {
-        if (node.member) |m| return if (std.meta.eql(m.key, key)) node else null;
-        const c = node.children.?;
-        return c.a.find(key) orelse c.b.find(key);
+        if (node.member) |member| return if (std.meta.eql(member.key, key)) node else null;
+        const children = node.children.?;
+        return children.a.find(key) orelse children.b.find(key);
     }
     fn parent(node: *Node, key: Key) ?*Node {
-        const c = node.children orelse return null;
-        for ([_]*Node{ c.a, c.b }) |child| {
-            if (child.member) |m| if (std.meta.eql(m.key, key)) return node;
+        const children = node.children orelse return null;
+        for ([_]*Node{ children.a, children.b }) |child| {
+            if (child.member) |member| if (std.meta.eql(member.key, key)) return node;
         }
-        return c.a.parent(key) orelse c.b.parent(key);
+        return children.a.parent(key) orelse children.b.parent(key);
     }
     fn clone(node: *const Node, allocator: Allocator) Allocator.Error!*Node {
         const copy = try allocator.create(Node);
         errdefer allocator.destroy(copy);
         copy.* = node.*;
-        if (node.children) |c| {
-            const a = try c.a.clone(allocator);
-            errdefer a.destroy(allocator);
-            copy.children = .{ .a = a, .b = try c.b.clone(allocator) };
+        if (node.children) |children| {
+            const first_child = try children.a.clone(allocator);
+            errdefer first_child.destroy(allocator);
+            copy.children = .{ .a = first_child, .b = try children.b.clone(allocator) };
         }
         return copy;
     }
     fn firstKey(node: *Node) Key {
-        if (node.member) |m| return m.key;
-        const c = node.children.?;
-        return if (c.a.minimum(0).width > 0 or c.b.minimum(0).width == 0) c.a.firstKey() else c.b.firstKey();
+        if (node.member) |member| return member.key;
+        const children = node.children.?;
+        return if (children.a.minimum(0).width > 0 or children.b.minimum(0).width == 0) children.a.firstKey() else children.b.firstKey();
     }
     fn splitFor(node: *Node, key: Key, axis: ?Axis) ?*Node {
-        const c = node.children orelse return null;
-        const child = if (c.a.find(key) != null) c.a else if (c.b.find(key) != null) c.b else return null;
+        const children = node.children orelse return null;
+        const child = if (children.a.find(key) != null) children.a else if (children.b.find(key) != null) children.b else return null;
         if (child.splitFor(key, axis)) |found| return found;
         if (node.split != null and (axis == null or node.axis == axis.?)) return node;
         return null;
     }
     fn collect(node: *Node, allocator: Allocator, members: *std.ArrayList(Member)) Allocator.Error!void {
-        if (node.member) |m| return members.append(allocator, m);
-        const c = node.children.?;
-        try c.a.collect(allocator, members);
-        try c.b.collect(allocator, members);
+        if (node.member) |member| return members.append(allocator, member);
+        const children = node.children.?;
+        try children.a.collect(allocator, members);
+        try children.b.collect(allocator, members);
     }
     fn minimum(node: *const Node, gap: i32) Size {
-        if (node.member) |m| return if (node.enabled) .{ .width = @max(1, m.min_width), .height = @max(1, m.min_height) } else .{};
-        const c = node.children.?;
-        const a = c.a.minimum(gap);
-        const b = c.b.minimum(gap);
-        if (a.width == 0) return b;
-        if (b.width == 0) return a;
+        if (node.member) |member| return if (node.enabled) .{ .width = @max(1, member.min_width), .height = @max(1, member.min_height) } else .{};
+        const children = node.children.?;
+        const first_min = children.a.minimum(gap);
+        const second_min = children.b.minimum(gap);
+        if (first_min.width == 0) return second_min;
+        if (second_min.width == 0) return first_min;
         return switch (node.axis) {
-            .horizontal => .{ .width = a.width +| b.width +| gap, .height = @max(a.height, b.height) },
-            .vertical => .{ .width = @max(a.width, b.width), .height = a.height +| b.height +| gap },
+            .horizontal => .{ .width = first_min.width +| second_min.width +| gap, .height = @max(first_min.height, second_min.height) },
+            .vertical => .{ .width = @max(first_min.width, second_min.width), .height = first_min.height +| second_min.height +| gap },
         };
     }
     fn place(node: *Node, box: Box, gap: i32, outer_edges: std.EnumSet(Direction)) void {
         node.rect = null;
         node.split = null;
-        if (node.member) |m| {
+        if (node.member) |member| {
             if (!node.enabled) return;
             var rect = box;
-            if (m.max_width > 0) rect.width = @min(rect.width, @max(m.min_width, m.max_width));
-            if (m.max_height > 0) rect.height = @min(rect.height, @max(m.min_height, m.max_height));
+            if (member.max_width > 0) rect.width = @min(rect.width, @max(member.min_width, member.max_width));
+            if (member.max_height > 0) rect.height = @min(rect.height, @max(member.min_height, member.max_height));
             node.rect = rect;
             node.outer_edges = outer_edges;
             return;
         }
-        const c = node.children.?;
-        const a = c.a.minimum(gap);
-        const b = c.b.minimum(gap);
-        if (a.width == 0 or b.width == 0) {
-            c.a.place(box, gap, outer_edges);
-            c.b.place(box, gap, outer_edges);
+        const children = node.children.?;
+        const first_min = children.a.minimum(gap);
+        const second_min = children.b.minimum(gap);
+        if (first_min.width == 0 or second_min.width == 0) {
+            children.a.place(box, gap, outer_edges);
+            children.b.place(box, gap, outer_edges);
             return;
         }
         var first = box;
@@ -120,13 +120,13 @@ pub const Node = struct {
         switch (node.axis) {
             .horizontal => {
                 const available = box.width - gap;
-                first.width = std.math.clamp(@as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(available)) * node.ratio))), a.width, available - b.width);
+                first.width = std.math.clamp(@as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(available)) * node.ratio))), first_min.width, available - second_min.width);
                 second.x += first.width + gap;
                 second.width = available - first.width;
             },
             .vertical => {
                 const available = box.height - gap;
-                first.height = std.math.clamp(@as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(available)) * node.ratio))), a.height, available - b.height);
+                first.height = std.math.clamp(@as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(available)) * node.ratio))), first_min.height, available - second_min.height);
                 second.y += first.height + gap;
                 second.height = available - first.height;
             },
@@ -137,8 +137,8 @@ pub const Node = struct {
         var second_edges = outer_edges;
         first_edges.remove(if (node.axis == .horizontal) .right else .down);
         second_edges.remove(if (node.axis == .horizontal) .left else .up);
-        c.a.place(first, gap, first_edges);
-        c.b.place(second, gap, second_edges);
+        children.a.place(first, gap, first_edges);
+        children.b.place(second, gap, second_edges);
     }
 };
 
@@ -171,7 +171,7 @@ pub const Tree = struct {
             return;
         };
         var anchor = if (beside) |key| root.find(key) orelse root else root;
-        while (anchor.children) |c| anchor = c.b;
+        while (anchor.children) |children| anchor = children.b;
         const previous = try allocator.create(Node);
         previous.* = anchor.*;
         anchor.* = .{ .children = .{ .a = previous, .b = leaf }, .axis = axis };
@@ -183,16 +183,16 @@ pub const Tree = struct {
     pub fn eql(tree: *const Tree, other: *const Tree) bool {
         return eqlNode(tree.root, other.root);
     }
-    fn eqlNode(a: ?*const Node, b: ?*const Node) bool {
-        const first = a orelse return b == null;
-        const second = b orelse return false;
+    fn eqlNode(left_node: ?*const Node, right_node: ?*const Node) bool {
+        const first = left_node orelse return right_node == null;
+        const second = right_node orelse return false;
         if (first.member) |member| {
             return if (second.member) |other| std.meta.eql(member.key, other.key) else false;
         }
         if (second.member != null or first.axis != second.axis or first.ratio != second.ratio) return false;
-        const ac = first.children.?;
-        const bc = second.children.?;
-        return eqlNode(ac.a, bc.a) and eqlNode(ac.b, bc.b);
+        const first_children = first.children.?;
+        const second_children = second.children.?;
+        return eqlNode(first_children.a, second_children.a) and eqlNode(first_children.b, second_children.b);
     }
     pub fn getMember(tree: *const Tree, key: Key) ?Member {
         return ((tree.root orelse return null).find(key) orelse return null).member;
@@ -204,9 +204,9 @@ pub const Tree = struct {
     }
     pub fn placement(tree: *const Tree, key: Key) ?Placement {
         const parent = (tree.root orelse return null).parent(key) orelse return null;
-        const c = parent.children.?;
-        const before = c.a.find(key) != null;
-        return .{ .anchor = (if (before) c.b else c.a).firstKey(), .axis = parent.axis, .ratio = parent.ratio, .before = before };
+        const children = parent.children.?;
+        const before = children.a.find(key) != null;
+        return .{ .anchor = (if (before) children.b else children.a).firstKey(), .axis = parent.axis, .ratio = parent.ratio, .before = before };
     }
     pub fn insertAt(tree: *Tree, allocator: Allocator, value: Member, at: Placement) !void {
         if (tree.contains(value.key)) return;
@@ -231,8 +231,8 @@ pub const Tree = struct {
         defer members.deinit(allocator);
         try root.collect(allocator, &members);
         std.mem.sort(Member, members.items, {}, struct {
-            fn less(_: void, a: Member, b: Member) bool {
-                return if (a.order != b.order) a.order < b.order else a.key.id < b.key.id;
+            fn less(_: void, left: Member, right: Member) bool {
+                return if (left.order != right.order) left.order < right.order else left.key.id < right.key.id;
             }
         }.less);
         tree.arrange(members.items, usable, gap);
@@ -245,13 +245,13 @@ pub const Tree = struct {
         return result;
     }
     fn neighborNode(node: *Node, key: Key, source: Box, direction: Direction, result: *?Key, best: *f64) void {
-        if (node.children) |c| {
-            neighborNode(c.a, key, source, direction, result, best);
-            neighborNode(c.b, key, source, direction, result, best);
+        if (node.children) |children| {
+            neighborNode(children.a, key, source, direction, result, best);
+            neighborNode(children.b, key, source, direction, result, best);
             return;
         }
-        const m = node.member.?;
-        if (std.meta.eql(m.key, key)) return;
+        const member = node.member.?;
+        if (std.meta.eql(member.key, key)) return;
         const box = node.rect orelse return;
         const dx = @as(f64, @floatFromInt(box.x - source.x)) + @as(f64, @floatFromInt(box.width - source.width)) / 2;
         const dy = @as(f64, @floatFromInt(box.y - source.y)) + @as(f64, @floatFromInt(box.height - source.height)) / 2;
@@ -266,7 +266,7 @@ pub const Tree = struct {
         const score = along * along + 4 * across * across;
         if (score < best.*) {
             best.* = score;
-            result.* = m.key;
+            result.* = member.key;
         }
     }
     pub fn remove(tree: *Tree, allocator: Allocator, key: Key) void {
@@ -274,25 +274,25 @@ pub const Tree = struct {
     }
     fn removeNode(maybe_node: ?*Node, allocator: Allocator, key: Key) ?*Node {
         const node = maybe_node orelse return null;
-        if (node.member) |m| {
-            if (!std.meta.eql(m.key, key)) return node;
+        if (node.member) |member| {
+            if (!std.meta.eql(member.key, key)) return node;
             allocator.destroy(node);
             return null;
         }
-        const c = node.children.?;
-        const a = removeNode(c.a, allocator, key);
-        const b = removeNode(c.b, allocator, key);
-        if (a != null and b != null) {
-            node.children = .{ .a = a.?, .b = b.? };
+        const children = node.children.?;
+        const first_removed = removeNode(children.a, allocator, key);
+        const second_removed = removeNode(children.b, allocator, key);
+        if (first_removed != null and second_removed != null) {
+            node.children = .{ .a = first_removed.?, .b = second_removed.? };
             return node;
         }
         allocator.destroy(node);
-        return a orelse b;
+        return first_removed orelse second_removed;
     }
-    pub fn swap(tree: *Tree, a: Key, b: Key) void {
+    pub fn swap(tree: *Tree, first_key: Key, second_key: Key) void {
         const root = tree.root orelse return;
-        const one = root.find(a) orelse return;
-        const two = root.find(b) orelse return;
+        const one = root.find(first_key) orelse return;
+        const two = root.find(second_key) orelse return;
         std.mem.swap(?Member, &one.member, &two.member);
     }
     pub fn rotate(tree: *Tree, key: Key) void {
@@ -305,12 +305,12 @@ pub const Tree = struct {
         node.ratio = std.math.clamp(node.ratio + delta, 0.05, 0.95);
     }
     fn missing(node: *Node, members: []const Member) ?Key {
-        if (node.member) |m| {
-            for (members) |candidate| if (std.meta.eql(m.key, candidate.key)) return null;
-            return m.key;
+        if (node.member) |member| {
+            for (members) |candidate| if (std.meta.eql(member.key, candidate.key)) return null;
+            return member.key;
         }
-        const c = node.children.?;
-        return missing(c.a, members) orelse missing(c.b, members);
+        const children = node.children.?;
+        return missing(children.a, members) orelse missing(children.b, members);
     }
     /// Master on the left, a balanced vertical stack on the right. Keep the
     /// existing divider ratios on resize, focus, and ordinary client commits.
@@ -323,49 +323,49 @@ pub const Tree = struct {
             var order: std.ArrayList(Member) = .empty;
             defer order.deinit(a);
             try order.ensureTotalCapacity(a, members.len);
-            for (placed.items) |old| for (members) |m| {
-                if (std.meta.eql(m.key, old.key)) {
-                    order.appendAssumeCapacity(m);
+            for (placed.items) |old| for (members) |member| {
+                if (std.meta.eql(member.key, old.key)) {
+                    order.appendAssumeCapacity(member);
                     break;
                 }
             };
-            for (members) |m| if (!tree.contains(m.key)) order.appendAssumeCapacity(m);
-            const ratio = if (tree.root) |n| if (n.children != null and n.axis == .horizontal) n.ratio else @as(f64, 0.6) else 0.6;
+            for (members) |member| if (!tree.contains(member.key)) order.appendAssumeCapacity(member);
+            const ratio = if (tree.root) |root_node| if (root_node.children != null and root_node.axis == .horizontal) root_node.ratio else @as(f64, 0.6) else 0.6;
             if (!masterMatches(tree.root, order.items, true)) {
                 const root = if (order.items.len > 0) try masterBranch(a, order.items, true) else null;
-                if (root) |n| n.ratio = ratio;
+                if (root) |root_node| root_node.ratio = ratio;
                 tree.deinit(a);
                 tree.root = root;
             }
         }
-        for (members) |m| if (tree.root.?.find(m.key)) |leaf| {
-            leaf.member = m;
+        for (members) |member| if (tree.root.?.find(member.key)) |leaf| {
+            leaf.member = member;
         };
         tree.arrange(members, box, gap);
     }
 
     fn masterMatches(node: ?*Node, members: []const Member, primary: bool) bool {
-        const n = node orelse return members.len == 0;
+        const current = node orelse return members.len == 0;
         if (members.len == 0) return false;
-        if (members.len == 1) return n.member != null and std.meta.eql(n.member.?.key, members[0].key);
-        const children = n.children orelse return false;
+        if (members.len == 1) return current.member != null and std.meta.eql(current.member.?.key, members[0].key);
+        const children = current.children orelse return false;
         const cut = if (primary) 1 else members.len / 2;
-        return n.axis == (if (primary) Axis.horizontal else Axis.vertical) and masterMatches(children.a, members[0..cut], false) and masterMatches(children.b, members[cut..], false);
+        return current.axis == (if (primary) Axis.horizontal else Axis.vertical) and masterMatches(children.a, members[0..cut], false) and masterMatches(children.b, members[cut..], false);
     }
 
     fn masterBranch(a: Allocator, members: []const Member, primary: bool) Allocator.Error!*Node {
-        const n = try a.create(Node);
-        errdefer a.destroy(n);
+        const created = try a.create(Node);
+        errdefer a.destroy(created);
         if (members.len == 1) {
-            n.* = .{ .member = members[0] };
+            created.* = .{ .member = members[0] };
         } else {
             const cut = if (primary) 1 else members.len / 2;
             const left = try masterBranch(a, members[0..cut], false);
             errdefer left.destroy(a);
             const right = try masterBranch(a, members[cut..], false);
-            n.* = .{ .axis = if (primary) .horizontal else .vertical, .ratio = if (primary) 0.6 else @as(f64, @floatFromInt(cut)) / @as(f64, @floatFromInt(members.len)), .children = .{ .a = left, .b = right } };
+            created.* = .{ .axis = if (primary) .horizontal else .vertical, .ratio = if (primary) 0.6 else @as(f64, @floatFromInt(cut)) / @as(f64, @floatFromInt(members.len)), .children = .{ .a = left, .b = right } };
         }
-        return n;
+        return created;
     }
 
     /// Membership synchronization is transactional per insertion on allocation failure.
@@ -407,9 +407,9 @@ pub const Tree = struct {
     }
     fn disable(node: *Node) void {
         node.enabled = false;
-        if (node.children) |c| {
-            disable(c.a);
-            disable(c.b);
+        if (node.children) |children| {
+            disable(children.a);
+            disable(children.b);
         }
     }
 };

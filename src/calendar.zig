@@ -33,8 +33,8 @@ pub const Calendar = struct {
         const self = try gpa.create(Calendar);
         errdefer gpa.destroy(self);
         const node = try output.server.overlay_tree.createSceneBuffer(null);
-        const tm = localNow();
-        self.* = .{ .output = output, .buffer_node = node, .year = tm.tm_year + 1900, .month = tm.tm_mon + 1 };
+        const local = localNow();
+        self.* = .{ .output = output, .buffer_node = node, .year = local.tm_year + 1900, .month = local.tm_mon + 1 };
         self.node_data = .{ .role = .{ .calendar = self } };
         self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
         scene.SceneData.attach(&self.node_data, &node.node);
@@ -70,9 +70,9 @@ pub const Calendar = struct {
             if (x >= 268 and x < 308) self.navigate(-1);
             if (x >= 310 and x < 350) self.navigate(1);
         } else if (y < 100) {
-            const tm = localNow();
-            self.year = tm.tm_year + 1900;
-            self.month = tm.tm_mon + 1;
+            const local = localNow();
+            self.year = local.tm_year + 1900;
+            self.month = local.tm_mon + 1;
             self.refresh();
         }
     }
@@ -109,32 +109,32 @@ pub const Calendar = struct {
         const scale = self.output.wlr_output.scale;
         const buf = PanelBuffer.create(@max(1, width), @max(1, height), scale) catch return;
         defer buf.base.drop();
-        var r: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
-        var t = theme.shellPalette();
-        const popup_surface = t.popup_bg != null or t.popup_blur;
-        r.palette = t;
+        var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        var tokens = theme.shellPalette();
+        const popup_surface = tokens.popup_bg != null or tokens.popup_blur;
+        renderer.palette = tokens;
         if (popup_surface) {
-            popup_style.background(&r, buf, 368, full_height, 16, tip, self.output.server.config.compositor.taskbar_position == .top);
-            t.text_secondary = t.window_fg;
-            t.faint = t.window_dim;
+            popup_style.background(&renderer, buf, 368, full_height, 16, tip, self.output.server.config.compositor.taskbar_position == .top);
+            tokens.text_secondary = tokens.window_fg;
+            tokens.faint = tokens.window_dim;
         } else {
-            const fill = [4]f32{ t.window_bg[0], t.window_bg[1], t.window_bg[2], t.calendar_opacity };
-            r.fillRect(0, 0, 368, body_height, .{ .color = fill, .radius = t.calendar_radius, .border_width = 1, .border_color = t.calendar_border });
+            const fill = [4]f32{ tokens.window_bg[0], tokens.window_bg[1], tokens.window_bg[2], tokens.calendar_opacity };
+            renderer.fillRect(0, 0, 368, body_height, .{ .color = fill, .radius = tokens.calendar_radius, .border_width = 1, .border_color = tokens.calendar_border });
             // The pointer joins the bottom border and points towards the clock.
             for (0..@intCast(buf.height)) |iy| {
-                const y = (@as(f32, @floatFromInt(iy)) + 0.5) / r.scale;
+                const y = (@as(f32, @floatFromInt(iy)) + 0.5) / renderer.scale;
                 if (y < body_height - 1) continue;
                 for (0..@intCast(buf.width)) |ix| {
-                    const x = (@as(f32, @floatFromInt(ix)) + 0.5) / r.scale;
+                    const x = (@as(f32, @floatFromInt(ix)) + 0.5) / renderer.scale;
                     const distance = (@abs(x - tip) + y - body_height - 16) / @sqrt(@as(f32, 2));
-                    const coverage = std.math.clamp(0.5 - distance * r.scale, 0, 1);
+                    const coverage = std.math.clamp(0.5 - distance * renderer.scale, 0, 1);
                     if (coverage == 0) continue;
-                    const inner = std.math.clamp((-distance - 1) * r.scale + 0.5, 0, 1);
-                    const border_mix = t.calendar_border[3] * (1 - inner);
+                    const inner = std.math.clamp((-distance - 1) * renderer.scale + 0.5, 0, 1);
+                    const border_mix = tokens.calendar_border[3] * (1 - inner);
                     const alpha = (fill[3] + (1 - fill[3]) * border_mix) * coverage;
                     var pixel: u32 = @as(u32, @intFromFloat(@round(alpha * 255))) << 24;
                     for (0..3) |channel| {
-                        const value = fill[channel] + (t.calendar_border[channel] - fill[channel]) * border_mix;
+                        const value = fill[channel] + (tokens.calendar_border[channel] - fill[channel]) * border_mix;
                         pixel |= @as(u32, @intFromFloat(@round(value * alpha * 255))) << @as(u5, @intCast(16 - channel * 8));
                     }
                     buf.pixels[iy * @as(usize, @intCast(buf.width)) + ix] = pixel;
@@ -142,31 +142,31 @@ pub const Calendar = struct {
             }
             if (self.output.server.config.compositor.taskbar_position == .top) buf.flipVertical();
         }
-        const tm = localNow();
+        const local = localNow();
         var time: [64]u8 = undefined;
         var date: [192]u8 = undefined;
-        label(&r, 24, 17, 320, 44, std.mem.trimStart(u8, formatDate(&time, prefs.timeFormat(), &tm, locale), " "), 36, t.window_fg, true);
-        label(&r, 24, 65, 320, 25, formatDate(&date, i18n.trc("date", "%A, %B %-d, %Y"), &tm, locale), 16, t.window_dim, false);
-        r.fillRect(20, 102, 328, 1, .{ .color = t.app_divider });
+        label(&renderer, 24, 17, 320, 44, std.mem.trimStart(u8, formatDate(&time, prefs.timeFormat(), &local, locale), " "), 36, tokens.window_fg, true);
+        label(&renderer, 24, 65, 320, 25, formatDate(&date, i18n.trc("date", "%A, %B %-d, %Y"), &local, locale), 16, tokens.window_dim, false);
+        renderer.fillRect(20, 102, 328, 1, .{ .color = tokens.app_divider });
         var title: [128]u8 = undefined;
-        var viewed = tm;
+        var viewed = local;
         viewed.tm_year = self.year - 1900;
         viewed.tm_mon = self.month - 1;
-        label(&r, 24, 116, 238, 32, formatDate(&title, i18n.trc("date", "%B %Y"), &viewed, locale), 16, t.text_secondary, true);
-        label(&r, 282, 116, 24, 32, "‹", 26, t.text_secondary, false);
-        label(&r, 324, 116, 24, 32, "›", 26, t.text_secondary, false);
-        for (0..7) |i| centered(&r, @floatFromInt(i), 158, weekdayName(locale, (i + start) % 7), 10, t.window_dim);
+        label(&renderer, 24, 116, 238, 32, formatDate(&title, i18n.trc("date", "%B %Y"), &viewed, locale), 16, tokens.text_secondary, true);
+        label(&renderer, 282, 116, 24, 32, "‹", 26, tokens.text_secondary, false);
+        label(&renderer, 324, 116, 24, 32, "›", 26, tokens.text_secondary, false);
+        for (0..7) |i| centered(&renderer, @floatFromInt(i), 158, weekdayName(locale, (i + start) % 7), 10, tokens.window_dim);
         const previous = daysInMonth(if (self.month == 1) self.year - 1 else self.year, if (self.month == 1) 12 else self.month - 1);
         for (0..@intCast(rows * 7)) |i| {
-            const n = @as(i32, @intCast(i)) - first + 1;
-            const current = n >= 1 and n <= days;
-            const day = if (n < 1) previous + n else if (n > days) n - days else n;
+            const day_of_month = @as(i32, @intCast(i)) - first + 1;
+            const current = day_of_month >= 1 and day_of_month <= days;
+            const day = if (day_of_month < 1) previous + day_of_month else if (day_of_month > days) day_of_month - days else day_of_month;
             const x: f32 = @floatFromInt(i % 7);
             const y: f32 = 188 + @as(f32, @floatFromInt(i / 7)) * 38;
-            const today = current and self.year == tm.tm_year + 1900 and self.month == tm.tm_mon + 1 and day == tm.tm_mday;
-            if (today) r.fillRect(20 + x * 47 + 5, y, 37, 37, .{ .color = t.accent, .radius = 6 });
+            const today = current and self.year == local.tm_year + 1900 and self.month == local.tm_mon + 1 and day == local.tm_mday;
+            if (today) renderer.fillRect(20 + x * 47 + 5, y, 37, 37, .{ .color = tokens.accent, .radius = 6 });
             var number: [4]u8 = undefined;
-            centered(&r, x, y, std.fmt.bufPrint(&number, "{d}", .{day}) catch "", 14, if (today) t.on_accent else if (current) t.text_secondary else t.faint);
+            centered(&renderer, x, y, std.fmt.bufPrint(&number, "{d}", .{day}) catch "", 14, if (today) tokens.on_accent else if (current) tokens.text_secondary else tokens.faint);
         }
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(@max(1, width), @max(1, height));
@@ -177,18 +177,18 @@ pub const Calendar = struct {
     }
 };
 
-fn label(r: *paint.Renderer, x: f32, y: f32, w: f32, h: f32, value: []const u8, size: f32, color: [4]f32, bold: bool) void {
-    r.drawText(x, y, w, h, .{ .content = value, .font_size = size, .color = color, .weight = if (bold) 700 else 400 });
+fn label(renderer: *paint.Renderer, x: f32, y: f32, w: f32, h: f32, value: []const u8, size: f32, color: [4]f32, bold: bool) void {
+    renderer.drawText(x, y, w, h, .{ .content = value, .font_size = size, .color = color, .weight = if (bold) 700 else 400 });
 }
-fn centered(r: *paint.Renderer, column: f32, y: f32, value: []const u8, size: f32, color: [4]f32) void {
-    const width = @import("ui").text.measureWidthF(value, .manrope, size, r.scale) catch 0;
-    r.drawText(20 + column * 47 + (47 - width) / 2, y, width + 1, 37, .{ .content = value, .font_size = size, .color = color });
+fn centered(renderer: *paint.Renderer, column: f32, y: f32, value: []const u8, size: f32, color: [4]f32) void {
+    const width = @import("ui").text.measureWidthF(value, .manrope, size, renderer.scale) catch 0;
+    renderer.drawText(20 + column * 47 + (47 - width) / 2, y, width + 1, 37, .{ .content = value, .font_size = size, .color = color });
 }
 fn localNow() c.struct_tm {
     var raw = c.time(null);
-    var tm: c.struct_tm = std.mem.zeroes(c.struct_tm);
-    _ = c.localtime_r(&raw, &tm);
-    return tm;
+    var local: c.struct_tm = std.mem.zeroes(c.struct_tm);
+    _ = c.localtime_r(&raw, &local);
+    return local;
 }
 fn timeLocale(allocator: std.mem.Allocator, name: []const u8) c.locale_t {
     const terminated = allocator.dupeSentinel(u8, name, 0) catch return null;
@@ -202,12 +202,12 @@ fn weekdayName(locale: c.locale_t, day: usize) []const u8 {
     return std.mem.span(c.nl_langinfo_l(@as(c.nl_item, c.ABDAY_1) + @as(c.nl_item, @intCast(day)), locale));
 }
 
-fn formatDate(destination: []u8, pattern: []const u8, tm: *const c.struct_tm, locale: c.locale_t) []const u8 {
+fn formatDate(destination: []u8, pattern: []const u8, local: *const c.struct_tm, locale: c.locale_t) []const u8 {
     var terminated: [256]u8 = undefined;
     if (pattern.len >= terminated.len or std.mem.indexOfScalar(u8, pattern, 0) != null) return "";
     @memcpy(terminated[0..pattern.len], pattern);
     terminated[pattern.len] = 0;
-    const length = c.strftime_l(destination.ptr, destination.len, @ptrCast(&terminated), tm, locale);
+    const length = c.strftime_l(destination.ptr, destination.len, @ptrCast(&terminated), local, locale);
     return destination[0..length];
 }
 pub fn daysInMonth(year: i32, month: i32) i32 {

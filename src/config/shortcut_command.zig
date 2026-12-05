@@ -14,31 +14,31 @@ pub fn parse(a: Allocator, command: []const u8, env: *const Env) ![]const []cons
     var started = false;
     var i: usize = 0;
     while (i < command.len) : (i += 1) {
-        const ch = command[i];
-        if (quote == .none and std.ascii.isWhitespace(ch)) {
+        const char = command[i];
+        if (quote == .none and std.ascii.isWhitespace(char)) {
             if (started) try appendArg(a, &argv, &arg);
             started = false;
             continue;
         }
         defer started = true;
 
-        if (ch == '\'' and quote != .double) {
+        if (char == '\'' and quote != .double) {
             quote = if (quote == .single) .none else .single;
-        } else if (ch == '"' and quote != .single) {
+        } else if (char == '"' and quote != .single) {
             quote = if (quote == .double) .none else .double;
-        } else if (ch == '\\' and quote != .single) {
+        } else if (char == '\\' and quote != .single) {
             i += 1;
             if (i == command.len) return error.InvalidCommand;
             try arg.append(a, command[i]);
-        } else if (ch == '$' and quote != .single) {
+        } else if (char == '$' and quote != .single) {
             try expandVariable(a, &arg, command, &i, env);
-        } else if (ch == '~' and !started and quote == .none and
+        } else if (char == '~' and !started and quote == .none and
             (i + 1 == command.len or command[i + 1] == '/' or std.ascii.isWhitespace(command[i + 1])))
         {
             const home = env.get("HOME") orelse "";
             try arg.appendSlice(a, if (home.len == 0) "~" else home);
         } else {
-            try arg.append(a, ch);
+            try arg.append(a, char);
         }
     }
     if (quote != .none) return error.InvalidCommand;
@@ -52,8 +52,8 @@ fn appendArg(a: Allocator, argv: *std.ArrayList([]const u8), arg: *std.ArrayList
     arg.clearRetainingCapacity();
 }
 
-fn nameStart(ch: u8) bool {
-    return std.ascii.isAlphabetic(ch) or ch == '_';
+fn nameStart(char: u8) bool {
+    return std.ascii.isAlphabetic(char) or char == '_';
 }
 
 fn expandVariable(a: Allocator, arg: *std.ArrayList(u8), command: []const u8, pos: *usize, env: *const Env) !void {

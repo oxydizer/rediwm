@@ -486,7 +486,7 @@ pub const Event = enum { snapshot, jobs };
 pub fn formatEvent(allocator: Allocator, event: Event, sequence: u64, records: []const JobRecord, histories: ?[]const []const u64, results: ?[]const ?[]const io_job_results.Result) ![]u8 {
     const jobs = try allocator.alloc(Job, records.len);
     defer allocator.free(jobs);
-    for (records, jobs, 0..) |*record, *job, i| job.* = .of(record, if (histories) |h| h[i] else null, if (results) |r| r[i] else null);
+    for (records, jobs, 0..) |*record, *job, i| job.* = .of(record, if (histories) |h| h[i] else null, if (results) |found| found[i] else null);
     return formatLine(allocator, .{ .version = version, .event = @tagName(event), .sequence = sequence, .jobs = jobs });
 }
 
@@ -545,8 +545,8 @@ pub const RequestLines = struct {
         return self.buf.unusedCapacitySlice()[0 .. @min(self.buf.capacity, limit) - self.buf.items.len];
     }
 
-    pub fn commit(self: *RequestLines, n: usize) void {
-        self.buf.items.len += n;
+    pub fn commit(self: *RequestLines, count: usize) void {
+        self.buf.items.len += count;
     }
 
     /// The next complete line, without its newline, or null.
@@ -579,8 +579,8 @@ pub const Lines = struct {
         return self.buf[self.len..];
     }
 
-    pub fn commit(self: *Lines, n: usize) void {
-        self.len += n;
+    pub fn commit(self: *Lines, count: usize) void {
+        self.len += count;
     }
 
     /// The next complete line, without its newline, or null. `error.TooLong`

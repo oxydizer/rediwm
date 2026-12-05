@@ -53,18 +53,18 @@ pub fn decodeImageData(reader: *wire.Reader, allocator: std.mem.Allocator) !Deco
             const r = raw_data[px_start];
             const g = raw_data[px_start + 1];
             const b = raw_data[px_start + 2];
-            const a: u8 = if (has_alpha and channels == 4) raw_data[px_start + 3] else 255;
+            const alpha: u8 = if (has_alpha and channels == 4) raw_data[px_start + 3] else 255;
 
             // Premultiply RGB by A (native-endian 0xAARRGGBB) per AGENTS.md, "Rendering"
-            const argb = if (a == 255)
+            const argb = if (alpha == 255)
                 (@as(u32, 255) << 24) | (@as(u32, r) << 16) | (@as(u32, g) << 8) | @as(u32, b)
-            else if (a == 0)
+            else if (alpha == 0)
                 0
             else blk: {
-                const pr: u32 = @divTrunc(@as(u32, r) * a + 127, 255);
-                const pg: u32 = @divTrunc(@as(u32, g) * a + 127, 255);
-                const pb: u32 = @divTrunc(@as(u32, b) * a + 127, 255);
-                break :blk (@as(u32, a) << 24) | (pr << 16) | (pg << 8) | pb;
+                const pr: u32 = @divTrunc(@as(u32, r) * alpha + 127, 255);
+                const pg: u32 = @divTrunc(@as(u32, g) * alpha + 127, 255);
+                const pb: u32 = @divTrunc(@as(u32, b) * alpha + 127, 255);
+                break :blk (@as(u32, alpha) << 24) | (pr << 16) | (pg << 8) | pb;
             };
 
             pixels[y * w_usize + x] = argb;

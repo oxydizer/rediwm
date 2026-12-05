@@ -94,7 +94,7 @@ pub fn buildTree(cc: *ControlCenter) void {
     ui.input.reset();
     const has_services = if (cc.systemd_client) |client| client.available() else false;
     if (cc.page == .services and !has_services) cc.page = .general;
-    const t = palette();
+    const colors = palette();
     if (!cc.search.empty()) {
         if (cc.page == .displays) {
             const selected = cc.selectedDisplayOutput() orelse cc.wlr_output;
@@ -141,7 +141,7 @@ pub fn buildTree(cc: *ControlCenter) void {
             if (cc.nav_selection.to != position) cc.nav_selection.cancel(position);
         }
         cc.nav_children[nav_index] = .{
-            .{ .kind = .{ .icon = .{ .id = page_icons[i], .color = if (selected) t.accent else nav_fg } }, .width = .{ .fixed = 22 }, .height = .{ .fixed = 22 } },
+            .{ .kind = .{ .icon = .{ .id = page_icons[i], .color = if (selected) colors.accent else nav_fg } }, .width = .{ .fixed = 22 }, .height = .{ .fixed = 22 } },
             label(if (page == .power and !cc.server.power_policy.state.present) i18n.tr("Power") else page_labels[i].get(), 14, false),
         };
         cc.nav_children[nav_index][1].kind.text.color = nav_fg;
@@ -166,7 +166,7 @@ pub fn buildTree(cc: *ControlCenter) void {
             cc.append(heading);
             cc.append(label(page_descriptions[@backingInt(cc.page)].get(), 13, true));
         }
-        if (cc.search.unavailable) cc.append(label(i18n.tr("This setting is unavailable on this device or in the current mode."), t.settings_description_size, true));
+        if (cc.search.unavailable) cc.append(label(i18n.tr("This setting is unavailable on this device or in the current mode."), colors.settings_description_size, true));
         switch (cc.page) {
             .keys => {
                 @import("sections/keys.zig").build(&cc.key_settings, cc);
@@ -237,6 +237,9 @@ pub fn buildTree(cc: *ControlCenter) void {
                 tearing_card.justify = .space_between;
                 tearing_card.@"align" = .center;
                 cc.append(tearing_card);
+                var graphics = card(&cc.display.rendering.children);
+                graphics.name = "rendering_backend";
+                cc.append(graphics);
                 cc.append(.{ .name = "power_settings_link", .kind = .{ .button = .{ .label = i18n.tr("Power and lid settings"), .owner = cc, .id = @backingInt(Page.power), .on_click = pageClicked } }, .height = .{ .fixed = 36 } });
             },
             .audio => {
@@ -273,7 +276,7 @@ pub fn buildTree(cc: *ControlCenter) void {
         .{ .name = "nav", .kind = if (cc.panel_box.height < (if (narrow and cc.search.expanded) @as(i32, 486) else 440)) .{ .scroll_container = .{} } else .container, .direction = .column, .width = .{ .percent = 1 }, .height = .{ .flex = 1 }, .gap = nav_gap, .underlay = .{ .owner = cc, .paint = paintNavHighlights }, .children = cc.nav_rows[0..nav_count] },
     };
     cc.body_children = .{
-        .{ .name = "settings_sidebar", .kind = .{ .rect = .{ .color = t.app_sidebar, .replace = t.app_sidebar[3] < 1, .radius = t.settings_sidebar_radius, .border_width = 1, .border_color = t.app_item_border } }, .direction = .column, .width = .{ .fixed = sidebarWidth(cc) }, .height = .{ .percent = 1 }, .padding = layout.Edges.all(8), .gap = 8, .children = &cc.sidebar_children },
+        .{ .name = "settings_sidebar", .kind = .{ .rect = .{ .color = colors.app_sidebar, .replace = colors.app_sidebar[3] < 1, .radius = colors.settings_sidebar_radius, .border_width = 1, .border_color = colors.app_item_border } }, .direction = .column, .width = .{ .fixed = sidebarWidth(cc) }, .height = .{ .percent = 1 }, .padding = layout.Edges.all(8), .gap = 8, .children = &cc.sidebar_children },
         .{ .kind = .{ .scroll_container = .{} }, .direction = .column, .@"align" = .stretch, .width = .{ .flex = 1 }, .height = .{ .percent = 1 }, .padding = layout.Edges.all(12), .gap = 14, .children = cc.content_children[0..cc.content_count] },
     };
     if (cc.page == .services and !cc.search.empty()) {

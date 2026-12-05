@@ -50,7 +50,7 @@ pub const Preferences = struct {
     }
     pub fn save(self: Preferences, a: std.mem.Allocator, io: std.Io, file: []const u8) !void {
         if (std.fs.path.dirname(file)) |dir| try std.Io.Dir.cwd().createDirPath(io, dir);
-        const temporary = try std.fmt.allocPrint(a, "{s}.{d}.tmp", .{ file, @import("c.zig").api.getpid() });
+        const temporary = try std.fmt.allocPrint(a, "{s}.{d}.tmp", .{ file, @import("c_gfx").getpid() });
         defer a.free(temporary);
         defer std.Io.Dir.cwd().deleteFile(io, temporary) catch {};
         var data = [_]u8{ '6', @intFromBool(self.list), self.sort, self.unpinned_places, @intFromBool(self.git_view), 0, 0, 0, 0, 1, @intFromBool(self.search_recursive), '\n' };

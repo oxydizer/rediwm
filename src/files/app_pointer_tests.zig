@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const anim = @import("ui").anim;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const nowMs = @import("app_draw.zig").nowMs;
 const app_tests = @import("app_tests.zig");
 const ops_mod = @import("ops.zig");

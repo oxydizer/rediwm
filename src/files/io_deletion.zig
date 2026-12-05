@@ -107,7 +107,7 @@ fn run(context: *Context, request: *const io_service.DeletionRequest, control: *
     };
     const total = itemCount(request);
     if (control.cancel.load(.acquire) and tally.done < total) return .{ .state = .cancelled };
-    if (err) |e| if (tally.done == 0) return .{ .state = .failed, .err = e };
+    if (err) |failure| if (tally.done == 0) return .{ .state = .failed, .err = failure };
     if (tally.failed == 0) return .{ .state = .completed };
     if (tally.failed >= total) return .{ .state = .failed, .err = err orelse error.DeletionFailed };
     return .{ .state = .completed_with_errors, .err = err orelse error.DeletionFailed };

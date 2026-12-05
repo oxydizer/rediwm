@@ -53,9 +53,9 @@ pub fn stringifyResponseWithId(id: ?RequestId, response: Response, writer: anyty
 
 pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void {
     switch (payload) {
-        .version => |v| {
+        .version => |version| {
             try writer.writeAll("{\"Version\":");
-            try writer.print("{f}", .{std.json.fmt(v, .{})});
+            try writer.print("{f}", .{std.json.fmt(version, .{})});
             try writer.writeByte('}');
         },
         .input_sources => |data| {
@@ -69,9 +69,9 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
             try writer.print("{f}", .{std.json.fmt(caps, .{})});
             try writer.writeByte('}');
         },
-        .describe_ipc => |d| {
+        .describe_ipc => |describe_ipc| {
             try writer.writeAll("{\"DescribeIPC\":");
-            try writer.print("{f}", .{std.json.fmt(d, .{})});
+            try writer.print("{f}", .{std.json.fmt(describe_ipc, .{})});
             try writer.writeByte('}');
         },
         .windows => |wins| {
@@ -84,23 +84,23 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
             try stringifyOutputs(outs, writer);
             try writer.writeByte('}');
         },
-        .focused_window => |fw| {
+        .focused_window => |focused_window| {
             try writer.writeAll("{\"FocusedWindow\":");
-            if (fw) |win| {
+            if (focused_window) |win| {
                 try writer.print("{f}", .{std.json.fmt(win, .{})});
             } else {
                 try writer.writeAll("null");
             }
             try writer.writeByte('}');
         },
-        .workspaces => |ws| {
+        .workspaces => |workspaces| {
             try writer.writeAll("{\"Workspaces\":");
-            try stringifyWorkspaces(ws, writer);
+            try stringifyWorkspaces(workspaces, writer);
             try writer.writeByte('}');
         },
-        .screenshot => |sr| {
+        .screenshot => |screenshot| {
             try writer.writeAll("{\"Screenshot\":");
-            try stringifyScreenshotResult(sr, writer);
+            try stringifyScreenshotResult(screenshot, writer);
             try writer.writeByte('}');
         },
         .text_input => |data| {
@@ -109,14 +109,14 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
         .camera => |cam| {
             try writer.print("{{\"Camera\":{{\"x\":{d},\"y\":{d},\"max_x\":{d},\"max_y\":{d},\"zoom_percent\":{d}}}}}", .{ cam.x, cam.y, cam.max_x, cam.max_y, cam.zoom_percent });
         },
-        .audio_state => |a| {
+        .audio_state => |audio_state| {
             try writer.writeAll("{\"AudioState\":");
-            try stringifyAudioState(a, writer);
+            try stringifyAudioState(audio_state, writer);
             try writer.writeByte('}');
         },
-        .panel_stats => |s| {
+        .panel_stats => |stats| {
             try writer.print("{{\"PanelStats\":{{\"paints\":{d},\"allocated_bytes\":{d},\"reused_bytes\":{d},\"paint_ns\":{d}}}}}", .{
-                s.paints, s.allocated_bytes, s.reused_bytes, s.paint_ns,
+                stats.paints, stats.allocated_bytes, stats.reused_bytes, stats.paint_ns,
             });
         },
         .animations => |items| {
@@ -124,79 +124,79 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
             try stringifyAnimations(items, writer);
             try writer.writeByte('}');
         },
-        .state => |st| {
+        .state => |state| {
             try writer.writeAll("{\"State\":");
-            try stringifyGetState(st, writer);
+            try stringifyGetState(state, writer);
             try writer.writeByte('}');
         },
-        .wait_for => |wf| {
+        .wait_for => |wait_for| {
             try writer.writeAll("{\"WaitFor\":");
-            try writer.print("{f}", .{std.json.fmt(wf, .{})});
+            try writer.print("{f}", .{std.json.fmt(wait_for, .{})});
             try writer.writeByte('}');
         },
-        .wait_for_frame => |wff| {
+        .wait_for_frame => |wait_for_frame| {
             try writer.writeAll("{\"WaitForFrame\":");
-            try writer.print("{f}", .{std.json.fmt(wff, .{})});
+            try writer.print("{f}", .{std.json.fmt(wait_for_frame, .{})});
             try writer.writeByte('}');
         },
-        .window_debug => |wd| {
+        .window_debug => |window_debug| {
             try writer.writeAll("{\"WindowDebug\":");
-            try stringifyWindowDebug(wd, writer);
+            try stringifyWindowDebug(window_debug, writer);
             try writer.writeByte('}');
         },
-        .shell_state => |ss| {
+        .shell_state => |shell_state| {
             try writer.writeAll("{\"ShellState\":");
-            try stringifyShellDetail(ss, writer);
+            try stringifyShellDetail(shell_state, writer);
             try writer.writeByte('}');
         },
-        .input_state => |is| {
+        .input_state => |input_state| {
             try writer.writeAll("{\"InputState\":");
-            try writer.print("{f}", .{std.json.fmt(is, .{})});
+            try writer.print("{f}", .{std.json.fmt(input_state, .{})});
             try writer.writeByte('}');
         },
-        .hit_test => |ht| {
+        .hit_test => |hit_test| {
             try writer.writeAll("{\"HitTest\":");
-            try writer.print("{f}", .{std.json.fmt(ht, .{})});
+            try writer.print("{f}", .{std.json.fmt(hit_test, .{})});
             try writer.writeByte('}');
         },
-        .scene_tree => |st| {
+        .scene_tree => |scene_tree| {
             try writer.writeAll("{\"SceneTree\":");
-            try writer.print("{f}", .{std.json.fmt(st, .{})});
+            try writer.print("{f}", .{std.json.fmt(scene_tree, .{})});
             try writer.writeByte('}');
         },
-        .layer_surfaces => |ls| {
+        .layer_surfaces => |layer_surfaces| {
             try writer.writeAll("{\"LayerSurfaces\":");
-            try writer.print("{f}", .{std.json.fmt(ls, .{})});
+            try writer.print("{f}", .{std.json.fmt(layer_surfaces, .{})});
             try writer.writeByte('}');
         },
-        .widget_tree => |wt| {
+        .widget_tree => |widget_tree| {
             try writer.writeAll("{\"WidgetTree\":");
-            try writer.print("{f}", .{std.json.fmt(wt, .{})});
+            try writer.print("{f}", .{std.json.fmt(widget_tree, .{})});
             try writer.writeByte('}');
         },
-        .config_status => |cs| {
+        .config_status => |config_status| {
             try writer.writeAll("{\"ConfigStatus\":");
-            try writer.print("{f}", .{std.json.fmt(cs, .{})});
+            try writer.print("{f}", .{std.json.fmt(config_status, .{})});
             try writer.writeByte('}');
         },
-        .runtime_info => |ri| {
+        .runtime_info => |runtime_info| {
             try writer.writeAll("{\"RuntimeInfo\":");
-            try writer.print("{f}", .{std.json.fmt(ri, .{})});
+            try writer.print("{f}", .{std.json.fmt(runtime_info, .{})});
             try writer.writeByte('}');
         },
-        .dump_buffer => |db| {
+        .dump_buffer => |dump_buffer| {
             try writer.writeAll("{\"DumpBuffer\":");
-            try stringifyDumpBuffer(db, writer);
+            try stringifyDumpBuffer(dump_buffer, writer);
             try writer.writeByte('}');
         },
-        .sample_pixels => |sp| {
+        .sample_pixels => |sample_pixels| {
             try writer.writeAll("{\"SamplePixels\":");
-            try writer.print("{f}", .{std.json.fmt(sp, .{})});
+            try writer.print("{f}", .{std.json.fmt(sample_pixels, .{})});
             try writer.writeByte('}');
         },
-        .performance_stats => |ps| {
+        .performance_stats => |performance_stats| {
             try writer.writeAll("{\"PerformanceStats\":");
-            try stringifyPerformanceStats(ps, writer);
+            try stringifyPerformanceStats(performance_stats, writer);
             try writer.writeByte('}');
         },
         .idle_state => |idls| {
@@ -204,19 +204,19 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
             try writer.print("{f}", .{std.json.fmt(idls, .{})});
             try writer.writeByte('}');
         },
-        .capture_state => |cs| {
+        .capture_state => |capture_state| {
             try writer.writeAll("{\"CaptureState\":");
-            try writer.print("{f}", .{std.json.fmt(cs, .{})});
+            try writer.print("{f}", .{std.json.fmt(capture_state, .{})});
             try writer.writeByte('}');
         },
-        .window_rules => |wr| {
+        .window_rules => |window_rules| {
             try writer.writeAll("{\"WindowRules\":");
-            try stringifyWindowRules(wr, writer);
+            try stringifyWindowRules(window_rules, writer);
             try writer.writeByte('}');
         },
-        .match_window_rules => |mwr| {
+        .match_window_rules => |match_window_rules| {
             try writer.writeAll("{\"MatchWindowRules\":");
-            try stringifyMatchWindowRules(mwr, writer);
+            try stringifyMatchWindowRules(match_window_rules, writer);
             try writer.writeByte('}');
         },
         .services => |value| {
@@ -264,14 +264,14 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
             try writer.print("{f}", .{std.json.fmt(value, .{})});
             try writer.writeByte('}');
         },
-        .night_light => |nl| {
+        .night_light => |night_light| {
             try writer.writeAll("{\"NightLight\":");
-            try writer.print("{f}", .{std.json.fmt(nl, .{})});
+            try writer.print("{f}", .{std.json.fmt(night_light, .{})});
             try writer.writeByte('}');
         },
-        .notifications => |n| {
+        .notifications => |notifications| {
             try writer.writeAll("{\"Notifications\":");
-            try stringifyNotifications(n, writer);
+            try stringifyNotifications(notifications, writer);
             try writer.writeByte('}');
         },
         .handled => {
@@ -280,98 +280,98 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
         .async_pending => {
             try writer.writeAll("\"Handled\"");
         },
-        .list_panels => |lp| {
-            try writer.print("{{\"ListPanels\":{f}}}", .{std.json.fmt(lp, .{})});
+        .list_panels => |list_panels| {
+            try writer.print("{{\"ListPanels\":{f}}}", .{std.json.fmt(list_panels, .{})});
         },
-        .click_widget => |cw| {
-            try writer.print("{{\"ClickWidget\":{f}}}", .{std.json.fmt(cw, .{})});
+        .click_widget => |click_widget| {
+            try writer.print("{{\"ClickWidget\":{f}}}", .{std.json.fmt(click_widget, .{})});
         },
-        .hover_widget => |hw| {
-            try writer.print("{{\"HoverWidget\":{f}}}", .{std.json.fmt(hw, .{})});
+        .hover_widget => |hover_widget| {
+            try writer.print("{{\"HoverWidget\":{f}}}", .{std.json.fmt(hover_widget, .{})});
         },
     }
 }
 
-pub fn stringifySinkInput(si: SinkInputData, writer: anytype) !void {
+pub fn stringifySinkInput(sink_input_data: SinkInputData, writer: anytype) !void {
     try writer.print("{{\"index\":{d},\"name\":{f},\"app_id\":{f},\"pid\":{d},\"volume\":{d},\"muted\":", .{
-        si.index, std.json.fmt(si.name, .{}), std.json.fmt(si.app_id, .{}), si.pid, si.volume,
+        sink_input_data.index, std.json.fmt(sink_input_data.name, .{}), std.json.fmt(sink_input_data.app_id, .{}), sink_input_data.pid, sink_input_data.volume,
     });
-    try writer.writeAll(if (si.muted) "true}" else "false}");
+    try writer.writeAll(if (sink_input_data.muted) "true}" else "false}");
 }
 
 pub fn stringifyAnimations(items: []const AnimationData, writer: anytype) !void {
     try writer.writeByte('[');
-    for (items, 0..) |a, i| {
+    for (items, 0..) |item, i| {
         if (i > 0) try writer.writeByte(',');
         try writer.print("{{\"site\":{f},\"value\":{d},\"velocity\":{d},\"target\":{d},\"settled\":{},\"curve\":{f}}}", .{
-            std.json.fmt(a.site, .{}),
-            a.value,
-            a.velocity,
-            a.target,
-            a.settled,
-            std.json.fmt(a.curve, .{}),
+            std.json.fmt(item.site, .{}),
+            item.value,
+            item.velocity,
+            item.target,
+            item.settled,
+            std.json.fmt(item.curve, .{}),
         });
     }
     try writer.writeByte(']');
 }
 
-pub fn stringifyAudioState(a: AudioStateData, writer: anytype) !void {
-    try writer.print("{{\"master_volume\":{d},\"master_muted\":", .{a.master_volume});
-    try writer.writeAll(if (a.master_muted) "true" else "false");
-    try writer.print(",\"default_sink\":{f},\"streams\":[", .{std.json.fmt(a.default_sink, .{})});
-    for (a.streams, 0..) |si, i| {
+pub fn stringifyAudioState(audio_state_data: AudioStateData, writer: anytype) !void {
+    try writer.print("{{\"master_volume\":{d},\"master_muted\":", .{audio_state_data.master_volume});
+    try writer.writeAll(if (audio_state_data.master_muted) "true" else "false");
+    try writer.print(",\"default_sink\":{f},\"streams\":[", .{std.json.fmt(audio_state_data.default_sink, .{})});
+    for (audio_state_data.streams, 0..) |stream, i| {
         if (i > 0) try writer.writeByte(',');
-        try stringifySinkInput(si, writer);
+        try stringifySinkInput(stream, writer);
     }
     try writer.writeAll("]}");
 }
 
-pub fn stringifyScreenshotResult(sr: ScreenshotResult, writer: anytype) !void {
-    try writer.print("{{\"width\":{d},\"height\":{d},\"format\":{f},\"data\":", .{ sr.width, sr.height, std.json.fmt(sr.format, .{}) });
-    if (sr.data) |d| {
-        try writer.print("{f}", .{std.json.fmt(d, .{})});
+pub fn stringifyScreenshotResult(screenshot_result: ScreenshotResult, writer: anytype) !void {
+    try writer.print("{{\"width\":{d},\"height\":{d},\"format\":{f},\"data\":", .{ screenshot_result.width, screenshot_result.height, std.json.fmt(screenshot_result.format, .{}) });
+    if (screenshot_result.data) |data| {
+        try writer.print("{f}", .{std.json.fmt(data, .{})});
     } else {
         try writer.writeAll("null");
     }
     try writer.writeAll(",\"path\":");
-    if (sr.path) |p| {
-        try writer.print("{f}", .{std.json.fmt(p, .{})});
+    if (screenshot_result.path) |path| {
+        try writer.print("{f}", .{std.json.fmt(path, .{})});
     } else {
         try writer.writeAll("null");
     }
     try writer.print(",\"output_name\":{f},\"capture_mode\":{f},\"frame_seq\":{d}", .{
-        std.json.fmt(sr.output_name, .{}),
-        std.json.fmt(sr.capture_mode, .{}),
-        sr.frame_seq,
+        std.json.fmt(screenshot_result.output_name, .{}),
+        std.json.fmt(screenshot_result.capture_mode, .{}),
+        screenshot_result.frame_seq,
     });
-    if (sr.crop_applied) |cr| {
+    if (screenshot_result.crop_applied) |cr| {
         try writer.print(",\"crop_applied\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}}}", .{ cr.x, cr.y, cr.width, cr.height });
     }
     try writer.writeByte('}');
 }
 
-pub fn stringifyPanelState(ps: PanelStateData, writer: anytype) !void {
+pub fn stringifyPanelState(panel_state_data: PanelStateData, writer: anytype) !void {
     try writer.print("{{\"state\":{f},\"progress\":{d},\"is_settled\":{},\"box\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}}}", .{
-        std.json.fmt(ps.state, .{}), ps.progress, ps.is_settled, ps.box.x, ps.box.y, ps.box.width, ps.box.height,
+        std.json.fmt(panel_state_data.state, .{}), panel_state_data.progress, panel_state_data.is_settled, panel_state_data.box.x, panel_state_data.box.y, panel_state_data.box.width, panel_state_data.box.height,
     });
     try writer.writeAll(",\"search_text\":");
-    if (ps.search_text) |st| try writer.print("{f}", .{std.json.fmt(st, .{})}) else try writer.writeAll("null");
+    if (panel_state_data.search_text) |search_text| try writer.print("{f}", .{std.json.fmt(search_text, .{})}) else try writer.writeAll("null");
     try writer.writeAll(",\"category\":");
-    if (ps.category) |c| try writer.print("{f}", .{std.json.fmt(c, .{})}) else try writer.writeAll("null");
+    if (panel_state_data.category) |category| try writer.print("{f}", .{std.json.fmt(category, .{})}) else try writer.writeAll("null");
     try writer.writeAll(",\"selected_index\":");
-    if (ps.selected_index) |idx| try writer.print("{d}", .{idx}) else try writer.writeAll("null");
+    if (panel_state_data.selected_index) |idx| try writer.print("{d}", .{idx}) else try writer.writeAll("null");
     try writer.writeAll(",\"result_count\":");
-    if (ps.result_count) |cnt| try writer.print("{d}", .{cnt}) else try writer.writeAll("null");
+    if (panel_state_data.result_count) |cnt| try writer.print("{d}", .{cnt}) else try writer.writeAll("null");
     try writer.writeByte('}');
 }
 
 pub fn stringifyShellState(res: ShellStateData, writer: anytype) !void {
     try writer.writeAll("{\"start_menu\":");
-    if (res.start_menu) |sm| try stringifyPanelState(sm, writer) else try writer.writeAll("null");
+    if (res.start_menu) |start_menu| try stringifyPanelState(start_menu, writer) else try writer.writeAll("null");
     try writer.writeAll(",\"control_center\":");
     if (res.control_center) |cc| try stringifyPanelState(cc, writer) else try writer.writeAll("null");
     try writer.writeAll(",\"power_menu\":");
-    if (res.power_menu) |pm| try stringifyPanelState(pm, writer) else try writer.writeAll("null");
+    if (res.power_menu) |power_menu| try stringifyPanelState(power_menu, writer) else try writer.writeAll("null");
     try writer.writeAll(",\"polkit_dialog\":");
     if (res.polkit_dialog) |dialog| try stringifyPanelState(dialog, writer) else try writer.writeAll("null");
     try writer.print(",\"taskbar_count\":{d}}}", .{res.taskbar_count});
@@ -396,11 +396,11 @@ pub fn stringifyGetState(res: GetStateResult, writer: anytype) !void {
 
 pub fn stringifyWindowDebug(res: WindowDebugResult, writer: anytype) !void {
     try writer.print("{{\"id\":{d},\"title\":", .{res.id});
-    if (res.title) |t| try writer.print("{f}", .{std.json.fmt(t, .{})}) else try writer.writeAll("null");
+    if (res.title) |title| try writer.print("{f}", .{std.json.fmt(title, .{})}) else try writer.writeAll("null");
     try writer.writeAll(",\"app_id\":");
-    if (res.app_id) |a| try writer.print("{f}", .{std.json.fmt(a, .{})}) else try writer.writeAll("null");
+    if (res.app_id) |app_id| try writer.print("{f}", .{std.json.fmt(app_id, .{})}) else try writer.writeAll("null");
     try writer.writeAll(",\"pid\":");
-    if (res.pid) |p| try writer.print("{d}", .{p}) else try writer.writeAll("null");
+    if (res.pid) |pid| try writer.print("{d}", .{pid}) else try writer.writeAll("null");
     try writer.print(",\"client_box\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}}}", .{ res.client_box.x, res.client_box.y, res.client_box.width, res.client_box.height });
     try writer.print(",\"chrome_box\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}}}", .{ res.chrome_box.x, res.chrome_box.y, res.chrome_box.width, res.chrome_box.height });
     try writer.print(",\"titlebar_height\":{d},\"footer_height\":{d},\"frame_border\":{d},\"frame_radius\":{d}", .{ res.titlebar_height, res.footer_height, res.frame_border, res.frame_radius });
@@ -426,39 +426,39 @@ pub fn stringifyWindowDebug(res: WindowDebugResult, writer: anytype) !void {
 
 pub fn stringifyOpenRules(open: OpenRulesData, writer: anytype) !void {
     try writer.writeAll("{\"output\":");
-    if (open.output) |o| try writer.print("{f}", .{std.json.fmt(o, .{})}) else try writer.writeAll("null");
+    if (open.output) |output| try writer.print("{f}", .{std.json.fmt(output, .{})}) else try writer.writeAll("null");
     try writer.writeAll(",\"x\":");
     if (open.x) |x| try writer.print("{d}", .{x}) else try writer.writeAll("null");
     try writer.writeAll(",\"y\":");
     if (open.y) |y| try writer.print("{d}", .{y}) else try writer.writeAll("null");
     try writer.writeAll(",\"center\":");
-    if (open.center) |c| try writer.print("{}", .{c}) else try writer.writeAll("null");
+    if (open.center) |center| try writer.print("{}", .{center}) else try writer.writeAll("null");
     try writer.writeAll(",\"width\":");
     if (open.width) |w| try writer.print("{d}", .{w}) else try writer.writeAll("null");
     try writer.writeAll(",\"height\":");
     if (open.height) |h| try writer.print("{d}", .{h}) else try writer.writeAll("null");
     try writer.writeAll(",\"maximized\":");
-    if (open.maximized) |m| try writer.print("{}", .{m}) else try writer.writeAll("null");
+    if (open.maximized) |maximized| try writer.print("{}", .{maximized}) else try writer.writeAll("null");
     try writer.writeAll(",\"fullscreen\":");
-    if (open.fullscreen) |f| try writer.print("{}", .{f}) else try writer.writeAll("null");
+    if (open.fullscreen) |fullscreen| try writer.print("{}", .{fullscreen}) else try writer.writeAll("null");
     try writer.writeAll(",\"focus\":");
-    if (open.focus) |fc| try writer.print("{}", .{fc}) else try writer.writeAll("null");
+    if (open.focus) |focus| try writer.print("{}", .{focus}) else try writer.writeAll("null");
     try writer.writeAll(",\"depth\":");
-    if (open.depth) |d| try writer.print("{d}", .{d}) else try writer.writeAll("null");
+    if (open.depth) |depth| try writer.print("{d}", .{depth}) else try writer.writeAll("null");
     try writer.writeByte('}');
 }
 
 pub fn stringifyLiveRules(live: LiveRulesData, writer: anytype) !void {
     try writer.writeAll("{\"opacity\":");
-    if (live.opacity) |op| try writer.print("{d}", .{op}) else try writer.writeAll("null");
+    if (live.opacity) |opacity| try writer.print("{d}", .{opacity}) else try writer.writeAll("null");
     try writer.writeAll(",\"effective_opacity\":");
-    if (live.effective_opacity) |eo| try writer.print("{d}", .{eo}) else try writer.writeAll("null");
+    if (live.effective_opacity) |effective_opacity| try writer.print("{d}", .{effective_opacity}) else try writer.writeAll("null");
     try writer.writeAll(",\"decorations\":");
-    if (live.decorations) |d| try writer.print("{f}", .{std.json.fmt(d, .{})}) else try writer.writeAll("null");
+    if (live.decorations) |decorations| try writer.print("{f}", .{std.json.fmt(decorations, .{})}) else try writer.writeAll("null");
     try writer.writeAll(",\"floating\":");
     if (live.floating) |value| try writer.print("{}", .{value}) else try writer.writeAll("null");
     try writer.writeAll(",\"skip_taskbar\":");
-    if (live.skip_taskbar) |st| try writer.print("{}", .{st}) else try writer.writeAll("null");
+    if (live.skip_taskbar) |skip_taskbar| try writer.print("{}", .{skip_taskbar}) else try writer.writeAll("null");
     try writer.writeByte('}');
 }
 
@@ -490,26 +490,26 @@ pub fn stringifyMatchWindowRules(res: MatchWindowRulesResult, writer: anytype) !
 
 pub fn stringifyShellDetail(res: ShellDetailResult, writer: anytype) !void {
     try writer.writeAll("{\"start_menu\":");
-    if (res.start_menu) |sm| try stringifyPanelState(sm, writer) else try writer.writeAll("null");
+    if (res.start_menu) |start_menu| try stringifyPanelState(start_menu, writer) else try writer.writeAll("null");
     try writer.writeAll(",\"control_center\":");
     if (res.control_center) |cc| try stringifyPanelState(cc, writer) else try writer.writeAll("null");
     try writer.writeAll(",\"power_menu\":");
-    if (res.power_menu) |pm| try stringifyPanelState(pm, writer) else try writer.writeAll("null");
+    if (res.power_menu) |power_menu| try stringifyPanelState(power_menu, writer) else try writer.writeAll("null");
     try writer.writeAll(",\"polkit_dialog\":");
     if (res.polkit_dialog) |dialog| try stringifyPanelState(dialog, writer) else try writer.writeAll("null");
     try writer.writeAll(",\"taskbars\":[");
-    for (res.taskbars, 0..) |tb, i| {
+    for (res.taskbars, 0..) |taskbar, i| {
         if (i > 0) try writer.writeByte(',');
         try writer.print("{{\"output\":{f},\"box\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}}},\"start_button_box\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}}},\"chips\":[", .{
-            std.json.fmt(tb.output, .{}), tb.box.x, tb.box.y, tb.box.width, tb.box.height, tb.start_button_box.x, tb.start_button_box.y, tb.start_button_box.width, tb.start_button_box.height,
+            std.json.fmt(taskbar.output, .{}), taskbar.box.x, taskbar.box.y, taskbar.box.width, taskbar.box.height, taskbar.start_button_box.x, taskbar.start_button_box.y, taskbar.start_button_box.width, taskbar.start_button_box.height,
         });
-        for (tb.chips, 0..) |chip, ci| {
-            if (ci > 0) try writer.writeByte(',');
+        for (taskbar.chips, 0..) |chip, index| {
+            if (index > 0) try writer.writeByte(',');
             try writer.print("{{\"window_id\":{d},\"title\":{f},\"box\":{{\"x\":{d},\"y\":{d},\"width\":{d},\"height\":{d}}},\"is_active\":{},\"is_urgent\":{}}}", .{
                 chip.window_id, std.json.fmt(chip.title, .{}), chip.box.x, chip.box.y, chip.box.width, chip.box.height, chip.is_active, chip.is_urgent,
             });
         }
-        try writer.print("],\"right_items\":{f},\"app_tray\":{f},\"tray_menu\":{f}}}", .{ std.json.fmt(tb.right_items, .{}), std.json.fmt(tb.app_tray, .{}), std.json.fmt(tb.tray_menu, .{}) });
+        try writer.print("],\"right_items\":{f},\"app_tray\":{f},\"tray_menu\":{f}}}", .{ std.json.fmt(taskbar.right_items, .{}), std.json.fmt(taskbar.app_tray, .{}), std.json.fmt(taskbar.tray_menu, .{}) });
     }
     try writer.writeAll("]}");
 }
@@ -518,7 +518,7 @@ pub fn stringifyDumpBuffer(res: DumpBufferResult, writer: anytype) !void {
     try writer.print("{{\"target\":{f},\"width\":{d},\"height\":{d},\"stride\":{d},\"format\":{f},\"scale\":{d},\"premultiplied\":{},\"data\":", .{
         std.json.fmt(res.target, .{}), res.width, res.height, res.stride, std.json.fmt(res.format, .{}), res.scale, res.premultiplied,
     });
-    if (res.data) |d| try writer.print("{f}", .{std.json.fmt(d, .{})}) else try writer.writeAll("null");
+    if (res.data) |data| try writer.print("{f}", .{std.json.fmt(data, .{})}) else try writer.writeAll("null");
     try writer.writeByte('}');
 }
 
@@ -596,60 +596,60 @@ pub fn stringifyPerformanceStats(res: PerformanceStatsResult, writer: anytype) !
         res.anim_enabled,
         res.anim_reduced_motion,
     });
-    if (res.startup) |st| {
+    if (res.startup) |startup| {
         try writer.writeAll(",\"startup\":");
-        try stringifyStartup(st, writer);
+        try stringifyStartup(startup, writer);
     }
     try writer.writeByte('}');
 }
 
-pub fn stringifyStartup(st: StartupStats, writer: anytype) !void {
+pub fn stringifyStartup(startup_stats: StartupStats, writer: anytype) !void {
     try writer.print("{{\"build_mode\":{f},\"renderer\":{f},\"scale\":{d:.2},\"output_count\":{d},\"catalog_entries\":{d},\"autostart_count\":{d},\"catalog_state\":{f},\"wallpaper_state\":{f},\"catalog_provisional\":{},\"catalog_loading\":{},\"catalog_generation\":{d},", .{
-        std.json.fmt(st.build_mode, .{}),
-        std.json.fmt(st.renderer, .{}),
-        st.scale,
-        st.output_count,
-        st.catalog_entries,
-        st.autostart_count,
-        std.json.fmt(st.catalog_state, .{}),
-        std.json.fmt(st.wallpaper_state, .{}),
-        st.catalog_provisional,
-        st.catalog_loading,
-        st.catalog_generation,
+        std.json.fmt(startup_stats.build_mode, .{}),
+        std.json.fmt(startup_stats.renderer, .{}),
+        startup_stats.scale,
+        startup_stats.output_count,
+        startup_stats.catalog_entries,
+        startup_stats.autostart_count,
+        std.json.fmt(startup_stats.catalog_state, .{}),
+        std.json.fmt(startup_stats.wallpaper_state, .{}),
+        startup_stats.catalog_provisional,
+        startup_stats.catalog_loading,
+        startup_stats.catalog_generation,
     });
     try writer.print("\"renderer_ready_ns\":{d},\"config_ready_ns\":{d},\"catalog_cache_read_ns\":{d},\"catalog_scan_ns\":{d},\"wallpaper_decode_ns\":{d},\"socket_ready_ns\":{d},\"ipc_ready_ns\":{d},\"session_ready_ns\":{d},\"session_clients_started_ns\":{d},\"xwayland_ready_ns\":{d},\"first_presented_ns\":{d},\"first_ipc_ns\":{d},\"first_input_ns\":{d},\"catalog_published_ns\":{d},\"wallpaper_presented_ns\":{d},\"catalog_cache_read_duration_ns\":{d},\"catalog_scan_duration_ns\":{d},\"wallpaper_decode_duration_ns\":{d},\"backend_start_ns\":{d},\"backend_ready_ns\":{d},\"input_ready_ns\":{d},\"first_visible_ns\":{d},\"services_started_ns\":{d},\"login_to_compositor_ns\":{d},\"login_to_visible_ns\":{d},\"reveal_done_ns\":{d}}}", .{
-        st.renderer_ready_ns,
-        st.config_ready_ns,
-        st.catalog_cache_read_ns,
-        st.catalog_scan_ns,
-        st.wallpaper_decode_ns,
-        st.socket_ready_ns,
-        st.ipc_ready_ns,
-        st.session_ready_ns,
-        st.session_clients_started_ns,
-        st.xwayland_ready_ns,
-        st.first_presented_ns,
-        st.first_ipc_ns,
-        st.first_input_ns,
-        st.catalog_published_ns,
-        st.wallpaper_presented_ns,
-        st.catalog_cache_read_duration_ns,
-        st.catalog_scan_duration_ns,
-        st.wallpaper_decode_duration_ns,
-        st.backend_start_ns,
-        st.backend_ready_ns,
-        st.input_ready_ns,
-        st.first_visible_ns,
-        st.services_started_ns,
-        st.login_to_compositor_ns,
-        st.login_to_visible_ns,
-        st.reveal_done_ns,
+        startup_stats.renderer_ready_ns,
+        startup_stats.config_ready_ns,
+        startup_stats.catalog_cache_read_ns,
+        startup_stats.catalog_scan_ns,
+        startup_stats.wallpaper_decode_ns,
+        startup_stats.socket_ready_ns,
+        startup_stats.ipc_ready_ns,
+        startup_stats.session_ready_ns,
+        startup_stats.session_clients_started_ns,
+        startup_stats.xwayland_ready_ns,
+        startup_stats.first_presented_ns,
+        startup_stats.first_ipc_ns,
+        startup_stats.first_input_ns,
+        startup_stats.catalog_published_ns,
+        startup_stats.wallpaper_presented_ns,
+        startup_stats.catalog_cache_read_duration_ns,
+        startup_stats.catalog_scan_duration_ns,
+        startup_stats.wallpaper_decode_duration_ns,
+        startup_stats.backend_start_ns,
+        startup_stats.backend_ready_ns,
+        startup_stats.input_ready_ns,
+        startup_stats.first_visible_ns,
+        startup_stats.services_started_ns,
+        startup_stats.login_to_compositor_ns,
+        startup_stats.login_to_visible_ns,
+        startup_stats.reveal_done_ns,
     });
 }
 
-pub fn stringifyNotifications(n: GetNotificationsResult, writer: anytype) !void {
+pub fn stringifyNotifications(result: GetNotificationsResult, writer: anytype) !void {
     try writer.writeAll("{\"toasts\":[");
-    for (n.toasts, 0..) |toast, i| {
+    for (result.toasts, 0..) |toast, i| {
         if (i > 0) try writer.writeByte(',');
         try writer.print("{{\"id\":{d},\"app_name\":{f},\"summary\":{f},\"body\":{f},\"app_icon\":{f},\"urgency\":{d},\"resident\":{},\"transient\":{},\"expire_at_ms\":", .{
             toast.id,
@@ -669,7 +669,7 @@ pub fn stringifyNotifications(n: GetNotificationsResult, writer: anytype) !void 
         try writer.print(",\"paused\":{},\"closing\":{}}}", .{ toast.paused, toast.closing });
     }
     try writer.writeAll("],\"history\":[");
-    for (n.history, 0..) |rec, i| {
+    for (result.history, 0..) |rec, i| {
         if (i > 0) try writer.writeByte(',');
         try writer.print("{{\"id\":{d},\"app_name\":{f},\"summary\":{f},\"body\":{f},\"app_icon\":{f},\"urgency\":{d},\"time_ms\":{d},\"closed\":{},\"close_reason\":", .{
             rec.id,
@@ -688,7 +688,7 @@ pub fn stringifyNotifications(n: GetNotificationsResult, writer: anytype) !void 
         }
         try writer.writeByte('}');
     }
-    try writer.print("],\"dnd\":{}}}", .{n.dnd});
+    try writer.print("],\"dnd\":{}}}", .{result.dnd});
 }
 
 pub fn stringifyEvent(event: Event, writer: anytype) !void {
@@ -727,9 +727,9 @@ pub fn stringifyEvent(event: Event, writer: anytype) !void {
             if (snap.camera) |cam| {
                 try writer.print(",\"camera\":{{\"x\":{d},\"y\":{d},\"max_x\":{d},\"max_y\":{d},\"zoom_percent\":{d}}}", .{ cam.x, cam.y, cam.max_x, cam.max_y, cam.zoom_percent });
             }
-            if (snap.shell) |sh| {
+            if (snap.shell) |shell| {
                 try writer.writeAll(",\"shell\":");
-                try stringifyShellState(sh, writer);
+                try stringifyShellState(shell, writer);
             }
             try writer.writeAll("}}\n");
         },
@@ -856,8 +856,8 @@ pub fn stringifyEvent(event: Event, writer: anytype) !void {
             if (ev.time_ms > 0) try writer.print(",\"time_ms\":{d}", .{ev.time_ms});
             if (ev.session_id.len > 0) try writer.print(",\"session_id\":{f}", .{std.json.fmt(ev.session_id, .{})});
             try writer.print(",\"panel\":{f}", .{std.json.fmt(ev.panel, .{})});
-            if (ev.path) |p| try writer.print(",\"path\":{f}", .{std.json.fmt(p, .{})}) else try writer.writeAll(",\"path\":null");
-            if (ev.name) |n| try writer.print(",\"name\":{f}", .{std.json.fmt(n, .{})}) else try writer.writeAll(",\"name\":null");
+            if (ev.path) |path| try writer.print(",\"path\":{f}", .{std.json.fmt(path, .{})}) else try writer.writeAll(",\"path\":null");
+            if (ev.name) |name| try writer.print(",\"name\":{f}", .{std.json.fmt(name, .{})}) else try writer.writeAll(",\"name\":null");
             try writer.writeAll(",\"widget\":");
             try writer.print("{f}", .{std.json.fmt(ev.widget, .{})});
             try writer.writeAll("}}\n");
@@ -871,9 +871,9 @@ pub fn stringifyOutput(out: OutputData, writer: anytype) !void {
     try writer.writeAll("{\"name\":");
     try writer.print("{f}", .{std.json.fmt(out.name, .{})});
     try writer.writeAll(",\"make\":");
-    if (out.make) |m| try writer.print("{f}", .{std.json.fmt(m, .{})}) else try writer.writeAll("null");
+    if (out.make) |make| try writer.print("{f}", .{std.json.fmt(make, .{})}) else try writer.writeAll("null");
     try writer.writeAll(",\"model\":");
-    if (out.model) |m| try writer.print("{f}", .{std.json.fmt(m, .{})}) else try writer.writeAll("null");
+    if (out.model) |model| try writer.print("{f}", .{std.json.fmt(model, .{})}) else try writer.writeAll("null");
     try writer.writeAll(",\"enabled\":");
     try writer.writeAll(if (out.enabled) "true" else "false");
     try writer.print(",\"x\":{d},\"y\":{d},\"logical_width\":{d},\"logical_height\":{d},\"buffer_width\":{d},\"buffer_height\":{d},\"transform\":", .{ out.x, out.y, out.logical_width, out.logical_height, out.buffer_width, out.buffer_height });
@@ -899,6 +899,6 @@ pub fn stringifyOutputs(outs: []const OutputData, writer: anytype) !void {
     try writer.writeByte(']');
 }
 
-pub fn stringifyWorkspaces(ws: []const WorkspaceData, writer: anytype) !void {
-    try writer.print("{f}", .{std.json.fmt(ws, .{})});
+pub fn stringifyWorkspaces(workspace_data: []const WorkspaceData, writer: anytype) !void {
+    try writer.print("{f}", .{std.json.fmt(workspace_data, .{})});
 }

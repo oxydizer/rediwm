@@ -105,7 +105,7 @@ test "failed metadata completes only the matching generation" {
     try std.testing.expect(!dialog.loading);
 }
 
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const reaping = @import("../files/reaper.zig");
 
 fn waitForCompletion(executor: *executor_mod.Executor) !executor_mod.Completion {
@@ -156,7 +156,6 @@ test "retired desktop properties completion cannot update a recreated dialog" {
 
     dialog.close();
 }
-
 
 test "stale permission completion cannot clear a newer pending edit" {
     var dialog: Dialog = .{

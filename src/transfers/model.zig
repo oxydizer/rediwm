@@ -49,10 +49,10 @@ pub fn Text(comptime capacity: usize) type {
         const Self = @This();
 
         pub fn set(self: *Self, value: []const u8) void {
-            var n = @min(value.len, capacity);
-            while (n > 0 and n < value.len and (value[n] & 0xC0) == 0x80) n -= 1;
-            @memcpy(self.buf[0..n], value[0..n]);
-            self.len = @intCast(n);
+            var length = @min(value.len, capacity);
+            while (length > 0 and length < value.len and (value[length] & 0xC0) == 0x80) length -= 1;
+            @memcpy(self.buf[0..length], value[0..length]);
+            self.len = @intCast(length);
         }
 
         pub fn slice(self: *const Self) []const u8 {
@@ -86,16 +86,16 @@ pub const History = struct {
 
     pub fn peak(self: *const History) u64 {
         var best: u64 = 0;
-        for (self.values()) |v| best = @max(best, v);
+        for (self.values()) |value| best = @max(best, value);
         return best;
     }
 
     pub fn average(self: *const History) u64 {
-        const v = self.values();
-        if (v.len == 0) return 0;
+        const samples = self.values();
+        if (samples.len == 0) return 0;
         var sum: u64 = 0;
-        for (v) |sample| sum +|= sample;
-        return sum / v.len;
+        for (samples) |sample| sum +|= sample;
+        return sum / samples.len;
     }
 };
 
@@ -171,10 +171,10 @@ fn clampFraction(done: u64, total: u64) f32 {
 /// The mean of the last five samples (and the current rate), so an ETA
 /// does not jump with every reading.
 fn recentRate(history: *const History, current: u64) u64 {
-    const v = history.values();
-    const tail = v[v.len - @min(v.len, 5) ..];
+    const samples = history.values();
+    const tail = samples[samples.len - @min(samples.len, 5) ..];
     var sum: u64 = current;
-    for (tail) |s| sum +|= s;
+    for (tail) |sample| sum +|= sample;
     return sum / (tail.len + 1);
 }
 
@@ -228,45 +228,45 @@ pub const Model = struct {
     }
 
     pub fn summary(self: *const Model) Summary {
-        var s: Summary = .{ .done = self.done_len };
+        var result: Summary = .{ .done = self.done_len };
         var done_bytes: u64 = 0;
         var total_bytes: u64 = 0;
         var fractions: f32 = 0;
         var fraction_count: usize = 0;
         for (self.live[0..self.live_len]) |*job| {
-            if (job.needsAttention()) s.attention = true;
-            s.upload_rate +|= job.upload_rate;
+            if (job.needsAttention()) result.attention = true;
+            result.upload_rate +|= job.upload_rate;
             if (job.state == .seeding) {
-                s.seeding += 1;
+                result.seeding += 1;
                 continue;
             }
             if (job.state.isTerminal()) continue;
-            s.active += 1;
-            s.rate +|= job.rate;
+            result.active += 1;
+            result.rate +|= job.rate;
             if (job.kind != .extract and !job.choose_files) {
-                s.pausable += 1;
-                if (job.state == .paused) s.paused += 1;
+                result.pausable += 1;
+                if (job.state == .paused) result.paused += 1;
             }
             if (!countsItems(job.kind) and job.total_bytes > 0) {
                 done_bytes +|= @min(job.completed_bytes, job.total_bytes);
                 total_bytes +|= job.total_bytes;
-            } else if (job.fraction()) |f| {
-                fractions += f;
+            } else if (job.fraction()) |done| {
+                fractions += done;
                 fraction_count += 1;
             }
         }
         for (self.done[0..self.done_len]) |*job| {
-            if (job.state == .failed or job.state == .completed_with_errors) s.failed += 1;
+            if (job.state == .failed or job.state == .completed_with_errors) result.failed += 1;
         }
-        s.all_paused = s.pausable > 0 and s.paused == s.pausable;
+        result.all_paused = result.pausable > 0 and result.paused == result.pausable;
         // Bytes weigh by size; item-counted jobs count as one job's worth each.
         if (total_bytes > 0 or fraction_count > 0) {
             const byte_part: f32 = if (total_bytes > 0) clampFraction(done_bytes, total_bytes) else 0;
-            const byte_jobs: f32 = if (total_bytes > 0) @floatFromInt(s.active - fraction_count) else 0;
+            const byte_jobs: f32 = if (total_bytes > 0) @floatFromInt(result.active - fraction_count) else 0;
             const weight = byte_jobs + @as(f32, @floatFromInt(fraction_count));
-            if (weight > 0) s.fraction = (byte_part * byte_jobs + fractions) / weight;
+            if (weight > 0) result.fraction = (byte_part * byte_jobs + fractions) / weight;
         }
-        return s;
+        return result;
     }
 
     /// Applies one line from the endpoint. Returns whether anything shown
@@ -308,9 +308,9 @@ pub const Model = struct {
         var sums: [history_len]u64 = @splat(0);
         var shared: [history_len]u64 = @splat(0);
         for (self.live[0..self.live_len]) |*job| {
-            const v = job.history.values();
+            const samples = job.history.values();
             const into = if (job.state == .seeding) &shared else &sums;
-            for (v, 0..) |rate, i| into[history_len - v.len + i] +|= rate;
+            for (samples, 0..) |rate, i| into[history_len - samples.len + i] +|= rate;
         }
         for (sums[history_len - longest ..], shared[history_len - longest ..]) |rate, up| {
             self.total.push(rate);

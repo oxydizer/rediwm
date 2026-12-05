@@ -157,8 +157,8 @@ const Drop = struct { output: *Output, slot: usize };
 /// The dock under the pointer, unless the menu itself is.
 fn dropTarget(self: *const Self, input: *const Input) ?Drop {
     if (input.open_start_menu) |menu| if (menu.containsPoint(input.cursor.x, input.cursor.y)) return null;
-    var it = input.server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = input.server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         const slot = output.dock.dropSlotAt(input.cursor.x, input.cursor.y) orelse continue;
         // A pin dropped back where it is has nowhere new to go: no marker.
         if (self.source == .dock and output.dock.staysPut(self.appId(), slot)) continue;
@@ -170,8 +170,8 @@ fn dropTarget(self: *const Self, input: *const Input) ?Drop {
 /// Shows the drop gap on the dock under the pointer and clears every other.
 fn markDocks(self: *const Self, input: *Input, clear: bool) void {
     const target = if (clear) null else self.dropTarget(input);
-    var it = input.server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = input.server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         output.dock.setDropSlot(if (target) |drop| if (drop.output == output) drop.slot else null else null);
     }
 }
@@ -182,11 +182,11 @@ fn createIcon(self: *Self, input: *Input) void {
     const buffer = PanelBuffer.create(tile, tile, self.scale) catch return;
     defer buffer.base.drop();
     const pal = ui.theme.shellPalette();
-    var r = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, self.scale);
-    r.palette = pal;
-    var bg = pal.window_bg;
-    bg[3] = 0.94;
-    r.fillRect(0, 0, tile, tile, .{ .color = bg, .radius = 12, .border_width = 1, .border_color = pal.accent });
+    var renderer = ui.paint.Renderer.init(buffer.pixels, buffer.width, buffer.height, self.scale);
+    renderer.palette = pal;
+    var fill = pal.window_bg;
+    fill[3] = 0.94;
+    renderer.fillRect(0, 0, tile, tile, .{ .color = fill, .radius = 12, .border_width = 1, .border_color = pal.accent });
     const inset: f32 = (tile - image) / 2;
     var drawn = false;
     if (self.source == .dock) {
@@ -194,7 +194,7 @@ fn createIcon(self: *Self, input: *Input) void {
         var docks = server.outputs.iterator(.forward);
         while (docks.next()) |output| {
             const icon = output.dock.pinIcon(self.appId()) orelse continue;
-            r.drawImageSmooth(inset, inset, image, image, 0, .{ .pixels = icon.pixels, .width = icon.size, .height = icon.size });
+            renderer.drawImageSmooth(inset, inset, image, image, 0, .{ .pixels = icon.pixels, .width = icon.size, .height = icon.size });
             drawn = true;
             break;
         }
@@ -205,12 +205,12 @@ fn createIcon(self: *Self, input: *Input) void {
             const lookup = server.iconLookup(self.icon_bytes[0..self.icon_len], geometry.devicePixels(logical, self.scale));
             if (lookup != .ready) continue;
             const icon = lookup.ready;
-            r.drawImageCover(inset, inset, image, image, 0, .{ .pixels = icon.pixels, .width = icon.size, .height = icon.size });
+            renderer.drawImageCover(inset, inset, image, image, 0, .{ .pixels = icon.pixels, .width = icon.size, .height = icon.size });
             drawn = true;
             break;
         }
     }
-    if (!drawn) r.drawIcon(inset, inset, image, image, .{ .id = .generic, .color = pal.window_fg });
+    if (!drawn) renderer.drawIcon(inset, inset, image, image, .{ .id = .generic, .color = pal.window_fg });
     const node = server.overlay_tree.createSceneBuffer(null) catch return;
     node.point_accepts_input = ignoreInput;
     node.setFilterMode(.bilinear);

@@ -1,6 +1,6 @@
 //! Immutable file/chooser jobs. The UI only consumes results after the eventfd wakes it.
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const document = @import("document.zig");
 const Document = document.Document;
@@ -21,35 +21,26 @@ pub const Stamp = struct {
     ns: i64,
     csec: i64,
     cns: i64,
-    pub fn of(st: c.struct_stat) Stamp {
-        return .{ .dev = st.st_dev, .ino = st.st_ino, .size = st.st_size, .sec = st.st_mtim.tv_sec, .ns = st.st_mtim.tv_nsec, .csec = st.st_ctim.tv_sec, .cns = st.st_ctim.tv_nsec };
+    pub fn of(stat: c.struct_stat) Stamp {
+        return .{ .dev = stat.st_dev, .ino = stat.st_ino, .size = stat.st_size, .sec = stat.st_mtim.tv_sec, .ns = stat.st_mtim.tv_nsec, .csec = stat.st_ctim.tv_sec, .cns = stat.st_ctim.tv_nsec };
     }
-    pub fn eql(s: Stamp, other: Stamp) bool {
-        return std.meta.eql(s, other);
+    pub fn eql(stamp: Stamp, other: Stamp) bool {
+        return std.meta.eql(stamp, other);
     }
 };
-pub fn writeAll(fd: c_int, bytes: []const u8) !void {
-    var offset: usize = 0;
-    while (offset < bytes.len) {
-        const n = c.write(fd, bytes.ptr + offset, bytes.len - offset);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return error.WriteFailed;
-        offset += @intCast(n);
-    }
-}
 fn readAll(fd: c_int, limit: usize) ![]u8 {
     var bytes: std.ArrayList(u8) = .empty;
     errdefer bytes.deinit(a);
     var buf: [65536]u8 = undefined;
     while (true) {
-        const n = c.read(fd, &buf, buf.len);
-        if (n == 0) break;
-        if (n < 0) {
-            if (std.posix.errno(n) == .INTR) continue;
+        const got = c.read(fd, &buf, buf.len);
+        if (got == 0) break;
+        if (got < 0) {
+            if (std.posix.errno(got) == .INTR) continue;
             return error.ReadFailed;
         }
-        if (bytes.items.len + @as(usize, @intCast(n)) > limit) return error.FileTooLarge;
-        try bytes.appendSlice(a, buf[0..@intCast(n)]);
+        if (bytes.items.len + @as(usize, @intCast(got)) > limit) return error.FileTooLarge;
+        try bytes.appendSlice(a, buf[0..@intCast(got)]);
     }
     return bytes.toOwnedSlice(a);
 }
@@ -65,13 +56,13 @@ fn readInto(fd: c_int, text: *std.ArrayList(u8), hint: usize, max: usize) !void 
             try text.ensureTotalCapacity(a, @min(max, text.items.len + text.items.len / 2 + 1024 * 1024));
         }
         const room = text.unusedCapacitySlice();
-        const n = c.read(fd, room.ptr, room.len);
-        if (n == 0) break;
-        if (n < 0) {
-            if (std.posix.errno(n) == .INTR) continue;
+        const got = c.read(fd, room.ptr, room.len);
+        if (got == 0) break;
+        if (got < 0) {
+            if (std.posix.errno(got) == .INTR) continue;
             return error.ReadFailed;
         }
-        text.items.len += @intCast(n);
+        text.items.len += @intCast(got);
         if (!sniffed and text.items.len >= sniff_len) {
             sniffed = true;
             try Document.sniff(text.items[0..sniff_len]);
@@ -84,9 +75,9 @@ fn availableMemory() ?usize {
     if (fd < 0) return null;
     defer _ = c.close(fd);
     var buf: [4096]u8 = undefined;
-    const n = c.read(fd, &buf, buf.len);
-    if (n <= 0) return null;
-    const info = buf[0..@intCast(n)];
+    const got = c.read(fd, &buf, buf.len);
+    if (got <= 0) return null;
+    const info = buf[0..@intCast(got)];
     const key = "MemAvailable:";
     const at = std.mem.indexOf(u8, info, key) orelse return null;
     var rest = std.mem.trimStart(u8, info[at + key.len ..], " ");
@@ -145,7 +136,7 @@ pub const Operation = struct {
     }
     pub fn deinit(self: *Operation) void {
         self.thread.?.join();
-        if (self.document) |*d| d.deinit();
+        if (self.document) |*document_value| document_value.deinit();
         a.free(self.path);
         if (self.owns_bytes) a.free(self.bytes);
         _ = c.close(self.fd);
@@ -173,16 +164,16 @@ pub const Operation = struct {
                 const fd = c.open(self.path, c.O_RDONLY | c.O_CLOEXEC | c.O_NONBLOCK);
                 if (fd < 0) return error.OpenFailed;
                 defer _ = c.close(fd);
-                var st: c.struct_stat = undefined;
-                if (c.fstat(fd, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFREG) return error.NotRegularFile;
-                self.stamp = Stamp.of(st);
-                const size: usize = @intCast(@max(0, st.st_size));
+                var stat: c.struct_stat = undefined;
+                if (c.fstat(fd, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG) return error.NotRegularFile;
+                self.stamp = Stamp.of(stat);
+                const size: usize = @intCast(@max(0, stat.st_size));
                 if (size > document.limit) return error.FileTooLarge;
                 try ensureMemory(size);
                 var text: std.ArrayList(u8) = .empty;
                 errdefer text.deinit(a);
                 try readInto(fd, &text, size, document.limit);
-                if (c.fstat(fd, &st) != 0 or !self.stamp.?.eql(Stamp.of(st))) return error.FileChanged;
+                if (c.fstat(fd, &stat) != 0 or !self.stamp.?.eql(Stamp.of(stat))) return error.FileChanged;
                 const bom = std.mem.startsWith(u8, text.items, bom_bytes);
                 if (bom) {
                     @memmove(text.items[0 .. text.items.len - bom_bytes.len], text.items[bom_bytes.len..]);
@@ -195,23 +186,23 @@ pub const Operation = struct {
         }
     }
     fn save(self: *Operation) !void {
-        var st: c.struct_stat = undefined;
+        var stat: c.struct_stat = undefined;
         var existing = false;
-        if (c.lstat(self.path, &st) == 0) {
-            if (st.st_mode & c.S_IFMT == c.S_IFLNK) try self.canonical();
-            if (c.stat(self.path, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFREG) return error.NotRegularFile;
+        if (c.lstat(self.path, &stat) == 0) {
+            if (stat.st_mode & c.S_IFMT == c.S_IFLNK) try self.canonical();
+            if (c.stat(self.path, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG) return error.NotRegularFile;
             existing = true;
             if (self.expected) |stamp| {
-                if (!stamp.eql(Stamp.of(st))) return error.FileChanged;
+                if (!stamp.eql(Stamp.of(stat))) return error.FileChanged;
             } else return error.FileChanged;
             // Atomic replacement must not bypass a read-only file's permissions.
             if (c.access(self.path, c.W_OK) != 0) return error.PermissionDenied;
-            if (st.st_nlink > 1) return error.HardLinkedFile;
+            if (stat.st_nlink > 1) return error.HardLinkedFile;
         } else {
             if (std.posix.errno(@as(c_int, -1)) != .NOENT) return error.OpenFailed;
             if (self.expected != null) return error.FileChanged;
         }
-        const before = if (existing) Stamp.of(st) else null;
+        const before = if (existing) Stamp.of(stat) else null;
         const parent = std.fs.path.dirname(self.path) orelse return error.InvalidPath;
         const temp = try std.fmt.allocPrintSentinel(a, "{s}/.rediwm-editor-XXXXXX", .{parent}, 0);
         defer a.free(temp);
@@ -220,7 +211,7 @@ pub const Operation = struct {
         defer _ = c.close(fd);
         defer _ = c.unlink(temp);
         if (existing) {
-            if (c.fchown(fd, st.st_uid, st.st_gid) != 0 or c.fchmod(fd, st.st_mode & 0o777) != 0) return error.PermissionDenied;
+            if (c.fchown(fd, stat.st_uid, stat.st_gid) != 0 or c.fchmod(fd, stat.st_mode & 0o777) != 0) return error.PermissionDenied;
             const source = c.open(self.path, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
             if (source < 0) return error.OpenFailed;
             defer _ = c.close(source);
@@ -228,16 +219,16 @@ pub const Operation = struct {
             if (c.fstat(source, &source_stat) != 0 or !before.?.eql(Stamp.of(source_stat))) return error.FileChanged;
             try platform.fs.copyAttributes(a, source, fd);
         }
-        if (self.bom) try writeAll(fd, bom_bytes);
-        try writeAll(fd, self.bytes);
+        if (self.bom) try platform.fs.writeAll(fd, bom_bytes);
+        try platform.fs.writeAll(fd, self.bytes);
         if (c.fsync(fd) != 0) return error.WriteFailed;
         if (before) |stamp| {
             var current: c.struct_stat = undefined;
             if (c.stat(self.path, &current) != 0 or !stamp.eql(Stamp.of(current))) return error.FileChanged;
             if (c.rename(temp, self.path) != 0) return error.WriteFailed;
         } else platform.fs.renameNoReplace(temp, self.path) catch return error.FileChanged;
-        if (c.stat(self.path, &st) != 0) return error.WriteFailed;
-        self.stamp = Stamp.of(st);
+        if (c.stat(self.path, &stat) != 0) return error.WriteFailed;
+        self.stamp = Stamp.of(stat);
         const parent_z = try a.dupeSentinel(u8, parent, 0);
         defer a.free(parent_z);
         const dir = c.open(parent_z, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
@@ -261,7 +252,7 @@ pub const Operation = struct {
         const output = c.memfd_create("editor-chooser-result", c.MFD_CLOEXEC);
         if (output < 0) return error.CreateFailed;
         defer _ = c.close(output);
-        try writeAll(input, json);
+        try platform.fs.writeAll(input, json);
         if (c.lseek(input, 0, c.SEEK_SET) < 0) return error.ReadFailed;
         var exe: [platform.exe.max_path]u8 = undefined;
         var child = try std.process.spawn(self.io, .{
@@ -286,9 +277,9 @@ pub const Operation = struct {
         a.free(self.path);
         self.path = owned;
         // Capture the destination the user just approved, before returning to the UI.
-        var st: c.struct_stat = undefined;
-        if (c.stat(self.path, &st) == 0) {
-            self.stamp = Stamp.of(st);
+        var stat: c.struct_stat = undefined;
+        if (c.stat(self.path, &stat) == 0) {
+            self.stamp = Stamp.of(stat);
             try self.canonical();
         }
     }
@@ -351,7 +342,7 @@ test "loading reads one buffer, keeps the BOM aside and refuses binary data earl
     for (0..5000) |n| try body.print(a, "line {d}\r\n", .{n});
     const fd = c.open(path, c.O_WRONLY | c.O_CREAT | c.O_CLOEXEC, @as(c_uint, 0o600));
     try std.testing.expect(fd >= 0);
-    try writeAll(fd, body.items);
+    try platform.fs.writeAll(fd, body.items);
     _ = c.close(fd);
     var job: Operation = .{ .kind = .load, .tab_id = 1, .path = try a.dupeSentinel(u8, path, 0), .bytes = "", .owns_bytes = false, .expected = null, .io = undefined, .fd = -1 };
     defer a.free(job.path);
@@ -365,13 +356,13 @@ test "loading reads one buffer, keeps the BOM aside and refuses binary data earl
     job.document = null;
     try body.append(a, 0);
     const fd2 = c.open(path, c.O_WRONLY | c.O_TRUNC | c.O_CLOEXEC);
-    try writeAll(fd2, body.items);
+    try platform.fs.writeAll(fd2, body.items);
     _ = c.close(fd2);
     try std.testing.expectError(error.BinaryFile, job.work());
     // One inside it is refused before the rest of the file is read.
     body.items[1000] = 0;
     const fd3 = c.open(path, c.O_WRONLY | c.O_TRUNC | c.O_CLOEXEC);
-    try writeAll(fd3, body.items);
+    try platform.fs.writeAll(fd3, body.items);
     _ = c.close(fd3);
     try std.testing.expectError(error.BinaryFile, job.work());
 }

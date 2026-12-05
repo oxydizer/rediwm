@@ -1,7 +1,7 @@
 //! The reaper: a window's teardown never waits on a helper thread
 //! (threading §12, "Teardown").
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const reaper_mod = @import("reaper.zig");
 const worker_mod = @import("worker.zig");
 

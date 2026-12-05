@@ -24,6 +24,7 @@ class Session:
             env_extra={**private, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent-scroll-bus",
                        "XDG_STATE_HOME": str(state or tmp / "state"), **(env_extra or {})})
         self.ipc = IPCClient(tmp, timeout=15).__enter__()
+        self.ipc.require_renderer()
         self.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
         display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
         self.env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display,

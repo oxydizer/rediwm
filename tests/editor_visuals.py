@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Editor caret timing, selection highlighting and title glyphs across resizes."""
+"""Editor caret geometry and timing, selection highlighting and title glyphs."""
 import os
 from pathlib import Path
 import subprocess
@@ -197,6 +197,7 @@ def run():
                 ipc.focus_window(win['id'])
                 time.sleep(.1)
                 assert window()['is_focused'], 'editor lost keyboard focus'
+
                 ipc.action('key',{'keycode':106,'pressed':True})
                 ipc.action('key',{'keycode':106,'pressed':False})
                 time.sleep(.08)

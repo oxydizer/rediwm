@@ -94,16 +94,16 @@ pub const Client = struct {
     fn drain(self: *Client) void {
         var buffer: [8192]u8 = undefined;
         while (true) {
-            const n = c.read(self.fd, &buffer, buffer.len);
-            if (n < 0 and std.posix.errno(n) == .INTR) continue;
-            if (n < 0 and std.posix.errno(n) == .AGAIN) return;
-            if (n < 0) self.failure = true;
-            if (n <= 0) {
+            const got = c.read(self.fd, &buffer, buffer.len);
+            if (got < 0 and std.posix.errno(got) == .INTR) continue;
+            if (got < 0 and std.posix.errno(got) == .AGAIN) return;
+            if (got < 0) self.failure = true;
+            if (got <= 0) {
                 if (self.source) |source| source.remove();
                 self.source = null;
                 return;
             }
-            const count: usize = @intCast(n);
+            const count: usize = @intCast(got);
             if (self.bytes.items.len + count > keys.model.max_reply) {
                 self.failure = true;
                 self.child.?.signal(.KILL);

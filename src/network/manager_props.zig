@@ -23,7 +23,7 @@ pub fn append(out: anytype, value: []const u8) void {
 /// longest run of zero groups (two or more) written as "::".
 pub fn formatIp6(buffer: *[48]u8, bytes: [16]u8) []const u8 {
     var groups: [8]u16 = undefined;
-    for (&groups, 0..) |*g, i| g.* = std.mem.readInt(u16, bytes[i * 2 ..][0..2], .big);
+    for (&groups, 0..) |*group, i| group.* = std.mem.readInt(u16, bytes[i * 2 ..][0..2], .big);
     var best_start: usize = 8;
     var best_len: usize = 0;
     var i: usize = 0;
@@ -62,9 +62,9 @@ pub fn formatIp6(buffer: *[48]u8, bytes: [16]u8) []const u8 {
 }
 
 /// An `aa{sv}` list of {address, prefix}, as "address/prefix" separated by commas.
-pub fn addressList(b: *wire.Reader, with_prefix: bool) !Text(256) {
+pub fn addressList(reader: *wire.Reader, with_prefix: bool) !Text(256) {
     var out: Text(256) = .{};
-    var list = try b.array(4);
+    var list = try reader.array(4);
     while (list.offset < list.bytes.len) {
         var entries = try list.array(8);
         var address: []const u8 = "";
@@ -84,17 +84,17 @@ pub fn addressList(b: *wire.Reader, with_prefix: bool) !Text(256) {
 }
 
 /// An `as` list joined with commas.
-pub fn stringList(b: *wire.Reader) !Text(256) {
+pub fn stringList(reader: *wire.Reader) !Text(256) {
     var out: Text(256) = .{};
-    var list = try b.array(4);
+    var list = try reader.array(4);
     while (list.offset < list.bytes.len) append(&out, try list.string());
     return out;
 }
 
 /// IPv6 `Nameservers`: an `aay` of 16-byte addresses.
-pub fn nameservers6(b: *wire.Reader) !Text(256) {
+pub fn nameservers6(reader: *wire.Reader) !Text(256) {
     var out: Text(256) = .{};
-    var list = try b.array(4);
+    var list = try reader.array(4);
     while (list.offset < list.bytes.len) {
         var bytes = try list.array(1);
         const data = try bytes.take(bytes.bytes.len - bytes.offset);

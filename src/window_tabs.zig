@@ -24,7 +24,7 @@ const Pending = struct {
 };
 
 pub fn deinit(self: *Self) void {
-    while (self.pending.pop()) |p| destroyPending(p);
+    while (self.pending.pop()) |waiting| destroyPending(waiting);
     self.pending.deinit(gpa);
     for (self.known.items) |id| gpa.free(id);
     self.known.deinit(gpa);
@@ -39,8 +39,8 @@ pub fn identity(raw: []const u8) []const u8 {
         const first = parts.next() orelse return raw;
         const second = parts.next() orelse return raw;
         if (first.len == 0 or second.len == 0 or parts.next() != null) return raw;
-        for (first) |ch| if (!std.ascii.isDigit(ch)) return raw;
-        for (second) |ch| if (!std.ascii.isDigit(ch)) return raw;
+        for (first) |char| if (!std.ascii.isDigit(char)) return raw;
+        for (second) |char| if (!std.ascii.isDigit(char)) return raw;
         return base;
     }
     return raw;
@@ -57,18 +57,18 @@ pub fn entry(entries: []const apps.AppEntry, raw: []const u8) ?*const apps.AppEn
     const id = identity(raw);
     // Prefer exact identities; suffix heuristics used by icon lookup aren't
     // sufficient authority to launch an application.
-    for (entries) |*e| {
-        const stem = if (std.mem.endsWith(u8, e.id, ".desktop")) e.id[0 .. e.id.len - 8] else e.id;
-        if (std.mem.eql(u8, id, e.id) or std.mem.eql(u8, id, stem)) return e;
+    for (entries) |*candidate| {
+        const stem = if (std.mem.endsWith(u8, candidate.id, ".desktop")) candidate.id[0 .. candidate.id.len - 8] else candidate.id;
+        if (std.mem.eql(u8, id, candidate.id) or std.mem.eql(u8, id, stem)) return candidate;
     }
     if (std.mem.eql(u8, id, "com.transmissionbt.transmission")) {
-        for (entries) |*e| if (std.mem.eql(u8, e.id, "transmission-gtk.desktop")) return e;
+        for (entries) |*candidate| if (std.mem.eql(u8, candidate.id, "transmission-gtk.desktop")) return candidate;
     }
     var found: ?*const apps.AppEntry = null;
-    for (entries) |*e| if (e.startup_wm_class) |wm| {
-        if (std.mem.eql(u8, wm, id)) {
+    for (entries) |*candidate| if (candidate.startup_wm_class) |startup_wm_class| {
+        if (std.mem.eql(u8, startup_wm_class, id)) {
             if (found != null) return null;
-            found = e;
+            found = candidate;
         }
     };
     return found;
@@ -76,7 +76,7 @@ pub fn entry(entries: []const apps.AppEntry, raw: []const u8) ?*const apps.AppEn
 
 fn validId(id: []const u8) bool {
     if (id.len == 0 or id.len > 512 or !std.unicode.utf8ValidateSlice(id)) return false;
-    for (id) |ch| if (ch < 32 or ch == 127) return false;
+    for (id) |char| if (char < 32 or char == 127) return false;
     return true;
 }
 
@@ -128,8 +128,8 @@ fn saveKnown(self: *Self, server: *Server) void {
 fn eligible(top: *Top) bool {
     if (!top.in_world or top.backend_gone or top.backend == .shell or top.backend == .placeholder) return false;
     switch (top.backend) {
-        .xdg => |*a| if (a.xdg_toplevel.parent != null) return false,
-        .xwayland => |*a| if (a.xsurface.parent != null) return false,
+        .xdg => |*xdg| if (xdg.xdg_toplevel.parent != null) return false,
+        .xwayland => |*xwayland| if (xwayland.xsurface.parent != null) return false,
         else => return false,
     }
     return top.hasServerDecorations();
@@ -165,8 +165,8 @@ fn publish(top: *Top) void {
 }
 
 pub fn reconfigure(self: *Self, server: *Server) void {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         self.reconcile(top);
         top.syncChrome(false, Top.nowMs()) catch {};
     }
@@ -179,23 +179,23 @@ pub fn reconfigure(self: *Self, server: *Server) void {
 
 pub fn active(server: *Server, group: u64) ?*Top {
     if (group == 0) return null;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (top.tab_group == group and !top.tab_hidden and top.in_world) return top;
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (top.tab_group == group and !top.tab_hidden and top.in_world) return top;
     return null;
 }
 
 pub fn members(top: *Top, storage: *[max_tabs]*Top) []*Top {
     if (top.tab_group == 0) return storage[0..0];
     var count: usize = 0;
-    var it = top.server.world.toplevels.iterator(.forward);
-    while (it.next()) |other| {
+    var iterator = top.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |other| {
         if (other.tab_group != top.tab_group or count == storage.len) continue;
         storage[count] = other;
         count += 1;
     }
     std.mem.sort(*Top, storage[0..count], {}, struct {
-        fn less(_: void, a: *Top, b: *Top) bool {
-            return a.id < b.id;
+        fn less(_: void, first: *Top, second: *Top) bool {
+            return first.id < second.id;
         }
     }.less);
     return storage[0..count];
@@ -221,13 +221,13 @@ fn copyGeometry(from: *Top, to: *Top) void {
     to.pending_restore = from.pending_restore;
     to.setZoomOrigin(from.zoom_index);
     switch (to.backend) {
-        .xdg => |*a| {
-            _ = a.xdg_toplevel.setMaximized(from.maximized);
-            _ = a.xdg_toplevel.setFullscreen(from.fullscreen);
+        .xdg => |*xdg| {
+            _ = xdg.xdg_toplevel.setMaximized(from.maximized);
+            _ = xdg.xdg_toplevel.setFullscreen(from.fullscreen);
         },
-        .xwayland => |*a| {
-            a.xsurface.setMaximized(from.maximized, from.maximized);
-            a.xsurface.setFullscreen(from.fullscreen);
+        .xwayland => |*xwayland| {
+            xwayland.xsurface.setMaximized(from.maximized, from.maximized);
+            xwayland.xsurface.setFullscreen(from.fullscreen);
         },
         else => {},
     }
@@ -240,16 +240,16 @@ fn copyGeometry(from: *Top, to: *Top) void {
 pub fn visible(top: *Top) bool {
     var next: ?*Top = top;
     var depth: usize = 0;
-    while (next) |t| : (depth += 1) {
-        if (depth == 32 or t.tab_hidden or t.minimized or !@import("workspaces.zig").visible(t)) return false;
-        next = t.parentWindow();
+    while (next) |ancestor| : (depth += 1) {
+        if (depth == 32 or ancestor.tab_hidden or ancestor.minimized or !@import("workspaces.zig").visible(ancestor)) return false;
+        next = ancestor.parentWindow();
     }
     return true;
 }
 
 pub fn refreshVisibility(server: *Server) void {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top.in_world and !top.closing) top.applyVisualTransform(Top.nowMs());
     }
     server.refreshTaskbars();
@@ -289,11 +289,11 @@ pub fn select(self: *Self, top: *Top) void {
 pub fn focusMember(self: *Self, top: *Top) void {
     var parent: ?*Top = top;
     var depth: usize = 0;
-    while (parent) |p| : (depth += 1) {
+    while (parent) |ancestor| : (depth += 1) {
         if (depth == 32) break;
-        if (p.tab_hidden) self.select(p);
-        if (p.minimized) p.restore();
-        parent = p.parentWindow();
+        if (ancestor.tab_hidden) self.select(ancestor);
+        if (ancestor.minimized) ancestor.restore();
+        parent = ancestor.parentWindow();
     }
 }
 
@@ -345,7 +345,7 @@ fn notice(server: *Server, group: u64, value: Notice) void {
 
 pub fn launch(self: *Self, top: *Top) void {
     if (top.server.locker != null or top.server.polkit_dialog != null or top.server.greeter_mode or top.tab_group == 0) return;
-    for (self.pending.items) |p| if (p.group == top.tab_group) return;
+    for (self.pending.items) |waiting| if (waiting.group == top.tab_group) return;
     var storage: [max_tabs]*Top = undefined;
     if (members(top, &storage).len == max_tabs) return;
     self.start(top) catch |err| {
@@ -360,35 +360,35 @@ fn start(self: *Self, top: *Top) !void {
     defer snapshot.release();
     const app = entry(snapshot.entries, top.appId()) orelse return error.NoDesktopEntry;
     const token = server.activation.createToken() orelse return error.NoActivationToken;
-    const p = try gpa.create(Pending);
-    errdefer gpa.destroy(p);
-    p.* = .{ .server = server, .group = top.tab_group, .after_id = server.next_toplevel_id -| 1, .token = try gpa.dupe(u8, std.mem.span(token.name())) };
-    errdefer gpa.free(p.token);
-    p.timer = try server.wl_server.getEventLoop().addTimer(*Pending, timeout, p);
-    errdefer p.timer.?.remove();
-    try p.timer.?.timerUpdate(10000);
-    try self.pending.append(gpa, p);
+    const waiting = try gpa.create(Pending);
+    errdefer gpa.destroy(waiting);
+    waiting.* = .{ .server = server, .group = top.tab_group, .after_id = server.next_toplevel_id -| 1, .token = try gpa.dupe(u8, std.mem.span(token.name())) };
+    errdefer gpa.free(waiting.token);
+    waiting.timer = try server.wl_server.getEventLoop().addTimer(*Pending, timeout, waiting);
+    errdefer waiting.timer.?.remove();
+    try waiting.timer.?.timerUpdate(10000);
+    try self.pending.append(gpa, waiting);
     errdefer _ = self.pending.pop();
-    p.pid = try @import("start_menu/launch.zig").launchNewWindow(gpa, server, app, p.token);
-    notice(server, p.group, .opening);
+    waiting.pid = try @import("start_menu/launch.zig").launchNewWindow(gpa, server, app, waiting.token);
+    notice(server, waiting.group, .opening);
 }
 
-fn destroyPending(p: *Pending) void {
-    if (p.timer) |timer| timer.remove();
-    gpa.free(p.token);
-    gpa.destroy(p);
+fn destroyPending(pending: *Pending) void {
+    if (pending.timer) |timer| timer.remove();
+    gpa.free(pending.token);
+    gpa.destroy(pending);
 }
 
 fn finish(self: *Self, index: usize, success: bool) void {
-    const p = self.pending.orderedRemove(index);
-    notice(p.server, p.group, if (success) .none else .failed);
-    p.server.launch_feedback.endToken(p.token);
-    destroyPending(p);
+    const waiting = self.pending.orderedRemove(index);
+    notice(waiting.server, waiting.group, if (success) .none else .failed);
+    waiting.server.launch_feedback.endToken(waiting.token);
+    destroyPending(waiting);
 }
 
-fn timeout(p: *Pending) c_int {
-    const self = &p.server.window_tabs;
-    for (self.pending.items, 0..) |item, i| if (item == p) {
+fn timeout(pending: *Pending) c_int {
+    const self = &pending.server.window_tabs;
+    for (self.pending.items, 0..) |item, i| if (item == pending) {
         self.finish(i, false);
         break;
     };
@@ -396,15 +396,15 @@ fn timeout(p: *Pending) c_int {
 }
 
 fn attach(self: *Self, index: usize, top: *Top) bool {
-    const p = self.pending.items[index];
-    const source = active(top.server, p.group) orelse {
+    const pending = self.pending.items[index];
+    const source = active(top.server, pending.group) orelse {
         self.finish(index, false);
         return false;
     };
-    if (top.id <= p.after_id or !eligible(top) or !std.mem.eql(u8, identity(top.appId()), identity(source.appId()))) return false;
+    if (top.id <= pending.after_id or !eligible(top) or !std.mem.eql(u8, identity(top.appId()), identity(source.appId()))) return false;
     top.tab_restore = top.rememberGeometry();
     top.tab_identity = source.tab_identity;
-    top.tab_group = p.group;
+    top.tab_group = pending.group;
     top.workspace_id = source.workspace_id;
     top.tab_hidden = true;
     self.select(top);
@@ -441,8 +441,8 @@ pub fn mapped(self: *Self, top: *Top) void {
     self.resumeMember(top);
     self.reconcile(top);
     const pid = top.clientPid() orelse return;
-    for (self.pending.items, 0..) |p, i| {
-        if (pid > 0 and p.pid > 0 and @import("placeholder_match.zig").matchesPidChain(pid, p.pid)) {
+    for (self.pending.items, 0..) |waiting, i| {
+        if (pid > 0 and waiting.pid > 0 and @import("placeholder_match.zig").matchesPidChain(pid, waiting.pid)) {
             _ = self.attach(i, top);
             return;
         }
@@ -450,16 +450,16 @@ pub fn mapped(self: *Self, top: *Top) void {
 }
 
 pub fn activated(self: *Self, top: *Top, token: []const u8) bool {
-    for (self.pending.items, 0..) |p, i| {
-        if (!std.mem.eql(u8, p.token, token)) continue;
-        if (top.id <= p.after_id) {
+    for (self.pending.items, 0..) |waiting, i| {
+        if (!std.mem.eql(u8, waiting.token, token)) continue;
+        if (top.id <= waiting.after_id) {
             self.finish(i, false);
             return true;
         }
         // Activation is allowed before the first map. Preserve the explicit
         // destination until map, without relying on the client's process ID.
         if (!top.in_world) {
-            top.tab_pending_group = p.group;
+            top.tab_pending_group = waiting.group;
             return true;
         }
         _ = self.attach(i, top);
@@ -472,7 +472,7 @@ pub fn mappedToken(self: *Self, top: *Top) void {
     const group = top.tab_pending_group;
     top.tab_pending_group = 0;
     if (group == 0) return;
-    for (self.pending.items, 0..) |p, i| if (p.group == group) {
+    for (self.pending.items, 0..) |waiting, i| if (waiting.group == group) {
         _ = self.attach(i, top);
         return;
     };

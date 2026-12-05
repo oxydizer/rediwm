@@ -1,5 +1,5 @@
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const discovery = @import("io_discovery.zig");
 
 fn makeTempDir(buffer: []u8) ![:0]const u8 {

@@ -11,7 +11,7 @@
 //!   `copy_file_range`; the output names the path taken.
 //! * `REDIWM_COPY_BENCH_ROUNDS`: repetitions, best kept (default 3).
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const copy = @import("io_copy.zig");
 const executor = @import("io_executor.zig");
 

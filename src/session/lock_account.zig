@@ -22,10 +22,10 @@ pub fn showAccount(self: *Lock) void {
     @memset(&self.user, 0);
     @memset(&self.name, 0);
     const user = greeter.selectedUser() orelse return;
-    const n = @min(user.name.len, self.user.len - 1);
-    @memcpy(self.user[0..n], user.name[0..n]);
-    const m = @min(user.real.len, self.name.len - 1);
-    @memcpy(self.name[0..m], user.real[0..m]);
+    const user_length = @min(user.name.len, self.user.len - 1);
+    @memcpy(self.user[0..user_length], user.name[0..user_length]);
+    const real_length = @min(user.real.len, self.name.len - 1);
+    @memcpy(self.name[0..real_length], user.real[0..real_length]);
     // Home directories are usually private to their owner; AccountsService
     // pictures are the ones a greeter can normally read.
     self.loadAvatar(user.home);
@@ -79,10 +79,10 @@ pub fn greeterEvent(owner: ?*anyopaque, event: greeter_mod.Event) void {
     const self: *Lock = @ptrCast(@alignCast(owner.?));
     switch (event) {
         .status => |message| self.status = message,
-        .prompt => |p| {
+        .prompt => |prompt| {
             self.clear();
-            self.status = p.text;
-            self.reveal = p.visible;
+            self.status = prompt.text;
+            self.reveal = prompt.visible;
             self.focus = 0;
         },
         .rejected => {
@@ -111,11 +111,11 @@ pub fn greeterEvent(owner: ?*anyopaque, event: greeter_mod.Event) void {
 pub fn loadAvatar(self: *Lock, home: []const u8) void {
     var path: [4352]u8 = undefined;
     if (home.len > 0) for ([_][]const u8{ ".face", ".face.png" }) |file| {
-        const p = std.fmt.bufPrint(&path, "{s}/{s}", .{ home, file }) catch continue;
-        if (self.readAvatar(p)) return;
+        const candidate = std.fmt.bufPrint(&path, "{s}/{s}", .{ home, file }) catch continue;
+        if (self.readAvatar(candidate)) return;
     };
-    const p = std.fmt.bufPrint(&path, "/var/lib/AccountsService/icons/{s}", .{std.mem.sliceTo(&self.user, 0)}) catch return;
-    _ = self.readAvatar(p);
+    const candidate = std.fmt.bufPrint(&path, "/var/lib/AccountsService/icons/{s}", .{std.mem.sliceTo(&self.user, 0)}) catch return;
+    _ = self.readAvatar(candidate);
 }
 
 pub fn readAvatar(self: *Lock, path: []const u8) bool {

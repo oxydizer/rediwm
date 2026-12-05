@@ -1,6 +1,6 @@
 //! Context-menu paste through the same service as ordinary clipboard paste.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const App = @import("app.zig").App;
 const Action = @import("app_model.zig").FileAction;
 const ops = @import("ops.zig");

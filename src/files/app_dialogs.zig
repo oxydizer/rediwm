@@ -5,7 +5,7 @@ const io_thread_guard = @import("io_thread_guard.zig");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const git = @import("git.zig");
 const ops_mod = @import("ops.zig");
 const icons = @import("../icon_cache.zig");
@@ -41,10 +41,10 @@ pub fn smallDialogHeight(self: *const App) f64 {
 
 /// Where the "Apply to all" checkbox of a service conflict sits.
 pub fn applyAllRect(self: *const App) @import("header.zig").Rect {
-    const dw: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
-    const dx = (@as(f64, @floatFromInt(self.w)) - dw) / 2.0;
+    const dialog_width: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
+    const dx = (@as(f64, @floatFromInt(self.w)) - dialog_width) / 2.0;
     const dy = (@as(f64, @floatFromInt(self.h)) - smallDialogHeight(self)) / 2.0;
-    return .{ .x = dx + 16, .y = dy + 122, .w = dw - 32, .h = 24 };
+    return .{ .x = dx + 16, .y = dy + 122, .w = dialog_width - 32, .h = 24 };
 }
 
 pub fn toggleApplyAll(self: *App) void {
@@ -58,7 +58,6 @@ pub fn closeDialog(self: *App) void {
     if (self.dialog) |open| if (open.service_conflict)
         std.log.info("Files conflict dialog {d} closed", .{open.manager_conflict_id orelse 0});
     self.text_dragging = false;
-    _ = self.dialog_surface.pointerMotion(null);
     self.edit_revision += 1;
     if (self.dialog) |*dlg| {
         dlg.deletion.deinit();
@@ -67,8 +66,8 @@ pub fn closeDialog(self: *App) void {
         if (dlg.trash_properties) |*props| props.release(self.reaper);
         dlg.edit.text.deinit(self.allocator);
         if (dlg.folder_selection) |selection| selection.deinit(self.allocator);
-        if (dlg.target_path) |tp| self.allocator.free(tp);
-        if (dlg.conflict_name) |cn| self.allocator.free(cn);
+        if (dlg.target_path) |target_path| self.allocator.free(target_path);
+        if (dlg.conflict_name) |conflict_name| self.allocator.free(conflict_name);
         if (dlg.conflict_destination) |path| self.allocator.free(path);
         if (dlg.git_commit) |*commit| {
             if (self.preedit_editor == &commit.message) {
@@ -93,8 +92,8 @@ pub fn openProperties(self: *App, path: []const u8, preview: ?icons.Entry) void 
 fn requestProperties(self: *App, paths: []const []const u8, preview: ?icons.Entry, permissions_allowed: bool) void {
     if (app_requests.waiting(self, .properties)) return;
     // `preview` is the icon cache's raster, borrowed: the request owns a copy.
-    const owned: ?icons.Entry = if (preview) |im|
-        if (self.allocator.dupe(u32, im.pixels)) |pixels| .{ .pixels = pixels, .size = im.size } else |_| null
+    const owned: ?icons.Entry = if (preview) |image|
+        if (self.allocator.dupe(u32, image.pixels)) |pixels| .{ .pixels = pixels, .size = image.size } else |_| null
     else
         null;
     _ = app_requests.send(self, .{ .properties = .{ .paths = paths } }, .{ .properties = .{
@@ -225,7 +224,7 @@ pub fn openWithDialog(self: *App) void {
 }
 
 pub fn openWithPaths(self: *App, paths: []const []const u8, archive_paths: bool) bool {
-    const state = open_with.State.init(self.allocator, paths) catch {
+    const state = open_with.State.init(self.allocator, paths, @import("app_kit").settings.formatsLocale()) catch {
         self.setStatusNotice(tr("Could not load applications"), true);
         return false;
     };
@@ -293,8 +292,8 @@ pub fn openNewFileDialog(self: *App) void {
 pub fn openRenameDialog(self: *App) void {
     if (self.history.archive_len > 0 or self.trashReadOnly()) return;
     const idx = self.focused_index orelse blk: {
-        for (self.items.items, 0..) |it, i| {
-            if (it.selected) break :blk i;
+        for (self.items.items, 0..) |item, i| {
+            if (item.selected) break :blk i;
         }
         return;
     };
@@ -365,8 +364,8 @@ pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) voi
     };
     const permanent = permanent_requested or in_trash;
     var count: usize = 0;
-    for (self.items.items) |it| {
-        if (it.selected and !it.missing) count += 1;
+    for (self.items.items) |item| {
+        if (item.selected and !item.missing) count += 1;
     }
     if (count == 0) {
         if (self.focused_index) |idx| {
@@ -384,10 +383,10 @@ pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) voi
         .title = if (in_trash) tr("Delete permanently?") else tr("Move to Trash?"),
         .deletion = .{ .permanent = permanent, .in_trash = in_trash },
     };
-    for (self.items.items) |it| {
-        if (!it.selected or it.missing) continue;
-        const preview = if (self.dialog.?.deletion.paths.items.len == 0) self.itemIcon(it, 64 * self.scale) else null;
-        self.dialog.?.deletion.add(it.path, it.name, it.is_dir and !it.is_symlink, it.bytes, preview) catch {
+    for (self.items.items) |item| {
+        if (!item.selected or item.missing) continue;
+        const preview = if (self.dialog.?.deletion.paths.items.len == 0) self.itemIcon(item, 64 * self.scale) else null;
+        self.dialog.?.deletion.add(item.path, item.name, item.is_dir and !item.is_symlink, item.bytes, preview) catch {
             self.closeDialog();
             self.setStatusNotice(tr("Unable to prepare deletion"), true);
             return;

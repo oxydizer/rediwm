@@ -20,7 +20,7 @@ pub fn greeterReady() !void {
     const len: u32 = @intCast(@offsetOf(linux.sockaddr.un, "path") + path.len + @intFromBool(path[0] != '@'));
     const result = linux.sendto(fd, message.ptr, message.len, linux.MSG.NOSIGNAL, @ptrCast(&address), len);
     if (linux.errno(result) != .SUCCESS or result != message.len) return error.NotifySendFailed;
-    var ts: linux.timespec = undefined;
-    if (linux.errno(linux.clock_gettime(.BOOTTIME, &ts)) == .SUCCESS)
-        std.log.info("greeter-operational boottime={d}.{d:0>9}", .{ ts.sec, ts.nsec });
+    var timespec: linux.timespec = undefined;
+    if (linux.errno(linux.clock_gettime(.BOOTTIME, &timespec)) == .SUCCESS)
+        std.log.info("greeter-operational boottime={d}.{d:0>9}", .{ timespec.sec, timespec.nsec });
 }

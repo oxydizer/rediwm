@@ -52,8 +52,8 @@ pub fn applySizeClip(toplevel: *Toplevel) void {
         @max(toplevel.chrome_height - toplevel.titlebarHeight() - chrome.frameBorder(), 0)
     else
         toplevel.chrome_height;
-    const n = toplevel.surfaceScale();
-    toplevel.setSizeClip(.{ .x = 0, .y = 0, .width = xscale.surfaceLength(cw, n), .height = xscale.surfaceLength(ch, n) });
+    const factor = toplevel.surfaceScale();
+    toplevel.setSizeClip(.{ .x = 0, .y = 0, .width = xscale.surfaceLength(cw, factor), .height = xscale.surfaceLength(ch, factor) });
 }
 
 pub fn beginOpenAnimation(toplevel: *Toplevel, launch_origin: ?LaunchOrigin) void {

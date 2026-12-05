@@ -3,7 +3,7 @@ const std = @import("std");
 const io_coordinator = @import("io_coordinator.zig");
 const io_service = @import("io_service.zig");
 const io_manager = @import("io_manager.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 // The Service fails fast with `ServiceBusy` while the coordinator thread holds
 // its mutex; callers retry later instead of waiting. These helpers do that for

@@ -8,15 +8,15 @@ const client = @import("../../keys/client.zig");
 const model = @import("keys").model;
 const secure = @import("../../network/secure_allocator.zig").allocator;
 const gpa = @import("../../main.zig").gpa;
-pub const W = ui.layout.Widget;
-pub const A = std.mem.Allocator;
+const Widget = ui.layout.Widget;
+const Allocator = std.mem.Allocator;
 pub const Form = enum { none, generate, passphrase, comment, label, trash };
 pub const Field = enum { name, comment, label };
 pub const field_names = [_][]const u8{ "keys_name", "keys_comment", "keys_label" };
-const Input = struct { widget: ?*W = null, data: ?ui.layout.TextInputData = null };
+const Input = struct { widget: ?*Widget = null, data: ?ui.layout.TextInputData = null };
 pub const Section = struct {
     arena: std.heap.ArenaAllocator = .init(gpa),
-    root: W = undefined,
+    root: Widget = undefined,
     client: ?*client.Client = null,
     items: []const model.Item = &.{},
     selected: [64]u8 = undefined,
@@ -70,7 +70,7 @@ pub const Section = struct {
         self.arena.deinit();
     }
 };
-fn find(root: *W, name: []const u8) ?*W {
+fn find(root: *Widget, name: []const u8) ?*Widget {
     if (root.name) |value| if (std.mem.eql(u8, name, value)) return root;
     for (root.children) |*child| if (find(child, name)) |found| return found;
     return null;
@@ -78,23 +78,23 @@ fn find(root: *W, name: []const u8) ?*W {
 pub fn owner(raw: ?*anyopaque) *panel.ControlCenter {
     return @ptrCast(@alignCast(raw.?));
 }
-pub fn text(value: []const u8, dim: bool) W {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = t.app_text_size, .weight = if (dim) 400 else 600, .color = if (dim) t.dim else t.fg } }, .width = .{ .percent = 1 } };
+pub fn text(value: []const u8, dim: bool) Widget {
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = palette.app_text_size, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } }, .width = .{ .percent = 1 } };
 }
-pub fn group(a: A, items: []const W) !W {
-    return .{ .kind = .container, .direction = .column, .gap = 10, .width = .{ .percent = 1 }, .children = try a.dupe(W, items) };
+pub fn group(a: Allocator, items: []const Widget) !Widget {
+    return .{ .kind = .container, .direction = .column, .gap = 10, .width = .{ .percent = 1 }, .children = try a.dupe(Widget, items) };
 }
-pub fn card(a: A, items: []const W) !W {
-    return panel.card(try a.dupe(W, items));
+pub fn card(a: Allocator, items: []const Widget) !Widget {
+    return panel.card(try a.dupe(Widget, items));
 }
-pub fn actions(a: A, items: []const W) !W {
+pub fn actions(a: Allocator, items: []const Widget) !Widget {
     var row = try group(a, items);
     row.direction = .row;
     for (row.children) |*child| child.width = .{ .flex = 1 };
     return row;
 }
-pub fn button(cc: *panel.ControlCenter, name: []const u8, label: []const u8, id: usize, disabled: bool, callback: *const fn (?*anyopaque, usize) void) W {
+pub fn button(cc: *panel.ControlCenter, name: []const u8, label: []const u8, id: usize, disabled: bool, callback: *const fn (?*anyopaque, usize) void) Widget {
     return .{ .name = name, .kind = .{ .button = .{ .label = label, .owner = cc, .id = id, .on_click = callback, .state = if (disabled) .disabled else .idle } }, .height = .{ .fixed = 34 }, .width = .{ .percent = 1 } };
 }
 pub fn chosen(self: *const Section) ?model.Item {
@@ -122,7 +122,7 @@ pub fn build(self: *Section, cc: *panel.ControlCenter) void {
 }
 /// Turns text wider than `width` into wrapped paragraphs (also used by the
 /// Firewall section).
-pub fn wrap(scale: f32, a: A, widget: *W, width: f32) !void {
+pub fn wrap(scale: f32, a: Allocator, widget: *Widget, width: f32) !void {
     const inner = @max(40, width - widget.padding.left - widget.padding.right);
     if (widget.kind == .text and ui.measure.textNaturalAtScale(widget.kind.text.content, widget.kind.text.family, widget.kind.text.weight, widget.kind.text.font_size, scale).w > inner) {
         const style = widget.kind.text;
@@ -139,7 +139,7 @@ pub fn start(self: *Section, cc: *panel.ControlCenter) !void {
     if (cc.server.greeter_mode) return error.Greeter;
     if (self.client == null) self.client = try client.Client.create(cc.server.io, cc.server.wl_server.getEventLoop(), cc, changed);
 }
-pub fn copyInventory(self: *Section, a: A, inventory: model.Inventory) !void {
+pub fn copyInventory(self: *Section, a: Allocator, inventory: model.Inventory) !void {
     const items = try a.dupe(model.Item, inventory.items);
     for (items) |*item| {
         inline for (.{ "fingerprint", "algorithm", "public_key", "comment", "label" }) |field| @field(item, field) = try a.dupe(u8, @field(item, field));

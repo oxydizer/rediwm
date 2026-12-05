@@ -35,8 +35,8 @@ pub const Edges = struct {
     bottom: f32 = 0,
     left: f32 = 0,
 
-    pub fn all(v: f32) Edges {
-        return .{ .top = v, .right = v, .bottom = v, .left = v };
+    pub fn all(value: f32) Edges {
+        return .{ .top = value, .right = value, .bottom = value, .left = value };
     }
 
     pub fn xy(x: f32, y: f32) Edges {
@@ -238,6 +238,7 @@ pub const ImageData = struct {
 };
 
 pub const RowData = struct {
+    radio: bool = false,
     /// Optional card styling; ordinary list rows retain their theme styling.
     background: ?RectStyle = null,
     hover_background: ?RectStyle = null,

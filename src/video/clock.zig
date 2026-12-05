@@ -11,11 +11,11 @@ pub const Clock = struct {
     anchor: i64 = 0,
     running: bool = false,
 
-    pub fn position(self: Clock, t: i64) i64 {
-        return self.media +| (if (self.running) t - self.anchor else 0);
+    pub fn position(self: Clock, at: i64) i64 {
+        return self.media +| (if (self.running) at - self.anchor else 0);
     }
-    pub fn set(self: *Clock, pts: i64, t: i64, running: bool) void {
-        self.* = .{ .media = pts, .anchor = t, .running = running };
+    pub fn set(self: *Clock, pts: i64, at: i64, running: bool) void {
+        self.* = .{ .media = pts, .anchor = at, .running = running };
     }
 };
 
@@ -39,10 +39,10 @@ pub const Pacing = struct {
 
     // Null means this picture can reach the upcoming refresh. The player
     // consumes all such pictures and attaches only the newest.
-    pub fn waitUntil(self: Pacing, pts: i64, media: i64, t: i64, use_timer: bool) ?i64 {
-        const target = t +| (pts -| media);
+    pub fn waitUntil(self: Pacing, pts: i64, media: i64, at: i64, use_timer: bool) ?i64 {
+        const target = at +| (pts -| media);
         const due = if (use_timer) self.submitAt(target) else self.deadline(target);
-        return if (due > t) due else null;
+        return if (due > at) due else null;
     }
 
     pub fn timed(self: Pacing) bool {
@@ -78,13 +78,13 @@ pub const Pacing = struct {
         switch (ev) {
             .sync_output => return,
             .discarded => {},
-            .presented => |f| {
+            .presented => |presented| {
                 self.phase = null;
-                self.refresh = f.refresh;
+                self.refresh = presented.refresh;
                 self.lead = self.refresh;
                 if (self.monotonic and self.refresh > 0) {
-                    const seconds = (@as(u64, f.tv_sec_hi) << 32) | f.tv_sec_lo;
-                    const pts: i64 = @intCast(seconds * std.time.ns_per_s + f.tv_nsec);
+                    const seconds = (@as(u64, presented.tv_sec_hi) << 32) | presented.tv_sec_lo;
+                    const pts: i64 = @intCast(seconds * std.time.ns_per_s + presented.tv_nsec);
                     self.phase = pts;
                     self.lead = std.math.clamp(pts - self.sent, self.refresh, 3 * self.refresh);
                 }

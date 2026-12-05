@@ -25,7 +25,7 @@ const wlr = @import("wlroots");
 const sn = @import("../node.zig");
 const pixman = @import("pixman");
 
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const host_mod = @import("host.zig");
 const Worker = @import("watcher.zig").Worker;
@@ -244,6 +244,7 @@ pub const Desktop = struct {
         }
         self.box = box;
         self.scale = scale;
+        self.app.picker_scale = scale;
         self.rebuild() catch |err| {
             log.err("desktop canvas {d}x{d}@{d}: {}", .{ box.width, box.height, scale, err });
             self.freeCanvas();
@@ -278,8 +279,8 @@ pub const Desktop = struct {
                 _ = self.wallpaper_views.swapRemove(i);
             } else i += 1;
         }
-        var it = self.server.outputs.iterator(.forward);
-        while (it.next()) |output| {
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |output| {
             if (!output.isAvailable()) continue;
             var box: wlr.Box = undefined;
             self.server.output_layout.getBox(output.wlr_output, &box);
@@ -508,7 +509,7 @@ pub const Desktop = struct {
             }
             return;
         }
-        if (self.app.edit != .add_app) return;
+        if (self.app.edit != .add_app and self.app.edit != .open_with) return;
         if (self.app.applications) |*picker| {
             picker.wheel(delta, self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom);
             self.app.invalidate();
@@ -812,15 +813,15 @@ pub const Desktop = struct {
         .newestWindow = struct {
             fn f(ctx: ?*anyopaque) u64 {
                 var newest: u64 = 0;
-                var it = from(ctx).server.world.toplevels.iterator(.forward);
-                while (it.next()) |toplevel| newest = @max(newest, toplevel.id);
+                var iterator = from(ctx).server.world.toplevels.iterator(.forward);
+                while (iterator.next()) |toplevel| newest = @max(newest, toplevel.id);
                 return newest;
             }
         }.f,
         .windowAppeared = struct {
             fn f(ctx: ?*anyopaque, pid: i32, app_id: []const u8, after_id: u64) bool {
-                var it = from(ctx).server.world.toplevels.iterator(.forward);
-                while (it.next()) |toplevel| {
+                var iterator = from(ctx).server.world.toplevels.iterator(.forward);
+                while (iterator.next()) |toplevel| {
                     if (toplevel.id <= after_id) continue;
                     if (pid != 0 and toplevel.clientPid() == pid) return true;
                     if (app_id.len > 0 and std.ascii.eqlIgnoreCase(toplevel.appId(), app_id)) return true;

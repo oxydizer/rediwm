@@ -19,9 +19,9 @@ pub fn read(a: A, path: []const u8) !File {
     return readAt(a, c.AT_FDCWD, path);
 }
 pub fn readAt(a: A, directory: c_int, path: []const u8) !File {
-    const z = try a.dupeSentinel(u8, path, 0);
-    defer a.free(z);
-    const fd = c.openat(directory, z.ptr, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
+    const path_z = try a.dupeSentinel(u8, path, 0);
+    defer a.free(path_z);
+    const fd = c.openat(directory, path_z.ptr, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
     if (fd < 0) return error.UnreadableFile;
     defer _ = c.close(fd);
     var stat: c.struct_stat = undefined;
@@ -31,10 +31,10 @@ pub fn readAt(a: A, directory: c_int, path: []const u8) !File {
     errdefer a.free(bytes);
     var offset: usize = 0;
     while (offset < bytes.len) {
-        const n = c.read(fd, bytes.ptr + offset, bytes.len - offset);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return error.FileChanged;
-        offset += @intCast(n);
+        const got = c.read(fd, bytes.ptr + offset, bytes.len - offset);
+        if (got < 0 and std.posix.errno(got) == .INTR) continue;
+        if (got <= 0) return error.FileChanged;
+        offset += @intCast(got);
     }
     var extra: [1]u8 = undefined;
     if (c.read(fd, &extra, 1) != 0) return error.FileChanged;
@@ -59,13 +59,13 @@ pub fn inventory(a: A, io: std.Io, env: std.process.Environ, opened: ?std.Io.Dir
     const path = try sshDir(a, env);
     var result: model.Inventory = .{};
     const dir = opened orelse return result;
-    var st: c.struct_stat = undefined;
-    if (c.fstat(dir.handle, &st) != 0 or st.st_uid != std.c.getuid()) return error.UnsafeDirectory;
-    result.directory_permissions = st.st_mode & 0o077 != 0;
+    var stat: c.struct_stat = undefined;
+    if (c.fstat(dir.handle, &stat) != 0 or stat.st_uid != std.c.getuid()) return error.UnsafeDirectory;
+    result.directory_permissions = stat.st_mode & 0o077 != 0;
     var items: std.ArrayList(model.Item) = .empty;
-    var it = dir.iterate();
+    var entries = dir.iterate();
     var examined: usize = 0;
-    while (try it.next(io)) |entry| {
+    while (try entries.next(io)) |entry| {
         examined += 1;
         if (examined > 4096 or items.items.len >= model.max_items) {
             result.skipped += 1;
@@ -93,7 +93,7 @@ pub fn inventory(a: A, io: std.Io, env: std.process.Environ, opened: ?std.Io.Dir
             if (public) |pub_file| {
                 defer pub_file.deinit(a);
                 const pub_item = openssh.publicLine(a, pub_file.bytes) catch null;
-                location.mismatched_public = if (pub_item) |p| !std.mem.eql(u8, p.fingerprint, parsed.item.fingerprint) else true;
+                location.mismatched_public = if (pub_item) |public_item| !std.mem.eql(u8, public_item.fingerprint, parsed.item.fingerprint) else true;
             } else location.missing_public = true;
         }
         var found: ?*model.Item = null;

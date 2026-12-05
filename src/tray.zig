@@ -4,14 +4,15 @@
 const std = @import("std");
 const wlr = @import("wlroots");
 const sn = @import("node.zig");
-const col = @import("color.zig");
 const dbus = @import("dbus");
 const wire = dbus.wire;
 const Server = @import("Server.zig");
 const Taskbar = @import("Taskbar.zig");
 const Buffer = @import("panel_buffer.zig").PanelBuffer;
 const text = @import("ui").text;
-const theme = @import("ui").theme;
+const context_menu = @import("ui").context_menu;
+const cairo = @import("ui").cairo;
+const c = @import("c_gfx");
 const gpa = @import("main.zig").gpa;
 const watcher = "org.kde.StatusNotifierWatcher";
 const path = "/StatusNotifierWatcher";
@@ -21,6 +22,8 @@ const menu_iface = "com.canonical.dbusmenu";
 const bus = "org.freedesktop.DBus";
 const bus_path = "/org/freedesktop/DBus";
 const max_items = 64;
+const max_menu_width = 360;
+const shadow_margin = 8;
 
 pub const Item = struct {
     id: u64,
@@ -47,8 +50,8 @@ pub const Item = struct {
 
     fn deinit(item: *Item) void {
         inline for (.{ "service", "path", "owner", "icon", "icon_theme_path", "attention_icon", "menu" }) |field| {
-            const s = @field(item, field);
-            if (s.len > 0) gpa.free(s);
+            const string_value = @field(item, field);
+            if (string_value.len > 0) gpa.free(string_value);
         }
         if (item.pixels.len > 0) gpa.free(item.pixels);
         if (item.attention_pixels.len > 0) gpa.free(item.attention_pixels);
@@ -60,7 +63,8 @@ const Row = struct {
     id: i32,
     label: []const u8,
     enabled: bool = true,
-    separator: bool = false,
+    /// A separator sits above this row.
+    separator_before: bool = false,
     submenu: bool = false,
     toggle: bool = false,
     checked: bool = false,
@@ -86,6 +90,8 @@ pub const Tray = struct {
     menu_scale: f32 = 1,
     selected: ?usize = null,
     row_offset: usize = 0,
+    /// The rows on screen, as last drawn; clicks are matched against these.
+    page: context_menu.Page = .{},
     menu_fetching: bool = false,
     menu_again: bool = false,
 
@@ -127,8 +133,8 @@ pub const Tray = struct {
     pub fn changed(self: *Tray) void {
         if (self.closing) return;
         self.generation +%= 1;
-        var it = self.server.outputs.iterator(.forward);
-        while (it.next()) |output| if (output.taskbar) |bar| {
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |output| if (output.taskbar) |bar| {
             bar.notifyToplevelsChanged();
         };
         self.server.scheduleFrames();
@@ -148,11 +154,11 @@ pub const Tray = struct {
     }
 
     pub fn visibleItem(self: *Tray, index: usize) ?*Item {
-        var n: usize = 0;
+        var position: usize = 0;
         for (self.items.items) |*item| {
             if (!item.ready or item.passive) continue;
-            if (n == index) return item;
-            n += 1;
+            if (position == index) return item;
+            position += 1;
         }
         return null;
     }
@@ -167,10 +173,10 @@ pub const Tray = struct {
         if (!wire.validPath(object_path) or service.len == 0) return error.InvalidItem;
         for (self.items.items) |item| if (std.mem.eql(u8, item.service, service) and std.mem.eql(u8, item.path, object_path)) return;
         if (self.items.items.len >= max_items) return error.TooManyItems;
-        const s = try gpa.dupe(u8, service);
-        errdefer gpa.free(s);
-        const p = try gpa.dupe(u8, object_path);
-        errdefer gpa.free(p);
+        const service_copy = try gpa.dupe(u8, service);
+        errdefer gpa.free(service_copy);
+        const path_copy = try gpa.dupe(u8, object_path);
+        errdefer gpa.free(path_copy);
         const id = self.next_id;
         self.next_id += 1;
         var body: wire.Writer = .{ .allocator = gpa };
@@ -178,7 +184,7 @@ pub const Tray = struct {
         try body.string(service);
         const req = try self.request(id);
         errdefer gpa.destroy(req);
-        try self.items.append(gpa, .{ .id = id, .service = s, .path = p });
+        try self.items.append(gpa, .{ .id = id, .service = service_copy, .path = path_copy });
         errdefer _ = self.items.pop();
         _ = try self.conn.call(bus, bus_path, bus, "GetNameOwner", "s", &body, req, resolved, 3000);
     }
@@ -275,6 +281,7 @@ pub const Tray = struct {
     fn clearRows(self: *Tray) void {
         for (self.rows.items) |row| gpa.free(row.label);
         self.rows.clearRetainingCapacity();
+        self.page = .{};
     }
 
     fn showLevel(self: *Tray, parent: i32) void {
@@ -312,8 +319,8 @@ pub const Tray = struct {
         defer body.deinit();
         body.int(i32, self.menu_parent) catch return;
         body.int(i32, 1) catch return;
-        const a = body.beginArray(4) catch return;
-        body.endArray(a) catch return;
+        const array = body.beginArray(4) catch return;
+        body.endArray(array) catch return;
         const req = self.request(item.id) catch return;
         _ = self.conn.call(item.owner, item.menu, menu_iface, "GetLayout", "iias", &body, req, gotMenu, 3000) catch {
             gpa.destroy(req);
@@ -322,26 +329,39 @@ pub const Tray = struct {
         self.menu_fetching = true;
     }
 
-    fn pageSize(self: *Tray) usize {
-        return @intCast(@max(1, @divTrunc(self.menu_bounds.height - 16, 30)));
+    /// The page of rows that starts at row `first`.
+    fn layoutPage(self: *const Tray, first: usize) context_menu.Page {
+        var page: context_menu.Page = .{ .first = first };
+        for (self.rows.items[first..]) |row| if (!page.add(row.separator_before, self.menu_bounds.height)) break;
+        return page;
     }
 
-    pub fn menuContains(self: *Tray, x: f64, y: f64) bool {
-        const b = self.menu_box;
-        return self.menu_node != null and x >= @as(f64, @floatFromInt(b.x)) and y >= @as(f64, @floatFromInt(b.y)) and x < @as(f64, @floatFromInt(b.x + b.width)) and y < @as(f64, @floatFromInt(b.y + b.height));
+    /// The first row of the page that ends with the last one.
+    fn lastPage(self: *const Tray) usize {
+        var first = self.rows.items.len;
+        while (first > 0 and self.layoutPage(first - 1).end() == self.rows.items.len) first -= 1;
+        return first;
+    }
+
+    fn rowAt(self: *const Tray, x: f64, y: f64) ?usize {
+        if (!self.menuContains(x, y)) return null;
+        return self.page.rowAt(x - @as(f64, @floatFromInt(self.menu_box.x)), y - @as(f64, @floatFromInt(self.menu_box.y)), self.menu_box.width);
+    }
+
+    pub fn menuContains(self: *const Tray, x: f64, y: f64) bool {
+        const box = self.menu_box;
+        return self.menu_node != null and x >= @as(f64, @floatFromInt(box.x)) and y >= @as(f64, @floatFromInt(box.y)) and x < @as(f64, @floatFromInt(box.x + box.width)) and y < @as(f64, @floatFromInt(box.y + box.height));
     }
 
     pub fn menuMotion(self: *Tray, x: f64, y: f64) void {
-        const selected: ?usize = if (self.menuContains(x, y)) @as(usize, @intFromFloat(@max(0, y - @as(f64, @floatFromInt(self.menu_box.y)) - 8))) / 30 + self.row_offset else null;
-        const valid = if (selected != null and selected.? < self.rows.items.len) selected else null;
-        if (self.selected == valid) return;
-        self.selected = valid;
+        const selected = self.rowAt(x, y);
+        if (self.selected == selected) return;
+        self.selected = selected;
         self.paintMenu();
     }
 
     pub fn menuScroll(self: *Tray, delta: f64) void {
-        const max_offset = self.rows.items.len -| self.pageSize();
-        self.row_offset = if (delta > 0) @min(max_offset, self.row_offset + 1) else self.row_offset -| 1;
+        self.row_offset = if (delta > 0) @min(self.lastPage(), self.row_offset + 1) else self.row_offset -| 1;
         self.selected = null;
         self.paintMenu();
     }
@@ -363,15 +383,15 @@ pub const Tray = struct {
             0xff0d, 0xff53, 0x20 => self.activateSelected(),
             0xff52, 0xff54 => {
                 if (self.rows.items.len == 0) return;
-                const n = self.rows.items.len;
-                var idx = self.selected orelse (if (sym == 0xff54) n - 1 else 0);
-                for (0..n) |_| {
-                    idx = if (sym == 0xff54) (idx + 1) % n else (idx + n - 1) % n;
-                    if (self.rows.items[idx].enabled and !self.rows.items[idx].separator) break;
+                const count = self.rows.items.len;
+                var idx = self.selected orelse (if (sym == 0xff54) count - 1 else 0);
+                for (0..count) |_| {
+                    idx = if (sym == 0xff54) (idx + 1) % count else (idx + count - 1) % count;
+                    if (self.rows.items[idx].enabled) break;
                 }
                 self.selected = idx;
                 if (idx < self.row_offset) self.row_offset = idx;
-                if (idx >= self.row_offset + self.pageSize()) self.row_offset = idx + 1 - self.pageSize();
+                while (idx >= self.layoutPage(self.row_offset).end()) self.row_offset += 1;
                 self.paintMenu();
             },
             else => {},
@@ -390,7 +410,7 @@ pub const Tray = struct {
         const idx = self.selected orelse return;
         if (idx >= self.rows.items.len) return;
         const row = self.rows.items[idx];
-        if (!row.enabled or row.separator) return;
+        if (!row.enabled) return;
         if (row.id == -1) {
             self.back();
             return;
@@ -413,44 +433,53 @@ pub const Tray = struct {
         self.closeMenu();
     }
 
+    /// Wide enough for the longest label, within reason.
+    fn menuWidth(self: *const Tray) i32 {
+        var width: i32 = context_menu.width;
+        for (self.rows.items) |row| {
+            const label = text.measureWidthF(row.label, .manrope, cairo.textSize(), self.menu_scale) catch continue;
+            width = @max(width, @as(i32, @intFromFloat(@ceil(@min(label, max_menu_width)))) + context_menu.labelInset(row.submenu));
+        }
+        return @min(width, max_menu_width, self.menu_bounds.width);
+    }
+
     fn paintMenu(self: *Tray) void {
         if (self.rows.items.len == 0 or self.menu_item == 0 or self.closing) return;
-        self.row_offset = @min(self.row_offset, self.rows.items.len -| self.pageSize());
-        const count = @min(self.rows.items.len - self.row_offset, self.pageSize());
-        const width = @min(280, self.menu_bounds.width);
-        const height: i32 = @intCast(count * 30 + 16);
-        if (width <= 0) return;
+        const last_page = self.lastPage();
+        self.row_offset = @min(self.row_offset, last_page);
+        const page = self.layoutPage(self.row_offset);
+        const width = self.menuWidth();
+        // A menu that scrolls keeps the full height, so it does not jump about
+        // as separators move through it.
+        const height = if (last_page > 0) self.menu_bounds.height else page.height();
+        if (width <= 0 or height <= 0) return;
         self.menu_box.width = width;
         self.menu_box.height = height;
         self.menu_box.x = std.math.clamp(self.menu_box.x, self.menu_bounds.x, self.menu_bounds.x + self.menu_bounds.width - width);
         self.menu_box.y = if (self.server.config.compositor.taskbar_position == .top) self.menu_bounds.y else self.menu_bounds.y + self.menu_bounds.height - height;
-        const buf = Buffer.create(width, height, self.menu_scale) catch return;
+        // The buffer is larger than the menu by the room its shadow needs.
+        const buf = Buffer.create(width + 2 * shadow_margin, height + 2 * shadow_margin, self.menu_scale) catch return;
         defer buf.base.drop();
-        const colors = theme.global;
-        const bg = argb(colors.window_bg);
-        const h = colors.surface_hover;
-        const b = colors.window_bg;
-        const hover = argb(.{ h[0] * h[3] + b[0] * (1 - h[3]), h[1] * h[3] + b[1] * (1 - h[3]), h[2] * h[3] + b[2] * (1 - h[3]), 1 });
-        const radius = @min(7.0, @as(f32, @floatFromInt(width)) / 2);
-        for (buf.pixels, 0..) |*pixel, i| {
-            const x = (@as(f32, @floatFromInt(i % @as(usize, @intCast(buf.width)))) + 0.5) / self.menu_scale;
-            const y = (@as(f32, @floatFromInt(i / @as(usize, @intCast(buf.width)))) + 0.5) / self.menu_scale;
-            const d = @import("chrome.zig").sdRoundedBox(x, y, 0, 0, @floatFromInt(width), @floatFromInt(height), radius);
-            const coverage = std.math.clamp(0.5 - d * self.menu_scale, 0, 1);
-            pixel.* = scalePixel(bg, coverage);
+        const surface = c.cairo_image_surface_create_for_data(@ptrCast(buf.pixels.ptr), c.CAIRO_FORMAT_ARGB32, buf.width, buf.height, buf.width * 4) orelse return;
+        defer c.cairo_surface_destroy(surface);
+        const cr = c.cairo_create(surface) orelse return;
+        defer c.cairo_destroy(cr);
+        c.cairo_scale(cr, self.menu_scale, self.menu_scale);
+        context_menu.frame(cr, .{ .x = shadow_margin, .y = shadow_margin, .w = @floatFromInt(width), .h = @floatFromInt(height) }, true);
+        for (self.rows.items[page.first..page.end()], 0..) |row, i| {
+            var box = page.rowBox(i, width);
+            box.x += shadow_margin;
+            box.y += shadow_margin;
+            context_menu.row(cr, box, .{
+                .label = row.label,
+                .icon = if (row.checked) .checkmark else if (row.id == -1) .chevron_left else null,
+                .submenu = row.submenu,
+                .selected = self.selected == page.first + i,
+                .separator = page.slots[i].separator,
+                .disabled = !row.enabled,
+            }, true);
         }
-        for (self.rows.items[self.row_offset..][0..count], 0..) |row, i| {
-            const y: i32 = @intCast(8 + i * 30);
-            if (self.selected == i + self.row_offset and row.enabled and !row.separator) {
-                const top: usize = @intFromFloat(@as(f32, @floatFromInt(y)) * self.menu_scale);
-                const bottom: usize = @intFromFloat(@as(f32, @floatFromInt(y + 30)) * self.menu_scale);
-                @memset(buf.pixels[top * @as(usize, @intCast(buf.width)) .. @min(buf.pixels.len, bottom * @as(usize, @intCast(buf.width)))], hover);
-            }
-            const fg = colors.window_fg;
-            const color: text.Color = .{ .r = fg[0], .g = fg[1], .b = fg[2], .a = if (row.enabled) fg[3] else fg[3] * 0.4 };
-            text.draw(buf.pixels, buf.width, buf.height, .{ .x = 30, .y = y, .w = width - 58, .h = 30 }, if (row.separator) "──────────────────" else row.label, color, self.menu_scale, .manrope, 13) catch {};
-            if (row.checked or row.submenu or row.id == -1) text.draw(buf.pixels, buf.width, buf.height, .{ .x = if (row.submenu) width - 24 else 9, .y = y, .w = 20, .h = 30 }, if (row.submenu) "›" else if (row.id == -1) "‹" else "✓", color, self.menu_scale, .manrope, 14) catch {};
-        }
+        c.cairo_surface_flush(surface);
         const node = self.menu_node orelse blk: {
             const node = self.server.overlay_tree.createSceneBuffer(null) catch return;
             node.setFilterMode(.bilinear);
@@ -458,16 +487,13 @@ pub const Tray = struct {
             break :blk node;
         };
         node.setBuffer(&buf.base);
-        node.setDestSize(width, height);
-        node.node.setPosition(self.menu_box.x, self.menu_box.y);
+        self.page = page;
+        node.setDestSize(width + 2 * shadow_margin, height + 2 * shadow_margin);
+        node.node.setPosition(self.menu_box.x - shadow_margin, self.menu_box.y - shadow_margin);
         node.node.raiseToTop();
         self.server.scheduleFrames();
     }
 };
-
-fn argb(c: [4]f32) u32 {
-    return col.Straight.fromRgba(c).argb();
-}
 
 fn asTray(owner: ?*anyopaque) *Tray {
     return @ptrCast(@alignCast(owner.?));
@@ -520,14 +546,14 @@ fn watcherChanged(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) an
     const self = asTray(owner);
     if (self.owns_watcher) return;
     if (std.mem.eql(u8, msg.headers.member.?, "StatusNotifierItemRegistered")) {
-        var r = msg.body;
-        addFull(self, try r.string());
+        var reader = msg.body;
+        addFull(self, try reader.string());
     }
 }
 fn registerItem(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) anyerror!void {
     if (!std.mem.eql(u8, msg.headers.signature, "s")) return error.BadSignature;
-    var r = msg.body;
-    const service = try r.string();
+    var reader = msg.body;
+    const service = try reader.string();
     if (service.len == 0) return error.InvalidItem;
     try asTray(owner).add(if (service[0] == '/') msg.headers.sender.? else service, if (service[0] == '/') service else "/StatusNotifierItem");
     var empty: wire.Writer = .{ .allocator = gpa };
@@ -538,44 +564,44 @@ fn registerHost(_: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) anyer
     var empty: wire.Writer = .{ .allocator = gpa };
     try conn.reply(msg, "", &empty);
 }
-fn property(self: *Tray, b: *wire.Writer, name: []const u8) !void {
+fn property(self: *Tray, writer: *wire.Writer, name: []const u8) !void {
     if (std.mem.eql(u8, name, "IsStatusNotifierHostRegistered")) {
-        try b.variant("b");
-        try b.boolean(true);
+        try writer.variant("b");
+        try writer.boolean(true);
     } else if (std.mem.eql(u8, name, "ProtocolVersion")) {
-        try b.variant("i");
-        try b.int(i32, 0);
+        try writer.variant("i");
+        try writer.int(i32, 0);
     } else if (std.mem.eql(u8, name, "RegisteredStatusNotifierItems")) {
-        try b.variant("as");
-        const a = try b.beginArray(4);
+        try writer.variant("as");
+        const array = try writer.beginArray(4);
         for (self.items.items) |item| {
             if (item.owner.len == 0) continue;
             const full = try std.fmt.allocPrint(gpa, "{s}{s}", .{ item.service, item.path });
             defer gpa.free(full);
-            try b.string(full);
+            try writer.string(full);
         }
-        try b.endArray(a);
+        try writer.endArray(array);
     } else return error.UnknownProperty;
 }
 fn properties(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) anyerror!void {
     const self = asTray(owner);
     const all = std.mem.eql(u8, msg.headers.member.?, "GetAll");
     if (!std.mem.eql(u8, msg.headers.signature, if (all) "s" else "ss")) return error.BadSignature;
-    var r = msg.body;
-    const iface = try r.string();
+    var reader = msg.body;
+    const iface = try reader.string();
     if (!std.mem.eql(u8, iface, watcher) and !std.mem.eql(u8, iface, "org.freedesktop.StatusNotifierWatcher")) return error.UnknownInterface;
-    var b: wire.Writer = .{ .allocator = gpa };
-    defer b.deinit();
+    var writer: wire.Writer = .{ .allocator = gpa };
+    defer writer.deinit();
     if (all) {
-        const a = try b.beginArray(8);
+        const array = try writer.beginArray(8);
         inline for (.{ "RegisteredStatusNotifierItems", "IsStatusNotifierHostRegistered", "ProtocolVersion" }) |name| {
-            try b.alignTo(8);
-            try b.string(name);
-            try property(self, &b, name);
+            try writer.alignTo(8);
+            try writer.string(name);
+            try property(self, &writer, name);
         }
-        try b.endArray(a);
-    } else try property(self, &b, try r.string());
-    try conn.reply(msg, if (all) "a{sv}" else "v", &b);
+        try writer.endArray(array);
+    } else try property(self, &writer, try reader.string());
+    try conn.reply(msg, if (all) "a{sv}" else "v", &writer);
 }
 fn resolved(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
     const req = asRequest(owner);
@@ -604,10 +630,10 @@ fn resolved(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Fai
 }
 fn nameChanged(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) anyerror!void {
     const self = asTray(owner);
-    var r = msg.body;
-    const name = try r.string();
-    const old = try r.string();
-    const new = try r.string();
+    var reader = msg.body;
+    const name = try reader.string();
+    const old = try reader.string();
+    const new = try reader.string();
     if (old.len > 0) {
         var i = self.items.items.len;
         while (i > 0) {
@@ -683,9 +709,9 @@ fn readPixmap(item: *Item, reader: *wire.Reader, attention: bool) !void {
     }
     const pixels = try gpa.alloc(u32, best.len / 4);
     for (pixels, 0..) |*pixel, i| {
-        const p = best[i * 4 ..][0..4]; // SNI is unpremultiplied ARGB in network byte order.
-        const a: u32 = p[0];
-        pixel.* = a << 24 | ((@as(u32, p[1]) * a + 127) / 255) << 16 | ((@as(u32, p[2]) * a + 127) / 255) << 8 | ((@as(u32, p[3]) * a + 127) / 255);
+        const channels = best[i * 4 ..][0..4]; // SNI is unpremultiplied ARGB in network byte order.
+        const a: u32 = channels[0];
+        pixel.* = a << 24 | ((@as(u32, channels[1]) * a + 127) / 255) << 16 | ((@as(u32, channels[2]) * a + 127) / 255) << 8 | ((@as(u32, channels[3]) * a + 127) / 255);
     }
     if (attention) {
         if (item.attention_pixels.len > 0) gpa.free(item.attention_pixels);
@@ -738,14 +764,15 @@ fn gotMenu(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Fail
     }
     self.paintMenu();
 }
-fn parseMenu(self: *Tray, r: *wire.Reader) !void {
-    _ = try r.uint32();
-    try r.alignTo(8);
-    _ = try r.int(i32);
-    try r.skip("a{sv}");
-    var children = try r.array(1);
+fn parseMenu(self: *Tray, reader: *wire.Reader) !void {
+    _ = try reader.uint32();
+    try reader.alignTo(8);
+    _ = try reader.int(i32);
+    try reader.skip("a{sv}");
+    var children = try reader.array(1);
     self.clearRows();
     if (self.parents.items.len > 0) try self.rows.append(gpa, .{ .id = -1, .label = try gpa.dupe(u8, "Back") });
+    var separated = false;
     while (children.offset < children.bytes.len and self.rows.items.len < 256) {
         const sig = try children.variant();
         if (!std.mem.eql(u8, sig, "(ia{sv}av)")) return error.BadLayout;
@@ -753,15 +780,38 @@ fn parseMenu(self: *Tray, r: *wire.Reader) !void {
         var row: Row = .{ .id = try children.int(i32), .label = "" };
         var label: []const u8 = "";
         var visible = true;
-        var properties_ = try children.array(8);
-        while (properties_.offset < properties_.bytes.len) {
-            try properties_.alignTo(8);
-            const name = try properties_.string();
-            const s = try properties_.variant();
-            if (std.mem.eql(u8, name, "label") and std.mem.eql(u8, s, "s")) label = try properties_.string() else if (std.mem.eql(u8, name, "enabled") and std.mem.eql(u8, s, "b")) row.enabled = try properties_.boolean() else if (std.mem.eql(u8, name, "visible") and std.mem.eql(u8, s, "b")) visible = try properties_.boolean() else if (std.mem.eql(u8, name, "type") and std.mem.eql(u8, s, "s")) row.separator = std.mem.eql(u8, try properties_.string(), "separator") else if (std.mem.eql(u8, name, "children-display") and std.mem.eql(u8, s, "s")) row.submenu = std.mem.eql(u8, try properties_.string(), "submenu") else if (std.mem.eql(u8, name, "toggle-type") and std.mem.eql(u8, s, "s")) row.toggle = (try properties_.string()).len > 0 else if (std.mem.eql(u8, name, "toggle-state") and std.mem.eql(u8, s, "i")) row.checked = (try properties_.int(i32)) == 1 else try properties_.skip(s);
+        var separator = false;
+        var entries = try children.array(8);
+        while (entries.offset < entries.bytes.len) {
+            try entries.alignTo(8);
+            const name = try entries.string();
+            const signature = try entries.variant();
+            if (std.mem.eql(u8, name, "label") and std.mem.eql(u8, signature, "s")) {
+                label = try entries.string();
+            } else if (std.mem.eql(u8, name, "enabled") and std.mem.eql(u8, signature, "b")) {
+                row.enabled = try entries.boolean();
+            } else if (std.mem.eql(u8, name, "visible") and std.mem.eql(u8, signature, "b")) {
+                visible = try entries.boolean();
+            } else if (std.mem.eql(u8, name, "type") and std.mem.eql(u8, signature, "s")) {
+                separator = std.mem.eql(u8, try entries.string(), "separator");
+            } else if (std.mem.eql(u8, name, "children-display") and std.mem.eql(u8, signature, "s")) {
+                row.submenu = std.mem.eql(u8, try entries.string(), "submenu");
+            } else if (std.mem.eql(u8, name, "toggle-type") and std.mem.eql(u8, signature, "s")) {
+                row.toggle = (try entries.string()).len > 0;
+            } else if (std.mem.eql(u8, name, "toggle-state") and std.mem.eql(u8, signature, "i")) {
+                row.checked = (try entries.int(i32)) == 1;
+            } else {
+                try entries.skip(signature);
+            }
         }
         try children.skip("av");
         if (!visible) continue;
+        if (separator) {
+            separated = true;
+            continue;
+        }
+        row.separator_before = separated and self.rows.items.len > 0;
+        separated = false;
         row.label = try cleanLabel(label);
         errdefer gpa.free(row.label);
         try self.rows.append(gpa, row);
@@ -830,13 +880,4 @@ test "SNI malformed pixmap dimensions are ignored" {
     defer item.deinit();
     try readPixmap(&item, &r, true);
     try std.testing.expectEqual(@as(usize, 0), item.attention_pixels.len);
-}
-
-fn scalePixel(pixel: u32, coverage: f32) u32 {
-    var result: u32 = 0;
-    inline for (.{ 0, 8, 16, 24 }) |shift| {
-        const channel: f32 = @floatFromInt((pixel >> shift) & 255);
-        result |= @as(u32, @intFromFloat(@round(channel * coverage))) << shift;
-    }
-    return result;
 }

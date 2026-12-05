@@ -1,8 +1,7 @@
 # Code cleanup plan
 
-**Status:** steps A to F done on `refactor/maintainability-low-risk`; G onwards
-not started. The tables below describe `master` at `90348233` (2026-12-04),
-before any step.
+**Status:** steps A to H done, and the three `c.zig` forwarders removed. The
+tables below describe `master` at `90348233` (2026-12-04), before any step.
 
 ## Goals
 
@@ -94,7 +93,7 @@ These can go:
 | `printing/native.zig` | the same |
 | `desktop/dotdesktop.zig` | only re-exports the start menu's parser |
 | `start_menu/mod.zig` | nothing imports it |
-| `files/c.zig`, `desktop/c.zig`, `share_picker/c.zig` | only re-export `c_gfx`, left over from `@cImport`; about 200 import lines to change (decision 3) |
+| `files/c.zig`, `desktop/c.zig`, `share_picker/c.zig` | only re-export `c_gfx`, left over from `@cImport` (decision 3) |
 
 Related dead code: 30 unused constants and imports at the top of
 `start_menu/panel.zig`, and the two unused wake-FD accessors in
@@ -125,7 +124,7 @@ Each step is a separate change that can be reviewed and reverted alone.
 
 | Step | Work | Risk | Check with |
 | --- | --- | --- | --- |
-| A | Delete the forwarders and dead code (goal 3, except the `c.zig` files) | Low | builds, unit tests |
+| A | Delete the forwarders and dead code (goal 3; the `c.zig` files came after H) | Low | builds, unit tests |
 | B | One clock helper in `src/platform/`; one rounded-rect path in `ui/cairo` | Low | unit tests, screenshots for the path |
 | C | IPC and Files I/O helper copies | Low | `tests/msg.py`, `ipc_automation.py`, `input_sources.py`, `test-files` |
 | D | Test names, keyboard flag names, poll slot names, program bit names | Low | unit tests, `shell_key_repeat.py`, `test-scene-pass` |
@@ -134,10 +133,9 @@ Each step is a separate change that can be reviewed and reverted alone.
 | G | Clearer names, one file at a time, worst first | Low per file | builds, the file's suites |
 | H | Row widget, tooltip widget, tray menu | Medium: visible | screenshots before and after |
 
-Not in any step yet: `lerpArgb`/`unpack` (`ImageBuffer.zig`, `icon_cache.zig`)
-and the two near-identical caches in `pdf/cache.zig`. Step C also left test
-helpers, which the duplication figure does not count, and the two identical
-test-only worker gates in `files/io_*`.
+Not in any step yet: the two near-identical caches in `pdf/cache.zig`. Step C
+also left test helpers, which the duplication figure does not count, and the two
+identical test-only worker gates in `files/io_*`.
 
 Step E put the cursor and resize edges in `ui/client_cursor.zig` and made the
 host's output tracker public as `app_kit.Outputs`. Video uses the shared cursor
@@ -149,7 +147,8 @@ gained optional hooks (`onLoop`, `pointerLeave`, touchpad source and stop,
 `app_kit/window.zig`. Its buffers are reused, so a translucent background must
 replace pixels rather than blend over them.
 
-Editor and PDF can follow. Files and Video have much more of their own window
+Editor and PDF can follow; they already take their frame buffers from
+`app_kit.window_buffer.Pool`. Files and Video have much more of their own window
 handling; look again after that. `images_viewer.py`, `editor.py` and
 `screencast.py` stop early on `master`, so compare those apps' requests and
 screenshots side by side, or fix the suites first.
@@ -159,8 +158,36 @@ F also fixed an older bug: apps whose `render` starts with `cairo_paint`
 it invisible where the compositor does not decorate. The host now clips
 `render` to the content below it.
 
+Step G renamed about 6,800 declarations and captures in 794 Zig files, all at
+once rather than file by file. Only identifiers changed (plus two comments that
+quoted an old name), and the code and data sections of all 22 ReleaseSafe
+binaries are byte-identical to before, so no suite could behave differently.
+Left alone: tests, third-party code, `ui/fold_data.zig`, `src/wlr/` and the C
+sources. The files `zig fmt` would already rewrite on `master` were not
+reformatted.
+
+Step H added `ui/widgets/row.zig` and `ui/widgets/tooltip.zig` and moved the
+tray menu onto `ui/context_menu.zig`. What changed on screen:
+
+* The tray menu looks like the desktop and Files context menus. It is 216 to
+  360 px wide (it was 280), cuts long labels with an ellipsis, and a separator
+  is a line between rows rather than a row of its own.
+* A selected or open row in Transfers looks like one in Settings: accent border
+  and marker.
+* Files' two tooltips look like the dock's: same corners and accent border, and
+  the permission one is 30 px tall (it was 26).
+
+The dock tooltip and Settings are pixel-identical. Files and System Monitor
+already shared their item highlight, which only moved into the row module.
+Neither widget needed a new widget-tree adapter: rows already have one, and no
+tree holds a tooltip. The torrent hover card is a dialog frame, not a tooltip,
+and stays.
+
 Every code step: Debug and ReleaseSafe builds, `zig build test`, and the listed
 suites, with failures compared against a clean build of the same commit.
+
+After H, ImageBuffer's copy of `lerpArgb`/`unpack` went with `createScaled`,
+which nothing called, leaving the one in `icon_cache.zig`.
 
 ## From the audit, set aside
 
@@ -176,13 +203,19 @@ These are worth doing but serve none of the four goals:
 
 1. **Short names to keep** (decided 2026-12-04): `i j k x y w h`, colour
    channels, `a` (allocator), `c` (C), `cr` (cairo), `cc`, `sn`, `wl`, `ev`.
-   Rename the rest.
+   Rename the rest. Step G also kept, as already clear:
+   * whole words and common units: `id fd ok ui io os ip up at on to by in ms
+     us ns px dx dy`;
+   * coordinate and size names (`sx`/`sy`, `bw`/`bh`, `x0`, `py`) and colour
+     pairs (`sr`, `da`, `a8`);
+   * type parameters and aliases (`T`, `V`, `C`), `v4`/`v6`, `db` (database),
+     and `b` for `*std.Build` in the build scripts.
 2. **Visible change in step F** (accepted 2026-12-04): Images and the share
    picker draw into a whole-number-scale buffer that the compositor shrinks.
    `app_kit` draws at the real scale, so at 1.5, say, their text and lines will
    change (most likely sharper).
-3. **Open: the three `c.zig` files.** Removing them is safe and compile-checked,
-   but touches about 200 lines for tidiness only.
+3. **The three `c.zig` files** (removed 2026-12-04): 201 imports in 193 files now
+   name `c_gfx` directly. `pdf/c.zig` and `wlr/c.zig` declare bindings and stay.
 
 ## How this was measured
 

@@ -44,8 +44,8 @@ pub fn showOn(server: *Server, output: *Output, state: State) void {
             else => {},
         }
     };
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |other| if (other != output) other.osd.hide();
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |other| if (other != output) other.osd.hide();
     output.osd.present(output, state, true) catch |err| std.log.warn("OSD: {}", .{err});
 }
 
@@ -260,8 +260,8 @@ pub fn deinit(self: *Osd) void {
 }
 
 pub fn refreshAudio(server: *Server) void {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         const old = output.osd.state orelse continue;
         if (old.kind != .volume and old.kind != .microphone) continue;
         const next = @import("hardware_keys.zig").audioState(server, old.kind == .microphone) orelse {

@@ -38,7 +38,7 @@ fn value(raw: []const u8) ![]const u8 {
 
 fn validId(id: []const u8) bool {
     if (id.len == 0 or id.len > 127) return false;
-    for (id) |ch| if (!std.ascii.isLower(ch) and !std.ascii.isDigit(ch) and ch != '.' and ch != '_' and ch != '-') return false;
+    for (id) |char| if (!std.ascii.isLower(char) and !std.ascii.isDigit(char) and char != '.' and char != '_' and char != '-') return false;
     return true;
 }
 

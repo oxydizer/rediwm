@@ -213,7 +213,7 @@ pub fn refreshConfiguration(output: *Output) void {
     if (output.taskbar) |bar| bar.notifyToplevelsChanged();
     syncLayout(output.server);
     @import("gamma.zig").refresh(output);
-    if (output.server.idle) |im| im.recheckInhibitors();
+    if (output.server.idle) |idle| idle.recheckInhibitors();
     output.wlr_output.scheduleFrame();
 }
 
@@ -321,8 +321,8 @@ pub fn syncLayout(server: *Server) void {
     auto_place.arrange(server);
     server.world.mini_map.reconfigure();
     server.screenshot_selector.cancel();
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (output.idle_blanked or output.user_disabled) {
             output.dock.deinit();
             if (output.server.switcher.output == output) output.server.switcher.cancel();
@@ -343,7 +343,7 @@ pub fn syncLayout(server: *Server) void {
     server.world.workspaces.syncOutputs(server);
     server.world.panorama.sync(server);
     if (server.desktop) |desktop| desktop.syncLayout();
-    if (server.output_management) |om| om.publish();
+    if (server.output_management) |output_management| output_management.publish();
     server.input.touch.remap();
 }
 

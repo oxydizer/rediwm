@@ -50,8 +50,8 @@ pub const Memory = struct {
         const manager = &server.world.workspaces;
         var memory: Memory = .{};
         errdefer memory.deinit();
-        var it = server.world.toplevels.iterator(.forward);
-        while (it.next()) |top| {
+        var iterator = server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |top| {
             if (top.workspace_id == 0 or top.backend == .placeholder) continue;
             const floating = top.auto_target == null and !top.fullscreen and top.layout() == .floating;
             const owner = if (floating) @import("scroll_tiling.zig").memberOf(top) else null;
@@ -65,7 +65,7 @@ pub const Memory = struct {
                 .reinsert = top.auto_reinsert,
                 .auto_restore = top.auto_restore,
                 .geometry = if (floating) top.rememberGeometry() else null,
-                .dialog_offset = if (owner) |o| .{ .owner = o.id, .x = top.x - o.x, .y = top.y - o.y } else null,
+                .dialog_offset = if (owner) |parent| .{ .owner = parent.id, .x = top.x - parent.x, .y = top.y - parent.y } else null,
             });
         }
         for (&manager.slots, 0..) |*slot, index| {

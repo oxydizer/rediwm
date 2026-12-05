@@ -101,9 +101,9 @@ pub const Store = struct {
     }
 
     fn count(self: *const Store) usize {
-        var n: usize = 0;
-        for (self.kept) |slot| n += @intFromBool(slot != null);
-        return n;
+        var total: usize = 0;
+        for (self.kept) |slot| total += @intFromBool(slot != null);
+        return total;
     }
 
     /// Job ids grow, so the smallest is the oldest.

@@ -35,8 +35,8 @@ extern "c" fn strerror(errnum: c_int) [*:0]const u8;
 
 /// The libc text for why the libc call that returned `rc` failed ("Operation not
 /// permitted"). Call it before anything else that could touch errno.
-pub fn errnoText(rc: anytype) []const u8 {
-    return std.mem.span(strerror(@intFromEnum(std.posix.errno(rc))));
+pub fn errnoText(result: anytype) []const u8 {
+    return std.mem.span(strerror(@intFromEnum(std.posix.errno(result))));
 }
 
 pub fn getEnv(key: [*:0]const u8) ?[]const u8 {
@@ -92,9 +92,9 @@ pub fn runMsg(init: std.process.Init, allocator: std.mem.Allocator) !void {
                 var stdin_buf = std.ArrayList(u8).empty;
                 var in_chunk: [4096]u8 = undefined;
                 while (true) {
-                    const nr = std.posix.system.read(std.posix.STDIN_FILENO, &in_chunk, in_chunk.len);
-                    if (nr <= 0) break;
-                    try stdin_buf.appendSlice(allocator, in_chunk[0..@intCast(nr)]);
+                    const got = std.posix.system.read(std.posix.STDIN_FILENO, &in_chunk, in_chunk.len);
+                    if (got <= 0) break;
+                    try stdin_buf.appendSlice(allocator, in_chunk[0..@intCast(got)]);
                 }
                 opts.command = .{ .raw = stdin_buf.items };
             }
@@ -161,23 +161,23 @@ pub fn runMsg(init: std.process.Init, allocator: std.mem.Allocator) !void {
     var effective_timeout_ms = opts.timeout_ms;
     if (effective_timeout_ms == null) {
         switch (command) {
-            .wait => |p| {
-                if (p.timeout_ms) |t| effective_timeout_ms = t + 2000;
+            .wait => |args| {
+                if (args.timeout_ms) |timeout_ms| effective_timeout_ms = timeout_ms + 2000;
             },
-            .wait_frame => |p| {
-                if (p.timeout_ms) |t| effective_timeout_ms = t + 2000;
+            .wait_frame => |args| {
+                if (args.timeout_ms) |timeout_ms| effective_timeout_ms = timeout_ms + 2000;
             },
             else => {},
         }
     }
 
     if (effective_timeout_ms) |t_ms| {
-        const tv = std.posix.timeval{
+        const timeout = std.posix.timeval{
             .sec = @intCast(t_ms / 1000),
             .usec = @intCast((t_ms % 1000) * 1000),
         };
-        _ = c.setsockopt(sock_fd, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, @ptrCast(&tv), @sizeOf(std.posix.timeval));
-        _ = c.setsockopt(sock_fd, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, @ptrCast(&tv), @sizeOf(std.posix.timeval));
+        _ = c.setsockopt(sock_fd, std.posix.SOL.SOCKET, std.posix.SO.RCVTIMEO, @ptrCast(&timeout), @sizeOf(std.posix.timeval));
+        _ = c.setsockopt(sock_fd, std.posix.SOL.SOCKET, std.posix.SO.SNDTIMEO, @ptrCast(&timeout), @sizeOf(std.posix.timeval));
     }
 
     // Construct JSON request string
@@ -249,23 +249,6 @@ pub fn runMsg(init: std.process.Init, allocator: std.mem.Allocator) !void {
         std.process.exit(1);
     };
 
-    var is_timeout = false;
-    if (ok_val == .object) {
-        if (ok_val.object.get("WaitFor")) |wf| {
-            if (wf == .object) {
-                if (wf.object.get("timed_out")) |to| {
-                    if (to == .bool and to.bool) is_timeout = true;
-                }
-            }
-        } else if (ok_val.object.get("WaitForFrame")) |wff| {
-            if (wff == .object) {
-                if (wff.object.get("timed_out")) |to| {
-                    if (to == .bool and to.bool) is_timeout = true;
-                }
-            }
-        }
-    }
-
     if (opts.save_path) |save_path| {
         if (ok_val == .object and ok_val.object.get("Screenshot") != null) {
             const sc_obj = ok_val.object.get("Screenshot").?;
@@ -298,12 +281,12 @@ pub fn runMsg(init: std.process.Init, allocator: std.mem.Allocator) !void {
                     defer _ = c.close(save_fd);
                     var save_written: usize = 0;
                     while (save_written < raw_bytes.len) {
-                        const n = c.write(save_fd, raw_bytes.ptr + save_written, raw_bytes.len - save_written);
-                        if (n <= 0) {
+                        const wrote = c.write(save_fd, raw_bytes.ptr + save_written, raw_bytes.len - save_written);
+                        if (wrote <= 0) {
                             std.debug.print("error: write failed to {s}\n", .{save_path});
                             std.process.exit(1);
                         }
-                        save_written += @intCast(n);
+                        save_written += @intCast(wrote);
                     }
                     if (!opts.json) {
                         std.debug.print("Screenshot saved to {s}\n", .{save_path});
@@ -352,7 +335,7 @@ pub fn runMsg(init: std.process.Init, allocator: std.mem.Allocator) !void {
         printTextReply(ok_val);
     }
 
-    if (is_timeout) {
+    if (msg_reply.replyTimedOut(ok_val)) {
         std.process.exit(1);
     }
 }

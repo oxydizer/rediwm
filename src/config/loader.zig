@@ -286,6 +286,7 @@ pub const CompositorConfig = struct {
     /// chrome's own opacity and darkness settings.
     switcher_circle_bg: bool = false,
     border_radius: u32 = 10,
+    renderer: types.RenderingBackend = .auto,
     allow_tearing: bool = false,
     /// Start frames as late as the display allows instead of right after
     /// each vblank (`output/late_render.zig`).
@@ -549,18 +550,18 @@ pub fn loadFromBytes(
     if (cfg.theme_base.len > 0) {
         const a = cfg.arena.allocator();
         cfg.theme_pack = @import("theme_pack.zig").find(a, io, environ, path, cfg.theme_base) catch null;
-        if (cfg.theme_pack) |p| {
-            cfg.theme_defaults = p.tokens;
-            cfg.theme = p.tokens;
+        if (cfg.theme_pack) |pack| {
+            cfg.theme_defaults = pack.tokens;
+            cfg.theme = pack.tokens;
             try theme_mod.overlay(a, &cfg.theme, bytes);
-            if (cfg.taskbar_theme == null) cfg.taskbar_theme = p.taskbar;
-            p.layout.apply(&cfg.compositor);
-            if (p.color_scheme) |dark| cfg.compositor.dark_mode = dark;
-            if (p.cursor_theme.len > 0) {
-                cfg.input.cursor_theme = if (std.mem.eql(u8, p.cursor_theme, "pack"))
-                    try std.fmt.allocPrint(a, "rediwm-{s}-cursors", .{p.id})
+            if (cfg.taskbar_theme == null) cfg.taskbar_theme = pack.taskbar;
+            pack.layout.apply(&cfg.compositor);
+            if (pack.color_scheme) |dark| cfg.compositor.dark_mode = dark;
+            if (pack.cursor_theme.len > 0) {
+                cfg.input.cursor_theme = if (std.mem.eql(u8, pack.cursor_theme, "pack"))
+                    try std.fmt.allocPrint(a, "rediwm-{s}-cursors", .{pack.id})
                 else
-                    p.cursor_theme;
+                    pack.cursor_theme;
             }
         } else log.warn("theme pack '{s}' is missing or invalid; using defaults", .{cfg.theme_base});
     }
@@ -580,9 +581,9 @@ pub fn loadFromBytes(
                 section = line;
                 continue;
             }
-            const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-            const key = std.mem.trim(u8, line[0..eq], " \t");
-            const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+            const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const key = std.mem.trim(u8, line[0..equals], " \t");
+            const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
             if (std.mem.eql(u8, section, "[compositor]") and std.mem.eql(u8, key, "dark_mode")) cfg.compositor.dark_mode = std.mem.eql(u8, value, "true");
             if (std.mem.eql(u8, section, "[compositor]")) {
                 inline for (@import("theme_pack.zig").Layout.keys) |layout_key| {
@@ -609,10 +610,10 @@ pub const rebuildLookup = loader_parse.rebuildLookup;
 pub const finishCompositor = loader_parse.finishCompositor;
 pub const fail = loader_parse.fail;
 
-pub fn overlayThemeFile(allocator: Allocator, io: Io, t: *Theme, path: []const u8) !void {
+pub fn overlayThemeFile(allocator: Allocator, io: Io, theme: *Theme, path: []const u8) !void {
     const bytes = try Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1 << 20));
     defer allocator.free(bytes);
-    try theme_mod.overlay(allocator, t, bytes);
+    try theme_mod.overlay(allocator, theme, bytes);
 }
 
 pub fn fileExists(io: Io, path: []const u8) bool {

@@ -59,7 +59,7 @@ pub fn tag(surface: ?*wlr.Surface, description: bool) ?[]const u8 {
     return if (std.unicode.utf8ValidateSlice(bytes)) bytes else null;
 }
 pub fn content(server: *Server, surface: ?*wlr.Surface) ?[]const u8 {
-    return if (rediwm_protocols_content(server.extra_protocols, surface)) |s| std.mem.span(s) else null;
+    return if (rediwm_protocols_content(server.extra_protocols, surface)) |value| std.mem.span(value) else null;
 }
 
 extern fn rediwm_workspace_mode(?*Protocols, bool, bool, *const fn (*Server, c_uint) callconv(.c) void) void;
@@ -74,6 +74,6 @@ pub fn syncWorkspaces(server: *Server) void {
     for (manager.slots[0..@import("workspaces.zig").count], 0..) |slot, index| {
         if (!slot.exists) continue;
         const output = slot.output;
-        rediwm_workspace_update(server.extra_protocols, @intCast(index + 1), @import("workspaces.zig").names[index], if (output) |o| o.wlr_output else null, if (output) |o| o.workspace_id == index + 1 else false);
+        rediwm_workspace_update(server.extra_protocols, @intCast(index + 1), @import("workspaces.zig").names[index], if (output) |found| found.wlr_output else null, if (output) |found| found.workspace_id == index + 1 else false);
     }
 }

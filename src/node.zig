@@ -69,8 +69,8 @@ pub const Node = extern struct {
         rediwm_node_for_each_buffer(
             node,
             struct {
-                fn wrapper(b: *Buffer, sx: c_int, sy: c_int, d: ?*anyopaque) callconv(.c) void {
-                    iterator(b, sx, sy, @ptrCast(@alignCast(d)));
+                fn wrapper(child: *Buffer, sx: c_int, sy: c_int, context: ?*anyopaque) callconv(.c) void {
+                    iterator(child, sx, sy, @ptrCast(@alignCast(context)));
                 }
             }.wrapper,
             data,
@@ -85,8 +85,8 @@ pub const Node = extern struct {
         data: T,
     ) void {
         const Filter = struct {
-            fn visit(b: *Buffer, sx: c_int, sy: c_int, d: T) void {
-                if (b.surface != null) iterator(b, sx, sy, d);
+            fn visit(child: *Buffer, sx: c_int, sy: c_int, context: T) void {
+                if (child.surface != null) iterator(child, sx, sy, context);
             }
         };
         node.forEachBuffer(T, Filter.visit, data);
@@ -190,6 +190,7 @@ pub const Buffer = extern struct {
     own_buffer: bool,
     buffer_release: wl.Listener(void),
     texture: ?*wlr.Texture,
+    uploaded: ?*anyopaque,
     renderer_destroy: wl.Listener(void),
     wait_timeline: ?*wlr.DrmSyncobjTimeline,
     wait_point: u64,

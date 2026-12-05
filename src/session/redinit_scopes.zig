@@ -42,9 +42,9 @@ pub const Worker = struct {
     pub fn place(self: *Worker, pid: i32, id: []const u8) void {
         var job: Job = .{ .pid = pid };
         var app: [20]u8 = undefined;
-        const n = @min(id.len, app.len);
-        for (id[0..n], 0..) |ch, i| app[i] = if (std.ascii.isAlphanumeric(ch) or ch == '_' or ch == '.') ch else '-';
-        _ = std.fmt.bufPrintSentinel(&job.name, "app-{s}-{d}", .{ app[0..n], pid }, 0) catch return;
+        const length = @min(id.len, app.len);
+        for (id[0..length], 0..) |char, i| app[i] = if (std.ascii.isAlphanumeric(char) or char == '_' or char == '.') char else '-';
+        _ = std.fmt.bufPrintSentinel(&job.name, "app-{s}-{d}", .{ app[0..length], pid }, 0) catch return;
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
         if (self.stop or self.count == self.jobs.len) return;

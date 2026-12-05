@@ -45,7 +45,7 @@ pub const Link = struct {
 
     pub fn deinit(self: Link, allocator: std.mem.Allocator) void {
         switch (self.target) {
-            .uri => |u| allocator.free(u),
+            .uri => |uri| allocator.free(uri),
             .goto_page => {},
         }
     }
@@ -71,9 +71,9 @@ pub const Document = struct {
         const owned = c.api.fcntl(fd, c.api.F_DUPFD_CLOEXEC, @as(c_int, 3));
         if (owned < 0) return error.FileNotFound;
         var err: ?*c.GError = null;
-        defer if (err) |e| c.g_error_free(e);
-        const doc = c.poppler_document_new_from_fd(owned, if (password) |p| p.ptr else null, &err) orelse {
-            if (err) |e| if (e.code == c.POPPLER_ERROR_ENCRYPTED) return error.Encrypted;
+        defer if (err) |gerror| c.g_error_free(gerror);
+        const doc = c.poppler_document_new_from_fd(owned, if (password) |value| value.ptr else null, &err) orelse {
+            if (err) |gerror| if (gerror.code == c.POPPLER_ERROR_ENCRYPTED) return error.Encrypted;
             return error.InvalidPdf;
         };
         errdefer c.g_object_unref(doc);
@@ -84,14 +84,14 @@ pub const Document = struct {
 
     pub fn openPath(path: [:0]const u8, password: ?[:0]const u8) Error!Document {
         var err: ?*c.GError = null;
-        defer if (err) |e| c.g_error_free(e);
+        defer if (err) |gerror| c.g_error_free(gerror);
 
         var uri: ?[*:0]u8 = null;
-        defer if (uri) |u| c.g_free(u);
+        defer if (uri) |value| c.g_free(value);
 
         if (!std.mem.startsWith(u8, path, "file://")) {
-            var st: c.api.struct_stat = undefined;
-            if (c.api.stat(path.ptr, &st) != 0) return error.FileNotFound;
+            var stat: c.api.struct_stat = undefined;
+            if (c.api.stat(path.ptr, &stat) != 0) return error.FileNotFound;
         }
 
         const uri_str: [*:0]const u8 = if (std.mem.startsWith(u8, path, "file://"))
@@ -99,19 +99,19 @@ pub const Document = struct {
         else blk: {
             uri = c.g_filename_to_uri(path.ptr, null, &err);
             if (uri == null) {
-                if (err) |e| {
-                    if (e.code == c.POPPLER_ERROR_OPEN_FILE or e.code == 4) return error.FileNotFound;
+                if (err) |gerror| {
+                    if (gerror.code == c.POPPLER_ERROR_OPEN_FILE or gerror.code == 4) return error.FileNotFound;
                 }
                 return error.FileNotFound;
             }
             break :blk uri.?;
         };
 
-        const pass_ptr = if (password) |p| p.ptr else null;
+        const pass_ptr = if (password) |value| value.ptr else null;
         const doc = c.poppler_document_new_from_file(uri_str, pass_ptr, &err) orelse {
-            if (err) |e| {
-                if (e.code == c.POPPLER_ERROR_ENCRYPTED) return error.Encrypted;
-                if (e.code == c.POPPLER_ERROR_OPEN_FILE or e.code == 4) return error.FileNotFound;
+            if (err) |gerror| {
+                if (gerror.code == c.POPPLER_ERROR_ENCRYPTED) return error.Encrypted;
+                if (gerror.code == c.POPPLER_ERROR_OPEN_FILE or gerror.code == 4) return error.FileNotFound;
             }
             return error.InvalidPdf;
         };
@@ -130,12 +130,12 @@ pub const Document = struct {
         defer c.g_bytes_unref(gbytes);
 
         var err: ?*c.GError = null;
-        defer if (err) |e| c.g_error_free(e);
+        defer if (err) |gerror| c.g_error_free(gerror);
 
-        const pass_ptr = if (password) |p| p.ptr else null;
+        const pass_ptr = if (password) |value| value.ptr else null;
         const doc = c.poppler_document_new_from_bytes(gbytes, pass_ptr, &err) orelse {
-            if (err) |e| {
-                if (e.code == c.POPPLER_ERROR_ENCRYPTED) return error.Encrypted;
+            if (err) |gerror| {
+                if (gerror.code == c.POPPLER_ERROR_ENCRYPTED) return error.Encrypted;
             }
             return error.InvalidPdf;
         };
@@ -183,9 +183,9 @@ pub const Document = struct {
         c.poppler_page_get_size(page, &w_pts, &h_pts);
         if (!validPageSize(w_pts, h_pts) or !std.math.isFinite(options.scale) or options.scale <= 0) return error.RenderFailed;
 
-        const s = layout.PTS_TO_LOGICAL * options.scale;
-        const w_log = w_pts * s;
-        const h_log = h_pts * s;
+        const scale = layout.PTS_TO_LOGICAL * options.scale;
+        const w_log = w_pts * scale;
+        const h_log = h_pts * scale;
 
         const dest_w_log = switch (options.rotation) {
             .deg0, .deg180 => w_log,
@@ -251,7 +251,7 @@ pub const Document = struct {
             },
         }
 
-        c.api.cairo_scale(cr, s, s);
+        c.api.cairo_scale(cr, scale, scale);
         c.poppler_page_render(page, cr);
         c.api.cairo_surface_flush(surface);
 
@@ -284,9 +284,9 @@ pub const Document = struct {
         var rectangles: ?[*]c.PopplerRectangle = null;
         var count: c_uint = 0;
         _ = c.poppler_page_get_text_layout(page, &rectangles, &count);
-        defer if (rectangles) |rs| c.g_free(rs);
+        defer if (rectangles) |found| c.g_free(found);
         const rects = try allocator.alloc(layout.Rect, if (rectangles != null) count else 0);
-        if (rectangles) |rs| for (rects, rs[0..count]) |*dest, src| {
+        if (rectangles) |found| for (rects, found[0..count]) |*dest, src| {
             dest.* = .{ .x = src.x1, .y = src.y1, .w = src.x2 - src.x1, .h = src.y2 - src.y1 };
         };
         return rects;
@@ -306,8 +306,8 @@ pub const Document = struct {
         defer c.g_list_free_full(list, @ptrCast(&c.poppler_rectangle_free));
 
         var count: usize = 0;
-        var it: ?*c.GList = list;
-        while (it) |node| : (it = node.next) {
+        var cursor: ?*c.GList = list;
+        while (cursor) |node| : (cursor = node.next) {
             if (node.data != null) count += 1;
         }
 
@@ -315,16 +315,16 @@ pub const Document = struct {
         errdefer allocator.free(rects);
 
         var i: usize = 0;
-        it = list;
-        while (it) |node| : (it = node.next) {
+        cursor = list;
+        while (cursor) |node| : (cursor = node.next) {
             if (node.data) |data| {
-                const r: *c.PopplerRectangle = @ptrCast(@alignCast(data));
-                const top = h_pts - r.y2;
-                const bottom = h_pts - r.y1;
+                const rectangle: *c.PopplerRectangle = @ptrCast(@alignCast(data));
+                const top = h_pts - rectangle.y2;
+                const bottom = h_pts - rectangle.y1;
                 rects[i] = .{
-                    .x = r.x1,
+                    .x = rectangle.x1,
                     .y = @min(top, bottom),
-                    .w = @abs(r.x2 - r.x1),
+                    .w = @abs(rectangle.x2 - rectangle.x1),
                     .h = @abs(bottom - top),
                 };
                 i += 1;
@@ -349,8 +349,8 @@ pub const Document = struct {
         var results: std.ArrayList(Link) = .empty;
         defer results.deinit(allocator);
 
-        var it: ?*c.GList = list;
-        while (it) |node| : (it = node.next) {
+        var cursor: ?*c.GList = list;
+        while (cursor) |node| : (cursor = node.next) {
             if (node.data) |data| {
                 const mapping: *c.PopplerLinkMapping = @ptrCast(@alignCast(data));
                 if (mapping.action) |action_raw| {
@@ -415,7 +415,7 @@ pub const Document = struct {
             if (action_raw) |act| {
                 defer c.poppler_action_free(act);
                 const any_act: *c.PopplerActionAny = @ptrCast(@alignCast(act));
-                const title = if (any_act.title) |t| try allocator.dupeSentinel(u8, std.mem.span(t), 0) else try allocator.dupeSentinel(u8, "", 0);
+                const title = if (any_act.title) |title_value| try allocator.dupeSentinel(u8, std.mem.span(title_value), 0) else try allocator.dupeSentinel(u8, "", 0);
 
                 var page_target: ?usize = null;
                 if (any_act.type == c.POPPLER_ACTION_GOTO_DEST) {

@@ -30,9 +30,9 @@ pub fn refreshLayoutLabel(self: *Lock) void {
     const sources = self.server.input_sources orelse return;
     if (sources.layoutCount() < 2) return;
     const label = sources.activeLayoutLabel();
-    const n = @min(label.len, self.layout_label.len);
-    @memcpy(self.layout_label[0..n], label[0..n]);
-    self.layout_label_len = @intCast(n);
+    const length = @min(label.len, self.layout_label.len);
+    @memcpy(self.layout_label[0..length], label[0..length]);
+    self.layout_label_len = @intCast(length);
 }
 
 /// A reskin invalidates both the screen and its small controls raster.
@@ -85,9 +85,9 @@ pub fn controlsAt(self: *Lock, x: f64, y: f64) ?ControlsAt {
     if (self.greeter != null) return null;
     const out = Output.atLayout(self.server, x, y) orelse return null;
     if (self.client) |client| if (client.covers(out)) return null;
-    const b = out.cached_box;
-    const found = controlsPick(&self.controls, @floatFromInt(b.width), @floatFromInt(b.height), @floatCast(x - @as(f64, @floatFromInt(b.x))), @floatCast(y - @as(f64, @floatFromInt(b.y)))) orelse return null;
-    return .{ .hit = found.hit, .left = found.left + @as(f32, @floatFromInt(b.x)), .span = found.span };
+    const box = out.cached_box;
+    const found = controlsPick(&self.controls, @floatFromInt(box.width), @floatFromInt(box.height), @floatCast(x - @as(f64, @floatFromInt(box.x))), @floatCast(y - @as(f64, @floatFromInt(box.y)))) orelse return null;
+    return .{ .hit = found.hit, .left = found.left + @as(f32, @floatFromInt(box.x)), .span = found.span };
 }
 
 /// The pointer moved: continues a drag, else follows the hover.

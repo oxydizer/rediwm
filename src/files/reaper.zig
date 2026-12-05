@@ -13,7 +13,7 @@
 //! are gone and the compositor connection is closed; that join, like the
 //! coordinator's drain, is the only wait on the main thread.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 const a = std.heap.c_allocator;
 
@@ -143,8 +143,8 @@ pub const Reaper = struct {
 /// build an App on its own).
 pub fn retire(reaper: ?*Reaper, helper: anytype, comptime finish: fn (@TypeOf(helper)) void) void {
     helper.requestStop();
-    const r = reaper orelse return finish(helper);
-    r.hand(Item.of(helper, finish));
+    const owner = reaper orelse return finish(helper);
+    owner.hand(Item.of(helper, finish));
 }
 
 test "reserved retirement survives ordinary handoffs and releases" {

@@ -84,9 +84,9 @@ pub const Connection = struct {
         return openWithFds(allocator, loop, addresses, false);
     }
     fn openWithFds(allocator: std.mem.Allocator, loop: *wl.EventLoop, addresses: []const u8, receive_fds: bool) !*Connection {
-        var it: address.Iterator = .{ .remaining = addresses };
+        var iterator: address.Iterator = .{ .remaining = addresses };
         var last_error: anyerror = error.NoSupportedAddress;
-        while (try it.next()) |addr| {
+        while (try iterator.next()) |addr| {
             const fd = connectAuth(addr, receive_fds) catch |err| {
                 last_error = err;
                 continue;
@@ -119,9 +119,9 @@ pub const Connection = struct {
     pub fn close(self: *Connection) void {
         if (self.closed) return;
         self.closed = true;
-        if (self.source) |s| s.remove();
+        if (self.source) |source| source.remove();
         self.source = null;
-        if (self.timer) |s| s.remove();
+        if (self.timer) |source| source.remove();
         self.timer = null;
         _ = c.close(self.fd);
         self.closeReadFds();
@@ -136,10 +136,10 @@ pub const Connection = struct {
             handler.callback(handler.owner);
         }
     }
-    pub fn complete(self: *Connection, p: Pending, result: Failure!wire.Message) void {
+    pub fn complete(self: *Connection, pending: Pending, result: Failure!wire.Message) void {
         self.callback_depth += 1;
         defer self.callback_depth -= 1;
-        p.callback(p.owner, self, result);
+        pending.callback(pending.owner, self, result);
     }
 
     pub const register = connection_calls.register;
@@ -181,13 +181,13 @@ pub const Connection = struct {
     pub const onTimer = connection_io.onTimer;
     pub const armTimer = connection_io.armTimer;
 };
-pub fn eq(a: []const u8, b: []const u8) bool {
-    return std.mem.eql(u8, a, b);
+pub fn eq(first: []const u8, second: []const u8) bool {
+    return std.mem.eql(u8, first, second);
 }
-pub fn eqOpt(a: ?[]const u8, b: ?[]const u8) bool {
-    if (a == null and b == null) return true;
-    if (a == null or b == null) return false;
-    return eq(a.?, b.?);
+pub fn eqOpt(first: ?[]const u8, second: ?[]const u8) bool {
+    if (first == null and second == null) return true;
+    if (first == null or second == null) return false;
+    return eq(first.?, second.?);
 }
 pub const nowMs = @import("platform").clock.monotonicMs;
 fn waitFd(fd: c_int, events: i16, deadline: i64) !void {
@@ -195,12 +195,12 @@ fn waitFd(fd: c_int, events: i16, deadline: i64) !void {
         const left = deadline - nowMs();
         if (left <= 0) return error.AuthTimeout;
         var fds = [_]std.posix.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
-        const n = c.poll(&fds, 1, @intCast(left));
-        if (n < 0) {
-            if (std.posix.errno(n) == .INTR) continue;
+        const ready = c.poll(&fds, 1, @intCast(left));
+        if (ready < 0) {
+            if (std.posix.errno(ready) == .INTR) continue;
             return error.ConnectFailed;
         }
-        if (n == 0) return error.AuthTimeout;
+        if (ready == 0) return error.AuthTimeout;
         if (fds[0].revents & events != 0) return;
         return error.Disconnected;
     }
@@ -209,14 +209,14 @@ fn authWrite(fd: c_int, bytes: []const u8, deadline: i64) !void {
     var offset: usize = 0;
     while (offset < bytes.len) {
         try waitFd(fd, std.posix.POLL.OUT, deadline);
-        const n = c.send(fd, bytes[offset..].ptr, bytes.len - offset, std.posix.MSG.NOSIGNAL);
-        if (n < 0) {
-            const err = std.posix.errno(n);
+        const sent = c.send(fd, bytes[offset..].ptr, bytes.len - offset, std.posix.MSG.NOSIGNAL);
+        if (sent < 0) {
+            const err = std.posix.errno(sent);
             if (err == .AGAIN or err == .INTR) continue;
             return error.AuthFailed;
         }
-        if (n == 0) return error.Disconnected;
-        offset += @intCast(n);
+        if (sent == 0) return error.Disconnected;
+        offset += @intCast(sent);
     }
 }
 fn connectAuth(addr: address.Address, receive_fds: bool) !c_int {
@@ -224,9 +224,9 @@ fn connectAuth(addr: address.Address, receive_fds: bool) !c_int {
     if (fd < 0) return error.SocketFailed;
     errdefer _ = c.close(fd);
     const deadline = nowMs() + 2000;
-    const rc = c.connect(fd, @ptrCast(&addr.socket), addr.len);
-    if (rc < 0) {
-        const err = std.posix.errno(rc);
+    const result = c.connect(fd, @ptrCast(&addr.socket), addr.len);
+    if (result < 0) {
+        const err = std.posix.errno(result);
         if (err != .INPROGRESS and err != .AGAIN and err != .INTR) return error.ConnectFailed;
         try waitFd(fd, std.posix.POLL.OUT, deadline);
         var socket_error: c_int = 0;
@@ -239,9 +239,9 @@ fn connectAuth(addr: address.Address, receive_fds: bool) !c_int {
     const prefix = "\x00AUTH EXTERNAL ";
     @memcpy(auth[0..prefix.len], prefix);
     const hex = "0123456789abcdef";
-    for (uid, 0..) |ch, i| {
-        auth[prefix.len + i * 2] = hex[ch >> 4];
-        auth[prefix.len + i * 2 + 1] = hex[ch & 15];
+    for (uid, 0..) |char, i| {
+        auth[prefix.len + i * 2] = hex[char >> 4];
+        auth[prefix.len + i * 2 + 1] = hex[char & 15];
     }
     const end = prefix.len + uid.len * 2;
     @memcpy(auth[end..][0..2], "\r\n");
@@ -250,29 +250,29 @@ fn connectAuth(addr: address.Address, receive_fds: bool) !c_int {
     var count: usize = 0;
     while (count < line.len) {
         try waitFd(fd, std.posix.POLL.IN, deadline);
-        const n = c.read(fd, line[count..].ptr, 1);
-        if (n < 0) {
-            const err = std.posix.errno(n);
+        const got = c.read(fd, line[count..].ptr, 1);
+        if (got < 0) {
+            const err = std.posix.errno(got);
             if (err == .AGAIN or err == .INTR) continue;
             return error.AuthFailed;
         }
-        if (n == 0) return error.Disconnected;
+        if (got == 0) return error.Disconnected;
         count += 1;
         if (count >= 2 and eq(line[count - 2 .. count], "\r\n")) break;
     }
     if (count != 37 or !eq(line[0..3], "OK ") or !eq(line[count - 2 .. count], "\r\n")) return error.AuthFailed;
-    for (line[3..35]) |ch| if (!std.ascii.isHex(ch)) return error.AuthFailed;
+    for (line[3..35]) |char| if (!std.ascii.isHex(char)) return error.AuthFailed;
     if (addr.guid) |guid| if (!std.ascii.eqlIgnoreCase(&guid, line[3..35])) return error.GuidMismatch;
     if (receive_fds) {
         try authWrite(fd, "NEGOTIATE_UNIX_FD\r\n", deadline);
         const expected = "AGREE_UNIX_FD\r\n";
-        for (expected) |ch| {
+        for (expected) |char| {
             var byte: [1]u8 = undefined;
             while (true) {
                 try waitFd(fd, std.posix.POLL.IN, deadline);
-                const n = c.read(fd, &byte, 1);
-                if (n < 0 and (std.posix.errno(n) == .AGAIN or std.posix.errno(n) == .INTR)) continue;
-                if (n != 1 or byte[0] != ch) return error.AuthFailed;
+                const got = c.read(fd, &byte, 1);
+                if (got < 0 and (std.posix.errno(got) == .AGAIN or std.posix.errno(got) == .INTR)) continue;
+                if (got != 1 or byte[0] != char) return error.AuthFailed;
                 break;
             }
         }

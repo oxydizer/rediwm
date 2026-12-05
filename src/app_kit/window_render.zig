@@ -57,7 +57,7 @@ pub fn Render(comptime Client: type) type {
             var damage = self.damage;
             if (Client.has_damage) {
                 const app_damage = self.app.frameDamage();
-                if (app_damage.full) damage = .whole else for (app_damage.slice()) |r| damage.add(.{ .x = r.x, .y = r.y + tbh, .w = r.w, .h = r.h });
+                if (app_damage.full) damage = .whole else for (app_damage.slice()) |rect| damage.add(.{ .x = rect.x, .y = rect.y + tbh, .w = rect.w, .h = rect.h });
             } else damage = .whole;
             if (damage.isEmpty()) {
                 // Nothing to show, but an animation still waits for the display.
@@ -79,11 +79,11 @@ pub fn Render(comptime Client: type) type {
             const sy = @as(f64, @floatFromInt(bh)) / @as(f64, @floatFromInt(h));
             if (!repaint.covers(w, h, 0.6)) {
                 // Whole device pixels, so the clip is a pixel region.
-                for (repaint.slice()) |r| {
-                    const x0 = @max(0, @floor(@as(f64, @floatFromInt(r.x)) * sx));
-                    const y0 = @max(0, @floor(@as(f64, @floatFromInt(r.y)) * sy));
-                    const x1 = @min(@as(f64, @floatFromInt(bw)), @ceil(@as(f64, @floatFromInt(r.x + r.w)) * sx));
-                    const y1 = @min(@as(f64, @floatFromInt(bh)), @ceil(@as(f64, @floatFromInt(r.y + r.h)) * sy));
+                for (repaint.slice()) |rect| {
+                    const x0 = @max(0, @floor(@as(f64, @floatFromInt(rect.x)) * sx));
+                    const y0 = @max(0, @floor(@as(f64, @floatFromInt(rect.y)) * sy));
+                    const x1 = @min(@as(f64, @floatFromInt(bw)), @ceil(@as(f64, @floatFromInt(rect.x + rect.w)) * sx));
+                    const y1 = @min(@as(f64, @floatFromInt(bh)), @ceil(@as(f64, @floatFromInt(rect.y + rect.h)) * sy));
                     if (x1 > x0 and y1 > y0) c.cairo_rectangle(cr, x0, y0, x1 - x0, y1 - y0);
                 }
                 c.cairo_clip(cr);
@@ -114,7 +114,7 @@ pub fn Render(comptime Client: type) type {
             self.buffers.painted(buffer, &damage);
             self.buffers.submit(buffer);
             self.surface.attach(buffer.wl_buffer, 0, 0);
-            if (damage.full) self.surface.damage(0, 0, w, h) else for (damage.slice()) |r| self.surface.damage(r.x, r.y, r.w, r.h);
+            if (damage.full) self.surface.damage(0, 0, w, h) else for (damage.slice()) |rect| self.surface.damage(rect.x, rect.y, rect.w, rect.h);
             self.requestAnimationFrame();
             self.surface.commit();
             self.damage.clear();

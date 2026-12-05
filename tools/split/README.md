@@ -35,7 +35,7 @@ bad run.
 5. Build Debug and `-Doptimize=ReleaseSafe` and run `zig build test`. If moved
    code holds translated strings, run `zig build i18n-extract` (the catalogs'
    source references move with it); if the parent is in `po/lint-files`, list
-   the new files there too. Update the file lists in `AGENTS.md` and
+   the new files there too. Update the list under "Split files" in
    `docs/agent-notes/map.md` when a new host or prefix appears.
 
 Things the scripts leave to you: a moved declaration that uses `@This()` (it

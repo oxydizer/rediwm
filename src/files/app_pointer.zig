@@ -5,7 +5,7 @@ const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
 const App = @import("app.zig").App;
 const scrollbar = @import("ui").widgets.scrollbar;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const deletion = @import("../delete_dialog.zig");
 const header = @import("header.zig");
 const ui_theme = @import("ui").theme;
@@ -85,13 +85,26 @@ pub fn hoverKey(self: *App) usize {
     const x = self.mouse_x;
     const y = self.mouse_y;
     if (self.dialog) |dlg| {
-        if (dlg.kind == .properties) return dlg.properties.?.hit(self.w, self.h, x, y);
+        if (dlg.kind == .properties) return switch (dlg.properties.?.hit(self.w, self.h, x, y)) {
+            .none => 0,
+            .close => 1,
+            .open => 2,
+            .permission => |cell| 3 + cell,
+        };
         if (dlg.kind == .trash_properties) return @backingInt(dlg.trash_properties.?.hit(self.w, self.h, x, y));
-        if (dlg.kind == .open_with) return dlg.applications.?.hit(self.w, self.h, x, y);
+        if (dlg.kind == .open_with) return switch (dlg.applications.?.hit(self.w, self.h, x, y)) {
+            .none => 0,
+            .close => 1,
+            .cancel => 2,
+            .open => 3,
+            .more => 4,
+            .remember => 5,
+            .row => |row| 10 + row,
+        };
         if (dlg.kind == .trash_confirm) return @backingInt(dlg.deletion.geometry(self.w, self.h).target(x, y));
         if (dlg.kind == .create_archive) {
             const state = dlg.archive_create.?;
-            const g = @import("archive_create_dialog.zig").geometry(
+            const geo = @import("archive_create_dialog.zig").geometry(
                 self.w,
                 self.h,
                 state.placement,
@@ -99,13 +112,13 @@ pub fn hoverKey(self: *App) usize {
             if (state.open_dropdown) |dropdown| {
                 switch (dropdown) {
                     .format => {
-                        for (g.format_options, 0..) |rect, index| {
+                        for (geo.format_options, 0..) |rect, index| {
                             if (rect.contains(x, y))
                                 return std.math.maxInt(usize) - 4100 - index;
                         }
                     },
                     .compression => {
-                        for (g.compression_options, 0..) |rect, index| {
+                        for (geo.compression_options, 0..) |rect, index| {
                             if (rect.contains(x, y))
                                 return std.math.maxInt(usize) - 4200 - index;
                         }
@@ -113,8 +126,7 @@ pub fn hoverKey(self: *App) usize {
                 }
             }
         }
-        if (self.dialog_surface.hovered) |target| return @intCast(target.id);
-        return 0;
+        return dlg.buttons.hoverKey();
     }
     if (self.menu != null) return 100 + (self.menuHit(x, y) orelse 99);
     if (self.terminalHit(x, y)) |index| return 900 + index;
@@ -311,7 +323,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.updateToolbarSurface();
     self.updateSidebarSurface();
     self.updateColumnSurface();
-    self.updateDialogSurface();
+    _ = @import("app_dialog_buttons.zig").step(self, nowMs());
     self.updateItemSurface();
     self.damageToolbarProximity(old_x, old_y, x, y);
     self.damageSidebarProximity(old_x, old_y, x, y);
@@ -401,7 +413,7 @@ pub fn bandRect(self: *App) header.Rect {
 }
 
 pub fn updateSelectionBand(self: *App) void {
-    const band = if (self.selection_band) |*b| b else return;
+    const band = if (self.selection_band) |*band| band else return;
     const rect = self.bandRect();
     if (!band.active and rect.w * rect.w + rect.h * rect.h < 16) return;
     band.active = true;
@@ -430,7 +442,7 @@ pub fn selectionNeedsScroll(self: *App) bool {
 }
 
 pub fn stepSelection(self: *App, now: i64) void {
-    const band = if (self.selection_band) |*b| b else return;
+    const band = if (self.selection_band) |*band| band else return;
     const elapsed = std.math.clamp(now - band.last_ms, 0, 50);
     band.last_ms = now;
     const direction = self.bandScrollDirection();

@@ -136,8 +136,8 @@ const Player = struct {
             a.destroy(media);
         }
         if (self.audio_running) {
-            const t = clocks.now();
-            self.clock.set(self.position(t), t, true);
+            const now = clocks.now();
+            self.clock.set(self.position(now), now, true);
             self.stopAudio();
         }
         const target = if (self.pipe == null) clampSeek(media, self.clock.media) else 0;
@@ -162,8 +162,8 @@ const Player = struct {
 
     fn openMovie(self: *Player, path: [:0]const u8) !void {
         const sys = @import("c");
-        var st: sys.struct_stat = undefined;
-        if (sys.stat(path.ptr, &st) < 0 or (st.st_mode & sys.S_IFMT) != sys.S_IFREG) return error.InvalidFile;
+        var stat: sys.struct_stat = undefined;
+        if (sys.stat(path.ptr, &stat) < 0 or (stat.st_mode & sys.S_IFMT) != sys.S_IFREG) return error.InvalidFile;
         try self.loadMovie(path);
         self.window.osd.movieChanged();
         self.window.setTitle(std.fs.path.basename(path));
@@ -250,7 +250,7 @@ const Player = struct {
         self.setSubtitles(!self.show_subtitles);
     }
 
-    fn drawSubtitles(self: *Player, pos: i64, t: i64) !?i64 {
+    fn drawSubtitles(self: *Player, pos: i64, now: i64) !?i64 {
         const w = self.window;
         var text: []const u8 = "";
         var deadline: ?i64 = null;
@@ -260,7 +260,7 @@ const Player = struct {
             if (try track.update(time)) w.subtitles.dirty = true;
             text = track.active.items;
             if (self.started and !self.paused) {
-                if (track.next) |next| deadline = t +| (next -| time);
+                if (track.next) |next| deadline = now +| (next -| time);
             }
         }
         try w.subtitles.draw(w.root, text, w.osd.density, if (w.osd.visible) w.osd.top() else null);
@@ -276,13 +276,13 @@ const Player = struct {
         std.log.info("dropped {d} late video frames", .{self.dropped});
     }
 
-    fn position(self: *Player, t: i64) i64 {
+    fn position(self: *Player, now: i64) i64 {
         if (self.audio_running) {
             const pipe = self.pipe.?;
             const pts = pipe.output.?.rv_audio_clock();
             if (pts != std.math.minInt(i64)) return @max(pipe.target, pts);
         }
-        return self.clock.position(t);
+        return self.clock.position(now);
     }
 
     fn stopAudio(self: *Player) void {
@@ -386,8 +386,8 @@ const Player = struct {
             self.seek(0, false);
             return;
         }
-        const t = clocks.now();
-        const pos = self.position(t);
+        const now = clocks.now();
+        const pos = self.position(now);
         self.paused = !self.paused;
         // A paused seek primes only video. Otherwise an audio lead longer
         // than both bounded queues could block delivery of the still frame.
@@ -396,7 +396,7 @@ const Player = struct {
             return;
         }
         if (self.paused) self.stopAudio();
-        self.clock.set(pos, t, self.started and !self.paused);
+        self.clock.set(pos, now, self.started and !self.paused);
     }
 
     /// Switch the decoded audio stream and resume from where we are; after
@@ -425,8 +425,8 @@ const Player = struct {
             if (display.dispatchPending() != .SUCCESS) return error.DisplayFailed;
             if (self.window.closed) break;
             const w = self.window;
-            const t = clocks.now();
-            var deadline = w.osd.tick(t);
+            const woken_at = clocks.now();
+            var deadline = w.osd.tick(woken_at);
             self.controls();
             if (w.configured) {
                 if (self.pipe) |pipe| {
@@ -440,7 +440,7 @@ const Player = struct {
             w.input.syncCursor();
             w.playing(self.started and !self.preview and !self.paused and !self.ended);
             if (w.drop.deadline) |end| {
-                if (t >= end) w.drop.end(false) else deadline = earlier(deadline, end);
+                if (woken_at >= end) w.drop.end(false) else deadline = earlier(deadline, end);
             }
             if (armed != deadline) {
                 var spec = std.mem.zeroes(sys.struct_itimerspec);
@@ -485,7 +485,7 @@ const Player = struct {
     }
 
     fn advance(self: *Player, pipe: *Pipeline) !?i64 {
-        const t = clocks.now();
+        const now = clocks.now();
         pipe.lock();
         const err = pipe.failure;
         const retry = pipe.retry_software;
@@ -500,13 +500,13 @@ const Player = struct {
             return null;
         }
         if (!self.started and (has_picture or ready)) {
-            self.clock.set(self.clock.media, t, !self.paused);
+            self.clock.set(self.clock.media, now, !self.paused);
             self.started = true;
         }
 
         var deadline: ?i64 = null;
         if (!self.paused and !self.audio_finished) {
-            const pos = self.position(t);
+            const pos = self.position(now);
             if (self.audio_running and pipe.output.?.rv_audio_drained() != 0) {
                 self.stopAudio();
                 self.clock.set(pos, clocks.now(), true);
@@ -515,18 +515,18 @@ const Player = struct {
                 if (first_audio <= pos) {
                     if (pipe.output.?.rv_audio_start() == 0) return error.AudioStartFailed;
                     self.audio_running = true;
-                } else deadline = t +| (first_audio - pos);
+                } else deadline = now +| (first_audio - pos);
             } else if (audio_eof and !self.audio_running) self.audio_finished = true;
         }
 
-        const pos = self.position(t);
+        const pos = self.position(now);
         const timed = !self.paused and !self.preview and self.window.pacing.timed();
         var revisit = false;
         pipe.lock();
         while (pipe.pictures.first()) |next| {
             if (self.paused) {
                 if (!self.preview or self.pending != null) break;
-            } else if (self.window.pacing.waitUntil(next.pts, pos, t, timed)) |due| {
+            } else if (self.window.pacing.waitUntil(next.pts, pos, now, timed)) |due| {
                 deadline = @min(deadline orelse due, due);
                 break;
             } else if (timed and self.pending != null and next.pts > pos) {
@@ -544,22 +544,22 @@ const Player = struct {
         const exhausted = pipe.video_eof and pipe.pictures.count == 0;
         pipe.unlock();
         if (self.pending) |pic| {
-            if (!try self.present(pic.frame, if (timed) t +| (pic.pts -| pos) else null)) return deadline;
-            if (revisit) deadline = earlier(deadline, @max(t, self.window.pacing.submitted_until));
+            if (!try self.present(pic.frame, if (timed) now +| (pic.pts -| pos) else null)) return deadline;
+            if (revisit) deadline = earlier(deadline, @max(now, self.window.pacing.submitted_until));
             self.last_pts = pic.pts;
             if (self.stepping) {
-                self.clock.set(pic.pts, t, false);
+                self.clock.set(pic.pts, now, false);
                 self.stepping = false;
             }
             pic.free();
             self.pending = null;
             self.preview = false;
-            if (self.window.osd.steps != 0 or self.window.osd.seek_to != null) deadline = t;
+            if (self.window.osd.steps != 0 or self.window.osd.seek_to != null) deadline = now;
         }
         if (exhausted and self.preview) return error.NoFrames;
         if (exhausted and (pipe.output == null or self.audio_finished) and !self.ended and !self.paused) {
             self.ended = true;
-            self.clock.set(pos, t, false);
+            self.clock.set(pos, now, false);
         }
         return deadline;
     }

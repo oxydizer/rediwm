@@ -28,8 +28,8 @@ pub const CairoMeasure = struct {
 
 /// Line pitch for text at `size`.
 pub fn lineHeight(cr: *anyopaque, size: f64) f64 {
-    const m = cairo.fontMetrics(cr, size);
-    return @ceil((m.ascent + m.descent) * 1.3);
+    const metrics = cairo.fontMetrics(cr, size);
+    return @ceil((metrics.ascent + metrics.descent) * 1.3);
 }
 
 pub const Options = struct {
@@ -78,17 +78,17 @@ pub fn paint(cr_any: *anyopaque, area: Rect, text: []const u8, layout: *const te
     const caret = layout.caret(text, options.cursor, measure);
     const first: usize = @intFromFloat(@max(0, @floor(options.scroll / line_h)));
     const sel = options.selection;
-    for (layout.lines.items[@min(first, layout.lines.items.len)..], first..) |l, i| {
+    for (layout.lines.items[@min(first, layout.lines.items.len)..], first..) |line, i| {
         const top = area.y + @as(f64, @floatFromInt(i)) * line_h - options.scroll;
         if (top > area.y + area.h) break;
         // Selection: the part of this line inside it, plus a sliver for a
         // selected line break.
-        if (options.focused and sel[0] != sel[1] and sel[0] <= l.end and sel[1] >= l.start) {
-            const from = std.math.clamp(sel[0], l.start, l.end);
-            const to = std.math.clamp(sel[1], l.start, l.end);
-            const left = measure.of(text[l.start..from]);
-            var right = measure.of(text[l.start..to]);
-            if (sel[1] > l.end and l.end < text.len and text[l.end] == '\n') right += options.size * 0.35;
+        if (options.focused and sel[0] != sel[1] and sel[0] <= line.end and sel[1] >= line.start) {
+            const from = std.math.clamp(sel[0], line.start, line.end);
+            const to = std.math.clamp(sel[1], line.start, line.end);
+            const left = measure.of(text[line.start..from]);
+            var right = measure.of(text[line.start..to]);
+            if (sel[1] > line.end and line.end < text.len and text[line.end] == '\n') right += options.size * 0.35;
             if (right > left) {
                 cairo.setSource(cr_any, options.selection_color);
                 c.cairo_rectangle(cr, area.x + left, top + pad, right - left, ink_h);
@@ -99,20 +99,20 @@ pub fn paint(cr_any: *anyopaque, area: Rect, text: []const u8, layout: *const te
         const baseline = top + pad + metrics.ascent;
         const preedit_here = options.focused and options.preedit.len > 0 and i == caret.line;
         if (!preedit_here) {
-            cairo.drawText(cr_any, text[l.start..l.end], area.x, baseline, options.size, false);
+            cairo.drawText(cr_any, text[line.start..line.end], area.x, baseline, options.size, false);
             continue;
         }
         // The composition sits at the caret; what follows moves right of it.
-        const at = std.math.clamp(options.cursor, l.start, l.end);
-        const before_w = measure.of(text[l.start..at]);
+        const at = std.math.clamp(options.cursor, line.start, line.end);
+        const before_w = measure.of(text[line.start..at]);
         const preedit_w = measure.of(options.preedit);
-        cairo.drawText(cr_any, text[l.start..at], area.x, baseline, options.size, false);
+        cairo.drawText(cr_any, text[line.start..at], area.x, baseline, options.size, false);
         cairo.setSource(cr_any, options.accent);
         cairo.drawText(cr_any, options.preedit, area.x + before_w, baseline, options.size, false);
         c.cairo_rectangle(cr, area.x + before_w, top + pad + ink_h - 1, preedit_w, 1);
         c.cairo_fill(cr);
         cairo.setSource(cr_any, options.fg);
-        cairo.drawText(cr_any, text[at..l.end], area.x + before_w + preedit_w, baseline, options.size, false);
+        cairo.drawText(cr_any, text[at..line.end], area.x + before_w + preedit_w, baseline, options.size, false);
     }
 
     if (options.focused) {

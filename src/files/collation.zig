@@ -67,10 +67,10 @@ pub const Locale = struct {
 
 /// Equal collation weights use the original bytes and full path, giving
 /// distinct files a repeatable order across readdir and refreshes.
-pub fn order(a_key: []const u8, b_key: []const u8, a: []const u8, b: []const u8, a_path: []const u8, b_path: []const u8) std.math.Order {
+pub fn order(a_key: []const u8, b_key: []const u8, first: []const u8, second: []const u8, a_path: []const u8, b_path: []const u8) std.math.Order {
     const weights = std.mem.order(u8, a_key, b_key);
     if (weights != .eq) return weights;
-    const names = std.mem.order(u8, a, b);
+    const names = std.mem.order(u8, first, second);
     return if (names != .eq) names else std.mem.order(u8, a_path, b_path);
 }
 
@@ -87,8 +87,8 @@ fn checkOrder(locale_name: []const u8, expected: []const []const u8) !void {
     const entries = try arena.allocator().alloc(Fixture, expected.len);
     for (expected, 0..) |text, i| entries[expected.len - 1 - i] = .{ .text = text, .key = try locale.key(arena.allocator(), text) };
     std.mem.sort(Fixture, entries, {}, struct {
-        fn less(_: void, a: Fixture, b: Fixture) bool {
-            return order(a.key, b.key, a.text, b.text, a.text, b.text) == .lt;
+        fn less(_: void, first: Fixture, second: Fixture) bool {
+            return order(first.key, second.key, first.text, second.text, first.text, second.text) == .lt;
         }
     }.less);
     for (entries, expected) |entry, text| try std.testing.expectEqualStrings(text, entry.text);

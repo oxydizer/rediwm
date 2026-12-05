@@ -19,7 +19,7 @@ pub fn sdQuad(
 ) f32 {
     const xs = [_]f32{ ax, bx, cx, dx };
     const ys = [_]f32{ ay, by, cy, dy };
-    var d = (px - ax) * (px - ax) + (py - ay) * (py - ay);
+    var distance_squared = (px - ax) * (px - ax) + (py - ay) * (py - ay);
     var sign: f32 = 1;
     var i: usize = 0;
     while (i < 4) : (i += 1) {
@@ -29,25 +29,25 @@ pub fn sdQuad(
         const wx = px - xs[i];
         const wy = py - ys[i];
         const elen = ex * ex + ey * ey;
-        const t = if (elen > 0) std.math.clamp((wx * ex + wy * ey) / elen, 0, 1) else 0;
-        const qx = wx - ex * t;
-        const qy = wy - ey * t;
-        d = @min(d, qx * qx + qy * qy);
-        const c1 = py >= ys[i];
-        const c2 = py < ys[j];
-        const c3 = ex * wy > ey * wx;
-        if ((c1 and c2 and c3) or (!c1 and !c2 and !c3)) sign = -sign;
+        const along = if (elen > 0) std.math.clamp((wx * ex + wy * ey) / elen, 0, 1) else 0;
+        const qx = wx - ex * along;
+        const qy = wy - ey * along;
+        distance_squared = @min(distance_squared, qx * qx + qy * qy);
+        const above_start = py >= ys[i];
+        const below_end = py < ys[j];
+        const left_side = ex * wy > ey * wx;
+        if ((above_start and below_end and left_side) or (!above_start and !below_end and !left_side)) sign = -sign;
     }
-    return sign * @sqrt(d);
+    return sign * @sqrt(distance_squared);
 }
 
 pub inline fn sdRoundedBox(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, radius: f32) f32 {
-    const r = @min(radius, @min(w, h) / 2);
-    const qx = @abs(px - (x + w / 2)) - (w / 2 - r);
-    const qy = @abs(py - (y + h / 2)) - (h / 2 - r);
+    const corner = @min(radius, @min(w, h) / 2);
+    const qx = @abs(px - (x + w / 2)) - (w / 2 - corner);
+    const qy = @abs(py - (y + h / 2)) - (h / 2 - corner);
     const outside_x = @max(qx, 0);
     const outside_y = @max(qy, 0);
-    return @min(@max(qx, qy), 0) + @sqrt(outside_x * outside_x + outside_y * outside_y) - r;
+    return @min(@max(qx, qy), 0) + @sqrt(outside_x * outside_x + outside_y * outside_y) - corner;
 }
 
 /// Edge distance for a box with straight 45-degree cuts, as used by widget highlights.

@@ -4,7 +4,7 @@ const std = @import("std");
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const a = std.heap.c_allocator;
 const main = @import("main.zig");
 const CSD_TITLEBAR_H = main.CSD_TITLEBAR_H;
@@ -41,21 +41,21 @@ pub fn openEditor(self: *Client) void {
 /// as if the launcher had opened it.
 pub fn activateWith(self: *Client, token: []const u8) void {
     const activation = self.activation orelse return;
-    const z = a.dupeSentinel(u8, token, 0) catch return;
-    defer a.free(z);
-    activation.activate(z, self.surface);
+    const token_z = a.dupeSentinel(u8, token, 0) catch return;
+    defer a.free(token_z);
+    activation.activate(token_z, self.surface);
 }
 
 pub fn previewReturned(self: *Client) void {
     const fd = self.app.preview_return_fd orelse return;
-    const n = c.read(fd, self.preview_token[self.preview_token_len..].ptr, self.preview_token.len - self.preview_token_len);
-    if (n > 0) {
-        self.preview_token_len += @intCast(n);
+    const got = c.read(fd, self.preview_token[self.preview_token_len..].ptr, self.preview_token.len - self.preview_token_len);
+    if (got > 0) {
+        self.preview_token_len += @intCast(got);
         if (std.mem.indexOfScalar(u8, self.preview_token[0..self.preview_token_len], '\n')) |end| {
             self.preview_token[end] = 0;
             if (self.activation) |activation| activation.activate(&self.preview_token, self.surface);
         } else if (self.preview_token_len < self.preview_token.len) return;
-    } else if (n < 0 and std.posix.errno(n) == .INTR) return;
+    } else if (got < 0 and std.posix.errno(got) == .INTR) return;
     _ = c.close(fd);
     self.app.preview_return_fd = null;
     self.preview_token_len = 0;
@@ -64,7 +64,7 @@ pub fn previewReturned(self: *Client) void {
 pub fn wmBaseEvent(_: *xdg.WmBase, event: xdg.WmBase.Event, self: *Client) void {
     switch (event) {
         .ping => |ev| {
-            if (self.wm_base) |wm| wm.pong(ev.serial);
+            if (self.wm_base) |wm_base| wm_base.pong(ev.serial);
         },
     }
 }
@@ -97,11 +97,11 @@ pub fn seatEvent(seat: *wl.Seat, event: wl.Seat.Event, self: *Client) void {
         .capabilities => |ev| {
             if (ev.capabilities.pointer and self.pointer == null) {
                 self.pointer = seat.getPointer() catch null;
-                if (self.pointer) |p| p.setListener(*Client, pointerEvent, self);
+                if (self.pointer) |pointer| pointer.setListener(*Client, pointerEvent, self);
             }
             if (!ev.capabilities.pointer) {
                 self.cursor.clearPointer();
-                if (self.pointer) |p| p.release();
+                if (self.pointer) |pointer| pointer.release();
                 self.pointer = null;
             }
             if (ev.capabilities.keyboard and self.keyboard == null) {

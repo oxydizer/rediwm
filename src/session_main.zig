@@ -50,10 +50,10 @@ pub fn main(init: std.process.Init) !u8 {
     var daemon: ?user_bus.Daemon = null;
     defer if (daemon) |*owned| owned.stop(init.io);
     var lease: ?Publication = null;
-    defer if (lease) |*p| p.deinit();
+    defer if (lease) |*held| held.deinit();
     loginSession(init.io, arena, &bus, runtime_env, &env, &lease, &daemon) catch |err| {
         sys.diagnostic("global activation disabled: {t}", .{err});
-        if (lease) |*p| p.deinit();
+        if (lease) |*held| held.deinit();
         lease = null;
         if (login.owns_session and env.get("REDIWM_LOGIN_SESSION") == null) {
             login.release(&bus);
@@ -94,7 +94,7 @@ pub fn main(init: std.process.Init) !u8 {
         .compositor = compositor,
         .env = &env,
         .log_fd = log_fd,
-        .publication = if (lease) |*p| p else null,
+        .publication = if (lease) |*held| held else null,
     });
 }
 
@@ -131,8 +131,8 @@ fn dataDirs(arena: std.mem.Allocator, own: []const u8, inherited: ?[]const u8) !
     const base = if (inherited) |value| (if (value.len > 0) value else null) else null;
     var list: std.ArrayList(u8) = .empty;
     try list.appendSlice(arena, own);
-    var it = std.mem.splitScalar(u8, base orelse "/usr/local/share:/usr/share", ':');
-    while (it.next()) |dir| {
+    var parts = std.mem.splitScalar(u8, base orelse "/usr/local/share:/usr/share", ':');
+    while (parts.next()) |dir| {
         if (dir.len == 0 or std.mem.eql(u8, dir, own)) continue;
         try list.append(arena, ':');
         try list.appendSlice(arena, dir);

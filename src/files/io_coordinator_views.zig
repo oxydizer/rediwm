@@ -202,7 +202,7 @@ pub fn publishViews(self: *Coordinator, now: i64) ?i64 {
         if (!structural and !progressed) continue;
         if (!structural and now - watching.last_ms < progress_interval_ms) {
             const at = watching.last_ms + progress_interval_ms;
-            deadline = if (deadline) |d| @min(d, at) else at;
+            deadline = if (deadline) |current| @min(current, at) else at;
             continue;
         }
         const snapshot = build(self.allocator, manager, watching, found, total, over) catch continue;
@@ -225,7 +225,7 @@ fn rowOf(manager: *const io_manager.Manager, level: Level, entry_id: io_tree.Ent
     const entry = level.tree.getConst(entry_id) orelse return null;
     const progress = manager.entryBytes(level.job_id, entry_id) orelse return null;
     const operation = manager.entryOperationView(level.job_id, entry_id);
-    var state: views.RowState = if (operation) |op| switch (op.state) {
+    var state: views.RowState = if (operation) |job_operation| switch (job_operation.state) {
         .pending, .waiting => .pending,
         .running => .running,
         .completed => .done,

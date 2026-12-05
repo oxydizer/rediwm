@@ -113,7 +113,7 @@ fn lookupScoped(cfg: icon_theme.Config, io: Io, icon_name: []const u8, size_px: 
         const bytes = ui.shell_icons.redi_logo;
         var err: ?*GError = null;
         const handle = rsvg_handle_new_from_data(bytes.ptr, bytes.len, &err) orelse {
-            if (err) |e| g_error_free(e);
+            if (err) |failure| g_error_free(failure);
             return null;
         };
         defer g_object_unref(handle);
@@ -248,7 +248,7 @@ fn rasterizeSvg(path: [:0]const u8, size_px: i32) ?[]u32 {
     var err: ?*GError = null;
 
     const handle = rsvg_handle_new_from_file(path.ptr, &err) orelse {
-        if (err) |e| g_error_free(e);
+        if (err) |failure| g_error_free(failure);
         return null;
     };
     defer g_object_unref(handle);
@@ -272,7 +272,7 @@ fn renderSvg(handle: *RsvgHandle, size_px: i32) ?[]u32 {
         .height = @floatFromInt(size_px),
     };
     if (rsvg_handle_render_document(handle, cr, &viewport, &err) == 0) {
-        if (err) |e| g_error_free(e);
+        if (err) |failure| g_error_free(failure);
         return null;
     }
     c.cairo_surface_flush(surface);
@@ -291,8 +291,8 @@ fn renderSvg(handle: *RsvgHandle, size_px: i32) ?[]u32 {
     return pixels;
 }
 
-fn clampInt(v: i32, lo: i32, hi: i32) i32 {
-    return @max(lo, @min(hi, v));
+fn clampInt(value: i32, low: i32, high: i32) i32 {
+    return @max(low, @min(high, value));
 }
 
 fn unpack(argb: u32) [4]f32 {
@@ -304,12 +304,12 @@ fn unpack(argb: u32) [4]f32 {
     };
 }
 
-fn lerpArgb(a: u32, b: u32, t: f32) u32 {
-    const pa = unpack(a);
-    const pb = unpack(b);
+fn lerpArgb(from: u32, to: u32, amount: f32) u32 {
+    const from_channels = unpack(from);
+    const to_channels = unpack(to);
     var out: [4]u32 = undefined;
     for (0..4) |i| {
-        out[i] = @intFromFloat(@round(pa[i] + (pb[i] - pa[i]) * t));
+        out[i] = @intFromFloat(@round(from_channels[i] + (to_channels[i] - from_channels[i]) * amount));
     }
     return (out[0] << 24) | (out[1] << 16) | (out[2] << 8) | out[3];
 }
@@ -319,7 +319,7 @@ fn lerpArgb(a: u32, b: u32, t: f32) u32 {
 // entire source footprint; bilinear sampling alone aliases small app icons.
 fn resample(src: []const u32, src_w: i32, src_h: i32, dst_size: i32) ![]u32 {
     const dst = try gpa.alloc(u32, @intCast(dst_size * dst_size));
-    const dw: usize = @intCast(dst_size);
+    const side: usize = @intCast(dst_size);
     const sw: f32 = @floatFromInt(src_w);
     const sh: f32 = @floatFromInt(src_h);
     const dwf: f32 = @floatFromInt(dst_size);
@@ -331,10 +331,10 @@ fn resample(src: []const u32, src_w: i32, src_h: i32, dst_size: i32) ![]u32 {
 
     if (longest > dwf) {
         const source_per_pixel = longest / dwf;
-        for (0..dw) |dy| {
+        for (0..side) |dy| {
             const y_start = (@as(f32, @floatFromInt(dy)) - top) * source_per_pixel;
             const y_end = y_start + source_per_pixel;
-            for (0..dw) |dx| {
+            for (0..side) |dx| {
                 const x_start = (@as(f32, @floatFromInt(dx)) - left) * source_per_pixel;
                 const x_end = x_start + source_per_pixel;
                 var channels = [4]f32{ 0, 0, 0, 0 };
@@ -344,12 +344,12 @@ fn resample(src: []const u32, src_w: i32, src_h: i32, dst_size: i32) ![]u32 {
                 const last_x: i32 = @intFromFloat(@ceil(@min(sw, x_end)));
                 var sy = first_y;
                 while (sy < last_y) : (sy += 1) {
-                    const yf: f32 = @floatFromInt(sy);
-                    const wy = @min(y_end, yf + 1) - @max(y_start, yf);
+                    const row_start: f32 = @floatFromInt(sy);
+                    const y_weight = @min(y_end, row_start + 1) - @max(y_start, row_start);
                     var sx = first_x;
                     while (sx < last_x) : (sx += 1) {
-                        const xf: f32 = @floatFromInt(sx);
-                        const weight = wy * (@min(x_end, xf + 1) - @max(x_start, xf));
+                        const column_start: f32 = @floatFromInt(sx);
+                        const weight = y_weight * (@min(x_end, column_start + 1) - @max(x_start, column_start));
                         const pixel = src[@intCast(sy * src_w + sx)];
                         const sample = unpack(pixel);
                         for (0..4) |channel| channels[channel] += sample[channel] * weight;
@@ -360,17 +360,17 @@ fn resample(src: []const u32, src_w: i32, src_h: i32, dst_size: i32) ![]u32 {
                 for (channels) |channel| {
                     result = (result << 8) | @as(u32, @intFromFloat(@round(channel / area)));
                 }
-                dst[dy * dw + dx] = result;
+                dst[dy * side + dx] = result;
             }
         }
         return dst;
     }
 
     var dy: usize = 0;
-    while (dy < dw) : (dy += 1) {
+    while (dy < side) : (dy += 1) {
         const py = @as(f32, @floatFromInt(dy)) + 0.5;
         if (py < top or py >= top + image_h) {
-            @memset(dst[dy * dw ..][0..dw], 0);
+            @memset(dst[dy * side ..][0..side], 0);
             continue;
         }
         const sy = (py - top) * sh / image_h - 0.5;
@@ -380,10 +380,10 @@ fn resample(src: []const u32, src_w: i32, src_h: i32, dst_size: i32) ![]u32 {
         const y1 = clampInt(y0 + 1, 0, src_h - 1);
 
         var dx: usize = 0;
-        while (dx < dw) : (dx += 1) {
+        while (dx < side) : (dx += 1) {
             const px = @as(f32, @floatFromInt(dx)) + 0.5;
             if (px < left or px >= left + image_w) {
-                dst[dy * dw + dx] = 0;
+                dst[dy * side + dx] = 0;
                 continue;
             }
             const sx = (px - left) * sw / image_w - 0.5;
@@ -397,7 +397,7 @@ fn resample(src: []const u32, src_w: i32, src_h: i32, dst_size: i32) ![]u32 {
             const p01 = src[@intCast(y1 * src_w + x0)];
             const p11 = src[@intCast(y1 * src_w + x1)];
 
-            dst[dy * dw + dx] = lerpArgb(lerpArgb(p00, p10, fx), lerpArgb(p01, p11, fx), fy);
+            dst[dy * side + dx] = lerpArgb(lerpArgb(p00, p10, fx), lerpArgb(p01, p11, fx), fy);
         }
     }
     return dst;
@@ -454,7 +454,7 @@ fn rasterizePackSvg(path: [:0]const u8, io: Io, size: i32) ?[]u32 {
     const bytes = Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(512 * 1024)) catch return null;
     defer gpa.free(bytes);
     var err: ?*GError = null;
-    defer if (err) |e| g_error_free(e);
+    defer if (err) |failure| g_error_free(failure);
     const handle = rsvg_handle_new_from_data(bytes.ptr, bytes.len, &err) orelse return null;
     defer g_object_unref(handle);
     return renderSvg(handle, size);
@@ -466,8 +466,8 @@ pub fn deinit() void {
 }
 
 fn freeCache(memo: *Cache, allocator: std.mem.Allocator) void {
-    var it = memo.iterator();
-    while (it.next()) |entry| {
+    var iterator = memo.iterator();
+    while (iterator.next()) |entry| {
         if (entry.value_ptr.*) |value| gpa.free(value.pixels);
         allocator.free(entry.key_ptr.*);
     }

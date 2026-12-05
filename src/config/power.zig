@@ -39,28 +39,28 @@ pub const Config = struct {
     }
 };
 
-pub fn applyProfile(p: *Profile, key: []const u8, value: []const u8) !void {
+pub fn applyProfile(profile: *Profile, key: []const u8, value: []const u8) !void {
     if (std.mem.eql(u8, key, "mode")) {
-        p.mode = try fields.parseEnum(Mode, value);
+        profile.mode = try fields.parseEnum(Mode, value);
         return;
     }
     if (std.mem.eql(u8, key, "lid_close")) {
-        p.lid_close = try fields.parseEnum(loader.LidAction, value);
+        profile.lid_close = try fields.parseEnum(loader.LidAction, value);
         return;
     }
     if (std.mem.eql(u8, key, "keyboard_brightness")) {
-        p.keyboard_brightness = if (std.mem.eql(u8, value, "-1")) null else try fields.parseU32Range(value, 0, 100);
+        profile.keyboard_brightness = if (std.mem.eql(u8, value, "-1")) null else try fields.parseU32Range(value, 0, 100);
         return;
     }
     inline for (.{ "brightness", "dim_brightness" }) |name| {
         if (std.mem.eql(u8, key, name)) {
-            @field(p, name) = try fields.parseU32Range(value, if (std.mem.eql(u8, name, "brightness")) 0 else 1, 100);
+            @field(profile, name) = try fields.parseU32Range(value, if (std.mem.eql(u8, name, "brightness")) 0 else 1, 100);
             return;
         }
     }
     inline for (.{ "dim_after_seconds", "blank_after_seconds", "suspend_after_seconds" }) |name| {
         if (std.mem.eql(u8, key, name)) {
-            @field(p, name) = try fields.parseU32Range(value, 0, 86400);
+            @field(profile, name) = try fields.parseU32Range(value, 0, 86400);
             return;
         }
     }

@@ -8,6 +8,7 @@ const log = std.log.scoped(.compositor);
 const Server = @import("../Server.zig");
 
 pub fn deinit(server: *Server) void {
+    if (!server.renderer.isGles2()) server.renderer_lost.link.remove();
     @import("../effects/window_move.zig").cancel(server);
     @import("../effects/window_minimize.zig").cancelAll(server);
     if (server.theme_job) |job| job.deinit();
@@ -26,7 +27,7 @@ pub fn deinit(server: *Server) void {
     server.session_startup.deinit();
     server.app_colors.deinit();
     if (!already_terminating) {
-        if (server.layout_autosave) |as| as.saveNow();
+        if (server.layout_autosave) |autosave| autosave.saveNow();
     }
     server.screenshot_selector.cancel();
     @import("../clipboard.zig").cancelTransfers();
@@ -67,13 +68,13 @@ pub fn deinit(server: *Server) void {
         w.deinit(@import("../main.zig").gpa);
         server.config_watcher = null;
     }
-    if (server.xwayland) |xw| {
+    if (server.xwayland) |xwayland| {
         server.xwayland = null;
-        xw.destroy();
+        xwayland.destroy();
     }
     server.switcher.cancel();
-    if (server.services) |s| {
-        s.stopOwnedHelpers(1000);
+    if (server.services) |services| {
+        services.stopOwnedHelpers(1000);
     }
     server.wl_server.destroyClients();
     if (server.commit_timing) |timing| {
@@ -104,12 +105,12 @@ pub fn deinit(server: *Server) void {
     server.new_output.link.remove();
     server.new_layer.link.remove();
     server.shell.deinit();
-    if (server.virtual_input) |vi| {
-        vi.destroy();
+    if (server.virtual_input) |virtual_input| {
+        virtual_input.destroy();
         server.virtual_input = null;
     }
-    if (server.screenshot_mgr) |sm| {
-        sm.deinit();
+    if (server.screenshot_mgr) |screenshot_mgr| {
+        screenshot_mgr.deinit();
         server.screenshot_mgr = null;
     }
     if (server.tray) |tray| tray.closing = true;
@@ -118,8 +119,8 @@ pub fn deinit(server: *Server) void {
         agent.destroy();
         server.polkit = null;
     }
-    if (server.notifications) |nm| {
-        nm.deinit();
+    if (server.notifications) |notifications| {
+        notifications.deinit();
         server.notifications = null;
     }
     if (server.tray) |tray| {
@@ -130,8 +131,8 @@ pub fn deinit(server: *Server) void {
 }
 
 fn destroyServices(server: *Server) void {
-    if (server.power) |pm| {
-        pm.deinit();
+    if (server.power) |power| {
+        power.deinit();
         server.power = null;
     }
     if (server.bluetooth) |bluetooth| {
@@ -146,39 +147,39 @@ fn destroyServices(server: *Server) void {
         client.destroy();
         server.transfers = null;
     }
-    if (server.power_profiles) |pp| {
-        pp.deinit();
+    if (server.power_profiles) |power_profiles| {
+        power_profiles.deinit();
         server.power_profiles = null;
     }
     if (server.app_scopes) |scopes| {
         scopes.destroy();
         server.app_scopes = null;
     }
-    if (server.services) |s| {
-        s.deinit();
+    if (server.services) |services| {
+        services.deinit();
         server.services = null;
     }
     if (server.session != null) {
         server.session_active.link.remove();
     }
-    if (server.layout_autosave) |as| {
-        as.deinit();
+    if (server.layout_autosave) |autosave| {
+        autosave.deinit();
         server.layout_autosave = null;
     }
-    if (server.capture_mgr) |cm| {
-        cm.deinit();
+    if (server.capture_mgr) |capture_mgr| {
+        capture_mgr.deinit();
         server.capture_mgr = null;
     }
-    if (server.output_management) |om| {
-        om.destroy();
+    if (server.output_management) |output_management| {
+        output_management.destroy();
         server.output_management = null;
     }
-    if (server.output_power) |op| {
-        op.destroy();
+    if (server.output_power) |output_power| {
+        output_power.destroy();
         server.output_power = null;
     }
-    if (server.session_lock) |sl| {
-        sl.destroy();
+    if (server.session_lock) |session_lock| {
+        session_lock.destroy();
         server.session_lock = null;
     }
     if (server.audio_wake_source) |source| {
@@ -205,8 +206,8 @@ fn destroyServices(server: *Server) void {
         svc.deinit();
         server.icon_service = null;
     }
-    if (server.idle) |im| {
-        im.destroy();
+    if (server.idle) |idle| {
+        idle.destroy();
         server.idle = null;
     }
     destroyRenderer(server);

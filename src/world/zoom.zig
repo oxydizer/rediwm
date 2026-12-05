@@ -20,8 +20,8 @@ pub fn stepZoom(world: *World, steps: i32, x: f64, y: f64) void {
             considerZoomStep(target, camera_mod.zoomAtIndex(index), steps < 0, &next);
         }
         if (world.server.config.compositor.focus_zoom == .camera) {
-            var it = world.toplevels.iterator(.forward);
-            while (it.next()) |toplevel| {
+            var iterator = world.toplevels.iterator(.forward);
+            while (iterator.next()) |toplevel| {
                 if (toplevel.tab_hidden or toplevel.layout() != .floating or toplevel.isFullscreen()) continue;
                 const scale = @as(f64, @floatFromInt(camera_mod.zoom_levels[toplevel.zoom_index])) / 100;
                 considerZoomStep(target, 1 / scale, steps < 0, &next);
@@ -43,8 +43,8 @@ pub fn considerZoomStep(current: f64, candidate: f64, inward: bool, next: *?f64)
 pub fn nearestZoom(world: *World, value: f64) f64 {
     var nearest = camera_mod.zoomAtIndex(camera_mod.nearestIndex(value));
     if (world.server.config.compositor.focus_zoom == .camera) {
-        var it = world.toplevels.iterator(.forward);
-        while (it.next()) |toplevel| {
+        var iterator = world.toplevels.iterator(.forward);
+        while (iterator.next()) |toplevel| {
             if (toplevel.tab_hidden or toplevel.layout() != .floating or toplevel.isFullscreen()) continue;
             const candidate = 100 / @as(f64, @floatFromInt(camera_mod.zoom_levels[toplevel.zoom_index]));
             if (@abs(candidate - value) < @abs(nearest - value)) nearest = candidate;
@@ -126,17 +126,17 @@ pub fn setZoomTarget(world: *World, target_z: f64, next: usize, x: f64, y: f64) 
 }
 
 pub fn zoomLimits(world: *World) struct { lo: f64, hi: f64 } {
-    const a: f64 = world.server.config.compositor.camera_zoom_min;
-    const b: f64 = world.server.config.compositor.camera_zoom_max;
-    var hi = @min(1, @max(a, b));
+    const lowest: f64 = world.server.config.compositor.camera_zoom_min;
+    const highest: f64 = world.server.config.compositor.camera_zoom_max;
+    var high = @min(1, @max(lowest, highest));
     if (world.server.config.compositor.focus_zoom == .camera) {
-        var it = world.toplevels.iterator(.forward);
-        while (it.next()) |toplevel| {
+        var iterator = world.toplevels.iterator(.forward);
+        while (iterator.next()) |toplevel| {
             if (toplevel.tab_hidden or toplevel.layout() != .floating or toplevel.isFullscreen()) continue;
-            hi = @max(hi, 100 / @as(f64, @floatFromInt(camera_mod.zoom_levels[toplevel.zoom_index])));
+            high = @max(high, 100 / @as(f64, @floatFromInt(camera_mod.zoom_levels[toplevel.zoom_index])));
         }
     }
-    return .{ .lo = @min(1, @min(a, b)), .hi = hi };
+    return .{ .lo = @min(1, @min(lowest, highest)), .hi = high };
 }
 
 pub fn finishZoomAnimation(world: *World) void {
@@ -144,13 +144,13 @@ pub fn finishZoomAnimation(world: *World) void {
         world.zoom_keeps_anchor = false;
         return;
     }
-    const z = world.camera.targetZoom();
-    world.camera.zoom_value = z;
-    world.camera.zoom_limit = @max(1, z);
+    const zoom = world.camera.targetZoom();
+    world.camera.zoom_value = zoom;
+    world.camera.zoom_limit = @max(1, zoom);
     if (world.zoom_keeps_anchor) {
-        world.camera.placeZoom(world.bounds, z, world.zoom_world, world.zoom_anchor);
+        world.camera.placeZoom(world.bounds, zoom, world.zoom_world, world.zoom_anchor);
     }
-    world.zoom_anim.cancel(@floatCast(z));
+    world.zoom_anim.cancel(@floatCast(zoom));
     world.zoom_keeps_anchor = false;
 }
 

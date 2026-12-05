@@ -38,10 +38,10 @@ fn coversOutput(top: *Toplevel, output: *Output) bool {
     output.server.output_layout.getBox(output.wlr_output, &box);
     if (box.width <= 0 or box.height <= 0) return false;
     const world = &output.server.world;
-    const a = top.frameWorld(0, 0);
-    const b = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
-    const start = world.toLayout(a.x, a.y);
-    const end = world.toLayout(b.x, b.y);
+    const origin = top.frameWorld(0, 0);
+    const corner = top.frameWorld(@floatFromInt(top.chrome_width), @floatFromInt(top.chrome_height));
+    const start = world.toLayout(origin.x, origin.y);
+    const end = world.toLayout(corner.x, corner.y);
     return near(start.x, box.x) and near(start.y, box.y) and
         near(end.x, box.x + box.width) and near(end.y, box.y + box.height);
 }

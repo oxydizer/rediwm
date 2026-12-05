@@ -59,51 +59,51 @@ pub const badge: f32 = 66;
 /// Badge's right edge to the title.
 pub const title_gap: f32 = 22;
 
-pub fn paintFrame(r: *Renderer, box: Rect) void {
-    const t = r.palette orelse theme.global;
+pub fn paintFrame(renderer: *Renderer, box: Rect) void {
+    const palette = renderer.palette orelse theme.global;
     // Raise an app card with the theme's soft surface tint. Composite it
     // here so the body stays opaque, including when the theme uses glass.
-    const a = std.math.clamp(t.surface[3], 0, 1);
-    const bg: [4]f32 = .{
-        t.surface[0] * a + t.app_item[0] * (1 - a),
-        t.surface[1] * a + t.app_item[1] * (1 - a),
-        t.surface[2] * a + t.app_item[2] * (1 - a),
+    const alpha = std.math.clamp(palette.surface[3], 0, 1);
+    const background: [4]f32 = .{
+        palette.surface[0] * alpha + palette.app_item[0] * (1 - alpha),
+        palette.surface[1] * alpha + palette.app_item[1] * (1 - alpha),
+        palette.surface[2] * alpha + palette.app_item[2] * (1 - alpha),
         1,
     };
-    paintFrameWithBackground(r, box, bg);
+    paintFrameWithBackground(renderer, box, background);
 }
 
 /// App dialogs can share the host's menu background without the shell tint.
-pub fn paintFrameWithBackground(r: *Renderer, box: Rect, bg: [4]f32) void {
-    const t = r.palette orelse theme.global;
-    r.fillRect(box.x, box.y, box.w, box.h, .{ .color = bg, .radius = t.radius_lg, .border_width = 1, .border_color = t.window_border, .relief = t.dialog_frame_relief });
+pub fn paintFrameWithBackground(renderer: *Renderer, box: Rect, background: [4]f32) void {
+    const palette = renderer.palette orelse theme.global;
+    renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = background, .radius = palette.radius_lg, .border_width = 1, .border_color = palette.window_border, .relief = palette.dialog_frame_relief });
 }
 
 /// An embedded window header: identical height, tint and radius to chrome.
 /// Clip the full rounded frame to the title band so its lower edge stays flat.
-pub fn paintTitlebar(r: *Renderer, box: Rect) void {
-    const t = r.palette orelse theme.global;
+pub fn paintTitlebar(renderer: *Renderer, box: Rect) void {
+    const palette = renderer.palette orelse theme.global;
     const height: f32 = @floatFromInt((chrome.Metrics{}).titlebarHeight());
-    const old_clip = r.clip;
-    r.clip = @import("../paint.zig").intersectClip(old_clip, .{ .x = box.x, .y = box.y, .w = box.w, .h = height });
-    r.fillRect(box.x, box.y, box.w, box.h, .{
-        .color = .{ t.window_bg[0], t.window_bg[1], t.window_bg[2], 1 },
-        .radius = t.radius_lg,
+    const old_clip = renderer.clip;
+    renderer.clip = @import("../paint.zig").intersectClip(old_clip, .{ .x = box.x, .y = box.y, .w = box.w, .h = height });
+    renderer.fillRect(box.x, box.y, box.w, box.h, .{
+        .color = .{ palette.window_bg[0], palette.window_bg[1], palette.window_bg[2], 1 },
+        .radius = palette.radius_lg,
         .border_width = 1,
-        .border_color = t.window_border,
+        .border_color = palette.window_border,
     });
-    r.fillRect(box.x + 1, box.y + height - 1, box.w - 2, 1, .{ .color = t.window_divider });
-    r.clip = old_clip;
+    renderer.fillRect(box.x + 1, box.y + height - 1, box.w - 2, 1, .{ .color = palette.window_divider });
+    renderer.clip = old_clip;
 }
 
 /// Paint each band once, preserving antialiasing at the outer corners.
-pub fn paintWindowFrame(r: *Renderer, box: Rect, background: ?[4]f32) void {
-    paintTitlebar(r, box);
+pub fn paintWindowFrame(renderer: *Renderer, box: Rect, background: ?[4]f32) void {
+    paintTitlebar(renderer, box);
     const height: f32 = @floatFromInt((chrome.Metrics{}).titlebarHeight());
-    const old_clip = r.clip;
-    r.clip = @import("../paint.zig").intersectClip(old_clip, .{ .x = box.x, .y = box.y + height, .w = box.w, .h = @max(0, box.h - height) });
-    if (background) |bg| paintFrameWithBackground(r, box, bg) else paintFrame(r, box);
-    r.clip = old_clip;
+    const old_clip = renderer.clip;
+    renderer.clip = @import("../paint.zig").intersectClip(old_clip, .{ .x = box.x, .y = box.y + height, .w = box.w, .h = @max(0, box.h - height) });
+    if (background) |background_value| paintFrameWithBackground(renderer, box, background_value) else paintFrame(renderer, box);
+    renderer.clip = old_clip;
 }
 
 pub fn closeBox(width: f32) Rect {
@@ -113,16 +113,16 @@ pub fn closeBox(width: f32) Rect {
 
 /// The app icon and title use the window's chrome metrics, leaving room for
 /// its close control. Dialog bodies keep the app's own text sizes.
-pub fn paintWindowTitle(r: *Renderer, box: Rect, title: []const u8, icon: layout.IconId, image: ?@import("../paint.zig").Image) void {
-    const t = r.palette orelse theme.global;
+pub fn paintWindowTitle(renderer: *Renderer, box: Rect, title: []const u8, icon: layout.IconId, image: ?@import("../paint.zig").Image) void {
+    const palette = renderer.palette orelse theme.global;
     const metrics: chrome.Metrics = .{};
     const x = box.x + @as(f32, @floatFromInt(metrics.length(chrome.title_inset)));
     const size: f32 = @floatFromInt(metrics.iconSize());
     const height: f32 = @floatFromInt(metrics.titlebarHeight());
     const y = box.y + @floor((height - size) / 2);
-    if (image) |im| r.drawImageCover(x, y, size, size, 0, im) else r.drawIcon(x, y, size, size, .{ .id = icon, .color = t.fg });
+    if (image) |picture| renderer.drawImageCover(x, y, size, size, 0, picture) else renderer.drawIcon(x, y, size, size, .{ .id = icon, .color = palette.fg });
     const tx = x + size + @as(f32, @floatFromInt(metrics.length(chrome.title_icon_gap)));
-    r.drawText(tx, box.y, @max(0, box.x + closeBox(box.w).x - tx - 8), height - 1, .{ .content = title, .font_size = t.title_size, .weight = 600, .color = t.fg });
+    renderer.drawText(tx, box.y, @max(0, box.x + closeBox(box.w).x - tx - 8), height - 1, .{ .content = title, .font_size = palette.title_size, .weight = 600, .color = palette.fg });
 }
 
 pub const Header = struct {
@@ -134,23 +134,23 @@ pub const Header = struct {
 };
 
 /// Badge at `x`, `y`; title and subtitle beside it, within `w`.
-pub fn paintHeader(r: *Renderer, x: f32, y: f32, w: f32, header: Header) void {
-    const t = r.palette orelse theme.global;
-    const a = t.accent;
-    r.fillRect(x, y, badge, badge, .{ .color = .{ a[0], a[1], a[2], a[3] * t.dialog_badge_alpha }, .radius = t.dialog_badge_radius });
+pub fn paintHeader(renderer: *Renderer, x: f32, y: f32, w: f32, header: Header) void {
+    const palette = renderer.palette orelse theme.global;
+    const accent = palette.accent;
+    renderer.fillRect(x, y, badge, badge, .{ .color = .{ accent[0], accent[1], accent[2], accent[3] * palette.dialog_badge_alpha }, .radius = palette.dialog_badge_radius });
     // The accent lifted toward white so the glyph reads on its own tint.
-    const glyph: [4]f32 = .{ a[0] + (1 - a[0]) * t.dialog_glyph_lift, a[1] + (1 - a[1]) * t.dialog_glyph_lift, a[2] + (1 - a[2]) * t.dialog_glyph_lift, a[3] };
-    r.drawIcon(x + 15, y + 14, 36, 36, .{ .id = header.icon, .color = glyph });
+    const glyph: [4]f32 = .{ accent[0] + (1 - accent[0]) * palette.dialog_glyph_lift, accent[1] + (1 - accent[1]) * palette.dialog_glyph_lift, accent[2] + (1 - accent[2]) * palette.dialog_glyph_lift, accent[3] };
+    renderer.drawIcon(x + 15, y + 14, 36, 36, .{ .id = header.icon, .color = glyph });
     const tx = x + badge + title_gap;
-    const tw = @max(0, w - badge - title_gap);
-    r.drawText(tx, y, tw, 38, .{ .content = header.title, .font_size = t.dialog_title_size, .weight = 600, .color = t.fg });
-    if (header.subtitle.len > 0) r.drawText(tx, y + 39, tw, 26, .{ .content = header.subtitle, .font_size = t.dialog_subtitle_size, .color = header.subtitle_color orelse t.dim });
+    const title_width = @max(0, w - badge - title_gap);
+    renderer.drawText(tx, y, title_width, 38, .{ .content = header.title, .font_size = palette.dialog_title_size, .weight = 600, .color = palette.fg });
+    if (header.subtitle.len > 0) renderer.drawText(tx, y + 39, title_width, 26, .{ .content = header.subtitle, .font_size = palette.dialog_subtitle_size, .color = header.subtitle_color orelse palette.dim });
 }
 
 /// The panel holding what the dialog is about (an account, a file).
-pub fn paintInset(r: *Renderer, box: Rect) void {
-    const t = r.palette orelse theme.global;
-    r.fillRect(box.x, box.y, box.w, box.h, .{ .color = t.surface, .radius = t.dialog_inset_radius, .relief = t.dialog_inset_relief });
+pub fn paintInset(renderer: *Renderer, box: Rect) void {
+    const palette = renderer.palette orelse theme.global;
+    renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = palette.surface, .radius = palette.dialog_inset_radius, .relief = palette.dialog_inset_relief });
 }
 
 test "header badge takes an accent tint and the frame opaque app colours" {

@@ -68,7 +68,7 @@ pub const Bridge = struct {
     pub fn connect(self: *Bridge, runtime: []const u8) void {
         if (self.connected()) return;
         if (!self.client.connect(runtime)) return;
-        if (self.client.snapshot) |*s| s.deinit();
+        if (self.client.snapshot) |*snapshot| snapshot.deinit();
         self.client.snapshot = null;
         self.synced = false;
         _ = self.client.send(.{ .op = "list" });
@@ -77,9 +77,9 @@ pub const Bridge = struct {
     /// Whether the helper has work this process should stay up for.
     pub fn active(self: *const Bridge) bool {
         if (!self.connected()) return false;
-        for (self.client.items()) |t| {
-            if (t.@"error".len > 0) continue;
-            if (!t.paused or t.pending) return true;
+        for (self.client.items()) |transfer| {
+            if (transfer.@"error".len > 0) continue;
+            if (!transfer.paused or transfer.pending) return true;
         }
         return false;
     }
@@ -95,31 +95,31 @@ pub const Bridge = struct {
         while (self.service.takeTorrentControl()) |queued| self.control(queued);
     }
 
-    fn control(self: *Bridge, c: io_service.TorrentControl) void {
-        const entry = self.byJob(c.job_id) orelse return;
-        const op = switch (c.control) {
+    fn control(self: *Bridge, command: io_service.TorrentControl) void {
+        const entry = self.byJob(command.job_id) orelse return;
+        const operation = switch (command.control) {
             .pause => "pause",
             .@"resume" => "resume",
             .remove_keep => "remove",
             .move_to_trash => "delete_trash",
             .delete_permanently => "delete_permanent",
         };
-        _ = self.client.send(.{ .op = op, .id = entry.id() });
+        _ = self.client.send(.{ .op = operation, .id = entry.id() });
     }
 
     /// The download job `job` mirrors, by its transfer id, while it is live.
     pub fn transferOf(self: *const Bridge, job: JobId) ?[]const u8 {
-        for (&self.entries) |*e| if (e.used and !e.retired and e.job == job) return e.id();
+        for (&self.entries) |*entry| if (entry.used and !entry.retired and entry.job == job) return entry.id();
         return null;
     }
 
     fn byJob(self: *Bridge, job: JobId) ?*Entry {
-        for (&self.entries) |*e| if (e.used and e.job == job) return e;
+        for (&self.entries) |*entry| if (entry.used and entry.job == job) return entry;
         return null;
     }
 
     fn byId(self: *Bridge, id: []const u8) ?*Entry {
-        for (&self.entries) |*e| if (e.used and std.mem.eql(u8, e.id(), id)) return e;
+        for (&self.entries) |*entry| if (entry.used and std.mem.eql(u8, entry.id(), id)) return entry;
         return null;
     }
 
@@ -127,63 +127,63 @@ pub const Bridge = struct {
     pub fn mirror(self: *Bridge, now_ms: i64) void {
         const sample = now_ms - self.last_sample_ms >= 1000;
         if (sample) self.last_sample_ms = now_ms;
-        for (&self.entries) |*e| e.seen = false;
-        for (self.client.items()) |t| {
-            if (t.id.len == 0 or t.id.len > 64) continue;
-            const stopped = t.finished and t.paused and t.@"error".len == 0;
-            var entry = self.byId(t.id);
+        for (&self.entries) |*entry| entry.seen = false;
+        for (self.client.items()) |transfer| {
+            if (transfer.id.len == 0 or transfer.id.len > 64) continue;
+            const stopped = transfer.finished and transfer.paused and transfer.@"error".len == 0;
+            var entry = self.byId(transfer.id);
             if (entry == null) {
                 // Stopped before this process saw it: history, not a job.
                 if (stopped and !self.synced) {
-                    if (self.add(t.id)) |e| {
-                        e.retired = true;
-                        e.seen = true;
+                    if (self.add(transfer.id)) |added| {
+                        added.retired = true;
+                        added.seen = true;
                     }
                     continue;
                 }
-                entry = self.add(t.id) orelse continue;
+                entry = self.add(transfer.id) orelse continue;
                 entry.?.job = self.next_job;
                 self.next_job += 1;
-                self.service.createJobRecord(record(entry.?.job, t), false) catch {
+                self.service.createJobRecord(record(entry.?.job, transfer), false) catch {
                     entry.?.used = false;
                     continue;
                 };
             }
-            const e = entry.?;
-            e.seen = true;
-            if (e.retired) {
+            const found = entry.?;
+            found.seen = true;
+            if (found.retired) {
                 // Resumed after it stopped: a new job from here on.
                 if (stopped) continue;
-                e.retired = false;
-                e.job = self.next_job;
+                found.retired = false;
+                found.job = self.next_job;
                 self.next_job += 1;
-                self.service.createJobRecord(record(e.job, t), false) catch {
-                    e.retired = true;
+                self.service.createJobRecord(record(found.job, transfer), false) catch {
+                    found.retired = true;
                     continue;
                 };
             }
-            const r = record(e.job, t);
-            self.service.updateJobRecord(r) catch {};
-            if (sample and !r.state.isTerminal()) self.service.appendRateSample(e.job, r.rate_bytes_per_second);
+            const updated = record(found.job, transfer);
+            self.service.updateJobRecord(updated) catch {};
+            if (sample and !updated.state.isTerminal()) self.service.appendRateSample(found.job, updated.rate_bytes_per_second);
             if (stopped) {
-                self.service.retireJobRecord(e.job) catch {};
-                e.retired = true;
+                self.service.retireJobRecord(found.job) catch {};
+                found.retired = true;
             }
         }
         // Removed from the helper: cancelled, and gone.
-        for (&self.entries) |*e| {
-            if (!e.used or e.seen) continue;
-            if (!e.retired) self.finish(e.job, .cancelled);
-            e.used = false;
+        for (&self.entries) |*entry| {
+            if (!entry.used or entry.seen) continue;
+            if (!entry.retired) self.finish(entry.job, .cancelled);
+            entry.used = false;
         }
         self.synced = true;
     }
 
     fn add(self: *Bridge, id: []const u8) ?*Entry {
-        for (&self.entries) |*e| if (!e.used) {
-            e.* = .{ .used = true, .id_len = @intCast(id.len) };
-            @memcpy(e.id_buf[0..id.len], id);
-            return e;
+        for (&self.entries) |*entry| if (!entry.used) {
+            entry.* = .{ .used = true, .id_len = @intCast(id.len) };
+            @memcpy(entry.id_buf[0..id.len], id);
+            return entry;
         };
         return null;
     }
@@ -202,38 +202,38 @@ pub const Bridge = struct {
 
     /// The helper went away: its downloads have no outcome here.
     fn retireAll(self: *Bridge) void {
-        for (&self.entries) |*e| {
-            if (e.used and !e.retired) self.finish(e.job, .cancelled);
-            e.* = .{};
+        for (&self.entries) |*entry| {
+            if (entry.used and !entry.retired) self.finish(entry.job, .cancelled);
+            entry.* = .{};
         }
     }
 };
 
 /// What a download shows as a job.
-pub fn record(job: JobId, t: torrents.Transfer) JobRecord {
-    var r: JobRecord = .{ .id = job, .kind = .download, .source_count = 1 };
-    r.setLabel(t.name);
-    r.setDestination(t.download_directory);
-    r.state = state(t);
-    r.choose_files = t.pending and t.metadata and t.@"error".len == 0;
-    r.completed_bytes = @intCast(@max(0, t.done));
-    r.total_bytes = @intCast(@max(0, t.total));
-    const down: u64 = @intCast(@max(0, t.download_rate));
-    const up: u64 = @intCast(@max(0, t.upload_rate));
+pub fn record(job: JobId, transfer: torrents.Transfer) JobRecord {
+    var job_record: JobRecord = .{ .id = job, .kind = .download, .source_count = 1 };
+    job_record.setLabel(transfer.name);
+    job_record.setDestination(transfer.download_directory);
+    job_record.state = state(transfer);
+    job_record.choose_files = transfer.pending and transfer.metadata and transfer.@"error".len == 0;
+    job_record.completed_bytes = @intCast(@max(0, transfer.done));
+    job_record.total_bytes = @intCast(@max(0, transfer.total));
+    const down: u64 = @intCast(@max(0, transfer.download_rate));
+    const up: u64 = @intCast(@max(0, transfer.upload_rate));
     // A seeding download's speed is what it shares.
-    r.rate_bytes_per_second = if (r.state == .seeding) up else if (r.state == .running) down else 0;
-    r.upload_rate_bytes_per_second = up;
-    r.uploaded_bytes = @intCast(@max(0, t.uploaded));
-    r.ratio_limit = @intCast(std.math.clamp(t.ratio, 0, 255));
-    r.peers = @intCast(@max(0, t.peers));
-    return r;
+    job_record.rate_bytes_per_second = if (job_record.state == .seeding) up else if (job_record.state == .running) down else 0;
+    job_record.upload_rate_bytes_per_second = up;
+    job_record.uploaded_bytes = @intCast(@max(0, transfer.uploaded));
+    job_record.ratio_limit = @intCast(std.math.clamp(transfer.ratio, 0, 255));
+    job_record.peers = @intCast(@max(0, transfer.peers));
+    return job_record;
 }
 
-fn state(t: torrents.Transfer) io_service.JobState {
-    if (t.@"error".len > 0) return .failed;
-    if (t.pending) return if (t.metadata) .queued else .planning;
-    if (t.finished) return if (t.paused) .completed else .seeding;
-    if (t.paused) return .paused;
+fn state(transfer: torrents.Transfer) io_service.JobState {
+    if (transfer.@"error".len > 0) return .failed;
+    if (transfer.pending) return if (transfer.metadata) .queued else .planning;
+    if (transfer.finished) return if (transfer.paused) .completed else .seeding;
+    if (transfer.paused) return .paused;
     return .running;
 }
 

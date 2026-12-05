@@ -60,16 +60,16 @@ pub const Layout = struct {
             }
             // The longest prefix that fits, at least one character.
             var fit = nextBoundary(text, line_start);
-            var lo = fit;
-            var hi = end;
-            while (lo < hi) {
-                var mid = lo + (hi - lo + 1) / 2;
-                while (mid > lo and !isBoundary(text, mid)) mid -= 1;
-                if (mid == lo) break;
+            var low = fit;
+            var high = end;
+            while (low < high) {
+                var mid = low + (high - low + 1) / 2;
+                while (mid > low and !isBoundary(text, mid)) mid -= 1;
+                if (mid == low) break;
                 if (measure.of(text[line_start..mid]) <= width) {
-                    lo = mid;
+                    low = mid;
                     fit = mid;
-                } else hi = mid - 1;
+                } else high = mid - 1;
             }
             // Prefer breaking after the last space in what fits; the spaces
             // stay on this line.
@@ -107,25 +107,25 @@ pub const Layout = struct {
     pub fn caret(self: *const Layout, text: []const u8, pos: usize, measure: Measure) struct { line: usize, x: f64 } {
         const line_index = self.lineOf(pos);
         if (self.lines.items.len == 0) return .{ .line = 0, .x = 0 };
-        const l = self.lines.items[line_index];
-        const clamped = std.math.clamp(pos, l.start, l.end);
-        return .{ .line = line_index, .x = measure.of(text[l.start..clamped]) };
+        const lines = self.lines.items[line_index];
+        const clamped = std.math.clamp(pos, lines.start, lines.end);
+        return .{ .line = line_index, .x = measure.of(text[lines.start..clamped]) };
     }
 
     /// The offset nearest to `x` on line `line_index`.
     pub fn positionOnLine(self: *const Layout, text: []const u8, line_index: usize, x: f64, measure: Measure) usize {
         if (self.lines.items.len == 0) return 0;
-        const l = self.lines.items[@min(line_index, self.lines.items.len - 1)];
+        const lines = self.lines.items[@min(line_index, self.lines.items.len - 1)];
         // A wrapped line's last space belongs to the break: the caret can't
         // sit after it, or it would show at the start of the next line.
-        const wrapped = line_index + 1 < self.lines.items.len and self.lines.items[line_index + 1].start == l.end and l.end > l.start;
-        const limit = if (wrapped) prevBoundary(text, l.end) else l.end;
-        var best = l.start;
+        const wrapped = line_index + 1 < self.lines.items.len and self.lines.items[line_index + 1].start == lines.end and lines.end > lines.start;
+        const limit = if (wrapped) prevBoundary(text, lines.end) else lines.end;
+        var best = lines.start;
         var best_distance = @abs(x);
-        var pos = l.start;
+        var pos = lines.start;
         while (pos < limit) {
             pos = nextBoundary(text, pos);
-            const distance = @abs(measure.of(text[l.start..pos]) - x);
+            const distance = @abs(measure.of(text[lines.start..pos]) - x);
             if (distance > best_distance) break;
             best = pos;
             best_distance = distance;
@@ -157,9 +157,9 @@ pub const Layout = struct {
     pub fn lineBounds(self: *const Layout, text: []const u8, pos: usize) struct { start: usize, end: usize } {
         if (self.lines.items.len == 0) return .{ .start = 0, .end = 0 };
         const index = self.lineOf(pos);
-        const l = self.lines.items[index];
-        const wrapped = index + 1 < self.lines.items.len and self.lines.items[index + 1].start == l.end and l.end > l.start;
-        return .{ .start = l.start, .end = if (wrapped) prevBoundary(text, l.end) else l.end };
+        const lines = self.lines.items[index];
+        const wrapped = index + 1 < self.lines.items.len and self.lines.items[index + 1].start == lines.end and lines.end > lines.start;
+        return .{ .start = lines.start, .end = if (wrapped) prevBoundary(text, lines.end) else lines.end };
     }
 };
 
@@ -167,11 +167,11 @@ pub const Layout = struct {
 /// apart) inside a view `view_height` tall, moving as little as possible.
 pub fn scrollToLine(scroll: f64, line: usize, line_height: f64, view_height: f64, content_lines: usize) f64 {
     const top = @as(f64, @floatFromInt(line)) * line_height;
-    var s = scroll;
-    if (top < s) s = top;
-    if (top + line_height > s + view_height) s = top + line_height - view_height;
+    var top_line = scroll;
+    if (top < top_line) top_line = top;
+    if (top + line_height > top_line + view_height) top_line = top + line_height - view_height;
     const max = @max(0, @as(f64, @floatFromInt(content_lines)) * line_height - view_height);
-    return std.math.clamp(s, 0, max);
+    return std.math.clamp(top_line, 0, max);
 }
 
 fn isBoundary(text: []const u8, pos: usize) bool {
@@ -179,15 +179,15 @@ fn isBoundary(text: []const u8, pos: usize) bool {
 }
 
 pub fn nextBoundary(text: []const u8, pos: usize) usize {
-    var p = @min(text.len, pos + 1);
-    while (p < text.len and text[p] & 0xc0 == 0x80) p += 1;
-    return p;
+    var at = @min(text.len, pos + 1);
+    while (at < text.len and text[at] & 0xc0 == 0x80) at += 1;
+    return at;
 }
 
 pub fn prevBoundary(text: []const u8, pos: usize) usize {
-    var p = pos -| 1;
-    while (p > 0 and text[p] & 0xc0 == 0x80) p -= 1;
-    return p;
+    var at = pos -| 1;
+    while (at > 0 and text[at] & 0xc0 == 0x80) at -= 1;
+    return at;
 }
 
 // Tests measure every character as 10 units wide.
@@ -198,7 +198,7 @@ const fixed: Measure = .{ .context = undefined, .width = tenEach };
 
 fn expectLines(layout: *const Layout, text: []const u8, expected: []const []const u8) !void {
     try std.testing.expectEqual(expected.len, layout.lines.items.len);
-    for (layout.lines.items, expected) |l, want| try std.testing.expectEqualStrings(want, text[l.start..l.end]);
+    for (layout.lines.items, expected) |line, want| try std.testing.expectEqualStrings(want, text[line.start..line.end]);
 }
 
 test "wraps at spaces, breaks long words, keeps hard breaks and empty lines" {

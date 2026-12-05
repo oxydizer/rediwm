@@ -182,7 +182,7 @@ pub const Manager = struct {
         self.releaseInhibitor(.sleep);
         if (self.sleep_timer) |timer| timer.remove();
         if (self.command_child) |child| child.detach();
-        if (self.conn) |c| c.destroy();
+        if (self.conn) |conn| conn.destroy();
         if (self.signal_sender) |sender| self.allocator.free(sender);
         if (self.session_path) |path| self.allocator.free(path);
         self.allocator.destroy(self);

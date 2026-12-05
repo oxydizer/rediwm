@@ -19,8 +19,8 @@ fn unhex(a: Allocator, hex: []const u8) []const u8 {
     if (hex.len % 2 != 0) return "";
     const out = a.alloc(u8, hex.len / 2) catch return "";
     _ = std.fmt.hexToBytes(out, hex) catch return "";
-    for (out) |*ch| if (ch.* < 0x20 or ch.* > 0x7e) {
-        ch.* = '?';
+    for (out) |*char| if (char.* < 0x20 or char.* > 0x7e) {
+        char.* = '?';
     };
     return out;
 }
@@ -45,14 +45,14 @@ pub fn parseTuple(a: Allocator, line: []const u8, v6: bool) ?model.Rule {
         body = body[0..i];
     }
     var fields: [9][]const u8 = undefined;
-    var n: usize = 0;
-    var it = std.mem.tokenizeAny(u8, body, " \t");
-    while (it.next()) |field| {
-        if (n == fields.len) return null;
-        fields[n] = field;
-        n += 1;
+    var count: usize = 0;
+    var words = std.mem.tokenizeAny(u8, body, " \t");
+    while (words.next()) |field| {
+        if (count == fields.len) return null;
+        fields[count] = field;
+        count += 1;
     }
-    if (n < 6) return null;
+    if (count < 6) return null;
     var rule: model.Rule = .{ .family = if (v6) .v6 else .v4, .comment = comment };
     const action_word = fields[0];
     if (std.mem.indexOfScalar(u8, action_word, ':') != null) rule.raw = a.dupe(u8, body) catch "";
@@ -66,8 +66,8 @@ pub fn parseTuple(a: Allocator, line: []const u8, v6: bool) ?model.Rule {
         if (rule.raw.len == 0) rule.raw = a.dupe(u8, body) catch "";
     }
     rule.source = if (model.isAnywhere(src)) "" else a.dupe(u8, src) catch "";
-    if (n == 7 or n == 9) {
-        const dir = fields[n - 1];
+    if (count == 7 or count == 9) {
+        const dir = fields[count - 1];
         rule.direction = if (std.mem.startsWith(u8, dir, "out")) .out else .in;
         if (std.mem.indexOfScalar(u8, dir, '_')) |i| {
             if (std.mem.indexOfScalar(u8, dir, '!') != null) {
@@ -75,12 +75,12 @@ pub fn parseTuple(a: Allocator, line: []const u8, v6: bool) ?model.Rule {
             } else rule.iface = a.dupe(u8, dir[i + 1 ..]) catch "";
         }
     }
-    if (n >= 8) {
+    if (count >= 8) {
         if (!std.mem.eql(u8, fields[6], "-")) rule.service = std.mem.replaceOwned(u8, a, fields[6], "%20", " ") catch "";
         if (!std.mem.eql(u8, fields[7], "-") and rule.raw.len == 0) rule.raw = a.dupe(u8, body) catch "";
     }
     if (rule.service.len == 0) {
-        if (services.named(rule.proto, rule.port)) |s| rule.service = s.id;
+        if (services.named(rule.proto, rule.port)) |found| rule.service = found.id;
     }
     return rule;
 }
@@ -162,8 +162,8 @@ fn actionWord(action: model.Action) []const u8 {
     };
 }
 
-pub fn policyWord(p: model.Policy) []const u8 {
-    return switch (p) {
+pub fn policyWord(which: model.Policy) []const u8 {
+    return switch (which) {
         .accept => "allow",
         .drop => "deny",
         .reject => "reject",
@@ -184,8 +184,8 @@ pub fn commands(a: Allocator, rule: model.Rule, delete: bool) ![]const []const [
     var buffer: [8]services.Port = undefined;
     const ports = own.expand(rule, &buffer);
     const sources: []const []const u8 = if (std.mem.eql(u8, rule.source, "lan")) &lan_sources else &.{rule.source};
-    for (ports) |p| {
-        const protos: []const model.Proto = if (p.proto == .both and std.mem.indexOfAny(u8, p.port, "-:") != null) &.{ .tcp, .udp } else &.{p.proto};
+    for (ports) |each| {
+        const protos: []const model.Proto = if (each.proto == .both and std.mem.indexOfAny(u8, each.port, "-:") != null) &.{ .tcp, .udp } else &.{each.proto};
         for (protos) |proto| for (sources) |src| {
             if (rule.family == .v4 and std.mem.indexOfScalar(u8, src, ':') != null) continue;
             if (rule.family == .v6 and src.len != 0 and std.mem.indexOfScalar(u8, src, ':') == null) continue;
@@ -202,8 +202,8 @@ pub fn commands(a: Allocator, rule: model.Rule, delete: bool) ![]const []const [
             };
             const remote = if (src.len == 0) any else src;
             if (rule.direction == .in) try argv.appendSlice(a, &.{ "from", remote, "to", "any" }) else try argv.appendSlice(a, &.{ "from", "any", "to", remote });
-            if (p.port.len != 0) {
-                const port = try std.mem.replaceOwned(u8, a, p.port, "-", ":");
+            if (each.port.len != 0) {
+                const port = try std.mem.replaceOwned(u8, a, each.port, "-", ":");
                 try argv.appendSlice(a, &.{ "port", port });
             }
             if (!delete and rule.comment.len != 0) try argv.appendSlice(a, &.{ "comment", rule.comment });

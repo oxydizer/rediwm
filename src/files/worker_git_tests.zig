@@ -4,7 +4,7 @@
 //! result for the folder on screen and drops any other.
 
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const git = @import("git.zig");
 const worker_mod = @import("worker.zig");
 const app_listing = @import("app_listing.zig");

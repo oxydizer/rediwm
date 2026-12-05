@@ -4,7 +4,7 @@ const App = @import("app.zig").App;
 const header = @import("header.zig");
 const draw = @import("app_draw.zig");
 const ui = @import("ui");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const scrollbar = ui.widgets.scrollbar;
 const playlist = @import("app_audio_playlist.zig");
 
@@ -73,10 +73,10 @@ const Layout = struct {
 const time_size = 13;
 const time_sample = "00:00 / 00:00";
 
-fn arrange(r: header.Rect) Layout {
-    const title_x = r.x + 112;
-    const end = r.x + r.w - 82;
-    if (r.w < single_row_min) {
+fn arrange(bar: header.Rect) Layout {
+    const title_x = bar.x + 112;
+    const end = bar.x + bar.w - 82;
+    if (bar.w < single_row_min) {
         const time_w: f64 = ui.paint.labelWidth(time_sample, @floatCast(ui.cairo.statusSize()));
         const content_w = @max(0, end - title_x);
         return .{ .stacked = true, .title_x = title_x, .title_w = @max(0, content_w - time_w - 8), .slider_x = title_x + 6, .slider_w = @max(0, content_w - 12), .time_x = end - time_w, .time_w = time_w };
@@ -89,28 +89,28 @@ fn arrange(r: header.Rect) Layout {
     return .{ .stacked = false, .title_x = title_x, .title_w = title_w, .slider_x = slider_x, .slider_w = @max(0, pill_x - 14 - slider_x), .time_x = pill_x, .time_w = pill_w };
 }
 
-fn box(r: header.Rect, id: Id) header.Rect {
-    const l = arrange(r);
-    const small = r.y + (r.h - 28) / 2;
-    const large = r.y + (r.h - 32) / 2;
+fn box(bar: header.Rect, id: Id) header.Rect {
+    const parts = arrange(bar);
+    const small = bar.y + (bar.h - 28) / 2;
+    const large = bar.y + (bar.h - 32) / 2;
     return switch (id) {
-        .previous => .{ .x = r.x + 6, .y = small, .w = 28, .h = 28 },
-        .play => .{ .x = r.x + 38, .y = large, .w = 32, .h = 32 },
-        .next => .{ .x = r.x + 74, .y = small, .w = 28, .h = 28 },
-        .slider => if (l.stacked) .{ .x = l.slider_x, .y = r.y + r.h - 21, .w = l.slider_w, .h = 20 } else .{ .x = l.slider_x, .y = large, .w = l.slider_w, .h = 32 },
-        .stop => .{ .x = r.x + r.w - 72, .y = large, .w = 32, .h = 32 },
-        .playlist => .{ .x = r.x + r.w - 38, .y = large, .w = 32, .h = 32 },
+        .previous => .{ .x = bar.x + 6, .y = small, .w = 28, .h = 28 },
+        .play => .{ .x = bar.x + 38, .y = large, .w = 32, .h = 32 },
+        .next => .{ .x = bar.x + 74, .y = small, .w = 28, .h = 28 },
+        .slider => if (parts.stacked) .{ .x = parts.slider_x, .y = bar.y + bar.h - 21, .w = parts.slider_w, .h = 20 } else .{ .x = parts.slider_x, .y = large, .w = parts.slider_w, .h = 32 },
+        .stop => .{ .x = bar.x + bar.w - 72, .y = large, .w = 32, .h = 32 },
+        .playlist => .{ .x = bar.x + bar.w - 38, .y = large, .w = 32, .h = 32 },
     };
 }
 
 fn control(self: *App, id: Id) ?ui.layout.Widget {
-    const b = box(rect(self) orelse return null, id);
+    const area = box(rect(self) orelse return null, id);
     return .{
         .kind = .{ .slider = .{ .owner = self, .value = fraction(self), .min = 0, .max = 1, .style = .settings, .feel = self.audio_bar.appearance, .on_change = previewChanged } },
-        .computed_x = @floatCast(b.x),
-        .computed_y = @floatCast(b.y),
-        .computed_width = @floatCast(b.w),
-        .computed_height = @floatCast(b.h),
+        .computed_x = @floatCast(area.x),
+        .computed_y = @floatCast(area.y),
+        .computed_width = @floatCast(area.w),
+        .computed_height = @floatCast(area.h),
     };
 }
 
@@ -154,7 +154,7 @@ pub fn motion(self: *App, x: f64, y: f64) bool {
     self.mouse_x = x;
     self.mouse_y = y;
     ui.widgets.slider.setFromPointer(&widget, @floatCast(x));
-    if (rect(self)) |r| self.addDamage(r);
+    if (rect(self)) |bar| self.addDamage(bar);
     return true;
 }
 
@@ -163,7 +163,7 @@ pub fn release(self: *App) bool {
     const value = self.audio_bar.preview;
     self.audio_bar.drag.end();
     seek(self, value);
-    if (rect(self)) |r| self.addDamage(r);
+    if (rect(self)) |bar| self.addDamage(bar);
     return true;
 }
 
@@ -171,7 +171,7 @@ pub fn step(self: *App, now: i64) void {
     const seekable = visible(self) and self.audio_state.length_us > 0;
     const hovered = hit(self, self.mouse_x, self.mouse_y) == @intFromEnum(Id.slider);
     if (self.audio_bar.appearance.step(now, false, hovered, self.audio_bar.drag.active, seekable)) {
-        if (rect(self)) |r| self.addDamage(r);
+        if (rect(self)) |bar| self.addDamage(bar);
     }
 }
 
@@ -209,36 +209,36 @@ pub fn click(self: *App, x: f64, y: f64) bool {
             self.audio_bar.preview = fraction(self);
             self.audio_bar.drag.active = true;
             _ = motion(self, x, y);
-            if (rect(self)) |r| self.addDamage(r);
+            if (rect(self)) |bar| self.addDamage(bar);
         },
     }
     return true;
 }
 
 pub fn paint(self: *App, cr: *c.cairo_t) void {
-    const r = rect(self) orelse return;
+    const bar = rect(self) orelse return;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
-    c.cairo_rectangle(cr, r.x, r.y, r.w, r.h);
+    c.cairo_rectangle(cr, bar.x, bar.y, bar.w, bar.h);
     c.cairo_clip(cr);
-    const t = ui.theme.global;
-    draw.setSource(cr, t.app_divider);
-    draw.roundedRect(cr, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, (r.h - 1) / 2);
+    const tokens = ui.theme.global;
+    draw.setSource(cr, tokens.app_divider);
+    draw.roundedRect(cr, bar.x + 0.5, bar.y + 0.5, bar.w - 1, bar.h - 1, (bar.h - 1) / 2);
     c.cairo_set_line_width(cr, 1);
     c.cairo_stroke(cr);
-    const l = arrange(r);
-    const size = if (l.stacked) ui.cairo.statusSize() else ui.cairo.textSize();
+    const parts = arrange(bar);
+    const size = if (parts.stacked) ui.cairo.statusSize() else ui.cairo.textSize();
     const metrics = draw.fontMetrics(cr, size);
-    const baseline = if (l.stacked) r.y + 4 + metrics.ascent else r.y + (r.h + metrics.ascent - metrics.descent) / 2;
-    draw.setSource(cr, t.window_fg);
-    draw.drawEllipsis(cr, std.fs.path.basename(self.audio_state.file()), l.title_x, baseline, l.title_w, size, true);
+    const baseline = if (parts.stacked) bar.y + 4 + metrics.ascent else bar.y + (bar.h + metrics.ascent - metrics.descent) / 2;
+    draw.setSource(cr, tokens.window_fg);
+    draw.drawEllipsis(cr, std.fs.path.basename(self.audio_state.file()), parts.title_x, baseline, parts.title_w, size, true);
     var time_buf: [64]u8 = undefined;
     const duration: u64 = @intCast(@max(0, @divTrunc(self.audio_state.length_us, 1_000_000)));
     const elapsed: u64 = @intFromFloat(@as(f64, fraction(self)) * @as(f64, @floatFromInt(duration)));
     const time = std.fmt.bufPrint(&time_buf, "{d}:{d:0>2} / {d}:{d:0>2}", .{ @divTrunc(elapsed, 60), @mod(elapsed, 60), @divTrunc(duration, 60), @mod(duration, 60) }) catch "";
-    if (l.stacked) {
+    if (parts.stacked) {
         const width = draw.measureText(cr, time, size, false);
-        draw.drawEllipsis(cr, time, l.time_x + @max(0, l.time_w - width), baseline, l.time_w, size, false);
+        draw.drawEllipsis(cr, time, parts.time_x + @max(0, parts.time_w - width), baseline, parts.time_w, size, false);
     }
 
     const hovered = hit(self, self.mouse_x, self.mouse_y);
@@ -257,12 +257,12 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
             ui.paint.paintSlider(&widget, widget.kind.slider, &layer.renderer);
             continue;
         }
-        const b = box(r, id);
-        var layer = ui.cairo.Layer.begin(cr, .{ .x = @floatCast(b.x), .y = @floatCast(b.y), .w = @floatCast(b.w), .h = @floatCast(b.h) }) orelse continue;
+        const area = box(bar, id);
+        var layer = ui.cairo.Layer.begin(cr, .{ .x = @floatCast(area.x), .y = @floatCast(area.y), .w = @floatCast(area.w), .h = @floatCast(area.h) }) orelse continue;
         defer layer.finish();
         ui.widgets.button.paint(&layer.renderer, layer.local(), .{
             .variant = if (id == .play) .primary else .ghost,
-            .radius = @floatCast(b.h / 2),
+            .radius = @floatCast(area.h / 2),
             .icon = switch (id) {
                 .previous => .skip_previous,
                 .next => .skip_next,
@@ -285,13 +285,13 @@ pub fn paint(self: *App, cr: *c.cairo_t) void {
     }
 
     // On one row the time sits in the Settings value pill.
-    if (l.stacked) return;
-    var pill = ui.widgets.slider.valuePill(time, time_size, t.window_fg);
+    if (parts.stacked) return;
+    var pill = ui.widgets.slider.valuePill(time, time_size, tokens.window_fg);
     pill.kind.text.glow = if (self.audio_bar.drag.active) self.audio_bar.appearance.accent else 0;
     const pill_h: f64 = 26;
-    var layer = ui.cairo.Layer.begin(cr, .{ .x = @floatCast(l.time_x), .y = @floatCast(r.y + (r.h - pill_h) / 2), .w = @floatCast(l.time_w), .h = pill_h }) orelse return;
+    var layer = ui.cairo.Layer.begin(cr, .{ .x = @floatCast(parts.time_x), .y = @floatCast(bar.y + (bar.h - pill_h) / 2), .w = @floatCast(parts.time_w), .h = pill_h }) orelse return;
     defer layer.finish();
-    pill.computed_width = @floatCast(l.time_w);
+    pill.computed_width = @floatCast(parts.time_w);
     pill.computed_height = @floatCast(pill_h);
     ui.paint.paintPill(&pill, pill.kind.text, &layer.renderer);
 }

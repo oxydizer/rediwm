@@ -1,7 +1,7 @@
 //! What a file copy does about a destination that already exists, and the
 //! times a copy keeps so a later copy can recognise it.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 /// FAT and exFAT keep modification times to 2 s (and no nanoseconds), so a
 /// file copied there reads up to that much apart from its source.

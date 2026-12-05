@@ -194,17 +194,17 @@ pub fn prefetchAhead(menu: *StartMenu, scroll_offset: f32, first_visible: ?usize
 
     if (forward) {
         var idx = last_visible + 1;
-        var n: usize = 0;
-        while (n < visible_count and idx < menu.model.results.len) : ({
+        var count: usize = 0;
+        while (count < visible_count and idx < menu.model.results.len) : ({
             idx += 1;
-            n += 1;
+            count += 1;
         }) {
             if (menu.model.results[idx].icon) |name| menu.server.iconPrefetch(name, size_px);
         }
     } else {
         var idx = first;
-        var n: usize = 0;
-        while (n < visible_count and idx > 0) : (n += 1) {
+        var count: usize = 0;
+        while (count < visible_count and idx > 0) : (count += 1) {
             idx -= 1;
             if (menu.model.results[idx].icon) |name| menu.server.iconPrefetch(name, size_px);
         }
@@ -219,7 +219,7 @@ pub fn paintContent(menu: *StartMenu) void {
         return;
     };
 
-    const t0 = panel_present.nowNs();
+    const started = panel_present.nowNs();
     _ = menu.loadVisibleIcons();
     var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
     renderer.palette = menuPalette();
@@ -227,7 +227,7 @@ pub fn paintContent(menu: *StartMenu) void {
     ui.input.active_dispatcher = &menu.dispatcher;
     menu.background.paintIncremental(gpa, &menu.root, &renderer, &buf.stamp);
     ui.input.active_dispatcher = null;
-    const elapsed_ns = panel_present.nowNs() -| t0;
+    const elapsed_ns = panel_present.nowNs() -| started;
 
     buf.publish(menu.buffer_node, scale, menu.background.damage);
     menu.buffer_node.setDestSize(menu.panel_box.width, menu.panel_box.height);
@@ -238,10 +238,10 @@ pub fn paintContent(menu: *StartMenu) void {
 
 pub fn applyPresentation(menu: *StartMenu, now_ms: i64) void {
     if (menu.panel_box.width <= 0 or menu.panel_box.height <= 0) return;
-    const t = menu.slide.value(now_ms);
-    panel_present.applySlide(menu.buffer_node, menu.panel_box, t, if (menu.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
+    const progress = menu.slide.value(now_ms);
+    panel_present.applySlide(menu.buffer_node, menu.panel_box, progress, if (menu.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
     // Keep the rounded blur inside a straight corner cut, as on the dock.
     const radius = @max(theme.global.start_menu_radius, theme.global.start_menu_bevel * 1.71);
-    glass.Effect.configure(menu.glass_effect, radius, t);
-    if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(t, slide_distance) == 0)) menu.state = .open;
+    glass.Effect.configure(menu.glass_effect, radius, progress);
+    if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
 }

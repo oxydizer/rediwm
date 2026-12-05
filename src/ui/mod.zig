@@ -8,11 +8,15 @@ pub const window_chrome = @import("window_chrome.zig");
 pub const theme = @import("theme.zig");
 pub const border_glow = @import("border_glow");
 pub const input = @import("input.zig");
+pub const button_interaction = @import("button_interaction.zig");
 pub const interaction_surface = @import("interaction_surface.zig");
 pub const trackpad_navigation = @import("trackpad_navigation.zig");
 
 pub const widgets = struct {
+    pub const radio_list = @import("widgets/radio_list.zig");
     pub const highlight = @import("widgets/highlight.zig");
+    pub const row = @import("widgets/row.zig");
+    pub const tooltip = @import("widgets/tooltip.zig");
     pub const scrollbar = @import("widgets/scrollbar.zig");
     pub const splitter = @import("widgets/splitter.zig");
     pub const select = @import("widgets/select.zig");
@@ -36,6 +40,7 @@ pub const widgets = struct {
     pub const title_tabs = @import("widgets/title_tabs.zig");
 };
 pub const anim = @import("anim.zig");
+pub const blend = @import("blend.zig");
 pub const cairo = @import("cairo.zig");
 pub const repaint = @import("repaint.zig");
 pub const client_cursor = @import("client_cursor.zig");

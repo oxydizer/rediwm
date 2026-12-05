@@ -91,5 +91,5 @@ pub fn newOutput(listener: *wl.Listener(*wlr.Output), wlr_output: *wlr.Output) v
         wlr_output.destroy();
         return;
     };
-    if (server.xwayland) |xw| xw.refreshScale();
+    if (server.xwayland) |xwayland| xwayland.refreshScale();
 }

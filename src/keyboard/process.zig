@@ -67,7 +67,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     }
     if (keyboard.server.polkit_dialog != null) {
         if (@import("../input/text_input.zig").isVirtual(keyboard.device)) return;
-        if (keyboard.server.virtual_input) |vi| if (keyboard.device == &vi.keyboard.wlr_kbd.base) return;
+        if (keyboard.server.virtual_input) |virtual_input| if (keyboard.device == &virtual_input.keyboard.wlr_kbd.base) return;
         if (event_keycode < keyboard.polkit_consumed.len) keyboard.polkit_consumed[event_keycode] = state == .pressed;
         keyboard.stopRepeat();
         keyboard.server.input.seat.setKeyboard(wlr_keyboard);
@@ -83,8 +83,8 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     // Synthetic input retains the lock's existing denial policy. Only the
     // built-in device actions below bypass the ordinary menu/lock routing.
     if (keyboard.server.locker != null) {
-        if (keyboard.server.virtual_input) |vi| {
-            if (keyboard.device == &vi.keyboard.wlr_kbd.base) return;
+        if (keyboard.server.virtual_input) |virtual_input| {
+            if (keyboard.device == &virtual_input.keyboard.wlr_kbd.base) return;
         }
     }
     // Route releases to the recipient of the press, even if focus/grab policy
@@ -159,8 +159,8 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
     }
 
     if (keyboard.server.locker) |lock| {
-        if (keyboard.server.virtual_input) |vi| {
-            if (keyboard.device == &vi.keyboard.wlr_kbd.base) return;
+        if (keyboard.server.virtual_input) |virtual_input| {
+            if (keyboard.device == &virtual_input.keyboard.wlr_kbd.base) return;
         }
         keyboard.server.input.seat.setKeyboard(wlr_keyboard);
         @import("../input/layouts.zig").activate(keyboard);
@@ -243,7 +243,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         const mods = wlr_keyboard.getModifiers();
         for (keyboard.bindingSyms(keycode)) |sym| {
             const action = keyboard.server.config.lookupKeybind(mods, sym);
-            const cycle = if (action) |a| a == .focus_next or a == .focus_prev else false;
+            const cycle = if (action) |current_action| current_action == .focus_next or current_action == .focus_prev else false;
             // Only a switcher already open keeps cycling under an inhibitor.
             if ((mods.alt or mods.ctrl) and cycle and ((!inhibited and !client_tab_cycle) or keyboard.server.switcher.active())) {
                 const input = &keyboard.server.input;
@@ -252,8 +252,8 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                     input.pan_session = null;
                 }
                 if (input.cursor_mode != .passthrough or input.active_buttons != 0) return;
-                if (keyboard.server.input.open_start_menu) |sm| if (Output.fromWlr(sm.wlr_output)) |out| out.closeStartMenu();
-                if (keyboard.server.input.open_power_menu) |pm| if (Output.fromWlr(pm.wlr_output)) |out| out.closePowerMenu();
+                if (keyboard.server.input.open_start_menu) |menu| if (Output.fromWlr(menu.wlr_output)) |out| out.closeStartMenu();
+                if (keyboard.server.input.open_power_menu) |menu| if (Output.fromWlr(menu.wlr_output)) |out| out.closePowerMenu();
                 keyboard.server.switcher.step(keyboard.server, action.? == .focus_prev, if (mods.alt) .alt else .ctrl);
                 if (keyboard.server.switcher.active() and keyboard.server.config.input.key_repeat_rate > 0) {
                     if (keyboard.switcher_timer == null) keyboard.switcher_timer = keyboard.server.wl_server.getEventLoop().addTimer(*Keyboard, repeatSwitcher, keyboard) catch null;
@@ -390,14 +390,14 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         return;
     }
 
-    if (keyboard.server.input.open_power_menu) |pm| {
+    if (keyboard.server.input.open_power_menu) |menu| {
         if (state == .pressed) {
             for (xkb_state.keyGetSyms(keycode)) |sym| {
                 switch (sym) {
-                    xkb.Keysym.Escape => if (Output.fromWlr(pm.wlr_output)) |output| output.closePowerMenu(),
-                    xkb.Keysym.Left => pm.navigate(false),
-                    xkb.Keysym.Right => pm.navigate(true),
-                    xkb.Keysym.Return, xkb.Keysym.KP_Enter => pm.activateFocused(),
+                    xkb.Keysym.Escape => if (Output.fromWlr(menu.wlr_output)) |output| output.closePowerMenu(),
+                    xkb.Keysym.Left => menu.navigate(false),
+                    xkb.Keysym.Right => menu.navigate(true),
+                    xkb.Keysym.Return, xkb.Keysym.KP_Enter => menu.activateFocused(),
                     else => {},
                 }
             }
@@ -426,7 +426,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         }
     }
 
-    if (keyboard.server.input.open_start_menu) |sm| {
+    if (keyboard.server.input.open_start_menu) |menu| {
         // Escape abandons an application dragged out of the menu, not the menu.
         if (state == .pressed and keyboard.server.input.dock_drag.active()) for (xkb_state.keyGetSyms(keycode)) |sym| {
             if (sym == xkb.Keysym.Escape) {
@@ -438,7 +438,7 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         if (state == .pressed) for (keyboard.bindingSyms(keycode)) |sym| {
             if (keyboard.server.input.isToggleStartMenu(wlr_keyboard.getModifiers(), sym)) {
                 if (event_keycode < keyboard.shortcut_consumed.len) keyboard.shortcut_consumed[event_keycode] = true;
-                if (Output.fromWlr(sm.wlr_output)) |output| output.closeStartMenu();
+                if (Output.fromWlr(menu.wlr_output)) |output| output.closeStartMenu();
                 return;
             }
         };
@@ -456,17 +456,17 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
         }
         for (xkb_state.keyGetSyms(keycode)) |sym| {
             if (state == .pressed and keyboard.server.input.isToggleStartMenu(wlr_keyboard.getModifiers(), sym)) {
-                if (Output.fromWlr(sm.wlr_output)) |output| output.closeStartMenu();
+                if (Output.fromWlr(menu.wlr_output)) |output| output.closeStartMenu();
                 return;
             }
             break;
         }
-        const repeats = state == .pressed and keyboard.shellKeyRepeats(event_keycode, .{ .start_menu = sm });
+        const repeats = state == .pressed and keyboard.shellKeyRepeats(event_keycode, .{ .start_menu = menu });
         // Keys the search box doesn't understand (e.g. compositor
         // keybinds like screenshot) fall through to normal dispatch
         // below instead of being silently swallowed by the menu.
-        if (keyboard.deliverStartMenu(sm, event_keycode, state)) {
-            if (repeats) keyboard.armShellRepeat(event_keycode, .{ .start_menu = sm });
+        if (keyboard.deliverStartMenu(menu, event_keycode, state)) {
+            if (repeats) keyboard.armShellRepeat(event_keycode, .{ .start_menu = menu });
             return;
         }
     }
@@ -482,8 +482,8 @@ pub fn processKey(keyboard: *Keyboard, time_msec: u32, event_keycode: u32, state
                     return;
                 }
                 if (input.cursor_mode == .pan) {
-                    const trig = if (input.pan_session) |s| s.trigger else .super_key;
-                    const dev = if (input.pan_session) |s| s.initiating_device else null;
+                    const trig = if (input.pan_session) |session| session.trigger else .super_key;
+                    const dev = if (input.pan_session) |session| session.initiating_device else null;
                     input.endPan();
                     input.pan_session = .{
                         .trigger = trig,
@@ -658,11 +658,11 @@ pub fn repeatHardware(keyboard: *Keyboard) c_int {
         keyboard.stopRepeat();
         return 0;
     }
-    const kb = keyboard.device.toKeyboard();
-    _ = kb.xkb_state orelse return 0;
+    const device_keyboard = keyboard.device.toKeyboard();
+    _ = device_keyboard.xkb_state orelse return 0;
     const rate = keyboard.server.config.input.key_repeat_rate;
     if (rate > 0) for (keyboard.bindingSyms(code + 8)) |sym| {
-        const action = keyboard.server.config.lookupKeybind(kb.getModifiers(), sym) orelse continue;
+        const action = keyboard.server.config.lookupKeybind(device_keyboard.getModifiers(), sym) orelse continue;
         if (!keybinds.repeats(action)) continue;
         keyboard.server.executeAction(action);
         keyboard.repeat_timer.?.timerUpdate(@intCast(@max(1, 1000 / rate))) catch keyboard.stopRepeat();
@@ -679,11 +679,11 @@ pub fn stopSwitcherRepeat(keyboard: *Keyboard) void {
 
 pub fn repeatSwitcher(keyboard: *Keyboard) c_int {
     const code = keyboard.switcher_code orelse return 0;
-    const kb = keyboard.device.toKeyboard();
-    const mods = kb.getModifiers();
+    const device_keyboard = keyboard.device.toKeyboard();
+    const mods = device_keyboard.getModifiers();
     const rate = keyboard.server.config.input.key_repeat_rate;
     if (keyboard.server.switcher.active() and keyboard.server.locker == null and keyboard.server.switcher.triggerHeld(keyboard.server) and rate > 0) {
-        if (kb.xkb_state != null) for (keyboard.bindingSyms(code + 8)) |sym| {
+        if (device_keyboard.xkb_state != null) for (keyboard.bindingSyms(code + 8)) |sym| {
             const action = keyboard.server.config.lookupKeybind(mods, sym) orelse continue;
             if (action != .focus_next and action != .focus_prev) continue;
             keyboard.server.switcher.step(keyboard.server, action == .focus_prev, keyboard.server.switcher.trigger);
@@ -696,7 +696,7 @@ pub fn repeatSwitcher(keyboard: *Keyboard) c_int {
 }
 
 pub fn bindingSyms(keyboard: *Keyboard, key: xkb.Keycode) []const xkb.Keysym {
-    const kb = keyboard.device.toKeyboard();
-    const state = kb.xkb_state orelse return &.{};
-    return @import("config").keymap.bindingSyms(&keyboard.server.config, state, key, kb.getModifiers());
+    const device_keyboard = keyboard.device.toKeyboard();
+    const state = device_keyboard.xkb_state orelse return &.{};
+    return @import("config").keymap.bindingSyms(&keyboard.server.config, state, key, device_keyboard.getModifiers());
 }

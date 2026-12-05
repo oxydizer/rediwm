@@ -5,7 +5,7 @@ const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const git = @import("git.zig");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
@@ -28,8 +28,8 @@ pub fn gitSidebarHeight(self: *App) i32 {
 /// repository and the reason, and nothing else works there.
 pub fn gitUnavailable(self: *App) ?struct { why: git.Unavailable, root: []const u8 } {
     if (self.gitState() != .unavailable) return null;
-    const g = self.git_result orelse return null;
-    return .{ .why = g.unavailable orelse .failed, .root = g.root };
+    const git_result = self.git_result orelse return null;
+    return .{ .why = git_result.unavailable orelse .failed, .root = git_result.root };
 }
 
 /// The Git card is there for a repository, queried or not.
@@ -163,9 +163,9 @@ pub fn openGitRow(self: *App, i: usize) void {
     const repo = self.foundRepository() orelse return;
     switch (gitRowKind(self, i)) {
         .repository => self.navigate(repo.root),
-        .branch => |b| {
-            if (b >= gitBranchRowCount(repo)) return;
-            const branch = gitBranchRow(repo, b);
+        .branch => |index| {
+            if (index >= gitBranchRowCount(repo)) return;
+            const branch = gitBranchRow(repo, index);
             if (!branch.current) @import("app_git.zig").switchBranch(self, branch.name, false);
         },
         .reason => {},
@@ -174,14 +174,14 @@ pub fn openGitRow(self: *App, i: usize) void {
 
 pub fn renderGitSidebar(self: *App, cr: *c.cairo_t, content_width: f64) void {
     const off = gitUnavailable(self);
-    const repo: git.Repository = self.foundRepository() orelse if (off) |o| git.Repository{ .root = o.root } else return;
+    const repo: git.Repository = self.foundRepository() orelse if (off) |root| git.Repository{ .root = root.root } else return;
     const clip = gitBodyClip(self) orelse return;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     c.cairo_rectangle(cr, clip.x, clip.y, clip.w, clip.h);
     c.cairo_clip(cr);
     const right = content_width - 18;
-    const fg = ui_theme.global.sidebarForeground();
+    const foreground = ui_theme.global.sidebarForeground();
     const metrics = fontMetrics(cr, shell_ui.textSize());
     const light_radius = @max(ui_theme.global.app_sidebar_item_radius, 10);
     for (0..self.gitRowCount()) |i| {
@@ -199,36 +199,36 @@ pub fn renderGitSidebar(self: *App, cr: *c.cairo_t, content_width: f64) void {
             .{ .x = self.mouse_x, .y = self.mouse_y },
             .{ .x = @floatCast(clip.x), .y = @floatCast(clip.y), .w = @floatCast(clip.w), .h = @floatCast(clip.h) },
         );
-        setSource(cr, fg);
+        setSource(cr, foreground);
         switch (gitRowKind(self, i)) {
             .reason => {
-                setSource(cr, withAlpha(fg, 0.7));
+                setSource(cr, withAlpha(foreground, 0.7));
                 drawEllipsis(cr, off.?.why.short(), 50, baseline, @max(0, right - 50), shell_ui.statusSize(), false);
             },
             .repository => {
                 if (shell_ui.Layer.begin(cr, .{ .x = 23, .y = @floatCast(row.y + (row.h - 20) / 2), .w = 20, .h = 20 })) |icon_layer| {
                     var layer = icon_layer;
-                    layer.renderer.drawIcon(0, 0, 20, 20, .{ .id = .git_branch, .color = fg });
+                    layer.renderer.drawIcon(0, 0, 20, 20, .{ .id = .git_branch, .color = foreground });
                     layer.finish();
                 }
                 drawEllipsis(cr, std.fs.path.basename(repo.root), 50, baseline, @max(0, right - 50), shell_ui.textSize(), false);
             },
-            .branch => |b| {
-                const branch = gitBranchRow(repo, b);
+            .branch => |index| {
+                const branch = gitBranchRow(repo, index);
                 var counts_width: f64 = 0;
                 if (branch.current) {
                     if (shell_ui.Layer.begin(cr, .{ .x = 26, .y = @floatCast(row.y + (row.h - 14) / 2), .w = 14, .h = 14 })) |icon_layer| {
                         var layer = icon_layer;
-                        layer.renderer.drawIcon(0, 0, 14, 14, .{ .id = .checkmark, .color = fg });
+                        layer.renderer.drawIcon(0, 0, 14, 14, .{ .id = .checkmark, .color = foreground });
                         layer.finish();
                     }
                     if (repo.upstream) {
                         var counts_buf: [80]u8 = undefined;
                         const counts = std.fmt.bufPrint(&counts_buf, "↑{d}  ↓{d}", .{ repo.ahead, repo.behind }) catch "";
                         counts_width = measureText(cr, counts, shell_ui.statusSize(), false);
-                        setSource(cr, withAlpha(fg, 0.7));
+                        setSource(cr, withAlpha(foreground, 0.7));
                         drawText(cr, counts, right - counts_width, baseline, shell_ui.statusSize(), false);
-                        setSource(cr, fg);
+                        setSource(cr, foreground);
                     }
                 }
                 var detached_buf: [40]u8 = undefined;

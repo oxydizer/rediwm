@@ -7,7 +7,7 @@
 //! are counted, never followed, and directory or `.trashinfo` metadata is not
 //! included.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 const a = std.heap.c_allocator;
 
@@ -21,12 +21,12 @@ pub const Summary = struct {
 
 pub fn collect(path: []const u8, stop: *const std.atomic.Value(bool)) Summary {
     var result: Summary = .{};
-    const z = a.dupeSentinel(u8, path, 0) catch {
+    const path_z = a.dupeSentinel(u8, path, 0) catch {
         result.partial = true;
         return result;
     };
-    defer a.free(z);
-    const fd = c.open(z, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
+    defer a.free(path_z);
+    const fd = c.open(path_z, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
     if (fd < 0) {
         result.partial = true;
         return result;
@@ -53,19 +53,19 @@ fn walk(fd: c_int, depth: usize, stop: *const std.atomic.Value(bool), result: *S
         const name: [*:0]const u8 = @ptrCast(&entry.*.d_name);
         if (std.mem.eql(u8, std.mem.span(name), ".") or std.mem.eql(u8, std.mem.span(name), "..")) continue;
         if (depth == 0) result.items += 1;
-        var st: c.struct_stat = undefined;
-        if (c.fstatat(fd, name, &st, c.AT_SYMLINK_NOFOLLOW) != 0) {
+        var stat: c.struct_stat = undefined;
+        if (c.fstatat(fd, name, &stat, c.AT_SYMLINK_NOFOLLOW) != 0) {
             result.partial = true;
             continue;
         }
-        if (st.st_mode & c.S_IFMT == c.S_IFDIR) {
+        if (stat.st_mode & c.S_IFMT == c.S_IFDIR) {
             if (depth >= 128) {
                 result.partial = true;
                 continue;
             }
             const child = c.openat(fd, name, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
             if (child < 0) result.partial = true else walk(child, depth + 1, stop, result);
-        } else result.bytes +|= @max(0, st.st_size);
+        } else result.bytes +|= @max(0, stat.st_size);
     }
     result.partial = true;
 }

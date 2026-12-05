@@ -49,10 +49,10 @@ fn indexOf(svc: *Service, root: Id) *usize {
     return &svc.nodes.items[root].eviction_index;
 }
 
-fn older(svc: *Service, a: Id, b: Id) bool {
-    const left = svc.nodes.items[a].recency;
-    const right = svc.nodes.items[b].recency;
-    return left < right or (left == right and a < b);
+fn older(svc: *Service, first: Id, second: Id) bool {
+    const left = svc.nodes.items[first].recency;
+    const right = svc.nodes.items[second].recency;
+    return left < right or (left == right and first < second);
 }
 
 /// Run only at safe points, after demand changes or scan publication finish.

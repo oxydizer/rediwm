@@ -40,12 +40,12 @@ pub const Damage = struct {
 
     pub fn accumulate(self: *Damage, other: *const Damage) void {
         if (other.full) return self.all();
-        for (other.rects[0..other.len]) |r| self.add(r);
+        for (other.rects[0..other.len]) |rect| self.add(rect);
     }
 
-    pub fn intersects(self: *const Damage, r: Rect) bool {
+    pub fn intersects(self: *const Damage, rect: Rect) bool {
         if (self.full) return true;
-        for (self.rects[0..self.len]) |damaged| if (damaged.intersects(r)) return true;
+        for (self.rects[0..self.len]) |damaged| if (damaged.intersects(rect)) return true;
         return false;
     }
 
@@ -55,38 +55,38 @@ pub const Damage = struct {
     /// moves inside the other band also changes pixels within that fill.
     pub fn rubberband(self: *Damage, old: ?Rect, new: ?Rect) void {
         if (old != null and new != null and std.meta.eql(old.?, new.?)) return;
-        if (old) |r| self.subtract(expand(r, 1), if (new) |n| expand(n, -1) else null);
-        if (new) |r| self.subtract(expand(r, 1), if (old) |o| expand(o, -1) else null);
-        if (old) |r| self.corners(expand(r, 1));
-        if (new) |r| self.corners(expand(r, 1));
+        if (old) |area| self.subtract(expand(area, 1), if (new) |next_area| expand(next_area, -1) else null);
+        if (new) |area| self.subtract(expand(area, 1), if (old) |previous| expand(previous, -1) else null);
+        if (old) |area| self.corners(expand(area, 1));
+        if (new) |area| self.corners(expand(area, 1));
     }
 
-    fn corners(self: *Damage, r: Rect) void {
+    fn corners(self: *Damage, rect: Rect) void {
         // The arc plus its outline and antialiasing, clamped for small bands.
-        const size = @min(rubberband_radius + 2, @divTrunc(r.w + 1, 2), @divTrunc(r.h + 1, 2));
+        const size = @min(rubberband_radius + 2, @divTrunc(rect.w + 1, 2), @divTrunc(rect.h + 1, 2));
         if (size <= 0) return;
-        self.add(.{ .x = r.x, .y = r.y, .w = size, .h = size });
-        self.add(.{ .x = r.x + r.w - size, .y = r.y, .w = size, .h = size });
-        self.add(.{ .x = r.x, .y = r.y + r.h - size, .w = size, .h = size });
-        self.add(.{ .x = r.x + r.w - size, .y = r.y + r.h - size, .w = size, .h = size });
+        self.add(.{ .x = rect.x, .y = rect.y, .w = size, .h = size });
+        self.add(.{ .x = rect.x + rect.w - size, .y = rect.y, .w = size, .h = size });
+        self.add(.{ .x = rect.x, .y = rect.y + rect.h - size, .w = size, .h = size });
+        self.add(.{ .x = rect.x + rect.w - size, .y = rect.y + rect.h - size, .w = size, .h = size });
     }
 
-    fn subtract(self: *Damage, r: Rect, retained: ?Rect) void {
-        const keep = retained orelse return self.add(r);
-        if (keep.w <= 0 or keep.h <= 0 or !r.intersects(keep)) return self.add(r);
-        const left = @max(r.x, keep.x);
-        const top = @max(r.y, keep.y);
-        const right = @min(r.x + r.w, keep.x + keep.w);
-        const bottom = @min(r.y + r.h, keep.y + keep.h);
-        self.add(.{ .x = r.x, .y = r.y, .w = r.w, .h = top - r.y });
-        self.add(.{ .x = r.x, .y = bottom, .w = r.w, .h = r.y + r.h - bottom });
-        self.add(.{ .x = r.x, .y = top, .w = left - r.x, .h = bottom - top });
-        self.add(.{ .x = right, .y = top, .w = r.x + r.w - right, .h = bottom - top });
+    fn subtract(self: *Damage, rect: Rect, retained: ?Rect) void {
+        const keep = retained orelse return self.add(rect);
+        if (keep.w <= 0 or keep.h <= 0 or !rect.intersects(keep)) return self.add(rect);
+        const left = @max(rect.x, keep.x);
+        const top = @max(rect.y, keep.y);
+        const right = @min(rect.x + rect.w, keep.x + keep.w);
+        const bottom = @min(rect.y + rect.h, keep.y + keep.h);
+        self.add(.{ .x = rect.x, .y = rect.y, .w = rect.w, .h = top - rect.y });
+        self.add(.{ .x = rect.x, .y = bottom, .w = rect.w, .h = rect.y + rect.h - bottom });
+        self.add(.{ .x = rect.x, .y = top, .w = left - rect.x, .h = bottom - top });
+        self.add(.{ .x = right, .y = top, .w = rect.x + rect.w - right, .h = bottom - top });
     }
 };
 
-pub fn expand(r: Rect, amount: i32) Rect {
-    return .{ .x = r.x - amount, .y = r.y - amount, .w = r.w + 2 * amount, .h = r.h + 2 * amount };
+pub fn expand(rect: Rect, amount: i32) Rect {
+    return .{ .x = rect.x - amount, .y = rect.y - amount, .w = rect.w + 2 * amount, .h = rect.h + 2 * amount };
 }
 
 fn contains(outer: Rect, inner: Rect) bool {

@@ -84,7 +84,7 @@ pub const ChipState = struct {
     pub fn releaseRasters(self: *ChipState) void {
         if (self.raster) |raster| raster.base.drop();
         self.raster = null;
-        if (self.title_background) |bg| gpa.free(bg.pixels);
+        if (self.title_background) |title_background| gpa.free(title_background.pixels);
         self.title_background = null;
     }
 };
@@ -129,7 +129,7 @@ pub const ChipMemo = struct {
     look: chip_button.Look,
 
     pub fn capture(bar: *Taskbar, chip: *const ChipState, now_ms: i64) ChipMemo {
-        const t = ui_theme.global;
+        const tokens = ui_theme.global;
         return .{
             .x = chip.renderX(now_ms),
             .width = chip.width,
@@ -144,9 +144,9 @@ pub const ChipMemo = struct {
             .chip_size = chipSize(),
             .tile_size = tileSize(),
             .chip_pad = chipPad(),
-            .radius = t.radius,
-            .title_size = t.taskbar_title_size,
-            .font = t.font,
+            .radius = tokens.radius,
+            .title_size = tokens.taskbar_title_size,
+            .font = tokens.font,
             .minimized = chip.toplevel.minimized,
             .look = .of(chip_button.palette()),
         };
@@ -218,8 +218,8 @@ pub const Color = struct {
     pub fn active_fill() Color {
         return fromRgba(ui_theme.taskbar(.taskbar_hover)).scaled(2.8);
     }
-    pub fn fromRgba(c: [4]f32) Color {
-        return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
+    pub fn fromRgba(channels: [4]f32) Color {
+        return .{ .r = channels[0], .g = channels[1], .b = channels[2], .a = channels[3] };
     }
     pub fn chip_title_idle() text.Color {
         return textColor(fromRgba(ui_theme.taskbar(.window_fg)));
@@ -238,41 +238,21 @@ pub const Color = struct {
         return textColor(fromRgba(ui_theme.taskbar(.window_dim)));
     }
 
-    pub fn over(source: Color, destination: Color) Color {
-        const alpha = source.a + destination.a * (1 - source.a);
-        if (alpha == 0) return .{ .r = 0, .g = 0, .b = 0, .a = 0 };
-        return .{
-            .r = (source.r * source.a + destination.r * destination.a * (1 - source.a)) / alpha,
-            .g = (source.g * source.a + destination.g * destination.a * (1 - source.a)) / alpha,
-            .b = (source.b * source.a + destination.b * destination.a * (1 - source.a)) / alpha,
-            .a = alpha,
-        };
-    }
+    pub const fromPremultiplied = @import("ui").blend.fromPremultiplied(Color);
+    pub const over = @import("ui").blend.sourceOver(Color);
 
-    pub fn lerp(from: Color, to: Color, t: f32) Color {
-        const ct = clamp01(t);
+    pub fn lerp(from: Color, to: Color, amount: f32) Color {
+        const clamped = clamp01(amount);
         return .{
-            .r = from.r + (to.r - from.r) * ct,
-            .g = from.g + (to.g - from.g) * ct,
-            .b = from.b + (to.b - from.b) * ct,
-            .a = from.a + (to.a - from.a) * ct,
+            .r = from.r + (to.r - from.r) * clamped,
+            .g = from.g + (to.g - from.g) * clamped,
+            .b = from.b + (to.b - from.b) * clamped,
+            .a = from.a + (to.a - from.a) * clamped,
         };
     }
 
     pub fn scaled(color: Color, alpha: f32) Color {
         return .{ .r = color.r, .g = color.g, .b = color.b, .a = clamp01(color.a * alpha) };
-    }
-
-    // Unpacks a premultiplied 0xAARRGGBB sample (icon_cache.Entry.pixels'
-    // format) back to this struct's straight alpha, so it can go through the
-    // existing `.over()` blend unchanged.
-    pub fn fromPremultiplied(sample: u32) Color {
-        const a: f32 = @as(f32, @floatFromInt((sample >> 24) & 0xff)) / 255.0;
-        if (a == 0) return .{ .r = 0, .g = 0, .b = 0, .a = 0 };
-        const r: f32 = @as(f32, @floatFromInt((sample >> 16) & 0xff)) / 255.0;
-        const g: f32 = @as(f32, @floatFromInt((sample >> 8) & 0xff)) / 255.0;
-        const b: f32 = @as(f32, @floatFromInt(sample & 0xff)) / 255.0;
-        return .{ .r = r / a, .g = g / a, .b = b / a, .a = a };
     }
 
     pub fn argb(color: Color) u32 {
@@ -291,8 +271,6 @@ pub const BarBuffer = struct {
     base: wlr.Buffer,
     width: i32,
     height: i32,
-    logical_width: i32,
-    scale: f32,
     pixels: []u32,
 
     pub const drm_format_argb8888: u32 = 0x34325241;
@@ -305,17 +283,28 @@ pub const BarBuffer = struct {
         .end_data_ptr_access = endDataPtrAccess,
     };
 
-    pub fn create(logical_width: i32, logical_height: i32, scale: f32) !*BarBuffer {
+    pub fn forPart(bar: *Taskbar, left: i32, top: i32, width: i32, height: i32) !*BarBuffer {
+        var output_box: wlr.Box = undefined;
+        bar.server.output_layout.getBox(bar.wlr_output, &output_box);
+        return BarBuffer.create(.{
+            .x = bar.box.x - output_box.x + left,
+            .y = bar.box.y - output_box.y + top,
+            .width = width,
+            .height = height,
+        }, bar.wlr_output.scale);
+    }
+
+    pub fn create(output_local: wlr.Box, scale: f32) !*BarBuffer {
         const buf = try gpa.create(BarBuffer);
         errdefer gpa.destroy(buf);
 
-        const width = geometry.devicePixels(logical_width, scale);
-        const height = geometry.devicePixels(logical_height, scale);
+        const width = geometry.deviceSpan(output_local.x, output_local.width, scale);
+        const height = geometry.deviceSpan(output_local.y, output_local.height, scale);
         const length: usize = @intCast(width * height);
         const pixels = try gpa.alloc(u32, length);
         errdefer gpa.free(pixels);
 
-        buf.* = .{ .base = undefined, .width = width, .height = height, .logical_width = logical_width, .scale = scale, .pixels = pixels };
+        buf.* = .{ .base = undefined, .width = width, .height = height, .pixels = pixels };
         buf.base.init(&impl, width, height);
         return buf;
     }

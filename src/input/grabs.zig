@@ -33,8 +33,8 @@ pub fn startMove(input: *Input, toplevel: *Toplevel) void {
     };
     // Cursor is in layout space; convert to world space to compute the grab
     // offset relative to the window origin (which lives in world space).
-    const p = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y);
-    const origin = geometry.toLocal(p.x, p.y, toplevel.x, toplevel.y);
+    const point = panorama.worldFor(toplevel, input.cursor.x, input.cursor.y);
+    const origin = geometry.toLocal(point.x, point.y, toplevel.x, toplevel.y);
     input.grabbed_toplevel = toplevel;
     input.cursor_mode = .move;
     @import("../effects/window_move.zig").start(toplevel);
@@ -85,7 +85,7 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
             input.server.world.workspaces.placed(toplevel, out);
         }
     }
-    if (apply_snap and !transferred) if (target) |t| if (output) |out| toplevel.snapTo(out, t, origin);
+    if (apply_snap and !transferred) if (target) |tile| if (output) |out| toplevel.snapTo(out, tile, origin);
     @import("../workspaces.zig").keepClassicWindowVisible(toplevel);
     const geom = toplevel.clientGeometry();
     if (!@import("../layout_undo.zig").commitGesture(input.server, null)) input.server.undo.commit(Server.undoNowMs(), .{
@@ -107,27 +107,27 @@ pub fn endMove(input: *Input, apply_snap: bool) void {
 /// stays under the pointer.
 pub fn floatGrabbed(input: *Input, toplevel: *Toplevel) void {
     const restore = toplevel.tile_restore orelse toplevel.auto_restore orelse toplevel.maximize_restore;
-    const ws = toplevel.worldScale();
-    const old_w = @as(f64, @floatFromInt(@max(1, toplevel.chrome_width))) * ws;
+    const scale = toplevel.worldScale();
+    const old_w = @as(f64, @floatFromInt(@max(1, toplevel.chrome_width))) * scale;
     const fraction = std.math.clamp(input.grab_x / old_w, 0, 1);
     toplevel.leaveLayout();
     const geom = restore orelse return;
     _ = toplevel.requestSize(geom.width, geom.height);
-    const new_w = @as(f64, @floatFromInt(geom.width + 2 * toplevel.borderWidth())) * ws;
-    const title_h = @as(f64, @floatFromInt(@max(1, toplevel.titlebarHeight()))) * ws;
+    const new_w = @as(f64, @floatFromInt(geom.width + 2 * toplevel.borderWidth())) * scale;
+    const title_h = @as(f64, @floatFromInt(@max(1, toplevel.titlebarHeight()))) * scale;
     input.grab_x = fraction * new_w;
     input.grab_y = @min(input.grab_y, title_h - 1);
 }
 
 pub fn updateSnapTarget(input: *Input, toplevel: *Toplevel) void {
     const found = input.snapTargetAt(toplevel);
-    const target = if (found) |f| f.target else null;
-    const output = if (found) |f| f.output else null;
+    const target = if (found) |found_drop| found_drop.target else null;
+    const output = if (found) |found_drop| found_drop.output else null;
     if (std.meta.eql(target, input.move_snap.target) and output == input.move_snap.output) return;
     input.move_snap.target = target;
     input.move_snap.output = output;
-    if (found) |f| {
-        const rect = snap.targetRect(f.output.usableBox(), f.target, input.server.config.compositor.windowGap());
+    if (found) |found_drop| {
+        const rect = snap.targetRect(found_drop.output.usableBox(), found_drop.target, input.server.config.compositor.windowGap());
         input.move_snap.preview.show(input.server.overlay_tree, rect);
     } else {
         input.move_snap.preview.hide();
@@ -211,8 +211,8 @@ fn manualHalfPeer(input: *Input, toplevel: *Toplevel, edges: resize.Edges) ?*Top
     const gap: f64 = @floatFromInt(input.server.config.compositor.windowGap());
 
     var found: ?*Toplevel = null;
-    var it = input.server.world.toplevels.iterator(.forward);
-    while (it.next()) |candidate| {
+    var iterator = input.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |candidate| {
         if (candidate == toplevel or
             candidate.tile != peer_tile or
             candidate.tile_target == null or

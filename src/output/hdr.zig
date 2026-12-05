@@ -59,9 +59,9 @@ pub fn sdrWhiteSent(output: *Output) f32 {
 /// `HDR_OUTPUT_METADATA` properties; other backends leave them empty.
 pub fn supported(output: *Output) bool {
     const out = output.wlr_output;
-    const pq: u32 = @intCast(@backingInt(wlr.color.TransferFunction.st2084_pq));
+    const pq_value: u32 = @intCast(@backingInt(wlr.color.TransferFunction.st2084_pq));
     const bt2020: u32 = @intCast(@backingInt(wlr.color.NamedPrimaries.bt2020));
-    return out.supported_transfer_functions & pq != 0 and out.supported_primaries & bt2020 != 0;
+    return out.supported_transfer_functions & pq_value != 0 and out.supported_primaries & bt2020 != 0;
 }
 
 /// The output has committed an HDR image description.
@@ -182,10 +182,6 @@ pub fn committed(output: *Output, state: *const wlr.Output.State, success: bool)
     } else if (!asked and !now) {
         log.info("output '{s}': HDR10 off", .{name});
     }
-    if (now != output.hdr.cursor_locked) {
-        output.wlr_output.lockSoftwareCursors(now);
-        output.hdr.cursor_locked = now;
-    }
     // A switch that did not take hands the gamma table back.
     if (now != asked) handOverGamma(output);
     sync(output);
@@ -196,6 +192,15 @@ pub fn committed(output: *Output, state: *const wlr.Output.State, success: bool)
 pub fn sync(output: *Output) void {
     const server = output.server;
     const scene_output = server.scene_outputs.get(output.wlr_output) orelse return;
+    // wlroots converts a hardware cursor using the transfer function's
+    // reference luminance. Our custom white level and night-light matrix
+    // require drawing it into the same linear image as the desktop.
+    const software = active(output) and (!server.renderer_hdr_cursor or
+        sdrWhiteSent(output) != output_config.sdr_white_default or server.night_light.outputTemperature(output) != 6500);
+    if (software != output.hdr.cursor_locked) {
+        output.wlr_output.lockSoftwareCursors(software);
+        output.hdr.cursor_locked = software;
+    }
     _ = server.output_renderer.setLinear(scene_output, linearWanted(output));
     _ = server.output_renderer.setEncode(scene_output, &encodeFor(output));
 }
@@ -211,8 +216,8 @@ fn encodeFor(output: *Output) Encode {
 /// Hands the output pass what `sync` would for the output `scene_output`
 /// draws, before each build (frames and captures alike).
 pub fn syncLinear(server: *Server, scene_output: *SceneOutput) void {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (server.scene_outputs.get(output.wlr_output) != scene_output) continue;
         sync(output);
         return;
@@ -222,8 +227,8 @@ pub fn syncLinear(server: *Server, scene_output: *SceneOutput) void {
 /// After a settings change: syncs every output now, which repaints the ones
 /// it changes, and asks each for a frame (which switches the signal).
 pub fn syncAll(server: *Server) void {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         sync(output);
         output.wlr_output.scheduleFrame();
     }
@@ -240,13 +245,13 @@ pub fn buildFailed(output: *Output) void {
 /// Capture from an output-sized composited image. A fullscreen HDR client's
 /// scanout buffer can have a crop and has no retained SDR encode of its frame.
 pub fn captureBuffer(output: *Output, scene_output: *SceneOutput, state: *wlr.Output.State, raw: bool) ?*wlr.Buffer {
-    const pq = active(output);
-    if (pq) output.wlr_output.lockAttachRender(true);
-    defer if (pq) output.wlr_output.lockAttachRender(false);
+    const wants_pq = active(output);
+    if (wants_pq) output.wlr_output.lockAttachRender(true);
+    defer if (wants_pq) output.wlr_output.lockAttachRender(false);
     if (!output.server.buildOutputState(scene_output, state)) return null;
     if (!raw) {
         if (output.server.output_renderer.sdrCopy(scene_output)) |buffer| return buffer;
-        if (pq) return null;
+        if (wants_pq) return null;
     }
     return state.buffer;
 }
@@ -265,8 +270,8 @@ fn readEdid(output: *Output) void {
     var dir = std.Io.Dir.cwd().openDir(io, "/sys/class/drm", .{ .iterate = true }) catch return;
     defer dir.close(io);
     const name = std.mem.span(output.wlr_output.name);
-    var it = dir.iterate();
-    while (it.next(io) catch return) |entry| {
+    var entries = dir.iterate();
+    while (entries.next(io) catch return) |entry| {
         const dash = std.mem.indexOfScalar(u8, entry.name, '-') orelse continue;
         if (!std.mem.startsWith(u8, entry.name, "card") or !std.mem.eql(u8, entry.name[dash + 1 ..], name)) continue;
         var path_buf: [300]u8 = undefined;

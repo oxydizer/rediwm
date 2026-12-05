@@ -387,9 +387,9 @@ pub const Client = struct {
             if (self.reload.load(.acquire)) continue;
             const timeout: c_int = if (rescan_at) |deadline| @intCast(@max(0, deadline - http.nowMs())) else -1;
             var fds = [_]c.struct_pollfd{ .{ .fd = self.wake_worker, .events = c.POLLIN, .revents = 0 }, .{ .fd = netlink, .events = c.POLLIN, .revents = 0 }, .{ .fd = if (self.watch) |watch| watch.fd() else -1, .events = c.POLLIN, .revents = 0 } };
-            const n = c.poll(&fds, fds.len, timeout);
-            if (n < 0) {
-                if (std.posix.errno(n) == .INTR) continue;
+            const polled = c.poll(&fds, fds.len, timeout);
+            if (polled < 0) {
+                if (std.posix.errno(polled) == .INTR) continue;
                 return;
             }
             if (fds[0].revents != 0) drain(self.wake_worker);
@@ -433,7 +433,7 @@ fn nodePath(uri: []const u8) ?[]const u8 {
     if (!std.mem.startsWith(u8, path, prefix) or path.len <= prefix.len or path.len > 255) return null;
     const leaf = path[prefix.len..];
     if (std.mem.eql(u8, leaf, ".") or std.mem.eql(u8, leaf, "..")) return null;
-    for (leaf) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '-' and ch != '_' and ch != '.') return null;
+    for (leaf) |char| if (!std.ascii.isAlphanumeric(char) and char != '-' and char != '_' and char != '.') return null;
     return path;
 }
 fn drain(fd: c_int) void {
@@ -461,10 +461,10 @@ fn drainUevents(fd: c_int) bool {
         var bytes: [8192]u8 = undefined;
         var sender: c.struct_sockaddr_nl = undefined;
         var len: std.c.socklen_t = @sizeOf(c.struct_sockaddr_nl);
-        const n = std.c.recvfrom(fd, &bytes, bytes.len, 0, @ptrCast(&sender), &len);
-        if (n <= 0) break;
+        const got = std.c.recvfrom(fd, &bytes, bytes.len, 0, @ptrCast(&sender), &len);
+        if (got <= 0) break;
         if (sender.nl_pid != 0) continue;
-        var words = std.mem.splitScalar(u8, bytes[0..@intCast(n)], 0);
+        var words = std.mem.splitScalar(u8, bytes[0..@intCast(got)], 0);
         while (words.next()) |word| if (std.mem.eql(u8, word, "SUBSYSTEM=usb") or std.mem.eql(u8, word, "SUBSYSTEM=usbmisc")) {
             changed = true;
         };

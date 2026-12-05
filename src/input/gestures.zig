@@ -115,7 +115,7 @@ fn endStripSwipe(input: *Input, cancelled: bool) void {
 pub fn handlePinchBegin(input: *Input, time_msec: u32, fingers: u32) void {
     input.start_key = null;
     if (input.server.polkit_dialog != null or input.server.world.overview.active()) return;
-    if (input.server.idle) |im| im.notifyActivity(.pointer);
+    if (input.server.idle) |idle| idle.notifyActivity(.pointer);
     if (input.gesture == .compositor_swipe) {
         if (input.zone_gesture != null) @import("../zone_gesture.zig").end(input, false) else input.server.world.endPanGesture();
         input.gesture = .none;
@@ -135,7 +135,7 @@ pub fn handlePinchBegin(input: *Input, time_msec: u32, fingers: u32) void {
 pub fn handlePinchUpdate(input: *Input, time_msec: u32, dx: f64, dy: f64, scale: f64, rotation: f64) void {
     if (input.server.polkit_dialog != null or input.server.world.overview.active()) return;
     if (input.gesture == .compositor_pinch) {
-        if (input.zone_gesture) |*g| g.pinch(input, scale) else input.server.world.pinchTo(scale);
+        if (input.zone_gesture) |*gesture| gesture.pinch(input, scale) else input.server.world.pinchTo(scale);
         return;
     }
     input.pointer_gestures.sendPinchUpdate(input.seat, time_msec, dx, dy, scale, rotation);
@@ -157,7 +157,7 @@ pub fn handlePinchEnd(input: *Input, time_msec: u32, cancelled: bool) void {
 pub fn handleSwipeBegin(input: *Input, time_msec: u32, fingers: u32) void {
     input.start_key = null;
     if (input.server.polkit_dialog != null or input.server.world.overview.active()) return;
-    if (input.server.idle) |im| im.notifyActivity(.pointer);
+    if (input.server.idle) |idle| idle.notifyActivity(.pointer);
     if (input.gesture == .compositor_pinch) {
         if (input.zone_gesture != null) @import("../zone_gesture.zig").end(input, false) else input.server.world.endPinch(false);
         input.gesture = .none;
@@ -182,10 +182,10 @@ pub fn handleSwipeBegin(input: *Input, time_msec: u32, fingers: u32) void {
 pub fn handleSwipeUpdate(input: *Input, time_msec: u32, dx: f64, dy: f64) void {
     if (input.server.polkit_dialog != null or input.server.world.overview.active()) return;
     if (input.gesture == .compositor_swipe) {
-        if (input.zone_gesture) |*g| return g.swipe(input, dx, dy);
-        const z = input.server.world.camera.zoom();
+        if (input.zone_gesture) |*gesture| return gesture.swipe(input, dx, dy);
+        const zoom = input.server.world.camera.zoom();
         const pan_speed = input.server.config.input.pan_speed;
-        input.server.world.panBy(-dx * pan_speed / z, -dy * pan_speed / z);
+        input.server.world.panBy(-dx * pan_speed / zoom, -dy * pan_speed / zoom);
         return;
     }
     if (input.gesture == .strip_swipe) {

@@ -195,11 +195,11 @@ pub fn parseAction(str: []const u8, allocator: Allocator) !Action {
                     break :blk @unionInit(Action, field_name, try allocator.dupe(u8, arg));
                 },
                 u8 => blk: {
-                    const n = std.fmt.parseInt(u8, arg, 10) catch {
+                    const number = std.fmt.parseInt(u8, arg, 10) catch {
                         log.warn(field_name ++ " requires " ++ argumentHelp(field_name, "an integer 0-255") ++ ", got '{s}'", .{arg});
                         return error.UnknownAction;
                     };
-                    break :blk @unionInit(Action, field_name, n);
+                    break :blk @unionInit(Action, field_name, number);
                 },
                 else => @compileError("no action parser for " ++ field_name ++ ": " ++ @typeName(@FieldType(Action, field_name))),
             };
@@ -220,8 +220,8 @@ pub fn parseKeybind(key_str: []const u8) !struct { modifiers: ModifierMask, sym:
     if (last.len == 0) return error.InvalidKeybind;
 
     if (last_plus) |end| {
-        var it = std.mem.splitScalar(u8, trimmed[0..end], '+');
-        while (it.next()) |raw| {
+        var parts = std.mem.splitScalar(u8, trimmed[0..end], '+');
+        while (parts.next()) |raw| {
             const tok = std.mem.trim(u8, raw, " \t");
             if (tok.len == 0) return error.InvalidKeybind;
             if (eqlIgnoreCase(tok, "super") or eqlIgnoreCase(tok, "mod") or eqlIgnoreCase(tok, "logo")) {
@@ -304,14 +304,14 @@ fn argumentHelp(comptime name: []const u8, comptime fallback: []const u8) []cons
     return if (@hasField(@TypeOf(argument_help), name)) @field(argument_help, name) else fallback;
 }
 
-pub fn actionEql(a: Action, b: Action) bool {
-    if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
+pub fn actionEql(action: Action, other: Action) bool {
+    if (std.meta.activeTag(action) != std.meta.activeTag(other)) return false;
     inline for (@typeInfo(Action).@"union".field_names) |field_name| {
-        if (std.meta.activeTag(a) == @field(std.meta.Tag(Action), field_name)) {
+        if (std.meta.activeTag(action) == @field(std.meta.Tag(Action), field_name)) {
             return switch (@FieldType(Action, field_name)) {
                 void => true,
-                []const u8 => std.mem.eql(u8, @field(a, field_name), @field(b, field_name)),
-                u8 => @field(a, field_name) == @field(b, field_name),
+                []const u8 => std.mem.eql(u8, @field(action, field_name), @field(other, field_name)),
+                u8 => @field(action, field_name) == @field(other, field_name),
                 else => @compileError("no action equality for " ++ field_name),
             };
         }
@@ -333,8 +333,8 @@ pub fn describeAction(action: Action, buf: []u8) []const u8 {
     unreachable;
 }
 
-fn eqlIgnoreCase(a: []const u8, b: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(a, b);
+fn eqlIgnoreCase(first: []const u8, second: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(first, second);
 }
 
 test "force_shutdown is a deprecated alias for poweroff, not a separate action" {

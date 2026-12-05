@@ -1,7 +1,7 @@
 //! Bounded, independently owned Desktop Properties request executor.
 //! The host owns presentation and tags; this thread owns accepted requests.
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const requests = @import("../files/io_requests.zig");
 const reaping = @import("../files/reaper.zig");
 const a = std.heap.c_allocator;

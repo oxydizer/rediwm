@@ -93,9 +93,9 @@ pub fn parseDesktopFile(arena: Allocator, content: []const u8, locale: Locale) ?
         }
         if (!in_desktop_entry) continue;
 
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const raw_key = std.mem.trim(u8, line[0..eq], " \t");
-        const raw_val = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const raw_key = std.mem.trim(u8, line[0..equals], " \t");
+        const raw_val = std.mem.trim(u8, line[equals + 1 ..], " \t");
 
         // Split key and locale tag e.g. "Name[de_DE]"
         var key_name = raw_key;
@@ -188,25 +188,25 @@ pub fn localePriority(key_loc: ?[]const u8, target: Locale) u8 {
     return 0;
 }
 
-pub fn unescape(allocator: Allocator, s: []const u8) ![]const u8 {
-    if (std.mem.indexOfScalar(u8, s, '\\') == null) return s;
+pub fn unescape(allocator: Allocator, text: []const u8) ![]const u8 {
+    if (std.mem.indexOfScalar(u8, text, '\\') == null) return text;
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
 
     var i: usize = 0;
-    while (i < s.len) {
-        if (s[i] == '\\' and i + 1 < s.len) {
+    while (i < text.len) {
+        if (text[i] == '\\' and i + 1 < text.len) {
             i += 1;
-            switch (s[i]) {
+            switch (text[i]) {
                 's' => try out.append(allocator, ' '),
                 'n' => try out.append(allocator, '\n'),
                 't' => try out.append(allocator, '\t'),
                 'r' => try out.append(allocator, '\r'),
                 '\\' => try out.append(allocator, '\\'),
-                else => try out.append(allocator, s[i]),
+                else => try out.append(allocator, text[i]),
             }
         } else {
-            try out.append(allocator, s[i]);
+            try out.append(allocator, text[i]);
         }
         i += 1;
     }
@@ -225,8 +225,8 @@ pub fn checkTryExec(try_exec: []const u8, environ: std.process.Environ) bool {
     }
 
     const path_env = environ.getPosix("PATH") orelse "/usr/local/bin:/usr/bin:/bin";
-    var it = std.mem.splitScalar(u8, path_env, ':');
-    while (it.next()) |dir| {
+    var parts = std.mem.splitScalar(u8, path_env, ':');
+    while (parts.next()) |dir| {
         if (dir.len == 0) continue;
         var buf: [std.posix.PATH_MAX]u8 = undefined;
         const candidate = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, try_exec }, 0) catch continue;
@@ -240,16 +240,16 @@ pub fn checkDesktopVisibility(parsed: ParsedEntry, current_desktop: ?[]const u8)
 
     if (current_desktop) |desk| {
         if (parsed.not_show_in) |not_show| {
-            var it = std.mem.splitScalar(u8, not_show, ';');
-            while (it.next()) |d| {
-                if (d.len > 0 and std.ascii.eqlIgnoreCase(d, desk)) return false;
+            var parts = std.mem.splitScalar(u8, not_show, ';');
+            while (parts.next()) |entry| {
+                if (entry.len > 0 and std.ascii.eqlIgnoreCase(entry, desk)) return false;
             }
         }
         if (parsed.only_show_in) |only_show| {
             var found = false;
-            var it = std.mem.splitScalar(u8, only_show, ';');
-            while (it.next()) |d| {
-                if (d.len > 0 and std.ascii.eqlIgnoreCase(d, desk)) {
+            var parts = std.mem.splitScalar(u8, only_show, ';');
+            while (parts.next()) |entry| {
+                if (entry.len > 0 and std.ascii.eqlIgnoreCase(entry, desk)) {
                     found = true;
                     break;
                 }

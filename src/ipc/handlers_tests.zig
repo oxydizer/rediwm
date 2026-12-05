@@ -3,7 +3,7 @@
 const std = @import("std");
 const protocol = @import("protocol.zig");
 const ui = @import("ui");
-const walkWidgetTree = @import("handlers_widgets.zig").walkWidgetTree;
+const walkWidgetTree = @import("widget_tree.zig").walkWidgetTree;
 const computeTargetPoint = @import("handlers_widgets.zig").computeTargetPoint;
 const findWidgetInNodes = @import("handlers_widgets.zig").findWidgetInNodes;
 

@@ -25,8 +25,8 @@ pub fn beginRenderPass(server: *Server, buffer: *wlr.Buffer, options: ?*const wl
 
 pub fn maxOutputScale(server: *Server) f32 {
     var scale: f32 = 1;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (output.isLogicallyEnabled()) scale = @max(scale, output.wlr_output.scale);
     }
     return scale;

@@ -74,24 +74,24 @@ pub const Client = struct {
     error_buf: [256]u8 = @splat(0),
     pub fn deinit(self: *Client) void {
         if (self.fd >= 0) _ = c.close(self.fd);
-        if (self.snapshot) |*s| s.deinit();
-        if (self.reply) |*s| s.deinit();
+        if (self.snapshot) |*snapshot| snapshot.deinit();
+        if (self.reply) |*reply| reply.deinit();
     }
     pub fn items(self: *const Client) []const Transfer {
-        return if (self.snapshot) |s| s.value.transfers orelse &.{} else &.{};
+        return if (self.snapshot) |snapshot| snapshot.value.transfers orelse &.{} else &.{};
     }
     /// The latest reply, an `inspect` or a `files` one.
     pub fn listing(self: *const Client) ?Listing {
-        const r = self.reply orelse return null;
-        return r.value.inspect orelse r.value.detail;
+        const reply = self.reply orelse return null;
+        return reply.value.inspect orelse reply.value.detail;
     }
     pub fn message(self: *const Client) []const u8 {
         return std.mem.sliceTo(&self.error_buf, 0);
     }
     pub fn fail(self: *Client, msg: []const u8) void {
-        const n = @min(msg.len, self.error_buf.len - 1);
-        @memcpy(self.error_buf[0..n], msg[0..n]);
-        self.error_buf[n] = 0;
+        const length = @min(msg.len, self.error_buf.len - 1);
+        @memcpy(self.error_buf[0..length], msg[0..length]);
+        self.error_buf[length] = 0;
     }
     pub fn connect(self: *Client, runtime: []const u8) bool {
         var address: c.struct_sockaddr_un = std.mem.zeroes(c.struct_sockaddr_un);
@@ -131,15 +131,15 @@ pub const Client = struct {
         var buffer: [192 * 1024]u8 = undefined;
         // Bounded per loop so a busy session cannot starve Wayland input.
         for (0..8) |_| {
-            const n = c.recv(self.fd, &buffer, buffer.len, c.MSG_DONTWAIT | c.MSG_TRUNC);
-            if (n < 0 and std.posix.errno(n) == .AGAIN) return;
-            if (n <= 0 or n >= buffer.len) {
+            const got = c.recv(self.fd, &buffer, buffer.len, c.MSG_DONTWAIT | c.MSG_TRUNC);
+            if (got < 0 and std.posix.errno(got) == .AGAIN) return;
+            if (got <= 0 or got >= buffer.len) {
                 _ = c.close(self.fd);
                 self.fd = -1;
                 self.fail(tr("Downloads stopped answering. Open the folder again to reconnect."));
                 return;
             }
-            const next = std.json.parseFromSlice(Snapshot, std.heap.c_allocator, buffer[0..@intCast(n)], .{ .allocate = .alloc_always, .ignore_unknown_fields = true, .max_value_len = 16384 }) catch {
+            const next = std.json.parseFromSlice(Snapshot, std.heap.c_allocator, buffer[0..@intCast(got)], .{ .allocate = .alloc_always, .ignore_unknown_fields = true, .max_value_len = 16384 }) catch {
                 self.fail(tr("Invalid transfer update"));
                 return;
             };
@@ -151,7 +151,7 @@ pub const Client = struct {
             }
             if (next.value.inspect orelse next.value.detail) |list| {
                 var fine = list.id.len <= 64 and list.files.len <= 512;
-                for (list.files) |f| fine = fine and f.index < 512;
+                for (list.files) |file| fine = fine and file.index < 512;
                 if (!fine) {
                     next.deinit();
                     self.fail(tr("Invalid transfer metadata"));
@@ -168,9 +168,9 @@ pub const Client = struct {
                 continue;
             };
             var valid = transfers.len <= 64;
-            for (transfers) |t| {
-                valid = valid and t.id.len <= 64 and t.files.len <= 512;
-                for (t.files) |f| valid = valid and f.index < 512;
+            for (transfers) |transfer| {
+                valid = valid and transfer.id.len <= 64 and transfer.files.len <= 512;
+                for (transfer.files) |file| valid = valid and file.index < 512;
             }
             if (!valid) {
                 next.deinit();
@@ -185,9 +185,9 @@ pub const Client = struct {
     }
 };
 
-fn sameRows(a: []const Transfer, b: []const Transfer) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |old, next| {
+fn sameRows(first: []const Transfer, second: []const Transfer) bool {
+    if (first.len != second.len) return false;
+    for (first, second) |old, next| {
         if (old.published != next.published or !std.mem.eql(u8, old.id, next.id) or
             !std.mem.eql(u8, old.name, next.name) or !std.mem.eql(u8, old.source, next.source) or
             !std.mem.eql(u8, old.download_directory, next.download_directory) or
@@ -196,11 +196,11 @@ fn sameRows(a: []const Transfer, b: []const Transfer) bool {
     return true;
 }
 
-pub fn etaSeconds(t: Transfer) ?i64 {
-    if (t.pending) return null;
-    if (t.finished) return 0;
-    if (t.paused or t.download_rate <= 0 or t.total <= 0) return null;
-    const remaining = t.total -| @max(0, t.done);
+pub fn etaSeconds(transfer: Transfer) ?i64 {
+    if (transfer.pending) return null;
+    if (transfer.finished) return 0;
+    if (transfer.paused or transfer.download_rate <= 0 or transfer.total <= 0) return null;
+    const remaining = transfer.total -| @max(0, transfer.done);
     if (remaining <= 0) return 0;
-    return @divTrunc(remaining - 1, t.download_rate) + 1;
+    return @divTrunc(remaining - 1, transfer.download_rate) + 1;
 }

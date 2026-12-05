@@ -22,7 +22,7 @@ pub fn start(client: *systemd.Client, unit: []const u8, value: []const u8) !void
     // No paths, patterns or option-like unit names may reach privileged edit.
     if (unit.len <= ".service".len or unit.len > 255 or unit[0] == '-' or
         !std.mem.endsWith(u8, unit, ".service") or systemd.typeIndex(value) == null) return error.InvalidSetting;
-    for (unit) |ch| if (!std.ascii.isAlphanumeric(ch) and std.mem.indexOfScalar(u8, "_.:@-\\", ch) == null) return error.InvalidUnit;
+    for (unit) |char| if (!std.ascii.isAlphanumeric(char) and std.mem.indexOfScalar(u8, "_.:@-\\", char) == null) return error.InvalidUnit;
     const req = try gpa.create(Request);
     errdefer gpa.destroy(req);
     req.* = .{ .client = client, .io = client.server.io, .child = undefined };
@@ -49,9 +49,9 @@ pub fn start(client: *systemd.Client, unit: []const u8, value: []const u8) !void
     const contents = try std.fmt.bufPrint(&buffer, "[Service]\nType={s}\n", .{value});
     var written: usize = 0;
     while (written < contents.len) {
-        const n = c.send(sockets[1], contents.ptr + written, contents.len - written, c.MSG_NOSIGNAL);
-        if (n <= 0) return error.RequestWriteFailed;
-        written += @intCast(n);
+        const wrote = c.send(sockets[1], contents.ptr + written, contents.len - written, c.MSG_NOSIGNAL);
+        if (wrote <= 0) return error.RequestWriteFailed;
+        written += @intCast(wrote);
     }
     _ = c.close(sockets[1]);
     sockets[1] = -1;

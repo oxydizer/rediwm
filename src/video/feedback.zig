@@ -49,18 +49,18 @@ pub const Feedback = struct {
 
     fn event(_: *zwp.LinuxDmabufFeedbackV1, ev: zwp.LinuxDmabufFeedbackV1.Event, self: *Feedback) void {
         switch (ev) {
-            .format_table => |t| {
-                defer _ = std.c.close(t.fd);
+            .format_table => |format_table| {
+                defer _ = std.c.close(format_table.fd);
                 self.unmap();
-                self.table = std.posix.mmap(null, t.size, .{ .READ = true }, .{ .TYPE = .PRIVATE }, t.fd, 0) catch &.{};
+                self.table = std.posix.mmap(null, format_table.size, .{ .READ = true }, .{ .TYPE = .PRIVATE }, format_table.fd, 0) catch &.{};
             },
-            .main_device => |m| self.pending_main = devId(m.device.slice(u8)),
-            .tranche_target_device => |t| self.tranche_device = devId(t.device.slice(u8)),
-            .tranche_formats => |t| {
+            .main_device => |main_device| self.pending_main = devId(main_device.device.slice(u8)),
+            .tranche_target_device => |tranche_target_device| self.tranche_device = devId(tranche_target_device.device.slice(u8)),
+            .tranche_formats => |tranche_formats| {
                 // A tranche for another device (a scanout-only GPU) is not
                 // something the compositor can sample.
                 if (self.tranche_device == null or self.tranche_device != self.pending_main) return;
-                for (t.indices.slice(u16)) |index| {
+                for (tranche_formats.indices.slice(u16)) |index| {
                     const entry = tableEntry(self.table, index) orelse continue;
                     self.pending.append(a, entry) catch return;
                 }

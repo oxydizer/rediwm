@@ -20,9 +20,9 @@ pub const State = struct {
     terminals: []const []const u8 = &.{},
     message: []const u8 = "",
 
-    pub fn deinit(s: *State) void {
-        if (s.idle) |source| source.remove();
-        s.arena.deinit();
+    pub fn deinit(state: *State) void {
+        if (state.idle) |source| source.remove();
+        state.arena.deinit();
     }
 };
 
@@ -63,14 +63,14 @@ pub fn compact(cc: *const panel.ControlCenter) bool {
 }
 
 fn text(value: []const u8, size: f32, dim: bool) W {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) t.dim else t.fg } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } } };
 }
 fn group(a: A, direction: ui.layout.Direction, children: []const W) !W {
     return .{ .kind = .container, .direction = direction, .gap = 12, .@"align" = .stretch, .width = .{ .flex = 1 }, .children = try a.dupe(W, children) };
 }
 fn choice(cc: *panel.ControlCenter, a: A, layout: LayoutChoice) !W {
-    const t = panel.palette();
+    const palette = panel.palette();
     const mode = cc.server.config.compositor.desktop_mode;
     const selected = switch (layout) {
         .classic => mode == .classic,
@@ -104,8 +104,8 @@ fn choice(cc: *panel.ControlCenter, a: A, layout: LayoutChoice) !W {
         .id = @backingInt(layout),
         .on_click = layoutClicked,
         .selected = selected,
-        .background = .{ .color = t.app_item, .radius = t.settings_card_radius, .border_width = if (selected) 2 else 1, .border_color = if (selected) t.accent else t.app_item_border, .relief = t.settings_card_relief },
-        .hover_background = .{ .color = t.app_nav_selected, .radius = t.settings_card_radius, .border_width = 2, .border_color = t.accent },
+        .background = .{ .color = palette.app_item, .radius = palette.settings_card_radius, .border_width = if (selected) 2 else 1, .border_color = if (selected) palette.accent else palette.app_item_border, .relief = palette.settings_card_relief },
+        .hover_background = .{ .color = palette.app_nav_selected, .radius = palette.settings_card_radius, .border_width = 2, .border_color = palette.accent },
     } };
     result.padding = ui.layout.Edges.all(if (compact(cc)) 12 else 18);
     result.gap = if (compact(cc)) 8 else 12;
@@ -318,41 +318,41 @@ fn apply(cc: *panel.ControlCenter) void {
 }
 
 // Illustrations are artwork inside shared selectable rows, not controls.
-fn miniWindow(r: *ui.paint.Renderer, x: f32, y: f32, w: f32, h: f32, active: bool) void {
-    const t = panel.palette();
-    r.fillRect(x, y, w, h, .{ .color = t.app_bg, .radius = 5, .border_width = 1, .border_color = if (active) t.accent else t.border });
-    r.fillRect(x + 6, y + 7, w - 12, 8, .{ .color = if (active) t.accent else t.app_item_border, .radius = 2 });
-    r.fillRect(x + 7, y + 23, w * 0.24, h - 31, .{ .color = t.app_sidebar, .radius = 2 });
-    for (0..3) |i| r.fillRect(x + w * 0.36, y + 25 + @as(f32, @floatFromInt(i)) * 12, (w - w * 0.43) * (1 - @as(f32, @floatFromInt(i)) * 0.17), 4, .{ .color = t.app_item_border, .radius = 1 });
+fn miniWindow(renderer: *ui.paint.Renderer, x: f32, y: f32, w: f32, h: f32, active: bool) void {
+    const palette = panel.palette();
+    renderer.fillRect(x, y, w, h, .{ .color = palette.app_bg, .radius = 5, .border_width = 1, .border_color = if (active) palette.accent else palette.border });
+    renderer.fillRect(x + 6, y + 7, w - 12, 8, .{ .color = if (active) palette.accent else palette.app_item_border, .radius = 2 });
+    renderer.fillRect(x + 7, y + 23, w * 0.24, h - 31, .{ .color = palette.app_sidebar, .radius = 2 });
+    for (0..3) |i| renderer.fillRect(x + w * 0.36, y + 25 + @as(f32, @floatFromInt(i)) * 12, (w - w * 0.43) * (1 - @as(f32, @floatFromInt(i)) * 0.17), 4, .{ .color = palette.app_item_border, .radius = 1 });
 }
 fn paintStack(_: ?*anyopaque, widget: *const W, renderer: *ui.paint.Renderer) void {
     const factor = widget.computed_height / 126;
     var scaled = renderer.zoomed(factor);
-    const r = &scaled;
+    const zoomed = &scaled;
     const w = @min(widget.computed_width / factor, 300);
     const x = widget.computed_x / factor + (widget.computed_width / factor - w) / 2;
     const y = widget.computed_y / factor;
-    miniWindow(r, x + w * 0.25, y, w * 0.64, 82, false);
-    miniWindow(r, x, y + 22, w * 0.62, 84, false);
-    miniWindow(r, x + w * 0.34, y + 40, w * 0.66, 86, true);
+    miniWindow(zoomed, x + w * 0.25, y, w * 0.64, 82, false);
+    miniWindow(zoomed, x, y + 22, w * 0.62, 84, false);
+    miniWindow(zoomed, x + w * 0.34, y + 40, w * 0.66, 86, true);
 }
 fn paintCanvas(owner: ?*anyopaque, widget: *const W, renderer: *ui.paint.Renderer) void {
     paintStack(owner, widget, renderer);
-    const t = panel.palette();
+    const palette = panel.palette();
     const x = widget.computed_x + widget.computed_width - 48;
     const y = widget.computed_y + widget.computed_height - 32;
-    renderer.fillRect(x, y, 46, 30, .{ .color = t.app_sidebar, .radius = 4, .border_width = 1, .border_color = t.border });
-    renderer.fillRect(x + 4, y + 10, 16, 12, .{ .color = t.app_item_border, .radius = 2 });
-    renderer.fillRect(x + 15, y + 5, 22, 17, .{ .color = t.app_item, .radius = 2, .border_width = 1, .border_color = t.accent });
+    renderer.fillRect(x, y, 46, 30, .{ .color = palette.app_sidebar, .radius = 4, .border_width = 1, .border_color = palette.border });
+    renderer.fillRect(x + 4, y + 10, 16, 12, .{ .color = palette.app_item_border, .radius = 2 });
+    renderer.fillRect(x + 15, y + 5, 22, 17, .{ .color = palette.app_item, .radius = 2, .border_width = 1, .border_color = palette.accent });
 }
 fn paintTiles(_: ?*anyopaque, widget: *const W, renderer: *ui.paint.Renderer) void {
     const factor = widget.computed_height / 126;
     var scaled = renderer.zoomed(factor);
-    const r = &scaled;
+    const zoomed = &scaled;
     const w = @min(widget.computed_width / factor, 300);
     const x = widget.computed_x / factor + (widget.computed_width / factor - w) / 2;
     const y = widget.computed_y / factor;
-    miniWindow(r, x, y, w * 0.43, 126, false);
-    miniWindow(r, x + w * 0.43 + 7, y, w * 0.57 - 7, 60, true);
-    miniWindow(r, x + w * 0.43 + 7, y + 67, w * 0.57 - 7, 59, false);
+    miniWindow(zoomed, x, y, w * 0.43, 126, false);
+    miniWindow(zoomed, x + w * 0.43 + 7, y, w * 0.57 - 7, 60, true);
+    miniWindow(zoomed, x + w * 0.43 + 7, y + 67, w * 0.57 - 7, 59, false);
 }

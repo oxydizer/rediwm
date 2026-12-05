@@ -11,7 +11,7 @@
 
 const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const ops = @import("ops.zig");
 const Allocator = std.mem.Allocator;
 
@@ -29,9 +29,9 @@ pub const Relation = enum {
 pub fn relation(files_dir: []const u8, path: []const u8) Relation {
     var end = path.len;
     while (end > 1 and path[end - 1] == '/') end -= 1;
-    const p = path[0..end];
-    if (std.mem.eql(u8, p, files_dir)) return .root;
-    if (p.len > files_dir.len and std.mem.startsWith(u8, p, files_dir) and p[files_dir.len] == '/') return .inside;
+    const prefix = path[0..end];
+    if (std.mem.eql(u8, prefix, files_dir)) return .root;
+    if (prefix.len > files_dir.len and std.mem.startsWith(u8, prefix, files_dir) and prefix[files_dir.len] == '/') return .inside;
     return .none;
 }
 
@@ -43,7 +43,7 @@ pub const Info = struct {
 
     pub fn deinit(self: Info, a: Allocator) void {
         a.free(self.path);
-        if (self.date) |d| a.free(d);
+        if (self.date) |date| a.free(date);
     }
 };
 
@@ -104,13 +104,13 @@ fn readSmall(a: Allocator, path_z: [*:0]const u8, limit: usize) ![]u8 {
     errdefer list.deinit(a);
     var buf: [4096]u8 = undefined;
     while (true) {
-        const n = c.read(fd, &buf, buf.len);
-        if (n < 0) {
+        const got = c.read(fd, &buf, buf.len);
+        if (got < 0) {
             if (errno() == c.EINTR) continue;
             return error.ReadFailed;
         }
-        if (n == 0) break;
-        const len: usize = @intCast(n);
+        if (got == 0) break;
+        const len: usize = @intCast(got);
         if (list.items.len + len > limit) return error.TooLarge;
         try list.appendSlice(a, buf[0..len]);
     }
@@ -122,13 +122,13 @@ fn percentDecode(a: Allocator, text: []const u8) ![]u8 {
     errdefer out.deinit(a);
     var i: usize = 0;
     while (i < text.len) : (i += 1) {
-        var ch = text[i];
-        if (ch == '%') {
+        var char = text[i];
+        if (char == '%') {
             if (i + 3 > text.len) return error.InvalidEscape;
-            ch = std.fmt.parseInt(u8, text[i + 1 .. i + 3], 16) catch return error.InvalidEscape;
+            char = std.fmt.parseInt(u8, text[i + 1 .. i + 3], 16) catch return error.InvalidEscape;
             i += 2;
         }
-        try out.append(a, ch);
+        try out.append(a, char);
     }
     return out.toOwnedSlice(a);
 }
@@ -149,12 +149,12 @@ pub fn parseInfo(a: Allocator, text: []const u8) !Info {
             continue;
         }
         if (!in_group) continue;
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
         if (std.mem.eql(u8, key, "Path")) {
-            if (raw_path == null) raw_path = line[eq + 1 ..];
+            if (raw_path == null) raw_path = line[equals + 1 ..];
         } else if (std.mem.eql(u8, key, "DeletionDate")) {
-            if (raw_date == null) raw_date = line[eq + 1 ..];
+            if (raw_date == null) raw_date = line[equals + 1 ..];
         }
     }
     if (!found_group) return error.InvalidMetadata;
@@ -175,7 +175,7 @@ pub fn parseInfo(a: Allocator, text: []const u8) !Info {
     }
     const owned_path = try a.dupe(u8, path);
     errdefer a.free(owned_path);
-    const owned_date: ?[]u8 = if (raw_date) |d| try a.dupe(u8, std.mem.trim(u8, d, " \t")) else null;
+    const owned_date: ?[]u8 = if (raw_date) |value| try a.dupe(u8, std.mem.trim(u8, value, " \t")) else null;
     return .{ .path = owned_path, .date = owned_date };
 }
 
@@ -202,15 +202,15 @@ pub fn restorable(a: Allocator, files_dir: []const u8, name: []const u8) bool {
     if (within(root(files_dir), info.path)) return false;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const entry = entryPath(&buf, files_dir, name) catch return false;
-    var st: c.struct_stat = undefined;
-    return c.lstat(entry, &st) == 0;
+    var stat: c.struct_stat = undefined;
+    return c.lstat(entry, &stat) == 0;
 }
 
 fn isDir(path: []const u8) bool {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return false;
-    var st: c.struct_stat = undefined;
-    return c.stat(z, &st) == 0 and (st.st_mode & c.S_IFMT) == c.S_IFDIR;
+    const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return false;
+    var stat: c.struct_stat = undefined;
+    return c.stat(path_z, &stat) == 0 and (stat.st_mode & c.S_IFMT) == c.S_IFDIR;
 }
 
 /// `mkdir -p`, remembering what it created so a failed restore can undo it.
@@ -220,8 +220,8 @@ fn makeParents(a: Allocator, dir: []const u8, created: *std.ArrayList([]u8)) !vo
         if (!std.mem.eql(u8, parent, dir)) try makeParents(a, parent, created);
     }
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{dir}, 0) catch return error.PathTooLong;
-    if (c.mkdir(z, 0o777) != 0) {
+    const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{dir}, 0) catch return error.PathTooLong;
+    if (c.mkdir(path_z, 0o777) != 0) {
         const err = errno();
         if (err == c.EEXIST and isDir(dir)) return;
         return switch (err) {
@@ -236,8 +236,8 @@ fn makeParents(a: Allocator, dir: []const u8, created: *std.ArrayList([]u8)) !vo
 
 fn canEnterAndWrite(dir: []const u8) bool {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{dir}, 0) catch return false;
-    return c.access(z, c.W_OK | c.X_OK) == 0;
+    const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{dir}, 0) catch return false;
+    return c.access(path_z, c.W_OK | c.X_OK) == 0;
 }
 
 /// Puts `name` back where `.trashinfo` says it came from, never over an
@@ -248,8 +248,8 @@ pub fn restoreEntry(a: Allocator, files_dir: []const u8, name: []const u8) !Rest
     if (!validName(name)) return error.InvalidName;
     var src_buf: [std.fs.max_path_bytes]u8 = undefined;
     const src = try entryPath(&src_buf, files_dir, name);
-    var st: c.struct_stat = undefined;
-    if (c.lstat(src, &st) != 0) return error.NotFound;
+    var stat: c.struct_stat = undefined;
+    if (c.lstat(src, &stat) != 0) return error.NotFound;
 
     const info = try readInfo(a, files_dir, name);
     defer info.deinit(a);
@@ -269,8 +269,8 @@ pub fn restoreEntry(a: Allocator, files_dir: []const u8, name: []const u8) !Rest
         var i = created.items.len;
         while (i > 0) : (i -= 1) {
             var buf: [std.fs.max_path_bytes]u8 = undefined;
-            const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{created.items[i - 1]}, 0) catch continue;
-            _ = c.rmdir(z);
+            const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{created.items[i - 1]}, 0) catch continue;
+            _ = c.rmdir(path_z);
         }
     };
     try makeParents(a, parent, &created);
@@ -338,13 +338,13 @@ fn removeDirectorySize(a: Allocator, files_dir: []const u8, name: []const u8) !v
     var ok = true;
     var written: usize = 0;
     while (written < out.items.len) {
-        const n = c.write(fd, out.items[written..].ptr, out.items.len - written);
-        if (n <= 0) {
-            if (n < 0 and errno() == c.EINTR) continue;
+        const sent = c.write(fd, out.items[written..].ptr, out.items.len - written);
+        if (sent <= 0) {
+            if (sent < 0 and errno() == c.EINTR) continue;
             ok = false;
             break;
         }
-        written += @intCast(n);
+        written += @intCast(sent);
     }
     if (c.close(fd) != 0) ok = false;
     if (!ok or c.rename(tmp, path) != 0) {
@@ -397,8 +397,8 @@ pub fn listEntries(a: Allocator, files_dir: []const u8) ![][]u8 {
     errdefer names.deinit(a);
     errdefer freeNames(a, names.items);
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{files_dir}, 0) catch return error.PathTooLong;
-    const dir = c.opendir(z) orelse return names.toOwnedSlice(a);
+    const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{files_dir}, 0) catch return error.PathTooLong;
+    const dir = c.opendir(path_z) orelse return names.toOwnedSlice(a);
     defer _ = c.closedir(dir);
     while (true) {
         std.c._errno().* = 0;
@@ -436,8 +436,8 @@ pub fn sweepOrphans(a: Allocator, files_dir: []const u8) void {
         if (!validName(stem)) continue;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
         const item = entryPath(&buf, files_dir, stem) catch continue;
-        var st: c.struct_stat = undefined;
-        if (c.lstat(item, &st) == 0 or errno() != c.ENOENT) continue;
+        var stat: c.struct_stat = undefined;
+        if (c.lstat(item, &stat) == 0 or errno() != c.ENOENT) continue;
         const owned = a.dupe(u8, stem) catch continue;
         orphans.append(a, owned) catch a.free(owned);
     }

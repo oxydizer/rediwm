@@ -118,7 +118,7 @@ pub fn set(self: *Self, pointer: *wl.Pointer, serial: u32, name: []const u8) boo
     const manager = self.manager orelse return false;
     var buf: [64]u8 = undefined;
     if (name.len > buf.len) return false;
-    for (name, 0..) |ch, i| buf[i] = if (ch == '-') '_' else ch;
+    for (name, 0..) |char, i| buf[i] = if (char == '-') '_' else char;
     const shape = std.meta.stringToEnum(wp.CursorShapeDeviceV1.Shape, buf[0..name.len]) orelse return false;
     if (self.device == null) self.device = manager.getPointer(pointer) catch return false;
     self.device.?.setShape(serial, shape);

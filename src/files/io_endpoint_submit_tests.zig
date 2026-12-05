@@ -2,7 +2,7 @@
 //! §3): the wire rules, then whole jobs through a real endpoint, Service and
 //! coordinator with no window open.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const wire = @import("io_endpoint_wire.zig");
 const io_endpoint = @import("io_endpoint.zig");
 const io_service = @import("io_service.zig");

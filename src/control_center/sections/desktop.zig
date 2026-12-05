@@ -35,8 +35,8 @@ pub const Section = struct {
 };
 
 fn text(value: []const u8, size: f32, dim: bool) W {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) t.dim else t.fg } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } } };
 }
 
 fn container(a: std.mem.Allocator, direction: ui.layout.Direction, items: []const W) !W {
@@ -77,23 +77,23 @@ fn dimension(a: std.mem.Allocator, cc: *panel.ControlCenter, vertical: bool, val
     });
 }
 
-pub fn build(s: *Section, cc: *panel.ControlCenter) void {
-    _ = s.arena.reset(.retain_capacity);
-    s.root = tree(s, cc, s.arena.allocator()) catch panel.outOfMemory();
+pub fn build(section: *Section, cc: *panel.ControlCenter) void {
+    _ = section.arena.reset(.retain_capacity);
+    section.root = tree(section, cc, section.arena.allocator()) catch panel.outOfMemory();
 }
 
-fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
-    if (s.header_zone) |id| {
+fn tree(self: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+    if (self.header_zone) |id| {
         if (@import("../../hybrid_zones.zig").settings(&cc.server.world.workspaces, id) != null) {
             const section = @import("zone_wallpaper.zig");
             const items = [_]W{
                 try section.controls(cc, a, id),
                 .{ .kind = .{ .button = .{ .label = i18n.tr("Desktop settings"), .variant = .ghost, .on_click = section.back, .owner = cc } } },
-                text(s.message, 12, true),
+                text(self.message, 12, true),
             };
-            return card(a, items[0..if (s.message.len > 0) items.len else items.len - 1]);
+            return card(a, items[0..if (self.message.len > 0) items.len else items.len - 1]);
         }
-        s.header_zone = null;
+        self.header_zone = null;
     }
     const cfg = cc.server.config.compositor;
     const mode_card = try card(a, &.{
@@ -106,20 +106,20 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             .canvas => i18n.tr("Pan and zoom the canvas."),
         }, 12, true),
     });
-    const zone_id = if (cc.server.world.workspaces.active and s.selected_workspace != 0) s.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
+    const zone_id = if (cc.server.world.workspaces.active and self.selected_workspace != 0) self.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
     const panorama_card = try @import("desktop_panorama.zig").build(cc, a);
     const zone_card = try zoneCard(cc, a, zone_id);
-    if (cfg.desktop_mode.tiled()) return workspaceTree(s, cc, a, mode_card, panorama_card, zone_card);
+    if (cfg.desktop_mode.tiled()) return workspaceTree(self, cc, a, mode_card, panorama_card, zone_card);
     if (cfg.desktop_mode == .classic) {
-        const items = [_]W{ mode_card, panorama_card, zone_card, text(s.message, 12, true) };
-        var root = try container(a, .column, items[0..if (s.message.len == 0) 3 else 4]);
+        const items = [_]W{ mode_card, panorama_card, zone_card, text(self.message, 12, true) };
+        var root = try container(a, .column, items[0..if (self.message.len == 0) 3 else 4]);
         root.width = .{ .percent = 1 };
         return root;
     }
     const columns = cfg.canvas_columns;
     const rows = cfg.canvas_rows;
-    const t = ui.theme.global;
-    const accent = t.start_menu_selected_marker;
+    const tokens = ui.theme.global;
+    const accent = tokens.start_menu_selected_marker;
     // Keep every screen square, including even row/column counts. Centre a
     // compact grid instead of stretching its cells to fill the preview card.
     const gap: f32 = 3;
@@ -133,7 +133,7 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
             cell.* = .{ .name = "desktop_preview_cell", .kind = .{ .rect = .{
                 .color = if (highlighted) .{ accent[0], accent[1], accent[2], 0.16 } else .{ 1, 1, 1, 0.025 },
                 .border_width = if (highlighted) 2 else 1,
-                .border_color = if (highlighted) accent else t.window_border,
+                .border_color = if (highlighted) accent else tokens.window_border,
                 .radius = 3,
             } }, .width = .{ .fixed = cell_size }, .height = .{ .fixed = cell_size } };
         }
@@ -196,16 +196,16 @@ fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
         try card(a, &.{ fixed_row, text(i18n.tr("Keep icons fixed on screen while panning and zooming."), 12, true) }),
         text(i18n.tr("Dragging stops on release. Edges settle with a short animation."), 12, true),
         text(i18n.tr("Existing windows outside a smaller canvas stay reachable."), 12, true),
-        text(s.message, 12, true),
+        text(self.message, 12, true),
     });
-    if (s.message.len == 0) root.children = root.children[0 .. root.children.len - 1];
+    if (self.message.len == 0) root.children = root.children[0 .. root.children.len - 1];
     root.width = .{ .percent = 1 };
     return root;
 }
 
 fn zoneCard(cc: *panel.ControlCenter, a: std.mem.Allocator, id: u8) !W {
     const pair = cc.server.world.workspaces.slots[id - 1].zones;
-    const orientation: usize = if (pair) |p| if (p.orientation == .rows) @as(usize, 1) else 2 else 0;
+    const orientation: usize = if (pair) |found| if (found.orientation == .rows) @as(usize, 1) else 2 else 0;
     const items = [_]W{
         panel.sectionTitle(i18n.tr("Hybrid zones")),
         .{ .name = "zone_arrangement", .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&.{ i18n.msg("Single"), i18n.msg("Top / bottom"), i18n.msg("Left / right") }), .selected = orientation, .owner = cc, .id = id, .on_change = zoneArrangement } }, .width = .{ .percent = 1 } },
@@ -322,10 +322,10 @@ fn modeChanged(owner: ?*anyopaque, _: usize, index: usize) void {
 
 const gaps = [_]u32{ 0, 4, 8, 12, 16, 24, 32 };
 const gap_labels = [_][]const u8{ "0 px", "4 px", "8 px", "12 px", "16 px", "24 px", "32 px" };
-fn workspaceTree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mode_card: W, panorama_card: W, zone_card: W) !W {
+fn workspaceTree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mode_card: W, panorama_card: W, zone_card: W) !W {
     const manager = &cc.server.world.workspaces;
-    const id = if (s.selected_workspace > 0) s.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
-    s.selected_workspace = id;
+    const id = if (section.selected_workspace > 0) section.selected_workspace else if (cc.server.getDefaultOutput()) |out| @max(1, out.workspace_id) else 1;
+    section.selected_workspace = id;
     const labels = try a.alloc([]const u8, 32);
     for (labels, 0..) |*label, i| label.* = try i18n.allocPrint(a, i18n.tr("Workspace {n}"), .{ .n = i + 1 });
     const slot = manager.slots[id - 1];
@@ -354,8 +354,8 @@ fn workspaceTree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mo
     var choices: std.ArrayList([]const u8) = .empty;
     for (cc.server.config.compositor.floating_apps) |app| try choices.append(a, try a.dupe(u8, app));
     cc.server.window_tabs.loadKnown(cc.server);
-    var it = cc.server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| _ = cc.server.window_tabs.remember(top.appId());
+    var iterator = cc.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| _ = cc.server.window_tabs.remember(top.appId());
     for (cc.server.window_tabs.known.items) |app| {
         var found = false;
         for (choices.items) |existing| if (std.mem.eql(u8, app, existing)) {
@@ -364,7 +364,7 @@ fn workspaceTree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mo
         };
         if (!found) try choices.append(a, try a.dupe(u8, app));
     }
-    s.floating_choices = choices.items;
+    section.floating_choices = choices.items;
     const list = ui.widgets.checkbox_list;
     const items = try a.alloc(list.Item, choices.items.len);
     for (choices.items, items, 0..) |app, *item, i| {
@@ -382,8 +382,8 @@ fn workspaceTree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, mo
         text(i18n.tr("Open an app to add it here. Advanced title, backend and glob matches use [[window_rules]] floating in your config."), 12, true),
     });
     if (cc.server.config.compositor.desktop_mode == .scrolling)
-        return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, try scrollingCard(cc, a), spacing, rules, text(s.message, 12, true) });
-    return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, spacing, rules, text(s.message, 12, true) });
+        return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, try scrollingCard(cc, a), spacing, rules, text(section.message, 12, true) });
+    return container(a, .column, &.{ mode_card, panorama_card, workspace_card, zone_card, spacing, rules, text(section.message, 12, true) });
 }
 
 const column_widths = [_]f32{ 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0 };

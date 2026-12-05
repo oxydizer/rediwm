@@ -12,22 +12,22 @@ const byte = @import("paint.zig").byte;
 
 pub fn paintImage(widget: *const Widget, data: ImageData, renderer: *Renderer) void {
     renderer.clean = false;
-    const s = renderer.scale;
+    const scale = renderer.scale;
     const x = widget.computed_x;
     const y = widget.computed_y;
     const w = widget.computed_width;
     const h = widget.computed_height;
     if (w <= 0 or h <= 0) return;
 
-    var dx0 = x * s;
-    var dy0 = y * s;
-    var dx1 = (x + w) * s;
-    var dy1 = (y + h) * s;
-    if (renderer.effectiveClip()) |c| {
-        dx0 = @max(dx0, c.x * s);
-        dy0 = @max(dy0, c.y * s);
-        dx1 = @min(dx1, (c.x + c.w) * s);
-        dy1 = @min(dy1, (c.y + c.h) * s);
+    var dx0 = x * scale;
+    var dy0 = y * scale;
+    var dx1 = (x + w) * scale;
+    var dy1 = (y + h) * scale;
+    if (renderer.effectiveClip()) |clip| {
+        dx0 = @max(dx0, clip.x * scale);
+        dy0 = @max(dy0, clip.y * scale);
+        dx1 = @min(dx1, (clip.x + clip.w) * scale);
+        dy1 = @min(dy1, (clip.y + clip.h) * scale);
     }
     const x0: i32 = @intFromFloat(@floor(@max(0, dx0)));
     const y0: i32 = @intFromFloat(@floor(@max(0, dy0)));
@@ -35,11 +35,11 @@ pub fn paintImage(widget: *const Widget, data: ImageData, renderer: *Renderer) v
     const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), dy1)));
     if (x0 >= x1 or y0 >= y1) return;
 
-    const box_x = x * s;
-    const box_y = y * s;
-    const box_w = w * s;
-    const box_h = h * s;
-    const radius = data.radius * s;
+    const box_x = x * scale;
+    const box_y = y * scale;
+    const box_w = w * scale;
+    const box_h = h * scale;
+    const radius = data.radius * scale;
 
     if (data.pixels) |pixels| {
         if (data.width <= 0 or data.height <= 0) return;
@@ -86,12 +86,12 @@ pub fn paintImage(widget: *const Widget, data: ImageData, renderer: *Renderer) v
             }
         }
     } else {
-        const t = renderer.palette orelse theme.global;
-        const bg_col = data.fallback_color orelse t.surface_hover;
+        const palette = renderer.palette orelse theme.global;
+        const bg_col = data.fallback_color orelse palette.surface_hover;
         renderer.fillRect(x, y, w, h, .{ .color = bg_col, .radius = data.radius });
         if (data.fallback_icon) |icon_id| {
             const icon_pad = @min(w, h) * 0.25;
-            renderer.drawIcon(x + icon_pad, y + icon_pad, w - 2 * icon_pad, h - 2 * icon_pad, .{ .id = icon_id, .color = t.dim });
+            renderer.drawIcon(x + icon_pad, y + icon_pad, w - 2 * icon_pad, h - 2 * icon_pad, .{ .id = icon_id, .color = palette.dim });
         }
     }
 }
@@ -128,15 +128,15 @@ pub const Taps = struct {
 
     pub fn init(centre: f32, half: f32, limit: i32) Taps {
         var taps: Taps = .{};
-        const lo = @max(centre - half, 0);
-        const hi = @min(centre + half, @as(f32, @floatFromInt(limit)));
-        if (lo >= hi) return taps;
-        taps.first = @intFromFloat(@floor(lo));
-        const last = @min(@as(usize, @intFromFloat(@ceil(hi))), @as(usize, @intCast(limit)));
+        const low = @max(centre - half, 0);
+        const high = @min(centre + half, @as(f32, @floatFromInt(limit)));
+        if (low >= high) return taps;
+        taps.first = @intFromFloat(@floor(low));
+        const last = @min(@as(usize, @intFromFloat(@ceil(high))), @as(usize, @intCast(limit)));
         taps.count = @min(last -| taps.first, max_taps);
         for (0..taps.count) |i| {
             const at: f32 = @floatFromInt(taps.first + i);
-            const weight = @min(at + 1, hi) - @max(at, lo);
+            const weight = @min(at + 1, high) - @max(at, low);
             taps.weight[i] = weight;
             taps.sum += weight;
         }
@@ -158,20 +158,20 @@ pub fn boxAverage(image: Image, across: Taps, down: Taps) u32 {
     var blue: f32 = 0;
     for (0..down.count) |j| {
         const row = image.pixels[(down.first + j) * stride + across.first ..][0..across.count];
-        var ra: f32 = 0;
-        var rr: f32 = 0;
-        var rg: f32 = 0;
+        var row_alpha: f32 = 0;
+        var row_red: f32 = 0;
+        var row_green: f32 = 0;
         var rb: f32 = 0;
         for (row, across.weight[0..across.count]) |pixel, weight| {
-            ra += weight * @as(f32, @floatFromInt(pixel >> 24));
-            rr += weight * @as(f32, @floatFromInt((pixel >> 16) & 0xff));
-            rg += weight * @as(f32, @floatFromInt((pixel >> 8) & 0xff));
+            row_alpha += weight * @as(f32, @floatFromInt(pixel >> 24));
+            row_red += weight * @as(f32, @floatFromInt((pixel >> 16) & 0xff));
+            row_green += weight * @as(f32, @floatFromInt((pixel >> 8) & 0xff));
             rb += weight * @as(f32, @floatFromInt(pixel & 0xff));
         }
         const weight = down.weight[j];
-        a += weight * ra;
-        red += weight * rr;
-        green += weight * rg;
+        a += weight * row_alpha;
+        red += weight * row_red;
+        green += weight * row_green;
         blue += weight * rb;
     }
     const scale = 1 / total;
@@ -184,9 +184,9 @@ pub fn boxAverage(image: Image, across: Taps, down: Taps) u32 {
 }
 
 /// `boxAverage` of the `width`-wide square centred on (u, v), in source pixels.
-pub fn boxSample(image: Image, u: f32, v: f32, width: f32) u32 {
+pub fn boxSample(image: Image, center_x: f32, center_y: f32, width: f32) u32 {
     const half = width / 2;
-    return boxAverage(image, Taps.init(u, half, image.width), Taps.init(v, half, image.height));
+    return boxAverage(image, Taps.init(center_x, half, image.width), Taps.init(center_y, half, image.height));
 }
 
 pub fn blendPremultipliedPixel(dst: *u32, sample: u32, coverage: f32) void {

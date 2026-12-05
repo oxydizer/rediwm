@@ -52,7 +52,7 @@ pub const Connection = struct {
         var buffer: [protocol.max_request + 1]u8 = undefined;
         var w = std.Io.Writer.fixed(&buffer);
         const verb = switch (req.verb) {
-            inline else => |v| protocol.name(v),
+            inline else => |verb| protocol.name(verb),
         };
         w.writeAll(verb) catch return error.InvalidRequest;
         switch (req.verb) {
@@ -72,10 +72,10 @@ pub const Connection = struct {
         w.writeByte('\n') catch return error.InvalidRequest;
         var at: usize = 0;
         while (at < w.buffered().len) {
-            const n = linux.sendto(self.fd, w.buffered()[at..].ptr, w.buffered().len - at, linux.MSG.NOSIGNAL, null, 0);
-            if (linux.errno(n) == .INTR) continue;
-            if (linux.errno(n) != .SUCCESS or n == 0) return error.IoFailure;
-            at += n;
+            const sent = linux.sendto(self.fd, w.buffered()[at..].ptr, w.buffered().len - at, linux.MSG.NOSIGNAL, null, 0);
+            if (linux.errno(sent) == .INTR) continue;
+            if (linux.errno(sent) != .SUCCESS or sent == 0) return error.IoFailure;
+            at += sent;
         }
     }
 
@@ -94,11 +94,11 @@ pub const Connection = struct {
                 self.begin = 0;
             }
             if (self.end == self.buffer.len) return error.FrameTooLarge;
-            const n = linux.read(self.fd, self.buffer[self.end..].ptr, self.buffer.len - self.end);
-            if (linux.errno(n) == .INTR) continue;
-            if (linux.errno(n) != .SUCCESS) return error.IoFailure;
-            if (n == 0) return error.Disconnected;
-            self.end += n;
+            const got = linux.read(self.fd, self.buffer[self.end..].ptr, self.buffer.len - self.end);
+            if (linux.errno(got) == .INTR) continue;
+            if (linux.errno(got) != .SUCCESS) return error.IoFailure;
+            if (got == 0) return error.Disconnected;
+            self.end += got;
         }
     }
 
@@ -159,12 +159,12 @@ pub fn request(conn: *Connection, allocator: std.mem.Allocator, req: Request) !R
     while (true) {
         const parsed = try conn.nextFrame(allocator);
         defer parsed.deinit();
-        const v = parsed.value;
-        if (v != .object) continue;
-        const kind = v.object.get("type") orelse continue;
+        const value = parsed.value;
+        if (value != .object) continue;
+        const kind = value.object.get("type") orelse continue;
         if (kind != .string or !std.mem.eql(u8, kind.string, "done")) continue;
-        const ok = v.object.get("ok") orelse return error.IoFailure;
-        const message = v.object.get("message");
+        const ok = value.object.get("ok") orelse return error.IoFailure;
+        const message = value.object.get("message");
         if (ok != .bool or message == null or message.? != .string) return error.IoFailure;
         return .{ .ok = ok.bool, .message = try allocator.dupe(u8, message.?.string) };
     }
@@ -215,11 +215,11 @@ pub fn changeEnvironment(conn: *Connection, allocator: std.mem.Allocator, set: b
 /// Decode after the JSON parser has converted those escapes to UTF-8.
 pub fn decodeBytes(text: []const u8, out: []u8) error{InvalidData}![]u8 {
     var view = (std.unicode.Utf8View.init(text) catch return error.InvalidData).iterator();
-    var n: usize = 0;
-    while (view.nextCodepoint()) |cp| {
-        if (cp > 255 or n == out.len) return error.InvalidData;
-        out[n] = @intCast(cp);
-        n += 1;
+    var length: usize = 0;
+    while (view.nextCodepoint()) |codepoint| {
+        if (codepoint > 255 or length == out.len) return error.InvalidData;
+        out[length] = @intCast(codepoint);
+        length += 1;
     }
-    return out[0..n];
+    return out[0..length];
 }

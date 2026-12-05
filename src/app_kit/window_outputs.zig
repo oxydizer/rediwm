@@ -146,8 +146,8 @@ pub const Outputs = struct {
     }
 
     fn leaveInfo(self: *Outputs, info: *Output) void {
-        for (self.entered.items, 0..) |o, i| {
-            if (o == info) {
+        for (self.entered.items, 0..) |entry, i| {
+            if (entry == info) {
                 _ = self.entered.swapRemove(i);
                 return;
             }

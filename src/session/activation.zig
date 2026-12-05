@@ -77,11 +77,14 @@ pub fn setSessionFdInheritance(environ: std.process.Environ, inherit: bool) void
 /// compositor crashed while locked. Taken before the readiness exchange; any
 /// other packet is left for it.
 pub fn takeLockRequest(environ: std.process.Environ) bool {
+    return takeRequest(environ, "lock");
+}
+
+pub fn takeRequest(environ: std.process.Environ, request: []const u8) bool {
     const fd = sessionFd(environ) orelse return false;
-    const request = "lock";
-    var packet: [8]u8 = undefined;
-    const n = std.posix.system.recv(fd, &packet, packet.len, std.posix.MSG.PEEK | std.posix.MSG.DONTWAIT);
-    if (n != request.len or !std.mem.eql(u8, packet[0..request.len], request)) return false;
+    var packet: [32]u8 = undefined;
+    const peeked = std.posix.system.recv(fd, &packet, packet.len, std.posix.MSG.PEEK | std.posix.MSG.DONTWAIT);
+    if (peeked != request.len or !std.mem.eql(u8, packet[0..request.len], request)) return false;
     _ = std.posix.system.recv(fd, &packet, packet.len, std.posix.MSG.DONTWAIT);
     return true;
 }
@@ -93,6 +96,19 @@ pub fn reportLocked(environ: std.process.Environ, locked: bool) void {
     const report: []const u8 = if (locked) "locked" else "unlocked";
     const sent = std.posix.system.send(fd, report.ptr, report.len, std.posix.MSG.NOSIGNAL | std.posix.MSG.DONTWAIT);
     if (sent != report.len) log.warn("could not report the lock state to rediwm-session", .{});
+}
+
+pub fn reportRenderer(environ: std.process.Environ, vulkan: bool) void {
+    reportRendererState(environ, if (vulkan) "renderer-vulkan" else "renderer-gles2");
+}
+
+pub fn reportRendererLost(environ: std.process.Environ) void {
+    reportRendererState(environ, "renderer-lost");
+}
+
+fn reportRendererState(environ: std.process.Environ, packet: []const u8) void {
+    const fd = sessionFd(environ) orelse return;
+    _ = std.posix.system.send(fd, packet.ptr, packet.len, std.posix.MSG.NOSIGNAL);
 }
 
 /// The supervisor must acknowledge environment publication before autostart,
@@ -165,9 +181,9 @@ pub const Readiness = struct {
 
     fn onFd(fd: c_int, _: wl.EventMask, self: *Readiness) c_int {
         var reply: [32]u8 = undefined;
-        const n = std.posix.system.recv(fd, &reply, reply.len, std.posix.MSG.DONTWAIT);
-        if (n < 0 and std.posix.errno(n) == .AGAIN) return 0;
-        if (n != 5 or !std.mem.eql(u8, reply[0..5], "ready")) {
+        const got = std.posix.system.recv(fd, &reply, reply.len, std.posix.MSG.DONTWAIT);
+        if (got < 0 and std.posix.errno(got) == .AGAIN) return 0;
+        if (got != 5 or !std.mem.eql(u8, reply[0..5], "ready")) {
             self.finish(error.ReadinessFailed);
         } else {
             self.finish({});
@@ -273,10 +289,10 @@ pub fn publishActivationEnv(loop: *wl.EventLoop, allocator: std.mem.Allocator, e
 /// `a{ss}` for org.freedesktop.DBus.UpdateActivationEnvironment.
 fn writeBusEnvironment(body: *wire.Writer, vars: []const EnvVar) !void {
     const dict = try body.beginArray(8);
-    for (vars) |v| {
+    for (vars) |variable| {
         try body.alignTo(8);
-        try body.string(v.name);
-        try body.string(v.value);
+        try body.string(variable.name);
+        try body.string(variable.value);
     }
     try body.endArray(dict);
 }
@@ -284,8 +300,8 @@ fn writeBusEnvironment(body: *wire.Writer, vars: []const EnvVar) !void {
 /// `as` of NAME=value for org.freedesktop.systemd1.Manager.SetEnvironment.
 fn writeSystemdEnvironment(allocator: std.mem.Allocator, body: *wire.Writer, vars: []const EnvVar) !void {
     const list = try body.beginArray(4);
-    for (vars) |v| {
-        const assignment = try std.fmt.allocPrint(allocator, "{s}={s}", .{ v.name, v.value });
+    for (vars) |variable| {
+        const assignment = try std.fmt.allocPrint(allocator, "{s}={s}", .{ variable.name, variable.value });
         defer allocator.free(assignment);
         try body.string(assignment);
     }
@@ -311,8 +327,8 @@ fn onReply(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Fail
 fn waitForReplies(loop: *wl.EventLoop, replies: []const *const Reply) !void {
     const deadline = monotonicMillis() + publish_timeout_ms + 1000;
     while (true) {
-        const pending = for (replies) |r| {
-            if (!r.done) break true;
+        const pending = for (replies) |reply| {
+            if (!reply.done) break true;
         } else false;
         if (!pending) return;
 

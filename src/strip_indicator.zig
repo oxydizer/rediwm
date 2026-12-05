@@ -41,7 +41,7 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     const shown = id != 0 and server.config.compositor.mini_map_enabled and server.locker == null and
         scroll_tiling.scrolling(server, id) and !server.world.overview.active();
     const strip = if (shown) &server.world.workspaces.tiler.strips[id - 1] else null;
-    const moving = if (strip) |s| s.extent > s.content and scroll_tiling.moving(server, id) else false;
+    const moving = if (strip) |found| found.extent > found.content and scroll_tiling.moving(server, id) else false;
     if (moving) {
         self.ensure(output) catch return false;
         self.visible = true;
@@ -53,13 +53,13 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     }
     self.moving = moving;
     if (!self.visible) return false;
-    const s = strip orelse return self.hide();
+    const found = strip orelse return self.hide();
     var alpha: f32 = 1;
     if (self.fade_start) |start| {
         alpha = 1 - @as(f32, @floatFromInt(now_ms - start)) / fade_ms;
         if (alpha <= 0 or !anim.enabled() or anim.reducedMotion()) return self.hide();
     }
-    self.place(s, alpha);
+    self.place(found, alpha);
     return self.fade_start != null;
 }
 

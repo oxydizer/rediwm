@@ -21,7 +21,7 @@ pub const Encode = extern struct {
 pub const Renderer = opaque {
     extern fn rediwm_output_renderer_set_ribbons(renderer: *Renderer, enabled: bool) bool;
     pub const setRibbons = rediwm_output_renderer_set_ribbons;
-    extern fn rediwm_output_renderer_create(renderer: *wlr.Renderer) ?*Renderer;
+    extern fn rediwm_output_renderer_create(renderer: *wlr.Renderer, allocator: *wlr.Allocator, loop: *@import("wayland").server.wl.EventLoop) ?*Renderer;
     pub const create = rediwm_output_renderer_create;
     extern fn rediwm_output_renderer_enable_shapes(renderer: *Renderer) bool;
     pub const enableShapes = rediwm_output_renderer_enable_shapes;

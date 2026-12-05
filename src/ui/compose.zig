@@ -162,9 +162,9 @@ pub const Compose = struct {
         switch (c.xkb_compose_state_get_status(state)) {
             c.XKB_COMPOSE_COMPOSING => return "",
             c.XKB_COMPOSE_COMPOSED => {
-                const n = c.xkb_compose_state_get_utf8(state, buf.ptr, buf.len);
+                const length = c.xkb_compose_state_get_utf8(state, buf.ptr, buf.len);
                 c.xkb_compose_state_reset(state);
-                return buf[0..@min(@as(usize, @intCast(@max(n, 0))), buf.len -| 1)];
+                return buf[0..@min(@as(usize, @intCast(@max(length, 0))), buf.len -| 1)];
             },
             c.XKB_COMPOSE_CANCELLED => {
                 c.xkb_compose_state_reset(state);

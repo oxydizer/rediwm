@@ -27,6 +27,10 @@ msgstr ""
 msgid " · System default"
 msgstr ""
 
+#: src/control_center/sections/display_rendering.zig
+msgid "(in use)"
+msgstr ""
+
 #: src/control_center/sections/desktop.zig
 msgid "1 second"
 msgstr ""
@@ -1636,6 +1640,10 @@ msgstr ""
 msgid "Comment"
 msgstr ""
 
+#: src/control_center/sections/display_rendering.zig
+msgid "Compatibility with older graphics hardware."
+msgstr ""
+
 #: src/files/app_torrent_rows.zig
 msgid "Complete"
 msgstr ""
@@ -2110,8 +2118,84 @@ msgstr ""
 msgid "Could not read the connection settings."
 msgstr ""
 
+#: src/control_center/sections/display_rendering.zig
+msgid "Could not save the rendering backend."
+msgstr ""
+
 #: src/control_center/sections/appearance_rows.zig
 msgid "Cover flow"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Experimental"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Graphics & Rendering"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: OpenGL ES 2.0. Changes apply the next time you sign in."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: OpenGL ES 2.0. Vulkan starts the next time you sign in."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: OpenGL ES 2.0. WLR_RENDERER overrides the saved setting."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: Vulkan. Changes apply the next time you sign in."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: Vulkan. The new setting applies the next time you sign in."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "In use: Vulkan. WLR_RENDERER overrides the saved setting."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Modern graphics interface for current hardware."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Not available on this system"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "OpenGL ES 2.0"
+msgstr ""
+
+#: src/server/session.zig
+msgid "OpenGL ES 2.0 is in use."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Recommended"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "Rendering backend"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Select the best supported renderer."
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Vulkan"
+msgstr ""
+
+#: src/server/session.zig
+msgid "Vulkan didn't start"
+msgstr ""
+
+#: src/control_center/sections/display_rendering.zig
+msgid "Vulkan didn't start, so OpenGL ES 2.0 is in use."
 msgstr ""
 
 #: src/control_center/sections/users.zig
@@ -4078,6 +4162,10 @@ msgstr ""
 
 #: src/files/torrents.zig
 msgid "Invalid transfer update"
+msgstr ""
+
+#: src/files/app_menu.zig
+msgid "Invert Selection"
 msgstr ""
 
 #: src/control_center/sections/printers_tools.zig
@@ -7079,6 +7167,10 @@ msgstr ""
 msgid "Select"
 msgstr ""
 
+#: src/files/app_menu.zig
+msgid "Select All"
+msgstr ""
+
 #: src/control_center/sections/bluetooth.zig
 msgid "Select a device"
 msgstr ""
@@ -9809,6 +9901,10 @@ msgstr ""
 
 #: src/control_center/search_index.zig
 msgid "vsync latency fullscreen game immediate"
+msgstr ""
+
+#: src/control_center/search_index.zig
+msgid "vulkan opengl gles gpu renderer graphics"
 msgstr ""
 
 #: src/control_center/search_index.zig

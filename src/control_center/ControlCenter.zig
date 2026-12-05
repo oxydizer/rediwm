@@ -61,6 +61,9 @@ const brightnessChanged = panel.brightnessChanged;
 const filesSingleClickChanged = panel.filesSingleClickChanged;
 const filesFoldersFirstChanged = panel.filesFoldersFirstChanged;
 const filesAudioPlayerChanged = panel.filesAudioPlayerChanged;
+const page_intro_capacity = 3;
+const general_card_count = 10;
+const display_card_count = 9;
 const ControlCenter = @This();
 
 server: *Server,
@@ -117,14 +120,14 @@ search: settings_search.State = .{},
 sidebar_children: [2]Widget = undefined,
 nav_rows: [page_names.len]Widget = undefined,
 nav_children: [page_names.len][2]Widget = undefined,
-// Sized for the worst case across all pages: 2 (heading + description)
-// plus the larger of the Input and Appearance pages.
-content_children: [
-    2 + @max(
-        @typeInfo(@FieldType(input_section.Section, "row_storage")).array.len,
-        @typeInfo(@FieldType(appearance_section.Section, "group_cards")).array.len,
-    )
-]Widget = undefined,
+// A heading, a description and an unavailable-search-result hint can
+// precede any page. General and Displays assemble individual cards in tree.zig.
+content_children: [page_intro_capacity + @max(
+    general_card_count, display_card_count,
+    @typeInfo(@FieldType(input_section.Section, "row_storage")).array.len,
+    @typeInfo(@FieldType(appearance_section.Section, "group_cards")).array.len,
+    @typeInfo(@FieldType(shortcut_section.Section, "groups")).array.len,
+)]Widget = undefined,
 content_count: usize = 0,
 general_volume: [2]Widget = undefined,
 general_output: [2]Widget = undefined,
@@ -276,10 +279,10 @@ pub fn destroy(cc: *ControlCenter) void {
     cc.services.deinit();
     cc.printers.deinit();
     cc.key_settings.deinit();
-    if (cc.server.network) |m| m.cancelUnlock();
+    if (cc.server.network) |manager| manager.cancelUnlock();
     cc.network.deinit();
     cc.firewall.deinit();
-    if (cc.page == .bluetooth) if (cc.server.bluetooth) |m| m.closed();
+    if (cc.page == .bluetooth) if (cc.server.bluetooth) |manager| manager.closed();
     cc.bluetooth.deinit();
     users_section.deinit(cc);
     cc.shortcuts.deinit();

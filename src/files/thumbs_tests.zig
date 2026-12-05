@@ -1,5 +1,5 @@
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const decode = @import("thumb_decode.zig");
 const thumbs = @import("thumbs.zig");
 const Service = thumbs.Service;

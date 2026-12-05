@@ -4,6 +4,16 @@ Read when changing projection, the output pass, glass, window shapes,
 chrome, capture, or retained panel painting. General rules remain in
 [AGENTS.md](../../AGENTS.md); test commands are in [TESTING.md](../../TESTING.md).
 
+* **Shader and renderer changes.** Edit the GLSL and per-program uniform lists
+  in `src/shaders/`, run `scripts/shaders.sh regen` and include the resulting
+  SPIR-V and manifest. The normal Zig build assembles the GLES text and embeds
+  the Vulkan binaries. Keep per-draw calculations in the shared scene pass.
+  GLES saves and restores state. Vulkan retains images, buffers, views and
+  uploaded data until its queue fence completes, including when a node drops
+  its texture during a frame. wlroots 0.20 submits shm uploads from its own
+  pass and reports the wrong layout for these images. Its Vulkan importer
+  retains the source of dma-buf textures. Re-run the interop and pixel tests
+  on every wlroots update. [Renderer plan](../plans/rendering-backend.md)
 * **Colours are premultiplied** in wlroots rects; theme colours are
   `col.Straight`. Create/recolour rects only via `col.createRect`/`setRect`,
   pack pixels with `Straight.argb()`/`Premul.argb()`. Symptom of a mix-up:
@@ -52,7 +62,9 @@ chrome, capture, or retained panel painting. General rules remain in
   included, lands outside its part.
   The taskbar uses the same clip on its tree (`Taskbar.applyClip`) with its raster
   outer edge left hard (`taskbar/shape.zig` `paintPolygon`: row spans, a distance
-  only near an edge).
+  only near an edge). Taskbar parts size their buffers to the difference of the
+  rounded output-local edges (`geometry.deviceSpan`), as `device_box` draws them.
+  Rounding just the logical size resamples small text at fractional scales.
   A changed clip damages its rim itself
   (`projection_resolve.c`); a point the shape cuts away is declined by the pick
   (`pick_world`), so the pick falls to what is below. Window capture draws the client alone and is
@@ -152,8 +164,8 @@ chrome, capture, or retained panel painting. General rules remain in
   at idle unless a frame is coming anyway. Keep it that way: a setter or listener
   that reports a change on every commit brings back a whole frame per commit.
   Build output state through `Server.buildOutputState`, including capture: the
-  owned GLES2 pass is the only presenter (the session requires GLES2) and keeps
-  one swapchain damage history. It reads graph geometry and the buffers,
+  owned scene pass presents through GLES2 or Vulkan and keeps one swapchain
+  damage history. It reads graph geometry and the buffers,
   textures and wait points of the source nodes
   (`docs/plans/scene-graph-stage3.md`, `scene-graph-stage6.md`).
 * **Latches are not frame callbacks.** `Output.latch_seq` counts latching
@@ -303,6 +315,11 @@ chrome, capture, or retained panel painting. General rules remain in
   the SDR buffer in the commit event and leaves damage tracking and frame
   cleanup to wlroots. `tests/hdr_linear.py --ten-bit-capture` checks both
   capture protocols and the screencopy buffer release.
+* **Arctic Blue's wallpaper fog** samples the same image UVs as the wallpaper,
+  including its output crop and transform. `output/wallpaper.zig` advances it
+  on a 67 ms deadline while the background is visible, and reports damage to
+  the wallpaper leaf so glass can refresh. Keep the start of moving fog in
+  `wallpaper_fog.glsl` aligned with that source-space damage bound.
 * **The veil** (`rediwm_scene_output_set_veil`, driven by `reveal.zig`) is
   black drawn over every entry and under the software cursor: the session's
   fade in from black and the greeter's fade out. It exists only on DRM and
@@ -324,3 +341,39 @@ chrome, capture, or retained panel painting. General rules remain in
   rounded outline (the quad reaches 1.5 device pixels past it) and mirrors the
   card below its floor line; panes pass the defaults, and their output is
   unchanged.
+* **Scene nodes are ours** (`node.zig`/`node.c`, wlr_scene's method names). A
+  buffer or rect node keeps its pixels in a hidden wlr_scene *carrier* that the
+  output pass reads; every setter keeps the two in step, and every change asks
+  for a frame through the scene's hook. Client surfaces are own nodes too
+  (`node_surface.c`, `node_subsurface_tree.c`, `node_xdg_shell.c`, ported from
+  wlr_scene_surface/subsurface_tree/xdg_shell/drag_icon): a surface is a buffer node whose `surface` binding follows its
+  wl_surface, an xdg surface a tree. The carrier's signals (`outputs_update`,
+  `output_sample`, `frame_done`) are where the binding listens, so the projection
+  raises them on the carrier. Hits come from `Projection.nodeAt` (a leaf node; a
+  client surface has `buffer.surface`). A sync resolves only the top-level subtrees
+  (groups) whose nodes changed, and nothing when no group and not the camera did:
+  a change the node setters cannot see must call `Node.touch`, and a node whose
+  geometry depends on another group's (a glass effect) is walked every sync. The
+  `-Ddamage-audit` build logs any item the gate left stale. Every reported change
+  bumps `Scene.serial`; hit tests skip `World.syncPresentation` while it and the
+  camera are unchanged (`syncPresentationForInput`), and each group keeps pick
+  bounds from its last present.
+* **Late rendering is opt-in** (`[compositor] late_render`; glue in
+  `output/late.zig`, model in `late_render.zig`). Off, nothing in the frame path
+  changes. On, a frame event that finds work and a trusted presentation
+  timeline (vsync + hardware clock, a stream of frames, no VRR/tearing) is
+  deferred: frame callbacks go out *then* so clients answer inside the wait,
+  `late_timer` runs `runFrame`, which takes the plan and skips its own
+  post-commit callbacks, and frame events meanwhile are ignored. Frames after
+  idle always render at once. The deadline is `vblank - worst recent
+  cost - margin`, cost = max(CPU to commit, build + GPU elapsed from
+  `server.gpu_recent`); a missed vblank grows the margin, three in two seconds
+  pause it with backoff. Headless presents synchronously and nested pipelines
+  are deeper, so only `late_render_tests.zig` and a DRM run reach the engaged
+  path (`tests/frame_latency.py`).
+* The renderer's EGL context stays current once a pass has run
+  (`scene_pass_enter`): never unbind it, or every wlroots upload goes back to
+  bind, flush and unbind.
+* **Explicit sync:** the pass emits `output_sample` on the source buffer, which
+  carries the wait points; other GPU reads use `ReadFence`, CPU reads check
+  `AcquireWait.ready`.

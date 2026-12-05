@@ -1,0 +1,104 @@
+// Renderer, allocator and owned pass are selected as a unit. Nothing from a
+// failed attempt is published to the display or retained across the retry.
+const std = @import("std");
+const wl = @import("wayland").server.wl;
+const wlr = @import("wlroots");
+const RenderingBackend = @import("config").types.RenderingBackend;
+const OutputRenderer = @import("../scene_output.zig").Renderer;
+const vendor = @import("../gl_vendor.zig");
+const activation = @import("../session/activation.zig");
+const Server = @import("../Server.zig");
+
+extern "c" fn setenv([*:0]const u8, [*:0]const u8, c_int) c_int;
+extern "c" fn unsetenv([*:0]const u8) c_int;
+extern fn rediwm_renderer_is_vulkan(renderer: *wlr.Renderer) bool;
+extern fn rediwm_vulkan_available(drm_fd: c_int, allocator: *wlr.Allocator) bool;
+extern fn rediwm_vulkan_built() bool;
+extern fn rediwm_vulkan_automatic_candidate() bool;
+const DriverPolicy = extern struct { automatic: bool, hdr_cursor: bool };
+extern fn rediwm_driver_policy(renderer: *wlr.Renderer) DriverPolicy;
+
+pub fn name(renderer: *wlr.Renderer) []const u8 {
+    if (renderer.isGles2()) return "gles2";
+    if (rediwm_renderer_is_vulkan(renderer)) return "vulkan";
+    if (renderer.isPixman()) return "pixman";
+    return "unknown";
+}
+
+pub const Selection = struct {
+    renderer: *wlr.Renderer,
+    allocator: *wlr.Allocator,
+    output: *OutputRenderer,
+    fallback: bool = false,
+    hdr_cursor: bool = false,
+
+    pub fn deinit(self: Selection) void {
+        self.output.destroy();
+        self.allocator.destroy();
+        self.renderer.destroy();
+    }
+};
+
+fn create(kind: RenderingBackend, backend: *wlr.Backend, loop: *wl.EventLoop, io: std.Io, kms: bool) !Selection {
+    const candidate: RenderingBackend = if (kind == .auto) .vulkan else kind;
+    if (candidate == .vulkan and !rediwm_vulkan_built()) return error.VulkanUnavailable;
+    const key = "WLR_RENDERER";
+    const previous = if (std.c.getenv(key)) |value| try std.heap.c_allocator.dupeSentinel(u8, std.mem.span(value), 0) else null;
+    defer if (previous) |value| std.heap.c_allocator.free(value);
+    if (setenv(key, @tagName(candidate), 1) != 0) return error.SetRendererFailed;
+    defer if (previous) |value| {
+        _ = setenv(key, value.ptr, 1);
+    } else {
+        _ = unsetenv(key);
+    };
+    const limit = if (candidate == .vulkan) vendor.limitForVulkan(io, backend.getDrmFd(), kms) else vendor.limitForRenderer(io, backend.getDrmFd(), kms);
+    const renderer = wlr.Renderer.autocreate(backend) catch |err| {
+        limit.end();
+        return err;
+    };
+    limit.end();
+    errdefer renderer.destroy();
+    if (!std.mem.eql(u8, name(renderer), @tagName(candidate))) return error.UnexpectedRenderer;
+    const policy = rediwm_driver_policy(renderer);
+    if (kind == .auto and !policy.automatic) return error.UnqualifiedDriver;
+    const allocator = try wlr.Allocator.autocreate(backend, renderer);
+    errdefer allocator.destroy();
+    const output = OutputRenderer.create(renderer, allocator, loop) orelse return error.PassUnavailable;
+    return .{ .renderer = renderer, .allocator = allocator, .output = output, .hdr_cursor = policy.hdr_cursor };
+}
+
+pub fn select(setting: RenderingBackend, greeter: bool, backend: *wlr.Backend, loop: *wl.EventLoop, io: std.Io, environ: std.process.Environ, kms: bool) !Selection {
+    const desired: RenderingBackend = if (greeter) .gles2 else if (environ.getPosix("WLR_RENDERER")) |value|
+        std.meta.stringToEnum(RenderingBackend, value) orelse return error.UnexpectedRenderer
+    else
+        setting;
+    if (desired == .vulkan or (desired == .auto and rediwm_vulkan_automatic_candidate())) {
+        activation.reportRenderer(environ, true);
+        if (create(desired, backend, loop, io, kms)) |selection| return selection else |err| {
+            if (err == error.UnqualifiedDriver) {
+                activation.reportRenderer(environ, false);
+                return create(.gles2, backend, loop, io, kms);
+            }
+            std.log.warn("Vulkan renderer unavailable ({}), retrying with GLES2", .{err});
+        }
+        activation.reportRenderer(environ, false);
+        var selection = try create(.gles2, backend, loop, io, kms);
+        selection.fallback = true;
+        return selection;
+    }
+    return create(.gles2, backend, loop, io, kms);
+}
+
+pub fn available(server: *Server) bool {
+    if (server.vulkan_available) |supported| return supported;
+    server.vulkan_available = rediwm_vulkan_available(server.renderer.getDrmFd(), server.allocator);
+    return server.vulkan_available.?;
+}
+
+pub fn deviceLost(listener: *wl.Listener(void)) void {
+    const server: *Server = @fieldParentPtr("renderer_lost", listener);
+    if (server.renderer_device_lost) return;
+    server.renderer_device_lost = true;
+    activation.reportRendererLost(server.environ);
+    server.wl_server.terminate();
+}

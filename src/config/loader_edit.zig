@@ -24,9 +24,9 @@ pub fn removeLegacyInputKey(allocator: Allocator, original: []const u8) !?[]u8 {
         const line = theme_mod.stripComment(std.mem.trim(u8, raw, " \t\r"));
         if (std.mem.startsWith(u8, line, "[")) section = line;
 
-        const eq = std.mem.indexOfScalar(u8, line, '=');
+        const equals = std.mem.indexOfScalar(u8, line, '=');
         const matches = std.mem.eql(u8, section, "[input]") and
-            if (eq) |i|
+            if (equals) |i|
                 std.mem.eql(u8, std.mem.trim(u8, line[0..i], " \t\""), "invert_scroll")
             else
                 false;
@@ -49,24 +49,24 @@ pub fn removeLegacyInputKey(allocator: Allocator, original: []const u8) !?[]u8 {
 /// Rewrites the `[theme]` section of `path` in place, preserving every other
 /// section and any leading comments. Used by the control center so appearance
 /// edits don't clobber keybinds/input.
-pub fn replaceThemeSection(allocator: Allocator, io: Io, path: []const u8, t: Theme) void {
-    replaceThemeOverrides(allocator, io, path, t, .{}, "");
+pub fn replaceThemeSection(allocator: Allocator, io: Io, path: []const u8, theme: Theme) void {
+    replaceThemeOverrides(allocator, io, path, theme, .{}, "");
 }
 
-pub fn replaceThemeOverrides(allocator: Allocator, io: Io, path: []const u8, t: Theme, defaults: Theme, base: []const u8) void {
+pub fn replaceThemeOverrides(allocator: Allocator, io: Io, path: []const u8, theme: Theme, defaults: Theme, base: []const u8) void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
-    theme_mod.writeOverrides(allocator, &buf, t, defaults, base) catch return;
+    theme_mod.writeOverrides(allocator, &buf, theme, defaults, base) catch return;
     rewriteSection(allocator, io, path, "[theme]", buf.items);
 }
 
 /// Rewrites `[taskbar_theme]` to `t`'s taskbar tokens, or drops the section
 /// for null so the taskbar follows the main theme again.
-pub fn replaceTaskbarThemeSection(allocator: Allocator, io: Io, path: []const u8, t: ?Theme) void {
+pub fn replaceTaskbarThemeSection(allocator: Allocator, io: Io, path: []const u8, theme: ?Theme) void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
-    if (t) |tokens| theme_mod.writeTaskbarInto(allocator, &buf, tokens) catch return;
-    rewriteSection(allocator, io, path, "[taskbar_theme]", if (t == null) null else buf.items);
+    if (theme) |tokens| theme_mod.writeTaskbarInto(allocator, &buf, tokens) catch return;
+    rewriteSection(allocator, io, path, "[taskbar_theme]", if (theme == null) null else buf.items);
 }
 
 /// Replaces the section starting with `header` by `body` (a whole section,

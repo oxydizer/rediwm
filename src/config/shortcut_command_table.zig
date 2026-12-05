@@ -5,8 +5,8 @@ const section = "[shortcut_commands]";
 
 pub fn validId(id: []const u8) bool {
     if (id.len == 0 or id.len > 64) return false;
-    for (id) |ch| {
-        if (!std.ascii.isAlphanumeric(ch) and ch != '-' and ch != '_') return false;
+    for (id) |char| {
+        if (!std.ascii.isAlphanumeric(char) and char != '-' and char != '_') return false;
     }
     return true;
 }
@@ -32,13 +32,13 @@ pub fn patch(a: std.mem.Allocator, original: []const u8, id: []const u8, command
             continue;
         }
         if (!in_section) continue;
-        const eq = std.mem.indexOfScalar(u8, clean, '=') orelse continue;
-        const raw_key = std.mem.trimEnd(u8, clean[0..eq], " \t");
+        const equals = std.mem.indexOfScalar(u8, clean, '=') orelse continue;
+        const raw_key = std.mem.trimEnd(u8, clean[0..equals], " \t");
         const key = theme.unquote(raw_key) catch raw_key;
         if (!std.mem.eql(u8, key, id)) continue;
 
         if (encoded) |value| {
-            const value_start = clean.len - std.mem.trimStart(u8, clean[eq + 1 ..], " \t").len;
+            const value_start = clean.len - std.mem.trimStart(u8, clean[equals + 1 ..], " \t").len;
             return std.mem.concat(a, u8, &.{
                 original[0 .. start + indent + value_start],
                 value,

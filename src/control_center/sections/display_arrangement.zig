@@ -20,8 +20,8 @@ pub fn buildArrangement(out: *Section, selected_name: []const u8) void {
     const server = out.cc.server;
     const allocator = out.arena.allocator();
     var count: usize = 0;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (arrangeable(output) != null) count += 1;
     }
     if (count < 2) return;
@@ -31,8 +31,8 @@ pub fn buildArrangement(out: *Section, selected_name: []const u8) void {
     const primary = server.effectivePrimaryOutput();
     var selected_is_main = false;
     var index: usize = 0;
-    it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         const box = arrangeable(output) orelse continue;
         const name = allocator.dupe(u8, std.mem.span(output.wlr_output.name)) catch return;
         out.arrangement_names[index] = name;

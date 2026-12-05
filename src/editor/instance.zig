@@ -15,8 +15,8 @@ pub const Instance = struct {
         const runtime = environ.getPosix("XDG_RUNTIME_DIR") orelse return error.NoRuntimeDirectory;
         const dir = try a.dupeSentinel(u8, runtime, 0);
         defer a.free(dir);
-        var st: c.struct_stat = undefined;
-        if (c.lstat(dir, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFDIR or st.st_uid != c.getuid() or st.st_mode & 0o077 != 0) return error.RuntimeDirectoryNotPrivate;
+        var stat: c.struct_stat = undefined;
+        if (c.lstat(dir, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFDIR or stat.st_uid != c.getuid() or stat.st_mode & 0o077 != 0) return error.RuntimeDirectoryNotPrivate;
         const display = environ.getPosix("WAYLAND_DISPLAY") orelse "wayland-0";
         const path = try std.fmt.allocPrintSentinel(a, "{s}/rediwm-editor-{x}.sock", .{ runtime, std.hash.Wyhash.hash(0, display) }, 0);
         errdefer a.free(path);
@@ -54,8 +54,8 @@ pub const Instance = struct {
         if (c.send(self.fd, json.ptr, json.len, c.MSG_NOSIGNAL) != json.len) return error.SendFailed;
     }
     pub fn receive(self: *Instance, buffer: []u8) ?[]const u8 {
-        const n = c.recv(self.fd, buffer.ptr, buffer.len, c.MSG_TRUNC);
-        if (n <= 0 or n > buffer.len) return null;
-        return buffer[0..@intCast(n)];
+        const got = c.recv(self.fd, buffer.ptr, buffer.len, c.MSG_TRUNC);
+        if (got <= 0 or got > buffer.len) return null;
+        return buffer[0..@intCast(got)];
     }
 };

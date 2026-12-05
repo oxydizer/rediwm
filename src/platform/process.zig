@@ -79,8 +79,8 @@ fn setHandler(sig: child.Signal, handler: anytype) void {
     std.posix.sigaction(sig, &action, null);
 }
 
-fn check(rc: usize) Error!void {
-    if (linux.errno(rc) != .SUCCESS) return error.Failed;
+fn check(result: usize) Error!void {
+    if (linux.errno(result) != .SUCCESS) return error.Failed;
 }
 
 /// Delivers `sig` to this process when its parent dies. A failure leaves the

@@ -4,8 +4,8 @@ const std = @import("std");
 const Scanner = @import("wayland").Scanner;
 
 /// The generated `wayland` bindings module.
-pub fn module(b: *std.Build) *std.Build.Module {
-    const scanner = Scanner.create(b, .{});
+pub fn module(build: *std.Build) *std.Build.Module {
+    const scanner = Scanner.create(build, .{});
     scanner.addSystemProtocol("stable/xdg-shell/xdg-shell.xml");
     scanner.addSystemProtocol("stable/linux-dmabuf/linux-dmabuf-v1.xml");
     scanner.generate("zwp_linux_dmabuf_v1", 5);
@@ -25,7 +25,7 @@ pub fn module(b: *std.Build) *std.Build.Module {
     scanner.generate("wp_security_context_manager_v1", 1);
     scanner.generate("xdg_activation_v1", 1);
     scanner.generate("xdg_system_bell_v1", 1);
-    scanner.addCustomProtocol(b.path("protocol/wlr-layer-shell-unstable-v1.xml"));
+    scanner.addCustomProtocol(build.path("protocol/wlr-layer-shell-unstable-v1.xml"));
     scanner.generate("zwlr_layer_shell_v1", 5);
     scanner.addSystemProtocol("stable/tablet/tablet-v2.xml");
     scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
@@ -33,9 +33,9 @@ pub fn module(b: *std.Build) *std.Build.Module {
     scanner.addSystemProtocol("staging/color-management/color-management-v1.xml");
     scanner.addSystemProtocol("unstable/idle-inhibit/idle-inhibit-unstable-v1.xml");
     scanner.addSystemProtocol("unstable/xdg-decoration/xdg-decoration-unstable-v1.xml");
-    scanner.addCustomProtocol(b.path("protocol/server-decoration.xml"));
-    scanner.addCustomProtocol(b.path("protocol/rediwm-titlebar-tabs-v1.xml"));
-    scanner.addCustomProtocol(b.path("protocol/virtual-keyboard-unstable-v1.xml"));
+    scanner.addCustomProtocol(build.path("protocol/server-decoration.xml"));
+    scanner.addCustomProtocol(build.path("protocol/rediwm-titlebar-tabs-v1.xml"));
+    scanner.addCustomProtocol(build.path("protocol/virtual-keyboard-unstable-v1.xml"));
     scanner.addSystemProtocol("unstable/pointer-gestures/pointer-gestures-unstable-v1.xml");
     scanner.addSystemProtocol("unstable/xdg-output/xdg-output-unstable-v1.xml");
     scanner.addSystemProtocol("unstable/pointer-constraints/pointer-constraints-unstable-v1.xml");
@@ -48,7 +48,7 @@ pub fn module(b: *std.Build) *std.Build.Module {
     scanner.addSystemProtocol("staging/content-type/content-type-v1.xml");
     scanner.addSystemProtocol("staging/single-pixel-buffer/single-pixel-buffer-v1.xml");
     scanner.addSystemProtocol("staging/ext-session-lock/ext-session-lock-v1.xml");
-    scanner.addCustomProtocol(b.path("protocol/wlr-output-power-management-unstable-v1.xml"));
+    scanner.addCustomProtocol(build.path("protocol/wlr-output-power-management-unstable-v1.xml"));
     // The file chooser becomes a dialog of the window that asked for it.
     scanner.addSystemProtocol("unstable/xdg-foreign/xdg-foreign-unstable-v2.xml");
     scanner.addSystemProtocol("staging/xdg-dialog/xdg-dialog-v1.xml");
@@ -93,33 +93,33 @@ pub fn module(b: *std.Build) *std.Build.Module {
     scanner.generate("xdg_wm_dialog_v1", 1);
     scanner.generate("ext_background_effect_manager_v1", 1);
 
-    return b.createModule(.{ .root_source_file = scanner.result });
+    return build.createModule(.{ .root_source_file = scanner.result });
 }
 
 /// SDR captures of linear outputs (capture_sdr.c), which complete wlroots'
 /// screencopy frames themselves and need that protocol's server header.
-pub fn addCaptureSdr(b: *std.Build, target: *std.Build.Module) void {
-    const header = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
-    header.addFileArg(b.path("protocol/wlr-screencopy-unstable-v1.xml"));
+pub fn addCaptureSdr(build: *std.Build, target: *std.Build.Module) void {
+    const header = build.addSystemCommand(&.{ "wayland-scanner", "server-header" });
+    header.addFileArg(build.path("protocol/wlr-screencopy-unstable-v1.xml"));
     target.addIncludePath(header.addOutputFileArg("wlr-screencopy-unstable-v1-protocol.h").dirname());
-    target.addCSourceFile(.{ .file = b.path("src/capture_sdr.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    target.addCSourceFile(.{ .file = build.path("src/capture_sdr.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }
 
 /// An XML file of the installed wayland-protocols, e.g. "staging/fifo/fifo-v1.xml".
-pub fn systemProtocol(b: *std.Build, path: []const u8) std.Build.LazyPath {
-    const pkg_config = b.graph.environ_map.get("PKG_CONFIG") orelse "pkg-config";
-    const dir = b.run(&.{ pkg_config, "--variable=pkgdatadir", "wayland-protocols" });
-    return .{ .cwd_relative = b.pathJoin(&.{ std.mem.trim(u8, dir, &std.ascii.whitespace), path }) };
+pub fn systemProtocol(build: *std.Build, path: []const u8) std.Build.LazyPath {
+    const pkg_config = build.graph.environ_map.get("PKG_CONFIG") orelse "pkg-config";
+    const dir = build.run(&.{ pkg_config, "--variable=pkgdatadir", "wayland-protocols" });
+    return .{ .cwd_relative = build.pathJoin(&.{ std.mem.trim(u8, dir, &std.ascii.whitespace), path }) };
 }
 
 /// C bindings for the surface state and glass adapter in background_effect.c.
-pub fn addBackgroundEffect(b: *std.Build, target: *std.Build.Module) void {
-    const xml = systemProtocol(b, "staging/ext-background-effect/ext-background-effect-v1.xml");
-    const header = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });
+pub fn addBackgroundEffect(build: *std.Build, target: *std.Build.Module) void {
+    const xml = systemProtocol(build, "staging/ext-background-effect/ext-background-effect-v1.xml");
+    const header = build.addSystemCommand(&.{ "wayland-scanner", "server-header" });
     header.addFileArg(xml);
     target.addIncludePath(header.addOutputFileArg("ext-background-effect-v1-protocol.h").dirname());
-    const code = b.addSystemCommand(&.{ "wayland-scanner", "private-code" });
+    const code = build.addSystemCommand(&.{ "wayland-scanner", "private-code" });
     code.addFileArg(xml);
     target.addCSourceFile(.{ .file = code.addOutputFileArg("ext-background-effect-v1-protocol.c") });
-    target.addCSourceFile(.{ .file = b.path("src/background_effect.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
+    target.addCSourceFile(.{ .file = build.path("src/background_effect.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
 }

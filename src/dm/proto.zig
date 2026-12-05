@@ -55,9 +55,9 @@ pub fn writeFrameParts(fd: c_int, parts: []const []const u8) !void {
 fn sendAll(fd: c_int, bytes: []const u8) !void {
     var sent: usize = 0;
     while (sent < bytes.len) {
-        const rc = linux.sendto(fd, bytes[sent..].ptr, bytes.len - sent, linux.MSG.NOSIGNAL, null, 0);
-        switch (linux.errno(rc)) {
-            .SUCCESS => sent += rc,
+        const result = linux.sendto(fd, bytes[sent..].ptr, bytes.len - sent, linux.MSG.NOSIGNAL, null, 0);
+        switch (linux.errno(result)) {
+            .SUCCESS => sent += result,
             .INTR => continue,
             else => return error.WriteFailed,
         }
@@ -78,11 +78,11 @@ pub fn readFrame(fd: c_int, buf: []u8) ![]u8 {
 fn readAll(fd: c_int, buf: []u8) !void {
     var got: usize = 0;
     while (got < buf.len) {
-        const rc = linux.read(fd, buf[got..].ptr, buf.len - got);
-        switch (linux.errno(rc)) {
+        const result = linux.read(fd, buf[got..].ptr, buf.len - got);
+        switch (linux.errno(result)) {
             .SUCCESS => {
-                if (rc == 0) return error.Eof;
-                got += rc;
+                if (result == 0) return error.Eof;
+                got += result;
             },
             .INTR => continue,
             else => return error.ReadFailed,
@@ -116,19 +116,19 @@ pub const Start = struct {
 /// At most `max` bytes of `text`, cut on a UTF-8 boundary, with invalid
 /// UTF-8 replaced by '?' so the greeter's JSON parser accepts it.
 pub fn sanitizeText(out: []u8, text: []const u8) []const u8 {
-    var n: usize = 0;
+    var length: usize = 0;
     var i: usize = 0;
     while (i < text.len) {
         const len = std.unicode.utf8ByteSequenceLength(text[i]) catch 1;
         const valid = i + len <= text.len and (len == 1 and text[i] < 0x80 or
             len > 1 and std.unicode.utf8ValidateSlice(text[i .. i + len]));
         const piece: []const u8 = if (valid) text[i .. i + len] else "?";
-        if (n + piece.len > out.len) break;
-        @memcpy(out[n..][0..piece.len], piece);
-        n += piece.len;
+        if (length + piece.len > out.len) break;
+        @memcpy(out[length..][0..piece.len], piece);
+        length += piece.len;
         i += if (valid) len else 1;
     }
-    return out[0..n];
+    return out[0..length];
 }
 
 test "dm frames round-trip and refuse oversized payloads" {

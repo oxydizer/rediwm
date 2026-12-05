@@ -54,7 +54,7 @@ pub const Compare = struct {
         self.gaps.deinit(self.allocator);
         self.clearWords();
         self.word_cache.deinit(self.allocator);
-        if (self.result) |*r| r.deinit(self.allocator);
+        if (self.result) |*result| result.deinit(self.allocator);
         self.allocator.free(self.old);
         self.allocator.free(self.label);
         self.allocator.destroy(self);
@@ -65,14 +65,14 @@ pub const Compare = struct {
     pub fn refresh(self: *Compare, text: []const u8, revision: usize) void {
         if (self.revision == revision and self.result != null) return;
         const next = diff.lines.diff(self.allocator, self.old, text, .{ .max_cost = max_cost }) catch return;
-        if (self.result) |*r| r.deinit(self.allocator);
+        if (self.result) |*result| result.deinit(self.allocator);
         self.result = next;
         self.revision = revision;
     }
 
     fn clearWords(self: *Compare) void {
-        var it = self.word_cache.valueIterator();
-        while (it.next()) |w| w.deinit(self.allocator);
+        var iterator = self.word_cache.valueIterator();
+        while (iterator.next()) |w| w.deinit(self.allocator);
         self.word_cache.clearRetainingCapacity();
     }
 
@@ -112,7 +112,7 @@ pub const Compare = struct {
     }
 
     pub fn hunks(self: *const Compare) []const diff.Hunk {
-        return if (self.result) |r| r.hunks else &.{};
+        return if (self.result) |result| result.hunks else &.{};
     }
 
     /// The hunk holding new line `line`, or, for a hunk that added nothing,
@@ -120,13 +120,13 @@ pub const Compare = struct {
     pub fn hunkAt(self: *const Compare, line: usize) ?usize {
         const list = self.hunks();
         // First hunk whose end is past `line`.
-        var lo: usize = 0;
-        var hi: usize = list.len;
-        while (lo < hi) {
-            const mid = (lo + hi) / 2;
-            if (list[mid].b + list[mid].b_len <= line) lo = mid + 1 else hi = mid;
+        var low: usize = 0;
+        var high: usize = list.len;
+        while (low < high) {
+            const mid = (low + high) / 2;
+            if (list[mid].b + list[mid].b_len <= line) low = mid + 1 else high = mid;
         }
-        if (lo < list.len and list[lo].b <= line and line < list[lo].b + list[lo].b_len) return lo;
+        if (low < list.len and list[low].b <= line and line < list[low].b + list[low].b_len) return low;
         return null;
     }
 

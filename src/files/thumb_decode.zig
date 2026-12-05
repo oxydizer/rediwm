@@ -3,7 +3,7 @@
 //! context, so the worker threads in `thumbs.zig` and the tests share them;
 //! nothing here touches Cairo or Wayland.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const decode = @import("../images/decode.zig");
 const tc = @import("c_thumb_codec");
 const platform = @import("platform");
@@ -65,8 +65,8 @@ pub const Decoded = struct {
                 const x0 = (x * sw + dw - 1) / dw;
                 const x1 = ((x + 1) * sw + dw - 1) / dw;
                 var sum: @Vector(4, u32) = @splat(0);
-                for (y0..y1) |sy| {
-                    for (self.pixels[sy * sw + x0 .. sy * sw + x1]) |pixel| {
+                for (y0..y1) |row_index| {
+                    for (self.pixels[row_index * sw + x0 .. row_index * sw + x1]) |pixel| {
                         const channels: @Vector(4, u8) = @bitCast(pixel);
                         sum += @as(@Vector(4, u32), channels);
                     }
@@ -126,12 +126,12 @@ pub fn disabled(environ: std.process.Environ) bool {
 /// Makes the thumbnail for `path`, which the caller saw with `mtime` and
 /// `bytes` (a symlink's own, so only regular files are compared).
 pub fn generate(ctx: Context, path: [:0]const u8, mtime: i64, bytes: i64, is_symlink: bool, edge: i32) Outcome {
-    var st: c.struct_stat = undefined;
-    if (c.stat(path.ptr, &st) != 0) return .failed;
-    if ((st.st_mode & c.S_IFMT) != c.S_IFREG or st.st_size <= 0 or st.st_size > max_file_bytes) return .failed;
-    if (!is_symlink and (@as(i64, st.st_mtim.tv_sec) != mtime or @as(i64, st.st_size) != bytes)) return .stale;
-    const file_mtime: i64 = st.st_mtim.tv_sec;
-    const file_size: i64 = st.st_size;
+    var stat: c.struct_stat = undefined;
+    if (c.stat(path.ptr, &stat) != 0) return .failed;
+    if ((stat.st_mode & c.S_IFMT) != c.S_IFREG or stat.st_size <= 0 or stat.st_size > max_file_bytes) return .failed;
+    if (!is_symlink and (@as(i64, stat.st_mtim.tv_sec) != mtime or @as(i64, stat.st_size) != bytes)) return .stale;
+    const file_mtime: i64 = stat.st_mtim.tv_sec;
+    const file_size: i64 = stat.st_size;
 
     if (readShared(ctx, path, file_mtime, file_size, edge)) |hit| return .{ .ok = hit };
     const decode_edge = if (ctx.cache_dir == null) edge else box;
@@ -226,12 +226,12 @@ fn testVideoInput(dir: std.Io.Dir) !struct {
     const path = try dir.realPathFileAlloc(io, "fixture.mp4", a);
     errdefer a.free(path);
 
-    var st: c.struct_stat = undefined;
-    if (c.stat(path.ptr, &st) != 0) return error.StatFailed;
+    var stat: c.struct_stat = undefined;
+    if (c.stat(path.ptr, &stat) != 0) return error.StatFailed;
     return .{
         .path = path,
-        .mtime = st.st_mtim.tv_sec,
-        .bytes = st.st_size,
+        .mtime = stat.st_mtim.tv_sec,
+        .bytes = stat.st_size,
     };
 }
 
@@ -396,10 +396,10 @@ const Mapped = struct {
         const fd = c.open(path.ptr, c.O_RDONLY | c.O_CLOEXEC | c.O_NONBLOCK);
         if (fd < 0) return null;
         defer _ = c.close(fd);
-        var st: c.struct_stat = undefined;
-        if (c.fstat(fd, &st) != 0 or (st.st_mode & c.S_IFMT) != c.S_IFREG) return null;
-        if (st.st_size <= 0 or st.st_size > max_bytes) return null;
-        const len: usize = @intCast(st.st_size);
+        var stat: c.struct_stat = undefined;
+        if (c.fstat(fd, &stat) != 0 or (stat.st_mode & c.S_IFMT) != c.S_IFREG) return null;
+        if (stat.st_size <= 0 or stat.st_size > max_bytes) return null;
+        const len: usize = @intCast(stat.st_size);
         const map = c.mmap(null, len, c.PROT_READ, c.MAP_PRIVATE, fd, 0);
         if (map == c.MAP_FAILED) return null;
         const data: [*]const u8 = @ptrCast(map);
@@ -484,14 +484,14 @@ pub fn orient(pixels: []const u32, w: i32, h: i32, orientation: u8) !Oriented {
 /// MD5 of it names the same file other applications wrote.
 pub fn fileUri(out: *std.ArrayList(u8), allocator: std.mem.Allocator, path: []const u8) !void {
     try out.appendSlice(allocator, "file://");
-    for (path) |ch| {
-        const plain = std.ascii.isAlphanumeric(ch) or std.mem.indexOfScalar(u8, "-._~!$&'()*+,;=:@/", ch) != null;
+    for (path) |char| {
+        const plain = std.ascii.isAlphanumeric(char) or std.mem.indexOfScalar(u8, "-._~!$&'()*+,;=:@/", char) != null;
         if (plain) {
-            try out.append(allocator, ch);
+            try out.append(allocator, char);
         } else {
             try out.append(allocator, '%');
-            try out.append(allocator, std.fmt.digitToChar(ch >> 4, .upper));
-            try out.append(allocator, std.fmt.digitToChar(ch & 15, .upper));
+            try out.append(allocator, std.fmt.digitToChar(char >> 4, .upper));
+            try out.append(allocator, std.fmt.digitToChar(char & 15, .upper));
         }
     }
 }

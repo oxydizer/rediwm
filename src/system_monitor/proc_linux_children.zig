@@ -25,8 +25,8 @@ pub fn descendants(allocator: std.mem.Allocator, root: i32) !Tree {
             defer io.close(fd);
             const text = io.readAll(allocator, fd) catch continue;
             defer allocator.free(text);
-            var it = std.mem.tokenizeScalar(u8, text, ' ');
-            while (it.next()) |token| {
+            var words = std.mem.tokenizeScalar(u8, text, ' ');
+            while (words.next()) |token| {
                 const child = std.fmt.parseInt(i32, std.mem.trim(u8, token, "\n"), 10) catch continue;
                 const gop = try result.getOrPut(allocator, child);
                 if (!gop.found_existing) {

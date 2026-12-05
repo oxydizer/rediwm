@@ -8,6 +8,55 @@ zig build test
 python3 tests/<name>.py
 ```
 
+For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
+and run `zig build test-scene-pass test-hdr test-vulkan`. Vulkan tests verify
+the active backend, render into buffers with negotiated explicit modifiers,
+and read pixels back. The Vulkan target is available when the selected
+wlroots and development libraries support it. Run `scripts/shaders.sh check`
+after editing shader code or layouts. [Renderer qualification](docs/plans/rendering-backend.md)
+
+`python3 tests/arctic_wallpaper.py` checks Arctic Blue's taskbar logo tint,
+default wallpaper, ambient fog, the wake from a window drag, reduced motion
+and wallpaper overrides. Repeat with `REDIWM_TEST_RENDERER=vulkan REDIWM_TEST_SCALE=1.5`.
+
+`python3 tests/rendering_backend.py` checks config precedence and fallback.
+Use `--gles-only --binary /path/to/rediwm` for a `-Dvulkan=false` build.
+Use `REDIWM_TEST_RENDERER=vulkan` with `tests/panorama.py`,
+`tests/switcher.py`, `tests/scrolling.py cover-flow`, `tests/hdr_linear.py`
+and `tests/hdr_content.py`. Run `tests/hdr_linear.py --ten-bit-capture` on
+a render node with 10-bit capture support. `tests/rediwm_session.py` covers
+crash and device-loss recovery, including a locked session.
+
+### Vulkan buffer lifetime and physical outputs
+
+Run `python3 tests/vulkan_lifetime.py` on a Vulkan-capable render node with
+`vkcube` and the capture fixture dependencies. It keeps an output capture open
+while a real explicit-sync Vulkan client repeatedly resizes behind taskbar
+glass and disconnects. It checks that the client keeps reusing buffers, the
+recording shows changing frames, a known marker retains its pixel color, and
+the recorder still captures after each disconnect. Repeat at
+`REDIWM_TEST_SCALE=1.5` and use `WLR_RENDER_DRM_DEVICE` to select the compositor's
+render node on multi-GPU hosts. `--cycles` sets the number of client lifetimes.
+
+`python3 tests/vulkan_drm.py --headless` exercises the fullscreen and display
+blank/wake probe without taking over a display. For physical qualification,
+start it as a regular user from a dedicated text VT and name the actual DRM
+connector. The test starts a private compositor on the seat. F12 exits it.
+
+```sh
+python3 -u tests/vulkan_drm.py --output DP-1 --reconnect > /tmp/rediwm-vulkan-drm.log 2>&1
+```
+
+Follow the log over SSH so the test VT stays active. Unplug and reconnect
+the selected monitor when prompted. Omit `--reconnect` for a fixed panel.
+The probe requires hardware-timed vsync presentation on the selected output
+before and after fullscreen, blank/wake and reconnect, plus forward progress
+without failed output commits. Watch the fullscreen color patch, verify the
+monitor goes dark, and check that the cursor is visible, correctly colored,
+and moves after wake and reconnect. `--observe-seconds` extends the pauses for
+those visual checks. The automatic wake uses synthetic input and exercises
+display power, without suspending the machine.
+
 `zig build test-video-integration` runs the video suite with generated FFmpeg
 clips and a paced null audio device. It checks VAAPI and shm pixels, software
 fallback, frame steps, keyframe scrubbing, volume and mute, playback rate

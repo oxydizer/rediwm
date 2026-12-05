@@ -44,8 +44,8 @@ pub const Popup = struct {
 
     pub fn tick(self: *Popup, now_ms: i64) bool {
         _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
-        const t = self.slide.value(now_ms);
-        panel_present.applySlide(self.buffer_node, self.panel_box, t, if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
+        const progress = self.slide.value(now_ms);
+        panel_present.applySlide(self.buffer_node, self.panel_box, progress, if (self.output.server.config.compositor.taskbar_position == .top) -slide_distance else slide_distance);
         popup_style.configureGlass(&self.glass_effect, self.output.server.glass_engine, self.buffer_node, self.factor);
         return !self.slide.settled(now_ms);
     }
@@ -70,7 +70,7 @@ pub const Popup = struct {
     }
 
     pub fn navigate(self: *Popup, backwards: bool) void {
-        self.focused = if (self.focused) |f| (f + (if (backwards) @as(usize, 3) else 1)) % 4 else if (backwards) 3 else 0;
+        self.focused = if (self.focused) |focused| (focused + (if (backwards) @as(usize, 3) else 1)) % 4 else if (backwards) 3 else 0;
         self.refresh();
     }
 
@@ -102,63 +102,63 @@ pub const Popup = struct {
         const scale = self.output.wlr_output.scale;
         const buf = PanelBuffer.create(width, height, scale) catch return;
         defer buf.base.drop();
-        var r: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
-        const t = theme.shellPalette();
-        r.palette = t;
-        popup_style.background(&r, buf, 368, 536, 16, tip, self.output.server.config.compositor.taskbar_position == .top);
-        const card_t = popup_style.cardPalette(t);
+        var renderer: paint.Renderer = .{ .pixels = buf.pixels, .width = buf.width, .height = buf.height, .scale = scale * self.factor };
+        const palette = theme.shellPalette();
+        renderer.palette = palette;
+        popup_style.background(&renderer, buf, 368, 536, 16, tip, self.output.server.config.compositor.taskbar_position == .top);
+        const card_t = popup_style.cardPalette(palette);
         const state = bar.battery_state;
         var pct: [16]u8 = undefined;
-        const percent = if (state.percent) |p| std.fmt.bufPrint(&pct, "{d}%", .{p}) catch "" else "—";
-        label(&r, 24, 16, 100, 38, percent, 27, t.window_fg, true);
+        const percent = if (state.percent) |percent_value| std.fmt.bufPrint(&pct, "{d}%", .{percent_value}) catch "" else "—";
+        label(&renderer, 24, 16, 100, 38, percent, 27, palette.window_fg, true);
         var estimate_buf: [192]u8 = undefined;
         const estimate = state.estimate(&estimate_buf);
-        label(&r, 125, if (estimate != null) 14 else 18, 220, if (estimate != null) 24 else 36, state.status(), 16, t.window_dim, false);
-        if (estimate) |value| label(&r, 125, 38, 220, 20, value, 12, t.window_dim, false);
-        r.fillRect(20, 66, 328, 1, .{ .color = t.border });
-        ring(&r, state.percent orelse 0);
-        centered(&r, 136, 52, percent, 36, t.window_fg, true);
-        centered(&r, 190, 28, state.status(), 14, t.window_dim, false);
+        label(&renderer, 125, if (estimate != null) 14 else 18, 220, if (estimate != null) 24 else 36, state.status(), 16, palette.window_dim, false);
+        if (estimate) |value| label(&renderer, 125, 38, 220, 20, value, 12, palette.window_dim, false);
+        renderer.fillRect(20, 66, 328, 1, .{ .color = palette.border });
+        ring(&renderer, state.percent orelse 0);
+        centered(&renderer, 136, 52, percent, 36, palette.window_fg, true);
+        centered(&renderer, 190, 28, state.status(), 14, palette.window_dim, false);
         var health: [16]u8 = undefined;
         var capacity: [24]u8 = undefined;
         var cycles: [16]u8 = undefined;
         const values = [_][]const u8{
             if (state.health) |h| std.fmt.bufPrint(&health, "{d}%", .{h}) catch "" else i18n.tr("Unavailable"),
-            if (state.full_wh) |wh| std.fmt.bufPrint(&capacity, "{d:.1} Wh", .{wh}) catch "" else i18n.tr("Unavailable"),
-            if (state.cycles) |c| std.fmt.bufPrint(&cycles, "{d}", .{c}) catch "" else i18n.tr("Unavailable"),
+            if (state.full_wh) |full_wh| std.fmt.bufPrint(&capacity, "{d:.1} Wh", .{full_wh}) catch "" else i18n.tr("Unavailable"),
+            if (state.cycles) |cycles_value| std.fmt.bufPrint(&cycles, "{d}", .{cycles_value}) catch "" else i18n.tr("Unavailable"),
         };
         for ([_][]const u8{ i18n.tr("Health"), i18n.tr("Full capacity"), i18n.tr("Cycles") }, values, 0..) |name, value, i| {
             const x: f32 = 20 + @as(f32, @floatFromInt(i)) * 112;
-            if (t.popup_card_bg != null) popup_style.card(&r, x, 274, 104, 70) else r.fillRect(x, 274, 104, 70, .{ .color = t.surface_hover, .radius = 9 });
-            label(&r, x + 10, 284, 90, 22, name, 12, card_t.window_dim, false);
-            label(&r, x + 10, 307, 90, 28, value, if (std.mem.eql(u8, value, i18n.tr("Unavailable"))) 11 else 19, card_t.window_fg, true);
+            if (palette.popup_card_bg != null) popup_style.card(&renderer, x, 274, 104, 70) else renderer.fillRect(x, 274, 104, 70, .{ .color = palette.surface_hover, .radius = 9 });
+            label(&renderer, x + 10, 284, 90, 22, name, 12, card_t.window_dim, false);
+            label(&renderer, x + 10, 307, 90, 28, value, if (std.mem.eql(u8, value, i18n.tr("Unavailable"))) 11 else 19, card_t.window_fg, true);
         }
-        r.fillRect(20, 356, 328, 1, .{ .color = t.border });
-        if (t.popup_card_bg != null) popup_style.card(&r, 20, 366, 328, 96);
-        r.palette = card_t;
+        renderer.fillRect(20, 356, 328, 1, .{ .color = palette.border });
+        if (palette.popup_card_bg != null) popup_style.card(&renderer, 20, 366, 328, 96);
+        renderer.palette = card_t;
         const manager = self.output.server.power_profiles;
-        const service_up = if (manager) |m| m.isAvailable() else false;
+        const service_up = if (manager) |service| service.isAvailable() else false;
         if (!service_up) {
-            label(&r, 28, 378, 310, 28, i18n.tr("Power profiles unavailable"), t.font_size, card_t.fg, true);
-            label(&r, 28, 408, 310, 40, i18n.tr("No power profile service is running."), t.font_size - 1, card_t.faint, false);
+            label(&renderer, 28, 378, 310, 28, i18n.tr("Power profiles unavailable"), palette.font_size, card_t.fg, true);
+            label(&renderer, 28, 408, 310, 40, i18n.tr("No power profile service is running."), palette.font_size - 1, card_t.faint, false);
         }
         for (0..if (service_up) 3 else 0) |i| {
             const profile: Profile = @fromBackingInt(@intCast(i));
-            const enabled = if (manager) |m| m.supports(profile) else false;
-            const selected = if (manager) |m| m.active == profile else false;
+            const enabled = if (manager) |service| service.supports(profile) else false;
+            const selected = if (manager) |service| service.active == profile else false;
             const y: f32 = 366 + @as(f32, @floatFromInt(i)) * 32;
             if (self.focused == i) {
-                const inset: f32 = if (t.popup_card_bg != null) 4 else 0;
-                r.fillRect(20 + inset, y + inset, 328 - 2 * inset, 32 - 2 * inset, .{ .color = card_t.surface_hover, .radius = if (t.popup_card_bg != null) t.popup_card_radius else 5 });
+                const inset: f32 = if (palette.popup_card_bg != null) 4 else 0;
+                renderer.fillRect(20 + inset, y + inset, 328 - 2 * inset, 32 - 2 * inset, .{ .color = card_t.surface_hover, .radius = if (palette.popup_card_bg != null) palette.popup_card_radius else 5 });
             }
             if (selected) {
-                checkbox.paint(&r, .{ .x = 28, .y = y, .w = 310, .h = 32 }, profile.label(), .{ .checked = true, .disabled = !enabled });
+                checkbox.paint(&renderer, .{ .x = 28, .y = y, .w = 310, .h = 32 }, profile.label(), .{ .checked = true, .disabled = !enabled });
             } else {
-                label(&r, 28 + checkbox.box_size + checkbox.gap, y, 282, 32, profile.label(), t.font_size, if (enabled) card_t.fg else card_t.faint, false);
+                label(&renderer, 28 + checkbox.box_size + checkbox.gap, y, 282, 32, profile.label(), palette.font_size, if (enabled) card_t.fg else card_t.faint, false);
             }
         }
         self.settings_button = .{ .name = "power_settings", .kind = .{ .button = .{ .label = i18n.tr("Power & Battery settings"), .state = if (self.focused == 3) .hover else .idle } }, .computed_x = 20, .computed_y = 474, .computed_width = 328, .computed_height = 36 };
-        paint.paint(&self.settings_button, &r);
+        paint.paint(&self.settings_button, &renderer);
         self.buffer_node.setBuffer(&buf.base);
         self.buffer_node.setDestSize(width, height);
         self.panel_box = .{ .x = left, .y = self.output.taskbarPopupY(height, 12), .width = width, .height = height };
@@ -168,26 +168,26 @@ pub const Popup = struct {
     }
 };
 
-fn label(r: *paint.Renderer, x: f32, y: f32, w: f32, h: f32, value: []const u8, size: f32, color: [4]f32, bold: bool) void {
-    r.drawText(x, y, w, h, .{ .content = value, .font_size = size, .color = color, .weight = if (bold) 700 else 400 });
+fn label(renderer: *paint.Renderer, x: f32, y: f32, w: f32, h: f32, value: []const u8, size: f32, color: [4]f32, bold: bool) void {
+    renderer.drawText(x, y, w, h, .{ .content = value, .font_size = size, .color = color, .weight = if (bold) 700 else 400 });
 }
 
-fn centered(r: *paint.Renderer, y: f32, h: f32, value: []const u8, size: f32, color: [4]f32, bold: bool) void {
-    const width = @import("ui").text.measureWidthF(value, if (bold) .manrope_bold else .manrope, size, r.scale) catch 0;
-    label(r, (368 - width) / 2, y, width + 1, h, value, size, color, bold);
+fn centered(renderer: *paint.Renderer, y: f32, h: f32, value: []const u8, size: f32, color: [4]f32, bold: bool) void {
+    const width = @import("ui").text.measureWidthF(value, if (bold) .manrope_bold else .manrope, size, renderer.scale) catch 0;
+    label(renderer, (368 - width) / 2, y, width + 1, h, value, size, color, bold);
 }
 
-fn ring(r: *paint.Renderer, percent: u8) void {
+fn ring(renderer: *paint.Renderer, percent: u8) void {
     const color = if (percent <= 10) theme.global.danger else if (theme.global.popup_battery_ring) |color| color else if (percent <= 25) [4]f32{ 0.98, 0.8, 0.25, 1 } else [4]f32{ 32.0 / 255.0, 226.0 / 255.0, 157.0 / 255.0, 1 };
-    for (0..@intCast(r.height)) |iy| {
-        const y = (@as(f32, @floatFromInt(iy)) + 0.5) / r.scale - 168;
+    for (0..@intCast(renderer.height)) |iy| {
+        const y = (@as(f32, @floatFromInt(iy)) + 0.5) / renderer.scale - 168;
         if (@abs(y) > 96) continue;
-        for (0..@intCast(r.width)) |ix| {
-            const x = (@as(f32, @floatFromInt(ix)) + 0.5) / r.scale - 184;
+        for (0..@intCast(renderer.width)) |ix| {
+            const x = (@as(f32, @floatFromInt(ix)) + 0.5) / renderer.scale - 184;
             const distance = @abs(@sqrt(x * x + y * y) - 82) - 5;
             if (distance > 9) continue;
-            const pixel = &r.pixels[iy * @as(usize, @intCast(r.width)) + ix];
-            const coverage = std.math.clamp(0.5 - distance * r.scale, 0, 1);
+            const pixel = &renderer.pixels[iy * @as(usize, @intCast(renderer.width)) + ix];
+            const coverage = std.math.clamp(0.5 - distance * renderer.scale, 0, 1);
             paint.blendPixel(pixel, .{ .r = 1, .g = 1, .b = 1, .a = 0.08 }, coverage);
             const angle = @mod(std.math.atan2(y, x) + std.math.pi / 2.0, 2 * std.math.pi);
             if (percent == 0 or angle > @as(f32, @floatFromInt(percent)) / 100 * (2 * std.math.pi)) continue;

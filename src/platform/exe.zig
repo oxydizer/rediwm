@@ -19,9 +19,9 @@ pub const max_path = 4096;
 pub fn path(buf: []u8) ?[]const u8 {
     switch (builtin.os.tag) {
         .linux => {
-            const rc = linux.readlink("/proc/self/exe", buf.ptr, buf.len);
-            if (linux.errno(rc) != .SUCCESS or rc == 0 or rc >= buf.len) return null;
-            return buf[0..rc];
+            const result = linux.readlink("/proc/self/exe", buf.ptr, buf.len);
+            if (linux.errno(result) != .SUCCESS or result == 0 or result >= buf.len) return null;
+            return buf[0..result];
         },
         .freebsd => {
             // CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, this process (sys/sysctl.h).
