@@ -1839,3 +1839,42 @@ test "reopening a parent discovers new children without losing existing traversa
     try std.testing.expectEqual(@as(usize, 1), recovered.existing_child_count);
     try std.testing.expect(engine.sessionIsIdle(session_id));
 }
+
+
+test "directory validation rejects results after the target directory revision changes" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const nested = try std.fmt.allocPrintSentinel(allocator, "{s}/nested", .{root}, 0);
+    defer allocator.free(nested);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+    var initial: TestContext = .{};
+    try drainUntilIdle(&engine, &initial);
+
+    try engine.validateDirectoryPath(session_id, nested);
+    try std.testing.expect(try engine.reopenDirectory(session_id, nested));
+
+    var context: ValidationTestContext = .{};
+    const started = monotonicNs();
+    while (context.results == 0) {
+        _ = engine.drainValidationResults(
+            validation_capacity,
+            @ptrCast(&context),
+            collectValidationTestResult,
+        );
+        if (context.results != 0) break;
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    try std.testing.expectEqual(@as(usize, 1), context.results);
+    try std.testing.expectEqual(@as(usize, 1), context.superseded);
+
+    var recovered: TestContext = .{};
+    try drainUntilIdle(&engine, &recovered);
+    try std.testing.expect(engine.sessionIsIdle(session_id));
+}
