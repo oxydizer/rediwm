@@ -1,6 +1,6 @@
 # Live recursive search reconciliation
 
-Status: proposed design, pending shared mutation API integration. Scope: Delete and Move to Trash initiated through the shared Files I/O service. No recursive external filesystem watcher, new traversal engine, or independent mutation bus. Current-folder filters retain their existing listing refresh path; verify it in qualification.
+Status: implementation in progress on `feat/files-live-search-reconciliation`; shared mutation API integration remains pending. The committed design is authoritative; implementation and test status are tracked below. Scope: Delete and Move to Trash initiated through the shared Files I/O service. No recursive external filesystem watcher, new traversal engine, or independent mutation bus. Current-folder filters retain their existing listing refresh path; verify it in qualification.
 
 ## Dependencies and ownership
 
@@ -39,6 +39,23 @@ Bulk compact each queue and result array in a single pass per coalesced scope ba
 3. Worker-side typed validation and root handling, including cancellation and partial outcomes; test deterministic races without UI filesystem calls.
 4. Integrate shared mailbox consumer and publication protocol; prove registration, active scopes, delayed fan-out and teardown ordering. No parallel infrastructure.
 5. Wire projection, completion/dirty status and current-folder regression coverage. Qualify Debug and ReleaseSafe, then interactive multi-window testing.
+
+## Current implementation progress
+
+Stage 1 primitives and the initial Stage 2 scheduler/result-index work are committed on the feature branch. The current implementation adds:
+
+- A persistent per-window result index keyed by borrowed result paths, with device/inode identity and array position.
+- Transactional admission: result-array and index capacity are reserved before either logical structure is changed.
+- Stable result compaction with index-position repair and matching result/index memory charges.
+- Identity replacement handling that clears identity-dependent projection state.
+- Directory-to-file invalidation, directory-to-directory traversal replacement at the original depth, and file-to-directory admission.
+- Engine APIs for subtree invalidation, directory replacement/admission and exact parent reopening.
+- Allocation-safe scheduler reopening: the existing dispatched record remains intact if queue allocation fails.
+- Regression coverage for result-index pruning/accounting, admission reservation failures, scheduler reopening allocation failure, and engine-level directory replacement/parent recovery.
+
+The implementation deliberately keeps filesystem identity separate from pathname equality. A replacement is never treated as continuity merely because it occupies the same path. Descendants are retired when a directory identity changes, and the replacement directory is scheduled as new work.
+
+**Verification status:** the commits and tests above have not yet been compiled or executed. Do not treat this list as passing qualification. The agreed batch-testing checkpoint remains after Stage 2 and Stage 3 are ready.
 
 ## Qualification matrix
 
