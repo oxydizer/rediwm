@@ -658,6 +658,10 @@ pub fn menuHit(self: *App, x: f64, y: f64) ?usize {
 }
 
 pub fn runMenu(self: *App, row: usize) void {
+    if (self.menu == .file and !@import("app_search.zig").selectedRowsCurrent(self)) {
+        self.dismissMenu();
+        return;
+    }
     if (row >= self.validatedMenuCount()) return;
     if ((self.menu == .sidebar or self.menu == .details or self.menu == .app) and self.menuDisabled(row)) return;
     const kind = self.menu orelse return;
