@@ -5,7 +5,10 @@ const ns = @import("io_staging_namespace.zig");
 const c = @import("c.zig").api;
 const libc = struct {
     extern "c" fn getentropy(?*anyopaque, usize) c_int;
+    extern "c" fn flock(c_int, c_int) c_int;
 };
+const lock_ex = 2;
+const lock_un = 8;
 
 pub fn entropy(bytes: []u8) !void {
     if (bytes.len > 256) return error.EntropyRequestTooLarge;
@@ -58,15 +61,17 @@ fn openAbsoluteDirectory(allocator: std.mem.Allocator, path: []const u8) !c_int 
             _ = c.close(next);
             return error.StatFailed;
         }
-        if (created and c.fchmod(next, 0o700) != 0) {
-            _ = c.close(next);
-            return error.StateDirectoryCreateFailed;
-        }
         const uid = c.getuid();
         if (st.st_mode & c.S_IFMT != c.S_IFDIR or
             (st.st_uid != uid and st.st_uid != 0) or st.st_mode & 0o6000 != 0) {
             _ = c.close(next);
             return error.UnsafeStatePathComponent;
+        }
+        if (created) {
+            if (c.fchmod(next, 0o700) != 0 or c.fstat(next, &st) != 0) {
+                _ = c.close(next);
+                return error.StateDirectoryCreateFailed;
+            }
         }
         const shared_writable = st.st_mode & 0o0022 != 0;
         const trusted_sticky_tmp = st.st_uid == 0 and st.st_mode & 0o1000 != 0;
@@ -182,10 +187,10 @@ fn recoverTemporary(dir: c_int) !void {
 
 pub fn loadOrCreate(dir: c_int, allow_create: bool) !ns.Key {
     try validateDirectory(dir);
-    while (c.flock(dir, c.LOCK_EX) != 0) {
+    while (libc.flock(dir, lock_ex) != 0) {
         if (std.posix.errno(@as(c_int, -1)) != .INTR) return error.KeyLockFailed;
     }
-    defer _ = c.flock(dir, c.LOCK_UN);
+    defer _ = libc.flock(dir, lock_un);
 
     // Resolve the linkat/unlinkat crash window before validating nlink==1.
     try recoverTemporary(dir);
@@ -316,9 +321,7 @@ test "abandoned temporary key is removed but an unverified collision is preserve
     if (c.unlinkat(dir, "namespace.key", 0) != 0) return error.UnlinkFailed;
     if (c.symlinkat("/dev/null", dir, temporary_name) != 0) return error.SymlinkFailed;
     try std.testing.expectError(error.UnsafeTemporaryKey, loadOrCreate(dir, true));
-    const link = c.openat(dir, temporary_name, c.O_PATH | c.O_CLOEXEC | c.O_NOFOLLOW);
-    try std.testing.expect(link >= 0);
-    _ = c.close(link);
+    try std.testing.expectError(error.UnsafeTemporaryKey, loadOrCreate(dir, true));
 }
 
 test "persistent key creation and reload preserve identity" {
