@@ -12,6 +12,8 @@ const Cancellation = struct {
     root_path: ?[:0]u8 = null,
     root_device: std.atomic.Value(u64) = .init(0),
     root_inode: std.atomic.Value(u64) = .init(0),
+    root_ctime_sec: std.atomic.Value(i64) = .init(0),
+    root_ctime_nsec: std.atomic.Value(i64) = .init(0),
     root_birthtime_sec: std.atomic.Value(i64) = .init(0),
     root_birthtime_nsec: std.atomic.Value(i64) = .init(0),
     root_birthtime_valid: std.atomic.Value(bool) = .init(false),
@@ -52,6 +54,9 @@ const Cancellation = struct {
 pub const RootIdentity = struct {
     device: u64,
     inode: u64,
+    birthtime_sec: i64 = 0,
+    birthtime_nsec: i64 = 0,
+    birthtime_valid: bool = false,
 };
 
 pub const SessionLease = struct {
@@ -111,11 +116,27 @@ pub const SessionLease = struct {
         };
     }
 
+    pub fn updateRootChangeTime(self: SessionLease, ctime_sec: i64, ctime_nsec: i64) void {
+        self.token.root_ctime_sec.store(ctime_sec, .release);
+        self.token.root_ctime_nsec.store(ctime_nsec, .release);
+    }
+
+    pub fn rootChangeTime(self: SessionLease) ?[2]i64 {
+        if (self.token.root_identity_state.load(.acquire) != 2) return null;
+        return .{
+            self.token.root_ctime_sec.load(.acquire),
+            self.token.root_ctime_nsec.load(.acquire),
+        };
+    }
+
     pub fn rootIdentity(self: SessionLease) ?RootIdentity {
         if (self.token.root_identity_state.load(.acquire) != 2) return null;
         return .{
             .device = self.token.root_device.load(.monotonic),
             .inode = self.token.root_inode.load(.monotonic),
+            .birthtime_sec = self.token.root_birthtime_sec.load(.monotonic),
+            .birthtime_nsec = self.token.root_birthtime_nsec.load(.monotonic),
+            .birthtime_valid = self.token.root_birthtime_valid.load(.monotonic),
         };
     }
 
