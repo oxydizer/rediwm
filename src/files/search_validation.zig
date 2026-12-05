@@ -698,8 +698,6 @@ test "validation reports verified parent-directory absence separately from targe
         1,
     );
     _ = c.unlink(file_path);
-    parent_cursor.deinit();
-    parent_cursor = undefined;
     if (c.rmdir(parent_path) != 0) return error.DirectoryRemoveFailed;
 
     var result = validate(task);
