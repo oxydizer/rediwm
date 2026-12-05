@@ -10,6 +10,7 @@ pub const Choice = struct {
     title: []const u8,
     description: []const u8,
     badge: []const u8 = "",
+    active_label: []const u8 = "",
     enabled: bool = true,
 };
 
@@ -18,11 +19,36 @@ pub fn List(comptime count: usize) type {
         rows: [count]Widget = undefined,
         content: [count][2]Widget = undefined,
         headings: [count][2]Widget = undefined,
+        title_parts: [count][2]Widget = undefined,
 
         pub fn build(self: *@This(), choices: [count]Choice, selected_index: usize, palette: Theme, owner: *anyopaque, change: *const fn (?*anyopaque, usize) void) Widget {
+            const active_ink = palette.success orelse if (palette.bg[1] > palette.fg[1])
+                [4]f32{ 20.0 / 255.0, 107.0 / 255.0, 50.0 / 255.0, 1 }
+            else
+                [4]f32{ 105.0 / 255.0, 213.0 / 255.0, 138.0 / 255.0, 1 };
             for (choices, 0..) |choice, i| {
+                const title: Widget = .{ .kind = .{ .text = .{
+                    .content = choice.title,
+                    .font_size = palette.app_text_size,
+                    .weight = 600,
+                    .color = if (choice.enabled) palette.fg else palette.faint,
+                } } };
+                var heading = title;
+                if (choice.active_label.len != 0) {
+                    self.title_parts[i] = .{
+                        title,
+                        .{ .name = "active_label", .kind = .{ .text = .{
+                            .content = choice.active_label,
+                            .font_size = palette.app_status_size,
+                            .weight = 600,
+                            .color = active_ink,
+                        } } },
+                    };
+                    heading = .{ .kind = .container, .children = &self.title_parts[i], .@"align" = .center, .gap = 6 };
+                }
+                heading.width = .{ .flex = 1 };
                 self.headings[i] = .{
-                    .{ .width = .{ .flex = 1 }, .kind = .{ .text = .{ .content = choice.title, .font_size = palette.app_text_size, .weight = 600, .color = if (choice.enabled) palette.fg else palette.faint } } },
+                    heading,
                     .{ .kind = .{ .text = .{ .content = choice.badge, .font_size = palette.app_status_size, .color = palette.dim } } },
                 };
                 self.content[i] = .{
