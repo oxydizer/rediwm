@@ -48,9 +48,9 @@ pub fn paint(renderer: *Renderer, width: i32, density: f32, strip: Strip, leadin
         var shape = rect;
         if (tab.active) shape.h = band - rect.y + radius;
         const attention_color = switch (tab.attention_kind) {
-            .success => theme.global.success orelse .{ 52.0 / 255.0, 168.0 / 255.0, 83.0 / 255.0, 1 },
+            .success => theme.global.success orelse @as([4]f32, .{ 52.0 / 255.0, 168.0 / 255.0, 83.0 / 255.0, 1 }),
             .failure, .none => scaled(theme.global.danger, 2.5),
-            .neutral => theme.global.info orelse .{ 96.0 / 255.0, 165.0 / 255.0, 250.0 / 255.0, 1 },
+            .neutral => theme.global.info orelse @as([4]f32, .{ 96.0 / 255.0, 165.0 / 255.0, 250.0 / 255.0, 1 }),
         };
         renderer.fillRect(shape.x, shape.y, shape.w, shape.h, .{
             .color = fill,
