@@ -53,6 +53,9 @@ pub fn receive(terminal: ?*tc.FT, context: ?*anyopaque, bytes: [*c]const u8, len
         if (tab.session != terminal) continue;
         const completion = tab.command_notice.marker(bytes, len, initial, final, nowMs()) orelse return;
         if (app.closing or tab.hangup_at != null or (app.focused and i == app.selected)) return;
+        tab.completion_attention = true;
+        app.dirty = true;
+        app.damageStrip();
         notify(app, i + 1, completion);
         return;
     }
