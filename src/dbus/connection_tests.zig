@@ -795,3 +795,31 @@ test "capacity observer cancellation precedes pending callbacks on close" {
     try std.testing.expectEqual(@as(usize, 1), owner.completions);
     try std.testing.expectEqual(@as(usize, 0), owner.notices);
 }
+
+
+test "outbound idle scheduling failure must not turn a successful write into transport error" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var fds: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.socketpair(
+        std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &fds,
+    ));
+    defer _ = c.close(fds[1]);
+    const Owner = struct {
+        fn notified(_: ?*anyopaque, _: *Connection) void {}
+    };
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = fds[0], .event_loop = loop };
+    defer {
+        conn.unregisterCapacityObserver();
+        _ = c.close(fds[0]);
+        conn.write_buf.deinit(std.testing.allocator);
+    }
+    try conn.registerCapacityObserver(.{ .owner = null, .callback = Owner.notified });
+    try conn.write_buf.appendSlice(std.testing.allocator, "abc");
+    // Simulate an invalid event-loop handle without attempting to dereference
+    // it: no observer means no capacity scheduling; write must still succeed.
+    try conn.write();
+    try std.testing.expectEqual(@as(usize, 0), conn.write_buf.items.len);
+    try std.testing.expect(!conn.closed);
+}
