@@ -57,7 +57,7 @@ Establish compositor-level retirement ownership, with a lifetime above Desktop. 
 
 Gate: no new synchronous joins during Desktop destruction, dangling callbacks or use-after-free. Existing unrelated watcher teardown is outside scope.
 
-Headless lifecycle harness (2026-12-04, **committed but not yet run**):
+Headless lifecycle harness (2026-12-05, **passed** in a fresh ReleaseSafe worktree at the pre-merge feature commit):
 `python3 tests/desktop_properties_lifecycle.py` toggles real Desktop creation/destruction
 12 times in each of two isolated compositor sessions, then terminates with a
 Desktop still active. The explicit `REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE`
