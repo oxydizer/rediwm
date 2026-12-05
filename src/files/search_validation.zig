@@ -494,6 +494,29 @@ test "validation distinguishes present entries from verified absence" {
     defer present_result.deinit();
     try std.testing.expect(present_result.outcome == .present);
 
+    if (c.unlink(file_path) != 0) return error.FileUnlinkFailed;
+    if (c.symlink("/etc", file_path) != 0) return error.SymlinkCreateFailed;
+    var replaced_task = try Task.init(
+        lease,
+        file_path,
+        file_identity,
+        root_identity,
+        false,
+        root_identity.ctime_sec,
+        root_identity.ctime_nsec,
+        1,
+    );
+    var replaced_result = validate(replaced_task);
+    replaced_task = undefined;
+    defer replaced_result.deinit();
+    const replacement = switch (replaced_result.outcome) {
+        .replaced => |value| value,
+        else => return error.ExpectedReplacement,
+    };
+    try std.testing.expectEqual(ReplacementScope.entry, replacement.scope);
+    try std.testing.expect(replacement.observation != null);
+    try std.testing.expect((replacement.observation.?.mode & c.S_IFMT) == c.S_IFLNK);
+
     var link_stat: c.struct_stat = undefined;
     if (c.fstatat(root_cursor.fd, "link", &link_stat, c.AT_SYMLINK_NOFOLLOW) != 0)
         return error.StatFailed;
@@ -593,4 +616,12 @@ test "birth time keeps an in-place file metadata change from becoming replacemen
         .present => {},
         else => return error.ExpectedPresentAfterInPlaceChange,
     }
+}
+
+
+test "validation distinguishes permission failures from transient errors" {
+    try std.testing.expect(std.meta.activeTag(classifyFailure(c.EACCES)) == .inaccessible);
+    try std.testing.expect(std.meta.activeTag(classifyFailure(c.EPERM)) == .inaccessible);
+    try std.testing.expect(std.meta.activeTag(classifyFailure(c.EIO)) == .transient_failure);
+    try std.testing.expect(std.meta.activeTag(classifyFailure(c.ENOMEM)) == .transient_failure);
 }
