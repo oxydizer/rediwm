@@ -640,7 +640,7 @@ test "sizetree path resolution retries when mutation epoch changes after dispatc
 
     const svc = try Service.create(a, 0, auto);
     defer svc.destroy();
-    svc.mutation_hub = &hub;
+    svc.attachMutationHub(&hub);
     var owner = svc.registerOwner();
     defer owner.deinit();
 
