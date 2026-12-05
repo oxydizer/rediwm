@@ -49,6 +49,11 @@ const Cancellation = struct {
 
 /// A reference held by a submitted task or another asynchronous owner.
 /// Every successful retain must have exactly one release.
+pub const RootIdentity = struct {
+    device: u64,
+    inode: u64,
+};
+
 pub const SessionLease = struct {
     id: u64,
     generation: u64,
@@ -91,6 +96,14 @@ pub const SessionLease = struct {
     /// available, birth-time incarnation identity. Later tasks must match it
     /// before resolving descendants. ctime is deliberately excluded because
     /// root directory contents change it during ordinary search activity.
+    pub fn rootIdentity(self: SessionLease) ?RootIdentity {
+        if (self.token.root_identity_state.load(.acquire) != 2) return null;
+        return .{
+            .device = self.token.root_device.load(.monotonic),
+            .inode = self.token.root_inode.load(.monotonic),
+        };
+    }
+
     pub fn setOrCheckRootIdentity(
         self: SessionLease,
         device: u64,
