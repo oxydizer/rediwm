@@ -406,7 +406,8 @@ pub const Scheduler = struct {
             const device_id = entry.metadata.device_id;
             const inode_id = entry.metadata.inode_id;
             const incarnation_matches = if (previous) |seen| blk: {
-                if (seen.birthtime_valid and entry.metadata.birthtime_valid) {
+                if (seen.birthtime_valid != entry.metadata.birthtime_valid) break :blk false;
+                if (seen.birthtime_valid) {
                     break :blk seen.birthtime_sec == entry.metadata.birthtime_sec and
                         seen.birthtime_nsec == entry.metadata.birthtime_nsec;
                 }
