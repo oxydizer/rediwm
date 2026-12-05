@@ -40,6 +40,8 @@ const ActiveValidation = struct {
     session_id: u64,
     generation: u64,
     parent_revision: u64,
+    expected: validation.Identity,
+    expected_parent: validation.Identity,
     path: []u8,
 };
 
@@ -359,7 +361,7 @@ pub const Engine = struct {
     ) !void {
         const lease = self.leases.get(session_id) orelse return error.UnknownSession;
         if (!self.sessions.accepts(lease)) return error.CancelledSession;
-        if (self.hasActiveValidation(session_id, lease.generation, path, parent_revision)) return;
+        if (self.hasActiveValidation(session_id, lease.generation, path, parent_revision, expected, expected_parent)) return;
         const work = self.session_validation_work.get(session_id) orelse return error.UnknownSession;
         if (work >= max_session_validations) return error.ValidationWorkLimit;
         const inflight = self.validation_inflight_by_session.get(session_id) orelse return error.UnknownSession;
@@ -391,6 +393,8 @@ pub const Engine = struct {
             .session_id = session_id,
             .generation = lease.generation,
             .parent_revision = parent_revision,
+            .expected = expected,
+            .expected_parent = expected_parent,
             .path = active_path,
         }) catch {
             self.allocator.free(active_path);
@@ -405,7 +409,7 @@ pub const Engine = struct {
             parent_revision,
         )) {
             task.deinit(self.allocator);
-            self.removeActiveValidation(session_id, lease.generation, path, parent_revision);
+            self.removeActiveValidation(session_id, lease.generation, path, parent_revision, expected, expected_parent);
             return error.SupersededValidation;
         }
 
@@ -440,6 +444,8 @@ pub const Engine = struct {
                 result.lease.generation,
                 result.path,
                 result.parent_revision,
+                result.expected,
+                result.expected_parent,
             );
             if (self.validation_inflight_by_session.getPtr(result.lease.id)) |count| {
                 std.debug.assert(count.* > 0);
@@ -477,13 +483,13 @@ pub const Engine = struct {
             const task = self.pending_validations.items[index];
             const path = task.path orelse {
                 var invalid = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, invalid.path orelse "", invalid.parent_revision);
+                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, invalid.path orelse "", invalid.parent_revision, invalid.expected, invalid.expected_parent);
                 invalid.deinit(self.allocator);
                 continue;
             };
             const parent_path = task.parent_path orelse {
                 var invalid = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, path, invalid.parent_revision);
+                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, path, invalid.parent_revision, invalid.expected, invalid.expected_parent);
                 invalid.deinit(self.allocator);
                 continue;
             };
@@ -496,7 +502,7 @@ pub const Engine = struct {
                 ))
             {
                 var stale = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision, stale.expected, stale.expected_parent);
                 stale.deinit(self.allocator);
                 continue;
             }
@@ -521,10 +527,13 @@ pub const Engine = struct {
         generation: u64,
         path: []const u8,
         parent_revision: u64,
+        expected: validation.Identity,
+        expected_parent: validation.Identity,
     ) bool {
         for (self.active_validations.items) |active| {
             if (active.session_id == session_id and active.generation == generation and
-                active.parent_revision == parent_revision and std.mem.eql(u8, active.path, path))
+                active.parent_revision == parent_revision and active.expected.eql(expected) and
+                active.expected_parent.eql(expected_parent) and std.mem.eql(u8, active.path, path))
                 return true;
         }
         return false;
@@ -536,10 +545,13 @@ pub const Engine = struct {
         generation: u64,
         path: []const u8,
         parent_revision: u64,
+        expected: validation.Identity,
+        expected_parent: validation.Identity,
     ) void {
         for (self.active_validations.items, 0..) |active, index| {
             if (active.session_id != session_id or active.generation != generation or
-                active.parent_revision != parent_revision or !std.mem.eql(u8, active.path, path))
+                active.parent_revision != parent_revision or !active.expected.eql(expected) or
+                !active.expected_parent.eql(expected_parent) or !std.mem.eql(u8, active.path, path))
                 continue;
             self.allocator.free(active.path);
             _ = self.active_validations.orderedRemove(index);
@@ -592,7 +604,7 @@ pub const Engine = struct {
             };
             if (task.lease.id == session_id and pathWithin(root, path)) {
                 var stale = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(stale.lease.id, stale.lease.generation, path, stale.parent_revision);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, path, stale.parent_revision, stale.expected, stale.expected_parent);
                 stale.deinit(self.allocator);
             } else {
                 index += 1;
