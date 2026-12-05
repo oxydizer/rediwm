@@ -173,6 +173,12 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 continue;
             }
             const item = &self.recursive_results.items[existing.position];
+            if (!std.mem.eql(u8, item.path, path) or
+                item.device_id != existing.device or item.inode_id != existing.inode)
+            {
+                self.recursive_search_failed = true;
+                continue;
+            }
             if (existing.device == entry.metadata.device_id and existing.inode == entry.metadata.inode_id) {
                 const next_bytes: i64 = @intCast(@min(
                     entry.metadata.size,
@@ -449,6 +455,8 @@ pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usi
             self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
             if (self.recursive_result_index.fetchRemove(item.path) != null) {
                 self.recursive_result_bytes -= result_index_charge;
+            } else {
+                self.recursive_search_failed = true;
             }
             freeResult(self.allocator, item);
         } else {
