@@ -32,6 +32,31 @@ pub const Batch = struct {
 
 /// Entry returned to recursive search. Metadata is collected without
 /// following symlinks so thumbnail requests can validate their cache keys.
+const BirthTime = struct {
+    sec: i64 = 0,
+    nsec: i64 = 0,
+    valid: bool = false,
+};
+
+/// statx birth time is stable across ordinary content/metadata changes, unlike
+/// ctime. Filesystems that do not expose STATX_BTIME use the conservative ctime
+/// fallback in the identity comparison layer.
+fn birthTimeAt(dir_fd: c_int, name: [*:0]const u8) BirthTime {
+    if (comptime @hasDecl(c, "struct_statx")) {
+        var extended: c.struct_statx = undefined;
+        if (c.statx(dir_fd, name, c.AT_SYMLINK_NOFOLLOW, c.STATX_BTIME, &extended) == 0 and
+            extended.stx_mask & c.STATX_BTIME != 0)
+        {
+            return .{
+                .sec = @intCast(extended.stx_btime.tv_sec),
+                .nsec = @intCast(extended.stx_btime.tv_nsec),
+                .valid = true,
+            };
+        }
+    }
+    return .{};
+}
+
 pub const SearchEntry = struct {
     name: []u8,
     kind: SearchEntryKind,
@@ -430,6 +455,9 @@ pub const Cursor = struct {
                     .mtime_nsec = @intCast(stat.st_mtim.tv_nsec),
                     .ctime_sec = @intCast(stat.st_ctim.tv_sec),
                     .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
+                    .birthtime_sec = birthTimeAt(self.fd, name_z).sec,
+                    .birthtime_nsec = birthTimeAt(self.fd, name_z).nsec,
+                    .birthtime_valid = birthTimeAt(self.fd, name_z).valid,
                 } else .{},
                 .is_symlink = inspected and file_type == c.S_IFLNK,
             });
@@ -466,6 +494,9 @@ fn inspectEntry(allocator: Allocator, dir_fd: c_int, name_z: [*:0]const u8) !Rec
         .mtime_nsec = @intCast(stat.st_mtim.tv_nsec),
         .ctime_sec = @intCast(stat.st_ctim.tv_sec),
         .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
+        .birthtime_sec = birthTimeAt(dir_fd, name_z).sec,
+        .birthtime_nsec = birthTimeAt(dir_fd, name_z).nsec,
+        .birthtime_valid = birthTimeAt(dir_fd, name_z).valid,
     };
     const file_type = stat.st_mode & c.S_IFMT;
     if (file_type == c.S_IFDIR) {
