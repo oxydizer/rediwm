@@ -517,3 +517,7 @@ test "hub close drains a parked consumer with outstanding delivery" {
     try std.testing.expect(waiter.finished.load(.acquire));
     try std.testing.expect(!hub.waitForPublicationReady("/a", &waiter.stop));
 }
+
+ test {
+    _ = @import("mutation_coverage.zig");
+}
