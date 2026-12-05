@@ -1602,11 +1602,17 @@ test "replayed parent batches update indexed results without duplicating them" {
         .icon_name = "",
         .device_id = 4,
         .inode_id = 9,
+        .birthtime_sec = 100,
+        .birthtime_nsec = 5,
+        .birthtime_valid = true,
     });
     try app.recursive_result_index.put(allocator, path, .{
         .position = 0,
         .device = 4,
         .inode = 9,
+        .birthtime_sec = 100,
+        .birthtime_nsec = 5,
+        .birthtime_valid = true,
         .parent_identity_valid = true,
         .parent_device_id = 11,
         .parent_inode_id = 12,
@@ -1620,7 +1626,7 @@ test "replayed parent batches update indexed results without duplicating them" {
         try batch.entries.append(allocator, .{
             .name = try allocator.dupe(u8, "needle.txt"),
             .kind = .other,
-            .metadata = .{ .size = 12, .mode = 0o100644, .device_id = 4, .inode_id = 9, .mtime_sec = 8, .ctime_sec = if (batch_index == 0) 0 else 3 },
+            .metadata = .{ .size = 12, .mode = 0o100644, .device_id = 4, .inode_id = 9, .mtime_sec = 8, .ctime_sec = if (batch_index == 0) 0 else 3, .birthtime_sec = 100, .birthtime_nsec = 5, .birthtime_valid = true },
         });
         acceptResult(&app, .{
             .allocator = allocator,
@@ -1640,6 +1646,8 @@ test "replayed parent batches update indexed results without duplicating them" {
     try std.testing.expectEqual(@as(i64, 12), app.recursive_results.items[0].bytes);
     try std.testing.expectEqual(@as(i64, 8), app.recursive_results.items[0].mtime);
     try std.testing.expectEqual(@as(i64, 3), app.recursive_results.items[0].ctime_sec);
+    try std.testing.expectEqual(@as(i64, 100), app.recursive_results.items[0].birthtime_sec);
+    try std.testing.expect(app.recursive_results.items[0].birthtime_valid);
     try std.testing.expect(resultIndexConsistent(&app));
     const indexed = app.recursive_result_index.get("/root/needle.txt").?;
     try std.testing.expect(indexed.parent_identity_valid);
