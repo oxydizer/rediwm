@@ -244,6 +244,8 @@ pub const SearchIncarnation = struct {
 
 pub const ViewItem = struct {
     search_incarnation: ?SearchIncarnation = null,
+    search_session: u64 = 0,
+    search_generation: u64 = 0,
     entry_key: ?@import("sizetree.zig").Key = null,
     directory_key: ?@import("sizetree.zig").Key = null,
     git_status: git.Status = .clean,
