@@ -1082,12 +1082,12 @@ test "replayed parent batches update indexed results without duplicating them" {
     });
     app.recursive_result_bytes = resultCharge(name.len, label.len, path.len) + result_index_charge;
 
-    for (0..2) |_| {
+    for (0..2) |batch_index| {
         var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
         try batch.entries.append(allocator, .{
             .name = try allocator.dupe(u8, "needle.txt"),
             .kind = .other,
-            .metadata = .{ .size = 12, .mode = 0o100644, .device_id = 4, .inode_id = 9, .mtime_sec = 8 },
+            .metadata = .{ .size = 12, .mode = 0o100644, .device_id = 4, .inode_id = 9, .mtime_sec = 8, .ctime_sec = if (batch_index == 0) 0 else 3 },
         });
         acceptResult(&app, .{
             .allocator = allocator,
@@ -1101,5 +1101,6 @@ test "replayed parent batches update indexed results without duplicating them" {
     try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
     try std.testing.expectEqual(@as(i64, 12), app.recursive_results.items[0].bytes);
     try std.testing.expectEqual(@as(i64, 8), app.recursive_results.items[0].mtime);
+    try std.testing.expectEqual(@as(i64, 3), app.recursive_results.items[0].ctime_sec);
     try std.testing.expect(resultIndexConsistent(&app));
 }
