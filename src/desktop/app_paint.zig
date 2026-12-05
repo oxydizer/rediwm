@@ -325,24 +325,12 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
         shell_cairo.setSource(cr, appearance_theme.global.desktop_dialog_bg);
         c.cairo_fill(cr);
         const title: []const u8 = switch (self.edit) {
-            .properties => i18n.tr("Properties — Escape closes"),
             .rename => i18n.tr("Rename — Enter saves, Escape cancels"),
             .file => i18n.tr("New File — Enter creates"),
             else => "",
         };
         label(cr, title, x + 12, y + 12, 396, 32, false);
-        var property_path = self.worker.dir;
-        var details_buf: [128]u8 = undefined;
-        var details: []const u8 = "";
-        if (self.edit == .properties) for (self.icons.items) |icon| {
-            if (icon.selected) {
-                property_path = icon.item.path;
-                details = i18n.fmt(&details_buf, i18n.tr("{kind} · {bytes} bytes"), .{ .kind = if (icon.item.folder) i18n.tr("Folder") else i18n.tr("File"), .bytes = icon.item.bytes }) catch "";
-                break;
-            }
-        };
-        label(cr, if (self.edit == .properties) property_path else self.edit_text.items, x + 12, y + 44, 396, 32, false);
-        if (self.edit == .properties) label(cr, details, x + 12, y + 78, 396, 26, false);
+        label(cr, self.edit_text.items, x + 12, y + 44, 396, 32, false);
     }
     if (self.notice_until > now) {
         const w = @min(500, self.geometry.w - 48);

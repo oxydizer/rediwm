@@ -186,3 +186,44 @@ test "protected Home metadata disables permission preparation" {
     dialog.requestPermission(executor, 0);
     try std.testing.expect(!dialog.state.?.permission_pending);
 }
+
+test "retired Properties executor hands off while a running request is stalled" {
+    var reaper: reaping.Reaper = undefined;
+    try reaper.start();
+    var reaper_stopped = false;
+    defer if (!reaper_stopped) reaper.deinit();
+
+    const executor = try executor_mod.Executor.start(std.testing.io, &reaper);
+    var retired = false;
+    var released = false;
+    defer {
+        if (!released) executor.releaseRunningForTest();
+        if (!retired) executor.retire();
+    }
+
+    executor.holdRunningUntilTestRelease();
+    try executor.submit(1, .{ .properties = .{ .paths = &.{"/"} } });
+
+    var waited: usize = 0;
+    while (!executor.testWorkerIsHeld() and waited < 5000) : (waited += 1) {
+        _ = c.usleep(1000);
+    }
+    try std.testing.expect(executor.testWorkerIsHeld());
+
+    // The request is already executing. Retirement must hand it to the
+    // reaper and return even though the worker cannot yet finish.
+    executor.retire();
+    retired = true;
+    try std.testing.expectEqual(@as(usize, 0), reaper.finishedCount());
+
+    executor.releaseRunningForTest();
+    released = true;
+    waited = 0;
+    while (reaper.finishedCount() == 0 and waited < 5000) : (waited += 1) {
+        _ = c.usleep(1000);
+    }
+    try std.testing.expectEqual(@as(usize, 1), reaper.finishedCount());
+
+    reaper.deinit();
+    reaper_stopped = true;
+}
