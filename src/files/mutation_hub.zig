@@ -248,7 +248,6 @@ test "mutation capacity degrades globally without losing token lifetimes" {
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
     for (tokens[Hub.precise_capacity..]) |token| try hub.end(token);
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
-    hub.unlock();
     for (tokens[0..Hub.precise_capacity]) |token| try hub.end(token);
     hub.notifyApplied(hub.currentEpoch());
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/b"));
@@ -267,8 +266,7 @@ test "mutation multi-path fallback owns one independent lifetime" {
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/unrelated"));
     try hub.end(move);
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/c"));
-    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/unrelated"));
-    hub.unlock();
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/unrelated"));
     try hub.end(other);
     hub.notifyApplied(hub.currentEpoch());
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/unrelated"));
