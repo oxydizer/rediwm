@@ -524,7 +524,8 @@ fn oldItem(items: []const ViewItem, index: ?usize) ?*const ViewItem {
 fn sameEntry(left: ViewItem, right: ViewItem) bool {
     return std.mem.eql(u8, left.path, right.path) and
         std.meta.eql(left.entry_key, right.entry_key) and
-        std.meta.eql(left.search_incarnation, right.search_incarnation);
+        std.meta.eql(left.search_incarnation, right.search_incarnation) and
+        left.search_session == right.search_session and left.search_generation == right.search_generation;
 }
 
 pub fn rebuildView(self: *App) void {
@@ -573,10 +574,12 @@ pub fn rebuildView(self: *App) void {
                 if (!self.matches(result)) continue;
                 const incarnation = @import("app_model.zig").SearchIncarnation.fromResult(result);
                 const previous = if (selected_paths.get(result.path)) |item| prev: {
-                    break :prev if (std.meta.eql(item.search_incarnation, @as(?@import("app_model.zig").SearchIncarnation, incarnation))) item else null;
+                    break :prev if (item.search_session == self.search_session_id and item.search_generation == self.recursive_generation and std.meta.eql(item.search_incarnation, @as(?@import("app_model.zig").SearchIncarnation, incarnation))) item else null;
                 } else null;
                 self.items.append(allocator, .{
                     .search_incarnation = incarnation,
+                    .search_session = self.search_session_id,
+                    .search_generation = self.recursive_generation,
                     .name = mem.dupe(u8, result.name) catch continue,
                     .label = mem.dupe(u8, result.label) catch continue,
                     .path = mem.dupe(u8, result.path) catch continue,
