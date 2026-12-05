@@ -215,6 +215,44 @@ fn create(dir: c_int) !ns.Key {
     return load(dir);
 }
 
+test "state directory is created through no-follow component walking" {
+    var template = "/tmp/rediwm-staging-dir-XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(raw);
+    const path = try std.fmt.allocPrint(std.testing.allocator, "{s}/rediwm/files-staging", .{std.mem.span(raw)});
+    defer std.testing.allocator.free(path);
+
+    const dir = try openAbsoluteDirectory(std.testing.allocator, path);
+    defer _ = c.close(dir);
+    try validateDirectory(dir);
+    const key = try loadOrCreate(dir, true);
+    try std.testing.expectEqual(key, try loadOrCreate(dir, false));
+}
+
+test "state directory rejects symlink and writable path components" {
+    var template = "/tmp/rediwm-staging-dir-XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(raw);
+    const root = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (root < 0) return error.OpenFailed;
+    defer _ = c.close(root);
+
+    if (c.symlinkat("/tmp", root, "linked") != 0) return error.SymlinkFailed;
+    const symlink_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/linked/state", .{std.mem.span(raw)});
+    defer std.testing.allocator.free(symlink_path);
+    try std.testing.expectError(error.StateDirectoryOpenFailed, openAbsoluteDirectory(std.testing.allocator, symlink_path));
+
+    if (c.fchmod(root, 0o777) != 0) return error.ChmodFailed;
+    const writable_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/state", .{std.mem.span(raw)});
+    defer std.testing.allocator.free(writable_path);
+    try std.testing.expectError(error.UnsafeStatePathComponent, openAbsoluteDirectory(std.testing.allocator, writable_path));
+}
+
+test "state directory path rejects relative and dot traversal" {
+    try std.testing.expectError(error.InvalidStatePath, openAbsoluteDirectory(std.testing.allocator, "relative/state"));
+    try std.testing.expectError(error.InvalidStatePath, openAbsoluteDirectory(std.testing.allocator, "/tmp/../tmp/state"));
+}
+
 test "interrupted publication recovers the linked key without replacement" {
     var template = "/tmp/rediwm-staging-key-XXXXXX".*;
     const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
