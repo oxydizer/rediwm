@@ -238,6 +238,7 @@ pub const ImageData = struct {
 };
 
 pub const RowData = struct {
+    radio: bool = false,
     /// Optional card styling; ordinary list rows retain their theme styling.
     background: ?RectStyle = null,
     hover_background: ?RectStyle = null,

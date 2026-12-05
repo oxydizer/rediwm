@@ -11,6 +11,7 @@ pub const interaction_surface = @import("interaction_surface.zig");
 pub const trackpad_navigation = @import("trackpad_navigation.zig");
 
 pub const widgets = struct {
+    pub const radio_list = @import("widgets/radio_list.zig");
     pub const highlight = @import("widgets/highlight.zig");
     pub const row = @import("widgets/row.zig");
     pub const tooltip = @import("widgets/tooltip.zig");
