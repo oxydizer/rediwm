@@ -630,9 +630,7 @@ test "capacity observer queues only one idle, cancels safely, and disarms before
     try std.testing.expectEqual(@as(usize, 1), owner.calls);
     try std.testing.expect(conn.capacity_interest == null);
     try std.testing.expect(conn.capacity_idle == null);
-    try conn.armCapacityInterest(.{ .outbound_bytes = connection.queue_limit + 1 }) catch |err| {
-        try std.testing.expectEqual(error.MessageTooLarge, err);
-    };
+    try std.testing.expectError(error.MessageTooLarge, conn.armCapacityInterest(.{ .outbound_bytes = connection.queue_limit + 1 }));
     try std.testing.expect(conn.capacity_interest == null);
     conn.unregisterCapacityObserver();
     try std.testing.expect(conn.capacity_observer == null);
