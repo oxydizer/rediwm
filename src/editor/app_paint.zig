@@ -14,6 +14,7 @@ const dialog = @import("ui").widgets.dialog;
 const menu = @import("ui").context_menu;
 const pango = @import("pango.zig");
 const caret_mod = @import("caret.zig");
+const caret_geometry = @import("caret_geometry.zig");
 const reflow_mod = @import("reflow.zig");
 const input = @import("ui").input;
 const view = @import("view.zig");
@@ -72,7 +73,7 @@ pub fn caretState(self: *App) CaretState {
 pub fn stepCaret(self: *App, now: i64, active: bool, restart: bool, snap: bool) void {
     const caret_area = self.caretRect();
     var target: caret_mod.Rect = .{
-        .x = @floatCast(@as(f64, @floatFromInt(caret_area.x)) / 1024 + 16 - self.current().scroll_x),
+        .x = caret_geometry.screenX(caret_area.x, self.textOriginX(), self.current().scroll_x),
         .y = @floatCast(@as(f64, @floatFromInt(caret_area.y)) / 1024 + self.viewTop()),
         .h = @as(f32, @floatFromInt(caret_area.height)) / 1024,
     };
