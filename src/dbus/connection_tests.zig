@@ -598,17 +598,11 @@ test "capacity observer queues only one idle, cancels safely, and disarms before
     const loop = display.getEventLoop();
     const Owner = struct {
         calls: usize = 0,
-        armed_inside: bool = false,
         fn notify(owner: ?*anyopaque, conn: *Connection) void {
             const self: *@This() = @ptrCast(@alignCast(owner.?));
             self.calls += 1;
             std.debug.assert(conn.callback_depth > 0);
             std.debug.assert(conn.capacity_interest == null);
-            if (self.armed_inside) {
-                // Re-arm only after introducing a resource dependency which is
-                // not yet satisfied, to avoid another immediate idle callback.
-                conn.armCapacityInterest(.{ .pending_slot = true }) catch unreachable;
-            }
         }
     };
     var owner: Owner = .{};
