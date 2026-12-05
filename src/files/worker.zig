@@ -21,6 +21,9 @@ pub const Item = struct {
     /// lstat identity for recursive-search result deduplication.
     device_id: u64 = 0,
     inode_id: u64 = 0,
+    /// ctime supplements device/inode to distinguish rapid inode reuse.
+    ctime_sec: i64 = 0,
+    ctime_nsec: i64 = 0,
     name: []const u8,
     /// Path relative to the listed folder, for the flat list of changed files.
     label: []const u8 = "",
