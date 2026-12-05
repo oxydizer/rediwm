@@ -134,9 +134,9 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
             try writer.print("{f}", .{std.json.fmt(wait_for, .{})});
             try writer.writeByte('}');
         },
-        .wait_for_frame => |wff| {
+        .wait_for_frame => |wait_for_frame| {
             try writer.writeAll("{\"WaitForFrame\":");
-            try writer.print("{f}", .{std.json.fmt(wff, .{})});
+            try writer.print("{f}", .{std.json.fmt(wait_for_frame, .{})});
             try writer.writeByte('}');
         },
         .window_debug => |window_debug| {
@@ -214,9 +214,9 @@ pub fn stringifyResponsePayload(payload: ResponsePayload, writer: anytype) !void
             try stringifyWindowRules(window_rules, writer);
             try writer.writeByte('}');
         },
-        .match_window_rules => |mwr| {
+        .match_window_rules => |match_window_rules| {
             try writer.writeAll("{\"MatchWindowRules\":");
-            try stringifyMatchWindowRules(mwr, writer);
+            try stringifyMatchWindowRules(match_window_rules, writer);
             try writer.writeByte('}');
         },
         .services => |value| {

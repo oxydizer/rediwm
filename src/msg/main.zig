@@ -249,23 +249,6 @@ pub fn runMsg(init: std.process.Init, allocator: std.mem.Allocator) !void {
         std.process.exit(1);
     };
 
-    var is_timeout = false;
-    if (ok_val == .object) {
-        if (ok_val.object.get("WaitFor")) |wait_for| {
-            if (wait_for == .object) {
-                if (wait_for.object.get("timed_out")) |to| {
-                    if (to == .bool and to.bool) is_timeout = true;
-                }
-            }
-        } else if (ok_val.object.get("WaitForFrame")) |wff| {
-            if (wff == .object) {
-                if (wff.object.get("timed_out")) |to| {
-                    if (to == .bool and to.bool) is_timeout = true;
-                }
-            }
-        }
-    }
-
     if (opts.save_path) |save_path| {
         if (ok_val == .object and ok_val.object.get("Screenshot") != null) {
             const sc_obj = ok_val.object.get("Screenshot").?;
@@ -352,7 +335,7 @@ pub fn runMsg(init: std.process.Init, allocator: std.mem.Allocator) !void {
         printTextReply(ok_val);
     }
 
-    if (is_timeout) {
+    if (msg_reply.replyTimedOut(ok_val)) {
         std.process.exit(1);
     }
 }
