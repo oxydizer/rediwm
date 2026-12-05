@@ -37,7 +37,8 @@ static struct output outputs[16];
 static unsigned output_count;
 static unsigned requested_version;
 static uint32_t presentation_clock;
-static bool clock_received, configured;
+static bool clock_received, configured, follow_size;
+static int32_t width = 320, height = 200;
 static unsigned pending, color_seq;
 
 static void buffer_release(void *data, struct wl_buffer *buffer) {
@@ -47,7 +48,7 @@ static void buffer_release(void *data, struct wl_buffer *buffer) {
 static const struct wl_buffer_listener buffer_listener = {buffer_release};
 
 static void paint(void) {
-  const int width = 320, height = 200, stride = width * 4;
+  const int stride = width * 4;
   const size_t size = (size_t)stride * height;
   int fd = memfd_create("presentation-fixture", MFD_CLOEXEC);
   assert(fd >= 0 && ftruncate(fd, (off_t)size) == 0);
@@ -239,8 +240,12 @@ static const struct xdg_surface_listener xdg_surface_listener = {
 };
 
 static void toplevel_configure(void *data, struct xdg_toplevel *proxy,
-    int32_t width, int32_t height, struct wl_array *states) {
-  (void)data; (void)proxy; (void)width; (void)height; (void)states;
+    int32_t configured_width, int32_t configured_height, struct wl_array *states) {
+  (void)data; (void)proxy; (void)states;
+  if (follow_size && configured_width > 0 && configured_height > 0) {
+    width = configured_width;
+    height = configured_height;
+  }
 }
 static void toplevel_close(void *data, struct xdg_toplevel *proxy) {
   (void)data; (void)proxy;
@@ -252,6 +257,9 @@ static const struct xdg_toplevel_listener toplevel_listener = {
 
 static void run_command(const char *command) {
   if (!strcmp(command, "present")) {
+    // The physical probe changes fullscreen state while this client waits
+    // for a command. Acknowledge the pending configure before painting it.
+    if (follow_size) assert(wl_display_roundtrip(display) >= 0);
     commit_feedback("single");
   } else if (!strcmp(command, "same")) {
     request_feedback_for(surface, "same-a", true);
@@ -289,7 +297,8 @@ static void run_command(const char *command) {
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 2);
+  assert(argc == 2 || (argc == 3 && !strcmp(argv[2], "--follow-size")));
+  follow_size = argc == 3;
   requested_version = (unsigned)atoi(argv[1]);
   assert(requested_version == 1 || requested_version == 2);
   setbuf(stdout, NULL);
