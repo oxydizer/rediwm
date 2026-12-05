@@ -650,7 +650,7 @@ test "sizetree path resolution retries when mutation epoch changes after dispatc
 
     const mutation = try hub.begin("/root");
     try hub.end(mutation);
-    svc.mutationDeliveryComplete();
+    try svc.mutationDeliveryComplete(mutation);
     try std.testing.expect(svc.resolved(obsolete, key(1), true));
     try std.testing.expectEqual(@as(u32, 0), svc.by_key.count());
     try std.testing.expect(@import("sizetree_resolution.zig").hasReady(svc));
