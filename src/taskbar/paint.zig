@@ -123,7 +123,7 @@ pub fn render(bar: *Taskbar, now_ms: i64, causes: u8) void {
 pub fn renderPart(bar: *Taskbar, now_ms: i64, part: Part, origin_x: i32, origin_y: i32, logical_width: i32, logical_height: i32, node: *sn.Buffer, retain: ?*?*BarBuffer) void {
     const started = stats.nowNs();
     const scale = bar.wlr_output.scale;
-    const buf = BarBuffer.create(logical_width, logical_height, scale) catch |err| {
+    const buf = BarBuffer.forPart(bar, origin_x, origin_y, logical_width, logical_height) catch |err| {
         log.err("renderPart: could not create taskbar buffer: {}", .{err});
         // What is retained no longer matches the screen.
         if (retain) |slot| if (slot.*) |old| {

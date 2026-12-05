@@ -101,6 +101,18 @@ def run(scale):
                 assert paints == 1, f'active title change painted {paints} chips'
                 assert changed(after_focus, after_active, alpha), 'active chip kept its old title'
                 assert not changed(after_focus, after_active, beta), 'inactive chip changed'
+                if factor == 1.55:
+                    # Widen only the far edge of the first button. At this scale
+                    # 220 and 221 logical px round differently with its padding.
+                    # Its title stays in place and must keep exactly the same ink.
+                    interior = tuple(round(value * factor) for value in (34, 8, 130, 32))
+                    title = chip(after_active, alpha).crop(interior)
+                    (tmp / 'rediwm-config.toml').write_text('[theme]\nchip_width = 221\n')
+                    ipc.reload_config()
+                    wait_for(lambda: ipc.get_shell_state()['taskbars'][0]['chips'][0]['box']['width'] == 221,
+                             'chip width reload')
+                    after_resize = chip(shot('after-resize'), alpha).crop(interior)
+                    assert ImageChops.difference(title, after_resize).getbbox() is None, 'resampled title'
                 print(f'PASS scale {scale}: title and focus changes re-raster only affected chips')
         finally:
             for client in clients:
@@ -111,5 +123,5 @@ def run(scale):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--scale', action='append')
-    for scale in parser.parse_args().scale or ['1', '1.5']:
+    for scale in parser.parse_args().scale or ['1', '1.5', '1.55']:
         run(scale)

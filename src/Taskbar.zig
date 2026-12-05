@@ -281,8 +281,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !*Taskbar {
     const app_tray_node = try tree.createSceneBuffer(null);
     const capture_node = try tree.createSceneBuffer(null);
     const battery_node = try tree.createSceneBuffer(null);
-    // Preserve glyph coverage when fractional-scale destination rounding
-    // makes the scene box differ from the raster by a device pixel.
+    // Parts match their resting device boxes. Filter during slide animations.
     buffer_node.setFilterMode(.bilinear);
     const glass_effect = glass.Engine.attach(server.glass_engine, buffer_node, &buffer_node.node, .taskbar);
 

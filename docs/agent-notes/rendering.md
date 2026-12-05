@@ -52,7 +52,9 @@ chrome, capture, or retained panel painting. General rules remain in
   included, lands outside its part.
   The taskbar uses the same clip on its tree (`Taskbar.applyClip`) with its raster
   outer edge left hard (`taskbar/shape.zig` `paintPolygon`: row spans, a distance
-  only near an edge).
+  only near an edge). Taskbar parts size their buffers to the difference of the
+  rounded output-local edges (`geometry.deviceSpan`), as `device_box` draws them.
+  Rounding just the logical size resamples small text at fractional scales.
   A changed clip damages its rim itself
   (`projection_resolve.c`); a point the shape cuts away is declined by the pick
   (`pick_world`), so the pick falls to what is below. Window capture draws the client alone and is
