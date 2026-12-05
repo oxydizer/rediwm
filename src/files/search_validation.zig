@@ -165,6 +165,10 @@ pub const Pool = struct {
         return self.inner.drainWake();
     }
 
+    pub fn grow(self: *Pool, stuck_after_ms: i64) usize {
+        return self.inner.grow(stuck_after_ms);
+    }
+
     pub fn isIdle(self: *const Pool) bool {
         return self.inner.isIdle();
     }
