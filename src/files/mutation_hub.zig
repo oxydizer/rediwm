@@ -2,22 +2,30 @@
 //! No allocation or filesystem I/O while the hub is locked.
 const std = @import("std");
 const c = @import("c_gfx");
+pub const coverage = @import("mutation_coverage.zig");
+const history_mod = @import("mutation_history.zig");
 
 pub const Hub = struct {
     pub const capacity = 64;
     pub const precise_capacity = 32;
     pub const path_capacity = 4096;
     pub const Token = struct { slot: usize, generation: u64 };
+    pub const max_scopes = 8;
+    pub const Authorization = enum { granted, conflict, unknown, pending, closed };
+    const Stored = struct { start: usize, len: usize, effect: coverage.Effect, verified: bool };
     const Slot = struct {
         generation: u64 = 0,
         active: bool = false,
         pending_delivery: bool = false,
         len: usize = 0,
+        count: usize = 0,
+        entries: [max_scopes]Stored = undefined,
         path: [path_capacity]u8 = undefined,
     };
     mutex: c.pthread_mutex_t = undefined,
     cond: c.pthread_cond_t = undefined,
     slots: [capacity]Slot = @splat(.{}),
+    history: history_mod.Default = .{},
     epoch: u64 = 0,
     applied_epoch: u64 = 0,
     pending_deliveries: usize = 0,
@@ -72,7 +80,14 @@ pub const Hub = struct {
     /// Multiple disjoint paths share one lifetime. Until precise multi-path
     /// storage lands, conservatively cover the entire filesystem.
     pub fn beginPaths(self: *Hub, paths: []const []const u8) !Token {
-        const path = if (paths.len == 1) paths[0] else "";
+        var mutations: [max_scopes]coverage.Mutation = undefined;
+        if (paths.len > max_scopes) return self.beginCoverage(&.{});
+        for (paths, 0..) |p, i| mutations[i] = .{ .path = p, .effect = .subtree_changed };
+        return self.beginCoverage(mutations[0..paths.len]);
+    }
+
+    /// Caller proves namespace comparability; otherwise disjointness is unknown.
+    pub fn beginCoverage(self: *Hub, mutations: []const coverage.Mutation) !Token {
         self.lock();
         defer self.unlock();
         self.waiting_producers += 1;
@@ -91,14 +106,25 @@ pub const Hub = struct {
             slot.active = true;
             slot.pending_delivery = true;
             self.pending_deliveries += 1;
-            const scope = std.mem.trimEnd(u8, path, "/");
             slot.len = 0;
-            // Empty, nonabsolute, root and oversized scopes are global.
-            if (i < precise_capacity and scope.len > 0 and scope.len <= path_capacity and scope[0] == '/') {
-                @memcpy(slot.path[0..scope.len], scope);
-                slot.len = scope.len;
+            slot.count = 0;
+            var used: usize = 0;
+            if (i < precise_capacity and mutations.len <= max_scopes) {
+                for (mutations) |mutation| {
+                    if (mutation.path.len > path_capacity - used) {
+                        slot.count = 0;
+                        break;
+                    }
+                    @memcpy(slot.path[used..][0..mutation.path.len], mutation.path);
+                    slot.entries[slot.count] = .{ .start = used, .len = mutation.path.len, .effect = mutation.effect, .verified = mutation.namespace_verified };
+                    used += mutation.path.len;
+                    slot.count += 1;
+                }
             }
+            // Legacy gate remains conservative for multi-path reports.
+            if (slot.count == 1) slot.len = std.mem.trimEnd(u8, slot.path[0..used], "/").len;
             self.advance();
+            self.recordSlot(slot);
             return .{ .slot = i, .generation = slot.generation };
         }
         return error.ScopeCapacity;
@@ -113,6 +139,7 @@ pub const Hub = struct {
         if (!slot.active or slot.generation != token.generation) return error.InvalidToken;
         slot.active = false;
         self.advance();
+        self.recordSlot(slot);
         _ = c.pthread_cond_broadcast(&self.cond);
     }
 
@@ -136,6 +163,46 @@ pub const Hub = struct {
         }
         return null;
     }
+    fn slotCoverage(slot: *const Slot, out: *[max_scopes]coverage.Mutation) []const coverage.Mutation {
+        for (slot.entries[0..slot.count], 0..) |entry, i| {
+            out[i] = .{ .path = slot.path[entry.start..][0..entry.len], .effect = entry.effect, .namespace_verified = entry.verified };
+        }
+        return out[0..slot.count];
+    }
+
+    fn recordSlot(self: *Hub, slot: *const Slot) void {
+        var mutations: [max_scopes]coverage.Mutation = undefined;
+        self.history.append(self.epoch, slotCoverage(slot, &mutations)) catch unreachable;
+    }
+
+    /// Preliminary shared gate. The caller holds its state lock and supplies
+    /// the dispatcher-acknowledged watermark it has actually retained.
+    /// Pending lifetimes are conservatively checked even when they began
+    /// before the observation baseline. One grant covers the entire union.
+    pub fn beginCoveredPublication(self: *Hub, baseline: u64, delivered: u64, deps: []const coverage.Dependency) Authorization {
+        self.lock();
+        defer self.unlock();
+        if (self.closed) return .closed;
+        if (deps.len == 0 or deps.len > max_scopes) return .unknown;
+        if (self.waiting_producers != 0 or delivered != self.applied_epoch) return .pending;
+        switch (self.history.check(baseline, deps)) {
+            .conflict => return .conflict,
+            .unknown => return .unknown,
+            .disjoint => {},
+        }
+        for (&self.slots) |*slot| {
+            if (!slot.active and !slot.pending_delivery) continue;
+            var mutations: [max_scopes]coverage.Mutation = undefined;
+            switch (coverage.compareAll(deps, slotCoverage(slot, &mutations))) {
+                .conflict => return .conflict,
+                .unknown => return .unknown,
+                .disjoint => {},
+            }
+        }
+        self.active_publications += 1;
+        return .granted;
+    }
+
     pub fn waitingProducerCount(self: *Hub) usize {
         self.lock();
         defer self.unlock();
@@ -166,7 +233,7 @@ pub const Hub = struct {
     pub fn synchronizedEpoch(self: *Hub) ?u64 {
         self.lock();
         defer self.unlock();
-        if (self.pending_deliveries != 0) return null;
+        if (self.closed or self.pending_deliveries != 0) return null;
         for (&self.slots) |*slot| if (slot.active or slot.pending_delivery) return null;
         return self.epoch;
     }
@@ -521,4 +588,29 @@ test "hub close drains a parked consumer with outstanding delivery" {
 test {
     _ = @import("mutation_coverage.zig");
     _ = @import("mutation_history.zig");
+}
+
+test "covered publication retains history after acknowledgement and checks union" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const deps = [_]coverage.Dependency{.{ .path = "/documents", .kind = .directory, .namespace_verified = true }};
+    const token = try hub.beginCoverage(&.{.{ .path = "/downloads/a", .effect = .entry_changed, .namespace_verified = true }});
+    try std.testing.expectEqual(Hub.Authorization.granted, hub.beginCoveredPublication(0, 0, &deps));
+    hub.endPublication();
+    try hub.end(token);
+    const delivered = (try hub.completeDelivery(token)).?;
+    try std.testing.expectEqual(Hub.Authorization.pending, hub.beginCoveredPublication(0, 0, &deps));
+    try std.testing.expectEqual(Hub.Authorization.granted, hub.beginCoveredPublication(0, delivered, &deps));
+    hub.endPublication();
+    const next = try hub.beginCoverage(&.{
+        .{ .path = "/downloads/a", .effect = .entry_changed, .namespace_verified = true },
+        .{ .path = "/documents/a", .effect = .entry_changed, .namespace_verified = true },
+    });
+    try std.testing.expectEqual(Hub.Authorization.conflict, hub.beginCoveredPublication(hub.currentEpoch(), delivered, &deps));
+    try hub.end(next);
+    try std.testing.expectEqual(Hub.Authorization.conflict, hub.beginCoveredPublication(hub.currentEpoch(), delivered, &deps));
+    const final_epoch = (try hub.completeDelivery(next)).?;
+    try std.testing.expectEqual(Hub.Authorization.conflict, hub.beginCoveredPublication(delivered, final_epoch, &deps));
 }
