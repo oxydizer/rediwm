@@ -67,9 +67,10 @@ for destruction to cancel. The harness checks one server-owned reaper per
 process, balanced Wayland event-source registration/removal, bounded FD/thread
 counts, callbacks in active mode, zero completed reads in paused mode and
 normal final shutdown. The lifecycle harness itself uses a cooperative barrier.
-A separate deterministic non-cooperative scanner barrier now verifies that a
-reserved reaper handoff returns while the reaper is blocked joining the worker.
-Neither test simulates a kernel thread blocked inside a real filesystem syscall;
+Separate deterministic non-cooperative barriers now cover both the directory-
+size pool and metadata executor. Their tests verify that each reserved reaper
+handoff returns while the reaper is blocked joining the worker. Neither test
+simulates a kernel thread blocked inside a real filesystem syscall;
 a FUSE/hung-mount qualification remains pending. The temporary hook is gated by
 explicit `REDIWM_TEST_DESKTOP_PROPERTIES_*` environment variables and must
 remain isolated from normal runtime behavior until removed or explicitly
