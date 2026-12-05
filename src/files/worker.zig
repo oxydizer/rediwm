@@ -21,7 +21,7 @@ pub const Item = struct {
     /// lstat identity for recursive-search result deduplication.
     device_id: u64 = 0,
     inode_id: u64 = 0,
-    /// ctime supplements device/inode to distinguish rapid inode reuse.
+    /// ctime is retained as metadata and a fallback when birth time is unavailable.
     ctime_sec: i64 = 0,
     ctime_nsec: i64 = 0,
     birthtime_sec: i64 = 0,
