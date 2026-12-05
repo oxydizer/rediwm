@@ -1646,18 +1646,34 @@ test "validation workers reject results after the parent traversal revision chan
         parent.ctime_nsec,
         parent_revision,
     );
-    try engine.validatePath(
+    for (1..max_session_validation_inflight) |offset| {
+        var distinct_expected = expected;
+        distinct_expected.ctime_sec += @intCast(offset);
+        try engine.validatePath(
+            session_id,
+            file_path,
+            distinct_expected,
+            false,
+            parent,
+            parent.ctime_sec,
+            parent.ctime_nsec,
+            parent_revision,
+        );
+    }
+    try std.testing.expectEqual(max_session_validation_inflight, engine.active_validations.items.len);
+    try std.testing.expectEqual(max_session_validation_inflight, engine.session_validation_work.get(session_id).?);
+    var over_limit = expected;
+    over_limit.ctime_sec += 100;
+    try std.testing.expectError(error.ValidationQueueFull, engine.validatePath(
         session_id,
         file_path,
-        expected,
+        over_limit,
         false,
         parent,
         parent.ctime_sec,
         parent.ctime_nsec,
         parent_revision,
-    );
-    try std.testing.expectEqual(@as(usize, 1), engine.active_validations.items.len);
-    try std.testing.expectEqual(@as(usize, 1), engine.session_validation_work.get(session_id).?);
+    ));
 
     // This advances the parent revision after submission but before result
     // publication. Whether the worker has completed or not, the old result
@@ -1665,7 +1681,7 @@ test "validation workers reject results after the parent traversal revision chan
     try std.testing.expect(try engine.reopenDirectory(session_id, root));
     var validation_context: ValidationTestContext = .{};
     const started = monotonicNs();
-    while (validation_context.results == 0) {
+    while (validation_context.results < max_session_validation_inflight) {
         _ = engine.drainValidationResults(
             validation_capacity,
             @ptrCast(&validation_context),
@@ -1676,8 +1692,8 @@ test "validation workers reject results after the parent traversal revision chan
         var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
         _ = c_api.nanosleep(&delay, null);
     }
-    try std.testing.expectEqual(@as(usize, 1), validation_context.results);
-    try std.testing.expectEqual(@as(usize, 1), validation_context.superseded);
+    try std.testing.expectEqual(max_session_validation_inflight, validation_context.results);
+    try std.testing.expectEqual(max_session_validation_inflight, validation_context.superseded);
     try std.testing.expectEqual(@as(usize, 0), validation_context.present);
     try std.testing.expectEqual(@as(usize, 0), validation_context.absent);
 
