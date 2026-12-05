@@ -541,15 +541,33 @@ pub const Scheduler = struct {
         if (session.generation != lease.generation) return error.StaleGeneration;
         const old = session.seen.get(path) orelse return false;
         if (old.priority != null) return false;
-        const owned_path = try self.allocator.dupe(u8, path);
-        defer self.allocator.free(owned_path);
-        const entry = session.seen.fetchRemove(owned_path) orelse unreachable;
-        const bytes = entry.key.len + 1;
-        self.allocator.free(entry.key);
-        session.seen_path_bytes -= bytes;
-        self.seen_path_bytes -= bytes;
-        self.seen_directories -= 1;
-        _ = try self.enqueuePath(lease.id, lease.generation, owned_path, .background_bfs, old.depth);
+
+        // Reopening retains the existing deduplication key and its memory
+        // charge. Only a new queue copy and revision are needed. Reserve and
+        // allocate everything before changing the dispatched record so OOM
+        // cannot silently retire the only record of this directory.
+        const path_bytes = path.len + 1;
+        if (session.queuedCount() >= self.session_queued_limit) return error.SessionQueueFull;
+        if (self.queued >= max_queued_directories) return error.QueueFull;
+        if (path_bytes > self.session_queued_path_bytes_limit -| session.queued_path_bytes)
+            return error.SessionQueueMemoryLimit;
+        if (path_bytes > self.process_queued_path_bytes_limit -| self.queued_path_bytes)
+            return error.ProcessQueueMemoryLimit;
+
+        const owned_path = try self.allocator.dupeSentinel(u8, path, 0);
+        errdefer self.allocator.free(owned_path);
+        const queue = &session.queues[@intFromEnum(Priority.background_bfs)];
+        try queue.ensureUnusedCapacity(self.allocator, 1);
+        const revision = self.next_revision;
+        self.next_revision = std.math.add(u64, revision, 1) catch return error.SearchRevisionExhausted;
+
+        queue.appendAssumeCapacity(owned_path);
+        const current = session.seen.getPtr(path) orelse unreachable;
+        current.priority = .background_bfs;
+        current.revision = revision;
+        self.queued += 1;
+        session.queued_path_bytes += path_bytes;
+        self.queued_path_bytes += path_bytes;
         return true;
     }
 
