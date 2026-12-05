@@ -97,24 +97,26 @@ pub fn workerLoop(self: *Service) void {
                             // Prepare all allocating reconciliation work before
                             // reserving the publication interval. The service
                             // mutex keeps the tree and local revision stable.
-                            var plan: reconcile.Plan = .{};
-                            defer plan.deinit(self.allocator);
-                            plan.prepare(self, id, scratch.found.items) catch {
-                                self.retryScan(id);
-                                retry = true;
-                            };
-                            if (!retry) {
-                                if (hub.beginPublication(scan.hub_epoch, job.path.?)) {
-                                    defer hub.endPublication();
-                                    plan.commit(self, id, read.own, read.unreadable);
-                                    self.mutation_applied_epoch = scan.hub_epoch;
-                                } else {
-                                    // A mutation began or completed after this
-                                    // scan was dispatched. Park until its scope
-                                    // is clear, then dispatch a fresh read.
-                                    waitAndRequeueScan(self, hub, scan.ref, job.path.?);
+                            var park_for_mutation = false;
+                            {
+                                var plan: reconcile.Plan = .{};
+                                defer plan.deinit(self.allocator);
+                                plan.prepare(self, id, scratch.found.items) catch {
+                                    self.retryScan(id);
+                                    retry = true;
+                                };
+                                if (!retry) {
+                                    if (hub.beginPublication(scan.hub_epoch, job.path.?)) {
+                                        defer hub.endPublication();
+                                        plan.commit(self, id, read.own, read.unreadable);
+                                        self.mutation_applied_epoch = scan.hub_epoch;
+                                    } else {
+                                        park_for_mutation = true;
+                                    }
                                 }
                             }
+                            if (park_for_mutation)
+                                waitAndRequeueScan(self, hub, scan.ref, job.path.?);
                         } else {
                             self.finishScan(id, read.own, scratch.found.items, read.unreadable) catch {
                                 self.retryScan(id);
