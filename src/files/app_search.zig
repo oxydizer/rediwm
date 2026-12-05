@@ -205,9 +205,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 item.ctime_sec != existing.ctime_sec or item.ctime_nsec != existing.ctime_nsec or
                 existing.parent_identity_valid != owned.directory_identity_valid or
                 existing.parent_device_id != parent_device_id or
-                existing.parent_inode_id != parent_inode_id or
-                existing.parent_ctime_sec != parent_ctime_sec or
-                existing.parent_ctime_nsec != parent_ctime_nsec) {
+                existing.parent_inode_id != parent_inode_id) {
                 self.recursive_search_failed = true;
                 continue;
             }
@@ -217,9 +215,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 existing.ctime_nsec == entry.metadata.ctime_nsec and
                 existing.parent_identity_valid and
                 existing.parent_device_id == parent_device_id and
-                existing.parent_inode_id == parent_inode_id and
-                existing.parent_ctime_sec == parent_ctime_sec and
-                existing.parent_ctime_nsec == parent_ctime_nsec)
+                existing.parent_inode_id == parent_inode_id)
             {
                 const next_bytes: i64 = @intCast(@min(
                     entry.metadata.size,
@@ -238,6 +234,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                     item.ctime_sec = entry.metadata.ctime_sec;
                     item.ctime_nsec = entry.metadata.ctime_nsec;
                     if (self.recursive_result_index.getPtr(item.path)) |indexed| {
+                        indexed.parent_ctime_sec = parent_ctime_sec;
+                        indexed.parent_ctime_nsec = parent_ctime_nsec;
                         indexed.parent_revision = parent_revision;
                     } else {
                         self.recursive_search_failed = true;
