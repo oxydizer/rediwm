@@ -781,12 +781,28 @@ fn parseMenu(self: *Tray, reader: *wire.Reader) !void {
         var label: []const u8 = "";
         var visible = true;
         var separator = false;
-        var properties_ = try children.array(8);
-        while (properties_.offset < properties_.bytes.len) {
-            try properties_.alignTo(8);
-            const name = try properties_.string();
-            const signature = try properties_.variant();
-            if (std.mem.eql(u8, name, "label") and std.mem.eql(u8, signature, "s")) label = try properties_.string() else if (std.mem.eql(u8, name, "enabled") and std.mem.eql(u8, signature, "b")) row.enabled = try properties_.boolean() else if (std.mem.eql(u8, name, "visible") and std.mem.eql(u8, signature, "b")) visible = try properties_.boolean() else if (std.mem.eql(u8, name, "type") and std.mem.eql(u8, signature, "s")) separator = std.mem.eql(u8, try properties_.string(), "separator") else if (std.mem.eql(u8, name, "children-display") and std.mem.eql(u8, signature, "s")) row.submenu = std.mem.eql(u8, try properties_.string(), "submenu") else if (std.mem.eql(u8, name, "toggle-type") and std.mem.eql(u8, signature, "s")) row.toggle = (try properties_.string()).len > 0 else if (std.mem.eql(u8, name, "toggle-state") and std.mem.eql(u8, signature, "i")) row.checked = (try properties_.int(i32)) == 1 else try properties_.skip(signature);
+        var entries = try children.array(8);
+        while (entries.offset < entries.bytes.len) {
+            try entries.alignTo(8);
+            const name = try entries.string();
+            const signature = try entries.variant();
+            if (std.mem.eql(u8, name, "label") and std.mem.eql(u8, signature, "s")) {
+                label = try entries.string();
+            } else if (std.mem.eql(u8, name, "enabled") and std.mem.eql(u8, signature, "b")) {
+                row.enabled = try entries.boolean();
+            } else if (std.mem.eql(u8, name, "visible") and std.mem.eql(u8, signature, "b")) {
+                visible = try entries.boolean();
+            } else if (std.mem.eql(u8, name, "type") and std.mem.eql(u8, signature, "s")) {
+                separator = std.mem.eql(u8, try entries.string(), "separator");
+            } else if (std.mem.eql(u8, name, "children-display") and std.mem.eql(u8, signature, "s")) {
+                row.submenu = std.mem.eql(u8, try entries.string(), "submenu");
+            } else if (std.mem.eql(u8, name, "toggle-type") and std.mem.eql(u8, signature, "s")) {
+                row.toggle = (try entries.string()).len > 0;
+            } else if (std.mem.eql(u8, name, "toggle-state") and std.mem.eql(u8, signature, "i")) {
+                row.checked = (try entries.int(i32)) == 1;
+            } else {
+                try entries.skip(signature);
+            }
         }
         try children.skip("av");
         if (!visible) continue;

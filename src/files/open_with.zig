@@ -398,6 +398,19 @@ pub const State = struct {
         self.drawImpl(cr, w, h, mx, my, cfg, io, false, "");
     }
 
+    fn subtitle(self: *const State, buffer: []u8) []const u8 {
+        if (self.message.len > 0) return self.message;
+        if (self.shortcut_catalog != null) {
+            if (self.query.len == 0) return tr("Choose an application to add to the desktop");
+            return i18n.fmt(buffer, tr("Search: {query}"), .{ .query = self.query }) catch self.query;
+        }
+
+        const file_count = self.apps.paths.len;
+        if (file_count == 1) return std.fs.path.basename(self.apps.paths[0]);
+        const format = i18n.trn("{count} selected file", "{count} selected files", file_count);
+        return i18n.fmt(buffer, format, .{ .count = file_count }) catch tr("Selected files");
+    }
+
     fn drawImpl(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, backdrop: bool, preedit: []const u8) void {
         const geo = self.geometry(w, h);
         if (backdrop) {
@@ -437,12 +450,12 @@ pub const State = struct {
         frame.paintWindowFrame(renderer, layer.local(), theme.global.app_toolbar);
         frame.paintWindowTitle(renderer, layer.local(), if (self.shortcut_catalog != null) tr("Add Application Shortcut") else tr("Open With"), .grid, null);
         var buffer: [256]u8 = undefined;
-        const subtitle = if (self.message.len > 0) self.message else if (self.shortcut_catalog != null) (if (self.query.len > 0) i18n.fmt(&buffer, tr("Search: {query}"), .{ .query = self.query }) catch self.query else tr("Choose an application to add to the desktop")) else if (self.apps.paths.len == 1) std.fs.path.basename(self.apps.paths[0]) else i18n.fmt(&buffer, i18n.trn("{count} selected file", "{count} selected files", self.apps.paths.len), .{ .count = self.apps.paths.len }) catch tr("Selected files");
+        const subtitle_text = self.subtitle(&buffer);
         const header: f32 = @floatFromInt((chrome.Metrics{}).titlebarHeight());
         const shortcut_mode = self.shortcut_catalog != null;
         if (shortcut_mode and geo.list.y - header > 50 or !shortcut_mode and geo.search.y - header > 24) {
             const y = if (shortcut_mode) geo.list.y - 50 else header + 8;
-            renderer.drawText(16, y, geo.box.w - 32, 20, .{ .content = subtitle, .font_size = ui.textSize(), .color = palette.fg });
+            renderer.drawText(16, y, geo.box.w - 32, 20, .{ .content = subtitle_text, .font_size = ui.textSize(), .color = palette.fg });
         }
         if (shortcut_mode or geo.list.y - geo.search.y >= 60)
             renderer.drawText(16, geo.list.y - 26, geo.box.w - 32, 20, .{ .content = if (self.all) tr("All Applications") else tr("Recommended Apps"), .font_size = ui.headingSize(), .weight = 600, .color = palette.fg });
