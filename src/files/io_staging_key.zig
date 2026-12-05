@@ -40,12 +40,15 @@ fn openAbsoluteDirectory(allocator: std.mem.Allocator, path: []const u8) !c_int 
         const name = try allocator.dupeZ(u8, component);
         defer allocator.free(name);
 
+        var created = false;
         var next = c.openat(current, name, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
         if (next < 0 and std.posix.errno(next) == .NOENT) {
-            if (c.mkdirat(current, name, @as(c_uint, 0o700)) != 0 and
-                std.posix.errno(@as(c_int, -1)) != .EXIST)
+            if (c.mkdirat(current, name, @as(c_uint, 0o700)) == 0) {
+                created = true;
+                if (c.fsync(current) != 0) return error.StateDirectorySyncFailed;
+            } else if (std.posix.errno(@as(c_int, -1)) != .EXIST) {
                 return error.StateDirectoryCreateFailed;
-            if (c.fsync(current) != 0) return error.StateDirectorySyncFailed;
+            }
             next = c.openat(current, name, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
         }
         if (next < 0) return error.StateDirectoryOpenFailed;
@@ -55,9 +58,13 @@ fn openAbsoluteDirectory(allocator: std.mem.Allocator, path: []const u8) !c_int 
             _ = c.close(next);
             return error.StatFailed;
         }
+        if (created and c.fchmod(next, 0o700) != 0) {
+            _ = c.close(next);
+            return error.StateDirectoryCreateFailed;
+        }
         const uid = c.getuid();
         if (st.st_mode & c.S_IFMT != c.S_IFDIR or
-            (st.st_uid != uid and st.st_uid != 0)) {
+            (st.st_uid != uid and st.st_uid != 0) or st.st_mode & 0o6000 != 0) {
             _ = c.close(next);
             return error.UnsafeStatePathComponent;
         }
@@ -225,9 +232,9 @@ test "state directory is created through no-follow component walking" {
     defer std.testing.allocator.free(parent);
     const key_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/namespace.key", .{path});
     defer std.testing.allocator.free(key_path);
-    defer _ = c.unlink(key_path);
-    defer _ = c.rmdir(path);
     defer _ = c.rmdir(parent);
+    defer _ = c.rmdir(path);
+    defer _ = c.unlink(key_path);
 
     const dir = try openAbsoluteDirectory(std.testing.allocator, path);
     defer _ = c.close(dir);
