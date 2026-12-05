@@ -13,17 +13,17 @@ const Change = struct {
     name: ?[]u8,
 };
 
-const Plan = struct {
+pub const Plan = struct {
     listed: std.AutoHashMapUnmanaged(Key, void) = .empty,
     changes: std.ArrayList(Change) = .empty,
 
-    fn deinit(self: *Plan, a: std.mem.Allocator) void {
+    pub fn deinit(self: *Plan, a: std.mem.Allocator) void {
         for (self.changes.items) |change| if (change.name) |name| a.free(name);
         self.changes.deinit(a);
         self.listed.deinit(a);
     }
 
-    fn prepare(self: *Plan, svc: *Service, id: Id, found: []const Service.Child) !void {
+    pub fn prepare(self: *Plan, svc: *Service, id: Id, found: []const Service.Child) !void {
         const a = svc.allocator;
         try self.listed.ensureTotalCapacity(a, @intCast(found.len));
         try self.changes.ensureTotalCapacity(a, found.len);
@@ -61,7 +61,7 @@ const Plan = struct {
         try svc.nodes.items[id].children.ensureUnusedCapacity(a, attachments);
     }
 
-    fn apply(self: *Plan, svc: *Service, id: Id) void {
+    pub fn apply(self: *Plan, svc: *Service, id: Id) void {
         const parent = &svc.nodes.items[id];
         // Move listed nodes before deleting omitted subtrees. A listed node
         // can still be linked below an omitted child in the cached tree.
@@ -105,24 +105,28 @@ const Plan = struct {
     }
 };
 
+    pub fn commit(self: *Plan, svc: *Service, id: Id, own: i64, unreadable: bool) void {
+        self.apply(svc, id);
+        const node = &svc.nodes.items[id];
+        const own_delta = own - node.own;
+        const unread_delta: i64 = @as(i64, @intFromBool(unreadable)) - @intFromBool(node.self_unreadable);
+        const rescan = node.rescan;
+        const pending_delta: i64 = @as(i64, @intFromBool(rescan)) - @intFromBool(node.self_pending);
+        node.own = own;
+        node.self_unreadable = unreadable;
+        node.self_pending = rescan;
+        node.scanning = false;
+        node.rescan = false;
+        // Keep the pending contribution across an immediate rescan.
+        svc.propagate(id, own_delta, pending_delta, unread_delta);
+        if (rescan) svc.enqueue(id, node.level);
+        svc.bump();
+    }
+};
+
 pub fn finishScan(svc: *Service, id: Id, own: i64, found: []const Service.Child, unreadable: bool) !void {
     var plan: Plan = .{};
     defer plan.deinit(svc.allocator);
     try plan.prepare(svc, id, found);
-    plan.apply(svc, id);
-
-    const node = &svc.nodes.items[id];
-    const own_delta = own - node.own;
-    const unread_delta: i64 = @as(i64, @intFromBool(unreadable)) - @intFromBool(node.self_unreadable);
-    const rescan = node.rescan;
-    const pending_delta: i64 = @as(i64, @intFromBool(rescan)) - @intFromBool(node.self_pending);
-    node.own = own;
-    node.self_unreadable = unreadable;
-    node.self_pending = rescan;
-    node.scanning = false;
-    node.rescan = false;
-    // Keep the pending contribution across an immediate rescan.
-    svc.propagate(id, own_delta, pending_delta, unread_delta);
-    if (rescan) svc.enqueue(id, node.level);
-    svc.bump();
+    plan.commit(svc, id, own, unreadable);
 }
