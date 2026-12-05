@@ -1200,16 +1200,17 @@ fn resultIndexConsistent(self: *const App) bool {
             indexed.birthtime_sec != item.birthtime_sec or indexed.birthtime_nsec != item.birthtime_nsec or
             indexed.birthtime_valid != item.birthtime_valid or !indexed.parent_identity_valid)
             return false;
-        var borrowed_key: ?[]const u8 = null;
-        var iterator = self.recursive_result_index.iterator();
-        while (iterator.next()) |entry| {
-            if (std.mem.eql(u8, entry.key_ptr.*, item.path)) {
-                borrowed_key = entry.key_ptr.*;
-                break;
-            }
-        }
-        const key = borrowed_key orelse return false;
-        if (@intFromPtr(key.ptr) != @intFromPtr(item.path.ptr)) return false;
+    }
+    // Verify borrowed-key ownership in one map pass. A nested scan per result
+    // would turn this invariant checker quadratic on large result sets.
+    var iterator = self.recursive_result_index.iterator();
+    while (iterator.next()) |entry| {
+        const position = entry.value_ptr.position;
+        if (position >= self.recursive_results.items.len) return false;
+        const path = self.recursive_results.items[position].path;
+        if (!std.mem.eql(u8, entry.key_ptr.*, path) or
+            @intFromPtr(entry.key_ptr.*.ptr) != @intFromPtr(path.ptr))
+            return false;
     }
     return true;
 }
