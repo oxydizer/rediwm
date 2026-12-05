@@ -152,6 +152,9 @@ const SeenDirectory = struct {
     inode_id: u64 = 0,
     ctime_sec: i64 = 0,
     ctime_nsec: i64 = 0,
+    birthtime_sec: i64 = 0,
+    birthtime_nsec: i64 = 0,
+    birthtime_valid: bool = false,
 };
 
 const SessionQueue = struct {
@@ -392,12 +395,23 @@ pub const Scheduler = struct {
 
             const device_id = entry.metadata.device_id;
             const inode_id = entry.metadata.inode_id;
+            const incarnation_matches = if (previous) |seen| blk: {
+                if (seen.birthtime_valid and entry.metadata.birthtime_valid) {
+                    break :blk seen.birthtime_sec == entry.metadata.birthtime_sec and
+                        seen.birthtime_nsec == entry.metadata.birthtime_nsec;
+                }
+                // ctime is the conservative fallback on filesystems that do
+                // not expose statx birth time. It may classify in-place
+                // directory changes as replacement, but avoids silently
+                // trusting an inode number after possible reuse.
+                break :blk seen.ctime_sec == entry.metadata.ctime_sec and
+                    seen.ctime_nsec == entry.metadata.ctime_nsec;
+            } else true;
             const replaced = if (previous) |seen|
                 seen.identity_valid and
                     (device_id == null or inode_id == null or
                     seen.device_id != device_id.? or seen.inode_id != inode_id.? or
-                    seen.ctime_sec != entry.metadata.ctime_sec or
-                    seen.ctime_nsec != entry.metadata.ctime_nsec)
+                    !incarnation_matches)
             else
                 false;
 
@@ -425,6 +439,9 @@ pub const Scheduler = struct {
                 current.inode_id = inode_id.?;
                 current.ctime_sec = entry.metadata.ctime_sec;
                 current.ctime_nsec = entry.metadata.ctime_nsec;
+                current.birthtime_sec = entry.metadata.birthtime_sec;
+                current.birthtime_nsec = entry.metadata.birthtime_nsec;
+                current.birthtime_valid = entry.metadata.birthtime_valid;
             }
         }
         return added;
