@@ -435,20 +435,27 @@ pub const Engine = struct {
         const parent_path = std.fs.path.dirname(path) orelse return error.InvalidValidationPath;
         const target = self.scheduler.identityForPath(lease, path) orelse return error.UnknownDirectoryIdentity;
         const root_identity = lease.rootIdentity() orelse return error.RootIdentityUnavailable;
-        const parent = if (std.mem.eql(u8, parent_path, root_path))
-            validation.Identity{
+        const parent = if (std.mem.eql(u8, parent_path, root_path)) blk: {
+            const root_ctime = lease.rootChangeTime() orelse [2]i64{ 0, 0 };
+            break :blk validation.Identity{
                 .device = root_identity.device,
                 .inode = root_identity.inode,
-                .ctime_sec = 0,
-                .ctime_nsec = 0,
-            }
-        else blk: {
+                .ctime_sec = root_ctime[0],
+                .ctime_nsec = root_ctime[1],
+                .birthtime_sec = root_identity.birthtime_sec,
+                .birthtime_nsec = root_identity.birthtime_nsec,
+                .birthtime_valid = root_identity.birthtime_valid,
+            };
+        } else blk: {
             const identity = self.scheduler.identityForPath(lease, parent_path) orelse return error.UnknownParentDirectoryIdentity;
             break :blk validation.Identity{
                 .device = identity.device,
                 .inode = identity.inode,
                 .ctime_sec = identity.ctime_sec,
                 .ctime_nsec = identity.ctime_nsec,
+                .birthtime_sec = identity.birthtime_sec,
+                .birthtime_nsec = identity.birthtime_nsec,
+                .birthtime_valid = identity.birthtime_valid,
             };
         };
         const parent_revision = self.scheduler.revisionForPath(lease, parent_path) orelse return error.UnknownParentDirectory;
@@ -460,6 +467,9 @@ pub const Engine = struct {
                 .inode = target.inode,
                 .ctime_sec = target.ctime_sec,
                 .ctime_nsec = target.ctime_nsec,
+                .birthtime_sec = target.birthtime_sec,
+                .birthtime_nsec = target.birthtime_nsec,
+                .birthtime_valid = target.birthtime_valid,
             },
             true,
             parent,
