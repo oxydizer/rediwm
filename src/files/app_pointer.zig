@@ -75,6 +75,7 @@ pub fn permissionHit(self: *App, x: f64, y: f64) ?PermissionHit {
 
 pub fn toggleInlinePermission(self: *App, hit: PermissionHit) void {
     if (hit.index >= self.items.items.len or hit.bit >= 9) return;
+    if (!@import("app_search.zig").projectedRowCurrent(self, &self.items.items[hit.index])) return;
     const path = self.items.items[hit.index].path;
     const owned = self.allocator.dupe(u8, path) catch return;
     _ = @import("app_requests.zig").send(self, .{ .toggle_permission = .{ .path = path, .bit = @intCast(hit.bit) } }, .{ .toggle_permission = .{ .path = owned } });
@@ -459,6 +460,7 @@ pub fn renderSelectionBand(self: *App, cr: *c.cairo_t) void {
 pub fn openFolderTab(self: *App) void {
     if (self.dialog != null or self.menu != null or self.chooser != null or self.history.archive_len > 0) return;
     if (self.itemAt(self.mouse_x, self.mouse_y)) |idx| {
+        if (!@import("app_search.zig").projectedRowCurrent(self, &self.items.items[idx])) return;
         const item = self.items.items[idx];
         if (item.is_dir and !item.missing and !item.transfer_ghost) self.openTab(item.path, false);
         return;
