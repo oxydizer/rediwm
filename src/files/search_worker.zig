@@ -61,6 +61,11 @@ pub const Result = struct {
     cursor: ?*discovery.Cursor = null,
     depth: usize = 0,
     revision: u64 = 0,
+    directory_device_id: u64 = 0,
+    directory_inode_id: u64 = 0,
+    directory_ctime_sec: i64 = 0,
+    directory_ctime_nsec: i64 = 0,
+    directory_identity_valid: bool = false,
     complete: bool = false,
     failed: bool = false,
     truncated: bool = false,
@@ -260,6 +265,8 @@ fn runTask(input: Task) Result {
             !result.lease.setOrCheckRootIdentity(
                 @intCast(root_stat.st_dev),
                 @intCast(root_stat.st_ino),
+                @intCast(root_stat.st_ctim.tv_sec),
+                @intCast(root_stat.st_ctim.tv_nsec),
             ))
         {
             root_cursor.deinit();
@@ -296,6 +303,21 @@ fn runTask(input: Task) Result {
         result.complete = true;
         return result;
     }
+
+    var directory_stat: c.struct_stat = undefined;
+    if (c.fstat(result.cursor.?.fd, &directory_stat) != 0) {
+        result.cursor.?.deinit();
+        allocator.destroy(result.cursor.?);
+        result.cursor = null;
+        result.failed = true;
+        result.complete = true;
+        return result;
+    }
+    result.directory_device_id = @intCast(directory_stat.st_dev);
+    result.directory_inode_id = @intCast(directory_stat.st_ino);
+    result.directory_ctime_sec = @intCast(directory_stat.st_ctim.tv_sec);
+    result.directory_ctime_nsec = @intCast(directory_stat.st_ctim.tv_nsec);
+    result.directory_identity_valid = true;
 
     result.batch = result.cursor.?.nextSearchBatch(
         allocator,
