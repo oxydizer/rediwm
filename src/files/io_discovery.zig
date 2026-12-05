@@ -441,6 +441,7 @@ pub const Cursor = struct {
                 .directory
             else
                 .other;
+            const birthtime = if (inspected) birthTimeAt(self.fd, name_z) else .{};
 
             try batch.entries.ensureUnusedCapacity(allocator, 1);
             batch.entries.appendAssumeCapacity(.{
@@ -455,9 +456,9 @@ pub const Cursor = struct {
                     .mtime_nsec = @intCast(stat.st_mtim.tv_nsec),
                     .ctime_sec = @intCast(stat.st_ctim.tv_sec),
                     .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
-                    .birthtime_sec = birthTimeAt(self.fd, name_z).sec,
-                    .birthtime_nsec = birthTimeAt(self.fd, name_z).nsec,
-                    .birthtime_valid = birthTimeAt(self.fd, name_z).valid,
+                    .birthtime_sec = birthtime.sec,
+                    .birthtime_nsec = birthtime.nsec,
+                    .birthtime_valid = birthtime.valid,
                 } else .{},
                 .is_symlink = inspected and file_type == c.S_IFLNK,
             });
@@ -485,6 +486,7 @@ fn inspectEntry(allocator: Allocator, dir_fd: c_int, name_z: [*:0]const u8) !Rec
         return record;
     }
 
+    const birthtime = birthTimeAt(dir_fd, name_z);
     record.metadata = .{
         .size = @intCast(@max(stat.st_size, 0)),
         .mode = @intCast(stat.st_mode),
@@ -494,9 +496,9 @@ fn inspectEntry(allocator: Allocator, dir_fd: c_int, name_z: [*:0]const u8) !Rec
         .mtime_nsec = @intCast(stat.st_mtim.tv_nsec),
         .ctime_sec = @intCast(stat.st_ctim.tv_sec),
         .ctime_nsec = @intCast(stat.st_ctim.tv_nsec),
-        .birthtime_sec = birthTimeAt(dir_fd, name_z).sec,
-        .birthtime_nsec = birthTimeAt(dir_fd, name_z).nsec,
-        .birthtime_valid = birthTimeAt(dir_fd, name_z).valid,
+        .birthtime_sec = birthtime.sec,
+        .birthtime_nsec = birthtime.nsec,
+        .birthtime_valid = birthtime.valid,
     };
     const file_type = stat.st_mode & c.S_IFMT;
     if (file_type == c.S_IFDIR) {
