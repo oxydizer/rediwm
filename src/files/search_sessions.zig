@@ -377,3 +377,16 @@ test "unknown and closed search sessions reject new searches" {
         service.begin(id),
     );
 }
+
+test "root identity detects birth-time replacement without depending on mutable ctime" {
+    const allocator = std.testing.allocator;
+    var service = Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    try std.testing.expect(lease.setOrCheckRootIdentity(7, 11, 100, 3, true));
+    try std.testing.expect(lease.setOrCheckRootIdentity(7, 11, 100, 3, true));
+    try std.testing.expect(!lease.setOrCheckRootIdentity(7, 11, 101, 4, true));
+}
