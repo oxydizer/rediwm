@@ -143,6 +143,10 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
     const parent_revision = owned.revision;
 
     pruneBatchReplacements(self, directory, owned.batch.entries.items);
+    // Locally detected replacements require successful scheduler repair
+    // before retiring descendants. Collect only those successful repairs.
+    var local_replacements: std.StringHashMapUnmanaged(void) = .empty;
+    defer local_replacements.deinit(self.allocator);
     var added = false;
     for (owned.batch.entries.items) |entry| {
         if (entry.kind == .unavailable) {
@@ -290,7 +294,11 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                                 continue;
                             };
                         }
-                        _ = pruneDescendants(self, item_mut.path);
+                        local_replacements.put(self.allocator, entry.name, {}) catch {
+                            // The scheduler repair already succeeded. Retire
+                            // this scope immediately if recording it fails.
+                            pruneReplacementChild(self, directory, entry.name);
+                        };
                     } else {
                         engine.enqueueDirectory(self.search_session_id, item_mut.path, child_depth) catch {
                             self.recursive_search_failed = true;
@@ -388,6 +396,11 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         };
         added = true;
     }
+
+    // Run even when admission stopped at a safety limit. Successful
+    // scheduler repairs must not leave descendants of retired incarnations.
+    if (local_replacements.count() != 0)
+        compactReplacementChildren(self, directory, &local_replacements, null);
 
     if (added) {
         if (self.recursive_results.items.len >= self.recursive_next_projection_count) {
