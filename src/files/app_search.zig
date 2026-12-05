@@ -784,7 +784,15 @@ fn resultIndexConsistent(self: *const App) bool {
         if (indexed.position != position or indexed.device != item.device_id or indexed.inode != item.inode_id or
             indexed.ctime_sec != item.ctime_sec or indexed.ctime_nsec != item.ctime_nsec)
             return false;
-        const key = self.recursive_result_index.getKey(item.path) orelse return false;
+        var borrowed_key: ?[]const u8 = null;
+        var iterator = self.recursive_result_index.iterator();
+        while (iterator.next()) |entry| {
+            if (std.mem.eql(u8, entry.key_ptr.*, item.path)) {
+                borrowed_key = entry.key_ptr.*;
+                break;
+            }
+        }
+        const key = borrowed_key orelse return false;
         if (@intFromPtr(key.ptr) != @intFromPtr(item.path.ptr)) return false;
     }
     return true;
