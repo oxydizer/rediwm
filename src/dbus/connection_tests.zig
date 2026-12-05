@@ -797,7 +797,7 @@ test "capacity observer cancellation precedes pending callbacks on close" {
 }
 
 
-test "outbound idle scheduling failure must not turn a successful write into transport error" {
+test "socket writes remain successful without armed capacity demand" {
     const display = try wl.Server.create();
     defer display.destroy();
     const loop = display.getEventLoop();
@@ -817,8 +817,7 @@ test "outbound idle scheduling failure must not turn a successful write into tra
     }
     try conn.registerCapacityObserver(.{ .owner = null, .callback = Owner.notified });
     try conn.write_buf.appendSlice(std.testing.allocator, "abc");
-    // Simulate an invalid event-loop handle without attempting to dereference
-    // it: no observer means no capacity scheduling; write must still succeed.
+    // A registered but unarmed observer never affects socket I/O.
     try conn.write();
     try std.testing.expectEqual(@as(usize, 0), conn.write_buf.items.len);
     try std.testing.expect(!conn.closed);
