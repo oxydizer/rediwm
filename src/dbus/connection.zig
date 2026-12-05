@@ -176,24 +176,24 @@ pub const Connection = struct {
         self.capacity_observer = null;
     }
 
-    pub fn capacityReady(self: *const Connection, interest: CapacityInterest) bool {
+    pub fn capacityReady(self: *const Connection, demand: CapacityInterest) bool {
         if (self.closed) return false;
-        if (interest.pending_slot and self.pending.items.len >= pending_limit) return false;
-        if (interest.outbound_bytes > queue_limit) return false;
+        if (demand.pending_slot and self.pending.items.len >= pending_limit) return false;
+        if (demand.outbound_bytes > queue_limit) return false;
         const queued = self.write_buf.items.len - self.write_offset;
         if (queued > queue_limit) return false;
-        return interest.outbound_bytes <= queue_limit - queued;
+        return demand.outbound_bytes <= queue_limit - queued;
     }
 
     /// Arm demand; if already satisfied, schedule one cancellable idle callback.
     /// Failure to allocate the idle source is reported to the caller, and
     /// demand stays armed for an explicit retry or future transport progress.
-    pub fn armCapacityInterest(self: *Connection, interest: CapacityInterest) !void {
+    pub fn armCapacityInterest(self: *Connection, demand: CapacityInterest) !void {
         if (self.closed) return error.Disconnected;
         if (self.capacity_observer == null) return error.NoCapacityObserver;
-        if (interest.outbound_bytes > queue_limit) return error.MessageTooLarge;
+        if (demand.outbound_bytes > queue_limit) return error.MessageTooLarge;
         self.cancelCapacityInterest();
-        self.capacity_interest = interest;
+        self.capacity_interest = demand;
         // libwayland drains newly added idle sources in the current idle
         // dispatch. Do not immediately schedule from inside the observer.
         // The next explicit progress/check may schedule this demand.
@@ -203,8 +203,8 @@ pub const Connection = struct {
     /// Transport-progress hook; never invokes the observer synchronously.
     pub fn checkCapacityInterest(self: *Connection) !void {
         if (self.closed or self.capacity_idle != null or self.capacity_callback_active) return;
-        const interest = self.capacity_interest orelse return;
-        if (!self.capacityReady(interest)) return;
+        const demand = self.capacity_interest orelse return;
+        if (!self.capacityReady(demand)) return;
         const loop = self.event_loop orelse return error.NoEventLoop;
         self.capacity_idle = try loop.addIdle(*Connection, onCapacityIdle, self);
     }
@@ -214,8 +214,8 @@ pub const Connection = struct {
         // removing it from inside the callback is undefined behavior.
         self.capacity_idle = null;
         if (self.closed) return;
-        const interest = self.capacity_interest orelse return;
-        if (!self.capacityReady(interest)) return;
+        const demand = self.capacity_interest orelse return;
+        if (!self.capacityReady(demand)) return;
         const observer = self.capacity_observer orelse return;
         // Disarm before callback so rearming is always a new demand.
         self.capacity_interest = null;
