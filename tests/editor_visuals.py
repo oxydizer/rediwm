@@ -197,6 +197,61 @@ def run():
                 ipc.focus_window(win['id'])
                 time.sleep(.1)
                 assert window()['is_focused'], 'editor lost keyboard focus'
+
+                # The document caret must move with the text viewport when
+                # line numbers reserve a gutter. Compare two blink frames so
+                # glyph pixels cannot be mistaken for the caret itself.
+                ipc.key(29,True)
+                ipc.key_down_up(30)  # Ctrl+A.
+                ipc.key(29,False)
+                ipc.type_text('ABCDEFGHIJ')
+                time.sleep(.25)
+                debug=ipc.get_window_debug(win['id'])
+                box=debug['client_box']
+                text_top=box['y']+40+(46 if csd else 0)
+
+                def rendered_caret_x():
+                    factor=capture().width/ipc.get_outputs()[0]['logical_width']
+                    left=round((box['x']+8)*factor)
+                    top=round(text_top*factor)
+                    right=round((box['x']+box['width']-8)*factor)
+                    bottom=round((text_top+28)*factor)
+                    for _ in range(8):
+                        first=capture().crop((left,top,right,bottom))
+                        time.sleep(.57)
+                        second=capture().crop((left,top,right,bottom))
+                        changed=ImageChops.difference(first,second).convert('L').point(
+                            lambda value:255 if value>80 else 0)
+                        bounds=changed.getbbox()
+                        if bounds:
+                            width=bounds[2]-bounds[0]
+                            height=bounds[3]-bounds[1]
+                            assert width<=max(5,round(5*factor)), f'caret blink spans {width}px'
+                            assert height>=round(10*factor), f'caret blink is not a vertical caret: {bounds}'
+                            return (left+bounds[0]+bounds[2])/2
+                    raise AssertionError('could not isolate blinking document caret')
+
+                plain_caret=rendered_caret_x()
+                ipc.key_down_up(68)  # F10 opens the application menu.
+                ipc.key_down_up(107) # End selects the final row: Line Numbers.
+                ipc.key_down_up(28)  # Toggle line numbers on.
+                time.sleep(.25)
+                numbered_caret=rendered_caret_x()
+                gutter_shift=numbered_caret-plain_caret
+                assert gutter_shift>round(20*factor), (
+                    f'caret did not follow line-number gutter: '
+                    f'plain={plain_caret/factor:.1f}, numbered={numbered_caret/factor:.1f}'
+                )
+                ipc.key_down_up(68)
+                ipc.key_down_up(107)
+                ipc.key_down_up(28)  # Toggle line numbers off again.
+                time.sleep(.25)
+                plain_again=rendered_caret_x()
+                assert abs(plain_again-plain_caret)<=round(3*factor), (
+                    f'caret did not return with line numbers off: '
+                    f'first={plain_caret/factor:.1f}, returned={plain_again/factor:.1f}'
+                )
+                print('rendered caret follows the text origin with line numbers on and off',flush=True)
                 ipc.action('key',{'keycode':106,'pressed':True})
                 ipc.action('key',{'keycode':106,'pressed':False})
                 time.sleep(.08)
