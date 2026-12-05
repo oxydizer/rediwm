@@ -239,8 +239,12 @@ pub fn write(self: *Connection) !void {
     self.write_offset += @intCast(sent);
     self.compactWrites();
     // Socket progress may now admit a previously rejected whole message.
-    // flush() remains callback-free: this only schedules an idle.
-    try self.checkCapacityInterest();
+    // Notification scheduling is best-effort here: an allocation failure
+    // must not be reported as a socket write failure, since onFd would close
+    // an otherwise healthy connection. Demand remains armed for retry.
+    self.checkCapacityInterest() catch |err| {
+        log.warn("capacity notification scheduling failed: {}", .{err});
+    };
 }
 
 pub fn onFd(_: c_int, mask: wl.EventMask, self: *Connection) c_int {
