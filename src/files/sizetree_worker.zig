@@ -343,6 +343,9 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
         svc.lock();
         defer svc.unlock();
         root_id = try svc.newNode(root_key, path, .visible);
+        // This test drives the worker queue directly, without a demand owner.
+        // Real requests unpause nodes before scheduling them.
+        svc.nodes.items[root_id].paused = false;
         svc.enqueue(root_id, .visible);
         break :blk svc.take(&path_buf) orelse return error.TestSetupFailed;
     };
