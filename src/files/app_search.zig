@@ -234,14 +234,14 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                     item.is_symlink = entry.is_symlink;
                     item.ctime_sec = entry.metadata.ctime_sec;
                     item.ctime_nsec = entry.metadata.ctime_nsec;
-                    if (self.recursive_result_index.getPtr(item.path)) |indexed| {
-                        indexed.parent_ctime_sec = parent_ctime_sec;
-                        indexed.parent_ctime_nsec = parent_ctime_nsec;
-                        indexed.parent_revision = parent_revision;
-                    } else {
-                        self.recursive_search_failed = true;
-                    }
                     self.recursive_search_dirty = true;
+                }
+                if (self.recursive_result_index.getPtr(item.path)) |indexed| {
+                    indexed.parent_ctime_sec = parent_ctime_sec;
+                    indexed.parent_ctime_nsec = parent_ctime_nsec;
+                    indexed.parent_revision = parent_revision;
+                } else {
+                    self.recursive_search_failed = true;
                 }
             } else {
                 // The current directory batch has freshly resolved this
