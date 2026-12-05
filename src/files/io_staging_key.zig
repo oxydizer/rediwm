@@ -48,10 +48,12 @@ fn openAbsoluteDirectory(allocator: std.mem.Allocator, path: []const u8) !c_int 
         if (next < 0 and std.posix.errno(next) == .NOENT) {
             if (c.mkdirat(current, name, @as(c_uint, 0o700)) == 0) {
                 created = true;
-                if (c.fsync(current) != 0) return error.StateDirectorySyncFailed;
             } else if (std.posix.errno(@as(c_int, -1)) != .EXIST) {
                 return error.StateDirectoryCreateFailed;
             }
+            // Also sync after EEXIST: another initializer may have created
+            // the component and exited before making its parent entry durable.
+            if (c.fsync(current) != 0) return error.StateDirectorySyncFailed;
             next = c.openat(current, name, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
         }
         if (next < 0) return error.StateDirectoryOpenFailed;
@@ -68,7 +70,7 @@ fn openAbsoluteDirectory(allocator: std.mem.Allocator, path: []const u8) !c_int 
             return error.UnsafeStatePathComponent;
         }
         if (created) {
-            if (c.fchmod(next, 0o700) != 0 or c.fstat(next, &st) != 0) {
+            if (c.fchmod(next, 0o700) != 0 or c.fsync(next) != 0 or c.fstat(next, &st) != 0) {
                 _ = c.close(next);
                 return error.StateDirectoryCreateFailed;
             }
