@@ -84,6 +84,7 @@ pub const Hub = struct {
         }
         return error.ScopeCapacity;
     }
+    /// Close the lifetime only after the mutation and its consumer delivery finish.
     pub fn end(self: *Hub, token: Token) !void {
         self.lock();
         defer self.unlock();
