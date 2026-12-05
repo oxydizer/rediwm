@@ -154,7 +154,9 @@ pub const SessionLease = struct {
         if (self.token.root_device.load(.monotonic) != device or
             self.token.root_inode.load(.monotonic) != inode)
             return false;
-        return !(self.token.root_birthtime_valid.load(.monotonic) and birthtime_valid) or
+        const old_birthtime_valid = self.token.root_birthtime_valid.load(.monotonic);
+        if (old_birthtime_valid != birthtime_valid) return false;
+        return !birthtime_valid or
             (self.token.root_birthtime_sec.load(.monotonic) == birthtime_sec and
             self.token.root_birthtime_nsec.load(.monotonic) == birthtime_nsec);
     }
