@@ -218,13 +218,16 @@ test "mutation scope lifetimes overlap and reject stale tokens" {
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/root/ab"));
     try hub.end(a);
     _ = try hub.completeDelivery(a);
+    try std.testing.expect(hub.synchronizedEpoch() == null);
     const replacement = try hub.begin("/other");
     try std.testing.expectError(error.InvalidToken, hub.end(a));
     try hub.end(b);
     _ = try hub.completeDelivery(b);
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/other"));
     try hub.end(replacement);
-    _ = try hub.completeDelivery(replacement);
+    const completed_epoch = (try hub.completeDelivery(replacement)).?;
+    try std.testing.expectEqual(hub.currentEpoch(), completed_epoch);
+    try std.testing.expectEqual(@as(?u64, completed_epoch), hub.synchronizedEpoch());
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/root/a"));
     hub.unlock();
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/other"));
