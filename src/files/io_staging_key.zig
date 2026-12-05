@@ -199,7 +199,26 @@ fn loadOrCreateWithEntropy(
     }
     defer _ = libc.flock(dir, lock_un);
 
-    // Resolve the linkat/unlinkat crash window before validating nlink==1.
+    // A valid published key is authoritative. Best-effort cleanup must not
+    // turn an unrelated/unverified reserved temporary entry into a reason to
+    // reject that key; recoverTemporary never removes an unverified entry.
+    const existing = load(dir) catch |err| switch (err) {
+        error.KeyMissing => null,
+        error.InvalidKey => blk: {
+            // The one expected invalid-key state recoverable here is the
+            // linkat/unlinkat crash window: key and verified temp share inode.
+            try recoverTemporary(dir);
+            break :blk try load(dir);
+        },
+        else => return err,
+    };
+    if (existing) |key| {
+        recoverTemporary(dir) catch {};
+        return key;
+    }
+
+    // No published key: remove only a verified abandoned temporary before
+    // attempting exclusive initialization. An unverified collision is fatal.
     try recoverTemporary(dir);
     return load(dir) catch |err| {
         if (err != error.KeyMissing or !allow_create) return err;
@@ -345,8 +364,11 @@ test "abandoned temporary key is removed but an unverified collision is preserve
     const created = try loadOrCreate(dir, true);
     try std.testing.expectEqual(created, try loadOrCreate(dir, false));
 
-    if (c.unlinkat(dir, "namespace.key", 0) != 0) return error.UnlinkFailed;
     if (c.symlinkat("/dev/null", dir, temporary_name) != 0) return error.SymlinkFailed;
+    // A valid published key remains authoritative; the suspicious temp entry
+    // is neither adopted nor deleted.
+    try std.testing.expectEqual(created, try loadOrCreate(dir, false));
+    if (c.unlinkat(dir, "namespace.key", 0) != 0) return error.UnlinkFailed;
     try std.testing.expectError(error.UnsafeTemporaryKey, loadOrCreate(dir, true));
     try std.testing.expectError(error.UnsafeTemporaryKey, loadOrCreate(dir, true));
 }
