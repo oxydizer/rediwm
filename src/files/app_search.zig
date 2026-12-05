@@ -525,6 +525,11 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
                 };
             },
             .present => |observation| {
+                if (observation.target_changed) {
+                    _ = engine.reopenDirectory(self.search_session_id, owned.path) catch {
+                        self.recursive_search_failed = true;
+                    };
+                }
                 if (observation.parent_changed) {
                     _ = engine.reopenDirectory(self.search_session_id, owned.parent_path) catch {
                         self.recursive_search_failed = true;
@@ -636,6 +641,14 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
                 entry.parent_birthtime_valid = observation.parent.birthtime_valid;
             }
             self.recursive_search_dirty = true;
+            if (observation.target_changed and owned.expected_is_directory) {
+                if (engine) |active| {
+                    _ = active.reopenDirectory(self.search_session_id, owned.path) catch {
+                        self.recursive_search_failed = true;
+                        return;
+                    };
+                }
+            }
             if (observation.parent_changed) {
                 if (engine) |active| {
                     _ = active.reopenDirectory(self.search_session_id, owned.parent_path) catch {
