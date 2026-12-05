@@ -463,6 +463,32 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
         owned.lease.generation != self.recursive_generation)
         return;
 
+    // Root and parent replacement scopes affect more than the individual
+    // target row. Reconcile them even if that row was pruned after validation
+    // was submitted.
+    switch (owned.outcome) {
+        .replaced => |replacement| switch (replacement.scope) {
+            .root => {
+                if (replacement.observed) |_| {
+                    restartRecursiveRoot(self);
+                } else {
+                    markRecursiveRootUnavailable(self);
+                }
+                return;
+            },
+            .parent => {
+                const observed = replacement.observed orelse {
+                    self.recursive_search_failed = true;
+                    return;
+                };
+                reconcileReplacedParent(self, owned.parent_path, observed);
+                return;
+            },
+            .entry => {},
+        },
+        else => {},
+    }
+
     const indexed_opt = self.recursive_result_index.get(owned.path);
     if (indexed_opt == null) {
         if (!owned.expected_is_directory) return;
