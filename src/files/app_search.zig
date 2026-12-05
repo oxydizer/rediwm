@@ -417,12 +417,18 @@ pub fn validateRecursiveResult(self: *App, path: []const u8) !void {
         .inode = indexed.inode,
         .ctime_sec = indexed.ctime_sec,
         .ctime_nsec = indexed.ctime_nsec,
+        .birthtime_sec = indexed.birthtime_sec,
+        .birthtime_nsec = indexed.birthtime_nsec,
+        .birthtime_valid = indexed.birthtime_valid,
     };
     const expected_parent: search_validation.Identity = .{
         .device = indexed.parent_device_id,
         .inode = indexed.parent_inode_id,
         .ctime_sec = indexed.parent_ctime_sec,
         .ctime_nsec = indexed.parent_ctime_nsec,
+        .birthtime_sec = indexed.parent_birthtime_sec,
+        .birthtime_nsec = indexed.parent_birthtime_nsec,
+        .birthtime_valid = indexed.parent_birthtime_valid,
     };
     try engine.validatePath(
         self.search_session_id,
@@ -450,11 +456,17 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
     const indexed = self.recursive_result_index.get(owned.path) orelse return;
     if (indexed.device != owned.expected.device or indexed.inode != owned.expected.inode or
         indexed.ctime_sec != owned.expected.ctime_sec or indexed.ctime_nsec != owned.expected.ctime_nsec or
+        indexed.birthtime_sec != owned.expected.birthtime_sec or
+        indexed.birthtime_nsec != owned.expected.birthtime_nsec or
+        indexed.birthtime_valid != owned.expected.birthtime_valid or
         !indexed.parent_identity_valid or
         indexed.parent_device_id != owned.expected_parent.device or
         indexed.parent_inode_id != owned.expected_parent.inode or
         indexed.parent_ctime_sec != owned.expected_parent.ctime_sec or
         indexed.parent_ctime_nsec != owned.expected_parent.ctime_nsec or
+        indexed.parent_birthtime_sec != owned.expected_parent.birthtime_sec or
+        indexed.parent_birthtime_nsec != owned.expected_parent.birthtime_nsec or
+        indexed.parent_birthtime_valid != owned.expected_parent.birthtime_valid or
         indexed.parent_revision != owned.parent_revision or
         indexed.position >= self.recursive_results.items.len)
         return;
@@ -492,11 +504,20 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
             item.mode = @intCast(observation.mode);
             item.ctime_sec = observation.identity.ctime_sec;
             item.ctime_nsec = observation.identity.ctime_nsec;
+            item.birthtime_sec = observation.identity.birthtime_sec;
+            item.birthtime_nsec = observation.identity.birthtime_nsec;
+            item.birthtime_valid = observation.identity.birthtime_valid;
             if (self.recursive_result_index.getPtr(owned.path)) |entry| {
                 entry.ctime_sec = observation.identity.ctime_sec;
                 entry.ctime_nsec = observation.identity.ctime_nsec;
+                entry.birthtime_sec = observation.identity.birthtime_sec;
+                entry.birthtime_nsec = observation.identity.birthtime_nsec;
+                entry.birthtime_valid = observation.identity.birthtime_valid;
                 entry.parent_ctime_sec = observation.parent.ctime_sec;
                 entry.parent_ctime_nsec = observation.parent.ctime_nsec;
+                entry.parent_birthtime_sec = observation.parent.birthtime_sec;
+                entry.parent_birthtime_nsec = observation.parent.birthtime_nsec;
+                entry.parent_birthtime_valid = observation.parent.birthtime_valid;
             }
             self.recursive_search_dirty = true;
             if (observation.parent_changed) {
@@ -582,6 +603,9 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
             item.inode_id = observation.identity.inode;
             item.ctime_sec = observation.identity.ctime_sec;
             item.ctime_nsec = observation.identity.ctime_nsec;
+            item.birthtime_sec = observation.identity.birthtime_sec;
+            item.birthtime_nsec = observation.identity.birthtime_nsec;
+            item.birthtime_valid = observation.identity.birthtime_valid;
             item.bytes = @intCast(@min(observation.size, @as(u64, @intCast(std.math.maxInt(i64)))));
             item.mtime = observation.mtime_sec;
             item.mode = @intCast(observation.mode);
@@ -593,10 +617,16 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
                 entry.inode = observation.identity.inode;
                 entry.ctime_sec = observation.identity.ctime_sec;
                 entry.ctime_nsec = observation.identity.ctime_nsec;
+                entry.birthtime_sec = observation.identity.birthtime_sec;
+                entry.birthtime_nsec = observation.identity.birthtime_nsec;
+                entry.birthtime_valid = observation.identity.birthtime_valid;
                 entry.parent_device_id = observation.parent.device;
                 entry.parent_inode_id = observation.parent.inode;
                 entry.parent_ctime_sec = observation.parent.ctime_sec;
                 entry.parent_ctime_nsec = observation.parent.ctime_nsec;
+                entry.parent_birthtime_sec = observation.parent.birthtime_sec;
+                entry.parent_birthtime_nsec = observation.parent.birthtime_nsec;
+                entry.parent_birthtime_valid = observation.parent.birthtime_valid;
             }
             self.recursive_search_dirty = true;
             if (observation.parent_changed) {
@@ -720,6 +750,9 @@ fn reconcileReplacedParent(
         item.inode_id = observed.inode;
         item.ctime_sec = observed.ctime_sec;
         item.ctime_nsec = observed.ctime_nsec;
+        item.birthtime_sec = observed.birthtime_sec;
+        item.birthtime_nsec = observed.birthtime_nsec;
+        item.birthtime_valid = observed.birthtime_valid;
         item.is_dir = true;
         item.is_symlink = false;
         item.is_broken = false;
@@ -728,6 +761,9 @@ fn reconcileReplacedParent(
             entry.inode = observed.inode;
             entry.ctime_sec = observed.ctime_sec;
             entry.ctime_nsec = observed.ctime_nsec;
+            entry.birthtime_sec = observed.birthtime_sec;
+            entry.birthtime_nsec = observed.birthtime_nsec;
+            entry.birthtime_valid = observed.birthtime_valid;
         }
     }
     self.recursive_search_dirty = true;
