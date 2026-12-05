@@ -185,7 +185,7 @@ pub fn take(svc: *Service) ?Job {
         const entry = ready.first orelse continue;
         unlink(svc, entry);
         _ = entry.refs.fetchAdd(1, .monotonic);
-        const hub_epoch = if (svc.mutation_hub) |hub| hub.currentEpoch() else 0;
+        const hub_epoch = if (svc.mutation_hub != null) svc.mutation_applied_epoch else 0;
         return .{ .entry = entry, .path = entry.path, .id = entry.resolution.?, .hub_epoch = hub_epoch };
     }
     return null;
