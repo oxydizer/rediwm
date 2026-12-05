@@ -1710,3 +1710,64 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
         app.recursive_result_bytes,
     );
 }
+
+test "unavailable recursive root clears stale results but preserves the query" {
+    const allocator = std.testing.allocator;
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/root" },
+        .home_dir = "/",
+        .items_arena = std.heap.ArenaAllocator.init(allocator),
+        .recursive_search_active = true,
+        .recursive_search_running = true,
+        .loading = true,
+        .recursive_root = try allocator.dupe(u8, "/root"),
+        .recursive_query = try allocator.dupe(u8, "needle"),
+    };
+    defer app.items_arena.deinit();
+    defer app.recursive_results.deinit(allocator);
+    defer clearResults(&app);
+    defer app.search.text.deinit(allocator);
+    defer allocator.free(app.recursive_root.?);
+    defer allocator.free(app.recursive_query.?);
+
+    const name = try allocator.dupe(u8, "needle.txt");
+    const label = try allocator.dupe(u8, "needle.txt");
+    const path = try allocator.dupeSentinel(u8, "/root/needle.txt", 0);
+    try app.recursive_results.append(allocator, .{
+        .name = name,
+        .label = label,
+        .path = path,
+        .is_dir = false,
+        .is_symlink = false,
+        .is_broken = false,
+        .bytes = 1,
+        .mtime = 1,
+        .icon_name = "",
+        .device_id = 4,
+        .inode_id = 9,
+    });
+    try app.recursive_result_index.put(allocator, path, .{
+        .position = 0,
+        .device = 4,
+        .inode = 9,
+    });
+    app.recursive_result_bytes = resultCharge(name.len, label.len, path.len) + result_index_charge;
+
+    markRecursiveRootUnavailable(&app);
+
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_index.count());
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
+    try std.testing.expect(app.recursive_search_active);
+    try std.testing.expect(!app.recursive_search_running);
+    try std.testing.expect(app.recursive_search_failed);
+    try std.testing.expect(!app.loading);
+    try std.testing.expect(app.recursive_search_dirty);
+    try std.testing.expectEqualStrings("needle", app.recursive_query.?);
+    try std.testing.expectEqualStrings("/root", app.recursive_root.?);
+}
