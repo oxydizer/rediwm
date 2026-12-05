@@ -237,6 +237,11 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                     item.is_symlink = entry.is_symlink;
                     item.ctime_sec = entry.metadata.ctime_sec;
                     item.ctime_nsec = entry.metadata.ctime_nsec;
+                    if (self.recursive_result_index.getPtr(item.path)) |indexed| {
+                        indexed.parent_revision = parent_revision;
+                    } else {
+                        self.recursive_search_failed = true;
+                    }
                     self.recursive_search_dirty = true;
                 }
             } else {
@@ -1008,7 +1013,7 @@ test "recursive result admission rolls back both structures on reservation failu
         failing.resize_fail_index = std.math.maxInt(usize);
         try std.testing.expectError(
             error.OutOfMemory,
-            admitResult(&app, entry, 4, 9, name, label, path),
+            admitResult(&app, entry, 4, 9, 11, 12, 13, 14, 0, name, label, path),
         );
         try std.testing.expect(failing.has_induced_failure);
         induced += 1;
