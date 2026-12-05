@@ -980,19 +980,26 @@ test "recursive result candidate string allocation failures leave admission empt
         }
         failing.fail_index = failing.alloc_index;
         failing.resize_fail_index = std.math.maxInt(usize);
-        const allocation = switch (failure_point) {
-            0 => allocator.dupeSentinel(u8, "/root/needle.txt", 0),
-            1 => allocator.dupe(u8, "nested/needle.txt"),
-            2 => allocator.dupe(u8, "needle.txt"),
+        switch (failure_point) {
+            0 => try std.testing.expectError(
+                error.OutOfMemory,
+                allocator.dupeSentinel(u8, "/root/needle.txt", 0),
+            ),
+            1 => try std.testing.expectError(
+                error.OutOfMemory,
+                allocator.dupe(u8, "nested/needle.txt"),
+            ),
+            2 => try std.testing.expectError(
+                error.OutOfMemory,
+                allocator.dupe(u8, "needle.txt"),
+            ),
             else => unreachable,
-        };
-        try std.testing.expectError(error.OutOfMemory, allocation);
+        }
         try std.testing.expect(failing.has_induced_failure);
         try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
         try std.testing.expectEqual(@as(usize, 0), app.recursive_result_index.count());
         try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
         if (label) |owned| allocator.free(owned);
         if (path) |owned| allocator.free(owned);
-        _ = Entry;
     }
 }
