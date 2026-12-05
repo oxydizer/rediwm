@@ -21,6 +21,8 @@ const Rect = ui.Rect;
 const AppEntry = @import("../start_menu/applications.zig").AppEntry;
 
 pub const Action = enum { none, cancel, open };
+/// The control under the pointer. `row` indexes the filtered list.
+pub const Target = union(enum) { none, close, cancel, open, more, remember, row: usize };
 const Focus = enum { search, list, more, remember, cancel, open };
 const row_height: f32 = 34;
 const vertical_margin: f32 = 16;
@@ -322,36 +324,36 @@ pub const State = struct {
         return .none;
     }
 
-    pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) usize {
+    pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) Target {
         const geo = self.geometry(w, h);
         const px: f32 = @floatCast(x - geo.box.x);
         const py: f32 = @floatCast(y - geo.box.y);
-        if (contains(geo.close, px, py)) return 1;
-        if (contains(geo.cancel, px, py)) return 2;
-        if (contains(geo.open, px, py)) return 3;
-        if (self.shortcut_catalog == null and contains(geo.more, px, py)) return 4;
-        if (self.shortcut_catalog == null and contains(geo.remember, px, py)) return 5;
+        if (contains(geo.close, px, py)) return .close;
+        if (contains(geo.cancel, px, py)) return .cancel;
+        if (contains(geo.open, px, py)) return .open;
+        if (self.shortcut_catalog == null and contains(geo.more, px, py)) return .more;
+        if (self.shortcut_catalog == null and contains(geo.remember, px, py)) return .remember;
         if (contains(geo.list, px, py)) {
             const result_count = self.count();
             const offset = if (self.shortcut_catalog == null) @min(self.offset, result_count -| geo.rows) else self.offset;
             const row = @as(usize, @intFromFloat((py - geo.list.y) / row_height)) + offset;
-            if (row < result_count) return 10 + row;
+            if (row < result_count) return .{ .row = row };
         }
-        return 0;
+        return .none;
     }
 
     pub fn click(self: *State, w: i32, h: i32, x: f64, y: f64) Action {
-        const target = self.hit(w, h, x, y);
-        switch (target) {
-            1, 2 => return .cancel,
-            3 => if (self.count() > 0) return .open,
-            4 => self.more(self.geometry(w, h).rows),
-            5 => {
+        switch (self.hit(w, h, x, y)) {
+            .none => {},
+            .close, .cancel => return .cancel,
+            .open => if (self.count() > 0) return .open,
+            .more => self.more(self.geometry(w, h).rows),
+            .remember => {
                 self.focus = .remember;
                 if (self.apps.same_type and self.count() > 0) self.remember = !self.remember;
             },
-            else => if (target >= 10) {
-                self.selected = target - 10;
+            .row => |row| {
+                self.selected = row;
                 self.focus = .list;
             },
         }
@@ -427,7 +429,7 @@ pub const State = struct {
             if (geo.box.h >= 64)
                 renderer.drawText(16, 4, geo.box.w - 32, 24, .{ .content = tr("Enlarge the window to choose an app"), .font_size = ui.textSize(), .color = palette.fg });
             if (geo.cancel.h > 0)
-                button.paint(renderer, geo.cancel, .{ .size = .sm, .label = tr("Cancel") }, .{ .focused = true, .pointer = if (self.hit(w, h, mx, my) == 2) .hover else .idle });
+                button.paint(renderer, geo.cancel, .{ .size = .sm, .label = tr("Cancel") }, .{ .focused = true, .pointer = if (self.hit(w, h, mx, my) == .cancel) .hover else .idle });
             return;
         }
         const result_count = self.count();
@@ -458,7 +460,7 @@ pub const State = struct {
                 break :blk .{ .name = app.name, .icons = app.icons, .is_default = app.is_default };
             };
             const y = geo.list.y + @as(f32, @floatFromInt(i - self.offset)) * row_height;
-            if (i == self.selected or hovered == 10 + i) renderer.fillRect(geo.list.x, y, geo.list.w, row_height - 2, .{
+            if (i == self.selected or std.meta.eql(hovered, .{ .row = i })) renderer.fillRect(geo.list.x, y, geo.list.w, row_height - 2, .{
                 .color = if (i == self.selected) theme.global.app_nav_selected else theme.global.app_item_hover,
                 .radius = palette.radius,
                 .border_width = if (i == self.selected) 1 else 0,
@@ -478,7 +480,7 @@ pub const State = struct {
             scrollbar.paint(renderer, scrollbar.look(bar, .{}, theme.global.scrollbar_width, palette));
         if (self.shortcut_catalog == null) {
             renderer.fillRect(16, geo.divider, geo.box.w - 32, 1, .{ .color = theme.global.app_divider });
-            button.paint(renderer, geo.more, .{ .size = .sm, .variant = .secondary, .alignment = .left, .leading_icon = .plus, .label = if (self.all) tr("Back to recommended apps") else tr("Choose another app…") }, .{ .focused = self.focus == .more, .pointer = if (hovered == 4) .hover else .idle });
+            button.paint(renderer, geo.more, .{ .size = .sm, .variant = .secondary, .alignment = .left, .leading_icon = .plus, .label = if (self.all) tr("Back to recommended apps") else tr("Choose another app…") }, .{ .focused = self.focus == .more, .pointer = if (hovered == .more) .hover else .idle });
             const extension = std.fs.path.extension(self.apps.paths[0]);
             const remember_label = if (extension.len > 0 and self.apps.paths.len == 1)
                 i18n.fmt(&buffer, tr("Always use this app for {value} files"), .{ .value = extension }) catch tr("Always use this app for this file type")
@@ -486,9 +488,9 @@ pub const State = struct {
                 tr("Always use this app for this file type");
             checkbox.paint(renderer, geo.remember, remember_label, .{ .checked = self.remember, .focused = self.focus == .remember, .disabled = !self.apps.same_type or result_count == 0 });
         }
-        button.paint(renderer, geo.cancel, .{ .size = .sm, .label = tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hovered == 2) .hover else .idle });
-        button.paint(renderer, geo.open, .{ .size = .sm, .label = if (self.shortcut_catalog != null) tr("Add Shortcut") else tr("Open"), .variant = .primary }, .{ .focused = self.focus == .open, .pointer = if (result_count == 0) .disabled else if (hovered == 3) .hover else .idle });
-        button.paint(renderer, geo.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .pointer = if (hovered == 1) .hover else .idle });
+        button.paint(renderer, geo.cancel, .{ .size = .sm, .label = tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hovered == .cancel) .hover else .idle });
+        button.paint(renderer, geo.open, .{ .size = .sm, .label = if (self.shortcut_catalog != null) tr("Add Shortcut") else tr("Open"), .variant = .primary }, .{ .focused = self.focus == .open, .pointer = if (result_count == 0) .disabled else if (hovered == .open) .hover else .idle });
+        button.paint(renderer, geo.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .pointer = if (hovered == .close) .hover else .idle });
     }
 };
 

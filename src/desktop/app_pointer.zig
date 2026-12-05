@@ -70,7 +70,7 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
             const w = self.geometry.w;
             const h = self.geometry.h - self.geometry.bottom;
             const old_hit = picker.hit(w, h, self.x, self.y);
-            if (picker.motion(w, h, x, y) or old_hit != picker.hit(w, h, x, y)) self.invalidate();
+            if (picker.motion(w, h, x, y) or !std.meta.eql(old_hit, picker.hit(w, h, x, y))) self.invalidate();
             if (picker.search_dragging and picker.focus == .search and x != self.x) {
                 picker.placeSearchCaret(w, h, self.picker_scale, x, true);
                 self.invalidate();

@@ -85,9 +85,22 @@ pub fn hoverKey(self: *App) usize {
     const x = self.mouse_x;
     const y = self.mouse_y;
     if (self.dialog) |dlg| {
-        if (dlg.kind == .properties) return dlg.properties.?.hit(self.w, self.h, x, y);
+        if (dlg.kind == .properties) return switch (dlg.properties.?.hit(self.w, self.h, x, y)) {
+            .none => 0,
+            .close => 1,
+            .open => 2,
+            .permission => |cell| 3 + cell,
+        };
         if (dlg.kind == .trash_properties) return @backingInt(dlg.trash_properties.?.hit(self.w, self.h, x, y));
-        if (dlg.kind == .open_with) return dlg.applications.?.hit(self.w, self.h, x, y);
+        if (dlg.kind == .open_with) return switch (dlg.applications.?.hit(self.w, self.h, x, y)) {
+            .none => 0,
+            .close => 1,
+            .cancel => 2,
+            .open => 3,
+            .more => 4,
+            .remember => 5,
+            .row => |row| 10 + row,
+        };
         if (dlg.kind == .trash_confirm) return @backingInt(dlg.deletion.geometry(self.w, self.h).target(x, y));
         if (dlg.kind == .create_archive) {
             const state = dlg.archive_create.?;

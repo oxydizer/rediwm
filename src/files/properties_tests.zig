@@ -73,6 +73,12 @@ test "Properties keeps single-item fields and snapshots the valid group in listi
     app.openSelectedProperties();
     var state = &app.dialog.?.properties.?;
     try std.testing.expectEqualStrings(second, state.path);
+    const placed = state.geometry(800, 600);
+    try std.testing.expectEqual(properties.Target.close, state.hit(800, 600, placed.box.x + placed.close.x + 1, placed.box.y + placed.close.y + 1));
+    try std.testing.expectEqual(properties.Target.open, state.hit(800, 600, placed.box.x + placed.open.x + 1, placed.box.y + placed.open.y + 1));
+    const cell = placed.permission(4);
+    try std.testing.expectEqual(properties.Target{ .permission = 4 }, state.hit(800, 600, placed.box.x + cell.x + 1, placed.box.y + cell.y + 1));
+    try std.testing.expectEqual(properties.Target.none, state.hit(800, 600, 2, 2));
     try std.testing.expectEqual(@as(usize, 0), state.selection.len);
     try std.testing.expectEqual(@as(i64, 6), state.totals().bytes);
     var created_buf: [128]u8 = undefined;
@@ -82,6 +88,8 @@ test "Properties keeps single-item fields and snapshots the valid group in listi
     try std.testing.expectEqualStrings(root, fields[2]);
     try std.testing.expectEqual(.none, std.meta.activeTag(state.key(c.XKB_KEY_Tab, false, 800, 600)));
     try std.testing.expectEqual(.open, std.meta.activeTag(state.key(c.XKB_KEY_Return, false, 800, 600)));
+    try std.testing.expectEqual(@as(usize, 4), state.click(800, 600, placed.box.x + cell.x + 1, placed.box.y + cell.y + 1).permission);
+    try std.testing.expectEqual(properties.Target{ .permission = 4 }, state.focus);
     app.closeDialog();
 
     items[4].selected = true;
@@ -92,6 +100,8 @@ test "Properties keeps single-item fields and snapshots the valid group in listi
     app.openSelectedProperties();
     state = &app.dialog.?.properties.?;
     try std.testing.expectEqual(@as(usize, 2), state.selection.len);
+    const grouped = state.geometry(800, 600);
+    try std.testing.expectEqual(properties.Target.none, state.hit(800, 600, grouped.box.x + grouped.open.x + 1, grouped.box.y + grouped.open.y + 1));
     try std.testing.expectEqualStrings(second, state.selection[0].target.path);
     try std.testing.expectEqualStrings(first, state.selection[1].target.path);
     try std.testing.expect(state.selection[0].target.path.ptr != second.ptr);
@@ -113,7 +123,7 @@ test "Properties keeps single-item fields and snapshots the valid group in listi
     state = &app.dialog.?.properties.?;
     try std.testing.expect(!state.permissions_allowed);
     _ = state.key(c.XKB_KEY_Tab, false, 800, 600);
-    try std.testing.expectEqual(@as(usize, 0), state.focus);
+    try std.testing.expectEqual(properties.Target.close, state.focus);
 }
 
 test "Properties adds multiple roots, sparse and empty files without following links" {

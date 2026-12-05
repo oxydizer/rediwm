@@ -22,7 +22,7 @@ fn expectLayout(g: picker.Geometry, h: i32) !void {
     try std.testing.expect(g.cancel.h >= 32 and g.open.h >= 32);
 }
 
-fn hit(state: *const picker.State, w: i32, h: i32, x: f32, y: f32) usize {
+fn hit(state: *const picker.State, w: i32, h: i32, x: f32, y: f32) picker.Target {
     const box = state.geometry(w, h).box;
     return state.hit(w, h, box.x + x, box.y + y);
 }
@@ -101,24 +101,24 @@ test "Open With geometry shares compact hit targets with keyboard navigation" {
     const search = state.searchRect(w, h);
     try std.testing.expect(search.contains(g.box.x + g.search.x, g.box.y + g.search.y));
     try std.testing.expect(!search.contains(g.box.x + g.search.x, g.box.y + g.search.y + g.search.h));
-    try std.testing.expectEqual(@as(usize, 0), hit(&state, w, h, g.list.x, g.list.y - 1));
-    try std.testing.expectEqual(@as(usize, 10), hit(&state, w, h, g.list.x, g.list.y));
-    try std.testing.expectEqual(@as(usize, 10), hit(&state, w, h, g.list.x, g.divider - 1));
-    try std.testing.expectEqual(@as(usize, 0), hit(&state, w, h, g.list.x, g.divider));
-    for ([_]Rect{ g.more, g.remember, g.cancel, g.open }, [_]usize{ 4, 5, 2, 3 }) |target, id| {
-        try std.testing.expectEqual(id, hit(&state, w, h, target.x, target.y));
-        try std.testing.expectEqual(id, hit(&state, w, h, target.x + target.w - 1, target.y + target.h - 1));
-        try std.testing.expectEqual(@as(usize, 0), hit(&state, w, h, target.x, target.y + target.h));
+    try std.testing.expectEqual(picker.Target.none, hit(&state, w, h, g.list.x, g.list.y - 1));
+    try std.testing.expectEqual(picker.Target{ .row = 0 }, hit(&state, w, h, g.list.x, g.list.y));
+    try std.testing.expectEqual(picker.Target{ .row = 0 }, hit(&state, w, h, g.list.x, g.divider - 1));
+    try std.testing.expectEqual(picker.Target.none, hit(&state, w, h, g.list.x, g.divider));
+    for ([_]Rect{ g.more, g.remember, g.cancel, g.open }, [_]picker.Target{ .more, .remember, .cancel, .open }) |target, expected| {
+        try std.testing.expectEqual(expected, hit(&state, w, h, target.x, target.y));
+        try std.testing.expectEqual(expected, hit(&state, w, h, target.x + target.w - 1, target.y + target.h - 1));
+        try std.testing.expectEqual(picker.Target.none, hit(&state, w, h, target.x, target.y + target.h));
     }
 
     try std.testing.expectEqual(@as(?picker.Action, .none), state.searchKey(c.XKB_KEY_Down, false, w, h));
     try std.testing.expectEqual(.list, state.focus);
     _ = state.key(c.XKB_KEY_Page_Down, false, w, h);
     try std.testing.expectEqual(@as(usize, 1), state.selected);
-    try std.testing.expectEqual(@as(usize, 11), hit(&state, w, h, g.list.x, g.list.y));
+    try std.testing.expectEqual(picker.Target{ .row = 1 }, hit(&state, w, h, g.list.x, g.list.y));
     _ = state.key(c.XKB_KEY_End, false, w, h);
     try std.testing.expectEqual(@as(usize, 5), state.selected);
-    try std.testing.expectEqual(@as(usize, 15), hit(&state, w, h, g.list.x, g.list.y));
+    try std.testing.expectEqual(picker.Target{ .row = 5 }, hit(&state, w, h, g.list.x, g.list.y));
     try std.testing.expectEqual(picker.Action.open, state.key(c.XKB_KEY_Return, false, w, h));
     _ = state.key(c.XKB_KEY_Tab, false, w, h);
     try std.testing.expectEqual(.more, state.focus);
@@ -133,7 +133,7 @@ test "Open With geometry shares compact hit targets with keyboard navigation" {
     try std.testing.expectEqual(@as(f32, 0), short.remember.h);
     try std.testing.expectEqual(@as(f32, 0), short.open.h);
     try std.testing.expectEqual(@as(f32, 32), short.cancel.h);
-    try std.testing.expectEqual(@as(usize, 2), hit(&state, w, h - 1, short.cancel.x, short.cancel.y));
+    try std.testing.expectEqual(picker.Target.cancel, hit(&state, w, h - 1, short.cancel.x, short.cancel.y));
     try std.testing.expectEqual(picker.Action.cancel, state.click(w, h - 1, short.box.x + short.cancel.x, short.box.y + short.cancel.y));
     try std.testing.expectEqual(@as(?picker.Action, .cancel), state.searchKey(c.XKB_KEY_Return, false, w, h - 1));
     try std.testing.expectEqual(@as(?picker.Action, .cancel), state.searchKey(c.XKB_KEY_Escape, false, w, h - 1));
@@ -142,7 +142,44 @@ test "Open With geometry shares compact hit targets with keyboard navigation" {
 
     const very_short = state.geometry(w, 32);
     try std.testing.expectEqual(@as(f32, 0), very_short.cancel.h);
-    try std.testing.expectEqual(@as(usize, 0), hit(&state, w, 32, 0, 0));
+    try std.testing.expectEqual(picker.Target.none, hit(&state, w, 32, 0, 0));
+}
+
+test "Open With clicks act on the control under the pointer" {
+    const a = std.testing.allocator;
+    var entries: [3]associations.Applications.Entry = @splat(.{
+        .app = @ptrFromInt(1),
+        .name = "Editor",
+        .icons = &.{},
+        .is_default = false,
+    });
+    var state: picker.State = .{ .apps = .{ .arena = std.heap.ArenaAllocator.init(a), .recommended = entries.len }, .focus = .search };
+    defer state.deinit();
+    state.apps.entries = .fromOwnedSlice(&entries);
+    defer state.apps.entries = .empty;
+
+    const w = 960;
+    const h = 540;
+    const g = state.geometry(w, h);
+    const click = struct {
+        fn at(target: *picker.State, rect: Rect, down: f32) picker.Action {
+            const box = target.geometry(w, h).box;
+            return target.click(w, h, box.x + rect.x, box.y + rect.y + down);
+        }
+    }.at;
+
+    try std.testing.expectEqual(picker.Action.none, click(&state, g.list, 34));
+    try std.testing.expectEqual(@as(usize, 1), state.selected);
+    try std.testing.expectEqual(.list, state.focus);
+    try std.testing.expectEqual(picker.Action.none, click(&state, g.remember, 0));
+    try std.testing.expect(state.remember);
+    try std.testing.expectEqual(.remember, state.focus);
+    try std.testing.expectEqual(picker.Action.open, click(&state, g.open, 0));
+    try std.testing.expectEqual(picker.Action.cancel, click(&state, g.cancel, 0));
+    try std.testing.expectEqual(picker.Action.cancel, click(&state, g.close, 0));
+    try std.testing.expectEqual(picker.Action.none, click(&state, g.more, 0));
+    try std.testing.expect(state.all);
+    try std.testing.expectEqual(.list, state.focus);
 }
 
 test "Open With search Escape and wheel behavior stay host-neutral" {
@@ -189,7 +226,7 @@ test "Open With geometry preserves the short desktop shortcut picker" {
     try std.testing.expectEqual(Rect{ .x = 12, .y = 8, .w = 336, .h = 224 }, compact.box);
     try std.testing.expectEqual(Rect{ .x = 16, .y = 80, .w = 304, .h = 68 }, compact.list);
     try std.testing.expectEqual(@as(usize, 2), compact.rows);
-    try std.testing.expectEqual(@as(usize, 11), hit(&state, 360, 240, compact.list.x, compact.list.y + 34));
+    try std.testing.expectEqual(picker.Target{ .row = 1 }, hit(&state, 360, 240, compact.list.x, compact.list.y + 34));
     const short = state.geometry(360, 130);
     try std.testing.expectEqual(@as(usize, 1), short.rows);
     try std.testing.expectEqual(picker.Action.open, state.key(c.XKB_KEY_Return, false, 360, 130));

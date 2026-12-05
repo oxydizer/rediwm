@@ -21,6 +21,9 @@ const Rect = ui.Rect;
 const centeredTextX = @import("ui").paint.centeredTextX;
 
 pub const Action = union(enum) { none, close, open, permission: usize };
+/// The control under the pointer. `permission` is a drawn cell (read, write,
+/// then execute, across owner, group and others), not the Unix bit.
+pub const Target = union(enum) { none, close, open, permission: usize };
 pub const PermissionState = enum { off, on, mixed };
 pub const Identity = struct {
     device: @FieldType(c.struct_stat, "st_dev"),
@@ -41,6 +44,24 @@ pub const PermissionResult = struct {
 // Dialog cells are row-major, while Unix permission bits are grouped by owner.
 fn permissionIndex(cell: usize) usize {
     return (cell % 3) * 3 + cell / 3;
+}
+
+// Tab moves through slots: Close, Open, then the nine cells. A grouped
+// selection skips Open without renumbering the cells.
+fn focusSlot(target: Target) usize {
+    return switch (target) {
+        .none, .close => 0,
+        .open => 1,
+        .permission => |cell| 2 + cell,
+    };
+}
+
+fn targetAtSlot(slot: usize) Target {
+    return switch (slot) {
+        0 => .close,
+        1 => .open,
+        else => .{ .permission = slot - 2 },
+    };
 }
 fn contentShift() f32 {
     return @max(0, @as(f32, @floatFromInt((chrome.Metrics{}).titlebarHeight())) - 49);
@@ -88,7 +109,7 @@ pub const State = struct {
     group: []const u8 = "",
     selection: []Selected = &.{},
     preview: ?icons.Entry = null,
-    focus: usize = 0, // Close, Open, then the nine permission cells.
+    focus: Target = .close,
     scroll: f32 = 0,
     message: []const u8 = "",
     permission_pending: bool = false,
@@ -291,30 +312,33 @@ pub const State = struct {
         return .{ date(self.created, created_buf), date(self.stat.st_mtim.tv_sec, modified_buf), std.fs.path.dirname(self.path) orelse "/", self.owner, self.group };
     }
 
-    pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) usize {
+    pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) Target {
         const placed = self.geometry(w, h);
         const px: f32 = @floatCast(x - placed.box.x);
         const py: f32 = @floatCast(y - placed.box.y);
-        if (contains(placed.close, px, py)) return 1;
-        if (py < 49 + contentShift() or py >= placed.box.h - 8) return 0;
-        if (self.selection.len == 0 and contains(placed.open, px, py)) return 2;
-        for (0..9) |i| if (contains(placed.permission(i), px, py)) return 3 + i;
-        return 0;
+        if (contains(placed.close, px, py)) return .close;
+        if (py < 49 + contentShift() or py >= placed.box.h - 8) return .none;
+        if (self.selection.len == 0 and contains(placed.open, px, py)) return .open;
+        for (0..9) |cell| if (contains(placed.permission(cell), px, py)) return .{ .permission = cell };
+        return .none;
     }
 
     pub fn click(self: *State, w: i32, h: i32, x: f64, y: f64) Action {
-        const target = self.hit(w, h, x, y);
-        if (target == 0) return .none;
+        switch (self.hit(w, h, x, y)) {
+            .none => return .none,
+            .close => self.focus = .close,
+            .open => self.focus = .open,
+            .permission => |cell| self.focus = .{ .permission = cell },
+        }
         self.keyboard_focus = false;
-        self.focus = target - 1;
         return self.activate();
     }
 
     fn activate(self: *State) Action {
         return switch (self.focus) {
-            0 => .close,
-            1 => if (self.selection.len == 0) .open else .none,
-            else => if (self.editable() and !self.permission_pending) .{ .permission = permissionIndex(self.focus - 2) } else .none,
+            .none, .close => .close,
+            .open => if (self.selection.len == 0) .open else .none,
+            .permission => |cell| if (self.editable() and !self.permission_pending) .{ .permission = permissionIndex(cell) } else .none,
         };
     }
 
@@ -324,13 +348,18 @@ pub const State = struct {
             self.keyboard_focus = true;
             const grouped = self.selection.len != 0;
             const count: usize = @as(usize, if (grouped) 1 else 2) + @as(usize, if (self.editable()) 9 else 0);
-            const current = self.focus - @intFromBool(grouped and self.focus >= 2);
+            const slot = focusSlot(self.focus);
+            const current = slot - @intFromBool(grouped and slot >= 2);
             const next = (current + @as(usize, if (shift or sym == c.XKB_KEY_ISO_Left_Tab) count - 1 else 1)) % count;
-            self.focus = next + @intFromBool(grouped and next >= 1);
-            if (self.focus == 1) self.scroll = 0 else if (self.focus >= 2) {
-                const placed = self.geometry(w, h);
-                const cell = placed.permission(self.focus - 2);
-                self.scroll = std.math.clamp(placed.scroll + @max(0, cell.y + cell.h - (placed.box.h - 12)) + @min(0, cell.y - (52 + contentShift())), 0, fullHeight() - placed.box.h);
+            self.focus = targetAtSlot(next + @intFromBool(grouped and next >= 1));
+            switch (self.focus) {
+                .open => self.scroll = 0,
+                .permission => |cell| {
+                    const placed = self.geometry(w, h);
+                    const box = placed.permission(cell);
+                    self.scroll = std.math.clamp(placed.scroll + @max(0, box.y + box.h - (placed.box.h - 12)) + @min(0, box.y - (52 + contentShift())), 0, fullHeight() - placed.box.h);
+                },
+                .none, .close => {},
             }
         } else if (sym == c.XKB_KEY_Return or sym == c.XKB_KEY_space) return self.activate() else if (sym == c.XKB_KEY_Down or sym == c.XKB_KEY_Page_Down) self.wheel(70, w, h) else if (sym == c.XKB_KEY_Up or sym == c.XKB_KEY_Page_Up) self.wheel(-70, w, h);
         return .none;
@@ -358,7 +387,7 @@ pub const State = struct {
         const icon = icons.get(cfg, io, "text-x-generic", @intFromFloat(@as(f32, @floatFromInt(metrics.iconSize())) * ui.scaleOf(cr)));
         frame.paintWindowTitle(renderer, layer.local(), tr("Properties"), .view_list, if (icon) |image| .{ .pixels = image.pixels, .width = @intCast(image.size), .height = @intCast(image.size) } else null);
         const hover = self.hit(w, h, mx, my);
-        button.paint(renderer, placed.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .focused = self.keyboard_focus and self.focus == 0, .pointer = if (hover == 1) .hover else .idle });
+        button.paint(renderer, placed.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .focused = self.keyboard_focus and self.focus == .close, .pointer = if (hover == .close) .hover else .idle });
         renderer.clip = .{ .x = 12, .y = 49 + contentShift(), .w = placed.box.w - 24, .h = placed.box.h - 59 - contentShift() };
         const shift = placed.scroll - contentShift();
         const grouped = self.selection.len != 0;
@@ -374,7 +403,7 @@ pub const State = struct {
             .name = name,
             .kind = self.description,
         });
-        if (!grouped) card.paintOpen(renderer, placed.box.w, shift, tr("Open"), self.keyboard_focus and self.focus == 1, hover == 2);
+        if (!grouped) card.paintOpen(renderer, placed.box.w, shift, tr("Open"), self.keyboard_focus and self.focus == .open, hover == .open);
         var size_buf: [128]u8 = undefined;
         var disk_buf: [64]u8 = undefined;
         const sum = self.totals();
@@ -409,7 +438,7 @@ pub const State = struct {
                 .checked = state == .on,
                 .mixed = state == .mixed,
                 .mixed_question = true,
-                .focused = (self.keyboard_focus and self.focus == i + 2) or hover == i + 3,
+                .focused = (self.keyboard_focus and std.meta.eql(self.focus, Target{ .permission = i })) or std.meta.eql(hover, Target{ .permission = i }),
                 .disabled = !can_edit or self.permission_pending,
             });
         }
