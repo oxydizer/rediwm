@@ -718,7 +718,6 @@ test "Files viewport, navigation and destruction release their own folder-size d
     try std.testing.expect(!svc.busy());
 }
 
-
 test "dirsize: a stalled in-flight worker is retired without blocking its owner" {
     const a = std.testing.allocator;
     var reaper: reaper_mod.Reaper = undefined;
