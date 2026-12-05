@@ -1588,6 +1588,16 @@ test "scheduler detects traversed directory incarnation changes and type replace
     var old_child = scheduler.takeNext().?;
     defer old_child.deinit(allocator);
 
+    var unavailable_batch: discovery.SearchBatch = .{ .allocator = allocator };
+    defer unavailable_batch.deinit();
+    try unavailable_batch.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "child"),
+        .kind = .unavailable,
+    });
+    _ = try scheduler.enqueueChildren(lease, "/root", 0, &unavailable_batch);
+    try std.testing.expect(!unavailable_batch.entries.items[0].identity_replaced);
+    try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, old_child.path, old_child.revision));
+
     var replacement_batch: discovery.SearchBatch = .{ .allocator = allocator };
     defer replacement_batch.deinit();
     try replacement_batch.entries.append(allocator, .{
