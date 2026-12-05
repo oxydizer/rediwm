@@ -1646,6 +1646,17 @@ test "validation workers reject results after the parent traversal revision chan
         parent.ctime_nsec,
         parent_revision,
     );
+    try engine.validatePath(
+        session_id,
+        file_path,
+        expected,
+        false,
+        parent,
+        parent.ctime_sec,
+        parent.ctime_nsec,
+        parent_revision,
+    );
+    try std.testing.expectEqual(@as(usize, 1), engine.active_validations.items.len);
     for (1..max_session_validation_inflight) |offset| {
         var distinct_expected = expected;
         distinct_expected.ctime_sec += @intCast(offset);
