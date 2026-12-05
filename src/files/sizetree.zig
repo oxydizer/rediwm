@@ -397,10 +397,15 @@ pub const Service = struct {
 
     /// Attach the process-owned mutation hub. If no mutation is active,
     /// synchronize the initial cache watermark before exposing the association.
-    pub fn attachMutationHub(self: *Service, hub: *@import("mutation_hub.zig").Hub) void {
+    pub fn attachMutationHub(self: *Service, hub: *@import("mutation_hub.zig").Hub) !void {
         self.lockAt(@src());
         defer self.unlock();
-        std.debug.assert(self.mutation_hub == null or self.mutation_hub.? == hub);
+        if (self.mutation_hub) |attached| {
+            if (attached != hub) return error.MutationHubAlreadyAttached;
+            return;
+        }
+        if (self.next_node_generation != 0 or self.next_resolution != 0 or self.paths.count() != 0 or self.working != 0)
+            return error.MeasurementAlreadyStarted;
         self.mutation_hub = hub;
         if (hub.synchronizedEpoch()) |epoch| self.mutation_applied_epoch = epoch;
         self.bump();
