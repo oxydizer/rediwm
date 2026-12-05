@@ -671,6 +671,13 @@ fn pollWindows(
             @ptrCast(windows),
             dispatchSearchValidationResult,
         );
+        for (windows.items) |window| {
+            if (window.app.recursive_search_active and
+                search_engine.sessionIsIdle(window.app.search_session_id))
+            {
+                window.app.finishRecursiveSearch();
+            }
+        }
     }
     if (fds[thumbs_slot].revents & c.POLLIN != 0) {
         if (thumbs) |shared| damageThumbnails(windows.items, shared.drain());
