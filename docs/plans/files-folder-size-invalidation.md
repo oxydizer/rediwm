@@ -42,6 +42,25 @@ The service exposes `mutationDeliveryComplete(token)`; the dispatcher must call 
 
 Regression coverage added for stale scan rejection, stale path-resolution rejection, per-token delivery acknowledgement, overlapping token lifetimes, publication leases, parked-worker wakeup and shutdown cancellation. No runtime test results are claimed yet.
 
+
+## Phase 2.6.2 — publication latency qualification (2026-12-05)
+
+Debug qualification at commit `f8981a58`: ordinary `zig build test-files` 935 passed, 6 skipped, 0 failed; opt-in `REDIWM_RUN_BENCHMARKS=1 zig build test-files` 939 passed, 2 skipped, 0 failed. The opt-in run includes unrelated Files I/O benchmarks. No ReleaseSafe qualification was requested.
+
+In-memory reconciliation benchmark, five samples each, medians (milliseconds):
+
+| Cached descendants | Wide (depth=1) | 32-level branches | Producer wait, wide / 32-level |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 0.535 | 0.417 | 0.542 / 0.428 |
+| 10,000 | 5.398 | 4.363 | 5.416 / 4.378 |
+| 100,000 | 59.295 | 48.155 | 59.321 / 48.175 |
+
+The benchmark removes the cached subtree under a publication lease; a producer is registered as waiting before commit begins. Preparation is effectively empty because no children are listed, so these figures isolate the removal-heavy commit rather than realistic nonempty scan preparation. They are Debug timings on one host, not portable latency guarantees. The producer wait spans the contested interval and closely tracks commit time. `checkTree` validates indices, ownership, queues and aggregates after each run.
+
+**Release blocker before connecting real mutation producers:** an authorized publisher may retain the lease for O(removed cached subtree size) work, holding up mutation begins for approximately 59 ms at 100,000 nodes in the wide case. Producer priority prevents *new* publishers from overtaking a waiting producer but does not preempt a lease already held. The service mutex is also held for the commit, so Files cache queries can experience the same long pause.
+
+**Next design, not yet implemented:** split atomic cache invalidation from expensive reclamation. During the short leased commit, detach removed subtree roots and perform all externally visible consistency changes (indexes, aggregate counts, demand and path bindings, generation/revisions) atomically; reclaim detached nodes outside the mutation lease with carefully defined locks/lifetime rules. Merely moving `freeSubtree` outside the lease is **unsafe** because it still mutates shared maps, paths and queues. Preserve the existing move-before-remove reconciliation behavior, generation-based stale-worker rejection, allocation-free commit, failure atomicity, memory budgets, and shutdown draining. Introduce a bounded retired-subtree queue or equivalent admission control; if capacity is exhausted, fall back to a correct conservative behavior, not silently drop invalidation or leak storage. Characterize the service-lock and mutation-lease critical sections independently. Benchmark 1k/10k/100k nodes again, plus mixed retained/moved children, under producer contention; require regression coverage for cancellation, concurrent old-worker references, OOM, multiple removals, and close/drain.
+
 ## Remaining verification
 This is a source-audit and implementation checkpoint, not a claim of exhaustive syscall coverage. Before integrating each producer, inspect its publication/rollback/discard paths and the coordinator's request and resource cleanup lifetimes. Phase 2.6.2 still requires Debug and ReleaseSafe qualification, deterministic race tests, and review of the concrete delivery acknowledgement call sites before producer integration.
 
