@@ -577,3 +577,45 @@ test "search batch observes cancellation before reading entries" {
     try std.testing.expectEqual(@as(usize, 0), batch.entries.items.len);
     try std.testing.expect(!batch.complete);
 }
+
+test "search metadata preserves stat device identity while collecting birth time" {
+    const allocator = std.testing.allocator;
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_statx_XXXXXX\x00";
+    @memcpy(buffer[0..template.len], template);
+    const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse return error.MkdtempFailed;
+    const root = std.mem.span(root_ptr);
+    defer _ = c.rmdir(root);
+
+    const path = try std.fmt.allocPrintSentinel(allocator, "{s}/entry", .{root}, 0);
+    defer allocator.free(path);
+    defer _ = c.unlink(path);
+    const fd = c.open(path, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.FileCreateFailed;
+    _ = c.write(fd, "payload", 7);
+    _ = c.close(fd);
+
+    var cursor = try Cursor.open(root);
+    defer cursor.deinit();
+    var cancelled = std.atomic.Value(bool).init(false);
+    var batch = try cursor.nextSearchBatch(allocator, 8, &cancelled);
+    defer batch.deinit();
+
+    const entry = for (batch.entries.items) |candidate| {
+        if (std.mem.eql(u8, candidate.name, "entry")) break candidate;
+    } else return error.SearchEntryMissing;
+
+    var stat: c.struct_stat = undefined;
+    if (c.fstatat(cursor.fd, "entry", &stat, c.AT_SYMLINK_NOFOLLOW) != 0)
+        return error.StatFailed;
+    try std.testing.expectEqual(@as(u64, @intCast(stat.st_dev)), entry.metadata.device_id.?);
+    try std.testing.expectEqual(@as(u64, @intCast(stat.st_ino)), entry.metadata.inode_id.?);
+    try std.testing.expectEqual(@as(u64, 7), entry.metadata.size);
+    if (comptime @hasDecl(c, "struct_statx")) {
+        // Birth time may be unsupported by the backing filesystem; when
+        // supplied, its validity flag controls all identity comparisons.
+        if (entry.metadata.birthtime_valid) {
+            try std.testing.expect(entry.metadata.birthtime_sec != 0);
+        }
+    }
+}
