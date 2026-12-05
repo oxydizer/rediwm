@@ -226,7 +226,6 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
     defer svc.unlock();
     if (!current(svc, job)) return false;
     const entry = job.entry;
-    entry.resolution = null;
     defer svc.bump();
 
     const k = key;
@@ -237,15 +236,18 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
     if (k != null and svc.by_key.get(k.?) == null) {
         if (level == null) return false;
         prepared_name = svc.allocator.dupe(u8, job.path) catch {
+            entry.resolution = null;
             svc.queueResolution(entry);
             return true;
         };
         svc.by_key.ensureUnusedCapacity(svc.allocator, 1) catch {
+            entry.resolution = null;
             svc.queueResolution(entry);
             return true;
         };
         if (svc.free_head == no_id) {
             svc.reserveNodeSlots(1) catch {
+                entry.resolution = null;
                 svc.queueResolution(entry);
                 return true;
             };
@@ -255,12 +257,22 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
     var publication_hub: ?*@import("mutation_hub.zig").Hub = null;
     if (svc.mutation_hub) |hub| {
         if (!hub.beginPublication(job.hub_epoch, job.path)) {
+            if (prepared_name) |name| {
+                svc.allocator.free(name);
+                prepared_name = null;
+            }
+            svc.unlock();
+            const ready = hub.waitForPublicationReady(job.path);
+            svc.lockAt(@src());
+            if (!ready or !current(svc, job)) return false;
+            entry.resolution = null;
             svc.queueResolution(entry);
             return true;
         }
         publication_hub = hub;
     }
     defer if (publication_hub) |hub| hub.endPublication();
+    entry.resolution = null;
 
     const resolved_key = k orelse {
         if (entry.node != no_id) {
