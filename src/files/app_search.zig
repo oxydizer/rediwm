@@ -634,7 +634,9 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
                 if (engine) |active| {
                     _ = active.reopenDirectory(self.search_session_id, owned.parent_path) catch {
                         self.recursive_search_failed = true;
+                        return;
                     };
+                    refreshResultParentRevision(self, active, owned.path, owned.parent_path);
                 }
             }
         },
@@ -743,12 +745,31 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
                 if (engine) |active| {
                     _ = active.reopenDirectory(self.search_session_id, owned.parent_path) catch {
                         self.recursive_search_failed = true;
+                        return;
                     };
+                    refreshResultParentRevision(self, active, owned.path, owned.parent_path);
                 }
             }
         },
         .inaccessible, .transient_failure => self.recursive_search_failed = true,
         .cancelled, .superseded => {},
+    }
+}
+
+fn refreshResultParentRevision(
+    self: *App,
+    engine: *@import("search_engine.zig").Engine,
+    result_path: []const u8,
+    parent_path: []const u8,
+) void {
+    const revision = engine.revisionForPath(self.search_session_id, parent_path) orelse {
+        self.recursive_search_failed = true;
+        return;
+    };
+    if (self.recursive_result_index.getPtr(result_path)) |indexed| {
+        indexed.parent_revision = revision;
+    } else {
+        self.recursive_search_failed = true;
     }
 }
 
