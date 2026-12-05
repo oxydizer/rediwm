@@ -109,8 +109,12 @@ creates an owned permission request from an open descriptor, closes the
 originating descriptor (as dialog teardown does), verifies the request's
 duplicate remains valid, then verifies request destruction closes that
 duplicate. This checks the request boundary's fd ownership independently of
-permission mutation behavior; an end-to-end accepted chmod after dialog close
-and inode replacement remains part of the remaining matrix.
+permission mutation behavior. The end-to-end accepted chmod regression at
+`367e5724` now passes: the executor accepts an operation while paused, the
+original Properties state closes, the pathname is reused for a replacement
+inode, and the completed operation updates only the pinned original inode.
+The replacement retains its prior mode. This regression runs in the ordinary
+compositor test target without importing the whole Files test root.
 
 Architectural boundaries: Desktop owns presentation and input; Files owns widget behavior and filesystem semantics; the executor owns asynchronous requests; the reaper owns retired resources. No duplicate widgets, second Files service, IPC expansion or unrelated refactoring.
 
@@ -123,4 +127,4 @@ Automated fixtures: regular files, directories, symlinks, broken symlinks, multi
 - Plan committed before implementation.
 - Adapter and ownership tests before UI migration.
 - UI migration and legacy removal.
-- Build and live validation pending until executed.
+- At `367e5724`: local `zig build test` passed (including 937 Files tests with 5 skipped, plus 713 tests with 2 skipped); `git diff --check` passed. The earlier baseline at `58626e3a` passed `zig build test-files`, Debug and ReleaseSafe production builds, and the Desktop lifecycle harness. Live Desktop-versus-Files validation remains pending.
