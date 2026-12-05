@@ -237,6 +237,36 @@ test "publication lease rejects stale epochs and overlapping mutations" {
     hub.endPublication();
 }
 
+const AppliedWait = struct {
+    hub: *Hub,
+    started: std.atomic.Value(bool) = .init(false),
+    finished: std.atomic.Value(bool) = .init(false),
+
+    fn wait(self: *AppliedWait) void {
+        self.started.store(true, .release);
+        _ = self.hub.waitForPublicationReady("/a");
+        self.finished.store(true, .release);
+    }
+};
+
+test "parked consumers resume only after mutation delivery acknowledgement" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+
+    const token = try hub.begin("/a");
+    try hub.end(token);
+    var waiter: AppliedWait = .{ .hub = &hub };
+    const thread = try std.Thread.spawn(.{}, AppliedWait.wait, .{&waiter});
+    while (!waiter.started.load(.acquire)) std.atomic.spinLoopHint();
+    try std.testing.expect(!waiter.finished.load(.acquire));
+
+    hub.notifyApplied(hub.currentEpoch());
+    thread.join();
+    try std.testing.expect(waiter.finished.load(.acquire));
+}
+
 test "mutation capacity degrades globally without losing token lifetimes" {
     var hub: Hub = undefined;
     try hub.init();
