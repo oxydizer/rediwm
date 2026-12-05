@@ -338,7 +338,7 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
     defer svc.destroy();
     svc.attachMutationHub(&hub);
     var path_buf: [4096]u8 = undefined;
-    var root_id: @TypeOf(svc.nodes.items.len) = undefined;
+    var root_id: tree.Id = undefined;
     const first = blk: {
         svc.lock();
         defer svc.unlock();
