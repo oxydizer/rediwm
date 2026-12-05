@@ -4,6 +4,7 @@ const fold = @import("ui").fold;
 const tr = @import("i18n").tr;
 const App = @import("app.zig").App;
 const search_worker = @import("search_worker.zig");
+const search_validation = @import("search_validation.zig");
 
 pub const initial_result_limit: usize = 512;
 pub const additional_result_limit: usize = 512;
@@ -380,6 +381,152 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             self.search_engine.?.pauseSession(self.search_session_id) catch return;
             self.recursive_search_paused = true;
         }
+    }
+}
+
+/// Applies an asynchronous namespace validation only if the indexed
+/// target and parent still describe the exact observation that was submitted.
+pub fn acceptValidationResult(self: *App, result: search_validation.Result) void {
+    var owned = result;
+    defer owned.deinit();
+
+    if (!self.recursive_search_active or
+        owned.lease.id != self.search_session_id or
+        owned.lease.generation != self.recursive_generation)
+        return;
+
+    const indexed = self.recursive_result_index.get(owned.path) orelse return;
+    if (indexed.device != owned.expected.device or indexed.inode != owned.expected.inode or
+        indexed.ctime_sec != owned.expected.ctime_sec or indexed.ctime_nsec != owned.expected.ctime_nsec or
+        indexed.parent_device_id != owned.expected_parent.device or
+        indexed.parent_inode_id != owned.expected_parent.inode or
+        indexed.parent_revision != owned.parent_revision or
+        indexed.position >= self.recursive_results.items.len)
+        return;
+
+    const current = self.recursive_results.items[indexed.position];
+    if (!std.mem.eql(u8, current.path, owned.path) or
+        (current.is_dir and !current.is_symlink) != owned.expected_is_directory)
+        return;
+
+    const engine = self.search_engine;
+    switch (owned.outcome) {
+        .absent => {
+            if (owned.expected_is_directory) {
+                if (engine) |active| {
+                    _ = active.invalidateSubtree(self.search_session_id, owned.path) catch {
+                        self.recursive_search_failed = true;
+                        return;
+                    };
+                } else {
+                    self.recursive_search_failed = true;
+                    return;
+                }
+            }
+            _ = pruneConfirmedRemoval(self, owned.path, owned.expected_is_directory);
+            if (engine) |active| {
+                _ = active.reopenDirectory(self.search_session_id, owned.parent_path) catch {
+                    self.recursive_search_failed = true;
+                };
+            }
+        },
+        .present => |observation| {
+            const item = &self.recursive_results.items[indexed.position];
+            item.bytes = @intCast(@min(observation.size, @as(u64, @intCast(std.math.maxInt(i64)))));
+            item.mtime = observation.mtime_sec;
+            item.mode = @intCast(observation.mode);
+            item.ctime_sec = observation.identity.ctime_sec;
+            item.ctime_nsec = observation.identity.ctime_nsec;
+            if (self.recursive_result_index.getPtr(owned.path)) |entry| {
+                entry.ctime_sec = observation.identity.ctime_sec;
+                entry.ctime_nsec = observation.identity.ctime_nsec;
+                entry.parent_ctime_sec = observation.parent.ctime_sec;
+                entry.parent_ctime_nsec = observation.parent.ctime_nsec;
+            }
+            self.recursive_search_dirty = true;
+            if (observation.parent_changed) {
+                if (engine) |active| {
+                    _ = active.reopenDirectory(self.search_session_id, owned.parent_path) catch {
+                        self.recursive_search_failed = true;
+                    };
+                }
+            }
+        },
+        .replaced => |replacement| {
+            if (replacement.scope != .entry or replacement.observation == null) {
+                self.recursive_search_failed = true;
+                return;
+            }
+            const observation = replacement.observation.?;
+            const old_directory = owned.expected_is_directory;
+            const mode_type = observation.mode & @import("c_gfx").S_IFMT;
+            const new_directory = mode_type == @import("c_gfx").S_IFDIR;
+            if (old_directory or new_directory) {
+                const active = engine orelse {
+                    self.recursive_search_failed = true;
+                    return;
+                };
+                if (old_directory) {
+                    if (new_directory) {
+                        active.replaceDirectoryUnderParent(
+                            self.search_session_id,
+                            owned.path,
+                            owned.parent_path,
+                        ) catch {
+                            self.recursive_search_failed = true;
+                            return;
+                        };
+                    } else {
+                        _ = active.invalidateSubtree(self.search_session_id, owned.path) catch {
+                            self.recursive_search_failed = true;
+                            return;
+                        };
+                    }
+                    _ = pruneDescendants(self, owned.path);
+                } else {
+                    active.enqueueDirectoryUnderParent(
+                        self.search_session_id,
+                        owned.path,
+                        owned.parent_path,
+                    ) catch {
+                        self.recursive_search_failed = true;
+                        return;
+                    };
+                }
+            }
+            clearProjectedIdentity(self, owned.path);
+            const item = &self.recursive_results.items[indexed.position];
+            item.device_id = observation.identity.device;
+            item.inode_id = observation.identity.inode;
+            item.ctime_sec = observation.identity.ctime_sec;
+            item.ctime_nsec = observation.identity.ctime_nsec;
+            item.bytes = @intCast(@min(observation.size, @as(u64, @intCast(std.math.maxInt(i64)))));
+            item.mtime = observation.mtime_sec;
+            item.mode = @intCast(observation.mode);
+            item.is_dir = new_directory;
+            item.is_symlink = mode_type == @import("c_gfx").S_IFLNK;
+            item.is_broken = false;
+            if (self.recursive_result_index.getPtr(owned.path)) |entry| {
+                entry.device = observation.identity.device;
+                entry.inode = observation.identity.inode;
+                entry.ctime_sec = observation.identity.ctime_sec;
+                entry.ctime_nsec = observation.identity.ctime_nsec;
+                entry.parent_device_id = observation.parent.device;
+                entry.parent_inode_id = observation.parent.inode;
+                entry.parent_ctime_sec = observation.parent.ctime_sec;
+                entry.parent_ctime_nsec = observation.parent.ctime_nsec;
+            }
+            self.recursive_search_dirty = true;
+            if (observation.parent_changed) {
+                if (engine) |active| {
+                    _ = active.reopenDirectory(self.search_session_id, owned.parent_path) catch {
+                        self.recursive_search_failed = true;
+                    };
+                }
+            }
+        },
+        .inaccessible, .transient_failure => self.recursive_search_failed = true,
+        .cancelled, .superseded => {},
     }
 }
 
