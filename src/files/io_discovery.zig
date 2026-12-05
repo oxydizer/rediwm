@@ -59,15 +59,15 @@ fn linuxDeviceId(major: u32, minor: u32) u64 {
 fn inspectStatAt(dir_fd: c_int, name: [*:0]const u8) ?EntryStat {
     if (comptime @hasDecl(c, "struct_statx")) {
         var extended: c.struct_statx = undefined;
+        const required = c.STATX_TYPE | c.STATX_MODE | c.STATX_INO |
+            c.STATX_SIZE | c.STATX_MTIME | c.STATX_CTIME;
         if (c.statx(
             dir_fd,
             name,
             c.AT_SYMLINK_NOFOLLOW,
-            c.STATX_BASIC_STATS | c.STATX_BTIME,
+            required | c.STATX_BTIME,
             &extended,
         ) == 0) {
-            const required = c.STATX_TYPE | c.STATX_MODE | c.STATX_INO |
-                c.STATX_SIZE | c.STATX_MTIME | c.STATX_CTIME;
             if (extended.stx_mask & required == required) {
                 return .{
                     .size = extended.stx_size,
