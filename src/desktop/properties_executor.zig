@@ -279,19 +279,22 @@ test "accepted permission survives dialog close and path replacement" {
     // A paused executor models the time between acceptance and execution.
     // The request must pin the old inode even after its original dialog
     // closes and the pathname begins referring to a replacement.
-    const fixtures = @import("../files_tests.zig");
-    const ops = @import("../files/ops.zig");
     const properties = @import("../files/properties.zig");
-    var storage: [256]u8 = undefined;
-    const root = try fixtures.makeTestDir(&storage);
-    defer ops.deleteRecursive(std.testing.allocator, root) catch {};
+    var storage = "/tmp/rediwm_properties_XXXXXX".*;
+    const root_ptr = c.mkdtemp(&storage) orelse return error.MkdtempFailed;
+    const root = std.mem.span(@as([*:0]const u8, @ptrCast(root_ptr)));
+    defer _ = c.rmdir(root.ptr);
 
     const original = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/original", .{root}, 0);
     defer std.testing.allocator.free(original);
     const moved = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/moved", .{root}, 0);
     defer std.testing.allocator.free(moved);
 
-    try fixtures.writeTestFile(original, "original");
+    defer _ = c.unlink(original);
+    defer _ = c.unlink(moved);
+    const original_fd = c.open(original, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (original_fd < 0) return error.OpenFailed;
+    _ = c.close(original_fd);
     try std.testing.expectEqual(@as(c_int, 0), c.chmod(original, 0o600));
     var dialog = try properties.State.init(std.testing.allocator, original, null);
     var dialog_closed = false;
@@ -317,7 +320,9 @@ test "accepted permission survives dialog close and path replacement" {
     dialog.deinit();
     dialog_closed = true;
     try std.testing.expectEqual(@as(c_int, 0), c.rename(original, moved));
-    try fixtures.writeTestFile(original, "replacement");
+    const replacement_fd = c.open(original, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (replacement_fd < 0) return error.OpenFailed;
+    _ = c.close(replacement_fd);
     try std.testing.expectEqual(@as(c_int, 0), c.chmod(original, 0o600));
 
     pause(executor, false);
