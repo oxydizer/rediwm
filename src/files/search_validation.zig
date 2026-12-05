@@ -61,6 +61,7 @@ pub const Task = struct {
     parent_path: ?[:0]u8 = null,
     expected: Identity,
     expected_parent: Identity,
+    expected_is_directory: bool,
     expected_parent_ctime_sec: i64,
     expected_parent_ctime_nsec: i64,
     parent_revision: u64,
@@ -70,6 +71,7 @@ pub const Task = struct {
         path: []const u8,
         expected: Identity,
         expected_parent: Identity,
+        expected_is_directory: bool,
         parent_ctime_sec: i64,
         parent_ctime_nsec: i64,
         parent_revision: u64,
@@ -86,6 +88,7 @@ pub const Task = struct {
             .parent_path = owned_parent,
             .expected = expected,
             .expected_parent = expected_parent,
+            .expected_is_directory = expected_is_directory,
             .expected_parent_ctime_sec = parent_ctime_sec,
             .expected_parent_ctime_nsec = parent_ctime_nsec,
             .parent_revision = parent_revision,
@@ -208,7 +211,6 @@ fn validate(input: Task) Result {
     task.lease = undefined;
     task.path = null;
     task.parent_path = null;
-    defer task.deinit(std.heap.c_allocator);
 
     io_thread_guard.blocking("search_validation.validate");
     if (result.lease.isCancelled()) return result;
@@ -312,6 +314,13 @@ fn validate(input: Task) Result {
     if (result.lease.isCancelled()) return result;
 
     const target_identity = identityFromStat(target_stat);
+    const target_is_directory = (target_stat.st_mode & c.S_IFMT) == c.S_IFDIR;
+    const same_object = target_identity.device == task.expected.device and
+        target_identity.inode == task.expected.inode and
+        target_is_directory == task.expected_is_directory and
+        (target_is_directory or
+        (target_identity.ctime_sec == task.expected.ctime_sec and
+        target_identity.ctime_nsec == task.expected.ctime_nsec));
     const observation: Observation = .{
         .identity = target_identity,
         .size = @intCast(@max(target_stat.st_size, 0)),
@@ -322,7 +331,7 @@ fn validate(input: Task) Result {
         .parent_changed = parent_stat.st_ctim.tv_sec != task.expected_parent_ctime_sec or
             parent_stat.st_ctim.tv_nsec != task.expected_parent_ctime_nsec,
     };
-    result.outcome = if (target_identity.eql(task.expected))
+    result.outcome = if (same_object)
         .{ .present = observation }
     else
         .{ .replaced = .{ .scope = .entry, .observed = target_identity } };
