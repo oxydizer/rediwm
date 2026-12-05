@@ -711,6 +711,7 @@ test "validation reports verified parent-directory absence separately from targe
         expected_parent.ctime_sec,
         expected_parent.ctime_nsec,
         1,
+        null,
     );
     _ = c.unlink(file_path);
     if (c.rmdir(parent_path) != 0) return error.DirectoryRemoveFailed;
