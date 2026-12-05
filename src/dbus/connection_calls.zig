@@ -183,10 +183,10 @@ fn callInternalWithCapacity(self: *Connection, destination: []const u8, path: []
         // Rollback must never synchronously complete unrelated pending calls.
         self.sendWithRequiredBytes(.method_call, flags, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body, required_bytes) catch |err| {
             _ = self.pending.pop();
-            // If timerUpdate fails, preserve the remaining pending calls and
-            // return the timer failure. Closing here would invoke callbacks
-            // from inside a failed submission.
-            try self.armTimer();
+            // A failed timer update leaves the previously armed deadline
+            // intact. At worst it causes one early wakeup; do not close or
+            // replace the original submission error with a rollback error.
+            self.armTimer() catch {};
             return err;
         };
     } else {
