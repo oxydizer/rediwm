@@ -39,3 +39,8 @@ No live mutation integration or test execution is claimed by this design.
 ## Implementation note — incarnation checks
 
 The live-search result index stores device ID, inode ID, and ctime (seconds and nanoseconds), in addition to the borrowed path and result position. Device/inode alone is insufficient because inode numbers can be reused. ctime is an additional incarnation discriminator, not a universal filesystem generation number; if identity evidence is incomplete or inconsistent, reconciliation must remain conservative rather than transferring selection or cache state.
+
+
+## Implementation accounting update
+
+The current implementation charges 512 bytes per live index entry against the 64 MiB result budget. This is a deliberately conservative bound for the expanded identity/parent/revision value, hash-table slot over-allocation, control storage, and transient old/new table overlap during growth. Result-array accounting charges three `Item` slots per live result to cover peak old/new array allocations. Revisit these bounds only with allocator-layout evidence and equivalent or stronger peak-memory coverage.
