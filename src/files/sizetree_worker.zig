@@ -338,11 +338,12 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
     defer svc.destroy();
     svc.attachMutationHub(&hub);
     var path_buf: [4096]u8 = undefined;
+    var root_id: @TypeOf(svc.nodes.items.len) = undefined;
     const first = blk: {
         svc.lock();
         defer svc.unlock();
-        const root = try svc.newNode(root_key, path, .visible);
-        svc.enqueue(root, .visible);
+        root_id = try svc.newNode(root_key, path, .visible);
+        svc.enqueue(root_id, .visible);
         break :blk svc.take(&path_buf) orelse return error.TestSetupFailed;
     };
     const first_scan = switch (first.work) {
@@ -401,7 +402,7 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
         hub.endPublication();
     }
 
-    try std.testing.expectEqual(@as(i64, 3), svc.nodes.items[root].own);
+    try std.testing.expectEqual(@as(i64, 3), svc.nodes.items[root_id].own);
     try std.testing.expectEqual(@as(u32, 2), svc.by_key.count());
     try std.testing.expectEqual(hub.currentEpoch(), svc.mutation_applied_epoch);
 }
