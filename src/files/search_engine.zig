@@ -359,7 +359,7 @@ pub const Engine = struct {
         parent_ctime_sec: i64,
         parent_ctime_nsec: i64,
         parent_revision: u64,
-        target_revision: ?u64,
+        target_revision: ?u64 = null,
     ) !void {
         const lease = self.leases.get(session_id) orelse return error.UnknownSession;
         if (!self.sessions.accepts(lease)) return error.CancelledSession;
@@ -411,7 +411,12 @@ pub const Engine = struct {
             lease.generation,
             parent_path,
             parent_revision,
-        )) {
+        ) or (target_revision != null and !self.scheduler.acceptsRevision(
+            session_id,
+            lease.generation,
+            path,
+            target_revision.?,
+        ))) {
             task.deinit(self.allocator);
             self.removeActiveValidation(session_id, lease.generation, path, parent_revision, target_revision, expected, expected_parent);
             return error.SupersededValidation;
@@ -422,7 +427,7 @@ pub const Engine = struct {
         } else {
             self.pending_validations.append(self.allocator, task) catch {
                 task.deinit(self.allocator);
-                self.removeActiveValidation(session_id, lease.generation, path, parent_revision, expected, expected_parent);
+                self.removeActiveValidation(session_id, lease.generation, path, parent_revision, target_revision, expected, expected_parent);
                 return error.OutOfMemory;
             };
         }
@@ -515,7 +520,12 @@ pub const Engine = struct {
                     result.lease.generation,
                     result.parent_path,
                     result.parent_revision,
-                ))
+                ) or (result.target_revision != null and !self.scheduler.acceptsRevision(
+                    result.lease.id,
+                    result.lease.generation,
+                    result.path,
+                    result.target_revision.?,
+                )))
             {
                 result.outcome = if (result.lease.isCancelled()) .cancelled else .superseded;
             }
@@ -557,7 +567,12 @@ pub const Engine = struct {
                     task.lease.generation,
                     parent_path,
                     task.parent_revision,
-                ))
+                ) or (task.target_revision != null and !self.scheduler.acceptsRevision(
+                    task.lease.id,
+                    task.lease.generation,
+                    path,
+                    task.target_revision.?,
+                )))
             {
                 var stale = self.pending_validations.orderedRemove(index);
                 self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision, stale.target_revision, stale.expected, stale.expected_parent);
