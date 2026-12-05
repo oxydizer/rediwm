@@ -550,6 +550,13 @@ pub const App = struct {
         const tab = self.current() orelse return;
         const session = tab.session orelse return;
         const focus = self.focused and self.inputTab() != null;
+        // A completion in the selected tab of an unfocused window remains
+        // pending until the user returns to that window.
+        if (focus and tab.completion_attention) {
+            tab.completion_attention = false;
+            self.dirty = true;
+            self.damageStrip();
+        }
         if (focus == self.reported_focus) return;
         self.reported_focus = focus;
         tc.ft_focus(session, focus);
