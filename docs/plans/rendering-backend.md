@@ -24,7 +24,9 @@ for Automatic and for hardware cursors on HDR outputs is recorded in
   [frame submission](../../src/vk/frame.c)
 * Intel ANV and NVIDIA 620 passed the headless hardware pixel suite, including
   all six NV12 matrix/range combinations, explicit acquire/release, damage,
-  FP16 composition, PQ encoding, Panorama and Cover Flow. The linear P010
+  FP16 composition, PQ encoding, Panorama and Cover Flow. On Intel, a real
+  mpv Vulkan client playing HDR10 bars matched the colour references on both
+  headless composition paths. The linear P010
   fixture did not yield a usable texture on these two drivers. The private
   wlroots 0.20.2 build includes the native attachment-load dependency fix
   found with Khronos synchronization validation. A lavapipe-only ICD on this
