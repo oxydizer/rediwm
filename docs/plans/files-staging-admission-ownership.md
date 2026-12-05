@@ -163,7 +163,7 @@ Do not advance to production integration until the namespace recognition policy 
 
 #### 2.3.3b — Key-storage hardening checkpoint
 
-Implementation checkpoint on `feat/files-staging-job-holds`; latest commit: `7a4a55edbf53615aa0b220cb696ad086fc8b06f7`.
+Implementation checkpoint on `feat/files-staging-job-holds`; latest commit: `3334817d0d24a9ddb796e7cea34671d512a01c29`.
 
 Implemented in source (not yet compiled or runtime-qualified):
 - Secure absolute state-directory walking from a pinned root descriptor, component-by-component with `openat(O_DIRECTORY|O_NOFOLLOW)`; missing components are created individually, synchronized and set to 0700.
