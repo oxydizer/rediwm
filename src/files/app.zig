@@ -1188,6 +1188,7 @@ pub const App = struct {
     // app_search.zig
     pub const syncRecursiveSearch = app_search.sync;
     pub const acceptRecursiveSearchResult = app_search.acceptResult;
+    pub const acceptValidationResult = app_search.acceptValidationResult;
     pub const finishRecursiveSearch = app_search.finish;
     pub const requestMoreRecursiveSearch = app_search.requestMoreIfNearEnd;
 
