@@ -12,6 +12,8 @@ const io_job_table = @import("files/io_job_table.zig");
 const io_window_link = @import("files/io_window_link.zig");
 const io_manager_summary_tests = @import("files/io_manager_summary_tests.zig");
 const io_staging_cleanup_tests = @import("files/io_staging_cleanup_tests.zig");
+const io_staging_namespace_tests = @import("files/io_staging_namespace.zig");
+const io_staging_key_tests = @import("files/io_staging_key.zig");
 const io_coordinator_tests = @import("files/io_coordinator_tests.zig");
 const io_coordinator_policy_tests = @import("files/io_coordinator_policy_tests.zig");
 const io_job_results = @import("files/io_job_results.zig");
@@ -56,6 +58,8 @@ test {
     _ = io_window_link;
     _ = io_manager_summary_tests;
     _ = io_staging_cleanup_tests;
+    _ = io_staging_namespace_tests;
+    _ = io_staging_key_tests;
     _ = io_coordinator_tests;
     _ = io_coordinator_policy_tests;
     _ = io_job_results;
