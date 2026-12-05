@@ -324,6 +324,10 @@ fn validate(input: Task) Result {
         result.outcome = .{ .replaced = .{ .scope = .root, .observed = root_identity } };
         return result;
     }
+    result.lease.updateRootChangeTime(
+        root_identity.ctime_sec,
+        root_identity.ctime_nsec,
+    );
 
     const relative = relativeToRoot(root_path, result.path) orelse {
         result.outcome = .{ .replaced = .{ .scope = .root, .observed = root_identity } };
