@@ -318,6 +318,7 @@ pub const Scheduler = struct {
         path: []const u8,
         depth: usize,
     ) !EnqueueResult {
+        if (depth > self.depth_limit) return error.SearchDepthLimit;
         return self.enqueuePath(lease.id, lease.generation, path, .background_bfs, depth);
     }
 
