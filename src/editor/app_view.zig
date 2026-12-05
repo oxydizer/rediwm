@@ -4,7 +4,7 @@ const std = @import("std");
 const ui = @import("ui").cairo;
 const theme = @import("ui").theme;
 const scrollbar = @import("ui").widgets.scrollbar;
-const p = @import("pango.zig");
+const pango = @import("pango.zig");
 const view = @import("view.zig");
 const app_mod = @import("app.zig");
 const App = app_mod.App;
@@ -125,17 +125,17 @@ pub fn handleScroll(self: *App, amount: f64) void {
 /// The cursor's rectangle in Pango units, with `y` measured from the top
 /// of the text view. A cursor too far away to measure without scrolling
 /// is reported well outside the view, above or below it.
-pub fn caretRect(self: *App) p.Rectangle {
+pub fn caretRect(self: *App) pango.Rectangle {
     const doc = self.document();
     const row = self.port().locate(doc.cursor) orelse return .{ .x = 0, .y = if (doc.cursor < doc.top) -far else far, .width = 0, .height = 18 * 1024 };
-    var rectangle: p.Rectangle = undefined;
-    p.pango_layout_get_cursor_pos(row.line.layout, row.line.index(doc.cursor), &rectangle, null);
+    var rectangle: pango.Rectangle = undefined;
+    pango.pango_layout_get_cursor_pos(row.line.layout, row.line.index(doc.cursor), &rectangle, null);
     rectangle.y += @intFromFloat((row.y + row.line.above) * 1024);
     return rectangle;
 }
 
 /// Like `caretRect`, but first scrolls to a cursor that is far away.
-pub fn caretRectNear(self: *App) p.Rectangle {
+pub fn caretRectNear(self: *App) pango.Rectangle {
     var caret = self.caretRect();
     if (caret.y <= -far / 2 or caret.y >= far / 2) {
         self.port().jumpTo(self.document().cursor);
@@ -144,7 +144,7 @@ pub fn caretRectNear(self: *App) p.Rectangle {
     return caret;
 }
 
-pub fn inputRectangle(self: *App) p.Rectangle {
+pub fn inputRectangle(self: *App) pango.Rectangle {
     const caret = self.caretRect();
     return .{ .x = @intFromFloat(@as(f64, @floatFromInt(caret.x)) / 1024 + self.textOriginX() - self.current().scroll_x), .y = @intFromFloat(@as(f64, @floatFromInt(caret.y)) / 1024 + self.viewTop()), .width = 2, .height = @max(1, @divTrunc(caret.height, 1024)) };
 }

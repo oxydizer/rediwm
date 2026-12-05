@@ -12,7 +12,7 @@ const button = @import("ui").widgets.button;
 const field = @import("ui").widgets.field;
 const dialog = @import("ui").widgets.dialog;
 const menu = @import("ui").context_menu;
-const p = @import("pango.zig");
+const pango = @import("pango.zig");
 const caret_mod = @import("caret.zig");
 const reflow_mod = @import("reflow.zig");
 const input = @import("ui").input;
@@ -116,7 +116,7 @@ pub fn stepReflow(self: *App, now: i64) void {
     if (self.reflow.settle(now) or self.reflow.moving(now)) self.reflow_dirty = true;
 }
 
-pub fn caretDamage(self: *App) p.Rectangle {
+pub fn caretDamage(self: *App) pango.Rectangle {
     const before = self.caret_painted;
     const after = self.caret.box;
     const x: i32 = @intFromFloat(@floor(@min(before.x, after.x)) - 1);
@@ -322,8 +322,8 @@ pub fn paintLine(self: *App, cr: *c.cairo_t, tab: *Tab, row: view.Row, sel: [2]u
     const tokens = theme.global;
     const row_line = row.line;
     const seg = row_line.seg;
-    const iter = p.pango_layout_get_iter(row_line.layout) orelse return;
-    defer p.pango_layout_iter_free(iter);
+    const iter = pango.pango_layout_get_iter(row_line.layout) orelse return;
+    defer pango.pango_layout_iter_free(iter);
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
     // Padding (a compare lining panes up) sits above the text.
@@ -342,24 +342,24 @@ pub fn paintLine(self: *App, cr: *c.cairo_t, tab: *Tab, row: view.Row, sel: [2]u
     accent[3] = 0.35;
     var line_index: c_int = 0;
     while (true) : (line_index += 1) {
-        var rect: p.Rectangle = undefined;
-        p.pango_layout_iter_get_line_extents(iter, null, &rect);
+        var rect: pango.Rectangle = undefined;
+        pango.pango_layout_iter_get_line_extents(iter, null, &rect);
         const y = @as(f64, @floatFromInt(rect.y)) / 1024;
         const h = @as(f64, @floatFromInt(rect.height)) / 1024;
         if (row_y + y > self.viewHeight()) break;
         if (row_y + y + h >= 0) {
-            const line = p.pango_layout_iter_get_line_readonly(iter);
-            const first: usize = @intCast(p.pango_layout_line_get_start_index(line));
-            const next = p.pango_layout_get_line_readonly(row_line.layout, line_index + 1);
-            const end: usize = if (next) |following| @intCast(p.pango_layout_line_get_start_index(following)) else text_len;
+            const line = pango.pango_layout_iter_get_line_readonly(iter);
+            const first: usize = @intCast(pango.pango_layout_line_get_start_index(line));
+            const next = pango.pango_layout_get_line_readonly(row_line.layout, line_index + 1);
+            const end: usize = if (next) |following| @intCast(pango.pango_layout_line_get_start_index(following)) else text_len;
             // Pango extends ranges to the right margin even for lines
             // entirely before the selection, so only ask for lines it intersects.
             if (sel[0] != sel[1] and selection_start < selection_end and selection_start < end and selection_end > first) {
                 var ranges: ?[*]c_int = null;
                 var count: c_int = 0;
-                p.pango_layout_line_get_x_ranges(line, @intCast(selection_start), @intCast(selection_end), &ranges, &count);
+                pango.pango_layout_line_get_x_ranges(line, @intCast(selection_start), @intCast(selection_end), &ranges, &count);
                 if (ranges) |found_ranges| {
-                    defer p.g_free(found_ranges);
+                    defer pango.g_free(found_ranges);
                     var index: usize = 0;
                     while (index < @as(usize, @intCast(count))) : (index += 1) {
                         fill(cr, @as(f64, @floatFromInt(found_ranges[index * 2])) / 1024, y, @as(f64, @floatFromInt(found_ranges[index * 2 + 1] - found_ranges[index * 2])) / 1024, h, accent);
@@ -371,14 +371,14 @@ pub fn paintLine(self: *App, cr: *c.cairo_t, tab: *Tab, row: view.Row, sel: [2]u
                 if (margin > x) fill(cr, x, y, margin - x, h, accent);
             }
             ui.setSource(cr, tokens.window_fg);
-            c.cairo_move_to(cr, @as(f64, @floatFromInt(rect.x)) / 1024, @as(f64, @floatFromInt(p.pango_layout_iter_get_baseline(iter))) / 1024);
-            p.pango_cairo_show_layout_line(cr, line);
+            c.cairo_move_to(cr, @as(f64, @floatFromInt(rect.x)) / 1024, @as(f64, @floatFromInt(pango.pango_layout_iter_get_baseline(iter))) / 1024);
+            pango.pango_cairo_show_layout_line(cr, line);
         }
-        if (p.pango_layout_iter_next_line(iter) == 0) break;
+        if (pango.pango_layout_iter_next_line(iter) == 0) break;
     }
     if (self.focused and !self.find_open and self.close_tab == null and lines.holds(seg, tab.doc.cursor, tab.doc.text.items.len)) {
-        var rectangle: p.Rectangle = undefined;
-        p.pango_layout_get_cursor_pos(row_line.layout, row_line.index(tab.doc.cursor), &rectangle, null);
+        var rectangle: pango.Rectangle = undefined;
+        pango.pango_layout_get_cursor_pos(row_line.layout, row_line.index(tab.doc.cursor), &rectangle, null);
         if (self.preedit.items.len > 0) {
             const x = @as(f64, @floatFromInt(rectangle.x)) / 1024;
             const py = @as(f64, @floatFromInt(rectangle.y + rectangle.height)) / 1024;
@@ -390,9 +390,9 @@ pub fn paintLine(self: *App, cr: *c.cairo_t, tab: *Tab, row: view.Row, sel: [2]u
 }
 
 pub fn paintLineNumber(self: *App, cr: *c.cairo_t, row: view.Row, number: usize, shift: reflow_mod.Offset) void {
-    const iter = p.pango_layout_get_iter(row.line.layout) orelse return;
-    defer p.pango_layout_iter_free(iter);
-    const baseline = @as(f64, @floatFromInt(p.pango_layout_iter_get_baseline(iter))) / 1024;
+    const iter = pango.pango_layout_get_iter(row.line.layout) orelse return;
+    defer pango.pango_layout_iter_free(iter);
+    const baseline = @as(f64, @floatFromInt(pango.pango_layout_iter_get_baseline(iter))) / 1024;
     const y = self.viewTop() + row.y + row.line.above + shift.dy + baseline;
     var buf: [32]u8 = undefined;
     const label = std.fmt.bufPrint(&buf, "{d}", .{number}) catch return;

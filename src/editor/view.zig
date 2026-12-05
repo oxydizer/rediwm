@@ -6,7 +6,7 @@
 //! from the start of the file, which would need every line's height.
 const std = @import("std");
 const c = @import("c_gfx");
-const p = @import("pango.zig");
+const pango = @import("pango.zig");
 const Document = @import("document.zig").Document;
 const lines = @import("lines.zig");
 const a = std.heap.c_allocator;
@@ -22,7 +22,7 @@ const reach_views = 3;
 
 pub const Line = struct {
     seg: lines.Segment,
-    layout: *p.Layout,
+    layout: *pango.Layout,
     /// The row's whole height: the text's, plus any padding.
     height: f64,
     /// Padding above and below the text (a compare lining two panes up:
@@ -47,13 +47,13 @@ pub const Line = struct {
 /// line or scrolling by one line lays out one line. Nothing here depends on
 /// where in the document a segment is, only on its bytes, the width and the font.
 pub const Layouts = struct {
-    const Entry = struct { layout: *p.Layout, height: f64, used: u64, len: usize };
+    const Entry = struct { layout: *pango.Layout, height: f64, used: u64, len: usize };
     const max_entries = 2048;
     const max_bytes = 1024 * 1024;
     map: std.AutoHashMapUnmanaged(u64, Entry) = .empty,
     surface: ?*c.cairo_surface_t = null,
     cr: ?*c.cairo_t = null,
-    font: ?*p.Font = null,
+    font: ?*pango.Font = null,
     family: u64 = 0,
     rendering: ui.text.FontRendering = .balanced,
     fractional: bool = false,
@@ -75,14 +75,14 @@ pub const Layouts = struct {
     pub fn deinit(layouts: *Layouts) void {
         layouts.flush();
         layouts.map.deinit(a);
-        if (layouts.font) |font| p.pango_font_description_free(font);
+        if (layouts.font) |font| pango.pango_font_description_free(font);
         if (layouts.cr) |cr| c.cairo_destroy(cr);
         if (layouts.surface) |surface| c.cairo_surface_destroy(surface);
     }
 
     fn flush(layouts: *Layouts) void {
         var iterator = layouts.map.valueIterator();
-        while (iterator.next()) |entry| p.g_object_unref(entry.layout);
+        while (iterator.next()) |entry| pango.g_object_unref(entry.layout);
         layouts.map.clearRetainingCapacity();
         layouts.bytes = 0;
         layouts.sampled_bytes = 0;
@@ -107,9 +107,9 @@ pub const Layouts = struct {
         layouts.fractional = rendering.usesQuarterPixels(physical_size);
         var buf: [256:0]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{family}, 0) catch "monospace";
-        if (layouts.font) |font| p.pango_font_description_free(font);
-        layouts.font = p.pango_font_description_from_string(name);
-        if (layouts.font) |font| p.pango_font_description_set_absolute_size(font, size * 1024);
+        if (layouts.font) |font| pango.pango_font_description_free(font);
+        layouts.font = pango.pango_font_description_from_string(name);
+        if (layouts.font) |font| pango.pango_font_description_set_absolute_size(font, size * 1024);
         if (layouts.cr) |cr| c.cairo_destroy(cr);
         if (layouts.surface) |surface| c.cairo_surface_destroy(surface);
         layouts.surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1);
@@ -139,7 +139,7 @@ pub const Layouts = struct {
     fn drop(layouts: *Layouts, key: u64) void {
         const removed = (layouts.map.fetchRemove(key) orelse return).value;
         layouts.bytes -= removed.len;
-        p.g_object_unref(removed.layout);
+        pango.g_object_unref(removed.layout);
     }
 
     /// The layout of one segment of `text`, or null if memory ran out.
@@ -147,7 +147,7 @@ pub const Layouts = struct {
         const content = text[seg.start..seg.text_end];
         const key = std.hash.Wyhash.hash(0, content);
         if (layouts.map.getPtr(key)) |entry| {
-            if (entry.len == content.len and std.mem.eql(u8, std.mem.span(p.pango_layout_get_text(entry.layout)), content)) {
+            if (entry.len == content.len and std.mem.eql(u8, std.mem.span(pango.pango_layout_get_text(entry.layout)), content)) {
                 entry.used = layouts.frame;
                 return .{ .seg = seg, .layout = entry.layout, .height = entry.height };
             }
@@ -160,18 +160,18 @@ pub const Layouts = struct {
             layouts.trim_count = @max(max_entries, layouts.map.count() * 2);
             layouts.trim_bytes = @max(max_bytes, layouts.bytes * 2);
         }
-        const layout = p.pango_cairo_create_layout(cr) orelse return null;
-        p.pango_context_set_round_glyph_positions(p.pango_layout_get_context(layout), @intFromBool(!layouts.fractional));
-        p.pango_layout_set_font_description(layout, font);
-        p.pango_layout_set_width(layout, layouts.width);
-        p.pango_layout_set_wrap(layout, 2);
-        p.pango_layout_set_text(layout, content.ptr, @intCast(content.len));
-        p.pango_cairo_update_layout(cr, layout);
-        var extents: p.Rectangle = undefined;
-        p.pango_layout_get_extents(layout, null, &extents);
+        const layout = pango.pango_cairo_create_layout(cr) orelse return null;
+        pango.pango_context_set_round_glyph_positions(pango.pango_layout_get_context(layout), @intFromBool(!layouts.fractional));
+        pango.pango_layout_set_font_description(layout, font);
+        pango.pango_layout_set_width(layout, layouts.width);
+        pango.pango_layout_set_wrap(layout, 2);
+        pango.pango_layout_set_text(layout, content.ptr, @intCast(content.len));
+        pango.pango_cairo_update_layout(cr, layout);
+        var extents: pango.Rectangle = undefined;
+        pango.pango_layout_get_extents(layout, null, &extents);
         const height = @max(1, @as(f64, @floatFromInt(extents.height)) / 1024);
         layouts.map.put(a, key, .{ .layout = layout, .height = height, .used = layouts.frame, .len = content.len }) catch {
-            p.g_object_unref(layout);
+            pango.g_object_unref(layout);
             return null;
         };
         layouts.bytes += content.len;
@@ -384,7 +384,7 @@ pub const Port = struct {
         const local = std.math.clamp(y - top - cur.above, 0, @max(0, cur.textHeight() - 0.01));
         var idx: c_int = 0;
         var trailing: c_int = 0;
-        _ = p.pango_layout_xy_to_index(cur.layout, @intFromFloat(std.math.clamp(x * 1024, -1e9, 1e9)), @intFromFloat(local * 1024), &idx, &trailing);
+        _ = pango.pango_layout_xy_to_index(cur.layout, @intFromFloat(std.math.clamp(x * 1024, -1e9, 1e9)), @intFromFloat(local * 1024), &idx, &trailing);
         var offset = cur.seg.start + @as(usize, @intCast(@max(0, idx)));
         while (insertion and trailing > 0 and offset < cur.seg.text_end) : (trailing -= 1) offset += std.unicode.utf8ByteSequenceLength(port.text()[offset]) catch 1;
         return @min(offset, cur.seg.text_end);
@@ -551,10 +551,10 @@ test "word hits use the character under either half of a glyph" {
     var dy: f64 = 0;
     const port: Port = .{ .doc = &doc, .layouts = &layouts, .height = 100, .dy = &dy };
     const row = port.locate(0).?;
-    var before: p.Rectangle = undefined;
-    var after: p.Rectangle = undefined;
-    p.pango_layout_get_cursor_pos(row.line.layout, 3, &before, null);
-    p.pango_layout_get_cursor_pos(row.line.layout, 4, &after, null);
+    var before: pango.Rectangle = undefined;
+    var after: pango.Rectangle = undefined;
+    pango.pango_layout_get_cursor_pos(row.line.layout, 3, &before, null);
+    pango.pango_layout_get_cursor_pos(row.line.layout, 4, &after, null);
     const x = (@as(f64, @floatFromInt(before.x)) * 0.2 + @as(f64, @floatFromInt(after.x)) * 0.8) / 1024;
     const y = @as(f64, @floatFromInt(before.height)) / 2048;
     try std.testing.expectEqual(@as(usize, 4), port.indexAt(x, y));
