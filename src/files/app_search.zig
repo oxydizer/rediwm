@@ -894,3 +894,53 @@ test "recursive result descendant pruning preserves index positions and accounti
     try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
     try std.testing.expectEqual(@as(usize, 2), app.recursive_result_index.count());
 }
+
+
+test "recursive result admission rolls back both structures on reservation failures" {
+    var induced: usize = 0;
+    for (0..2) |offset| {
+        var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
+        const allocator = failing.allocator();
+        var app = App{
+            .allocator = allocator,
+            .io = undefined,
+            .environ = undefined,
+            .theme_cfg = undefined,
+            .worker = undefined,
+            .history = .{ .allocator = allocator, .current = "/" },
+            .home_dir = "/",
+            .items_arena = std.heap.ArenaAllocator.init(allocator),
+            .recursive_search_active = true,
+        };
+        defer app.items_arena.deinit();
+        defer app.recursive_results.deinit(allocator);
+        defer clearResults(&app);
+        defer app.search.text.deinit(allocator);
+
+        const name = try allocator.dupe(u8, "needle.txt");
+        const label = try allocator.dupe(u8, "needle.txt");
+        const path = try allocator.dupeSentinel(u8, "/root/needle.txt", 0);
+        const entry: @import("io_discovery.zig").SearchEntry = .{
+            .name = undefined,
+            .kind = .other,
+            .metadata = .{ .size = 12, .device_id = 4, .inode_id = 9 },
+        };
+
+        failing.fail_index = failing.alloc_index + offset;
+        failing.resize_fail_index = std.math.maxInt(usize);
+        try std.testing.expectError(
+            error.OutOfMemory,
+            admitResult(&app, entry, 4, 9, name, label, path),
+        );
+        try std.testing.expect(failing.has_induced_failure);
+        induced += 1;
+        try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
+        try std.testing.expectEqual(@as(usize, 0), app.recursive_result_index.count());
+        try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
+
+        allocator.free(name);
+        allocator.free(label);
+        freeSentinel(allocator, path);
+    }
+    try std.testing.expectEqual(@as(usize, 2), induced);
+}
