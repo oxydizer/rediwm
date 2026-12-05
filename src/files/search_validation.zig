@@ -76,6 +76,7 @@ pub const Task = struct {
     expected_parent_ctime_sec: i64,
     expected_parent_ctime_nsec: i64,
     parent_revision: u64,
+    target_revision: ?u64,
 
     pub fn init(
         lease: sessions.SessionLease,
@@ -86,6 +87,7 @@ pub const Task = struct {
         parent_ctime_sec: i64,
         parent_ctime_nsec: i64,
         parent_revision: u64,
+        target_revision: ?u64,
     ) !Task {
         if (path.len == 0 or path[0] != '/') return error.InvalidValidationPath;
         if (path.len > max_validation_path_bytes) return error.ValidationPathTooLong;
@@ -104,6 +106,7 @@ pub const Task = struct {
             .expected_parent_ctime_sec = parent_ctime_sec,
             .expected_parent_ctime_nsec = parent_ctime_nsec,
             .parent_revision = parent_revision,
+            .target_revision = target_revision,
         };
     }
 
@@ -124,6 +127,7 @@ pub const Result = struct {
     path: [:0]u8,
     parent_path: [:0]u8,
     parent_revision: u64,
+    target_revision: ?u64,
     expected: Identity,
     expected_parent: Identity,
     expected_is_directory: bool,
@@ -280,6 +284,7 @@ fn validate(input: Task) Result {
         .path = path,
         .parent_path = parent_path,
         .parent_revision = task.parent_revision,
+        .target_revision = task.target_revision,
         .expected = task.expected,
         .expected_parent = task.expected_parent,
         .expected_is_directory = task.expected_is_directory,
