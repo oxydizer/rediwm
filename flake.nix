@@ -22,6 +22,11 @@
         }
       );
 
+      devShells = forAllSystems (system:
+        let pkgs = nixpkgs.legacyPackages.${system}; in {
+          shaders = pkgs.mkShellNoCC { packages = with pkgs; [ python3 glslang spirv-tools ]; };
+        });
+
       nixosModules.default = self.nixosModules.rediwm;
       nixosModules.rediwm = { pkgs, lib, ... }: {
         imports = [ ./nix/module.nix ];
