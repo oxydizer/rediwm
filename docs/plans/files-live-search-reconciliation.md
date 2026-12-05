@@ -55,10 +55,13 @@ Stage 1 primitives and the initial Stage 2 scheduler/result-index work are commi
 - Engine APIs for subtree invalidation, directory replacement/admission and exact parent reopening.
 - Allocation-safe scheduler reopening: the existing dispatched record remains intact if queue allocation fails.
 - Regression coverage for result-index pruning/accounting, duplicate parent-batch admission, ctime-based inode-reuse detection, candidate-string and reservation allocation failures, scheduler reopening allocation failure, and engine-level directory replacement/parent recovery.
+- Stage 3 validation workers now use a separate bounded pool, component-by-component no-follow root/parent resolution, root and parent identity checks, and typed absent/present/replaced/inaccessible/transient/cancelled/superseded outcomes. Results carry the parent traversal revision and are rejected if that revision changes before publication.
+- Validation admission is capped at 16 worker slots, 64 pending tasks, 8 combined in-flight/pending tasks per session, and 2,048 cumulative validation submissions per session generation. Pending work is retired on session cancellation and subtree invalidation.
+- The main poll loop now drains validation completions separately from traversal completions. Validation result application checks the target and parent identity still match the indexed result.
 
 The implementation deliberately keeps filesystem identity separate from pathname equality. A replacement is never treated as continuity merely because it occupies the same path. Descendants are retired when a directory identity changes, and the replacement directory is scheduled as new work.
 
-**Verification status:** the commits and tests above have not yet been compiled or executed. Do not treat this list as passing qualification. The agreed batch-testing checkpoint remains after Stage 2 and Stage 3 are ready.
+**Verification status:** the commits and tests above have not yet been compiled or executed. Stage 3 still needs integration with the shared mutation mailbox, overlapping active-operation scopes, and a final publication gate; the current validator is a bounded worker/API foundation, not a completed mutation consumer. Do not treat this list as passing qualification. The agreed batch-testing checkpoint remains after Stage 2 and Stage 3 are ready.
 
 ## Qualification matrix
 
