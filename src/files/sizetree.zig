@@ -761,7 +761,7 @@ pub const Service = struct {
                     };
                     node.scanning = true;
                     self.prefer_scan = false;
-                    const hub_epoch = if (self.mutation_hub) |hub| hub.currentEpoch() else 0;
+                    const hub_epoch = if (self.mutation_hub != null) self.mutation_applied_epoch else 0;
                     return .{ .work = .{ .scan = .{
                         .ref = ref,
                         .revision = node.mutation_revision,
