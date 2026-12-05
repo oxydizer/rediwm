@@ -11,6 +11,7 @@ pub const Hub = struct {
     const Slot = struct {
         generation: u64 = 0,
         active: bool = false,
+        pending_delivery: bool = false,
         len: usize = 0,
         path: [path_capacity]u8 = undefined,
     };
@@ -19,6 +20,7 @@ pub const Hub = struct {
     slots: [capacity]Slot = @splat(.{}),
     epoch: u64 = 0,
     applied_epoch: u64 = 0,
+    pending_deliveries: usize = 0,
     active_publications: usize = 0,
     closed: bool = false,
 
@@ -32,7 +34,11 @@ pub const Hub = struct {
     pub fn deinit(self: *Hub) void {
         std.debug.assert(self.closed);
         std.debug.assert(self.active_publications == 0);
-        for (&self.slots) |*slot| std.debug.assert(!slot.active);
+        std.debug.assert(self.pending_deliveries == 0);
+        for (&self.slots) |*slot| {
+            std.debug.assert(!slot.active);
+            std.debug.assert(!slot.pending_delivery);
+        }
         _ = c.pthread_cond_destroy(&self.cond);
         _ = c.pthread_mutex_destroy(&self.mutex);
     }
@@ -69,9 +75,11 @@ pub const Hub = struct {
         // Reserve epoch space for every outstanding end and this begin/end.
         if (self.epoch >= std.math.maxInt(u64) - capacity - 2) return error.EpochExhausted;
         for (&self.slots, 0..) |*slot, i| {
-            if (slot.active or slot.generation == std.math.maxInt(u64)) continue;
+            if (slot.active or slot.pending_delivery or slot.generation == std.math.maxInt(u64)) continue;
             slot.generation += 1;
             slot.active = true;
+            slot.pending_delivery = true;
+            self.pending_deliveries += 1;
             const scope = std.mem.trimEnd(u8, path, "/");
             slot.len = 0;
             // Empty, nonabsolute, root and oversized scopes are global.
@@ -84,7 +92,8 @@ pub const Hub = struct {
         }
         return error.ScopeCapacity;
     }
-    /// Close the lifetime only after the mutation and its consumer delivery finish.
+    /// The filesystem mutation has finished. Its slot remains reserved until
+    /// the consumer acknowledges delivery with completeDelivery().
     pub fn end(self: *Hub, token: Token) !void {
         self.lock();
         defer self.unlock();
@@ -94,6 +103,27 @@ pub const Hub = struct {
         slot.active = false;
         self.advance();
         _ = c.pthread_cond_broadcast(&self.cond);
+    }
+
+    /// Acknowledge that this mutation's cache delivery has been applied.
+    /// The returned epoch is publishable only when every outstanding delivery
+    /// has completed; otherwise the caller's applied watermark must not move.
+    pub fn completeDelivery(self: *Hub, token: Token) !?u64 {
+        self.lock();
+        defer self.unlock();
+        if (token.slot >= capacity) return error.InvalidToken;
+        const slot = &self.slots[token.slot];
+        if (slot.active or !slot.pending_delivery or slot.generation != token.generation)
+            return error.InvalidToken;
+        slot.pending_delivery = false;
+        std.debug.assert(self.pending_deliveries != 0);
+        self.pending_deliveries -= 1;
+        if (self.pending_deliveries == 0) {
+            self.applied_epoch = self.epoch;
+            _ = c.pthread_cond_broadcast(&self.cond);
+            return self.epoch;
+        }
+        return null;
     }
     pub fn currentEpoch(self: *Hub) u64 {
         self.lock();
@@ -114,27 +144,6 @@ pub const Hub = struct {
         }
         return false;
     }
-    /// The dispatcher advances the consumer watermark only after every
-    /// mutation lifetime (including delivery) has ended.
-    pub fn synchronizedEpoch(self: *Hub) ?u64 {
-        self.lock();
-        defer self.unlock();
-        for (&self.slots) |*slot| if (slot.active) return null;
-        return self.epoch;
-    }
-
-    /// Wake parked consumers after the service has advanced its applied epoch.
-    pub fn notifyApplied(self: *Hub, epoch: u64) void {
-        self.lock();
-        if (epoch == self.epoch) {
-            var active = false;
-            for (&self.slots) |*slot| active = active or slot.active;
-            if (!active) self.applied_epoch = epoch;
-        }
-        _ = c.pthread_cond_broadcast(&self.cond);
-        self.unlock();
-    }
-
     /// Park until all mutation lifetimes have ended, their cache deliveries
     /// have been acknowledged, and the requested path is unblocked.
     pub fn wakeWaiters(self: *Hub) void {
