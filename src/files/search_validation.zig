@@ -255,6 +255,15 @@ fn identityFromStat(stat: c.struct_stat, birthtime: BirthTime = .{}) Identity {
     };
 }
 
+fn sameDirectoryIncarnation(current: Identity, expected: Identity) bool {
+    if (current.device != expected.device or current.inode != expected.inode) return false;
+    if (current.birthtime_valid and expected.birthtime_valid) {
+        return current.birthtime_sec == expected.birthtime_sec and
+            current.birthtime_nsec == expected.birthtime_nsec;
+    }
+    return true;
+}
+
 fn classifyFailure(errno: c_int) Outcome {
     if (errno == c.EACCES or errno == c.EPERM) return .{ .inaccessible = .{ .errno = errno } };
     return .{ .transient_failure = .{ .errno = errno } };
@@ -391,7 +400,7 @@ fn validate(input: Task) Result {
     }
     if (result.lease.isCancelled()) return result;
     const parent_identity = identityFromStat(parent_stat, birthTimeFd(parent_cursor.fd));
-    if (!parent_identity.eql(task.expected_parent)) {
+    if (!sameDirectoryIncarnation(parent_identity, task.expected_parent)) {
         result.outcome = .{ .replaced = .{ .scope = .parent, .observed = parent_identity } };
         return result;
     }
