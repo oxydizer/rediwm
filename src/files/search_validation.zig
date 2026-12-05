@@ -46,7 +46,6 @@ pub const Observation = struct {
     mtime_nsec: i64,
     parent: Identity,
     parent_changed: bool,
-    target_changed: bool,
     target_changed: bool = false,
 };
 
@@ -452,8 +451,6 @@ fn validate(input: Task) Result {
         .parent = parent_identity,
         .parent_changed = parent_stat.st_ctim.tv_sec != task.expected_parent_ctime_sec or
             parent_stat.st_ctim.tv_nsec != task.expected_parent_ctime_nsec,
-        .target_changed = target_identity.ctime_sec != task.expected.ctime_sec or
-            target_identity.ctime_nsec != task.expected.ctime_nsec,
         .target_changed = target_stat.st_ctim.tv_sec != task.expected.ctime_sec or
             target_stat.st_ctim.tv_nsec != task.expected.ctime_nsec,
     };
