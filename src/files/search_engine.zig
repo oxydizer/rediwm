@@ -1698,7 +1698,7 @@ test "validation workers reject results after the parent traversal revision chan
             @ptrCast(&validation_context),
             collectValidationTestResult,
         );
-        if (validation_context.results != 0) break;
+        if (validation_context.results >= max_session_validation_inflight) break;
         if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
         var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
         _ = c_api.nanosleep(&delay, null);
