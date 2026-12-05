@@ -431,6 +431,17 @@ pub const Scheduler = struct {
                 // its old work and descendants before scheduling the new one.
                 _ = try self.invalidateSubtree(lease, path);
                 entry.identity_replaced = true;
+            } else if (previous) |seen| {
+                const contents_changed = seen.identity_valid and
+                    (seen.ctime_sec != entry.metadata.ctime_sec or
+                    seen.ctime_nsec != entry.metadata.ctime_nsec);
+                if (contents_changed and seen.priority == null) {
+                    // The same directory object changed its contents or
+                    // metadata. Reopen it with a fresh revision but retain
+                    // descendant deduplication records; this is not identity
+                    // replacement and must not discard unrelated traversal.
+                    _ = try self.reopenDirectory(lease, path);
+                }
             }
 
             const outcome = try self.enqueuePath(
