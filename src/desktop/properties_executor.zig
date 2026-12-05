@@ -175,6 +175,36 @@ test "executor rejects unsupported and empty requests" {
     try std.testing.expectError(error.EmptySelection, executor.submit(2, .{ .properties = .{ .paths = &.{} } }));
 }
 
+test "permission request owns its duplicated descriptor through dialog teardown" {
+    const fd = c.open("/dev/null", c.O_RDONLY | c.O_CLOEXEC);
+    if (fd < 0) return error.OpenFailed;
+    var original_open = true;
+    defer if (original_open) {
+        _ = c.close(fd);
+    };
+
+    const target = @import("../files/properties.zig").PermissionTarget{
+        .path = "/dev/null",
+        .identity = null,
+    };
+    var owned = try requests.create(a, .{ .change_permissions = .{
+        .targets = &.{target},
+        .bit = 0,
+        .enabled = true,
+        .fd = fd,
+    } });
+    const duplicate = owned.request.change_permissions.fd orelse return error.MissingOwnedFd;
+
+    // Closing the dialog closes its pinned descriptor. The accepted request
+    // must retain its independent duplicate until the worker finishes.
+    _ = c.close(fd);
+    original_open = false;
+    try std.testing.expect(c.fcntl(duplicate, c.F_GETFD, @as(c_int, 0)) >= 0);
+
+    owned.deinit();
+    try std.testing.expectEqual(@as(c_int, -1), c.fcntl(duplicate, c.F_GETFD, @as(c_int, 0)));
+}
+
 test "executor returns tagged metadata and retires" {
     var reaper: reaping.Reaper = undefined;
     try reaper.start();
