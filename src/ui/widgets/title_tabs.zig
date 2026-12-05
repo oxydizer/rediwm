@@ -14,11 +14,14 @@ const ring = @import("progress_ring.zig");
 /// What the strip says about a "+" that is still being served.
 pub const Notice = enum { none, opening, failed };
 
+pub const Attention = enum { none, neutral, success, failure };
+
 pub const Tab = struct {
     id: u64,
     title: []const u8,
     active: bool,
     attention: bool,
+    attention_kind: Attention = .none,
     modified: bool = false,
     progress: ring.Progress = .{},
 
@@ -179,6 +182,7 @@ fn hashImpl(strip: Strip, include_titles: bool) u64 {
         }
         h.update(std.mem.asBytes(&entry.active));
         h.update(std.mem.asBytes(&entry.attention));
+        h.update(std.mem.asBytes(&entry.attention_kind));
         h.update(std.mem.asBytes(&entry.modified));
     }
     // The shared painter's palette is independent of the chrome palette.
