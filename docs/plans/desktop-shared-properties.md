@@ -118,6 +118,28 @@ compositor test target without importing the whole Files test root.
 
 Architectural boundaries: Desktop owns presentation and input; Files owns widget behavior and filesystem semantics; the executor owns asynchronous requests; the reaper owns retired resources. No duplicate widgets, second Files service, IPC expansion or unrelated refactoring.
 
+### Final release gate (2026-12-05)
+
+The hardening branch was reconciled with `origin/master` and its changed
+Zig adapter formatted, then qualified locally at `13c23418`. Debug `zig
+build test`, Debug and ReleaseSafe production builds, and the Desktop
+Properties lifecycle harness all passed. The lifecycle harness verified 12
+active reload cycles, 12 paused reload cycles, shutdown drain and event-source
+teardown. `git diff --check` passed; the worktree was clean on push.
+
+ReleaseSafe `zig build test -Doptimize=ReleaseSafe` did **not** pass overall:
+the known, separately tracked `connection_tests.test.signal handler
+registration, duplicate prevention, and unregistration` D-Bus test failed
+(20 passed, 1 failed in that test group). All reported Files tests passed
+(937 passed, 5 skipped), as did the separate 715-test group (2 skipped).
+This is an explicitly accepted pre-existing exception, not a green
+ReleaseSafe suite result.
+
+Live Desktop-versus-Files visual parity was waived by maintainer agreement.
+A genuinely blocked kernel filesystem syscall/FUSE mount remains unqualified;
+existing deterministic barriers instead verify safe nonblocking retirement.
+GitHub Actions on the final branch head must still complete before merge.
+
 ## Phase 4 — verification
 
 Automated fixtures: regular files, directories, symlinks, broken symlinks, multi-selection, mixed permissions, denied permissions, inode replacement, asynchronous totals, stale replies, dismissal and destruction during pending work. Check existing Files and Trash Properties regressions. Run zig build test, zig build test-files, zig build, zig build -Doptimize=ReleaseSafe, zig fmt --check on changed Zig files and git diff --check. Record actual results; do not claim unrun tests. Live compare Desktop and Files on disposable fixtures, including scaling, scrolling, Tab/Shift-Tab, Escape and Open. Update Desktop AGENTS.md with verified architecture. Commit on feature branch and provide pull instructions; no merge.
