@@ -118,6 +118,7 @@ pub fn toggle(self: *Self, world: *World) void {
         out.closePowerMenu();
         out.closeWifi();
         out.closeTransfers();
+        if (out.volume_popup) |popup| popup.close();
         out.closeBattery();
         out.closeCalendar();
     }

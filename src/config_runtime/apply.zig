@@ -408,6 +408,7 @@ pub fn applyRegion(server: *Server) void {
             output.zone_headers.invalidate();
             if (output.start_menu) |menu| menu.refreshCatalog();
             if (output.power_menu) |menu| menu.refreshCapabilities();
+            if (output.volume_popup) |popup| popup.themeChanged();
             if (output.battery_popup) |popup| popup.refresh();
             if (output.wifi_popup) |popup| popup.refresh();
             if (output.transfers_popup) |popup| popup.refresh();

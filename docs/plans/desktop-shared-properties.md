@@ -1,12 +1,12 @@
 # Shared Desktop Properties
 
-Status: executor and reserved retirement validated at 9d597bfe (683 compositor/UI tests passed; 913 Files tests passed, 5 skipped; Debug and ReleaseSafe builds passed). Shared state adapter committed at 6d29e55 and tests at b8e9fb6; not yet compiled or wired. Phase 3 integration pending.
-Base: upstream master 9dd74c655bcdba3aa29d6f02b25301cfcd0de3c0, integrated by 69b088bedc88f6006545efda66e57805c1793a66.
+Status: Desktop Properties implementation merged in PR #186 at 5010e08f3c79d43385164d48a9b50ef2810e9d5f. Phases 3.1–3.4 are integrated; Phase 3.5 hardening and the full Phase 4 release qualification remain in progress on `hardening/desktop-properties`.
+Base: master at 5010e08f3c79d43385164d48a9b50ef2810e9d5f.
 Reference: fix/desktop-inbound-dnd:docs/plans/desktop-files-integration.md.
 
 ## Scope and invariants
 
-Desktop hosts Files' actual properties.State and properties_card rendering. Preserve Trash Properties, existing opening policy, DnD, deletion and Open With. Do not merge the feature into master. Coordinate shared dialog lifecycle changes with the Open With workstream.
+Desktop hosts Files' actual properties.State and properties_card rendering. Preserve separate Trash Properties, existing opening policy, DnD, deletion and Open With. Keep hardening scoped to shared Properties lifecycle, ownership, tests and documentation.
 
 ## Phase 1 — dependency audit
 
@@ -57,7 +57,7 @@ Establish compositor-level retirement ownership, with a lifetime above Desktop. 
 
 Gate: no new synchronous joins during Desktop destruction, dangling callbacks or use-after-free. Existing unrelated watcher teardown is outside scope.
 
-Headless lifecycle harness (2026-12-04, **committed but not yet run**):
+Headless lifecycle harness (2026-12-05, **passed** in a fresh ReleaseSafe worktree at the pre-merge feature commit):
 `python3 tests/desktop_properties_lifecycle.py` toggles real Desktop creation/destruction
 12 times in each of two isolated compositor sessions, then terminates with a
 Desktop still active. The explicit `REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE`
@@ -66,9 +66,15 @@ hook submits a harmless metadata request for `/` at Desktop creation:
 for destruction to cancel. The harness checks one server-owned reaper per
 process, balanced Wayland event-source registration/removal, bounded FD/thread
 counts, callbacks in active mode, zero completed reads in paused mode and
-normal final shutdown. This does **not** simulate a thread blocked inside a
-filesystem syscall, so the in-flight blocked-worker gate remains pending.
-Remove the temporary test hook or keep it explicitly isolated before release.
+normal final shutdown. The lifecycle harness itself uses a cooperative barrier.
+Separate deterministic non-cooperative barriers now cover both the directory-
+size pool and metadata executor. Their tests verify that each reserved reaper
+handoff returns while the reaper is blocked joining the worker. Neither test
+simulates a kernel thread blocked inside a real filesystem syscall;
+a FUSE/hung-mount qualification remains pending. The temporary hook is gated by
+explicit `REDIWM_TEST_DESKTOP_PROPERTIES_*` environment variables and must
+remain isolated from normal runtime behavior until removed or explicitly
+retained for release testing.
 
 ### 3.2 — Shared widget rendering
 
@@ -90,9 +96,49 @@ Gate: correct behavior for regular files, directories, symlinks, broken links an
 
 ### 3.5 — Cleanup and release hardening
 
-Remove legacy ordinary Properties paint/input and redundant adapter code only after parity. Expand lifecycle tests for stalled in-flight work, queue saturation, descriptor lifetime and destruction. Verify Files and Trash regressions. Run the Phase 4 release gate and complete live testing before opening the PR.
+The obsolete small-popup Properties fallback has been removed from Desktop painting; ordinary Properties now has one shared-widget rendering path. Desktop AGENTS.md records the shared widget, executor, scanner and reaper ownership boundaries. Remaining work is release qualification: inspect any other redundant adapter/input paths, verify Files and Trash regressions, run the Phase 4 matrix, and complete live testing.
+
+#### Stalled-worker qualification
+
+The existing headless lifecycle harness exercises a cooperative scanner barrier: Desktop teardown requests stop, the worker wakes, and the process reaper joins it. That verifies the handoff path but does not model a worker that cannot respond to cancellation.
+
+A deterministic non-cooperative barrier now holds a dequeued directory-size job until the test explicitly releases it. The regression test cancels the job, requests pool stop, hands the pool to the reserved reaper slot, and verifies that the handoff returns while the reaper is still blocked joining the worker. It then releases the worker and verifies that retirement completes. This proves the ownership/handoff contract under a stalled worker; it is not a kernel-level blocked syscall or a FUSE/hung-mount test. The real filesystem-syscall case remains an explicit qualification limitation.
+
+The executor now also has a focused descriptor-ownership regression: it
+creates an owned permission request from an open descriptor, closes the
+originating descriptor (as dialog teardown does), verifies the request's
+duplicate remains valid, then verifies request destruction closes that
+duplicate. This checks the request boundary's fd ownership independently of
+permission mutation behavior. The end-to-end accepted chmod regression at
+`367e5724` now passes: the executor accepts an operation while paused, the
+original Properties state closes, the pathname is reused for a replacement
+inode, and the completed operation updates only the pinned original inode.
+The replacement retains its prior mode. This regression runs in the ordinary
+compositor test target without importing the whole Files test root.
 
 Architectural boundaries: Desktop owns presentation and input; Files owns widget behavior and filesystem semantics; the executor owns asynchronous requests; the reaper owns retired resources. No duplicate widgets, second Files service, IPC expansion or unrelated refactoring.
+
+### Final release gate (2026-12-05)
+
+The hardening branch was reconciled with `origin/master` and its changed
+Zig adapter formatted, then qualified locally at `13c23418`. Debug `zig
+build test`, Debug and ReleaseSafe production builds, and the Desktop
+Properties lifecycle harness all passed. The lifecycle harness verified 12
+active reload cycles, 12 paused reload cycles, shutdown drain and event-source
+teardown. `git diff --check` passed; the worktree was clean on push.
+
+ReleaseSafe `zig build test -Doptimize=ReleaseSafe` did **not** pass overall:
+the known, separately tracked `connection_tests.test.signal handler
+registration, duplicate prevention, and unregistration` D-Bus test failed
+(20 passed, 1 failed in that test group). All reported Files tests passed
+(937 passed, 5 skipped), as did the separate 715-test group (2 skipped).
+This is an explicitly accepted pre-existing exception, not a green
+ReleaseSafe suite result.
+
+Live Desktop-versus-Files visual parity was waived by maintainer agreement.
+A genuinely blocked kernel filesystem syscall/FUSE mount remains unqualified;
+existing deterministic barriers instead verify safe nonblocking retirement.
+GitHub Actions on the final branch head must still complete before merge.
 
 ## Phase 4 — verification
 
@@ -103,4 +149,4 @@ Automated fixtures: regular files, directories, symlinks, broken symlinks, multi
 - Plan committed before implementation.
 - Adapter and ownership tests before UI migration.
 - UI migration and legacy removal.
-- Build and live validation pending until executed.
+- At `367e5724`: local `zig build test` passed (including 937 Files tests with 5 skipped, plus 713 tests with 2 skipped); `git diff --check` passed. The earlier baseline at `58626e3a` passed `zig build test-files`, Debug and ReleaseSafe production builds, and the Desktop lifecycle harness. Live Desktop-versus-Files validation remains pending.
