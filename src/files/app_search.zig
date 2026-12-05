@@ -1138,6 +1138,11 @@ test "replayed parent batches update indexed results without duplicating them" {
         .position = 0,
         .device = 4,
         .inode = 9,
+        .parent_identity_valid = true,
+        .parent_device_id = 11,
+        .parent_inode_id = 12,
+        .parent_ctime_sec = 13,
+        .parent_ctime_nsec = 14,
     });
     app.recursive_result_bytes = resultCharge(name.len, label.len, path.len) + result_index_charge;
 
@@ -1153,6 +1158,11 @@ test "replayed parent batches update indexed results without duplicating them" {
             .lease = lease.retain(),
             .batch = batch,
             .directory_path = try allocator.dupeSentinel(u8, "/root", 0),
+            .directory_device_id = 11,
+            .directory_inode_id = 12,
+            .directory_ctime_sec = 13,
+            .directory_ctime_nsec = 14,
+            .directory_identity_valid = true,
             .complete = true,
         });
     }
