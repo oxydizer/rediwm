@@ -381,9 +381,7 @@ fn validate(input: Task) Result {
     }
     if (result.lease.isCancelled()) return result;
     const parent_identity = identityFromStat(parent_stat, birthTimeFd(parent_cursor.fd));
-    if (parent_identity.device != task.expected_parent.device or
-        parent_identity.inode != task.expected_parent.inode)
-    {
+    if (!parent_identity.eql(task.expected_parent)) {
         result.outcome = .{ .replaced = .{ .scope = .parent, .observed = parent_identity } };
         return result;
     }
@@ -535,4 +533,64 @@ test "validation distinguishes present entries from verified absence" {
     missing_task = undefined;
     defer missing_result.deinit();
     try std.testing.expect(missing_result.outcome == .absent);
+}
+
+test "birth time keeps an in-place file metadata change from becoming replacement" {
+    const allocator = std.testing.allocator;
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_validation_birthtime_XXXXXX\\x00";
+    @memcpy(buffer[0..template.len], template);
+    const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse return error.MkdtempFailed;
+    const root = try allocator.dupeSentinel(u8, std.mem.span(root_ptr), 0);
+    defer allocator.free(root);
+    defer _ = c.rmdir(root);
+
+    const file_path = try std.fmt.allocPrintSentinel(allocator, "{s}/file", .{root}, 0);
+    defer allocator.free(file_path);
+    defer _ = c.unlink(file_path);
+    const fd = c.open(file_path, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.FileCreateFailed;
+    _ = c.write(fd, "initial", 7);
+    _ = c.close(fd);
+
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+    try lease.setRootPath(root);
+
+    var root_cursor = try discovery.Cursor.open(root);
+    defer root_cursor.deinit();
+    var root_stat: c.struct_stat = undefined;
+    if (c.fstat(root_cursor.fd, &root_stat) != 0) return error.StatFailed;
+    var file_stat: c.struct_stat = undefined;
+    if (c.fstatat(root_cursor.fd, "file", &file_stat, c.AT_SYMLINK_NOFOLLOW) != 0)
+        return error.StatFailed;
+    const file_identity = identityFromStat(file_stat, birthTimeAt(root_cursor.fd, "file"));
+    const parent_identity = identityFromStat(root_stat, birthTimeFd(root_cursor.fd));
+    if (!file_identity.birthtime_valid or !parent_identity.birthtime_valid)
+        return error.SkipZigTest;
+
+    // chmod changes ctime without replacing the file or changing its parent
+    // directory entry. Birth time remains the stable incarnation token.
+    if (c.chmod(file_path, 0o644) != 0) return error.ChmodFailed;
+    var task = try Task.init(
+        lease,
+        file_path,
+        file_identity,
+        parent_identity,
+        false,
+        parent_identity.ctime_sec,
+        parent_identity.ctime_nsec,
+        1,
+    );
+    var result = validate(task);
+    task = undefined;
+    defer result.deinit();
+
+    switch (result.outcome) {
+        .present => {},
+        else => return error.ExpectedPresentAfterInPlaceChange,
+    }
 }
