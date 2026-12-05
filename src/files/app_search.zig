@@ -160,8 +160,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         else
             continue;
 
-        if (!fold.contains(entry.name, query, .{ .turkish = @import("i18n").isTurkish() }))
-            continue;
+        const matches_query = fold.contains(entry.name, query, .{ .turkish = @import("i18n").isTurkish() });
+        if (!matches_query and !entry.identity_replaced) continue;
 
         const separator: []const u8 = if (std.mem.endsWith(u8, directory, "/")) "" else "/";
         const path = std.fmt.allocPrintSentinel(
@@ -173,6 +173,15 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             self.recursive_search_failed = true;
             continue;
         };
+
+        // The scheduler detects directory identity changes for every
+        // traversed directory, including names that do not match the query.
+        // Descendant matches are therefore pruned before query filtering.
+        if (entry.identity_replaced) _ = pruneDescendants(self, path);
+        if (!matches_query) {
+            freeSentinel(self.allocator, path);
+            continue;
+        }
 
         if (self.recursive_result_index.get(path)) |existing| {
             if (existing.position >= self.recursive_results.items.len) {
@@ -225,7 +234,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 const result_path = item_mut.path;
                 const old_directory = item_mut.is_dir and !item_mut.is_symlink;
                 const new_directory = entry.kind == .directory and !entry.is_symlink;
-                if (old_directory or new_directory) {
+                if ((old_directory or new_directory) and !entry.identity_replaced) {
                     const engine = self.search_engine orelse {
                         self.recursive_search_failed = true;
                         continue;
