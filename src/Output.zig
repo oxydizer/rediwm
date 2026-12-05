@@ -79,6 +79,7 @@ strip_indicator: @import("strip_indicator.zig") = .{},
 osd: @import("osd.zig") = .{},
 start_menu: ?*StartMenu = null,
 calendar: ?*@import("calendar.zig").Calendar = null,
+volume_popup: ?*@import("volume_popup.zig").Popup = null,
 battery_popup: ?*@import("battery_popup.zig").Popup = null,
 wifi_popup: ?*@import("network/popup.zig").Popup = null,
 transfers_popup: ?*@import("transfers/popup.zig").Popup = null,
@@ -410,6 +411,7 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
     var state = wlr.Output.State.init();
     defer state.finish();
     if (blanked) {
+        if (output.volume_popup) |popup| popup.close();
         if (output.lock_commit_pending) {
             // A dark output shows nothing to hide from a lock client.
             output.lock_commit_pending = false;
@@ -612,6 +614,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
         bar.destroy();
     }
     output.closeCalendar();
+    if (output.volume_popup) |popup| popup.close();
     output.closeBattery();
     output.closeWifi();
     output.closeTransfers();

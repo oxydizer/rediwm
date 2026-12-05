@@ -265,6 +265,7 @@ pub fn handleIconWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
         if (output.taskbar) |bar| bar.notifyToplevelsChanged();
         output.dock.invalidate();
         if (output.start_menu) |start_menu| start_menu.iconsReady();
+        if (output.volume_popup) |popup| popup.requestPaint();
     }
     if (server.notifications) |mgr| mgr.iconsReady();
     server.input.window_menu.iconsReady();

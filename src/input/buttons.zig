@@ -55,6 +55,7 @@ pub fn processButton(
         if (idle.interceptWakeButton(button, state)) return;
         idle.notifyActivity(.pointer);
     }
+    if (state == .released and input.volume_buttons != 0 and @import("../volume_popup.zig").routeButton(input, button, state)) return;
     const map_bit: u32 = if (button >= 272 and button < 304) @as(u32, 1) << @as(u5, @intCast(button - 272)) else 0;
     if (state == .pressed) input.server.world.panorama.holdLook();
     if (state == .released and input.mini_map_buttons & map_bit != 0) {
@@ -128,6 +129,7 @@ pub fn processButton(
         input.switcher_buttons &= ~screenshot_bit;
         return;
     }
+    if (state == .pressed and @import("../volume_popup.zig").routeButton(input, button, state)) return;
     if (input.window_menu.node != null) {
         if (state == .pressed) {
             input.tray_buttons |= screenshot_bit;
@@ -489,7 +491,7 @@ pub fn processClientButton(
             }
             return;
         },
-        .mini_map => return,
+        .mini_map, .volume_popup => return,
         .toast => |res| {
             res.toast.pointerButtonDown(res.sx, res.sy);
             return;
