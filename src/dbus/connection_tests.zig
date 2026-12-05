@@ -505,6 +505,24 @@ test "capacity-aware calls report exact queue requirements and restore rejected 
     try std.testing.expectEqual(before, conn.write_buf.items.len);
     try std.testing.expectEqual(@as(usize, 0), conn.pending.items.len);
 
+    // Rejecting another call must preserve unrelated pending ownership and
+    // never invoke its callback synchronously.
+    const Observer = struct {
+        fn callback(owner: ?*anyopaque, _: *Connection, _: Connection.Failure!wire.Message) void {
+            const count: *usize = @ptrCast(@alignCast(owner.?));
+            count.* += 1;
+        }
+    };
+    var completions: usize = 0;
+    try conn.pending.append(a, .{ .serial = 100, .deadline = 0, .owner = &completions, .callback = Observer.callback });
+    try std.testing.expectError(error.QueueFull, conn.callWithCapacity(
+        dest, path, iface, member, "", &body, null, TestResult.callback, 5000, 0, &required,
+    ));
+    try std.testing.expectEqual(@as(usize, 1), conn.pending.items.len);
+    try std.testing.expectEqual(@as(u32, 100), conn.pending.items[0].serial);
+    try std.testing.expectEqual(@as(usize, 0), completions);
+    _ = conn.pending.pop();
+
     conn.write_buf.items.len -= 1;
     required = 777;
     _ = try conn.callWithCapacity(dest, path, iface, member, "", &body, null, TestResult.callback, 5000, 0, &required);
