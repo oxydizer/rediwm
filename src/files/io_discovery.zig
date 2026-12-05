@@ -30,8 +30,7 @@ pub const Batch = struct {
     }
 };
 
-/// Entry returned to recursive search. Metadata is collected without
-/// following symlinks so thumbnail requests can validate their cache keys.
+/// One no-follow stat result, including an optional stable incarnation time.
 const EntryStat = struct {
     size: u64,
     mode: u32,
@@ -100,6 +99,8 @@ fn inspectStatAt(dir_fd: c_int, name: [*:0]const u8) ?EntryStat {
     };
 }
 
+/// Entry returned to recursive search. Metadata is collected without
+/// following symlinks so result indexing can validate namespace identity.
 pub const SearchEntry = struct {
     name: []u8,
     kind: SearchEntryKind,
