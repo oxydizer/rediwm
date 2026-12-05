@@ -420,8 +420,7 @@ fn validate(input: Task) Result {
     };
     defer std.heap.c_allocator.free(basename_z);
 
-    var target_stat: c.struct_stat = undefined;
-    if (c.fstatat(parent_cursor.fd, basename_z, &target_stat, c.AT_SYMLINK_NOFOLLOW) != 0) {
+    const target_stat = discovery.inspectStatAt(parent_cursor.fd, basename_z) orelse {
         const errno = std.c._errno().*;
         if (errno == c.ENOENT) {
             result.outcome = .{ .absent = .{ .root = root_identity, .parent = parent_identity } };
@@ -431,11 +430,19 @@ fn validate(input: Task) Result {
             result.outcome = classifyFailure(errno);
         }
         return result;
-    }
+    };
     if (result.lease.isCancelled()) return result;
 
-    const target_identity = identityFromStat(target_stat, birthTimeAt(parent_cursor.fd, basename_z));
-    const target_is_directory = (target_stat.st_mode & c.S_IFMT) == c.S_IFDIR;
+    const target_identity: Identity = .{
+        .device = target_stat.device_id,
+        .inode = target_stat.inode_id,
+        .ctime_sec = target_stat.ctime_sec,
+        .ctime_nsec = target_stat.ctime_nsec,
+        .birthtime_sec = target_stat.birthtime_sec,
+        .birthtime_nsec = target_stat.birthtime_nsec,
+        .birthtime_valid = target_stat.birthtime_valid,
+    };
+    const target_is_directory = (target_stat.mode & c.S_IFMT) == c.S_IFDIR;
     // Birth time is the preferred incarnation discriminator because ctime
     // changes during ordinary writes and directory-content updates. On
     // filesystems without birth-time support, Identity.eql() falls back to
@@ -444,15 +451,15 @@ fn validate(input: Task) Result {
         target_is_directory == task.expected_is_directory;
     const observation: Observation = .{
         .identity = target_identity,
-        .size = @intCast(@max(target_stat.st_size, 0)),
-        .mode = @intCast(target_stat.st_mode),
-        .mtime_sec = @intCast(target_stat.st_mtim.tv_sec),
-        .mtime_nsec = @intCast(target_stat.st_mtim.tv_nsec),
+        .size = target_stat.size,
+        .mode = target_stat.mode,
+        .mtime_sec = target_stat.mtime_sec,
+        .mtime_nsec = target_stat.mtime_nsec,
         .parent = parent_identity,
         .parent_changed = parent_stat.st_ctim.tv_sec != task.expected_parent_ctime_sec or
             parent_stat.st_ctim.tv_nsec != task.expected_parent_ctime_nsec,
-        .target_changed = target_stat.st_ctim.tv_sec != task.expected.ctime_sec or
-            target_stat.st_ctim.tv_nsec != task.expected.ctime_nsec,
+        .target_changed = target_stat.ctime_sec != task.expected.ctime_sec or
+            target_stat.ctime_nsec != task.expected.ctime_nsec,
     };
     result.outcome = if (same_object)
         .{ .present = observation }
