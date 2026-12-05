@@ -20,7 +20,8 @@ pub const Identity = struct {
 
     pub fn eql(self: Identity, other: Identity) bool {
         if (self.device != other.device or self.inode != other.inode) return false;
-        if (self.birthtime_valid and other.birthtime_valid) {
+        if (self.birthtime_valid != other.birthtime_valid) return false;
+        if (self.birthtime_valid) {
             return self.birthtime_sec == other.birthtime_sec and
                 self.birthtime_nsec == other.birthtime_nsec;
         }
@@ -257,7 +258,8 @@ fn identityFromStat(stat: c.struct_stat, birthtime: BirthTime = .{}) Identity {
 
 fn sameDirectoryIncarnation(current: Identity, expected: Identity) bool {
     if (current.device != expected.device or current.inode != expected.inode) return false;
-    if (current.birthtime_valid and expected.birthtime_valid) {
+    if (current.birthtime_valid != expected.birthtime_valid) return false;
+    if (current.birthtime_valid) {
         return current.birthtime_sec == expected.birthtime_sec and
             current.birthtime_nsec == expected.birthtime_nsec;
     }
