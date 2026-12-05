@@ -63,12 +63,64 @@ fn load(dir: c_int) !ns.Key {
 /// A missing key is created only with explicit caller permission. Invalid
 /// existing keys are never replaced. Directory creation/path walking is
 /// deliberately left to the service startup integration.
+const temporary_name = ".namespace-init.tmp";
+
+/// Remove only our exact temporary basename after proving it is a private,
+/// current-user regular file. A link count of two is accepted only when the
+/// published key is the same inode (the crash window after linkat).
+fn recoverTemporary(dir: c_int) !void {
+    const fd = c.openat(dir, temporary_name, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
+    if (fd < 0) {
+        if (std.posix.errno(fd) == .NOENT) return;
+        return error.UnsafeTemporaryKey;
+    }
+    defer _ = c.close(fd);
+
+    var temp_st: c.struct_stat = undefined;
+    if (c.fstat(fd, &temp_st) != 0) return error.StatFailed;
+    if (temp_st.st_mode & c.S_IFMT != c.S_IFREG or
+        temp_st.st_uid != c.getuid() or temp_st.st_mode & 0o7777 != 0o600 or
+        temp_st.st_size < 0 or temp_st.st_size > 32 or
+        (temp_st.st_nlink != 1 and temp_st.st_nlink != 2))
+        return error.UnsafeTemporaryKey;
+
+    const key_fd = c.openat(dir, "namespace.key", c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW | c.O_NONBLOCK);
+    if (key_fd < 0) {
+        if (std.posix.errno(key_fd) != .NOENT) return error.InvalidKey;
+        if (temp_st.st_nlink != 1) return error.UnsafeTemporaryKey;
+    } else {
+        defer _ = c.close(key_fd);
+        var key_st: c.struct_stat = undefined;
+        if (c.fstat(key_fd, &key_st) != 0) return error.StatFailed;
+        if (key_st.st_mode & c.S_IFMT != c.S_IFREG or
+            key_st.st_uid != c.getuid() or key_st.st_mode & 0o7777 != 0o600 or
+            key_st.st_size != 32 or
+            (key_st.st_nlink != 1 and key_st.st_nlink != 2))
+            return error.InvalidKey;
+        const same_inode = key_st.st_dev == temp_st.st_dev and key_st.st_ino == temp_st.st_ino;
+        if (same_inode) {
+            if (key_st.st_nlink != 2 or temp_st.st_nlink != 2 or temp_st.st_size != 32)
+                return error.UnsafeTemporaryKey;
+        } else if (temp_st.st_nlink != 1) {
+            return error.UnsafeTemporaryKey;
+        }
+    }
+
+    // The directory is pinned and validated as private (0700). No unverified
+    // name is ever removed; the exact temporary name is reserved by this module.
+    if (c.unlinkat(dir, temporary_name, 0) != 0) return error.TemporaryCleanupFailed;
+    if (c.fsync(dir) != 0) return error.KeySyncFailed;
+}
+
 pub fn loadOrCreate(dir: c_int, allow_create: bool) !ns.Key {
     try validateDirectory(dir);
     while (c.flock(dir, c.LOCK_EX) != 0) {
         if (std.posix.errno(@as(c_int, -1)) != .INTR) return error.KeyLockFailed;
     }
     defer _ = c.flock(dir, c.LOCK_UN);
+
+    // Resolve the linkat/unlinkat crash window before validating nlink==1.
+    try recoverTemporary(dir);
     return load(dir) catch |err| {
         if (err != error.KeyMissing or !allow_create) return err;
         return create(dir);
@@ -79,15 +131,10 @@ fn create(dir: c_int) !ns.Key {
     var key: ns.Key = undefined;
     try entropy(&key);
     defer @memset(&key, 0);
-    var nonce: [16]u8 = undefined;
-    try entropy(&nonce);
-    const hex = std.fmt.bytesToHex(nonce, .lower);
-    var buffer: [64]u8 = undefined;
-    const temp = try std.fmt.bufPrintSentinel(&buffer, ".namespace-{s}.tmp", .{&hex}, 0);
-    const fd = c.openat(dir, temp, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
+
+    const fd = c.openat(dir, temporary_name, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
     if (fd < 0) return error.KeyCreateFailed;
     defer _ = c.close(fd);
-    defer _ = c.unlinkat(dir, temp, 0);
     if (c.fchmod(fd, 0o600) != 0) return error.KeyCreateFailed;
     var offset: usize = 0;
     while (offset < key.len) {
@@ -97,9 +144,12 @@ fn create(dir: c_int) !ns.Key {
         offset += @intCast(n);
     }
     if (c.fsync(fd) != 0) return error.KeySyncFailed;
-    // Atomic no-replace publication. Never overwrite a competing key.
-    if (c.linkat(dir, temp, dir, "namespace.key", 0) != 0) return error.KeyPublishFailed;
-    if (c.unlinkat(dir, temp, 0) != 0) return error.KeyPublishFailed;
+
+    // Atomic no-replace publication. A crash after linkat leaves a verifiable
+    // two-link inode; the next initializer removes only the temporary link.
+    if (c.linkat(dir, temporary_name, dir, "namespace.key", 0) != 0)
+        return error.KeyPublishFailed;
+    if (c.unlinkat(dir, temporary_name, 0) != 0) return error.KeyPublishFailed;
     if (c.fsync(dir) != 0) return error.KeySyncFailed;
     return load(dir);
 }
