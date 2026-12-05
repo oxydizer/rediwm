@@ -154,21 +154,39 @@ pub fn call(self: *Connection, destination: []const u8, path: []const u8, interf
 }
 
 pub fn callWithFlags(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, flags: u8) !u32 {
+    return self.callWithCapacity(destination, path, interface, member, signature, body, owner, callback, timeout_ms, flags, null);
+}
+
+/// Opt-in submission accounting. Required bytes are written only on
+/// retryable QueueFull; the output belongs to the caller.
+pub fn callWithCapacity(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, flags: u8, required_bytes: ?*usize) !u32 {
     if (self.unique_name == null) return error.NotRegistered;
-    return self.callInternal(destination, path, interface, member, signature, body, owner, callback, timeout_ms, false, flags);
+    return callInternalWithCapacity(self, destination, path, interface, member, signature, body, owner, callback, timeout_ms, false, flags, required_bytes);
 }
 
 pub fn callInternal(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, is_hello: bool, flags: u8) !u32 {
+    return callInternalWithCapacity(self, destination, path, interface, member, signature, body, owner, callback, timeout_ms, is_hello, flags, null);
+}
+
+fn callInternalWithCapacity(self: *Connection, destination: []const u8, path: []const u8, interface: []const u8, member: []const u8, signature: []const u8, body: *const wire.Writer, owner: ?*anyopaque, callback: ?Callback, timeout_ms: u32, is_hello: bool, flags: u8, required_bytes: ?*usize) !u32 {
     if (self.closed) return error.Disconnected;
     const serial = self.allocateSerial();
     if (callback) |notify| {
         if (self.pending.items.len == pending_limit) return error.TooManyPendingCalls;
         try self.pending.append(self.allocator, .{ .serial = serial, .deadline = nowMs() + @as(i64, @max(1, timeout_ms)), .owner = owner, .callback = notify, .hello = is_hello });
-        errdefer _ = self.pending.pop();
-        try self.armTimer();
-        try self.send(.method_call, flags, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body);
+        self.armTimer() catch |err| {
+            _ = self.pending.pop();
+            return err;
+        };
+        // A failed send has not queued bytes. Remove its pending reservation
+        // and recalculate the timer; keep the original submission error.
+        self.sendWithRequiredBytes(.method_call, flags, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body, required_bytes) catch |err| {
+            _ = self.pending.pop();
+            self.armTimer() catch self.close();
+            return err;
+        };
     } else {
-        try self.send(.method_call, flags | wire.flag_no_reply_expected, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body);
+        try self.sendWithRequiredBytes(.method_call, flags | wire.flag_no_reply_expected, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body, required_bytes);
     }
     return serial;
 }
