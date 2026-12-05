@@ -203,6 +203,48 @@ pub const Engine = struct {
         }
     }
 
+    /// Invalidates queued and dispatched work beneath a namespace path.
+    /// In-flight results become stale through scheduler revision retirement;
+    /// locally retained work is also released immediately.
+    pub fn invalidateSubtree(self: *Engine, session_id: u64, root: []const u8) !usize {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const removed = try self.scheduler.invalidateSubtree(lease, root);
+
+        if (self.pending_directory) |*directory| {
+            if (directory.session_id == session_id and pathWithin(root, directory.path)) {
+                directory.deinit(self.allocator);
+                self.pending_directory = null;
+            }
+        }
+
+        var index: usize = 0;
+        while (index < self.pending_continuations.items.len) {
+            const task = self.pending_continuations.items[index];
+            const path = task.path orelse {
+                index += 1;
+                continue;
+            };
+            if (task.lease.id == session_id and pathWithin(root, path)) {
+                var stale = self.pending_continuations.orderedRemove(index);
+                stale.deinit(self.allocator);
+            } else {
+                index += 1;
+            }
+        }
+        try self.pump();
+        return removed;
+    }
+
+    /// Reopens one previously dispatched directory. Descendant deduplication
+    /// records are retained, so the parent can rediscover children without
+    /// duplicating already-known descendant work.
+    pub fn reopenDirectory(self: *Engine, session_id: u64, path: []const u8) !bool {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const reopened = try self.scheduler.reopenDirectory(lease, path);
+        if (reopened) try self.pump();
+        return reopened;
+    }
+
     /// Stops dispatching new work for a session without discarding queued
     /// directories or worker continuations. Already-running workers finish
     /// their bounded batches; their results remain available to the UI.
@@ -492,6 +534,14 @@ pub const Engine = struct {
         if (self.session_inflight.getPtr(session_id)) |count| count.* += 1;
     }
 };
+
+fn pathWithin(root: []const u8, path: []const u8) bool {
+    if (root.len == 0 or root[0] != '/' or path.len == 0 or path[0] != '/') return false;
+    const trimmed = std.mem.trimEnd(u8, root, "/");
+    if (trimmed.len == 0) return true;
+    return std.mem.eql(u8, trimmed, path) or
+        (path.len > trimmed.len and std.mem.startsWith(u8, path, trimmed) and path[trimmed.len] == '/');
+}
 
 fn hasPendingContinuation(self: *const Engine, session_id: u64) bool {
     for (self.pending_continuations.items) |task| {
