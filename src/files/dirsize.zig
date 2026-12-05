@@ -143,7 +143,7 @@ pub const Pool = struct {
     queue_count: usize = 0,
     // Lifecycle qualification only: hold dequeued work until retirement.
     test_hold_worker: bool = false,
-    // Models a worker blocked in an uninterruptible filesystem operation.
+    // Models a worker stalled in a non-cooperative filesystem operation.
     // Unlike test_hold_worker, stop does not release this barrier.
     test_hold_worker_until_release: bool = false,
     test_release_worker: bool = false,
