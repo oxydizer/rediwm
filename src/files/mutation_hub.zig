@@ -18,6 +18,7 @@ pub const Hub = struct {
     cond: c.pthread_cond_t = undefined,
     slots: [capacity]Slot = @splat(.{}),
     epoch: u64 = 0,
+    applied_epoch: u64 = 0,
     active_publications: usize = 0,
     closed: bool = false,
 
@@ -122,17 +123,22 @@ pub const Hub = struct {
     }
 
     /// Wake parked consumers after the service has advanced its applied epoch.
-    pub fn notifyApplied(self: *Hub) void {
+    pub fn notifyApplied(self: *Hub, epoch: u64) void {
         self.lock();
+        if (epoch == self.epoch) {
+            var active = false;
+            for (&self.slots) |*slot| active = active or slot.active;
+            if (!active) self.applied_epoch = epoch;
+        }
         _ = c.pthread_cond_broadcast(&self.cond);
         self.unlock();
     }
 
-    /// Park until the service's applied watermark is current and the requested
-    /// path is unblocked. Returns false when shutdown closes the hub.
-    pub fn waitForPublicationReady(self: *Hub, applied_epoch: u64, path: []const u8) bool {
+    /// Park until all mutation lifetimes have ended, their cache deliveries
+    /// have been acknowledged, and the requested path is unblocked.
+    pub fn waitForPublicationReady(self: *Hub, path: []const u8) bool {
         self.lock();
-        while (!self.closed and (self.epoch != applied_epoch or self.blocked(path)))
+        while (!self.closed and (self.applied_epoch != self.epoch or self.blocked(path)))
             _ = c.pthread_cond_wait(&self.cond, &self.mutex);
         const open = !self.closed;
         self.unlock();
@@ -150,7 +156,7 @@ pub const Hub = struct {
     pub fn beginPublication(self: *Hub, captured_epoch: u64, path: []const u8) bool {
         self.lock();
         defer self.unlock();
-        if (self.closed or captured_epoch != self.epoch or self.blocked(path)) return false;
+        if (self.closed or captured_epoch != self.epoch or self.applied_epoch != self.epoch or self.blocked(path)) return false;
         self.active_publications += 1;
         return true;
     }
@@ -167,7 +173,7 @@ pub const Hub = struct {
     /// that cannot safely execute while holding the hub mutex.
     pub fn authorize(self: *Hub, applied_epoch: u64, path: []const u8) bool {
         self.lock();
-        if (self.closed or applied_epoch != self.epoch or self.blocked(path)) {
+        if (self.closed or applied_epoch != self.epoch or self.applied_epoch != self.epoch or self.blocked(path)) {
             self.unlock();
             return false;
         }
