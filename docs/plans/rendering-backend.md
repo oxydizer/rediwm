@@ -1,10 +1,60 @@
 # Plan: choosing the rendering backend (Vulkan beside GLES2)
 
-Status: reviewed 2026-12-05 against `85b4fa84`. The rebuilt Stage 0a interop
-spike passed on Intel and NVIDIA with wlroots 0.20.2. **Stage 0b
-is next.** Start with today's GLES2 output as the baseline, including
-Panorama and Cover Flow. The compositor still requires GLES2. D1–D8 stand.
-D7a, D9 and D10 remain open.
+**Implementation status, 2026-12-05.** Vulkan is available as an experimental
+backend in Settings → Displays → Graphics & Rendering. The saved choice takes
+effect at the next sign-in. Automatic selects GLES2. Driver qualification
+for Automatic and for hardware cursors on HDR outputs is recorded in
+[`src/vk/policy.c`](../../src/vk/policy.c). Physical qualification is pending for both capabilities.
+
+## Implementation and qualification
+
+* The two backends share shader sources, std140 draw data, geometry, clipping,
+  redirect ordering and effect parameters. GLES2 keeps lazy programs and
+  uploads changed parameters. Vulkan owns its images, descriptors, pipelines
+  and submissions. Completed fences release texture and buffer references
+  through the display event loop. [Shared pass](../../src/scene_pass_draw.c),
+  [Vulkan backend](../../src/vk/device.c)
+* **D7a** uses the flake's glslang for CI byte comparisons. The local compiler
+  and pinned package both report 16.6.0. Regeneration compiles 21 GLES
+  program variants, validates 26 Vulkan modules and checks their reflected
+  offsets against the C layout. **D9** enables Vulkan in the shell and Nix
+  wlroots recipes. A system build can use `-Dvulkan=false`. **D10** flushes
+  wlroots' pending upload commands through a scratch pass when an uploaded
+  texture is sampled. [Shader tools](../../tools/scene_shaders.py),
+  [frame submission](../../src/vk/frame.c)
+* Intel ANV and NVIDIA 620 passed the headless hardware pixel suite, including
+  all six NV12 matrix/range combinations, explicit acquire/release, damage,
+  FP16 composition, PQ encoding, Panorama and Cover Flow. The linear P010
+  fixture did not yield a usable texture on these two drivers. The private
+  wlroots 0.20.2 build includes the native attachment-load dependency fix
+  found with Khronos synchronization validation. A lavapipe-only ICD on this
+  DRM configuration exercised the GLES2 fallback.
+* On Intel, two baseline runs agreed in all 16 deterministic capture regions.
+  The extracted GLES2 pass and the optimized Vulkan pass both matched those
+  regions at zero tolerance, across scale 1, scale 1.5 and mixed outputs.
+  The existing harness masks the changing taskbar. [Workload and comparison
+  rules](../../tests/scene_baseline.py)
+
+The following measurements are from four-second scale-1 workloads on the
+Intel render node in ReleaseSafe. Process CPU and RSS come from the clean
+runs. Frame CPU and GPU timestamps come from separate instrumented runs.
+
+| Workload | Backend | Process CPU | RSS | Mean frame CPU | Mean GPU interval |
+|---|---|---:|---:|---:|---:|
+| Spinner behind glass | GLES2 | 8.72% | 99.1 MiB | 0.728 ms | 0.125 ms |
+| Spinner behind glass | Vulkan | 9.71% | 89.0 MiB | 0.460 ms | 0.444 ms |
+| Resize | GLES2 | 14.29% | 99.3 MiB | 0.807 ms | 0.271 ms |
+| Resize | Vulkan | 8.06% | 89.3 MiB | 0.678 ms | 0.776 ms |
+
+Five shared-cache launches had median first presentation at 82.9 ms on
+GLES2 and 71.7 ms on Vulkan. Three cold-cache Vulkan launches had a median
+of 118.4 ms. CPU cost varies with the workload, and the GPU interval
+includes time between the queued timestamps. Qualification still needs
+physical DRM presentation and HDR cursor colour checks. The available
+eDP panel advertises no HDR metadata. HDR uses the software cursor, including
+for custom SDR white and night light. [Startup benchmark](../../tests/startup_perf.py)
+
+## Original design and investigation
 
 The request: Settings → Displays gets a **Graphics & Rendering** card with a
 **Rendering backend** choice:
@@ -56,7 +106,7 @@ The request: Settings → Displays gets a **Graphics & Rendering** card with a
 * **D8:** the uniform layout is an explicit std140 block generated from one
   X-macro list per program, with C `static_assert`s on the offsets.
 
-## Where we are
+## Baseline at `85b4fa84`
 
 * `server/setup.zig:55` creates the renderer with `wlr.Renderer.autocreate`.
   At `:64` startup refuses any renderer but GLES2, the renderer policy decided
@@ -282,7 +332,7 @@ Graphics & Rendering
   `renderer`, `renderer_setting` and `renderer_fallback`, and `rediwm-msg`
   prints them.
 
-## Stages
+## Planned stages
 
 **Stage 0a: Vulkan interop spike, throwaway.** Run it on lavapipe and this
 machine's i915 (ANV). Using only the public API, draw a wlroots Vulkan client
@@ -414,7 +464,7 @@ colour on a physical HDR output before lifting the software cursor lock.
 passes, and only on known-good drivers (`VkPhysicalDeviceDriverProperties`).
 Everywhere else it picks GLES2. At this point *Experimental* is dropped.
 
-## Open decisions
+## Options evaluated (D7a, D9 and D10)
 
 * **D7a. Whose glslang produces the committed bytes.**
   * *Recommended:* CI's pinned glslang is the authority. A developer
@@ -477,5 +527,5 @@ Everywhere else it picks GLES2. At this point *Experimental* is dropped.
   the loader loads drivers (ICDs), as 0a measures. More variants mean more
   pipelines, so a pipeline cache under `$XDG_CACHE_HOME`; the greeter never
   uses it.
-* **No GPU-reset handling in either path.** The crash fallback covers a lost
-  Vulkan device.
+* A Vulkan device loss ends the failed compositor and tells the supervisor to
+  restart it on GLES2. The lock report takes precedence during recovery.

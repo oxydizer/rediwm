@@ -51,7 +51,10 @@ def measure(args, base, iteration):
         def acknowledge():
             try:
                 parent.settimeout(15)
-                assert parent.recv(16384), "missing readiness message"
+                packet = parent.recv(16384)
+                while packet in (b"renderer-vulkan", b"renderer-gles2"):
+                    packet = parent.recv(16384)
+                assert packet, "missing readiness message"
                 if not stopped.wait(args.publication_delay_ms / 1000):
                     parent.send(b"ready")
             except Exception as error:
@@ -116,7 +119,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "zig-out/bin/rediwm")
     parser.add_argument("--runs", type=int, default=7)
-    parser.add_argument("--renderer", choices=("pixman", "gles2"), default="gles2")
+    parser.add_argument("--renderer", choices=("pixman", "gles2", "vulkan"), default="gles2")
     parser.add_argument("--scale", default="1")
     parser.add_argument("--native-scaling", action="store_true")
     parser.add_argument("--cold-cache", action="store_true")
@@ -128,6 +131,7 @@ def main():
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="rediwm-startup-perf-") as directory:
         runs = [measure(args, Path(directory), i) for i in range(args.runs)]
+    assert all(run["startup"]["renderer"] == args.renderer for run in runs), "startup fell back to another renderer"
     marks = runs[0]["startup"]
     print(json.dumps({
         "binary": str(args.binary), "build_mode": marks["build_mode"],

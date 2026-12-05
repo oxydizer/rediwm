@@ -19,6 +19,8 @@
 #include <drm/drm_fourcc.h>
 #include <fcntl.h>
 #include <gbm.h>
+#define WLR_USE_UNSTABLE
+#include <wlr/render/gles2.h>
 #include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -71,8 +73,9 @@ static uint32_t active_stride;
 static uint8_t dmabuf_device_bytes[32];
 static size_t dmabuf_device_len;
 static uint32_t dmabuf_format_code;
-static uint64_t dmabuf_modifier;
-static bool have_dmabuf_format;
+struct capture_format { uint32_t fourcc; uint64_t modifier; };
+static struct wl_array capture_formats;
+static bool collect_formats;
 
 static struct gbm_device *gbm_dev;
 static int gbm_fd = -1;
@@ -249,12 +252,12 @@ static void session_dmabuf_device(void *data, struct ext_image_copy_capture_sess
 }
 static void session_dmabuf_format(void *data, struct ext_image_copy_capture_session_v1 *s, uint32_t format, struct wl_array *modifiers) {
   (void)data; (void)s;
-  // First advertised format/modifier pair is enough for this compatibility
-  // spike; a real client would pick based on its own supported formats.
-  if (!have_dmabuf_format && modifiers->size >= sizeof(uint64_t)) {
-    dmabuf_format_code = format;
-    dmabuf_modifier = ((uint64_t *)modifiers->data)[0];
-    have_dmabuf_format = true;
+  if (!collect_formats) return;
+  uint64_t *modifier;
+  wl_array_for_each(modifier, modifiers) {
+    struct capture_format *candidate = wl_array_add(&capture_formats, sizeof(*candidate));
+    assert(candidate);
+    *candidate = (struct capture_format){format, *modifier};
   }
 }
 static void session_done(void *data, struct ext_image_copy_capture_session_v1 *s) {
@@ -389,11 +392,14 @@ static void begin_capture_dmabuf(void) {
   source = ext_output_image_capture_source_manager_v1_create_source(source_mgr, output);
   session = ext_image_copy_capture_manager_v1_create_session(copy_mgr, source, 0);
   session_done_flag = session_stopped_flag = false;
-  have_shm_format = have_dmabuf_format = false;
+  have_shm_format = false;
+  wl_array_init(&capture_formats);
+  collect_formats = true;
   ext_image_copy_capture_session_v1_add_listener(session, &session_listener, NULL);
   while (!session_done_flag && !session_stopped_flag) assert(wl_display_dispatch(display) >= 0);
   assert(session_done_flag);
-  assert(have_dmabuf_format);
+  collect_formats = false;
+  assert(capture_formats.size);
   assert(buf_width > 0 && buf_height > 0);
 
   gbm_fd = open_dmabuf_device();
@@ -401,30 +407,38 @@ static void begin_capture_dmabuf(void) {
   gbm_dev = gbm_create_device(gbm_fd);
   assert(gbm_dev);
 
-  struct gbm_bo *bo;
-  if (dmabuf_modifier == DRM_FORMAT_MOD_INVALID) {
-    bo = gbm_bo_create(gbm_dev, buf_width, buf_height, dmabuf_format_code, GBM_BO_USE_RENDERING);
-  } else {
-    bo = gbm_bo_create_with_modifiers2(gbm_dev, buf_width, buf_height, dmabuf_format_code,
-                                        &dmabuf_modifier, 1, GBM_BO_USE_RENDERING);
+  struct gbm_bo *bo = NULL;
+  struct capture_format *candidate;
+  wl_array_for_each(candidate, &capture_formats) {
+    dmabuf_format_code = candidate->fourcc;
+    if (candidate->modifier == DRM_FORMAT_MOD_INVALID)
+      bo = gbm_bo_create(gbm_dev, buf_width, buf_height, candidate->fourcc, GBM_BO_USE_RENDERING);
+    else
+      bo = gbm_bo_create_with_modifiers2(gbm_dev, buf_width, buf_height, candidate->fourcc,
+                                          &candidate->modifier, 1, GBM_BO_USE_RENDERING);
+    if (bo) break;
   }
+  wl_array_release(&capture_formats);
   assert(bo);
   gbm_active_bo = bo;
 
-  int dmabuf_fd = gbm_bo_get_fd(bo);
-  assert(dmabuf_fd >= 0);
-  uint32_t bo_stride = gbm_bo_get_stride(bo);
-  uint32_t bo_offset = gbm_bo_get_offset(bo, 0);
-  uint64_t bo_modifier = gbm_bo_get_modifier(bo);
-  printf("dmabuf_alloc %u %u %u %#lx\n", bo_stride, bo_offset, dmabuf_format_code, (unsigned long)bo_modifier);
-
+  struct wlr_dmabuf_attributes dma = {.width = (int32_t)buf_width, .height = (int32_t)buf_height,
+      .format = dmabuf_format_code, .modifier = gbm_bo_get_modifier(bo), .n_planes = gbm_bo_get_plane_count(bo)};
+  assert(dma.n_planes > 0 && dma.n_planes <= WLR_DMABUF_MAX_PLANES);
   struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(dmabuf_mgr);
-  zwp_linux_buffer_params_v1_add(params, dmabuf_fd, 0, bo_offset, bo_stride,
-                                  (uint32_t)(bo_modifier >> 32), (uint32_t)(bo_modifier & 0xffffffff));
+  for (int i = 0; i < dma.n_planes; i++) {
+    dma.stride[i] = gbm_bo_get_stride_for_plane(bo, i);
+    dma.offset[i] = gbm_bo_get_offset(bo, i);
+    dma.fd[i] = gbm_bo_get_fd_for_plane(bo, i);
+    assert(dma.fd[i] >= 0);
+    zwp_linux_buffer_params_v1_add(params, dma.fd[i], i, dma.offset[i], dma.stride[i],
+                                   (uint32_t)(dma.modifier >> 32), (uint32_t)dma.modifier);
+  }
+  printf("dmabuf_alloc %u %u %u %#lx\n", dma.stride[0], dma.offset[0], dma.format, (unsigned long)dma.modifier);
   struct wl_buffer *buffer = zwp_linux_buffer_params_v1_create_immed(
       params, (int32_t)buf_width, (int32_t)buf_height, dmabuf_format_code, 0);
   zwp_linux_buffer_params_v1_destroy(params);
-  close(dmabuf_fd);
+
   // Surface a fatal INVALID_WL_BUFFER/INVALID_FORMAT protocol error now,
   // rather than have it show up confusingly on the later capture request.
   assert(wl_display_roundtrip(display) >= 0);
@@ -438,14 +452,26 @@ static void begin_capture_dmabuf(void) {
 
   while (!frame_ready_flag && !frame_failed_flag) assert(wl_display_dispatch(display) >= 0);
   if (frame_failed_flag) {
+    wlr_dmabuf_attributes_finish(&dma);
     printf("failed %u\n", frame_failed_reason);
     return;
   }
 
-  uint32_t map_stride = 0;
-  pixels = gbm_bo_map(bo, 0, 0, buf_width, buf_height, GBM_BO_TRANSFER_READ, &map_stride, &gbm_map_data);
-  assert(pixels && pixels != MAP_FAILED);
-  active_stride = map_stride;
+  pixels = gbm_bo_map(bo, 0, 0, buf_width, buf_height, GBM_BO_TRANSFER_READ, &active_stride, &gbm_map_data);
+  if (!pixels || pixels == MAP_FAILED) {
+    // NVIDIA's tiled renderable buffers need GPU readback. Verify their real
+    // exported planes through an independent consumer on the advertised node.
+    struct wlr_renderer *reader = wlr_gles2_renderer_create_with_drm_fd(gbm_fd);
+    assert(reader);
+    struct wlr_texture *texture = wlr_texture_from_dmabuf(reader, &dma);
+    active_stride = buf_width * 4;
+    pixels = calloc(buf_height, active_stride);
+    assert(pixels && texture && wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+        .data = pixels, .format = dma.format, .stride = active_stride}));
+    wlr_texture_destroy(texture);
+    wlr_renderer_destroy(reader);
+  }
+  wlr_dmabuf_attributes_finish(&dma);
   printf("ready %u %u %u\n", buf_width, buf_height, dmabuf_format_code);
 }
 

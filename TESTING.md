@@ -8,6 +8,21 @@ zig build test
 python3 tests/<name>.py
 ```
 
+For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
+and run `zig build test-scene-pass test-hdr test-vulkan`. Vulkan tests verify
+the active backend, render into buffers with negotiated explicit modifiers,
+and read pixels back. The Vulkan target is available when the selected
+wlroots and development libraries support it. Run `scripts/shaders.sh check`
+after editing shader code or layouts. [Renderer qualification](docs/plans/rendering-backend.md)
+
+`python3 tests/rendering_backend.py` checks config precedence and fallback.
+Use `--gles-only --binary /path/to/rediwm` for a `-Dvulkan=false` build.
+Use `REDIWM_TEST_RENDERER=vulkan` with `tests/panorama.py`,
+`tests/switcher.py`, `tests/scrolling.py cover-flow`, `tests/hdr_linear.py`
+and `tests/hdr_content.py`. Run `tests/hdr_linear.py --ten-bit-capture` on
+a render node with 10-bit capture support. `tests/rediwm_session.py` covers
+crash and device-loss recovery, including a locked session.
+
 `zig build test-video-integration` runs the video suite with generated FFmpeg
 clips and a paced null audio device. It checks VAAPI and shm pixels, software
 fallback, frame steps, keyframe scrubbing, volume and mute, playback rate

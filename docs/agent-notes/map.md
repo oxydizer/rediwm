@@ -13,6 +13,11 @@ lines above it. Group files are `host_*.zig` beside the host (`files/app_*.zig`)
 or a lowercase directory named after a TitleCase host (`Dock.zig` → `dock/`).
 `rg 'fn name\('` finds any body directly.
 
+The scene pass lives in `src/scene_pass*.c`, its Vulkan device and frame
+management in `src/vk/`, and shared shader programs in `src/shaders/`.
+Renderer selection happens in `src/server/renderer.zig`. IPC traversal of
+shared widget state lives in `src/ipc/widget_tree.zig`.
+
 ## Split files
 
 The rules for splitting are in the root [AGENTS.md](../../AGENTS.md).
