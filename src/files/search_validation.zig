@@ -219,8 +219,16 @@ fn validate(input: Task) Result {
         result.outcome = .{ .transient_failure = .{ .errno = c.EINVAL } };
         return result;
     };
-    var root_cursor = discovery.Cursor.open(root_path) catch {
-        result.outcome = classifyFailure(std.c._errno().*);
+    var root_cursor = discovery.Cursor.openRelativeCancellable(
+        "/",
+        root_path[1..],
+        result.lease.cancellationFlag(),
+    ) catch {
+        const errno = std.c._errno().*;
+        result.outcome = if (errno == c.ENOENT or errno == c.ENOTDIR)
+            .{ .replaced = .{ .scope = .root } }
+        else
+            classifyFailure(errno);
         return result;
     };
     defer root_cursor.deinit();
