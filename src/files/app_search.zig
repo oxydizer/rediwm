@@ -200,6 +200,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 // UI state before rebuilding so selection/focus cannot follow
                 // the old object to the new one.
                 const item_mut = &self.recursive_results.items[existing.position];
+                const result_path = item_mut.path;
                 const old_directory = item_mut.is_dir and !item_mut.is_symlink;
                 const new_directory = entry.kind == .directory and !entry.is_symlink;
                 const engine = self.search_engine orelse {
@@ -226,19 +227,28 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                         continue;
                     };
                 }
-                clearProjectedIdentity(self, item_mut.path);
-                item_mut.device_id = entry.metadata.device_id;
-                item_mut.inode_id = entry.metadata.inode_id;
-                item_mut.bytes = @intCast(@min(
+                clearProjectedIdentity(self, result_path);
+                const replacement = self.recursive_result_index.get(result_path) orelse {
+                    self.recursive_search_failed = true;
+                    continue;
+                };
+                if (replacement.position >= self.recursive_results.items.len) {
+                    self.recursive_search_failed = true;
+                    continue;
+                }
+                const replacement_item = &self.recursive_results.items[replacement.position];
+                replacement_item.device_id = entry.metadata.device_id;
+                replacement_item.inode_id = entry.metadata.inode_id;
+                replacement_item.bytes = @intCast(@min(
                     entry.metadata.size,
                     @as(u64, @intCast(std.math.maxInt(i64))),
                 ));
-                item_mut.mtime = entry.metadata.mtime_sec;
-                item_mut.mode = @intCast(entry.metadata.mode);
-                item_mut.is_dir = entry.kind == .directory;
-                item_mut.is_symlink = entry.is_symlink;
-                item_mut.is_broken = false;
-                if (self.recursive_result_index.getPtr(item_mut.path)) |indexed| {
+                replacement_item.mtime = entry.metadata.mtime_sec;
+                replacement_item.mode = @intCast(entry.metadata.mode);
+                replacement_item.is_dir = entry.kind == .directory;
+                replacement_item.is_symlink = entry.is_symlink;
+                replacement_item.is_broken = false;
+                if (self.recursive_result_index.getPtr(result_path)) |indexed| {
                     indexed.device = entry.metadata.device_id;
                     indexed.inode = entry.metadata.inode_id;
                 } else {
