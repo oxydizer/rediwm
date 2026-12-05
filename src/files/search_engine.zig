@@ -359,6 +359,7 @@ pub const Engine = struct {
     ) !void {
         const lease = self.leases.get(session_id) orelse return error.UnknownSession;
         if (!self.sessions.accepts(lease)) return error.CancelledSession;
+        if (self.hasActiveValidation(session_id, lease.generation, path, parent_revision)) return;
         const work = self.session_validation_work.get(session_id) orelse return error.UnknownSession;
         if (work >= max_session_validations) return error.ValidationWorkLimit;
         const inflight = self.validation_inflight_by_session.get(session_id) orelse return error.UnknownSession;
@@ -382,10 +383,6 @@ pub const Engine = struct {
             parent_ctime_nsec,
             parent_revision,
         );
-        if (self.hasActiveValidation(session_id, lease.generation, path, parent_revision)) {
-            task.deinit(self.allocator);
-            return;
-        }
         const active_path = self.allocator.dupe(u8, path) catch {
             task.deinit(self.allocator);
             return error.OutOfMemory;
@@ -486,6 +483,7 @@ pub const Engine = struct {
             };
             const parent_path = task.parent_path orelse {
                 var invalid = self.pending_validations.orderedRemove(index);
+                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, path, invalid.parent_revision);
                 invalid.deinit(self.allocator);
                 continue;
             };
@@ -594,6 +592,7 @@ pub const Engine = struct {
             };
             if (task.lease.id == session_id and pathWithin(root, path)) {
                 var stale = self.pending_validations.orderedRemove(index);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, path, stale.parent_revision);
                 stale.deinit(self.allocator);
             } else {
                 index += 1;
@@ -868,6 +867,7 @@ pub const Engine = struct {
             self.pool.isIdle() and
             self.validation_inflight == 0 and
             self.pending_validations.items.len == 0 and
+            self.active_validations.items.len == 0 and
             self.validation_pool.isIdle();
     }
 
@@ -890,7 +890,8 @@ pub const Engine = struct {
             (self.pending_directory == null or self.pending_directory.?.session_id != session_id) and
             !hasPendingContinuation(self, session_id) and
             (self.validation_inflight_by_session.get(session_id) orelse 0) == 0 and
-            !hasPendingValidation(self, session_id);
+            !hasPendingValidation(self, session_id) and
+            !hasActiveValidationForSession(self, session_id);
     }
 
     fn markSubmitted(self: *Engine, session_id: u64) void {
@@ -909,6 +910,13 @@ fn pathWithin(root: []const u8, path: []const u8) bool {
 fn hasPendingContinuation(self: *const Engine, session_id: u64) bool {
     for (self.pending_continuations.items) |task| {
         if (task.lease.id == session_id) return true;
+    }
+    return false;
+}
+
+fn hasActiveValidationForSession(self: *const Engine, session_id: u64) bool {
+    for (self.active_validations.items) |active| {
+        if (active.session_id == session_id) return true;
     }
     return false;
 }
