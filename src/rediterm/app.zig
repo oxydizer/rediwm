@@ -554,6 +554,7 @@ pub const App = struct {
         // pending until the user returns to that window.
         if (focus and tab.completion_attention) {
             tab.completion_attention = false;
+            tab.completion_result = .none;
             self.dirty = true;
             self.damageStrip();
         }
