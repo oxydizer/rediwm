@@ -147,6 +147,11 @@ const SeenDirectory = struct {
     priority: ?Priority,
     depth: usize,
     revision: u64,
+    identity_valid: bool = false,
+    device_id: u64 = 0,
+    inode_id: u64 = 0,
+    ctime_sec: i64 = 0,
+    ctime_nsec: i64 = 0,
 };
 
 const SessionQueue = struct {
@@ -345,7 +350,7 @@ pub const Scheduler = struct {
         lease: sessions.SessionLease,
         parent_path: []const u8,
         parent_depth: usize,
-        batch: *const discovery.SearchBatch,
+        batch: *discovery.SearchBatch,
         priority: Priority,
     ) !usize {
         if (lease.isCancelled()) return error.CancelledSession;
@@ -357,10 +362,12 @@ pub const Scheduler = struct {
             if (!isValidChildName(entry.name))
                 return error.InvalidDirectoryName;
             if (parent_depth >= self.depth_limit) return error.SearchDepthLimit;
+            if (entry.metadata.device_id == null or entry.metadata.inode_id == null)
+                return error.MissingDirectoryIdentity;
         }
 
         var added: usize = 0;
-        for (batch.entries.items) |entry| {
+        for (batch.entries.items) |*entry| {
             if (entry.kind != .directory) continue;
 
             const separator: []const u8 =
@@ -373,6 +380,25 @@ pub const Scheduler = struct {
             defer self.allocator.free(path);
             if (path.len > self.path_limit) return error.SearchPathTooLong;
 
+            const device_id = entry.metadata.device_id.?;
+            const inode_id = entry.metadata.inode_id.?;
+            const session_index = self.find(lease.id) orelse return error.UnknownSession;
+            const previous = self.sessions.items[session_index].seen.get(path);
+            const replaced = if (previous) |seen|
+                seen.identity_valid and
+                    (seen.device_id != device_id or seen.inode_id != inode_id or
+                    seen.ctime_sec != entry.metadata.ctime_sec or
+                    seen.ctime_nsec != entry.metadata.ctime_nsec)
+            else
+                false;
+
+            if (replaced) {
+                // A path now names a different directory incarnation. Retire
+                // its old work and descendants before scheduling the new one.
+                _ = try self.invalidateSubtree(lease, path);
+                entry.identity_replaced = true;
+            }
+
             const outcome = try self.enqueuePath(
                 lease.id,
                 lease.generation,
@@ -381,6 +407,14 @@ pub const Scheduler = struct {
                 parent_depth + 1,
             );
             if (outcome == .added) added += 1;
+
+            const refreshed_index = self.find(lease.id) orelse return error.UnknownSession;
+            const current = self.sessions.items[refreshed_index].seen.getPtr(path) orelse return error.SchedulerQueueCorrupt;
+            current.identity_valid = true;
+            current.device_id = device_id;
+            current.inode_id = inode_id;
+            current.ctime_sec = entry.metadata.ctime_sec;
+            current.ctime_nsec = entry.metadata.ctime_nsec;
         }
         return added;
     }
