@@ -727,3 +727,71 @@ test "socket write releases outbound capacity without flush callbacks" {
     loop.dispatchIdle();
     try std.testing.expectEqual(@as(usize, 1), owner.calls);
 }
+
+
+test "capacity observer callback may close and unregister itself" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var sockets: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.socketpair(
+        std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &sockets,
+    ));
+    defer _ = c.close(sockets[1]);
+    const Owner = struct {
+        calls: usize = 0,
+        fn notified(owner: ?*anyopaque, conn: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.calls += 1;
+            conn.unregisterCapacityObserver();
+            conn.close();
+        }
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = sockets[0], .event_loop = loop };
+    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notified });
+    try conn.armCapacityInterest(.{});
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+    try std.testing.expect(conn.closed);
+    try std.testing.expect(conn.capacity_observer == null);
+    try std.testing.expect(conn.capacity_idle == null);
+    try std.testing.expectEqual(@as(usize, 0), conn.callback_depth);
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+}
+
+test "capacity observer cancellation precedes pending callbacks on close" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var sockets: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.socketpair(
+        std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &sockets,
+    ));
+    defer _ = c.close(sockets[1]);
+    const Owner = struct {
+        notices: usize = 0,
+        completions: usize = 0,
+        fn notified(owner: ?*anyopaque, _: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.notices += 1;
+        }
+        fn finished(owner: ?*anyopaque, conn: *Connection, _: Connection.Failure!wire.Message) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.completions += 1;
+            std.debug.assert(conn.capacity_observer == null);
+            std.debug.assert(conn.capacity_idle == null);
+        }
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = sockets[0], .event_loop = loop };
+    defer conn.pending.deinit(std.testing.allocator);
+    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notified });
+    try conn.pending.append(std.testing.allocator, .{ .serial = 7, .deadline = 0, .owner = &owner, .callback = Owner.finished });
+    try conn.armCapacityInterest(.{});
+    conn.close();
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.completions);
+    try std.testing.expectEqual(@as(usize, 0), owner.notices);
+}
