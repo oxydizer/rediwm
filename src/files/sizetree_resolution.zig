@@ -235,7 +235,7 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
     defer if (prepared_name) |name| svc.allocator.free(name);
 
     if (k != null and svc.by_key.get(k.?) == null) {
-        const wanted_level = level orelse return false;
+        if (level == null) return false;
         prepared_name = svc.allocator.dupe(u8, job.path) catch {
             svc.queueResolution(entry);
             return true;
@@ -250,7 +250,6 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
                 return true;
             };
         }
-        _ = wanted_level;
     }
 
     var publication_hub: ?*@import("mutation_hub.zig").Hub = null;
