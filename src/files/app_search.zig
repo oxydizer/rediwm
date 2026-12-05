@@ -799,8 +799,8 @@ test "recursive result descendant pruning preserves index positions and accounti
         .recursive_search_active = true,
     };
     defer app.items_arena.deinit();
-    defer clearResults(&app);
     defer app.recursive_results.deinit(allocator);
+    defer clearResults(&app);
     defer app.search.text.deinit(allocator);
 
     const paths = [_][]const u8{
