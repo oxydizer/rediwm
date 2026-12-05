@@ -96,6 +96,21 @@ pub const SessionLease = struct {
     /// available, birth-time incarnation identity. Later tasks must match it
     /// before resolving descendants. ctime is deliberately excluded because
     /// root directory contents change it during ordinary search activity.
+    /// Stores a mutable root-directory change-time stamp separately from
+    /// root identity. Directory ctime changes with namespace contents.
+    pub fn updateRootChangeTime(self: SessionLease, ctime_sec: i64, ctime_nsec: i64) void {
+        self.token.root_ctime_sec.store(ctime_sec, .release);
+        self.token.root_ctime_nsec.store(ctime_nsec, .release);
+    }
+
+    pub fn rootChangeTime(self: SessionLease) ?[2]i64 {
+        if (self.token.root_identity_state.load(.acquire) != 2) return null;
+        return .{
+            self.token.root_ctime_sec.load(.acquire),
+            self.token.root_ctime_nsec.load(.acquire),
+        };
+    }
+
     pub fn rootIdentity(self: SessionLease) ?RootIdentity {
         if (self.token.root_identity_state.load(.acquire) != 2) return null;
         return .{
