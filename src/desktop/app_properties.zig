@@ -192,6 +192,7 @@ test "retired Properties executor hands off while a running request is stalled" 
     var reaper: reaping.Reaper = undefined;
     try reaper.start();
     var reaper_stopped = false;
+    defer if (!reaper_stopped) reaper.deinit();
 
     const executor = try executor_mod.Executor.start(std.testing.io, &reaper);
     var retired = false;
@@ -199,7 +200,6 @@ test "retired Properties executor hands off while a running request is stalled" 
     defer {
         if (!released) executor.releaseRunningForTest();
         if (!retired) executor.retire();
-        if (!reaper_stopped) reaper.deinit();
     }
 
     executor.holdRunningUntilTestRelease();
