@@ -287,64 +287,21 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             continue;
         };
 
-        const result_bytes = resultCharge(name.len, label.len, path.len);
-        const index_bytes = result_index_charge;
-        if (result_bytes +| index_bytes > max_result_memory_bytes -| self.recursive_result_bytes) {
+        admitResult(self, entry, name, label, path) catch |err| {
             self.allocator.free(name);
             self.allocator.free(label);
             freeSentinel(self.allocator, path);
-            self.recursive_search_truncated = true;
-            self.search_engine.?.cancel(self.search_session_id);
-            self.recursive_search_running = false;
-            self.recursive_search_paused = false;
-            self.loading = false;
-            break;
-        }
-
-        // Reserve both structures before transferring ownership. The index
-        // key borrows path, which becomes owned by the result array below.
-        self.recursive_results.ensureUnusedCapacity(self.allocator, 1) catch {
-            self.allocator.free(name);
-            self.allocator.free(label);
-            freeSentinel(self.allocator, path);
+            if (err == error.ResultMemoryLimit) {
+                self.recursive_search_truncated = true;
+                self.search_engine.?.cancel(self.search_session_id);
+                self.recursive_search_running = false;
+                self.recursive_search_paused = false;
+                self.loading = false;
+                break;
+            }
             self.recursive_search_failed = true;
             continue;
         };
-        self.recursive_result_index.ensureTotalCapacity(
-            self.allocator,
-            self.recursive_result_index.count() + 1,
-        ) catch {
-            self.allocator.free(name);
-            self.allocator.free(label);
-            freeSentinel(self.allocator, path);
-            self.recursive_search_failed = true;
-            continue;
-        };
-
-        const position = self.recursive_results.items.len;
-        self.recursive_results.appendAssumeCapacity(.{
-            .name = name,
-            .label = label,
-            .path = path,
-            .is_dir = entry.kind == .directory,
-            .is_symlink = entry.is_symlink,
-            .is_broken = false,
-            .bytes = @intCast(@min(
-                entry.metadata.size,
-                @as(u64, @intCast(std.math.maxInt(i64))),
-            )),
-            .mtime = entry.metadata.mtime_sec,
-            .mode = @intCast(entry.metadata.mode),
-            .icon_name = "",
-            .device_id = entry.metadata.device_id,
-            .inode_id = entry.metadata.inode_id,
-        });
-        self.recursive_result_index.putAssumeCapacity(path, .{
-            .position = position,
-            .device = entry.metadata.device_id,
-            .inode = entry.metadata.inode_id,
-        });
-        self.recursive_result_bytes += result_bytes + index_bytes;
         added = true;
     }
 
@@ -423,6 +380,54 @@ const Item = @import("worker.zig").Item;
 /// string overhead. Insertion and removal must use the same calculation.
 fn resultCharge(name_len: usize, label_len: usize, path_len: usize) usize {
     return @sizeOf(Item) + name_len + label_len + path_len + 3;
+}
+
+/// Transactionally admits a fully allocated candidate. On error, ownership
+/// remains with the caller and neither the result array nor index gains an
+/// entry. Capacity changes are harmless; logical state and accounting do not
+/// change until both reservations have succeeded.
+fn admitResult(
+    self: *App,
+    entry: @import("io_discovery.zig").SearchEntry,
+    name: []u8,
+    label: []u8,
+    path: [:0]u8,
+) !void {
+    const result_bytes = resultCharge(name.len, label.len, path.len);
+    const index_bytes = result_index_charge;
+    if (result_bytes +| index_bytes > max_result_memory_bytes -| self.recursive_result_bytes)
+        return error.ResultMemoryLimit;
+
+    try self.recursive_results.ensureUnusedCapacity(self.allocator, 1);
+    try self.recursive_result_index.ensureTotalCapacity(
+        self.allocator,
+        self.recursive_result_index.count() + 1,
+    );
+
+    const position = self.recursive_results.items.len;
+    self.recursive_results.appendAssumeCapacity(.{
+        .name = name,
+        .label = label,
+        .path = path,
+        .is_dir = entry.kind == .directory,
+        .is_symlink = entry.is_symlink,
+        .is_broken = false,
+        .bytes = @intCast(@min(
+            entry.metadata.size,
+            @as(u64, @intCast(std.math.maxInt(i64))),
+        )),
+        .mtime = entry.metadata.mtime_sec,
+        .mode = @intCast(entry.metadata.mode),
+        .icon_name = "",
+        .device_id = entry.metadata.device_id,
+        .inode_id = entry.metadata.inode_id,
+    });
+    self.recursive_result_index.putAssumeCapacity(path, .{
+        .position = position,
+        .device = entry.metadata.device_id,
+        .inode = entry.metadata.inode_id,
+    });
+    self.recursive_result_bytes += result_bytes + index_bytes;
 }
 
 fn freeResult(allocator: std.mem.Allocator, item: Item) void {
