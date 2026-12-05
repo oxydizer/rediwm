@@ -488,7 +488,26 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
             }
         },
         .replaced => |replacement| {
-            if (replacement.scope != .entry or replacement.observation == null) {
+            switch (replacement.scope) {
+                .root => {
+                    if (replacement.observed) |_| {
+                        restartRecursiveRoot(self);
+                    } else {
+                        markRecursiveRootUnavailable(self);
+                    }
+                    return;
+                },
+                .parent => {
+                    const observed = replacement.observed orelse {
+                        self.recursive_search_failed = true;
+                        return;
+                    };
+                    reconcileReplacedParent(self, owned.parent_path, observed);
+                    return;
+                },
+                .entry => {},
+            }
+            if (replacement.observation == null) {
                 self.recursive_search_failed = true;
                 return;
             }
@@ -571,6 +590,127 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
         .inaccessible, .transient_failure => self.recursive_search_failed = true,
         .cancelled, .superseded => {},
     }
+}
+
+/// A validated root replacement starts a fresh generation. The query and
+/// root spelling stay intact, but no result from the previous root incarnation
+/// may survive into the new projection.
+fn restartRecursiveRoot(self: *App) void {
+    const engine = self.search_engine orelse {
+        markRecursiveRootUnavailable(self);
+        return;
+    };
+    const root = self.recursive_root orelse {
+        markRecursiveRootUnavailable(self);
+        return;
+    };
+
+    clearResults(self);
+    self.recursive_search_running = false;
+    self.recursive_search_paused = false;
+    self.recursive_search_truncated = false;
+    self.recursive_search_failed = false;
+    self.recursive_result_limit = initial_result_limit;
+    self.recursive_result_bytes = 0;
+    self.recursive_next_projection_count = 32;
+
+    const generation = engine.start(self.search_session_id, root) catch {
+        markRecursiveRootUnavailable(self);
+        return;
+    };
+    self.recursive_generation = generation;
+    self.recursive_search_active = true;
+    self.recursive_search_running = true;
+    self.loading = true;
+    self.loading_since = @import("app_draw.zig").nowMs();
+    self.scan_notice_shown = false;
+    self.recursive_search_dirty = true;
+    if (self.selection_band == null and self.drag_origin == null and
+        !self.wheel_glide.active())
+    {
+        self.recursive_search_dirty = false;
+        self.rebuildView();
+    }
+}
+
+/// A root that no longer resolves is not an empty successful search. Retire
+/// all old results and traversal while preserving the user's query and path.
+fn markRecursiveRootUnavailable(self: *App) void {
+    if (self.search_engine) |engine| engine.cancel(self.search_session_id);
+    clearResults(self);
+    self.recursive_search_running = false;
+    self.recursive_search_paused = false;
+    self.recursive_search_truncated = false;
+    self.recursive_search_failed = true;
+    self.loading = false;
+    self.scan_notice_shown = false;
+    self.recursive_search_dirty = true;
+    self.setStatusNotice(tr("Search location is no longer available"), true);
+    if (self.selection_band == null and self.drag_origin == null and
+        !self.wheel_glide.active())
+    {
+        self.recursive_search_dirty = false;
+        self.rebuildView();
+    }
+}
+
+/// A parent replacement invalidates only that directory's descendants. The
+/// replacement is rescheduled beneath its still-current parent; any matching
+/// row for the directory itself is retained but loses old identity-bound UI
+/// state.
+fn reconcileReplacedParent(
+    self: *App,
+    parent_path: []const u8,
+    observed: search_validation.Identity,
+) void {
+    const root = self.recursive_root orelse {
+        self.recursive_search_failed = true;
+        return;
+    };
+    if (std.mem.eql(u8, parent_path, root)) {
+        restartRecursiveRoot(self);
+        return;
+    }
+    const grandparent = std.fs.path.dirname(parent_path) orelse {
+        self.recursive_search_failed = true;
+        return;
+    };
+    const engine = self.search_engine orelse {
+        self.recursive_search_failed = true;
+        return;
+    };
+    engine.replaceDirectoryUnderParent(
+        self.search_session_id,
+        parent_path,
+        grandparent,
+    ) catch {
+        self.recursive_search_failed = true;
+        return;
+    };
+
+    _ = pruneDescendants(self, parent_path);
+    if (self.recursive_result_index.get(parent_path)) |indexed| {
+        if (indexed.position >= self.recursive_results.items.len) {
+            self.recursive_search_failed = true;
+            return;
+        }
+        clearProjectedIdentity(self, parent_path);
+        const item = &self.recursive_results.items[indexed.position];
+        item.device_id = observed.device;
+        item.inode_id = observed.inode;
+        item.ctime_sec = observed.ctime_sec;
+        item.ctime_nsec = observed.ctime_nsec;
+        item.is_dir = true;
+        item.is_symlink = false;
+        item.is_broken = false;
+        if (self.recursive_result_index.getPtr(parent_path)) |entry| {
+            entry.device = observed.device;
+            entry.inode = observed.inode;
+            entry.ctime_sec = observed.ctime_sec;
+            entry.ctime_nsec = observed.ctime_nsec;
+        }
+    }
+    self.recursive_search_dirty = true;
 }
 
 pub fn finish(self: *App) void {
