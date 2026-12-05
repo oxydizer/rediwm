@@ -44,11 +44,13 @@ Bulk compact each queue and result array in a single pass per coalesced scope ba
 
 Stage 1 primitives and the initial Stage 2 scheduler/result-index work are committed on the feature branch. The current implementation adds:
 
-- A persistent per-window result index keyed by borrowed result paths, with device/inode identity and array position.
+- A persistent per-window result index keyed by borrowed result paths, with device/inode/ctime incarnation metadata and array position.
+- Scheduler-side incarnation records for every traversed directory, including directories whose names do not match the query. No-follow stat results identify directory-to-file, directory-to-symlink and directory-to-new-directory transitions before the UI callback.
 - Transactional admission: result-array and index capacity are reserved before either logical structure is changed.
 - Stable result compaction with index-position repair and matching result/index memory charges.
 - Identity replacement handling that clears identity-dependent projection state. The incarnation tuple includes device, inode and ctime (seconds plus nanoseconds); ctime supplements inode identity to reduce false continuity when inode numbers are reused.
-- Directory-to-file invalidation, directory-to-directory traversal replacement at the original depth, and file-to-directory admission.
+- Directory-to-file invalidation, directory-to-directory traversal replacement at the original depth, and file-to-directory admission. Replacement notifications reach the UI even when the directory name itself is not a search match, so stale descendant results are still pruned.
+- Unavailable entries do not invalidate prior directory state; permission/stat failures are not treated as deletion.
 - Engine APIs for subtree invalidation, directory replacement/admission and exact parent reopening.
 - Allocation-safe scheduler reopening: the existing dispatched record remains intact if queue allocation fails.
 - Regression coverage for result-index pruning/accounting, duplicate parent-batch admission, ctime-based inode-reuse detection, candidate-string and reservation allocation failures, scheduler reopening allocation failure, and engine-level directory replacement/parent recovery.
