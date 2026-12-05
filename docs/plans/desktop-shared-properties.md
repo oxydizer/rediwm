@@ -96,7 +96,7 @@ Gate: correct behavior for regular files, directories, symlinks, broken links an
 
 ### 3.5 — Cleanup and release hardening
 
-Remove legacy ordinary Properties paint/input and redundant adapter code only after parity. Expand lifecycle tests for stalled in-flight work, queue saturation, descriptor lifetime and destruction. Verify Files and Trash regressions. Run the Phase 4 release gate and complete live testing before opening the PR.
+The obsolete small-popup Properties fallback has been removed from Desktop painting; ordinary Properties now has one shared-widget rendering path. Desktop AGENTS.md records the shared widget, executor, scanner and reaper ownership boundaries. Remaining work is release qualification: inspect any other redundant adapter/input paths, verify Files and Trash regressions, run the Phase 4 matrix, and complete live testing.
 
 #### Stalled-worker qualification
 
