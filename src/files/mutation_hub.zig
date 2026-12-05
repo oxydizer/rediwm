@@ -136,11 +136,18 @@ pub const Hub = struct {
 
     /// Park until all mutation lifetimes have ended, their cache deliveries
     /// have been acknowledged, and the requested path is unblocked.
-    pub fn waitForPublicationReady(self: *Hub, path: []const u8) bool {
+    pub fn wakeWaiters(self: *Hub) void {
         self.lock();
-        while (!self.closed and (self.applied_epoch != self.epoch or self.blocked(path)))
+        _ = c.pthread_cond_broadcast(&self.cond);
+        self.unlock();
+    }
+
+    pub fn waitForPublicationReady(self: *Hub, path: []const u8, stop: *const std.atomic.Value(bool)) bool {
+        self.lock();
+        while (!self.closed and !stop.load(.acquire) and
+            (self.applied_epoch != self.epoch or self.blocked(path)))
             _ = c.pthread_cond_wait(&self.cond, &self.mutex);
-        const open = !self.closed;
+        const open = !self.closed and !stop.load(.acquire);
         self.unlock();
         return open;
     }
