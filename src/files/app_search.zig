@@ -1571,6 +1571,7 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
         .recursive_query = try allocator.dupe(u8, "needle"),
     };
     defer app.items_arena.deinit();
+    defer app.items.deinit(allocator);
     defer app.recursive_results.deinit(allocator);
     defer clearResults(&app);
     defer app.search.text.deinit(allocator);
