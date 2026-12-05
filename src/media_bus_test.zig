@@ -148,6 +148,45 @@ fn waitCount(loop: *wl.EventLoop, client: *Client, count: usize) !void {
     return error.DiscoveryTimeout;
 }
 
+fn waitSnapshots(loop: *wl.EventLoop, client: *Client, expected: usize) !void {
+    const budget = 4 * @import("media/registry.zig").max_players;
+    for (0..budget) |_| {
+        if (client.failed) return error.DiscoveryFailed;
+        var settled = client.playerRegistry().count == expected;
+        for (client.playerRegistry().entries[0..client.playerRegistry().count]) |entry| {
+            if (entry.revision == 0) settled = false;
+        }
+        for (&client.pending_owners) |*slot| {
+            if (slot.client != null) settled = false;
+        }
+        for (&client.pending_snapshots) |*slot| {
+            if (slot.client != null) settled = false;
+        }
+        for (&client.deferred_snapshots) |token| {
+            if (token.* != 0) settled = false;
+        }
+        if (settled) return;
+        try loop.dispatch(50);
+    }
+    var pending_snapshots: usize = 0;
+    var pending_owners: usize = 0;
+    var deferred: usize = 0;
+    for (&client.pending_snapshots) |*slot| if (slot.client != null) {
+        pending_snapshots += 1;
+    };
+    for (&client.pending_owners) |*slot| if (slot.client != null) {
+        pending_owners += 1;
+    };
+    for (&client.deferred_snapshots) |token| if (token.* != 0) {
+        deferred += 1;
+    };
+    std.debug.print(
+        "MPRIS snapshot drain timeout: players={d}/{d} pending_snapshots={d} pending_owners={d} deferred={d} transport_pending={d}\n",
+        .{ client.playerRegistry().count, expected, pending_snapshots, pending_owners, deferred, client.connection.pending.items.len },
+    );
+    return error.SnapshotDrainTimeout;
+}
+
 const CapacityReply = struct {
     done: bool = false,
     ok: bool = false,
@@ -237,6 +276,7 @@ pub fn main(init: std.process.Init) !void {
         try waitCapacityReply(loop, &reply);
     }
     try waitCount(loop, client, limit);
+    try waitSnapshots(loop, client, limit);
     // Release the original name. The excluded alias must be discovered
     // without any further appearance signal.
     var release: CapacityReply = .{};
