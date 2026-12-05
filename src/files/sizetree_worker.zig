@@ -351,8 +351,11 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
     try std.testing.expect(first_read.opened);
 
     const mutation = try hub.begin(path);
+    svc.mutationDeliveryComplete();
+    try std.testing.expectEqual(first_scan.hub_epoch, svc.mutation_applied_epoch);
     try hub.end(mutation);
     svc.mutationDeliveryComplete();
+    try std.testing.expectEqual(hub.currentEpoch(), svc.mutation_applied_epoch);
 
     svc.lock();
     {
