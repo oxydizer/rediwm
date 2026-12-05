@@ -805,7 +805,8 @@ fn clearResults(self: *App) void {
     self.recursive_result_index.deinit(self.allocator);
     self.recursive_result_index = .empty;
     for (self.recursive_results.items) |item| freeResult(self.allocator, item);
-    self.recursive_results.clearRetainingCapacity();
+    self.recursive_results.deinit(self.allocator);
+    self.recursive_results = .empty;
     self.recursive_result_bytes = 0;
 }
 
