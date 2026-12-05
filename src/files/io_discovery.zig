@@ -37,6 +37,10 @@ pub const SearchEntry = struct {
     kind: SearchEntryKind,
     metadata: tree.Metadata = .{},
     is_symlink: bool = false,
+    /// Set by the scheduler when this path now names a new directory
+    /// incarnation; the UI must discard old descendants even if the name
+    /// itself does not match the active query.
+    identity_replaced: bool = false,
 
     pub fn deinit(self: *SearchEntry, allocator: Allocator) void {
         allocator.free(self.name);
