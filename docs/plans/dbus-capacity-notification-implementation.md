@@ -35,7 +35,7 @@ Clear the idle source handle and disarm satisfied interest before invoking the o
 
 - [x] 2.1 Submission accounting (Debug qualified through `a2996d55`; pre-PR ReleaseSafe pending): connection_calls.zig and connection_io.zig. Distinguish retryable queue exhaustion from impossible message size, expose required bytes, preserve rollback and correct timer accounting.
 - [x] 2.2 Observer foundation (source checkpoint, Debug qualification pending): connection.zig. Registration, arming, readiness, cancellation and constant-size observer state.
-- [ ] 2.3 Event-loop integration: connection_io.zig. Pending-slot release and socket write progress trigger one-shot delivery, including explicit flush without synchronous callbacks.
+- [x] 2.3 Event-loop integration (source checkpoint, Debug qualification pending): connection_io.zig. Pending-slot release and socket write progress trigger one-shot delivery, including explicit flush without synchronous callbacks.
 - [ ] 2.4 Lifecycle hardening: connection.zig and connection_tests.zig. Reentrancy, cancellation, callback-triggered closure, allocation failure and destruction ordering.
 - [ ] 2.5 Batched qualification: transport and private-bus tests, public contract documentation, existing consumer compatibility.
 
@@ -83,3 +83,8 @@ Follow-up code review identified that timer rollback failure after a rejected se
 ## Observer foundation source checkpoint
 
 Committed opt-in connection-local observer state (`7313dec5`), readiness checks with combined AND semantics, cancellable one-shot Wayland idle notifications, and regression cases for thresholds, cancellation, duplicate registration, callback depth and disarming (`80fe14d3`, `4441f542`). These commits have not been locally compiled or tested. Source re-arms only upon new consumer demand; transport progress events will be wired in 2.3. The capacity observer does not reserve queue space or invoke callbacks from flush. Preserve local modified media selection files.
+
+
+## 2.3 event-loop integration source checkpoint
+
+Connection reply dispatch, pending timeouts and successful socket writes now request capacity scheduling only when an observer is armed, with coalesced one-shot idle delivery. `flush` continues to invoke no callbacks synchronously; write progress merely schedules an idle notification. Regressions cover a previously full pending table, asynchronous reply delivery, and outbound queue recovery after flush. Commits `39f4c820` and `69cddcff` are source checkpoints and have not been compiled by the user. 2.4 must examine callback closure, idle rearm loops, schedule failures, and destructor ordering before batched Debug qualification.
