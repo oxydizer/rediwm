@@ -6,6 +6,7 @@ const std = @import("std");
 const sessions = @import("search_sessions.zig");
 const scheduler_mod = @import("search_scheduler.zig");
 const worker = @import("search_worker.zig");
+const validation = @import("search_validation.zig");
 const Allocator = std.mem.Allocator;
 const c_api = @import("c_gfx");
 
@@ -25,14 +26,26 @@ pub const max_session_entries: usize = 6_000_000;
 /// A search that actively discovers work for two minutes is stopped rather
 /// than monopolizing the shared worker pool indefinitely. Paused user time is excluded.
 pub const max_session_duration_ms: u64 = 120_000;
+pub const validation_workers = 1;
+pub const max_validation_workers = 2;
+pub const validation_capacity = 16;
+pub const max_pending_validations = 64;
+pub const max_session_validations = 2_048;
+pub const max_session_validation_inflight = 8;
 
 pub const ResultCallback = *const fn (?*anyopaque, worker.Result) void;
+pub const ValidationCallback = *const fn (?*anyopaque, validation.Result) void;
 
 pub const Engine = struct {
     allocator: Allocator,
     sessions: sessions.Service,
     scheduler: scheduler_mod.Scheduler,
     pool: worker.Pool,
+    validation_pool: validation.Pool,
+    pending_validations: std.ArrayListUnmanaged(validation.Task) = .empty,
+    validation_inflight: usize = 0,
+    validation_inflight_by_session: std.AutoHashMapUnmanaged(u64, usize) = .empty,
+    session_validation_work: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     leases: std.AutoHashMapUnmanaged(u64, sessions.SessionLease) = .empty,
     session_inflight: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     session_scanned_entries: std.AutoHashMapUnmanaged(u64, usize) = .empty,
@@ -47,16 +60,26 @@ pub const Engine = struct {
     capacity: usize = work_capacity,
 
     pub fn init(allocator: Allocator) !Engine {
+        var pool = try worker.Pool.init(
+            allocator,
+            default_workers,
+            maximum_workers,
+            work_capacity,
+        );
+        errdefer pool.deinit();
+        var validation_pool = try validation.Pool.init(
+            allocator,
+            validation_workers,
+            max_validation_workers,
+            validation_capacity,
+        );
+        errdefer validation_pool.deinit();
         return .{
             .allocator = allocator,
             .sessions = sessions.Service.init(allocator),
             .scheduler = scheduler_mod.Scheduler.init(allocator),
-            .pool = try worker.Pool.init(
-                allocator,
-                default_workers,
-                maximum_workers,
-                work_capacity,
-            ),
+            .pool = pool,
+            .validation_pool = validation_pool,
         };
     }
 
