@@ -356,16 +356,16 @@ test "validation path matching respects component boundaries" {
 test "validation distinguishes present entries from verified absence" {
     const allocator = std.testing.allocator;
     var buffer: [256]u8 = undefined;
-    const template = "/tmp/rediwm_search_validation_XXXXXX\\x00";
+    const template = "/tmp/rediwm_search_validation_XXXXXX\x00";
     @memcpy(buffer[0..template.len], template);
     const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse return error.MkdtempFailed;
     const root = try allocator.dupeSentinel(u8, std.mem.span(root_ptr), 0);
     defer allocator.free(root);
-    defer _ = c.unlink(root ++ "/present.txt");
     defer _ = c.rmdir(root);
 
     const file_path = try std.fmt.allocPrintSentinel(allocator, "{s}/present.txt", .{root}, 0);
     defer allocator.free(file_path);
+    defer _ = c.unlink(file_path);
     const fd = c.open(file_path, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
     if (fd < 0) return error.FileCreateFailed;
     _ = c.close(fd);
