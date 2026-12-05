@@ -183,24 +183,31 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             const item = &self.recursive_results.items[existing.position];
             const same_path = std.mem.eql(u8, item.path, path);
             freeSentinel(self.allocator, path);
-            if (!same_path or item.device_id != existing.device or item.inode_id != existing.inode) {
+            if (!same_path or item.device_id != existing.device or item.inode_id != existing.inode or
+                item.ctime_sec != existing.ctime_sec or item.ctime_nsec != existing.ctime_nsec) {
                 self.recursive_search_failed = true;
                 continue;
             }
-            if (existing.device == device_id and existing.inode == inode_id) {
+            if (existing.device == device_id and existing.inode == inode_id and
+                existing.ctime_sec == entry.metadata.ctime_sec and
+                existing.ctime_nsec == entry.metadata.ctime_nsec)
+            {
                 const next_bytes: i64 = @intCast(@min(
                     entry.metadata.size,
                     @as(u64, @intCast(std.math.maxInt(i64))),
                 ));
                 if (item.bytes != next_bytes or item.mtime != entry.metadata.mtime_sec or
                     item.mode != entry.metadata.mode or item.is_dir != (entry.kind == .directory) or
-                    item.is_symlink != entry.is_symlink)
+                    item.is_symlink != entry.is_symlink or item.ctime_sec != entry.metadata.ctime_sec or
+                    item.ctime_nsec != entry.metadata.ctime_nsec)
                 {
                     item.bytes = next_bytes;
                     item.mtime = entry.metadata.mtime_sec;
                     item.mode = @intCast(entry.metadata.mode);
                     item.is_dir = entry.kind == .directory;
                     item.is_symlink = entry.is_symlink;
+                    item.ctime_sec = entry.metadata.ctime_sec;
+                    item.ctime_nsec = entry.metadata.ctime_nsec;
                     self.recursive_search_dirty = true;
                 }
             } else {
@@ -256,6 +263,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 const replacement_item = &self.recursive_results.items[replacement.position];
                 replacement_item.device_id = device_id;
                 replacement_item.inode_id = inode_id;
+                replacement_item.ctime_sec = entry.metadata.ctime_sec;
+                replacement_item.ctime_nsec = entry.metadata.ctime_nsec;
                 replacement_item.bytes = @intCast(@min(
                     entry.metadata.size,
                     @as(u64, @intCast(std.math.maxInt(i64))),
@@ -268,6 +277,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 if (self.recursive_result_index.getPtr(result_path)) |indexed| {
                     indexed.device = device_id;
                     indexed.inode = inode_id;
+                    indexed.ctime_sec = entry.metadata.ctime_sec;
+                    indexed.ctime_nsec = entry.metadata.ctime_nsec;
                 } else {
                     // The result/index pair was already inconsistent. Do not
                     // publish further assumptions about this result.
@@ -434,11 +445,15 @@ fn admitResult(
         .icon_name = "",
         .device_id = device_id,
         .inode_id = inode_id,
+        .ctime_sec = entry.metadata.ctime_sec,
+        .ctime_nsec = entry.metadata.ctime_nsec,
     });
     self.recursive_result_index.putAssumeCapacity(path, .{
         .position = position,
         .device = device_id,
         .inode = inode_id,
+        .ctime_sec = entry.metadata.ctime_sec,
+        .ctime_nsec = entry.metadata.ctime_nsec,
     });
     self.recursive_result_bytes += result_bytes + index_bytes;
 }
@@ -495,13 +510,16 @@ pub const ResultIndexEntry = struct {
     position: usize,
     device: u64,
     inode: u64,
+    ctime_sec: i64 = 0,
+    ctime_nsec: i64 = 0,
 };
 
 fn resultIndexConsistent(self: *const App) bool {
     if (self.recursive_result_index.count() != self.recursive_results.items.len) return false;
     for (self.recursive_results.items, 0..) |item, position| {
         const indexed = self.recursive_result_index.get(item.path) orelse return false;
-        if (indexed.position != position or indexed.device != item.device_id or indexed.inode != item.inode_id)
+        if (indexed.position != position or indexed.device != item.device_id or indexed.inode != item.inode_id or
+            indexed.ctime_sec != item.ctime_sec or indexed.ctime_nsec != item.ctime_nsec)
             return false;
         const key = self.recursive_result_index.getKey(item.path) orelse return false;
         if (@intFromPtr(key.ptr) != @intFromPtr(item.path.ptr)) return false;
