@@ -769,6 +769,8 @@ test "dirsize: a stalled in-flight worker is retired without blocking its owner"
         _ = c.usleep(1000);
     }
     try std.testing.expectEqual(@as(usize, 1), reaper.finishedCount());
+    try std.testing.expect(job.isDone());
+    try std.testing.expect(job.cancelled.load(.acquire));
 
     reaper.deinit();
     reaper_stopped = true;
