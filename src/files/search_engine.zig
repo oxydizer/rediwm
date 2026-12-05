@@ -209,7 +209,51 @@ pub const Engine = struct {
     pub fn invalidateSubtree(self: *Engine, session_id: u64, root: []const u8) !usize {
         const lease = self.leases.get(session_id) orelse return error.UnknownSession;
         const removed = try self.scheduler.invalidateSubtree(lease, root);
+        self.discardPendingSubtree(session_id, root);
+        try self.pump();
+        return removed;
+    }
 
+    /// Replaces a directory identity at the same namespace path. Old traversal
+    /// revisions and pending cursors are retired before the new directory is
+    /// admitted at its original depth.
+    pub fn replaceDirectory(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        depth: usize,
+    ) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        _ = try self.scheduler.invalidateSubtree(lease, path);
+        self.discardPendingSubtree(session_id, path);
+        _ = try self.scheduler.enqueueDirectoryAtDepth(lease, path, depth);
+        try self.pump();
+    }
+
+    /// Admits a directory discovered where the previous entry was not a
+    /// traversable directory.
+    pub fn enqueueDirectory(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        depth: usize,
+    ) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        _ = try self.scheduler.enqueueDirectoryAtDepth(lease, path, depth);
+        try self.pump();
+    }
+
+    /// Reopens one previously dispatched directory. Descendant deduplication
+    /// records are retained, so the parent can rediscover children without
+    /// duplicating already-known descendant work.
+    pub fn reopenDirectory(self: *Engine, session_id: u64, path: []const u8) !bool {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const reopened = try self.scheduler.reopenDirectory(lease, path);
+        if (reopened) try self.pump();
+        return reopened;
+    }
+
+    fn discardPendingSubtree(self: *Engine, session_id: u64, root: []const u8) void {
         if (self.pending_directory) |*directory| {
             if (directory.session_id == session_id and pathWithin(root, directory.path)) {
                 directory.deinit(self.allocator);
@@ -231,18 +275,6 @@ pub const Engine = struct {
                 index += 1;
             }
         }
-        try self.pump();
-        return removed;
-    }
-
-    /// Reopens one previously dispatched directory. Descendant deduplication
-    /// records are retained, so the parent can rediscover children without
-    /// duplicating already-known descendant work.
-    pub fn reopenDirectory(self: *Engine, session_id: u64, path: []const u8) !bool {
-        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
-        const reopened = try self.scheduler.reopenDirectory(lease, path);
-        if (reopened) try self.pump();
-        return reopened;
     }
 
     /// Stops dispatching new work for a session without discarding queued
