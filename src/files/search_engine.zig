@@ -858,6 +858,26 @@ fn sessionCanDispatch(raw: ?*anyopaque, session_id: u64) bool {
 
 const monotonicNs = @import("platform").clock.monotonicNs;
 
+const ValidationTestContext = struct {
+    results: usize = 0,
+    superseded: usize = 0,
+    present: usize = 0,
+    absent: usize = 0,
+};
+
+fn collectValidationTestResult(raw: ?*anyopaque, result: validation.Result) void {
+    const context: *ValidationTestContext = @ptrCast(@alignCast(raw.?));
+    context.results += 1;
+    switch (result.outcome) {
+        .superseded => context.superseded += 1,
+        .present => context.present += 1,
+        .absent => context.absent += 1,
+        else => {},
+    }
+    var owned = result;
+    owned.deinit();
+}
+
 const TestContext = struct {
     results: usize = 0,
     entries: usize = 0,
@@ -1469,5 +1489,81 @@ test "search engine replaces directories and recovers a parent without duplicate
     try std.testing.expectEqual(@as(usize, 2), context.results);
     try std.testing.expectEqual(@as(usize, 3), context.entries);
     try std.testing.expectEqual(@as(usize, 0), context.failures);
+    try std.testing.expect(engine.sessionIsIdle(session_id));
+}
+
+
+test "validation workers reject results after the parent traversal revision changes" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const file_path = try std.fmt.allocPrintSentinel(allocator, "{s}/root.txt", .{root}, 0);
+    defer allocator.free(file_path);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+    var traversal: TestContext = .{};
+    try drainUntilIdle(&engine, &traversal);
+
+    var root_cursor = try @import("io_discovery.zig").Cursor.open(root);
+    defer root_cursor.deinit();
+    var root_stat: c_api.struct_stat = undefined;
+    if (c_api.fstat(root_cursor.fd, &root_stat) != 0) return error.StatFailed;
+    var file_stat: c_api.struct_stat = undefined;
+    if (c_api.fstatat(root_cursor.fd, "root.txt", &file_stat, c_api.AT_SYMLINK_NOFOLLOW) != 0)
+        return error.StatFailed;
+
+    const expected: validation.Identity = .{
+        .device = @intCast(file_stat.st_dev),
+        .inode = @intCast(file_stat.st_ino),
+        .ctime_sec = @intCast(file_stat.st_ctim.tv_sec),
+        .ctime_nsec = @intCast(file_stat.st_ctim.tv_nsec),
+    };
+    const parent: validation.Identity = .{
+        .device = @intCast(root_stat.st_dev),
+        .inode = @intCast(root_stat.st_ino),
+        .ctime_sec = @intCast(root_stat.st_ctim.tv_sec),
+        .ctime_nsec = @intCast(root_stat.st_ctim.tv_nsec),
+    };
+    const lease = engine.leases.get(session_id).?;
+    const parent_revision = engine.scheduler.revisionForPath(lease, root).?;
+
+    try engine.validatePath(
+        session_id,
+        file_path,
+        expected,
+        false,
+        parent,
+        parent.ctime_sec,
+        parent.ctime_nsec,
+        parent_revision,
+    );
+
+    // This advances the parent revision after submission but before result
+    // publication. Whether the worker has completed or not, the old result
+    // must be surfaced as superseded.
+    try std.testing.expect(try engine.reopenDirectory(session_id, root));
+    var validation_context: ValidationTestContext = .{};
+    const started = monotonicNs();
+    while (validation_context.results == 0) {
+        _ = engine.drainValidationResults(
+            validation_capacity,
+            @ptrCast(&validation_context),
+            collectValidationTestResult,
+        );
+        if (validation_context.results != 0) break;
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.ValidationTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    try std.testing.expectEqual(@as(usize, 1), validation_context.results);
+    try std.testing.expectEqual(@as(usize, 1), validation_context.superseded);
+    try std.testing.expectEqual(@as(usize, 0), validation_context.present);
+    try std.testing.expectEqual(@as(usize, 0), validation_context.absent);
+
+    var recovered: TestContext = .{};
+    try drainUntilIdle(&engine, &recovered);
     try std.testing.expect(engine.sessionIsIdle(session_id));
 }
