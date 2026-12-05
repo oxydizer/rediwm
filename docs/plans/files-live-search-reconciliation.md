@@ -75,3 +75,18 @@ The implementation deliberately keeps filesystem identity separate from pathname
 - Run zig build test-files and zig build test-files -Doptimize=ReleaseSafe, plus full builds/tests and manual Delete/Trash qualification before merge.
 
 Open integration questions: exact shared gate API, active-scope snapshot and identity coverage, and concrete bounded reconciliation budgets. Resolve with infrastructure owner before stage 4; stages 1–3 may proceed independently. This document is design only, not a claim of implemented or tested behavior.
+
+## Stage 4 — integration contract and dependency checkpoint (2026-12-05)
+
+The infrastructure branch exposes Hub.synchronizedEpoch, beginPublication/endPublication, beginPaths/end and completeDelivery. The hub is not present on this feature branch yet. Central dispatcher and producer wiring are pending upstream. Do not copy the hub or independently acknowledge its tokens.
+
+Integration sequence:
+
+1. Reconcile with the infrastructure owner and import the authoritative shared implementation once the dispatcher contract is available. Establish process-owned hub lifetime, consumer registration baseline and active-scope coverage. The dispatcher must acknowledge an ended token only after every registered consumer has accepted its coverage or conservative fallback.
+2. Capture synchronized mutation epochs at traversal and validation admission; carry them unchanged through worker results and cursor continuations. Never refresh an old task's epoch. Keep directory revisions independent of mutation epochs.
+3. Acquire a publication lease before scheduler child admission, continuation reuse, UI result/validation acceptance and completion publication. Release it on every exit. The hub mutex must not be held during consumer work. Bound lease duration; do not hold leases across filesystem I/O, event-loop turns or worker waits. A failed authorization is not evidence of absence; retain dirty coverage and recover work without losing cursor ownership or bypassing budgets.
+4. On dispatcher handoff, mark relevant search sessions dirty synchronously, including completed and paused sessions. Confirmed removals may use the existing bulk prune primitive only when incarnation and ordering are established. Uncertain effects schedule bounded typed validation. Overflow requires conservative dirty fallback. Acknowledgement means coverage has been retained, not that asynchronous validation has completed.
+5. Prove that rejected stale epochs caused by unrelated mutations recover without ordinary full rescans. The current hub uses a global epoch, so a stale epoch alone cannot establish path conflict; precise coverage or conservative recovery is required. Do not silently restamp old work. Agree on this recovery protocol with the infrastructure owner.
+6. Test delayed dispatch, overlapping tokens, registration during active mutation, publication versus producer begin, cancellation, overflow, completed/paused sessions and shutdown. Preserve the existing result/queue budgets and defer ReleaseSafe until explicitly requested.
+
+Status: dependency and API audit complete; implementation of the shared gate is blocked on authoritative hub/dispatcher integration. No production code or master changes at this checkpoint.
