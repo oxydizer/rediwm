@@ -265,8 +265,6 @@ fn runTask(input: Task) Result {
             !result.lease.setOrCheckRootIdentity(
                 @intCast(root_stat.st_dev),
                 @intCast(root_stat.st_ino),
-                @intCast(root_stat.st_ctim.tv_sec),
-                @intCast(root_stat.st_ctim.tv_nsec),
             ))
         {
             root_cursor.deinit();
