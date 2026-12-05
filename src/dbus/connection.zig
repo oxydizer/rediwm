@@ -22,6 +22,10 @@ pub const Connection = struct {
     read_fd_count: usize = 0,
     source: ?*wl.EventSource = null,
     timer: ?*wl.EventSource = null,
+    event_loop: ?*wl.EventLoop = null,
+    capacity_observer: ?CapacityObserver = null,
+    capacity_interest: ?CapacityInterest = null,
+    capacity_idle: ?*wl.EventSource = null,
     read_buf: std.ArrayList(u8) = .empty,
     write_buf: std.ArrayList(u8) = .empty,
     write_offset: usize = 0,
@@ -38,6 +42,16 @@ pub const Connection = struct {
     /// Invoked once on close, before destroy; may clean up consumer work but
     /// must not destroy this connection or recursively dispatch the loop.
     on_disconnect: ?struct { owner: ?*anyopaque, callback: *const fn (?*anyopaque) void } = null,
+
+    /// All requested resources must be available before a one-shot notification.
+    pub const CapacityInterest = struct {
+        pending_slot: bool = false,
+        outbound_bytes: usize = 0,
+    };
+    pub const CapacityObserver = struct {
+        owner: ?*anyopaque,
+        callback: *const fn (?*anyopaque, *Connection) void,
+    };
 
     pub const Failure = error{ Disconnected, Timeout, InvalidReply, OutOfMemory };
     /// Message, slices and received FDs are borrowed only during the callback.
@@ -94,7 +108,7 @@ pub const Connection = struct {
             errdefer _ = c.close(fd);
             const self = try allocator.create(Connection);
             errdefer allocator.destroy(self);
-            self.* = .{ .allocator = allocator, .fd = fd, .receive_fds = receive_fds };
+            self.* = .{ .allocator = allocator, .fd = fd, .receive_fds = receive_fds, .event_loop = loop };
             self.source = try loop.addFd(*Connection, fd, .{ .readable = true }, onFd, self);
             errdefer self.source.?.remove();
             // Armed only while a call awaits its reply; see armTimer.
@@ -119,6 +133,7 @@ pub const Connection = struct {
     pub fn close(self: *Connection) void {
         if (self.closed) return;
         self.closed = true;
+        self.unregisterCapacityObserver();
         if (self.source) |source| source.remove();
         self.source = null;
         if (self.timer) |source| source.remove();
@@ -136,6 +151,72 @@ pub const Connection = struct {
             handler.callback(handler.owner);
         }
     }
+    /// Register one capacity observer per connection. Registering does not
+    /// schedule a notification until interest is explicitly armed.
+    pub fn registerCapacityObserver(self: *Connection, observer: CapacityObserver) !void {
+        if (self.closed) return error.Disconnected;
+        if (self.capacity_observer != null) return error.AlreadyRegistered;
+        if (self.event_loop == null) return error.NoEventLoop;
+        self.capacity_observer = observer;
+    }
+
+    /// Cancel outstanding demand without unregistering the observer.
+    pub fn cancelCapacityInterest(self: *Connection) void {
+        self.capacity_interest = null;
+        if (self.capacity_idle) |source| source.remove();
+        self.capacity_idle = null;
+    }
+
+    /// Cancel before freeing the observer's owner. Idempotent.
+    pub fn unregisterCapacityObserver(self: *Connection) void {
+        self.cancelCapacityInterest();
+        self.capacity_observer = null;
+    }
+
+    pub fn capacityReady(self: *const Connection, interest: CapacityInterest) bool {
+        if (self.closed) return false;
+        if (interest.pending_slot and self.pending.items.len >= pending_limit) return false;
+        if (interest.outbound_bytes > queue_limit) return false;
+        const queued = self.write_buf.items.len - self.write_offset;
+        return interest.outbound_bytes <= queue_limit - queued;
+    }
+
+    /// Arm demand; if already satisfied, schedule one cancellable idle callback.
+    /// Failure to allocate the idle source is reported to the caller, and
+    /// demand stays armed for an explicit retry or future transport progress.
+    pub fn armCapacityInterest(self: *Connection, interest: CapacityInterest) !void {
+        if (self.closed) return error.Disconnected;
+        if (self.capacity_observer == null) return error.NoCapacityObserver;
+        if (interest.outbound_bytes > queue_limit) return error.MessageTooLarge;
+        self.cancelCapacityInterest();
+        self.capacity_interest = interest;
+        try self.checkCapacityInterest();
+    }
+
+    /// Transport-progress hook; never invokes the observer synchronously.
+    pub fn checkCapacityInterest(self: *Connection) !void {
+        if (self.closed or self.capacity_idle != null) return;
+        const interest = self.capacity_interest orelse return;
+        if (!self.capacityReady(interest)) return;
+        const loop = self.event_loop orelse return error.NoEventLoop;
+        self.capacity_idle = try loop.addIdle(*Connection, onCapacityIdle, self);
+    }
+
+    fn onCapacityIdle(self: *Connection) void {
+        // libwayland automatically destroys this source after the callback;
+        // removing it from inside the callback is undefined behavior.
+        self.capacity_idle = null;
+        if (self.closed) return;
+        const interest = self.capacity_interest orelse return;
+        if (!self.capacityReady(interest)) return;
+        const observer = self.capacity_observer orelse return;
+        // Disarm before callback so rearming is always a new demand.
+        self.capacity_interest = null;
+        self.callback_depth += 1;
+        defer self.callback_depth -= 1;
+        observer.callback(observer.owner, self);
+    }
+
     pub fn complete(self: *Connection, pending: Pending, result: Failure!wire.Message) void {
         self.callback_depth += 1;
         defer self.callback_depth -= 1;
