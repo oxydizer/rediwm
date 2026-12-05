@@ -430,7 +430,10 @@ test "mutation producer waits for publication lease without holding hub mutex" {
 
     hub.endPublication();
     thread.join();
-    defer hub.end(race.token.?) catch unreachable;
+    defer {
+        hub.end(race.token.?) catch unreachable;
+        _ = hub.completeDelivery(race.token.?) catch unreachable;
+    }
     try std.testing.expect(race.finished.load(.acquire));
     try std.testing.expect(!hub.beginPublication(epoch, "/a"));
 }
