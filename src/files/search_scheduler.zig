@@ -1482,7 +1482,7 @@ test "reopening a directory preserves its dispatched record when queue allocatio
     try scheduler.begin(lease);
     _ = try scheduler.enqueueRoot(lease, "/root/parent");
     var dispatched = scheduler.takeNext().?;
-    defer dispatched.deinit(std.testing.allocator);
+    defer dispatched.deinit(failing.allocator());
 
     failing.fail_index = failing.alloc_index;
     failing.resize_fail_index = failing.resize_index;
@@ -1511,6 +1511,6 @@ test "reopening a directory preserves its dispatched record when queue allocatio
     ));
     try std.testing.expectEqual(@as(usize, 1), scheduler.queuedCount());
     var reopened = scheduler.takeNext().?;
-    defer reopened.deinit(std.testing.allocator);
+    defer reopened.deinit(failing.allocator());
     try std.testing.expectEqualStrings(dispatched.path, reopened.path);
 }
