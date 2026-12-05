@@ -105,3 +105,20 @@ Search accepted the cross-workstream contract in `4e6a4ea0abae0c0f69b490994419b9
 **Important protocol clarification:** conflict-aware authorization must not accidentally turn an epoch mismatch into a permit while some intervening mutation has not yet been handed off to this consumer. Hub history verification and consumer-specific delivered-coverage baselines must be checked together under an atomic authorization decision. Acknowledge a token only after *every* registered consumer has retained the effects or a durable conservative fallback. The implementation must also define whether active scopes can be considered disjoint from an observation whose identity ancestry is uncertain (default: cannot).
 
 These are design acceptance criteria. No production wiring, cross-branch merge/cherry-pick, or ReleaseSafe qualification is authorized by this concurrence.
+
+
+### Conflict-aware hub audit checkpoint — 2026-12-05
+
+**Source commits:** `643a1574` (typed observation coverage), `6c65adc7` (bounded owned history), `896f4f71` (new covered publication gate), `1fafd5ba` (deterministic active/pending/history-expiry/relocation regression tests). Legacy consumers still use the conservative API; no production dispatcher, consumer registry, or producer integration is connected.
+
+**Qualification provenance:** The local Debug output supplied by the tester pulled only through `f8981a58` (935 passed, 6 skipped; optional benchmarks 939 passed, 2 skipped). It does **not** qualify the new covered-publication commits. The GitHub push workflow for `896f4f71` succeeded (`nix flake check`, `nix build`, executable smoke check); this is not a substitute for an explicit `zig build test-files` run against the newer branch head. The four new regression tests added at `1fafd5ba` still require Debug qualification.
+
+**Audit observations and constraints:**
+- History stores mutation begin and end transitions separately, so its 128-entry bound spans at most 64 completed non-overlapping operations. Expired baselines return explicit `unknown`; no cursor pins history.
+- A covered publication must check the history *and* currently active/pending-delivery scopes under one hub mutex acquisition. This includes operations that began before a worker captured its observation baseline.
+- A caller's `namespace_verified=true` must mean **proven cross-path namespace independence and identity continuity**, not merely successful canonicalization of its own path. If aliases, mount changes, or ancestor identity cannot be verified, pass unverified coverage and recover conservatively. The current boolean is an assertion by the caller; the hub does not verify filesystem identities.
+- `beginCoveredPublication` is a preliminary API. Its `delivered` watermark is caller-supplied, not bound to a registered consumer identity; therefore it cannot yet demonstrate that **every** consumer retained the report before acknowledgement. This requires a dispatcher/registration contract before production use.
+- The hub holds its mutex while scanning a bounded 128-record history against up to eight dependencies. Although allocation-free, the worst-case comparison cost is not yet benchmarked and should be qualified under unrelated mutation throughput before release.
+- Old conservative gates and long size-tree leased commits are unchanged. The 100k-node benchmark still shows approximately 48–62 ms of producer blocking; deferred reclamation and short lease qualification remain separate blockers.
+
+**Further tests required:** production-equivalent producer/dispatcher handoff ordering; late consumer registration; concurrent close; unrelated mutations sustained past history capacity without resetting cumulative budgets; alias and ancestor replacement; multi-consumer acknowledgement; publication-cost benchmark under worst-case history saturation; short size-tree leases. No cross-branch import, production wiring, or ReleaseSafe qualification has been authorized.
