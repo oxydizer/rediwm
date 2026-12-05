@@ -684,8 +684,8 @@ fn volumeChanged(owner: ?*anyopaque, id: usize, value: f32) void {
     const popup = fromOwner(owner);
     popup.tree.updatePercent(&popup.tree.level_rows[id], id);
     if (id == output_id) {
-        const button = &popup.tree.level_rows[id][0].kind.button;
-        button.icon = ui.layout.volumeIcon(value, button.selected);
+        const mute_button = &popup.tree.level_rows[id][0].kind.button;
+        mute_button.icon = ui.layout.volumeIcon(value, mute_button.selected);
     }
     const manager = popup.output.server.audio orelse return;
     if (id == output_id) manager.setMasterVolumeFromSlider(value) else manager.setInputVolume(value);
