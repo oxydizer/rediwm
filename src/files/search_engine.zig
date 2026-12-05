@@ -96,10 +96,13 @@ pub const Engine = struct {
         }
         for (self.pending_continuations.items) |*task| task.deinit(self.allocator);
         self.pending_continuations.deinit(self.allocator);
+        for (self.pending_validations.items) |*task| task.deinit(self.allocator);
+        self.pending_validations.deinit(self.allocator);
 
         // Outstanding workers retain their own cancellation leases.
         // Joining here is safe: this is process shutdown, not window teardown.
         self.pool.deinit();
+        self.validation_pool.deinit();
         self.scheduler.deinit();
 
         iterator = self.leases.iterator();
@@ -112,6 +115,8 @@ pub const Engine = struct {
         self.session_started_ns.deinit(self.allocator);
         self.session_paused_started_ns.deinit(self.allocator);
         self.session_paused_total_ns.deinit(self.allocator);
+        self.validation_inflight_by_session.deinit(self.allocator);
+        self.session_validation_work.deinit(self.allocator);
         self.sessions.deinit();
         self.* = undefined;
     }
@@ -221,6 +226,7 @@ pub const Engine = struct {
         _ = self.session_paused_started_ns.fetchRemove(session_id);
         self.sessions.cancel(session_id);
         self.scheduler.cancel(session_id);
+        self.discardPendingValidations(session_id);
 
         if (self.pending_directory) |*directory| {
             if (directory.session_id == session_id) {
