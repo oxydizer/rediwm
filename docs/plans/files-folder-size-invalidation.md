@@ -23,8 +23,27 @@ Separate node lifetime generation, content mutation revision, and pending/rescan
 5. Integration tests with real filesystem ground truth: cut, copy, same/cross-device move, nested ancestor, overwrite, rename, create, Trash/restore/delete, archive publication and cancellation, partial failure, independent windows, external endpoint submit, active scan/resolution, overflow, no demand then reactivation. Use deterministic gates rather than timing sleeps for races.
 6. Local Debug and ReleaseSafe test-files, full test, production builds, diff check and human qualification before PR.
 
+## Phase 2.6.2 — consumer publication barriers
+
+The folder-size service now has an optional association with the process-owned mutation hub. This remains unattached until the central dispatcher is integrated.
+
+The ordering protocol is explicit:
+
+- A mutation token reserves a slot and advances the hub epoch at begin. Ending the filesystem mutation advances the epoch again, but does not make it publishable.
+- Each ended token remains reserved as a pending delivery until the consumer has applied its cache invalidation and acknowledges that exact token. Multiple concurrent mutations cannot advance the applied watermark prematurely; only the final outstanding delivery advances it to the current epoch.
+- Scan and resolution jobs capture the service's applied watermark, not the hub's raw current epoch.
+- A publication lease is acquired only when the captured epoch is still current, all deliveries are acknowledged, and the path is not covered by an active scope. The hub mutex is released for the entire consumer commit. New mutation lifetimes wait for active publication leases to drain.
+- Workers park on the hub condition variable while the applied watermark is behind, then resume with a fresh job. Service shutdown cancels those waits.
+- The service lock is acquired before the short hub lease acquisition. No hub mutex is held while allocating, performing filesystem I/O, invoking callbacks or restructuring the cache.
+
+Scan reconciliation is split into allocating preparation and non-allocating commitment. Successful reads and failed/missing outcomes both pass the publication gate. Path resolution reserves node name and index/tree capacity before acquiring the lease, then commits the identity binding without allocation.
+
+The service exposes `mutationDeliveryComplete(token)`; the dispatcher must call it only after the corresponding cache delivery has been applied and the token has ended. If several tokens overlap, only the final acknowledgement advances the service watermark. `invalidateMutation` remains the cache-side transaction; producer/dispatcher integration is still pending.
+
+Regression coverage added for stale scan rejection, stale path-resolution rejection, per-token delivery acknowledgement, overlapping token lifetimes, publication leases, parked-worker wakeup and shutdown cancellation. No runtime test results are claimed yet.
+
 ## Remaining verification
-This is a source-audit design checkpoint, not an implementation or a claim of exhaustive syscall coverage. Before integrating each producer, inspect its publication/rollback/discard paths and the coordinator's request and resource cleanup lifetimes. Validate the concrete mailbox ordering protocol and bounded active-scope fallback with tests. No runtime tests have been run during this documentation phase.
+This is a source-audit and implementation checkpoint, not a claim of exhaustive syscall coverage. Before integrating each producer, inspect its publication/rollback/discard paths and the coordinator's request and resource cleanup lifetimes. Phase 2.6.2 still requires Debug and ReleaseSafe qualification, deterministic race tests, and review of the concrete delivery acknowledgement call sites before producer integration.
 
 ## Multi-consumer refinement (review of 2c1d1dc)
 The [shared mutation consumers addendum](files-mutation-consumers.md) is accepted; no architectural conflict with cache primitives. The mailbox is process-owned, not size-tree-owned. Select a single central dispatcher as the sole destructive drain, fanning out the same coverage to independent consumers. Producers never know subscribers. Consumers receive bounded synchronous dirty-state handoff only; expensive reconciliation is asynchronous. A consumer unable to accept precise coverage must receive a conservative dirty epoch, not silently miss events. No callbacks under mailbox lock; no unbounded history or producer dependence on consumer progress. Preserve confirmed effects separately from uncertain scopes, including partial subprocess outcomes. A dirty scope is not evidence of removal.
