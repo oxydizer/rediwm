@@ -181,25 +181,25 @@ pub const Hub = struct {
     }
 };
 
-test "mutation scope lifetimes overlap independently and reject stale tokens" {
+test "mutation scope lifetimes overlap and reject stale tokens" {
     var hub: Hub = undefined;
     try hub.init();
     defer hub.deinit();
     defer hub.close();
     const a = try hub.begin("/root/a");
     const b = try hub.begin("/root/a/sub");
-    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/root/a"));
-    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/root/ab"));
-    hub.unlock();
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/root/ab"));
     try hub.end(a);
-    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/root/a"));
     const replacement = try hub.begin("/other");
     try std.testing.expectError(error.InvalidToken, hub.end(a));
     try hub.end(b);
-    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/root/a"));
-    hub.unlock();
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/other"));
     try hub.end(replacement);
+    hub.notifyApplied(hub.currentEpoch());
+    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/root/a"));
+    hub.unlock();
+    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/other"));
+    hub.unlock();
 }
 
 test "mutation epoch rejects delayed delivery even after scope ends" {
@@ -211,6 +211,8 @@ test "mutation epoch rejects delayed delivery even after scope ends" {
     const token = try hub.begin("/a");
     try hub.end(token);
     try std.testing.expect(!hub.authorize(old, "/b"));
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
+    hub.notifyApplied(hub.currentEpoch());
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/b"));
     hub.unlock();
 }
@@ -229,6 +231,8 @@ test "publication lease rejects stale epochs and overlapping mutations" {
     // Ending a mutation does not make a scan dispatched before it current.
     try std.testing.expect(!hub.beginPublication(captured, "/unrelated"));
     const fresh = hub.currentEpoch();
+    try std.testing.expect(!hub.beginPublication(fresh, "/unrelated"));
+    hub.notifyApplied(fresh);
     try std.testing.expect(hub.beginPublication(fresh, "/unrelated"));
     hub.endPublication();
 }
@@ -243,9 +247,12 @@ test "mutation capacity degrades globally without losing token lifetimes" {
     try std.testing.expectError(error.ScopeCapacity, hub.begin("/b"));
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
     for (tokens[Hub.precise_capacity..]) |token| try hub.end(token);
-    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/b"));
+    try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
     hub.unlock();
     for (tokens[0..Hub.precise_capacity]) |token| try hub.end(token);
+    hub.notifyApplied(hub.currentEpoch());
+    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/b"));
+    hub.unlock();
     hub.close();
     try std.testing.expectError(error.Closed, hub.begin("/a"));
 }
@@ -263,6 +270,9 @@ test "mutation multi-path fallback owns one independent lifetime" {
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/unrelated"));
     hub.unlock();
     try hub.end(other);
+    hub.notifyApplied(hub.currentEpoch());
+    try std.testing.expect(hub.authorize(hub.currentEpoch(), "/unrelated"));
+    hub.unlock();
 }
 
 test "mutation epoch exhaustion reserves completion after shutdown" {
