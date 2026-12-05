@@ -325,7 +325,9 @@ test "state directory is created through no-follow component walking" {
     const key_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/namespace.key", .{path});
     defer std.testing.allocator.free(key_path);
     defer _ = c.rmdir(parent);
-    defer _ = c.rmdir(path);
+    const path_z = try std.testing.allocator.dupeSentinel(u8, path, 0);
+    defer std.testing.allocator.free(path_z);
+    defer _ = c.rmdir(path_z);
     defer _ = c.unlink(key_path.ptr);
 
     const dir = try openAbsoluteDirectory(std.testing.allocator, path);
