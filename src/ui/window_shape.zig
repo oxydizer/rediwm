@@ -21,9 +21,9 @@ const Anchor = struct {
     percent: bool,
     far: bool,
 
-    fn resolve(a: Anchor, length: f64, density: f64) f64 {
-        const along: f64 = if (a.percent) @as(f64, a.value) / 100.0 * length else @as(f64, a.value) * density;
-        return std.math.clamp(if (a.far) length - along else along, 0, length);
+    fn resolve(anchor: Anchor, length: f64, density: f64) f64 {
+        const along: f64 = if (anchor.percent) @as(f64, anchor.value) / 100.0 * length else @as(f64, anchor.value) * density;
+        return std.math.clamp(if (anchor.far) length - along else along, 0, length);
     }
 };
 
@@ -44,8 +44,8 @@ pub fn parse(text: []const u8) Error!?Outline {
     const trimmed = std.mem.trim(u8, text, " \t");
     if (trimmed.len == 0) return null;
     var outline: Outline = .{};
-    var it = std.mem.splitScalar(u8, trimmed, ',');
-    while (it.next()) |part| {
+    var parts = std.mem.splitScalar(u8, trimmed, ',');
+    while (parts.next()) |part| {
         if (outline.count == max_points) return error.InvalidShape;
         var words = std.mem.tokenizeAny(u8, part, " \t");
         const x = words.next() orelse return error.InvalidShape;
@@ -75,8 +75,8 @@ fn parseAnchor(word: []const u8) Error!Anchor {
 /// px coordinates (a percent keeps its fraction). Inside the frame, clamped.
 pub fn resolve(outline: Outline, width: f64, height: f64, density: f64) Resolved {
     var out: Resolved = .{ .count = outline.count };
-    for (outline.points[0..outline.count], 0..) |p, i| {
-        out.points[i] = .{ p[0].resolve(width, density), p[1].resolve(height, density) };
+    for (outline.points[0..outline.count], 0..) |point, i| {
+        out.points[i] = .{ point[0].resolve(width, density), point[1].resolve(height, density) };
     }
     return out;
 }
@@ -88,14 +88,14 @@ pub fn resolveFitting(outline: Outline, width: f64, height: f64, density: f64) ?
     for (outline.points[0..outline.count], 0..) |point, i| {
         const next = outline.points[(i + 1) % outline.count];
         for ([2]f64{ width, height }, 0..) |length, axis| {
-            const a = point[axis];
-            const b = next[axis];
-            if (!a.percent and a.value * density > length) return null;
+            const start_value = point[axis];
+            const end_value = next[axis];
+            if (!start_value.percent and start_value.value * density > length) return null;
             // An edge joining fixed cuts at opposite ends must not reverse.
             // Check neighbours, not all anchors: cuts on different rows may
             // overlap in x without interfering with each other (likewise y).
-            if (!a.percent and !b.percent and a.far != b.far and
-                (@as(f64, a.value) + b.value) * density > length) return null;
+            if (!start_value.percent and !end_value.percent and start_value.far != end_value.far and
+                (@as(f64, start_value.value) + end_value.value) * density > length) return null;
         }
     }
     const resolved = resolve(outline, width, height, density);
@@ -105,40 +105,40 @@ pub fn resolveFitting(outline: Outline, width: f64, height: f64, density: f64) ?
 /// What the projection takes: at least three points, none the same as the next
 /// (an edge needs a direction), no edges crossing (a window too narrow for its
 /// outline folds it over itself). False falls back to the rounded rectangle.
-pub fn usable(r: Resolved) bool {
-    if (r.count < 3) return false;
-    for (0..r.count) |i| {
-        const a = r.points[i];
-        const b = r.points[(i + 1) % r.count];
-        if (a[0] == b[0] and a[1] == b[1]) return false;
+pub fn usable(resolved: Resolved) bool {
+    if (resolved.count < 3) return false;
+    for (0..resolved.count) |i| {
+        const first = resolved.points[i];
+        const second = resolved.points[(i + 1) % resolved.count];
+        if (first[0] == second[0] and first[1] == second[1]) return false;
     }
-    return simple(r);
+    return simple(resolved);
 }
 
 /// Signed distance, negative inside, to the polygon: the nearest edge, signed
 /// by an even-odd crossing count. The same walk as `rediwm_sd_polygon`.
-pub fn sdPolygon(r: Resolved, px: f64, py: f64) f64 {
-    var d = (px - r.points[0][0]) * (px - r.points[0][0]) + (py - r.points[0][1]) * (py - r.points[0][1]);
-    var s: f64 = 1;
-    for (0..r.count) |i| {
-        const a = r.points[i];
+pub fn sdPolygon(resolved: Resolved, px: f64, py: f64) f64 {
+    var distance_squared = (px - resolved.points[0][0]) * (px - resolved.points[0][0]) + (py - resolved.points[0][1]) * (py - resolved.points[0][1]);
+    var sign: f64 = 1;
+    for (0..resolved.count) |i| {
+        const from = resolved.points[i];
         // Not `% r.count`: a division per edge was a third of a raster's time.
-        const b = r.points[if (i + 1 == r.count) 0 else i + 1];
-        const ex = b[0] - a[0];
-        const ey = b[1] - a[1];
-        const wx = px - a[0];
-        const wy = py - a[1];
+        const to = resolved.points[if (i + 1 == resolved.count) 0 else i + 1];
+        const ex = to[0] - from[0];
+        const ey = to[1] - from[1];
+        const wx = px - from[0];
+        const wy = py - from[1];
         const len2 = ex * ex + ey * ey;
         const h = std.math.clamp((wx * ex + wy * ey) / @max(len2, 1e-4), 0, 1);
         const bx = wx - ex * h;
         const by = wy - ey * h;
-        d = @min(d, bx * bx + by * by);
-        const c0 = py >= a[1];
-        const c1 = py < b[1];
-        const c2 = ex * wy > ey * wx;
-        if ((c0 and c1 and c2) or (!c0 and !c1 and !c2)) s = -s;
+        distance_squared = @min(distance_squared, bx * bx + by * by);
+        const above_start = py >= from[1];
+        const below_end = py < to[1];
+        const left_side = ex * wy > ey * wx;
+        if ((above_start and below_end and left_side) or (!above_start and !below_end and !left_side)) sign = -sign;
     }
-    return s * @sqrt(d);
+    return sign * @sqrt(distance_squared);
 }
 
 /// How many device pixels after this one, along a row or column, keep a
@@ -156,42 +156,42 @@ pub fn saturatedRun(device_distance: f32) usize {
 /// `margin` of the box, drawn from the box's origin, is the same while this is:
 /// a corner keeps its key when the frame is resized, as far-edge anchors move
 /// with the corner.
-pub fn localKey(r: Resolved, x: f64, y: f64, w: f64, h: f64, margin: f64) u64 {
-    var hasher = std.hash.Wyhash.init(r.count);
-    const lo = [2]f64{ x - margin, y - margin };
-    const hi = [2]f64{ x + w + margin, y + h + margin };
-    for (0..r.count) |i| {
-        const a = r.points[i];
-        const b = r.points[(i + 1) % r.count];
-        var t0: f64 = 0;
-        var t1: f64 = 1;
+pub fn localKey(resolved: Resolved, x: f64, y: f64, w: f64, h: f64, margin: f64) u64 {
+    var hasher = std.hash.Wyhash.init(resolved.count);
+    const low = [2]f64{ x - margin, y - margin };
+    const high = [2]f64{ x + w + margin, y + h + margin };
+    for (0..resolved.count) |i| {
+        const from = resolved.points[i];
+        const to = resolved.points[(i + 1) % resolved.count];
+        var enter: f64 = 0;
+        var leave: f64 = 1;
         var reaches = true;
         for (0..2) |axis| {
-            const d = b[axis] - a[axis];
-            if (d == 0) {
-                if (a[axis] < lo[axis] or a[axis] > hi[axis]) reaches = false;
+            const delta = to[axis] - from[axis];
+            if (delta == 0) {
+                if (from[axis] < low[axis] or from[axis] > high[axis]) reaches = false;
                 continue;
             }
-            const ta = (lo[axis] - a[axis]) / d;
-            const tb = (hi[axis] - a[axis]) / d;
-            t0 = @max(t0, @min(ta, tb));
-            t1 = @min(t1, @max(ta, tb));
+            const at_low = (low[axis] - from[axis]) / delta;
+            const at_high = (high[axis] - from[axis]) / delta;
+            enter = @max(enter, @min(at_low, at_high));
+            leave = @min(leave, @max(at_low, at_high));
         }
-        if (!reaches or t0 > t1) continue;
+        if (!reaches or enter > leave) continue;
         // Whole 1/1024ths of a pixel: the same edge at another frame size must
         // not differ by the rounding of its far-edge anchor.
         const ends = [4]i64{
-            quantize(a[0] + (b[0] - a[0]) * t0 - x), quantize(a[1] + (b[1] - a[1]) * t0 - y),
-            quantize(a[0] + (b[0] - a[0]) * t1 - x), quantize(a[1] + (b[1] - a[1]) * t1 - y),
+            quantize(from[0] + (to[0] - from[0]) * enter - x), quantize(from[1] + (to[1] - from[1]) * enter - y),
+            quantize(from[0] + (to[0] - from[0]) * leave - x), quantize(from[1] + (to[1] - from[1]) * leave - y),
         };
         hasher.update(std.mem.asBytes(&ends));
     }
-    hasher.update(&.{@intFromBool(sdPolygon(r, x + w / 2, y + h / 2) < 0)});
+    hasher.update(&.{@intFromBool(sdPolygon(resolved, x + w / 2, y + h / 2) < 0)});
     return hasher.final();
 }
 
-fn quantize(v: f64) i64 {
-    return @intFromFloat(@round(std.math.clamp(v, -1e9, 1e9) * 1024));
+fn quantize(value: f64) i64 {
+    return @intFromFloat(@round(std.math.clamp(value, -1e9, 1e9) * 1024));
 }
 
 pub const Insets = struct { left: i32 = 0, right: i32 = 0 };
@@ -202,53 +202,53 @@ pub const Insets = struct { left: i32 = 0, right: i32 = 0 };
 /// titlebar's icon and controls) that starts this far in stays inside the
 /// outline. A row the outline does not reach near an end (a notch) is left out
 /// rather than pushing the content off, as is one that is entirely outside.
-pub fn rowInsets(r: Resolved, width: f64, top: f64, bottom: f64) Insets {
+pub fn rowInsets(resolved: Resolved, width: f64, top: f64, bottom: f64) Insets {
     const reach: f64 = 160;
     var out: Insets = .{};
     const rows = 8;
     for (0..rows + 1) |row| {
         const y = top + (bottom - top) * @as(f64, @floatFromInt(row)) / rows;
-        var xs: [max_points]f64 = undefined;
+        var crossings: [max_points]f64 = undefined;
         var count: usize = 0;
-        for (0..r.count) |i| {
-            const a = r.points[i];
-            const b = r.points[(i + 1) % r.count];
-            if ((a[1] <= y) != (b[1] <= y)) {
-                xs[count] = a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+        for (0..resolved.count) |i| {
+            const from = resolved.points[i];
+            const to = resolved.points[(i + 1) % resolved.count];
+            if ((from[1] <= y) != (to[1] <= y)) {
+                crossings[count] = from[0] + (y - from[1]) * (to[0] - from[0]) / (to[1] - from[1]);
                 count += 1;
             }
         }
         if (count < 2) continue;
-        std.mem.sort(f64, xs[0..count], {}, std.sort.asc(f64));
-        if (xs[0] < reach) out.left = @max(out.left, @as(i32, @intFromFloat(@ceil(xs[0]))));
-        const from_right = width - xs[count - 1];
+        std.mem.sort(f64, crossings[0..count], {}, std.sort.asc(f64));
+        if (crossings[0] < reach) out.left = @max(out.left, @as(i32, @intFromFloat(@ceil(crossings[0]))));
+        const from_right = width - crossings[count - 1];
         if (from_right < reach) out.right = @max(out.right, @as(i32, @intFromFloat(@ceil(from_right))));
     }
     return out;
 }
 
 /// No two edges that do not share a vertex cross.
-fn simple(r: Resolved) bool {
-    for (0..r.count) |i| {
+fn simple(resolved: Resolved) bool {
+    for (0..resolved.count) |i| {
         var j = i + 2;
-        while (j < r.count) : (j += 1) {
-            if (i == 0 and j == r.count - 1) continue;
-            if (cross(r.points[i], r.points[(i + 1) % r.count], r.points[j], r.points[(j + 1) % r.count])) return false;
+        while (j < resolved.count) : (j += 1) {
+            if (i == 0 and j == resolved.count - 1) continue;
+            if (cross(resolved.points[i], resolved.points[(i + 1) % resolved.count], resolved.points[j], resolved.points[(j + 1) % resolved.count])) return false;
         }
     }
     return true;
 }
 
-fn orient(a: [2]f64, b: [2]f64, c: [2]f64) f64 {
-    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+fn orient(origin: [2]f64, toward: [2]f64, point: [2]f64) f64 {
+    return (toward[0] - origin[0]) * (point[1] - origin[1]) - (toward[1] - origin[1]) * (point[0] - origin[0]);
 }
 
-fn cross(a: [2]f64, b: [2]f64, c: [2]f64, d: [2]f64) bool {
-    const o1 = orient(a, b, c);
-    const o2 = orient(a, b, d);
-    const o3 = orient(c, d, a);
-    const o4 = orient(c, d, b);
-    return ((o1 > 0) != (o2 > 0) and o1 != 0 and o2 != 0) and ((o3 > 0) != (o4 > 0) and o3 != 0 and o4 != 0);
+fn cross(first_start: [2]f64, first_end: [2]f64, second_start: [2]f64, second_end: [2]f64) bool {
+    const side1 = orient(first_start, first_end, second_start);
+    const side2 = orient(first_start, first_end, second_end);
+    const side3 = orient(second_start, second_end, first_start);
+    const side4 = orient(second_start, second_end, first_end);
+    return ((side1 > 0) != (side2 > 0) and side1 != 0 and side2 != 0) and ((side3 > 0) != (side4 > 0) and side3 != 0 and side4 != 0);
 }
 
 test {

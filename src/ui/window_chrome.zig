@@ -96,32 +96,32 @@ pub fn controlRectScaled(frame_width: i32, kind: ControlKind, density: f32) Rect
     return controlRectFor(frame_width, kind, .{ .density = density });
 }
 
-pub fn controlRectFor(frame_width: i32, kind: ControlKind, m: Metrics) Rect {
-    const right_pad: i32 = @intFromFloat(@round(theme.global.chrome_control_right_pad * m.contentScale()));
-    const close_x = frame_width - frameBorder() - right_pad - m.length(close_size);
-    const max_x = close_x - m.controlGap() - m.length(btn_size);
-    const min_x = max_x - m.controlGap() - m.length(btn_size);
-    const centered_y = @divTrunc(m.titlebarHeight() - m.length(btn_size), 2);
-    const shift_y: i32 = @intFromFloat(@round(theme.global.chrome_control_offset_y * m.density));
-    const y = std.math.clamp(centered_y + shift_y, 0, @max(0, m.titlebarHeight() - m.length(btn_size) - frameBorder()));
+pub fn controlRectFor(frame_width: i32, kind: ControlKind, metrics: Metrics) Rect {
+    const right_pad: i32 = @intFromFloat(@round(theme.global.chrome_control_right_pad * metrics.contentScale()));
+    const close_x = frame_width - frameBorder() - right_pad - metrics.length(close_size);
+    const max_x = close_x - metrics.controlGap() - metrics.length(btn_size);
+    const min_x = max_x - metrics.controlGap() - metrics.length(btn_size);
+    const centered_y = @divTrunc(metrics.titlebarHeight() - metrics.length(btn_size), 2);
+    const shift_y: i32 = @intFromFloat(@round(theme.global.chrome_control_offset_y * metrics.density));
+    const y = std.math.clamp(centered_y + shift_y, 0, @max(0, metrics.titlebarHeight() - metrics.length(btn_size) - frameBorder()));
     return switch (kind) {
         .close => .{
             .x = close_x,
             .y = y,
-            .w = m.length(close_size),
-            .h = m.length(close_size),
+            .w = metrics.length(close_size),
+            .h = metrics.length(close_size),
         },
         .maximize => .{
             .x = max_x,
             .y = y,
-            .w = m.length(btn_size),
-            .h = m.length(btn_size),
+            .w = metrics.length(btn_size),
+            .h = metrics.length(btn_size),
         },
         .minimize => .{
             .x = min_x,
             .y = y,
-            .w = m.length(btn_size),
-            .h = m.length(btn_size),
+            .w = metrics.length(btn_size),
+            .h = metrics.length(btn_size),
         },
     };
 }
@@ -130,11 +130,11 @@ pub fn closeIconCoverage(px: f32, py: f32, btn: Rect, diag: f32, scale: f32) f32
     // Match the other controls with a compact, 12px diagonal cross.
     const cx = btn.centerX();
     const cy = btn.centerY();
-    const d = @min(
+    const distance = @min(
         sdOrientedBox(px, py, cx, cy, 7.5, 0.95, diag, diag),
         sdOrientedBox(px, py, cx, cy, 7.5, 0.95, diag, -diag),
     );
-    return edgeCoverage(d, scale);
+    return edgeCoverage(distance, scale);
 }
 
 inline fn sdOrientedBox(px: f32, py: f32, cx: f32, cy: f32, half_w: f32, half_h: f32, cos_a: f32, sin_a: f32) f32 {

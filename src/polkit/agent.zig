@@ -1,5 +1,5 @@
 //! Registration and helper conversation. A consumer supplies prompt handling;
-//! without one requests are cancelled.
+//! without one requests are cancelled. No connection is opened merely by importing.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
 const dbus = @import("dbus");
@@ -179,7 +179,7 @@ pub const Agent = struct {
         if (self.closing) return;
         self.registered = false;
         log.warn("authentication agent unavailable: {s}", .{@errorName(err)});
-        if (self.observer) |cb| cb(self.observer_owner, .unavailable);
+        if (self.observer) |callback| callback(self.observer_owner, .unavailable);
     }
     fn returned(result: C.Failure!wire.Message, signature: []const u8) !wire.Message {
         const msg = try result;
@@ -256,11 +256,11 @@ pub const Agent = struct {
     fn ownerChanged(owner: ?*anyopaque, _: *C, request: wire.Message) !void {
         const self = from(owner);
         if (self.closing or !std.mem.eql(u8, request.headers.signature, "sss")) return;
-        var r = request.body;
-        if (!std.mem.eql(u8, try r.string(), authority_name)) return;
-        _ = try r.string();
+        var body = request.body;
+        if (!std.mem.eql(u8, try body.string(), authority_name)) return;
+        _ = try body.string();
         self.owner_revision +%= 1;
-        self.setOwner(try r.string()) catch |err| self.unavailable(err);
+        self.setOwner(try body.string()) catch |err| self.unavailable(err);
     }
     fn setOwner(self: *Agent, name: []const u8) !void {
         if (self.authority) |old| {
@@ -316,7 +316,7 @@ pub const Agent = struct {
         self.settlePolicy();
         if (self.registered) {
             log.info("authentication agent registered", .{});
-            if (self.observer) |cb| cb(self.observer_owner, .registered);
+            if (self.observer) |callback| callback(self.observer_owner, .registered);
         }
     }
     fn method(owner: ?*anyopaque, conn: *C, request: wire.Message) !void {
@@ -335,8 +335,8 @@ pub const Agent = struct {
             };
         } else {
             if (!std.mem.eql(u8, request.headers.signature, "s")) return error.BadSignature;
-            var r = request.body;
-            const cookie = try r.string();
+            var reader = request.body;
+            const cookie = try reader.string();
             self.cancelCookie(cookie);
             const body: wire.Writer = .{ .allocator = self.allocator };
             try conn.reply(request, "", &body);
@@ -344,14 +344,14 @@ pub const Agent = struct {
     }
 
     fn begin(self: *Agent, request: wire.Message) !void {
-        var r = request.body;
-        const action = try r.string();
-        const message = try r.string();
-        _ = try r.string();
-        try r.skip("a{ss}");
-        const cookie = try r.string();
-        const candidates = try identity.parse(&r);
-        try r.done();
+        var body = request.body;
+        const action = try body.string();
+        const message = try body.string();
+        _ = try body.string();
+        try body.skip("a{ss}");
+        const cookie = try body.string();
+        const candidates = try identity.parse(&body);
+        try body.done();
         const account = try identity.pick(candidates.entries[0..candidates.len], identity.System{ .uid = std.posix.system.getuid() });
         if (cookie.len == 0 or cookie.len > 4096 or action.len > 4096 or message.len > 8192 or
             !std.unicode.utf8ValidateSlice(action) or !std.unicode.utf8ValidateSlice(message)) return error.InvalidRequest;
@@ -388,7 +388,7 @@ pub const Agent = struct {
         self.restart = false;
         if (self.helper) |helper| helper.destroy();
         self.helper = null;
-        if (self.conversation) |consumer| if (consumer.opened) |cb| cb(consumer.owner, self, self.active.?.action, self.active.?.message);
+        if (self.conversation) |consumer| if (consumer.opened) |callback| callback(consumer.owner, self, self.active.?.action, self.active.?.message);
         if (self.active == null or self.suspended) return 0;
         const active = &self.active.?;
         self.helper = helper_mod.Helper.create(self.allocator, self.loop, .{

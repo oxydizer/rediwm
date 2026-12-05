@@ -77,10 +77,10 @@ pub const NightLight = struct {
 
     pub fn tick(self: *NightLight) void {
         c_time.tzset();
-        const now: c_time.time_t = if (self.clock_override) |ov| @intCast(ov) else c_time.time(null);
+        const now: c_time.time_t = if (self.clock_override) |clock_override| @intCast(clock_override) else c_time.time(null);
         var tm_storage: c_time.struct_tm = undefined;
-        const tm = c_time.localtime_r(&now, &tm_storage);
-        const utc_offset_s: i32 = if (tm) |t| @intCast(t.*.tm_gmtoff) else 0;
+        const broken_down = c_time.localtime_r(&now, &tm_storage);
+        const utc_offset_s: i32 = if (broken_down) |found| @intCast(found.*.tm_gmtoff) else 0;
         const now_unix: i64 = @intCast(now);
 
         if (!self.config.enabled) {
@@ -126,26 +126,26 @@ pub const NightLight = struct {
             .sun => {
                 const lat = self.config.latitude orelse 0.0;
                 const lon = self.config.longitude orelse 0.0;
-                const el = solar.elevation(now_unix, lat, lon);
+                const elevation = solar.elevation(now_unix, lat, lon);
                 const el_next = solar.elevation(now_unix + 60, lat, lon);
-                const rising = el_next > el;
+                const rising = el_next > elevation;
 
                 const day_temp = self.config.day_temperature;
                 const night_temp = self.config.temperature;
 
-                if (el >= 0.0) {
+                if (elevation >= 0.0) {
                     self.current_phase = .day;
                     self.current_temperature = day_temp;
-                } else if (el <= -6.0) {
+                } else if (elevation <= -6.0) {
                     self.current_phase = .night;
                     self.current_temperature = night_temp;
                 } else {
                     self.current_phase = if (rising) .to_day else .to_night;
-                    const t = -el / 6.0; // 0.0 at day (0°), 1.0 at night (-6°)
+                    const progress = -elevation / 6.0; // 0.0 at day (0°), 1.0 at night (-6°)
                     // Interpolate in mireds:
                     const mired_day = 1_000_000.0 / @as(f64, @floatFromInt(day_temp));
                     const mired_night = 1_000_000.0 / @as(f64, @floatFromInt(night_temp));
-                    const mired = mired_day + t * (mired_night - mired_day);
+                    const mired = mired_day + progress * (mired_night - mired_day);
                     self.current_temperature = @intFromFloat(@round(1_000_000.0 / mired));
                 }
                 self.next_change_unix = null;
@@ -158,8 +158,8 @@ pub const NightLight = struct {
 
     pub fn retargetAll(self: *NightLight) void {
         const server = self.server orelse return;
-        var it = server.outputs.iterator(.forward);
-        while (it.next()) |output| {
+        var iterator = server.outputs.iterator(.forward);
+        while (iterator.next()) |output| {
             self.retargetOutput(output);
         }
     }
@@ -284,8 +284,8 @@ pub const NightLight = struct {
         const b = gpa.alloc(u16, gamma_size) catch return;
         defer gpa.free(b);
 
-        const wp = color.whitepoint(target_temp);
-        color.fillLut(r, g, b, wp, gamma);
+        const white = color.whitepoint(target_temp);
+        color.fillLut(r, g, b, white, gamma);
 
         const new_transform = Output.wlr_color_transform_init_lut_3x1d(gamma_size, r.ptr, g.ptr, b.ptr);
         if (new_transform == null) {

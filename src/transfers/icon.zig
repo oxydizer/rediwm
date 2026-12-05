@@ -9,28 +9,28 @@ const glyphs = @import("glyphs.zig");
 const Server = @import("../Server.zig");
 const Summary = @import("model.zig").Summary;
 
-pub fn paint(r: *ui_paint.Renderer, server: *Server, x: f32, y: f32, size: f32, color: [4]f32) void {
-    const client = server.transfers orelse return glyphs.strokes(r, x, y, size, &glyphs.arrow_down, 2, color);
-    paintSummary(r, client.model.summary(), x, y, size, color);
+pub fn paint(renderer: *ui_paint.Renderer, server: *Server, x: f32, y: f32, size: f32, color: [4]f32) void {
+    const client = server.transfers orelse return glyphs.strokes(renderer, x, y, size, &glyphs.arrow_down, 2, color);
+    paintSummary(renderer, client.model.summary(), x, y, size, color);
 }
 
-pub fn paintSummary(r: *ui_paint.Renderer, s: Summary, x: f32, y: f32, size: f32, color: [4]f32) void {
-    const t = theme.global;
+pub fn paintSummary(renderer: *ui_paint.Renderer, summary: Summary, x: f32, y: f32, size: f32, color: [4]f32) void {
+    const tokens = theme.global;
     const unit = size / 24;
-    if (s.active == 0) {
+    if (summary.active == 0) {
         // Only sharing: the arrow points the other way.
-        glyphs.strokes(r, x, y, size, if (s.seeding > 0) &glyphs.arrow_up else &glyphs.arrow_down, 2, color);
+        glyphs.strokes(renderer, x, y, size, if (summary.seeding > 0) &glyphs.arrow_up else &glyphs.arrow_down, 2, color);
     } else {
         var track = color;
         track[3] *= 0.22;
-        var arc = if (s.all_paused) color else t.accent;
-        if (s.all_paused) arc[3] *= 0.6;
+        var arc = if (summary.all_paused) color else tokens.accent;
+        if (summary.all_paused) arc[3] *= 0.6;
         // An unknown total still shows a ring, so running reads as running.
-        glyphs.ring(r, x + 12 * unit, y + 12 * unit, 9 * unit, 2.2 * unit, s.fraction orelse 0, track, arc);
-        glyphs.strokes(r, x, y, size, if (s.all_paused) &glyphs.ring_pause else &glyphs.ring_arrow, 2, color);
+        glyphs.ring(renderer, x + 12 * unit, y + 12 * unit, 9 * unit, 2.2 * unit, summary.fraction orelse 0, track, arc);
+        glyphs.strokes(renderer, x, y, size, if (summary.all_paused) &glyphs.ring_pause else &glyphs.ring_arrow, 2, color);
     }
-    if (s.attention or s.failed > 0) {
-        const dot = if (s.attention) t.accent else t.danger;
-        r.fillRect(x + 17 * unit, y + 1 * unit, 6 * unit, 6 * unit, .{ .color = dot, .radius = 3 * unit });
+    if (summary.attention or summary.failed > 0) {
+        const dot = if (summary.attention) tokens.accent else tokens.danger;
+        renderer.fillRect(x + 17 * unit, y + 1 * unit, 6 * unit, 6 * unit, .{ .color = dot, .radius = 3 * unit });
     }
 }

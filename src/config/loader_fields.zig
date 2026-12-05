@@ -230,14 +230,14 @@ pub fn ruleHint(comptime rule: FieldRule) []const u8 {
         .string => "a quoted string",
         .string_list => "a quoted string or an array of them",
         .json_string_list => "an array of quoted app IDs",
-        .uint => |r| std.fmt.comptimePrint("an integer between {d} and {d}", .{ r.min, r.max }),
-        .int => |r| if (r.min == 1 and r.max == std.math.maxInt(i32))
+        .uint => |range| std.fmt.comptimePrint("an integer between {d} and {d}", .{ range.min, range.max }),
+        .int => |range| if (range.min == 1 and range.max == std.math.maxInt(i32))
             "a positive integer"
-        else if (r.min == std.math.minInt(i32) and r.max == std.math.maxInt(i32))
+        else if (range.min == std.math.minInt(i32) and range.max == std.math.maxInt(i32))
             "an integer"
         else
-            std.fmt.comptimePrint("an integer between {d} and {d}", .{ r.min, r.max }),
-        .float => |r| std.fmt.comptimePrint("a number between {d} and {d}", .{ r.min, r.max }),
+            std.fmt.comptimePrint("an integer between {d} and {d}", .{ range.min, range.max }),
+        .float => |range| std.fmt.comptimePrint("a number between {d} and {d}", .{ range.min, range.max }),
         .output_scale => "a number between 1 and 3, or quoted auto",
         .output_transform => "normal, 90, 180, 270, flipped, flipped_90, flipped_180, or flipped_270",
         .enumeration => "a documented name",
@@ -282,10 +282,10 @@ pub fn applyField(target: anytype, allocator: Allocator, comptime rules: anytype
                 .output_transform => @field(target, field_name) = try output_transform.parse(value),
                 .float => |range| {
                     const Float = if (@typeInfo(@FieldType(@TypeOf(target.*), field_name)) == .optional) @typeInfo(@FieldType(@TypeOf(target.*), field_name)).optional.child else @FieldType(@TypeOf(target.*), field_name);
-                    const v = try std.fmt.parseFloat(Float, value);
-                    if (!std.math.isFinite(v) or v < range.min or v > range.max or
-                        (range.exclusive_min and v == range.min)) return error.InvalidValue;
-                    @field(target, field_name) = v;
+                    const number = try std.fmt.parseFloat(Float, value);
+                    if (!std.math.isFinite(number) or number < range.min or number > range.max or
+                        (range.exclusive_min and number == range.min)) return error.InvalidValue;
+                    @field(target, field_name) = number;
                 },
                 .zoom_steps => try parseZoomSteps(target, value),
                 .column_widths => try parseColumnWidths(target, value),
@@ -304,9 +304,9 @@ pub fn applyInputKey(input: *InputConfig, allocator: Allocator, key: []const u8,
     _ = try applyField(input, allocator, input_rules, key, value);
 }
 
-pub fn applyCompositorKey(c: *CompositorConfig, allocator: Allocator, key: []const u8, value: []const u8) !void {
-    _ = try applyField(c, allocator, compositor_rules, key, value);
-    if (c.xwayland_scale > 0 and c.xwayland_scale < 1) return error.InvalidValue;
+pub fn applyCompositorKey(compositor_config: *CompositorConfig, allocator: Allocator, key: []const u8, value: []const u8) !void {
+    _ = try applyField(compositor_config, allocator, compositor_rules, key, value);
+    if (compositor_config.xwayland_scale > 0 and compositor_config.xwayland_scale < 1) return error.InvalidValue;
 }
 
 pub fn applyPolkitKey(config: *PolkitConfig, allocator: Allocator, key: []const u8, value: []const u8) !void {
@@ -332,54 +332,54 @@ pub fn applyIpcKey(ipc: *IpcConfig, allocator: Allocator, key: []const u8, value
     if (!try applyField(ipc, allocator, ipc_rules, key, value)) return error.InvalidField;
 }
 
-pub fn applyNightLightKey(nl: *NightLightConfig, allocator: Allocator, key: []const u8, value: []const u8) !void {
+pub fn applyNightLightKey(night_light_config: *NightLightConfig, allocator: Allocator, key: []const u8, value: []const u8) !void {
     if (std.mem.eql(u8, key, "enabled")) {
-        nl.enabled = try parseBool(value);
+        night_light_config.enabled = try parseBool(value);
     } else if (std.mem.eql(u8, key, "schedule")) {
         const str = try parseString(allocator, value);
         if (std.mem.eql(u8, str, "fixed")) {
-            nl.schedule = .fixed;
+            night_light_config.schedule = .fixed;
         } else if (std.mem.eql(u8, str, "sun")) {
-            nl.schedule = .sun;
+            night_light_config.schedule = .sun;
         } else if (std.mem.eql(u8, str, "always")) {
-            nl.schedule = .always;
+            night_light_config.schedule = .always;
         } else {
             return error.InvalidValue;
         }
     } else if (std.mem.eql(u8, key, "temperature")) {
-        nl.temperature = @intCast(try parseU32Range(value, 1700, 10000));
+        night_light_config.temperature = @intCast(try parseU32Range(value, 1700, 10000));
     } else if (std.mem.eql(u8, key, "day_temperature")) {
-        nl.day_temperature = @intCast(try parseU32Range(value, 1700, 10000));
+        night_light_config.day_temperature = @intCast(try parseU32Range(value, 1700, 10000));
     } else if (std.mem.eql(u8, key, "start")) {
         const str = try parseString(allocator, value);
-        nl.start = try schedule_mod.parseClock(str);
+        night_light_config.start = try schedule_mod.parseClock(str);
     } else if (std.mem.eql(u8, key, "end")) {
         const str = try parseString(allocator, value);
-        nl.end = try schedule_mod.parseClock(str);
+        night_light_config.end = try schedule_mod.parseClock(str);
     } else if (std.mem.eql(u8, key, "transition_minutes")) {
-        nl.transition_minutes = @intCast(try parseU32Range(value, 0, 180));
+        night_light_config.transition_minutes = @intCast(try parseU32Range(value, 0, 180));
     } else if (std.mem.eql(u8, key, "latitude")) {
         const lat = try std.fmt.parseFloat(f64, value);
         if (!std.math.isFinite(lat) or lat < -90.0 or lat > 90.0) return error.InvalidValue;
-        nl.latitude = lat;
+        night_light_config.latitude = lat;
     } else if (std.mem.eql(u8, key, "longitude")) {
         const lon = try std.fmt.parseFloat(f64, value);
         if (!std.math.isFinite(lon) or lon < -180.0 or lon > 180.0) return error.InvalidValue;
-        nl.longitude = lon;
+        night_light_config.longitude = lon;
     } else {
         return error.InvalidField;
     }
 }
 
-pub fn applyNotificationsKey(n: *NotificationsConfig, allocator: Allocator, key: []const u8, value: []const u8) !void {
+pub fn applyNotificationsKey(notifications_config: *NotificationsConfig, allocator: Allocator, key: []const u8, value: []const u8) !void {
     if (std.mem.eql(u8, key, "daemon")) {
-        n.daemon = try parseString(allocator, value);
+        notifications_config.daemon = try parseString(allocator, value);
     } else if (std.mem.eql(u8, key, "dnd")) {
-        n.dnd = try parseBool(value);
+        notifications_config.dnd = try parseBool(value);
     } else if (std.mem.eql(u8, key, "game_dnd")) {
-        n.game_dnd = try parseBool(value);
+        notifications_config.game_dnd = try parseBool(value);
     } else if (std.mem.eql(u8, key, "default_timeout_ms")) {
-        n.default_timeout_ms = try parseU32Range(value, 0, std.math.maxInt(u32));
+        notifications_config.default_timeout_ms = try parseU32Range(value, 0, std.math.maxInt(u32));
     } else {
         return error.InvalidField;
     }
@@ -393,8 +393,8 @@ pub fn applyNotificationRuleKey(rule: *NotificationRule, allocator: Allocator, k
     } else if (std.mem.eql(u8, key, "mute")) {
         rule.mute = try parseBool(value);
     } else if (std.mem.eql(u8, key, "urgency")) {
-        const u = try parseU32Range(value, 0, 2);
-        rule.urgency = @intCast(u);
+        const level = try parseU32Range(value, 0, 2);
+        rule.urgency = @intCast(level);
     } else if (std.mem.eql(u8, key, "dnd_bypass")) {
         rule.dnd_bypass = try parseBool(value);
     } else {
@@ -402,63 +402,63 @@ pub fn applyNotificationRuleKey(rule: *NotificationRule, allocator: Allocator, k
     }
 }
 
-pub fn parseZoomSteps(c: *CompositorConfig, value: []const u8) !void {
+pub fn parseZoomSteps(compositor_config: *CompositorConfig, value: []const u8) !void {
     const trimmed = std.mem.trim(u8, value, " \t");
     if (trimmed.len < 2 or trimmed[0] != '[' or trimmed[trimmed.len - 1] != ']') return error.InvalidValue;
     const inner = std.mem.trim(u8, trimmed[1 .. trimmed.len - 1], " \t");
     var count: u8 = 0;
     if (inner.len > 0) {
-        var it = std.mem.splitScalar(u8, inner, ',');
-        while (it.next()) |part| {
+        var parts = std.mem.splitScalar(u8, inner, ',');
+        while (parts.next()) |part| {
             if (count >= max_zoom_steps) return error.InvalidValue;
-            const n = try std.fmt.parseFloat(f32, std.mem.trim(u8, part, " \t"));
-            if (!std.math.isFinite(n) or n <= 0 or n > 8) return error.InvalidValue;
-            c.zoom_steps[count] = n;
+            const number = try std.fmt.parseFloat(f32, std.mem.trim(u8, part, " \t"));
+            if (!std.math.isFinite(number) or number <= 0 or number > 8) return error.InvalidValue;
+            compositor_config.zoom_steps[count] = number;
             count += 1;
         }
     }
     if (count == 0) return error.InvalidValue;
-    c.zoom_step_count = count;
+    compositor_config.zoom_step_count = count;
 }
 
-pub fn parseColumnWidths(c: *CompositorConfig, value: []const u8) !void {
+pub fn parseColumnWidths(compositor_config: *CompositorConfig, value: []const u8) !void {
     const trimmed = std.mem.trim(u8, value, " \t");
     if (trimmed.len < 2 or trimmed[0] != '[' or trimmed[trimmed.len - 1] != ']') return error.InvalidValue;
     const inner = std.mem.trim(u8, trimmed[1 .. trimmed.len - 1], " \t");
     var widths: [@import("loader.zig").max_column_widths]f32 = @splat(0);
     var count: u8 = 0;
-    var it = std.mem.splitScalar(u8, inner, ',');
-    while (it.next()) |part| {
+    var parts = std.mem.splitScalar(u8, inner, ',');
+    while (parts.next()) |part| {
         if (std.mem.trim(u8, part, " \t").len == 0 and inner.len == 0) break;
         if (count >= widths.len) return error.InvalidValue;
-        const n = try std.fmt.parseFloat(f32, std.mem.trim(u8, part, " \t"));
-        if (!std.math.isFinite(n) or n < 0.05 or n > 1) return error.InvalidValue;
-        widths[count] = n;
+        const number = try std.fmt.parseFloat(f32, std.mem.trim(u8, part, " \t"));
+        if (!std.math.isFinite(number) or number < 0.05 or number > 1) return error.InvalidValue;
+        widths[count] = number;
         count += 1;
     }
     if (count == 0) return error.InvalidValue;
-    c.scroll_column_widths = widths;
-    c.scroll_column_width_count = count;
+    compositor_config.scroll_column_widths = widths;
+    compositor_config.scroll_column_width_count = count;
 }
 
 pub fn parseEnum(comptime T: type, value: []const u8) !T {
     const trimmed = std.mem.trim(u8, value, " \t");
-    const s = if (trimmed.len >= 2 and trimmed[0] == '"' and trimmed[trimmed.len - 1] == '"')
+    const text = if (trimmed.len >= 2 and trimmed[0] == '"' and trimmed[trimmed.len - 1] == '"')
         trimmed[1 .. trimmed.len - 1]
     else
         trimmed;
-    if (T == DesktopMode) return DesktopMode.fromName(s) orelse error.InvalidValue;
-    return std.meta.stringToEnum(T, s) orelse error.InvalidValue;
+    if (T == DesktopMode) return DesktopMode.fromName(text) orelse error.InvalidValue;
+    return std.meta.stringToEnum(T, text) orelse error.InvalidValue;
 }
 
 pub fn parseAccelProfile(value: []const u8) !AccelProfile {
     const trimmed = std.mem.trim(u8, value, " \t");
-    const s = if (trimmed.len >= 2 and trimmed[0] == '"' and trimmed[trimmed.len - 1] == '"')
+    const text = if (trimmed.len >= 2 and trimmed[0] == '"' and trimmed[trimmed.len - 1] == '"')
         trimmed[1 .. trimmed.len - 1]
     else
         trimmed;
-    if (std.mem.eql(u8, s, "bezier")) return .bezier;
-    if (std.mem.eql(u8, s, "flat")) return .flat;
+    if (std.mem.eql(u8, text, "bezier")) return .bezier;
+    if (std.mem.eql(u8, text, "flat")) return .flat;
     return error.InvalidValue;
 }
 
@@ -466,10 +466,10 @@ pub fn parseVec2(value: []const u8) ![2]f32 {
     const trimmed = std.mem.trim(u8, value, " \t");
     if (trimmed.len < 2 or trimmed[0] != '[' or trimmed[trimmed.len - 1] != ']') return error.InvalidValue;
     const inner = std.mem.trim(u8, trimmed[1 .. trimmed.len - 1], " \t");
-    var it = std.mem.splitScalar(u8, inner, ',');
-    const part0 = it.next() orelse return error.InvalidValue;
-    const part1 = it.next() orelse return error.InvalidValue;
-    if (it.next() != null) return error.InvalidValue;
+    var parts = std.mem.splitScalar(u8, inner, ',');
+    const part0 = parts.next() orelse return error.InvalidValue;
+    const part1 = parts.next() orelse return error.InvalidValue;
+    if (parts.next() != null) return error.InvalidValue;
     const x = std.fmt.parseFloat(f32, std.mem.trim(u8, part0, " \t")) catch return error.InvalidValue;
     const y = std.fmt.parseFloat(f32, std.mem.trim(u8, part1, " \t")) catch return error.InvalidValue;
     if (!std.math.isFinite(x) or !std.math.isFinite(y)) return error.InvalidValue;
@@ -485,15 +485,15 @@ pub fn parseBool(value: []const u8) !bool {
 }
 
 pub fn parseU32Range(value: []const u8, min: u32, max: u32) !u32 {
-    const n = try std.fmt.parseInt(u32, value, 10);
-    if (n < min or n > max) return error.InvalidValue;
-    return n;
+    const number = try std.fmt.parseInt(u32, value, 10);
+    if (number < min or number > max) return error.InvalidValue;
+    return number;
 }
 
 pub fn parseI32Range(value: []const u8, min: i32, max: i32) !i32 {
-    const n = try std.fmt.parseInt(i32, value, 10);
-    if (n < min or n > max) return error.InvalidValue;
-    return n;
+    const number = try std.fmt.parseInt(i32, value, 10);
+    if (number < min or number > max) return error.InvalidValue;
+    return number;
 }
 
 /// A scale of 1-3 snapped to the 1/120 steps of wp_fractional_scale, or

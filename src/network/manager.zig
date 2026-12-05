@@ -226,8 +226,8 @@ pub const Manager = struct {
         const now = self.presence();
         if (std.meta.eql(now, self.presence_published)) return;
         self.presence_published = now;
-        var it = self.server.outputs.iterator(.forward);
-        while (it.next()) |output| if (output.taskbar) |bar| bar.applyNetworkPresence(now);
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |output| if (output.taskbar) |bar| bar.applyNetworkPresence(now);
         // Settings lists the items as shown.
         if (self.server.input.open_control_center) |cc| cc.refresh();
     }
@@ -236,8 +236,8 @@ pub const Manager = struct {
         const now = self.offline();
         if (now == self.offline_published) return;
         self.offline_published = now;
-        var it = self.server.outputs.iterator(.forward);
-        while (it.next()) |output| if (output.taskbar) |bar| bar.applyNetwork(now);
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |output| if (output.taskbar) |bar| bar.applyNetwork(now);
     }
     pub fn refresh(self: *Manager) void {
         if (self.closing) return;
@@ -315,8 +315,8 @@ pub fn savedAt(self: *const Manager, path: []const u8) ?*const Saved {
     for (self.saved[0..self.saved_count]) |*saved| if (eq(u8, saved.path.slice(), path)) return saved;
     return null;
 }
-pub fn sameNetwork(a: Network, b: Network) bool {
-    return a.security == b.security and eq(u8, a.ssid.slice(), b.ssid.slice());
+pub fn sameNetwork(first: Network, second: Network) bool {
+    return first.security == second.security and eq(u8, first.ssid.slice(), second.ssid.slice());
 }
 pub fn networkName(net: *const Network) []const u8 {
     return if (std.unicode.utf8ValidateSlice(net.ssid.slice())) net.ssid.slice() else i18n.tr("Wi-Fi network");
@@ -328,8 +328,8 @@ pub fn joinError(net: Network, password: []const u8) ?[]const u8 {
     if (net.ssid.len == 0) return i18n.tr("Enter a network name.");
     if (net.security == .unsupported and net.saved.len == 0) return i18n.tr("This security type needs a network configuration tool.");
     if (net.connected or net.security == .open or (net.saved.len != 0 and password.len == 0)) return null;
-    const hex = password.len == 64 and for (password) |c| {
-        if (!std.ascii.isHex(c)) break false;
+    const hex = password.len == 64 and for (password) |byte| {
+        if (!std.ascii.isHex(byte)) break false;
     } else true;
     if (net.security == .personal and !hex and (password.len < 8 or password.len > 63)) return i18n.tr("Use 8–63 characters or a 64-digit hex key.");
     if (net.security == .sae and (password.len < 1 or password.len > 63)) return i18n.tr("Enter a password (1–63 bytes).");

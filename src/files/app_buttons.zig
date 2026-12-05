@@ -12,6 +12,16 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (@import("app_audio_playlist.zig").button(self, button, pressed)) return;
     if (button == 0x110 and !pressed and @import("app_audio_bar.zig").release(self)) return;
     if (self.terminalButton(button, pressed)) return;
+    if (button == 0x112 and pressed and self.tabs_visible and self.chooser == null and
+        self.dialog == null and self.menu == null and !self.search_visible and self.focus != .location_bar)
+    {
+        const field = header.field(self.w);
+        const x = self.mouse_x;
+        const y = self.mouse_y;
+        if (field.contains(x, y) and y >= field.y + header.field_pad_y and y < field.y + field.h - header.field_pad_y) {
+            if (self.breadcrumbs(null, x)) |hit| return @import("app_tabs.zig").openBreadcrumbTab(self, hit.path);
+        }
+    }
     if (pressed and self.dialog == null and self.menu == null and self.focus == .terminal) {
         self.focus = .file_view;
         self.terminalDamage();
@@ -138,7 +148,7 @@ fn releaseButton(self: *App, button: u32) void {
         if (self.endBookmarkPress()) return;
         const open_index = self.open_on_release;
         if (self.collapse_on_release) |idx| {
-            for (self.items.items, 0..) |*it, i| it.selected = i == idx;
+            for (self.items.items, 0..) |*item, i| item.selected = i == idx;
             self.invalidate();
         }
         if (self.deselect_on_release) |idx| {
@@ -309,12 +319,12 @@ fn secondaryClick(self: *App, x: f64, y: f64) void {
         const hit = self.itemAt(x, y);
         if (hit) |idx| {
             if (!self.items.items[idx].selected) {
-                for (self.items.items, 0..) |*it, i| it.selected = i == idx;
+                for (self.items.items, 0..) |*item, i| item.selected = i == idx;
             }
             self.focused_index = idx;
             self.selection_anchor = idx;
         } else {
-            for (self.items.items) |*it| it.selected = false;
+            for (self.items.items) |*item| item.selected = false;
             self.focused_index = null;
             self.selection_anchor = null;
         }
@@ -474,8 +484,8 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
         if (self.shift and self.selection_anchor != null and (self.chooser == null or self.chooser.?.multiple)) {
             const start = @min(self.selection_anchor.?, idx);
             const end = @max(self.selection_anchor.?, idx);
-            for (self.items.items, 0..) |*it, i| {
-                it.selected = (i >= start and i <= end);
+            for (self.items.items, 0..) |*item, i| {
+                item.selected = (i >= start and i <= end);
             }
         } else if (self.ctrl and (self.chooser == null or self.chooser.?.multiple)) {
             if (button == 0x110 and self.chooser == null and self.items.items[idx].selected) {
@@ -488,7 +498,7 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
             if (button == 0x110 and self.items.items[idx].selected) {
                 self.collapse_on_release = idx;
             } else {
-                for (self.items.items, 0..) |*it, i| it.selected = i == idx;
+                for (self.items.items, 0..) |*item, i| item.selected = i == idx;
             }
             self.selection_anchor = idx;
         }
@@ -499,12 +509,12 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
         // A background press starts a rubber-band selection; pressing
         // an item still starts an outgoing file drag.
         if (button == 0x110 and (self.chooser == null or self.chooser.?.multiple)) {
-            for (self.items.items) |*it| it.selected_before_band = it.selected;
+            for (self.items.items) |*item| item.selected_before_band = item.selected;
             self.selection_band = .{ .x = x, .y = y + @as(f64, @floatFromInt(self.scroll_y)), .toggle = self.ctrl, .extend = self.shift, .last_ms = now };
             self.last_click_index = null;
         }
         if (!self.ctrl and !self.shift) {
-            for (self.items.items) |*it| it.selected = false;
+            for (self.items.items) |*item| item.selected = false;
             self.selection_anchor = null;
             self.focused_index = null;
         }

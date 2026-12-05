@@ -109,11 +109,11 @@ fn step(self: *ClientWheel, axis: *Axis, orientation: wl.Pointer.Axis, now_ms: i
     }
     const done = axis.glide.settled(now_ms);
     const due: i32 = @intFromFloat(@round(if (done) axis.glide.to else axis.glide.value(now_ms)));
-    const d = due - axis.sent;
-    if (d != 0) {
+    const remaining = due - axis.sent;
+    if (remaining != 0) {
         axis.sent = due;
         const time_msec: u32 = @truncate(@as(u64, @bitCast(now_ms)));
-        seat.pointerNotifyAxis(time_msec, orientation, @as(f64, @floatFromInt(d)) * axis.px_per_v120, d, .wheel, axis.relative_direction);
+        seat.pointerNotifyAxis(time_msec, orientation, @as(f64, @floatFromInt(remaining)) * axis.px_per_v120, remaining, .wheel, axis.relative_direction);
         seat.pointerNotifyFrame();
     }
     if (done) axis.reset();
@@ -156,8 +156,8 @@ fn owner(self: *ClientWheel) *Input {
 /// Ctrl/Super+wheel is usually an app binding (zoom, tab switching); scaling
 /// or splitting it would change what the binding does.
 fn bindingModifierHeld(in: *Input) bool {
-    var it = in.keyboards.iterator(.forward);
-    while (it.next()) |kbd| {
+    var iterator = in.keyboards.iterator(.forward);
+    while (iterator.next()) |kbd| {
         const mods = kbd.device.toKeyboard().getModifiers();
         if (mods.ctrl or mods.logo) return true;
     }

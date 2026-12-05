@@ -4080,6 +4080,10 @@ msgstr ""
 msgid "Invalid transfer update"
 msgstr ""
 
+#: src/files/app_menu.zig
+msgid "Invert Selection"
+msgstr ""
+
 #: src/control_center/sections/printers_tools.zig
 msgid "It printed"
 msgstr ""
@@ -7077,6 +7081,10 @@ msgstr ""
 
 #: src/files/app_chooser.zig
 msgid "Select"
+msgstr ""
+
+#: src/files/app_menu.zig
+msgid "Select All"
 msgstr ""
 
 #: src/control_center/sections/bluetooth.zig

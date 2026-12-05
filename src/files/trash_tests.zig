@@ -3,7 +3,7 @@
 const std = @import("std");
 const trash = @import("trash.zig");
 const ops = @import("ops.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const files_tests = @import("../files_tests.zig");
 const ops_tests = @import("ops_tests.zig");
 

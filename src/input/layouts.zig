@@ -48,8 +48,8 @@ pub fn removed(keyboard: *Keyboard) void {
     if (server.layout_keyboard != keyboard) return;
     server.layout_keyboard = null;
     // Do not activate an unused protocol virtual keyboard on hot-unplug.
-    var it = server.input.keyboards.iterator(.forward);
-    while (it.next()) |candidate| {
+    var iterator = server.input.keyboards.iterator(.forward);
+    while (iterator.next()) |candidate| {
         if (!candidate.synthetic and !@import("text_input.zig").isVirtual(candidate.device)) {
             activate(candidate);
             return;
@@ -60,8 +60,8 @@ pub fn removed(keyboard: *Keyboard) void {
 
 pub fn switchLayout(server: *Server, target: protocol.LayoutTarget) !void {
     const keyboard = server.layout_keyboard orelse return error.NoKeyboard;
-    const kb = keyboard.device.toKeyboard();
-    const state = kb.xkb_state orelse return error.NoKeyboard;
+    const device_keyboard = keyboard.device.toKeyboard();
+    const state = device_keyboard.xkb_state orelse return error.NoKeyboard;
     const count = state.getKeymap().numLayouts();
     const idx = current(keyboard) orelse return error.NoKeyboard;
     const next = switch (target) {
@@ -70,5 +70,5 @@ pub fn switchLayout(server: *Server, target: protocol.LayoutTarget) !void {
         .index => |value| if (value < count) value else return error.InvalidLayoutIndex,
     };
     if (next == idx) return;
-    kb.setLayoutGroup(next);
+    device_keyboard.setLayoutGroup(next);
 }

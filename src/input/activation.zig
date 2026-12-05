@@ -60,8 +60,8 @@ fn requestActivate(listener: *wl.Listener(*wlr.XdgActivationV1.event.RequestActi
         if (self.server.getDefaultOutput()) |out| self.server.world.revealIfOffscreen(top, out);
         self.server.scheduleFrames();
     } else if (event.token.data) |data| {
-        var it = self.server.world.toplevels.iterator(.forward);
-        while (it.next()) |candidate| {
+        var iterator = self.server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |candidate| {
             if (candidate.backend == .placeholder and @as(*anyopaque, @ptrCast(candidate)) == data) {
                 const top = Toplevel.fromSurface(self.server, event.surface) orelse return;
                 top.placeholder_source = candidate;

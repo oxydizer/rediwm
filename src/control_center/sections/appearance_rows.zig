@@ -279,14 +279,14 @@ pub fn buildEffectRows(out: *Section, pal: theme.Theme) void {
 }
 
 /// The UI font, cursor theme, font size, radius, shadow, edge glow and button hover glow rows.
-pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pal: theme.Theme) void {
+pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, tokens: theme.Theme, pal: theme.Theme) void {
     if (out.font_families == null) {
         out.font_families = @import("ui").font_fallback.listFamilies(out.font_arena.allocator()) catch null;
     }
     const families = out.font_families orelse &.{};
     var family_index: ?usize = null;
     for (families, 0..) |family, i| {
-        if (std.ascii.eqlIgnoreCase(family, t.font)) {
+        if (std.ascii.eqlIgnoreCase(family, tokens.font)) {
             family_index = i;
             break;
         }
@@ -298,7 +298,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pa
             .kind = .{ .select = .{
                 .labels = families,
                 .selected = family_index,
-                .placeholder = arena.dupe(u8, t.font) catch i18n.tr("Current font"),
+                .placeholder = arena.dupe(u8, tokens.font) catch i18n.tr("Current font"),
                 .disabled = families.len == 0,
                 .owner = out,
                 .on_change = &onFontFamilyChanged,
@@ -312,7 +312,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pa
     const cursor_themes = out.cursor_themes orelse &.{};
     var cursor_labels: [][]const u8 = &.{};
     if (arena.alloc([]const u8, cursor_themes.len)) |labels| {
-        for (cursor_themes, labels) |ct, *l| l.* = ct.label;
+        for (cursor_themes, labels) |cursor_theme_value, *label| label.* = cursor_theme_value.label;
         cursor_labels = labels;
     } else |_| {}
     const active_cursor = out.cc.server.input.cursorThemeName();
@@ -335,7 +335,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pa
         labelWidget(i18n.tr("Font size")),
         .{
             .name = "font_size",
-            .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&font_labels), .selected = indexOfNearest(&font_values, t.font_size), .owner = out, .on_change = &onFontSizeChanged } },
+            .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&font_labels), .selected = indexOfNearest(&font_values, tokens.font_size), .owner = out, .on_change = &onFontSizeChanged } },
             .width = .{ .fixed = segmented_width },
         },
     };
@@ -345,7 +345,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pa
             .name = "font_rendering",
             .kind = .{ .segmented = .{
                 .labels = panel.translatedLabels(&.{ i18n.msg("Crisp"), i18n.msg("Balanced"), i18n.msg("Smooth") }),
-                .selected = @intFromEnum(t.font_rendering),
+                .selected = @intFromEnum(tokens.font_rendering),
                 .owner = out,
                 .on_change = &appearance_chrome.onFontRenderingChanged,
             } },
@@ -356,7 +356,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pa
         labelWidget(i18n.tr("Radius")),
         .{
             .name = "radius",
-            .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&radius_labels), .selected = if (theme.radiusPreset(t)) |preset| @backingInt(preset) else radius_labels.len, .owner = out, .on_change = &onRadiusChanged } },
+            .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&radius_labels), .selected = if (theme.radiusPreset(tokens)) |preset| @backingInt(preset) else radius_labels.len, .owner = out, .on_change = &onRadiusChanged } },
             .width = .{ .fixed = segmented_width },
         },
     };
@@ -364,7 +364,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pa
         labelWidget(i18n.tr("Shadow")),
         .{
             .name = "shadow",
-            .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&shadow_labels), .selected = indexOfNearest(&shadow_size_values, t.shadow_size), .owner = out, .on_change = &onShadowChanged } },
+            .kind = .{ .segmented = .{ .labels = panel.translatedLabels(&shadow_labels), .selected = indexOfNearest(&shadow_size_values, tokens.shadow_size), .owner = out, .on_change = &onShadowChanged } },
             .width = .{ .fixed = segmented_width },
         },
     };
@@ -375,7 +375,7 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pa
     };
     out.glow_row_children = .{
         .{ .kind = .container, .direction = .column, .gap = 2, .width = .{ .flex = 1 }, .children = &out.glow_label_children },
-        .{ .name = "border_glow", .kind = .{ .toggle = .{ .on = t.border_glow_enabled, .owner = out, .on_change = &onBorderGlowChanged } } },
+        .{ .name = "border_glow", .kind = .{ .toggle = .{ .on = tokens.border_glow_enabled, .owner = out, .on_change = &onBorderGlowChanged } } },
     };
 
     out.button_hover_glow_label_children = .{
@@ -384,13 +384,13 @@ pub fn buildFontRows(out: *Section, arena: std.mem.Allocator, t: theme.Theme, pa
     };
     out.button_hover_glow_row_children = .{
         .{ .kind = .container, .direction = .column, .gap = 2, .width = .{ .flex = 1 }, .children = &out.button_hover_glow_label_children },
-        .{ .name = "button_hover_glow", .kind = .{ .toggle = .{ .on = t.button_hover_glow_enabled, .owner = out, .on_change = &onButtonHoverGlowChanged } } },
+        .{ .name = "button_hover_glow", .kind = .{ .toggle = .{ .on = tokens.button_hover_glow_enabled, .owner = out, .on_change = &onButtonHoverGlowChanged } } },
     };
 }
 
 /// Window chrome height, control gap, opacity and darkness.
-pub fn buildChromeRow(out: *Section, t: theme.Theme) Widget {
-    const opacity_val = std.math.clamp(t.window_bg[3], 0.0, 1.0);
+pub fn buildChromeRow(out: *Section, tokens: theme.Theme) Widget {
+    const opacity_val = std.math.clamp(tokens.window_bg[3], 0.0, 1.0);
     const opacity_formatted = std.fmt.bufPrint(&out.opacity_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(opacity_val * 100.0)))}) catch "?";
     out.opacity_header_children = .{ labelWidget(i18n.tr("Window chrome opacity")), pillWidget(opacity_formatted) };
     const opacity_header: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .children = &out.opacity_header_children };
@@ -408,7 +408,7 @@ pub fn buildChromeRow(out: *Section, t: theme.Theme) Widget {
     out.opacity_group_children = .{ opacity_header, opacity_slider };
     const opacity_row: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.opacity_group_children };
 
-    const darkness_val = theme.chromeDarkness(t.window_bg);
+    const darkness_val = theme.chromeDarkness(tokens.window_bg);
     const darkness_formatted = std.fmt.bufPrint(&out.darkness_value_buf, "{d}%", .{@as(i32, @intFromFloat(@round(darkness_val * 100.0)))}) catch "?";
     out.darkness_header_children = .{ labelWidget(i18n.tr("Window chrome darkness")), pillWidget(darkness_formatted) };
     const darkness_header: Widget = .{ .kind = .container, .direction = .row, .justify = .space_between, .children = &out.darkness_header_children };
@@ -425,9 +425,9 @@ pub fn buildChromeRow(out: *Section, t: theme.Theme) Widget {
     };
     out.darkness_group_children = .{ darkness_header, darkness_slider };
     const darkness_row: Widget = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.darkness_group_children };
-    const chrome_height_row = pxGroup(out, px_chrome_height, i18n.tr("Window chrome height"), t.chrome_height, 28, 84, 1, &PxHandler(px_chrome_height, "chrome_height", false).changed);
+    const chrome_height_row = pxGroup(out, px_chrome_height, i18n.tr("Window chrome height"), tokens.chrome_height, 28, 84, 1, &PxHandler(px_chrome_height, "chrome_height", false).changed);
     out.px[px_chrome_height].group_children[1].name = "chrome_height";
-    const chrome_gap_row = pxGroup(out, px_chrome_control_gap, i18n.tr("Window control gap"), t.chrome_control_gap, 0, 24, 1, &PxHandler(px_chrome_control_gap, "chrome_control_gap", false).changed);
+    const chrome_gap_row = pxGroup(out, px_chrome_control_gap, i18n.tr("Window control gap"), tokens.chrome_control_gap, 0, 24, 1, &PxHandler(px_chrome_control_gap, "chrome_control_gap", false).changed);
     out.px[px_chrome_control_gap].group_children[1].name = "chrome_control_gap";
     out.chrome_group_children = .{ chrome_height_row, chrome_gap_row, opacity_row, darkness_row };
     const chrome_row: Widget = .{ .kind = .container, .direction = .column, .gap = 12, .children = &out.chrome_group_children };

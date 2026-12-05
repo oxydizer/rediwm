@@ -25,8 +25,8 @@ pub const Layout = union(enum) {
     tiled: Tile,
     automatic,
 
-    pub fn eql(a: Layout, b: Layout) bool {
-        return std.meta.eql(a, b);
+    pub fn eql(first: Layout, second: Layout) bool {
+        return std.meta.eql(first, second);
     }
 };
 
@@ -91,17 +91,17 @@ pub fn targetAt(x: f64, y: f64, output: wlr.Box, usable: wlr.Box, open: OpenEdge
 /// between tiles. Adjacent tiles share the split exactly, whatever the parity.
 pub fn tileRect(usable: wlr.Box, tile: Tile, gap: u32) wlr.Box {
     const limit = @divTrunc(@max(0, @min(usable.width, usable.height) - 2), 3);
-    const g: i32 = @min(@as(i32, @intCast(@min(gap, std.math.maxInt(i32)))), limit);
-    const inner_w = usable.width - 3 * g;
-    const inner_h = usable.height - 3 * g;
+    const spacing: i32 = @min(@as(i32, @intCast(@min(gap, std.math.maxInt(i32)))), limit);
+    const inner_w = usable.width - 3 * spacing;
+    const inner_h = usable.height - 3 * spacing;
     const left_w = @divTrunc(inner_w, 2);
     const top_h = @divTrunc(inner_h, 2);
 
-    const left_x = usable.x + g;
-    const right_x = left_x + left_w + g;
-    const top_y = usable.y + g;
-    const bottom_y = top_y + top_h + g;
-    const full_h = usable.height - 2 * g;
+    const left_x = usable.x + spacing;
+    const right_x = left_x + left_w + spacing;
+    const top_y = usable.y + spacing;
+    const bottom_y = top_y + top_h + spacing;
+    const full_h = usable.height - 2 * spacing;
     const right_w = inner_w - left_w;
     const bottom_h = inner_h - top_h;
 
@@ -208,12 +208,12 @@ pub const Preview = struct {
         const tree = preview.tree orelse preview.create(parent) catch return;
         tree.node.setPosition(box.x, box.y);
         preview.fill.?.setSize(box.width, box.height);
-        const t = outline_px;
+        const thickness = outline_px;
         const sides = [4][4]c_int{
-            .{ 0, 0, box.width, t },
-            .{ 0, box.height - t, box.width, t },
-            .{ 0, t, t, box.height - 2 * t },
-            .{ box.width - t, t, t, box.height - 2 * t },
+            .{ 0, 0, box.width, thickness },
+            .{ 0, box.height - thickness, box.width, thickness },
+            .{ 0, thickness, thickness, box.height - 2 * thickness },
+            .{ box.width - thickness, thickness, thickness, box.height - 2 * thickness },
         };
         for (preview.outline, sides) |rect, side| {
             rect.?.node.setPosition(side[0], side[1]);

@@ -2,7 +2,7 @@
 //! and a painted window (REDIWM_FILES_SHOTS=<dir> keeps the pictures).
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const browse = @import("app_torrent_browse.zig");
 const torrents = @import("torrents.zig");
 const app_tests = @import("app_tests.zig");

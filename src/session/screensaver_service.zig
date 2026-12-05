@@ -21,7 +21,7 @@ const dbus_name = "org.freedesktop.DBus";
 const dbus_path = "/org/freedesktop/DBus";
 
 pub fn register(conn: *dbus.Connection, server: *Server) !void {
-    const im = server.idle orelse return;
+    const idle = server.idle orelse return;
     inline for (object_paths) |path| {
         inline for (.{
             .{ "Inhibit", inhibit },
@@ -29,15 +29,15 @@ pub fn register(conn: *dbus.Connection, server: *Server) !void {
             .{ "SimulateUserActivity", simulateUserActivity },
             .{ "GetActive", getActive },
         }) |method| {
-            try conn.register(.{ .path = path, .interface = bus_name, .member = method[0], .owner = im, .callback = method[1] });
+            try conn.register(.{ .path = path, .interface = bus_name, .member = method[0], .owner = idle, .callback = method[1] });
         }
     }
 }
 
 /// After Hello: follow departing clients, then take the name.
 pub fn start(conn: *dbus.Connection, server: *Server) void {
-    const im = server.idle orelse return;
-    _ = conn.subscribe(.{ .sender = dbus_name, .path = dbus_path, .interface = dbus_name, .member = "NameOwnerChanged", .owner = im, .callback = nameOwnerChanged }, null, null) catch |err| {
+    const idle = server.idle orelse return;
+    _ = conn.subscribe(.{ .sender = dbus_name, .path = dbus_path, .interface = dbus_name, .member = "NameOwnerChanged", .owner = idle, .callback = nameOwnerChanged }, null, null) catch |err| {
         // Without departures an inhibitor could outlive its client.
         log.warn("cannot follow bus clients ({}); not serving {s}", .{ err, bus_name });
         return;
@@ -68,14 +68,14 @@ fn manager(owner: ?*anyopaque) *IdleManager {
 }
 
 fn inhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
-    const im = manager(owner);
+    const idle = manager(owner);
     if (!std.mem.eql(u8, msg.headers.signature, "ss")) return error.InvalidArguments;
     const sender = msg.headers.sender orelse return error.InvalidArguments;
     var reader = msg.body;
     const app = try reader.string();
     const reason = try reader.string();
     try reader.done();
-    const cookie = im.addBusInhibitor(gpa, sender, app, reason) catch |err| switch (err) {
+    const cookie = idle.addBusInhibitor(gpa, sender, app, reason) catch |err| switch (err) {
         error.TooManyInhibitors => {
             try conn.replyError(msg, "org.freedesktop.DBus.Error.LimitsExceeded", "Too many inhibitors");
             return;
@@ -89,14 +89,14 @@ fn inhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void 
 }
 
 fn uninhibit(owner: ?*anyopaque, conn: *dbus.Connection, msg: wire.Message) !void {
-    const im = manager(owner);
+    const idle = manager(owner);
     if (!std.mem.eql(u8, msg.headers.signature, "u")) return error.InvalidArguments;
     const sender = msg.headers.sender orelse return error.InvalidArguments;
     var reader = msg.body;
     const cookie = try reader.uint32();
     try reader.done();
     // Unknown or foreign cookies succeed silently, as on KDE.
-    _ = im.removeBusInhibitor(gpa, sender, cookie);
+    _ = idle.removeBusInhibitor(gpa, sender, cookie);
     const empty: wire.Writer = .{ .allocator = gpa };
     try conn.reply(msg, "", &empty);
 }

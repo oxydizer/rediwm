@@ -141,8 +141,8 @@ pub const WindowCaptureSource = struct {
     fn destroy(self: *WindowCaptureSource) void {
         self.node_destroy.link.remove();
         self.link.remove();
-        if (self.last_buffer) |b| b.unlock();
-        if (self.swapchain) |sc| sc.destroy();
+        if (self.last_buffer) |buffer| buffer.unlock();
+        if (self.swapchain) |swapchain| swapchain.destroy();
         self.base.finish();
         gpa.destroy(self);
     }
@@ -192,10 +192,10 @@ pub const WindowCaptureSource = struct {
             },
             .radii = @splat(radius),
         };
-        if (polygon) |p| {
+        if (polygon) |outline| {
             shape.radii = @splat(0);
-            shape.poly_count = @intCast(p.count);
-            for (p.points[0..p.count], 0..) |point, i| shape.poly[i] = .{ @floatCast(point[0]), @floatCast(point[1]) };
+            shape.poly_count = @intCast(outline.count);
+            for (outline.points[0..outline.count], 0..) |point, i| shape.poly[i] = .{ @floatCast(point[0]), @floatCast(point[1]) };
         }
         return shape;
     }
@@ -215,7 +215,7 @@ pub const WindowCaptureSource = struct {
         const server = self.manager.server;
 
         if (self.swapchain == null or self.swap_width != geom.width or self.swap_height != geom.height) {
-            if (self.swapchain) |sc| sc.destroy();
+            if (self.swapchain) |swapchain| swapchain.destroy();
             self.swapchain = null;
             const format = try pickFormat(server.renderer);
             self.swapchain = try wlr.Swapchain.create(server.allocator, geom.width, geom.height, @constCast(format));

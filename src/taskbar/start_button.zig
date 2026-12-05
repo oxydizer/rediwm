@@ -37,9 +37,9 @@ pub const State = struct {
 };
 
 pub fn hitTest(sx: f64, sy: f64, bar_height: i32, edge_pad: i32, btn_size: i32) bool {
-    const t: f64 = top(bar_height, btn_size);
+    const button_top: f64 = top(bar_height, btn_size);
     return sx >= @as(f64, @floatFromInt(edge_pad)) and sx < @as(f64, @floatFromInt(edge_pad + btn_size)) and
-        sy >= t and sy < t + @as(f64, @floatFromInt(btn_size));
+        sy >= button_top and sy < button_top + @as(f64, @floatFromInt(btn_size));
 }
 
 pub const Color = struct {
@@ -48,17 +48,17 @@ pub const Color = struct {
     b: f32,
     a: f32,
 
-    fn fromRgba(c: [4]f32) Color {
-        return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
+    fn fromRgba(color: [4]f32) Color {
+        return .{ .r = color[0], .g = color[1], .b = color[2], .a = color[3] };
     }
 
-    pub fn scaled(c: Color, alpha: f32) Color {
-        return .{ .r = c.r, .g = c.g, .b = c.b, .a = c.a * alpha };
+    pub fn scaled(color: Color, alpha: f32) Color {
+        return .{ .r = color.r, .g = color.g, .b = color.b, .a = color.a * alpha };
     }
 };
 
-fn sdCircle(px: f32, py: f32, cx: f32, cy: f32, r: f32) f32 {
-    return @sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy)) - r;
+fn sdCircle(px: f32, py: f32, cx: f32, cy: f32, radius: f32) f32 {
+    return @sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy)) - radius;
 }
 
 fn edgeCoverage(distance: f32, scale: f32) f32 {

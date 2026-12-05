@@ -35,19 +35,19 @@ pub const Straight = struct {
     }
 
     /// For APIs that take straight RGBA, such as the UI renderer.
-    pub fn toRgba(c: Straight) [4]f32 {
-        return .{ c.r, c.g, c.b, c.a };
+    pub fn toRgba(color: Straight) [4]f32 {
+        return .{ color.r, color.g, color.b, color.a };
     }
 
-    pub fn premultiply(c: Straight) Premul {
-        return .{ .rgba = .{ c.r * c.a, c.g * c.a, c.b * c.a, c.a } };
+    pub fn premultiply(color: Straight) Premul {
+        return .{ .rgba = .{ color.r * color.a, color.g * color.a, color.b * color.a, color.a } };
     }
 
     /// Packs into a premultiplied 0xAARRGGBB pixel, clamping alpha before
     /// it scales the colour channels.
-    pub fn argb(c: Straight) u32 {
-        const a = clamp01(c.a);
-        return pack(a, c.r * a, c.g * a, c.b * a);
+    pub fn argb(color: Straight) u32 {
+        const alpha = clamp01(color.a);
+        return pack(alpha, color.r * alpha, color.g * alpha, color.b * alpha);
     }
 };
 
@@ -62,27 +62,27 @@ pub const Premul = struct {
     }
 
     /// Fades every channel, as scene-buffer opacity does.
-    pub fn scale(c: Premul, opacity: f32) Premul {
-        var out = c;
+    pub fn scale(color: Premul, opacity: f32) Premul {
+        var out = color;
         for (&out.rgba) |*channel| channel.* *= opacity;
         return out;
     }
 
-    pub fn argb(c: Premul) u32 {
-        return pack(c.rgba[3], c.rgba[0], c.rgba[1], c.rgba[2]);
+    pub fn argb(color: Premul) u32 {
+        return pack(color.rgba[3], color.rgba[0], color.rgba[1], color.rgba[2]);
     }
 
-    pub fn renderColor(c: Premul) wlr.RenderPass.Color {
-        return .{ .r = c.rgba[0], .g = c.rgba[1], .b = c.rgba[2], .a = c.rgba[3] };
+    pub fn renderColor(color: Premul) wlr.RenderPass.Color {
+        return .{ .r = color.rgba[0], .g = color.rgba[1], .b = color.rgba[2], .a = color.rgba[3] };
     }
 };
 
-pub fn createRect(tree: *sn.Tree, width: c_int, height: c_int, c: Premul) !*sn.Rect {
-    return tree.createSceneRect(width, height, &c.rgba);
+pub fn createRect(tree: *sn.Tree, width: c_int, height: c_int, color: Premul) !*sn.Rect {
+    return tree.createSceneRect(width, height, &color.rgba);
 }
 
-pub fn setRect(rect: *sn.Rect, c: Premul) void {
-    rect.setColor(&c.rgba);
+pub fn setRect(rect: *sn.Rect, color: Premul) void {
+    rect.setColor(&color.rgba);
 }
 
 // Rounds rather than truncates: `lerp` at t == 1 returns its endpoint only to
@@ -92,12 +92,12 @@ fn pack(a: f32, r: f32, g: f32, b: f32) u32 {
     return (byte(a) << 24) | (byte(r) << 16) | (byte(g) << 8) | byte(b);
 }
 
-fn byte(v: f32) u32 {
-    return @intFromFloat(@round(clamp01(v) * 255.0));
+fn byte(value: f32) u32 {
+    return @intFromFloat(@round(clamp01(value) * 255.0));
 }
 
-fn clamp01(v: f32) f32 {
-    return std.math.clamp(v, 0, 1);
+fn clamp01(value: f32) f32 {
+    return std.math.clamp(value, 0, 1);
 }
 
 fn hexChannel(comptime digits: []const u8) f32 {

@@ -25,8 +25,8 @@ pub const Zone = struct {
 
 fn words(a: Allocator, text: []const u8) ![]const []const u8 {
     var list: std.ArrayList([]const u8) = .empty;
-    var it = std.mem.tokenizeAny(u8, text, " \t");
-    while (it.next()) |word| try list.append(a, word);
+    var parts = std.mem.tokenizeAny(u8, text, " \t");
+    while (parts.next()) |word| try list.append(a, word);
     return list.toOwnedSlice(a);
 }
 
@@ -84,8 +84,8 @@ pub fn parseActive(a: Allocator, text: []const u8) ![]Active {
         }
         const trimmed = std.mem.trim(u8, line, " \t");
         if (!std.mem.startsWith(u8, trimmed, "interfaces:")) continue;
-        var it = std.mem.tokenizeAny(u8, trimmed["interfaces:".len..], " \t");
-        while (it.next()) |iface| try list.append(a, .{ .zone = zone, .iface = iface });
+        var parts = std.mem.tokenizeAny(u8, trimmed["interfaces:".len..], " \t");
+        while (parts.next()) |iface| try list.append(a, .{ .zone = zone, .iface = iface });
     }
     return list.toOwnedSlice(a);
 }
@@ -144,15 +144,15 @@ pub fn parseRich(a: Allocator, text: []const u8) model.Rule {
 pub fn rules(a: Allocator, public: Zone, home: ?Zone) ![]model.Rule {
     var list: std.ArrayList(model.Rule) = .empty;
     const zones = [_]?Zone{ public, home };
-    for (zones, 0..) |maybe, zi| {
+    for (zones, 0..) |maybe, index| {
         const zone = maybe orelse continue;
-        const in_home = zi == 1;
+        const in_home = index == 1;
         for (zone.services) |name| {
             if (in_home and contains(public.services, name)) continue;
             var rule: model.Rule = .{ .service = name, .scope = if (in_home) .home else .everywhere };
-            if (services.find(name)) |s| if (s.ports.len == 1) {
-                rule.port = s.ports[0].port;
-                rule.proto = s.ports[0].proto;
+            if (services.find(name)) |found| if (found.ports.len == 1) {
+                rule.port = found.ports[0].port;
+                rule.proto = found.ports[0].proto;
             };
             try list.append(a, rule);
         }
@@ -160,7 +160,7 @@ pub fn rules(a: Allocator, public: Zone, home: ?Zone) ![]model.Rule {
             if (in_home and contains(public.ports, entry)) continue;
             var rule = portRule(entry) orelse continue;
             rule.scope = if (in_home) .home else .everywhere;
-            if (services.named(rule.proto, rule.port)) |s| rule.service = s.id;
+            if (services.named(rule.proto, rule.port)) |found| rule.service = found.id;
             try list.append(a, rule);
         }
         for (zone.rich) |text| {
@@ -185,8 +185,8 @@ pub fn incoming(zone_target: []const u8) model.Policy {
     return .reject;
 }
 
-pub fn target(p: model.Policy) []const u8 {
-    return switch (p) {
+pub fn target(policy: model.Policy) []const u8 {
+    return switch (policy) {
         .accept => "ACCEPT",
         .drop => "DROP",
         .reject => "default",
@@ -230,7 +230,7 @@ pub fn arguments(a: Allocator, rule: model.Rule, delete: bool) ![]const []const 
     }
     const plain = rule.source.len == 0 and rule.action == .allow and rule.family == .both and rule.direction == .in and rule.iface.len == 0;
     const catalog = services.find(rule.service);
-    const fw_name: []const u8 = if (catalog) |s| s.firewalld orelse s.id else rule.service;
+    const fw_name: []const u8 = if (catalog) |found| found.firewalld orelse found.id else rule.service;
     if (plain and rule.port.len == 0 and fw_name.len != 0) {
         try out.append(a, try std.fmt.allocPrint(a, "--{s}-service={s}", .{ verb, fw_name }));
         return out.toOwnedSlice(a);
@@ -238,13 +238,13 @@ pub fn arguments(a: Allocator, rule: model.Rule, delete: bool) ![]const []const 
     var buffer: [8]services.Port = undefined;
     const ports = @import("own.zig").expand(rule, &buffer);
     if (plain) {
-        for (ports) |p| {
-            const protos: []const []const u8 = switch (p.proto) {
+        for (ports) |port| {
+            const protos: []const []const u8 = switch (port.proto) {
                 .tcp => &.{"tcp"},
                 .udp => &.{"udp"},
                 .both => &.{ "tcp", "udp" },
             };
-            for (protos) |proto| try out.append(a, try std.fmt.allocPrint(a, "--{s}-port={s}/{s}", .{ verb, p.port, proto }));
+            for (protos) |proto| try out.append(a, try std.fmt.allocPrint(a, "--{s}-port={s}/{s}", .{ verb, port.port, proto }));
         }
         return out.toOwnedSlice(a);
     }
@@ -253,11 +253,11 @@ pub fn arguments(a: Allocator, rule: model.Rule, delete: bool) ![]const []const 
         const v6 = std.mem.indexOfScalar(u8, src, ':') != null;
         if (rule.family == .v4 and v6) continue;
         if (rule.family == .v6 and src.len != 0 and !v6) continue;
-        for (ports) |p| {
-            const protos: []const []const u8 = switch (p.proto) {
+        for (ports) |port| {
+            const protos: []const []const u8 = switch (port.proto) {
                 .tcp => &.{"tcp"},
                 .udp => &.{"udp"},
-                .both => if (p.port.len != 0) &.{ "tcp", "udp" } else &.{""},
+                .both => if (port.port.len != 0) &.{ "tcp", "udp" } else &.{""},
             };
             for (protos) |proto| {
                 var text: std.Io.Writer.Allocating = .init(a);
@@ -266,8 +266,8 @@ pub fn arguments(a: Allocator, rule: model.Rule, delete: bool) ![]const []const 
                 if (src.len != 0) {
                     try w.print(" family=\"{s}\" source address=\"{s}\"", .{ if (v6) "ipv6" else "ipv4", src });
                 } else if (rule.family != .both) try w.print(" family=\"{s}\"", .{if (rule.family == .v6) "ipv6" else "ipv4"});
-                if (p.port.len != 0) {
-                    try w.print(" port port=\"{s}\" protocol=\"{s}\"", .{ p.port, proto });
+                if (port.port.len != 0) {
+                    try w.print(" port port=\"{s}\" protocol=\"{s}\"", .{ port.port, proto });
                 } else if (proto.len != 0) try w.print(" protocol value=\"{s}\"", .{proto});
                 try w.writeAll(switch (rule.action) {
                     .allow => " accept",

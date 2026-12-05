@@ -115,29 +115,29 @@ pub const Ime = struct {
                 self.clearPreedit();
                 self.app.invalidate();
             },
-            .preedit_string => |e| {
+            .preedit_string => |args| {
                 self.preedit_text.clearRetainingCapacity();
                 self.has_preedit = true;
-                if (e.text) |s| {
-                    const bytes = std.mem.span(s);
+                if (args.text) |text| {
+                    const bytes = std.mem.span(text);
                     if (bytes.len <= 4096 and std.unicode.utf8ValidateSlice(bytes)) self.preedit_text.appendSlice(self.app.allocator, bytes) catch {} else self.invalid = true;
                 }
             },
-            .commit_string => |e| {
+            .commit_string => |args| {
                 self.commit_text.clearRetainingCapacity();
                 self.has_commit = true;
-                if (e.text) |s| {
-                    const bytes = std.mem.span(s);
+                if (args.text) |text| {
+                    const bytes = std.mem.span(text);
                     if (bytes.len <= 4096 and std.unicode.utf8ValidateSlice(bytes)) self.commit_text.appendSlice(self.app.allocator, bytes) catch {} else self.invalid = true;
                 }
             },
-            .delete_surrounding_text => |e| {
-                self.before = e.before_length;
-                self.after = e.after_length;
+            .delete_surrounding_text => |args| {
+                self.before = args.before_length;
+                self.after = args.after_length;
             },
-            .done => |e| {
+            .done => |args| {
                 defer self.clear();
-                if (self.invalid or e.serial != self.serial or !self.enabled) return;
+                if (self.invalid or args.serial != self.serial or !self.enabled) return;
                 if (self.target == .terminal) self.applyTerminal();
                 if (self.target == .editor) self.applyEditor();
             },

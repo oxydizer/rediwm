@@ -28,7 +28,7 @@ pub fn rootOutcomes(self: *const Manager, allocator: std.mem.Allocator, job_id: 
     defer index_of.deinit(allocator);
     try index_of.ensureTotalCapacity(allocator, @intCast(roots.len));
     for (roots, outcomes, 0..) |root_id, *outcome, i| {
-        const own = if (job.entry_operation_indices.get(root_id)) |op| job.operations.items[op].state else null;
+        const own = if (job.entry_operation_indices.get(root_id)) |index| job.operations.items[index].state else null;
         outcome.* = .{ .root_id = root_id, .own = own };
         index_of.putAssumeCapacity(root_id, i);
     }

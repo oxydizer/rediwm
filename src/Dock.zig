@@ -218,7 +218,7 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     const focused = @import("ipc/handlers.zig").findFocusedToplevel(server);
     // The dock sits beside the taskbar, not beside its own reserved strip.
     const area = output.dockAreaBox();
-    const m: Metrics = .{ .height = @intCast(server.config.compositor.dock_height) };
+    const sizes: Metrics = .{ .height = @intCast(server.config.compositor.dock_height) };
     const position = server.config.compositor.dock_position;
     const visible = server.locker == null and fits(&server.config.compositor, area) and
         !(if (focused) |top| top.fullscreen and top.currentOutput() == output else false);
@@ -250,11 +250,11 @@ pub fn tick(self: *Self, output: *Output, now_ms: i64) bool {
     const fixed_count = self.fixedCount();
     const available_length = if (position.vertical()) area.height else area.width;
     if (self.scale != output.wlr_output.scale) self.dirty = true;
-    if (self.position != position or self.metrics().height != m.height) self.dirty = true;
+    if (self.position != position or self.metrics().height != sizes.height) self.dirty = true;
     // Output geometry can change without a window or theme notification.
-    const capacity: usize = @intCast(@min(max_items - fixed_count, @max(0, @divTrunc(available_length - m.padding() * 2 - 16, m.itemStep()) - @as(i32, @intCast(fixed_count)))));
+    const capacity: usize = @intCast(@min(max_items - fixed_count, @max(0, @divTrunc(available_length - sizes.padding() * 2 - 16, sizes.itemStep()) - @as(i32, @intCast(fixed_count)))));
     const wanted = @min(capacity, self.windows) + fixed_count;
-    if ((if (position.vertical()) self.box.height else self.box.width) != @as(i32, @intCast(wanted)) * m.itemStep() + m.padding() * 2) self.dirty = true;
+    if ((if (position.vertical()) self.box.height else self.box.width) != @as(i32, @intCast(wanted)) * sizes.itemStep() + sizes.padding() * 2) self.dirty = true;
     const rebuilt = self.dirty;
     if (rebuilt) self.rebuild(capacity, area) catch return false;
     self.tree.?.node.setEnabled(self.count > 0);

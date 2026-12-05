@@ -21,8 +21,8 @@ pub const Job = struct {
     id: ?protocol.RequestId = null,
 
     pub fn deinit(self: *Job) void {
-        if (self.source) |s| s.remove();
-        if (self.thread) |t| t.join();
+        if (self.source) |source| source.remove();
+        if (self.thread) |thread| thread.join();
         _ = c.close(self.fd);
         self.env.deinit();
         self.arena.deinit();
@@ -59,7 +59,7 @@ pub fn start(server: *Server, args: []const []const u8, client: ?*Client, id: ?p
     errdefer a.destroy(job);
     job.* = .{ .arena = arena, .server = server, .io = server.io, .argv = argv, .env = env, .fd = fd, .client = client, .id = if (id) |rid| switch (rid) {
         .integer => rid,
-        .string => |s| .{ .string = try mem.dupe(u8, s) },
+        .string => |string| .{ .string = try mem.dupe(u8, string) },
     } else null };
     job.source = try server.wl_server.getEventLoop().addFd(*Job, fd, .{ .readable = true }, ready, job);
     errdefer job.source.?.remove();
@@ -104,7 +104,7 @@ fn ready(_: c_int, _: wl.EventMask, job: *Job) c_int {
     }
     if (job.client) |client| {
         if (server.locker != null) response = .{ .err = "SessionLocked" };
-        if (client.sandbox) |sb| if (!server.config.sandboxAllowGroups(sb.app_id, sb.engine).contains(.ipc)) {
+        if (client.sandbox) |sandbox| if (!server.config.sandboxAllowGroups(sandbox.app_id, sandbox.engine).contains(.ipc)) {
             response = .{ .err = "PermissionDenied" };
         };
         const writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };

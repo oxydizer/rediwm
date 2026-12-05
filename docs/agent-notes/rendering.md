@@ -52,7 +52,9 @@ chrome, capture, or retained panel painting. General rules remain in
   included, lands outside its part.
   The taskbar uses the same clip on its tree (`Taskbar.applyClip`) with its raster
   outer edge left hard (`taskbar/shape.zig` `paintPolygon`: row spans, a distance
-  only near an edge).
+  only near an edge). Taskbar parts size their buffers to the difference of the
+  rounded output-local edges (`geometry.deviceSpan`), as `device_box` draws them.
+  Rounding just the logical size resamples small text at fractional scales.
   A changed clip damages its rim itself
   (`projection_resolve.c`); a point the shape cuts away is declined by the pick
   (`pick_world`), so the pick falls to what is below. Window capture draws the client alone and is
@@ -324,3 +326,39 @@ chrome, capture, or retained panel painting. General rules remain in
   rounded outline (the quad reaches 1.5 device pixels past it) and mirrors the
   card below its floor line; panes pass the defaults, and their output is
   unchanged.
+* **Scene nodes are ours** (`node.zig`/`node.c`, wlr_scene's method names). A
+  buffer or rect node keeps its pixels in a hidden wlr_scene *carrier* that the
+  output pass reads; every setter keeps the two in step, and every change asks
+  for a frame through the scene's hook. Client surfaces are own nodes too
+  (`node_surface.c`, `node_subsurface_tree.c`, `node_xdg_shell.c`, ported from
+  wlr_scene_surface/subsurface_tree/xdg_shell/drag_icon): a surface is a buffer node whose `surface` binding follows its
+  wl_surface, an xdg surface a tree. The carrier's signals (`outputs_update`,
+  `output_sample`, `frame_done`) are where the binding listens, so the projection
+  raises them on the carrier. Hits come from `Projection.nodeAt` (a leaf node; a
+  client surface has `buffer.surface`). A sync resolves only the top-level subtrees
+  (groups) whose nodes changed, and nothing when no group and not the camera did:
+  a change the node setters cannot see must call `Node.touch`, and a node whose
+  geometry depends on another group's (a glass effect) is walked every sync. The
+  `-Ddamage-audit` build logs any item the gate left stale. Every reported change
+  bumps `Scene.serial`; hit tests skip `World.syncPresentation` while it and the
+  camera are unchanged (`syncPresentationForInput`), and each group keeps pick
+  bounds from its last present.
+* **Late rendering is opt-in** (`[compositor] late_render`; glue in
+  `output/late.zig`, model in `late_render.zig`). Off, nothing in the frame path
+  changes. On, a frame event that finds work and a trusted presentation
+  timeline (vsync + hardware clock, a stream of frames, no VRR/tearing) is
+  deferred: frame callbacks go out *then* so clients answer inside the wait,
+  `late_timer` runs `runFrame`, which takes the plan and skips its own
+  post-commit callbacks, and frame events meanwhile are ignored. Frames after
+  idle always render at once. The deadline is `vblank - worst recent
+  cost - margin`, cost = max(CPU to commit, build + GPU elapsed from
+  `server.gpu_recent`); a missed vblank grows the margin, three in two seconds
+  pause it with backoff. Headless presents synchronously and nested pipelines
+  are deeper, so only `late_render_tests.zig` and a DRM run reach the engaged
+  path (`tests/frame_latency.py`).
+* The renderer's EGL context stays current once a pass has run
+  (`scene_pass_enter`): never unbind it, or every wlroots upload goes back to
+  bind, flush and unbind.
+* **Explicit sync:** the pass emits `output_sample` on the source buffer, which
+  carries the wait points; other GPU reads use `ReadFence`, CPU reads check
+  `AcquireWait.ready`.

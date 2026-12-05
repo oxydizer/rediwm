@@ -43,9 +43,9 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
                 var stdin_buf = std.ArrayList(u8).empty;
                 var in_chunk: [4096]u8 = undefined;
                 while (true) {
-                    const nr = std.posix.system.read(std.posix.STDIN_FILENO, &in_chunk, in_chunk.len);
-                    if (nr <= 0) break;
-                    try stdin_buf.appendSlice(allocator, in_chunk[0..@intCast(nr)]);
+                    const got = std.posix.system.read(std.posix.STDIN_FILENO, &in_chunk, in_chunk.len);
+                    if (got <= 0) break;
+                    try stdin_buf.appendSlice(allocator, in_chunk[0..@intCast(got)]);
                 }
                 opts.command = .{ .raw = stdin_buf.items };
             }
@@ -419,7 +419,7 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
                 },
                 .move_window_to => {
                     const cmd = cli.command(.move_window_to, .{ .id, .x, .y, .output }, .{});
-                    const move = if (cmd) |c| c.move_window_to else null;
+                    const move = if (cmd) |command| command.move_window_to else null;
                     if (move == null or ((move.?.x == null or move.?.y == null) and move.?.output == null))
                         usageError("move-window-to requires --id <id> plus --x/--y or --output <output>");
                     opts.command = cmd;
@@ -430,11 +430,11 @@ pub fn parseCommand(cli: FlagParser, arg: []const u8) !void {
                     }
                     var argv_list = std.ArrayList([]const u8).empty;
                     while (arg_idx.* < raw_args.len) : (arg_idx.* += 1) {
-                        const a = std.mem.span(raw_args[arg_idx.*]);
-                        if (std.mem.eql(u8, a, "--json") and argv_list.items.len == 0) {
+                        const argument = std.mem.span(raw_args[arg_idx.*]);
+                        if (std.mem.eql(u8, argument, "--json") and argv_list.items.len == 0) {
                             opts.json = true;
                         } else {
-                            try argv_list.append(allocator, a);
+                            try argv_list.append(allocator, argument);
                         }
                     }
                     if (argv_list.items.len == 0) {

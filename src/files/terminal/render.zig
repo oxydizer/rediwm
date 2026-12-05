@@ -3,7 +3,7 @@ const std = @import("std");
 const ui = @import("ui");
 const theme = ui.theme;
 const shell = ui.cairo;
-const c = @import("../c.zig").api;
+const c = @import("c_gfx");
 const tc = @import("model.zig").c;
 const paint = @import("paint.zig");
 const App = @import("../app.zig").App;
@@ -66,18 +66,18 @@ pub fn render(self: *App, cr: *c.cairo_t) void {
 }
 pub fn terminalLabel(self: *App, buffer: []u8) []const u8 {
     if (self.terminal.error_message) |message| return message;
-    const s = self.terminal.session orelse return "Terminal";
-    if (tc.ft_error(s)) |message| return std.mem.span(message);
-    if (tc.ft_exited(s)) return std.fmt.bufPrint(buffer, "Terminal · Exited ({d})", .{tc.ft_exit_status(s)}) catch "Terminal exited";
-    const status = tc.ft_status(s).*;
+    const session = self.terminal.session orelse return "Terminal";
+    if (tc.ft_error(session)) |message| return std.mem.span(message);
+    if (tc.ft_exited(session)) return std.fmt.bufPrint(buffer, "Terminal · Exited ({d})", .{tc.ft_exit_status(session)}) catch "Terminal exited";
+    const status = tc.ft_status(session).*;
     const known = std.mem.sliceTo(&status.path, 0);
     const path = if (known.len > 0) known else self.terminal.directory orelse self.home_dir;
     // Paths may contain literal newlines/control bytes, but the header is one line.
     var clean: [4096]u8 = undefined;
     const len = @min(path.len, clean.len);
-    for (path[0..len], clean[0..len]) |ch, *out| out.* = if (ch < 32 or ch == 127) ' ' else ch;
+    for (path[0..len], clean[0..len]) |char, *out| out.* = if (char < 32 or char == 127) ' ' else char;
     const label = if (std.unicode.utf8ValidateSlice(clean[0..len])) clean[0..len] else "Directory";
-    const suffix: []const u8 = if (tc.ft_channel(s) < 0) " · Following unavailable" else if (status.magic == 0) " · Starting…" else if (status.flags & tc.FT_ERROR != 0) " · Folder unavailable" else if (tc.ft_pending(s)) " · Following pending" else "";
+    const suffix: []const u8 = if (tc.ft_channel(session) < 0) " · Following unavailable" else if (status.magic == 0) " · Starting…" else if (status.flags & tc.FT_ERROR != 0) " · Folder unavailable" else if (tc.ft_pending(session)) " · Following pending" else "";
     return std.fmt.bufPrint(buffer, "Terminal · {s}{s}", .{ label, suffix }) catch "Terminal";
 }
 fn paintCells(self: *App, cr: *c.cairo_t, session: *tc.FT) void {

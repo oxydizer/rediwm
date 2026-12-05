@@ -52,9 +52,9 @@ pub fn stage(area: Box) Stage {
 pub const Size = struct { width: f64, height: f64 };
 
 /// A window's card: its shape fitted into the stage's card box.
-pub fn fit(s: Stage, window_width: f64, window_height: f64) Size {
-    if (!(window_width > 0) or !(window_height > 0)) return .{ .width = s.card_width, .height = s.card_height };
-    const factor = @min(s.card_width / window_width, s.card_height / window_height);
+pub fn fit(area: Stage, window_width: f64, window_height: f64) Size {
+    if (!(window_width > 0) or !(window_height > 0)) return .{ .width = area.card_width, .height = area.card_height };
+    const factor = @min(area.card_width / window_width, area.card_height / window_height);
     return .{ .width = window_width * factor, .height = window_height * factor };
 }
 
@@ -74,11 +74,11 @@ pub const Quad = struct {
     opacity: f32,
 
     /// Whether a point lies on the card.
-    pub fn contains(q: Quad, x: f64, y: f64) bool {
-        if (!(q.right > q.left) or x < q.left or x >= q.right) return false;
-        const t = (x - q.left) / (q.right - q.left);
-        const top = q.left_top + (q.right_top - q.left_top) * t;
-        const bottom = q.left_bottom + (q.right_bottom - q.left_bottom) * t;
+    pub fn contains(quad: Quad, x: f64, y: f64) bool {
+        if (!(quad.right > quad.left) or x < quad.left or x >= quad.right) return false;
+        const along = (x - quad.left) / (quad.right - quad.left);
+        const top = quad.left_top + (quad.right_top - quad.left_top) * along;
+        const bottom = quad.left_bottom + (quad.right_bottom - quad.left_bottom) * along;
         return y >= top and y < bottom;
     }
 };
@@ -87,39 +87,39 @@ pub const Quad = struct {
 /// scroll animation makes it fractional), of flat size `size`. `focus_width`
 /// is the selected card's width (blended between two while scrolling): the
 /// row opens around it, so a narrow window leaves no gap beside it.
-pub fn place(s: Stage, offset: f64, size: Size, focus_width: f64) Quad {
-    const cw = s.card_width;
-    const distance = camera_distance * cw;
-    const t = @min(@abs(offset), 1);
+pub fn place(area: Stage, offset: f64, size: Size, focus_width: f64) Quad {
+    const card_width = area.card_width;
+    const distance = camera_distance * card_width;
+    const amount = @min(@abs(offset), 1);
     const side: f64 = if (offset < 0) -1 else 1;
     // A card on the right turns its left side away and its right side
     // toward the viewer; a card on the left the reverse.
-    const turn = -side * angle * t;
+    const turn = -side * angle * amount;
     // Every neighbour's middle is where a full-width card's would be, so the
     // steps along the row stay even whatever the windows' shapes. The first
     // one's inner side, far back, lands just behind the selected card's side.
-    const target = focus_width / 2 - tuck * cw;
-    const first = firstMiddle(target, cw / 2, cw, distance);
+    const target = focus_width / 2 - tuck * card_width;
+    const first = firstMiddle(target, card_width / 2, card_width, distance);
     // A narrower first neighbour moves in by what it lacks, so its inner side
     // still meets the selection; by the second card the steps are even again.
-    const blend = if (@abs(offset) <= 1) t else @max(0, 2 - @abs(offset));
-    const inward = (first - firstMiddle(target, size.width / 2, cw, distance)) * blend;
-    const center = side * (t * first + @max(@abs(offset) - 1, 0) * stride * cw - inward);
-    const back = cw * recess * t;
+    const blend = if (@abs(offset) <= 1) amount else @max(0, 2 - @abs(offset));
+    const inward = (first - firstMiddle(target, size.width / 2, card_width, distance)) * blend;
+    const center = side * (amount * first + @max(@abs(offset) - 1, 0) * stride * card_width - inward);
+    const back = card_width * recess * amount;
     // Every card stands on the floor, eye level halfway up the largest.
-    const floor = s.card_height / 2;
+    const floor = area.card_height / 2;
     var edges: [2]struct { x: f64, top: f64, bottom: f64 } = undefined;
     for (&edges, [_]f64{ -0.5, 0.5 }) |*edge, along| {
-        const lx = along * size.width;
-        const x = center + lx * @cos(turn);
-        const z = back + lx * @sin(turn);
-        const k = distance / (distance + z);
-        edge.* = .{ .x = s.center_x + x * k, .top = s.eye_y + (floor - size.height) * k, .bottom = s.eye_y + floor * k };
+        const local_x = along * size.width;
+        const x = center + local_x * @cos(turn);
+        const depth = back + local_x * @sin(turn);
+        const k = distance / (distance + depth);
+        edge.* = .{ .x = area.center_x + x * k, .top = area.eye_y + (floor - size.height) * k, .bottom = area.eye_y + floor * k };
     }
     // Beyond the row's ends the outer side has left the frame: fade over most
     // of a stride.
-    const outer = if (offset < 0) s.min_x - edges[0].x else edges[1].x - s.max_x;
-    const fade = stride * cw * 0.8;
+    const outer = if (offset < 0) area.min_x - edges[0].x else edges[1].x - area.max_x;
+    const fade = stride * card_width * 0.8;
     const opacity = if (offset == 0) 1 else std.math.clamp(1 - outer / fade, 0, 1);
     return .{
         .left = edges[0].x,
@@ -136,8 +136,8 @@ pub fn place(s: Stage, offset: f64, size: Size, focus_width: f64) Quad {
 
 /// Where the first neighbour's middle goes, for a card `half` wide on each
 /// side, so that its inner side, turned away, lands at `target` on screen.
-fn firstMiddle(target: f64, half: f64, cw: f64, distance: f64) f64 {
-    return target * (distance + recess * cw + half * @sin(angle)) / distance + half * @cos(angle);
+fn firstMiddle(target: f64, half: f64, card_width: f64, distance: f64) f64 {
+    return target * (distance + recess * card_width + half * @sin(angle)) / distance + half * @cos(angle);
 }
 
 test {

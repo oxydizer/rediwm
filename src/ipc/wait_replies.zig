@@ -17,7 +17,7 @@ pub fn notifySuccess(mgr: *WaitManager, entry: *WaitEntry, now: i64, extra_name:
     else
         0;
 
-    const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
+    const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
 
     switch (entry.kind) {
         .condition => |cond| {
@@ -26,7 +26,7 @@ pub fn notifySuccess(mgr: *WaitManager, entry: *WaitEntry, now: i64, extra_name:
                 .elapsed_ms = elapsed,
                 .state = null,
             };
-            protocol.stringifyResponseWithId(entry.request_id, .{ .ok = .{ .wait_for = res } }, bw) catch {};
+            protocol.stringifyResponseWithId(entry.request_id, .{ .ok = .{ .wait_for = res } }, buffer_writer) catch {};
         },
         .frame => {
             const out_res = protocol.WaitForFrameResult{
@@ -34,7 +34,7 @@ pub fn notifySuccess(mgr: *WaitManager, entry: *WaitEntry, now: i64, extra_name:
                 .frame_seq = ipc.seq,
                 .elapsed_ms = elapsed,
             };
-            protocol.stringifyResponseWithId(entry.request_id, .{ .ok = .{ .wait_for_frame = out_res } }, bw) catch {};
+            protocol.stringifyResponseWithId(entry.request_id, .{ .ok = .{ .wait_for_frame = out_res } }, buffer_writer) catch {};
         },
     }
     client.updateFdInterest() catch {};
@@ -47,8 +47,8 @@ pub fn notifyTimeout(mgr: *WaitManager, entry: *WaitEntry) void {
     var buf: [256]u8 = undefined;
     const diag = mgr.buildTimeoutDiagnostic(entry, &buf);
 
-    const bw = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
-    protocol.stringifyResponseWithId(entry.request_id, .{ .err = diag }, bw) catch {};
+    const buffer_writer = protocol.BufferWriter{ .list = &client.write_buf, .allocator = client.ipc.allocator };
+    protocol.stringifyResponseWithId(entry.request_id, .{ .err = diag }, buffer_writer) catch {};
     client.updateFdInterest() catch {};
 }
 
@@ -59,9 +59,9 @@ pub fn buildTimeoutDiagnostic(mgr: *WaitManager, entry: *WaitEntry, buf: []u8) [
             .menu_opened => {
                 const out = mgr.server.getDefaultOutput();
                 if (out != null and out.?.start_menu != null) {
-                    const sm = out.?.start_menu.?;
+                    const menu = out.?.start_menu.?;
                     return std.fmt.bufPrint(buf, "Timeout: start menu in state '{s}' (settled={}) after {d}ms", .{
-                        @tagName(sm.state), sm.slide.settled(now), entry.timeout_ms,
+                        @tagName(menu.state), menu.slide.settled(now), entry.timeout_ms,
                     }) catch "Timeout: menu_opened";
                 }
                 return std.fmt.bufPrint(buf, "Timeout: start menu is not open after {d}ms", .{entry.timeout_ms}) catch "Timeout";
@@ -69,9 +69,9 @@ pub fn buildTimeoutDiagnostic(mgr: *WaitManager, entry: *WaitEntry, buf: []u8) [
             .menu_closed => {
                 const out = mgr.server.getDefaultOutput();
                 if (out != null and out.?.start_menu != null) {
-                    const sm = out.?.start_menu.?;
+                    const menu = out.?.start_menu.?;
                     return std.fmt.bufPrint(buf, "Timeout: start menu still open with state '{s}' after {d}ms", .{
-                        @tagName(sm.state), entry.timeout_ms,
+                        @tagName(menu.state), entry.timeout_ms,
                     }) catch "Timeout: menu_closed";
                 }
                 return std.fmt.bufPrint(buf, "Timeout: start menu not closed after {d}ms", .{entry.timeout_ms}) catch "Timeout";
@@ -80,23 +80,23 @@ pub fn buildTimeoutDiagnostic(mgr: *WaitManager, entry: *WaitEntry, buf: []u8) [
             .control_center_closed => return "Timeout: control center not closed",
             .power_menu_opened => return "Timeout: power menu not open",
             .power_menu_closed => return "Timeout: power menu not closed",
-            .window_mapped => |p| {
-                if (p.id) |id| {
+            .window_mapped => |args| {
+                if (args.id) |id| {
                     return std.fmt.bufPrint(buf, "Timeout: window {d} not mapped after {d}ms", .{ id, entry.timeout_ms }) catch "Timeout";
                 }
                 return "Timeout: window not mapped";
             },
-            .window_closed => |p| {
-                return std.fmt.bufPrint(buf, "Timeout: window {d} still open after {d}ms", .{ p.id, entry.timeout_ms }) catch "Timeout";
+            .window_closed => |args| {
+                return std.fmt.bufPrint(buf, "Timeout: window {d} still open after {d}ms", .{ args.id, entry.timeout_ms }) catch "Timeout";
             },
-            .window_focused => |p| {
-                if (p.id) |id| {
+            .window_focused => |args| {
+                if (args.id) |id| {
                     return std.fmt.bufPrint(buf, "Timeout: window {d} not focused after {d}ms", .{ id, entry.timeout_ms }) catch "Timeout";
                 }
                 return "Timeout: focus not cleared";
             },
-            .window_geometry_settled => |p| {
-                return std.fmt.bufPrint(buf, "Timeout: window {d} geometry not settled after {d}ms", .{ p.id, entry.timeout_ms }) catch "Timeout";
+            .window_geometry_settled => |args| {
+                return std.fmt.bufPrint(buf, "Timeout: window {d} geometry not settled after {d}ms", .{ args.id, entry.timeout_ms }) catch "Timeout";
             },
             .output_frame => return "Timeout: output frame not received",
             .catalog_published => return "Timeout: catalogue not published",
@@ -107,17 +107,17 @@ pub fn buildTimeoutDiagnostic(mgr: *WaitManager, entry: *WaitEntry, buf: []u8) [
             .launch_started => return "Timeout: launch not started",
             .launch_matched => return "Timeout: launch not matched",
             .launch_timeout => return "Timeout: launch did not timeout",
-            .widget_present => |p| {
-                return std.fmt.bufPrint(buf, "Timeout: widget '{s}' not present after {d}ms", .{ p.path, entry.timeout_ms }) catch "Timeout: widget not present";
+            .widget_present => |args| {
+                return std.fmt.bufPrint(buf, "Timeout: widget '{s}' not present after {d}ms", .{ args.path, entry.timeout_ms }) catch "Timeout: widget not present";
             },
-            .widget_absent => |p| {
-                return std.fmt.bufPrint(buf, "Timeout: widget '{s}' still present after {d}ms", .{ p.path, entry.timeout_ms }) catch "Timeout: widget not absent";
+            .widget_absent => |args| {
+                return std.fmt.bufPrint(buf, "Timeout: widget '{s}' still present after {d}ms", .{ args.path, entry.timeout_ms }) catch "Timeout: widget not absent";
             },
-            .widget_state => |p| {
-                return std.fmt.bufPrint(buf, "Timeout: widget '{s}' field '{s}' condition not met after {d}ms", .{ p.path, p.field, entry.timeout_ms }) catch "Timeout: widget state";
+            .widget_state => |args| {
+                return std.fmt.bufPrint(buf, "Timeout: widget '{s}' field '{s}' condition not met after {d}ms", .{ args.path, args.field, entry.timeout_ms }) catch "Timeout: widget state";
             },
-            .panel_settled => |p| {
-                return std.fmt.bufPrint(buf, "Timeout: panel '{s}' not settled after {d}ms", .{ p.panel, entry.timeout_ms }) catch "Timeout: panel not settled";
+            .panel_settled => |args| {
+                return std.fmt.bufPrint(buf, "Timeout: panel '{s}' not settled after {d}ms", .{ args.panel, entry.timeout_ms }) catch "Timeout: panel not settled";
             },
         },
         .frame => return "Timeout: frame presentation not received",

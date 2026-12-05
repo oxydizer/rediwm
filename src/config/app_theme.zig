@@ -64,61 +64,61 @@ pub const Palette = struct {
     dim: Color,
 
     pub fn fromTheme(source: theme.Theme) Palette {
-        const t = source.forApp();
-        const bg = composite(t.app_bg, .{ 255, 255, 255 });
-        const fg = composite(t.window_fg, bg);
-        const accent = composite(t.shell_accent orelse t.start_menu_selected_marker, bg);
+        const tokens = source.forApp();
+        const background = composite(tokens.app_bg, .{ 255, 255, 255 });
+        const foreground = composite(tokens.window_fg, background);
+        const accent = composite(tokens.shell_accent orelse tokens.start_menu_selected_marker, background);
         return .{
-            .bg = bg,
-            .fg = fg,
-            .toolbar = composite(t.app_toolbar, bg),
-            .sidebar = composite(t.app_sidebar, bg),
-            .sidebar_fg = composite(t.sidebarForeground(), composite(t.app_sidebar, bg)),
-            .item = composite(t.app_item, bg),
-            .hover = composite(t.app_item_hover, bg),
-            .border = composite(t.app_item_border, bg),
+            .bg = background,
+            .fg = foreground,
+            .toolbar = composite(tokens.app_toolbar, background),
+            .sidebar = composite(tokens.app_sidebar, background),
+            .sidebar_fg = composite(tokens.sidebarForeground(), composite(tokens.app_sidebar, background)),
+            .item = composite(tokens.app_item, background),
+            .hover = composite(tokens.app_item_hover, background),
+            .border = composite(tokens.app_item_border, background),
             .accent = accent,
-            .on_accent = if (t.shell_on_accent) |c| composite(c, accent) else contrast(accent),
-            .danger = composite(t.danger, bg),
-            .dim = blend(fg, bg, 0.5),
+            .on_accent = if (tokens.shell_on_accent) |color| composite(color, accent) else contrast(accent),
+            .danger = composite(tokens.danger, background),
+            .dim = blend(foreground, background, 0.5),
         };
     }
 };
 
-fn composite(c: [4]f32, bg: Color) Color {
+fn composite(color: [4]f32, background: Color) Color {
     var out: Color = undefined;
-    const alpha = std.math.clamp(c[3], 0, 1);
-    for (&out, bg, c[0..3]) |*v, base, channel| v.* = @intFromFloat(@round(std.math.clamp(channel, 0, 1) * 255 * alpha + @as(f32, @floatFromInt(base)) * (1 - alpha)));
+    const alpha = std.math.clamp(color[3], 0, 1);
+    for (&out, background, color[0..3]) |*slot, base, channel| slot.* = @intFromFloat(@round(std.math.clamp(channel, 0, 1) * 255 * alpha + @as(f32, @floatFromInt(base)) * (1 - alpha)));
     return out;
 }
 
-fn blend(fg: Color, bg: Color, alpha: f32) Color {
+fn blend(foreground: Color, background: Color, alpha: f32) Color {
     var result: Color = undefined;
-    for (&result, fg, bg) |*v, f, b| v.* = @intFromFloat(@round(@as(f32, @floatFromInt(f)) * alpha + @as(f32, @floatFromInt(b)) * (1 - alpha)));
+    for (&result, foreground, background) |*slot, front, back| slot.* = @intFromFloat(@round(@as(f32, @floatFromInt(front)) * alpha + @as(f32, @floatFromInt(back)) * (1 - alpha)));
     return result;
 }
 
 /// Whether the palette needs a dark base stylesheet beneath it.
-pub fn isDark(p: Palette) bool {
-    return contrast(p.bg)[0] == 255;
+pub fn isDark(palette: Palette) bool {
+    return contrast(palette.bg)[0] == 255;
 }
 
-fn luminance(c: Color) f32 {
+fn luminance(color: Color) f32 {
     var y: f32 = 0;
-    for (c, [_]f32{ 0.2126, 0.7152, 0.0722 }) |byte, weight| {
-        const v = @as(f32, @floatFromInt(byte)) / 255;
-        y += weight * (if (v <= 0.04045) v / 12.92 else std.math.pow(f32, (v + 0.055) / 1.055, 2.4));
+    for (color, [_]f32{ 0.2126, 0.7152, 0.0722 }) |byte, weight| {
+        const value = @as(f32, @floatFromInt(byte)) / 255;
+        y += weight * (if (value <= 0.04045) value / 12.92 else std.math.pow(f32, (value + 0.055) / 1.055, 2.4));
     }
     return y;
 }
 
-fn contrast(c: Color) Color {
-    return if (luminance(c) > 0.179) .{ 0, 0, 0 } else .{ 255, 255, 255 };
+fn contrast(color: Color) Color {
+    return if (luminance(color) > 0.179) .{ 0, 0, 0 } else .{ 255, 255, 255 };
 }
 
 /// CIE L*: 0 is black, 100 white.
-fn lightness(c: Color) f32 {
-    const y = luminance(c);
+fn lightness(color: Color) f32 {
+    const y = luminance(color);
     return if (y > 216.0 / 24389.0) 116 * std.math.cbrt(y) - 16 else y * 24389.0 / 27.0;
 }
 
@@ -131,33 +131,33 @@ pub const frame_distance: f32 = 14;
 /// toolbar stands `frame_distance` above it (at most to black), or lightened
 /// when the toolbar is too dark for even half of that. src/qt_style/ derives
 /// the Qt frame the same way.
-pub fn frame(bg: Color, toolbar: Color) Color {
+pub fn frame(background: Color, toolbar: Color) Color {
     const goal = lightness(toolbar);
-    if (lightness(bg) <= goal - frame_distance) return bg;
+    if (lightness(background) <= goal - frame_distance) return background;
     const darken = goal >= frame_distance / 2;
     const target: Color = if (darken) .{ 0, 0, 0 } else .{ 255, 255, 255 };
     var low: f32 = 0;
     var high: f32 = 1;
     for (0..16) |_| {
         const mid = (low + high) / 2;
-        const l = lightness(blend(target, bg, mid));
-        if (if (darken) l <= goal - frame_distance else l >= goal + frame_distance) high = mid else low = mid;
+        const level = lightness(blend(target, background, mid));
+        if (if (darken) level <= goal - frame_distance else level >= goal + frame_distance) high = mid else low = mid;
     }
-    return blend(target, bg, high);
+    return blend(target, background, high);
 }
 
 /// `c` moved toward white or black until its L* reaches `goal`.
-fn toLightness(c: Color, goal: f32) Color {
-    const lighten = lightness(c) < goal;
+fn toLightness(color: Color, goal: f32) Color {
+    const lighten = lightness(color) < goal;
     const target: Color = if (lighten) .{ 255, 255, 255 } else .{ 0, 0, 0 };
     var low: f32 = 0;
     var high: f32 = 1;
     for (0..16) |_| {
         const mid = (low + high) / 2;
-        const l = lightness(blend(target, c, mid));
-        if (if (lighten) l >= goal else l <= goal) high = mid else low = mid;
+        const level = lightness(blend(target, color, mid));
+        if (if (lighten) level >= goal else level <= goal) high = mid else low = mid;
     }
-    return blend(target, c, high);
+    return blend(target, color, high);
 }
 
 /// The colours Chromium browsers get for a light or dark preference. Chromium
@@ -166,39 +166,39 @@ fn toLightness(c: Color, goal: f32) Color {
 /// preference, so toolkit colours of the other darkness gave white text on
 /// white. The variant keeps the palette's tint and accent at muted levels,
 /// neither white nor black; a palette that already matches is kept as it is.
-pub fn browserPalette(p: Palette, dark: bool) Palette {
-    if (isDark(p) == dark) return p;
+pub fn browserPalette(palette: Palette, dark: bool) Palette {
+    if (isDark(palette) == dark) return palette;
     const Levels = struct { bg: f32, toolbar: f32, hover: f32, border: f32, fg: f32 };
-    const l: Levels = if (dark)
+    const levels: Levels = if (dark)
         .{ .bg = 16, .toolbar = 24, .hover = 30, .border = 38, .fg = 90 }
     else
         .{ .bg = 80, .toolbar = 88, .hover = 82, .border = 64, .fg = 14 };
-    const bg = toLightness(p.bg, l.bg);
-    const fg = toLightness(p.bg, l.fg);
-    const toolbar = toLightness(p.bg, l.toolbar);
+    const background = toLightness(palette.bg, levels.bg);
+    const foreground = toLightness(palette.bg, levels.fg);
+    const toolbar = toLightness(palette.bg, levels.toolbar);
     return .{
-        .bg = bg,
-        .fg = fg,
+        .bg = background,
+        .fg = foreground,
         .toolbar = toolbar,
-        .sidebar = bg,
-        .sidebar_fg = fg,
+        .sidebar = background,
+        .sidebar_fg = foreground,
         .item = toolbar,
-        .hover = toLightness(p.bg, l.hover),
-        .border = toLightness(p.bg, l.border),
-        .accent = p.accent,
-        .on_accent = p.on_accent,
-        .danger = p.danger,
-        .dim = blend(fg, bg, 0.5),
+        .hover = toLightness(palette.bg, levels.hover),
+        .border = toLightness(palette.bg, levels.border),
+        .accent = palette.accent,
+        .on_accent = palette.on_accent,
+        .danger = palette.danger,
+        .dim = blend(foreground, background, 0.5),
     };
 }
 
-pub fn hex(c: Color) [7]u8 {
+pub fn hex(color: Color) [7]u8 {
     const digits = "0123456789abcdef";
     var result: [7]u8 = undefined;
     result[0] = '#';
-    for (c, 0..) |v, i| {
-        result[1 + 2 * i] = digits[v >> 4];
-        result[2 + 2 * i] = digits[v & 15];
+    for (color, 0..) |channel, i| {
+        result[1 + 2 * i] = digits[channel >> 4];
+        result[2 + 2 * i] = digits[channel & 15];
     }
     return result;
 }
@@ -209,7 +209,7 @@ fn appendFmt(list: *std.ArrayList(u8), a: Allocator, comptime fmt: []const u8, a
     try list.appendSlice(a, text);
 }
 
-pub fn gtkColors(a: Allocator, p: Palette, gtk4: bool) ![]u8 {
+pub fn gtkColors(a: Allocator, palette: Palette, gtk4: bool) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
     try out.appendSlice(a, "/* Generated by RediWM. Apply GTK colors again after changing the theme. */\n");
@@ -225,15 +225,15 @@ pub fn gtkColors(a: Allocator, p: Palette, gtk4: bool) ![]u8 {
         "theme_unfocused_selected_bg_color", "theme_unfocused_selected_fg_color", "insensitive_fg_color",
     };
     const colors = [_]Color{
-        p.bg,      p.fg,         p.bg,      p.fg,      p.toolbar,    p.fg,        p.toolbar,
-        p.sidebar, p.sidebar_fg, p.sidebar, p.sidebar, p.sidebar_fg, p.item,      p.fg,
-        p.bg,      p.fg,         p.toolbar, p.fg,      p.accent,     p.on_accent, p.accent,
-        p.border,  p.bg,         p.fg,      p.bg,      p.fg,         p.accent,    p.on_accent,
-        p.bg,      p.fg,         p.bg,      p.fg,      p.accent,     p.on_accent, p.dim,
+        palette.bg,      palette.fg,         palette.bg,      palette.fg,      palette.toolbar,    palette.fg,        palette.toolbar,
+        palette.sidebar, palette.sidebar_fg, palette.sidebar, palette.sidebar, palette.sidebar_fg, palette.item,      palette.fg,
+        palette.bg,      palette.fg,         palette.toolbar, palette.fg,      palette.accent,     palette.on_accent, palette.accent,
+        palette.border,  palette.bg,         palette.fg,      palette.bg,      palette.fg,         palette.accent,    palette.on_accent,
+        palette.bg,      palette.fg,         palette.bg,      palette.fg,      palette.accent,     palette.on_accent, palette.dim,
     };
     for (names, colors) |name, color| try appendFmt(&out, a, "@define-color {s} {s};\n", .{ name, hex(color) });
-    try appendFmt(&out, a, "@define-color destructive_bg_color {s};\n@define-color destructive_fg_color {s};\n", .{ hex(p.danger), hex(contrast(p.danger)) });
-    try appendFmt(&out, a, "@define-color button_hover_color {s};\n", .{hex(p.hover)});
+    try appendFmt(&out, a, "@define-color destructive_bg_color {s};\n@define-color destructive_fg_color {s};\n", .{ hex(palette.danger), hex(contrast(palette.danger)) });
+    try appendFmt(&out, a, "@define-color button_hover_color {s};\n", .{hex(palette.hover)});
     if (gtk4) {
         try out.appendSlice(a, ":root {\n");
         for (names[0..21], colors[0..21]) |name, color| {
@@ -242,7 +242,7 @@ pub fn gtkColors(a: Allocator, p: Palette, gtk4: bool) ![]u8 {
             std.mem.replaceScalar(u8, variable, '_', '-');
             try appendFmt(&out, a, "  --{s}: {s};\n", .{ variable, hex(color) });
         }
-        try appendFmt(&out, a, "  --destructive-bg-color: {s};\n  --destructive-fg-color: {s};\n}}\n", .{ hex(p.danger), hex(contrast(p.danger)) });
+        try appendFmt(&out, a, "  --destructive-bg-color: {s};\n  --destructive-fg-color: {s};\n}}\n", .{ hex(palette.danger), hex(contrast(palette.danger)) });
     }
     // GTK3's built-in Adwaita uses literal colors. Named colors alone cannot
     // recolor it; override common surfaces without replacing widget geometry.
@@ -263,22 +263,22 @@ pub fn gtkColors(a: Allocator, p: Palette, gtk4: bool) ![]u8 {
     return out.toOwnedSlice(a);
 }
 
-pub fn qtColors(a: Allocator, p: Palette) ![]u8 {
-    return qtSection(a, "ColorScheme", p);
+pub fn qtColors(a: Allocator, palette: Palette) ![]u8 {
+    return qtSection(a, "ColorScheme", palette);
 }
 
 /// The scheme qt5ct/qt6ct read, plus a `[Chromium]` group that only RediWM's
 /// Qt style reads: inside Chromium browsers it replaces the palette, because
 /// their colours have to match the light/dark preference (`browserPalette`).
-pub fn qtColorsWithBrowser(a: Allocator, p: Palette, browser: Palette) ![]u8 {
-    const scheme = try qtSection(a, "ColorScheme", p);
+pub fn qtColorsWithBrowser(a: Allocator, palette: Palette, browser: Palette) ![]u8 {
+    const scheme = try qtSection(a, "ColorScheme", palette);
     defer a.free(scheme);
     const chromium = try qtSection(a, "Chromium", browser);
     defer a.free(chromium);
     return std.mem.concat(a, u8, &.{ scheme, "\n", chromium });
 }
 
-fn qtSection(a: Allocator, section: []const u8, p: Palette) ![]u8 {
+fn qtSection(a: Allocator, section: []const u8, palette: Palette) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
     try appendFmt(&out, a, "[{s}]\n", .{section});
@@ -286,8 +286,8 @@ fn qtSection(a: Allocator, section: []const u8, p: Palette) ![]u8 {
     // Accent. Extra roles are ignored by Qt5 and older Qt6.
     // QPalette has no separate foreground for AlternateBase. A contrasting
     // sidebar cannot also be used for alternating rows with the content text.
-    const alternate = if (std.meta.eql(p.sidebar_fg, p.fg)) p.sidebar else p.item;
-    const active = [_]Color{ p.fg, p.item, blend(p.item, .{ 255, 255, 255 }, 0.7), p.hover, p.border, p.border, p.fg, p.fg, p.fg, p.bg, p.bg, p.border, p.accent, p.on_accent, p.accent, p.accent, alternate, p.bg, p.toolbar, p.fg, p.dim, p.accent };
+    const alternate = if (std.meta.eql(palette.sidebar_fg, palette.fg)) palette.sidebar else palette.item;
+    const active = [_]Color{ palette.fg, palette.item, blend(palette.item, .{ 255, 255, 255 }, 0.7), palette.hover, palette.border, palette.border, palette.fg, palette.fg, palette.fg, palette.bg, palette.bg, palette.border, palette.accent, palette.on_accent, palette.accent, palette.accent, alternate, palette.bg, palette.toolbar, palette.fg, palette.dim, palette.accent };
     for ([_][]const u8{ "active_colors", "inactive_colors", "disabled_colors" }, 0..) |name, group| {
         try appendFmt(&out, a, "{s}=", .{name});
         for (active, 0..) |color, role| {
@@ -295,7 +295,7 @@ fn qtSection(a: Allocator, section: []const u8, p: Palette) ![]u8 {
                 0, 6, 7, 8, 13, 14, 15, 19, 20 => true,
                 else => false,
             };
-            try appendFmt(&out, a, "{s}{s}", .{ if (role == 0) "" else ", ", hex(if (dimmed) blend(color, p.bg, 0.5) else color) });
+            try appendFmt(&out, a, "{s}{s}", .{ if (role == 0) "" else ", ", hex(if (dimmed) blend(color, palette.bg, 0.5) else color) });
         }
         try out.append(a, '\n');
     }
@@ -305,28 +305,28 @@ fn qtSection(a: Allocator, section: []const u8, p: Palette) ![]u8 {
 /// KDE Frameworks apps (Dolphin, Kate) read their colors from kdeglobals, not
 /// from the qt6ct palette. Only the color roles RediWM has a source for are
 /// written; neutral/positive and the disabled/inactive effects stay as found.
-pub fn kdeGlobals(a: Allocator, content: []const u8, p: Palette) ![]u8 {
+pub fn kdeGlobals(a: Allocator, content: []const u8, palette: Palette) ![]u8 {
     const Role = struct { key: []const u8, color: Color };
     const Group = struct { section: []const u8, roles: []const Role };
     const groups = [_]Group{
-        .{ .section = "Colors:Window", .roles = &.{ .{ .key = "BackgroundNormal", .color = p.bg }, .{ .key = "BackgroundAlternate", .color = p.item }, .{ .key = "ForegroundNormal", .color = p.fg } } },
-        .{ .section = "Colors:View", .roles = &.{ .{ .key = "BackgroundNormal", .color = p.bg }, .{ .key = "BackgroundAlternate", .color = p.item }, .{ .key = "ForegroundNormal", .color = p.fg } } },
-        .{ .section = "Colors:Button", .roles = &.{ .{ .key = "BackgroundNormal", .color = p.item }, .{ .key = "BackgroundAlternate", .color = p.hover }, .{ .key = "ForegroundNormal", .color = p.fg } } },
-        .{ .section = "Colors:Selection", .roles = &.{ .{ .key = "BackgroundNormal", .color = p.accent }, .{ .key = "BackgroundAlternate", .color = p.accent }, .{ .key = "ForegroundNormal", .color = p.on_accent } } },
-        .{ .section = "Colors:Tooltip", .roles = &.{ .{ .key = "BackgroundNormal", .color = p.toolbar }, .{ .key = "BackgroundAlternate", .color = p.item }, .{ .key = "ForegroundNormal", .color = p.fg } } },
-        .{ .section = "Colors:Complementary", .roles = &.{ .{ .key = "BackgroundNormal", .color = p.sidebar }, .{ .key = "BackgroundAlternate", .color = p.item }, .{ .key = "ForegroundNormal", .color = p.sidebar_fg } } },
-        .{ .section = "Colors:Header", .roles = &.{ .{ .key = "BackgroundNormal", .color = p.toolbar }, .{ .key = "BackgroundAlternate", .color = p.item }, .{ .key = "ForegroundNormal", .color = p.fg } } },
-        .{ .section = "Colors:Header][Inactive", .roles = &.{ .{ .key = "BackgroundNormal", .color = p.toolbar }, .{ .key = "BackgroundAlternate", .color = p.item }, .{ .key = "ForegroundNormal", .color = p.fg } } },
+        .{ .section = "Colors:Window", .roles = &.{ .{ .key = "BackgroundNormal", .color = palette.bg }, .{ .key = "BackgroundAlternate", .color = palette.item }, .{ .key = "ForegroundNormal", .color = palette.fg } } },
+        .{ .section = "Colors:View", .roles = &.{ .{ .key = "BackgroundNormal", .color = palette.bg }, .{ .key = "BackgroundAlternate", .color = palette.item }, .{ .key = "ForegroundNormal", .color = palette.fg } } },
+        .{ .section = "Colors:Button", .roles = &.{ .{ .key = "BackgroundNormal", .color = palette.item }, .{ .key = "BackgroundAlternate", .color = palette.hover }, .{ .key = "ForegroundNormal", .color = palette.fg } } },
+        .{ .section = "Colors:Selection", .roles = &.{ .{ .key = "BackgroundNormal", .color = palette.accent }, .{ .key = "BackgroundAlternate", .color = palette.accent }, .{ .key = "ForegroundNormal", .color = palette.on_accent } } },
+        .{ .section = "Colors:Tooltip", .roles = &.{ .{ .key = "BackgroundNormal", .color = palette.toolbar }, .{ .key = "BackgroundAlternate", .color = palette.item }, .{ .key = "ForegroundNormal", .color = palette.fg } } },
+        .{ .section = "Colors:Complementary", .roles = &.{ .{ .key = "BackgroundNormal", .color = palette.sidebar }, .{ .key = "BackgroundAlternate", .color = palette.item }, .{ .key = "ForegroundNormal", .color = palette.sidebar_fg } } },
+        .{ .section = "Colors:Header", .roles = &.{ .{ .key = "BackgroundNormal", .color = palette.toolbar }, .{ .key = "BackgroundAlternate", .color = palette.item }, .{ .key = "ForegroundNormal", .color = palette.fg } } },
+        .{ .section = "Colors:Header][Inactive", .roles = &.{ .{ .key = "BackgroundNormal", .color = palette.toolbar }, .{ .key = "BackgroundAlternate", .color = palette.item }, .{ .key = "ForegroundNormal", .color = palette.fg } } },
     };
     // Every group shares the accent, link and dim roles.
     const shared = [_]Role{
-        .{ .key = "DecorationFocus", .color = p.accent },
-        .{ .key = "DecorationHover", .color = p.accent },
-        .{ .key = "ForegroundActive", .color = p.accent },
-        .{ .key = "ForegroundLink", .color = p.accent },
-        .{ .key = "ForegroundVisited", .color = p.dim },
-        .{ .key = "ForegroundInactive", .color = p.dim },
-        .{ .key = "ForegroundNegative", .color = p.danger },
+        .{ .key = "DecorationFocus", .color = palette.accent },
+        .{ .key = "DecorationHover", .color = palette.accent },
+        .{ .key = "ForegroundActive", .color = palette.accent },
+        .{ .key = "ForegroundLink", .color = palette.accent },
+        .{ .key = "ForegroundVisited", .color = palette.dim },
+        .{ .key = "ForegroundInactive", .color = palette.dim },
+        .{ .key = "ForegroundNegative", .color = palette.danger },
     };
     var current = try a.dupe(u8, content);
     errdefer a.free(current);
@@ -352,8 +352,8 @@ pub fn iniValue(content: []const u8, section: []const u8, key: []const u8) ?[]co
             continue;
         }
         if (!inside) continue;
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        if (std.mem.eql(u8, std.mem.trim(u8, line[0..eq], " \t"), key)) result = std.mem.trim(u8, line[eq + 1 ..], " \t\r");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        if (std.mem.eql(u8, std.mem.trim(u8, line[0..equals], " \t"), key)) result = std.mem.trim(u8, line[equals + 1 ..], " \t\r");
     }
     return result;
 }
@@ -376,8 +376,8 @@ pub fn patchIni(a: Allocator, content: []const u8, section: []const u8, key: []c
             }
             continue;
         }
-        if (inside) if (std.mem.indexOfScalar(u8, line, '=')) |eq| {
-            if (std.mem.eql(u8, std.mem.trim(u8, line[0..eq], " \t"), key)) continue;
+        if (inside) if (std.mem.indexOfScalar(u8, line, '=')) |equals| {
+            if (std.mem.eql(u8, std.mem.trim(u8, line[0..equals], " \t"), key)) continue;
         };
         if (raw.len == 0 and lines.index == null) break;
         try appendFmt(&out, a, "{s}\n", .{raw});
@@ -444,7 +444,7 @@ pub const Transaction = struct {
             if (stat.kind == .sym_link) return error.ManagedSymlink;
         }
         var link_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-        const link: ?[]const u8 = if (Io.Dir.cwd().readLink(self.io, path, &link_buf)) |n| try self.a.dupe(u8, link_buf[0..n]) else |err| switch (err) {
+        const link: ?[]const u8 = if (Io.Dir.cwd().readLink(self.io, path, &link_buf)) |length| try self.a.dupe(u8, link_buf[0..length]) else |err| switch (err) {
             error.NotLink, error.FileNotFound => null,
             else => return err,
         };
@@ -511,28 +511,28 @@ pub const Transaction = struct {
     }
 };
 
-pub fn apply(a: Allocator, io: Io, home: []const u8, toolkit: Toolkit, p: Palette, support: QtSupport) !void {
-    return applyRevision(a, io, home, toolkit, p, support, null, null);
+pub fn apply(a: Allocator, io: Io, home: []const u8, toolkit: Toolkit, palette: Palette, support: QtSupport) !void {
+    return applyRevision(a, io, home, toolkit, palette, support, null, null);
 }
 
 /// A palette revision in the watched config directory wakes qt5ct/qt6ct even
 /// when only the palette in its colors/ subdirectory changed. `browser` adds
 /// the Chromium colours (`qtColorsWithBrowser`) while following.
-pub fn applyRevision(a: Allocator, io: Io, home: []const u8, toolkit: Toolkit, p: Palette, support: QtSupport, revision: ?[]const u8, browser: ?Palette) !void {
+pub fn applyRevision(a: Allocator, io: Io, home: []const u8, toolkit: Toolkit, palette: Palette, support: QtSupport, revision: ?[]const u8, browser: ?Palette) !void {
     var arena: std.heap.ArenaAllocator = .init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
-    var tx = Transaction{ .a = alloc, .io = io };
+    var transaction = Transaction{ .a = alloc, .io = io };
     switch (toolkit) {
         .gtk => for ([_][]const u8{ "gtk-3.0", "gtk-4.0" }, 0..) |version, i| {
             const css = try std.fs.path.join(alloc, &.{ home, version, "gtk.css" });
             const colors = try std.fs.path.join(alloc, &.{ home, version, "rediwm-colors.css" });
-            try tx.add(colors, try gtkColors(alloc, p, i == 1), false);
-            try tx.add(css, try patchCss(alloc, try readOptional(alloc, io, css) orelse ""), true);
+            try transaction.add(colors, try gtkColors(alloc, palette, i == 1), false);
+            try transaction.add(css, try patchCss(alloc, try readOptional(alloc, io, css) orelse ""), true);
         },
         .qt => {
             if (!support.qt5 and !support.qt6) return error.QtToolsMissing;
-            const colors = if (browser) |b| try qtColorsWithBrowser(alloc, p, b) else try qtColors(alloc, p);
+            const colors = if (browser) |found| try qtColorsWithBrowser(alloc, palette, found) else try qtColors(alloc, palette);
             for ([_][]const u8{ "qt5ct", "qt6ct" }, [_]bool{ support.qt5, support.qt6 }, [_]bool{ support.style5, support.style6 }) |version, installed, styled| {
                 if (!installed) continue;
                 const scheme = try std.fs.path.join(alloc, &.{ home, version, "colors/rediwm.conf" });
@@ -542,16 +542,16 @@ pub fn applyRevision(a: Allocator, io: Io, home: []const u8, toolkit: Toolkit, p
                 content = try patchIni(alloc, content, "Appearance", "color_scheme_path", try quotedPath(alloc, scheme));
                 content = try patchIni(alloc, content, "Appearance", "style", if (styled) qt_style else "Fusion");
                 if (revision) |value| content = try patchIni(alloc, content, "RediWM", "palette_revision", value);
-                try tx.add(scheme, colors, false);
-                try tx.add(config, content, true);
+                try transaction.add(scheme, colors, false);
+                try transaction.add(config, content, true);
             }
             const kdeglobals = try std.fs.path.join(alloc, &.{ home, "kdeglobals" });
-            try tx.add(kdeglobals, try kdeGlobals(alloc, try readOptional(alloc, io, kdeglobals) orelse "", p), true);
+            try transaction.add(kdeglobals, try kdeGlobals(alloc, try readOptional(alloc, io, kdeglobals) orelse "", palette), true);
             const state = try std.fs.path.join(alloc, &.{ home, "rediwm/app-colors.conf" });
-            try tx.add(state, try patchIni(alloc, try readOptional(alloc, io, state) orelse "", "Applications", "qt", "true"), true);
+            try transaction.add(state, try patchIni(alloc, try readOptional(alloc, io, state) orelse "", "Applications", "qt", "true"), true);
         },
     }
-    try tx.commit();
+    try transaction.commit();
 }
 
 fn quotedPath(a: Allocator, path: []const u8) ![]u8 {
@@ -559,9 +559,9 @@ fn quotedPath(a: Allocator, path: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
     try out.append(a, '"');
-    for (path) |c| {
-        if (c == '\\' or c == '"') try out.append(a, '\\');
-        try out.append(a, c);
+    for (path) |char| {
+        if (char == '\\' or char == '"') try out.append(a, '\\');
+        try out.append(a, char);
     }
     try out.append(a, '"');
     return out.toOwnedSlice(a);

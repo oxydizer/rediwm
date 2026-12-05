@@ -69,9 +69,9 @@ pub fn sync(self: *Client) void {
     app.ensureTabs();
     var list: [app_tabs.max_tabs]ClientTabs.Tab = undefined;
     const count = @min(app.tabs.items.len, app_tabs.max_tabs);
-    for (app.tabs.items[0..count], 0..) |t, i| {
+    for (app.tabs.items[0..count], 0..) |tab, i| {
         const title = app.tabTitle(i);
-        list[i] = .{ .id = @truncate(t.id), .title = if (std.unicode.utf8ValidateSlice(title)) title else "?" };
+        list[i] = .{ .id = @truncate(tab.id), .title = if (std.unicode.utf8ValidateSlice(title)) title else "?" };
     }
     self.tabs.publish(list[0..count], @truncate(app.tabs.items[@min(app.tab_selected, count - 1)].id), true);
 }

@@ -26,8 +26,8 @@ pub fn handleAudioWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
     var buf: [8]u8 = undefined;
     _ = std.posix.system.read(fd, &buf, buf.len);
     @import("../osd.zig").refreshAudio(server);
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (output.taskbar) |bar| bar.markDirty(Taskbar.paint_audio);
     }
     // Only General and Audio show audio state; elsewhere a rebuild is wasted.

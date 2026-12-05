@@ -20,7 +20,7 @@ pub const Table = struct {
 pub fn parseNft(a: Allocator, json: []const u8) ![]Table {
     const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, json, .{});
     const items = switch (parsed) {
-        .object => |o| (o.get("nftables") orelse return &.{}).array.items,
+        .object => |object| (object.get("nftables") orelse return &.{}).array.items,
         else => return &.{},
     };
     var tables: std.ArrayList(Table) = .empty;
@@ -28,66 +28,66 @@ pub fn parseNft(a: Allocator, json: []const u8) ![]Table {
     for (items) |item| {
         if (item != .object) continue;
         const obj = item.object;
-        if (obj.get("table")) |t| {
-            const family = stringField(t, "family") orelse continue;
-            const name = stringField(t, "name") orelse continue;
+        if (obj.get("table")) |table| {
+            const family = stringField(table, "family") orelse continue;
+            const name = stringField(table, "name") orelse continue;
             try tables.append(a, .{ .family = family, .name = name });
             try chains.append(a, .empty);
-        } else if (obj.get("chain")) |c| {
-            const i = find(tables.items, stringField(c, "family"), stringField(c, "table")) orelse continue;
-            if (stringField(c, "name")) |name| try chains.items[i].append(a, name);
-        } else if (obj.get("rule")) |r| {
-            const i = find(tables.items, stringField(r, "family"), stringField(r, "table")) orelse continue;
+        } else if (obj.get("chain")) |chain| {
+            const i = find(tables.items, stringField(chain, "family"), stringField(chain, "table")) orelse continue;
+            if (stringField(chain, "name")) |name| try chains.items[i].append(a, name);
+        } else if (obj.get("rule")) |rule| {
+            const i = find(tables.items, stringField(rule, "family"), stringField(rule, "table")) orelse continue;
             tables.items[i].rules += 1;
         }
     }
-    for (tables.items, chains.items) |*t, *c| t.chains = try c.toOwnedSlice(a);
+    for (tables.items, chains.items) |*table, *chain| table.chains = try chain.toOwnedSlice(a);
     return tables.toOwnedSlice(a);
 }
 
-fn stringField(v: std.json.Value, key: []const u8) ?[]const u8 {
-    if (v != .object) return null;
-    const field = v.object.get(key) orelse return null;
+fn stringField(value: std.json.Value, key: []const u8) ?[]const u8 {
+    if (value != .object) return null;
+    const field = value.object.get(key) orelse return null;
     return if (field == .string) field.string else null;
 }
 
 fn find(tables: []const Table, family: ?[]const u8, name: ?[]const u8) ?usize {
-    const f = family orelse return null;
-    const n = name orelse return null;
-    for (tables, 0..) |t, i| if (std.mem.eql(u8, t.family, f) and std.mem.eql(u8, t.name, n)) return i;
+    const wanted_family = family orelse return null;
+    const wanted_name = name orelse return null;
+    for (tables, 0..) |table, i| if (std.mem.eql(u8, table.family, wanted_family) and std.mem.eql(u8, table.name, wanted_name)) return i;
     return null;
 }
 
-fn anyChain(t: Table, prefix: []const u8) bool {
-    for (t.chains) |c| if (std.mem.startsWith(u8, c, prefix)) return true;
+fn anyChain(table: Table, prefix: []const u8) bool {
+    for (table.chains) |chain| if (std.mem.startsWith(u8, chain, prefix)) return true;
     return false;
 }
 
 /// Who probably owns a table, in words for the page ("Docker", "ufw").
-pub fn owner(t: Table) []const u8 {
-    if (std.mem.eql(u8, t.name, own.table) or std.mem.eql(u8, t.name, own.lockdown_table)) return "RediWM";
-    if (std.mem.eql(u8, t.name, "firewalld")) return "firewalld";
-    if (std.mem.eql(u8, t.name, "redi")) return "RediOS";
-    if (std.mem.startsWith(u8, t.name, "libvirt")) return "libvirt";
-    if (std.mem.startsWith(u8, t.name, "nm-shared") or std.mem.startsWith(u8, t.name, "nm-")) return "NetworkManager";
-    if (std.mem.eql(u8, t.name, "netavark") or std.mem.startsWith(u8, t.name, "podman")) return "Podman";
-    if (std.mem.startsWith(u8, t.name, "wg-quick")) return "WireGuard";
-    if (std.mem.eql(u8, t.name, "incus") or std.mem.eql(u8, t.name, "lxd")) return "Incus";
-    if (std.mem.eql(u8, t.name, "tailscale") or anyChain(t, "ts-")) return "Tailscale";
-    if (anyChain(t, "ufw")) return "ufw";
-    if (anyChain(t, "DOCKER")) return "Docker";
-    if (anyChain(t, "LIBVIRT")) return "libvirt";
-    if (anyChain(t, "f2b-")) return "fail2ban";
+pub fn owner(table: Table) []const u8 {
+    if (std.mem.eql(u8, table.name, own.table) or std.mem.eql(u8, table.name, own.lockdown_table)) return "RediWM";
+    if (std.mem.eql(u8, table.name, "firewalld")) return "firewalld";
+    if (std.mem.eql(u8, table.name, "redi")) return "RediOS";
+    if (std.mem.startsWith(u8, table.name, "libvirt")) return "libvirt";
+    if (std.mem.startsWith(u8, table.name, "nm-shared") or std.mem.startsWith(u8, table.name, "nm-")) return "NetworkManager";
+    if (std.mem.eql(u8, table.name, "netavark") or std.mem.startsWith(u8, table.name, "podman")) return "Podman";
+    if (std.mem.startsWith(u8, table.name, "wg-quick")) return "WireGuard";
+    if (std.mem.eql(u8, table.name, "incus") or std.mem.eql(u8, table.name, "lxd")) return "Incus";
+    if (std.mem.eql(u8, table.name, "tailscale") or anyChain(table, "ts-")) return "Tailscale";
+    if (anyChain(table, "ufw")) return "ufw";
+    if (anyChain(table, "DOCKER")) return "Docker";
+    if (anyChain(table, "LIBVIRT")) return "libvirt";
+    if (anyChain(table, "f2b-")) return "fail2ban";
     return "";
 }
 
 pub fn hasTable(tables: []const Table, name: []const u8) bool {
-    for (tables) |t| if (std.mem.eql(u8, t.name, name)) return true;
+    for (tables) |table| if (std.mem.eql(u8, table.name, name)) return true;
     return false;
 }
 
 pub fn hasOwner(tables: []const Table, who: []const u8) bool {
-    for (tables) |t| if (std.mem.eql(u8, owner(t), who) and t.rules > 0) return true;
+    for (tables) |table| if (std.mem.eql(u8, owner(table), who) and table.rules > 0) return true;
     return false;
 }
 
@@ -96,12 +96,12 @@ pub fn hasOwner(tables: []const Table, who: []const u8) bool {
 /// left out.
 pub fn foreign(a: Allocator, tables: []const Table, manager: []const u8) ![]model.Foreign {
     var list: std.ArrayList(model.Foreign) = .empty;
-    for (tables) |t| {
-        const who = owner(t);
+    for (tables) |table| {
+        const who = owner(table);
         if (std.mem.eql(u8, who, "RediWM")) continue;
         if (manager.len != 0 and std.mem.eql(u8, who, manager)) continue;
-        if (t.rules == 0) continue;
-        try list.append(a, .{ .owner = if (who.len != 0) who else "", .name = try std.fmt.allocPrint(a, "{s} {s}", .{ t.family, t.name }), .rules = t.rules });
+        if (table.rules == 0) continue;
+        try list.append(a, .{ .owner = if (who.len != 0) who else "", .name = try std.fmt.allocPrint(a, "{s} {s}", .{ table.family, table.name }), .rules = table.rules });
     }
     return list.toOwnedSlice(a);
 }

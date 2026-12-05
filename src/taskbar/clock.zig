@@ -75,17 +75,17 @@ pub fn refreshClock(bar: *Taskbar, reset_width: bool) void {
 pub fn updateClockStrings(bar: *Taskbar) bool {
     var raw: c_time.time_t = c_time.time(null);
     var tm_storage: c_time.struct_tm = undefined;
-    const tm = c_time.localtime_r(&raw, &tm_storage) orelse return false;
+    const local = c_time.localtime_r(&raw, &tm_storage) orelse return false;
 
     var next_time: [16]u8 = undefined;
     var next_date: [128]u8 = @splat(0);
     const prefs = bar.server.config.region;
-    if (c_time.strftime(&next_time, next_time.len, prefs.taskbarTimeFormat(), tm) == 0) return false;
+    if (c_time.strftime(&next_time, next_time.len, prefs.taskbarTimeFormat(), local) == 0) return false;
     if (prefs.clock_show_day) {
         const len = if (bar.clock_locale) |locale|
-            c_time.strftime_l(&next_date, next_date.len, "%x", tm, locale)
+            c_time.strftime_l(&next_date, next_date.len, "%x", local, locale)
         else
-            c_time.strftime(&next_date, next_date.len, "%x", tm);
+            c_time.strftime(&next_date, next_date.len, "%x", local);
         if (len == 0) return false;
     }
 

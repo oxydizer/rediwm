@@ -66,8 +66,8 @@ fn actionLabel(act: model.Action) []const u8 {
     };
 }
 
-fn protoLabel(p: model.Proto) []const u8 {
-    return switch (p) {
+fn protoLabel(proto: model.Proto) []const u8 {
+    return switch (proto) {
         .tcp => "TCP",
         .udp => "UDP",
         .both => "TCP/UDP",
@@ -102,14 +102,14 @@ pub fn detail(a: Allocator, rule: model.Rule) ![]const u8 {
 }
 
 pub fn rulesCard(cc: *panel.ControlCenter, a: Allocator, status: *const model.Status) !W {
-    const s = &cc.firewall;
+    const state = &cc.firewall;
     var items: std.ArrayList(W) = .empty;
     var heading = text(i18n.tr("Rules"), 16, false);
     heading.width = .{ .flex = 1 };
     var header: std.ArrayList(W) = .empty;
     try header.append(a, heading);
     if (status.capabilities.edit) {
-        var add = action(cc, "firewall_add", i18n.tr("Add rule…"), @backingInt(firewall.Id.add_open), firewall.clicked, !firewall.editable(cc) or s.adding);
+        var add = action(cc, "firewall_add", i18n.tr("Add rule…"), @backingInt(firewall.Id.add_open), firewall.clicked, !firewall.editable(cc) or state.adding);
         add.kind.button.leading_icon = .plus;
         add.width = .auto;
         try header.append(a, add);
@@ -127,7 +127,7 @@ pub fn rulesCard(cc: *panel.ControlCenter, a: Allocator, status: *const model.St
         try row.append(a, widgets.icon(if (rule.action == .allow or rule.action == .limit) .checkmark else .close, 18, rule.action == .allow or rule.action == .limit));
         try row.append(a, labels);
         if (status.capabilities.edit) {
-            const armed = s.remove_armed == i;
+            const armed = state.remove_armed == i;
             var remove = action(cc, "firewall_rule_remove", if (armed) i18n.tr("Remove?") else i18n.tr("Remove"), firewall.remove_base + i, firewall.clicked, !firewall.editable(cc));
             remove.kind.button.variant = if (armed) .primary else .ghost;
             remove.width = .auto;
@@ -173,38 +173,38 @@ fn select(cc: *panel.ControlCenter, name: []const u8, id: usize, labels: []const
 
 fn selectChanged(raw: ?*anyopaque, id: usize, index: usize) void {
     const cc = firewall.owner(raw);
-    const f = &cc.firewall.form;
-    f.fields.capture();
+    const form = &cc.firewall.form;
+    form.fields.capture();
     switch (id) {
-        0 => f.kind = index,
+        0 => form.kind = index,
         1 => {
-            f.service = index;
-            if (index < fw.services.all.len) f.scope = if (fw.services.all[index].scope == .home) 1 else 0;
+            form.service = index;
+            if (index < fw.services.all.len) form.scope = if (fw.services.all[index].scope == .home) 1 else 0;
         },
-        2 => f.rule_action = index,
-        3 => f.proto = index,
-        4 => f.direction = index,
-        5 => f.source = index,
-        6 => f.scope = index,
+        2 => form.rule_action = index,
+        3 => form.proto = index,
+        4 => form.direction = index,
+        5 => form.source = index,
+        6 => form.scope = index,
         else => {},
     }
     cc.refresh();
 }
 
 pub fn formCard(cc: *panel.ControlCenter, a: Allocator, status: *const model.Status) !W {
-    const f = &cc.firewall.form;
+    const form = &cc.firewall.form;
     const caps = status.capabilities;
     var items: std.ArrayList(W) = .empty;
     try items.append(a, text(i18n.tr("Add rule"), 16, false));
     var first: std.ArrayList(W) = .empty;
-    try first.append(a, try fields.labeled(a, i18n.tr("Kind"), select(cc, "firewall_form_kind", 0, kindLabels(), f.kind, &.{})));
-    switch (f.kind) {
-        0 => try first.append(a, try fields.labeled(a, i18n.tr("Service"), select(cc, "firewall_form_service", 1, try serviceLabels(a), f.service, &.{}))),
+    try first.append(a, try fields.labeled(a, i18n.tr("Kind"), select(cc, "firewall_form_kind", 0, kindLabels(), form.kind, &.{})));
+    switch (form.kind) {
+        0 => try first.append(a, try fields.labeled(a, i18n.tr("Service"), select(cc, "firewall_form_service", 1, try serviceLabels(a), form.service, &.{}))),
         1 => {
-            try first.append(a, try f.fields.input(a, .port, "firewall_form_port", i18n.tr("Port or range")));
-            try first.append(a, try fields.labeled(a, i18n.tr("Protocol"), select(cc, "firewall_form_proto", 3, protoLabels(), f.proto, &.{})));
+            try first.append(a, try form.fields.input(a, .port, "firewall_form_port", i18n.tr("Port or range")));
+            try first.append(a, try fields.labeled(a, i18n.tr("Protocol"), select(cc, "firewall_form_proto", 3, protoLabels(), form.proto, &.{})));
         },
-        else => try first.append(a, try f.fields.input(a, .address, "firewall_form_address", i18n.tr("Address or network"))),
+        else => try first.append(a, try form.fields.input(a, .address, "firewall_form_address", i18n.tr("Address or network"))),
     }
     for (first.items) |*w| w.width = .{ .flex = 1 };
     var row1 = try group(a, .row, first.items);
@@ -213,18 +213,18 @@ pub fn formCard(cc: *panel.ControlCenter, a: Allocator, status: *const model.Sta
 
     var disabled_actions: std.ArrayList(usize) = .empty;
     if (!caps.reject) try disabled_actions.append(a, 2);
-    if (!caps.limit or f.kind == 2) try disabled_actions.append(a, 3);
+    if (!caps.limit or form.kind == 2) try disabled_actions.append(a, 3);
     var second: std.ArrayList(W) = .empty;
-    try second.append(a, try fields.labeled(a, i18n.tr("Action"), select(cc, "firewall_form_action", 2, actionLabels(), f.rule_action, disabled_actions.items)));
-    if (caps.outgoing_rules) try second.append(a, try fields.labeled(a, i18n.tr("Direction"), select(cc, "firewall_form_direction", 4, directionLabels(), f.direction, &.{})));
-    if (caps.sources and f.kind != 2) try second.append(a, try fields.labeled(a, if (f.direction == 0) i18n.tr("From") else i18n.tr("To"), select(cc, "firewall_form_source", 5, sourceLabels(), f.source, &.{})));
-    if (caps.trust) try second.append(a, try fields.labeled(a, i18n.tr("Where"), select(cc, "firewall_form_scope", 6, scopeLabels(), f.scope, &.{})));
+    try second.append(a, try fields.labeled(a, i18n.tr("Action"), select(cc, "firewall_form_action", 2, actionLabels(), form.rule_action, disabled_actions.items)));
+    if (caps.outgoing_rules) try second.append(a, try fields.labeled(a, i18n.tr("Direction"), select(cc, "firewall_form_direction", 4, directionLabels(), form.direction, &.{})));
+    if (caps.sources and form.kind != 2) try second.append(a, try fields.labeled(a, if (form.direction == 0) i18n.tr("From") else i18n.tr("To"), select(cc, "firewall_form_source", 5, sourceLabels(), form.source, &.{})));
+    if (caps.trust) try second.append(a, try fields.labeled(a, i18n.tr("Where"), select(cc, "firewall_form_scope", 6, scopeLabels(), form.scope, &.{})));
     for (second.items) |*w| w.width = .{ .flex = 1 };
     var row2 = try group(a, .row, second.items);
     row2.@"align" = .start;
     try items.append(a, row2);
-    if (caps.sources and f.kind != 2 and f.source == 2) try items.append(a, try f.fields.input(a, .source, "firewall_form_source_address", i18n.tr("Address or network")));
-    try items.append(a, try f.fields.input(a, .comment, "firewall_form_comment", i18n.tr("Note")));
+    if (caps.sources and form.kind != 2 and form.source == 2) try items.append(a, try form.fields.input(a, .source, "firewall_form_source_address", i18n.tr("Address or network")));
+    try items.append(a, try form.fields.input(a, .comment, "firewall_form_comment", i18n.tr("Note")));
     if (cc.firewall.message.len != 0) try items.append(a, text(try a.dupe(u8, cc.firewall.message), 12, true));
     var add = action(cc, "firewall_form_add", i18n.tr("Add"), @backingInt(firewall.Id.add_submit), firewall.clicked, !firewall.editable(cc));
     add.width = .auto;
@@ -239,58 +239,58 @@ pub fn formCard(cc: *panel.ControlCenter, a: Allocator, status: *const model.Sta
 
 /// The form as a rule, or null with the reason in the section's message.
 pub fn formRule(cc: *panel.ControlCenter, status: *const model.Status) ?model.Rule {
-    const s = &cc.firewall;
-    const f = &s.form;
+    const state = &cc.firewall;
+    const form = &state.form;
     var rule: model.Rule = .{
-        .action = switch (f.rule_action) {
+        .action = switch (form.rule_action) {
             1 => .deny,
             2 => .reject,
             3 => .limit,
             else => .allow,
         },
-        .direction = if (f.direction == 1 and status.capabilities.outgoing_rules) .out else .in,
-        .scope = if (f.scope == 1 and status.capabilities.trust) .home else .everywhere,
-        .comment = std.mem.trim(u8, f.fields.value(.comment), " "),
+        .direction = if (form.direction == 1 and status.capabilities.outgoing_rules) .out else .in,
+        .scope = if (form.scope == 1 and status.capabilities.trust) .home else .everywhere,
+        .comment = std.mem.trim(u8, form.fields.value(.comment), " "),
     };
-    switch (f.kind) {
-        0 => rule.service = fw.services.all[@min(f.service, fw.services.all.len - 1)].id,
+    switch (form.kind) {
+        0 => rule.service = fw.services.all[@min(form.service, fw.services.all.len - 1)].id,
         1 => {
-            rule.port = std.mem.trim(u8, f.fields.value(.port), " ");
-            rule.proto = switch (f.proto) {
+            rule.port = std.mem.trim(u8, form.fields.value(.port), " ");
+            rule.proto = switch (form.proto) {
                 0 => .tcp,
                 1 => .udp,
                 else => .both,
             };
             if (!fw.validate.port(rule.port) or rule.port.len == 0) {
-                s.message = i18n.tr("Enter a port from 1 to 65535, or a range like 6000-6010.");
+                state.message = i18n.tr("Enter a port from 1 to 65535, or a range like 6000-6010.");
                 return null;
             }
         },
         else => {
-            rule.source = std.mem.trim(u8, f.fields.value(.address), " ");
+            rule.source = std.mem.trim(u8, form.fields.value(.address), " ");
             if (!fw.validate.cidr(rule.source)) {
-                s.message = i18n.tr("Enter an IP address, or a network like 10.0.0.0/8.");
+                state.message = i18n.tr("Enter an IP address, or a network like 10.0.0.0/8.");
                 return null;
             }
         },
     }
-    if (f.kind != 2 and status.capabilities.sources) {
-        if (f.source == 1) rule.source = "lan";
-        if (f.source == 2) {
-            rule.source = std.mem.trim(u8, f.fields.value(.source), " ");
+    if (form.kind != 2 and status.capabilities.sources) {
+        if (form.source == 1) rule.source = "lan";
+        if (form.source == 2) {
+            rule.source = std.mem.trim(u8, form.fields.value(.source), " ");
             if (!fw.validate.cidr(rule.source)) {
-                s.message = i18n.tr("Enter an IP address, or a network like 10.0.0.0/8.");
+                state.message = i18n.tr("Enter an IP address, or a network like 10.0.0.0/8.");
                 return null;
             }
         }
     }
     if (rule.action == .limit and rule.proto == .both and rule.port.len != 0) rule.proto = .tcp;
     if (!fw.validate.comment(rule.comment)) {
-        s.message = i18n.tr("The note may use up to 64 plain characters, without quotes.");
+        state.message = i18n.tr("The note may use up to 64 plain characters, without quotes.");
         return null;
     }
     if (!fw.validate.rule(rule)) {
-        s.message = i18n.tr("This rule cannot be added.");
+        state.message = i18n.tr("This rule cannot be added.");
         return null;
     }
     return rule;

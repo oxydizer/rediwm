@@ -52,8 +52,8 @@ const supported = builtin.os.tag == .linux;
 const linux = std.os.linux;
 
 fn open(flags: linux.O) ?std.posix.fd_t {
-    const rc = std.posix.system.open("/dev/rfkill", flags, @as(c_uint, 0));
-    return if (rc < 0) null else @intCast(rc);
+    const result = std.posix.system.open("/dev/rfkill", flags, @as(c_uint, 0));
+    return if (result < 0) null else @intCast(result);
 }
 
 /// The radios now present; empty where there is no rfkill.
@@ -64,8 +64,8 @@ pub fn read() State {
     defer _ = std.posix.system.close(fd);
     while (true) {
         var event: Event = undefined;
-        const n = std.posix.system.read(fd, @ptrCast(&event), @sizeOf(Event));
-        if (n != @sizeOf(Event)) break;
+        const got = std.posix.system.read(fd, @ptrCast(&event), @sizeOf(Event));
+        if (got != @sizeOf(Event)) break;
         state.add(event);
     }
     return state;

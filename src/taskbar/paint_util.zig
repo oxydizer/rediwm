@@ -27,16 +27,16 @@ pub fn textColor(color: Color) text.Color {
     return .{ .r = color.r, .g = color.g, .b = color.b, .a = color.a };
 }
 
-pub fn gradientColor(a: Color, b: Color, px: f32, py: f32, x: f32, y: f32, w: f32, h: f32) Color {
+pub fn gradientColor(from: Color, to: Color, px: f32, py: f32, x: f32, y: f32, w: f32, h: f32) Color {
     // A 135deg (top-left to bottom-right) diagonal, which for a square tile
     // is just the averaged normalized projection onto both axes.
-    const t = clamp01(((px - x) / w + (py - y) / h) / 2);
-    return Color.lerp(a, b, t);
+    const amount = clamp01(((px - x) / w + (py - y) / h) / 2);
+    return Color.lerp(from, to, amount);
 }
 
 // ---- SDF primitives and per-app glyphs (26x26 tile, coords tile-centered) ----
-pub fn sdCircle(px: f32, py: f32, cx: f32, cy: f32, r: f32) f32 {
-    return @sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy)) - r;
+pub fn sdCircle(px: f32, py: f32, cx: f32, cy: f32, radius: f32) f32 {
+    return @sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy)) - radius;
 }
 
 // Terminal and the unrecognized-client fallback are stamped as text

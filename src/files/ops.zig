@@ -4,7 +4,7 @@
 const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
 const platform = @import("platform");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const Allocator = std.mem.Allocator;
 
 const copy_buffer_size = 64 * 1024;
@@ -136,8 +136,8 @@ pub fn trashItems(io: std.Io, paths: []const []const u8) !void {
     try args.append(std.heap.c_allocator, "gio");
     try args.append(std.heap.c_allocator, "trash");
     try args.append(std.heap.c_allocator, "--");
-    for (paths) |p| {
-        try args.append(std.heap.c_allocator, p);
+    for (paths) |path| {
+        try args.append(std.heap.c_allocator, path);
     }
 
     var child = std.process.spawn(io, .{ .argv = args.items }) catch |err| {
@@ -165,15 +165,15 @@ pub fn isDescendantOrSame(src: []const u8, dst: []const u8) bool {
     if (src_st.st_dev == dst_st.st_dev and src_st.st_ino == dst_st.st_ino) return true;
 
     var cur: []const u8 = dst;
-    while (std.fs.path.dirname(cur)) |p| {
-        if (std.mem.eql(u8, p, cur)) break;
+    while (std.fs.path.dirname(cur)) |parent| {
+        if (std.mem.eql(u8, parent, cur)) break;
         var p_buf: [4096]u8 = undefined;
-        const p_z = std.fmt.bufPrintSentinel(&p_buf, "{s}", .{p}, 0) catch break;
+        const p_z = std.fmt.bufPrintSentinel(&p_buf, "{s}", .{parent}, 0) catch break;
         var p_st: c.struct_stat = undefined;
         if (c.stat(p_z, &p_st) == 0) {
             if (p_st.st_dev == src_st.st_dev and p_st.st_ino == src_st.st_ino) return true;
         }
-        cur = p;
+        cur = parent;
     }
     return false;
 }
@@ -186,8 +186,8 @@ pub fn generateUniqueName(allocator: Allocator, dest_dir: []const u8, original_n
     io_thread_guard.blocking("ops.generateUniqueName");
     var path_buf: [4096]u8 = undefined;
     const initial_z = try std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}", .{ dest_dir, original_name }, 0);
-    var st: c.struct_stat = undefined;
-    if (c.lstat(initial_z, &st) != 0) {
+    var stat: c.struct_stat = undefined;
+    if (c.lstat(initial_z, &stat) != 0) {
         return try allocator.dupe(u8, original_name);
     }
 
@@ -197,9 +197,9 @@ pub fn generateUniqueName(allocator: Allocator, dest_dir: []const u8, original_n
         stem = original_name;
         ext = "";
     } else {
-        const e = std.fs.path.extension(original_name);
-        ext = e;
-        stem = original_name[0 .. original_name.len - e.len];
+        const extension = std.fs.path.extension(original_name);
+        ext = extension;
+        stem = original_name[0 .. original_name.len - extension.len];
     }
 
     var count: usize = 1;
@@ -209,7 +209,7 @@ pub fn generateUniqueName(allocator: Allocator, dest_dir: []const u8, original_n
             allocator.free(candidate);
             return error.PathTooLong;
         };
-        if (c.lstat(cand_z, &st) != 0) {
+        if (c.lstat(cand_z, &stat) != 0) {
             return candidate;
         }
         allocator.free(candidate);
@@ -247,17 +247,17 @@ pub fn copyFileContents(allocator: Allocator, src_path: []const u8, dst_path: []
     defer allocator.free(buf);
     while (true) {
         if (cancelled(cancel)) return error.Cancelled;
-        const n = c.read(src_fd, buf.ptr, buf.len);
-        if (n == 0) break;
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n < 0) return error.ReadFailed;
-        const total: usize = @intCast(n);
+        const got = c.read(src_fd, buf.ptr, buf.len);
+        if (got == 0) break;
+        if (got < 0 and std.posix.errno(got) == .INTR) continue;
+        if (got < 0) return error.ReadFailed;
+        const total: usize = @intCast(got);
         var written: usize = 0;
         while (written < total) {
-            const wn = c.write(dst_fd, buf[written..].ptr, total - written);
-            if (wn < 0 and std.posix.errno(wn) == .INTR) continue;
-            if (wn <= 0) return error.WriteFailed;
-            written += @intCast(wn);
+            const wrote = c.write(dst_fd, buf[written..].ptr, total - written);
+            if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
+            if (wrote <= 0) return error.WriteFailed;
+            written += @intCast(wrote);
         }
     }
 }
@@ -283,17 +283,17 @@ pub fn copyRecursive(allocator: Allocator, src: []const u8, dst: []const u8, can
     const src_z = try allocator.dupeSentinel(u8, src, 0);
     defer allocator.free(src_z);
 
-    var st: c.struct_stat = undefined;
-    if (c.lstat(src_z, &st) != 0) return error.StatFailed;
+    var stat: c.struct_stat = undefined;
+    if (c.lstat(src_z, &stat) != 0) return error.StatFailed;
 
-    const fmt = st.st_mode & c.S_IFMT;
+    const fmt = stat.st_mode & c.S_IFMT;
     if (fmt == c.S_IFLNK) return copySymlink(allocator, src, dst);
     if (fmt == c.S_IFREG) return copyFileContents(allocator, src, dst, cancel);
     if (fmt != c.S_IFDIR) return error.UnsupportedFileType;
 
     const dst_z = try allocator.dupeSentinel(u8, dst, 0);
     defer allocator.free(dst_z);
-    if (c.mkdir(dst_z, @intCast(st.st_mode & 0o7777)) != 0) return error.CreateDirectoryFailed;
+    if (c.mkdir(dst_z, @intCast(stat.st_mode & 0o7777)) != 0) return error.CreateDirectoryFailed;
     errdefer deleteRecursive(allocator, dst) catch {};
 
     const dir_handle = c.opendir(src_z) orelse return error.OpenDirectoryFailed;
@@ -319,13 +319,13 @@ pub fn deleteRecursive(allocator: Allocator, path: []const u8) !void {
     const path_z = try allocator.dupeSentinel(u8, path, 0);
     defer allocator.free(path_z);
 
-    var st: c.struct_stat = undefined;
-    if (c.lstat(path_z, &st) != 0) {
+    var stat: c.struct_stat = undefined;
+    if (c.lstat(path_z, &stat) != 0) {
         if (std.c._errno().* == c.ENOENT) return;
         return error.StatFailed;
     }
 
-    if ((st.st_mode & c.S_IFMT) == c.S_IFDIR) {
+    if ((stat.st_mode & c.S_IFMT) == c.S_IFDIR) {
         const dir_handle = c.opendir(path_z) orelse return error.OpenDirectoryFailed;
         defer _ = c.closedir(dir_handle);
 

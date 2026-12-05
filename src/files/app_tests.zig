@@ -4,7 +4,7 @@ const std = @import("std");
 const App = @import("app.zig").App;
 const scrollbar = @import("ui").widgets.scrollbar;
 const anim = @import("ui").anim;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const io_coordinator = @import("io_coordinator.zig");
 const io_service = @import("io_service.zig");
 const io_resource_ledger = @import("io_resource_ledger.zig");
@@ -721,6 +721,7 @@ pub fn pointOnItem(app: *App, idx: usize) [2]f64 {
 test {
     _ = @import("app_pointer_tests.zig");
     _ = @import("app_menu_tests.zig");
+    _ = @import("app_selection_tests.zig");
 }
 
 test {
@@ -742,6 +743,7 @@ test {
 
 test {
     _ = @import("app_archives_tests.zig");
+    _ = @import("app_breadcrumb_tests.zig");
     _ = @import("app_torrent_browse_tests.zig");
 }
 

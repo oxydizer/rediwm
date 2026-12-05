@@ -7,30 +7,30 @@ const layout = @import("auto_layout.zig");
 const scroll = @import("scroll_layout.zig");
 const gpa = @import("main.zig").gpa;
 
-fn geometry(g: Top.RestoreGeometry) format.Geometry {
-    return .{ .x = g.x, .y = g.y, .width = g.width, .height = g.height };
+fn geometry(restore: Top.RestoreGeometry) format.Geometry {
+    return .{ .x = restore.x, .y = restore.y, .width = restore.width, .height = restore.height };
 }
-fn liveGeometry(g: format.Geometry) Top.RestoreGeometry {
-    return .{ .x = g.x, .y = g.y, .width = g.width, .height = g.height };
+fn liveGeometry(restore: format.Geometry) Top.RestoreGeometry {
+    return .{ .x = restore.x, .y = restore.y, .width = restore.width, .height = restore.height };
 }
-fn optional(g: ?Top.RestoreGeometry) ?format.Geometry {
-    return if (g) |v| geometry(v) else null;
+fn optional(restore: ?Top.RestoreGeometry) ?format.Geometry {
+    return if (restore) |value| geometry(value) else null;
 }
-fn liveOptional(g: ?format.Geometry) ?Top.RestoreGeometry {
-    return if (g) |v| liveGeometry(v) else null;
+fn liveOptional(restore: ?format.Geometry) ?Top.RestoreGeometry {
+    return if (restore) |value| liveGeometry(value) else null;
 }
 pub fn nodes(a: std.mem.Allocator, list: *std.ArrayList(format.Node), node: *const layout.Node) !void {
-    try list.append(a, .{ .id = if (node.member) |m| m.key.id else null, .group = if (node.member) |m| m.key.group else false, .axis = @enumFromInt(@intFromEnum(node.axis)), .ratio = node.ratio });
-    if (node.children) |c| {
-        try nodes(a, list, c.a);
-        try nodes(a, list, c.b);
+    try list.append(a, .{ .id = if (node.member) |member| member.key.id else null, .group = if (node.member) |member| member.key.group else false, .axis = @enumFromInt(@intFromEnum(node.axis)), .ratio = node.ratio });
+    if (node.children) |children| {
+        try nodes(a, list, children.a);
+        try nodes(a, list, children.b);
     }
 }
 pub fn columns(a: std.mem.Allocator, strip: *const @import("scroll_layout.zig").Strip) ![]const format.Column {
     const result = try a.alloc(format.Column, strip.columns.items.len);
     for (strip.columns.items, result) |column, *out| {
         const members = try a.alloc(format.ColumnMember, column.cells.items.len);
-        for (column.cells.items, members) |cell, *m| m.* = .{ .id = cell.member.key.id, .group = cell.member.key.group, .weight = cell.weight };
+        for (column.cells.items, members) |cell, *member| member.* = .{ .id = cell.member.key.id, .group = cell.member.key.group, .weight = cell.weight };
         out.* = .{ .width = column.width, .members = members };
     }
     return result;
@@ -43,8 +43,8 @@ pub fn save(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
     const a = arena.allocator();
     var windows: std.ArrayList(format.Window) = .empty;
     var tops: std.ArrayList(*Top) = .empty;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (top.workspace_id > 0 and top.backend != .placeholder) {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (top.workspace_id > 0 and top.backend != .placeholder) {
         try tops.append(a, top);
     };
     std.mem.sort(*Top, tops.items, {}, struct {
@@ -79,7 +79,7 @@ pub fn save(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
             .maximized = top.maximized,
             .fullscreen = top.fullscreen,
             .minimized = top.minimized,
-            .canvas = if (top.canvas_state) |c| .{ .geometry = geometry(c.geometry), .zoom_index = c.zoom_index, .maximized = c.layout == .maximized, .tile = if (c.layout == .tiled) @tagName(c.layout.tiled) else null, .fullscreen = c.fullscreen, .maximize_restore = optional(c.maximize_restore), .tile_restore = optional(c.tile_restore), .fullscreen_restore = optional(c.fullscreen_restore) } else null,
+            .canvas = if (top.canvas_state) |canvas_state| .{ .geometry = geometry(canvas_state.geometry), .zoom_index = canvas_state.zoom_index, .maximized = canvas_state.layout == .maximized, .tile = if (canvas_state.layout == .tiled) @tagName(canvas_state.layout.tiled) else null, .fullscreen = canvas_state.fullscreen, .maximize_restore = optional(canvas_state.maximize_restore), .tile_restore = optional(canvas_state.tile_restore), .fullscreen_restore = optional(canvas_state.fullscreen_restore) } else null,
         });
     }
     var workspaces: std.ArrayList(format.Workspace) = .empty;
@@ -230,10 +230,10 @@ pub const Restore = struct {
         top.workspace_order = saved.order;
         // Runtime keys stay unique even when new windows mapped before restore.
         top.auto_seen = null;
-        if (saved.canvas) |c| top.canvas_state = .{ .geometry = liveGeometry(c.geometry), .zoom_index = c.zoom_index, .layout = if (c.maximized) .maximized else if (c.tile) |tile| blk: {
-            const t = std.meta.stringToEnum(@import("snap.zig").Tile, tile) orelse break :blk .floating;
-            break :blk .{ .tiled = t };
-        } else .floating, .fullscreen = c.fullscreen, .maximize_restore = liveOptional(c.maximize_restore), .tile_restore = liveOptional(c.tile_restore), .fullscreen_restore = liveOptional(c.fullscreen_restore) };
+        if (saved.canvas) |canvas| top.canvas_state = .{ .geometry = liveGeometry(canvas.geometry), .zoom_index = canvas.zoom_index, .layout = if (canvas.maximized) .maximized else if (canvas.tile) |tile| blk: {
+            const parsed = std.meta.stringToEnum(@import("snap.zig").Tile, tile) orelse break :blk .floating;
+            break :blk .{ .tiled = parsed };
+        } else .floating, .fullscreen = canvas.fullscreen, .maximize_restore = liveOptional(canvas.maximize_restore), .tile_restore = liveOptional(canvas.tile_restore), .fullscreen_restore = liveOptional(canvas.fullscreen_restore) };
         top.clearAutoTile(false);
         if (top.fullscreen) top.setFullscreen(false);
         top.leaveLayout();
@@ -375,20 +375,20 @@ pub const Restore = struct {
             node.* = .{ .member = .{ .key = @import("auto_tiling.zig").key(top), .order = top.workspace_order } };
             return node;
         }
-        const a = try self.buildNode(server, flat, cursor);
+        const first = try self.buildNode(server, flat, cursor);
         errdefer {
-            var tree: layout.Tree = .{ .root = a };
+            var tree: layout.Tree = .{ .root = first };
             tree.deinit(gpa);
         }
-        const b = try self.buildNode(server, flat, cursor);
+        const second = try self.buildNode(server, flat, cursor);
         errdefer {
-            var tree: layout.Tree = .{ .root = b };
+            var tree: layout.Tree = .{ .root = second };
             tree.deinit(gpa);
         }
-        if (a == null) return b;
-        if (b == null) return a;
+        if (first == null) return second;
+        if (second == null) return first;
         const node = try gpa.create(layout.Node);
-        node.* = .{ .children = .{ .a = a.?, .b = b.? }, .axis = @enumFromInt(@intFromEnum(saved.axis)), .ratio = saved.ratio };
+        node.* = .{ .children = .{ .a = first.?, .b = second.? }, .axis = @enumFromInt(@intFromEnum(saved.axis)), .ratio = saved.ratio };
         return node;
     }
 };

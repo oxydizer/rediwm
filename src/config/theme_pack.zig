@@ -82,7 +82,7 @@ pub const Pack = struct {
 
 pub fn validId(id: []const u8) bool {
     if (id.len == 0 or id.len > 64) return false;
-    for (id) |ch| if (!(ch >= 'a' and ch <= 'z') and !(ch >= '0' and ch <= '9') and ch != '-') return false;
+    for (id) |char| if (!(char >= 'a' and char <= 'z') and !(char >= '0' and char <= '9') and char != '-') return false;
     return true;
 }
 
@@ -108,7 +108,7 @@ pub fn asset(a: A, io: Io, root: []const u8, path: []const u8) ![]const u8 {
 }
 
 pub fn parse(a: A, bytes: []const u8, fallback_id: []const u8, root: []const u8) !Pack {
-    var p: Pack = .{ .id = fallback_id, .name = fallback_id, .root = root, .bytes = bytes };
+    var pack: Pack = .{ .id = fallback_id, .name = fallback_id, .root = root, .bytes = bytes };
     var unknown_keys: usize = 0;
     var section: []const u8 = "";
     var lines = std.mem.splitScalar(u8, bytes, '\n');
@@ -118,12 +118,12 @@ pub fn parse(a: A, bytes: []const u8, fallback_id: []const u8, root: []const u8)
         if (line[0] == '[') {
             if (line[line.len - 1] != ']') return error.InvalidPack;
             section = line[1 .. line.len - 1];
-            if (std.mem.eql(u8, section, "taskbar_theme")) p.taskbar = .{};
+            if (std.mem.eql(u8, section, "taskbar_theme")) pack.taskbar = .{};
             continue;
         }
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse return error.InvalidPack;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse return error.InvalidPack;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         if (std.mem.eql(u8, section, "meta")) {
             if (std.mem.eql(u8, key, "format")) {
                 if ((std.fmt.parseInt(u32, value, 10) catch return error.InvalidPack) != 1) return error.UnsupportedPackFormat;
@@ -133,7 +133,7 @@ pub fn parse(a: A, bytes: []const u8, fallback_id: []const u8, root: []const u8)
                     const limit: usize = if (std.mem.eql(u8, field, "description")) 4096 else 256;
                     if (text.len > limit) return error.InvalidMetadata;
                     if (std.mem.eql(u8, field, "id") and !validId(text)) return error.InvalidPackId;
-                    @field(p, field) = try a.dupe(u8, text);
+                    @field(pack, field) = try a.dupe(u8, text);
                 }
             }
         } else if (std.mem.eql(u8, section, "theme")) {
@@ -142,34 +142,34 @@ pub fn parse(a: A, bytes: []const u8, fallback_id: []const u8, root: []const u8)
                 const path = try theme.unquote(value);
                 if (path.len > 0) {
                     if (!relative(path)) return error.UnsafeAssetPath;
-                    p.tokens.start_button_icon = try std.fs.path.join(a, &.{ root, path });
+                    pack.tokens.start_button_icon = try std.fs.path.join(a, &.{ root, path });
                 }
             } else {
                 if (!theme.knownKey(key)) {
-                    if (unknown_keys < 16) std.log.warn("theme pack '{s}': skipping unknown key '{s}'", .{ p.id, key[0..@min(128, key.len)] });
+                    if (unknown_keys < 16) std.log.warn("theme pack '{s}': skipping unknown key '{s}'", .{ pack.id, key[0..@min(128, key.len)] });
                     unknown_keys += 1;
                 }
-                try theme.applyKey(a, &p.tokens, key, value);
+                try theme.applyKey(a, &pack.tokens, key, value);
             }
         } else if (std.mem.eql(u8, section, "taskbar_theme")) {
-            _ = try theme.applyTaskbarKey(a, &p.taskbar.?, key, value);
+            _ = try theme.applyTaskbarKey(a, &pack.taskbar.?, key, value);
         } else if (std.mem.eql(u8, section, "layout")) {
-            try p.layout.parseKey(key, value);
+            try pack.layout.parseKey(key, value);
         } else if (std.mem.eql(u8, section, "assets")) {
             const text = try theme.unquote(value);
             if (std.mem.eql(u8, key, "color_scheme")) {
-                p.color_scheme = if (std.mem.eql(u8, text, "dark")) true else if (std.mem.eql(u8, text, "light")) false else return error.InvalidColorScheme;
+                pack.color_scheme = if (std.mem.eql(u8, text, "dark")) true else if (std.mem.eql(u8, text, "light")) false else return error.InvalidColorScheme;
             } else inline for (.{ "wallpaper", "icon_theme", "cursor_theme" }) |field| {
                 if (std.mem.eql(u8, key, field)) {
                     if (text.len > 0 and !relative(text)) return error.UnsafeAssetPath;
-                    @field(p, field) = try a.dupe(u8, text);
+                    @field(pack, field) = try a.dupe(u8, text);
                 }
             }
         }
     }
-    if (p.tokens.font.len > 256 or p.tokens.mono_font.len > 256) return error.InvalidFontName;
-    if (!validId(p.id) or p.name.len == 0) return error.InvalidPackId;
-    return p;
+    if (pack.tokens.font.len > 256 or pack.tokens.mono_font.len > 256) return error.InvalidFontName;
+    if (!validId(pack.id) or pack.name.len == 0) return error.InvalidPackId;
+    return pack;
 }
 
 pub fn userDir(a: A, env: std.process.Environ) ![]const u8 {
@@ -177,22 +177,22 @@ pub fn userDir(a: A, env: std.process.Environ) ![]const u8 {
     return std.fs.path.join(a, &.{ env.getPosix("HOME") orelse return error.NoHome, ".local/share/rediwm/themes" });
 }
 
-fn append(out: *std.ArrayList(Pack), a: A, p: Pack) !void {
-    for (out.items) |old| if (std.mem.eql(u8, old.id, p.id)) return;
-    try out.append(a, p);
+fn append(out: *std.ArrayList(Pack), pack: A, entry: Pack) !void {
+    for (out.items) |old| if (std.mem.eql(u8, old.id, entry.id)) return;
+    try out.append(pack, entry);
 }
 
 fn scan(out: *std.ArrayList(Pack), a: A, io: Io, path: []const u8, legacy: bool, user: bool) !void {
     var dir = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return;
     defer dir.close(io);
     var names: std.ArrayList([]const u8) = .empty;
-    var it = dir.iterate();
-    while (try it.next(io)) |e| {
-        if (e.name[0] == '.') continue;
+    var entries = dir.iterate();
+    while (try entries.next(io)) |entry| {
+        if (entry.name[0] == '.') continue;
         if (legacy) {
-            if (e.kind != .file or !std.mem.endsWith(u8, e.name, ".toml")) continue;
-        } else if (e.kind != .directory) continue;
-        try names.append(a, try a.dupe(u8, e.name));
+            if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".toml")) continue;
+        } else if (entry.kind != .directory) continue;
+        try names.append(a, try a.dupe(u8, entry.name));
     }
     std.mem.sort([]const u8, names.items, {}, struct {
         fn less(_: void, x: []const u8, y: []const u8) bool {
@@ -205,19 +205,19 @@ fn scan(out: *std.ArrayList(Pack), a: A, io: Io, path: []const u8, legacy: bool,
         const bytes = Io.Dir.cwd().readFileAlloc(io, file, a, .limited(1 << 20)) catch continue;
         const stem = if (legacy) name[0 .. name.len - 5] else name;
         const id = if (legacy) try legacyId(a, stem) else name;
-        var p = parse(a, bytes, id, root) catch |err| {
+        var pack = parse(a, bytes, id, root) catch |err| {
             std.log.warn("theme pack '{s}': {s}", .{ file, @errorName(err) });
             continue;
         };
         // Directory identity must agree with metadata for deterministic lookup.
-        if (!legacy and !std.mem.eql(u8, p.id, name)) continue;
-        if (legacy and std.mem.eql(u8, p.name, id)) p.name = stem;
-        p.user_installed = user;
-        if (p.tokens.start_button_icon.len > 0 and root.len > 0) {
-            const rel = p.tokens.start_button_icon[root.len + 1 ..];
-            p.tokens.start_button_icon = asset(a, io, root, rel) catch "";
+        if (!legacy and !std.mem.eql(u8, pack.id, name)) continue;
+        if (legacy and std.mem.eql(u8, pack.name, id)) pack.name = stem;
+        pack.user_installed = user;
+        if (pack.tokens.start_button_icon.len > 0 and root.len > 0) {
+            const rel = pack.tokens.start_button_icon[root.len + 1 ..];
+            pack.tokens.start_button_icon = asset(a, io, root, rel) catch "";
         }
-        try append(out, a, p);
+        try append(out, a, pack);
     }
 }
 
@@ -228,11 +228,11 @@ pub fn list(a: A, io: Io, env: std.process.Environ, config_path: []const u8) ![]
     if (std.process.executableDirPathAlloc(io, a)) |exe| try scan(&out, a, io, try std.fs.path.resolve(a, &.{ exe, "../share/rediwm/themes" }), false, false) else |_| {}
     var dirs = std.mem.splitScalar(u8, env.getPosix("XDG_DATA_DIRS") orelse "/usr/local/share:/usr/share", ':');
     while (dirs.next()) |dir| if (std.fs.path.isAbsolute(dir)) try scan(&out, a, io, try std.fs.path.join(a, &.{ dir, "rediwm/themes" }), false, false);
-    for (presets.bundled) |p| try append(&out, a, try parse(a, p.bytes, p.id, ""));
+    for (presets.bundled) |preset| try append(&out, a, try parse(a, preset.bytes, preset.id, ""));
     // The display names of embedded packs predate metadata.
-    for (out.items) |*p| if (p.root.len == 0) {
-        for (presets.bundled) |b| if (p.bytes.ptr == b.bytes.ptr) {
-            p.name = b.name;
+    for (out.items) |*pack| if (pack.root.len == 0) {
+        for (presets.bundled) |preset| if (pack.bytes.ptr == preset.bytes.ptr) {
+            pack.name = preset.name;
         };
     };
     return out.toOwnedSlice(a);
@@ -250,18 +250,18 @@ const picker_hidden = [_][]const u8{
 /// shows what is applied. Lookup (`find`, config load, IPC) is unaffected.
 pub fn pickerList(a: A, io: Io, env: std.process.Environ, config_path: []const u8, active: []const u8) ![]Pack {
     var out: std.ArrayList(Pack) = .empty;
-    for (try list(a, io, env, config_path)) |p| {
+    for (try list(a, io, env, config_path)) |pack| {
         const hidden = for (picker_hidden) |id| {
-            if (std.mem.eql(u8, id, p.id)) break true;
+            if (std.mem.eql(u8, id, pack.id)) break true;
         } else false;
-        if (!hidden or std.mem.eql(u8, p.id, active)) try out.append(a, p);
+        if (!hidden or std.mem.eql(u8, pack.id, active)) try out.append(a, pack);
     }
     return out.toOwnedSlice(a);
 }
 
 pub fn find(a: A, io: Io, env: std.process.Environ, config_path: []const u8, id: []const u8) !?Pack {
     if (!validId(id)) return error.InvalidPackId;
-    for (try list(a, io, env, config_path)) |p| if (std.mem.eql(u8, p.id, id)) return p;
+    for (try list(a, io, env, config_path)) |pack| if (std.mem.eql(u8, pack.id, id)) return pack;
     return null;
 }
 
@@ -326,9 +326,9 @@ test "pack metadata, future tokens and unsafe paths" {
 
 fn legacyId(a: A, name: []const u8) ![]const u8 {
     const id = try a.dupe(u8, name);
-    for (id) |*ch| {
-        ch.* = std.ascii.toLower(ch.*);
-        if (!(ch.* >= 'a' and ch.* <= 'z') and !(ch.* >= '0' and ch.* <= '9')) ch.* = '-';
+    for (id) |*char| {
+        char.* = std.ascii.toLower(char.*);
+        if (!(char.* >= 'a' and char.* <= 'z') and !(char.* >= '0' and char.* <= '9')) char.* = '-';
     }
     return id;
 }

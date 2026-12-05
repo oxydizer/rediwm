@@ -14,8 +14,8 @@ const ClientTarget = Input.ClientTarget;
 /// the client's.
 pub fn isAltHeld(input: *Input) bool {
     if (input.shortcuts_inhibit.inhibiting()) return false;
-    var it = input.keyboards.iterator(.forward);
-    while (it.next()) |kbd| {
+    var iterator = input.keyboards.iterator(.forward);
+    while (iterator.next()) |kbd| {
         const wlr_kbd = kbd.device.toKeyboard();
         if (wlr_kbd.getModifiers().alt) return true;
     }
@@ -26,8 +26,8 @@ pub fn isAltHeld(input: *Input) bool {
 /// inhibits shortcuts, Super is the client's.
 pub fn isSuperHeld(input: *Input) bool {
     if (input.shortcuts_inhibit.inhibiting()) return false;
-    var it = input.keyboards.iterator(.forward);
-    while (it.next()) |kbd| {
+    var iterator = input.keyboards.iterator(.forward);
+    while (iterator.next()) |kbd| {
         const wlr_kbd = kbd.device.toKeyboard();
         if (wlr_kbd.getModifiers().logo) return true;
     }
@@ -36,8 +36,8 @@ pub fn isSuperHeld(input: *Input) bool {
 
 /// Shift on any keyboard, with Super for column stepping on the wheel.
 pub fn isShiftHeld(input: *Input) bool {
-    var it = input.keyboards.iterator(.forward);
-    while (it.next()) |kbd| {
+    var iterator = input.keyboards.iterator(.forward);
+    while (iterator.next()) |kbd| {
         if (kbd.device.toKeyboard().getModifiers().shift) return true;
     }
     return false;
@@ -69,9 +69,9 @@ pub fn cursorOverTaskbar(input: *Input) bool {
     return hit == .taskbar or hit == .dock;
 }
 
-pub fn updateAccel(input: *Input, profile: AccelProfile, p1: [2]f32, p2: [2]f32, max_speed: f32) void {
+pub fn updateAccel(input: *Input, profile: AccelProfile, first_point: [2]f32, second_point: [2]f32, max_speed: f32) void {
     input.accel_profile = profile;
-    input.accel_curve = AccelCurve.init(p1, p2, max_speed);
+    input.accel_curve = AccelCurve.init(first_point, second_point, max_speed);
 }
 
 pub fn accelMultiplier(input: *const Input, dx: f64, dy: f64) f64 {
@@ -99,8 +99,8 @@ pub fn rememberPointerGrab(input: *Input, pane: @import("../world/panorama.zig")
 }
 
 pub fn pointerGrabWorld(input: *const Input, x: f64, y: f64) @import("../camera.zig").Vec {
-    const p = @import("../world/panorama.zig").sourcePoint(input.server, input.pointer_grab_panorama, x, y);
-    return input.server.world.toWorld(p.x, p.y);
+    const source = @import("../world/panorama.zig").sourcePoint(input.server, input.pointer_grab_panorama, x, y);
+    return input.server.world.toWorld(source.x, source.y);
 }
 
 /// Layout position of a surface-local point on the surface of the last real

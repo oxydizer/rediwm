@@ -23,12 +23,12 @@ pub const Error = error{ InvalidRequest, TooLarge };
 
 pub fn parse(line: []const u8) Error!Request {
     if (line.len > max_request) return error.TooLarge;
-    for (line) |c| if (c < 0x20 or c > 0x7e) return error.InvalidRequest;
+    for (line) |char| if (char < 0x20 or char > 0x7e) return error.InvalidRequest;
     var tokens = std.mem.tokenizeScalar(u8, line, ' ');
     const command = tokens.next() orelse return error.InvalidRequest;
     var verb: ?Verb = null;
-    inline for (std.meta.tags(Verb)) |v| if (std.mem.eql(u8, command, name(v))) {
-        verb = v;
+    inline for (std.meta.tags(Verb)) |candidate| if (std.mem.eql(u8, command, name(candidate))) {
+        verb = candidate;
     };
     var req: Request = .{ .verb = verb orelse return error.InvalidRequest };
     switch (req.verb) {
@@ -41,7 +41,7 @@ pub fn parse(line: []const u8) Error!Request {
         },
         .environment => {
             req.rest = tokens.rest();
-            for (req.rest) |c| if (!(std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "._-/=:+,@%~ ", c) != null)) return error.InvalidRequest;
+            for (req.rest) |char| if (!(std.ascii.isAlphanumeric(char) or std.mem.indexOfScalar(u8, "._-/=:+,@%~ ", char) != null)) return error.InvalidRequest;
             return req;
         },
         .start, .stop, .restart, .status, .enable, .disable, .why, .logs, .reload_unit => {
@@ -61,7 +61,7 @@ pub fn parse(line: []const u8) Error!Request {
             if (!std.mem.eql(u8, req.unit, "-") and !validName(req.unit)) return error.InvalidRequest;
             req.rest = tokens.rest();
             if (req.rest.len == 0) return error.InvalidRequest;
-            for (req.rest) |c| if (!(std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "._-/=:+,@%~ ", c) != null)) return error.InvalidRequest;
+            for (req.rest) |char| if (!(std.ascii.isAlphanumeric(char) or std.mem.indexOfScalar(u8, "._-/=:+,@%~ ", char) != null)) return error.InvalidRequest;
             return req;
         },
         .scope => {
@@ -75,7 +75,7 @@ pub fn parse(line: []const u8) Error!Request {
             req.epoch = try number(u64, tokens.next() orelse return error.InvalidRequest);
             req.glob = tokens.next() orelse return error.InvalidRequest;
             if (req.glob.len > 63) return error.InvalidRequest;
-            for (req.glob) |c| if (!(std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "._-@*?", c) != null)) return error.InvalidRequest;
+            for (req.glob) |char| if (!(std.ascii.isAlphanumeric(char) or std.mem.indexOfScalar(u8, "._-@*?", char) != null)) return error.InvalidRequest;
             req.kinds = try number(u8, tokens.next() orelse return error.InvalidRequest);
             if (req.kinds == 0 or req.kinds > 15) return error.InvalidRequest;
         },
@@ -103,7 +103,7 @@ pub fn validScopeName(unit: []const u8) bool {
     const prefix = "session-";
     const suffix = ".scope";
     if (unit.len > 47 or unit.len <= prefix.len + suffix.len or !std.mem.startsWith(u8, unit, prefix) or !std.mem.endsWith(u8, unit, suffix)) return false;
-    for (unit[prefix.len .. unit.len - suffix.len]) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '-')) return false;
+    for (unit[prefix.len .. unit.len - suffix.len]) |char| if (!(std.ascii.isAlphanumeric(char) or char == '_' or char == '-')) return false;
     return true;
 }
 
@@ -161,10 +161,10 @@ pub fn parseScope(rest: []const u8) Error!ScopeRequest {
 /// every other byte is `%XX`, and an empty value is `~` (a real `~` is `%7E`).
 pub fn encodeToken(w: *std.Io.Writer, bytes: []const u8) std.Io.Writer.Error!void {
     if (bytes.len == 0) return w.writeByte('~');
-    for (bytes) |c| {
-        if (std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "._-/=:+,@", c) != null) {
-            try w.writeByte(c);
-        } else try w.print("%{X:0>2}", .{c});
+    for (bytes) |char| {
+        if (std.ascii.isAlphanumeric(char) or std.mem.indexOfScalar(u8, "._-/=:+,@", char) != null) {
+            try w.writeByte(char);
+        } else try w.print("%{X:0>2}", .{char});
     }
 }
 
@@ -173,34 +173,34 @@ pub const DecodeError = error{ InvalidToken, NoSpace };
 /// The inverse of `encodeToken`. Never produces a NUL: a command line cannot carry one.
 pub fn decodeToken(out: []u8, token: []const u8) DecodeError![]u8 {
     if (std.mem.eql(u8, token, "~")) return out[0..0];
-    var n: usize = 0;
+    var length: usize = 0;
     var i: usize = 0;
     while (i < token.len) {
-        if (n == out.len) return error.NoSpace;
+        if (length == out.len) return error.NoSpace;
         if (token[i] == '%') {
             if (i + 3 > token.len) return error.InvalidToken;
             const value = std.fmt.parseInt(u8, token[i + 1 .. i + 3], 16) catch return error.InvalidToken;
             if (value == 0) return error.InvalidToken;
-            out[n] = value;
+            out[length] = value;
             i += 3;
         } else {
-            out[n] = token[i];
+            out[length] = token[i];
             i += 1;
         }
-        n += 1;
+        length += 1;
     }
-    return out[0..n];
+    return out[0..length];
 }
 
 pub fn validName(unit: []const u8) bool {
     if (unit.len == 0 or unit.len > 47 or std.mem.eql(u8, unit, ".") or std.mem.eql(u8, unit, "..")) return false;
-    for (unit) |c| if (!(std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, "._-@", c) != null)) return false;
+    for (unit) |char| if (!(std.ascii.isAlphanumeric(char) or std.mem.indexOfScalar(u8, "._-@", char) != null)) return false;
     return true;
 }
 
 fn number(comptime T: type, text: []const u8) Error!T {
     if (text.len == 0) return error.InvalidRequest;
-    for (text) |c| if (!std.ascii.isDigit(c)) return error.InvalidRequest;
+    for (text) |char| if (!std.ascii.isDigit(char)) return error.InvalidRequest;
     return std.fmt.parseInt(T, text, 10) catch error.InvalidRequest;
 }
 
@@ -222,40 +222,40 @@ pub fn privileged(verb: Verb) bool {
 
 /// Iterative wildcard match, bounded by input length. No recursive backtracking.
 pub fn matches(pattern: []const u8, value: []const u8) bool {
-    var p: usize = 0;
-    var v: usize = 0;
+    var at_pattern: usize = 0;
+    var at_value: usize = 0;
     var star: ?usize = null;
     var retry: usize = 0;
-    while (v < value.len) {
-        if (p < pattern.len and (pattern[p] == '?' or pattern[p] == value[v])) {
-            p += 1;
-            v += 1;
-        } else if (p < pattern.len and pattern[p] == '*') {
-            star = p;
-            p += 1;
-            retry = v;
-        } else if (star) |s| {
+    while (at_value < value.len) {
+        if (at_pattern < pattern.len and (pattern[at_pattern] == '?' or pattern[at_pattern] == value[at_value])) {
+            at_pattern += 1;
+            at_value += 1;
+        } else if (at_pattern < pattern.len and pattern[at_pattern] == '*') {
+            star = at_pattern;
+            at_pattern += 1;
+            retry = at_value;
+        } else if (star) |mark| {
             retry += 1;
-            v = retry;
-            p = s + 1;
+            at_value = retry;
+            at_pattern = mark + 1;
         } else return false;
     }
-    while (p < pattern.len and pattern[p] == '*') p += 1;
-    return p == pattern.len;
+    while (at_pattern < pattern.len and pattern[at_pattern] == '*') at_pattern += 1;
+    return at_pattern == pattern.len;
 }
 
 /// Escape bytes, including non-ASCII log bytes, without trusting UTF-8 input.
 pub fn string(w: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
     try w.writeByte('"');
-    for (text) |c| switch (c) {
+    for (text) |char| switch (char) {
         '"', '\\' => {
             try w.writeByte('\\');
-            try w.writeByte(c);
+            try w.writeByte(char);
         },
         '\n' => try w.writeAll("\\n"),
         '\r' => try w.writeAll("\\r"),
         '\t' => try w.writeAll("\\t"),
-        else => if (c < 0x20 or c >= 0x7f) try w.print("\\u00{x:0>2}", .{c}) else try w.writeByte(c),
+        else => if (char < 0x20 or char >= 0x7f) try w.print("\\u00{x:0>2}", .{char}) else try w.writeByte(char),
     };
     try w.writeByte('"');
 }

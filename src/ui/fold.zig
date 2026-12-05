@@ -25,12 +25,12 @@ const Iterator = struct {
         }
         while (self.offset < self.text.len) {
             const start = self.offset;
-            const cp = decode(self.text, &self.offset);
-            if (isCombining(cp)) {
+            const codepoint = decode(self.text, &self.offset);
+            if (isCombining(codepoint)) {
                 if (self.strip_marks) continue;
-                return .{ .value = cp, .start = start, .end = self.offset };
+                return .{ .value = codepoint, .start = start, .end = self.offset };
             }
-            self.strip_marks = isFoldedScript(cp);
+            self.strip_marks = isFoldedScript(codepoint);
             // Include stripped marks in the span used for search highlighting.
             var end = self.offset;
             var dotted = false;
@@ -45,15 +45,15 @@ const Iterator = struct {
                 self.offset = end;
             }
             if (self.options.turkish) {
-                if (cp == 'I') return .{ .value = if (dotted) 'i' else 0x131, .start = start, .end = end };
-                if (cp == 0x130) return .{ .value = 'i', .start = start, .end = end };
+                if (codepoint == 'I') return .{ .value = if (dotted) 'i' else 0x131, .start = start, .end = end };
+                if (codepoint == 0x130) return .{ .value = 'i', .start = start, .end = end };
             }
-            if (cp >= 'A' and cp <= 'Z') return .{ .value = cp + ('a' - 'A'), .start = start, .end = end };
-            if (mapping(cp)) |m| {
-                if (m.second != 0) self.pending = .{ .value = m.second, .start = start, .end = end };
-                return .{ .value = m.first, .start = start, .end = end };
+            if (codepoint >= 'A' and codepoint <= 'Z') return .{ .value = codepoint + ('a' - 'A'), .start = start, .end = end };
+            if (mapping(codepoint)) |mapped| {
+                if (mapped.second != 0) self.pending = .{ .value = mapped.second, .start = start, .end = end };
+                return .{ .value = mapped.first, .start = start, .end = end };
             }
-            return .{ .value = cp, .start = start, .end = end };
+            return .{ .value = codepoint, .start = start, .end = end };
         }
         return null;
     }
@@ -67,45 +67,45 @@ fn decode(text: []const u8, offset: *usize) u21 {
         return invalid_base + @as(u21, byte);
     };
     if (start + len <= text.len) {
-        if (std.unicode.utf8Decode(text[start..][0..len])) |cp| {
+        if (std.unicode.utf8Decode(text[start..][0..len])) |codepoint| {
             offset.* += len;
-            return cp;
+            return codepoint;
         } else |_| {}
     }
     offset.* += 1;
     return invalid_base + @as(u21, byte);
 }
 
-fn mapping(cp: u21) ?data.Mapping {
-    if (cp < 0xc0) return null;
-    var lo: usize = 0;
-    var hi: usize = data.mappings.len;
-    while (lo < hi) {
-        const mid = lo + (hi - lo) / 2;
+fn mapping(codepoint: u21) ?data.Mapping {
+    if (codepoint < 0xc0) return null;
+    var low: usize = 0;
+    var high: usize = data.mappings.len;
+    while (low < high) {
+        const mid = low + (high - low) / 2;
         const entry = data.mappings[mid];
-        if (entry.from < cp) lo = mid + 1 else if (entry.from > cp) hi = mid else return entry;
+        if (entry.from < codepoint) low = mid + 1 else if (entry.from > codepoint) high = mid else return entry;
     }
     return null;
 }
 
-fn isCombining(cp: u21) bool {
-    if (cp < 0x300) return false;
-    var lo: usize = 0;
-    var hi: usize = data.combining.len;
-    while (lo < hi) {
-        const mid = lo + (hi - lo) / 2;
+fn isCombining(codepoint: u21) bool {
+    if (codepoint < 0x300) return false;
+    var low: usize = 0;
+    var high: usize = data.combining.len;
+    while (low < high) {
+        const mid = low + (high - low) / 2;
         const range = data.combining[mid];
-        if (range[1] < cp) lo = mid + 1 else if (range[0] > cp) hi = mid else return true;
+        if (range[1] < codepoint) low = mid + 1 else if (range[0] > codepoint) high = mid else return true;
     }
     return false;
 }
 
-fn isFoldedScript(cp: u21) bool {
-    return (cp >= 'A' and cp <= 'Z') or (cp >= 'a' and cp <= 'z') or
-        (cp >= 0xc0 and cp <= 0x24f) or (cp >= 0x370 and cp <= 0x52f) or
-        (cp >= 0x1d00 and cp <= 0x1fff) or (cp >= 0x2c60 and cp <= 0x2c7f) or
-        (cp >= 0xa640 and cp <= 0xa69f) or (cp >= 0xa720 and cp <= 0xa7ff) or
-        (cp >= 0xab30 and cp <= 0xab6f);
+fn isFoldedScript(codepoint: u21) bool {
+    return (codepoint >= 'A' and codepoint <= 'Z') or (codepoint >= 'a' and codepoint <= 'z') or
+        (codepoint >= 0xc0 and codepoint <= 0x24f) or (codepoint >= 0x370 and codepoint <= 0x52f) or
+        (codepoint >= 0x1d00 and codepoint <= 0x1fff) or (codepoint >= 0x2c60 and codepoint <= 0x2c7f) or
+        (codepoint >= 0xa640 and codepoint <= 0xa69f) or (codepoint >= 0xa720 and codepoint <= 0xa7ff) or
+        (codepoint >= 0xab30 and codepoint <= 0xab6f);
 }
 
 /// Byte offsets refer to the original haystack, including attached accents.
@@ -142,14 +142,14 @@ pub fn startsWith(haystack: []const u8, needle: []const u8, options: Options) bo
     return true;
 }
 
-pub fn eql(a: []const u8, b: []const u8, options: Options) bool {
-    return order(a, b, options) == .eq;
+pub fn eql(first: []const u8, second: []const u8, options: Options) bool {
+    return order(first, second, options) == .eq;
 }
 
 /// Deterministic folded order; locale-sensitive file ordering uses LC_COLLATE.
-pub fn order(a: []const u8, b: []const u8, options: Options) std.math.Order {
-    var lhs = Iterator{ .text = a, .options = options };
-    var rhs = Iterator{ .text = b, .options = options };
+pub fn order(first: []const u8, second: []const u8, options: Options) std.math.Order {
+    var lhs = Iterator{ .text = first, .options = options };
+    var rhs = Iterator{ .text = second, .options = options };
     while (lhs.next()) |left| {
         const right = rhs.next() orelse return .gt;
         const result = std.math.order(left.value, right.value);

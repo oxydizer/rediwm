@@ -10,7 +10,7 @@
 //! connection once they have ended so Files can exit. Like the worker, it
 //! never calls the host.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const grid = @import("grid.zig");
 const Worker = @import("watcher.zig").Worker;
 const a = std.heap.c_allocator;
@@ -74,11 +74,11 @@ const Job = struct {
     }
 };
 
-fn makeTargets(r: Request) []Target {
-    const places = r.places orelse return &.{};
-    if (places.len != r.sources.len) return &.{};
+fn makeTargets(request: Request) []Target {
+    const places = request.places orelse return &.{};
+    if (places.len != request.sources.len) return &.{};
     const out = a.alloc(Target, places.len) catch return &.{};
-    for (out, r.sources, places, 0..) |*target, source, place, i| {
+    for (out, request.sources, places, 0..) |*target, source, place, i| {
         target.* = .{ .source = a.dupe(u8, source) catch {
             for (out[0..i]) |done| a.free(done.source);
             a.free(out);
@@ -155,26 +155,26 @@ pub const Transfers = struct {
     pub fn takeLanded(self: *Transfers, out: []Landed) usize {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const n = @min(out.len, self.landed.items.len);
-        @memcpy(out[0..n], self.landed.items[0..n]);
-        self.landed.replaceRangeAssumeCapacity(0, n, &.{});
-        return n;
+        const count = @min(out.len, self.landed.items.len);
+        @memcpy(out[0..count], self.landed.items[0..count]);
+        self.landed.replaceRangeAssumeCapacity(0, count, &.{});
+        return count;
     }
 
     /// Main thread: a message for the user, once.
     pub fn takeNotice(self: *Transfers, out: []u8) usize {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const n = @min(out.len, self.notice_len);
-        @memcpy(out[0..n], self.notice_buf[0..n]);
+        const length = @min(out.len, self.notice_len);
+        @memcpy(out[0..length], self.notice_buf[0..length]);
         self.notice_len = 0;
-        return n;
+        return length;
     }
 
     fn setNoticeLocked(self: *Transfers, text: []const u8) void {
-        const n = @min(text.len, self.notice_buf.len);
-        @memcpy(self.notice_buf[0..n], text[0..n]);
-        self.notice_len = n;
+        const length = @min(text.len, self.notice_buf.len);
+        @memcpy(self.notice_buf[0..length], text[0..length]);
+        self.notice_len = length;
         signal(self.worker.wake_main);
     }
 
@@ -253,17 +253,17 @@ pub const Transfers = struct {
             _ = c.pthread_mutex_lock(&self.mutex);
             const request = if (self.queue.items.len > 0) self.queue.orderedRemove(0) else null;
             _ = c.pthread_mutex_unlock(&self.mutex);
-            const r = request orelse return;
-            defer r.deinit();
+            const owned = request orelse return;
+            defer owned.deinit();
             const id = self.next_request_id;
             self.next_request_id += 1;
-            const line = formatSubmit(a, id, r) catch {
+            const line = formatSubmit(a, id, owned) catch {
                 self.notice("Could not start the file operation", .{});
                 continue;
             };
             defer a.free(line);
-            var job: Job = .{ .request_id = id, .targets = makeTargets(r) };
-            const name = std.fs.path.basename(r.sources[0]);
+            var job: Job = .{ .request_id = id, .targets = makeTargets(owned) };
+            const name = std.fs.path.basename(owned.sources[0]);
             job.label_len = @min(name.len, job.label_buf.len);
             @memcpy(job.label_buf[0..job.label_len], name[0..job.label_len]);
             self.jobs.append(a, job) catch {
@@ -278,28 +278,28 @@ pub const Transfers = struct {
     fn write(self: *Transfers, bytes: []const u8) void {
         var sent: usize = 0;
         while (sent < bytes.len) {
-            const n = c.send(self.fd, bytes[sent..].ptr, bytes.len - sent, c.MSG_NOSIGNAL);
-            if (n <= 0) {
-                if (n < 0 and std.c._errno().* == c.EAGAIN) {
-                    var p = c.struct_pollfd{ .fd = self.fd, .events = c.POLLOUT, .revents = 0 };
-                    if (c.poll(&p, 1, 2000) > 0) continue;
+            const wrote = c.send(self.fd, bytes[sent..].ptr, bytes.len - sent, c.MSG_NOSIGNAL);
+            if (wrote <= 0) {
+                if (wrote < 0 and std.c._errno().* == c.EAGAIN) {
+                    var poll_fd = c.struct_pollfd{ .fd = self.fd, .events = c.POLLOUT, .revents = 0 };
+                    if (c.poll(&poll_fd, 1, 2000) > 0) continue;
                 }
                 return self.lost();
             }
-            sent += @intCast(n);
+            sent += @intCast(wrote);
         }
     }
 
     fn receive(self: *Transfers) void {
         var buf: [16384]u8 = undefined;
         while (true) {
-            const n = c.recv(self.fd, &buf, buf.len, c.MSG_DONTWAIT);
-            if (n == 0) return self.lost();
-            if (n < 0) {
+            const got = c.recv(self.fd, &buf, buf.len, c.MSG_DONTWAIT);
+            if (got == 0) return self.lost();
+            if (got < 0) {
                 if (std.c._errno().* == c.EAGAIN) break;
                 return self.lost();
             }
-            self.input.appendSlice(a, buf[0..@intCast(n)]) catch return self.lost();
+            self.input.appendSlice(a, buf[0..@intCast(got)]) catch return self.lost();
             // A Files answer is never this long: it is not one.
             if (self.input.items.len > 4 * 1024 * 1024) return self.lost();
         }
@@ -314,7 +314,7 @@ pub const Transfers = struct {
         var parsed = std.json.parseFromSlice(std.json.Value, a, line, .{}) catch return;
         defer parsed.deinit();
         const object = switch (parsed.value) {
-            .object => |o| o,
+            .object => |object| object,
             else => return,
         };
         // An answer to a submit: its job id, or why it was refused.
@@ -338,7 +338,7 @@ pub const Transfers = struct {
         const id = job.get("id") orelse return;
         if (id != .integer) return;
         const index = self.jobIndex(.job, @intCast(id.integer)) orelse return;
-        const state = if (job.get("state")) |s| if (s == .string) s.string else "" else "";
+        const state = if (job.get("state")) |state_value| if (state_value == .string) state_value.string else "" else "";
         const ended = std.mem.eql(u8, state, "completed") or std.mem.eql(u8, state, "completed_with_errors") or
             std.mem.eql(u8, state, "failed") or std.mem.eql(u8, state, "cancelled");
         if (!ended) return;
@@ -353,7 +353,7 @@ pub const Transfers = struct {
             if (result != .object) continue;
             const path = result.object.get("path") orelse continue;
             if (path != .string) continue;
-            const source: ?[]const u8 = if (result.object.get("source")) |v| if (v == .string) v.string else null else null;
+            const source: ?[]const u8 = if (result.object.get("source")) |source_value| if (source_value == .string) source_value.string else null else null;
             // Each copy at its own cell; the desktop moves it to the nearest
             // free one if that is taken.
             const place = entry.placeFor(source, i) orelse continue;
@@ -458,9 +458,9 @@ fn connectSocket(path: [:0]const u8) ?c_int {
 }
 
 fn nowMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return @as(i64, ts.tv_sec) * 1000 + @divTrunc(@as(i64, ts.tv_nsec), 1_000_000);
+    var timespec: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &timespec);
+    return @as(i64, timespec.tv_sec) * 1000 + @divTrunc(@as(i64, timespec.tv_nsec), 1_000_000);
 }
 
 fn signal(fd: c_int) void {

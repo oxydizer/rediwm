@@ -44,8 +44,8 @@ pub fn get(content: []const u8, key: []const u8) ?[]const u8 {
         const line = std.mem.trim(u8, raw, " \t\r");
         if (std.mem.startsWith(u8, line, "[")) preferred = std.mem.eql(u8, line, "[preferred]");
         if (!preferred) continue;
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        if (std.mem.eql(u8, std.mem.trim(u8, line[0..eq], " \t"), key)) result = std.mem.trim(u8, line[eq + 1 ..], " \t\r");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        if (std.mem.eql(u8, std.mem.trim(u8, line[0..equals], " \t"), key)) result = std.mem.trim(u8, line[equals + 1 ..], " \t\r");
     }
     return result;
 }
@@ -75,8 +75,8 @@ pub fn patch(allocator: std.mem.Allocator, content: []const u8, key: []const u8,
                 continue;
             }
         }
-        if (preferred) if (std.mem.indexOfScalar(u8, line, '=')) |eq| {
-            if (std.mem.eql(u8, std.mem.trim(u8, line[0..eq], " \t"), key)) continue;
+        if (preferred) if (std.mem.indexOfScalar(u8, line, '=')) |equals| {
+            if (std.mem.eql(u8, std.mem.trim(u8, line[0..equals], " \t"), key)) continue;
         };
         if (raw.len == 0 and lines.index == null) break;
         try result.appendSlice(allocator, raw);

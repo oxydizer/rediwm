@@ -47,9 +47,9 @@ pub const State = struct {
 
     pub fn deinit(self: *State) void {
         const a = self.allocator;
-        for (self.files) |f| a.free(f.path);
+        for (self.files) |file| a.free(file.path);
         a.free(self.files);
-        for (self.paths) |p| a.free(p);
+        for (self.paths) |path| a.free(path);
         a.free(self.paths);
         a.free(self.root);
         a.free(self.branch);
@@ -62,10 +62,10 @@ pub const State = struct {
     }
 
     pub fn setError(self: *State, text: []const u8) void {
-        var n = @min(text.len, self.error_buf.len);
-        while (n > 0 and n < text.len and text[n] & 0xc0 == 0x80) n -= 1;
-        @memcpy(self.error_buf[0..n], text[0..n]);
-        self.error_len = n;
+        var length = @min(text.len, self.error_buf.len);
+        while (length > 0 and length < text.len and text[length] & 0xc0 == 0x80) length -= 1;
+        @memcpy(self.error_buf[0..length], text[0..length]);
+        self.error_len = length;
     }
 
     /// A press or release of the primary button: true when it grabbed or let
@@ -114,8 +114,8 @@ fn titlebarHeight() f64 {
     return @floatFromInt((chrome.Metrics{}).titlebarHeight());
 }
 
-fn toUi(r: header.Rect) @import("ui").widgets.field.Rect {
-    return .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) };
+fn toUi(rect: header.Rect) @import("ui").widgets.field.Rect {
+    return .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) };
 }
 
 /// The undragged panel, centred in the window.
@@ -124,17 +124,17 @@ pub fn centeredPanel(w: i32, h: i32, file_count: usize) header.Rect {
 }
 
 fn panelAndRows(w: i32, h: i32, file_count: usize) struct { panel: header.Rect, rows: f64 } {
-    const wf: f64 = @floatFromInt(w);
-    const hf: f64 = @floatFromInt(h);
-    const panel_w = @min(560, wf - 24);
+    const window_width: f64 = @floatFromInt(w);
+    const window_height: f64 = @floatFromInt(h);
+    const panel_w = @min(560, window_width - 24);
     // Up to six file rows, fewer when the window is short.
     const fixed: f64 = 302 + titlebarHeight();
     const wanted_rows: f64 = @floatFromInt(@max(1, @min(file_count, 6)));
-    const room_rows = @max(1, @floor((hf - 24 - fixed) / row_height));
+    const room_rows = @max(1, @floor((window_height - 24 - fixed) / row_height));
     const rows = @min(wanted_rows, room_rows);
-    const panel_h = @min(hf - 24, fixed + rows * row_height);
+    const panel_h = @min(window_height - 24, fixed + rows * row_height);
     return .{
-        .panel = .{ .x = @round((wf - panel_w) / 2), .y = @round((hf - panel_h) / 2), .w = panel_w, .h = panel_h },
+        .panel = .{ .x = @round((window_width - panel_w) / 2), .y = @round((window_height - panel_h) / 2), .w = panel_w, .h = panel_h },
         .rows = rows,
     };
 }

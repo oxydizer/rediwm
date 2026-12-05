@@ -102,7 +102,7 @@ pub fn searchWithOptions(
     // Score applications
     for (catalog) |*app| {
         const desc = app.generic_name orelse app.comment orelse "";
-        if (scoreItem(app.name, app.generic_name, app.keywords, app.comment, trimmed, options)) |sc| {
+        if (scoreItem(app.name, app.generic_name, app.keywords, app.comment, trimmed, options)) |score| {
             try results.append(allocator, .{
                 .id = app.id,
                 .name = app.name,
@@ -110,7 +110,7 @@ pub fn searchWithOptions(
                 .icon = app.icon,
                 .is_settings = false,
                 .app_entry = app,
-                .score = sc,
+                .score = score,
             });
         }
     }
@@ -119,7 +119,7 @@ pub fn searchWithOptions(
     if (category == .all) {
         const localized = scoreItem(settings_name.get(), null, settings_keywords.get(), settings_description.get(), trimmed, options);
         const english = scoreItem(settings_name.source, null, settings_keywords.source, settings_description.source, trimmed, options);
-        if (localized orelse english) |sc| {
+        if (localized orelse english) |score| {
             try results.append(allocator, .{
                 .id = settings_id,
                 .name = settings_name.get(),
@@ -127,7 +127,7 @@ pub fn searchWithOptions(
                 .icon = @import("ui").shell_icons.settings_icon_name,
                 .is_settings = true,
                 .app_entry = null,
-                .score = sc,
+                .score = score,
             });
         }
     }
@@ -171,16 +171,16 @@ fn scoreItem(
     }
 
     // Tier 5: Generic name / keywords match
-    if (generic_name) |gn| {
-        if (fold.startsWith(gn, query, options) or matchesWordPrefix(gn, query, options)) {
+    if (generic_name) |generic| {
+        if (fold.startsWith(generic, query, options) or matchesWordPrefix(generic, query, options)) {
             return 300;
         }
     }
 
     if (keywords.len > 0) {
-        var it = std.mem.splitScalar(u8, keywords, ';');
-        while (it.next()) |kw| {
-            const kw_trim = std.mem.trim(u8, kw, " \t");
+        var parts = std.mem.splitScalar(u8, keywords, ';');
+        while (parts.next()) |keyword| {
+            const kw_trim = std.mem.trim(u8, keyword, " \t");
             if (kw_trim.len == 0) continue;
             if (fold.startsWith(kw_trim, query, options)) {
                 return 280;
@@ -189,8 +189,8 @@ fn scoreItem(
     }
 
     // Tier 6: Description/comment match
-    if (comment) |c| {
-        if (fold.contains(c, query, options)) {
+    if (comment) |value| {
+        if (fold.contains(value, query, options)) {
             return 200;
         }
     }
@@ -199,30 +199,30 @@ fn scoreItem(
 }
 
 fn matchesWordPrefix(text: []const u8, prefix: []const u8, options: fold.Options) bool {
-    var it = std.mem.splitAny(u8, text, " \t-_/");
-    while (it.next()) |word| {
+    var parts = std.mem.splitAny(u8, text, " \t-_/");
+    while (parts.next()) |word| {
         if (word.len == 0) continue;
         if (fold.startsWith(word, prefix, options)) return true;
     }
     return false;
 }
 
-fn sortAlphabetical(options: fold.Options, a: SearchResult, b: SearchResult) bool {
-    const ord = fold.order(a.name, b.name, options);
+fn sortAlphabetical(options: fold.Options, left: SearchResult, right: SearchResult) bool {
+    const ord = fold.order(left.name, right.name, options);
     if (ord != .eq) return ord == .lt;
-    return std.mem.order(u8, a.id, b.id) == .lt;
+    return std.mem.order(u8, left.id, right.id) == .lt;
 }
 
-fn sortRanked(options: fold.Options, a: SearchResult, b: SearchResult) bool {
+fn sortRanked(options: fold.Options, left: SearchResult, right: SearchResult) bool {
     // Higher score first
-    if (a.score != b.score) return a.score > b.score;
+    if (left.score != right.score) return left.score > right.score;
     // Shorter name preferred
-    if (a.name.len != b.name.len) return a.name.len < b.name.len;
+    if (left.name.len != right.name.len) return left.name.len < right.name.len;
     // Alphabetical tie-breaking
-    const ord = fold.order(a.name, b.name, options);
+    const ord = fold.order(left.name, right.name, options);
     if (ord != .eq) return ord == .lt;
     // Stable ID tie-breaking
-    return std.mem.order(u8, a.id, b.id) == .lt;
+    return std.mem.order(u8, left.id, right.id) == .lt;
 }
 
 test "search exact match vs prefix rank" {

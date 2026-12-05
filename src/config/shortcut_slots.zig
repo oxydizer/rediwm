@@ -116,10 +116,10 @@ pub fn encodeEntry(
     slots: Slots,
 ) ![]const u8 {
     const action_buf = try a.alloc(u8, switch (action) {
-        .spawn => |v| v.len + 32,
-        .custom_command => |v| v.len + 32,
-        .save_layout => |v| v.len + 32,
-        .restore_layout => |v| v.len + 32,
+        .spawn => |text| text.len + 32,
+        .custom_command => |text| text.len + 32,
+        .save_layout => |text| text.len + 32,
+        .restore_layout => |text| text.len + 32,
         else => 128,
     });
     defer a.free(action_buf);
@@ -146,14 +146,14 @@ fn formatChord(a: std.mem.Allocator, value: ?Chord) ![]const u8 {
     const modifiers: keys.ModifierMask = @bitCast(@as(u32, @truncate(packed_chord >> 32)));
     const symbol: @import("xkbcommon").Keysym = @enumFromInt(@as(u32, @truncate(packed_chord)));
     var name: [128]u8 = undefined;
-    const n = xkb_keysym_get_name(@intFromEnum(symbol), &name, name.len);
-    if (n <= 0) return error.InvalidKeybind;
+    const length = xkb_keysym_get_name(@intFromEnum(symbol), &name, name.len);
+    if (length <= 0) return error.InvalidKeybind;
     return std.fmt.allocPrint(a, "{s}{s}{s}{s}{s}", .{
         if (modifiers.logo) "Super+" else "",
         if (modifiers.ctrl) "Ctrl+" else "",
         if (modifiers.alt) "Alt+" else "",
         if (modifiers.shift) "Shift+" else "",
-        name[0..@intCast(n)],
+        name[0..@intCast(length)],
     });
 }
 
@@ -222,8 +222,8 @@ pub fn patch(
         }
         if (!in_section) continue;
 
-        const eq = assignmentSeparator(clean) orelse continue;
-        const raw_key = std.mem.trim(u8, clean[0..eq], " \t");
+        const equals = assignmentSeparator(clean) orelse continue;
+        const raw_key = std.mem.trim(u8, clean[0..equals], " \t");
         const name = std.json.parseFromSliceLeaky(
             []const u8,
             scratch,

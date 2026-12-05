@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const git_ops = @import("git_ops.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 const mem = std.testing.allocator;
 const io = std.testing.io;

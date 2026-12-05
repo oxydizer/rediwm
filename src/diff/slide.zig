@@ -44,83 +44,83 @@ fn first(side: Side) Group {
     return .{ .start = 0, .end = end };
 }
 
-fn next(side: Side, g: *Group) bool {
-    if (g.end == side.n()) return false;
-    g.start = g.end + 1;
-    g.end = g.start;
-    while (side.isChanged(@intCast(g.end))) g.end += 1;
+fn next(side: Side, group: *Group) bool {
+    if (group.end == side.n()) return false;
+    group.start = group.end + 1;
+    group.end = group.start;
+    while (side.isChanged(@intCast(group.end))) group.end += 1;
     return true;
 }
 
-fn previous(side: Side, g: *Group) bool {
-    if (g.start == 0) return false;
-    g.end = g.start - 1;
-    g.start = g.end;
-    while (side.isChanged(@as(isize, @intCast(g.start)) - 1)) g.start -= 1;
+fn previous(side: Side, group: *Group) bool {
+    if (group.start == 0) return false;
+    group.end = group.start - 1;
+    group.start = group.end;
+    while (side.isChanged(@as(isize, @intCast(group.start)) - 1)) group.start -= 1;
     return true;
 }
 
-fn slideDown(side: Side, g: *Group) bool {
-    if (g.end >= side.n() or side.ids[g.start] != side.ids[g.end]) return false;
-    side.set(g.start, false);
-    side.set(g.end, true);
-    g.start += 1;
-    g.end += 1;
-    while (side.isChanged(@intCast(g.end))) g.end += 1;
+fn slideDown(side: Side, group: *Group) bool {
+    if (group.end >= side.n() or side.ids[group.start] != side.ids[group.end]) return false;
+    side.set(group.start, false);
+    side.set(group.end, true);
+    group.start += 1;
+    group.end += 1;
+    while (side.isChanged(@intCast(group.end))) group.end += 1;
     return true;
 }
 
-fn slideUp(side: Side, g: *Group) bool {
-    if (g.start == 0 or side.ids[g.start - 1] != side.ids[g.end - 1]) return false;
-    g.start -= 1;
-    g.end -= 1;
-    side.set(g.start, true);
-    side.set(g.end, false);
-    while (side.isChanged(@as(isize, @intCast(g.start)) - 1)) g.start -= 1;
+fn slideUp(side: Side, group: *Group) bool {
+    if (group.start == 0 or side.ids[group.start - 1] != side.ids[group.end - 1]) return false;
+    group.start -= 1;
+    group.end -= 1;
+    side.set(group.start, true);
+    side.set(group.end, false);
+    while (side.isChanged(@as(isize, @intCast(group.start)) - 1)) group.start -= 1;
     return true;
 }
 
 /// Compacts the runs of `side`, keeping `other`'s groups in step.
 pub fn compact(side: Side, other: Side) void {
-    var g = first(side);
-    var go = first(other);
+    var group = first(side);
+    var other_group = first(other);
     while (true) {
-        if (g.end != g.start) place(side, other, &g, &go);
-        if (!next(side, &g)) break;
-        const moved = next(other, &go);
+        if (group.end != group.start) place(side, other, &group, &other_group);
+        if (!next(side, &group)) break;
+        const moved = next(other, &other_group);
         std.debug.assert(moved);
     }
 }
 
-fn place(side: Side, other: Side, g: *Group, go: *Group) void {
+fn place(side: Side, other: Side, group: *Group, other_group: *Group) void {
     var size: usize = undefined;
     var earliest_end: usize = undefined;
     var end_matching_other: ?usize = null;
     // Slide up then down as far as each goes; a run that merged with a
     // neighbour may move again.
     while (true) {
-        size = g.end - g.start;
+        size = group.end - group.start;
         end_matching_other = null;
-        while (slideUp(side, g)) {
-            const moved = previous(other, go);
+        while (slideUp(side, group)) {
+            const moved = previous(other, other_group);
             std.debug.assert(moved);
         }
-        earliest_end = g.end;
-        if (go.end > go.start) end_matching_other = g.end;
-        while (slideDown(side, g)) {
-            const moved = next(other, go);
+        earliest_end = group.end;
+        if (other_group.end > other_group.start) end_matching_other = group.end;
+        while (slideDown(side, group)) {
+            const moved = next(other, other_group);
             std.debug.assert(moved);
-            if (go.end > go.start) end_matching_other = g.end;
+            if (other_group.end > other_group.start) end_matching_other = group.end;
         }
-        if (size == g.end - g.start) break;
+        if (size == group.end - group.start) break;
     }
 
-    if (g.end == earliest_end) return;
+    if (group.end == earliest_end) return;
     if (end_matching_other != null) {
-        while (go.end == go.start) {
-            const up = slideUp(side, g);
+        while (other_group.end == other_group.start) {
+            const up = slideUp(side, group);
             std.debug.assert(up);
-            const moved = previous(other, go);
+            const moved = previous(other, other_group);
             std.debug.assert(moved);
         }
         return;
@@ -130,11 +130,11 @@ fn place(side: Side, other: Side, g: *Group, go: *Group) void {
     // Score every end position the run can take (the last hundred at most)
     // and keep the best, the lowest among equals.
     var shift = earliest_end;
-    if (g.end > size + 1 and g.end - size - 1 > shift) shift = g.end - size - 1;
-    if (g.end > max_sliding and g.end - max_sliding > shift) shift = g.end - max_sliding;
+    if (group.end > size + 1 and group.end - size - 1 > shift) shift = group.end - size - 1;
+    if (group.end > max_sliding and group.end - max_sliding > shift) shift = group.end - max_sliding;
     var best_shift: ?usize = null;
     var best: Score = .{};
-    while (shift <= g.end) : (shift += 1) {
+    while (shift <= group.end) : (shift += 1) {
         var score: Score = .{};
         score.add(measure(side, lines, shift));
         score.add(measure(side, lines, shift - size));
@@ -143,10 +143,10 @@ fn place(side: Side, other: Side, g: *Group, go: *Group) void {
             best_shift = shift;
         }
     }
-    while (g.end > best_shift.?) {
-        const up = slideUp(side, g);
+    while (group.end > best_shift.?) {
+        const up = slideUp(side, group);
         std.debug.assert(up);
-        const moved = previous(other, go);
+        const moved = previous(other, other_group);
         std.debug.assert(moved);
     }
 }
@@ -194,7 +194,7 @@ const Measurement = struct {
 
 /// What surrounds a boundary just before line `split`.
 fn measure(side: Side, lines: []const Line, split: usize) Measurement {
-    var m: Measurement = .{
+    var measurement: Measurement = .{
         .end_of_file = split >= side.n(),
         .indent = if (split >= side.n()) null else indentOf(lines[split], side.text),
         .pre_blank = 0,
@@ -205,47 +205,47 @@ fn measure(side: Side, lines: []const Line, split: usize) Measurement {
     var i = split;
     while (i > 0) {
         i -= 1;
-        m.pre_indent = indentOf(lines[i], side.text);
-        if (m.pre_indent != null) break;
-        m.pre_blank += 1;
-        if (m.pre_blank == max_blanks) {
-            m.pre_indent = 0;
+        measurement.pre_indent = indentOf(lines[i], side.text);
+        if (measurement.pre_indent != null) break;
+        measurement.pre_blank += 1;
+        if (measurement.pre_blank == max_blanks) {
+            measurement.pre_indent = 0;
             break;
         }
     }
     i = split + 1;
     while (i < side.n()) : (i += 1) {
-        m.post_indent = indentOf(lines[i], side.text);
-        if (m.post_indent != null) break;
-        m.post_blank += 1;
-        if (m.post_blank == max_blanks) {
-            m.post_indent = 0;
+        measurement.post_indent = indentOf(lines[i], side.text);
+        if (measurement.post_indent != null) break;
+        measurement.post_blank += 1;
+        if (measurement.post_blank == max_blanks) {
+            measurement.post_indent = 0;
             break;
         }
     }
-    return m;
+    return measurement;
 }
 
 const Score = struct {
     effective_indent: i32 = 0,
     penalty: i32 = 0,
 
-    fn add(self: *Score, m: Measurement) void {
-        if (m.pre_indent == null and m.pre_blank == 0) self.penalty += start_of_file_penalty;
-        if (m.end_of_file) self.penalty += end_of_file_penalty;
-        const post_blank: i32 = if (m.indent == null) 1 + m.post_blank else 0;
-        const total_blank = m.pre_blank + post_blank;
+    fn add(self: *Score, measurement: Measurement) void {
+        if (measurement.pre_indent == null and measurement.pre_blank == 0) self.penalty += start_of_file_penalty;
+        if (measurement.end_of_file) self.penalty += end_of_file_penalty;
+        const post_blank: i32 = if (measurement.indent == null) 1 + measurement.post_blank else 0;
+        const total_blank = measurement.pre_blank + post_blank;
         self.penalty += total_blank_weight * total_blank;
         self.penalty += post_blank_weight * post_blank;
-        const indent = m.indent orelse m.post_indent;
+        const indent = measurement.indent orelse measurement.post_indent;
         const any_blanks = total_blank != 0;
         self.effective_indent += indent orelse -1;
         const here = indent orelse return;
-        const pre = m.pre_indent orelse return;
+        const pre = measurement.pre_indent orelse return;
         if (here > pre) {
             self.penalty += if (any_blanks) relative_indent_with_blank_penalty else relative_indent_penalty;
         } else if (here < pre) {
-            if (m.post_indent != null and m.post_indent.? > here) {
+            if (measurement.post_indent != null and measurement.post_indent.? > here) {
                 self.penalty += if (any_blanks) relative_outdent_with_blank_penalty else relative_outdent_penalty;
             } else {
                 self.penalty += if (any_blanks) relative_dedent_with_blank_penalty else relative_dedent_penalty;

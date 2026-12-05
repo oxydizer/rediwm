@@ -289,10 +289,10 @@ pub fn detectResizeEdges(
     const corner_h = @min(16.0, fh / 2.0);
 
     const tb_h = @as(f64, @floatFromInt(titlebar_height));
-    const fb = @as(f64, @floatFromInt(frame_border));
+    const border = @as(f64, @floatFromInt(frame_border));
     const foot_h = @as(f64, @floatFromInt(footer_height));
 
-    const inside_client = (fx >= fb and fx < fw - fb and fy >= tb_h and fy < fh - foot_h);
+    const inside_client = (fx >= border and fx < fw - border and fy >= tb_h and fy < fh - foot_h);
     if (inside_client) return null;
 
     var edges = Edges{};

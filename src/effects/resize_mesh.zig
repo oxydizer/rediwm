@@ -21,15 +21,15 @@ pub fn build(width: f32, height: f32, target: Box, radius: f32, current_polygon:
     const band_width = reach * 0.25;
     for (0..points.len + 1) |i| {
         const index = i % points.len;
-        const t = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(points.len));
-        const p = points.current[index];
-        const q = points.leading[index];
+        const position = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(points.len));
+        const point = points.current[index];
+        const leading = points.leading[index];
         // Keep the pointer-side edge in place even when the window lags far behind.
-        const dx = p.x - q.x;
-        const dy = p.y - q.y;
+        const dx = point.x - leading.x;
+        const dy = point.y - leading.y;
         const fraction = band_width / @max(band_width, @sqrt(dx * dx + dy * dy));
-        band.mesh.vertices[i * 2] = .{ q.x + dx * fraction, q.y + dy * fraction, -1, t };
-        band.mesh.vertices[i * 2 + 1] = .{ q.x, q.y, 1, t };
+        band.mesh.vertices[i * 2] = .{ leading.x + dx * fraction, leading.y + dy * fraction, -1, position };
+        band.mesh.vertices[i * 2 + 1] = .{ leading.x, leading.y, 1, position };
     }
     band.mesh.count = @intCast((points.len + 1) * 2);
     band.enclose();

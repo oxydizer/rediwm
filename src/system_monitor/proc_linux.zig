@@ -111,14 +111,14 @@ pub fn parseMemory(bytes: []const u8) ?Memory {
         } else null;
         const relevant = std.mem.eql(u8, key, "MemTotal:") or std.mem.eql(u8, key, "MemAvailable:") or std.mem.eql(u8, key, "SwapTotal:") or std.mem.eql(u8, key, "SwapFree:");
         if (slot) |i| {
-            const kb = std.fmt.parseInt(u64, fields.next() orelse continue, 10) catch continue;
-            extra[i] = std.math.mul(u64, kb, 1024) catch null;
+            const kilobytes = std.fmt.parseInt(u64, fields.next() orelse continue, 10) catch continue;
+            extra[i] = std.math.mul(u64, kilobytes, 1024) catch null;
             continue;
         }
         if (!relevant) continue;
-        const kb = std.fmt.parseInt(u64, fields.next() orelse return null, 10) catch return null;
+        const kilobytes = std.fmt.parseInt(u64, fields.next() orelse return null, 10) catch return null;
         if (!std.mem.eql(u8, fields.next() orelse return null, "kB")) return null;
-        const value = std.math.mul(u64, kb, 1024) catch return null;
+        const value = std.math.mul(u64, kilobytes, 1024) catch return null;
         if (std.mem.eql(u8, key, "MemTotal:")) total = value;
         if (std.mem.eql(u8, key, "MemAvailable:")) available = value;
         if (std.mem.eql(u8, key, "SwapTotal:")) swap_total = value;
@@ -172,9 +172,9 @@ pub const Process = struct {
         return self.linkPath("cwd", buf);
     }
     fn linkPath(self: Process, name: [:0]const u8, buf: []u8) Error![]const u8 {
-        const n = c.readlinkat(self.dir, name.ptr, buf.ptr, buf.len);
-        if (n < 0 or n == buf.len) return error.IdentityUnavailable;
-        return buf[0..@intCast(n)];
+        const length = c.readlinkat(self.dir, name.ptr, buf.ptr, buf.len);
+        if (length < 0 or length == buf.len) return error.IdentityUnavailable;
+        return buf[0..@intCast(length)];
     }
 };
 

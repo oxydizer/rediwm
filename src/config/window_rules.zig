@@ -158,11 +158,11 @@ pub const OpenRules = struct {
         if (self.width != other.width or self.height != other.height) return false;
         if (self.maximized != other.maximized or self.fullscreen != other.fullscreen) return false;
         if (self.focus != other.focus or self.depth != other.depth) return false;
-        const o1 = self.getOutput();
-        const o2 = other.getOutput();
-        if ((o1 == null) != (o2 == null)) return false;
-        if (o1) |s1| {
-            if (!std.mem.eql(u8, s1, o2.?)) return false;
+        const own_output = self.getOutput();
+        const other_output = other.getOutput();
+        if ((own_output == null) != (other_output == null)) return false;
+        if (own_output) |name| {
+            if (!std.mem.eql(u8, name, other_output.?)) return false;
         }
         return true;
     }
@@ -207,45 +207,45 @@ pub const LiveRules = struct {
 };
 
 /// UTF-8 sequence length helper. In case of invalid UTF-8 in text, treat as 1 byte.
-fn utf8CharLen(b: u8) usize {
-    return std.unicode.utf8ByteSequenceLength(b) catch 1;
+fn utf8CharLen(byte: u8) usize {
+    return std.unicode.utf8ByteSequenceLength(byte) catch 1;
 }
 
 /// Matches case-sensitive whole-string glob patterns.
 /// '*' matches any run of characters (including empty).
 /// '?' matches exactly one UTF-8 codepoint.
 pub fn matchGlob(pattern: []const u8, text: []const u8) bool {
-    var p: usize = 0;
-    var s: usize = 0;
+    var at_pattern: usize = 0;
+    var at_text: usize = 0;
     var star_p: ?usize = null;
     var star_s: usize = 0;
 
-    while (s < text.len) {
-        if (p < pattern.len and pattern[p] == '?') {
-            const len = utf8CharLen(text[s]);
-            s += len;
-            p += 1;
-        } else if (p < pattern.len and pattern[p] == '*') {
-            star_p = p;
-            p += 1;
-            star_s = s;
-        } else if (p < pattern.len and pattern[p] == text[s]) {
-            p += 1;
-            s += 1;
-        } else if (star_p) |sp| {
-            p = sp + 1;
+    while (at_text < text.len) {
+        if (at_pattern < pattern.len and pattern[at_pattern] == '?') {
+            const len = utf8CharLen(text[at_text]);
+            at_text += len;
+            at_pattern += 1;
+        } else if (at_pattern < pattern.len and pattern[at_pattern] == '*') {
+            star_p = at_pattern;
+            at_pattern += 1;
+            star_s = at_text;
+        } else if (at_pattern < pattern.len and pattern[at_pattern] == text[at_text]) {
+            at_pattern += 1;
+            at_text += 1;
+        } else if (star_p) |mark| {
+            at_pattern = mark + 1;
             star_s += utf8CharLen(text[star_s]);
-            s = star_s;
+            at_text = star_s;
         } else {
             return false;
         }
     }
 
-    while (p < pattern.len and pattern[p] == '*') {
-        p += 1;
+    while (at_pattern < pattern.len and pattern[at_pattern] == '*') {
+        at_pattern += 1;
     }
 
-    return p == pattern.len and s == text.len;
+    return at_pattern == pattern.len and at_text == text.len;
 }
 
 fn matchAnyPattern(patterns: []const []const u8, target: []const u8) bool {
@@ -271,11 +271,11 @@ pub fn matchesRule(rule: WindowRule, id: WindowIdentity) bool {
     }
 
     // Matchers: all specified matchers must match.
-    if (rule.backend) |b| {
-        if (b != id.backend) return false;
+    if (rule.backend) |backend| {
+        if (backend != id.backend) return false;
     }
-    if (rule.dialog) |d| {
-        if (d != id.dialog) return false;
+    if (rule.dialog) |dialog| {
+        if (dialog != id.dialog) return false;
     }
     if (rule.app_id) |pats| {
         if (!matchAnyPattern(pats, id.app_id)) return false;
@@ -362,10 +362,10 @@ pub fn parseStringOrArray(allocator: Allocator, value: []const u8) ![]const []co
         var start: usize = 0;
         var i: usize = 0;
         while (i < inner.len) : (i += 1) {
-            const c = inner[i];
-            if (c == '"') {
+            const char = inner[i];
+            if (char == '"') {
                 in_quotes = !in_quotes;
-            } else if (c == ',' and !in_quotes) {
+            } else if (char == ',' and !in_quotes) {
                 const raw_item = std.mem.trim(u8, inner[start..i], " \t\r");
                 const item = try parseQuotedPattern(allocator, raw_item);
                 try list.append(allocator, item);
@@ -451,13 +451,13 @@ pub fn applyRuleKey(rule: *WindowRule, allocator: Allocator, key: []const u8, va
     } else if (std.mem.eql(u8, key, "focus")) {
         rule.focus = try parseBool(value);
     } else if (std.mem.eql(u8, key, "depth")) {
-        const d = try std.fmt.parseInt(u32, value, 10);
-        if (d > 255) return error.InvalidValue;
-        rule.depth = @intCast(d);
+        const level = try std.fmt.parseInt(u32, value, 10);
+        if (level > 255) return error.InvalidValue;
+        rule.depth = @intCast(level);
     } else if (std.mem.eql(u8, key, "opacity")) {
-        const op = try std.fmt.parseFloat(f32, value);
-        if (!std.math.isFinite(op) or op < 0 or op > 1) return error.InvalidValue;
-        rule.opacity = op;
+        const opacity = try std.fmt.parseFloat(f32, value);
+        if (!std.math.isFinite(opacity) or opacity < 0 or opacity > 1) return error.InvalidValue;
+        rule.opacity = opacity;
     } else if (std.mem.eql(u8, key, "decorations")) {
         const str = try theme_mod.unquote(value);
         rule.decorations = try DecorationMode.parse(str);

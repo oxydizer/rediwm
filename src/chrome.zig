@@ -161,14 +161,14 @@ pub const TitlebarMemo = struct {
     inset_right: i32 = 0,
 
     pub fn capture(width: i32, title_ptr: ?[*:0]const u8, state: ChromeState) TitlebarMemo {
-        const t = theme.global;
+        const tokens = theme.global;
         return .{
             .font_generation = text.font_generation,
             .width = width,
             .density = state.density,
             .active = state.active,
             .workspace_focus = state.workspace_focus,
-            .workspace_active_border = t.workspace_active_border,
+            .workspace_active_border = tokens.workspace_active_border,
             .title_ptr = title_ptr,
             .tabs_hash = @import("chrome_tabs.zig").hash(state.tabs),
             .scale = state.scale,
@@ -177,87 +177,87 @@ pub const TitlebarMemo = struct {
             .chip_alpha = state.chip_alpha,
             .maximized = state.maximized,
             .icon = state.icon,
-            .glass = t.window_bg,
-            .border = t.window_border,
+            .glass = tokens.window_bg,
+            .border = tokens.window_border,
             .border_width = frameBorder(),
-            .border_soft = t.window_divider,
-            .fg = t.window_fg,
-            .dim = t.window_dim,
-            .border_hover = t.window_border_hover,
-            .surface_hover = t.surface_hover,
-            .danger = t.window_close_hover,
-            .close_fg = t.window_close_fg,
-            .close_hover_alpha = t.window_close_hover_alpha,
-            .title_size = t.title_size,
-            .chrome_height = t.chrome_height,
-            .chrome_control_gap = t.chrome_control_gap,
-            .chrome_control_right_pad = t.chrome_control_right_pad,
-            .chrome_control_offset_y = t.chrome_control_offset_y,
-            .chrome_round_buttons = t.chrome_round_buttons,
-            .chrome_button_bevel = t.chrome_button_bevel,
-            .top_band = t.window_top_band,
-            .top_band_height = t.window_top_band_height,
-            .title_plate = t.window_title_plate,
-            .title_plate_width = t.window_title_plate_width,
-            .title_plate_fg = t.window_title_plate_fg,
-            .title_plate_geometry = plate.geometry(t),
+            .border_soft = tokens.window_divider,
+            .fg = tokens.window_fg,
+            .dim = tokens.window_dim,
+            .border_hover = tokens.window_border_hover,
+            .surface_hover = tokens.surface_hover,
+            .danger = tokens.window_close_hover,
+            .close_fg = tokens.window_close_fg,
+            .close_hover_alpha = tokens.window_close_hover_alpha,
+            .title_size = tokens.title_size,
+            .chrome_height = tokens.chrome_height,
+            .chrome_control_gap = tokens.chrome_control_gap,
+            .chrome_control_right_pad = tokens.chrome_control_right_pad,
+            .chrome_control_offset_y = tokens.chrome_control_offset_y,
+            .chrome_round_buttons = tokens.chrome_round_buttons,
+            .chrome_button_bevel = tokens.chrome_button_bevel,
+            .top_band = tokens.window_top_band,
+            .top_band_height = tokens.window_top_band_height,
+            .title_plate = tokens.window_title_plate,
+            .title_plate_width = tokens.window_title_plate_width,
+            .title_plate_fg = tokens.window_title_plate_fg,
+            .title_plate_geometry = plate.geometry(tokens),
             .title_plate_outline = plate.outlineKey(width, state),
             .inset_left = state.inset_left,
             .inset_right = state.inset_right,
         };
     }
 
-    pub fn stableEql(a: TitlebarMemo, b: TitlebarMemo) bool {
-        var normalized = a;
-        normalized.hover = b.hover;
-        normalized.chip_pos = b.chip_pos;
-        normalized.chip_alpha = b.chip_alpha;
-        return normalized.eql(b);
+    pub fn stableEql(first: TitlebarMemo, second: TitlebarMemo) bool {
+        var normalized = first;
+        normalized.hover = second.hover;
+        normalized.chip_pos = second.chip_pos;
+        normalized.chip_alpha = second.chip_alpha;
+        return normalized.eql(second);
     }
 
     /// Whether `ChromeBuffer.createUpdated` can derive `b` from the buffer
     /// painted for `a`: only hover, focus, the hovered control, title or weight differ.
-    pub fn reusableFor(a: TitlebarMemo, b: TitlebarMemo) bool {
-        var normalized = a;
-        normalized.title_ptr = b.title_ptr;
-        normalized.tabs_hash = b.tabs_hash;
-        normalized.active = b.active;
-        normalized.workspace_focus = b.workspace_focus;
-        return normalized.stableEql(b);
+    pub fn reusableFor(first: TitlebarMemo, second: TitlebarMemo) bool {
+        var normalized = first;
+        normalized.title_ptr = second.title_ptr;
+        normalized.tabs_hash = second.tabs_hash;
+        normalized.active = second.active;
+        normalized.workspace_focus = second.workspace_focus;
+        return normalized.stableEql(second);
     }
 
-    pub fn eql(a: TitlebarMemo, b: TitlebarMemo) bool {
-        if (a.font_generation != b.font_generation) return false;
-        if (a.width != b.width) return false;
-        if (a.border_width != b.border_width) return false;
-        if (a.chrome_button_bevel != b.chrome_button_bevel) return false;
-        if (a.density != b.density) return false;
-        if (a.active != b.active) return false;
-        if (a.workspace_focus != b.workspace_focus) return false;
-        if (a.title_ptr != b.title_ptr or a.tabs_hash != b.tabs_hash) return false;
-        if (a.scale != b.scale) return false;
-        if (a.hover != b.hover) return false;
-        if (a.chip_pos != b.chip_pos or a.chip_alpha != b.chip_alpha) return false;
-        if (a.maximized != b.maximized) return false;
-        if (!iconEql(a.icon, b.icon)) return false;
+    pub fn eql(first: TitlebarMemo, second: TitlebarMemo) bool {
+        if (first.font_generation != second.font_generation) return false;
+        if (first.width != second.width) return false;
+        if (first.border_width != second.border_width) return false;
+        if (first.chrome_button_bevel != second.chrome_button_bevel) return false;
+        if (first.density != second.density) return false;
+        if (first.active != second.active) return false;
+        if (first.workspace_focus != second.workspace_focus) return false;
+        if (first.title_ptr != second.title_ptr or first.tabs_hash != second.tabs_hash) return false;
+        if (first.scale != second.scale) return false;
+        if (first.hover != second.hover) return false;
+        if (first.chip_pos != second.chip_pos or first.chip_alpha != second.chip_alpha) return false;
+        if (first.maximized != second.maximized) return false;
+        if (!iconEql(first.icon, second.icon)) return false;
         inline for (.{ "glass", "border", "border_soft", "fg", "dim", "border_hover", "surface_hover", "danger", "close_fg", "workspace_active_border" }) |field| {
-            if (!rgbaEql(@field(a, field), @field(b, field))) return false;
+            if (!rgbaEql(@field(first, field), @field(second, field))) return false;
         }
-        if (!std.mem.eql(f32, &a.title_plate_geometry, &b.title_plate_geometry) or a.title_plate_outline != b.title_plate_outline) return false;
-        if (!rgbaEql(a.title_plate, b.title_plate) or a.title_plate_width != b.title_plate_width or !std.meta.eql(a.title_plate_fg, b.title_plate_fg)) return false;
-        if (a.chrome_control_right_pad != b.chrome_control_right_pad or a.chrome_control_offset_y != b.chrome_control_offset_y) return false;
-        return a.close_hover_alpha == b.close_hover_alpha and a.title_size == b.title_size and a.chrome_height == b.chrome_height and a.chrome_control_gap == b.chrome_control_gap and a.chrome_round_buttons == b.chrome_round_buttons and
-            rgbaEql(a.top_band, b.top_band) and a.top_band_height == b.top_band_height and a.inset_left == b.inset_left and a.inset_right == b.inset_right;
+        if (!std.mem.eql(f32, &first.title_plate_geometry, &second.title_plate_geometry) or first.title_plate_outline != second.title_plate_outline) return false;
+        if (!rgbaEql(first.title_plate, second.title_plate) or first.title_plate_width != second.title_plate_width or !std.meta.eql(first.title_plate_fg, second.title_plate_fg)) return false;
+        if (first.chrome_control_right_pad != second.chrome_control_right_pad or first.chrome_control_offset_y != second.chrome_control_offset_y) return false;
+        return first.close_hover_alpha == second.close_hover_alpha and first.title_size == second.title_size and first.chrome_height == second.chrome_height and first.chrome_control_gap == second.chrome_control_gap and first.chrome_round_buttons == second.chrome_round_buttons and
+            rgbaEql(first.top_band, second.top_band) and first.top_band_height == second.top_band_height and first.inset_left == second.inset_left and first.inset_right == second.inset_right;
     }
 };
 
-fn rgbaEql(a: [4]f32, b: [4]f32) bool {
-    return std.mem.eql(f32, &a, &b);
+fn rgbaEql(first: [4]f32, second: [4]f32) bool {
+    return std.mem.eql(f32, &first, &second);
 }
 
-fn iconEql(a: ?icon_service.Entry, b: ?icon_service.Entry) bool {
-    const left = a orelse return b == null;
-    const right = b orelse return false;
+fn iconEql(first: ?icon_service.Entry, second: ?icon_service.Entry) bool {
+    const left = first orelse return second == null;
+    const right = second orelse return false;
     // Compare the service's stable handle id, not `pixels.ptr`: once
     // eviction lands, a freed buffer's address could be reused for a
     // different icon, which a raw pointer comparison would miss.
@@ -275,8 +275,8 @@ pub fn controlSlot(kind: ControlKind) f32 {
     };
 }
 
-pub inline fn mix(a: f32, b: f32, t: f32) f32 {
-    return a + (b - a) * t;
+pub inline fn mix(from: f32, to: f32, amount: f32) f32 {
+    return from + (to - from) * amount;
 }
 
 pub const controlRect = window_chrome.controlRect;
@@ -303,8 +303,8 @@ pub const ChromeBuffer = struct {
 
     fn rememberTabs(frame: *ChromeBuffer) void {
         frame.tabs_layout_hash = @import("chrome_tabs.zig").layoutHash(frame.state.tabs);
-        const g = @import("chrome_tabs.zig").geometry(frame.state.controlsWidth(frame.logical_width), frame.state.density, frame.state.tabs);
-        frame.tabs_spinning = frame.state.tabs.hasSpinner(g);
+        const strip = @import("chrome_tabs.zig").geometry(frame.state.controlsWidth(frame.logical_width), frame.state.density, frame.state.tabs);
+        frame.tabs_spinning = frame.state.tabs.hasSpinner(strip);
         for (frame.state.tabs.tabs, 0..) |tab, i| frame.tabs_content[i] = tab.contentHash(frame.state.tabs.spinner_phase);
     }
 
@@ -398,8 +398,8 @@ pub const ChromeBuffer = struct {
             count += 1;
         }
         std.mem.sort(Span, spans[0..count], {}, struct {
-            fn less(_: void, a: Span, b: Span) bool {
-                return a.x0 < b.x0;
+            fn less(_: void, first: Span, second: Span) bool {
+                return first.x0 < second.x0;
             }
         }.less);
         // A narrow frame can make the regions overlap. Rasterize their union
@@ -419,10 +419,10 @@ pub const ChromeBuffer = struct {
 
     /// The span the title can occupy: after the app icon, before the controls.
     fn titleRect(logical_width: i32, state: ChromeState) text.Rect {
-        const m = state.metrics();
-        const title_left: i32 = state.inset_left + m.titleInset() + if (state.icon != null) m.iconSize() + m.length(title_icon_gap) else 0;
-        const controls_left = @min(controlRectFor(state.controlsWidth(logical_width), .minimize, m).x, plate.titleRight(logical_width, state) orelse std.math.maxInt(i32));
-        return .{ .x = title_left, .y = 0, .w = @max(0, controls_left - title_left), .h = m.titlebarHeight() - frameBorder() };
+        const sizes = state.metrics();
+        const title_left: i32 = state.inset_left + sizes.titleInset() + if (state.icon != null) sizes.iconSize() + sizes.length(title_icon_gap) else 0;
+        const controls_left = @min(controlRectFor(state.controlsWidth(logical_width), .minimize, sizes).x, plate.titleRight(logical_width, state) orelse std.math.maxInt(i32));
+        return .{ .x = title_left, .y = 0, .w = @max(0, controls_left - title_left), .h = sizes.titlebarHeight() - frameBorder() };
     }
 
     /// Logical width the current title can ink, measured from the title
@@ -460,11 +460,11 @@ pub const ChromeBuffer = struct {
 
     fn rasterize(frame: *ChromeBuffer, clip: ?Rect) !void {
         const scale = frame.state.scale;
-        const m = frame.state.metrics();
+        const sizes = frame.state.metrics();
         const controls_width = frame.state.controlsWidth(frame.logical_width);
-        const min_btn = controlRectFor(controls_width, .minimize, m);
-        const max_btn = controlRectFor(controls_width, .maximize, m);
-        const close_btn = controlRectFor(controls_width, .close, m);
+        const min_btn = controlRectFor(controls_width, .minimize, sizes);
+        const max_btn = controlRectFor(controls_width, .maximize, sizes);
+        const close_btn = controlRectFor(controls_width, .close, sizes);
         // All glyphs fit inside their buttons. Include a full device pixel
         // around the group for antialiasing, including fractional scales.
         const control_left = @as(f32, @floatFromInt(min_btn.x)) - 1 / scale;
@@ -472,8 +472,8 @@ pub const ChromeBuffer = struct {
         const control_top = @as(f32, @floatFromInt(min_btn.y)) - 1 / scale;
         const control_bottom = @as(f32, @floatFromInt(min_btn.y + min_btn.h)) + 1 / scale;
         const diag = std.math.sqrt1_2;
-        const icon_left: f32 = @floatFromInt(frame.state.inset_left + m.titleInset());
-        const icon_top: f32 = @floatFromInt(@divTrunc(m.titlebarHeight() - m.iconSize(), 2));
+        const icon_left: f32 = @floatFromInt(frame.state.inset_left + sizes.titleInset());
+        const icon_top: f32 = @floatFromInt(@divTrunc(sizes.titlebarHeight() - sizes.iconSize(), 2));
         const base = Color.chrome();
         const title_plate = plate.polygon(frame.logical_width, frame.state);
         const plate_mask = if (title_plate) |polygon| try plate.mask(polygon, frame.logical_width, frame.state, @intCast(frame.height)) else null;
@@ -484,8 +484,8 @@ pub const ChromeBuffer = struct {
 
         const x0: usize = if (clip) |box| @intCast(@min(frame.width, @max(0, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.x)) * scale)))))) else 0;
         const x1: usize = if (clip) |box| @intCast(@min(frame.width, @max(0, @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(box.x + box.w)) * scale)))))) else stride;
-        const controls = Controls.init(min_btn, max_btn, close_btn, frame.state.chip_pos, frame.state.chip_alpha, diag, scale, m.contentScale(), frame.state.maximized);
-        const icon_right = icon_left + @as(f32, @floatFromInt(m.iconSize()));
+        const controls = Controls.init(min_btn, max_btn, close_btn, frame.state.chip_pos, frame.state.chip_alpha, diag, scale, sizes.contentScale(), frame.state.maximized);
+        const icon_right = icon_left + @as(f32, @floatFromInt(sizes.iconSize()));
         // The columns of the control group and of the icon. A column's centre
         // grows with x, so each is one run; the rest of a row is the flat fill.
         var control_run: ColumnRun = .{ .start = x1, .end = x1 };
@@ -501,17 +501,17 @@ pub const ChromeBuffer = struct {
         }
         for (0..@intCast(frame.height)) |device_y| {
             const py = (@as(f32, @floatFromInt(device_y)) + 0.5) / scale;
-            const yi: i32 = @intFromFloat(@floor(py));
+            const pixel_row: i32 = @intFromFloat(@floor(py));
             const row = frame.pixels[device_y * stride ..][0..stride];
             var row_color = base;
             // The strip along the top edge; the row it ends in is covered in part.
-            const band = bandCoverage(py, scale, m.density);
+            const band = bandCoverage(py, scale, sizes.density);
             if (band > 0) row_color = Color.fromRgba(theme.global.window_top_band).scaled(band).over(row_color);
-            if (yi == m.titlebarHeight() - 1) row_color = Color.divider().over(row_color);
+            if (pixel_row == sizes.titlebarHeight() - 1) row_color = Color.divider().over(row_color);
             const flat_color = row_color.argb();
             const control_row = py >= control_top and py <= control_bottom;
             const icon_row = title_plate != null or (frame.state.tabs.tabs.len == 0 and frame.state.icon != null and
-                py >= icon_top and py < icon_top + @as(f32, @floatFromInt(m.iconSize())));
+                py >= icon_top and py < icon_top + @as(f32, @floatFromInt(sizes.iconSize())));
             // The icon is left of the controls, but a narrow frame can make
             // the two overlap.
             var runs: [2]ColumnRun = undefined;
@@ -557,7 +557,7 @@ pub const ChromeBuffer = struct {
 
                     if (if (frame.state.tabs.tabs.len == 0) frame.state.icon else null) |icon| {
                         if (px >= icon_left and px < icon_right and
-                            py >= icon_top and py < icon_top + @as(f32, @floatFromInt(m.iconSize())))
+                            py >= icon_top and py < icon_top + @as(f32, @floatFromInt(sizes.iconSize())))
                         {
                             const ix: i32 = @intFromFloat(@floor((px - icon_left) * scale));
                             const iy: i32 = @intFromFloat(@floor((py - icon_top) * scale));
@@ -597,7 +597,7 @@ pub const ChromeBuffer = struct {
             .{ .r = title_color.r, .g = title_color.g, .b = title_color.b, .a = title_color.a },
             scale,
             frame.state.titleFont(),
-            theme.global.title_size * m.density,
+            theme.global.title_size * sizes.density,
             .{ .rect = text_rect, .clip = text_clip },
         );
     }
@@ -624,31 +624,31 @@ pub const ShadowMemo = struct {
     shape: u64,
 
     pub fn capture(width: i32, height: i32, radius: f32, scale: f32, disabled: bool, shape: u64) ShadowMemo {
-        const t = theme.global;
+        const tokens = theme.global;
         return .{
             .width = width,
             .height = height,
             .radius = radius,
-            .color = t.shadow,
-            .softness = t.shadow_size,
-            .offset_y = t.shadow_offset_y,
+            .color = tokens.shadow,
+            .softness = tokens.shadow_size,
+            .offset_y = tokens.shadow_offset_y,
             .scale = scale,
             .disabled = disabled,
             .shape = shape,
         };
     }
 
-    pub fn eql(a: ShadowMemo, b: ShadowMemo) bool {
-        if (a.disabled != b.disabled) return false;
-        if (a.disabled) return true;
-        return a.width == b.width and
-            a.height == b.height and
-            a.radius == b.radius and
-            rgbaEql(a.color, b.color) and
-            a.softness == b.softness and
-            a.offset_y == b.offset_y and
-            a.scale == b.scale and
-            a.shape == b.shape;
+    pub fn eql(first: ShadowMemo, second: ShadowMemo) bool {
+        if (first.disabled != second.disabled) return false;
+        if (first.disabled) return true;
+        return first.width == second.width and
+            first.height == second.height and
+            first.radius == second.radius and
+            rgbaEql(first.color, second.color) and
+            first.softness == second.softness and
+            first.offset_y == second.offset_y and
+            first.scale == second.scale and
+            first.shape == second.shape;
     }
 };
 

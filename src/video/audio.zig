@@ -42,17 +42,17 @@ pub const Converter = struct {
     }
 
     pub fn convert(self: *Converter, pipe: *@import("pipeline.zig").Pipeline, gen: u64, target: i64, frame: ?*c.AVFrame, pts: i64) !void {
-        if (frame) |f| {
-            if (f.sample_rate <= 0) return error.InvalidAudioRate;
-            if (self.swr == null or self.hz != f.sample_rate or self.format != f.format or c.av_channel_layout_compare(&self.layout, &f.ch_layout) != 0) {
+        if (frame) |decoded| {
+            if (decoded.sample_rate <= 0) return error.InvalidAudioRate;
+            if (self.swr == null or self.hz != decoded.sample_rate or self.format != decoded.format or c.av_channel_layout_compare(&self.layout, &decoded.ch_layout) != 0) {
                 self.reset();
-                self.hz = f.sample_rate;
-                self.format = f.format;
+                self.hz = decoded.sample_rate;
+                self.format = decoded.format;
                 var stereo: c.AVChannelLayout = undefined;
                 c.av_channel_layout_default(&stereo, 2);
                 defer c.av_channel_layout_uninit(&stereo);
-                if (c.av_channel_layout_copy(&self.layout, &f.ch_layout) < 0 or
-                    c.swr_alloc_set_opts2(&self.swr, &stereo, c.AV_SAMPLE_FMT_FLT, rate, &f.ch_layout, f.format, f.sample_rate, 0, null) < 0 or
+                if (c.av_channel_layout_copy(&self.layout, &decoded.ch_layout) < 0 or
+                    c.swr_alloc_set_opts2(&self.swr, &stereo, c.AV_SAMPLE_FMT_FLT, rate, &decoded.ch_layout, decoded.format, decoded.sample_rate, 0, null) < 0 or
                     c.swr_init(self.swr) < 0) return error.ResamplerFailed;
             }
             const start = c.av_rescale_q(pts, media.ns_base, samples) - c.swr_get_delay(self.swr, rate);
@@ -60,16 +60,16 @@ pub const Converter = struct {
             if (self.cursor == null or @abs(start - self.cursor.?) > rate / 100) self.cursor = start;
         }
         if (self.swr == null) return;
-        const count = if (frame) |f| f.nb_samples else 0;
+        const count = if (frame) |decoded| decoded.nb_samples else 0;
         const max = c.swr_get_out_samples(self.swr, count);
         if (max < 0) return error.ResamplerFailed;
         try self.buffer.resize(std.heap.c_allocator, @as(usize, @intCast(max)) * 2);
         var dest = [_][*c]u8{@ptrCast(self.buffer.items.ptr)};
-        const n = c.swr_convert(self.swr, &dest, max, if (frame) |f| @ptrCast(f.extended_data) else null, count);
-        if (n < 0) return error.ResamplerFailed;
+        const converted = c.swr_convert(self.swr, &dest, max, if (frame) |decoded| @ptrCast(decoded.extended_data) else null, count);
+        if (converted < 0) return error.ResamplerFailed;
         const begin = self.cursor.?;
-        self.cursor = begin + n;
-        const skip = std.math.clamp(c.av_rescale_q(target, media.ns_base, samples) - begin, 0, @as(i64, n));
-        if (skip < n) try pipe.writeAudio(gen, self.buffer.items[@intCast(skip * 2)..@intCast(n * 2)], begin + skip);
+        self.cursor = begin + converted;
+        const skip = std.math.clamp(c.av_rescale_q(target, media.ns_base, samples) - begin, 0, @as(i64, converted));
+        if (skip < converted) try pipe.writeAudio(gen, self.buffer.items[@intCast(skip * 2)..@intCast(converted * 2)], begin + skip);
     }
 };

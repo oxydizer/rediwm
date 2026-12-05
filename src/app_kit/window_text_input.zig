@@ -125,10 +125,10 @@ pub fn TextInput(comptime App: type) type {
 
         fn event(input: *zwp.TextInputV3, ev: zwp.TextInputV3.Event, self: *Self) void {
             switch (ev) {
-                .enter => |e| if (e.surface == self.surface) {
+                .enter => |enter| if (enter.surface == self.surface) {
                     self.entered = true;
                 },
-                .leave => |e| if (e.surface == self.surface) {
+                .leave => |args| if (args.surface == self.surface) {
                     // enable belongs to the surface from enter: disable it
                     // before dropping that surface. Left enabled, the
                     // compositor sees no change when the surface is entered
@@ -136,11 +136,11 @@ pub fn TextInput(comptime App: type) type {
                     self.disable(input);
                     self.entered = false;
                 },
-                .preedit_string => |e| {
-                    self.store(&self.preedit, e.text);
-                    self.preedit_cursor = .{ e.cursor_begin, e.cursor_end };
+                .preedit_string => |args| {
+                    self.store(&self.preedit, args.text);
+                    self.preedit_cursor = .{ args.cursor_begin, args.cursor_end };
                 },
-                .commit_string => |e| self.store(&self.commit, e.text),
+                .commit_string => |args| self.store(&self.commit, args.text),
                 // Nothing around the caret was advertised.
                 .delete_surrounding_text => {},
                 // A done answering an older commit still carries text the user

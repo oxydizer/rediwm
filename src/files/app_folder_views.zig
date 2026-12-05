@@ -23,7 +23,7 @@ fn resolve(self: *const App, view: View) Resolved {
     const base = defaults(self);
     return .{
         .list = view.list orelse base.list,
-        .sort = if (view.sort) |s| @fromBackingInt(@as(u3, @intCast(s))) else base.sort,
+        .sort = if (view.sort) |sort| @fromBackingInt(@as(u3, @intCast(sort))) else base.sort,
         .folders_first = view.folders_first orelse base.folders_first,
     };
 }

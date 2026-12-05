@@ -49,9 +49,9 @@ pub fn add(ctx: Context) Video {
     const icon_256 = b.addInstallFileWithDir(b.path("assets/icons/redi-video-icon-256.png"), .prefix, "share/icons/hicolor/256x256/apps/redi-video-icon.png");
     const icon_512 = b.addInstallFileWithDir(b.path("assets/icons/redi-video-icon-512.png"), .prefix, "share/icons/hicolor/512x512/apps/redi-video-icon.png");
     const step = b.step("video", "Build the video player");
-    inline for (.{ &install.step, &entry.step, &defaults.step, &icon_256.step, &icon_512.step }) |s| {
-        b.getInstallStep().dependOn(s);
-        step.dependOn(s);
+    inline for (.{ &install.step, &entry.step, &defaults.step, &icon_256.step, &icon_512.step }) |dependency| {
+        b.getInstallStep().dependOn(dependency);
+        step.dependOn(dependency);
     }
     return .{
         .executable = video,

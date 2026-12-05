@@ -1,6 +1,6 @@
 //! Deterministic ownership, cancellation, and allocation tests for resolution.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const tree = @import("sizetree.zig");
 const DevicePolicyCache = @import("sizetree_resolution.zig").DevicePolicyCache;

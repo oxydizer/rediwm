@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const worker_mod = @import("worker.zig");
 const ViewItem = @import("app_model.zig").ViewItem;
 const app_tests = @import("app_tests.zig");

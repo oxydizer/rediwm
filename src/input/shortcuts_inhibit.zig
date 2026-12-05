@@ -56,8 +56,8 @@ pub fn deinit(self: *Self) void {
     self.keyboard_focus.link.remove();
     self.active = null;
     self.revoked = null;
-    var it = self.manager.inhibitors.iterator(.forward);
-    while (it.next()) |wlr_inhibitor| {
+    var iterator = self.manager.inhibitors.iterator(.forward);
+    while (iterator.next()) |wlr_inhibitor| {
         const data = wlr_inhibitor.data orelse continue;
         const inhibitor: *Inhibitor = @ptrCast(@alignCast(data));
         inhibitor.release(wlr_inhibitor);
@@ -91,8 +91,8 @@ fn sync(self: *Self) void {
 fn candidate(self: *Self) ?*wlr.KeyboardShortcutsInhibitorV1 {
     const seat = self.input.seat;
     const surface = seat.keyboard_state.focused_surface orelse return null;
-    var it = self.manager.inhibitors.iterator(.forward);
-    while (it.next()) |inhibitor| {
+    var iterator = self.manager.inhibitors.iterator(.forward);
+    while (iterator.next()) |inhibitor| {
         // wlroots allows one inhibitor per surface and seat.
         if (inhibitor.surface != surface or inhibitor.seat != seat) continue;
         if (inhibitor.data == null or inhibitor == self.revoked) return null;

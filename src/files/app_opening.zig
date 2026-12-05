@@ -5,7 +5,7 @@ const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
 const archive = @import("archive.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const image_formats = @import("../images/formats.zig");
 const theme = @import("../icon_theme.zig");
@@ -170,8 +170,8 @@ pub fn launchPreview(self: *App, selected: usize) !void {
         current += 1;
         size += item.path.len + 1;
         if (size > 16 * 1024 * 1024) return error.ListTooLarge;
-        try writePreviewBytes(fd, item.path);
-        try writePreviewBytes(fd, "\x00");
+        try platform.fs.writeAll(fd, item.path);
+        try platform.fs.writeAll(fd, "\x00");
     }
     if (c.lseek(fd, 0, c.SEEK_SET) < 0) return error.SeekFailed;
     try self.launchImageList(fd, index);
@@ -198,18 +198,8 @@ pub fn launchImageList(self: *App, fd: c_int, index: usize) !void {
     };
 }
 
-pub fn writePreviewBytes(fd: c_int, bytes: []const u8) !void {
-    var offset: usize = 0;
-    while (offset < bytes.len) {
-        const n = c.write(fd, bytes.ptr + offset, bytes.len - offset);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return error.WriteFailed;
-        offset += @intCast(n);
-    }
-}
-
 pub fn isPdf(path: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(std.fs.path.extension(path), ".pdf");
+    return @import("opening_policy.zig").isPdf(path);
 }
 
 pub fn openFile(self: *App, path: []const u8) bool {
@@ -233,12 +223,12 @@ pub fn openFile(self: *App, path: []const u8) bool {
     }
     // Text opens in the bundled editor, as audio plays in the bundled
     // player, unless the user chose another app for its type themselves.
-    if (@import("../editor/formats.zig").opensByDefault(path) and !@import("associations.zig").hasExplicitDefault(path, "rediwm-editor.desktop")) {
+    if (@import("opening_policy.zig").prefersEditor(path)) {
         if (self.editor_path != null) return false;
         self.editor_path = self.allocator.dupeSentinel(u8, path, 0) catch return false;
         return true;
     }
-    const pdf = isPdf(path) and !@import("associations.zig").hasAlternativeDefault(path, "rediwm-pdf.desktop");
+    const pdf = @import("opening_policy.zig").prefersPdf(path);
     if (!pdf) {
         var why: @import("associations.zig").Why = .{};
         @import("associations.zig").launchDefault(path, &why) catch |err| {
@@ -314,8 +304,8 @@ pub fn previewExtracted(self: *App, path: []const u8) !void {
     const fd = c.memfd_create("rediwm-archive-preview", c.MFD_CLOEXEC);
     if (fd < 0) return error.CreateListFailed;
     defer _ = c.close(fd);
-    try writePreviewBytes(fd, path);
-    try writePreviewBytes(fd, "\x00");
+    try platform.fs.writeAll(fd, path);
+    try platform.fs.writeAll(fd, "\x00");
     if (c.lseek(fd, 0, c.SEEK_SET) < 0) return error.SeekFailed;
     try self.launchImageList(fd, 0);
 }
@@ -401,8 +391,8 @@ pub fn extractionFolderReady(self: *App) void {
     const fd = self.extract_picker_fd orelse return;
     var buffer: [4096]u8 = undefined;
     while (true) {
-        const n = c.read(fd, &buffer, buffer.len);
-        if (n < 0) switch (std.posix.errno(n)) {
+        const got = c.read(fd, &buffer, buffer.len);
+        if (got < 0) switch (std.posix.errno(got)) {
             .INTR => continue,
             .AGAIN => return,
             else => {
@@ -411,13 +401,13 @@ pub fn extractionFolderReady(self: *App) void {
                 return;
             },
         };
-        if (n == 0) break;
-        if (self.extract_picker_bytes.items.len + @as(usize, @intCast(n)) > 65536) {
+        if (got == 0) break;
+        if (self.extract_picker_bytes.items.len + @as(usize, @intCast(got)) > 65536) {
             self.closeExtractPicker();
             self.setStatusNotice(tr("Invalid folder picker result"), true);
             return;
         }
-        self.extract_picker_bytes.appendSlice(self.allocator, buffer[0..@intCast(n)]) catch {
+        self.extract_picker_bytes.appendSlice(self.allocator, buffer[0..@intCast(got)]) catch {
             self.closeExtractPicker();
             return;
         };
@@ -456,7 +446,7 @@ pub fn activateItem(self: *App, idx: usize) void {
     // A torrent is a folder that has not materialized yet: it opens as one.
     if (@import("app_torrents.zig").enabled and self.chooser == null and self.history.archive_len == 0) {
         if (item.transfer_stub) {
-            if (self.torrentForItem(idx)) |t| if (self.browseTransfer(t.id)) return;
+            if (self.torrentForItem(idx)) |transfer| if (self.browseTransfer(transfer.id)) return;
         } else if (!item.is_dir and !item.missing and std.ascii.endsWithIgnoreCase(item.name, ".torrent")) {
             self.browseTorrent(item.path);
             return;
@@ -471,7 +461,7 @@ pub fn activateItem(self: *App, idx: usize) void {
         self.navigate(item.path);
     } else if (self.chooser != null) {
         self.setChooserName(item.name);
-        for (self.items.items, 0..) |*it, i| it.selected = i == idx or (self.chooser.?.multiple and it.selected);
+        for (self.items.items, 0..) |*entry, i| entry.selected = i == idx or (self.chooser.?.multiple and entry.selected);
         self.acceptChooser();
     } else if (self.history.archive_len > 0) {
         self.openArchiveMember(item.path, false);
@@ -487,8 +477,8 @@ pub fn activateSelected(self: *App) void {
         self.activateItem(idx);
         return;
     }
-    for (self.items.items, 0..) |it, idx| {
-        if (it.selected and !it.missing) {
+    for (self.items.items, 0..) |entry, idx| {
+        if (entry.selected and !entry.missing) {
             self.activateItem(idx);
             return;
         }

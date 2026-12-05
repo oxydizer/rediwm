@@ -129,8 +129,8 @@ pub fn size26(size_px: f32, scale: f32) c.FT_F26Dot6 {
     return @intFromFloat(@max(64, @round(size_px * scale * 64)));
 }
 
-pub fn coverageKey(cp: u32, color: bool) u64 {
-    return @as(u64, cp) | (@as(u64, @intFromBool(color)) << 32);
+pub fn coverageKey(codepoint: u32, color: bool) u64 {
+    return @as(u64, codepoint) | (@as(u64, @intFromBool(color)) << 32);
 }
 
 /// Bumped whenever the preferred families or rendering policy change, so callers caching a
@@ -163,7 +163,7 @@ pub fn setPreferredFamilies(sans: []const u8, mono: []const u8) void {
     sans_name_len = new_sans.len;
     @memcpy(mono_name_buf[0..new_mono.len], new_mono);
     mono_name_len = new_mono.len;
-    for (&chains) |*ch| ch.clearRetainingCapacity();
+    for (&chains) |*chain| chain.clearRetainingCapacity();
     clearRunCache();
     font_generation +%= 1;
 }
@@ -179,9 +179,9 @@ pub fn deinit() void {
     glyph_cache = .empty;
     coverage.deinit(gpa);
     coverage = .empty;
-    for (&chains) |*ch| {
-        ch.deinit(gpa);
-        ch.* = .empty;
+    for (&chains) |*chain| {
+        chain.deinit(gpa);
+        chain.* = .empty;
     }
     for (faces.items) |*face| {
         for (face.sizes[0..face.size_count]) |slot| c.hb_font_destroy(slot.hb_font);
@@ -277,8 +277,8 @@ const RunKeyContext = struct {
         hasher.update(key.text);
         return hasher.final();
     }
-    pub fn eql(_: RunKeyContext, a: RunKey, b: RunKey) bool {
-        return a.font == b.font and a.size == b.size and std.mem.eql(u8, a.text, b.text);
+    pub fn eql(_: RunKeyContext, first: RunKey, second: RunKey) bool {
+        return first.font == second.font and first.size == second.size and std.mem.eql(u8, first.text, second.text);
     }
 };
 
@@ -320,8 +320,8 @@ fn clearGlyphCache() void {
 }
 
 fn clearRunCache() void {
-    var it = run_cache.iterator();
-    while (it.next()) |entry| {
+    var iterator = run_cache.iterator();
+    while (iterator.next()) |entry| {
         gpa.free(entry.key_ptr.text);
         gpa.free(entry.value_ptr.glyphs);
     }

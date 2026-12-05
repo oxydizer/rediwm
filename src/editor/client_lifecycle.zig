@@ -5,7 +5,7 @@
 const std = @import("std");
 const wl = @import("wayland").client.wl;
 const key_repeat = @import("ui").key_repeat;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const client_tabs = @import("client_tabs.zig");
 const main_mod = @import("main.zig");
@@ -38,6 +38,7 @@ pub fn create(display: *wl.Display, setup: Setup, primary: bool, paths: []const 
     if (self.compositor == null or self.shm == null or self.wm_base == null) {
         return error.MissingWaylandGlobals;
     }
+    self.buffers.shm = self.shm.?;
 
     // Logical output sizes, for the first window size.
     if (self.outputs.manager != null and display.roundtrip() != .SUCCESS) return error.DisplayFailed;
@@ -124,7 +125,7 @@ pub fn destroy(self: *Client) void {
     // connection outlives it, so each one goes first, or the next event for it
     // lands in freed memory.
     if (self.keyboard) |k| if (k.getVersion() >= 3) k.release() else k.destroy();
-    if (self.pointer) |p| if (p.getVersion() >= 3) p.release() else p.destroy();
+    if (self.pointer) |pointer| if (pointer.getVersion() >= 3) pointer.release() else pointer.destroy();
     if (self.seat) |seat| if (seat.getVersion() >= 5) seat.release() else seat.destroy();
     self.keyboard = null;
     self.pointer = null;
@@ -140,15 +141,13 @@ pub fn destroy(self: *Client) void {
     if (self.decoration) |dec| dec.destroy();
     self.xdg_toplevel.destroy();
     self.xdg_surface.destroy();
-    if (self.wm_base) |wm| wm.destroy();
+    if (self.wm_base) |wm_base| wm_base.destroy();
     self.wm_base = null;
     self.tabs.deinit();
     self.cursor.deinit();
     self.surface.destroy();
     if (self.registry) |registry| registry.destroy();
-    for (self.buffers) |slot| {
-        if (slot) |buffer| buffer.destroy();
-    }
+    self.buffers.deinit();
     self.app.deinit();
     self.clipboard.deinit();
     self.compose.deinit();

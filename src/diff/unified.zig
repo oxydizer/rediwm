@@ -18,23 +18,23 @@ pub const Group = struct {
     b_len: usize,
 };
 
-pub fn groups(gpa: std.mem.Allocator, d: Diff, context: usize) ![]Group {
+pub fn groups(gpa: std.mem.Allocator, diff: Diff, context: usize) ![]Group {
     var out: std.ArrayList(Group) = .empty;
     errdefer out.deinit(gpa);
     var i: usize = 0;
-    while (i < d.hunks.len) {
-        const first = d.hunks[i];
+    while (i < diff.hunks.len) {
+        const first = diff.hunks[i];
         var last = first;
         var end = i + 1;
-        while (end < d.hunks.len) : (end += 1) {
-            const next = d.hunks[end];
+        while (end < diff.hunks.len) : (end += 1) {
+            const next = diff.hunks[end];
             const gap = next.a - (last.a + last.a_len);
             if (gap > 2 * context) break;
             last = next;
         }
         const a_lo = first.a -| context;
         const b_lo = first.b - (first.a - a_lo);
-        const a_hi = @min(d.a_lines.len, last.a + last.a_len + context);
+        const a_hi = @min(diff.a_lines.len, last.a + last.a_len + context);
         const b_hi = last.b + last.b_len + (a_hi - (last.a + last.a_len));
         try out.append(gpa, .{ .first = i, .end = end, .a = a_lo, .a_len = a_hi - a_lo, .b = b_lo, .b_len = b_hi - b_lo });
         i = end;
@@ -48,35 +48,35 @@ pub fn groups(gpa: std.mem.Allocator, d: Diff, context: usize) ![]Group {
 pub fn write(
     gpa: std.mem.Allocator,
     writer: *std.Io.Writer,
-    d: Diff,
-    a: []const u8,
-    b: []const u8,
+    diff: Diff,
+    old_text: []const u8,
+    new_text: []const u8,
     context: usize,
     names: ?struct { a: []const u8, b: []const u8 },
 ) !void {
-    if (d.hunks.len == 0) return;
-    if (names) |n| try writer.print("--- {s}\n+++ {s}\n", .{ n.a, n.b });
-    const gs = try groups(gpa, d, context);
-    defer gpa.free(gs);
-    for (gs) |g| {
+    if (diff.hunks.len == 0) return;
+    if (names) |labels| try writer.print("--- {s}\n+++ {s}\n", .{ labels.a, labels.b });
+    const found = try groups(gpa, diff, context);
+    defer gpa.free(found);
+    for (found) |group| {
         try writer.writeAll("@@ -");
-        try range(writer, g.a, g.a_len);
+        try range(writer, group.a, group.a_len);
         try writer.writeAll(" +");
-        try range(writer, g.b, g.b_len);
+        try range(writer, group.b, group.b_len);
         try writer.writeAll(" @@\n");
-        var ai = g.a;
-        var bi = g.b;
-        for (d.hunks[g.first..g.end]) |h| {
-            while (ai < h.a) : ({
-                ai += 1;
-                bi += 1;
-            }) try line(writer, ' ', d.a_lines[ai], a);
-            for (d.a_lines[h.a..][0..h.a_len]) |l| try line(writer, '-', l, a);
-            for (d.b_lines[h.b..][0..h.b_len]) |l| try line(writer, '+', l, b);
-            ai = h.a + h.a_len;
-            bi = h.b + h.b_len;
+        var old_at = group.a;
+        var new_at = group.b;
+        for (diff.hunks[group.first..group.end]) |h| {
+            while (old_at < h.a) : ({
+                old_at += 1;
+                new_at += 1;
+            }) try line(writer, ' ', diff.a_lines[old_at], old_text);
+            for (diff.a_lines[h.a..][0..h.a_len]) |a_line| try line(writer, '-', a_line, old_text);
+            for (diff.b_lines[h.b..][0..h.b_len]) |b_line| try line(writer, '+', b_line, new_text);
+            old_at = h.a + h.a_len;
+            new_at = h.b + h.b_len;
         }
-        while (ai < g.a + g.a_len) : (ai += 1) try line(writer, ' ', d.a_lines[ai], a);
+        while (old_at < group.a + group.a_len) : (old_at += 1) try line(writer, ' ', diff.a_lines[old_at], old_text);
     }
 }
 
@@ -86,8 +86,8 @@ fn range(writer: *std.Io.Writer, start: usize, len: usize) !void {
     try writer.print("{d},{d}", .{ if (len == 0) start else start + 1, len });
 }
 
-fn line(writer: *std.Io.Writer, mark: u8, l: lines_mod.Line, text: []const u8) !void {
+fn line(writer: *std.Io.Writer, mark: u8, source: lines_mod.Line, text: []const u8) !void {
     try writer.writeByte(mark);
-    try writer.writeAll(l.bytes(text));
-    if (!l.hasBreak(text)) try writer.writeAll("\n\\ No newline at end of file\n");
+    try writer.writeAll(source.bytes(text));
+    if (!source.hasBreak(text)) try writer.writeAll("\n\\ No newline at end of file\n");
 }

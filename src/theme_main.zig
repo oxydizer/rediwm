@@ -27,8 +27,8 @@ export fn rediwm_theme_safe_path(path: [*:0]const u8) c_int {
     return @intFromBool(normalized.len > 0);
 }
 
-fn native(rc: c_int) !void {
-    if (rc == 0) return;
+fn native(result: c_int) !void {
+    if (result == 0) return;
     std.debug.print("{s}\n", .{rediwm_theme_problem()});
     return error.PackValidationFailed;
 }
@@ -38,26 +38,26 @@ fn z(path: []const u8) ![:0]u8 {
 fn validate(io: std.Io, root: []const u8, id: []const u8) !packs.Pack {
     const path = try std.fs.path.join(a, &.{ root, "theme.toml" });
     const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(1 << 20));
-    const p = packs.parse(a, bytes, id, root) catch |err| {
+    const pack = packs.parse(a, bytes, id, root) catch |err| {
         std.debug.print("{s}: {s}\n", .{ path, @errorName(err) });
         return err;
     };
     try native(rediwm_theme_validate_isolated((try z(root)).ptr));
-    if (p.tokens.start_button_icon.len > 0) _ = try packs.asset(a, io, root, p.tokens.start_button_icon[root.len + 1 ..]);
-    if (p.wallpaper.len > 0) _ = try packs.asset(a, io, root, try std.fs.path.join(a, &.{ "wallpapers", p.wallpaper }));
-    if (std.mem.eql(u8, p.cursor_theme, "pack")) _ = try packs.asset(a, io, root, "cursors/index.theme");
-    return p;
+    if (pack.tokens.start_button_icon.len > 0) _ = try packs.asset(a, io, root, pack.tokens.start_button_icon[root.len + 1 ..]);
+    if (pack.wallpaper.len > 0) _ = try packs.asset(a, io, root, try std.fs.path.join(a, &.{ "wallpapers", pack.wallpaper }));
+    if (std.mem.eql(u8, pack.cursor_theme, "pack")) _ = try packs.asset(a, io, root, "cursors/index.theme");
+    return pack;
 }
 fn unwrap(io: std.Io, stage: []const u8) ![]const u8 {
     const manifest = try std.fs.path.join(a, &.{ stage, "theme.toml" });
     if (std.Io.Dir.cwd().access(io, manifest, .{})) |_| return stage else |_| {}
     var dir = try std.Io.Dir.cwd().openDir(io, stage, .{ .iterate = true });
     defer dir.close(io);
-    var it = dir.iterate();
-    const entry = (try it.next(io)) orelse return error.MissingManifest;
+    var entries = dir.iterate();
+    const entry = (try entries.next(io)) orelse return error.MissingManifest;
     if (entry.kind != .directory) return error.MissingManifest;
     const root = try std.fs.path.join(a, &.{ stage, entry.name });
-    if ((try it.next(io)) != null) return error.MultipleArchiveRoots;
+    if ((try entries.next(io)) != null) return error.MultipleArchiveRoots;
     return root;
 }
 
@@ -81,16 +81,16 @@ fn copyArtwork(io: std.Io, pack: packs.Pack, destination: []const u8) !void {
         }
     }
 }
-fn cursorLink(io: std.Io, env: std.process.Environ, p: packs.Pack, destination: []const u8, prepare: bool) !void {
-    const data = if (env.getPosix("XDG_DATA_HOME")) |d| d else try std.fs.path.join(a, &.{ env.getPosix("HOME") orelse return error.NoHome, ".local/share" });
+fn cursorLink(io: std.Io, env: std.process.Environ, pack: packs.Pack, destination: []const u8, prepare: bool) !void {
+    const data = if (env.getPosix("XDG_DATA_HOME")) |value| value else try std.fs.path.join(a, &.{ env.getPosix("HOME") orelse return error.NoHome, ".local/share" });
     const icons = try std.fs.path.join(a, &.{ data, "icons" });
-    const link = try std.fmt.allocPrint(a, "{s}/rediwm-{s}-cursors", .{ icons, p.id });
+    const link = try std.fmt.allocPrint(a, "{s}/rediwm-{s}-cursors", .{ icons, pack.id });
     const stat = std.Io.Dir.cwd().statFile(io, link, .{ .follow_symlinks = false }) catch |err| switch (err) {
         error.FileNotFound => null,
         else => return err,
     };
-    if (stat) |s| if (s.kind != .sym_link) return error.CursorLinkCollision;
-    if (!std.mem.eql(u8, p.cursor_theme, "pack")) {
+    if (stat) |found| if (found.kind != .sym_link) return error.CursorLinkCollision;
+    if (!std.mem.eql(u8, pack.cursor_theme, "pack")) {
         if (!prepare and stat != null) try std.Io.Dir.cwd().deleteFile(io, link);
         return;
     }
@@ -133,7 +133,7 @@ fn run(init: std.process.Init) !void {
                 .stderr_limit = .limited(4096),
                 .timeout = .{ .duration = .{ .raw = .fromSeconds(2), .clock = .awake } },
             }) catch null;
-            const modern = if (probe) |p| p.term == .exited and p.term.exited == 0 else false;
+            const modern = if (probe) |ran| ran.term == .exited and ran.term.exited == 0 else false;
             command = try terminal.argv(a, raw, palette, opacity, modern);
         }
         const argv = try a.allocSentinel(?[*:0]const u8, command.len, null);
@@ -142,8 +142,8 @@ fn run(init: std.process.Init) !void {
         return error.TerminalExecFailed;
     }
     if (std.mem.eql(u8, verb, "validate")) {
-        const p = try validate(io, input, std.fs.path.basename(input));
-        _ = std.posix.system.write(1, p.id.ptr, p.id.len);
+        const pack = try validate(io, input, std.fs.path.basename(input));
+        _ = std.posix.system.write(1, pack.id.ptr, pack.id.len);
         _ = std.posix.system.write(1, "\n", 1);
         return;
     }
@@ -158,8 +158,8 @@ fn run(init: std.process.Init) !void {
     if (std.mem.eql(u8, verb, "remove")) {
         if (!packs.validId(input)) return error.InvalidPackId;
         const path = try std.fs.path.join(a, &.{ home, input });
-        const st = try std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false });
-        if (st.kind != .directory) return error.InvalidPack;
+        const info = try std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false });
+        if (info.kind != .directory) return error.InvalidPack;
         // A broken pack is still removable; the validated ID contains no path.
         try cursorLink(io, init.minimal.environ, .{ .id = input, .name = input, .bytes = "" }, path, false);
         var changed_config: ?[]const u8 = null;
@@ -194,16 +194,16 @@ fn run(init: std.process.Init) !void {
         if ((std.mem.eql(u8, verb, "share") and args.len != 7) or (std.mem.eql(u8, verb, "export") and args.len != 6) or !packs.validId(input)) return error.Usage;
         const cfg = try @import("config").loader.load(std.mem.span(args[3]), a, io, init.minimal.environ);
         if (cfg.theme_pack) |pack| try copyArtwork(io, pack, stage);
-        var t = cfg.theme;
+        var tokens = cfg.theme;
         if (std.mem.span(args[5]).len > 0) {
             const ext = if (std.ascii.endsWithIgnoreCase(std.mem.span(args[5]), ".svg")) ".svg" else ".png";
             const dest = try std.fmt.allocPrint(a, "{s}/logo{s}", .{ stage, ext });
             try native(rediwm_theme_copy(args[5], (try z(dest)).ptr));
-            t.start_button_icon = "";
+            tokens.start_button_icon = "";
         }
         var bytes: std.ArrayList(u8) = .empty;
         try bytes.appendSlice(a, try std.fmt.allocPrint(a, "[meta]\nformat = 1\nid = \"{s}\"\nname = \"{s}\"\n", .{ input, input }));
-        try theme.writeInto(a, &bytes, t);
+        try theme.writeInto(a, &bytes, tokens);
         if (std.mem.span(args[5]).len > 0) try bytes.appendSlice(a, if (std.ascii.endsWithIgnoreCase(std.mem.span(args[5]), ".svg")) "start_button_icon = \"logo.svg\"\n" else "start_button_icon = \"logo.png\"\n");
         if (cfg.taskbar_theme) |bar| try theme.writeTaskbarInto(a, &bytes, bar);
         try packs.Layout.write(a, &bytes, cfg.compositor);
@@ -221,23 +221,23 @@ fn run(init: std.process.Init) !void {
         root = try unwrap(io, stage);
         if (!std.mem.eql(u8, root, stage)) fallback = std.fs.path.basename(root) else if (std.mem.lastIndexOfScalar(u8, fallback, '.')) |dot| fallback = fallback[0..dot];
     }
-    const p = try validate(io, root, fallback);
-    const destination = try std.fs.path.join(a, &.{ home, p.id });
+    const pack = try validate(io, root, fallback);
+    const destination = try std.fs.path.join(a, &.{ home, pack.id });
     // Replacing requires an explicit flag; Appearance provides the confirmation.
     if (std.Io.Dir.cwd().access(io, destination, .{})) |_| {
         if (args.len != 4 or !std.mem.eql(u8, std.mem.span(args[3]), "--replace")) {
-            std.debug.print("Replace {s} {s}?\n", .{ p.name, p.version });
+            std.debug.print("Replace {s} {s}?\n", .{ pack.name, pack.version });
             return error.AlreadyInstalled;
         }
     } else |_| {}
-    try cursorLink(io, init.minimal.environ, p, destination, true);
+    try cursorLink(io, init.minimal.environ, pack, destination, true);
     try native(rediwm_theme_publish((try z(root)).ptr, (try z(destination)).ptr));
-    cursorLink(io, init.minimal.environ, p, destination, false) catch |err| {
+    cursorLink(io, init.minimal.environ, pack, destination, false) catch |err| {
         try native(rediwm_theme_rollback((try z(root)).ptr, (try z(destination)).ptr));
         return err;
     };
     if (std.mem.eql(u8, verb, "share")) try native(rediwm_theme_pack((try z(destination)).ptr, args[6]));
-    _ = std.posix.system.write(1, p.id.ptr, p.id.len);
+    _ = std.posix.system.write(1, pack.id.ptr, pack.id.len);
     _ = std.posix.system.write(1, "\n", 1);
 }
 

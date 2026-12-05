@@ -36,8 +36,8 @@ fn pf(ctx: Ctx) Pf {
     return .{
         .loaded = true,
         .enabled = fw.inventory.pfEnabled(info.out),
-        .main_rules = if (main) |r| fw.inventory.pfRuleCount(r.out) else 0,
-        .anchor_rules = if (anchor) |r| fw.inventory.pfRuleCount(r.out) else 0,
+        .main_rules = if (main) |found| fw.inventory.pfRuleCount(found.out) else 0,
+        .anchor_rules = if (anchor) |found| fw.inventory.pfRuleCount(found.out) else 0,
     };
 }
 
@@ -50,32 +50,32 @@ fn ipfwActive(ctx: Ctx) ?u32 {
 
 pub fn status(ctx: Ctx) !model.Status {
     const saved = state.load(ctx);
-    const p = pf(ctx);
+    const packet_filter = pf(ctx);
     const conf = run.readFile(ctx, confPath(ctx), 1 << 20);
     const has = if (conf) |text| fw.own.pfConfHasAnchor(text) else @TypeOf(fw.own.pfConfHasAnchor("")){ .anchor = false, .load = false };
     const view = try fw.own.status(ctx.a, saved);
-    var s = view;
-    s.system = .freebsd;
-    s.backend = if (run.tool(ctx, "pfctl") != null) .own else .none;
-    s.running = saved.enabled and p.enabled and has.anchor;
-    s.boot = saved.enabled and yes(rc(ctx, "pf_enable")) and has.load;
-    s.needs_anchor = conf != null and !has.anchor;
-    s.lockdown = state.lockdown(ctx);
-    s.capabilities = .{ .edit = true, .trust = true, .sources = true, .limit = true, .reject = true, .outgoing_rules = true, .outgoing_policy = true, .ping = true, .logging = true, .ssh_limit = true, .boot = true, .lockdown = true };
+    var result = view;
+    result.system = .freebsd;
+    result.backend = if (run.tool(ctx, "pfctl") != null) .own else .none;
+    result.running = saved.enabled and packet_filter.enabled and has.anchor;
+    result.boot = saved.enabled and yes(rc(ctx, "pf_enable")) and has.load;
+    result.needs_anchor = conf != null and !has.anchor;
+    result.lockdown = state.lockdown(ctx);
+    result.capabilities = .{ .edit = true, .trust = true, .sources = true, .limit = true, .reject = true, .outgoing_rules = true, .outgoing_policy = true, .ping = true, .logging = true, .ssh_limit = true, .boot = true, .lockdown = true };
     var foreign: std.ArrayList(model.Foreign) = .empty;
-    if (p.loaded and p.main_rules > 0) try foreign.append(ctx.a, .{ .owner = "pf.conf", .name = confPath(ctx), .rules = p.main_rules });
+    if (packet_filter.loaded and packet_filter.main_rules > 0) try foreign.append(ctx.a, .{ .owner = "pf.conf", .name = confPath(ctx), .rules = packet_filter.main_rules });
     if (ipfwActive(ctx)) |count| {
         try foreign.append(ctx.a, .{ .owner = "ipfw", .name = "ipfw", .rules = count });
-        s.conflicts = try ctx.a.dupe(model.Backend, &.{.foreign});
-        s.capabilities.edit = false;
+        result.conflicts = try ctx.a.dupe(model.Backend, &.{.foreign});
+        result.capabilities.edit = false;
     }
-    s.foreign = foreign.items;
-    s.networks = try nm.networks(ctx, saved.home_ifaces);
+    result.foreign = foreign.items;
+    result.networks = try nm.networks(ctx, saved.home_ifaces);
     const listing = run.tryTool(ctx, "sockstat", &.{ "-46lqn", "-P", "tcp,udp" });
-    const sockets = if (listing) |r| try fw.sockets.parseSockstat(ctx.a, r.out) else &.{};
-    s.listeners = try fw.sockets.listeners(ctx.a, sockets, s);
-    s.revert_in = state.revertIn(ctx);
-    return s;
+    const sockets = if (listing) |found| try fw.sockets.parseSockstat(ctx.a, found.out) else &.{};
+    result.listeners = try fw.sockets.listeners(ctx.a, sockets, result);
+    result.revert_in = state.revertIn(ctx);
+    return result;
 }
 
 fn applyAnchor(ctx: Ctx, saved: fw.own.State, lockdown: bool) !void {
@@ -147,11 +147,11 @@ pub fn change(ctx: Ctx, req: Request) !void {
             return applyAnchor(ctx, saved, req.on);
         },
         .set_defaults => {
-            if (req.incoming) |p| saved.incoming = p;
-            if (req.outgoing) |p| saved.outgoing = p;
+            if (req.incoming) |incoming| saved.incoming = incoming;
+            if (req.outgoing) |outgoing| saved.outgoing = outgoing;
         },
         .add_rule => {
-            for (saved.rules) |r| if (fw.own.sameRule(r, req.rule.?)) return;
+            for (saved.rules) |rule| if (fw.own.sameRule(rule, req.rule.?)) return;
             var list: std.ArrayList(model.Rule) = .empty;
             try list.appendSlice(ctx.a, saved.rules);
             try list.append(ctx.a, req.rule.?);
@@ -160,12 +160,12 @@ pub fn change(ctx: Ctx, req: Request) !void {
         .remove_rule => {
             var list: std.ArrayList(model.Rule) = .empty;
             var found = false;
-            for (saved.rules) |r| {
-                if (!found and fw.own.sameRule(r, req.rule.?)) {
+            for (saved.rules) |rule| {
+                if (!found and fw.own.sameRule(rule, req.rule.?)) {
                     found = true;
                     continue;
                 }
-                try list.append(ctx.a, r);
+                try list.append(ctx.a, rule);
             }
             if (!found) return error.NoSuchRule;
             saved.rules = list.items;

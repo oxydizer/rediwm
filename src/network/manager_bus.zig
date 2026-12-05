@@ -37,10 +37,10 @@ pub fn hello(owner: ?*anyopaque, conn: *dbus.Connection, result: dbus.Connection
     _ = conn.addMatch("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='" ++ nm ++ "'", null, null) catch return;
     conn.registerSignal(.{ .owner = self, .callback = changed }) catch return;
     _ = conn.addMatch("type='signal',sender='" ++ nm ++ "',path_namespace='" ++ objects_root ++ "'", null, null) catch return;
-    var b: wire.Writer = .{ .allocator = secure };
-    defer b.deinit();
-    b.string(nm) catch return;
-    _ = conn.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner", "s", &b, self, gotOwner, 5000) catch return;
+    var writer: wire.Writer = .{ .allocator = secure };
+    defer writer.deinit();
+    writer.string(nm) catch return;
+    _ = conn.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner", "s", &writer, self, gotOwner, 5000) catch return;
 }
 
 pub fn gotOwner(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Failure!wire.Message) void {
@@ -54,10 +54,10 @@ pub fn gotOwner(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection
 
 pub fn ownerChanged(owner: ?*anyopaque, _: *dbus.Connection, msg: wire.Message) !void {
     const self: *Manager = @ptrCast(@alignCast(owner.?));
-    var b = msg.body;
-    if (!eq(u8, try b.string(), nm)) return;
-    _ = try b.string();
-    const next = try b.string();
+    var body = msg.body;
+    if (!eq(u8, try body.string(), nm)) return;
+    _ = try body.string();
+    const next = try body.string();
     self.reset();
     self.owner.set(next);
     self.fetch();

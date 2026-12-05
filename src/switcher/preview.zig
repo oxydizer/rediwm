@@ -133,8 +133,8 @@ pub const Stack = struct {
 
     fn collectChildren(self: *Stack, list: anytype, x: i32, y: i32, depth: usize, count: *usize) void {
         if (depth >= max_depth) return;
-        var it = list.iterator(.forward);
-        while (it.next()) |state| {
+        var iterator = list.iterator(.forward);
+        while (iterator.next()) |state| {
             const sub: *wlr.Subsurface = @fieldParentPtr("current", state);
             if (!sub.surface.mapped) continue;
             self.collect(sub.surface, x + state.x, y + state.y, depth + 1, count);

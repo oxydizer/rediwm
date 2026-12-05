@@ -550,6 +550,14 @@ pub const App = struct {
         const tab = self.current() orelse return;
         const session = tab.session orelse return;
         const focus = self.focused and self.inputTab() != null;
+        // A completion in the selected tab of an unfocused window remains
+        // pending until the user returns to that window.
+        if (focus and tab.completion_attention) {
+            tab.completion_attention = false;
+            tab.completion_result = .none;
+            self.dirty = true;
+            self.damageStrip();
+        }
         if (focus == self.reported_focus) return;
         self.reported_focus = focus;
         tc.ft_focus(session, focus);
@@ -601,16 +609,16 @@ pub const App = struct {
             region.add(self.rowsRect(@intCast(first), @intCast(row)));
         }
         if (!std.meta.eql(tab.selection, self.painted_selection)) {
-            if (self.painted_selection) |old| if (self.selectionRect(session, old)) |r| region.add(r);
-            if (tab.selection) |new| if (self.selectionRect(session, new)) |r| region.add(r);
+            if (self.painted_selection) |old| if (self.selectionRect(session, old)) |area| region.add(area);
+            if (tab.selection) |new| if (self.selectionRect(session, new)) |area| region.add(area);
             self.painted_selection = tab.selection;
         }
         busy.framed(self, session);
         // Where the caret was and where it is now; a glide repaints just these.
         self.frame_caret = self.caretPosition(session);
         const caret = self.caretRect(session);
-        if (self.painted_caret) |r| region.add(r);
-        if (caret) |r| region.add(r);
+        if (self.painted_caret) |previous_caret| region.add(previous_caret);
+        if (caret) |next_caret| region.add(next_caret);
         self.painted_caret = caret;
         // The preedit stays on the cursor's row, inside the grid.
         const preedit = if (self.preedit.items.len > 0 and self.focused) paint.preeditCell(session) else null;
@@ -631,9 +639,9 @@ pub const App = struct {
 
     /// Full-width band over grid rows [first, end), in content coordinates.
     fn rowsRect(self: *const App, first: i32, end: i32) Rect {
-        const ch = self.metrics.cell_h;
-        const top = self.gridTop() + @as(f64, @floatFromInt(first)) * ch;
-        return .around(0, top, @floatFromInt(self.w), @as(f64, @floatFromInt(end - first)) * ch);
+        const cell_h = self.metrics.cell_h;
+        const top = self.gridTop() + @as(f64, @floatFromInt(first)) * cell_h;
+        return .around(0, top, @floatFromInt(self.w), @as(f64, @floatFromInt(end - first)) * cell_h);
     }
 
     fn selectionRect(self: *const App, session: *tc.FT, selection: model.Selection) ?Rect {
@@ -649,13 +657,13 @@ pub const App = struct {
     /// The box `paint.paintCursor` draws the caret in this frame.
     fn caretRect(self: *const App, session: *tc.FT) ?Rect {
         const cursor = paint.Cursor.get(session) orelse return null;
-        const m = self.metrics;
+        const metrics = self.metrics;
         const rest: paint.CursorPosition = .{
-            .x = @as(f64, @floatFromInt(cursor.col)) * m.cell_w,
-            .y = @as(f64, @floatFromInt(cursor.row)) * m.cell_h,
+            .x = @as(f64, @floatFromInt(cursor.col)) * metrics.cell_w,
+            .y = @as(f64, @floatFromInt(cursor.row)) * metrics.cell_h,
         };
         const position = if (self.focused) self.frame_caret orelse rest else rest;
-        return .around(pad + position.x, self.gridTop() + position.y, m.cell_w, m.cell_h);
+        return .around(pad + position.x, self.gridTop() + position.y, metrics.cell_w, metrics.cell_h);
     }
 
     fn message(self: *App) ?[]const u8 {
@@ -677,13 +685,13 @@ pub const App = struct {
         c.cairo_fill(cr);
         c.cairo_set_operator(cr, c.CAIRO_OPERATOR_OVER);
         if (tab) |active| if (active.session) |session| {
-            const m = self.metrics;
+            const metrics = self.metrics;
             paint.paintCells(cr, session, .{
                 .x = pad,
                 .y = self.gridTop(),
-                .w = @as(f64, @floatFromInt(tc.ft_cols(session))) * m.cell_w,
-                .h = @as(f64, @floatFromInt(tc.ft_rows(session))) * m.cell_h,
-                .metrics = m,
+                .w = @as(f64, @floatFromInt(tc.ft_cols(session))) * metrics.cell_w,
+                .h = @as(f64, @floatFromInt(tc.ft_rows(session))) * metrics.cell_h,
+                .metrics = metrics,
                 .selection = active.selection,
                 .focused = self.focused,
                 .hollow_cursor = true,

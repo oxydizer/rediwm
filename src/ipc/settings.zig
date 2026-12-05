@@ -13,15 +13,15 @@ pub fn services(server: *Server, a: std.mem.Allocator) !protocol.Response {
     if (!client.busy() and !client.awaitingList() and !client.analyzed) client.analyze();
     const units = client.snapshot.units.items;
     const result = try a.alloc(protocol.ServiceData, units.len);
-    for (units, result) |u, *row| row.* = .{
-        .name = u.name,
-        .description = u.description,
-        .active = u.active,
-        .sub = u.sub,
-        .startup = u.startup,
-        .trigger = u.trigger,
-        .activation_us = u.time_us,
-        .editable = u.editable(),
+    for (units, result) |unit, *row| row.* = .{
+        .name = unit.name,
+        .description = unit.description,
+        .active = unit.active,
+        .sub = unit.sub,
+        .startup = unit.startup,
+        .trigger = unit.trigger,
+        .activation_us = unit.time_us,
+        .editable = unit.editable(),
     };
     return .{ .ok = .{ .services = .{
         .available = client.available(),
@@ -69,8 +69,8 @@ pub fn setAccent(server: *Server, color: [4]f32, persist: bool) !void {
 
 pub fn setNightLight(server: *Server, enabled: ?bool, temperature: ?u16, persist: bool) !void {
     var cfg = server.config.night_light;
-    if (enabled) |v| cfg.enabled = v;
-    if (temperature) |v| cfg.temperature = v;
+    if (enabled) |value| cfg.enabled = value;
+    if (temperature) |value| cfg.temperature = value;
     if (persist) try save.saveNightLightConfig(gpa, server.io, server.config.path, cfg);
     server.config.night_light = cfg;
     server.night_light.reconfigure(cfg);

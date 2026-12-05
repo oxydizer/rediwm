@@ -147,15 +147,15 @@ pub const Client = struct {
     fn drain(self: *Client) void {
         var buffer: [16384]u8 = undefined;
         while (self.fd >= 0) {
-            const n = c.read(self.fd, &buffer, buffer.len);
-            if (n < 0 and std.posix.errno(n) == .INTR) continue;
-            if (n < 0 and std.posix.errno(n) == .AGAIN) return;
-            if (n <= 0) {
+            const got = c.read(self.fd, &buffer, buffer.len);
+            if (got < 0 and std.posix.errno(got) == .INTR) continue;
+            if (got < 0 and std.posix.errno(got) == .AGAIN) return;
+            if (got <= 0) {
                 if (self.source) |source| source.remove();
                 self.source = null;
                 return;
             }
-            const count: usize = @intCast(n);
+            const count: usize = @intCast(got);
             if (self.bytes.items.len + count > fw.model.max_reply) {
                 self.bytes.clearRetainingCapacity();
                 if (self.child) |child| child.signal(.TERM);
@@ -176,16 +176,16 @@ pub const Client = struct {
     }
 
     fn setFailure(self: *Client, text: []const u8) void {
-        const n = @min(text.len, self.failure_buf.len);
-        @memcpy(self.failure_buf[0..n], text[0..n]);
-        self.failure_len = n;
+        const length = @min(text.len, self.failure_buf.len);
+        @memcpy(self.failure_buf[0..length], text[0..length]);
+        self.failure_len = length;
     }
 
     fn exited(raw: ?*anyopaque, _: *Child, exit: ?u32) void {
         const self: *Client = @ptrCast(@alignCast(raw.?));
         self.drain();
         self.child = null;
-        const op = self.op;
+        const operation = self.op;
         const pending = self.refresh_pending;
         self.cancel();
         self.refresh_pending = pending;
@@ -200,7 +200,7 @@ pub const Client = struct {
         } else if (std.json.parseFromSlice(fw.protocol.Reply, a, self.bytes.items, .{ .allocate = .alloc_always, .ignore_unknown_fields = true, .max_value_len = fw.model.max_reply })) |reply| {
             if (reply.value.failure) |text| self.setFailure(text);
             self.outcome = if (reply.value.failure == null) .ok else .failed;
-            if (op == .authorize) {
+            if (operation == .authorize) {
                 var discard = reply;
                 discard.deinit();
             } else {
@@ -209,13 +209,13 @@ pub const Client = struct {
             }
         } else |_| self.outcome = .broken;
         self.armRevert();
-        self.op = op;
+        self.op = operation;
         self.changed(self.owner);
     }
 
     /// One wake at the revert deadline so the page shows what came back.
     fn armRevert(self: *Client) void {
-        const left = if (self.status()) |s| s.revert_in else 0;
+        const left = if (self.status()) |found| found.revert_in else 0;
         if (left == 0) {
             if (self.revert_timer) |timer| timer.remove();
             self.revert_timer = null;

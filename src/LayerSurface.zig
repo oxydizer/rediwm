@@ -72,14 +72,14 @@ pub fn arrangeOutput(output: *Output) bool {
     var usable = base;
     const Layer = @import("wayland").server.zwlr.LayerShellV1.Layer;
     for ([_]Layer{ .overlay, .top, .bottom, .background }) |layer| {
-        var it = server.layer_surfaces.iterator(.reverse);
-        while (it.next()) |self| {
+        var iterator = server.layer_surfaces.iterator(.reverse);
+        while (iterator.next()) |self| {
             if (self.layer.output != output.wlr_output or !self.layer.initialized or self.layer.current.layer != layer) continue;
             if (self.reserves()) self.place(&full, &usable);
         }
     }
-    var it = server.layer_surfaces.iterator(.reverse);
-    while (it.next()) |self| {
+    var iterator = server.layer_surfaces.iterator(.reverse);
+    while (iterator.next()) |self| {
         if (self.layer.output == output.wlr_output and self.layer.initialized and !self.reserves()) self.place(&full, &usable);
     }
     const area: ?wlr.Box = if (std.meta.eql(usable, base)) null else usable;
@@ -185,7 +185,7 @@ fn committed(listener: *wl.Listener(*wlr.Surface), _: *wlr.Surface) void {
     }
     if (self.layer.current.committed.keyboard_interactivity and self.layer.current.keyboard_interactive == .on_demand and self.server.input.seat.pointer_state.focused_surface == self.layer.surface) self.focus();
     if (self.layer.current.keyboard_interactive == .none and self.server.input.seat.keyboard_state.focused_surface == self.layer.surface) self.server.input.seat.keyboardClearFocus();
-    if (self.server.idle) |im| im.recheckInhibitors();
+    if (self.server.idle) |idle| idle.recheckInhibitors();
 }
 fn outputDestroyed(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     const self: *Self = @fieldParentPtr("output_destroy", listener);
@@ -202,7 +202,7 @@ fn destroyed(listener: *wl.Listener(*wlr.LayerSurfaceV1), _: *wlr.LayerSurfaceV1
     layoutChanged(self.layer);
     self.layer.data = null;
     gpa.destroy(self);
-    if (server.idle) |im| im.recheckInhibitors();
+    if (server.idle) |idle| idle.recheckInhibitors();
 }
 pub fn focus(self: *Self) void {
     if (self.server.locker != null or self.server.polkit_dialog != null) return;

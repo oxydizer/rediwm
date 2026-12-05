@@ -359,7 +359,7 @@ pub fn parse(allocator: Allocator, bytes: []const u8, path: []const u8) !Config 
             continue;
         }
 
-        const eq = (if (state.section == .shortcut_slots or
+        const equals = (if (state.section == .shortcut_slots or
             state.section == .workspace_shortcut_slots)
             shortcut_slots.assignmentSeparator(line)
         else
@@ -367,9 +367,9 @@ pub fn parse(allocator: Allocator, bytes: []const u8, path: []const u8) !Config 
             fail(path, line_no, "expected key = value", .{});
             return error.InvalidConfig;
         };
-        const raw_key = std.mem.trim(u8, line[0..eq], " \t");
+        const raw_key = std.mem.trim(u8, line[0..equals], " \t");
         const key = unquoteKey(raw_key);
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
 
         try state.apply(&cfg, path, line_no, key, value, raw_key);
     }
@@ -522,9 +522,9 @@ pub fn parseKeybindsOnly(allocator: Allocator, bytes: []const u8) ![]Keybind {
             continue;
         }
         if (!in_keybinds) continue;
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = unquoteKey(std.mem.trim(u8, line[0..eq], " \t"));
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = unquoteKey(std.mem.trim(u8, line[0..equals], " \t"));
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         const spec = try keybinds.parseKeybind(key);
         const action_str = try theme_mod.unquote(value);
         const action = try keybinds.parseAction(action_str, allocator);

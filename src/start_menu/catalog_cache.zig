@@ -36,11 +36,11 @@ pub const Payload = struct {
 };
 
 pub fn cachePath(arena: Allocator, environ: std.process.Environ) ![]const u8 {
-    if (environ.getPosix("REDIWM_DISABLE_CATALOG_CACHE")) |v| {
-        if (v.len > 0 and !std.mem.eql(u8, v, "0") and !std.mem.eql(u8, v, "false")) return "";
+    if (environ.getPosix("REDIWM_DISABLE_CATALOG_CACHE")) |value| {
+        if (value.len > 0 and !std.mem.eql(u8, value, "0") and !std.mem.eql(u8, value, "false")) return "";
     }
-    if (environ.getPosix("REDIWM_CATALOG_CACHE_PATH")) |p| {
-        return arena.dupe(u8, p);
+    if (environ.getPosix("REDIWM_CATALOG_CACHE_PATH")) |path| {
+        return arena.dupe(u8, path);
     }
     if (environ.getPosix("XDG_CACHE_HOME")) |home| {
         const trimmed = std.mem.trimEnd(u8, home, "/");
@@ -81,15 +81,15 @@ pub fn keysMatch(payload: Payload, locale_tag: []const u8, current_desktop: []co
     if (!std.mem.eql(u8, payload.current_desktop, current_desktop)) return false;
     if (!std.mem.eql(u8, payload.path_env, path_env)) return false;
     if (payload.app_dirs.len != app_dirs.len) return false;
-    for (payload.app_dirs, app_dirs) |a, b| {
-        if (!std.mem.eql(u8, a, b)) return false;
+    for (payload.app_dirs, app_dirs) |app_dir, expected_dir| {
+        if (!std.mem.eql(u8, app_dir, expected_dir)) return false;
     }
     return true;
 }
 
-pub fn sourcesMatch(a: []const SourceIdent, b: []const SourceIdent) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| {
+pub fn sourcesMatch(first: []const SourceIdent, second: []const SourceIdent) bool {
+    if (first.len != second.len) return false;
+    for (first, second) |left, right| {
         if (!std.mem.eql(u8, left.path, right.path)) return false;
         if (left.mtime_sec != right.mtime_sec) return false;
         if (left.mtime_nsec != right.mtime_nsec) return false;
@@ -107,13 +107,13 @@ pub fn sortSources(sources: []SourceIdent) void {
 }
 
 pub fn statPath(io: Io, path: []const u8) ?SourceIdent {
-    const st = Io.Dir.cwd().statFile(io, path, .{}) catch return null;
-    const ns = st.mtime.nanoseconds;
+    const stat = Io.Dir.cwd().statFile(io, path, .{}) catch return null;
+    const ns = stat.mtime.nanoseconds;
     return .{
         .path = path,
         .mtime_sec = @intCast(@divTrunc(ns, 1_000_000_000)),
         .mtime_nsec = @intCast(@mod(ns, 1_000_000_000)),
-        .size = st.size,
+        .size = stat.size,
     };
 }
 
@@ -193,21 +193,21 @@ pub fn encode(arena: Allocator, payload: Payload) ![]u8 {
     }
     if (payload.entries.len > max_entries) return error.TooManyEntries;
     try putU32(&out, arena, @intCast(payload.entries.len));
-    for (payload.entries) |e| {
-        try putStr(&out, arena, e.id);
-        try putStr(&out, arena, e.desktop_file_path);
-        try putStr(&out, arena, e.name);
-        try putStr(&out, arena, e.generic_name orelse "");
-        try putStr(&out, arena, e.comment orelse "");
-        try putStr(&out, arena, e.icon orelse "");
-        try putStr(&out, arena, e.startup_wm_class orelse "");
-        try putStr(&out, arena, e.exec);
-        try putStr(&out, arena, e.path orelse "");
-        try putStr(&out, arena, e.try_exec orelse "");
-        try putStr(&out, arena, e.keywords);
-        try putStr(&out, arena, e.categories);
-        try out.append(arena, if (e.terminal) 1 else 0);
-        try out.append(arena, if (e.dbus_activatable) 1 else 0);
+    for (payload.entries) |entry| {
+        try putStr(&out, arena, entry.id);
+        try putStr(&out, arena, entry.desktop_file_path);
+        try putStr(&out, arena, entry.name);
+        try putStr(&out, arena, entry.generic_name orelse "");
+        try putStr(&out, arena, entry.comment orelse "");
+        try putStr(&out, arena, entry.icon orelse "");
+        try putStr(&out, arena, entry.startup_wm_class orelse "");
+        try putStr(&out, arena, entry.exec);
+        try putStr(&out, arena, entry.path orelse "");
+        try putStr(&out, arena, entry.try_exec orelse "");
+        try putStr(&out, arena, entry.keywords);
+        try putStr(&out, arena, entry.categories);
+        try out.append(arena, if (entry.terminal) 1 else 0);
+        try out.append(arena, if (entry.dbus_activatable) 1 else 0);
     }
     return out.toOwnedSlice(arena);
 }
@@ -215,45 +215,45 @@ pub fn encode(arena: Allocator, payload: Payload) ![]u8 {
 pub fn parse(arena: Allocator, bytes: []const u8) !Payload {
     if (bytes.len < magic.len + 4) return error.Truncated;
     if (!std.mem.eql(u8, bytes[0..magic.len], &magic)) return error.BadMagic;
-    var r = Cursor{ .bytes = bytes, .i = magic.len };
-    const version = try r.u16le();
+    var cursor = Cursor{ .bytes = bytes, .i = magic.len };
+    const version = try cursor.u16le();
     if (version != schema_version) return error.SchemaMismatch;
-    _ = try r.u16le();
-    const locale_tag = try r.str(arena);
-    const current_desktop = try r.str(arena);
-    const dir_count = try r.u32le();
+    _ = try cursor.u16le();
+    const locale_tag = try cursor.str(arena);
+    const current_desktop = try cursor.str(arena);
+    const dir_count = try cursor.u32le();
     if (dir_count > 64) return error.TooManyDirs;
     const app_dirs = try arena.alloc([]const u8, dir_count);
-    for (app_dirs) |*dir| dir.* = try r.str(arena);
-    const path_env = try r.str(arena);
-    const source_count = try r.u32le();
+    for (app_dirs) |*dir| dir.* = try cursor.str(arena);
+    const path_env = try cursor.str(arena);
+    const source_count = try cursor.u32le();
     if (source_count > max_sources) return error.TooManySources;
     const sources = try arena.alloc(SourceIdent, source_count);
     for (sources) |*src| {
         src.* = .{
-            .path = try r.str(arena),
-            .mtime_sec = try r.i64le(),
-            .mtime_nsec = try r.i64le(),
-            .size = try r.u64le(),
+            .path = try cursor.str(arena),
+            .mtime_sec = try cursor.i64le(),
+            .mtime_nsec = try cursor.i64le(),
+            .size = try cursor.u64le(),
         };
     }
-    const entry_count = try r.u32le();
+    const entry_count = try cursor.u32le();
     if (entry_count > max_entries) return error.TooManyEntries;
     const entries = try arena.alloc(AppEntry, entry_count);
-    for (entries) |*e| {
-        const id = try r.str(arena);
-        const desktop_file_path = try r.str(arena);
-        const name = try r.str(arena);
-        const generic = try r.str(arena);
-        const comment = try r.str(arena);
-        const icon = try r.str(arena);
-        const startup_wm_class = try r.str(arena);
-        const exec = try r.str(arena);
-        const path = try r.str(arena);
-        const try_exec = try r.str(arena);
-        const keywords = try r.str(arena);
-        const categories = try r.str(arena);
-        e.* = .{
+    for (entries) |*entry| {
+        const id = try cursor.str(arena);
+        const desktop_file_path = try cursor.str(arena);
+        const name = try cursor.str(arena);
+        const generic = try cursor.str(arena);
+        const comment = try cursor.str(arena);
+        const icon = try cursor.str(arena);
+        const startup_wm_class = try cursor.str(arena);
+        const exec = try cursor.str(arena);
+        const path = try cursor.str(arena);
+        const try_exec = try cursor.str(arena);
+        const keywords = try cursor.str(arena);
+        const categories = try cursor.str(arena);
+        entry.* = .{
             .id = id,
             .desktop_file_path = desktop_file_path,
             .name = name,
@@ -266,8 +266,8 @@ pub fn parse(arena: Allocator, bytes: []const u8) !Payload {
             .try_exec = if (try_exec.len == 0) null else try_exec,
             .keywords = keywords,
             .categories = categories,
-            .terminal = (try r.byte()) != 0,
-            .dbus_activatable = (try r.byte()) != 0,
+            .terminal = (try cursor.byte()) != 0,
+            .dbus_activatable = (try cursor.byte()) != 0,
         };
     }
     return .{
@@ -284,8 +284,8 @@ const Cursor = struct {
     bytes: []const u8,
     i: usize,
 
-    fn take(self: *Cursor, n: usize) ![]const u8 {
-        const end = std.math.add(usize, self.i, n) catch return error.Truncated;
+    fn take(self: *Cursor, count: usize) ![]const u8 {
+        const end = std.math.add(usize, self.i, count) catch return error.Truncated;
         if (end > self.bytes.len) return error.Truncated;
         const slice = self.bytes[self.i..end];
         self.i = end;
@@ -293,23 +293,23 @@ const Cursor = struct {
     }
 
     fn u16le(self: *Cursor) !u16 {
-        const b = try self.take(2);
-        return std.mem.readInt(u16, b[0..2], .little);
+        const bytes = try self.take(2);
+        return std.mem.readInt(u16, bytes[0..2], .little);
     }
     fn u32le(self: *Cursor) !u32 {
-        const b = try self.take(4);
-        return std.mem.readInt(u32, b[0..4], .little);
+        const bytes = try self.take(4);
+        return std.mem.readInt(u32, bytes[0..4], .little);
     }
     fn u64le(self: *Cursor) !u64 {
-        const b = try self.take(8);
-        return std.mem.readInt(u64, b[0..8], .little);
+        const bytes = try self.take(8);
+        return std.mem.readInt(u64, bytes[0..8], .little);
     }
     fn i64le(self: *Cursor) !i64 {
         return @bitCast(try self.u64le());
     }
     fn byte(self: *Cursor) !u8 {
-        const b = try self.take(1);
-        return b[0];
+        const bytes = try self.take(1);
+        return bytes[0];
     }
     fn str(self: *Cursor, arena: Allocator) ![]u8 {
         const len = try self.u32le();
@@ -319,28 +319,28 @@ const Cursor = struct {
     }
 };
 
-fn putU16(out: *std.ArrayList(u8), arena: Allocator, v: u16) !void {
+fn putU16(out: *std.ArrayList(u8), arena: Allocator, value: u16) !void {
     var buf: [2]u8 = undefined;
-    std.mem.writeInt(u16, &buf, v, .little);
+    std.mem.writeInt(u16, &buf, value, .little);
     try out.appendSlice(arena, &buf);
 }
-fn putU32(out: *std.ArrayList(u8), arena: Allocator, v: u32) !void {
+fn putU32(out: *std.ArrayList(u8), arena: Allocator, value: u32) !void {
     var buf: [4]u8 = undefined;
-    std.mem.writeInt(u32, &buf, v, .little);
+    std.mem.writeInt(u32, &buf, value, .little);
     try out.appendSlice(arena, &buf);
 }
-fn putU64(out: *std.ArrayList(u8), arena: Allocator, v: u64) !void {
+fn putU64(out: *std.ArrayList(u8), arena: Allocator, value: u64) !void {
     var buf: [8]u8 = undefined;
-    std.mem.writeInt(u64, &buf, v, .little);
+    std.mem.writeInt(u64, &buf, value, .little);
     try out.appendSlice(arena, &buf);
 }
-fn putI64(out: *std.ArrayList(u8), arena: Allocator, v: i64) !void {
-    try putU64(out, arena, @bitCast(v));
+fn putI64(out: *std.ArrayList(u8), arena: Allocator, value: i64) !void {
+    try putU64(out, arena, @bitCast(value));
 }
-fn putStr(out: *std.ArrayList(u8), arena: Allocator, s: []const u8) !void {
-    if (s.len > max_string) return error.StringTooLong;
-    try putU32(out, arena, @intCast(s.len));
-    try out.appendSlice(arena, s);
+fn putStr(out: *std.ArrayList(u8), arena: Allocator, text: []const u8) !void {
+    if (text.len > max_string) return error.StringTooLong;
+    try putU32(out, arena, @intCast(text.len));
+    try out.appendSlice(arena, text);
 }
 
 fn sampleEntry() AppEntry {

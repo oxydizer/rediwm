@@ -10,9 +10,9 @@ pub fn decode(a: std.mem.Allocator, bytes: []const u8, label: []const u8) ![]u8 
     if (std.mem.trim(u8, trimmed[stop + end.len ..], " \t\r\n").len != 0) return error.InvalidArmor;
     var encoded: std.ArrayList(u8) = .empty;
     defer encoded.deinit(a);
-    for (trimmed[begin.len..stop]) |ch| {
-        if (std.ascii.isWhitespace(ch)) continue;
-        try encoded.append(a, ch);
+    for (trimmed[begin.len..stop]) |char| {
+        if (std.ascii.isWhitespace(char)) continue;
+        try encoded.append(a, char);
     }
     const decoder = std.base64.standard.Decoder;
     const out = try a.alloc(u8, try decoder.calcSizeForSlice(encoded.items));

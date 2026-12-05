@@ -31,9 +31,9 @@ pub fn main(init: std.process.Init) u8 {
         var chunk: [4096]u8 = undefined;
         const got = c.read(0, &chunk, chunk.len);
         if (got <= 0) break;
-        const n: usize = @intCast(got);
-        if (input.items.len + n > 16 * 1024) return fail("request too large");
-        input.appendSlice(a, chunk[0..n]) catch return fail("out of memory");
+        const count: usize = @intCast(got);
+        if (input.items.len + count > 16 * 1024) return fail("request too large");
+        input.appendSlice(a, chunk[0..count]) catch return fail("out of memory");
     }
     var parsed = std.json.parseFromSlice(Request, a, input.items, .{ .allocate = .alloc_always }) catch return fail("invalid request");
     defer parsed.deinit();
@@ -148,11 +148,11 @@ fn perform(io: std.Io, caller_uid: u32, request: Request) !void {
 }
 
 fn lookupUser(name: []const u8) ?struct { uid: u32, gid: u32 } {
-    const z = a.dupeSentinel(u8, name, 0) catch return null;
-    defer a.free(z);
-    const pw = c.getpwnam(z);
-    if (pw == null) return null;
-    return .{ .uid = pw.*.pw_uid, .gid = pw.*.pw_gid };
+    const name_z = a.dupeSentinel(u8, name, 0) catch return null;
+    defer a.free(name_z);
+    const entry = c.getpwnam(name_z);
+    if (entry == null) return null;
+    return .{ .uid = entry.*.pw_uid, .gid = entry.*.pw_gid };
 }
 
 fn localAccount(name: []const u8) bool {
@@ -164,9 +164,9 @@ fn localNameFromPasswd(name: []const u8) bool {
     if (fd < 0) return false;
     defer _ = c.close(fd);
     var bytes: [1024 * 1024]u8 = undefined;
-    const n = c.read(fd, &bytes, bytes.len);
-    if (n <= 0) return false;
-    var lines = std.mem.splitScalar(u8, bytes[0..@intCast(n)], '\n');
+    const got = c.read(fd, &bytes, bytes.len);
+    if (got <= 0) return false;
+    var lines = std.mem.splitScalar(u8, bytes[0..@intCast(got)], '\n');
     while (lines.next()) |line| {
         const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
         if (std.mem.eql(u8, line[0..colon], name)) return true;
@@ -183,9 +183,9 @@ fn adminGroup() ?[]const u8 {
 const GroupInfo = struct { gid: u32, members: [*c][*c]u8 };
 
 fn lookupGroup(name: []const u8) ?GroupInfo {
-    const z = a.dupeSentinel(u8, name, 0) catch return null;
-    defer a.free(z);
-    const group = c.getgrnam(z) orelse return null;
+    const name_z = a.dupeSentinel(u8, name, 0) catch return null;
+    defer a.free(name_z);
+    const group = c.getgrnam(name_z) orelse return null;
     return .{ .gid = group.*.gr_gid, .members = group.*.gr_mem };
 }
 
@@ -211,18 +211,18 @@ fn adminCount(io: std.Io) usize {
     var count: usize = 0;
     c.setpwent();
     defer c.endpwent();
-    while (c.getpwent()) |pw| {
-        const shell = if (pw.*.pw_shell) |value| std.mem.span(value) else "";
-        if (!ws.loginAccount(range, pw.*.pw_uid, shell)) continue;
-        const name = std.mem.span(pw.*.pw_name);
-        if (groupContains(group_name, name, pw.*.pw_gid)) count += 1;
+    while (c.getpwent()) |entry| {
+        const shell = if (entry.*.pw_shell) |value| std.mem.span(value) else "";
+        if (!ws.loginAccount(range, entry.*.pw_uid, shell)) continue;
+        const name = std.mem.span(entry.*.pw_name);
+        if (groupContains(group_name, name, entry.*.pw_gid)) count += 1;
     }
     return count;
 }
 
 fn isCaller(uid: u32, target: []const u8) bool {
-    const pw = c.getpwuid(uid) orelse return false;
-    return std.mem.eql(u8, std.mem.span(pw.*.pw_name), target);
+    const entry = c.getpwuid(uid) orelse return false;
+    return std.mem.eql(u8, std.mem.span(entry.*.pw_name), target);
 }
 
 fn userLoggedIn(io: std.Io, user: []const u8) !bool {
@@ -237,19 +237,19 @@ fn userLoggedIn(io: std.Io, user: []const u8) !bool {
     defer output.deinit(a);
     while (true) {
         var chunk: [256]u8 = undefined;
-        const n = c.read(output_fd, &chunk, chunk.len);
-        if (n < 0) {
+        const got = c.read(output_fd, &chunk, chunk.len);
+        if (got < 0) {
             child.kill(io);
             _ = child.wait(io) catch {};
             return error.LogindQueryFailed;
         }
-        if (n == 0) break;
-        if (output.items.len + @as(usize, @intCast(n)) > 4096) {
+        if (got == 0) break;
+        if (output.items.len + @as(usize, @intCast(got)) > 4096) {
             child.kill(io);
             _ = child.wait(io) catch {};
             return error.LogindResponseTooLarge;
         }
-        try output.appendSlice(a, chunk[0..@intCast(n)]);
+        try output.appendSlice(a, chunk[0..@intCast(got)]);
     }
     _ = c.close(output_fd);
     const result = try child.wait(io);
@@ -313,9 +313,9 @@ fn localGroup(name: []const u8) bool {
     if (fd < 0) return false;
     defer _ = c.close(fd);
     var bytes: [1024 * 1024]u8 = undefined;
-    const n = c.read(fd, &bytes, bytes.len);
-    if (n <= 0) return false;
-    var lines = std.mem.splitScalar(u8, bytes[0..@intCast(n)], '\n');
+    const got = c.read(fd, &bytes, bytes.len);
+    if (got <= 0) return false;
+    var lines = std.mem.splitScalar(u8, bytes[0..@intCast(got)], '\n');
     while (lines.next()) |line| {
         const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
         if (std.mem.eql(u8, line[0..colon], name)) return true;
@@ -325,9 +325,9 @@ fn localGroup(name: []const u8) bool {
 
 fn findTool(paths: []const []const u8) ![]const u8 {
     for (paths) |path| {
-        const z = try a.dupeSentinel(u8, path, 0);
-        defer a.free(z);
-        if (c.access(z, c.X_OK) == 0) return path;
+        const path_z = try a.dupeSentinel(u8, path, 0);
+        defer a.free(path_z);
+        if (c.access(path_z, c.X_OK) == 0) return path;
     }
     return error.ToolNotFound;
 }
@@ -343,9 +343,9 @@ fn run(io: std.Io, argv: []const []const u8, stdin_bytes: ?[]const u8) !void {
         if (input_fd < 0) return error.PipeFailed;
         var written: usize = 0;
         while (written < bytes.len) {
-            const n = c.write(input_fd, bytes.ptr + written, bytes.len - written);
-            if (n <= 0) return error.WriteFailed;
-            written += @intCast(n);
+            const wrote = c.write(input_fd, bytes.ptr + written, bytes.len - written);
+            if (wrote <= 0) return error.WriteFailed;
+            written += @intCast(wrote);
         }
         if (c.lseek(input_fd, 0, c.SEEK_SET) < 0) return error.SeekFailed;
         options.stdin = .{ .file = .{ .handle = input_fd, .flags = .{ .nonblocking = false } } };
@@ -377,9 +377,9 @@ fn writeAutologin(io: std.Io, user: ?[]const u8, session: ?[]const u8) !void {
     if (c.fchmod(fd, 0o644) != 0) return error.ConfigModeFailed;
     var offset: usize = 0;
     while (offset < new.len) {
-        const n = c.write(fd, new.ptr + offset, new.len - offset);
-        if (n <= 0) return error.ConfigWriteFailed;
-        offset += @intCast(n);
+        const wrote = c.write(fd, new.ptr + offset, new.len - offset);
+        if (wrote <= 0) return error.ConfigWriteFailed;
+        offset += @intCast(wrote);
     }
     if (c.fsync(fd) != 0) return error.ConfigSyncFailed;
     if (c.rename(temp.ptr, dm_conf_path) != 0) return error.ConfigRenameFailed;

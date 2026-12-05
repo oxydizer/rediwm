@@ -40,10 +40,10 @@ pub const Result = struct {
     pub fn deinit(self: *Result, allocator: std.mem.Allocator) void {
         allocator.free(self.output_name);
         allocator.free(self.capture_mode);
-        if (self.path) |p| allocator.free(p);
-        if (self.data) |d| allocator.free(d);
-        if (self.png) |p| allocator.free(p);
-        if (self.err_msg) |e| allocator.free(e);
+        if (self.path) |path| allocator.free(path);
+        if (self.data) |owned| allocator.free(owned);
+        if (self.png) |png| allocator.free(png);
+        if (self.err_msg) |err_msg| allocator.free(err_msg);
     }
 };
 
@@ -95,9 +95,9 @@ pub const WorkerPool = struct {
         const threads = try allocator.alloc(std.Thread, num_workers);
         errdefer allocator.free(threads);
 
-        for (threads, 0..) |*t, i| {
+        for (threads, 0..) |*thread, i| {
             _ = i;
-            t.* = try std.Thread.spawn(.{}, workerThreadMain, .{pool});
+            thread.* = try std.Thread.spawn(.{}, workerThreadMain, .{pool});
         }
         pool.threads = threads;
 
@@ -126,8 +126,8 @@ pub const WorkerPool = struct {
         pool.broadcast();
         pool.unlock();
 
-        for (pool.threads) |t| {
-            t.join();
+        for (pool.threads) |thread| {
+            thread.join();
         }
         pool.allocator.free(pool.threads);
 
@@ -140,7 +140,7 @@ pub const WorkerPool = struct {
         for (pool.job_queue.items) |*job| {
             pool.allocator.free(job.output_name);
             pool.allocator.free(job.capture_mode);
-            if (job.path) |p| pool.allocator.free(p);
+            if (job.path) |path| pool.allocator.free(path);
             pool.allocator.free(job.pixels);
         }
         pool.job_queue.deinit(pool.allocator);

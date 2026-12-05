@@ -4,52 +4,52 @@ const paint_mod = @import("../paint.zig");
 const sdf = @import("../sdf.zig");
 const Color = @import("../text.zig").Color;
 
-pub fn paint(r: *paint_mod.Renderer, l: scrollbar.Look) void {
-    const box = l.track;
-    r.fillRect(box.x, box.y, box.w, box.h, .{ .color = l.track_fill, .radius = l.track_radius });
-    if (l.track_stripe[3] <= 0 or l.stripe_period <= 0 or l.stripe_width <= 0) return;
-    const period = l.stripe_period;
-    const half_width = @min(l.stripe_width, period) / 2;
-    const normal = @sqrt(1 + l.stripe_slope * l.stripe_slope);
-    const s = r.scale;
+pub fn paint(renderer: *paint_mod.Renderer, look: scrollbar.Look) void {
+    const box = look.track;
+    renderer.fillRect(box.x, box.y, box.w, box.h, .{ .color = look.track_fill, .radius = look.track_radius });
+    if (look.track_stripe[3] <= 0 or look.stripe_period <= 0 or look.stripe_width <= 0) return;
+    const period = look.stripe_period;
+    const half_width = @min(look.stripe_width, period) / 2;
+    const normal = @sqrt(1 + look.stripe_slope * look.stripe_slope);
+    const scale = renderer.scale;
     var left = box.x;
     var top = box.y;
     var right = box.x + box.w;
     var bottom = box.y + box.h;
-    if (r.effectiveClip()) |clip| {
+    if (renderer.effectiveClip()) |clip| {
         left = @max(left, clip.x);
         top = @max(top, clip.y);
         right = @min(right, clip.x + clip.w);
         bottom = @min(bottom, clip.y + clip.h);
     }
-    const x0: i32 = @intFromFloat(@floor(@max(0, left * s)));
-    const y0: i32 = @intFromFloat(@floor(@max(0, top * s)));
-    const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.width)), right * s)));
-    const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.height)), bottom * s)));
-    const color: Color = .{ .r = l.track_stripe[0], .g = l.track_stripe[1], .b = l.track_stripe[2], .a = l.track_stripe[3] };
+    const x0: i32 = @intFromFloat(@floor(@max(0, left * scale)));
+    const y0: i32 = @intFromFloat(@floor(@max(0, top * scale)));
+    const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.width)), right * scale)));
+    const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), bottom * scale)));
+    const color: Color = .{ .r = look.track_stripe[0], .g = look.track_stripe[1], .b = look.track_stripe[2], .a = look.track_stripe[3] };
     var solid: u32 = 0;
     paint_mod.blendPixel(&solid, color, 1);
     // Away from the rounded ends the channel's edge is a straight side: a pixel
     // this far inside both sides is wholly covered, with no distance to work out.
-    const radius = @min(l.track_radius, @min(box.w, box.h) / 2);
-    const clear = 0.5 / s + 1e-3;
-    r.clean = false;
+    const radius = @min(look.track_radius, @min(box.w, box.h) / 2);
+    const clear = 0.5 / scale + 1e-3;
+    renderer.clean = false;
     var py = y0;
     while (py < y1) : (py += 1) {
-        const y = (@as(f32, @floatFromInt(py)) + 0.5) / s - box.y;
+        const y = (@as(f32, @floatFromInt(py)) + 0.5) / scale - box.y;
         const side_y = @abs(y - box.h / 2) - box.h / 2;
         var px = x0;
         while (px < x1) : (px += 1) {
-            const x = (@as(f32, @floatFromInt(px)) + 0.5) / s - box.x;
-            const along = if (l.axis == .vertical) y else x;
-            const across = if (l.axis == .vertical) x else y;
-            const stripe = sdf.coverage((@abs(phase(across * l.stripe_slope + along, period) - period / 2) - half_width) * s / normal);
+            const x = (@as(f32, @floatFromInt(px)) + 0.5) / scale - box.x;
+            const along = if (look.axis == .vertical) y else x;
+            const across = if (look.axis == .vertical) x else y;
+            const stripe = sdf.coverage((@abs(phase(across * look.stripe_slope + along, period) - period / 2) - half_width) * scale / normal);
             if (stripe <= 0) continue;
             const side_x = @abs(x - box.w / 2) - box.w / 2;
             const inside = side_x <= -clear and side_y <= -clear and !(side_x > -radius and side_y > -radius);
-            const cover = if (inside) stripe else stripe * sdf.coverage(sdf.sdRoundedBox(x, y, 0, 0, box.w, box.h, l.track_radius) * s);
+            const cover = if (inside) stripe else stripe * sdf.coverage(sdf.sdRoundedBox(x, y, 0, 0, box.w, box.h, look.track_radius) * scale);
             if (cover <= 0) continue;
-            const pixel = &r.pixels[@intCast(py * r.width + px)];
+            const pixel = &renderer.pixels[@intCast(py * renderer.width + px)];
             if (cover >= 1 and color.a >= 1) pixel.* = solid else paint_mod.blendPixel(pixel, color, cover);
         }
     }
@@ -57,10 +57,10 @@ pub fn paint(r: *paint_mod.Renderer, l: scrollbar.Look) void {
 
 /// `@mod(v, period)`, without the soft-float remainder a baseline x86_64 build
 /// calls for it: the quotient's whole part, then the exact remainder in f64.
-fn phase(v: f32, period: f32) f32 {
-    if (!(v >= 0) or v / period > 1e9) return @mod(v, period);
-    const whole: f64 = @floatFromInt(@as(i64, @intFromFloat(v / period)));
-    var rem = @as(f64, v) - whole * @as(f64, period);
+fn phase(value: f32, period: f32) f32 {
+    if (!(value >= 0) or value / period > 1e9) return @mod(value, period);
+    const whole: f64 = @floatFromInt(@as(i64, @intFromFloat(value / period)));
+    var rem = @as(f64, value) - whole * @as(f64, period);
     if (rem < 0) rem += period else if (rem >= period) rem -= period;
     return @floatCast(rem);
 }

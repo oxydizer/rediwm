@@ -13,6 +13,43 @@ lines above it. Group files are `host_*.zig` beside the host (`files/app_*.zig`)
 or a lowercase directory named after a TitleCase host (`Dock.zig` → `dock/`).
 `rg 'fn name\('` finds any body directly.
 
+## Split files
+
+The rules for splitting are in the root [AGENTS.md](../../AGENTS.md).
+
+Large types are spread over sibling files by concern. A TitleCase host keeps
+its methods in a lowercase directory: `Toplevel.zig` (`toplevel/`),
+`Input.zig` (`input/`), `Taskbar.zig` (`taskbar/`), `Server.zig` (`server/`),
+`Output.zig` (`output/`), `World.zig` (`world/`), `Dock.zig` (`dock/`),
+`Keyboard.zig` (`keyboard/`). Other hosts keep them beside them under a
+prefix: `files/app.zig`, `pdf/app.zig`, `desktop/app.zig`, `images/app.zig`,
+`editor/app.zig` (`app_*.zig`); `files/Client.zig` and the `Client` in
+`editor/main.zig` and `pdf/main.zig` (`client_*.zig`); the `Desktop` in
+`desktop/embedded.zig` (`embedded_tiles.zig`);
+`control_center/ControlCenter.zig` (`tree`, `keys`, `relayout`, `paint.zig`);
+`start_menu/StartMenu.zig` (`menu_*.zig`); `session/lock.zig`, `power.zig`
+(`lock_*`, `power_*.zig`); `systemd.zig` (`systemd/`); `network/manager.zig`,
+`dbus/connection.zig`, `ipc/wait.zig`, `ui/input.zig` (`<name>_*.zig`).
+`ipc/protocol_*.zig`, `ipc/handlers_*.zig`,
+`config/loader_*.zig`, `control_center/sections/appearance_*.zig`,
+`display_*.zig`, `printers_*.zig` and `msg/msg_*.zig`, `ui/paint_*.zig`, `ui/text_*.zig`,
+`ui/theme_*.zig`, `ui/anim_*.zig`, `chrome_paint.zig` re-export their public
+declarations from the original file. `handleRequest`/`handleAction` dispatch
+groups of tags to `handlers_*.zig`, each a `switch` with `else => unreachable`.
+`build.zig` keeps the options and shared modules; programs, data, session
+binaries and test steps are in `build/` and run in the order `build()` calls
+them.
+
+C splits keep the public header and the file's lifecycle in the original
+(`projection.c`, `scene_output.c`, `scene_pass.c`), with the parts
+(`projection_*.c`, …) sharing a private `*_internal.h`: the structs, and small
+per-item helpers as `static inline` (no LTO, so a file boundary must not cost
+them inlining); other shared functions lose `static` and take the file's
+prefix. `build/support.zig` lists the parts, and fixtures that `#include` a .c
+include every part (`projection_test.c`); their cases are `*_test_*.c` files
+included into the same unit. The transfers helper is `files/torrent/helper*.cpp`
+around `helper.hpp`, all in `namespace helper`.
+
 ## Programs
 
 | Binary | Root | Code |

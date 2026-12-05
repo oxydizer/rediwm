@@ -226,7 +226,7 @@ pub const Toast = struct {
         var arena: std.heap.ArenaAllocator = .init(toast.arena.child_allocator);
         errdefer arena.deinit();
         const a = arena.allocator();
-        const t = theme.global;
+        const tokens = theme.global;
 
         // A generous icon tile beside the text, like the other charcoal shell panels.
         const tile_children = try a.alloc(Widget, 1);
@@ -247,12 +247,12 @@ pub const Toast = struct {
                 .content = if (data.summary.len > 0) data.summary else if (data.app_name.len > 0) data.app_name else i18n.tr("Notification"),
                 .font_size = 15,
                 .weight = 600,
-                .color = t.notification_fg orelse t.window_fg,
+                .color = tokens.notification_fg orelse tokens.window_fg,
             } },
             .width = .{ .flex = 1 },
         };
         header[1] = .{
-            .kind = .{ .text = .{ .content = i18n.tr("now"), .font_size = 11, .color = t.notification_dim orelse t.window_dim } },
+            .kind = .{ .text = .{ .content = i18n.tr("now"), .font_size = 11, .color = tokens.notification_dim orelse tokens.window_dim } },
             .width = .{ .fixed = 52 },
         };
         header[2] = .{
@@ -282,7 +282,7 @@ pub const Toast = struct {
         };
         for (lines, 0..) |line, i| {
             content[i + 1] = .{
-                .kind = .{ .text = .{ .content = line, .font_size = 13, .color = t.notification_dim orelse t.window_dim } },
+                .kind = .{ .text = .{ .content = line, .font_size = 13, .color = tokens.notification_dim orelse tokens.window_dim } },
                 .width = .{ .percent = 1 },
             };
         }
@@ -307,7 +307,7 @@ pub const Toast = struct {
         }
         const root_children = try a.alloc(Widget, 2);
         root_children[0] = .{
-            .kind = .{ .rect = .{ .color = t.notification_icon_bg orelse t.surface, .radius = 10 } },
+            .kind = .{ .rect = .{ .color = tokens.notification_icon_bg orelse tokens.surface, .radius = 10 } },
             .padding = ui.layout.Edges.all(8),
             .width = .{ .fixed = 56 },
             .height = .{ .fixed = 56 },
@@ -324,12 +324,12 @@ pub const Toast = struct {
         const border_col = if (urgency == 2)
             [4]f32{ 0.95, 0.25, 0.25, 0.95 } // Urgent red
         else
-            t.notification_border orelse t.border;
+            tokens.notification_border orelse tokens.border;
 
         const root: Widget = .{
             .kind = .{ .rect = .{
-                .color = t.notification_bg orelse t.window_bg,
-                .radius = t.notification_radius,
+                .color = tokens.notification_bg orelse tokens.window_bg,
+                .radius = tokens.notification_radius,
                 .border_width = if (urgency == 2) 2 else 1,
                 .border_color = border_col,
             } },
@@ -364,8 +364,8 @@ pub const Toast = struct {
     }
 
     pub fn renderX(toast: Toast, now_ms: i64) f32 {
-        const t = toast.slide.value(now_ms);
-        return toast.target_x + (1 - t) * slide_distance;
+        const progress = toast.slide.value(now_ms);
+        return toast.target_x + (1 - progress) * slide_distance;
     }
 
     pub fn renderY(toast: Toast, now_ms: i64) f32 {

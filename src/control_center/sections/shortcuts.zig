@@ -215,23 +215,23 @@ pub const Section = struct {
     held_sym: xkb.Keysym = .NoSymbol,
     held_mods: wlr.Keyboard.ModifierMask = .{},
 
-    pub fn deinit(s: *Section) void {
-        for (s.inline_commands.items) |entry| {
+    pub fn deinit(section: *Section) void {
+        for (section.inline_commands.items) |entry| {
             entry.deinit();
             gpa.destroy(entry);
         }
-        s.inline_commands.deinit(gpa);
-        if (s.search_field.kind == .text_input) gpa.free(s.search_field.kind.text_input.value);
-        s.arena.deinit();
-        s.editing_arena.deinit();
+        section.inline_commands.deinit(gpa);
+        if (section.search_field.kind == .text_input) gpa.free(section.search_field.kind.text_input.value);
+        section.arena.deinit();
+        section.editing_arena.deinit();
     }
 
     fn inlineCommand(
-        s: *Section,
+        section: *Section,
         id: []const u8,
         command: []const u8,
     ) !*InlineCommand {
-        for (s.inline_commands.items) |entry| {
+        for (section.inline_commands.items) |entry| {
             if (std.mem.eql(u8, entry.id, id)) {
                 try entry.sync(command);
                 return entry;
@@ -244,18 +244,18 @@ pub const Section = struct {
         entry.* = try InlineCommand.init(id, command);
         errdefer entry.deinit();
 
-        try s.inline_commands.append(gpa, entry);
+        try section.inline_commands.append(gpa, entry);
         return entry;
     }
 
     fn createInlineCommand(
-        s: *Section,
+        section: *Section,
         config: *const Config,
     ) !*InlineCommand {
-        const id = try nextCommandId(gpa, config, s);
+        const id = try nextCommandId(gpa, config, section);
         defer gpa.free(id);
 
-        const entry = try s.inlineCommand(id, "");
+        const entry = try section.inlineCommand(id, "");
         entry.is_new = true;
         return entry;
     }
@@ -321,12 +321,12 @@ pub const Section = struct {
     }
 
     pub fn commitInline(
-        s: *Section,
+        section: *Section,
         cc: *panel.ControlCenter,
         focused: ?*W,
     ) bool {
         const widget = focused orelse return false;
-        for (s.inline_commands.items) |entry| {
+        for (section.inline_commands.items) |entry| {
             if (widget != entry.widget) continue;
             if (!entry.isDirty()) return true;
 
@@ -343,10 +343,10 @@ pub const Section = struct {
         return false;
     }
 
-    pub fn autosaveInline(s: *Section, cc: *panel.ControlCenter) bool {
+    pub fn autosaveInline(section: *Section, cc: *panel.ControlCenter) bool {
         var saved = false;
         var failure = false;
-        for (s.inline_commands.items) |entry| {
+        for (section.inline_commands.items) |entry| {
             if (!entry.isDirty()) continue;
             saveInlineCommand(cc, entry) catch |err| {
                 entry.validation_error = inlineErrorMessage(err);
@@ -360,21 +360,21 @@ pub const Section = struct {
         return !failure;
     }
 
-    pub fn focusedInlineId(s: *Section, focused: ?*W) ?[]const u8 {
-        if (s.inline_focus) |id| {
-            s.inline_focus = null;
+    pub fn focusedInlineId(section: *Section, focused: ?*W) ?[]const u8 {
+        if (section.inline_focus) |id| {
+            section.inline_focus = null;
             return id;
         }
         const widget = focused orelse return null;
-        for (s.inline_commands.items) |entry| {
+        for (section.inline_commands.items) |entry| {
             if (entry.deleted) continue;
             if (widget == entry.widget) return entry.id;
         }
         return null;
     }
 
-    pub fn visibleInlineField(s: *Section, id: []const u8) ?*W {
-        for (s.inline_commands.items) |entry| {
+    pub fn visibleInlineField(section: *Section, id: []const u8) ?*W {
+        for (section.inline_commands.items) |entry| {
             if (entry.deleted) continue;
             if (std.mem.eql(u8, entry.id, id))
                 return entry.widget;
@@ -382,55 +382,55 @@ pub const Section = struct {
         return null;
     }
 
-    pub fn cancel(s: *Section) void {
-        s.cancelRecording();
+    pub fn cancel(section: *Section) void {
+        section.cancelRecording();
     }
 
-    pub fn cancelRecording(s: *Section) void {
-        s.pending = null;
-        s.confirm_reset = false;
-        s.held_keycode = null;
-        s.editing = null;
-        s.candidate = null;
-        _ = s.editing_arena.reset(.free_all);
-        s.message = "";
+    pub fn cancelRecording(section: *Section) void {
+        section.pending = null;
+        section.confirm_reset = false;
+        section.held_keycode = null;
+        section.editing = null;
+        section.candidate = null;
+        _ = section.editing_arena.reset(.free_all);
+        section.message = "";
     }
 
-    pub fn release(s: *Section, keycode: u32) void {
-        if (s.held_keycode == keycode) s.held_keycode = null;
+    pub fn release(section: *Section, keycode: u32) void {
+        if (section.held_keycode == keycode) section.held_keycode = null;
     }
 
-    pub fn modifiers(s: *Section, cc: *panel.ControlCenter, mods: wlr.Keyboard.ModifierMask) void {
-        if (s.held_keycode == null) return;
+    pub fn modifiers(section: *Section, cc: *panel.ControlCenter, mods: wlr.Keyboard.ModifierMask) void {
+        if (section.held_keycode == null) return;
         // Include modifiers pressed after the main key, retaining the chord
         // as keys are released in either order.
-        const combined = keys.relevantMods(@as(wlr.Keyboard.ModifierMask, @bitCast(@as(u32, @bitCast(s.held_mods)) | @as(u32, @bitCast(mods)))));
-        if (keys.pack(combined, s.held_sym) == keys.pack(s.held_mods, s.held_sym)) return;
-        s.capture(cc, s.held_keycode.?, s.held_sym, @bitCast(combined));
+        const combined = keys.relevantMods(@as(wlr.Keyboard.ModifierMask, @bitCast(@as(u32, @bitCast(section.held_mods)) | @as(u32, @bitCast(mods)))));
+        if (keys.pack(combined, section.held_sym) == keys.pack(section.held_mods, section.held_sym)) return;
+        section.capture(cc, section.held_keycode.?, section.held_sym, @bitCast(combined));
     }
 
-    pub fn capture(s: *Section, cc: *panel.ControlCenter, keycode: u32, sym: xkb.Keysym, mods: wlr.Keyboard.ModifierMask) void {
+    pub fn capture(section: *Section, cc: *panel.ControlCenter, keycode: u32, sym: xkb.Keysym, mods: wlr.Keyboard.ModifierMask) void {
         switch (sym) {
             xkb.Keysym.Escape => {
-                s.cancel();
+                section.cancel();
                 cc.refresh();
                 return;
             },
             xkb.Keysym.Super_L, xkb.Keysym.Super_R, xkb.Keysym.Control_L, xkb.Keysym.Control_R, xkb.Keysym.Shift_L, xkb.Keysym.Shift_R, xkb.Keysym.Alt_L, xkb.Keysym.Alt_R, xkb.Keysym.Caps_Lock, xkb.Keysym.Num_Lock => return,
             else => {},
         }
-        const target = s.editing orelse return;
+        const target = section.editing orelse return;
         const index = target.resolve(&cc.server.config) catch {
-            s.cancelRecording();
+            section.cancelRecording();
             cc.refresh();
             return;
         };
-        s.held_keycode = keycode;
-        s.held_sym = sym;
-        s.held_mods = @bitCast(keys.relevantMods(mods));
+        section.held_keycode = keycode;
+        section.held_sym = sym;
+        section.held_mods = @bitCast(keys.relevantMods(mods));
         const candidate: keys.Keybind = .{ .sym = keys.normalizeSym(sym), .modifiers = keys.relevantMods(mods), .action = target.action };
-        s.message = "";
-        s.candidate = candidate;
+        section.message = "";
+        section.candidate = candidate;
         const binds = cc.server.config.activeKeybinds();
         var i = binds.len;
         while (i > 0) {
@@ -438,24 +438,24 @@ pub const Section = struct {
             const bind = binds[i];
             if (keys.pack(bind.modifiers, bind.sym) != keys.pack(candidate.modifiers, candidate.sym)) continue;
             if (i != index and bind.action != .noop) {
-                s.candidate = null;
-                s.message = i18n.tr("Shortcut already in use. Try another.");
+                section.candidate = null;
+                section.message = i18n.tr("Shortcut already in use. Try another.");
             }
             break;
         }
         cc.refresh();
     }
 
-    pub fn apply(s: *Section, cc: *panel.ControlCenter) void {
-        const pending = s.pending orelse return;
-        s.pending = null;
+    pub fn apply(section: *Section, cc: *panel.ControlCenter) void {
+        const pending = section.pending orelse return;
+        section.pending = null;
         const config = &cc.server.config;
         const result = switch (pending) {
             .record => record: {
-                const target = s.editing orelse return;
+                const target = section.editing orelse return;
                 const index = target.resolve(config) catch |err| break :record err;
                 if (target.slot) |slot| {
-                    const candidate = s.candidate orelse return;
+                    const candidate = section.candidate orelse return;
                     break :record saving.saveSlot(
                         gpa,
                         cc.server.io,
@@ -467,36 +467,36 @@ pub const Section = struct {
                         target.commandSnapshot(),
                     );
                 }
-                break :record saving.saveMode(gpa, cc.server.io, config.path, config.activeKeybinds(), index, s.candidate orelse return, target.mode, target.commandSnapshot());
+                break :record saving.saveMode(gpa, cc.server.io, config.path, config.activeKeybinds(), index, section.candidate orelse return, target.mode, target.commandSnapshot());
             },
             .reset => |target| reset: {
                 if (target) |row| _ = row.resolve(config) catch |err| break :reset err;
-                if (s.rendered_mode != config.compositor.desktop_mode) break :reset error.ConfigChanged;
+                if (section.rendered_mode != config.compositor.desktop_mode) break :reset error.ConfigChanged;
                 break :reset saving.saveReset(gpa, cc.server.io, config, config.compositor.desktop_mode, if (target) |row| row.action else null);
             },
         };
         result catch |err| {
-            s.message = switch (err) {
+            section.message = switch (err) {
                 error.ShortcutConflict => i18n.tr("A factory shortcut is in use. Unassign it before resetting."),
                 else => i18n.tr("Could not save. Check the configuration file and try again."),
             };
             cc.refresh();
             return;
         };
-        s.cancel();
+        section.cancel();
         @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
         cc.refresh();
     }
 };
 
-fn nextCommandId(a: std.mem.Allocator, config: *const Config, s: *const Section) ![]const u8 {
-    var n: usize = 1;
-    while (true) : (n += 1) {
+fn nextCommandId(a: std.mem.Allocator, config: *const Config, section: *const Section) ![]const u8 {
+    var number: usize = 1;
+    while (true) : (number += 1) {
         var buf: [32]u8 = undefined;
-        const id = try std.fmt.bufPrint(&buf, "command-{d}", .{n});
+        const id = try std.fmt.bufPrint(&buf, "command-{d}", .{number});
         const action: keys.Action = .{ .custom_command = id };
         if (config.shortcut_commands.contains(id)) continue;
-        const reserved = for (s.inline_commands.items) |entry| {
+        const reserved = for (section.inline_commands.items) |entry| {
             if (std.mem.eql(u8, entry.id, id)) break true;
         } else false;
         if (reserved) continue;
@@ -510,8 +510,8 @@ fn nextCommandId(a: std.mem.Allocator, config: *const Config, s: *const Section)
 }
 
 fn text(value: []const u8, dim: bool) W {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = if (dim) 12 else 13, .weight = if (dim) 400 else 600, .color = if (dim) t.dim else t.fg } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = if (dim) 12 else 13, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } } };
 }
 fn button(cc: *panel.ControlCenter, id: usize, value: []const u8, icon: ?ui.layout.IconId, callback: *const fn (?*anyopaque, usize) void) W {
     return .{ .kind = .{ .button = .{ .label = value, .icon = icon, .owner = cc, .id = id, .on_click = callback } }, .height = .{ .fixed = 32 }, .width = if (icon != null) .{ .fixed = 32 } else .auto };
@@ -520,39 +520,39 @@ fn children(a: std.mem.Allocator, values: []const W) ![]W {
     return a.dupe(W, values);
 }
 
-pub fn build(s: *Section, cc: *panel.ControlCenter) void {
-    for (s.inline_commands.items) |entry| {
+pub fn build(section: *Section, cc: *panel.ControlCenter) void {
+    for (section.inline_commands.items) |entry| {
         entry.capture();
     }
     var index: usize = 0;
-    while (index < s.inline_commands.items.len) {
-        const entry = s.inline_commands.items[index];
+    while (index < section.inline_commands.items.len) {
+        const entry = section.inline_commands.items[index];
         const obsolete = !entry.is_new and
             !entry.isDirty() and
             !cc.server.config.shortcut_commands.contains(entry.id);
         if (entry.deleted or obsolete) {
-            _ = s.inline_commands.orderedRemove(index);
+            _ = section.inline_commands.orderedRemove(index);
             entry.deinit();
             gpa.destroy(entry);
         } else {
             index += 1;
         }
     }
-    _ = s.arena.reset(.retain_capacity);
-    s.targets = .empty;
-    s.group_count = 0;
-    buildGroups(s, cc, s.arena.allocator()) catch {
-        s.groups[0] = panel.outOfMemory();
-        s.group_count = 1;
+    _ = section.arena.reset(.retain_capacity);
+    section.targets = .empty;
+    section.group_count = 0;
+    buildGroups(section, cc, section.arena.allocator()) catch {
+        section.groups[0] = panel.outOfMemory();
+        section.group_count = 1;
         return;
     };
 }
 
-fn buildGroups(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !void {
-    const t = panel.palette();
+fn buildGroups(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !void {
+    const palette = panel.palette();
     const binds = cc.server.config.activeKeybinds();
     const mode = cc.server.config.compositor.desktop_mode;
-    s.rendered_mode = mode;
+    section.rendered_mode = mode;
     var factory = try saving.factoryConfig(a, mode);
     defer factory.deinit();
     const defaults = factory.activeKeybinds();
@@ -562,7 +562,7 @@ fn buildGroups(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !voi
     const commands = &cc.server.config.shortcut_commands;
     var command_ids: std.ArrayList([]const u8) = .empty;
     try command_ids.appendSlice(a, commands.keys());
-    for (s.inline_commands.items) |entry| {
+    for (section.inline_commands.items) |entry| {
         if ((entry.is_new or entry.isDirty()) and !commands.contains(entry.id)) {
             try command_ids.append(a, entry.id);
         }
@@ -570,37 +570,37 @@ fn buildGroups(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !voi
     const actions = try catalogue.actions(a, mode, effective, command_ids.items);
     const labels = try a.alloc([]const u8, effective.len);
     for (labels, effective) |*label, bind| label.* = saving.format(a, bind) catch i18n.tr("Unknown key");
-    const search = try searchField(s, cc);
-    const filter = try Filter.init(a, s.search_field.kind.text_input.value, .{ .turkish = i18n.isTurkish() });
+    const search = try searchField(section, cc);
+    const filter = try Filter.init(a, section.search_field.kind.text_input.value, .{ .turkish = i18n.isTurkish() });
     const searching = filter.query.len > 0;
-    s.groups[0] = .{ .kind = .container, .direction = .column, .gap = 8, .children = try children(a, &.{
+    section.groups[0] = .{ .kind = .container, .direction = .column, .gap = 8, .children = try children(a, &.{
         search,
-        try resetBar(s, cc, a, saving.canReset(effective, defaults, null) or saving.canResetSlots(&cc.server.config, null)),
+        try resetBar(section, cc, a, saving.canReset(effective, defaults, null) or saving.canResetSlots(&cc.server.config, null)),
     }) };
-    s.group_count = 1;
-    for (names, 0..) |name, g| {
+    section.group_count = 1;
+    for (names, 0..) |name, group| {
         var rows: std.ArrayList(W) = .empty;
-        const expanded = searching or !s.collapsed[g];
-        try rows.append(a, .{ .kind = .{ .row = .{ .owner = cc, .id = g, .on_click = if (searching) null else collapse } }, .height = .{ .fixed = 40 }, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(12, 0), .gap = 12, .@"align" = .center, .children = try children(a, &.{
-            .{ .kind = .{ .icon = .{ .id = icons[g], .color = t.window_fg } }, .width = .{ .fixed = 20 }, .height = .{ .fixed = 20 } },
+        const expanded = searching or !section.collapsed[group];
+        try rows.append(a, .{ .kind = .{ .row = .{ .owner = cc, .id = group, .on_click = if (searching) null else collapse } }, .height = .{ .fixed = 40 }, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(12, 0), .gap = 12, .@"align" = .center, .children = try children(a, &.{
+            .{ .kind = .{ .icon = .{ .id = icons[group], .color = palette.window_fg } }, .width = .{ .fixed = 20 }, .height = .{ .fixed = 20 } },
             blk: {
                 var title = text(name.get(), false);
                 title.width = .{ .flex = 1 };
                 break :blk title;
             },
-            .{ .kind = .{ .icon = .{ .id = if (expanded) .chevron_down else .chevron_up, .color = t.window_dim } }, .width = .{ .fixed = 16 }, .height = .{ .fixed = 16 } },
+            .{ .kind = .{ .icon = .{ .id = if (expanded) .chevron_down else .chevron_up, .color = palette.window_dim } }, .width = .{ .fixed = 16 }, .height = .{ .fixed = 16 } },
         }) });
-        if (expanded and g == catalogue.group(.noop)) for (effective, labels) |bind, label| {
+        if (expanded and group == catalogue.group(.noop)) for (effective, labels) |bind, label| {
             const title = i18n.tr("Disabled shortcut.");
-            if (bind.action == .noop and (filter.text(title, "") or filter.binding(label))) try appendRow(s, cc, a, &rows, title, "", .{ .action = .noop, .mode = mode }, bind, label, false, false);
+            if (bind.action == .noop and (filter.text(title, "") or filter.binding(label))) try appendRow(section, cc, a, &rows, title, "", .{ .action = .noop, .mode = mode }, bind, label, false, false);
         };
         if (expanded) for (actions) |action| {
-            if (catalogue.group(action) != g) continue;
+            if (catalogue.group(action) != group) continue;
             var title_buf: [1024]u8 = undefined;
             var desc_buf: [8192]u8 = undefined;
             const command = if (action == .custom_command)
                 commands.get(action.custom_command) orelse blk: {
-                    for (s.inline_commands.items) |entry| {
+                    for (section.inline_commands.items) |entry| {
                         if ((entry.is_new or entry.isDirty()) and
                             std.mem.eql(u8, entry.id, action.custom_command))
                             break :blk entry.current().value;
@@ -610,7 +610,7 @@ fn buildGroups(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !voi
             else
                 null;
             if (command) |value| {
-                _ = try s.inlineCommand(action.custom_command, value);
+                _ = try section.inlineCommand(action.custom_command, value);
             }
             const title = try a.dupe(u8, if (command != null and command.?.len != 0)
                 command.?
@@ -637,7 +637,7 @@ fn buildGroups(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !voi
                     cc.server.config.storedShortcutSlots(action),
                 );
                 try appendSlotRow(
-                    s,
+                    section,
                     cc,
                     a,
                     &rows,
@@ -653,7 +653,7 @@ fn buildGroups(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !voi
                     if (action == .custom_command and persisted_command == null) continue;
                     if (!slots.isOverflow(binds, action, assigned, slots.chord(bind))) continue;
                     try appendRow(
-                        s,
+                        section,
                         cc,
                         a,
                         &rows,
@@ -672,30 +672,30 @@ fn buildGroups(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !voi
             for (effective, labels) |bind, label| {
                 if (!keys.actionEql(bind.action, action)) continue;
                 const caption = if (first) description else "";
-                try appendRow(s, cc, a, &rows, if (first) title else "", caption, target, bind, label, first, first and saving.canReset(effective, defaults, action));
+                try appendRow(section, cc, a, &rows, if (first) title else "", caption, target, bind, label, first, first and saving.canReset(effective, defaults, action));
                 first = false;
             }
-            const adding = if (s.editing) |active| active.eql(target) else false;
-            if (first or adding) try appendRow(s, cc, a, &rows, if (first) title else "", if (first) description else "", target, null, i18n.tr("Not assigned"), false, first and saving.canReset(effective, defaults, action));
+            const adding = if (section.editing) |active| active.eql(target) else false;
+            if (first or adding) try appendRow(section, cc, a, &rows, if (first) title else "", if (first) description else "", target, null, i18n.tr("Not assigned"), false, first and saving.canReset(effective, defaults, action));
         };
         if (searching and rows.items.len == 1) continue;
-        if (expanded and g == catalogue.group(.{ .custom_command = "" })) {
+        if (expanded and group == catalogue.group(.{ .custom_command = "" })) {
             try rows.insert(a, 1, .{ .kind = .container, .padding = ui.layout.Edges.xy(12, 8), .children = try children(a, &.{
                 button(cc, 0, i18n.tr("Add Custom Command"), null, addCommand),
             }) });
         }
-        s.groups[s.group_count] = .{ .name = "shortcuts", .kind = .{ .rect = .{ .color = t.settings_card_bg, .radius = t.settings_card_radius, .border_width = 1, .border_color = t.window_divider, .relief = t.settings_card_relief } }, .direction = .column, .width = .{ .percent = 1 }, .children = rows.items };
-        s.group_count += 1;
+        section.groups[section.group_count] = .{ .name = "shortcuts", .kind = .{ .rect = .{ .color = palette.settings_card_bg, .radius = palette.settings_card_radius, .border_width = 1, .border_color = palette.window_divider, .relief = palette.settings_card_relief } }, .direction = .column, .width = .{ .percent = 1 }, .children = rows.items };
+        section.group_count += 1;
     }
-    if (searching and s.group_count == 1) {
-        s.groups[1] = text(i18n.tr("No matching shortcuts. Try an action name, command, or key combination."), true);
-        s.group_count = 2;
+    if (searching and section.group_count == 1) {
+        section.groups[1] = text(i18n.tr("No matching shortcuts. Try an action name, command, or key combination."), true);
+        section.group_count = 2;
     }
 }
 
-fn searchField(s: *Section, cc: *panel.ControlCenter) !W {
-    if (s.search_field.kind != .text_input) {
-        s.search_field = .{ .name = "shortcut_search", .kind = .{ .text_input = .{
+fn searchField(section: *Section, cc: *panel.ControlCenter) !W {
+    if (section.search_field.kind != .text_input) {
+        section.search_field = .{ .name = "shortcut_search", .kind = .{ .text_input = .{
             .field = .{ .leading_icon = .search },
             .placeholder = i18n.tr("Search shortcuts…"),
             .value = try gpa.dupe(u8, ""),
@@ -703,23 +703,23 @@ fn searchField(s: *Section, cc: *panel.ControlCenter) !W {
             .on_change = searchChanged,
         } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 36 }, .justify = .end, .@"align" = .center, .padding = .{ .right = 3 } };
     }
-    const has_query = s.search_field.kind.text_input.value.len > 0;
-    s.search_field.kind.text_input.placeholder = i18n.tr("Search shortcuts…");
-    s.search_field.kind.text_input.field.trailing = if (has_query) .accessory else .none;
-    s.search_clear = button(cc, 0, i18n.tr("Clear shortcut search"), .close, clearSearch);
-    s.search_field.children = if (has_query) (&s.search_clear)[0..1] else &.{};
-    return .{ .kind = .container, .width = .{ .percent = 1 }, .children = (&s.search_field)[0..1] };
+    const has_query = section.search_field.kind.text_input.value.len > 0;
+    section.search_field.kind.text_input.placeholder = i18n.tr("Search shortcuts…");
+    section.search_field.kind.text_input.field.trailing = if (has_query) .accessory else .none;
+    section.search_clear = button(cc, 0, i18n.tr("Clear shortcut search"), .close, clearSearch);
+    section.search_field.children = if (has_query) (&section.search_clear)[0..1] else &.{};
+    return .{ .kind = .container, .width = .{ .percent = 1 }, .children = (&section.search_field)[0..1] };
 }
 
-fn searchChanged(p: ?*anyopaque, _: usize, _: []const u8) void {
-    const cc = owner(p);
+fn searchChanged(context: ?*anyopaque, _: usize, _: []const u8) void {
+    const cc = owner(context);
     cc.shortcuts.cancel();
     cc.shortcuts.search_focus = true;
     cc.refresh();
 }
 
-fn clearSearch(p: ?*anyopaque, _: usize) void {
-    const cc = owner(p);
+fn clearSearch(context: ?*anyopaque, _: usize) void {
+    const cc = owner(context);
     const empty = gpa.dupe(u8, "") catch return;
     const field = &cc.shortcuts.search_field.kind.text_input;
     gpa.free(field.value);
@@ -729,9 +729,9 @@ fn clearSearch(p: ?*anyopaque, _: usize) void {
     searchChanged(cc, 0, empty);
 }
 
-fn resetBar(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, enabled: bool) !W {
+fn resetBar(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, enabled: bool) !W {
     var widgets: std.ArrayList(W) = .empty;
-    if (s.confirm_reset) {
+    if (section.confirm_reset) {
         try widgets.append(a, text(i18n.tr("Restore factory bindings for built-in actions in this desktop mode. Custom commands are kept."), true));
         try widgets.append(a, .{ .kind = .container, .gap = 8, .children = try children(a, &.{
             button(cc, 0, i18n.tr("Reset built-in shortcuts"), null, confirmReset),
@@ -742,12 +742,12 @@ fn resetBar(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, enabled
         if (!enabled) reset.kind.button.state = .disabled;
         try widgets.append(a, reset);
     }
-    if (s.editing == null and s.message.len != 0) try widgets.append(a, text(s.message, true));
+    if (section.editing == null and section.message.len != 0) try widgets.append(a, text(section.message, true));
     return .{ .kind = .container, .direction = .column, .@"align" = .start, .gap = 8, .children = widgets.items };
 }
 
 fn appendSlotRow(
-    s: *Section,
+    section: *Section,
     cc: *panel.ControlCenter,
     a: std.mem.Allocator,
     rows: *std.ArrayList(W),
@@ -758,13 +758,13 @@ fn appendSlotRow(
     assigned: slots.Slots,
     reset: bool,
 ) !void {
-    const t = panel.palette();
+    const palette = panel.palette();
     const binds = cc.server.config.activeKeybinds();
     var controls: std.ArrayList(W) = .empty;
     var recorder: ?usize = null;
 
     if (action_target.action == .custom_command and command != null) {
-        const entry = try s.inlineCommand(
+        const entry = try section.inlineCommand(
             action_target.action.custom_command,
             command.?,
         );
@@ -805,10 +805,10 @@ fn appendSlotRow(
         target.slot = slot;
         target.assigned = assigned;
         target.chord = assigned.get(slot);
-        const id = s.targets.items.len;
-        try s.targets.append(a, target);
+        const id = section.targets.items.len;
+        try section.targets.append(a, target);
 
-        const editing = if (s.editing) |active|
+        const editing = if (section.editing) |active|
             active.eql(target)
         else
             false;
@@ -838,8 +838,8 @@ fn appendSlotRow(
         try controls.append(a, chip);
     }
 
-    const reset_id = s.targets.items.len;
-    try s.targets.append(a, action_target);
+    const reset_id = section.targets.items.len;
+    try section.targets.append(a, action_target);
     var restore = if (action_target.action == .custom_command)
         button(cc, reset_id, i18n.tr("Delete command"), .close, deleteInlineCommand)
     else
@@ -853,7 +853,7 @@ fn appendSlotRow(
     try controls.append(a, restore);
 
     try rows.append(a, .{
-        .kind = .{ .rect = .{ .color = t.window_divider } },
+        .kind = .{ .rect = .{ .color = palette.window_divider } },
         .height = .{ .fixed = 1 },
         .width = .{ .percent = 1 },
     });
@@ -869,9 +869,9 @@ fn appendSlotRow(
     });
 
     if (recorder) |id| {
-        const prompt = if (s.message.len != 0)
-            s.message
-        else if (s.candidate) |candidate|
+        const prompt = if (section.message.len != 0)
+            section.message
+        else if (section.candidate) |candidate|
             saving.format(a, candidate) catch i18n.tr("Unknown key")
         else
             i18n.tr("Press keys to record. Esc cancels.");
@@ -885,7 +885,7 @@ fn appendSlotRow(
         );
         confirm.name = "save";
         confirm.kind.button.variant = .primary;
-        if (s.candidate == null)
+        if (section.candidate == null)
             confirm.kind.button.state = .disabled;
 
         var clear = button(
@@ -896,7 +896,7 @@ fn appendSlotRow(
             disableClicked,
         );
         clear.name = "unassign";
-        if (s.targets.items[id].chord == null)
+        if (section.targets.items[id].chord == null)
             clear.kind.button.state = .disabled;
 
         var cancel_btn = button(
@@ -925,21 +925,21 @@ fn appendSlotRow(
     }
 }
 
-fn appendRow(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, rows: *std.ArrayList(W), title: []const u8, description: []const u8, action_target: Target, bind: ?keys.Keybind, label: []const u8, add: bool, reset: bool) !void {
-    const t = panel.palette();
-    const id = s.targets.items.len;
+fn appendRow(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, rows: *std.ArrayList(W), title: []const u8, description: []const u8, action_target: Target, bind: ?keys.Keybind, label: []const u8, add: bool, reset: bool) !void {
+    const palette = panel.palette();
+    const id = section.targets.items.len;
     var target = action_target;
     if (bind) |binding| target.chord = keys.pack(binding.modifiers, binding.sym);
-    try s.targets.append(a, target);
-    const editing = if (s.editing) |active| active.eql(target) else false;
+    try section.targets.append(a, target);
+    const editing = if (section.editing) |active| active.eql(target) else false;
     const caption = if (editing)
-        (if (s.message.len > 0) s.message else i18n.tr("Press keys to record. Esc cancels."))
+        (if (section.message.len > 0) section.message else i18n.tr("Press keys to record. Esc cancels."))
     else if (description.len == 0 and bind != null and bind.?.inherited)
         i18n.tr("Inherited shortcut")
     else
         description;
     const shortcut = if (editing)
-        if (s.candidate) |candidate| saving.format(a, candidate) catch i18n.tr("Unknown key") else i18n.tr("Press new shortcut…")
+        if (section.candidate) |candidate| saving.format(a, candidate) catch i18n.tr("Unknown key") else i18n.tr("Press new shortcut…")
     else
         label;
     var controls: std.ArrayList(W) = .empty;
@@ -954,7 +954,7 @@ fn appendRow(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, rows: 
         var confirm = button(cc, id, i18n.tr("Save shortcut"), .checkmark, confirmClicked);
         confirm.name = "save";
         confirm.kind.button.variant = .primary;
-        if (s.candidate == null) confirm.kind.button.state = .disabled;
+        if (section.candidate == null) confirm.kind.button.state = .disabled;
         try controls.append(a, confirm);
         var cancel_btn = button(cc, id, i18n.tr("Cancel"), .close, cancelClicked);
         cancel_btn.name = "cancel";
@@ -972,41 +972,41 @@ fn appendRow(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator, rows: 
             try controls.append(a, restore);
         }
     }
-    try rows.append(a, .{ .kind = .{ .rect = .{ .color = t.window_divider } }, .height = .{ .fixed = 1 }, .width = .{ .percent = 1 } });
+    try rows.append(a, .{ .kind = .{ .rect = .{ .color = palette.window_divider } }, .height = .{ .fixed = 1 }, .width = .{ .percent = 1 } });
     try rows.append(a, .{ .kind = .container, .direction = .row, .height = .{ .fixed = 60 }, .width = .{ .percent = 1 }, .padding = ui.layout.Edges.xy(12, 0), .gap = 8, .@"align" = .center, .children = controls.items });
 }
 
-fn owner(p: ?*anyopaque) *panel.ControlCenter {
-    return @ptrCast(@alignCast(p.?));
+fn owner(context: ?*anyopaque) *panel.ControlCenter {
+    return @ptrCast(@alignCast(context.?));
 }
 
-fn addCommand(p: ?*anyopaque, _: usize) void {
-    const cc = owner(p);
-    const s = &cc.shortcuts;
-    const entry = s.createInlineCommand(&cc.server.config) catch return;
-    s.cancel();
-    s.inline_focus = entry.id;
-    s.reveal_inline_focus = true;
-    s.collapsed[catalogue.group(.{ .custom_command = "" })] = false;
-    if (s.search_field.kind == .text_input) {
-        const field = &s.search_field.kind.text_input;
+fn addCommand(context: ?*anyopaque, _: usize) void {
+    const cc = owner(context);
+    const shortcuts = &cc.shortcuts;
+    const entry = shortcuts.createInlineCommand(&cc.server.config) catch return;
+    shortcuts.cancel();
+    shortcuts.inline_focus = entry.id;
+    shortcuts.reveal_inline_focus = true;
+    shortcuts.collapsed[catalogue.group(.{ .custom_command = "" })] = false;
+    if (shortcuts.search_field.kind == .text_input) {
+        const field = &shortcuts.search_field.kind.text_input;
         field.value = gpa.realloc(field.value, 0) catch unreachable;
         field.cursor_pos = 0;
         field.selection_anchor = null;
     }
-    s.search_focus = false;
+    shortcuts.search_focus = false;
     cc.refresh();
 }
 
-fn deleteInlineCommand(p: ?*anyopaque, i: usize) void {
-    const cc = owner(p);
-    const s = &cc.shortcuts;
-    const target = s.targets.items[i];
+fn deleteInlineCommand(context: ?*anyopaque, i: usize) void {
+    const cc = owner(context);
+    const shortcuts = &cc.shortcuts;
+    const target = shortcuts.targets.items[i];
     if (target.action != .custom_command) return;
 
     const id = target.action.custom_command;
     const config = &cc.server.config;
-    for (s.inline_commands.items) |entry| {
+    for (shortcuts.inline_commands.items) |entry| {
         if (entry.deleted) continue;
         if (!std.mem.eql(u8, entry.id, id)) continue;
 
@@ -1016,15 +1016,15 @@ fn deleteInlineCommand(p: ?*anyopaque, i: usize) void {
         } else if (exists) {
             _ = target.resolve(config) catch return;
             saving.saveCustomCommand(gpa, cc.server.io, config, id, null) catch {
-                s.message = i18n.tr("Could not delete command");
+                shortcuts.message = i18n.tr("Could not delete command");
                 cc.refresh();
                 return;
             };
         }
 
         const persisted = !entry.is_new and exists;
-        s.inline_focus = null;
-        s.cancel();
+        shortcuts.inline_focus = null;
+        shortcuts.cancel();
         entry.deleted = true;
         if (persisted)
             @import("../../config_runtime/watcher.zig").reloadConfig(cc.server);
@@ -1034,10 +1034,10 @@ fn deleteInlineCommand(p: ?*anyopaque, i: usize) void {
 }
 
 fn startRecording(cc: *panel.ControlCenter, target: Target) bool {
-    const s = &cc.shortcuts;
-    s.cancel();
-    s.editing = target.copy(s.editing_arena.allocator()) catch {
-        s.cancelRecording();
+    const shortcuts = &cc.shortcuts;
+    shortcuts.cancel();
+    shortcuts.editing = target.copy(shortcuts.editing_arena.allocator()) catch {
+        shortcuts.cancelRecording();
         cc.refresh();
         return false;
     };
@@ -1045,60 +1045,60 @@ fn startRecording(cc: *panel.ControlCenter, target: Target) bool {
     return true;
 }
 
-fn edit(p: ?*anyopaque, i: usize) void {
-    const cc = owner(p);
+fn edit(context: ?*anyopaque, i: usize) void {
+    const cc = owner(context);
     const target = cc.shortcuts.targets.items[i];
     _ = target.resolve(&cc.server.config) catch return;
     _ = startRecording(cc, target);
 }
-fn addClicked(p: ?*anyopaque, i: usize) void {
-    const cc = owner(p);
+fn addClicked(context: ?*anyopaque, i: usize) void {
+    const cc = owner(context);
     var target = cc.shortcuts.targets.items[i];
     _ = target.resolve(&cc.server.config) catch return;
     target.chord = null;
     _ = startRecording(cc, target);
 }
-fn collapse(p: ?*anyopaque, i: usize) void {
-    const cc = owner(p);
+fn collapse(context: ?*anyopaque, i: usize) void {
+    const cc = owner(context);
     cc.shortcuts.collapsed[i] = !cc.shortcuts.collapsed[i];
     cc.shortcuts.cancel();
     cc.refresh();
 }
-fn cancelClicked(p: ?*anyopaque, _: usize) void {
-    const cc = owner(p);
+fn cancelClicked(context: ?*anyopaque, _: usize) void {
+    const cc = owner(context);
     cc.shortcuts.cancel();
     cc.refresh();
 }
-fn confirmClicked(p: ?*anyopaque, i: usize) void {
-    const s = &owner(p).shortcuts;
-    if (s.editing) |active| {
-        if (active.eql(s.targets.items[i])) s.pending = .record;
+fn confirmClicked(context: ?*anyopaque, i: usize) void {
+    const section = &owner(context).shortcuts;
+    if (section.editing) |active| {
+        if (active.eql(section.targets.items[i])) section.pending = .record;
     }
 }
 
-fn resetClicked(p: ?*anyopaque, i: usize) void {
-    const cc = owner(p);
+fn resetClicked(context: ?*anyopaque, i: usize) void {
+    const cc = owner(context);
     cc.shortcuts.cancel();
     cc.shortcuts.pending = .{ .reset = cc.shortcuts.targets.items[i] };
 }
 
-fn requestReset(p: ?*anyopaque, _: usize) void {
-    const cc = owner(p);
+fn requestReset(context: ?*anyopaque, _: usize) void {
+    const cc = owner(context);
     if (cc.shortcuts.rendered_mode != cc.server.config.compositor.desktop_mode) return;
     cc.shortcuts.cancel();
     cc.shortcuts.confirm_reset = true;
     cc.refresh();
 }
 
-fn confirmReset(p: ?*anyopaque, _: usize) void {
-    const cc = owner(p);
+fn confirmReset(context: ?*anyopaque, _: usize) void {
+    const cc = owner(context);
     if (!cc.shortcuts.confirm_reset) return;
     cc.shortcuts.confirm_reset = false;
     cc.shortcuts.pending = .{ .reset = null };
 }
 
-fn disableClicked(p: ?*anyopaque, i: usize) void {
-    const cc = owner(p);
+fn disableClicked(context: ?*anyopaque, i: usize) void {
+    const cc = owner(context);
     const target = cc.shortcuts.targets.items[i];
     const index = (target.resolve(&cc.server.config) catch return) orelse return;
     const bind = cc.server.config.activeKeybinds()[index];

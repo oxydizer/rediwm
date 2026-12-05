@@ -1,7 +1,7 @@
 //! The folder-size service (`sizetree.zig`) against real directories.
 const std = @import("std");
 const st = @import("sizetree.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const ops = @import("ops.zig");
 const makeTestDir = @import("../files_tests.zig").makeTestDir;
 

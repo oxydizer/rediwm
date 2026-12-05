@@ -45,6 +45,14 @@ test "an empty strip has no hits and no hash" {
     try std.testing.expectEqual(@as(u64, 0), tt.hash(s));
 }
 
+test "completion result changes the tab content hash" {
+    const success = [_]tt.Tab{.{ .id = 1, .title = "job", .active = false, .attention = true, .attention_kind = .success }};
+    const failure = [_]tt.Tab{.{ .id = 1, .title = "job", .active = false, .attention = true, .attention_kind = .failure }};
+    const neutral = [_]tt.Tab{.{ .id = 1, .title = "job", .active = false, .attention = true, .attention_kind = .neutral }};
+    try std.testing.expect(tt.hash(.{ .tabs = &success }) != tt.hash(.{ .tabs = &failure }));
+    try std.testing.expect(tt.hash(.{ .tabs = &success }) != tt.hash(.{ .tabs = &neutral }));
+}
+
 test "a retitled tab changes the hash but not the layout hash" {
     const a = strip();
     const b: tt.Strip = .{ .tabs = &retitled };

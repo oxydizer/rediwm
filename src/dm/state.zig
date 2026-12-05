@@ -40,13 +40,13 @@ pub fn checkAutologin(
     range: ws.UidRange,
     user_validator: *const fn (user: []const u8, range: ws.UidRange) bool,
 ) AutologinDecision {
-    const u = user orelse return .skip_bad_user;
-    const s = session_id orelse return .skip_bad_session;
+    const name = user orelse return .skip_bad_user;
+    const session = session_id orelse return .skip_bad_session;
     if (std.Io.Dir.accessAbsolute(io, marker_path, .{})) |_| return .skip_marker_exists else |_| {}
-    if (!user_validator(u, range)) return .skip_bad_user;
+    if (!user_validator(name, range)) return .skip_bad_user;
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
-    const resolved = ws.lookupSession(arena.allocator(), io, s, search_dirs) catch null;
+    const resolved = ws.lookupSession(arena.allocator(), io, session, search_dirs) catch null;
     return if (resolved == null) .skip_bad_session else .proceed;
 }
 

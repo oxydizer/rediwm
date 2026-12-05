@@ -31,39 +31,39 @@ pub const Options = struct {
 };
 
 /// Shared switch painter for widget trees and hand-laid panels.
-pub fn paint(r: *Renderer, box: Rect, opts: Options) void {
-    const t = r.palette orelse theme.global;
-    if (t.toggle_shaded) return paintShaded(r, box, opts, t);
-    const radius: f32 = if (opts.style == .settings) t.toggle_radius else box.h / 2;
-    var track = trackColor(t, opts);
-    var thumb = t.toggle_thumb orelse t.control_thumb;
+pub fn paint(renderer: *Renderer, box: Rect, opts: Options) void {
+    const palette = renderer.palette orelse theme.global;
+    if (palette.toggle_shaded) return paintShaded(renderer, box, opts, palette);
+    const radius: f32 = if (opts.style == .settings) palette.toggle_radius else box.h / 2;
+    var track = trackColor(palette, opts);
+    var thumb = palette.toggle_thumb orelse palette.control_thumb;
     if (opts.disabled) {
         track[3] *= 0.5;
         thumb[3] *= 0.5;
     }
-    r.fillRect(box.x, box.y, box.w, box.h, .{
-        .relief = if (opts.disabled) .flat else t.toggle_track_relief,
+    renderer.fillRect(box.x, box.y, box.w, box.h, .{
+        .relief = if (opts.disabled) .flat else palette.toggle_track_relief,
         .color = track,
         .radius = radius,
         .border_width = if (opts.focused and !opts.disabled) 2 else 0,
-        .border_color = t.controlFocusColor(),
+        .border_color = palette.controlFocusColor(),
     });
     const inset: f32 = 2;
     const side = @max(0, box.h - inset * 2);
     const x = box.x + inset + (box.w - 2 * inset - side) * restPosition(opts);
-    r.fillRect(x, box.y + inset, side, side, .{ .relief = if (opts.disabled) .flat else t.toggle_thumb_relief, .color = thumb, .radius = if (opts.style == .settings) t.toggle_thumb_radius else side / 2 });
+    renderer.fillRect(x, box.y + inset, side, side, .{ .relief = if (opts.disabled) .flat else palette.toggle_thumb_relief, .color = thumb, .radius = if (opts.style == .settings) palette.toggle_thumb_radius else side / 2 });
 }
 
 /// Recessed track and raised knob, contained in the control's damage bounds.
-fn paintShaded(r: *Renderer, box: Rect, opts: Options, t: theme.Theme) void {
+fn paintShaded(renderer: *Renderer, box: Rect, opts: Options, tokens: theme.Theme) void {
     if (box.w <= 0 or box.h <= 0) return;
-    r.clean = false;
-    const scale = r.scale;
+    renderer.clean = false;
+    const scale = renderer.scale;
     var left = box.x * scale;
     var top = box.y * scale;
     var right = (box.x + box.w) * scale;
     var bottom = (box.y + box.h) * scale;
-    if (r.effectiveClip()) |clip| {
+    if (renderer.effectiveClip()) |clip| {
         left = @max(left, clip.x * scale);
         top = @max(top, clip.y * scale);
         right = @min(right, (clip.x + clip.w) * scale);
@@ -71,22 +71,22 @@ fn paintShaded(r: *Renderer, box: Rect, opts: Options, t: theme.Theme) void {
     }
     const x0: i32 = @intFromFloat(@floor(@max(0, left)));
     const y0: i32 = @intFromFloat(@floor(@max(0, top)));
-    const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.width)), right)));
-    const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.height)), bottom)));
-    const radius = if (opts.style == .settings) t.toggle_radius else box.h / 2;
+    const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.width)), right)));
+    const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(renderer.height)), bottom)));
+    const radius = if (opts.style == .settings) tokens.toggle_radius else box.h / 2;
     const inset = box.h * 0.14;
     const side = box.h - 2 * inset;
     const thumb_x = inset + (box.w - 2 * inset - side) * restPosition(opts);
-    const thumb_radius = if (opts.style == .settings) t.toggle_thumb_radius else side / 2;
-    const track = trackColor(t, opts);
-    const thumb = t.toggle_thumb orelse t.control_thumb;
+    const thumb_radius = if (opts.style == .settings) tokens.toggle_thumb_radius else side / 2;
+    const track = trackColor(tokens, opts);
+    const thumb = tokens.toggle_thumb orelse tokens.control_thumb;
     const opacity: f32 = if (opts.disabled) 0.5 else 1;
     // Neumorphic relief, when the theme asks for it, takes over the hand-made
     // lighting it would double: the track's rim and the knob's cast shadow.
-    const track_relief: layout.Relief = if (opts.disabled) .flat else t.toggle_track_relief;
-    const thumb_relief: layout.Relief = if (opts.disabled) .flat else t.toggle_thumb_relief;
-    const rim_weight: f32 = if (r.reliefActive(track_relief)) 0 else 1;
-    const cast_weight: f32 = if (r.reliefActive(thumb_relief)) 0 else 1;
+    const track_relief: layout.Relief = if (opts.disabled) .flat else tokens.toggle_track_relief;
+    const thumb_relief: layout.Relief = if (opts.disabled) .flat else tokens.toggle_thumb_relief;
+    const rim_weight: f32 = if (renderer.reliefActive(track_relief)) 0 else 1;
+    const cast_weight: f32 = if (renderer.reliefActive(thumb_relief)) 0 else 1;
     var py = y0;
     while (py < y1) : (py += 1) {
         const y = (@as(f32, @floatFromInt(py)) + 0.5) / scale - box.y;
@@ -106,7 +106,7 @@ fn paintShaded(r: *Renderer, box: Rect, opts: Options, t: theme.Theme) void {
             color = shade(color, -0.24 * cast_weight * shadow * shadow);
             if (opts.focused and !opts.disabled) {
                 const focus = sdf.coverage((distance + 2) * scale);
-                color = mix(color, t.controlFocusColor(), 1 - focus);
+                color = mix(color, tokens.controlFocusColor(), 1 - focus);
             }
             const knob_distance = sdf.sdRoundedBox(x, y, thumb_x, inset, side, side, thumb_radius);
             const knob_coverage = sdf.coverage(knob_distance * scale);
@@ -117,7 +117,7 @@ fn paintShaded(r: *Renderer, box: Rect, opts: Options, t: theme.Theme) void {
             const alpha = knob[3] * knob_coverage;
             const out_alpha = alpha + color[3] * (1 - alpha);
             if (out_alpha <= 0) continue;
-            text.blendPixel(&r.pixels[@intCast(py * r.width + px)], .{
+            text.blendPixel(&renderer.pixels[@intCast(py * renderer.width + px)], .{
                 .r = (knob[0] * alpha + color[0] * color[3] * (1 - alpha)) / out_alpha,
                 .g = (knob[1] * alpha + color[1] * color[3] * (1 - alpha)) / out_alpha,
                 .b = (knob[2] * alpha + color[2] * color[3] * (1 - alpha)) / out_alpha,
@@ -129,8 +129,8 @@ fn paintShaded(r: *Renderer, box: Rect, opts: Options, t: theme.Theme) void {
     // inside the track, so they cannot outlive the control's own damage.
     const track_box: ReliefBox = .{ .x = box.x, .y = box.y, .w = box.w, .h = box.h, .radius = radius };
     const knob_box: ReliefBox = .{ .x = box.x + thumb_x, .y = box.y + inset, .w = side, .h = side, .radius = thumb_radius };
-    r.paintShapeRelief(track_relief, track_box, .{ .outside = knob_box });
-    r.paintShapeRelief(thumb_relief, knob_box, .{ .within = track_box });
+    renderer.paintShapeRelief(track_relief, track_box, .{ .outside = knob_box });
+    renderer.paintShapeRelief(thumb_relief, knob_box, .{ .within = track_box });
 }
 
 fn restPosition(opts: Options) f32 {
@@ -138,18 +138,18 @@ fn restPosition(opts: Options) f32 {
 }
 
 /// The track fades between its off and on colours as the knob travels.
-fn trackColor(t: theme.Theme, opts: Options) [4]f32 {
-    const off = t.toggle_track;
-    const on = t.toggle_on orelse t.accent;
+fn trackColor(tokens: theme.Theme, opts: Options) [4]f32 {
+    const off = tokens.toggle_track;
+    const on = tokens.toggle_on orelse tokens.accent;
     const at = std.math.clamp(restPosition(opts), 0, 1);
     if (at <= 0) return off;
     if (at >= 1) return on;
     return mix(off, on, at);
 }
 
-fn mix(a: [4]f32, b: [4]f32, amount: f32) [4]f32 {
+fn mix(from: [4]f32, to: [4]f32, amount: f32) [4]f32 {
     var result: [4]f32 = undefined;
-    for (&result, a, b) |*out, start, end| out.* = start + (end - start) * amount;
+    for (&result, from, to) |*out, start, end| out.* = start + (end - start) * amount;
     return result;
 }
 

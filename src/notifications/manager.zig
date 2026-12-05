@@ -73,7 +73,7 @@ pub const Manager = struct {
         mgr.timer = try server.wl_server.getEventLoop().addTimer(*Manager, onTimer, mgr);
 
         const env_view = activation.viewFromEnviron(server.environ);
-        const force_dbus = if (server.environ.getPosix("REDIWM_FORCE_DBUS")) |v| !std.mem.eql(u8, v, "0") else false;
+        const force_dbus = if (server.environ.getPosix("REDIWM_FORCE_DBUS")) |value| !std.mem.eql(u8, value, "0") else false;
         const should_connect = force_dbus or activation.shouldPublish(env_view);
 
         if (should_connect) {
@@ -108,8 +108,8 @@ pub const Manager = struct {
         if (self.file_chooser) |chooser| chooser.destroy();
         if (self.timer) |timer| timer.remove();
         self.server.input.clearToastHover();
-        for (self.toasts.items) |t| {
-            self.destroyToast(t);
+        for (self.toasts.items) |toast| {
+            self.destroyToast(toast);
         }
         self.toasts.deinit(self.allocator);
 
@@ -121,8 +121,8 @@ pub const Manager = struct {
         }
         self.history.deinit(self.allocator);
 
-        if (self.conn) |c| {
-            c.destroy();
+        if (self.conn) |conn| {
+            conn.destroy();
             self.conn = null;
         }
         self.allocator.destroy(self);
@@ -179,9 +179,9 @@ pub const Manager = struct {
                 }
             }
             if (matched) {
-                if (rule.mute) |m| muted = m;
-                if (rule.urgency) |u| urgency = u;
-                if (rule.dnd_bypass) |b| dnd_bypass = b;
+                if (rule.mute) |mute| muted = mute;
+                if (rule.urgency) |urgency_value| urgency = urgency_value;
+                if (rule.dnd_bypass) |dnd_bypass_value| dnd_bypass = dnd_bypass_value;
             }
         }
 
@@ -221,9 +221,9 @@ pub const Manager = struct {
         try self.addHistory(id, content, urgency, now_ms);
 
         if (self.toasts.items.len >= self.max_visible) {
-            for (self.toasts.items) |t| {
-                if (t.urgency != 2 and !t.closing) {
-                    t.beginClose(now_ms, 1);
+            for (self.toasts.items) |other| {
+                if (other.urgency != 2 and !other.closing) {
+                    other.beginClose(now_ms, 1);
                     break;
                 }
             }
@@ -318,8 +318,8 @@ pub const Manager = struct {
     }
 
     pub fn findToast(self: *Manager, id: u32) ?*Toast {
-        for (self.toasts.items) |t| {
-            if (t.id == id) return t;
+        for (self.toasts.items) |toast| {
+            if (toast.id == id) return toast;
         }
         return null;
     }
@@ -420,12 +420,12 @@ pub const Manager = struct {
 
             const rx = toast.renderX(now_ms);
             const ry = toast.renderY(now_ms);
-            const op = toast.opacity(now_ms);
-            toast.configureGlass(self.server.glass_engine, if (is_locked) 0 else op);
+            const alpha = toast.opacity(now_ms);
+            toast.configureGlass(self.server.glass_engine, if (is_locked) 0 else alpha);
 
             toast.buffer_node.node.setPosition(@intFromFloat(@round(rx)), @intFromFloat(@round(ry)));
-            toast.buffer_node.setOpacity(op);
-            toast.buffer_node.node.setEnabled(op > 0 and !is_locked);
+            toast.buffer_node.setOpacity(alpha);
+            toast.buffer_node.node.setEnabled(alpha > 0 and !is_locked);
 
             _ = toast.slide.sampleChanged(now_ms, anim.quantum_alpha);
             _ = toast.flip.sampleChanged(now_ms, anim.quantum_px);
@@ -458,9 +458,9 @@ pub const Manager = struct {
         if (enabled) {
             // Dismiss all non-critical visible toasts
             const now_ms = anim.nowMs();
-            for (self.toasts.items) |t| {
-                if (t.urgency != 2) {
-                    t.beginClose(now_ms, 2);
+            for (self.toasts.items) |toast| {
+                if (toast.urgency != 2) {
+                    toast.beginClose(now_ms, 2);
                 }
             }
             self.server.scheduleFrames();
@@ -470,8 +470,8 @@ pub const Manager = struct {
     pub fn clearNotifications(self: *Manager, which: []const u8) void {
         const now_ms = anim.nowMs();
         if (std.mem.eql(u8, which, "active") or std.mem.eql(u8, which, "all")) {
-            for (self.toasts.items) |t| {
-                t.beginClose(now_ms, 2);
+            for (self.toasts.items) |toast| {
+                toast.beginClose(now_ms, 2);
             }
             self.server.scheduleFrames();
         }
@@ -560,19 +560,19 @@ pub const Manager = struct {
 
     pub fn getNotificationsResult(self: *Manager, allocator: std.mem.Allocator) !protocol.GetNotificationsResult {
         const toasts_list = try allocator.alloc(protocol.ToastData, self.toasts.items.len);
-        for (self.toasts.items, 0..) |t, i| {
+        for (self.toasts.items, 0..) |toast, i| {
             toasts_list[i] = .{
-                .id = t.id,
-                .app_name = t.content.app_name,
-                .summary = t.content.summary,
-                .body = t.content.body,
-                .app_icon = t.content.app_icon,
-                .urgency = t.urgency,
-                .resident = t.resident,
-                .transient = t.transient,
-                .expire_at_ms = t.expire_at_ms,
-                .paused = t.paused,
-                .closing = t.closing,
+                .id = toast.id,
+                .app_name = toast.content.app_name,
+                .summary = toast.content.summary,
+                .body = toast.content.body,
+                .app_icon = toast.content.app_icon,
+                .urgency = toast.urgency,
+                .resident = toast.resident,
+                .transient = toast.transient,
+                .expire_at_ms = toast.expire_at_ms,
+                .paused = toast.paused,
+                .closing = toast.closing,
             };
         }
 
@@ -655,8 +655,8 @@ fn onRequestName(_: ?*anyopaque, _: *dbus.Connection, result: dbus.Connection.Fa
         return;
     };
     if (msg.kind == .method_return) {
-        var r = msg.body;
-        const code = r.uint32() catch 0;
+        var body = msg.body;
+        const code = body.uint32() catch 0;
         if (code == 1 or code == 4) {
             log.info("notifications: acquired {s}", .{bus_interface});
         } else {

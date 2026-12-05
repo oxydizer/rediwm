@@ -47,11 +47,11 @@ pub fn refreshStartLogo(bar: *Taskbar) void {
 // `&bar.start_logo` or a chip's `&state.icon`.
 pub fn updateIcon(server: *Server, held: *?icon_service.Entry, lookup: icon_service.Lookup) void {
     const new_icon: ?icon_service.Entry = switch (lookup) {
-        .ready => |e| e,
+        .ready => |entry| entry,
         .pending, .missing => null,
     };
-    const old_id: ?u64 = if (held.*) |e| e.id else null;
-    const new_id: ?u64 = if (new_icon) |e| e.id else null;
+    const old_id: ?u64 = if (held.*) |entry| entry.id else null;
+    const new_id: ?u64 = if (new_icon) |entry| entry.id else null;
     if (old_id != new_id) {
         if (new_id) |id| server.iconAcquire(id);
         if (old_id) |id| server.iconRelease(id);
@@ -64,8 +64,8 @@ pub fn updateIcon(server: *Server, held: *?icon_service.Entry, lookup: icon_serv
 // merely focused or minimized, so we walk a copy sorted by each toplevel's
 // stable creation-order `id` instead — the on-screen chip order then only
 // changes when a window actually opens or closes.
-pub fn taskbarOrderLessThan(_: void, a: *Toplevel, b: *Toplevel) bool {
-    return (if (a.tab_group != 0) a.tab_group else a.id) < (if (b.tab_group != 0) b.tab_group else b.id);
+pub fn taskbarOrderLessThan(_: void, left: *Toplevel, right: *Toplevel) bool {
+    return (if (left.tab_group != 0) left.tab_group else left.id) < (if (right.tab_group != 0) right.tab_group else right.id);
 }
 
 /// Returns a window's position in the taskbar-owned order, if present.
@@ -95,9 +95,9 @@ pub fn moveChipOrder(order: []u64, from: usize, to: usize) bool {
     return true;
 }
 
-fn chipOrderLessThan(order: []const u64, a: *Toplevel, b: *Toplevel) bool {
-    const a_index = chipOrderIndex(order, a.id) orelse return taskbarOrderLessThan({}, a, b);
-    const b_index = chipOrderIndex(order, b.id) orelse return taskbarOrderLessThan({}, a, b);
+fn chipOrderLessThan(order: []const u64, left: *Toplevel, right: *Toplevel) bool {
+    const a_index = chipOrderIndex(order, left.id) orelse return taskbarOrderLessThan({}, left, right);
+    const b_index = chipOrderIndex(order, right.id) orelse return taskbarOrderLessThan({}, left, right);
     return a_index < b_index;
 }
 
@@ -107,22 +107,22 @@ const StripOrder = struct {
 };
 
 // Strip members follow their columns and cells. Floating chips follow their saved order.
-fn stripOrderLessThan(order: StripOrder, a: *Toplevel, b: *Toplevel) bool {
+fn stripOrderLessThan(order: StripOrder, left: *Toplevel, right: *Toplevel) bool {
     const tiling = @import("../auto_tiling.zig");
-    const b_at = order.strip.locate(tiling.key(b));
-    if (order.strip.locate(tiling.key(a))) |a_at| {
+    const b_at = order.strip.locate(tiling.key(right));
+    if (order.strip.locate(tiling.key(left))) |a_at| {
         const b_loc = b_at orelse return true;
         return if (a_at.column == b_loc.column) a_at.cell < b_loc.cell else a_at.column < b_loc.column;
     }
     if (b_at != null) return false;
 
     // A window may lack a saved position if reserving chip order failed.
-    const a_index = chipOrderIndex(order.chips, a.id) orelse std.math.maxInt(usize);
-    const b_index = chipOrderIndex(order.chips, b.id) orelse std.math.maxInt(usize);
+    const a_index = chipOrderIndex(order.chips, left.id) orelse std.math.maxInt(usize);
+    const b_index = chipOrderIndex(order.chips, right.id) orelse std.math.maxInt(usize);
     if (a_index != b_index) return a_index < b_index;
-    if (taskbarOrderLessThan({}, a, b)) return true;
-    if (taskbarOrderLessThan({}, b, a)) return false;
-    return a.id < b.id;
+    if (taskbarOrderLessThan({}, left, right)) return true;
+    if (taskbarOrderLessThan({}, right, left)) return false;
+    return left.id < right.id;
 }
 
 /// Whether the bar has a chip for `toplevel` (when it shows windows at all).
@@ -146,8 +146,8 @@ pub fn sortWindows(bar: *const Taskbar, items: []*Toplevel, by_chip_order: bool)
             null
     else
         null;
-    if (strip) |s| {
-        std.mem.sort(*Toplevel, items, StripOrder{ .strip = s, .chips = bar.chip_order.items }, stripOrderLessThan);
+    if (strip) |found| {
+        std.mem.sort(*Toplevel, items, StripOrder{ .strip = found, .chips = bar.chip_order.items }, stripOrderLessThan);
     } else if (by_chip_order) {
         std.mem.sort(*Toplevel, items, bar.chip_order.items, chipOrderLessThan);
     }
@@ -167,8 +167,8 @@ fn discardClosedChips(bar: *Taskbar) bool {
     var i: usize = 0;
     while (i < bar.chips.items.len) {
         const target = bar.chips.items[i].toplevel;
-        var it = bar.server.world.toplevels.iterator(.forward);
-        while (it.next()) |toplevel| {
+        var iterator = bar.server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |toplevel| {
             if (toplevel == target) break;
         } else {
             var chip = bar.chips.orderedRemove(i);
@@ -190,8 +190,8 @@ fn reconcileAlloc(bar: *Taskbar, now_ms: i64, allocator: std.mem.Allocator) bool
     var changed = false;
     var visible: std.ArrayList(*Toplevel) = .empty;
     defer visible.deinit(allocator);
-    var it = bar.server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = bar.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (!bar.itemShown(.windows) or !lists(bar, toplevel)) continue;
         visible.append(allocator, toplevel) catch return discardClosedChips(bar);
     }

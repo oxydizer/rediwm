@@ -24,7 +24,7 @@ pub const State = struct {
     shape: u64 = 0,
 
     pub fn deinit(self: *State, allocator: std.mem.Allocator) void {
-        if (self.snapshot) |s| s.destroy();
+        if (self.snapshot) |snapshot| snapshot.destroy();
         self.snapshot = null;
         if (self.path) |path| allocator.free(path);
         self.path = null;
@@ -219,9 +219,9 @@ fn appendRow(self: *App, mem: std.mem.Allocator, old: *const std.StringHashMap(V
             .symlink => "emblem-symbolic-link",
             else => "text-x-generic",
         },
-        .selected = if (previous) |p| p.selected else false,
-        .selection_fill = if (previous) |p| p.selection_fill else .{},
-        .selection_border = if (previous) |p| p.selection_border else .{},
+        .selected = if (previous) |earlier| earlier.selected else false,
+        .selection_fill = if (previous) |earlier| earlier.selection_fill else .{},
+        .selection_border = if (previous) |earlier| earlier.selection_border else .{},
     };
     applyProgress(&item, row);
     self.items.append(self.listingAllocator(), item) catch {

@@ -78,7 +78,7 @@ pub fn processAxis(
     relative_direction: wl.Pointer.AxisRelativeDirection,
 ) void {
     if (delta != 0 or delta_discrete != 0) input.start_key = null;
-    if (input.server.idle) |im| im.notifyActivity(.pointer);
+    if (input.server.idle) |idle| idle.notifyActivity(.pointer);
     if (input.server.locker) |lock| {
         if (lock.client) |client| if (input.server.polkit_dialog == null) client.axis(time_msec, orientation, delta, delta_discrete, source, relative_direction);
         return;
@@ -107,10 +107,10 @@ pub fn processAxis(
     if (input.isDesktopZoomHeld() and orientation == .vertical_scroll and input.active_buttons == 0 and input.cursor_mode == .passthrough) {
         const zones = @import("../hybrid_zones.zig");
         if (@import("../Output.zig").atLayout(input.server, input.cursor.x, input.cursor.y)) |out| if (zones.at(out, input.cursor.x, input.cursor.y)) |id| {
-            if (zones.edit(&input.server.world.workspaces, id)) |z| {
+            if (zones.edit(&input.server.world.workspaces, id)) |zone| {
                 const steps = input.zoom_scroll.feed(delta_discrete, delta, @intCast(@backingInt(source)));
                 if (steps != 0) {
-                    z.zoom = @intCast(std.math.clamp(@as(i64, z.zoom) - 5 * @as(i64, steps), 50, 150));
+                    zone.zoom = @intCast(std.math.clamp(@as(i64, zone.zoom) - 5 * @as(i64, steps), 50, 150));
                     zones.changed(input.server, id);
                 }
                 return;
@@ -202,12 +202,12 @@ pub fn processAxis(
             }
             return;
         }
-        const z = input.server.world.camera.zoom();
+        const zoom = input.server.world.camera.zoom();
         const pan_speed = input.server.config.input.pan_speed;
         if (orientation == .vertical_scroll) {
-            input.server.world.panBy(0, -delta * pan_speed / z);
+            input.server.world.panBy(0, -delta * pan_speed / zoom);
         } else {
-            input.server.world.panBy(-delta * pan_speed / z, 0);
+            input.server.world.panBy(-delta * pan_speed / zoom, 0);
         }
         input.finger_pan = true;
         return;

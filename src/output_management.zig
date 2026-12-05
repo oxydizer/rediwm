@@ -46,8 +46,8 @@ pub const Manager = struct {
     /// differs, so calling this after every layout sync is cheap.
     pub fn publish(self: *Manager) void {
         const config = wlr.OutputConfigurationV1.create() catch return;
-        var it = self.server.outputs.iterator(.forward);
-        while (it.next()) |output| {
+        var iterator = self.server.outputs.iterator(.forward);
+        while (iterator.next()) |output| {
             const head = wlr.OutputConfigurationV1.Head.create(config, output.wlr_output) catch {
                 config.destroy();
                 return;
@@ -94,10 +94,10 @@ pub const Manager = struct {
         var heads = config.heads.iterator(.forward);
         while (heads.next()) |head| {
             const output = Output.fromWlr(head.state.output) orelse return false;
-            const p = diff(self.server, output, &head.state);
-            if (isEmpty(p)) continue;
-            p.validate() catch return refuse(output, "invalid settings");
-            if (p.scale != null and self.server.scale_override != null) return refuse(output, "REDIWM_SCALE overrides scale");
+            const patch = diff(self.server, output, &head.state);
+            if (isEmpty(patch)) continue;
+            patch.validate() catch return refuse(output, "invalid settings");
+            if (patch.scale != null and self.server.scale_override != null) return refuse(output, "REDIWM_SCALE overrides scale");
             if (!head.state.enabled or !output.wlr_output.enabled) continue;
             var state = wlr.Output.State.init();
             defer state.finish();
@@ -110,9 +110,9 @@ pub const Manager = struct {
             heads = config.heads.iterator(.forward);
             while (heads.next()) |head| {
                 const output = Output.fromWlr(head.state.output) orelse return false;
-                const p = phase.select(diff(self.server, output, &head.state));
-                if (isEmpty(p)) continue;
-                output.applyAndPersist(p) catch |err| {
+                const patch = phase.select(diff(self.server, output, &head.state));
+                if (isEmpty(patch)) continue;
+                output.applyAndPersist(patch) catch |err| {
                     log.warn("{s}: could not apply client configuration: {}", .{ output.wlr_output.name, err });
                     return false;
                 };
@@ -132,28 +132,28 @@ const Phase = enum {
     change,
     disable,
 
-    fn select(phase: Phase, p: Patch) Patch {
+    fn select(phase: Phase, patch: Patch) Patch {
         return switch (phase) {
-            .enable => if (p.enabled == true) .{ .output = p.output, .enabled = true } else .{},
+            .enable => if (patch.enabled == true) .{ .output = patch.output, .enabled = true } else .{},
             .change => blk: {
-                var changed = p;
+                var changed = patch;
                 changed.enabled = null;
                 break :blk changed;
             },
-            .disable => if (p.enabled == false) .{ .output = p.output, .enabled = false } else .{},
+            .disable => if (patch.enabled == false) .{ .output = patch.output, .enabled = false } else .{},
         };
     }
 };
 
-fn isEmpty(p: Patch) bool {
-    return p.enabled == null and p.width == null and p.height == null and p.refresh_mhz == null and
-        p.x == null and p.y == null and p.scale == null and p.transform == null and p.adaptive_sync == null and
-        p.hdr == null and p.sdr_white == null;
+fn isEmpty(patch: Patch) bool {
+    return patch.enabled == null and patch.width == null and patch.height == null and patch.refresh_mhz == null and
+        patch.x == null and patch.y == null and patch.scale == null and patch.transform == null and patch.adaptive_sync == null and
+        patch.hdr == null and patch.sdr_white == null;
 }
 
 fn findHead(config: *wlr.OutputConfigurationV1, output: *wlr.Output) ?*wlr.OutputConfigurationV1.Head {
-    var it = config.heads.iterator(.forward);
-    while (it.next()) |head| {
+    var iterator = config.heads.iterator(.forward);
+    while (iterator.next()) |head| {
         if (head.state.output == output) return head;
     }
     return null;
@@ -163,35 +163,35 @@ fn findHead(config: *wlr.OutputConfigurationV1, output: *wlr.Output) ?*wlr.Outpu
 /// reports the disable; a head being enabled also carries its other settings.
 fn diff(server: *Server, output: *Output, state: *const wlr.OutputHeadV1.State) Patch {
     const out = output.wlr_output;
-    var p: Patch = .{ .output = std.mem.span(out.name) };
-    if (state.enabled != output.isLogicallyEnabled()) p.enabled = state.enabled;
-    if (!state.enabled) return p;
+    var patch: Patch = .{ .output = std.mem.span(out.name) };
+    if (state.enabled != output.isLogicallyEnabled()) patch.enabled = state.enabled;
+    if (!state.enabled) return patch;
 
     const width, const height, const refresh = if (state.mode) |mode|
         .{ mode.width, mode.height, mode.refresh }
     else
         .{ state.custom_mode.width, state.custom_mode.height, state.custom_mode.refresh };
     if (width != out.width or height != out.height or (refresh != 0 and refresh != out.refresh)) {
-        p.width = width;
-        p.height = height;
-        if (refresh != 0) p.refresh_mhz = refresh;
+        patch.width = width;
+        patch.height = height;
+        if (refresh != 0) patch.refresh_mhz = refresh;
     }
     var box: wlr.Box = undefined;
     server.output_layout.getBox(out, &box);
     if (state.x != box.x or state.y != box.y) {
-        p.x = state.x;
-        p.y = state.y;
+        patch.x = state.x;
+        patch.y = state.y;
     }
-    if (@abs(state.scale - out.scale) > 0.001) p.scale = state.scale;
+    if (@abs(state.scale - out.scale) > 0.001) patch.scale = state.scale;
     if (state.transform != out.transform) {
-        p.transform = @enumFromInt(@intFromEnum(state.transform));
+        patch.transform = @enumFromInt(@intFromEnum(state.transform));
     }
     // Heads report whether variable refresh is on now; a client switching it
     // chooses Always or Off (`wlr-randr --adaptive-sync`).
     if (state.adaptive_sync_enabled != (out.adaptive_sync_status == .enabled)) {
-        p.adaptive_sync = if (state.adaptive_sync_enabled) .always else .off;
+        patch.adaptive_sync = if (state.adaptive_sync_enabled) .always else .off;
     }
-    return p;
+    return patch;
 }
 
 comptime {

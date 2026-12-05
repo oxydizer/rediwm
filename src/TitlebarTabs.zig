@@ -24,12 +24,15 @@ pub const max_tabs = window_tabs.max_tabs;
 pub const max_title = 256;
 pub const flag_modified: u32 = 1;
 pub const flag_attention: u32 = 2;
+pub const flag_attention_success: u32 = 4;
+pub const flag_attention_failure: u32 = 8;
 
 const Item = struct {
     id: u32,
     /// What the strip shows: the title, behind a bullet when modified.
     title: []u8,
     attention: bool,
+    attention_kind: @import("ui").widgets.title_tabs.Attention = .none,
     progress: chrome_tabs.Progress = .{},
 };
 
@@ -84,8 +87,8 @@ pub const Manager = struct {
 
     /// Called for each new toplevel: adopts a strip created before the shell role.
     pub fn attach(self: *Manager, toplevel: *Toplevel) void {
-        var it = self.strips.iterator(.forward);
-        while (it.next()) |strip| {
+        var iterator = self.strips.iterator(.forward);
+        while (iterator.next()) |strip| {
             if (strip.surface == toplevel.surface()) {
                 strip.toplevel = toplevel;
                 toplevel.titlebar_tabs = strip;
@@ -107,8 +110,8 @@ pub const Manager = struct {
             .destroy => manager.destroy(),
             .get_titlebar_tabs => |args| {
                 const surface = wlr.Surface.fromWlSurface(args.surface);
-                var it = self.strips.iterator(.forward);
-                while (it.next()) |existing| {
+                var iterator = self.strips.iterator(.forward);
+                while (iterator.next()) |existing| {
                     if (existing.surface == surface) {
                         manager.postError(.already_constructed, "surface already has titlebar tabs");
                         return;
@@ -163,7 +166,7 @@ pub fn fill(self: *const TitlebarTabs, storage: *[window_tabs.max_tabs]chrome_ta
     var current: usize = 0;
     for (self.items.items, 0..) |item, i| {
         const is_selected = item.id == self.selected;
-        storage[i] = .{ .id = item.id, .title = item.title, .active = is_selected, .attention = item.attention, .progress = item.progress };
+        storage[i] = .{ .id = item.id, .title = item.title, .active = is_selected, .attention = item.attention, .attention_kind = item.attention_kind, .progress = item.progress };
         if (is_selected) current = i;
     }
     strip.tabs = storage[0..self.items.items.len];
@@ -217,11 +220,11 @@ pub fn sendLeadingActivated(self: *TitlebarTabs, x: f32, y: f32, width: f32, hei
 
 /// Asks the application to select the neighbouring tab, wrapping around.
 pub fn step(self: *TitlebarTabs, forward: bool) void {
-    const n = self.items.items.len;
-    if (n < 2) return;
+    const count = self.items.items.len;
+    if (count < 2) return;
     for (self.items.items, 0..) |item, i| {
         if (item.id != self.selected) continue;
-        const next = if (forward) (i + 1) % n else (i + n - 1) % n;
+        const next = if (forward) (i + 1) % count else (i + count - 1) % count;
         self.resource.sendSelect(self.items.items[next].id);
         return;
     }
@@ -266,7 +269,15 @@ fn addTab(self: *TitlebarTabs, id: u32, raw: []const u8, flags: u32) void {
         self.resource.getClient().postNoMemory();
         return;
     };
-    self.pending.append(gpa, .{ .id = id, .title = title, .attention = flags & flag_attention != 0 }) catch {
+    const attention_kind: @import("ui").widgets.title_tabs.Attention = if (flags & flag_attention_success != 0)
+        .success
+    else if (flags & flag_attention_failure != 0)
+        .failure
+    else if (flags & flag_attention != 0)
+        .neutral
+    else
+        .none;
+    self.pending.append(gpa, .{ .id = id, .title = title, .attention = flags & flag_attention != 0, .attention_kind = attention_kind }) catch {
         gpa.free(title);
         self.resource.getClient().postNoMemory();
     };

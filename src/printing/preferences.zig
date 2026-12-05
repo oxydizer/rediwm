@@ -9,7 +9,7 @@ const max_bytes = 256 * 1024;
 
 pub fn validQueue(queue: []const u8) bool {
     if (queue.len == 0 or queue.len > 127 or !std.unicode.utf8ValidateSlice(queue)) return false;
-    for (queue) |ch| if (ch <= 0x20 or ch == 0x7f or ch == '/' or ch == '#' or ch == '?' or ch == '\\' or ch == '\"' or ch == '\'') return false;
+    for (queue) |char| if (char <= 0x20 or char == 0x7f or char == '/' or char == '#' or char == '?' or char == '\\' or char == '\"' or char == '\'') return false;
     return true;
 }
 
@@ -47,7 +47,7 @@ pub fn patchDefault(a: A, original: []const u8, queue: []const u8) ![]u8 {
     var offset: usize = 0;
     var found = false;
     while (offset < original.len) {
-        const end = if (std.mem.indexOfScalarPos(u8, original, offset, '\n')) |n| n + 1 else original.len;
+        const end = if (std.mem.indexOfScalarPos(u8, original, offset, '\n')) |newline| newline + 1 else original.len;
         const line = original[offset..end];
         if (destination(line)) |dest| {
             const selected = std.mem.eql(u8, std.mem.trimEnd(u8, dest.name, "\n"), queue);
@@ -79,7 +79,7 @@ pub fn patchRename(a: A, original: []const u8, old: []const u8, new: []const u8)
     defer out.deinit();
     var offset: usize = 0;
     while (offset < original.len) {
-        const end = if (std.mem.indexOfScalarPos(u8, original, offset, '\n')) |n| n + 1 else original.len;
+        const end = if (std.mem.indexOfScalarPos(u8, original, offset, '\n')) |newline| newline + 1 else original.len;
         const line = original[offset..end];
         if (destination(line)) |dest| {
             const slash = std.mem.indexOfScalar(u8, dest.name, '/') orelse dest.name.len;

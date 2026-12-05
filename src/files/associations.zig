@@ -132,6 +132,12 @@ extern fn g_strfreev(strings: ?[*:null]?[*:0]u8) void;
 extern fn g_file_new_for_path(path: [*:0]const u8) *anyopaque;
 extern fn g_app_info_launch(app: *anyopaque, files: ?*List, context: ?*anyopaque, err: ?*?*GError) c_int;
 
+// GIO retains child ownership (no G_SPAWN_DO_NOT_REAP_CHILD).
+pub const LaunchObserver = *const fn (*anyopaque, c_int, ?*anyopaque) callconv(.c) void;
+extern fn g_desktop_app_info_get_type() usize;
+extern fn g_file_get_uri(file: *anyopaque) ?[*:0]u8;
+extern fn g_desktop_app_info_launch_uris_as_manager(app: *anyopaque, uris: ?*List, context: ?*anyopaque, flags: c_uint, child_setup: ?*const fn (?*anyopaque) callconv(.c) void, child_data: ?*anyopaque, observer: ?LaunchObserver, observer_data: ?*anyopaque, err: ?*?*GError) c_int;
+
 const GError = extern struct { domain: u32, code: c_int, message: ?[*:0]const u8 };
 extern fn g_error_free(err: *GError) void;
 
@@ -148,13 +154,13 @@ pub const Why = struct {
     }
 
     fn take(self: *Why, err: ?*GError) void {
-        const e = err orelse return;
-        defer g_error_free(e);
-        const message = std.mem.span(e.message orelse return);
-        var n = @min(message.len, self.buf.len);
-        while (n > 0 and n < message.len and message[n] & 0xc0 == 0x80) n -= 1;
-        @memcpy(self.buf[0..n], message[0..n]);
-        self.len = n;
+        const failure = err orelse return;
+        defer g_error_free(failure);
+        const message = std.mem.span(failure.message orelse return);
+        var length = @min(message.len, self.buf.len);
+        while (length > 0 and length < message.len and message[length] & 0xc0 == 0x80) length -= 1;
+        @memcpy(self.buf[0..length], message[0..length]);
+        self.len = length;
     }
 };
 
@@ -176,7 +182,7 @@ pub const Applications = struct {
         is_default: bool,
     };
 
-    pub fn init(allocator: Allocator, paths: []const []const u8) !Applications {
+    pub fn init(allocator: Allocator, paths: []const []const u8, locale_name: []const u8) !Applications {
         var self: Applications = .{ .arena = std.heap.ArenaAllocator.init(allocator) };
         errdefer self.deinit();
         const a = self.arena.allocator();
@@ -193,7 +199,7 @@ pub const Applications = struct {
         if (self.same_type) try self.appendList(g_app_info_get_all_for_type(self.content_type), default, false);
         self.recommended = self.entries.items.len;
         try self.appendList(g_app_info_get_all(), default, true);
-        var locale = collation.Locale.init(@import("app_kit").settings.formatsLocale()) orelse collation.Locale.init("C").?;
+        var locale = collation.Locale.init(locale_name) orelse collation.Locale.init("C").?;
         defer locale.deinit();
         for (self.entries.items) |*entry| entry.sort_key = try locale.key(a, entry.name);
         std.mem.sort(Entry, self.entries.items[self.recommended..], {}, struct {
@@ -207,11 +213,11 @@ pub const Applications = struct {
     fn appendList(self: *Applications, list: ?*List, default: ?*anyopaque, visible_only: bool) !void {
         defer {
             var node = list;
-            while (node) |it| : (node = it.next) g_object_unref(it.data);
+            while (node) |iterator| : (node = iterator.next) g_object_unref(iterator.data);
             g_list_free(list);
         }
         var node = list;
-        while (node) |it| : (node = it.next) try self.append(it.data, default, visible_only);
+        while (node) |iterator| : (node = iterator.next) try self.append(iterator.data, default, visible_only);
     }
 
     fn append(self: *Applications, app: *anyopaque, default: ?*anyopaque, visible_only: bool) !void {
@@ -226,7 +232,7 @@ pub const Applications = struct {
             .name = try a.dupe(u8, std.mem.span(g_app_info_get_display_name(app))),
             .id = if (g_app_info_get_id(app)) |id| try a.dupe(u8, std.mem.span(id)) else "",
             .icons = try names.toOwnedSlice(a),
-            .is_default = if (default) |d| g_app_info_equal(app, d) != 0 else false,
+            .is_default = if (default) |current| g_app_info_equal(app, current) != 0 else false,
         });
         _ = g_object_ref(app);
     }
@@ -259,11 +265,74 @@ pub const Applications = struct {
         if (g_app_info_set_as_default_for_type(app, self.content_type, null) == 0) return error.DefaultFailed;
     }
 
+    /// Creates an owned launch request that can safely cross a worker boundary.
+    /// The request holds its own GIO reference and path copies; it does not borrow
+    /// this dialog's snapshot or allocator.
+    pub fn launchIntent(self: *const Applications, index: usize, remember: bool) !LaunchIntent {
+        if (index >= self.entries.items.len) return error.InvalidApplication;
+        const allocator = std.heap.c_allocator;
+        const paths = try allocator.alloc([:0]const u8, self.paths.len);
+        errdefer allocator.free(paths);
+        var copied: usize = 0;
+        errdefer for (paths[0..copied]) |path| allocator.free(path);
+        for (self.paths, 0..) |path, i| {
+            paths[i] = try allocator.dupeSentinel(u8, path, 0);
+            copied += 1;
+        }
+        const content_type = try allocator.dupeSentinel(u8, self.content_type, 0);
+        errdefer allocator.free(content_type);
+        return .{
+            .allocator = allocator,
+            .app = g_object_ref(self.entries.items[index].app),
+            .paths = paths,
+            .content_type = content_type,
+            .same_type = self.same_type,
+            .remember = remember and self.same_type,
+        };
+    }
+
     pub fn launch(self: *Applications, index: usize, remember: bool) !void {
-        const app = self.entries.items[index].app;
-        const a = self.arena.child_allocator;
-        const files = try a.alloc(List, self.paths.len);
-        defer a.free(files);
+        var intent = try self.launchIntent(index, remember);
+        defer intent.deinit();
+        var why: Why = .{};
+        try intent.execute(&why);
+    }
+};
+
+/// A self-contained launch request. Its GIO application reference and paths
+/// remain valid after the picker or discovery snapshot has been destroyed.
+pub const LaunchIntent = struct {
+    allocator: Allocator,
+    app: *anyopaque,
+    paths: []const [:0]const u8,
+    content_type: [:0]const u8,
+    same_type: bool,
+    remember: bool,
+
+    pub fn deinit(self: *LaunchIntent) void {
+        g_object_unref(self.app);
+        for (self.paths) |path| self.allocator.free(path);
+        self.allocator.free(self.paths);
+        self.allocator.free(self.content_type);
+        self.* = undefined;
+    }
+
+    pub fn appId(self: *const LaunchIntent) []const u8 {
+        const value = g_app_info_get_id(self.app) orelse return "";
+        return std.fs.path.stem(std.mem.span(value));
+    }
+
+    /// Runs on the host's worker thread. A successful open followed by a
+    /// failed default update returns DefaultFailed, preserving Files semantics.
+    pub fn execute(self: *const LaunchIntent, why: *Why) !void {
+        return self.executeObserved(null, null, why);
+    }
+
+    /// Like execute, but reports child PIDs for Desktop's app-scope placement.
+    /// D-Bus-activated applications may legitimately produce no PID.
+    pub fn executeObserved(self: *const LaunchIntent, observer: ?LaunchObserver, observer_data: ?*anyopaque, why: *Why) !void {
+        const files = try self.allocator.alloc(List, self.paths.len);
+        defer self.allocator.free(files);
         for (self.paths, 0..) |path, i| files[i] = .{
             .data = g_file_new_for_path(path),
             .next = if (i + 1 < files.len) &files[i + 1] else null,
@@ -271,15 +340,54 @@ pub const Applications = struct {
         };
         defer for (files) |file| g_object_unref(file.data);
         var err: ?*GError = null;
-        if (g_app_info_launch(app, if (files.len > 0) &files[0] else null, null, &err) == 0) {
-            var why: Why = .{};
+        if (observer != null and g_type_check_instance_is_a(self.app, g_desktop_app_info_get_type()) != 0) {
+            const uris = try self.allocator.alloc(List, files.len);
+            defer self.allocator.free(uris);
+            var uri_count: usize = 0;
+            defer for (uris[0..uri_count]) |uri| g_free(uri.data);
+            for (files, 0..) |file, i| {
+                const uri = g_file_get_uri(file.data) orelse return error.LaunchFailed;
+                uris[i] = .{
+                    .data = @ptrCast(uri),
+                    .next = if (i + 1 < uris.len) &uris[i + 1] else null,
+                    .prev = if (i > 0) &uris[i - 1] else null,
+                };
+                uri_count += 1;
+            }
+            if (g_desktop_app_info_launch_uris_as_manager(self.app, if (uris.len > 0) &uris[0] else null, null, 0, null, null, observer, observer_data, &err) == 0) {
+                why.take(err);
+                return error.LaunchFailed;
+            }
+        } else if (g_app_info_launch(self.app, if (files.len > 0) &files[0] else null, null, &err) == 0) {
             why.take(err);
-            log.warn("could not open with {s}: {s}", .{ std.mem.span(g_app_info_get_display_name(app)), why.text() });
+            log.warn("could not open with {s}: {s}", .{ std.mem.span(g_app_info_get_display_name(self.app)), why.text() });
             return error.LaunchFailed;
         }
-        if (remember and self.same_type) self.saveDefault(app) catch return error.DefaultFailed;
+        // Any persistence error after a successful launch is partial success.
+        if (self.remember) saveDefaultForType(self.allocator, self.app, self.content_type) catch return error.DefaultFailed;
     }
 };
+
+fn saveDefaultForType(allocator: Allocator, app: *anyopaque, content_type: [:0]const u8) !void {
+    // GIO merges aliases in file order when reading defaults, but its setter
+    // updates only the exact key. Update every existing MIME alias as well.
+    const filename = try std.fmt.allocPrintSentinel(allocator, "{s}/mimeapps.list", .{g_get_user_config_dir()}, 0);
+    defer allocator.free(filename);
+    const key_file = g_key_file_new();
+    defer g_key_file_unref(key_file);
+    if (g_key_file_load_from_file(key_file, filename, 0, null) != 0) {
+        if (g_key_file_get_keys(key_file, "Default Applications", null, null)) |keys| {
+            defer g_strfreev(keys);
+            var i: usize = 0;
+            while (keys[i]) |key| : (i += 1) {
+                if (std.mem.eql(u8, std.mem.span(key), content_type)) continue;
+                if (!mime_db.equals(std.mem.span(key), content_type)) continue;
+                if (g_app_info_set_as_default_for_type(app, key, null) == 0) return error.DefaultFailed;
+            }
+        }
+    }
+    if (g_app_info_set_as_default_for_type(app, content_type, null) == 0) return error.DefaultFailed;
+}
 
 extern fn g_app_info_get_id(app: *anyopaque) ?[*:0]const u8;
 extern fn g_key_file_get_string(key_file: *anyopaque, group: [*:0]const u8, key: [*:0]const u8, err: ?*?*anyopaque) ?[*:0]u8;
@@ -327,9 +435,9 @@ pub fn choosesOther(value: []const u8, bundled_id: []const u8, isInstalled: *con
 extern fn g_desktop_app_info_new(desktop_id: [*:0]const u8) ?*anyopaque;
 
 fn installed(id: []const u8) bool {
-    const z = std.heap.c_allocator.dupeSentinel(u8, id, 0) catch return false;
-    defer std.heap.c_allocator.free(z);
-    const app = g_desktop_app_info_new(z) orelse return false;
+    const id_z = std.heap.c_allocator.dupeSentinel(u8, id, 0) catch return false;
+    defer std.heap.c_allocator.free(id_z);
+    const app = g_desktop_app_info_new(id_z) orelse return false;
     g_object_unref(app);
     return true;
 }
@@ -354,19 +462,59 @@ test "a removed app in mimeapps.list is no choice; the first installed one is" {
 pub fn launchDefault(path: []const u8, why: *Why) !void {
     const filename = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
     defer std.heap.c_allocator.free(filename);
-    var kind: TypeZ = undefined;
-    const content_type = kind.set(mime_db.guess(filename)) orelse return error.NoDefaultApplication;
-    const app = g_app_info_get_default_for_type(content_type, 0) orelse return error.NoDefaultApplication;
-    defer g_object_unref(app);
-    const file = g_file_new_for_path(filename);
-    defer g_object_unref(file);
-    var files: List = .{ .data = file };
-    var err: ?*GError = null;
-    if (g_app_info_launch(app, &files, null, &err) == 0) {
-        why.take(err);
-        return error.LaunchFailed;
-    }
+    var app = try DefaultApplication.resolve(filename);
+    defer app.deinit();
+    try app.launch(filename, why);
 }
+
+/// Owned MIME default, independent of the host's launch and placement policy.
+pub const DefaultApplication = struct {
+    handle: *anyopaque,
+
+    pub fn resolve(filename: [:0]const u8) !DefaultApplication {
+        var kind: TypeZ = undefined;
+        const content_type = kind.set(mime_db.guess(filename)) orelse return error.NoDefaultApplication;
+        return .{ .handle = g_app_info_get_default_for_type(content_type, 0) orelse return error.NoDefaultApplication };
+    }
+
+    pub fn id(self: *const DefaultApplication) []const u8 {
+        const value = g_app_info_get_id(self.handle) orelse return "";
+        return std.fs.path.stem(std.mem.span(value));
+    }
+
+    pub fn deinit(self: *DefaultApplication) void {
+        g_object_unref(self.handle);
+        self.* = undefined;
+    }
+
+    /// Observe newly spawned PIDs without acquiring ownership. D-Bus
+    /// activation may succeed without invoking the observer.
+    pub fn launchObserved(self: *const DefaultApplication, filename: [:0]const u8, observer: LaunchObserver, data: ?*anyopaque, why: *Why) !void {
+        if (g_type_check_instance_is_a(self.handle, g_desktop_app_info_get_type()) == 0)
+            return self.launch(filename, why);
+        const file = g_file_new_for_path(filename);
+        defer g_object_unref(file);
+        const uri = g_file_get_uri(file) orelse return error.LaunchFailed;
+        defer g_free(uri);
+        var uris: List = .{ .data = @ptrCast(uri) };
+        var err: ?*GError = null;
+        if (g_desktop_app_info_launch_uris_as_manager(self.handle, &uris, null, 0, null, null, observer, data, &err) == 0) {
+            why.take(err);
+            return error.LaunchFailed;
+        }
+    }
+
+    pub fn launch(self: *const DefaultApplication, filename: [:0]const u8, why: *Why) !void {
+        const file = g_file_new_for_path(filename);
+        defer g_object_unref(file);
+        var files: List = .{ .data = file };
+        var err: ?*GError = null;
+        if (g_app_info_launch(self.handle, &files, null, &err) == 0) {
+            why.take(err);
+            return error.LaunchFailed;
+        }
+    }
+};
 
 /// Keep the bundled PDF viewer fallback, but honor an explicit alternative.
 pub fn hasAlternativeDefault(path: []const u8, bundled_id: []const u8) bool {

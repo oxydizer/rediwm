@@ -11,8 +11,8 @@ pub const Section = struct {
     message: []const u8 = "",
 };
 fn text(value: []const u8, dim: bool) W {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = if (dim) 12 else 14, .color = if (dim) t.dim else t.fg } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = if (dim) 12 else 14, .color = if (dim) palette.dim else palette.fg } } };
 }
 fn row(cc: *panel.ControlCenter, a: std.mem.Allocator, title: []const u8, name: []const u8, labels: []const []const u8, values: []const []const u8, selected: []const u8, callback: *const fn (?*anyopaque, usize, usize) void) !W {
     var index: usize = values.len;
@@ -29,18 +29,18 @@ fn row(cc: *panel.ControlCenter, a: std.mem.Allocator, title: []const u8, name: 
 }
 const default_values = [_][]const u8{ "gtk", "kde", "rediwm;gtk" };
 const file_values = [_][]const u8{ "rediwm;gtk", "gtk", "kde", "*" };
-pub fn build(s: *Section, cc: *panel.ControlCenter) void {
-    _ = s.arena.reset(.retain_capacity);
-    s.root = tree(s, cc, s.arena.allocator()) catch panel.outOfMemory();
+pub fn build(section: *Section, cc: *panel.ControlCenter) void {
+    _ = section.arena.reset(.retain_capacity);
+    section.root = tree(section, cc, section.arena.allocator()) catch panel.outOfMemory();
 }
-fn tree(s: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
+fn tree(section: *Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !W {
     const content = config.load(a, cc.server.io, cc.server.environ) catch config.defaults;
     return .{ .kind = .container, .direction = .column, .gap = 12, .width = .{ .percent = 1 }, .children = try a.dupe(W, &.{
         panel.sectionTitle(i18n.tr("Desktop portals")),
         text(i18n.tr("Choose the services apps use for desktop dialogs. The selected backend must be installed."), true),
         try row(cc, a, "Default backend", "portal_default", &.{ "GTK", "KDE", "RediWM + GTK" }, &default_values, config.get(content, "default") orelse "gtk", defaultChanged),
         try row(cc, a, "File dialogs", "portal_file_chooser", &.{ "RediWM", "GTK", "KDE", "Any available" }, &file_values, config.get(content, config.chooser_key) orelse config.get(content, "default") orelse "gtk", fileChanged),
-        text(if (s.message.len > 0) s.message else i18n.tr("Changes apply next time you sign in."), true),
+        text(if (section.message.len > 0) section.message else i18n.tr("Changes apply next time you sign in."), true),
     }) };
 }
 fn save(owner: ?*anyopaque, key: []const u8, value: []const u8) void {

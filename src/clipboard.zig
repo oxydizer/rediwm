@@ -147,9 +147,9 @@ const PasteRequest = struct {
         _ = mask;
         var chunk: [4096]u8 = undefined;
         while (true) {
-            const n = std.c.read(fd, &chunk, chunk.len);
-            if (n > 0) {
-                const len: usize = @intCast(n);
+            const got = std.c.read(fd, &chunk, chunk.len);
+            if (got > 0) {
+                const len: usize = @intCast(got);
                 if (self.buffer.items.len + len > max_paste_bytes) {
                     log.warn("paste exceeded {d} bytes; truncating", .{max_paste_bytes});
                     self.finish(true);
@@ -161,12 +161,12 @@ const PasteRequest = struct {
                 };
                 continue;
             }
-            if (n == 0) {
+            if (got == 0) {
                 // EOF: the source closed its end, so the text is complete.
                 self.finish(true);
                 return 0;
             }
-            return switch (std.posix.errno(n)) {
+            return switch (std.posix.errno(got)) {
                 // Nothing more right now; the loop wakes us again.
                 .AGAIN => 0,
                 .INTR => continue,
@@ -323,12 +323,12 @@ const Transfer = struct {
         // Bound work per dispatch so a fast receiver cannot starve input.
         const end = @min(self.bytes.len, self.offset + 65536);
         while (self.offset < end) {
-            const n = std.c.write(fd, self.bytes.ptr + self.offset, end - self.offset);
-            if (n > 0) {
-                self.offset += @intCast(n);
+            const wrote = std.c.write(fd, self.bytes.ptr + self.offset, end - self.offset);
+            if (wrote > 0) {
+                self.offset += @intCast(wrote);
                 continue;
             }
-            if (n < 0) switch (std.posix.errno(n)) {
+            if (wrote < 0) switch (std.posix.errno(wrote)) {
                 .INTR => continue,
                 .AGAIN => return 0,
                 else => {},

@@ -28,26 +28,26 @@ pub const Error = error{ OutOfMemory, Canceled };
 /// Returns whether that subsequence is known to be a longest one.
 pub fn compare(
     gpa: std.mem.Allocator,
-    a: []const u32,
-    b: []const u32,
+    old_ids: []const u32,
+    new_ids: []const u32,
     changed_a: []bool,
     changed_b: []bool,
     options: Options,
 ) Error!bool {
-    std.debug.assert(changed_a.len == a.len and changed_b.len == b.len);
-    const diagonals = a.len + b.len + 3;
+    std.debug.assert(changed_a.len == old_ids.len and changed_b.len == new_ids.len);
+    const diagonals = old_ids.len + new_ids.len + 3;
     const forward = try gpa.alloc(isize, diagonals);
     defer gpa.free(forward);
     const backward = try gpa.alloc(isize, diagonals);
     defer gpa.free(backward);
 
     var state: State = .{
-        .a = a,
-        .b = b,
+        .a = old_ids,
+        .b = new_ids,
         .forward = forward,
         .backward = backward,
         // Diagonal k = x - y runs from -len(b) - 1 to len(a) + 1.
-        .origin = @as(isize, @intCast(b.len)) + 1,
+        .origin = @as(isize, @intCast(new_ids.len)) + 1,
         .max_cost = options.max_cost orelse defaultCost(diagonals),
         .cancel = options.cancel,
     };
@@ -57,34 +57,34 @@ pub fn compare(
     }
     var stack: std.ArrayList(Range) = .empty;
     defer stack.deinit(gpa);
-    try stack.append(gpa, .{ .a_lo = 0, .a_hi = a.len, .b_lo = 0, .b_hi = b.len, .need_min = false });
+    try stack.append(gpa, .{ .a_lo = 0, .a_hi = old_ids.len, .b_lo = 0, .b_hi = new_ids.len, .need_min = false });
     var minimal = true;
     while (stack.pop()) |range_value| {
-        var r = range_value;
+        var range = range_value;
         // Common head and tail cost nothing and shrink the search.
-        while (r.a_lo < r.a_hi and r.b_lo < r.b_hi and a[r.a_lo] == b[r.b_lo]) {
-            r.a_lo += 1;
-            r.b_lo += 1;
+        while (range.a_lo < range.a_hi and range.b_lo < range.b_hi and old_ids[range.a_lo] == new_ids[range.b_lo]) {
+            range.a_lo += 1;
+            range.b_lo += 1;
         }
-        while (r.a_lo < r.a_hi and r.b_lo < r.b_hi and a[r.a_hi - 1] == b[r.b_hi - 1]) {
-            r.a_hi -= 1;
-            r.b_hi -= 1;
+        while (range.a_lo < range.a_hi and range.b_lo < range.b_hi and old_ids[range.a_hi - 1] == new_ids[range.b_hi - 1]) {
+            range.a_hi -= 1;
+            range.b_hi -= 1;
         }
-        if (r.a_lo == r.a_hi) {
-            @memset(changed_b[r.b_lo..r.b_hi], true);
+        if (range.a_lo == range.a_hi) {
+            @memset(changed_b[range.b_lo..range.b_hi], true);
             continue;
         }
-        if (r.b_lo == r.b_hi) {
-            @memset(changed_a[r.a_lo..r.a_hi], true);
+        if (range.b_lo == range.b_hi) {
+            @memset(changed_a[range.a_lo..range.a_hi], true);
             continue;
         }
-        const cut = try state.split(r);
+        const cut = try state.split(range);
         if (!cut.exact) minimal = false;
         // Pushed second, taken first: the result does not depend on the
         // order, but keeping it top-down makes the stack shallow for
         // differences that are mostly at the end.
-        try stack.append(gpa, .{ .a_lo = cut.x, .a_hi = r.a_hi, .b_lo = cut.y, .b_hi = r.b_hi, .need_min = cut.min_high });
-        try stack.append(gpa, .{ .a_lo = r.a_lo, .a_hi = cut.x, .b_lo = r.b_lo, .b_hi = cut.y, .need_min = cut.min_low });
+        try stack.append(gpa, .{ .a_lo = cut.x, .a_hi = range.a_hi, .b_lo = cut.y, .b_hi = range.b_hi, .need_min = cut.min_high });
+        try stack.append(gpa, .{ .a_lo = range.a_lo, .a_hi = cut.x, .b_lo = range.b_lo, .b_hi = cut.y, .need_min = cut.min_low });
     }
     return minimal;
 }
@@ -134,11 +134,11 @@ const State = struct {
 
     /// Finds where an optimal path crosses the middle of `r` (both sides
     /// non-empty, distinct first and last elements).
-    fn split(self: *State, r: Range) Error!Cut {
-        const off_a: isize = @intCast(r.a_lo);
-        const lim_a: isize = @intCast(r.a_hi);
-        const off_b: isize = @intCast(r.b_lo);
-        const lim_b: isize = @intCast(r.b_hi);
+    fn split(self: *State, range: Range) Error!Cut {
+        const off_a: isize = @intCast(range.a_lo);
+        const lim_a: isize = @intCast(range.a_hi);
+        const off_b: isize = @intCast(range.b_lo);
+        const lim_b: isize = @intCast(range.b_hi);
         const k_min = off_a - lim_b;
         const k_max = lim_a - off_b;
         const f_mid = off_a - off_b;
@@ -211,7 +211,7 @@ const State = struct {
                 }
             }
 
-            if (r.need_min or cost < self.max_cost) continue;
+            if (range.need_min or cost < self.max_cost) continue;
 
             // Too costly: cut at whichever end got further, measured as the
             // distance covered along x + y, and solve the half it leaves

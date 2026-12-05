@@ -111,8 +111,8 @@ pub fn applyDecodedWallpaper(server: *Server, decoded: png.Image) void {
     };
     const old = server.wallpaper;
     server.wallpaper = shown;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         output.replaceWallpaper(server.wallpaper.?);
     }
     server.world.panorama.syncWallpaper(server);
@@ -128,10 +128,10 @@ pub fn handleCatalogWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
     // moving the entries in), which the cached theme index has not seen.
     server.iconRefreshInstalled();
     if (server.input.open_control_center) |cc| cc.refresh();
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         output.dock.invalidate();
-        if (output.start_menu) |sm| sm.refreshCatalog();
+        if (output.start_menu) |start_menu| start_menu.refreshCatalog();
     }
     server.startup_warmup.onCatalogReady(server);
     if (server.ipc) |ipc| ipc.wait_mgr.checkAll();
@@ -170,12 +170,12 @@ pub fn loadWallpaper(server: *Server, delay_ns: u64) void {
 
     // A missing or broken choice falls back to the bundled image.
     const default = wallpapers.resolve(gpa, server.io, "") catch null;
-    defer if (default) |d| gpa.free(d);
+    defer if (default) |value| gpa.free(value);
     var candidates: [2][]const u8 = .{ path, undefined };
     var count: usize = 1;
-    if (default) |d| {
-        if (!std.mem.eql(u8, d, path)) {
-            candidates[1] = d;
+    if (default) |value| {
+        if (!std.mem.eql(u8, value, path)) {
+            candidates[1] = value;
             count = 2;
         }
     }
@@ -254,7 +254,7 @@ pub fn handleIconWake(fd: c_int, mask: wl.EventMask, server: *Server) c_int {
     while (output_it.next()) |output| {
         if (output.taskbar) |bar| bar.notifyToplevelsChanged();
         output.dock.invalidate();
-        if (output.start_menu) |sm| sm.iconsReady();
+        if (output.start_menu) |start_menu| start_menu.iconsReady();
     }
     if (server.notifications) |mgr| mgr.iconsReady();
     server.input.window_menu.iconsReady();

@@ -1,4 +1,4 @@
-//! File operations that differ between systems.
+//! File operations for Linux and FreeBSD.
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
@@ -6,6 +6,11 @@ const linux = std.os.linux;
 comptime {
     if (builtin.os.tag != .linux and builtin.os.tag != .freebsd)
         @compileError("platform.fs is not ported to this OS yet (docs/plans/freebsd.md, phase 1)");
+}
+
+/// Writes the entire slice, retrying short writes and interruptions.
+pub fn writeAll(fd: c_int, bytes: []const u8) error{WriteFailed}!void {
+    @import("login_io.zig").writeAll(fd, bytes) catch return error.WriteFailed;
 }
 
 /// What a path names, for the callers that compare identities or check an owner.
@@ -24,8 +29,8 @@ pub fn stat(path: [*:0]const u8) ?Stat {
     switch (builtin.os.tag) {
         .linux => {
             var info: linux.Statx = undefined;
-            const rc = linux.statx(linux.AT.FDCWD, path, 0, .{ .UID = true, .MODE = true, .INO = true }, &info);
-            if (linux.errno(rc) != .SUCCESS) return null;
+            const result = linux.statx(linux.AT.FDCWD, path, 0, .{ .UID = true, .MODE = true, .INO = true }, &info);
+            if (linux.errno(result) != .SUCCESS) return null;
             return .{ .dev = @as(u64, info.dev_major) << 32 | info.dev_minor, .ino = info.ino, .uid = info.uid, .mode = info.mode };
         },
         .freebsd => {
@@ -195,8 +200,8 @@ pub fn renameNoReplace(from: [*:0]const u8, to: [*:0]const u8) RenameError!void 
                     return classify(std.posix.errno(@as(c_int, -1)));
                 return;
             }
-            const rc = linux.renameat2(linux.AT.FDCWD, from, linux.AT.FDCWD, to, .{ .NOREPLACE = true });
-            if (linux.errno(rc) != .SUCCESS) return classify(linux.errno(rc));
+            const result = linux.renameat2(linux.AT.FDCWD, from, linux.AT.FDCWD, to, .{ .NOREPLACE = true });
+            if (linux.errno(result) != .SUCCESS) return classify(linux.errno(result));
         },
         .freebsd => {
             const c = std.c;

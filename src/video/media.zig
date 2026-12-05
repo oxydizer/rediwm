@@ -62,8 +62,8 @@ pub const Stream = struct {
     }
 
     fn entry(meta: ?*c.AVDictionary, key: [*:0]const u8) ?[]const u8 {
-        const e = c.av_dict_get(meta, key, null, 0) orelse return null;
-        const value = std.mem.span(e.*.value);
+        const found = c.av_dict_get(meta, key, null, 0) orelse return null;
+        const value = std.mem.span(found.*.value);
         return if (value.len == 0) null else value;
     }
 
@@ -79,8 +79,8 @@ pub const Stream = struct {
         const decoder = raw.?;
         if (c.avcodec_parameters_to_context(decoder, self.params) < 0) return error.DecoderFailed;
         decoder.pkt_timebase = self.base;
-        if (device) |d| {
-            decoder.hw_device_ctx = c.av_buffer_ref(d.ref) orelse return error.OutOfMemory;
+        if (device) |found| {
+            decoder.hw_device_ctx = c.av_buffer_ref(found.ref) orelse return error.OutOfMemory;
             decoder.get_format = hw.getFormat;
             decoder.extra_hw_frames = 9;
         } else decoder.thread_count = 0;
@@ -119,7 +119,7 @@ pub const Media = struct {
         errdefer freeTracks(tracks);
         const best = c.av_find_best_stream(format, c.AVMEDIA_TYPE_AUDIO, -1, video.index, null, 0);
         var default_track: ?usize = null;
-        for (tracks, 0..) |t, i| if (t.index == best) {
+        for (tracks, 0..) |track, i| if (track.index == best) {
             default_track = i;
         };
         if (default_track == null and tracks.len > 0) default_track = 0;
@@ -129,7 +129,7 @@ pub const Media = struct {
     fn audioTracks(format: *c.AVFormatContext) ![]Stream {
         var list: std.ArrayList(Stream) = .empty;
         errdefer {
-            for (list.items) |t| t.deinit();
+            for (list.items) |track| track.deinit();
             list.deinit(std.heap.c_allocator);
         }
         for (0..format.nb_streams) |i| {
@@ -145,7 +145,7 @@ pub const Media = struct {
     }
 
     fn freeTracks(tracks: []Stream) void {
-        for (tracks) |t| t.deinit();
+        for (tracks) |track| track.deinit();
         std.heap.c_allocator.free(tracks);
     }
 

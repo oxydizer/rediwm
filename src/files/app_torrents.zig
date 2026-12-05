@@ -56,8 +56,8 @@ pub fn torrentSource(self: *App, source: ?[]const u8) void {
     self.startTorrents();
     self.closeDialog();
     self.dialog = .{ .kind = if (source != null) .torrent_destination else .torrent_source, .title = if (source != null) tr("Download to folder") else tr("Torrent file or magnet link") };
-    if (source) |s| {
-        self.dialog.?.target_path = self.allocator.dupe(u8, s) catch {
+    if (source) |name| {
+        self.dialog.?.target_path = self.allocator.dupe(u8, name) catch {
             self.closeDialog();
             return;
         };
@@ -105,12 +105,12 @@ pub fn confirmTorrent(self: *App) void {
         self.navigate(destination);
     } else self.setStatusNotice(self.torrents.message(), true);
 }
-pub fn toggleTorrent(self: *App, t: Transfer) void {
-    if (t.pending) {
-        self.openTorrentDetails(t.id);
+pub fn toggleTorrent(self: *App, transfer: Transfer) void {
+    if (transfer.pending) {
+        self.openTorrentDetails(transfer.id);
         return;
     }
-    _ = self.torrents.send(.{ .op = if (t.paused) @as([]const u8, "resume") else "pause", .id = t.id });
+    _ = self.torrents.send(.{ .op = if (transfer.paused) @as([]const u8, "resume") else "pause", .id = transfer.id });
     self.invalidate();
 }
 

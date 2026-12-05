@@ -104,17 +104,17 @@ fn Channel(comptime primary: bool) type {
             self.cancelPaste();
             self.finishDrop(false);
             self.leaveDrag();
-            for (self.sends.items) |*s| endSend(s);
+            for (self.sends.items) |*send| endSend(send);
             self.sends.deinit(a);
-            if (self.source) |s| destroySource(s);
+            if (self.source) |source| destroySource(source);
             self.source = null;
-            if (self.selection) |o| destroyOffer(o);
-            for (self.offers.items) |o| destroyOffer(o);
+            if (self.selection) |selection| destroyOffer(selection);
+            for (self.offers.items) |offer| destroyOffer(offer);
             self.offers.deinit(a);
-            if (self.device) |d| {
-                if (primary) d.destroy() else if (d.getVersion() >= 2) d.release() else d.destroy();
+            if (self.device) |device| {
+                if (primary) device.destroy() else if (device.getVersion() >= 2) device.release() else device.destroy();
             }
-            if (self.manager) |m| m.destroy();
+            if (self.manager) |manager| manager.destroy();
             self.* = .{};
         }
 
@@ -143,7 +143,7 @@ fn Channel(comptime primary: bool) type {
         /// `dispatch`. Null when there is nothing to paste or it is pending.
         pub fn paste(self: *Self) !?[]const u8 {
             self.cancelPaste();
-            if (self.source) |s| return s.bytes;
+            if (self.source) |source| return source.bytes;
             const offer = self.selection orelse return null;
             const mime: [:0]const u8 = if (offer.utf8) "text/plain;charset=utf-8" else if (offer.text) "text/plain" else if (primary and offer.utf8_string) "UTF8_STRING" else return null;
             self.receive = try Receive.start(offer.proxy, mime);
@@ -151,16 +151,16 @@ fn Channel(comptime primary: bool) type {
         }
 
         pub fn pollFds(self: *const Self, fds: *[if (primary) slots else clipboard_slots]c.struct_pollfd) void {
-            fds[0] = .{ .fd = if (self.receive) |r| r.fd else -1, .events = c.POLLIN, .revents = 0 };
+            fds[0] = .{ .fd = if (self.receive) |receive| receive.fd else -1, .events = c.POLLIN, .revents = 0 };
             for (fds[1..][0..max_sends], 0..) |*fd, i| fd.* = .{ .fd = if (i < self.sends.items.len) self.sends.items[i].fd else -1, .events = c.POLLOUT, .revents = 0 };
             if (!primary) fds[slots] = .{ .fd = if (self.drop) |drop| drop.receive.fd else -1, .events = c.POLLIN, .revents = 0 };
         }
 
         /// Milliseconds until the oldest transfer's deadline, if any is running.
         pub fn timeoutMs(self: *const Self, at: i64) ?i64 {
-            var started: ?i64 = if (self.receive) |r| r.started else null;
+            var started: ?i64 = if (self.receive) |receive| receive.started else null;
             if (self.drop) |drop| started = @min(started orelse drop.receive.started, drop.receive.started);
-            for (self.sends.items) |s| started = if (started) |old| @min(old, s.started) else s.started;
+            for (self.sends.items) |send| started = if (started) |old| @min(old, send.started) else send.started;
             return if (started) |first| @max(0, first + timeout_ms - at) else null;
         }
 
@@ -168,24 +168,24 @@ fn Channel(comptime primary: bool) type {
         /// and late transfers are dropped.
         pub fn dispatch(self: *Self) ?Received {
             var result: ?Received = null;
-            if (self.receive) |*r| {
-                const done = now() - r.started >= timeout_ms or (readChunk(r) catch blk: {
-                    r.bytes.clearRetainingCapacity();
+            if (self.receive) |*receive| {
+                const done = now() - receive.started >= timeout_ms or (readChunk(receive) catch blk: {
+                    receive.bytes.clearRetainingCapacity();
                     break :blk true;
                 });
                 if (done) {
                     // A late or failed paste ends empty and is not delivered.
-                    if (r.bytes.items.len > 0 and now() - r.started < timeout_ms) {
-                        result = .{ .bytes = r.bytes };
-                        r.bytes = .empty;
+                    if (receive.bytes.items.len > 0 and now() - receive.started < timeout_ms) {
+                        result = .{ .bytes = receive.bytes };
+                        receive.bytes = .empty;
                     }
                     self.cancelPaste();
                 }
             }
             var i: usize = 0;
             while (i < self.sends.items.len) {
-                const s = &self.sends.items[i];
-                const done = now() - s.started >= timeout_ms or (writeChunk(s) catch true);
+                const sends = &self.sends.items[i];
+                const done = now() - sends.started >= timeout_ms or (writeChunk(sends) catch true);
                 if (done) {
                     var ended = self.sends.swapRemove(i);
                     endSend(&ended);
@@ -195,12 +195,12 @@ fn Channel(comptime primary: bool) type {
         }
 
         pub fn cancelPaste(self: *Self) void {
-            if (self.receive) |*r| r.deinit();
+            if (self.receive) |*receive| receive.deinit();
             self.receive = null;
         }
 
         pub fn dispatchDrop(self: *Self) void {
-            const drop = if (self.drop) |*d| d else return;
+            const drop = if (self.drop) |*drop_value| drop_value else return;
             if (now() - drop.receive.started >= timeout_ms) return self.finishDrop(false);
             if (!(readChunk(&drop.receive) catch return self.finishDrop(false))) return;
             const handler = drop.handler;
@@ -229,7 +229,7 @@ fn Channel(comptime primary: bool) type {
         }
 
         fn updateDrag(self: *Self, x: f64, y: f64, entered: bool) void {
-            const drag = if (self.drag) |*d| d else return;
+            const drag = if (self.drag) |*drag_value| drag_value else return;
             drag.x = x;
             drag.y = y;
             const handler = drag.handler;
@@ -251,48 +251,48 @@ fn Channel(comptime primary: bool) type {
             const receive = Receive.start(proxy, uri_list) catch return destroyOffer(drag.offer);
             self.drop = .{ .handler = handler, .offer = drag.offer, .token = token, .receive = receive };
         }
-        fn readChunk(r: *Receive) !bool {
+        fn readChunk(receive: *Receive) !bool {
             var buf: [65536]u8 = undefined;
             // One chunk per loop iteration keeps a large offer fair to input.
             while (true) {
-                const n = c.read(r.fd, &buf, buf.len);
-                if (n == 0) return true;
-                if (n < 0) switch (std.posix.errno(n)) {
+                const got = c.read(receive.fd, &buf, buf.len);
+                if (got == 0) return true;
+                if (got < 0) switch (std.posix.errno(got)) {
                     .INTR => continue,
                     .AGAIN => return false,
                     else => return error.ReadFailed,
                 };
-                if (r.bytes.items.len + @as(usize, @intCast(n)) > limit) return error.TooLarge;
-                try r.bytes.appendSlice(a, buf[0..@intCast(n)]);
+                if (receive.bytes.items.len + @as(usize, @intCast(got)) > limit) return error.TooLarge;
+                try receive.bytes.appendSlice(a, buf[0..@intCast(got)]);
                 return false;
             }
         }
-        fn writeChunk(s: *Send) !bool {
-            while (s.offset < s.bytes.len) {
-                const n = c.write(s.fd, s.bytes.ptr + s.offset, @min(65536, s.bytes.len - s.offset));
-                if (n < 0) switch (std.posix.errno(n)) {
+        fn writeChunk(send: *Send) !bool {
+            while (send.offset < send.bytes.len) {
+                const wrote = c.write(send.fd, send.bytes.ptr + send.offset, @min(65536, send.bytes.len - send.offset));
+                if (wrote < 0) switch (std.posix.errno(wrote)) {
                     .INTR => continue,
                     .AGAIN => return false,
                     else => return error.WriteFailed,
                 };
-                if (n == 0) return error.WriteFailed;
-                s.offset += @intCast(n);
-                return s.offset == s.bytes.len;
+                if (wrote == 0) return error.WriteFailed;
+                send.offset += @intCast(wrote);
+                return send.offset == send.bytes.len;
             }
             return true;
         }
-        fn endSend(s: *Send) void {
-            _ = c.close(s.fd);
-            a.free(s.bytes);
+        fn endSend(send: *Send) void {
+            _ = c.close(send.fd);
+            a.free(send.bytes);
         }
-        fn destroySource(s: *Source) void {
-            s.proxy.destroy();
-            a.free(s.bytes);
-            a.destroy(s);
+        fn destroySource(source: *Source) void {
+            source.proxy.destroy();
+            a.free(source.bytes);
+            a.destroy(source);
         }
-        fn destroyOffer(o: *Offer) void {
-            o.proxy.destroy();
-            a.destroy(o);
+        fn destroyOffer(offer: *Offer) void {
+            offer.proxy.destroy();
+            a.destroy(offer);
         }
 
         fn takeOffer(self: *Self, proxy: ?*OfferProxy) ?*Offer {
@@ -339,18 +339,18 @@ fn Channel(comptime primary: bool) type {
                 }
                 self.selection = self.takeOffer(event.selection.id);
             } else if (!primary) switch (event) {
-                .enter => |e| {
+                .enter => |enter| {
                     self.leaveDrag();
-                    const offer = self.takeOffer(e.id) orelse return;
-                    const handler = if (self.drop_router) |router| router.handlerFor(router.owner, e.surface orelse return destroyOffer(offer)) else null;
+                    const offer = self.takeOffer(enter.id) orelse return;
+                    const handler = if (self.drop_router) |router| router.handlerFor(router.owner, enter.surface orelse return destroyOffer(offer)) else null;
                     if (!offer.uri or handler == null) {
-                        offer.proxy.accept(e.serial, null);
+                        offer.proxy.accept(enter.serial, null);
                         return destroyOffer(offer);
                     }
-                    self.drag = .{ .handler = handler.?, .offer = offer, .serial = e.serial, .x = e.x.toDouble(), .y = e.y.toDouble() };
-                    self.updateDrag(e.x.toDouble(), e.y.toDouble(), true);
+                    self.drag = .{ .handler = handler.?, .offer = offer, .serial = enter.serial, .x = enter.x.toDouble(), .y = enter.y.toDouble() };
+                    self.updateDrag(enter.x.toDouble(), enter.y.toDouble(), true);
                 },
-                .motion => |m| self.updateDrag(m.x.toDouble(), m.y.toDouble(), false),
+                .motion => |motion| self.updateDrag(motion.x.toDouble(), motion.y.toDouble(), false),
                 .leave => self.leaveDrag(),
                 .drop => self.startDrop(),
                 else => {},
@@ -359,24 +359,24 @@ fn Channel(comptime primary: bool) type {
         fn sourceEvent(_: *SourceProxy, event: SourceProxy.Event, source: *Source) void {
             const self = source.owner;
             if (event == .send) {
-                const e = event.send;
-                const mime = std.mem.span(e.mime_type);
+                const args = event.send;
+                const mime = std.mem.span(args.mime_type);
                 const text = std.mem.eql(u8, mime, "text/plain") or std.mem.eql(u8, mime, "text/plain;charset=utf-8") or
                     (primary and std.mem.eql(u8, mime, "UTF8_STRING"));
                 if (!text or self.sends.items.len >= max_sends) {
-                    _ = c.close(e.fd);
+                    _ = c.close(args.fd);
                     return;
                 }
-                const flags = c.fcntl(e.fd, c.F_GETFL, @as(c_int, 0));
+                const flags = c.fcntl(args.fd, c.F_GETFL, @as(c_int, 0));
                 const bytes = a.dupe(u8, source.bytes) catch null;
-                if (flags < 0 or c.fcntl(e.fd, c.F_SETFL, flags | c.O_NONBLOCK) < 0 or bytes == null) {
-                    if (bytes) |b| a.free(b);
-                    _ = c.close(e.fd);
+                if (flags < 0 or c.fcntl(args.fd, c.F_SETFL, flags | c.O_NONBLOCK) < 0 or bytes == null) {
+                    if (bytes) |owned| a.free(owned);
+                    _ = c.close(args.fd);
                     return;
                 }
-                self.sends.append(a, .{ .fd = e.fd, .bytes = bytes.?, .started = now() }) catch {
+                self.sends.append(a, .{ .fd = args.fd, .bytes = bytes.?, .started = now() }) catch {
                     a.free(bytes.?);
-                    _ = c.close(e.fd);
+                    _ = c.close(args.fd);
                 };
             } else if (event == .cancelled) {
                 if (self.source == source) self.source = null;

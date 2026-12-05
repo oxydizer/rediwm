@@ -13,25 +13,25 @@ const Active = struct { name: []const u8, uuid: []const u8, device: []const u8, 
 
 /// Splits one `nmcli -t` line, honouring `\:` and `\\` escapes.
 fn terse(a: std.mem.Allocator, line: []const u8, out: [][]const u8) usize {
-    var n: usize = 0;
+    var count: usize = 0;
     var field: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < line.len) : (i += 1) {
-        const ch = line[i];
-        if (ch == '\\' and i + 1 < line.len) {
+        const char = line[i];
+        if (char == '\\' and i + 1 < line.len) {
             i += 1;
-            field.append(a, line[i]) catch return n;
-        } else if (ch == ':') {
-            if (n == out.len) return n;
-            out[n] = field.toOwnedSlice(a) catch "";
-            n += 1;
-        } else field.append(a, ch) catch return n;
+            field.append(a, line[i]) catch return count;
+        } else if (char == ':') {
+            if (count == out.len) return count;
+            out[count] = field.toOwnedSlice(a) catch "";
+            count += 1;
+        } else field.append(a, char) catch return count;
     }
-    if (n < out.len) {
-        out[n] = field.toOwnedSlice(a) catch "";
-        n += 1;
+    if (count < out.len) {
+        out[count] = field.toOwnedSlice(a) catch "";
+        count += 1;
     }
-    return n;
+    return count;
 }
 
 fn active(ctx: Ctx) ?[]Active {
@@ -58,8 +58,8 @@ fn interfaces(ctx: Ctx) []const []const u8 {
     if (builtin.os.tag == .freebsd) {
         const result = run.tryTool(ctx, "ifconfig", &.{"-l"}) orelse return &.{};
         var list: std.ArrayList([]const u8) = .empty;
-        var it = std.mem.tokenizeAny(u8, result.out, " \n");
-        while (it.next()) |name| {
+        var words = std.mem.tokenizeAny(u8, result.out, " \n");
+        while (words.next()) |name| {
             if (std.mem.startsWith(u8, name, "lo") or std.mem.startsWith(u8, name, "pflog") or std.mem.startsWith(u8, name, "enc") or std.mem.startsWith(u8, name, "pfsync")) continue;
             list.append(ctx.a, name) catch continue;
         }

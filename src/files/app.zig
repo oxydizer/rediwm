@@ -4,7 +4,7 @@ const tr = i18n.tr;
 const scrollbar = @import("ui").widgets.scrollbar;
 const splitter = @import("ui").widgets.splitter;
 const anim = @import("ui").anim;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const worker_mod = @import("worker.zig");
 const app_service = @import("app_service.zig");
@@ -517,7 +517,7 @@ pub const App = struct {
         self.extract_picker_bytes.deinit(self.allocator);
         if (self.trash_dir) |path| self.allocator.free(path);
         if (self.transfer_browse_root) |path| self.allocator.free(path);
-        if (self.torrent_browse) |b| b.destroy();
+        if (self.torrent_browse) |browse| browse.destroy();
         if (self.browse_pending) |id| self.allocator.free(id);
         self.filename.deinit(self.allocator);
         for (self.chooser_paths.items) |path| self.allocator.free(path);
@@ -535,11 +535,11 @@ pub const App = struct {
             self.allocator.free(cmp.label);
         }
         if (self.size_owner) |*owner| owner.deinit();
-        if (self.dirsize_pool) |p| reaper_mod.retire(self.reaper, p, dirsize.Pool.deinit);
+        if (self.dirsize_pool) |pool| reaper_mod.retire(self.reaper, pool, dirsize.Pool.deinit);
         if (self.thumbs) |shared| if (shared.service) |service| service.removeView(&self.thumb_viewport);
         if (self.devices) |monitor| monitor.stop();
         self.device_list.deinit();
-        if (self.device_op) |op| self.allocator.free(op.id);
+        if (self.device_op) |operation| self.allocator.free(operation.id);
         self.thumb_wants.deinit(self.allocator);
         self.clipboard_paths.deinit(self.allocator);
         if (self.paste_folder_requested) |path| self.allocator.free(path);
@@ -549,7 +549,7 @@ pub const App = struct {
         if (self.status_notice) |sn| self.allocator.free(sn);
 
         if (self.snapshot) |snap| snap.destroy();
-        if (self.git_result) |g| g.destroy();
+        if (self.git_result) |git_result| git_result.destroy();
         self.preedit.deinit(self.allocator);
         self.search.deinit(self.allocator);
         self.clipboard_text.deinit(self.allocator);
@@ -561,7 +561,7 @@ pub const App = struct {
     }
 
     pub fn clearClipboard(self: *App) void {
-        for (self.clipboard_paths.items) |p| self.allocator.free(p);
+        for (self.clipboard_paths.items) |path| self.allocator.free(path);
         self.clipboard_paths.clearRetainingCapacity();
         if (self.clipboard_staging_lease) |*lease| lease.deinit();
         self.clipboard_staging_lease = null;
@@ -1107,7 +1107,6 @@ pub const App = struct {
     pub const launchEditor = app_opening.launchEditor;
     pub const launchPreview = app_opening.launchPreview;
     pub const launchImageList = app_opening.launchImageList;
-    pub const writePreviewBytes = app_opening.writePreviewBytes;
     pub const isPdf = app_opening.isPdf;
     pub const openFile = app_opening.openFile;
     pub const browseArchive = app_opening.browseArchive;
@@ -1193,6 +1192,8 @@ pub const App = struct {
     pub const keyRepeats = app_keyboard.keyRepeats;
     pub const handleKey = app_keyboard.handleKey;
     pub const typeSelectAt = app_keyboard.typeSelectAt;
+    pub const canBulkSelect = app_keyboard.canBulkSelect;
+    pub const applyBulkSelection = app_keyboard.applyBulkSelection;
     pub const selectIndex = app_keyboard.selectIndex;
     pub const handleLocationKey = app_keyboard.handleLocationKey;
     pub const activeEditor = app_keyboard.activeEditor;

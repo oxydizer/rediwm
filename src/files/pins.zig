@@ -4,7 +4,7 @@
 //! and an optional tab-prefixed metadata line after each path.
 const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 pub const max = 64;
 const format_header = "rediwm-places-v1";

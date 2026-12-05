@@ -8,14 +8,14 @@
 //! meet across cells without seams or jogs.
 const c = @import("c_gfx");
 
-pub fn handles(cp: u32) bool {
-    return (cp >= 0x2500 and cp <= 0x259f) or (cp >= 0x2800 and cp <= 0x28ff) or (cp >= 0xe0b0 and cp <= 0xe0bf);
+pub fn handles(codepoint: u32) bool {
+    return (codepoint >= 0x2500 and codepoint <= 0x259f) or (codepoint >= 0x2800 and codepoint <= 0x28ff) or (codepoint >= 0xe0b0 and codepoint <= 0xe0bf);
 }
 
 /// Draws `cp` over the cell [x0, x1) × [y0, y1) (user space) in `color`.
 /// False when the font should draw the codepoint instead.
-pub fn draw(cr: *c.cairo_t, cp: u32, x0: f64, y0: f64, x1: f64, y1: f64, color: [4]f32) bool {
-    if (!handles(cp)) return false;
+pub fn draw(cr: *c.cairo_t, codepoint: u32, x0: f64, y0: f64, x1: f64, y1: f64, color: [4]f32) bool {
+    if (!handles(codepoint)) return false;
     const cell = Cell.fromUser(cr, x0, y0, x1, y1);
     if (cell.r <= cell.l or cell.b <= cell.t) return true;
     c.cairo_save(cr);
@@ -25,11 +25,11 @@ pub fn draw(cr: *c.cairo_t, cp: u32, x0: f64, y0: f64, x1: f64, y1: f64, color: 
     c.cairo_clip(cr);
     c.cairo_new_path(cr);
     c.cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3]);
-    switch (cp) {
-        0x2500...0x257f => lines(cr, cell, cp),
-        0x2580...0x259f => blocks(cr, cell, cp, color),
-        0x2800...0x28ff => braille(cr, cell, @intCast(cp - 0x2800)),
-        else => powerline(cr, cell, cp),
+    switch (codepoint) {
+        0x2500...0x257f => lines(cr, cell, codepoint),
+        0x2580...0x259f => blocks(cr, cell, codepoint, color),
+        0x2800...0x28ff => braille(cr, cell, @intCast(codepoint - 0x2800)),
+        else => powerline(cr, cell, codepoint),
     }
     return true;
 }
@@ -121,28 +121,28 @@ const Axis = struct {
 /// corner, the farther at an outer corner, and through a double line it
 /// crosses unless the double runs on and nothing continues past it.
 fn arms(cr: *c.cairo_t, axis: Axis, before: Weight, after: Weight, side_a: Weight, side_b: Weight) void {
-    const t = axis.cell.light;
+    const stroke = axis.cell.light;
     const across_double = side_a == .double or side_b == .double;
-    const across_single = @max(thickness(side_a, t), thickness(side_b, t));
-    const near = axis.across(3 * t);
-    const far = near + 2 * t;
-    const plain = if (across_single > 0) axis.across(across_single) else axis.across(t);
-    const plain_thick = if (across_single > 0) across_single else t;
+    const across_single = @max(thickness(side_a, stroke), thickness(side_b, stroke));
+    const near = axis.across(3 * stroke);
+    const far = near + 2 * stroke;
+    const plain = if (across_single > 0) axis.across(across_single) else axis.across(stroke);
+    const plain_thick = if (across_single > 0) across_single else stroke;
     for ([2]Weight{ before, after }, [2]Weight{ after, before }, [2]bool{ true, false }) |arm, opposite, first| {
         if (arm == .none) continue;
         if (arm == .double) {
-            const a = axis.line(3 * t);
-            for ([2]f64{ a, a + 2 * t }, [2]Weight{ side_a, side_b }, [2]Weight{ side_b, side_a }) |at, same, other| {
+            const first_line = axis.line(3 * stroke);
+            for ([2]f64{ first_line, first_line + 2 * stroke }, [2]Weight{ side_a, side_b }, [2]Weight{ side_b, side_a }) |at, same, other| {
                 const meet = if (same == .double) (if (first) near else far) else if (other == .double) (if (first) far else near) else plain;
-                const meet_thick = if (across_double) t else plain_thick;
-                span(cr, axis, first, meet, meet_thick, at, t);
+                const meet_thick = if (across_double) stroke else plain_thick;
+                span(cr, axis, first, meet, meet_thick, at, stroke);
             }
         } else {
-            const thick = thickness(arm, t);
+            const thick = thickness(arm, stroke);
             if (across_double) {
                 const near_only = side_a == .double and side_b == .double and opposite == .none;
                 const meet = if (near_only == first) near else far;
-                span(cr, axis, first, meet, t, axis.line(thick), thick);
+                span(cr, axis, first, meet, stroke, axis.line(thick), thick);
             } else if (across_single > 0) {
                 span(cr, axis, first, plain, plain_thick, axis.line(thick), thick);
             } else {
@@ -160,27 +160,27 @@ fn dashes(cr: *c.cairo_t, axis: Axis, weight: Weight, count: u32) void {
     const thick = thickness(weight, axis.cell.light);
     const at = axis.line(thick);
     const length = axis.end() - axis.start();
-    const n: f64 = @floatFromInt(count);
+    const total: f64 = @floatFromInt(count);
     for (0..count) |i| {
         const k: f64 = @floatFromInt(i);
-        const from = axis.start() + @round(length * k / n);
-        const to = axis.start() + @round(length * (k + 1) / n);
+        const from = axis.start() + @round(length * k / total);
+        const to = axis.start() + @round(length * (k + 1) / total);
         const gap = @max(1, @floor((to - from) / 3));
         axis.rect(cr, from + @floor(gap / 2), to - @ceil(gap / 2), at, thick);
     }
 }
 
-fn lines(cr: *c.cairo_t, cell: Cell, cp: u32) void {
-    const code = arm_table[cp - 0x2500];
+fn lines(cr: *c.cairo_t, cell: Cell, codepoint: u32) void {
+    const code = arm_table[codepoint - 0x2500];
     const up: Weight = @enumFromInt(code[0] - '0');
     const right: Weight = @enumFromInt(code[1] - '0');
     const down: Weight = @enumFromInt(code[2] - '0');
     const left: Weight = @enumFromInt(code[3] - '0');
     const horizontal: Axis = .{ .cell = cell, .vertical = false };
     const vertical: Axis = .{ .cell = cell, .vertical = true };
-    switch (cp) {
+    switch (codepoint) {
         0x2504...0x250b, 0x254c...0x254f => {
-            const count: u32 = if (cp >= 0x254c) 2 else if (cp >= 0x2508) 4 else 3;
+            const count: u32 = if (codepoint >= 0x254c) 2 else if (codepoint >= 0x2508) 4 else 3;
             if (left != .none) dashes(cr, horizontal, left, count) else dashes(cr, vertical, up, count);
             c.cairo_fill(cr);
         },
@@ -191,11 +191,11 @@ fn lines(cr: *c.cairo_t, cell: Cell, cp: u32) void {
         },
         0x2571...0x2573 => {
             c.cairo_set_line_width(cr, cell.light);
-            if (cp != 0x2572) {
+            if (codepoint != 0x2572) {
                 c.cairo_move_to(cr, cell.r, cell.t);
                 c.cairo_line_to(cr, cell.l, cell.b);
             }
-            if (cp != 0x2571) {
+            if (codepoint != 0x2571) {
                 c.cairo_move_to(cr, cell.l, cell.t);
                 c.cairo_line_to(cr, cell.r, cell.b);
             }
@@ -212,41 +212,41 @@ fn lines(cr: *c.cairo_t, cell: Cell, cp: u32) void {
 /// A rounded corner: straight from the edges along the light lines' centres,
 /// bending through a quarter circle as wide as the narrower half of the cell.
 fn arc(cr: *c.cairo_t, cell: Cell, horizontal: Axis, dx: f64, dy: f64) void {
-    const t = cell.light;
-    const xc = horizontal.across(t) + t / 2;
-    const yc = horizontal.line(t) + t / 2;
+    const stroke = cell.light;
+    const xc = horizontal.across(stroke) + stroke / 2;
+    const yc = horizontal.line(stroke) + stroke / 2;
     const ex = if (dx > 0) cell.r else cell.l;
     const ey = if (dy > 0) cell.b else cell.t;
-    const r = @min(@abs(ex - xc), @abs(ey - yc));
+    const radius = @min(@abs(ex - xc), @abs(ey - yc));
     const k = 1 - 0.5523; // Bézier handles for a quarter circle
-    c.cairo_set_line_width(cr, t);
+    c.cairo_set_line_width(cr, stroke);
     c.cairo_move_to(cr, xc, ey);
-    c.cairo_line_to(cr, xc, yc + dy * r);
-    c.cairo_curve_to(cr, xc, yc + dy * r * k, xc + dx * r * k, yc, xc + dx * r, yc);
+    c.cairo_line_to(cr, xc, yc + dy * radius);
+    c.cairo_curve_to(cr, xc, yc + dy * radius * k, xc + dx * radius * k, yc, xc + dx * radius, yc);
     c.cairo_line_to(cr, ex, yc);
     c.cairo_stroke(cr);
 }
 
-fn blocks(cr: *c.cairo_t, cell: Cell, cp: u32, color: [4]f32) void {
+fn blocks(cr: *c.cairo_t, cell: Cell, codepoint: u32, color: [4]f32) void {
     const w = cell.r - cell.l;
     const h = cell.b - cell.t;
     const ex = struct {
-        fn at(cl: Cell, width: f64, k: f64) f64 {
-            return cl.l + @round(width * k / 8);
+        fn at(current: Cell, width: f64, k: f64) f64 {
+            return current.l + @round(width * k / 8);
         }
     }.at;
     const ey = struct {
-        fn at(cl: Cell, height: f64, k: f64) f64 {
-            return cl.t + @round(height * k / 8);
+        fn at(current: Cell, height: f64, k: f64) f64 {
+            return current.t + @round(height * k / 8);
         }
     }.at;
-    switch (cp) {
+    switch (codepoint) {
         0x2580 => box(cr, cell.l, cell.t, cell.r, ey(cell, h, 4)),
-        0x2581...0x2588 => box(cr, cell.l, ey(cell, h, @floatFromInt(8 - (cp - 0x2580))), cell.r, cell.b),
-        0x2589...0x258f => box(cr, cell.l, cell.t, ex(cell, w, @floatFromInt(0x2590 - cp)), cell.b),
+        0x2581...0x2588 => box(cr, cell.l, ey(cell, h, @floatFromInt(8 - (codepoint - 0x2580))), cell.r, cell.b),
+        0x2589...0x258f => box(cr, cell.l, cell.t, ex(cell, w, @floatFromInt(0x2590 - codepoint)), cell.b),
         0x2590 => box(cr, ex(cell, w, 4), cell.t, cell.r, cell.b),
         0x2591...0x2593 => {
-            c.cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3] * @as(f32, @floatFromInt(cp - 0x2590)) / 4);
+            c.cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3] * @as(f32, @floatFromInt(codepoint - 0x2590)) / 4);
             box(cr, cell.l, cell.t, cell.r, cell.b);
         },
         0x2594 => box(cr, cell.l, cell.t, cell.r, ey(cell, h, 1)),
@@ -254,7 +254,7 @@ fn blocks(cr: *c.cairo_t, cell: Cell, cp: u32, color: [4]f32) void {
         else => {
             // Quadrants: upper left 1, upper right 2, lower left 4, lower right 8.
             const quadrants = [10]u4{ 4, 8, 1, 13, 9, 7, 11, 2, 6, 14 };
-            const set = quadrants[cp - 0x2596];
+            const set = quadrants[codepoint - 0x2596];
             const mx = ex(cell, w, 4);
             const my = ey(cell, h, 4);
             if (set & 1 != 0) box(cr, cell.l, cell.t, mx, my);
@@ -283,45 +283,45 @@ fn braille(cr: *c.cairo_t, cell: Cell, bits: u8) void {
     c.cairo_fill(cr);
 }
 
-fn powerline(cr: *c.cairo_t, cell: Cell, cp: u32) void {
-    const l = cell.l;
-    const t = cell.t;
-    const r = cell.r;
-    const b = cell.b;
-    const mid = (t + b) / 2;
+fn powerline(cr: *c.cairo_t, cell: Cell, codepoint: u32) void {
+    const left_edge = cell.l;
+    const top_edge = cell.t;
+    const right_edge = cell.r;
+    const bottom_edge = cell.b;
+    const mid = (top_edge + bottom_edge) / 2;
     const thin = cell.light;
     const k = 0.5523;
-    switch (cp) {
+    switch (codepoint) {
         // Arrows: solid, then the thin chevron.
         0xe0b0, 0xe0b2 => {
-            const tip = if (cp == 0xe0b0) r else l;
-            const base = if (cp == 0xe0b0) l else r;
-            c.cairo_move_to(cr, base, t);
+            const tip = if (codepoint == 0xe0b0) right_edge else left_edge;
+            const base = if (codepoint == 0xe0b0) left_edge else right_edge;
+            c.cairo_move_to(cr, base, top_edge);
             c.cairo_line_to(cr, tip, mid);
-            c.cairo_line_to(cr, base, b);
+            c.cairo_line_to(cr, base, bottom_edge);
             c.cairo_close_path(cr);
             c.cairo_fill(cr);
         },
         0xe0b1, 0xe0b3 => {
-            const tip = if (cp == 0xe0b1) r - thin / 2 else l + thin / 2;
-            const base = if (cp == 0xe0b1) l else r;
+            const tip = if (codepoint == 0xe0b1) right_edge - thin / 2 else left_edge + thin / 2;
+            const base = if (codepoint == 0xe0b1) left_edge else right_edge;
             c.cairo_set_line_width(cr, thin);
-            c.cairo_move_to(cr, base, t);
+            c.cairo_move_to(cr, base, top_edge);
             c.cairo_line_to(cr, tip, mid);
-            c.cairo_line_to(cr, base, b);
+            c.cairo_line_to(cr, base, bottom_edge);
             c.cairo_stroke(cr);
         },
         // Half circles bulging right (E0B4/5) or left (E0B6/7).
         0xe0b4...0xe0b7 => {
-            const right = cp <= 0xe0b5;
-            const solid = cp == 0xe0b4 or cp == 0xe0b6;
-            const base = if (right) l else r;
+            const right = codepoint <= 0xe0b5;
+            const solid = codepoint == 0xe0b4 or codepoint == 0xe0b6;
+            const base = if (right) left_edge else right_edge;
             const inset = if (solid) 0 else thin / 2;
-            const tip = if (right) r - inset else l + inset;
+            const tip = if (right) right_edge - inset else left_edge + inset;
             const reach = tip - base;
-            c.cairo_move_to(cr, base, t);
-            c.cairo_curve_to(cr, base + reach * k, t, tip, mid - (mid - t) * k, tip, mid);
-            c.cairo_curve_to(cr, tip, mid + (b - mid) * k, base + reach * k, b, base, b);
+            c.cairo_move_to(cr, base, top_edge);
+            c.cairo_curve_to(cr, base + reach * k, top_edge, tip, mid - (mid - top_edge) * k, tip, mid);
+            c.cairo_curve_to(cr, tip, mid + (bottom_edge - mid) * k, base + reach * k, bottom_edge, base, bottom_edge);
             if (solid) {
                 c.cairo_close_path(cr);
                 c.cairo_fill(cr);
@@ -332,11 +332,11 @@ fn powerline(cr: *c.cairo_t, cell: Cell, cp: u32) void {
         },
         // Corner triangles: lower left, lower right, upper left, upper right.
         0xe0b8, 0xe0ba, 0xe0bc, 0xe0be => {
-            const corners: [3][2]f64 = switch (cp) {
-                0xe0b8 => .{ .{ l, t }, .{ r, b }, .{ l, b } },
-                0xe0ba => .{ .{ r, t }, .{ r, b }, .{ l, b } },
-                0xe0bc => .{ .{ l, t }, .{ r, t }, .{ l, b } },
-                else => .{ .{ l, t }, .{ r, t }, .{ r, b } },
+            const corners: [3][2]f64 = switch (codepoint) {
+                0xe0b8 => .{ .{ left_edge, top_edge }, .{ right_edge, bottom_edge }, .{ left_edge, bottom_edge } },
+                0xe0ba => .{ .{ right_edge, top_edge }, .{ right_edge, bottom_edge }, .{ left_edge, bottom_edge } },
+                0xe0bc => .{ .{ left_edge, top_edge }, .{ right_edge, top_edge }, .{ left_edge, bottom_edge } },
+                else => .{ .{ left_edge, top_edge }, .{ right_edge, top_edge }, .{ right_edge, bottom_edge } },
             };
             c.cairo_move_to(cr, corners[0][0], corners[0][1]);
             c.cairo_line_to(cr, corners[1][0], corners[1][1]);
@@ -347,12 +347,12 @@ fn powerline(cr: *c.cairo_t, cell: Cell, cp: u32) void {
         // Slash separators: backslash (E0B9, E0BF), forward slash (E0BB, E0BD).
         else => {
             c.cairo_set_line_width(cr, thin);
-            if (cp == 0xe0b9 or cp == 0xe0bf) {
-                c.cairo_move_to(cr, l, t);
-                c.cairo_line_to(cr, r, b);
+            if (codepoint == 0xe0b9 or codepoint == 0xe0bf) {
+                c.cairo_move_to(cr, left_edge, top_edge);
+                c.cairo_line_to(cr, right_edge, bottom_edge);
             } else {
-                c.cairo_move_to(cr, r, t);
-                c.cairo_line_to(cr, l, b);
+                c.cairo_move_to(cr, right_edge, top_edge);
+                c.cairo_line_to(cr, left_edge, bottom_edge);
             }
             c.cairo_stroke(cr);
         },

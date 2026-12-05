@@ -33,8 +33,8 @@ pub fn startPan(input: *Input, trigger: PanTrigger, device: ?*wlr.InputDevice) v
     input.pan_session = .{
         .trigger = trigger,
         .zone_id = slot,
-        .zone_pan_x = if (zone) |z| zones.f(z.pan_x) else 0,
-        .zone_pan_y = if (zone) |z| zones.f(z.pan_y) else 0,
+        .zone_pan_x = if (zone) |view| zones.f(view.pan_x) else 0,
+        .zone_pan_y = if (zone) |view| zones.f(view.pan_y) else 0,
         .initiating_device = device,
         .last_x = input.cursor.x,
         .last_y = input.cursor.y,
@@ -90,17 +90,17 @@ pub fn applyPanCursorDelta(input: *Input, dx: f64, dy: f64) void {
     const pan_speed = input.server.config.input.pan_speed;
     if (input.pan_session) |*session| if (session.zone_id != 0) {
         const zones = @import("../hybrid_zones.zig");
-        const z = zones.edit(&input.server.world.workspaces, session.zone_id) orelse return;
-        const scale = zones.f(z.zoom) / 100;
+        const zone = zones.edit(&input.server.world.workspaces, session.zone_id) orelse return;
+        const scale = zones.f(zone.zoom) / 100;
         session.zone_pan_x = std.math.clamp(session.zone_pan_x - dx * pan_speed / scale, -(1 << 20), 1 << 20);
         session.zone_pan_y = std.math.clamp(session.zone_pan_y - dy * pan_speed / scale, -(1 << 20), 1 << 20);
-        z.pan_x = zones.round(session.zone_pan_x);
-        z.pan_y = zones.round(session.zone_pan_y);
+        zone.pan_x = zones.round(session.zone_pan_x);
+        zone.pan_y = zones.round(session.zone_pan_y);
         zones.panChanged(input.server, session.zone_id);
         return;
     };
-    const z = input.server.world.camera.zoom();
-    input.server.world.panBy(-dx * pan_speed / z, -dy * pan_speed / z);
+    const zoom = input.server.world.camera.zoom();
+    input.server.world.panBy(-dx * pan_speed / zoom, -dy * pan_speed / zoom);
 }
 
 /// Keep an in-progress pan across output layout changes without dropping the

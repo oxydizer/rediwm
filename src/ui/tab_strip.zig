@@ -42,23 +42,23 @@ const Storage = [max_tabs]title_tabs.Tab;
 fn strip(self: *Self, width: f64, tabs: []const Tab, selected: u32, storage: *Storage) title_tabs.Strip {
     const count = @min(tabs.len, max_tabs);
     var index: usize = 0;
-    for (tabs[0..count], 0..) |t, i| {
-        storage[i] = .{ .id = t.id, .title = t.title, .active = t.id == selected, .attention = t.attention, .modified = t.modified, .progress = t.progress };
-        if (t.id == selected) index = i;
+    for (tabs[0..count], 0..) |tab, i| {
+        storage[i] = .{ .id = tab.id, .title = tab.title, .active = tab.id == selected, .attention = tab.attention, .attention_kind = tab.attention_kind, .modified = tab.modified, .progress = tab.progress };
+        if (tab.id == selected) index = i;
     }
-    var s: title_tabs.Strip = .{ .tabs = storage[0..count], .controls = false, .leading = self.leading, .first = self.first, .hover = self.hover };
-    const g = title_tabs.geometry(logical(width), 1, s);
-    if (index < s.first) s.first = index;
-    if (g.count > 0 and index >= s.first + g.count) s.first = index + 1 - g.count;
-    s.first = @min(s.first, count -| @max(1, g.count));
-    self.first = s.first;
-    return s;
+    var bar: title_tabs.Strip = .{ .tabs = storage[0..count], .controls = false, .leading = self.leading, .first = self.first, .hover = self.hover };
+    const layout = title_tabs.geometry(logical(width), 1, bar);
+    if (index < bar.first) bar.first = index;
+    if (layout.count > 0 and index >= bar.first + layout.count) bar.first = index + 1 - layout.count;
+    bar.first = @min(bar.first, count -| @max(1, layout.count));
+    self.first = bar.first;
+    return bar;
 }
 
 pub fn hasSpinner(self: *Self, width: f64, tabs: []const Tab, selected: u32) bool {
     var storage: Storage = undefined;
-    const s = self.strip(width, tabs, selected, &storage);
-    return s.hasSpinner(title_tabs.geometry(logical(width), 1, s));
+    const bar = self.strip(width, tabs, selected, &storage);
+    return bar.hasSpinner(title_tabs.geometry(logical(width), 1, bar));
 }
 
 fn logical(width: f64) i32 {
@@ -74,19 +74,19 @@ pub fn paint(self: *Self, cr: *anyopaque, width: f64, tabs: []const Tab, selecte
     c.cairo_rectangle(context, 0, 0, band.w, band.h);
     c.cairo_fill(context);
     var storage: Storage = undefined;
-    var s = self.strip(width, tabs, selected, &storage);
-    s.spinner_phase = ring.frame(@import("anim.zig").nowMs());
+    var bar = self.strip(width, tabs, selected, &storage);
+    bar.spinner_phase = ring.frame(@import("anim.zig").nowMs());
     var layer = cairo.Layer.begin(cr, band) orelse return;
     defer layer.finish();
-    title_tabs.paint(&layer.renderer, logical(width), 1, s, leading);
+    title_tabs.paint(&layer.renderer, logical(width), 1, bar, leading);
 }
 
 /// Follows the pointer (`x`, `y` relative to the strip; null once it left);
 /// true when the hover changed and the strip needs painting.
 pub fn motion(self: *Self, width: f64, tabs: []const Tab, selected: u32, point: ?[2]f64) bool {
     var storage: Storage = undefined;
-    const s = self.strip(width, tabs, selected, &storage);
-    const next = if (point) |p| title_tabs.key(title_tabs.hit(logical(width), 1, s, p[0], p[1])) else 0;
+    const bar = self.strip(width, tabs, selected, &storage);
+    const next = if (point) |at| title_tabs.key(title_tabs.hit(logical(width), 1, bar, at[0], at[1])) else 0;
     if (next == self.hover) return false;
     self.hover = next;
     return true;
@@ -95,17 +95,17 @@ pub fn motion(self: *Self, width: f64, tabs: []const Tab, selected: u32, point: 
 /// A primary press at (`x`, `y`) relative to the strip.
 pub fn press(self: *Self, width: f64, tabs: []const Tab, selected: u32, x: f64, y: f64) Action {
     var storage: Storage = undefined;
-    const s = self.strip(width, tabs, selected, &storage);
-    return switch (title_tabs.hit(logical(width), 1, s, x, y)) {
+    const bar = self.strip(width, tabs, selected, &storage);
+    return switch (title_tabs.hit(logical(width), 1, bar, x, y)) {
         .none => .none,
         .tab => |id| .{ .select = @intCast(id) },
         .close => |id| .{ .close = @intCast(id) },
         .plus => .new_tab,
-        .previous => step(s, false),
-        .next => step(s, true),
+        .previous => step(bar, false),
+        .next => step(bar, true),
         .leading => blk: {
-            const r = title_tabs.geometry(logical(width), 1, s).leading.?;
-            break :blk .{ .leading = .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h } };
+            const leading = title_tabs.geometry(logical(width), 1, bar).leading.?;
+            break :blk .{ .leading = .{ .x = leading.x, .y = leading.y, .w = leading.w, .h = leading.h } };
         },
     };
 }
@@ -117,11 +117,11 @@ pub fn scroll(self: *Self, width: f64, tabs: []const Tab, selected: u32, dy: f64
     return step(self.strip(width, tabs, selected, &storage), dy > 0);
 }
 
-fn step(s: title_tabs.Strip, forward: bool) Action {
-    for (s.tabs, 0..) |t, i| {
-        if (!t.active) continue;
-        const to = if (forward) @min(i + 1, s.tabs.len - 1) else i -| 1;
-        return if (to == i) .none else .{ .select = @intCast(s.tabs[to].id) };
+fn step(bar: title_tabs.Strip, forward: bool) Action {
+    for (bar.tabs, 0..) |tab, i| {
+        if (!tab.active) continue;
+        const to = if (forward) @min(i + 1, bar.tabs.len - 1) else i -| 1;
+        return if (to == i) .none else .{ .select = @intCast(bar.tabs[to].id) };
     }
     return .none;
 }

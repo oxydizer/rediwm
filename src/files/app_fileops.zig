@@ -9,7 +9,7 @@ const ops_mod = @import("ops.zig");
 const clipboard_mod = @import("clipboard.zig");
 const deletion = @import("../delete_dialog.zig");
 const trash = @import("trash.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 fn startArchiveExport(self: *App, purpose: App.ArchiveExportPurpose) !void {
     _ = try @import("app_archives.zig").startExport(self, purpose);
@@ -39,9 +39,9 @@ pub fn copySelected(self: *App) void {
     if (!self.hasSelection()) return;
     self.clipboard_is_text = false;
     self.clearClipboard();
-    for (self.items.items) |it| {
-        if (it.selected and !it.missing) {
-            self.clipboard_paths.append(self.allocator, self.allocator.dupe(u8, it.path) catch continue) catch continue;
+    for (self.items.items) |item| {
+        if (item.selected and !item.missing) {
+            self.clipboard_paths.append(self.allocator, self.allocator.dupe(u8, item.path) catch continue) catch continue;
         }
     }
     if (self.clipboard_paths.items.len > 0) {
@@ -60,9 +60,9 @@ pub fn cutSelected(self: *App) void {
     if (!self.hasSelection()) return;
     self.clipboard_is_text = false;
     self.clearClipboard();
-    for (self.items.items) |it| {
-        if (it.selected and !it.missing) {
-            self.clipboard_paths.append(self.allocator, self.allocator.dupe(u8, it.path) catch continue) catch continue;
+    for (self.items.items) |item| {
+        if (item.selected and !item.missing) {
+            self.clipboard_paths.append(self.allocator, self.allocator.dupe(u8, item.path) catch continue) catch continue;
         }
     }
     if (self.clipboard_paths.items.len > 0) {
@@ -79,8 +79,8 @@ pub fn cutSelected(self: *App) void {
 pub fn calculateSizeSelected(self: *App) void {
     if (self.history.archive_len > 0) return;
     var any = false;
-    for (self.items.items, 0..) |it, idx| {
-        if (it.selected and it.is_dir and !it.is_symlink) {
+    for (self.items.items, 0..) |item, idx| {
+        if (item.selected and item.is_dir and !item.is_symlink) {
             self.startFolderSize(idx);
             any = true;
         }
@@ -88,8 +88,8 @@ pub fn calculateSizeSelected(self: *App) void {
     if (!any) {
         if (self.focused_index) |idx| {
             if (idx < self.items.items.len) {
-                const it = self.items.items[idx];
-                if (it.is_dir and !it.is_symlink) {
+                const item = self.items.items[idx];
+                if (item.is_dir and !item.is_symlink) {
                     self.startFolderSize(idx);
                 }
             }

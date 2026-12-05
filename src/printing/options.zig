@@ -30,12 +30,12 @@ pub fn parseResolution(value: []const u8) ?ipp.Resolution {
     const digits = value[0 .. value.len - @as(usize, if (dpcm) 4 else 3)];
     const cross = std.mem.indexOfScalar(u8, digits, 'x') orelse digits.len;
     if (cross == 0) return null;
-    for (digits[0..cross]) |ch| if (!std.ascii.isDigit(ch)) return null;
+    for (digits[0..cross]) |char| if (!std.ascii.isDigit(char)) return null;
     const x = std.fmt.parseInt(i32, digits[0..cross], 10) catch return null;
     var y = x;
     if (cross < digits.len) {
         if (cross + 1 == digits.len) return null;
-        for (digits[cross + 1 ..]) |ch| if (!std.ascii.isDigit(ch)) return null;
+        for (digits[cross + 1 ..]) |char| if (!std.ascii.isDigit(char)) return null;
         y = std.fmt.parseInt(i32, digits[cross + 1 ..], 10) catch return null;
     }
     const resolution: ipp.Resolution = .{ .x = x, .y = y, .units = if (dpcm) .dpcm else .dpi };
@@ -199,26 +199,26 @@ fn safeText(a: A, value: []const u8) ![]u8 {
     if (!std.unicode.utf8ValidateSlice(value)) {
         var out: std.Io.Writer.Allocating = .init(a);
         defer out.deinit();
-        for (value) |ch| {
-            if (ch < 0x20 or ch == 0x7f or (ch >= 0x80 and ch < 0xa0)) {
+        for (value) |char| {
+            if (char < 0x20 or char == 0x7f or (char >= 0x80 and char < 0xa0)) {
                 try out.writer.writeByte(' ');
-            } else if (ch < 0x80) {
-                try out.writer.writeByte(ch);
+            } else if (char < 0x80) {
+                try out.writer.writeByte(char);
             } else {
-                try out.writer.writeAll(&.{ 0xc0 | (ch >> 6), 0x80 | (ch & 0x3f) });
+                try out.writer.writeAll(&.{ 0xc0 | (char >> 6), 0x80 | (char & 0x3f) });
             }
         }
         return out.toOwnedSlice();
     }
     const copy = try a.dupe(u8, value);
-    for (copy) |*ch| if (ch.* < 0x20 or ch.* == 0x7f) {
-        ch.* = ' ';
+    for (copy) |*char| if (char.* < 0x20 or char.* == 0x7f) {
+        char.* = ' ';
     };
     return copy;
 }
 fn identifier(value: []const u8) bool {
     if (value.len == 0 or value.len > 255) return false;
-    for (value) |ch| if (ch < 0x21 or ch > 0x7e or ch == ':' or ch == '/' or ch == '\\' or ch == '"' or ch == '\'') return false;
+    for (value) |char| if (char < 0x21 or char > 0x7e or char == ':' or char == '/' or char == '\\' or char == '"' or char == '\'') return false;
     return true;
 }
 fn attributeValue(a: A, attr: ipp.Attribute) !?[]const u8 {
@@ -282,12 +282,12 @@ pub fn parseAttributes(a: A, attributes: []const ipp.Attribute) ![]Group {
                 default = try attributeValue(mem, attr);
             }
             if (!eq(u8, attr.name, definition.supported)) continue;
-            if (attr.range()) |r| {
-                if (r.lower < 0 or r.upper < r.lower) continue;
-                range = r;
-                if (@as(i64, r.upper) - r.lower < max_choices) {
-                    var n: i64 = r.lower;
-                    while (n <= r.upper) : (n += 1) try appendChoice(mem, &choices, definition.name, try std.fmt.allocPrint(mem, "{d}", .{n}), null);
+            if (attr.range()) |bounds| {
+                if (bounds.lower < 0 or bounds.upper < bounds.lower) continue;
+                range = bounds;
+                if (@as(i64, bounds.upper) - bounds.lower < max_choices) {
+                    var value: i64 = bounds.lower;
+                    while (value <= bounds.upper) : (value += 1) try appendChoice(mem, &choices, definition.name, try std.fmt.allocPrint(mem, "{d}", .{value}), null);
                 }
             } else if (try attributeValue(mem, attr)) |value| try appendChoice(mem, &choices, definition.name, value, null);
         }

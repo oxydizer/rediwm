@@ -90,23 +90,23 @@ pub const max_devices = 16;
 
 pub fn palette() theme.Theme {
     // Settings paints app surfaces even though its host is compositor-owned.
-    var t = theme.global.forApp();
-    t.bg = t.window_bg;
-    t.fg = t.window_fg;
-    t.dim = t.window_dim;
-    t.faint = t.window_dim;
-    t.border = t.window_border;
-    t.border_soft = t.window_divider;
-    t.accent = t.shell_accent orelse t.start_menu_selected_marker;
-    t.on_accent = t.shell_on_accent orelse t.window_fg;
-    t.radius = t.settings_radius;
-    t.start_menu_selected_bg = t.app_nav_selected;
-    return t;
+    var tokens = theme.global.forApp();
+    tokens.bg = tokens.window_bg;
+    tokens.fg = tokens.window_fg;
+    tokens.dim = tokens.window_dim;
+    tokens.faint = tokens.window_dim;
+    tokens.border = tokens.window_border;
+    tokens.border_soft = tokens.window_divider;
+    tokens.accent = tokens.shell_accent orelse tokens.start_menu_selected_marker;
+    tokens.on_accent = tokens.shell_on_accent orelse tokens.window_fg;
+    tokens.radius = tokens.settings_radius;
+    tokens.start_menu_selected_bg = tokens.app_nav_selected;
+    return tokens;
 }
 
 pub fn label(value: []const u8, size: f32, dim: bool) Widget {
-    const t = palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) t.dim else t.fg } } };
+    const colors = palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = size, .weight = if (dim) 400 else 600, .color = if (dim) colors.dim else colors.fg } } };
 }
 
 /// Build description lines once, with a UTF-8 fallback for an unbroken word.
@@ -135,8 +135,8 @@ pub fn paragraph(scale: f32, a: std.mem.Allocator, value: []const u8, width: f32
 
 /// A card or group title: larger and bolder than the semibold row labels.
 pub fn sectionTitle(value: []const u8) Widget {
-    const t = palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = t.settings_title_size, .weight = 700, .color = t.fg } } };
+    const colors = palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = colors.settings_title_size, .weight = 700, .color = colors.fg } } };
 }
 
 /// Stands in for a section whose widget tree could not be allocated; it
@@ -163,9 +163,9 @@ pub fn restyle(widget: *Widget) void {
         .slider => |*data| data.style = .settings,
         .toggle => |*data| data.style = .settings,
         // Warnings keep their colour.
-        .text => |*t| if (!std.meta.eql(t.color, pal.danger)) {
-            const is_bright = t.weight >= 600 or (t.color[0] >= 0.75 and t.color[1] >= 0.75 and t.color[2] >= 0.75);
-            t.color = if (is_bright) pal.fg else pal.dim;
+        .text => |*text| if (!std.meta.eql(text.color, pal.danger)) {
+            const is_bright = text.weight >= 600 or (text.color[0] >= 0.75 and text.color[1] >= 0.75 and text.color[2] >= 0.75);
+            text.color = if (is_bright) pal.fg else pal.dim;
         },
         else => {},
     }
@@ -253,8 +253,8 @@ pub fn scrollWheel(cc: *ControlCenter, sx: f64, sy: f64, delta_px: f32, notch: b
 
 /// The settings body colour: the theme's app content background, opaque.
 pub fn bodyColor() [4]f32 {
-    const bg = theme.global.app_bg;
-    return .{ bg[0], bg[1], bg[2], 1 };
+    const fill = theme.global.app_bg;
+    return .{ fill[0], fill[1], fill[2], 1 };
 }
 
 pub fn pageClicked(owner: ?*anyopaque, id: usize) void {

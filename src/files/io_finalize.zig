@@ -7,7 +7,7 @@
 //! then chmod is applied through the pinned descriptor.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const io_executor = @import("io_executor.zig");
 
 const input_header_size: usize = 4;
@@ -243,9 +243,9 @@ pub fn execute(
 /// Writes the destination's filesystem out once. Opened without following
 /// links in the path, like the directories above; read-only is enough.
 fn syncDirectoryFilesystem(allocator: Allocator, path: []const u8) bool {
-    const z = allocator.dupeSentinel(u8, path, 0) catch return false;
-    defer allocator.free(z);
-    const fd = c.open(z, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
+    const path_z = allocator.dupeSentinel(u8, path, 0) catch return false;
+    defer allocator.free(path_z);
+    const fd = c.open(path_z, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
     if (fd < 0) return false;
     defer _ = c.close(fd);
     return @import("platform").fs.syncFilesystem(fd);

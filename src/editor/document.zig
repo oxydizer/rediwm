@@ -17,9 +17,9 @@ const Edit = struct {
     after: []u8,
     cursor: usize,
     anchor: usize,
-    fn deinit(e: Edit) void {
-        a.free(e.before);
-        a.free(e.after);
+    fn deinit(edit: Edit) void {
+        a.free(edit.before);
+        a.free(edit.after);
     }
 };
 /// Which part of the text an edit left alone: the first `lo` bytes and the
@@ -33,13 +33,13 @@ pub const Change = struct {
     new_len: usize,
 
     /// End of the changed part of the new text.
-    pub fn hi(c: Change) usize {
-        return c.new_len - c.suffix;
+    pub fn hi(change: Change) usize {
+        return change.new_len - change.suffix;
     }
     /// The offset in the old text of the byte now at `new`, which must be at
     /// or after `hi()`.
-    pub fn oldAfter(c: Change, new: usize) usize {
-        return new + c.old_len - c.new_len;
+    pub fn oldAfter(change: Change, new: usize) usize {
+        return new + change.old_len - change.new_len;
     }
 };
 pub const Document = struct {
@@ -66,11 +66,11 @@ pub const Document = struct {
     /// lines an edit moved instead of snapping them.
     change: ?Change = null,
 
-    pub fn deinit(d: *Document) void {
-        d.text.deinit(a);
-        d.waypoints.deinit(a);
-        for (d.history.items) |e| e.deinit();
-        d.history.deinit(a);
+    pub fn deinit(document: *Document) void {
+        document.text.deinit(a);
+        document.waypoints.deinit(a);
+        for (document.history.items) |edit| edit.deinit();
+        document.history.deinit(a);
     }
     pub fn init(bytes: []const u8) !Document {
         if (bytes.len > limit) return error.FileTooLarge;
@@ -105,82 +105,82 @@ pub const Document = struct {
         const V = @Vector(32, u8);
         var i: usize = 0;
         while (i + 32 <= value.len) : (i += 32) {
-            const v: V = value[i..][0..32].*;
-            const low = v < @as(V, @splat(32));
-            const allowed = (v == @as(V, @splat('\t'))) | (v == @as(V, @splat('\n'))) | (v == @as(V, @splat('\r')));
+            const chunk: V = value[i..][0..32].*;
+            const low = chunk < @as(V, @splat(32));
+            const allowed = (chunk == @as(V, @splat('\t'))) | (chunk == @as(V, @splat('\n'))) | (chunk == @as(V, @splat('\r')));
             if (@reduce(.Or, low & ~allowed)) return true;
         }
-        for (value[i..]) |b| if (b < 32 and b != '\n' and b != '\r' and b != '\t') return true;
+        for (value[i..]) |byte| if (byte < 32 and byte != '\n' and byte != '\r' and byte != '\t') return true;
         return false;
     }
     fn hasCrlf(value: []const u8) bool {
         var at: usize = 0;
-        while (std.mem.indexOfScalarPos(u8, value, at, '\r')) |r| : (at = r + 1) {
-            if (r + 1 < value.len and value[r + 1] == '\n') return true;
+        while (std.mem.indexOfScalarPos(u8, value, at, '\r')) |found| : (at = found + 1) {
+            if (found + 1 < value.len and value[found + 1] == '\n') return true;
         }
         return false;
     }
-    pub fn modified(d: *const Document) bool {
-        return d.saved == null or d.saved.? != d.position;
+    pub fn modified(document: *const Document) bool {
+        return document.saved == null or document.saved.? != document.position;
     }
-    pub fn selection(d: *const Document) [2]usize {
-        return .{ @min(d.cursor, d.anchor), @max(d.cursor, d.anchor) };
+    pub fn selection(document: *const Document) [2]usize {
+        return .{ @min(document.cursor, document.anchor), @max(document.cursor, document.anchor) };
     }
-    pub fn move(d: *Document, pos: usize, extend: bool) void {
-        d.cursor = @min(pos, d.text.items.len);
-        if (!extend) d.anchor = d.cursor;
+    pub fn move(document: *Document, pos: usize, extend: bool) void {
+        document.cursor = @min(pos, document.text.items.len);
+        if (!extend) document.anchor = document.cursor;
     }
-    fn replace(d: *Document, at: usize, len: usize, bytes: []const u8) !void {
-        const size = d.text.items.len - len + bytes.len;
+    fn replace(document: *Document, at: usize, len: usize, bytes: []const u8) !void {
+        const size = document.text.items.len - len + bytes.len;
         if (size > limit) return error.FileTooLarge;
-        try d.text.ensureTotalCapacity(a, size);
-        d.retarget(at, len, bytes);
-        d.noteChange(at, len, bytes.len);
-        const old = d.text.items.len;
-        if (size > old) d.text.items.len = size;
-        @memmove(d.text.items[at + bytes.len .. size], d.text.items[at + len .. old]);
-        if (size < old) d.text.items.len = size;
-        @memcpy(d.text.items[at..][0..bytes.len], bytes);
-        d.revision +%= 1;
+        try document.text.ensureTotalCapacity(a, size);
+        document.retarget(at, len, bytes);
+        document.noteChange(at, len, bytes.len);
+        const old = document.text.items.len;
+        if (size > old) document.text.items.len = size;
+        @memmove(document.text.items[at + bytes.len .. size], document.text.items[at + len .. old]);
+        if (size < old) document.text.items.len = size;
+        @memcpy(document.text.items[at..][0..bytes.len], bytes);
+        document.revision +%= 1;
     }
-    fn noteChange(d: *Document, at: usize, len: usize, added: usize) void {
-        const old = d.text.items.len;
+    fn noteChange(document: *Document, at: usize, len: usize, added: usize) void {
+        const old = document.text.items.len;
         const tail = old - at - len;
-        d.change = if (d.change) |c| .{
-            .lo = @min(c.lo, at),
-            .suffix = @min(c.suffix, tail),
-            .old_len = c.old_len,
+        document.change = if (document.change) |change| .{
+            .lo = @min(change.lo, at),
+            .suffix = @min(change.suffix, tail),
+            .old_len = change.old_len,
             .new_len = old - len + added,
         } else .{ .lo = at, .suffix = tail, .old_len = old, .new_len = old - len + added };
     }
     /// The merged span of every edit since the last call, then forgets it.
-    pub fn takeChange(d: *Document) ?Change {
-        defer d.change = null;
-        return d.change;
+    pub fn takeChange(document: *Document) ?Change {
+        defer document.change = null;
+        return document.change;
     }
     /// Keeps the view anchor and line waypoints valid across replacing
     /// `len` bytes at `at` with `bytes`. Call before the text changes.
-    fn retarget(d: *Document, at: usize, len: usize, bytes: []const u8) void {
-        const removed = std.mem.count(u8, d.text.items[at..][0..len], "\n");
+    fn retarget(document: *Document, at: usize, len: usize, bytes: []const u8) void {
+        const removed = std.mem.count(u8, document.text.items[at..][0..len], "\n");
         const added = std.mem.count(u8, bytes, "\n");
         var kept: usize = 0;
-        for (d.waypoints.items) |w| {
+        for (document.waypoints.items) |w| {
             var next = w;
             if (w.offset > at) {
                 if (w.offset < at + len) continue;
                 next = .{ .offset = w.offset - len + bytes.len, .line = w.line - removed + added };
             }
-            d.waypoints.items[kept] = next;
+            document.waypoints.items[kept] = next;
             kept += 1;
         }
-        d.waypoints.shrinkRetainingCapacity(kept);
-        if (d.top > at) d.top = if (d.top >= at + len) d.top - len + bytes.len else at;
+        document.waypoints.shrinkRetainingCapacity(kept);
+        if (document.top > at) document.top = if (document.top >= at + len) document.top - len + bytes.len else at;
     }
     /// How many line breaks precede `pos`, i.e. its zero-based line number.
-    pub fn linesBefore(d: *Document, pos: usize) usize {
-        const text = d.text.items;
+    pub fn linesBefore(document: *Document, pos: usize) usize {
+        const text = document.text.items;
         const end = @min(pos, text.len);
-        var index = std.sort.upperBound(Waypoint, d.waypoints.items, end, struct {
+        var index = std.sort.upperBound(Waypoint, document.waypoints.items, end, struct {
             fn order(key: usize, w: Waypoint) std.math.Order {
                 return std.math.order(key, w.offset);
             }
@@ -188,97 +188,97 @@ pub const Document = struct {
         var offset: usize = 0;
         var line: usize = 0;
         if (index > 0) {
-            offset = d.waypoints.items[index - 1].offset;
-            line = d.waypoints.items[index - 1].line;
+            offset = document.waypoints.items[index - 1].offset;
+            line = document.waypoints.items[index - 1].line;
         }
         while (end - offset > waypoint_span) {
             offset += waypoint_span;
             line += std.mem.count(u8, text[offset - waypoint_span .. offset], "\n");
             // A far jump leaves a trail of waypoints, so the next one is cheap.
-            d.waypoints.insert(a, index, .{ .offset = offset, .line = line }) catch continue;
+            document.waypoints.insert(a, index, .{ .offset = offset, .line = line }) catch continue;
             index += 1;
         }
         return line + std.mem.count(u8, text[offset..end], "\n");
     }
-    pub fn insert(d: *Document, bytes: []const u8) !void {
-        if (d.locked) return error.Busy;
+    pub fn insert(document: *Document, bytes: []const u8) !void {
+        if (document.locked) return error.Busy;
         try validate(bytes);
-        const sel = d.selection();
-        if (std.mem.eql(u8, d.text.items[sel[0]..sel[1]], bytes)) {
-            d.move(sel[0] + bytes.len, false);
+        const sel = document.selection();
+        if (std.mem.eql(u8, document.text.items[sel[0]..sel[1]], bytes)) {
+            document.move(sel[0] + bytes.len, false);
             return;
         }
-        const before = try a.dupe(u8, d.text.items[sel[0]..sel[1]]);
+        const before = try a.dupe(u8, document.text.items[sel[0]..sel[1]]);
         errdefer a.free(before);
         const after = try a.dupe(u8, bytes);
         errdefer a.free(after);
-        try d.history.ensureUnusedCapacity(a, 1);
-        try d.replace(sel[0], sel[1] - sel[0], after);
-        if (d.saved) |s| if (s > d.position) {
-            d.saved = null;
+        try document.history.ensureUnusedCapacity(a, 1);
+        try document.replace(sel[0], sel[1] - sel[0], after);
+        if (document.saved) |saved| if (saved > document.position) {
+            document.saved = null;
         };
-        for (d.history.items[d.position..]) |e| {
-            d.history_bytes -= e.before.len + e.after.len;
-            e.deinit();
+        for (document.history.items[document.position..]) |edit| {
+            document.history_bytes -= edit.before.len + edit.after.len;
+            edit.deinit();
         }
-        d.history.shrinkRetainingCapacity(d.position);
-        d.history.appendAssumeCapacity(.{ .at = sel[0], .before = before, .after = after, .cursor = d.cursor, .anchor = d.anchor });
-        d.position += 1;
-        d.history_bytes += before.len + after.len;
-        d.move(sel[0] + bytes.len, false);
-        while (d.history_bytes > 64 * 1024 * 1024 and d.history.items.len > 1) {
-            const e = d.history.orderedRemove(0);
-            d.history_bytes -= e.before.len + e.after.len;
-            e.deinit();
-            d.position -= 1;
-            if (d.saved) |s| {
-                d.saved = if (s == 0) null else s - 1;
+        document.history.shrinkRetainingCapacity(document.position);
+        document.history.appendAssumeCapacity(.{ .at = sel[0], .before = before, .after = after, .cursor = document.cursor, .anchor = document.anchor });
+        document.position += 1;
+        document.history_bytes += before.len + after.len;
+        document.move(sel[0] + bytes.len, false);
+        while (document.history_bytes > 64 * 1024 * 1024 and document.history.items.len > 1) {
+            const edit = document.history.orderedRemove(0);
+            document.history_bytes -= edit.before.len + edit.after.len;
+            edit.deinit();
+            document.position -= 1;
+            if (document.saved) |saved| {
+                document.saved = if (saved == 0) null else saved - 1;
             }
         }
     }
     pub const replaceAll = @import("document_search.zig").replaceAll;
-    pub fn undo(d: *Document, redo: bool) !void {
-        if (d.locked) return error.Busy;
+    pub fn undo(document: *Document, redo: bool) !void {
+        if (document.locked) return error.Busy;
         if (redo) {
-            if (d.position == d.history.items.len) return;
-            const e = d.history.items[d.position];
-            try d.replace(e.at, e.before.len, e.after);
-            d.move(e.at + e.after.len, false);
-            d.position += 1;
+            if (document.position == document.history.items.len) return;
+            const edit = document.history.items[document.position];
+            try document.replace(edit.at, edit.before.len, edit.after);
+            document.move(edit.at + edit.after.len, false);
+            document.position += 1;
         } else {
-            if (d.position == 0) return;
-            const e = d.history.items[d.position - 1];
-            try d.replace(e.at, e.after.len, e.before);
-            d.cursor = e.cursor;
-            d.anchor = e.anchor;
-            d.position -= 1;
+            if (document.position == 0) return;
+            const edit = document.history.items[document.position - 1];
+            try document.replace(edit.at, edit.after.len, edit.before);
+            document.cursor = edit.cursor;
+            document.anchor = edit.anchor;
+            document.position -= 1;
         }
     }
     /// The display segment containing `pos` (see lines.zig).
-    pub fn segmentAt(d: *Document, pos: usize) lines.Segment {
-        const text = d.text.items;
-        const p = @min(pos, text.len);
-        const memo = &d.line_memo;
-        if (memo.revision != d.revision or p < memo.start or p > memo.end) {
-            memo.* = .{ .revision = d.revision, .start = lines.lineStart(text, p), .end = std.mem.indexOfScalarPos(u8, text, p, '\n') orelse text.len };
+    pub fn segmentAt(document: *Document, pos: usize) lines.Segment {
+        const text = document.text.items;
+        const clamped = @min(pos, text.len);
+        const memo = &document.line_memo;
+        if (memo.revision != document.revision or clamped < memo.start or clamped > memo.end) {
+            memo.* = .{ .revision = document.revision, .start = lines.lineStart(text, clamped), .end = std.mem.indexOfScalarPos(u8, text, clamped, '\n') orelse text.len };
         }
-        return lines.atLine(text, p, memo.start, lines.fold);
+        return lines.atLine(text, clamped, memo.start, lines.fold);
     }
-    pub fn lineStart(d: *const Document, pos: usize) usize {
-        return lines.lineStart(d.text.items, pos);
+    pub fn lineStart(document: *const Document, pos: usize) usize {
+        return lines.lineStart(document.text.items, pos);
     }
-    pub fn lineEnd(d: *const Document, pos: usize) usize {
-        const end = if (std.mem.indexOfScalarPos(u8, d.text.items, pos, '\n')) |n| n else d.text.items.len;
-        return if (end > pos and d.text.items[end - 1] == '\r') end - 1 else end;
+    pub fn lineEnd(document: *const Document, pos: usize) usize {
+        const end = if (std.mem.indexOfScalarPos(u8, document.text.items, pos, '\n')) |newline| newline else document.text.items.len;
+        return if (end > pos and document.text.items[end - 1] == '\r') end - 1 else end;
     }
     /// Pango word boundaries around a hit, bounded like keyboard movement.
     /// At EOF select the preceding word; at a word start select that word.
-    pub fn wordRange(d: *const Document, at: usize) [2]usize {
-        const text = d.text.items;
+    pub fn wordRange(document: *const Document, at: usize) [2]usize {
+        const text = document.text.items;
         if (text.len == 0) return .{ 0, 0 };
         var pos = @min(at, text.len - 1);
         while (pos > 0 and text[pos] & 0xc0 == 0x80) pos -= 1;
-        var probe = d.*;
+        var probe = document.*;
         probe.cursor = pos;
         const end = probe.boundary(true, true);
         // Starting just inside this range makes the reverse lookup include
@@ -286,17 +286,17 @@ pub const Document = struct {
         probe.cursor = pos + (std.unicode.utf8ByteSequenceLength(text[pos]) catch 1);
         return .{ probe.boundary(false, true), end };
     }
-    pub fn boundary(d: *const Document, right: bool, word: bool) usize {
-        const pos = d.cursor;
-        const text = d.text.items;
+    pub fn boundary(document: *const Document, right: bool, word: bool) usize {
+        const pos = document.cursor;
+        const text = document.text.items;
         if (right and pos == text.len or !right and pos == 0) return pos;
         // Only the text near the cursor is analysed, so moving along a single
         // enormous line costs the same as along a short one.
         const from = if (!right and pos > 0) pos - 1 else pos;
         const floor = from -| boundary_reach;
-        var start = if (std.mem.lastIndexOfScalar(u8, text[floor..from], '\n')) |n| floor + n + 1 else floor;
+        var start = if (std.mem.lastIndexOfScalar(u8, text[floor..from], '\n')) |newline| floor + newline + 1 else floor;
         while (start < pos and text[start] & 0xc0 == 0x80) start += 1;
-        var end = if (std.mem.indexOfScalarPos(u8, text[0..@min(text.len, pos +| boundary_reach)], pos, '\n')) |n| n + 1 else @min(text.len, pos +| boundary_reach);
+        var end = if (std.mem.indexOfScalarPos(u8, text[0..@min(text.len, pos +| boundary_reach)], pos, '\n')) |newline| newline + 1 else @min(text.len, pos +| boundary_reach);
         while (end > pos and end < text.len and text[end] & 0xc0 == 0x80) end -= 1;
         const slice = text[start..end];
         const count = std.unicode.utf8CountCodepoints(slice) catch return pos;

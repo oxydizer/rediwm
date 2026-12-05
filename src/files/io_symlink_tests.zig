@@ -1,5 +1,5 @@
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const symlink = @import("io_symlink.zig");
 const executor = @import("io_executor.zig");
 

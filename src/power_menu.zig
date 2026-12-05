@@ -154,7 +154,7 @@ pub const PowerMenu = struct {
         // shows up correctly. onProbeCapability (session/power.zig) calls
         // refreshCapabilities() again once each reply lands; this first call
         // just reflects whatever is already known (often nothing yet).
-        if (server.power) |pm| pm.probeCapabilities();
+        if (server.power) |power| power.probeCapabilities();
         menu.refreshCapabilities();
         menu.uptime_timer = server.wl_server.getEventLoop().addTimer(*PowerMenu, onUptimeTimer, menu) catch null;
         if (menu.uptime_timer) |timer| timer.timerUpdate(1000) catch {};
@@ -168,15 +168,15 @@ pub const PowerMenu = struct {
     /// it again later. Lock and Log Out never depend on logind, so they are
     /// always left enabled.
     pub fn refreshCapabilities(menu: *PowerMenu) void {
-        const t = theme.global;
+        const tokens = theme.global;
         var changed = false;
         for (tiles, 0..) |tile, i| {
-            const available = if (tile.power_kind) |kind| (if (menu.server.power) |pm| pm.isAvailable(kind) else true) else true;
+            const available = if (tile.power_kind) |kind| (if (menu.server.power) |power| power.isAvailable(kind) else true) else true;
             const label = if (!available and tile.power_kind != null and menu.server.power != null)
                 menu.server.power.?.unavailableExplanation(tile.power_kind.?) orelse tile.label.get()
             else
                 tile.label.get();
-            const color = if (available) t.fg else t.window_fg;
+            const color = if (available) tokens.fg else tokens.window_fg;
             const want_state: layout.ButtonState = if (available) .idle else .disabled;
 
             if (!std.mem.eql(u8, menu.tile_pairs[i][1].kind.text.content, label)) {
@@ -219,22 +219,22 @@ pub const PowerMenu = struct {
     }
 
     fn buildTree(menu: *PowerMenu) void {
-        const t = theme.global;
+        const tokens = theme.global;
         for (tiles, 0..) |tile, i| {
             const base = layout.RectStyle{
                 .color = .{ 0, 0, 0, 0 },
                 .radius = 12,
                 .bevel = tileBevel(),
                 .border_width = 2,
-                .border_color = t.border_soft,
+                .border_color = tokens.border_soft,
             };
             menu.tile_pairs[i] = .{
                 .{
-                    .kind = .{ .icon = .{ .id = tile.icon, .color = t.fg } },
+                    .kind = .{ .icon = .{ .id = tile.icon, .color = tokens.fg } },
                     .width = .{ .fixed = icon_size },
                     .height = .{ .fixed = icon_size },
                 },
-                .{ .kind = .{ .text = .{ .content = tile.label.get(), .font_size = label_size, .color = t.fg } } },
+                .{ .kind = .{ .text = .{ .content = tile.label.get(), .font_size = label_size, .color = tokens.fg } } },
             };
             menu.cards[i] = .{
                 .name = tile.name,
@@ -249,15 +249,15 @@ pub const PowerMenu = struct {
             };
         }
         menu.header_children = .{
-            .{ .kind = .{ .icon = .{ .id = .clock, .color = t.window_fg } }, .width = .{ .fixed = 15 }, .height = .{ .fixed = 15 } },
-            .{ .kind = .{ .text = .{ .content = i18n.tr("Uptime unavailable"), .font_size = uptime_size, .color = t.window_fg } } },
+            .{ .kind = .{ .icon = .{ .id = .clock, .color = tokens.window_fg } }, .width = .{ .fixed = 15 }, .height = .{ .fixed = 15 } },
+            .{ .kind = .{ .text = .{ .content = i18n.tr("Uptime unavailable"), .font_size = uptime_size, .color = tokens.window_fg } } },
         };
         menu.root_children = .{
             .{ .kind = .container, .direction = .row, .@"align" = .center, .justify = .end, .gap = 10, .height = .{ .fixed = 20 }, .children = &menu.header_children },
             .{ .kind = .container, .direction = .row, .gap = tile_gap, .height = .{ .fixed = tile_height }, .children = &menu.cards },
         };
         menu.root = .{
-            .kind = .{ .rect = .{ .color = t.window_bg, .radius = panel_radius, .bevel = panelBevel(), .border_width = 1, .border_color = t.border } },
+            .kind = .{ .rect = .{ .color = tokens.window_bg, .radius = panel_radius, .bevel = panelBevel(), .border_width = 1, .border_color = tokens.border } },
             .direction = .column,
             .@"align" = .stretch,
             .gap = 20,
@@ -314,9 +314,9 @@ pub const PowerMenu = struct {
     }
 
     fn updateUptime(menu: *PowerMenu) bool {
-        var ts: std.posix.timespec = undefined;
-        if (std.posix.errno(std.posix.system.clock_gettime(platform.system.boot_clock, &ts)) != .SUCCESS) return false;
-        const minutes = @divTrunc(@max(0, ts.sec), 60);
+        var timespec: std.posix.timespec = undefined;
+        if (std.posix.errno(std.posix.system.clock_gettime(platform.system.boot_clock, &timespec)) != .SUCCESS) return false;
+        const minutes = @divTrunc(@max(0, timespec.sec), 60);
         if (menu.uptime_minutes == minutes) return false;
         menu.uptime_minutes = minutes;
         const content = i18n.fmt(&menu.uptime_text, i18n.tr("Uptime {hours}h {minutes}m"), .{ .hours = @divTrunc(minutes, 60), .minutes = @mod(minutes, 60) }) catch i18n.tr("Uptime unavailable");
@@ -465,17 +465,17 @@ pub const PowerMenu = struct {
         // outputs. During selection the outline travels with the chosen card.
         const slot = std.math.clamp(menu.highlight_pos.value(now), 0, @as(f32, @floatFromInt(tiles.len - 1)));
         const index: usize = @intFromFloat(@floor(slot));
-        const a = &menu.cards[menu.selected orelse index];
-        const b = &menu.cards[menu.selected orelse @min(index + 1, tiles.len - 1)];
+        const first = &menu.cards[menu.selected orelse index];
+        const second = &menu.cards[menu.selected orelse @min(index + 1, tiles.len - 1)];
         const fraction = slot - @as(f32, @floatFromInt(index));
         var border = theme.shellPalette().accent;
         border[3] *= alpha;
         const pressed = if (menu.highlight_target) |id| menu.cards[id].kind.row.state == .press else false;
         renderer.fillRect(
-            a.computed_x + (b.computed_x - a.computed_x) * fraction,
-            a.computed_y + (b.computed_y - a.computed_y) * fraction,
-            a.computed_width + (b.computed_width - a.computed_width) * fraction,
-            a.computed_height + (b.computed_height - a.computed_height) * fraction,
+            first.computed_x + (second.computed_x - first.computed_x) * fraction,
+            first.computed_y + (second.computed_y - first.computed_y) * fraction,
+            first.computed_width + (second.computed_width - first.computed_width) * fraction,
+            first.computed_height + (second.computed_height - first.computed_height) * fraction,
             .{ .color = .{ 0, 0, 0, 0 }, .radius = 12, .bevel = tileBevel(), .border_width = if (pressed) 3 else 2.5, .border_color = border },
         );
     }
@@ -510,13 +510,13 @@ pub const PowerMenu = struct {
             return;
         };
 
-        const t0 = panel_present.nowNs();
+        const started = panel_present.nowNs();
         var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
         menu.background.paintIncremental(gpa, &menu.root, &renderer, null);
         // Keep the moving outline out of the retained pixels. Each glide
         // frame repairs the entire card strip before painting it again.
         menu.paintHighlight(&renderer);
-        const elapsed_ns = panel_present.nowNs() -| t0;
+        const elapsed_ns = panel_present.nowNs() -| started;
 
         buf.publish(menu.buffer_node, scale, menu.background.damage);
         menu.buffer_node.setDestSize(menu.panel_box.width, menu.panel_box.height);
@@ -527,17 +527,17 @@ pub const PowerMenu = struct {
 
     fn applyPresentation(menu: *PowerMenu, now_ms: i64) void {
         if (menu.panel_box.width <= 0 or menu.panel_box.height <= 0) return;
-        const t = menu.slide.value(now_ms);
-        panel_present.applySlide(menu.buffer_node, menu.panel_box, t, slide_distance);
+        const progress = menu.slide.value(now_ms);
+        panel_present.applySlide(menu.buffer_node, menu.panel_box, progress, slide_distance);
         // Glass has its own opacity: fade it with the panel so the blurred
         // backdrop does not linger until the closing spring settles.
-        glass.Effect.configure(menu.glass_effect, glassRadius(), std.math.clamp(t, 0, 1));
+        glass.Effect.configure(menu.glass_effect, glassRadius(), std.math.clamp(progress, 0, 1));
         const backdrop = theme.global.power_menu_backdrop;
-        const scrim_alpha = backdrop[3] * std.math.clamp(t, 0, 1);
+        const scrim_alpha = backdrop[3] * std.math.clamp(progress, 0, 1);
         if (menu.scrim.color[3] != scrim_alpha) {
             col.setRect(menu.scrim, col.Straight.fromRgba(.{ backdrop[0], backdrop[1], backdrop[2], scrim_alpha }).premultiply());
         }
-        if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(t, slide_distance) == 0)) menu.state = .open;
+        if (menu.state == .opening and (menu.slide.settled(now_ms) or panel_present.slideOffset(progress, slide_distance) == 0)) menu.state = .open;
     }
 
     // ---- Pointer entry points, called from Input.zig ----

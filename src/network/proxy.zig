@@ -29,8 +29,8 @@ pub const Config = struct {
 /// A host name or address as a proxy host: no scheme, path, port or spaces.
 pub fn validHost(host: []const u8) bool {
     if (host.len == 0 or host.len > 128) return false;
-    for (host) |c| {
-        if (c <= ' ' or c == '/' or c == '@' or c == '[' or c == ']' or c == '\\') return false;
+    for (host) |char| {
+        if (char <= ' ' or char == '/' or char == '@' or char == '[' or char == ']' or char == '\\') return false;
     }
     // A colon belongs to an IPv6 literal; anything else with one is host:port.
     if (std.mem.indexOfScalar(u8, host, ':') != null) {
@@ -40,13 +40,13 @@ pub fn validHost(host: []const u8) bool {
 }
 
 pub fn parsePort(value: []const u8) ?u16 {
-    const n = std.fmt.parseInt(u16, std.mem.trim(u8, value, " "), 10) catch return null;
-    return if (n == 0) null else n;
+    const port = std.fmt.parseInt(u16, std.mem.trim(u8, value, " "), 10) catch return null;
+    return if (port == 0) null else port;
 }
 
 pub fn validPac(url: []const u8) bool {
     if (url.len == 0 or url.len > 256) return false;
-    for (url) |c| if (c <= ' ') return false;
+    for (url) |char| if (char <= ' ') return false;
     for ([_][]const u8{ "http://", "https://", "file://" }) |scheme| {
         if (std.mem.startsWith(u8, url, scheme) and url.len > scheme.len) return true;
     }
@@ -58,9 +58,9 @@ pub fn ignoreEntries(list: []const u8) std.mem.TokenIterator(u8, .any) {
     return std.mem.tokenizeAny(u8, list, ", ");
 }
 
-fn endpointUrl(buffer: []u8, scheme: []const u8, e: Endpoint) ![]const u8 {
-    const v6 = std.mem.indexOfScalar(u8, e.host.slice(), ':') != null;
-    return std.fmt.bufPrint(buffer, "{s}://{s}{s}{s}:{d}", .{ scheme, if (v6) "[" else "", e.host.slice(), if (v6) "]" else "", e.port });
+fn endpointUrl(buffer: []u8, scheme: []const u8, endpoint: Endpoint) ![]const u8 {
+    const v6 = std.mem.indexOfScalar(u8, endpoint.host.slice(), ':') != null;
+    return std.fmt.bufPrint(buffer, "{s}://{s}{s}{s}:{d}", .{ scheme, if (v6) "[" else "", endpoint.host.slice(), if (v6) "]" else "", endpoint.port });
 }
 
 fn put(map: *std.process.Environ.Map, lower: []const u8, upper: []const u8, value: []const u8) !void {

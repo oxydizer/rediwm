@@ -134,7 +134,7 @@ pub fn publishDeletions(self: *Coordinator, now: i64) ?i64 {
         }
         // Workers raise no wake for progress: look again while one runs.
         const at = entry.last_progress_ms + progress_interval_ms;
-        deadline = if (deadline) |d| @min(d, at) else at;
+        deadline = if (deadline) |current| @min(current, at) else at;
     }
     return deadline;
 }

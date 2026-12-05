@@ -6,7 +6,7 @@ const ui = @import("ui");
 const menu = ui.context_menu;
 const scrollbar = ui.widgets.scrollbar;
 const draw = @import("app_draw.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const tr = @import("i18n").tr;
 const row_height = 32;
 const heading = 44;
@@ -33,21 +33,21 @@ fn box(self: *App) menu.Rect {
 
 fn damage(self: *App) void {
     if (!active(self)) return;
-    const b = box(self);
-    self.addDamage(.{ .x = b.x - 8, .y = b.y - 8, .w = b.w + 16, .h = b.h + 16 });
+    const bounds = box(self);
+    self.addDamage(.{ .x = bounds.x - 8, .y = bounds.y - 8, .w = bounds.w + 16, .h = bounds.h + 16 });
 }
 
 fn scrollGeometry(self: *App) ?scrollbar.Geometry {
-    const b = box(self);
+    const bounds = box(self);
     const gutter = scrollbar.gutter(self.scrollbar_width);
-    return scrollbar.Geometry.compute(.vertical, .{ .x = @floatCast(b.x + b.w - gutter), .y = @floatCast(b.y + heading), .w = gutter, .h = @floatFromInt(rows(self) * row_height) }, @floatFromInt(rows(self)), @floatFromInt(count(self)), @floatFromInt(self.audio_bar.playlist_first));
+    return scrollbar.Geometry.compute(.vertical, .{ .x = @floatCast(bounds.x + bounds.w - gutter), .y = @floatCast(bounds.y + heading), .w = gutter, .h = @floatFromInt(rows(self) * row_height) }, @floatFromInt(rows(self)), @floatFromInt(count(self)), @floatFromInt(self.audio_bar.playlist_first));
 }
 
 fn rowAt(self: *App, x: f64, y: f64) ?usize {
-    const b = box(self);
+    const bounds = box(self);
     const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
-    if (x < b.x + 6 or x >= b.x + b.w - 6 - gutter or y < b.y + heading or y >= b.y + b.h - 6) return null;
-    const index = self.audio_bar.playlist_first + @as(usize, @intFromFloat((y - b.y - heading) / row_height));
+    if (x < bounds.x + 6 or x >= bounds.x + bounds.w - 6 - gutter or y < bounds.y + heading or y >= bounds.y + bounds.h - 6) return null;
+    const index = self.audio_bar.playlist_first + @as(usize, @intFromFloat((y - bounds.y - heading) / row_height));
     return if (index < count(self)) index else null;
 }
 
@@ -111,7 +111,7 @@ pub fn motion(self: *App, x: f64, y: f64) bool {
     self.mouse_x = x;
     self.mouse_y = y;
     if (self.audio_bar.playlist_drag.active) {
-        if (scrollGeometry(self)) |g| self.audio_bar.playlist_first = @intFromFloat(@round(self.audio_bar.playlist_drag.offsetAt(g, @floatCast(x), @floatCast(y))));
+        if (scrollGeometry(self)) |geo| self.audio_bar.playlist_first = @intFromFloat(@round(self.audio_bar.playlist_drag.offsetAt(geo, @floatCast(x), @floatCast(y))));
         damage(self);
     } else if (rowAt(self, x, y)) |index| {
         if (index != self.audio_bar.playlist_selected) {
@@ -135,10 +135,10 @@ pub fn button(self: *App, code: u32, pressed: bool) bool {
         return true;
     }
     if (code != 0x110) return true;
-    if (scrollGeometry(self)) |g| {
-        if (scrollbar.press(g, @floatCast(x), @floatCast(y), @floatFromInt(self.audio_bar.playlist_first))) |press| {
+    if (scrollGeometry(self)) |geo| {
+        if (scrollbar.press(geo, @floatCast(x), @floatCast(y), @floatFromInt(self.audio_bar.playlist_first))) |press| {
             switch (press) {
-                .grab => self.audio_bar.playlist_drag.begin(g, @floatCast(x), @floatCast(y), @floatFromInt(self.audio_bar.playlist_first)),
+                .grab => self.audio_bar.playlist_drag.begin(geo, @floatCast(x), @floatCast(y), @floatFromInt(self.audio_bar.playlist_first)),
                 .page => |offset| self.audio_bar.playlist_first = @intFromFloat(@round(offset)),
             }
             damage(self);
@@ -163,14 +163,14 @@ pub fn wheel(self: *App, delta: f64) bool {
 
 pub fn key(self: *App, sym: u32) bool {
     if (!active(self)) return false;
-    const n = count(self);
+    const total = count(self);
     switch (sym) {
         c.XKB_KEY_Escape => toggle(self),
         c.XKB_KEY_Return, c.XKB_KEY_space => activate(self, self.audio_bar.playlist_selected),
         c.XKB_KEY_Up => self.audio_bar.playlist_selected -|= 1,
-        c.XKB_KEY_Down => self.audio_bar.playlist_selected = @min(n -| 1, self.audio_bar.playlist_selected + 1),
+        c.XKB_KEY_Down => self.audio_bar.playlist_selected = @min(total -| 1, self.audio_bar.playlist_selected + 1),
         c.XKB_KEY_Home => self.audio_bar.playlist_selected = 0,
-        c.XKB_KEY_End => self.audio_bar.playlist_selected = n -| 1,
+        c.XKB_KEY_End => self.audio_bar.playlist_selected = total -| 1,
         else => {},
     }
     if (active(self)) reveal(self);
@@ -185,27 +185,27 @@ pub fn cursor(self: *App) ?[:0]const u8 {
 
 pub fn paint(self: *App, cr: *c.cairo_t) void {
     if (!active(self)) return;
-    const b = box(self);
-    menu.frame(cr, b, true);
+    const popup = box(self);
+    menu.frame(cr, popup, true);
     draw.setSource(cr, ui.theme.global.window_fg);
-    draw.drawText(cr, tr("Playlist"), b.x + 12, b.y + 18, ui.cairo.textSize(), true);
+    draw.drawText(cr, tr("Playlist"), popup.x + 12, popup.y + 18, ui.cairo.textSize(), true);
     const list = self.audio_bar.playlist;
     const origin = if (list != null and list.?.count() > 0) std.fs.path.dirname(list.?.path(0)) orelse "" else "";
-    draw.drawEllipsis(cr, origin, b.x + 12, b.y + 36, b.w - 24, ui.cairo.statusSize(), false);
+    draw.drawEllipsis(cr, origin, popup.x + 12, popup.y + 36, popup.w - 24, ui.cairo.statusSize(), false);
     const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
     for (0..rows(self)) |row| {
         const index = self.audio_bar.playlist_first + row;
         if (index >= count(self)) break;
         const path = list.?.path(index);
-        const r: menu.Rect = .{ .x = b.x + 6, .y = b.y + heading + @as(f64, @floatFromInt(row * row_height)), .w = b.w - 12 - gutter, .h = row_height };
+        const row_box: menu.Rect = .{ .x = popup.x + 6, .y = popup.y + heading + @as(f64, @floatFromInt(row * row_height)), .w = popup.w - 12 - gutter, .h = row_height };
         c.cairo_save(cr);
-        c.cairo_rectangle(cr, r.x, r.y, r.w, r.h);
+        c.cairo_rectangle(cr, row_box.x, row_box.y, row_box.w, row_box.h);
         c.cairo_clip(cr);
-        menu.row(cr, r, .{ .label = "", .icon = if (self.audio_state.isTrack(path)) .music else .play, .selected = index == self.audio_bar.playlist_selected }, true);
+        menu.row(cr, row_box, .{ .label = "", .icon = if (self.audio_state.isTrack(path)) .music else .play, .selected = index == self.audio_bar.playlist_selected }, true);
         draw.setSource(cr, ui.theme.global.window_fg);
-        draw.drawEllipsis(cr, std.fs.path.basename(path), r.x + 36, r.y + 21, r.w - 44, ui.cairo.textSize(), false);
+        draw.drawEllipsis(cr, std.fs.path.basename(path), row_box.x + 36, row_box.y + 21, row_box.w - 44, ui.cairo.textSize(), false);
         c.cairo_restore(cr);
     }
-    if (count(self) == 0) draw.drawText(cr, tr("No audio files"), b.x + 12, b.y + heading + 21, ui.cairo.textSize(), false);
+    if (count(self) == 0) draw.drawText(cr, tr("No audio files"), popup.x + 12, popup.y + heading + 21, ui.cairo.textSize(), false);
     if (scrollGeometry(self)) |g| ui.cairo.drawScrollbar(cr, scrollbar.look(g, .{}, self.scrollbar_width, ui.theme.shellPalette()));
 }

@@ -38,7 +38,7 @@ const io_operation_executor_tests = @import("files/io_operation_executor_tests.z
 const io_discovery_tests = @import("files/io_discovery_tests.zig");
 const io_discovery_executor_tests = @import("files/io_discovery_executor_tests.zig");
 const io_tree_tests = @import("files/io_tree.zig");
-const c = @import("files/c.zig").api;
+const c = @import("c_gfx");
 const linux = std.os.linux;
 
 test {

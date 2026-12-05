@@ -41,16 +41,16 @@ pub const all = [_]Service{
 };
 
 pub fn find(id: []const u8) ?*const Service {
-    for (&all) |*s| if (std.mem.eql(u8, s.id, id)) return s;
+    for (&all) |*service| if (std.mem.eql(u8, service.id, id)) return service;
     return null;
 }
 
 /// The catalog service a rule's port and protocol match exactly, for naming
 /// rules that came in as bare ports.
 pub fn named(proto: model.Proto, port: []const u8) ?*const Service {
-    for (&all) |*s| {
-        if (s.ports.len != 1) continue;
-        if (s.ports[0].proto == proto and std.mem.eql(u8, s.ports[0].port, port)) return s;
+    for (&all) |*service| {
+        if (service.ports.len != 1) continue;
+        if (service.ports[0].proto == proto and std.mem.eql(u8, service.ports[0].port, port)) return service;
     }
     return null;
 }

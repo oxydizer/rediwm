@@ -25,15 +25,15 @@ pub fn speed(a: Allocator, eth: network.Ethernet) ![]const u8 {
     return if (eth.speed >= 1000) std.fmt.allocPrint(a, "{d:.1} Gbps", .{@as(f32, @floatFromInt(eth.speed)) / 1000}) else std.fmt.allocPrint(a, "{d} Mbps", .{eth.speed});
 }
 
-pub fn chosenEthernet(s: anytype, m: *network.Manager) ?*const network.Ethernet {
-    for (m.ethernet[0..m.ethernet_count]) |*eth| if (std.mem.eql(u8, s.ethernet_path.slice(), eth.path.slice())) return eth;
-    if (m.ethernet_count == 0) return null;
-    var selected: *const network.Ethernet = &m.ethernet[0];
-    for (m.ethernet[0..m.ethernet_count]) |*eth| if (eth.connected()) {
+pub fn chosenEthernet(state: anytype, manager: *network.Manager) ?*const network.Ethernet {
+    for (manager.ethernet[0..manager.ethernet_count]) |*eth| if (std.mem.eql(u8, state.ethernet_path.slice(), eth.path.slice())) return eth;
+    if (manager.ethernet_count == 0) return null;
+    var selected: *const network.Ethernet = &manager.ethernet[0];
+    for (manager.ethernet[0..manager.ethernet_count]) |*eth| if (eth.connected()) {
         selected = eth;
         break;
     };
-    s.ethernet_path = selected.path;
+    state.ethernet_path = selected.path;
     return selected;
 }
 
@@ -66,8 +66,8 @@ pub fn band(a: Allocator, mhz: u32) ![]const u8 {
 }
 
 /// The profile an active connection was made from.
-pub fn profileOf(m: *const network.Manager, active: []const u8) ?*const network.Saved {
-    for (m.actives[0..m.active_count]) |act| if (std.mem.eql(u8, act.path.slice(), active)) return network.savedAt(m, act.profile.slice());
+pub fn profileOf(manager: *const network.Manager, active: []const u8) ?*const network.Saved {
+    for (manager.actives[0..manager.active_count]) |act| if (std.mem.eql(u8, act.path.slice(), active)) return network.savedAt(manager, act.profile.slice());
     return null;
 }
 
@@ -115,30 +115,30 @@ fn linkRows(cc: *panel.ControlCenter, a: Allocator, prefix: []const u8, link: *c
 /// The Ethernet card's rows.
 pub fn ethernetRows(cc: *panel.ControlCenter, a: Allocator, eth: ?*const network.Ethernet) ![]W {
     var rows: std.ArrayList(W) = .empty;
-    const e = eth orelse &network.Ethernet{};
-    try rows.append(a, try detail(cc, a, "ethernet", i18n.tr("Status"), if (eth != null) e.status() else i18n.tr("Unavailable"), null, e.connected(), true));
-    try rows.append(a, try detail(cc, a, "ethernet", i18n.tr("Link speed"), if (eth != null) try speed(a, e.*) else "—", null, false, false));
-    if (e.connected()) {
-        const config = try configuration(a, if (cc.server.network) |m| profileOf(m, e.active_connection.slice()) else null);
+    const ethernet = eth orelse &network.Ethernet{};
+    try rows.append(a, try detail(cc, a, "ethernet", i18n.tr("Status"), if (eth != null) ethernet.status() else i18n.tr("Unavailable"), null, ethernet.connected(), true));
+    try rows.append(a, try detail(cc, a, "ethernet", i18n.tr("Link speed"), if (eth != null) try speed(a, ethernet.*) else "—", null, false, false));
+    if (ethernet.connected()) {
+        const config = try configuration(a, if (cc.server.network) |manager| profileOf(manager, ethernet.active_connection.slice()) else null);
         if (config.len != 0) try rows.append(a, try detail(cc, a, "ethernet", i18n.tr("Configuration"), config, null, false, false));
     }
-    try linkRows(cc, a, "ethernet", &e.link, e.mac.slice(), &rows);
+    try linkRows(cc, a, "ethernet", &ethernet.link, ethernet.mac.slice(), &rows);
     return rows.items;
 }
 
 /// The expanded Wi-Fi row of the connected network.
 pub fn wifiRows(cc: *panel.ControlCenter, a: Allocator, net: network.Network) ![]W {
-    const m = cc.server.network orelse return &.{};
+    const manager = cc.server.network orelse return &.{};
     var rows: std.ArrayList(W) = .empty;
     try rows.append(a, try detail(cc, a, "wifi", i18n.tr("Security"), securityLabel(net.security), null, false, false));
     try rows.append(a, try detail(cc, a, "wifi", i18n.tr("Signal"), try std.fmt.allocPrint(a, "{d}%", .{net.strength}), null, false, false));
     const channel = try band(a, net.frequency);
     if (channel.len != 0) try rows.append(a, try detail(cc, a, "wifi", i18n.tr("Band"), channel, null, false, false));
-    if (m.wifi.bitrate != 0) try rows.append(a, try detail(cc, a, "wifi", i18n.tr("Link speed"), try std.fmt.allocPrint(a, "{d} Mbps", .{m.wifi.bitrate / 1000}), null, false, false));
+    if (manager.wifi.bitrate != 0) try rows.append(a, try detail(cc, a, "wifi", i18n.tr("Link speed"), try std.fmt.allocPrint(a, "{d} Mbps", .{manager.wifi.bitrate / 1000}), null, false, false));
     if (net.bssid.len != 0) try rows.append(a, try detail(cc, a, "wifi", i18n.tr("Access point"), net.bssid.slice(), .bssid, false, false));
-    const config = try configuration(a, network.savedAt(m, m.wifi.profile.slice()));
+    const config = try configuration(a, network.savedAt(manager, manager.wifi.profile.slice()));
     if (config.len != 0) try rows.append(a, try detail(cc, a, "wifi", i18n.tr("Configuration"), config, null, false, false));
-    try linkRows(cc, a, "wifi", &m.wifi.link, m.wifi.mac.slice(), &rows);
+    try linkRows(cc, a, "wifi", &manager.wifi.link, manager.wifi.mac.slice(), &rows);
     return rows.items;
 }
 
@@ -152,10 +152,10 @@ pub fn bareAddress(value: []const u8) []const u8 {
 fn bare(buffer: []u8, value: []const u8) []const u8 {
     var len: usize = 0;
     var skipping = false;
-    for (value) |ch| {
-        if (ch == '/') skipping = true else if (ch == ',') skipping = false;
+    for (value) |char| {
+        if (char == '/') skipping = true else if (char == ',') skipping = false;
         if (skipping or len == buffer.len) continue;
-        buffer[len] = ch;
+        buffer[len] = char;
         len += 1;
     }
     return buffer[0..len];
@@ -163,15 +163,15 @@ fn bare(buffer: []u8, value: []const u8) []const u8 {
 
 fn copyDetail(raw: ?*anyopaque, id: usize) void {
     const cc: *panel.ControlCenter = @ptrCast(@alignCast(raw.?));
-    const m = cc.server.network orelse return;
+    const manager = cc.server.network orelse return;
     const wifi = id >= wifi_offset;
     const field: Field = std.enums.fromInt(Field, if (wifi) id - wifi_offset else id) orelse return;
-    const link: *const network.Link, const mac: []const u8 = if (wifi) .{ &m.wifi.link, m.wifi.mac.slice() } else blk: {
-        const eth = chosenEthernet(&cc.network, m) orelse return;
+    const link: *const network.Link, const mac: []const u8 = if (wifi) .{ &manager.wifi.link, manager.wifi.mac.slice() } else blk: {
+        const eth = chosenEthernet(&cc.network, manager) orelse return;
         break :blk .{ &eth.link, eth.mac.slice() };
     };
     var bssid: []const u8 = "";
-    if (wifi) for (m.networks[0..m.count]) |net| if (net.connected) {
+    if (wifi) for (manager.networks[0..manager.count]) |net| if (net.connected) {
         bssid = net.bssid.slice();
     };
     const value = switch (field) {

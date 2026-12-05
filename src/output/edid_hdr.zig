@@ -53,14 +53,14 @@ fn decode(data: []const u8) Static {
     if (data.len > 2 and data[2] != 0) out.max_nits = codeNits(data[2]);
     if (data.len > 3 and data[3] != 0) out.max_fall_nits = codeNits(data[3]);
     if (data.len > 4 and out.max_nits != null) {
-        const cv: f64 = @floatFromInt(data[4]);
-        out.min_nits = out.max_nits.? * (cv / 255) * (cv / 255) / 100;
+        const code_value: f64 = @floatFromInt(data[4]);
+        out.min_nits = out.max_nits.? * (code_value / 255) * (code_value / 255) / 100;
     }
     return out;
 }
 
-fn codeNits(cv: u8) f64 {
-    return 50 * std.math.pow(f64, 2, @as(f64, @floatFromInt(cv)) / 32);
+fn codeNits(code_value: u8) f64 {
+    return 50 * std.math.pow(f64, 2, @as(f64, @floatFromInt(code_value)) / 32);
 }
 
 fn edidWith(blocks: []const u8) [2 * block_size]u8 {

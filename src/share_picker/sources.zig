@@ -23,8 +23,8 @@ pub fn parseLines(allocator: std.mem.Allocator, text: []const u8) ![][]const u8 
         list.deinit(allocator);
     }
 
-    var it = std.mem.splitScalar(u8, text, '\n');
-    while (it.next()) |raw| {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
         var line = raw;
         if (std.mem.endsWith(u8, line, "\r")) line = line[0 .. line.len - 1];
         if (line.len == 0) continue;
