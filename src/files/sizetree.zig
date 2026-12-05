@@ -681,7 +681,7 @@ pub const Service = struct {
         const hub = self.mutation_hub orelse return;
         if (hub.synchronizedEpoch()) |epoch| {
             self.mutation_applied_epoch = epoch;
-            hub.notifyApplied();
+            hub.notifyApplied(epoch);
         }
     }
 
