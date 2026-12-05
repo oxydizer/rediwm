@@ -77,8 +77,9 @@ pub const Hub = struct {
     pub fn begin(self: *Hub, path: []const u8) !Token {
         return self.beginPaths(&.{path});
     }
-    /// Multiple disjoint paths share one lifetime. Until precise multi-path
-    /// storage lands, conservatively cover the entire filesystem.
+    /// Multiple disjoint paths share one lifetime. Legacy callers do not
+    /// establish namespace identity, so their coverage remains conservative.
+    /// Use beginCoverage with verified scopes for conflict-aware authorization.
     pub fn beginPaths(self: *Hub, paths: []const []const u8) !Token {
         var mutations: [max_scopes]coverage.Mutation = undefined;
         if (paths.len > max_scopes) return self.beginCoverage(&.{});
@@ -613,4 +614,89 @@ test "covered publication retains history after acknowledgement and checks union
     try std.testing.expectEqual(Hub.Authorization.conflict, hub.beginCoveredPublication(hub.currentEpoch(), delivered, &deps));
     const final_epoch = (try hub.completeDelivery(next)).?;
     try std.testing.expectEqual(Hub.Authorization.conflict, hub.beginCoveredPublication(delivered, final_epoch, &deps));
+}
+
+test "covered publication detects an operation that began before observation" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+
+    const deps = [_]coverage.Dependency{.{ .path = "/root", .kind = .directory, .namespace_verified = true }};
+    const mutation = try hub.beginCoverage(&.{
+        .{ .path = "/root/child", .effect = .entry_changed, .namespace_verified = true },
+    });
+    const observation_epoch = hub.currentEpoch();
+    try std.testing.expectEqual(Hub.Authorization.conflict, hub.beginCoveredPublication(observation_epoch, 0, &deps));
+    try hub.end(mutation);
+    try std.testing.expectEqual(Hub.Authorization.conflict, hub.beginCoveredPublication(observation_epoch, 0, &deps));
+
+    const delivered = (try hub.completeDelivery(mutation)).?;
+    try std.testing.expectEqual(Hub.Authorization.conflict, hub.beginCoveredPublication(observation_epoch, delivered, &deps));
+    try std.testing.expectEqual(Hub.Authorization.granted, hub.beginCoveredPublication(delivered, delivered, &deps));
+    hub.endPublication();
+}
+
+test "covered publication permits verified siblings during active and pending delivery" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+
+    const deps = [_]coverage.Dependency{.{ .path = "/right", .kind = .subtree, .namespace_verified = true }};
+    const alias_deps = [_]coverage.Dependency{.{ .path = "/right", .kind = .subtree }};
+    const mutation = try hub.beginCoverage(&.{
+        .{ .path = "/left/child", .effect = .entry_changed, .namespace_verified = true },
+    });
+    try std.testing.expectEqual(Hub.Authorization.granted, hub.beginCoveredPublication(0, 0, &deps));
+    hub.endPublication();
+    try std.testing.expectEqual(Hub.Authorization.unknown, hub.beginCoveredPublication(0, 0, &alias_deps));
+    try hub.end(mutation);
+    try std.testing.expectEqual(Hub.Authorization.granted, hub.beginCoveredPublication(0, 0, &deps));
+    hub.endPublication();
+
+    const delivered = (try hub.completeDelivery(mutation)).?;
+    try std.testing.expectEqual(Hub.Authorization.pending, hub.beginCoveredPublication(0, 0, &deps));
+    try std.testing.expectEqual(Hub.Authorization.granted, hub.beginCoveredPublication(0, delivered, &deps));
+    hub.endPublication();
+}
+
+test "covered publication expires paused observation history without retaining cursors" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+
+    const deps = [_]coverage.Dependency{.{ .path = "/right", .kind = .subtree, .namespace_verified = true }};
+    for (0..70) |_| {
+        const mutation = try hub.beginCoverage(&.{
+            .{ .path = "/left/child", .effect = .entry_changed, .namespace_verified = true },
+        });
+        try hub.end(mutation);
+        _ = try hub.completeDelivery(mutation);
+    }
+    const latest = hub.currentEpoch();
+    try std.testing.expectEqual(Hub.Authorization.unknown, hub.beginCoveredPublication(0, latest, &deps));
+    try std.testing.expectEqual(Hub.Authorization.granted, hub.beginCoveredPublication(latest, latest, &deps));
+    hub.endPublication();
+}
+
+test "covered publication checks both relocation endpoints atomically" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+
+    const deps = [_]coverage.Dependency{
+        .{ .path = "/elsewhere", .kind = .directory, .namespace_verified = true },
+        .{ .path = "/destination", .kind = .directory, .namespace_verified = true },
+    };
+    const mutation = try hub.beginCoverage(&.{
+        .{ .path = "/source/file", .effect = .entry_changed, .namespace_verified = true },
+        .{ .path = "/destination/file", .effect = .entry_changed, .namespace_verified = true },
+    });
+    try std.testing.expectEqual(Hub.Authorization.conflict, hub.beginCoveredPublication(0, 0, &deps));
+    try hub.end(mutation);
+    const delivered = (try hub.completeDelivery(mutation)).?;
+    try std.testing.expectEqual(Hub.Authorization.conflict, hub.beginCoveredPublication(0, delivered, &deps));
 }
