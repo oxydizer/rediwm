@@ -181,6 +181,24 @@ test "mutation epoch rejects delayed delivery even after scope ends" {
     hub.unlock();
 }
 
+test "publication lease rejects stale epochs and overlapping mutations" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+
+    const captured = hub.currentEpoch();
+    const token = try hub.begin("/tree");
+    try std.testing.expect(!hub.beginPublication(captured, "/tree/child"));
+    try hub.end(token);
+
+    // Ending a mutation does not make a scan dispatched before it current.
+    try std.testing.expect(!hub.beginPublication(captured, "/unrelated"));
+    const fresh = hub.currentEpoch();
+    try std.testing.expect(hub.beginPublication(fresh, "/unrelated"));
+    hub.endPublication();
+}
+
 test "mutation capacity degrades globally without losing token lifetimes" {
     var hub: Hub = undefined;
     try hub.init();
