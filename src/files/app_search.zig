@@ -1391,6 +1391,21 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
     defer allocator.free(app.recursive_root.?);
     defer allocator.free(app.recursive_query.?);
 
+    try app.items.append(allocator, .{
+        .name = "needle",
+        .path = "/root/needle",
+        .is_dir = true,
+        .is_symlink = false,
+        .is_broken = false,
+        .bytes = 0,
+        .mtime = 1,
+        .icon_name = "",
+        .selected = true,
+    });
+    app.focused_index = 0;
+    app.selection_anchor = 0;
+    app.last_click_index = 0;
+
     const directory_name = try allocator.dupe(u8, "needle");
     const directory_label = try allocator.dupe(u8, "needle");
     const directory_path = try allocator.dupeSentinel(u8, "/root/needle", 0);
@@ -1488,6 +1503,10 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
         .complete = true,
     });
 
+    try std.testing.expect(!app.items.items[0].selected);
+    try std.testing.expect(app.focused_index == null);
+    try std.testing.expect(app.selection_anchor == null);
+    try std.testing.expect(app.last_click_index == null);
     try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
     const replacement = app.recursive_results.items[0];
     try std.testing.expectEqualStrings("/root/needle", replacement.path);
