@@ -1697,3 +1697,78 @@ test "subtree invalidation scans queued and dispatched records linearly" {
     try std.testing.expectEqual(@as(usize, 0), scheduler.seen_directories);
     try std.testing.expect(scheduler.reconciliation_scan_steps <= 2 * total);
 }
+
+test "birth time distinguishes directory replacement from ordinary ctime changes" {
+    const allocator = std.testing.allocator;
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var scheduler = Scheduler.init(allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+    _ = try scheduler.enqueueRoot(lease, "/root");
+    var root = scheduler.takeNext().?;
+    defer root.deinit(allocator);
+
+    var first: discovery.SearchBatch = .{ .allocator = allocator };
+    defer first.deinit();
+    try first.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "child"),
+        .kind = .directory,
+        .metadata = .{
+            .device_id = 1,
+            .inode_id = 2,
+            .ctime_sec = 3,
+            .ctime_nsec = 4,
+            .birthtime_sec = 100,
+            .birthtime_nsec = 5,
+            .birthtime_valid = true,
+        },
+    });
+    _ = try scheduler.enqueueChildren(lease, "/root", 0, &first);
+    var original = scheduler.takeNext().?;
+    defer original.deinit(allocator);
+
+    var content_change: discovery.SearchBatch = .{ .allocator = allocator };
+    defer content_change.deinit();
+    try content_change.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "child"),
+        .kind = .directory,
+        .metadata = .{
+            .device_id = 1,
+            .inode_id = 2,
+            .ctime_sec = 9,
+            .ctime_nsec = 10,
+            .birthtime_sec = 100,
+            .birthtime_nsec = 5,
+            .birthtime_valid = true,
+        },
+    });
+    _ = try scheduler.enqueueChildren(lease, "/root", 0, &content_change);
+    try std.testing.expect(!content_change.entries.items[0].identity_replaced);
+    try std.testing.expect(scheduler.acceptsRevision(id, lease.generation, original.path, original.revision));
+    try std.testing.expectEqual(@as(usize, 0), scheduler.queuedCount());
+
+    var replacement: discovery.SearchBatch = .{ .allocator = allocator };
+    defer replacement.deinit();
+    try replacement.entries.append(allocator, .{
+        .name = try allocator.dupe(u8, "child"),
+        .kind = .directory,
+        .metadata = .{
+            .device_id = 1,
+            .inode_id = 2,
+            .ctime_sec = 11,
+            .ctime_nsec = 12,
+            .birthtime_sec = 101,
+            .birthtime_nsec = 1,
+            .birthtime_valid = true,
+        },
+    });
+    _ = try scheduler.enqueueChildren(lease, "/root", 0, &replacement);
+    try std.testing.expect(replacement.entries.items[0].identity_replaced);
+    try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, original.path, original.revision));
+    try std.testing.expectEqual(@as(usize, 1), scheduler.queuedCount());
+}
