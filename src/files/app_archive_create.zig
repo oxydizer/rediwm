@@ -68,6 +68,7 @@ fn suggestedFilename(self: *App, base: []const u8) ![]u8 {
 }
 
 pub fn open(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (!eligible(self)) return;
 
     var paths: std.ArrayList([]const u8) = .empty;
