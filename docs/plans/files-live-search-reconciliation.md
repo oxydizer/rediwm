@@ -46,7 +46,7 @@ Stage 1 primitives and the initial Stage 2 scheduler/result-index work are commi
 
 - A persistent per-window result index keyed by borrowed result paths, with device/inode/ctime incarnation metadata and array position.
 - Scheduler-side incarnation records for every traversed directory, including directories whose names do not match the query. No-follow stat results identify directory-to-file, directory-to-symlink and directory-to-new-directory transitions before the UI callback.
-- Search batches carry the verified identity of the directory that produced them; result-index entries retain that parent device/inode identity, its ctime validation stamp, birth time when available, and the parent traversal revision. Root identity is pinned by device/inode because a directory's ctime changes as its contents change.
+- Search batches carry the verified identity of the directory that produced them; result-index entries retain that parent device/inode identity, its ctime validation stamp, birth time when available, and the parent traversal revision. Root identity is pinned by device/inode and available birth time; ctime is excluded because a directory's ctime changes as its contents change.
 - Transactional admission: result-array and index capacity are reserved before either logical structure is changed.
 - Stable result compaction with index-position repair and matching result/index memory charges.
 - Identity replacement handling clears identity-dependent projection state. The preferred incarnation tuple is device, inode and statx birth time; ctime is retained as metadata and used as a conservative fallback on filesystems that do not expose birth time.
