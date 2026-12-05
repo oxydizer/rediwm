@@ -34,9 +34,9 @@ Clear the idle source handle and disarm satisfied interest before invoking the o
 ## Checkpoints
 
 - [x] 2.1 Submission accounting (Debug qualified through `a2996d55`; pre-PR ReleaseSafe pending): connection_calls.zig and connection_io.zig. Distinguish retryable queue exhaustion from impossible message size, expose required bytes, preserve rollback and correct timer accounting.
-- [x] 2.2 Observer foundation (source checkpoint, Debug qualification pending): connection.zig. Registration, arming, readiness, cancellation and constant-size observer state.
-- [x] 2.3 Event-loop integration (source checkpoint, Debug qualification pending): connection_io.zig. Pending-slot release and socket write progress trigger one-shot delivery, including explicit flush without synchronous callbacks.
-- [x] 2.4 Lifecycle hardening (source checkpoint; Debug qualification pending): connection.zig and connection_tests.zig. Reentrancy, cancellation, callback-triggered closure, allocation failure and destruction ordering.
+- [x] 2.2 Observer foundation (Debug qualified through `1bd1aaba`): connection.zig. Registration, arming, readiness, cancellation and constant-size observer state.
+- [x] 2.3 Event-loop integration (Debug qualified through `1bd1aaba`): connection_io.zig. Pending-slot release and socket write progress trigger one-shot delivery, including explicit flush without synchronous callbacks.
+- [x] 2.4 Lifecycle hardening (initial Debug qualified; remaining edge cases under review): connection.zig and connection_tests.zig. Reentrancy, cancellation, callback-triggered closure, allocation failure and destruction ordering.
 - [ ] 2.5 Batched qualification: transport and private-bus tests, public contract documentation, existing consumer compatibility.
 
 Each implementation checkpoint gets a focused commit with accompanying regression tests. Local test runs are batched after the implementation checkpoints. No checkpoint is qualified merely by committing code.
@@ -82,14 +82,19 @@ Follow-up code review identified that timer rollback failure after a rejected se
 
 ## Observer foundation source checkpoint
 
-Committed opt-in connection-local observer state (`7313dec5`), readiness checks with combined AND semantics, cancellable one-shot Wayland idle notifications, and regression cases for thresholds, cancellation, duplicate registration, callback depth and disarming (`80fe14d3`, `4441f542`). These commits have not been locally compiled or tested. Source re-arms only upon new consumer demand; transport progress events will be wired in 2.3. The capacity observer does not reserve queue space or invoke callbacks from flush. Preserve local modified media selection files.
+Committed opt-in connection-local observer state (`7313dec5`), readiness checks with combined AND semantics, cancellable one-shot Wayland idle notifications, and regression cases for thresholds, cancellation, duplicate registration, callback depth and disarming (`80fe14d3`, `4441f542`). These commits have now passed the user's Debug D-Bus qualification. Source re-arms only upon new consumer demand; transport progress events will be wired in 2.3. The capacity observer does not reserve queue space or invoke callbacks from flush. Preserve local modified media selection files.
 
 
 ## 2.3 event-loop integration source checkpoint
 
-Connection reply dispatch, pending timeouts and successful socket writes now request capacity scheduling only when an observer is armed, with coalesced one-shot idle delivery. `flush` continues to invoke no callbacks synchronously; write progress merely schedules an idle notification. Regressions cover a previously full pending table, asynchronous reply delivery, and outbound queue recovery after flush. Commits `39f4c820` and `69cddcff` are source checkpoints and have not been compiled by the user. 2.4 must examine callback closure, idle rearm loops, schedule failures, and destructor ordering before batched Debug qualification.
+Connection reply dispatch, pending timeouts and successful socket writes now request capacity scheduling only when an observer is armed, with coalesced one-shot idle delivery. `flush` continues to invoke no callbacks synchronously; write progress merely schedules an idle notification. Regressions cover a previously full pending table, asynchronous reply delivery, and outbound queue recovery after flush. Commits `39f4c820` and `69cddcff` have passed the user's Debug D-Bus qualification. 2.4 must examine callback closure, idle rearm loops, schedule failures, and destructor ordering before batched Debug qualification.
 
 
 ## 2.4 lifecycle hardening source checkpoint
 
-Idle notification rearming from inside the callback is intentionally deferred to a subsequent external transport-progress event or explicit `checkCapacityInterest()`, avoiding libwayland's same-dispatch idle drain loop. `capacityReady()` protects queue arithmetic against inconsistent oversized state. Added deterministic regressions for rearm, callback-triggered unregistration/close, cancellation before pending completions, and callback-free `flush`. Public opt-in lifecycle documented in `src/dbus/README.md`. Relevant commits: `74f971f1`, `738bace5`, `a4aed32c`, `cb927f00`, `70d6c03a`, `8617fab1`. **All 2.2–2.4 changes still require user-side Debug tests.** ReleaseSafe is reserved for the pre-PR qualification per user preference.
+Idle notification rearming from inside the callback is intentionally deferred to a subsequent external transport-progress event or explicit `checkCapacityInterest()`, avoiding libwayland's same-dispatch idle drain loop. `capacityReady()` protects queue arithmetic against inconsistent oversized state. Added deterministic regressions for rearm, callback-triggered unregistration/close, cancellation before pending completions, and callback-free `flush`. Public opt-in lifecycle documented in `src/dbus/README.md`. Relevant commits: `74f971f1`, `738bace5`, `a4aed32c`, `cb927f00`, `70d6c03a`, `8617fab1`. **The user completed initial Debug qualification through `1bd1aaba`: 44/44 D-Bus tests passed.** ReleaseSafe is reserved for the pre-PR qualification per user preference.
+
+
+## 2026-12-06 Debug qualification update
+
+User pulled branch through `1bd1aaba`. `zig build test-dbus --summary all` succeeded: 44/44 unit and integration tests passed (30 transport tests, 14 supporting tests); `git diff --check` succeeded. No new runtime failures. Previous first run through `f2703ba9` failed at compile time because local variables named `interest` shadowed the existing `Connection.interest` declaration, fixed in commit `1bd1aaba`. Media unit and private-bus targets have **not** been rerun after that fix: their prior attempt encountered the same compile-time shadowing error, so 2.5 cross-consumer qualification remains open. The user's uncommitted `src/media/selection.zig` has not been modified by this branch work. ReleaseSafe deferred to pre-PR.
