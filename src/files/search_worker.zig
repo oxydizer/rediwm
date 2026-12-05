@@ -286,12 +286,21 @@ fn runTask(input: Task) Result {
             return result;
         }
         var root_stat: c.struct_stat = undefined;
-        if (c.fstat(root_cursor.fd, &root_stat) != 0 or
-            !result.lease.setOrCheckRootIdentity(
-                @intCast(root_stat.st_dev),
-                @intCast(root_stat.st_ino),
-            ))
-        {
+        if (c.fstat(root_cursor.fd, &root_stat) != 0) {
+            root_cursor.deinit();
+            allocator.destroy(cursor);
+            result.failed = true;
+            result.complete = true;
+            return result;
+        }
+        const root_birthtime = birthTimeFd(root_cursor.fd);
+        if (!result.lease.setOrCheckRootIdentity(
+            @intCast(root_stat.st_dev),
+            @intCast(root_stat.st_ino),
+            root_birthtime.sec,
+            root_birthtime.nsec,
+            root_birthtime.valid,
+        )) {
             root_cursor.deinit();
             allocator.destroy(cursor);
             result.failed = true;
