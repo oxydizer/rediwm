@@ -782,7 +782,8 @@ fn resultIndexConsistent(self: *const App) bool {
     for (self.recursive_results.items, 0..) |item, position| {
         const indexed = self.recursive_result_index.get(item.path) orelse return false;
         if (indexed.position != position or indexed.device != item.device_id or indexed.inode != item.inode_id or
-            indexed.ctime_sec != item.ctime_sec or indexed.ctime_nsec != item.ctime_nsec)
+            indexed.ctime_sec != item.ctime_sec or indexed.ctime_nsec != item.ctime_nsec or
+            !indexed.parent_identity_valid)
             return false;
         var borrowed_key: ?[]const u8 = null;
         var iterator = self.recursive_result_index.iterator();
@@ -1156,6 +1157,11 @@ test "recursive result descendant pruning preserves index positions and accounti
             .position = position,
             .device = 1,
             .inode = @intCast(position + 1),
+            .parent_identity_valid = true,
+            .parent_device_id = 2,
+            .parent_inode_id = 3,
+            .parent_ctime_sec = 4,
+            .parent_ctime_nsec = 5,
         });
         app.recursive_result_bytes += resultCharge(name.len, label.len, owned_path.len) + result_index_charge;
     }
