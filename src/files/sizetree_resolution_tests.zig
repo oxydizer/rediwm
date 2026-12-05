@@ -680,3 +680,30 @@ test "sizetree rejects mutation hub attachment after measurement starts" {
     try std.testing.expectError(error.MeasurementAlreadyStarted, svc.attachMutationHub(&hub));
     try std.testing.expect(svc.mutation_hub == null);
 }
+
+test "sizetree overlapping mutation deliveries advance watermark only after final acknowledgement" {
+    var hub: @import("mutation_hub.zig").Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const svc = try Service.create(std.testing.allocator, 0, auto);
+    defer svc.destroy();
+    try svc.attachMutationHub(&hub);
+    const initial = svc.mutation_applied_epoch;
+    const first = try hub.begin("/root/a");
+    const second = try hub.begin("/root/b");
+    try hub.end(second);
+    try svc.mutationDeliveryComplete(second);
+    try hub.end(first);
+    const blocked = svc.mutation_applied_epoch;
+    const premature = hub.beginPublication(hub.currentEpoch(), "/root");
+    if (premature) hub.endPublication();
+    const duplicate = svc.mutationDeliveryComplete(second);
+    try svc.mutationDeliveryComplete(first);
+    try std.testing.expectEqual(initial, blocked);
+    try std.testing.expect(!premature);
+    try std.testing.expectError(error.InvalidToken, duplicate);
+    try std.testing.expectEqual(hub.currentEpoch(), svc.mutation_applied_epoch);
+    try std.testing.expect(hub.beginPublication(svc.mutation_applied_epoch, "/root"));
+    hub.endPublication();
+}
