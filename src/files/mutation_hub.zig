@@ -248,10 +248,11 @@ const AppliedWait = struct {
     hub: *Hub,
     started: std.atomic.Value(bool) = .init(false),
     finished: std.atomic.Value(bool) = .init(false),
+    stop: std.atomic.Value(bool) = .init(false),
 
     fn wait(self: *AppliedWait) void {
         self.started.store(true, .release);
-        _ = self.hub.waitForPublicationReady("/a");
+        _ = self.hub.waitForPublicationReady("/a", &self.stop);
         self.finished.store(true, .release);
     }
 };
