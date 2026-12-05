@@ -5,6 +5,7 @@ const c = @import("c_gfx");
 const tree = @import("sizetree.zig");
 const reclaim = @import("sizetree_reclaim.zig");
 const reconcile = @import("sizetree_reconcile.zig");
+const mutation_hub = @import("mutation_hub.zig");
 const Service = tree.Service;
 const Key = tree.Key;
 const Allocator = std.mem.Allocator;
@@ -282,4 +283,90 @@ test "sizetree discards a directory read when child collection runs out of memor
             try std.testing.expectEqualStrings("child", found.items[0].name);
         }
     }
+}
+
+
+test "sizetree scan publication rejects a read dispatched before mutation" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
+    defer a.free(base);
+    const path = try std.fmt.allocPrintSentinel(a, "{s}/root", .{base}, 0);
+    defer a.free(path);
+    const setup = try std.fmt.allocPrintSentinel(
+        a,
+        "mkdir -p {s}/child && printf abc > {s}/file",
+        .{ path, path },
+        0,
+    );
+    defer a.free(setup);
+    try std.testing.expectEqual(@as(c_int, 0), c.system(setup));
+
+    const fd = c.open(path, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
+    if (fd < 0) return error.TestSetupFailed;
+    defer _ = c.close(fd);
+    const identity = dirwalk.statFd(fd) orelse return error.TestSetupFailed;
+    const root_key: Key = .{ .dev = identity.dev, .ino = identity.ino };
+
+    var hub: mutation_hub.Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+
+    const svc = try Service.create(a, 0, testPolicy);
+    defer svc.destroy();
+    svc.mutation_hub = &hub;
+    const root = try svc.newNode(root_key, path, .visible);
+    svc.enqueue(root, .visible);
+
+    var path_buf: [4096]u8 = undefined;
+    const first = svc.take(&path_buf) orelse return error.TestSetupFailed;
+    const first_scan = switch (first.work) {
+        .scan => |scan| scan,
+        .resolve => return error.TestSetupFailed,
+    };
+    var dir_buf: [65536]u8 align(dirwalk.buffer_align) = undefined;
+    var scratch: Scratch = .{};
+    defer scratch.deinit(a);
+    const first_read = try readDirectory(a, first.path.?, first_scan.ref.key, &dir_buf, &scratch.found, &scratch.names);
+    try std.testing.expect(first_read.opened);
+
+    const mutation = try hub.begin(path);
+    try hub.end(mutation);
+
+    svc.lock();
+    const first_id = svc.acceptScan(first_scan.ref, first_scan.revision) orelse return error.TestSetupFailed;
+    var rejected: reconcile.Plan = .{};
+    defer rejected.deinit(a);
+    try rejected.prepare(svc, first_id, scratch.found.items);
+    try std.testing.expect(!hub.beginPublication(first_scan.hub_epoch, path));
+    svc.retryScan(first_id);
+    svc.unlock();
+
+    const second = svc.take(&path_buf) orelse return error.TestSetupFailed;
+    const second_scan = switch (second.work) {
+        .scan => |scan| scan,
+        .resolve => return error.TestSetupFailed,
+    };
+    try std.testing.expect(second_scan.hub_epoch != first_scan.hub_epoch);
+    scratch.found.clearRetainingCapacity();
+    scratch.names.clearRetainingCapacity();
+    const second_read = try readDirectory(a, second.path.?, second_scan.ref.key, &dir_buf, &scratch.found, &scratch.names);
+    try std.testing.expect(second_read.opened);
+
+    svc.lock();
+    const second_id = svc.acceptScan(second_scan.ref, second_scan.revision) orelse return error.TestSetupFailed;
+    var accepted: reconcile.Plan = .{};
+    defer accepted.deinit(a);
+    try accepted.prepare(svc, second_id, scratch.found.items);
+    try std.testing.expect(hub.beginPublication(second_scan.hub_epoch, path));
+    accepted.commit(svc, second_id, second_read.own, second_read.unreadable);
+    svc.mutation_applied_epoch = second_scan.hub_epoch;
+    hub.endPublication();
+    svc.unlock();
+
+    try std.testing.expectEqual(@as(i64, 3), svc.nodes.items[root].own);
+    try std.testing.expectEqual(@as(u32, 1), svc.by_key.count());
+    try std.testing.expectEqual(hub.currentEpoch(), svc.mutation_applied_epoch);
 }
