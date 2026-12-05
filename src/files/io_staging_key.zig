@@ -449,7 +449,7 @@ test "truncated, oversized and hard-linked keys are rejected without replacement
     const short_fd = c.openat(dir, "namespace.key", c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
     if (short_fd < 0) return error.OpenFailed;
     const short_bytes: [31]u8 = @splat(0x31);
-    if (c.write(short_fd, &short_bytes, short_bytes.len) != short_bytes.len) return error.WriteFailed;
+    if (c.write(short_fd, &short_bytes, short_bytes.len) != @as(isize, short_bytes.len)) return error.WriteFailed;
     _ = c.close(short_fd);
     try std.testing.expectError(error.InvalidKey, loadOrCreate(dir, true));
     if (c.unlinkat(dir, "namespace.key", 0) != 0) return error.UnlinkFailed;
@@ -457,7 +457,7 @@ test "truncated, oversized and hard-linked keys are rejected without replacement
     const long_fd = c.openat(dir, "namespace.key", c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
     if (long_fd < 0) return error.OpenFailed;
     const long_bytes: [33]u8 = @splat(0x33);
-    if (c.write(long_fd, &long_bytes, long_bytes.len) != long_bytes.len) return error.WriteFailed;
+    if (c.write(long_fd, &long_bytes, long_bytes.len) != @as(isize, long_bytes.len)) return error.WriteFailed;
     _ = c.close(long_fd);
     try std.testing.expectError(error.InvalidKey, loadOrCreate(dir, true));
     if (c.unlinkat(dir, "namespace.key", 0) != 0) return error.UnlinkFailed;
