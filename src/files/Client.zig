@@ -9,7 +9,7 @@ const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
 const ext = @import("wayland").client.ext;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const key_repeat_mod = @import("ui").key_repeat;
 const shell_ui = @import("ui").cairo;
@@ -151,39 +151,39 @@ app: app_mod.App,
 
 pub fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Client) void {
     switch (event) {
-        .global => |g| {
-            const iface = std.mem.span(g.interface);
-            self.cursor.bind(registry, g.name, iface, g.version);
-            self.tabs.bind(registry, g.name, iface, g.version);
-            if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(g.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
+        .global => |global| {
+            const iface = std.mem.span(global.interface);
+            self.cursor.bind(registry, global.name, iface, global.version);
+            self.tabs.bind(registry, global.name, iface, global.version);
+            if (std.mem.eql(u8, iface, "zwp_text_input_manager_v3")) self.ime.manager = registry.bind(global.name, @import("wayland").client.zwp.TextInputManagerV3, 1) catch null;
             if (std.mem.eql(u8, iface, "wl_compositor")) {
-                self.compositor = registry.bind(g.name, wl.Compositor, @min(g.version, 5)) catch null;
+                self.compositor = registry.bind(global.name, wl.Compositor, @min(global.version, 5)) catch null;
             } else if (std.mem.eql(u8, iface, "wl_subcompositor")) {
-                self.subcompositor = registry.bind(g.name, wl.Subcompositor, 1) catch null;
+                self.subcompositor = registry.bind(global.name, wl.Subcompositor, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_shm")) {
-                self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
+                self.shm = registry.bind(global.name, wl.Shm, 1) catch null;
             } else if (std.mem.eql(u8, iface, "wl_output")) {
-                self.outputs.add(registry, g.name, g.version);
+                self.outputs.add(registry, global.name, global.version);
             } else if (std.mem.eql(u8, iface, "wl_seat") and self.seat == null) {
-                self.seat = registry.bind(g.name, wl.Seat, @min(g.version, 8)) catch null;
+                self.seat = registry.bind(global.name, wl.Seat, @min(global.version, 8)) catch null;
                 if (self.seat) |seat| seat.setListener(*Client, seatEvent, self);
             } else if (std.mem.eql(u8, iface, "wl_data_device_manager")) {
-                self.data_manager = registry.bind(g.name, wl.DataDeviceManager, @min(g.version, 3)) catch null;
+                self.data_manager = registry.bind(global.name, wl.DataDeviceManager, @min(global.version, 3)) catch null;
             } else if (std.mem.eql(u8, iface, "zwp_primary_selection_device_manager_v1") and self.app.chooser == null) {
-                self.primary.bind(registry, g.name, g.version);
+                self.primary.bind(registry, global.name, global.version);
             } else if (std.mem.eql(u8, iface, "ext_background_effect_manager_v1")) {
-                self.background_effect_manager = registry.bind(g.name, ext.BackgroundEffectManagerV1, 1) catch null;
+                self.background_effect_manager = registry.bind(global.name, ext.BackgroundEffectManagerV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_activation_v1")) {
-                self.activation = registry.bind(g.name, xdg.ActivationV1, 1) catch null;
+                self.activation = registry.bind(global.name, xdg.ActivationV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_base")) {
-                self.wm_base = registry.bind(g.name, xdg.WmBase, @min(g.version, 2)) catch null;
-                if (self.wm_base) |wm| wm.setListener(*Client, wmBaseEvent, self);
+                self.wm_base = registry.bind(global.name, xdg.WmBase, @min(global.version, 2)) catch null;
+                if (self.wm_base) |wm_base| wm_base.setListener(*Client, wmBaseEvent, self);
             } else if (std.mem.eql(u8, iface, "zxdg_decoration_manager_v1")) {
-                self.decoration_manager = registry.bind(g.name, zxdg.DecorationManagerV1, 1) catch null;
+                self.decoration_manager = registry.bind(global.name, zxdg.DecorationManagerV1, 1) catch null;
             } else if (std.mem.eql(u8, iface, "zxdg_importer_v2")) {
-                self.importer = registry.bind(g.name, zxdg.ImporterV2, 1) catch null;
+                self.importer = registry.bind(global.name, zxdg.ImporterV2, 1) catch null;
             } else if (std.mem.eql(u8, iface, "xdg_wm_dialog_v1")) {
-                self.wm_dialog = registry.bind(g.name, xdg.WmDialogV1, 1) catch null;
+                self.wm_dialog = registry.bind(global.name, xdg.WmDialogV1, 1) catch null;
             }
         },
         .global_remove => |ev| self.outputs.remove(ev.name),

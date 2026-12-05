@@ -24,8 +24,8 @@ const slide_distance = 20;
 pub fn menuOpen(bar: *const Self) bool {
     const input = bar.server.input;
     if (input.window_menu.bar == bar) return true;
-    if (input.open_start_menu) |sm| {
-        if (sm.wlr_output == bar.wlr_output) return true;
+    if (input.open_start_menu) |menu| {
+        if (menu.wlr_output == bar.wlr_output) return true;
     }
     if (Output.fromWlr(bar.wlr_output)) |output| {
         if (output.calendar != null or output.battery_popup != null or output.wifi_popup != null or output.transfers_popup != null) return true;
@@ -55,34 +55,34 @@ pub fn syncReveal(bar: *Self, now_ms: i64) bool {
 /// follows the position as part of the tree, but its opacity is its own and is
 /// given here, or the blurred backdrop would stay solid until the bar parks.
 pub fn applyReveal(bar: *Self, now_ms: i64) void {
-    const t = std.math.clamp(bar.reveal.value(now_ms), 0, 1);
+    const progress = std.math.clamp(bar.reveal.value(now_ms), 0, 1);
     const x = bar.box.x;
     var y = bar.box.y;
-    if (t < 1 and !anim.reducedMotion()) {
-        const away: i32 = @intFromFloat(@round((1 - t) * slide_distance));
+    if (progress < 1 and !anim.reducedMotion()) {
+        const away: i32 = @intFromFloat(@round((1 - progress) * slide_distance));
         if (bar.server.config.compositor.taskbar_position == .top) y -= away else y += away;
     }
     bar.tree.node.setPosition(x, y);
-    bar.buffer_node.setOpacity(t);
-    bar.start_node.setOpacity(t);
-    bar.clock_node.setOpacity(t);
-    for (bar.tray_nodes) |node| node.setOpacity(t);
-    bar.app_tray_node.setOpacity(t);
-    bar.capture_node.setOpacity(t);
-    bar.battery_node.setOpacity(t);
-    glass.Effect.configure(bar.glass_effect, Taskbar.barRadius(), t);
+    bar.buffer_node.setOpacity(progress);
+    bar.start_node.setOpacity(progress);
+    bar.clock_node.setOpacity(progress);
+    for (bar.tray_nodes) |node| node.setOpacity(progress);
+    bar.app_tray_node.setOpacity(progress);
+    bar.capture_node.setOpacity(progress);
+    bar.battery_node.setOpacity(progress);
+    glass.Effect.configure(bar.glass_effect, Taskbar.barRadius(), progress);
 }
 
 /// Whether the pointer at layout position `x`, `y` wants the bar: it is at the
 /// output edge the bar sits on, or on the bar once shown.
 pub fn nearPointer(bar: *const Self, output: *Output, x: f64, y: f64) bool {
-    const c = &bar.server.config.compositor;
-    if (!c.taskbar_auto_hide) return false;
+    const compositor = &bar.server.config.compositor;
+    if (!compositor.taskbar_auto_hide) return false;
     const full = output.cached_box;
     const px: i32 = @intFromFloat(@floor(x));
     const py: i32 = @intFromFloat(@floor(y));
     if (px < full.x or py < full.y or px >= full.x + full.width or py >= full.y + full.height) return false;
-    const at_edge = if (c.taskbar_position == .top)
+    const at_edge = if (compositor.taskbar_position == .top)
         py < full.y + edge_band
     else
         py >= full.y + full.height - edge_band;

@@ -271,19 +271,19 @@ pub const Greeter = struct {
                     self.clearPending();
                     return self.start();
                 },
-                .question => |q| switch (q.kind) {
+                .question => |question| switch (question.kind) {
                     .secret, .visible => {
-                        if (self.pending_len) |n| {
-                            const sent = self.send(.{ .answer = self.pending[0..n] });
+                        if (self.pending_len) |pending_len| {
+                            const sent = self.send(.{ .answer = self.pending[0..pending_len] });
                             self.clearPending();
                             sent catch return self.failSend();
                             return null;
                         }
                         self.phase = .prompting;
-                        return .{ .prompt = .{ .text = self.copy(q.text), .visible = q.kind == .visible } };
+                        return .{ .prompt = .{ .text = self.copy(question.text), .visible = question.kind == .visible } };
                     },
                     .info, .@"error" => {
-                        const text = self.copy(q.text);
+                        const text = self.copy(question.text);
                         self.send(.{ .answer = null }) catch return self.failSend();
                         return .{ .status = text };
                     },
@@ -356,9 +356,9 @@ pub const Greeter = struct {
         var pairs: std.ArrayList([2][]const u8) = .empty;
         var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
         while (lines.next()) |line| {
-            const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-            const key = line[0..eq];
-            const value = line[eq + 1 ..];
+            const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const key = line[0..equals];
+            const value = line[equals + 1 ..];
             if (std.mem.eql(u8, key, "user")) {
                 last = value;
             } else if (std.mem.startsWith(u8, key, "session.")) {
@@ -397,8 +397,8 @@ pub const Greeter = struct {
 };
 
 fn wrap(index: usize, delta: isize, len: usize) usize {
-    const n: isize = @intCast(len);
-    return @intCast(@mod(@as(isize, @intCast(index)) + delta, n));
+    const count: isize = @intCast(len);
+    return @intCast(@mod(@as(isize, @intCast(index)) + delta, count));
 }
 
 fn statePath(a: std.mem.Allocator, environ: std.process.Environ) ![]const u8 {
@@ -416,19 +416,19 @@ fn loadUsers(a: std.mem.Allocator, io: std.Io) ![]User {
     // NSS, not /etc/passwd, so systemd-homed and directory accounts appear.
     c.setpwent();
     defer c.endpwent();
-    while (c.getpwent()) |pw| {
-        const shell = if (pw.*.pw_shell) |s| std.mem.span(s) else "";
-        if (!ws.loginAccount(range, pw.*.pw_uid, shell)) continue;
-        const gecos = if (pw.*.pw_gecos) |g| std.mem.span(g) else "";
-        const name = try a.dupe(u8, std.mem.span(pw.*.pw_name));
+    while (c.getpwent()) |entry| {
+        const shell = if (entry.*.pw_shell) |value| std.mem.span(value) else "";
+        if (!ws.loginAccount(range, entry.*.pw_uid, shell)) continue;
+        const gecos = if (entry.*.pw_gecos) |value| std.mem.span(value) else "";
+        const name = try a.dupe(u8, std.mem.span(entry.*.pw_name));
         var duplicate = false;
-        for (users.items) |u| duplicate = duplicate or std.mem.eql(u8, u.name, name);
+        for (users.items) |user| duplicate = duplicate or std.mem.eql(u8, user.name, name);
         if (duplicate) continue;
         try users.append(a, .{
             .name = name,
             .real = try a.dupe(u8, gecos[0 .. std.mem.indexOfScalar(u8, gecos, ',') orelse gecos.len]),
-            .home = try a.dupe(u8, if (pw.*.pw_dir) |d| std.mem.span(d) else ""),
-            .uid = pw.*.pw_uid,
+            .home = try a.dupe(u8, if (entry.*.pw_dir) |value| std.mem.span(value) else ""),
+            .uid = entry.*.pw_uid,
         });
     }
     std.mem.sort(User, users.items, {}, struct {

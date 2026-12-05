@@ -50,7 +50,7 @@ test "coordinator rejects transfer submissions without a payload" {
     );
 }
 
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 test "coordinator creates and publishes a valid ZIP archive" {
     const allocator = std.testing.allocator;

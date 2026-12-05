@@ -156,23 +156,23 @@ fn readAddresses(family: *Family, props: *wire.Reader) !void {
 
 const Kind = enum { connection, v4, v6, mtu, other };
 
-fn beginSection(b: *wire.Writer, name: []const u8) !wire.Writer.Array {
-    try b.alignTo(8);
-    try b.string(name);
-    return b.beginArray(8);
+fn beginSection(writer: *wire.Writer, name: []const u8) !wire.Writer.Array {
+    try writer.alignTo(8);
+    try writer.string(name);
+    return writer.beginArray(8);
 }
 
-fn prop(b: *wire.Writer, name: []const u8, sig: []const u8) !void {
-    try b.alignTo(8);
-    try b.string(name);
-    try b.variant(sig);
+fn prop(writer: *wire.Writer, name: []const u8, sig: []const u8) !void {
+    try writer.alignTo(8);
+    try writer.string(name);
+    try writer.variant(sig);
 }
 
-fn classify(name: []const u8, p: *const Profile) Kind {
+fn classify(name: []const u8, profile: *const Profile) Kind {
     if (eq(u8, name, "connection")) return .connection;
-    if (eq(u8, name, "ipv4") and p.v4.method != .other) return .v4;
-    if (eq(u8, name, "ipv6") and p.v6.method != .other) return .v6;
-    if (eq(u8, name, p.mtuSection())) return .mtu;
+    if (eq(u8, name, "ipv4") and profile.v4.method != .other) return .v4;
+    if (eq(u8, name, "ipv6") and profile.v6.method != .other) return .v6;
+    if (eq(u8, name, profile.mtuSection())) return .mtu;
     return .other;
 }
 
@@ -187,80 +187,80 @@ fn owned(kind: Kind, key: []const u8) bool {
     return false;
 }
 
-fn writeOwned(b: *wire.Writer, kind: Kind, p: *const Profile) !void {
+fn writeOwned(writer: *wire.Writer, kind: Kind, profile: *const Profile) !void {
     switch (kind) {
         .connection => {
-            try prop(b, "autoconnect", "b");
-            try b.boolean(p.autoconnect);
-            if (p.metered != 0) {
-                try prop(b, "metered", "i");
-                try b.int(i32, p.metered);
+            try prop(writer, "autoconnect", "b");
+            try writer.boolean(profile.autoconnect);
+            if (profile.metered != 0) {
+                try prop(writer, "metered", "i");
+                try writer.int(i32, profile.metered);
             }
         },
-        .v4, .v6 => try writeFamily(b, if (kind == .v6) &p.v6 else &p.v4, kind == .v6),
-        .mtu => if (p.mtu != 0) {
-            try prop(b, "mtu", "u");
-            try b.uint32(p.mtu);
+        .v4, .v6 => try writeFamily(writer, if (kind == .v6) &profile.v6 else &profile.v4, kind == .v6),
+        .mtu => if (profile.mtu != 0) {
+            try prop(writer, "mtu", "u");
+            try writer.uint32(profile.mtu);
         },
         .other => {},
     }
 }
 
-fn writeFamily(b: *wire.Writer, f: *const Family, v6: bool) !void {
-    try prop(b, "method", "s");
-    try b.string(methodText(f.method, v6));
-    if (f.method == .manual and f.count != 0) {
-        try prop(b, "address-data", "aa{sv}");
-        const list = try b.beginArray(4);
-        for (f.addresses[0..f.count]) |address| {
-            const dict = try b.beginArray(8);
-            try prop(b, "address", "s");
-            try b.string(address.text.slice());
-            try prop(b, "prefix", "u");
-            try b.uint32(address.prefix);
-            try b.endArray(dict);
+fn writeFamily(writer: *wire.Writer, family: *const Family, v6: bool) !void {
+    try prop(writer, "method", "s");
+    try writer.string(methodText(family.method, v6));
+    if (family.method == .manual and family.count != 0) {
+        try prop(writer, "address-data", "aa{sv}");
+        const list = try writer.beginArray(4);
+        for (family.addresses[0..family.count]) |address| {
+            const dict = try writer.beginArray(8);
+            try prop(writer, "address", "s");
+            try writer.string(address.text.slice());
+            try prop(writer, "prefix", "u");
+            try writer.uint32(address.prefix);
+            try writer.endArray(dict);
         }
-        try b.endArray(list);
-        if (f.gateway.len != 0) {
-            try prop(b, "gateway", "s");
-            try b.string(f.gateway.slice());
+        try writer.endArray(list);
+        if (family.gateway.len != 0) {
+            try prop(writer, "gateway", "s");
+            try writer.string(family.gateway.slice());
         }
     }
-    if (f.dns.len != 0) {
-        try prop(b, "dns", if (v6) "aay" else "au");
-        const list = try b.beginArray(4);
-        var items = std.mem.tokenizeAny(u8, f.dns.slice(), ", ");
+    if (family.dns.len != 0) {
+        try prop(writer, "dns", if (v6) "aay" else "au");
+        const list = try writer.beginArray(4);
+        var items = std.mem.tokenizeAny(u8, family.dns.slice(), ", ");
         while (items.next()) |item| {
             if (v6) {
                 const address = std.Io.net.Ip6Address.parse(item, 0) catch return error.InvalidDns;
-                const bytes = try b.beginArray(1);
-                try b.raw(&address.bytes);
-                try b.endArray(bytes);
+                const bytes = try writer.beginArray(1);
+                try writer.raw(&address.bytes);
+                try writer.endArray(bytes);
             } else {
                 const address = std.Io.net.Ip4Address.parse(item, 0) catch return error.InvalidDns;
-                try b.uint32(@bitCast(address.bytes));
+                try writer.uint32(@bitCast(address.bytes));
             }
         }
-        try b.endArray(list);
+        try writer.endArray(list);
     }
-    if (f.ignore_auto_dns) {
-        try prop(b, "ignore-auto-dns", "b");
-        try b.boolean(true);
+    if (family.ignore_auto_dns) {
+        try prop(writer, "ignore-auto-dns", "b");
+        try writer.boolean(true);
     }
 }
 
 /// Copies `settings` into `b`, replacing what the editor owns with `p`.
-pub fn write(settings: *wire.Reader, b: *wire.Writer, p: *const Profile) !void {
-    b.endian = settings.endian;
-    const all = try b.beginArray(8);
+pub fn write(settings: *wire.Reader, writer: *wire.Writer, profile: *const Profile) !void {
+    writer.endian = settings.endian;
+    const all = try writer.beginArray(8);
     var seen: [5]bool = @splat(false);
     var sections = try settings.array(8);
     while (sections.offset < sections.bytes.len) {
         try sections.alignTo(8);
         const name = try sections.string();
-        const kind = classify(name, p);
+        const kind = classify(name, profile);
         seen[@intFromEnum(kind)] = true;
-        const out = try beginSection(b, name);
+        const out = try beginSection(writer, name);
         var entries = try sections.array(8);
         while (entries.offset < entries.bytes.len) {
             try entries.alignTo(8);
@@ -269,60 +269,60 @@ pub fn write(settings: *wire.Reader, b: *wire.Writer, p: *const Profile) !void {
             const sig = try entries.variant();
             try entries.skip(sig);
             if (owned(kind, key)) continue;
-            try b.alignTo(8);
-            try b.raw(entries.bytes[start..entries.offset]);
+            try writer.alignTo(8);
+            try writer.raw(entries.bytes[start..entries.offset]);
         }
-        try writeOwned(b, kind, p);
-        try b.endArray(out);
+        try writeOwned(writer, kind, profile);
+        try writer.endArray(out);
     }
     // A profile may lack a section the editor sets (no ipv6 yet, no mtu).
     const missing = [_]struct { kind: Kind, name: []const u8 }{
         .{ .kind = .connection, .name = "connection" },
         .{ .kind = .v4, .name = "ipv4" },
         .{ .kind = .v6, .name = "ipv6" },
-        .{ .kind = .mtu, .name = p.mtuSection() },
+        .{ .kind = .mtu, .name = profile.mtuSection() },
     };
-    for (missing) |m| {
-        if (seen[@intFromEnum(m.kind)]) continue;
-        if (m.kind == .v4 and p.v4.method == .other) continue;
-        if (m.kind == .v6 and p.v6.method == .other) continue;
-        if (m.kind == .mtu and p.mtu == 0) continue;
-        const out = try beginSection(b, m.name);
-        try writeOwned(b, m.kind, p);
-        try b.endArray(out);
+    for (missing) |item| {
+        if (seen[@intFromEnum(item.kind)]) continue;
+        if (item.kind == .v4 and profile.v4.method == .other) continue;
+        if (item.kind == .v6 and profile.v6.method == .other) continue;
+        if (item.kind == .mtu and profile.mtu == 0) continue;
+        const out = try beginSection(writer, item.name);
+        try writeOwned(writer, item.kind, profile);
+        try writer.endArray(out);
     }
-    try b.endArray(all);
+    try writer.endArray(all);
 }
 
 // ---- tests ---------------------------------------------------------------
 
-fn sample(b: *wire.Writer) !void {
-    const all = try b.beginArray(8);
-    const connection = try beginSection(b, "connection");
-    try prop(b, "id", "s");
-    try b.string("Studio_5G");
-    try prop(b, "type", "s");
-    try b.string("802-11-wireless");
-    try prop(b, "autoconnect", "b");
-    try b.boolean(true);
-    try b.endArray(connection);
-    const wifi = try beginSection(b, "802-11-wireless");
-    try prop(b, "ssid", "ay");
-    const ssid = try b.beginArray(1);
-    try b.raw("Studio_5G");
-    try b.endArray(ssid);
-    try b.endArray(wifi);
-    const security = try beginSection(b, "802-11-wireless-security");
-    try prop(b, "key-mgmt", "s");
-    try b.string("wpa-psk");
-    try prop(b, "psk-flags", "u");
-    try b.uint32(0);
-    try b.endArray(security);
-    const ip4 = try beginSection(b, "ipv4");
-    try prop(b, "method", "s");
-    try b.string("auto");
-    try b.endArray(ip4);
-    try b.endArray(all);
+fn sample(writer: *wire.Writer) !void {
+    const all = try writer.beginArray(8);
+    const connection = try beginSection(writer, "connection");
+    try prop(writer, "id", "s");
+    try writer.string("Studio_5G");
+    try prop(writer, "type", "s");
+    try writer.string("802-11-wireless");
+    try prop(writer, "autoconnect", "b");
+    try writer.boolean(true);
+    try writer.endArray(connection);
+    const wifi = try beginSection(writer, "802-11-wireless");
+    try prop(writer, "ssid", "ay");
+    const ssid = try writer.beginArray(1);
+    try writer.raw("Studio_5G");
+    try writer.endArray(ssid);
+    try writer.endArray(wifi);
+    const security = try beginSection(writer, "802-11-wireless-security");
+    try prop(writer, "key-mgmt", "s");
+    try writer.string("wpa-psk");
+    try prop(writer, "psk-flags", "u");
+    try writer.uint32(0);
+    try writer.endArray(security);
+    const ip4 = try beginSection(writer, "ipv4");
+    try prop(writer, "method", "s");
+    try writer.string("auto");
+    try writer.endArray(ip4);
+    try writer.endArray(all);
 }
 
 test "editing a profile keeps what the editor does not own" {

@@ -1,7 +1,7 @@
 //! Shared UTF-8 editor for paths, queries and filenames, and multi-line
 //! fields (`multiline`, laid out by `ui.text_area`).
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 pub const Editor = struct {
     text: std.ArrayList(u8) = .empty,
@@ -57,29 +57,29 @@ pub const Editor = struct {
         self.scroll = 0;
     }
     pub fn prev(text: []const u8, position: usize) usize {
-        var p = position -| 1;
-        while (p > 0 and text[p] & 0xc0 == 0x80) p -= 1;
-        return p;
+        var at = position -| 1;
+        while (at > 0 and text[at] & 0xc0 == 0x80) at -= 1;
+        return at;
     }
     pub fn next(text: []const u8, position: usize) usize {
-        var p = @min(text.len, position + 1);
-        while (p < text.len and text[p] & 0xc0 == 0x80) p += 1;
-        return p;
+        var at = @min(text.len, position + 1);
+        while (at < text.len and text[at] & 0xc0 == 0x80) at += 1;
+        return at;
     }
-    fn separator(ch: u8) bool {
-        return ch == '/' or ch == ' ' or ch == '\t' or ch == '-' or ch == '_';
+    fn separator(char: u8) bool {
+        return char == '/' or char == ' ' or char == '\t' or char == '-' or char == '_';
     }
     fn word(self: *const Editor, right: bool) usize {
         const text = self.text.items;
-        var p = self.cursor;
+        var cursor = self.cursor;
         if (right) {
-            while (p < text.len and !separator(text[p])) p = next(text, p);
-            while (p < text.len and separator(text[p])) p = next(text, p);
+            while (cursor < text.len and !separator(text[cursor])) cursor = next(text, cursor);
+            while (cursor < text.len and separator(text[cursor])) cursor = next(text, cursor);
         } else {
-            while (p > 0 and separator(text[prev(text, p)])) p = prev(text, p);
-            while (p > 0 and !separator(text[prev(text, p)])) p = prev(text, p);
+            while (cursor > 0 and separator(text[prev(text, cursor)])) cursor = prev(text, cursor);
+            while (cursor > 0 and !separator(text[prev(text, cursor)])) cursor = prev(text, cursor);
         }
-        return p;
+        return cursor;
     }
     pub fn move(self: *Editor, position: usize, extend: bool) void {
         self.normalize();
@@ -111,8 +111,8 @@ pub const Editor = struct {
         const sel = self.selection();
         if (sym == c.XKB_KEY_Left or sym == c.XKB_KEY_Right or sym == c.XKB_KEY_Home or sym == c.XKB_KEY_End) {
             const right = sym == c.XKB_KEY_Right;
-            const p = if (sym == c.XKB_KEY_Home) 0 else if (sym == c.XKB_KEY_End) self.text.items.len else if (!shift and sel[0] != sel[1] and !ctrl) (if (right) sel[1] else sel[0]) else if (ctrl) self.word(right) else if (right) next(self.text.items, self.cursor) else prev(self.text.items, self.cursor);
-            self.move(p, shift);
+            const target = if (sym == c.XKB_KEY_Home) 0 else if (sym == c.XKB_KEY_End) self.text.items.len else if (!shift and sel[0] != sel[1] and !ctrl) (if (right) sel[1] else sel[0]) else if (ctrl) self.word(right) else if (right) next(self.text.items, self.cursor) else prev(self.text.items, self.cursor);
+            self.move(target, shift);
         } else if (sym == c.XKB_KEY_BackSpace or sym == c.XKB_KEY_Delete) {
             if (sel[0] == sel[1]) self.anchor = if (ctrl) self.word(sym == c.XKB_KEY_Delete) else if (sym == c.XKB_KEY_Delete) next(self.text.items, self.cursor) else prev(self.text.items, self.cursor);
             self.insert(a, "") catch {};

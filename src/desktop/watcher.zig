@@ -1,11 +1,12 @@
 //! Filesystem worker. Only immutable snapshots cross into the Wayland thread.
 const i18n = @import("i18n");
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const platform = @import("platform");
 const icons = @import("../icon_cache.zig");
 const theme = @import("../icon_theme.zig");
 const applications = @import("../start_menu/applications.zig");
+const associations = @import("../files/associations.zig");
 const grid = @import("grid.zig");
 const config = @import("config.zig");
 const a = std.heap.c_allocator;
@@ -33,7 +34,76 @@ pub const Snapshot = struct {
 };
 /// `token` tags a launch so its `Launched` report reaches the request that
 /// asked for it; zero launches untracked (the settings file).
-pub const Command = struct { kind: enum { launch, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust }, path: []const u8, value: []const u8 = "", terminal: bool = false, folder: bool = false, fd: i32 = -1, launch_file: bool = false, token: u64 = 0, drop_operation: ?@import("transfers.zig").Operation = null };
+pub const OwnedPaths = struct {
+    items: [][]const u8,
+    len: usize = 0,
+
+    pub fn deinit(self: *OwnedPaths) void {
+        for (self.items[0..self.len]) |path| a.free(path);
+        a.free(self.items);
+        self.* = undefined;
+    }
+};
+
+pub const OpenWithResult = struct {
+    token: u64,
+    apps: ?associations.Applications = null,
+    error_buf: [96]u8 = undefined,
+    error_len: usize = 0,
+
+    pub fn errorText(self: *const OpenWithResult) []const u8 {
+        return self.error_buf[0..self.error_len];
+    }
+
+    pub fn deinit(self: *OpenWithResult) void {
+        if (self.apps) |*apps| apps.deinit();
+        self.* = undefined;
+    }
+};
+
+pub const OpenWithLaunchResult = struct {
+    token: u64,
+    succeeded: bool = false,
+    default_failed: bool = false,
+    error_buf: [96]u8 = undefined,
+    error_len: usize = 0,
+
+    /// Launch succeeded even if persisting the MIME default subsequently failed.
+    pub fn opened(self: *const OpenWithLaunchResult) bool {
+        return self.succeeded or self.default_failed;
+    }
+
+    pub fn errorText(self: *const OpenWithLaunchResult) []const u8 {
+        return self.error_buf[0..self.error_len];
+    }
+};
+
+pub const Command = struct {
+    kind: enum { launch, launch_intent, open_with_discover, save, rename, folder, file, trash, empty_trash, delete, link, copy, move, drop, catalog, settings, send, trust },
+    path: []const u8,
+    value: []const u8 = "",
+    terminal: bool = false,
+    folder: bool = false,
+    fd: i32 = -1,
+    launch_file: bool = false,
+    token: u64 = 0,
+    /// Explicit operation negotiated by an inbound desktop drop.
+    drop_operation: ?@import("transfers.zig").Operation = null,
+    /// Ownership transfers to the worker when this command is enqueued.
+    launch_intent: ?associations.LaunchIntent = null,
+    paths: ?OwnedPaths = null,
+
+    fn releasePayload(self: Command) void {
+        if (self.launch_intent) |value| {
+            var intent = value;
+            intent.deinit();
+        }
+        if (self.paths) |value| {
+            var paths = value;
+            paths.deinit();
+        }
+    }
+};
 /// A spawned launch. The Wayland thread asks its host whether a window for
 /// it has appeared; the worker has no view of the compositor.
 pub const Launched = struct {
@@ -60,18 +130,18 @@ pub fn deinitIcons() void {
     builtin_icons = .empty;
 }
 fn builtinIcon(glyph: @import("ui").layout.IconId, size: i32, generation: u64) ?icons.Entry {
-    for (builtin_icons.items) |s| if (s.glyph == glyph and s.entry.size == size and s.generation == generation) return s.entry;
+    for (builtin_icons.items) |builtin_icon| if (builtin_icon.glyph == glyph and builtin_icon.entry.size == size and builtin_icon.generation == generation) return builtin_icon.entry;
     const inner = @divTrunc(size * 3, 4);
     const mask = @import("ui").shell_icons.getOwned(glyph, inner) orelse return null;
     defer a.free(mask.alpha);
-    const n: usize = @intCast(size);
-    const pixels = a.alloc(u32, n * n) catch return null;
+    const edge: usize = @intCast(size);
+    const pixels = a.alloc(u32, edge * edge) catch return null;
     @memset(pixels, 0);
     const pad: usize = @intCast(@divTrunc(size - mask.size, 2));
-    const m: usize = @intCast(mask.size);
-    for (0..m) |y| for (0..m) |x| {
-        const v: u32 = mask.alpha[y * m + x];
-        pixels[(y + pad) * n + x + pad] = v << 24 | v << 16 | v << 8 | v; // premultiplied white
+    const mask_size: usize = @intCast(mask.size);
+    for (0..mask_size) |y| for (0..mask_size) |x| {
+        const alpha: u32 = mask.alpha[y * mask_size + x];
+        pixels[(y + pad) * edge + x + pad] = alpha << 24 | alpha << 16 | alpha << 8 | alpha; // premultiplied white
     };
     const entry = icons.Entry{ .pixels = pixels, .size = size };
     builtin_icons.append(a, .{ .glyph = glyph, .entry = entry, .generation = generation }) catch {
@@ -107,6 +177,8 @@ pub const Worker = struct {
     catalog: []const applications.AppEntry = &.{},
     icon_size: std.atomic.Value(i32) = .init(56),
     launched: ?Launched = null,
+    open_with_result: ?OpenWithResult = null,
+    open_with_launch_result: ?OpenWithLaunchResult = null,
     /// Worker-owned until published with the matching directory snapshot.
     created_folder: ?CreatedFolder = null,
     /// Every spawned launch, for the host to give its own systemd scope.
@@ -122,7 +194,7 @@ pub const Worker = struct {
     pub fn init(io: std.Io, env: std.process.Environ, child_env: std.process.Environ.Map) !*Worker {
         const self = try a.create(Worker);
         const home = env.getPosix("HOME") orelse return error.NoHome;
-        const dir = if (env.getPosix("REDIWM_DESKTOP_DIR")) |d| try a.dupe(u8, d) else try std.fmt.allocPrint(a, "{s}/Desktop", .{home});
+        const dir = if (env.getPosix("REDIWM_DESKTOP_DIR")) |value| try a.dupe(u8, value) else try std.fmt.allocPrint(a, "{s}/Desktop", .{home});
         const config_home = env.getPosix("XDG_CONFIG_HOME") orelse try std.fmt.allocPrint(a, "{s}/.config", .{home});
         defer if (env.getPosix("XDG_CONFIG_HOME") == null) a.free(config_home);
         self.* = .{ .io = io, .environ = env, .child_env = child_env, .dir = dir, .layout = try std.fmt.allocPrint(a, "{s}/rediwm-desktop/layout.toml", .{config_home}), .theme_cfg = try theme.resolveConfig(a, env) };
@@ -137,7 +209,7 @@ pub const Worker = struct {
     pub fn stopAndJoin(self: *Worker) void {
         self.stop.store(true, .release);
         signal(self.wake_worker);
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
         self.thread = null;
     }
     pub fn deinit(self: *Worker) void {
@@ -149,12 +221,17 @@ pub const Worker = struct {
         }
         if (self.wake_worker >= 0) _ = c.close(self.wake_worker);
         if (self.wake_main >= 0) _ = c.close(self.wake_main);
-        if (self.pending) |s| s.destroy();
+        if (self.pending) |pending| pending.destroy();
+        if (self.open_with_result) |result_value| {
+            var result = result_value;
+            result.deinit();
+        }
         if (self.created_folder) |created| a.free(created.path);
         for (self.commands.items) |cmd| {
             a.free(cmd.path);
             a.free(cmd.value);
             if (cmd.fd >= 0) _ = c.close(cmd.fd);
+            cmd.releasePayload();
         }
         self.commands.deinit(a);
         self.catalog_arena.deinit();
@@ -168,7 +245,7 @@ pub const Worker = struct {
             a.free(self.theme_cfg.override_root);
         }
         self.child_env.deinit();
-        for (self.theme_cfg.base_dirs) |d| a.free(d);
+        for (self.theme_cfg.base_dirs) |base_dir| a.free(base_dir);
         a.free(self.theme_cfg.base_dirs);
         a.free(self.dir);
         a.free(self.layout);
@@ -221,10 +298,10 @@ pub const Worker = struct {
     pub fn takeError(self: *Worker, out: []u8) usize {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const n = @min(out.len, self.error_len);
-        @memcpy(out[0..n], self.error_message[0..n]);
+        const length = @min(out.len, self.error_len);
+        @memcpy(out[0..length], self.error_message[0..length]);
         self.error_len = 0;
-        return n;
+        return length;
     }
     fn reportError(self: *Worker, operation: []const u8, err: anyerror) void {
         _ = c.pthread_mutex_lock(&self.mutex);
@@ -238,10 +315,10 @@ pub const Worker = struct {
     pub fn takeStarted(self: *Worker, out: *[8]Launched) []const Launched {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const n = self.started_len;
-        @memcpy(out[0..n], self.started[0..n]);
+        const length = self.started_len;
+        @memcpy(out[0..length], self.started[0..length]);
         self.started_len = 0;
-        return out[0..n];
+        return out[0..length];
     }
     /// A process another thread of the desktop started (`transfers.zig`
     /// starting Files): handed to the main loop like a launch.
@@ -264,6 +341,22 @@ pub const Worker = struct {
         return self.child_env.clone(a);
     }
 
+    pub fn takeOpenWithResult(self: *Worker) ?OpenWithResult {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.open_with_result;
+        self.open_with_result = null;
+        return result;
+    }
+
+    pub fn takeOpenWithLaunchResult(self: *Worker) ?OpenWithLaunchResult {
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        const result = self.open_with_launch_result;
+        self.open_with_launch_result = null;
+        return result;
+    }
+
     pub fn takeLaunched(self: *Worker) ?Launched {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -279,15 +372,19 @@ pub const Worker = struct {
         return result;
     }
     pub fn enqueue(self: *Worker, cmd: Command) void {
+        _ = self.enqueueOwned(cmd);
+    }
+
+    fn enqueueOwned(self: *Worker, cmd: Command) bool {
         var owned = cmd;
         owned.path = a.dupe(u8, cmd.path) catch {
             self.failedEnqueue(cmd);
-            return;
+            return false;
         };
         owned.value = a.dupe(u8, cmd.value) catch {
             a.free(owned.path);
             self.failedEnqueue(cmd);
-            return;
+            return false;
         };
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
@@ -295,12 +392,34 @@ pub const Worker = struct {
             a.free(owned.path);
             a.free(owned.value);
             self.failedEnqueue(cmd);
-            return;
+            return false;
         };
         signal(self.wake_worker);
+        return true;
+    }
+    /// Transfers an owned picker request to the worker; no GIO launch runs on
+    /// the compositor thread.
+    pub fn enqueueLaunchIntent(self: *Worker, intent: associations.LaunchIntent, token: u64) bool {
+        return self.enqueueOwned(.{ .kind = .launch_intent, .path = "", .launch_intent = intent, .token = token });
+    }
+
+    /// Copies selected paths before queueing MIME/application discovery.
+    pub fn requestOpenWith(self: *Worker, paths: []const []const u8, token: u64) bool {
+        const items = a.alloc([]const u8, paths.len) catch return false;
+        var owned: OwnedPaths = .{ .items = items };
+        for (paths) |path| {
+            const copy = a.dupe(u8, path) catch {
+                owned.deinit();
+                return false;
+            };
+            items[owned.len] = copy;
+            owned.len += 1;
+        }
+        return self.enqueueOwned(.{ .kind = .open_with_discover, .path = "", .paths = owned, .token = token });
     }
     fn failedEnqueue(self: *Worker, cmd: Command) void {
         if (cmd.fd >= 0) _ = c.close(cmd.fd);
+        cmd.releasePayload();
         if (cmd.kind == .drop) {
             self.drop_success.store(false, .release);
             self.drop_done.store(true, .release);
@@ -308,9 +427,9 @@ pub const Worker = struct {
     }
     /// Home and Trash, listed first. `REDIWM_DESKTOP_BUILTINS=0` omits them.
     fn appendBuiltins(self: *Worker, mem: std.mem.Allocator, list: *std.ArrayList(Item), saved: []const u8) !void {
-        if (self.environ.getPosix("REDIWM_DESKTOP_BUILTINS")) |v| if (std.mem.eql(u8, v, "0")) return;
+        if (self.environ.getPosix("REDIWM_DESKTOP_BUILTINS")) |value| if (std.mem.eql(u8, value, "0")) return;
         const home = self.environ.getPosix("HOME") orelse return;
-        const data_home = if (self.environ.getPosix("XDG_DATA_HOME")) |d| try mem.dupe(u8, d) else try std.fmt.allocPrint(mem, "{s}/.local/share", .{home});
+        const data_home = if (self.environ.getPosix("XDG_DATA_HOME")) |value| try mem.dupe(u8, value) else try std.fmt.allocPrint(mem, "{s}/.local/share", .{home});
         const trash_files = try std.fmt.allocPrint(mem, "{s}/Trash/files", .{data_home});
         // Files browses the trash by path; it must exist before the first deletion.
         std.Io.Dir.cwd().createDirPath(self.io, trash_files) catch {};
@@ -320,7 +439,7 @@ pub const Worker = struct {
             .{ .kind = .trash, .name = i18n.tr("Trash"), .path = trash_files, .glyph = .trash_can },
         };
         // Only a pack's own artwork replaces the glyph, as in the Files sidebar; an installed theme's user-home is a folder.
-        for (entries) |e| try list.append(mem, .{ .path = try mem.dupe(u8, e.path), .name = e.name, .icon = icons.getPack(self.theme_cfg, self.io, if (e.kind == .home) "user-home" else "user-trash", size) orelse builtinIcon(e.glyph, size, self.theme_cfg.generation), .folder = true, .cell = config.lookup(mem, saved, e.path), .builtin = e.kind });
+        for (entries) |entry| try list.append(mem, .{ .path = try mem.dupe(u8, entry.path), .name = entry.name, .icon = icons.getPack(self.theme_cfg, self.io, if (entry.kind == .home) "user-home" else "user-trash", size) orelse builtinIcon(entry.glyph, size, self.theme_cfg.generation), .folder = true, .cell = config.lookup(mem, saved, entry.path), .builtin = entry.kind });
     }
     fn scan(self: *Worker) !*Snapshot {
         _ = c.pthread_mutex_lock(&self.mutex);
@@ -347,9 +466,9 @@ pub const Worker = struct {
         var wallpaper_mode: @import("wallpaper.zig").Mode = .fill;
         var lines = std.mem.splitScalar(u8, settings, '\n');
         while (lines.next()) |line| {
-            const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-            const key = std.mem.trim(u8, line[0..eq], " \t");
-            const value = std.mem.trim(u8, line[eq + 1 ..], " \t\r");
+            const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const key = std.mem.trim(u8, line[0..equals], " \t");
+            const value = std.mem.trim(u8, line[equals + 1 ..], " \t\r");
             if (std.mem.eql(u8, key, "wallpaper")) {
                 const parsed = std.json.parseFromSlice([]const u8, mem, value, .{ .allocate = .alloc_always }) catch continue;
                 wallpaper_path = parsed.value;
@@ -361,8 +480,8 @@ pub const Worker = struct {
         try self.appendBuiltins(mem, &list, saved);
         var dir = try std.Io.Dir.cwd().openDir(self.io, self.dir, .{ .iterate = true });
         defer dir.close(self.io);
-        var it = dir.iterate();
-        while (try it.next(self.io)) |entry| {
+        var entries = dir.iterate();
+        while (try entries.next(self.io)) |entry| {
             if (std.mem.startsWith(u8, entry.name, ".")) continue;
             const path = try std.fmt.allocPrintSentinel(mem, "{s}/{s}", .{ self.dir, entry.name }, 0);
             var stat: c.struct_stat = undefined;
@@ -393,10 +512,10 @@ pub const Worker = struct {
             try list.append(mem, item);
         }
         std.mem.sort(Item, list.items, {}, struct {
-            fn less(_: void, l: Item, r: Item) bool {
-                if ((l.builtin != .none) != (r.builtin != .none)) return l.builtin != .none;
-                if (l.builtin != .none) return @backingInt(l.builtin) < @backingInt(r.builtin);
-                return std.ascii.lessThanIgnoreCase(l.name, r.name);
+            fn less(_: void, left: Item, right: Item) bool {
+                if ((left.builtin != .none) != (right.builtin != .none)) return left.builtin != .none;
+                if (left.builtin != .none) return @backingInt(left.builtin) < @backingInt(right.builtin);
+                return std.ascii.lessThanIgnoreCase(left.name, right.name);
             }
         }.less);
         snap.items = try list.toOwnedSlice(mem);
@@ -465,6 +584,7 @@ pub const Worker = struct {
                 };
                 a.free(cmd.path);
                 a.free(cmd.value);
+                cmd.releasePayload();
                 self.refresh.store(true, .release);
             }
             cmds.deinit(a);
@@ -484,7 +604,7 @@ pub const Worker = struct {
                     self.pending = snap;
                     _ = c.pthread_mutex_unlock(&self.mutex);
                     signal(self.wake_main);
-                    if (old) |s| s.destroy();
+                    if (old) |previous| previous.destroy();
                 } else |err| std.log.warn("desktop scan: {}", .{err});
             }
             var fds = [2]c.struct_pollfd{
@@ -499,8 +619,8 @@ pub const Worker = struct {
             if (fds[1].revents & c.POLLIN != 0) {
                 var events: struct {
                     watch: platform.watch.Watch,
-                    fn event(s: *@This(), ev: platform.watch.Event) void {
-                        if (ev.flags.lost()) s.watch = platform.watch.none;
+                    fn event(pending_events: *@This(), ev: platform.watch.Event) void {
+                        if (ev.flags.lost()) pending_events.watch = platform.watch.none;
                     }
                 } = .{ .watch = watch };
                 watcher.drain(&events, @TypeOf(events).event) catch {};
@@ -509,18 +629,110 @@ pub const Worker = struct {
             }
         }
     }
+    const AssociationLaunch = struct {
+        worker: *Worker,
+        token: u64,
+        name: []const u8,
+        pid: i32 = 0,
+
+        fn observed(_: *anyopaque, pid: c_int, data: ?*anyopaque) callconv(.c) void {
+            const launch: *AssociationLaunch = @ptrCast(@alignCast(data orelse return));
+            launch.pid = pid;
+            // GIO owns the child. A full placement queue must not kill it.
+            launch.worker.adoptStarted(pid, launch.name) catch {};
+        }
+    };
+
+    fn launchAssociated(self: *Worker, cmd: Command, mem: std.mem.Allocator) !void {
+        const filename = try mem.dupeSentinel(u8, cmd.path, 0);
+        var app = try associations.DefaultApplication.resolve(filename);
+        defer app.deinit();
+        var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = app.id() };
+        var why: associations.Why = .{};
+        app.launchObserved(filename, AssociationLaunch.observed, &launch, &why) catch |err| {
+            std.log.warn("Desktop association launch failed for {s} ({s}): {s}", .{ cmd.path, launch.name, why.text() });
+            return err;
+        };
+        if (cmd.token != 0) {
+            var result = Launched{ .token = cmd.token, .pid = launch.pid };
+            result.setApp(launch.name);
+            _ = c.pthread_mutex_lock(&self.mutex);
+            self.launched = result;
+            _ = c.pthread_mutex_unlock(&self.mutex);
+            signal(self.wake_main);
+        }
+    }
+
     fn execute(self: *Worker, cmd: Command) !void {
         switch (cmd.kind) {
+            .open_with_discover => {
+                const selected = cmd.paths orelse return error.MissingOpenWithPaths;
+                var result = OpenWithResult{ .token = cmd.token };
+                result.apps = associations.Applications.init(a, selected.items, "") catch |err| {
+                    const message = @errorName(err);
+                    result.error_len = @min(message.len, result.error_buf.len);
+                    @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
+                    _ = c.pthread_mutex_lock(&self.mutex);
+                    if (self.open_with_result) |old_result| {
+                        var previous = old_result;
+                        previous.deinit();
+                    }
+                    self.open_with_result = result;
+                    _ = c.pthread_mutex_unlock(&self.mutex);
+                    signal(self.wake_main);
+                    return;
+                };
+                _ = c.pthread_mutex_lock(&self.mutex);
+                if (self.open_with_result) |old_result| {
+                    var previous = old_result;
+                    previous.deinit();
+                }
+                self.open_with_result = result;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                signal(self.wake_main);
+            },
+            .launch_intent => {
+                const intent = cmd.launch_intent orelse return error.MissingLaunchIntent;
+                var launch: AssociationLaunch = .{ .worker = self, .token = cmd.token, .name = intent.appId() };
+                var why: associations.Why = .{};
+                var result = OpenWithLaunchResult{ .token = cmd.token };
+                intent.executeObserved(AssociationLaunch.observed, &launch, &why) catch |err| {
+                    result.default_failed = err == error.DefaultFailed;
+                    const message = if (why.text().len > 0) why.text() else @errorName(err);
+                    result.error_len = @min(message.len, result.error_buf.len);
+                    @memcpy(result.error_buf[0..result.error_len], message[0..result.error_len]);
+                    _ = c.pthread_mutex_lock(&self.mutex);
+                    if (launch.pid > 0 and cmd.token != 0) {
+                        var launched = Launched{ .token = cmd.token, .pid = launch.pid };
+                        launched.setApp(launch.name);
+                        self.launched = launched;
+                    }
+                    self.open_with_launch_result = result;
+                    _ = c.pthread_mutex_unlock(&self.mutex);
+                    signal(self.wake_main);
+                    return;
+                };
+                result.succeeded = true;
+                _ = c.pthread_mutex_lock(&self.mutex);
+                if (cmd.token != 0) {
+                    var launched = Launched{ .token = cmd.token, .pid = launch.pid };
+                    launched.setApp(launch.name);
+                    self.launched = launched;
+                }
+                self.open_with_launch_result = result;
+                _ = c.pthread_mutex_unlock(&self.mutex);
+                signal(self.wake_main);
+            },
             .send => {
                 defer _ = c.close(cmd.fd);
                 _ = c.fcntl(cmd.fd, c.F_SETFL, @as(c_int, c.O_NONBLOCK));
                 var offset: usize = 0;
                 while (offset < cmd.value.len) {
-                    var p = c.struct_pollfd{ .fd = cmd.fd, .events = c.POLLOUT, .revents = 0 };
-                    if (c.poll(&p, 1, 1000) <= 0) return error.TransferTimeout;
-                    const n = c.write(cmd.fd, cmd.value.ptr + offset, cmd.value.len - offset);
-                    if (n <= 0) return error.TransferFailed;
-                    offset += @intCast(n);
+                    var waiting = c.struct_pollfd{ .fd = cmd.fd, .events = c.POLLOUT, .revents = 0 };
+                    if (c.poll(&waiting, 1, 1000) <= 0) return error.TransferTimeout;
+                    const written = c.write(cmd.fd, cmd.value.ptr + offset, cmd.value.len - offset);
+                    if (written <= 0) return error.TransferFailed;
+                    offset += @intCast(written);
                 }
             },
             .catalog => {
@@ -558,48 +770,75 @@ pub const Worker = struct {
                 const mem = arena.allocator();
                 var data: std.ArrayList(u8) = .empty;
                 while (data.items.len < 1024 * 1024) {
-                    var p = c.struct_pollfd{ .fd = cmd.fd, .events = c.POLLIN, .revents = 0 };
-                    if (c.poll(&p, 1, 2000) <= 0) return error.TransferTimeout;
+                    var waiting = c.struct_pollfd{ .fd = cmd.fd, .events = c.POLLIN, .revents = 0 };
+                    if (c.poll(&waiting, 1, 2000) <= 0) return error.TransferTimeout;
                     var buf: [4096]u8 = undefined;
-                    const n = c.read(cmd.fd, &buf, buf.len);
-                    if (n == 0) break;
-                    if (n < 0) return error.TransferFailed;
-                    try data.appendSlice(mem, buf[0..@intCast(n)]);
+                    const got = c.read(cmd.fd, &buf, buf.len);
+                    if (got == 0) break;
+                    if (got < 0) return error.TransferFailed;
+                    try data.appendSlice(mem, buf[0..@intCast(got)]);
                 }
                 if (data.items.len >= 1024 * 1024) return error.TransferTooLarge;
-                const operation = cmd.drop_operation orelse
-                    (if (std.mem.startsWith(u8, data.items, "cut\n") or std.mem.startsWith(u8, data.items, "cut\r\n"))
-                        @import("transfers.zig").Operation.move
-                    else
-                        @import("transfers.zig").Operation.copy);
+                // Trash, copy and move are Files I/O jobs (`transfers.zig`);
+                // a link on empty desktop space is not a transfer and stays
+                // here.
+                const is_cut = std.mem.startsWith(u8, data.items, "cut\n") or
+                    std.mem.startsWith(u8, data.items, "cut\r\n");
+                const operation: ?@import("transfers.zig").Operation = if (cmd.drop_operation) |explicit|
+                    explicit
+                else if (std.mem.eql(u8, cmd.value, "trash"))
+                    .trash
+                else if (cmd.folder or is_cut)
+                    .move
+                else if (std.mem.eql(u8, cmd.value, "paste"))
+                    .copy
+                else
+                    null;
                 var sources: std.ArrayList([]const u8) = .empty;
                 defer {
                     for (sources.items) |source| a.free(source);
                     sources.deinit(a);
                 }
+                var linked = false;
                 var lines = std.mem.splitScalar(u8, data.items, '\n');
                 while (lines.next()) |raw| {
                     const uri = std.mem.trim(u8, raw, " \t\r");
                     if (uri.len == 0 or uri[0] == '#') continue;
-                    if (cmd.drop_operation == null and (std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut"))) continue;
+                    if (cmd.drop_operation == null and
+                        (std.mem.eql(u8, uri, "copy") or std.mem.eql(u8, uri, "cut"))) continue;
                     const path = try @import("dnd.zig").localPath(mem, uri);
+                    if (operation == null) {
+                        const dest = try std.fmt.allocPrint(mem, "{s}/{s}", .{ cmd.path, std.fs.path.basename(path) });
+                        try self.execute(.{ .kind = .link, .path = path, .value = dest });
+                        linked = true;
+                        continue;
+                    }
                     const owned = try a.dupe(u8, path);
                     sources.append(a, owned) catch |err| {
                         a.free(owned);
                         return err;
                     };
                 }
-                if (sources.items.len == 0) return error.EmptyTransfer;
-                {
-                    const op = operation;
+                if (operation) |current| {
+                    if (sources.items.len == 0) return error.EmptyTransfer;
                     const list = try sources.toOwnedSlice(a);
-                    const destination: ?[]const u8 = if (op == .trash) null else a.dupe(u8, cmd.path) catch |err| {
+                    const destination: ?[]const u8 = if (current == .trash) null else a.dupe(u8, cmd.path) catch |err| {
                         for (list) |source| a.free(source);
                         a.free(list);
                         return err;
                     };
                     // Submitted: the transfer thread owns them now.
-                    self.transfers.submit(.{ .operation = op, .sources = list, .destination = destination, .tracked_drop = true });
+                    self.transfers.submit(.{
+                        .operation = current,
+                        .sources = list,
+                        .destination = destination,
+                        .tracked_drop = true,
+                    });
+                } else {
+                    if (!linked) return error.EmptyTransfer;
+                    self.drop_success.store(true, .release);
+                    self.drop_done.store(true, .release);
+                    signal(self.wake_main);
                 }
             },
             .save => {
@@ -613,6 +852,17 @@ pub const Worker = struct {
                 var arena = std.heap.ArenaAllocator.init(a);
                 defer arena.deinit();
                 const mem = arena.allocator();
+                const policy = @import("../files/opening_policy.zig");
+                const bundled: ?[]const u8 = if (cmd.folder or cmd.value.len != 0)
+                    null
+                else if (policy.prefersEditor(cmd.path))
+                    "rediwm-editor"
+                else if (policy.prefersPdf(cmd.path))
+                    "rediwm-pdf"
+                else
+                    null;
+                if (!cmd.folder and cmd.value.len == 0 and bundled == null) return self.launchAssociated(cmd, mem);
+                var sibling: [platform.exe.max_path]u8 = undefined;
                 var args: std.ArrayList([]const u8) = .empty;
                 const defaults = @import("../config_runtime/default_apps.zig");
                 const preferences = defaults.load(mem, self.io, self.environ);
@@ -621,7 +871,9 @@ pub const Worker = struct {
                 else
                     &.{};
                 var cwd: std.process.Child.Cwd = .inherit;
-                if (cmd.value.len > 0) {
+                if (bundled) |program| {
+                    try args.appendSlice(mem, &.{ platform.exe.siblingOrName(&sibling, program), "--", cmd.path });
+                } else if (cmd.value.len > 0) {
                     if (cmd.terminal) try args.appendSlice(mem, try defaults.terminalPrefix(mem, defaults.find(entries, preferences.terminal), self.environ));
                     const parsed = try @import("../start_menu/launch.zig").parseExec(mem, cmd.value, null);
                     try args.appendSlice(mem, parsed);
@@ -690,16 +942,16 @@ pub const Worker = struct {
                 }
             },
             .trust => { // Allow Launching: the user's own `chmod u+x`.
-                const p = try a.dupeSentinel(u8, cmd.path, 0);
-                defer a.free(p);
+                const path_z = try a.dupeSentinel(u8, cmd.path, 0);
+                defer a.free(path_z);
                 var stat: c.struct_stat = undefined;
-                if (c.stat(p, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG or stat.st_uid != c.getuid()) return error.NotYourFile;
-                if (c.chmod(p, @intCast((stat.st_mode & 0o7777) | c.S_IXUSR)) != 0) return error.PermissionChangeFailed;
+                if (c.stat(path_z, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG or stat.st_uid != c.getuid()) return error.NotYourFile;
+                if (c.chmod(path_z, @intCast((stat.st_mode & 0o7777) | c.S_IXUSR)) != 0) return error.PermissionChangeFailed;
             },
             .file => {
-                const p = try a.dupeSentinel(u8, cmd.path, 0);
-                defer a.free(p);
-                const fd = c.open(p, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o644));
+                const path_z = try a.dupeSentinel(u8, cmd.path, 0);
+                defer a.free(path_z);
+                const fd = c.open(path_z, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o644));
                 if (fd < 0) return error.CreateFailed;
                 _ = c.close(fd);
             },
@@ -737,10 +989,10 @@ fn sameText(x: ?[]const u8, y: ?[]const u8) bool {
 }
 fn executable(env: std.process.Environ, name: []const u8) bool {
     var paths = std.mem.splitScalar(u8, env.getPosix("PATH") orelse "", ':');
-    while (paths.next()) |p| {
+    while (paths.next()) |path| {
         var buf: [4096]u8 = undefined;
-        const z = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ p, name }, 0) catch continue;
-        if (c.access(z, c.X_OK) == 0) return true;
+        const path_z = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ path, name }, 0) catch continue;
+        if (c.access(path_z, c.X_OK) == 0) return true;
     }
     return false;
 }

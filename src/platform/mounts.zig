@@ -74,8 +74,8 @@ pub fn idOfFd(fd: c_int) ?u64 {
     if (builtin.os.tag != .linux) return null;
     const linux = std.os.linux;
     var info: linux.Statx = undefined;
-    const rc = linux.statx(fd, "", linux.AT.EMPTY_PATH | linux.AT.STATX_DONT_SYNC, .{ .MNT_ID = true }, &info);
-    if (linux.errno(rc) != .SUCCESS or !info.mask.MNT_ID) return null;
+    const result = linux.statx(fd, "", linux.AT.EMPTY_PATH | linux.AT.STATX_DONT_SYNC, .{ .MNT_ID = true }, &info);
+    if (linux.errno(result) != .SUCCESS or !info.mask.MNT_ID) return null;
     return info.mnt_id;
 }
 
@@ -115,10 +115,10 @@ const BlockDevice = struct { major: u64, minor: u64 };
 fn sourceDevice(source: []const u8) ?BlockDevice {
     if (builtin.os.tag != .linux) return null;
     var path: [4096]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&path, "{s}", .{source}, 0) catch return null;
+    const text = std.fmt.bufPrintSentinel(&path, "{s}", .{source}, 0) catch return null;
     const linux = std.os.linux;
     var info: linux.Statx = undefined;
-    if (linux.errno(linux.statx(linux.AT.FDCWD, z, 0, .{ .TYPE = true }, &info)) != .SUCCESS) return null;
+    if (linux.errno(linux.statx(linux.AT.FDCWD, text, 0, .{ .TYPE = true }, &info)) != .SUCCESS) return null;
     if (!info.mask.TYPE or info.mode & linux.S.IFMT != linux.S.IFBLK) return null;
     return .{ .major = info.rdev_major, .minor = info.rdev_minor };
 }
@@ -189,9 +189,9 @@ fn readSmall(path_buf: []u8, dir: []const u8, name: []const u8, out: []u8) ?[]co
     const fd = system.open(path, .{ .CLOEXEC = true }, @as(std.posix.mode_t, 0));
     if (fd < 0) return null;
     defer _ = system.close(fd);
-    const rc = system.read(fd, out.ptr, out.len);
-    if (std.posix.errno(rc) != .SUCCESS) return null;
-    return std.mem.trim(u8, out[0..@intCast(rc)], " \n");
+    const result = system.read(fd, out.ptr, out.len);
+    if (std.posix.errno(result) != .SUCCESS) return null;
+    return std.mem.trim(u8, out[0..@intCast(result)], " \n");
 }
 
 fn readMountinfo(allocator: std.mem.Allocator) ![]u8 {
@@ -203,14 +203,14 @@ fn readMountinfo(allocator: std.mem.Allocator) ![]u8 {
     errdefer out.deinit(allocator);
     var buf: [16 * 1024]u8 = undefined;
     while (out.items.len < 4 << 20) {
-        const rc = system.read(fd, &buf, buf.len);
-        switch (std.posix.errno(rc)) {
+        const result = system.read(fd, &buf, buf.len);
+        switch (std.posix.errno(result)) {
             .SUCCESS => {},
             .INTR => continue,
             else => return error.Unavailable,
         }
-        if (rc == 0) break;
-        try out.appendSlice(allocator, buf[0..@intCast(rc)]);
+        if (result == 0) break;
+        try out.appendSlice(allocator, buf[0..@intCast(result)]);
     }
     return out.toOwnedSlice(allocator);
 }

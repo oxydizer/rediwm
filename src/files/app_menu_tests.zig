@@ -4,7 +4,7 @@ const listing = @import("app_listing.zig");
 const places = @import("app_places.zig");
 const fixtures = @import("app_tests.zig");
 const worker = @import("worker.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const FileAction = @import("app_model.zig").FileAction;
 const Volume = @import("volumes.zig").Volume;
 

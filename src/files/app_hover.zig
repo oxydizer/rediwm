@@ -191,93 +191,6 @@ pub fn updateColumnSurface(self: *App) void {
     _ = self.column_surface.pointerMotion(null);
 }
 
-fn dialogSurfaceHit(id: usize, rect: header.Rect) interaction_surface.Hit {
-    return .{
-        .id = @intCast(id),
-        .rect = .{
-            .x = @floatCast(rect.x),
-            .y = @floatCast(rect.y),
-            .w = @floatCast(rect.w),
-            .h = @floatCast(rect.h),
-        },
-        .clip = .{
-            .x = @floatCast(rect.x),
-            .y = @floatCast(rect.y),
-            .w = @floatCast(rect.w),
-            .h = @floatCast(rect.h),
-        },
-        .role = .button,
-    };
-}
-
-/// The pointer's generic modal or inline rename button.
-pub fn updateDialogSurface(self: *App) void {
-    const dlg = self.dialog orelse {
-        _ = self.dialog_surface.pointerMotion(null);
-        return;
-    };
-
-    // These dialogs retain their own interaction and hit-testing paths.
-    if (dlg.kind == .properties or
-        dlg.kind == .open_with or dlg.kind == .trash_confirm)
-    {
-        _ = self.dialog_surface.pointerMotion(null);
-        return;
-    }
-
-    var hit: ?interaction_surface.Hit = null;
-
-    if (dlg.kind == .git_commit) {
-        if (@import("app_git.zig").commitButtonAt(self, self.mouse_x, self.mouse_y)) |button| hit = dialogSurfaceHit(button.id, button.rect);
-    } else if (self.renameCard()) |card| {
-        if (card.confirm.contains(self.mouse_x, self.mouse_y)) {
-            hit = dialogSurfaceHit(1, card.confirm);
-        } else if (card.cancel.contains(self.mouse_x, self.mouse_y)) {
-            hit = dialogSurfaceHit(2, card.cancel);
-        }
-    } else {
-        const dw: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
-        const dx = (@as(f64, @floatFromInt(self.w)) - dw) / 2;
-        const dy = (@as(f64, @floatFromInt(self.h)) - 130) / 2;
-
-        if (dlg.kind == .conflict or dlg.kind == .quit_jobs) {
-            // Merge makes the conflict dialog four buttons wide.
-            const buttons: usize = if (dlg.kind == .conflict and self.managerConflictCanMerge()) 4 else 3;
-            const gaps: f64 = @floatFromInt(8 * (buttons - 1) + 32);
-            const button_w = (dw - gaps) / @as(f64, @floatFromInt(buttons));
-            for (0..buttons) |i| {
-                const rect: header.Rect = .{
-                    .x = dx + 16 + @as(f64, @floatFromInt(i)) * (button_w + 8),
-                    .y = dy + 84,
-                    .w = button_w,
-                    .h = 28,
-                };
-                if (self.mouse_x >= rect.x and self.mouse_x <= rect.x + rect.w and
-                    self.mouse_y >= rect.y and self.mouse_y <= rect.y + rect.h)
-                {
-                    hit = dialogSurfaceHit(i + 1, rect);
-                    break;
-                }
-            }
-        } else {
-            const rects = [_]header.Rect{
-                .{ .x = dx + dw - 184, .y = dy + 84, .w = 80, .h = 28 },
-                .{ .x = dx + dw - 96, .y = dy + 84, .w = 80, .h = 28 },
-            };
-            for (rects, 0..) |rect, i| {
-                if (self.mouse_x >= rect.x and self.mouse_x <= rect.x + rect.w and
-                    self.mouse_y >= rect.y and self.mouse_y <= rect.y + rect.h)
-                {
-                    hit = dialogSurfaceHit(i + 1, rect);
-                    break;
-                }
-            }
-        }
-    }
-
-    _ = self.dialog_surface.pointerMotion(hit);
-}
-
 /// The pointer's sidebar row, unless that is the current place, which
 /// paints its own fill.
 pub fn updateSidebarSurface(self: *App) void {
@@ -303,7 +216,7 @@ pub fn updateSidebarSurface(self: *App) void {
     };
     const eject = self.ejectAt(self.mouse_x, self.mouse_y);
     const key: usize = if (eject) |k| 700 + k else switch (self.rowKind(index)) {
-        .builtin => |b| 300 + b,
+        .builtin => |builtin| 300 + builtin,
         .pin => |j| 800 + j,
         .device => |k| 600 + k,
     };
@@ -422,9 +335,9 @@ pub fn navHighlight(self: *App, frame: hover_glide.Frame) header.Rect {
     const row = std.math.clamp(frame.row, 0, @as(f32, @floatFromInt(last)));
     const low: usize = @min(@as(usize, @intFromFloat(@floor(row))), last);
     const high = @min(low + 1, last);
-    const t: f64 = row - @floor(row);
+    const fraction: f64 = row - @floor(row);
     var rect = self.placeRect(low);
-    rect.y += (self.placeRect(high).y - rect.y) * t;
+    rect.y += (self.placeRect(high).y - rect.y) * fraction;
     return rect;
 }
 
@@ -479,10 +392,10 @@ pub fn updateToolbarSurface(self: *App) void {
     else
         header.hit(self.w, self.mouse_x, self.mouse_y);
     if (action) |value| {
-        const r = header.rect(self.w, value);
+        const value_rect = header.rect(self.w, value);
         _ = self.toolbar_surface.pointerMotion(.{
             .id = @intCast(@backingInt(value)),
-            .rect = .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) },
+            .rect = .{ .x = @floatCast(value_rect.x), .y = @floatCast(value_rect.y), .w = @floatCast(value_rect.w), .h = @floatCast(value_rect.h) },
             .clip = .{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.contentTop()) },
             .role = .button,
             .enabled = self.toolbarButtonVisible(value) and self.toolbarButtonEnabled(value),
@@ -521,13 +434,13 @@ pub fn toolbarButtonProximity(
         !self.toolbarButtonVisible(action) or !self.toolbarButtonEnabled(action))
         return absent;
 
-    const r = header.rect(self.w, action);
+    const action_rect = header.rect(self.w, action);
     return button_widget.sampleProximity(
         .{
-            .x = @floatCast(r.x),
-            .y = @floatCast(r.y),
-            .w = @floatCast(r.w),
-            .h = @floatCast(r.h),
+            .x = @floatCast(action_rect.x),
+            .y = @floatCast(action_rect.y),
+            .w = @floatCast(action_rect.w),
+            .h = @floatCast(action_rect.h),
         },
         @floatCast(x),
         @floatCast(y),
@@ -541,9 +454,9 @@ pub fn toolbarButtonProximity(
 }
 
 pub fn toolbarReliefEnabled() bool {
-    const t = ui_theme.global;
-    return (t.button_relief != .flat or t.button_pressed_relief != .flat) and
-        @import("ui").relief.Spec.from(t, 1).enabled();
+    const tokens = ui_theme.global;
+    return (tokens.button_relief != .flat or tokens.button_pressed_relief != .flat) and
+        @import("ui").relief.Spec.from(tokens, 1).enabled();
 }
 
 pub fn toolbarReliefAction(action: header.Action) bool {
@@ -701,7 +614,6 @@ pub fn stepHover(self: *App, now: i64) void {
     self.updateItemSurface();
     self.updateSidebarSurface();
     self.updateColumnSurface();
-    self.updateDialogSurface();
     const tip_index: ?usize = if (self.dialog == null and self.menu == null and !self.audio_bar.playlist_open and self.selection_band == null and self.drag_origin == null and !self.drag_ready and !self.scroll_drag.active and !self.sidebar_scroll_drag.active) blk: {
         if (self.item_surface.hovered) |target| {
             const index: usize = @intCast(target.id);
@@ -756,7 +668,8 @@ pub fn stepHover(self: *App, now: i64) void {
     if (self.toolbar_hover.step(now, self.hoveredToolbarButton(), pixel)) {
         self.addDamage(.{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.contentTop()) });
     }
-    self.hover_active = self.nav_hover.animating(now) or self.item_hover.animating(now) or self.toolbar_hover.active(now);
+    const dialog_active = @import("app_dialog_buttons.zig").step(self, now);
+    self.hover_active = dialog_active or self.nav_hover.animating(now) or self.item_hover.animating(now) or self.toolbar_hover.active(now);
     if (self.sort_feedback.step(now, false) and self.list_view) {
         // Full rows avoid cutting neighbouring rounded selection outlines.
         self.addDamage(.{ .x = @floatFromInt(self.sidebarWidth()), .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.w - self.sidebarWidth()), .h = @floatFromInt(@max(0, self.h - self.contentTop() - self.footerHeight())) });
@@ -800,8 +713,8 @@ pub fn stepHover(self: *App, now: i64) void {
 pub fn damageHighlight(self: *App, area: header.Rect, old: ?header.Rect, new: ?header.Rect) void {
     var rect: header.Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 };
     for ([_]?header.Rect{ old, new }) |candidate| {
-        const r = candidate orelse continue;
-        rect = unionRect(rect, .{ .x = r.x - 1, .y = r.y - 1, .w = r.w + 2, .h = r.h + 2 });
+        const dirty = candidate orelse continue;
+        rect = unionRect(rect, .{ .x = dirty.x - 1, .y = dirty.y - 1, .w = dirty.w + 2, .h = dirty.h + 2 });
     }
     const x1 = @max(rect.x, area.x);
     const y1 = @max(rect.y, area.y);
@@ -811,10 +724,10 @@ pub fn damageHighlight(self: *App, area: header.Rect, old: ?header.Rect, new: ?h
     self.addDamage(.{ .x = x1, .y = y1, .w = x2 - x1, .h = y2 - y1 });
 }
 
-pub fn unionRect(a: header.Rect, b: header.Rect) header.Rect {
-    if (a.w == 0 or a.h == 0) return b;
-    if (b.w == 0 or b.h == 0) return a;
-    const x = @min(a.x, b.x);
-    const y = @min(a.y, b.y);
-    return .{ .x = x, .y = y, .w = @max(a.x + a.w, b.x + b.w) - x, .h = @max(a.y + a.h, b.y + b.h) - y };
+pub fn unionRect(first: header.Rect, second: header.Rect) header.Rect {
+    if (first.w == 0 or first.h == 0) return second;
+    if (second.w == 0 or second.h == 0) return first;
+    const x = @min(first.x, second.x);
+    const y = @min(first.y, second.y);
+    return .{ .x = x, .y = y, .w = @max(first.x + first.w, second.x + second.w) - x, .h = @max(first.y + first.h, second.y + second.h) - y };
 }

@@ -83,7 +83,7 @@ pub fn read(a: Allocator, io: std.Io, env: std.process.Environ) ![]Entry {
         const owned = try a.dupeSentinel(u8, decoded, 0);
         errdefer a.free(owned);
         // Bookmark date getters return borrowed values.
-        try entries.append(a, .{ .path = owned, .opened = if (date) |d| g_date_time_to_unix(d) else 0 });
+        try entries.append(a, .{ .path = owned, .opened = if (date) |value| g_date_time_to_unix(value) else 0 });
     }
     return entries.toOwnedSlice(a);
 }

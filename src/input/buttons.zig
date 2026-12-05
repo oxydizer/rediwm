@@ -51,9 +51,9 @@ pub fn processButton(
 ) void {
     if (state == .pressed) input.start_key = null;
     @import("../startup.zig").markFirstInput();
-    if (input.server.idle) |im| {
-        if (im.interceptWakeButton(button, state)) return;
-        im.notifyActivity(.pointer);
+    if (input.server.idle) |idle| {
+        if (idle.interceptWakeButton(button, state)) return;
+        idle.notifyActivity(.pointer);
     }
     const map_bit: u32 = if (button >= 272 and button < 304) @as(u32, 1) << @as(u5, @intCast(button - 272)) else 0;
     if (state == .pressed) input.server.world.panorama.holdLook();
@@ -345,13 +345,13 @@ pub fn processClientButton(
             control_center.pointerButtonUp(cc, local.x, local.y);
         }
         // A drag onto the dock ends here; the menu must not see it as a click.
-        if (!input.dock_drag.release(input, button)) if (input.open_start_menu) |sm| {
-            const local = scene_data.toNodeLocal(&sm.buffer_node.node, input.cursor.x, input.cursor.y);
-            sm.pointerButtonUp(local.x, local.y);
+        if (!input.dock_drag.release(input, button)) if (input.open_start_menu) |menu| {
+            const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
+            menu.pointerButtonUp(local.x, local.y);
         };
-        if (input.open_power_menu) |pm| {
-            const local = scene_data.toNodeLocal(&pm.buffer_node.node, input.cursor.x, input.cursor.y);
-            pm.pointerButtonUp(local.x, local.y);
+        if (input.open_power_menu) |menu| {
+            const local = scene_data.toNodeLocal(&menu.buffer_node.node, input.cursor.x, input.cursor.y);
+            menu.pointerButtonUp(local.x, local.y);
         }
         if (input.desktop_grab) {
             if (input.server.desktop) |desktop| desktop.pointerButton(button, false);
@@ -364,7 +364,7 @@ pub fn processClientButton(
             .dock => |res| _ = input.trash_drop.drop(res.dock, res.sx, res.sy, button),
             else => {},
         };
-        const routed = if (input.server.xwayland) |xw| xw.pointer_queue.release(xw, time_msec, button) else false;
+        const routed = if (input.server.xwayland) |xwayland| xwayland.pointer_queue.release(xwayland, time_msec, button) else false;
         if (!routed) _ = input.seat.pointerNotifyButton(time_msec, button, state);
         // A move grab ends here, and `grabbed_toplevel` must be dropped with the
         // mode: startPan() refuses to start while a toplevel is grabbed, so a
@@ -447,23 +447,23 @@ pub fn processClientButton(
         }
     }
 
-    if (input.open_start_menu) |sm| {
-        if (sm.state != .closing and !sm.containsPoint(input.cursor.x, input.cursor.y)) {
+    if (input.open_start_menu) |menu| {
+        if (menu.state != .closing and !menu.containsPoint(input.cursor.x, input.cursor.y)) {
             const hit_test = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
             const clicked_start_btn = switch (hit_test) {
                 .taskbar => |res| res.bar.hitTest(res.sx, res.sy) == .start_button,
                 else => false,
             };
             if (!clicked_start_btn) {
-                if (Output.fromWlr(sm.wlr_output)) |output| output.closeStartMenu();
+                if (Output.fromWlr(menu.wlr_output)) |output| output.closeStartMenu();
                 return;
             }
         }
     }
 
-    if (input.open_power_menu) |pm| {
-        if (pm.state != .closing and !pm.containsPoint(input.cursor.x, input.cursor.y)) {
-            if (Output.fromWlr(pm.wlr_output)) |output| output.closePowerMenu();
+    if (input.open_power_menu) |menu| {
+        if (menu.state != .closing and !menu.containsPoint(input.cursor.x, input.cursor.y)) {
+            if (Output.fromWlr(menu.wlr_output)) |output| output.closePowerMenu();
             return;
         }
     }
@@ -615,21 +615,21 @@ pub fn processClientButton(
         return;
     }
     if (hit == .surface) input.server.world.focusSurface(hit.surface.toplevel, hit.surface.surface);
-    const routed = if (input.server.xwayland) |xw| switch (hit) {
+    const routed = if (input.server.xwayland) |xwayland| switch (hit) {
         .surface => |h| if (h.toplevel.backend == .xwayland)
-            xw.pointer_queue.press(xw, h.toplevel, h.sx, h.sy, time_msec, button)
+            xwayland.pointer_queue.press(xwayland, h.toplevel, h.sx, h.sy, time_msec, button)
         else
-            xw.pointer_queue.otherPress(xw, h.surface, h.sx, h.sy, time_msec, button),
-        .xwayland_unmanaged => |h| xw.pointer_queue.otherPress(xw, h.surface, h.sx, h.sy, time_msec, button),
-        .layer => |h| xw.pointer_queue.otherPress(xw, h.surface, h.sx, h.sy, time_msec, button),
-        .input_popup => |h| xw.pointer_queue.otherPress(xw, h.surface, h.sx, h.sy, time_msec, button),
+            xwayland.pointer_queue.otherPress(xwayland, h.surface, h.sx, h.sy, time_msec, button),
+        .xwayland_unmanaged => |h| xwayland.pointer_queue.otherPress(xwayland, h.surface, h.sx, h.sy, time_msec, button),
+        .layer => |h| xwayland.pointer_queue.otherPress(xwayland, h.surface, h.sx, h.sy, time_msec, button),
+        .input_popup => |h| xwayland.pointer_queue.otherPress(xwayland, h.surface, h.sx, h.sy, time_msec, button),
         else => false,
     } else false;
     if (!routed) _ = input.seat.pointerNotifyButton(time_msec, button, state);
     switch (hit) {
         .surface => |res| {
-            const ws = res.toplevel.worldScale() * @import("../hybrid_zones.zig").scaleFor(res.toplevel) / res.toplevel.surfaceScale();
-            input.rememberPointerGrab(@import("../world/panorama.zig").membership(res.toplevel), res.sx, res.sy, ws);
+            const scale = res.toplevel.worldScale() * @import("../hybrid_zones.zig").scaleFor(res.toplevel) / res.toplevel.surfaceScale();
+            input.rememberPointerGrab(@import("../world/panorama.zig").membership(res.toplevel), res.sx, res.sy, scale);
             if (input.seat.getKeyboard()) |keyboard| {
                 if (!input.server.world.workspaces.active and keyboard.getModifiers().alt) {
                     if (button == btn_left) {

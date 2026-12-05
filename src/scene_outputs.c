@@ -399,3 +399,16 @@ void rediwm_scene_output_set_cover_flow(struct rediwm_scene_output *out,
     out->cover_flow = *flow;
     rediwm_scene_output_damage_whole(out);
 }
+
+void rediwm_scene_output_set_wallpaper_fog(struct rediwm_scene_output *out,
+        const struct rediwm_node *wallpaper, const struct rediwm_wallpaper_fog *fog) {
+  if (out->fog_wallpaper != wallpaper)
+    out->fog_visible = false;
+  out->fog_wallpaper = wallpaper;
+  if (fog)
+    out->wallpaper_fog = *fog;
+}
+
+bool rediwm_scene_output_wallpaper_fog_visible(const struct rediwm_scene_output *out) {
+  return out->fog_visible;
+}

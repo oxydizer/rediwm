@@ -11,8 +11,11 @@
 #include <wlr/render/egl.h>
 #include <wlr/render/gles2.h>
 
-#define SLOTS 8
-struct gpu_sample { uint64_t ns, generation; };
+#include "vk/timing.h"
+#ifdef REDIWM_HAS_VULKAN
+#include <wlr/render/vulkan.h>
+#endif
+#define SLOTS GPU_TIMER_SLOTS
 struct query_pair {
     GLuint ids[2];
     bool pending;
@@ -20,6 +23,7 @@ struct query_pair {
     unsigned age;
 };
 struct gpu_timer {
+    struct vk_timer *vk;
     struct wlr_egl *egl;
     struct query_pair slots[SLOTS];
     int active;
@@ -61,6 +65,15 @@ static bool has_extension(const char *extensions, const char *name) {
     return false;
 }
 struct gpu_timer *rediwm_gpu_timer_create(struct wlr_renderer *renderer) {
+#ifdef REDIWM_HAS_VULKAN
+    if (wlr_renderer_is_vk(renderer)) {
+        struct gpu_timer *timer = calloc(1, sizeof(*timer));
+        if (!timer) return NULL;
+        timer->vk = scene_vk_timer_create(renderer);
+        if (!timer->vk) { free(timer); return NULL; }
+        return timer;
+    }
+#endif
     if (!wlr_renderer_is_gles2(renderer)) return NULL;
     struct gpu_timer *timer = calloc(1, sizeof(*timer));
     if (!timer) return NULL;
@@ -93,6 +106,9 @@ struct gpu_timer *rediwm_gpu_timer_create(struct wlr_renderer *renderer) {
     return timer;
 }
 void rediwm_gpu_timer_destroy(struct gpu_timer *timer) {
+#ifdef REDIWM_HAS_VULKAN
+    if (timer->vk) { scene_vk_timer_destroy(timer->vk); free(timer); return; }
+#endif
     struct saved_context saved;
     if (enter(timer, &saved)) {
         for (unsigned i = 0; i < SLOTS; ++i) timer->del(2, timer->slots[i].ids);
@@ -101,6 +117,9 @@ void rediwm_gpu_timer_destroy(struct gpu_timer *timer) {
     free(timer);
 }
 bool rediwm_gpu_timer_begin(struct gpu_timer *timer, uint64_t generation) {
+#ifdef REDIWM_HAS_VULKAN
+    if (timer->vk) return scene_vk_timer_begin(timer->vk, generation);
+#endif
     if (timer->active >= 0) return false;
     unsigned slot;
     for (slot = 0; slot < SLOTS && timer->slots[slot].pending; ++slot) {}
@@ -116,6 +135,9 @@ bool rediwm_gpu_timer_begin(struct gpu_timer *timer, uint64_t generation) {
     return true;
 }
 void rediwm_gpu_timer_end(struct gpu_timer *timer) {
+#ifdef REDIWM_HAS_VULKAN
+    if (timer->vk) { scene_vk_timer_end(timer->vk); return; }
+#endif
     if (timer->active < 0) return;
     struct saved_context saved;
     struct query_pair *pair = &timer->slots[timer->active];
@@ -135,6 +157,9 @@ static void recycle(struct gpu_timer *timer, struct query_pair *pair) {
 }
 size_t rediwm_gpu_timer_collect(struct gpu_timer *timer, uint64_t generation,
         struct gpu_sample samples[SLOTS], uint64_t *dropped) {
+#ifdef REDIWM_HAS_VULKAN
+    if (timer->vk) return scene_vk_timer_collect(timer->vk, generation, samples, dropped);
+#endif
     struct saved_context saved;
     if (!enter(timer, &saved)) return 0;
     GLint disjoint = 0;

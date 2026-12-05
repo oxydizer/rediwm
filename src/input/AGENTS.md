@@ -91,3 +91,6 @@
 * **Lid:** native power policy takes logind’s lid inhibitor and owns lid actions.
   Docked panels leave the layout; undocked panels blank without removing the
   last output. Never also request undocked sleep without the inhibitor.
+* **IPC `scroll`** sends its `dy` as the Wayland axis value, uninverted:
+  positive scrolls down (`ipc/handlers_input.zig`); only real libinput devices
+  follow natural scrolling.

@@ -41,7 +41,7 @@ pub fn resolveConfig(allocator: Allocator, environ: std.process.Environ) !Config
 
     var dirs: std.ArrayList([]const u8) = .empty;
     errdefer {
-        for (dirs.items) |d| allocator.free(d);
+        for (dirs.items) |dir| allocator.free(dir);
         dirs.deinit(allocator);
     }
 
@@ -59,8 +59,8 @@ pub fn resolveConfig(allocator: Allocator, environ: std.process.Environ) !Config
     }
 
     const data_dirs = environ.getPosix("XDG_DATA_DIRS") orelse "/usr/local/share:/usr/share";
-    var it = std.mem.splitScalar(u8, data_dirs, ':');
-    while (it.next()) |dir| {
+    var parts = std.mem.splitScalar(u8, data_dirs, ':');
+    while (parts.next()) |dir| {
         if (dir.len == 0) continue;
         const trimmed = std.mem.trimEnd(u8, dir, "/");
         try dirs.append(allocator, try std.fmt.allocPrint(allocator, "{s}/icons", .{trimmed}));
@@ -105,9 +105,9 @@ const Theme = struct {
 
     fn deinit(self: Theme, allocator: Allocator) void {
         allocator.free(self.name);
-        for (self.inherits) |s| allocator.free(s);
+        for (self.inherits) |parent| allocator.free(parent);
         allocator.free(self.inherits);
-        for (self.dirs) |d| allocator.free(d.path);
+        for (self.dirs) |dir| allocator.free(dir.path);
         allocator.free(self.dirs);
     }
 };
@@ -143,7 +143,7 @@ pub fn find(allocator: Allocator, io: Io, cfg: Config, icon_name: []const u8, ta
     // borrowed from here or from `cfg.theme_name`, so nothing can dangle.
     var owned_names: std.ArrayList([]const u8) = .empty;
     defer {
-        for (owned_names.items) |n| allocator.free(n);
+        for (owned_names.items) |owned_name| allocator.free(owned_name);
         owned_names.deinit(allocator);
     }
 
@@ -169,8 +169,8 @@ pub fn find(allocator: Allocator, io: Io, cfg: Config, icon_name: []const u8, ta
         const theme_name = pending.items[head];
 
         var already = false;
-        for (visited.items) |v| {
-            if (std.mem.eql(u8, v, theme_name)) {
+        for (visited.items) |seen_name| {
+            if (std.mem.eql(u8, seen_name, theme_name)) {
                 already = true;
                 break;
             }
@@ -241,8 +241,8 @@ pub fn invalidateInstalled() void {
 /// The file indexes hold positions into the parsed indexes' directory lists,
 /// so the two are always dropped together. Caller holds `index_mutex`.
 fn dropIndexesLocked(allocator: Allocator) void {
-    var it = parsed_themes.iterator();
-    while (it.next()) |entry| {
+    var iterator = parsed_themes.iterator();
+    while (iterator.next()) |entry| {
         allocator.free(entry.key_ptr.*);
         if (entry.value_ptr.*) |theme| theme.deinit(allocator);
     }
@@ -285,7 +285,7 @@ const ParsedIndex = struct {
 fn parseIndexTheme(allocator: Allocator, contents: []const u8) !ParsedIndex {
     var inherits: std.ArrayList([]const u8) = .empty;
     errdefer {
-        for (inherits.items) |s| allocator.free(s);
+        for (inherits.items) |parent| allocator.free(parent);
         inherits.deinit(allocator);
     }
 
@@ -305,20 +305,20 @@ fn parseIndexTheme(allocator: Allocator, contents: []const u8) !ParsedIndex {
         }
         if (!std.mem.eql(u8, section, "Icon Theme")) continue;
 
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
 
         if (std.mem.eql(u8, key, "Inherits")) {
-            var it = std.mem.splitScalar(u8, value, ',');
-            while (it.next()) |name| {
+            var parts = std.mem.splitScalar(u8, value, ',');
+            while (parts.next()) |name| {
                 const trimmed = std.mem.trim(u8, name, " \t");
                 if (trimmed.len == 0) continue;
                 try inherits.append(allocator, try allocator.dupe(u8, trimmed));
             }
         } else if (std.mem.eql(u8, key, "Directories") or std.mem.eql(u8, key, "ScaledDirectories")) {
-            var it = std.mem.splitScalar(u8, value, ',');
-            while (it.next()) |name| {
+            var parts = std.mem.splitScalar(u8, value, ',');
+            while (parts.next()) |name| {
                 const trimmed = std.mem.trim(u8, name, " \t");
                 if (trimmed.len == 0) continue;
                 try dir_names.append(allocator, trimmed);
@@ -328,7 +328,7 @@ fn parseIndexTheme(allocator: Allocator, contents: []const u8) !ParsedIndex {
 
     var dirs: std.ArrayList(Subdir) = .empty;
     errdefer {
-        for (dirs.items) |d| allocator.free(d.path);
+        for (dirs.items) |dir| allocator.free(dir.path);
         dirs.deinit(allocator);
     }
     // Index section offsets once. Re-scanning the entire file for every
@@ -382,9 +382,9 @@ fn parseSubdirSection(allocator: Allocator, contents: []const u8, name: []const 
         }
         if (!found) continue;
 
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
 
         if (std.mem.eql(u8, key, "Size")) {
             size = std.fmt.parseInt(i32, value, 10) catch size;
@@ -457,10 +457,10 @@ const Candidate = struct {
     /// The order `findInTheme` used to probe in: theme-declared subdirectory
     /// order first, then .png before .svg, then base-dir order. Ranking the
     /// candidates by it picks exactly the file the probe loop would have.
-    fn before(a: Candidate, b: Candidate) bool {
-        if (a.dir != b.dir) return a.dir < b.dir;
-        if (a.svg != b.svg) return !a.svg;
-        return a.base < b.base;
+    fn before(left: Candidate, right: Candidate) bool {
+        if (left.dir != right.dir) return left.dir < right.dir;
+        if (left.svg != right.svg) return !left.svg;
+        return left.base < right.base;
     }
 };
 
@@ -493,8 +493,8 @@ fn themeIndex_(allocator: Allocator, io: Io, cfg: Config, theme: Theme) !ThemeFi
             var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch continue;
             defer dir.close(io);
 
-            var it = dir.iterate();
-            while (it.next(io) catch null) |entry| {
+            var entries = dir.iterate();
+            while (entries.next(io) catch null) |entry| {
                 const svg = std.mem.endsWith(u8, entry.name, ".svg");
                 if (!svg and !std.mem.endsWith(u8, entry.name, ".png")) continue;
                 const stem = entry.name[0 .. entry.name.len - 4];
@@ -523,8 +523,8 @@ fn themeIndex_(allocator: Allocator, io: Io, cfg: Config, theme: Theme) !ThemeFi
 }
 
 fn freeThemeFiles(allocator: Allocator, files: *ThemeFiles) void {
-    var it = files.iterator();
-    while (it.next()) |entry| {
+    var iterator = files.iterator();
+    while (iterator.next()) |entry| {
         allocator.free(entry.key_ptr.*);
         entry.value_ptr.deinit(allocator);
     }
@@ -615,8 +615,8 @@ pub fn listNames(a: Allocator, io: Io, cfg: Config) ![][]const u8 {
     for (cfg.base_dirs) |base| {
         var dir = Io.Dir.cwd().openDir(io, base, .{ .iterate = true }) catch continue;
         defer dir.close(io);
-        var it = dir.iterate();
-        while (try it.next(io)) |entry| {
+        var entries = dir.iterate();
+        while (try entries.next(io)) |entry| {
             if (entry.kind != .directory or !@import("config").theme_pack.relative(entry.name)) continue;
             var found = false;
             for (out.items) |name| if (std.mem.eql(u8, name, entry.name)) {
@@ -650,9 +650,9 @@ pub fn folderName(a: Allocator, io: Io, env: std.process.Environ, path: []const 
     var lines = std.mem.splitScalar(u8, bytes, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = @import("ui").theme.unquote(std.mem.trim(u8, line[eq + 1 ..], " \t")) catch continue;
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
+        const value = @import("ui").theme.unquote(std.mem.trim(u8, line[equals + 1 ..], " \t")) catch continue;
         const full = if (std.mem.startsWith(u8, value, "$HOME/")) (std.fs.path.join(a, &.{ home, value[6..] }) catch continue) else value;
         if (!std.mem.eql(u8, path, full)) continue;
         const keys = [_][]const u8{ "XDG_DESKTOP_DIR", "XDG_DOCUMENTS_DIR", "XDG_DOWNLOAD_DIR", "XDG_MUSIC_DIR", "XDG_PICTURES_DIR", "XDG_VIDEOS_DIR", "XDG_TEMPLATES_DIR", "XDG_PUBLICSHARE_DIR" };

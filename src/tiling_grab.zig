@@ -44,14 +44,14 @@ const StripResize = struct {
 
 /// The edges a strip resize holds. A member alone in its column has no
 /// neighbour to trade height with.
-fn stripResize(strip: *const scroll.Strip, key: scroll.Key, e: wlr.Edges) ?StripResize {
+fn stripResize(strip: *const scroll.Strip, key: scroll.Key, edges: wlr.Edges) ?StripResize {
     const rect = strip.rectangle(key) orelse return null;
     const horizontal = strip.direction == .horizontal;
     var session: StripResize = .{ .snapshot = .{}, .view = strip.view, .main_size = strip.columnSize(key) orelse return null };
-    const lead_main = if (horizontal) e.left else e.top;
-    const trail_main = if (horizontal) e.right else e.bottom;
-    const lead_cross = if (horizontal) e.top else e.left;
-    const trail_cross = if (horizontal) e.bottom else e.right;
+    const lead_main = if (horizontal) edges.left else edges.top;
+    const trail_main = if (horizontal) edges.right else edges.bottom;
+    const lead_cross = if (horizontal) edges.top else edges.left;
+    const trail_cross = if (horizontal) edges.bottom else edges.right;
     if (lead_main or trail_main) session.main = if (lead_main) .before else .after;
     if ((lead_cross or trail_cross) and strip.columnCount(key) > 1) session.cross = if (lead_cross) .before else .after;
     session.cross_size = if (horizontal) rect.height else rect.width;
@@ -67,16 +67,16 @@ pub fn begin(input: *Input, top: *Top, edges: ?wlr.Edges, button: u32) bool {
     if (top.auto_target == null) return false;
     const tree = &input.server.world.workspaces.tiler.trees[top.workspace_id - 1];
     var session: Self = .{ .id = top.id, .workspace = top.workspace_id, .kind = if (edges != null) .resize else .move, .button = button, .start_x = input.cursor.x, .start_y = input.cursor.y, .last_x = input.cursor.x, .last_y = input.cursor.y };
-    if (edges) |e| {
+    if (edges) |grabbed| {
         if (input.server.world.workspaces.layoutOf(top.workspace_id) == .scrolling) {
             const strip = &input.server.world.workspaces.tiler.strips[top.workspace_id - 1];
-            var resize = stripResize(strip, tiling.key(top), e) orelse return true;
+            var resize = stripResize(strip, tiling.key(top), grabbed) orelse return true;
             resize.snapshot = strip.clone(gpa) catch return true;
             session.strip = resize;
             session.undo_snapshot = @import("layout_undo.zig").capture(input.server, &.{top.workspace_id});
         } else {
-            if (e.left or e.right) session.horizontal = tree.splitFor(tiling.key(top), .horizontal);
-            if (e.top or e.bottom) session.vertical = tree.splitFor(tiling.key(top), .vertical);
+            if (grabbed.left or grabbed.right) session.horizontal = tree.splitFor(tiling.key(top), .horizontal);
+            if (grabbed.top or grabbed.bottom) session.vertical = tree.splitFor(tiling.key(top), .vertical);
             if (session.horizontal == null and session.vertical == null) return true;
             session.snapshot = tree.clone(gpa) catch return true;
             session.undo_snapshot = @import("layout_undo.zig").capture(input.server, &.{top.workspace_id});
@@ -91,8 +91,8 @@ pub fn begin(input: *Input, top: *Top, edges: ?wlr.Edges, button: u32) bool {
     input.setHover(null, null);
     input.seat.pointerClearFocus();
     input.pointer_constraints.sync();
-    const sideways = session.horizontal != null or if (session.strip) |s| (if (input.server.world.workspaces.tiler.strips[top.workspace_id - 1].direction == .horizontal) s.main != null else s.cross != null) else false;
-    const upright = session.vertical != null or if (session.strip) |s| (if (input.server.world.workspaces.tiler.strips[top.workspace_id - 1].direction == .horizontal) s.cross != null else s.main != null) else false;
+    const sideways = session.horizontal != null or if (session.strip) |strip| (if (input.server.world.workspaces.tiler.strips[top.workspace_id - 1].direction == .horizontal) strip.main != null else strip.cross != null) else false;
+    const upright = session.vertical != null or if (session.strip) |strip| (if (input.server.world.workspaces.tiler.strips[top.workspace_id - 1].direction == .horizontal) strip.cross != null else strip.main != null) else false;
     input.setNamedCursor(if (edges == null) "grabbing" else if (sideways and upright) "se-resize" else if (sideways) "e-resize" else "s-resize");
     return true;
 }
@@ -128,7 +128,7 @@ pub fn motion(input: *Input) void {
     const pane: panorama.Pane = if (session.kind == .resize) panorama.membership(top) else .none;
     const from = panorama.sourcePoint(input.server, pane, session.start_x, session.start_y);
     const to = panorama.sourcePoint(input.server, pane, input.cursor.x, input.cursor.y);
-    const scale = if (@import("hybrid_zones.zig").forWindow(top)) |v| v.scale else 1;
+    const scale = if (@import("hybrid_zones.zig").forWindow(top)) |zone_view| zone_view.scale else 1;
     const dx = (to.x - from.x) / scale;
     const dy = (to.y - from.y) / scale;
     if (!session.moved and @abs(dx) < @import("snap.zig").unsnap_px and @abs(dy) < @import("snap.zig").unsnap_px) return;
@@ -143,7 +143,7 @@ pub fn motion(input: *Input) void {
         return;
     }
     const pointer = dropPoint(top);
-    if (pointer) |p| scroll_motion.dragEdge(input.server, p.x, p.y) else scroll_motion.stopEdges(input.server);
+    if (pointer) |at| scroll_motion.dragEdge(input.server, at.x, at.y) else scroll_motion.stopEdges(input.server);
     updatePreview(input, session, top, false);
 }
 
@@ -172,7 +172,7 @@ fn updatePreview(input: *Input, session: *Self, top: *Top, force: bool) void {
         session.drop = null;
         return;
     }
-    const drop = if (dropPoint(top)) |p| tiling.dropAt(top, p.x, p.y) else null;
+    const drop = if (dropPoint(top)) |at| tiling.dropAt(top, at.x, at.y) else null;
     if (!force and std.meta.eql(drop, session.drop) and (drop == null or input.server.world.workspaces.tiles(drop.?.workspace))) return;
     session.drop = drop;
     input.move_snap.preview.hide();

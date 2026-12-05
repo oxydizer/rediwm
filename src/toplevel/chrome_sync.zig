@@ -30,8 +30,8 @@ pub fn refreshTheme(toplevel: *Toplevel) void {
     else
         false;
     switch (toplevel.backend) {
-        .placeholder => |*ph| col.setRect(ph.body_rect, col.Straight.fromRgba(theme.global.window_bg).premultiply()),
-        .shell => |*sw| if (sw.control_center) |cc| cc.requestRepaint(),
+        .placeholder => |*placeholder| col.setRect(placeholder.body_rect, col.Straight.fromRgba(theme.global.window_bg).premultiply()),
+        .shell => |*shell| if (shell.control_center) |cc| cc.requestRepaint(),
         else => {},
     }
     syncChrome(toplevel, true, nowMs()) catch |err| {
@@ -51,8 +51,8 @@ pub fn refreshTheme(toplevel: *Toplevel) void {
 /// No-op when the icon didn't change (the common case: most `syncChrome`
 /// calls are unrelated commits/hover changes on an already-resolved icon).
 pub fn updateHeldIcon(toplevel: *Toplevel, new_icon: ?icon_service.Entry) void {
-    const old_id: ?u64 = if (toplevel.last_titlebar) |prev| (if (prev.icon) |e| e.id else null) else null;
-    const new_id: ?u64 = if (new_icon) |e| e.id else null;
+    const old_id: ?u64 = if (toplevel.last_titlebar) |prev| (if (prev.icon) |entry| entry.id else null) else null;
+    const new_id: ?u64 = if (new_icon) |entry| entry.id else null;
     if (old_id == new_id) return;
     if (new_id) |id| toplevel.server.iconAcquire(id);
     if (old_id) |id| toplevel.server.iconRelease(id);
@@ -63,7 +63,7 @@ pub fn updateHeldIcon(toplevel: *Toplevel, new_icon: ?icon_service.Entry) void {
 /// `updateHeldIcon` path (window destroyed, decorations turned off).
 pub fn releaseIcon(toplevel: *Toplevel) void {
     if (toplevel.last_titlebar) |prev| {
-        if (prev.icon) |e| toplevel.server.iconRelease(e.id);
+        if (prev.icon) |entry| toplevel.server.iconRelease(entry.id);
     }
 }
 
@@ -80,15 +80,15 @@ pub fn syncOutputScale(toplevel: *Toplevel) void {
     }
     var scale: f32 = 0;
     const home = @import("../workspaces.zig").outputFor(toplevel);
-    var it = toplevel.server.outputs.iterator(.forward);
-    while (it.next()) |out| {
+    var iterator = toplevel.server.outputs.iterator(.forward);
+    while (iterator.next()) |out| {
         if (home != null and out != home) continue;
         if (!out.isLogicallyEnabled()) continue;
-        const b = out.cached_box;
-        if (origin.x < @as(f64, @floatFromInt(b.x)) + @as(f64, @floatFromInt(b.width)) and
-            origin.y < @as(f64, @floatFromInt(b.y)) + @as(f64, @floatFromInt(b.height)) and
-            origin.x + width > @as(f64, @floatFromInt(b.x)) and
-            origin.y + height > @as(f64, @floatFromInt(b.y)))
+        const box = out.cached_box;
+        if (origin.x < @as(f64, @floatFromInt(box.x)) + @as(f64, @floatFromInt(box.width)) and
+            origin.y < @as(f64, @floatFromInt(box.y)) + @as(f64, @floatFromInt(box.height)) and
+            origin.x + width > @as(f64, @floatFromInt(box.x)) and
+            origin.y + height > @as(f64, @floatFromInt(box.y)))
         {
             scale = @max(scale, out.wlr_output.scale);
         }
@@ -154,7 +154,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     const app_id = toplevel.appId();
     const icon_lookup = toplevel.server.iconLookup(app_id, geometry.devicePixels(toplevel.chromeMetrics().iconSize(), toplevel.render_scale));
     const icon: ?icon_service.Entry = switch (icon_lookup) {
-        .ready => |e| e,
+        .ready => |ready| ready,
         .pending, .missing => null,
     };
     const hover = toplevel.hover_anim.value(now_ms);
@@ -213,7 +213,7 @@ pub fn syncChrome(toplevel: *Toplevel, rebuild_shadow: bool, now_ms: i64) !void 
     // wlr_scene_xdg_surface_create origin is the geometry top-left.
     toplevel.content_tree.node.setPosition(chrome.frameBorder(), toplevel.titlebarHeight());
     switch (toplevel.backend) {
-        .placeholder => |*ph| ph.body_rect.setSize(geometry_box.width, geometry_box.height),
+        .placeholder => |*placeholder| placeholder.body_rect.setSize(geometry_box.width, geometry_box.height),
         else => {},
     }
     applySizeClip(toplevel);
@@ -302,9 +302,9 @@ pub fn visualChromeSize(toplevel: *Toplevel, now_ms: i64, natural_w: i32, natura
 // buffer, carries only its footprint, the window's opacity and input. Called
 // where geometry or theme may have changed, never on a hover repaint.
 pub fn syncShadow(toplevel: *Toplevel, width: i32, height: i32, radius: f32) !void {
-    const t = theme.global;
-    if (t.window_shape.len > 0) _ = chrome.polygonsReady();
-    const disabled = !chrome.shapes or toplevel.isMaximized() or t.shadow[3] <= 0 or t.shadow_size <= 0;
+    const tokens = theme.global;
+    if (tokens.window_shape.len > 0) _ = chrome.polygonsReady();
+    const disabled = !chrome.shapes or toplevel.isMaximized() or tokens.shadow[3] <= 0 or tokens.shadow_size <= 0;
     const memo = chrome.ShadowMemo.capture(width, height, radius, toplevel.render_scale, disabled, toplevel.shapeKey());
 
     if (disabled) {
@@ -319,19 +319,19 @@ pub fn syncShadow(toplevel: *Toplevel, width: i32, height: i32, radius: f32) !vo
         if (prev.eql(memo)) return;
     }
 
-    const margin: i32 = @intFromFloat(@ceil(t.shadow_size));
-    const offset_y: i32 = @intFromFloat(t.shadow_offset_y);
+    const margin: i32 = @intFromFloat(@ceil(tokens.shadow_size));
+    const offset_y: i32 = @intFromFloat(tokens.shadow_offset_y);
     toplevel.shadow_node.node.setPosition(-margin, -margin + offset_y);
     toplevel.shadow_node.setDestSize(width + 2 * margin, height + 2 * margin);
-    const r: f64 = radius;
+    const corner: f64 = radius;
     var spec: projection.ShadowSpec = .{
         .width = width,
         .height = height,
-        .radii = .{ r, r, r, r },
+        .radii = .{ corner, corner, corner, corner },
         .offset_x = 0,
         .offset_y = @floatFromInt(offset_y),
-        .softness = t.shadow_size,
-        .color = col.Straight.fromRgba(t.shadow).premultiply().rgba,
+        .softness = tokens.shadow_size,
+        .color = col.Straight.fromRgba(tokens.shadow).premultiply().rgba,
     };
     if (toplevel.shapePolygon(width, height)) |polygon| {
         spec.poly_count = @intCast(polygon.count);
@@ -378,15 +378,15 @@ pub fn applyShape(toplevel: *Toplevel) void {
         spec.poly = polygon.points;
         spec.radii = @splat(0);
     }
-    const t = theme.global;
+    const tokens = theme.global;
     const glow = toplevel.glow_anim.value(nowMs()) * toplevel.shape_opacity;
-    if (t.border_glow_enabled and glow * t.border_glow[3] >= 0.004) {
+    if (tokens.border_glow_enabled and glow * tokens.border_glow[3] >= 0.004) {
         const density = toplevel.chromeDensity();
         spec.glow_x = toplevel.glow_x;
         spec.glow_y = toplevel.glow_y;
-        spec.glow_radius = @max(0.5 * t.border_glow_length * density, 1);
-        spec.glow_depth = @max(t.border_glow_depth * density, 0);
-        spec.glow_color = col.Straight.fromRgba(t.border_glow).premultiply().scale(glow).rgba;
+        spec.glow_radius = @max(0.5 * tokens.border_glow_length * density, 1);
+        spec.glow_depth = @max(tokens.border_glow_depth * density, 0);
+        spec.glow_color = col.Straight.fromRgba(tokens.border_glow).premultiply().scale(glow).rgba;
     }
     if (!projection.setTreeClip(node, spec)) {
         log.warn("could not set the window shape ({d}x{d})", .{ toplevel.chrome_width, toplevel.chrome_height });

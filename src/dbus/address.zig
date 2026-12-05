@@ -18,13 +18,13 @@ pub const Iterator = struct {
             var result: ?Address = null;
             var guid: ?[32]u8 = null;
             while (fields.next()) |field| {
-                const eq = std.mem.indexOfScalar(u8, field, '=') orelse return error.InvalidAddress;
-                const key = field[0..eq];
+                const equals = std.mem.indexOfScalar(u8, field, '=') orelse return error.InvalidAddress;
+                const key = field[0..equals];
                 var decoded: [256]u8 = undefined;
-                const value = try decode(field[eq + 1 ..], &decoded);
+                const value = try decode(field[equals + 1 ..], &decoded);
                 if (std.mem.eql(u8, key, "guid")) {
                     if (guid != null or value.len != 32) return error.InvalidAddress;
-                    for (value) |ch| if (!std.ascii.isHex(ch)) return error.InvalidAddress;
+                    for (value) |char| if (!std.ascii.isHex(char)) return error.InvalidAddress;
                     guid = value[0..32].*;
                     continue;
                 }
@@ -48,21 +48,21 @@ pub const Iterator = struct {
 };
 fn decode(input: []const u8, out: []u8) ![]const u8 {
     var i: usize = 0;
-    var n: usize = 0;
+    var count: usize = 0;
     while (i < input.len) : (i += 1) {
-        if (n == out.len) return error.AddressTooLong;
-        var ch = input[i];
-        if (ch == '%') {
+        if (count == out.len) return error.AddressTooLong;
+        var char = input[i];
+        if (char == '%') {
             if (input.len - i < 3) return error.InvalidAddress;
             if (!std.ascii.isHex(input[i + 1]) or !std.ascii.isHex(input[i + 2])) return error.InvalidAddress;
-            ch = std.fmt.parseInt(u8, input[i + 1 ..][0..2], 16) catch return error.InvalidAddress;
+            char = std.fmt.parseInt(u8, input[i + 1 ..][0..2], 16) catch return error.InvalidAddress;
             i += 2;
-        } else if (!std.ascii.isAlphanumeric(ch) and std.mem.indexOfScalar(u8, "-_/.*", ch) == null) return error.InvalidAddress;
-        if (ch == 0) return error.InvalidAddress;
-        out[n] = ch;
-        n += 1;
+        } else if (!std.ascii.isAlphanumeric(char) and std.mem.indexOfScalar(u8, "-_/.*", char) == null) return error.InvalidAddress;
+        if (char == 0) return error.InvalidAddress;
+        out[count] = char;
+        count += 1;
     }
-    return out[0..n];
+    return out[0..count];
 }
 test "address alternatives, escapes and abstract namespace" {
     var it: Iterator = .{ .remaining = "tcp:host=localhost;unix:path=/tmp/a%20b,guid=0123456789abcdef0123456789abcdef;unix:abstract=abc" };

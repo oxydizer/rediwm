@@ -59,12 +59,12 @@ pub fn feed(self: *WheelDebounce, time_msec: u32, delta: f64, discrete: i32, win
 
 /// Feeds whole clicks (`+1`/`-1` per entry) at the given times and returns
 /// the value120 delivered for each, 0 when nothing was.
-fn run(comptime n: usize, clicks: [n]struct { u32, i32 }, window_ms: u32) [n]i32 {
-    var d: WheelDebounce = .{};
-    var out: [n]i32 = undefined;
-    for (clicks, &out) |click, *o| {
-        const notch = d.feed(click[0], @floatFromInt(click[1] * 15), click[1] * 120, window_ms);
-        o.* = if (notch) |got| got.discrete else 0;
+fn run(comptime count: usize, clicks: [count]struct { u32, i32 }, window_ms: u32) [count]i32 {
+    var debounce: WheelDebounce = .{};
+    var out: [count]i32 = undefined;
+    for (clicks, &out) |click, *slot| {
+        const notch = debounce.feed(click[0], @floatFromInt(click[1] * 15), click[1] * 120, window_ms);
+        slot.* = if (notch) |got| got.discrete else 0;
     }
     return out;
 }

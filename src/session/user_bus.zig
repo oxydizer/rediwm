@@ -51,9 +51,9 @@ pub fn ensure(io: std.Io, arena: std.mem.Allocator, bus: anytype, env: *std.proc
         if (remaining <= 0 or used == text.len) return error.SessionBusNotReady;
         var fds = [_]std.c.pollfd{.{ .fd = output.handle, .events = std.c.POLL.IN, .revents = 0 }};
         if (try sys.retry(std.c.poll, .{ &fds, 1, @as(c_int, @intCast(remaining)) }) == 0) return error.SessionBusNotReady;
-        const n = try sys.retry(std.c.read, .{ output.handle, text[used..].ptr, text.len - used });
-        if (n == 0) return error.SessionBusNotReady;
-        used += n;
+        const got = try sys.retry(std.c.read, .{ output.handle, text[used..].ptr, text.len - used });
+        if (got == 0) return error.SessionBusNotReady;
+        used += got;
         if (std.mem.indexOfScalar(u8, text[0..used], '\n') != null) break;
     }
     bus.user_address = address;

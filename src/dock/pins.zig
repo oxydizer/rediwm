@@ -18,8 +18,8 @@ pub fn dropSlotAt(self: *const Self, x: f64, y: f64) ?usize {
     const local_x = x - @as(f64, @floatFromInt(self.box.x));
     const local_y = y - @as(f64, @floatFromInt(self.box.y));
     if (local_x < 0 or local_y < 0 or local_x >= @as(f64, @floatFromInt(self.box.width)) or local_y >= @as(f64, @floatFromInt(self.box.height))) return null;
-    const m = self.metrics();
-    return slotFor(if (self.position.vertical()) local_y else local_x, m.padding(), m.itemStep(), self.pin_base, self.pin_count);
+    const metrics = self.metrics();
+    return slotFor(if (self.position.vertical()) local_y else local_x, metrics.padding(), metrics.itemStep(), self.pin_base, self.pin_count);
 }
 
 /// The dock is on screen enough to be pointed at: an auto-hidden one is not
@@ -139,6 +139,6 @@ pub fn savePinned(self: *Self, items: []const []const u8) void {
         return;
     };
     server.config.compositor.dock_pinned_apps = items;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| output.dock.invalidate();
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| output.dock.invalidate();
 }

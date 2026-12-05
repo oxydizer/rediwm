@@ -15,8 +15,8 @@ pub const Identity = struct {
     pid: i32,
     /// An opaque start stamp: with the pid it names one process for ever.
     start: u64,
-    pub fn eql(a: Identity, b: Identity) bool {
-        return a.pid == b.pid and a.start == b.start;
+    pub fn eql(first: Identity, second: Identity) bool {
+        return first.pid == second.pid and first.start == second.start;
     }
 };
 /// CPU is in `ticksPerSecond()` units and RSS in `pageSize()` units.
@@ -84,10 +84,10 @@ pub fn cpuPercent(before: Cpu, after: Cpu) ?f64 {
     return @as(f64, @floatFromInt(total -| (after.idle - before.idle))) * 100 / @as(f64, @floatFromInt(total));
 }
 /// Process CPU uses one core = 100%, and may exceed 100% for threaded apps.
-pub fn processPercent(before: Stat, after: Stat, hz: u64, elapsed_ns: u64) ?f64 {
-    if (before.start != after.start or after.cpu < before.cpu or hz == 0 or elapsed_ns == 0) return null;
+pub fn processPercent(before: Stat, after: Stat, ticks_per_second: u64, elapsed_ns: u64) ?f64 {
+    if (before.start != after.start or after.cpu < before.cpu or ticks_per_second == 0 or elapsed_ns == 0) return null;
     return @as(f64, @floatFromInt(after.cpu - before.cpu)) * 100 * 1_000_000_000 /
-        (@as(f64, @floatFromInt(hz)) * @as(f64, @floatFromInt(elapsed_ns)));
+        (@as(f64, @floatFromInt(ticks_per_second)) * @as(f64, @floatFromInt(elapsed_ns)));
 }
 
 pub const Memory = struct {
@@ -116,11 +116,11 @@ pub fn readAt(dir: c_int, path: [*:0]const u8, buf: []u8) ![]const u8 {
     defer _ = c.close(fd);
     var len: usize = 0;
     while (len < buf.len) {
-        const n = c.read(fd, buf.ptr + len, buf.len - len);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n < 0) return error.ReadFailed;
-        if (n == 0) return buf[0..len];
-        len += @intCast(n);
+        const got = c.read(fd, buf.ptr + len, buf.len - len);
+        if (got < 0 and std.posix.errno(got) == .INTR) continue;
+        if (got < 0) return error.ReadFailed;
+        if (got == 0) return buf[0..len];
+        len += @intCast(got);
     }
     return error.DataTooLarge;
 }

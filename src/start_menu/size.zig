@@ -11,7 +11,7 @@ const std = @import("std");
 const Theme = @import("ui").theme.Theme;
 
 pub const design_width: f32 = 432;
-pub const design_height: f32 = 540;
+pub const design_height: f32 = 570;
 /// Logical size of the output the design was judged on (2560x1600 / 1.5).
 const design_screen_width: f32 = 1706;
 const design_screen_height: f32 = 1066;
@@ -39,11 +39,11 @@ fn axis(design: f32, output: f32, design_output: f32, floor: f32) f32 {
 
 /// Width and height the theme asks for on this output, before the caps that
 /// keep the menu on screen: its own values, else the automatic ones.
-pub fn wanted(t: Theme, output_w: f32, output_h: f32) Size {
+pub fn wanted(theme: Theme, output_w: f32, output_h: f32) Size {
     const auto = automatic(output_w, output_h);
     return .{
-        .width = if (t.start_menu_width > 0) t.start_menu_width else auto.width,
-        .height = if (t.start_menu_max_height > 0) t.start_menu_max_height else auto.height,
+        .width = if (theme.start_menu_width > 0) theme.start_menu_width else auto.width,
+        .height = if (theme.start_menu_max_height > 0) theme.start_menu_max_height else auto.height,
     };
 }
 
@@ -57,11 +57,11 @@ test "the design output gets the design size and larger ones do not grow it" {
 }
 
 test "smaller outputs get the same proportion, down to the floor" {
-    // 1366x768 at scale 1: the design's share of the height (51%), and the
+    // 1366x768 at scale 1: the design's share of the height, and the
     // width floor, which is above its share of the width.
     const laptop = automatic(1366, 768);
     try std.testing.expectEqual(min_width, laptop.width);
-    try std.testing.expectEqual(@as(f32, 389), laptop.height);
+    try std.testing.expectEqual(@as(f32, 411), laptop.height);
     const tiny = automatic(800, 600);
     try std.testing.expectEqual(min_width, tiny.width);
     try std.testing.expectEqual(min_height, tiny.height);
@@ -76,5 +76,5 @@ test "a theme's own nonzero values win, per axis" {
     t.start_menu_width = 700;
     const mixed = wanted(t, 1366, 768);
     try std.testing.expectEqual(@as(f32, 700), mixed.width);
-    try std.testing.expectEqual(@as(f32, 389), mixed.height);
+    try std.testing.expectEqual(@as(f32, 411), mixed.height);
 }

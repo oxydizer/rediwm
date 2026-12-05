@@ -57,9 +57,9 @@ pub fn paused(output: *Output) bool {
 /// mode, colour, image description or hardware cursor would be refused:
 /// flip it synchronously without spending a test commit.
 pub fn frameCanTear(output: *Output, state: *const wlr.Output.State) bool {
-    const c = state.committed;
-    if (!c.buffer or c.mode or c.enabled or c.scale or c.transform or c.adaptive_sync_enabled or
-        c.render_format or c.color_transform or c.image_description) return false;
+    const fields = state.committed;
+    if (!fields.buffer or fields.mode or fields.enabled or fields.scale or fields.transform or fields.adaptive_sync_enabled or
+        fields.render_format or fields.color_transform or fields.image_description) return false;
     return std.meta.eql(Output.CursorState.of(output.wlr_output), output.committed_cursor);
 }
 

@@ -1,6 +1,6 @@
 //! Focused ZIP creation tests.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const a = @import("c_archive");
 const archive = @import("archive.zig");
 const create = @import("archive_create.zig");

@@ -101,43 +101,43 @@ pub fn showsList(spec: Spec) bool {
 }
 
 pub fn tileWidth(width: f32, columns: usize) f32 {
-    const n: f32 = @floatFromInt(@max(columns, 1));
-    return @floor((width - 2 * body_pad_x - bar_room - (n - 1) * tile_gap) / n);
+    const count: f32 = @floatFromInt(@max(columns, 1));
+    return @floor((width - 2 * body_pad_x - bar_room - (count - 1) * tile_gap) / count);
 }
 
 /// "WS 2", "3 open" or "Launch": a tile's status line.
 pub fn status(buf: []u8, running: Running) []const u8 {
     if (running.windows == 0) return i18n.tr("Launch");
-    if (running.windows == 1) if (running.workspace) |ws| return workspaceLabel(buf, ws);
+    if (running.windows == 1) if (running.workspace) |workspace| return workspaceLabel(buf, workspace);
     return i18n.fmt(buf, i18n.tr("{count} open"), .{ .count = running.windows }) catch "";
 }
 
 /// "WS 2" or "3 win": a row's running badge.
 pub fn badge(buf: []u8, running: Running) []const u8 {
-    if (running.windows == 1) if (running.workspace) |ws| return workspaceLabel(buf, ws);
+    if (running.windows == 1) if (running.workspace) |workspace| return workspaceLabel(buf, workspace);
     return i18n.fmt(buf, i18n.tr("{count} win"), .{ .count = running.windows }) catch "";
 }
 
-fn workspaceLabel(buf: []u8, ws: u8) []const u8 {
+fn workspaceLabel(buf: []u8, number: u8) []const u8 {
     // i18n: short for workspace, as in "WS 2".
-    return i18n.fmt(buf, i18n.tr("WS {number}"), .{ .number = ws }) catch "";
+    return i18n.fmt(buf, i18n.tr("WS {number}"), .{ .number = number }) catch "";
 }
 
-pub fn build(a: Allocator, spec: Spec, t: Theme) !Widget {
+pub fn build(a: Allocator, spec: Spec, theme: Theme) !Widget {
     var kids: std.ArrayList(Widget) = .empty;
-    try kids.append(a, try header(a, spec, t));
-    try kids.append(a, hairline(t));
-    if (spec.error_msg) |msg| try kids.append(a, try banner(a, msg, t));
-    try kids.append(a, try body(a, spec, t));
-    try kids.append(a, hairline(t));
-    try kids.append(a, try footer(a, spec, t));
+    try kids.append(a, try header(a, spec, theme));
+    try kids.append(a, hairline(theme));
+    if (spec.error_msg) |msg| try kids.append(a, try banner(a, msg, theme));
+    try kids.append(a, try body(a, spec, theme));
+    try kids.append(a, hairline(theme));
+    try kids.append(a, try footer(a, spec, theme));
     return .{
         .kind = .{ .rect = .{
-            .color = t.start_menu_bg,
-            .radius = t.start_menu_radius,
-            .bevel = t.start_menu_bevel,
+            .color = theme.start_menu_bg,
+            .radius = theme.start_menu_radius,
+            .bevel = theme.start_menu_bevel,
             .border_width = 1,
-            .border_color = t.start_menu_border,
+            .border_color = theme.start_menu_border,
         } },
         .direction = .column,
         .width = .{ .fixed = spec.width },
@@ -146,17 +146,17 @@ pub fn build(a: Allocator, spec: Spec, t: Theme) !Widget {
     };
 }
 
-fn hairline(t: Theme) Widget {
-    return .{ .kind = .{ .rect = .{ .color = t.border_soft } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 1 } };
+fn hairline(theme: Theme) Widget {
+    return .{ .kind = .{ .rect = .{ .color = theme.border_soft } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 1 } };
 }
 
-fn header(a: Allocator, spec: Spec, t: Theme) !Widget {
+fn header(a: Allocator, spec: Spec, theme: Theme) !Widget {
     const value = try a.dupe(u8, spec.query);
     const field = try a.dupe(Widget, &.{.{
         .name = "search_input",
         .kind = .{ .text_input = .{
             .placeholder = spec.placeholder orelse i18n.tr("Search apps…"),
-            .field = .{ .leading_icon = .search, .leading_icon_size = 20, .leading_icon_color = t.accent },
+            .field = .{ .leading_icon = .search, .leading_icon_size = 20, .leading_icon_color = theme.accent },
             .value = value,
             .cursor_pos = @min(spec.cursor, value.len),
             .selection_anchor = if (spec.anchor) |anchor| @min(anchor, value.len) else null,
@@ -173,43 +173,43 @@ fn header(a: Allocator, spec: Spec, t: Theme) !Widget {
     };
 }
 
-fn banner(a: Allocator, msg: []const u8, t: Theme) !Widget {
+fn banner(a: Allocator, msg: []const u8, theme: Theme) !Widget {
     return .{
-        .kind = .{ .rect = .{ .color = .{ t.danger[0], t.danger[1], t.danger[2], 0.15 }, .radius = 6 } },
+        .kind = .{ .rect = .{ .color = .{ theme.danger[0], theme.danger[1], theme.danger[2], 0.15 }, .radius = 6 } },
         .padding = layout.Edges.xy(12, 6),
         .margin = .{ .top = 8, .left = 14, .right = 14 },
         .width = .{ .percent = 1 },
-        .children = try a.dupe(Widget, &.{.{ .kind = .{ .text = .{ .content = msg, .font_size = 12, .color = t.danger } } }}),
+        .children = try a.dupe(Widget, &.{.{ .kind = .{ .text = .{ .content = msg, .font_size = 12, .color = theme.danger } } }}),
     };
 }
 
-fn body(a: Allocator, spec: Spec, t: Theme) !Widget {
+fn body(a: Allocator, spec: Spec, theme: Theme) !Widget {
     var kids: std.ArrayList(Widget) = .empty;
     if (spec.windows) |windows| {
-        try kids.appendSlice(a, try windows_view.build(a, spec.callbacks.owner, windows, t));
+        try kids.appendSlice(a, try windows_view.build(a, spec.callbacks.owner, windows, theme));
     } else if (showsList(spec)) {
         if (spec.two_column_rows) {
             var start: usize = 0;
             while (start < spec.rows.len) : (start += 2) {
                 const pair = try a.alloc(Widget, @min(2, spec.rows.len - start));
                 for (pair, 0..) |*cell, i| {
-                    cell.* = try row(a, spec, spec.rows[start + i], spec.selected_row == start + i, true, t);
+                    cell.* = try row(a, spec, spec.rows[start + i], spec.selected_row == start + i, true, theme);
                 }
                 try kids.append(a, .{ .name = "row_pair", .kind = .container, .direction = .row, .gap = tile_gap, .width = .{ .percent = 1 }, .children = pair });
             }
-        } else for (spec.rows, 0..) |item, i| try kids.append(a, try row(a, spec, item, spec.selected_row == i, false, t));
-        if (spec.rows.len == 0) try kids.append(a, try note(a, if (spec.query.len > 0) i18n.tr("No applications found") else i18n.tr("No applications installed"), t));
+        } else for (spec.rows, 0..) |item, i| try kids.append(a, try row(a, spec, item, spec.selected_row == i, false, theme));
+        if (spec.rows.len == 0) try kids.append(a, try note(a, if (spec.query.len > 0) i18n.tr("No applications found") else i18n.tr("No applications installed"), theme));
     } else {
-        try kids.append(a, try sectionHeading(a, i18n.tr("Pinned"), spec.pinned.len, t));
+        try kids.append(a, try sectionHeading(a, i18n.tr("Pinned"), spec.pinned.len, theme));
         if (spec.pinned.len == 0) {
-            try kids.append(a, try note(a, i18n.tr("Pin apps from All or Recent to keep them here."), t));
+            try kids.append(a, try note(a, i18n.tr("Pin apps from All or Recent to keep them here."), theme));
         } else {
-            try grid(a, &kids, spec, spec.pinned, 0, "pinned_grid", t);
+            try grid(a, &kids, spec, spec.pinned, 0, "pinned_grid", theme);
         }
         if (spec.recent.len > 0) {
             try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 12 } });
-            try kids.append(a, try sectionHeading(a, i18n.tr("Recent"), 0, t));
-            try grid(a, &kids, spec, spec.recent, spec.pinned.len, "recent_grid", t);
+            try kids.append(a, try sectionHeading(a, i18n.tr("Recent"), 0, theme));
+            try grid(a, &kids, spec, spec.recent, spec.pinned.len, "recent_grid", theme);
         }
     }
     return .{
@@ -224,7 +224,7 @@ fn body(a: Allocator, spec: Spec, t: Theme) !Widget {
     };
 }
 
-fn note(a: Allocator, text: []const u8, t: Theme) !Widget {
+fn note(a: Allocator, text: []const u8, theme: Theme) !Widget {
     return .{
         .name = "empty_note",
         .kind = .container,
@@ -233,18 +233,18 @@ fn note(a: Allocator, text: []const u8, t: Theme) !Widget {
         .padding = .{ .left = 6, .right = 6 },
         .width = .{ .percent = 1 },
         .height = .{ .fixed = 40 },
-        .children = try a.dupe(Widget, &.{.{ .kind = .{ .text = .{ .content = text, .font_size = 12, .color = t.faint } } }}),
+        .children = try a.dupe(Widget, &.{.{ .kind = .{ .text = .{ .content = text, .font_size = 12, .color = theme.faint } } }}),
     };
 }
 
-fn sectionHeading(a: Allocator, label: []const u8, count: usize, t: Theme) !Widget {
+fn sectionHeading(a: Allocator, label: []const u8, count: usize, theme: Theme) !Widget {
     var kids: std.ArrayList(Widget) = .empty;
-    try kids.append(a, .{ .kind = .{ .text = .{ .content = label, .font_size = 11.5, .weight = 600, .color = t.dim } } });
+    try kids.append(a, .{ .kind = .{ .text = .{ .content = label, .font_size = 11.5, .weight = 600, .color = theme.dim } } });
     if (count > 0) try kids.append(a, .{ .kind = .{ .text = .{
         .content = try std.fmt.allocPrint(a, "{d}", .{count}),
         .font_size = 10.5,
         .family = .mono,
-        .color = t.faint,
+        .color = theme.faint,
     } } });
     return .{
         .name = "section_heading",
@@ -259,7 +259,7 @@ fn sectionHeading(a: Allocator, label: []const u8, count: usize, t: Theme) !Widg
     };
 }
 
-fn grid(a: Allocator, out: *std.ArrayList(Widget), spec: Spec, items: []const Item, first: usize, name: []const u8, t: Theme) !void {
+fn grid(a: Allocator, out: *std.ArrayList(Widget), spec: Spec, items: []const Item, first: usize, name: []const u8, theme: Theme) !void {
     const columns = @max(spec.columns, 1);
     const w = tileWidth(spec.width, columns);
     var start: usize = 0;
@@ -268,7 +268,7 @@ fn grid(a: Allocator, out: *std.ArrayList(Widget), spec: Spec, items: []const It
         const tiles = try a.alloc(Widget, end - start);
         for (items[start..end], 0..) |item, i| {
             const flat = first + start + i;
-            tiles[i] = try tile(a, item, w, spec.selected_tile == flat, spec.callbacks, t);
+            tiles[i] = try tile(a, item, w, spec.selected_tile == flat, spec.callbacks, theme);
         }
         try out.append(a, .{
             .name = name,
@@ -282,16 +282,16 @@ fn grid(a: Allocator, out: *std.ArrayList(Widget), spec: Spec, items: []const It
     }
 }
 
-fn tileStyle(t: Theme, selected: bool) layout.RectStyle {
+fn tileStyle(theme: Theme, selected: bool) layout.RectStyle {
     return .{
-        .color = if (selected) t.start_menu_selected_bg else t.surface_hover,
-        .radius = t.radius,
+        .color = if (selected) theme.start_menu_selected_bg else theme.surface_hover,
+        .radius = theme.radius,
         .border_width = 1,
-        .border_color = if (selected) withAlpha(t.accent, 0.55) else t.border_soft,
+        .border_color = if (selected) withAlpha(theme.accent, 0.55) else theme.border_soft,
     };
 }
 
-fn tile(a: Allocator, item: Item, width: f32, selected: bool, cb: Callbacks, t: Theme) !Widget {
+fn tile(a: Allocator, item: Item, width: f32, selected: bool, callbacks: Callbacks, theme: Theme) !Widget {
     var status_buf: [32]u8 = undefined;
     const running = item.running.windows > 0;
     const kids = try a.dupe(Widget, &.{
@@ -312,7 +312,7 @@ fn tile(a: Allocator, item: Item, width: f32, selected: bool, cb: Callbacks, t: 
             .height = .{ .fixed = tile_icon },
         },
         .{
-            .kind = .{ .text = .{ .content = item.name, .font_size = 12, .color = t.fg } },
+            .kind = .{ .text = .{ .content = item.name, .font_size = 12, .color = theme.fg } },
             .max_width = width - 12,
             .height = .{ .fixed = 17 },
         },
@@ -321,7 +321,7 @@ fn tile(a: Allocator, item: Item, width: f32, selected: bool, cb: Callbacks, t: 
                 .content = try a.dupe(u8, status(&status_buf, item.running)),
                 .font_size = 10,
                 .family = .mono,
-                .color = if (running) t.accent else t.faint,
+                .color = if (running) theme.accent else theme.faint,
             } },
             .height = .{ .fixed = 13 },
         },
@@ -329,12 +329,12 @@ fn tile(a: Allocator, item: Item, width: f32, selected: bool, cb: Callbacks, t: 
     return .{
         .name = "app_tile",
         .kind = .{ .row = .{
-            .owner = cb.owner,
+            .owner = callbacks.owner,
             .id = item.index,
-            .on_click = cb.open_tile,
+            .on_click = callbacks.open_tile,
             .selected = selected,
-            .background = .{ .color = .{ 0, 0, 0, 0 }, .radius = t.radius },
-            .hover_background = tileStyle(t, selected),
+            .background = .{ .color = .{ 0, 0, 0, 0 }, .radius = theme.radius },
+            .hover_background = tileStyle(theme, selected),
             .hover_with_children = true,
         } },
         .direction = .column,
@@ -349,7 +349,7 @@ fn tile(a: Allocator, item: Item, width: f32, selected: bool, cb: Callbacks, t: 
 
 /// A list row. `paired` rows sit two to a line and draw their own fills; the
 /// single column's highlight glides underneath (`underlay`).
-fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, t: Theme) !Widget {
+fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, theme: Theme) !Widget {
     var kids: std.ArrayList(Widget) = .empty;
     try kids.append(a, .{
         .kind = .{ .image = .{ .radius = 6, .fallback_icon = item.fallback_icon } },
@@ -357,8 +357,8 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, t: Th
         .height = .{ .fixed = row_icon },
     });
     var text_kids: std.ArrayList(Widget) = .empty;
-    try text_kids.append(a, .{ .kind = .{ .text = .{ .content = item.name, .font_size = 13, .color = t.fg, .highlight_query = spec.query } } });
-    if (item.detail.len > 0) try text_kids.append(a, .{ .kind = .{ .text = .{ .content = item.detail, .font_size = 11, .color = t.dim } } });
+    try text_kids.append(a, .{ .kind = .{ .text = .{ .content = item.name, .font_size = 13, .color = theme.fg, .highlight_query = spec.query } } });
+    if (item.detail.len > 0) try text_kids.append(a, .{ .kind = .{ .text = .{ .content = item.detail, .font_size = 11, .color = theme.dim } } });
     try kids.append(a, .{
         .kind = .container,
         .direction = .column,
@@ -369,10 +369,10 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, t: Th
     });
     if (item.running.windows > 0) {
         var buf: [32]u8 = undefined;
-        try kids.append(a, .{ .kind = .{ .icon = .{ .id = .layers, .color = t.accent } }, .width = .{ .fixed = 13 }, .height = .{ .fixed = 13 } });
-        try kids.append(a, .{ .kind = .{ .text = .{ .content = try a.dupe(u8, badge(&buf, item.running)), .font_size = 10.5, .family = .mono, .color = t.accent } } });
+        try kids.append(a, .{ .kind = .{ .icon = .{ .id = .layers, .color = theme.accent } }, .width = .{ .fixed = 13 }, .height = .{ .fixed = 13 } });
+        try kids.append(a, .{ .kind = .{ .text = .{ .content = try a.dupe(u8, badge(&buf, item.running)), .font_size = 10.5, .family = .mono, .color = theme.accent } } });
     }
-    if (item.hint.len > 0) try kids.append(a, .{ .kind = .{ .text = .{ .content = item.hint, .font_size = 10.5, .family = .mono, .color = t.faint } } });
+    if (item.hint.len > 0) try kids.append(a, .{ .kind = .{ .text = .{ .content = item.hint, .font_size = 10.5, .family = .mono, .color = theme.faint } } });
     try kids.append(a, emptySlot("slot_right"));
     return .{
         .name = "app_row",
@@ -382,8 +382,8 @@ fn row(a: Allocator, spec: Spec, item: Item, selected: bool, paired: bool, t: Th
             .on_click = spec.callbacks.open_row,
             .selected = selected,
             .underlay = !paired,
-            .background = if (paired) .{ .color = .{ 0, 0, 0, 0 }, .radius = t.radius } else null,
-            .hover_background = if (paired) tileStyle(t, selected) else null,
+            .background = if (paired) .{ .color = .{ 0, 0, 0, 0 }, .radius = theme.radius } else null,
+            .hover_background = if (paired) tileStyle(theme, selected) else null,
             .hover_with_children = paired,
         } },
         .direction = .row,
@@ -409,22 +409,22 @@ pub const Actions = struct {
 };
 
 /// Shows or hides the Pin / Remove buttons of a tile or row in place.
-pub fn revealActions(item: *Widget, actions: ?Actions, cb: Callbacks) void {
-    const t = item.kind == .row and std.mem.eql(u8, item.name orelse "", "app_tile");
+pub fn revealActions(item: *Widget, actions: ?Actions, callbacks: Callbacks) void {
+    const is_tile = item.kind == .row and std.mem.eql(u8, item.name orelse "", "app_tile");
     var left: ?*Widget = null;
     var right: ?*Widget = null;
     findSlots(item, &left, &right);
-    if (t) {
+    if (is_tile) {
         // Pinned tiles: × unpins. Recent tiles: pin on the left, × forgets.
-        setSlot(left, if (actions) |act| if (!act.pinned) pinButton(act, cb, false) else null else null);
+        setSlot(left, if (actions) |act| if (!act.pinned) pinButton(act, callbacks, false) else null else null);
         setSlot(right, if (actions) |act| if (act.pinned)
-            closeButton(act, cb, i18n.tr("Remove from Pinned"), cb.toggle_pin)
+            closeButton(act, callbacks, i18n.tr("Remove from Pinned"), callbacks.toggle_pin)
         else if (act.forgettable)
-            closeButton(act, cb, i18n.tr("Remove from Recent"), cb.forget)
+            closeButton(act, callbacks, i18n.tr("Remove from Recent"), callbacks.forget)
         else
             null else null);
     } else {
-        setSlot(right, if (actions) |act| pinButton(act, cb, true) else null);
+        setSlot(right, if (actions) |act| pinButton(act, callbacks, true) else null);
     }
 }
 
@@ -446,27 +446,27 @@ fn setSlot(target: ?*Widget, kind: ?layout.WidgetKind) void {
     if (widget.parent) |parent| parent.markPaintDirty();
 }
 
-fn pinButton(act: Actions, cb: Callbacks, in_row: bool) layout.WidgetKind {
+fn pinButton(act: Actions, callbacks: Callbacks, in_row: bool) layout.WidgetKind {
     return .{ .button = .{
         .label = if (act.pinned) i18n.tr("Unpin") else i18n.tr("Pin"),
         .icon = if (act.pinned) .pin_off else .pin,
         .icon_scale = if (in_row) 0.62 else 0.7,
         .variant = .ghost,
         .size = .sm,
-        .owner = cb.owner,
+        .owner = callbacks.owner,
         .id = act.index,
-        .on_click = cb.toggle_pin,
+        .on_click = callbacks.toggle_pin,
     } };
 }
 
-fn closeButton(act: Actions, cb: Callbacks, label: []const u8, on_click: Callback) layout.WidgetKind {
+fn closeButton(act: Actions, callbacks: Callbacks, label: []const u8, on_click: Callback) layout.WidgetKind {
     return .{ .button = .{
         .label = label,
         .icon = .close,
         .icon_scale = 0.5,
         .variant = .ghost,
         .size = .sm,
-        .owner = cb.owner,
+        .owner = callbacks.owner,
         .id = act.index,
         .on_click = on_click,
     } };
@@ -482,7 +482,7 @@ pub fn itemOf(widget: *Widget) ?*Widget {
     return null;
 }
 
-fn footer(a: Allocator, spec: Spec, t: Theme) !Widget {
+fn footer(a: Allocator, spec: Spec, theme: Theme) !Widget {
     const home = spec.view == .home;
     const hint: Widget = .{
         .kind = .{
@@ -491,7 +491,7 @@ fn footer(a: Allocator, spec: Spec, t: Theme) !Widget {
                 .content = "Tab",
                 .font_size = 10.5,
                 .family = .mono,
-                .color = t.faint,
+                .color = theme.faint,
             },
         },
     };
@@ -513,16 +513,16 @@ fn footer(a: Allocator, spec: Spec, t: Theme) !Widget {
         .width = .{ .percent = 1 },
         .height = .{ .fixed = 50 },
         .children = try a.dupe(Widget, &.{
-            .{ .kind = .container, .direction = .row, .@"align" = .center, .gap = 10, .children = try a.dupe(Widget, if (spec.tab_hint) &.{ views(switcher, t), hint } else &.{views(switcher, t)}) },
+            .{ .kind = .container, .direction = .row, .@"align" = .center, .gap = 10, .children = try a.dupe(Widget, if (spec.tab_hint) &.{ views(switcher, theme), hint } else &.{views(switcher, theme)}) },
             .{ .kind = .container, .direction = .row, .@"align" = .center, .gap = 4, .children = actions },
         }),
     };
 }
 
-fn views(switcher: []Widget, t: Theme) Widget {
+fn views(switcher: []Widget, theme: Theme) Widget {
     return .{
         .name = "views",
-        .kind = .{ .rect = .{ .color = t.start_menu_search_bg, .radius = t.radius + 2, .border_width = 1, .border_color = t.border_soft } },
+        .kind = .{ .rect = .{ .color = theme.start_menu_search_bg, .radius = theme.radius + 2, .border_width = 1, .border_color = theme.border_soft } },
         .direction = .row,
         .@"align" = .center,
         .gap = 2,
@@ -555,8 +555,8 @@ fn iconButton(name: []const u8, icon: layout.IconId, label: []const u8, on_click
     };
 }
 
-fn withAlpha(c: [4]f32, alpha: f32) [4]f32 {
-    return .{ c[0], c[1], c[2], alpha };
+fn withAlpha(color: [4]f32, alpha: f32) [4]f32 {
+    return .{ color[0], color[1], color[2], alpha };
 }
 
 /// The first main category of a desktop entry's `Categories`, for the All
@@ -571,8 +571,8 @@ pub fn categoryLabel(categories: []const u8) []const u8 {
         .{ "Settings", i18n.msg("Settings") },     .{ "System", i18n.msg("System") },
         .{ "Utility", i18n.msg("Utilities") },
     };
-    var it = std.mem.tokenizeScalar(u8, categories, ';');
-    while (it.next()) |category| {
+    var words = std.mem.tokenizeScalar(u8, categories, ';');
+    while (words.next()) |category| {
         inline for (names) |pair| if (std.mem.eql(u8, category, pair[0])) return pair[1].get();
     }
     return "";

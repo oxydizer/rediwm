@@ -20,14 +20,14 @@ pub const Config = struct {
             if (std.mem.indexOfScalar(u8, line, '#')) |hash_idx| {
                 line = std.mem.trim(u8, line[0..hash_idx], " \t\r");
             }
-            const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-            const key = std.mem.trim(u8, line[0..eq], " \t");
-            const val = std.mem.trim(u8, line[eq + 1 ..], " \t");
+            const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const key = std.mem.trim(u8, line[0..equals], " \t");
+            const val = std.mem.trim(u8, line[equals + 1 ..], " \t");
             if (val.len == 0) continue;
 
             if (std.mem.eql(u8, key, "vt")) {
-                if (std.fmt.parseInt(u32, val, 10)) |v| {
-                    if (v > 0 and v <= 63) conf.vt = v;
+                if (std.fmt.parseInt(u32, val, 10)) |number| {
+                    if (number > 0 and number <= 63) conf.vt = number;
                 } else |_| {}
             } else if (std.mem.eql(u8, key, "greeter_user")) {
                 conf.greeter_user = try allocator.dupe(u8, val);
@@ -68,8 +68,8 @@ pub fn rewriteAutologin(a: std.mem.Allocator, bytes: []const u8, user: ?[]const 
         first = false;
         const content = std.mem.trim(u8, line, " \t\r");
         const is_comment = content.len == 0 or content[0] == '#';
-        const eq = if (is_comment) null else std.mem.indexOfScalar(u8, content, '=');
-        if (eq) |index| {
+        const equals = if (is_comment) null else std.mem.indexOfScalar(u8, content, '=');
+        if (equals) |index| {
             const key = std.mem.trim(u8, content[0..index], " \t");
             if (std.mem.eql(u8, key, "autologin_user")) {
                 try appendAutoLine(a, &output, "autologin_user", user, line);

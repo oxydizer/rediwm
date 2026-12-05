@@ -26,10 +26,10 @@ pub fn set(io: Io, percent: u32) !State {
 fn visit(io: Io, desired: ?u32) !State {
     var dir = try Io.Dir.cwd().openDir(io, "/sys/class/power_supply", .{ .iterate = true });
     defer dir.close(io);
-    var it = dir.iterate();
+    var entries = dir.iterate();
     var state: State = .{};
     var first = true;
-    while (try it.next(io)) |entry| {
+    while (try entries.next(io)) |entry| {
         if (entry.name.len > 128 or std.mem.indexOfScalar(u8, entry.name, '/') != null) continue;
         var sub = dir.openDir(io, entry.name, .{}) catch continue;
         defer sub.close(io);

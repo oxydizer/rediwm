@@ -7,7 +7,7 @@ RUN printf '[options]\nArchitecture = auto\nSigLevel = Never\nDisableDownloadTim
     done && \
     mkdir -p /baseline/var/lib/pacman /baseline/dev && \
     pacman --root /baseline --dbpath /baseline/var/lib/pacman --config /etc/pacman.conf \
-      --noscriptlet -Sy --noconfirm base base-devel ca-certificates meson ninja patchelf curl python \
+      --noscriptlet -Sy --noconfirm base base-devel ca-certificates meson ninja patchelf curl python vulkan-headers vulkan-icd-loader glslang \
       wayland wayland-protocols pixman libxkbcommon freetype2 harfbuzz fontconfig \
       librsvg cairo pango libinput poppler-glib libarchive libwebp libpng \
       libjpeg-turbo libpulse pipewire pam libcups mesa readline libdrm libglvnd \

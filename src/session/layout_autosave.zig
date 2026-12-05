@@ -53,7 +53,7 @@ pub const Autosave = struct {
     }
 
     pub fn entered(self: *Autosave) void {
-        const restore = if (self.workspace_restore) |*r| r else return;
+        const restore = if (self.workspace_restore) |*found| found else return;
         // Windows already open on Canvas were matched in workspaces.enter.
         for (restore.matches) |match| {
             const top = self.server.findToplevelById(match orelse continue) orelse continue;

@@ -5,7 +5,7 @@
 //! destination.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const executor = @import("io_executor.zig");
 const platform_fs = @import("platform").fs;
 

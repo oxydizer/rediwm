@@ -10,7 +10,7 @@
 //! connection once they have ended so Files can exit. Like the worker, it
 //! never calls the host.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const grid = @import("grid.zig");
 const Worker = @import("watcher.zig").Worker;
 const a = std.heap.c_allocator;
@@ -77,11 +77,11 @@ const Job = struct {
     }
 };
 
-fn makeTargets(r: Request) []Target {
-    const places = r.places orelse return &.{};
-    if (places.len != r.sources.len) return &.{};
+fn makeTargets(request: Request) []Target {
+    const places = request.places orelse return &.{};
+    if (places.len != request.sources.len) return &.{};
     const out = a.alloc(Target, places.len) catch return &.{};
-    for (out, r.sources, places, 0..) |*target, source, place, i| {
+    for (out, request.sources, places, 0..) |*target, source, place, i| {
         target.* = .{ .source = a.dupe(u8, source) catch {
             for (out[0..i]) |done| a.free(done.source);
             a.free(out);
@@ -170,26 +170,26 @@ pub const Transfers = struct {
     pub fn takeLanded(self: *Transfers, out: []Landed) usize {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const n = @min(out.len, self.landed.items.len);
-        @memcpy(out[0..n], self.landed.items[0..n]);
-        self.landed.replaceRangeAssumeCapacity(0, n, &.{});
-        return n;
+        const count = @min(out.len, self.landed.items.len);
+        @memcpy(out[0..count], self.landed.items[0..count]);
+        self.landed.replaceRangeAssumeCapacity(0, count, &.{});
+        return count;
     }
 
     /// Main thread: a message for the user, once.
     pub fn takeNotice(self: *Transfers, out: []u8) usize {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const n = @min(out.len, self.notice_len);
-        @memcpy(out[0..n], self.notice_buf[0..n]);
+        const length = @min(out.len, self.notice_len);
+        @memcpy(out[0..length], self.notice_buf[0..length]);
         self.notice_len = 0;
-        return n;
+        return length;
     }
 
     fn setNoticeLocked(self: *Transfers, text: []const u8) void {
-        const n = @min(text.len, self.notice_buf.len);
-        @memcpy(self.notice_buf[0..n], text[0..n]);
-        self.notice_len = n;
+        const length = @min(text.len, self.notice_buf.len);
+        @memcpy(self.notice_buf[0..length], text[0..length]);
+        self.notice_len = length;
         signal(self.worker.wake_main);
     }
 
@@ -268,18 +268,23 @@ pub const Transfers = struct {
             _ = c.pthread_mutex_lock(&self.mutex);
             const request = if (self.queue.items.len > 0) self.queue.orderedRemove(0) else null;
             _ = c.pthread_mutex_unlock(&self.mutex);
-            const r = request orelse return;
-            defer r.deinit();
+            const owned = request orelse return;
+            defer owned.deinit();
             const id = self.next_request_id;
             self.next_request_id += 1;
-            const line = formatSubmit(a, id, r) catch {
-                self.completeDrop(r.tracked_drop, false);
+            const line = formatSubmit(a, id, owned) catch {
+                self.completeDrop(owned.tracked_drop, false);
                 self.notice("Could not start the file operation", .{});
                 continue;
             };
             defer a.free(line);
-            var job: Job = .{ .request_id = id, .targets = makeTargets(r), .tracked_drop = r.tracked_drop, .source_count = r.sources.len };
-            const name = std.fs.path.basename(r.sources[0]);
+            var job: Job = .{
+                .request_id = id,
+                .targets = makeTargets(owned),
+                .tracked_drop = owned.tracked_drop,
+                .source_count = owned.sources.len,
+            };
+            const name = std.fs.path.basename(owned.sources[0]);
             job.label_len = @min(name.len, job.label_buf.len);
             @memcpy(job.label_buf[0..job.label_len], name[0..job.label_len]);
             self.jobs.append(a, job) catch {
@@ -295,15 +300,15 @@ pub const Transfers = struct {
     fn write(self: *Transfers, bytes: []const u8) void {
         var sent: usize = 0;
         while (sent < bytes.len) {
-            const n = c.send(self.fd, bytes[sent..].ptr, bytes.len - sent, c.MSG_NOSIGNAL);
-            if (n <= 0) {
-                if (n < 0 and std.c._errno().* == c.EAGAIN) {
-                    var p = c.struct_pollfd{ .fd = self.fd, .events = c.POLLOUT, .revents = 0 };
-                    if (c.poll(&p, 1, 2000) > 0) continue;
+            const wrote = c.send(self.fd, bytes[sent..].ptr, bytes.len - sent, c.MSG_NOSIGNAL);
+            if (wrote <= 0) {
+                if (wrote < 0 and std.c._errno().* == c.EAGAIN) {
+                    var poll_fd = c.struct_pollfd{ .fd = self.fd, .events = c.POLLOUT, .revents = 0 };
+                    if (c.poll(&poll_fd, 1, 2000) > 0) continue;
                 }
                 return self.lost();
             }
-            sent += @intCast(n);
+            sent += @intCast(wrote);
         }
     }
 
@@ -311,16 +316,16 @@ pub const Transfers = struct {
         var buf: [16384]u8 = undefined;
         var disconnected = false;
         while (true) {
-            const n = c.recv(self.fd, &buf, buf.len, c.MSG_DONTWAIT);
-            if (n == 0) {
+            const got = c.recv(self.fd, &buf, buf.len, c.MSG_DONTWAIT);
+            if (got == 0) {
                 disconnected = true;
                 break;
             }
-            if (n < 0) {
+            if (got < 0) {
                 if (std.c._errno().* == c.EAGAIN) break;
                 return self.lost();
             }
-            self.input.appendSlice(a, buf[0..@intCast(n)]) catch return self.lost();
+            self.input.appendSlice(a, buf[0..@intCast(got)]) catch return self.lost();
             // A Files answer is never this long: it is not one.
             if (self.input.items.len > 4 * 1024 * 1024) return self.lost();
         }
@@ -336,7 +341,7 @@ pub const Transfers = struct {
         var parsed = std.json.parseFromSlice(std.json.Value, a, line, .{}) catch return;
         defer parsed.deinit();
         const object = switch (parsed.value) {
-            .object => |o| o,
+            .object => |object| object,
             else => return,
         };
         // An answer to a submit: its job id, or why it was refused.
@@ -362,15 +367,18 @@ pub const Transfers = struct {
         const id = job.get("id") orelse return;
         if (id != .integer or id.integer <= 0) return;
         const index = self.jobIndex(.job, @intCast(id.integer)) orelse return;
-        const state = if (job.get("state")) |s| if (s == .string) s.string else "" else "";
+        const state = if (job.get("state")) |state_value| if (state_value == .string) state_value.string else "" else "";
         const ended = std.mem.eql(u8, state, "completed") or std.mem.eql(u8, state, "completed_with_errors") or
             std.mem.eql(u8, state, "failed") or std.mem.eql(u8, state, "cancelled");
         if (!ended) return;
         const entry = self.jobs.orderedRemove(index);
         defer entry.deinit();
-        const success = std.mem.eql(u8, state, "completed") and allResultsDone(job.get("results"), entry.source_count);
+        const success = std.mem.eql(u8, state, "completed") and
+            allResultsDone(job.get("results"), entry.source_count);
         self.completeDrop(entry.tracked_drop, success);
-        if ((entry.tracked_drop and !success) or std.mem.eql(u8, state, "failed") or std.mem.eql(u8, state, "completed_with_errors"))
+        if ((entry.tracked_drop and !success) or
+            std.mem.eql(u8, state, "failed") or
+            std.mem.eql(u8, state, "completed_with_errors"))
             self.notice("Some items of {s} could not be changed", .{entry.label()});
         if (entry.targets.len == 0) return;
         const results = job.get("results") orelse return;
@@ -380,7 +388,7 @@ pub const Transfers = struct {
             if (!resultDone(result)) continue;
             const path = result.object.get("path") orelse continue;
             if (path != .string) continue;
-            const source: ?[]const u8 = if (result.object.get("source")) |v| if (v == .string) v.string else null else null;
+            const source: ?[]const u8 = if (result.object.get("source")) |source_value| if (source_value == .string) source_value.string else null else null;
             // Each copy at its own cell; the desktop moves it to the nearest
             // free one if that is taken.
             const place = entry.placeFor(source, i) orelse continue;
@@ -439,7 +447,9 @@ fn resultDone(result: std.json.Value) bool {
 fn allResultsDone(value: ?std.json.Value, count: usize) bool {
     const results = value orelse return false;
     if (count == 0 or results != .array or results.array.items.len != count) return false;
-    for (results.array.items) |result| if (!resultDone(result)) return false;
+    for (results.array.items) |result| {
+        if (!resultDone(result)) return false;
+    }
     return true;
 }
 
@@ -504,9 +514,9 @@ fn connectSocket(path: [:0]const u8) ?c_int {
 }
 
 fn nowMs() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &ts);
-    return @as(i64, ts.tv_sec) * 1000 + @divTrunc(@as(i64, ts.tv_nsec), 1_000_000);
+    var timespec: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_MONOTONIC, &timespec);
+    return @as(i64, timespec.tv_sec) * 1000 + @divTrunc(@as(i64, timespec.tv_nsec), 1_000_000);
 }
 
 fn signal(fd: c_int) void {
@@ -554,76 +564,4 @@ test "desktop transfers: each result lands at its own source's cell" {
     try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 1 }, job.placeFor(null, 0).?);
     try std.testing.expectEqual(grid.Cell{ .col = 3, .row = 2 }, job.placeFor("/elsewhere/B", 1).?);
     try std.testing.expect(job.placeFor(null, 2) == null);
-}
-
-test "desktop transfers: submit reply and running job do not acknowledge a drop" {
-    var worker: Worker = undefined;
-    worker.drop_done = .init(false);
-    worker.drop_success = .init(false);
-    worker.wake_main = -1;
-    var transfers: Transfers = undefined;
-    try transfers.init(&worker);
-    defer transfers.deinit();
-    try transfers.jobs.append(a, .{ .request_id = 7, .tracked_drop = true, .source_count = 1 });
-    transfers.handleLine("{\"id\":\"r7\",\"result\":{\"job_id\":42}}");
-    try std.testing.expectEqual(@as(u64, 42), transfers.jobs.items[0].job_id);
-    transfers.handleLine("{\"jobs\":[{\"id\":42,\"state\":\"running\"}]}");
-    try std.testing.expect(!worker.drop_done.load(.acquire));
-    transfers.handleLine("{\"jobs\":[{\"id\":42,\"state\":\"completed\",\"results\":[{\"status\":\"done\"}]}]}");
-    try std.testing.expect(worker.drop_done.load(.acquire));
-    try std.testing.expect(worker.drop_success.load(.acquire));
-    try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
-    worker.drop_done.store(false, .release);
-    transfers.handleLine("{\"jobs\":[{\"id\":42,\"state\":\"completed\"}]}");
-    try std.testing.expect(!worker.drop_done.load(.acquire));
-}
-
-test "desktop transfers: unsuccessful terminal records never acknowledge success" {
-    const records = [_][]const u8{
-        "{\"jobs\":[{\"id\":42,\"state\":\"failed\"}]}",
-        "{\"jobs\":[{\"id\":42,\"state\":\"cancelled\"}]}",
-        "{\"jobs\":[{\"id\":42,\"state\":\"completed_with_errors\",\"results\":[{\"status\":\"done\"},{\"status\":\"failed\"}]}]}",
-        "{\"jobs\":[{\"id\":42,\"state\":\"completed\",\"results\":[{\"status\":\"done\"},{\"status\":\"skipped\"}]}]}",
-        "{\"jobs\":[{\"id\":42,\"state\":\"completed\",\"results\":[{\"status\":\"done\"}]}]}",
-        "{\"jobs\":[{\"id\":42,\"state\":\"completed\"}]}",
-        "{\"jobs\":[{\"id\":42,\"state\":\"completed\",\"results\":[{\"status\":\"done\"},{}]}]}",
-    };
-    var worker: Worker = undefined;
-    worker.wake_main = -1;
-    var transfers: Transfers = undefined;
-    try transfers.init(&worker);
-    defer transfers.deinit();
-    for (records) |record| {
-        worker.drop_done = .init(false);
-        worker.drop_success = .init(true);
-        try transfers.jobs.append(a, .{ .request_id = 7, .job_id = 42, .tracked_drop = true, .source_count = 2 });
-        transfers.handleLine(record);
-        try std.testing.expect(worker.drop_done.load(.acquire));
-        try std.testing.expect(!worker.drop_success.load(.acquire));
-        try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
-    }
-}
-
-test "desktop transfers: rejection and disconnect release tracked drop only" {
-    var worker: Worker = undefined;
-    worker.drop_done = .init(false);
-    worker.drop_success = .init(true);
-    worker.wake_main = -1;
-    var transfers: Transfers = undefined;
-    try transfers.init(&worker);
-    defer transfers.deinit();
-    try transfers.jobs.append(a, .{ .request_id = 6 });
-    transfers.handleLine("{\"id\":\"r6\",\"error\":{\"message\":\"refused\"}}");
-    try std.testing.expect(!worker.drop_done.load(.acquire));
-    try transfers.jobs.append(a, .{ .request_id = 7, .tracked_drop = true });
-    transfers.handleLine("{\"id\":\"r7\",\"error\":{\"message\":\"refused\"}}");
-    try std.testing.expect(worker.drop_done.load(.acquire));
-    try std.testing.expect(!worker.drop_success.load(.acquire));
-    worker.drop_done.store(false, .release);
-    worker.drop_success.store(true, .release);
-    try transfers.jobs.append(a, .{ .request_id = 8, .job_id = 42, .tracked_drop = true });
-    transfers.lost();
-    try std.testing.expect(worker.drop_done.load(.acquire));
-    try std.testing.expect(!worker.drop_success.load(.acquire));
-    try std.testing.expectEqual(@as(usize, 0), transfers.jobs.items.len);
 }

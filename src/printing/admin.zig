@@ -576,7 +576,7 @@ pub const Manager = struct {
                 // truncation or strings changed by stripping control bytes.
                 if (!std.unicode.utf8ValidateSlice(value)) continue;
                 var valid = true;
-                for (value) |ch| if (ch < 0x20 or ch == 0x7f) {
+                for (value) |char| if (char < 0x20 or char == 0x7f) {
                     valid = false;
                     break;
                 };
@@ -625,13 +625,13 @@ fn name(writer: *wire.Writer, value: []const u8) !void {
 
 fn text(writer: *wire.Writer, value: []const u8, limit: usize) !void {
     if (value.len > limit or !std.unicode.utf8ValidateSlice(value)) return error.InvalidValue;
-    for (value) |ch| if (ch < 0x20 or ch == 0x7f) return error.InvalidValue;
+    for (value) |char| if (char < 0x20 or char == 0x7f) return error.InvalidValue;
     try writer.string(value);
 }
 
 fn optionKey(writer: *wire.Writer, value: []const u8) !void {
     if (value.len == 0 or value.len > 127) return error.InvalidOption;
-    for (value) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '-' and ch != '_') return error.InvalidOption;
+    for (value) |char| if (!std.ascii.isAlphanumeric(char) and char != '-' and char != '_') return error.InvalidOption;
     try writer.string(value);
 }
 

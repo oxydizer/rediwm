@@ -23,12 +23,12 @@ pub fn actions(a: std.mem.Allocator, mode: config.loader.DesktopMode, binds: []c
     }
     try result.appendSlice(a, &keys.launcher_actions);
     if (mode.tiled()) {
-        for (1..11) |n| {
-            try result.append(a, .{ .workspace = @intCast(n) });
-            try result.append(a, .{ .move_to_workspace = @intCast(n) });
+        for (1..11) |number| {
+            try result.append(a, .{ .workspace = @intCast(number) });
+            try result.append(a, .{ .move_to_workspace = @intCast(number) });
         }
     } else {
-        for (0..5) |n| try result.append(a, .{ .set_depth = @intCast(n) });
+        for (0..5) |number| try result.append(a, .{ .set_depth = @intCast(number) });
         for (config.default.canvas_layout_presets) |preset| {
             try result.append(a, .{ .save_layout = preset.name });
             try result.append(a, .{ .restore_layout = preset.name });
@@ -45,18 +45,18 @@ pub fn actions(a: std.mem.Allocator, mode: config.loader.DesktopMode, binds: []c
     return result.items;
 }
 
-fn lessThan(_: void, a: keys.Action, b: keys.Action) bool {
-    const x = order(a);
-    const y = order(b);
+fn lessThan(_: void, action: keys.Action, other: keys.Action) bool {
+    const x = order(action);
+    const y = order(other);
     if (x != y) return x < y;
-    return switch (a) {
-        .workspace => |n| n < b.workspace,
-        .move_to_workspace => |n| n < b.move_to_workspace,
-        .set_depth => |n| n < b.set_depth,
-        .spawn => |s| std.mem.lessThan(u8, s, b.spawn),
-        .custom_command => |s| std.mem.lessThan(u8, s, b.custom_command),
-        .save_layout => |s| std.mem.lessThan(u8, s, b.save_layout),
-        .restore_layout => |s| std.mem.lessThan(u8, s, b.restore_layout),
+    return switch (action) {
+        .workspace => |number| number < other.workspace,
+        .move_to_workspace => |number| number < other.move_to_workspace,
+        .set_depth => |number| number < other.set_depth,
+        .spawn => |spawn| std.mem.lessThan(u8, spawn, other.spawn),
+        .custom_command => |name| std.mem.lessThan(u8, name, other.custom_command),
+        .save_layout => |save_layout| std.mem.lessThan(u8, save_layout, other.save_layout),
+        .restore_layout => |name| std.mem.lessThan(u8, name, other.restore_layout),
         else => false,
     };
 }
@@ -179,8 +179,8 @@ pub fn description(action: keys.Action, buf: []u8) []const u8 {
         .consume_left => i18n.tr("Scrolling: join the column to the left, or leave a shared column."),
         .consume_right => i18n.tr("Scrolling: join the column to the right, or leave a shared column."),
         .cycle_column_width => i18n.tr("Scrolling: step the focused column through the preset widths."),
-        .workspace => |n| i18n.fmt(buf, i18n.tr("Switch to workspace {n}."), .{ .n = n }) catch i18n.tr("Switch workspace."),
-        .move_to_workspace => |n| i18n.fmt(buf, i18n.tr("Move the window to workspace {n} and follow it."), .{ .n = n }) catch i18n.tr("Move to workspace."),
+        .workspace => |number| i18n.fmt(buf, i18n.tr("Switch to workspace {n}."), .{ .n = number }) catch i18n.tr("Switch workspace."),
+        .move_to_workspace => |number| i18n.fmt(buf, i18n.tr("Move the window to workspace {n} and follow it."), .{ .n = number }) catch i18n.tr("Move to workspace."),
         .workspace_next => i18n.tr("Cycle to the next existing workspace."),
         .workspace_prev => i18n.tr("Cycle to the previous existing workspace."),
         .toggle_power_menu => i18n.tr("Open the session and power menu."),
@@ -192,7 +192,7 @@ pub fn description(action: keys.Action, buf: []u8) []const u8 {
         .tile_right => i18n.tr("Snap the focused window to the right half."),
         .tile_up => i18n.tr("Snap the focused window to a top quarter, or maximize it."),
         .tile_down => i18n.tr("Snap the focused window to a bottom quarter, or restore it."),
-        .set_depth => |n| i18n.fmt(buf, i18n.tr("Move the window to depth {depth}."), .{ .depth = n }) catch i18n.tr("Change window depth."),
+        .set_depth => |number| i18n.fmt(buf, i18n.tr("Move the window to depth {depth}."), .{ .depth = number }) catch i18n.tr("Change window depth."),
         .zoom_in => i18n.tr("Increase the focused window's size."),
         .zoom_out => i18n.tr("Decrease the focused window's size."),
         .zoom_reset => i18n.tr("Restore the focused window's size."),
@@ -211,8 +211,8 @@ pub fn description(action: keys.Action, buf: []u8) []const u8 {
         .focus_right => i18n.tr("Focus the window to the right."),
         .focus_up => i18n.tr("Focus the window above."),
         .focus_down => i18n.tr("Focus the window below."),
-        .save_layout => |v| i18n.fmt(buf, i18n.tr("Save layout: {name}"), .{ .name = v }) catch i18n.tr("Save the window layout."),
-        .restore_layout => |v| i18n.fmt(buf, i18n.tr("Restore layout: {name}"), .{ .name = v }) catch i18n.tr("Restore a saved layout."),
+        .save_layout => |name| i18n.fmt(buf, i18n.tr("Save layout: {name}"), .{ .name = name }) catch i18n.tr("Save the window layout."),
+        .restore_layout => |name| i18n.fmt(buf, i18n.tr("Restore layout: {name}"), .{ .name = name }) catch i18n.tr("Restore a saved layout."),
         .undo => i18n.tr("Undo the last layout change."),
         .restore_shortcuts => i18n.tr("Take shortcuts back from a virtual machine or remote desktop."),
         .volume_up => i18n.tr("Increase system volume."),
@@ -257,8 +257,8 @@ pub fn title(action: keys.Action, buf: []u8) []const u8 {
         .consume_right => i18n.tr("Consume or Expel Right"),
         .cycle_column_width => i18n.tr("Cycle Column Width"),
         .noop => i18n.tr("Noop"),
-        .workspace => |n| i18n.fmt(buf, i18n.tr("Workspace {n}"), .{ .n = n }) catch i18n.tr("Workspace"),
-        .move_to_workspace => |n| i18n.fmt(buf, i18n.tr("Move To Workspace {n}"), .{ .n = n }) catch i18n.tr("Move To Workspace"),
+        .workspace => |number| i18n.fmt(buf, i18n.tr("Workspace {n}"), .{ .n = number }) catch i18n.tr("Workspace"),
+        .move_to_workspace => |number| i18n.fmt(buf, i18n.tr("Move To Workspace {n}"), .{ .n = number }) catch i18n.tr("Move To Workspace"),
         .workspace_next => i18n.tr("Workspace Next"),
         .workspace_prev => i18n.tr("Workspace Prev"),
         .toggle_desktop_mode => i18n.tr("Switch Desktop Mode"),
@@ -290,7 +290,7 @@ pub fn title(action: keys.Action, buf: []u8) []const u8 {
         .tile_down => i18n.tr("Tile Down"),
         .toggle_start_menu => i18n.tr("Toggle Launcher"),
         .open_system_monitor => i18n.tr("Open System Monitor"),
-        .set_depth => |n| i18n.fmt(buf, i18n.tr("Set Depth {depth}"), .{ .depth = n }) catch i18n.tr("Set Depth"),
+        .set_depth => |number| i18n.fmt(buf, i18n.tr("Set Depth {depth}"), .{ .depth = number }) catch i18n.tr("Set Depth"),
         .zoom_in => i18n.tr("Zoom In"),
         .zoom_out => i18n.tr("Zoom Out"),
         .zoom_reset => i18n.tr("Zoom Reset"),

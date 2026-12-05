@@ -23,11 +23,11 @@ pub fn normalize(buf: []u8, raw: []const u8) []const u8 {
     const end = std.mem.indexOfAny(u8, raw, ".@") orelse raw.len;
     if (end > buf.len) return "en";
     var country = false;
-    for (raw[0..end], 0..) |ch, i| {
-        if (ch == '_' or ch == '-') {
+    for (raw[0..end], 0..) |char, i| {
+        if (char == '_' or char == '-') {
             buf[i] = '_';
             country = true;
-        } else buf[i] = if (country) std.ascii.toUpper(ch) else std.ascii.toLower(ch);
+        } else buf[i] = if (country) std.ascii.toUpper(char) else std.ascii.toLower(char);
     }
     const tag = buf[0..end];
     if (std.mem.eql(u8, tag, "c") or std.mem.eql(u8, tag, "posix") or tag.len == 0) return "en";
@@ -68,9 +68,9 @@ pub fn isTurkish() bool {
 pub fn hash(context: []const u8, msgid: []const u8) u64 {
     @setEvalBranchQuota(1000000);
     var value: u64 = 14695981039346656037;
-    for (context) |ch| value = (value ^ ch) *% 1099511628211;
+    for (context) |char| value = (value ^ char) *% 1099511628211;
     value = (value ^ 4) *% 1099511628211;
-    for (msgid) |ch| value = (value ^ ch) *% 1099511628211;
+    for (msgid) |char| value = (value ^ char) *% 1099511628211;
     return value;
 }
 
@@ -99,12 +99,12 @@ pub fn trc(comptime context: []const u8, comptime msgid: []const u8) []const u8 
     return lookup(context, msgid, comptime hash(context, msgid), null) orelse msgid;
 }
 
-pub fn trn(comptime singular: []const u8, comptime plural: []const u8, n: u64) []const u8 {
-    return trnc("", singular, plural, n);
+pub fn trn(comptime singular: []const u8, comptime plural: []const u8, count: u64) []const u8 {
+    return trnc("", singular, plural, count);
 }
 
-pub fn trnc(comptime context: []const u8, comptime singular: []const u8, comptime plural: []const u8, n: u64) []const u8 {
-    return lookup(context, singular, comptime hash(context, singular), n) orelse if (n == 1) singular else plural;
+pub fn trnc(comptime context: []const u8, comptime singular: []const u8, comptime plural: []const u8, count: u64) []const u8 {
+    return lookup(context, singular, comptime hash(context, singular), count) orelse if (count == 1) singular else plural;
 }
 
 fn lookup(context: []const u8, msgid: []const u8, key: u64, count: ?u64) ?[:0]const u8 {
@@ -117,14 +117,14 @@ fn lookup(context: []const u8, msgid: []const u8, key: u64, count: ?u64) ?[:0]co
 
 fn lookupCatalog(index: usize, context: []const u8, msgid: []const u8, key: u64, count: ?u64) ?[:0]const u8 {
     const catalog = data.catalogs[index - 1];
-    if (lookupTable(catalog.slots, context, msgid, key, if (count) |n| pluralIndex(catalog.tag, n) else 0)) |value| return value;
+    if (lookupTable(catalog.slots, context, msgid, key, if (count) |value| pluralIndex(catalog.tag, value) else 0)) |value| return value;
     // Regional catalogs are sparse overlays. Missing entries inherit the base
     // language before falling back to the English source string.
     const base = catalog.tag[0 .. std.mem.indexOfScalar(u8, catalog.tag, '_') orelse catalog.tag.len];
     for (data.catalogs) |fallback| {
         if (std.mem.eql(u8, fallback.tag, catalog.tag)) continue;
         if (std.mem.eql(u8, fallback.tag, base) or (std.mem.eql(u8, base, "pt") and std.mem.eql(u8, fallback.tag, "pt_BR"))) {
-            if (lookupTable(fallback.slots, context, msgid, key, if (count) |n| pluralIndex(fallback.tag, n) else 0)) |value| return value;
+            if (lookupTable(fallback.slots, context, msgid, key, if (count) |value| pluralIndex(fallback.tag, value) else 0)) |value| return value;
         }
     }
     return null;
@@ -149,18 +149,18 @@ pub fn pluralCount(tag: []const u8) usize {
     return if (std.mem.eql(u8, tag, "ru") or std.mem.eql(u8, tag, "uk") or std.mem.eql(u8, tag, "pl") or std.mem.eql(u8, tag, "cs")) 3 else 2;
 }
 
-pub fn pluralIndex(tag: []const u8, n: u64) usize {
-    if (std.mem.eql(u8, tag, "fr") or std.mem.eql(u8, tag, "pt_BR")) return if (n <= 1) 0 else 1;
+pub fn pluralIndex(tag: []const u8, count: u64) usize {
+    if (std.mem.eql(u8, tag, "fr") or std.mem.eql(u8, tag, "pt_BR")) return if (count <= 1) 0 else 1;
     if (std.mem.eql(u8, tag, "ru") or std.mem.eql(u8, tag, "uk")) {
-        if (n % 10 == 1 and n % 100 != 11) return 0;
-        return if (n % 10 >= 2 and n % 10 <= 4 and (n % 100 < 12 or n % 100 > 14)) 1 else 2;
+        if (count % 10 == 1 and count % 100 != 11) return 0;
+        return if (count % 10 >= 2 and count % 10 <= 4 and (count % 100 < 12 or count % 100 > 14)) 1 else 2;
     }
     if (std.mem.eql(u8, tag, "pl")) {
-        if (n == 1) return 0;
-        return if (n % 10 >= 2 and n % 10 <= 4 and (n % 100 < 12 or n % 100 > 14)) 1 else 2;
+        if (count == 1) return 0;
+        return if (count % 10 >= 2 and count % 10 <= 4 and (count % 100 < 12 or count % 100 > 14)) 1 else 2;
     }
-    if (std.mem.eql(u8, tag, "cs")) return if (n == 1) 0 else if (n >= 2 and n <= 4) 1 else 2;
-    return if (n == 1) 0 else 1;
+    if (std.mem.eql(u8, tag, "cs")) return if (count == 1) 0 else if (count >= 2 and count <= 4) 1 else 2;
+    return if (count == 1) 0 else 1;
 }
 
 pub const FormatError = error{ NoSpaceLeft, InvalidFormat, MissingArgument };
@@ -189,14 +189,14 @@ pub fn fmtZ(buf: []u8, pattern: []const u8, args: anytype) FormatError![:0]const
 fn format(writer: *std.Io.Writer, pattern: []const u8, args: anytype) FormatError!void {
     var i: usize = 0;
     while (i < pattern.len) {
-        const ch = pattern[i];
-        if (ch == '{' or ch == '}') {
-            if (i + 1 < pattern.len and pattern[i + 1] == ch) {
-                writer.writeByte(ch) catch return error.NoSpaceLeft;
+        const char = pattern[i];
+        if (char == '{' or char == '}') {
+            if (i + 1 < pattern.len and pattern[i + 1] == char) {
+                writer.writeByte(char) catch return error.NoSpaceLeft;
                 i += 2;
                 continue;
             }
-            if (ch == '}') return error.InvalidFormat;
+            if (char == '}') return error.InvalidFormat;
             const end = std.mem.indexOfScalarPos(u8, pattern, i + 1, '}') orelse return error.InvalidFormat;
             const name = pattern[i + 1 .. end];
             var found = false;
@@ -214,7 +214,7 @@ fn format(writer: *std.Io.Writer, pattern: []const u8, args: anytype) FormatErro
             if (!found) return error.MissingArgument;
             i = end + 1;
         } else {
-            writer.writeByte(ch) catch return error.NoSpaceLeft;
+            writer.writeByte(char) catch return error.NoSpaceLeft;
             i += 1;
         }
     }

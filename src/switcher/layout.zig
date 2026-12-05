@@ -47,9 +47,9 @@ pub fn makeSector(size: i32, angle: f64, arc: f64, depth: f64, progress: f64, gr
     // Exact bounds come from the four arc endpoints and any cardinal extrema
     // inside the angular span. Sampling a polygon would cut off the curve's peak.
     const angles = [_]f64{ angle - arc / 2, angle + arc / 2, 0, std.math.pi / 2.0, std.math.pi, std.math.pi * 1.5 };
-    for (angles, 0..) |a, i| {
-        const sx = @sin(a);
-        const sy = -@cos(a);
+    for (angles, 0..) |each, i| {
+        const sx = @sin(each);
+        const sy = -@cos(each);
         if (i >= 2 and sx * axis[0] + sy * axis[1] < half[0] - 1e-12) continue;
         for ([_]f64{ inner, outer }) |radius| {
             const px = center + sx * radius;

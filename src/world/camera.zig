@@ -25,8 +25,8 @@ pub fn derivedBounds(world: *World, layout_x: i32, layout_y: i32, layout_w: i32,
     // Each window is measured against the grid alone, so stacking order
     // cannot change whether a frame's grab strip counts as reachable.
     var bounds = grid;
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top.tab_hidden or top.closing or top.backend_gone or !top.in_world) continue;
         var reach = grid;
         expandForToplevel(&reach, top);
@@ -92,8 +92,8 @@ pub fn applyCamera(world: *World) void {
     // so high-rate pan events do not repeatedly walk and damage the scene.
     world.camera_event_pending = true;
     world.server.scheduleFrames();
-    if (world.server.idle) |im| {
-        im.recheckInhibitors();
+    if (world.server.idle) |idle| {
+        idle.recheckInhibitors();
     }
 }
 
@@ -113,10 +113,10 @@ pub fn sampledCamera(world: *const World, now_ms: i64) camera_mod.Camera {
     var cam = world.camera;
     if (world.panning or world.pinching) return cam;
     if (world.zoom_anim.active()) {
-        const z: f64 = @min(cam.zoom_limit, world.zoom_anim.value(now_ms));
-        cam.zoom_value = z;
+        const zoom: f64 = @min(cam.zoom_limit, world.zoom_anim.value(now_ms));
+        cam.zoom_value = zoom;
         if (world.zoom_keeps_anchor) {
-            cam.placeZoom(world.bounds, z, world.zoom_world, world.zoom_anchor);
+            cam.placeZoom(world.bounds, zoom, world.zoom_world, world.zoom_anchor);
         }
     }
     if (!world.zoom_keeps_anchor) {
@@ -131,8 +131,8 @@ pub fn flushCameraEvent(world: *World) void {
     if (!world.camera_event_pending) return;
     world.camera_event_pending = false;
     // Panning moves windows between outputs without moving them in the world.
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| toplevel.syncForeign();
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| toplevel.syncForeign();
     const offset = camera_mod.appliedOffset(world.camera);
     if (world.server.ipc) |ipc| {
         const max_xi: i32 = @intFromFloat(world.bounds.max_x);
@@ -191,8 +191,8 @@ pub fn navigateTo(world: *World, toplevel: *Toplevel, output: *@import("../Outpu
 }
 
 pub fn refreshFocusZoom(world: *World) void {
-    var it = world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| toplevel.setZoomBoost(false);
+    var iterator = world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| toplevel.setZoomBoost(false);
     if (world.server.config.compositor.focus_zoom != .camera and world.camera.focus_zoom != null) {
         world.setZoom(0, world.server.input.cursor.x, world.server.input.cursor.y);
     }
@@ -261,15 +261,15 @@ pub fn resetCamera(world: *World) void {
 pub fn snapCamera(world: *World) void {
     const x: f32 = @floatCast(world.camera.offset_x);
     const y: f32 = @floatCast(world.camera.offset_y);
-    const z: f32 = @floatCast(world.camera.targetZoom());
+    const zoom: f32 = @floatCast(world.camera.targetZoom());
     world.panning = false;
     world.pinching = false;
     world.zoom_keeps_anchor = false;
-    world.camera.zoom_value = z;
-    world.camera.zoom_limit = @max(1, z);
+    world.camera.zoom_value = zoom;
+    world.camera.zoom_limit = @max(1, zoom);
     world.pan_x.cancel(x);
     world.pan_y.cancel(y);
-    world.zoom_anim.cancel(z);
+    world.zoom_anim.cancel(zoom);
 }
 
 pub fn tickCamera(world: *World, now_ms: i64) bool {
@@ -280,13 +280,13 @@ pub fn tickCamera(world: *World, now_ms: i64) bool {
         _ = world.zoom_anim.sampleChanged(now_ms, 0.001);
         const target_z = world.camera.targetZoom();
         const settled = world.zoom_anim.settled(now_ms);
-        const z: f64 = if (settled) target_z else @min(world.camera.zoom_limit, world.zoom_anim.value(now_ms));
-        if (world.camera.zoom_value != z) {
-            world.camera.zoom_value = z;
+        const zoom: f64 = if (settled) target_z else @min(world.camera.zoom_limit, world.zoom_anim.value(now_ms));
+        if (world.camera.zoom_value != zoom) {
+            world.camera.zoom_value = zoom;
             moved = true;
         }
         if (world.zoom_keeps_anchor) {
-            world.camera.placeZoom(world.bounds, z, world.zoom_world, world.zoom_anchor);
+            world.camera.placeZoom(world.bounds, zoom, world.zoom_world, world.zoom_anchor);
             if (world.panning) {
                 world.pan_raw_x = world.camera.offset_x;
                 world.pan_raw_y = world.camera.offset_y;
@@ -323,7 +323,7 @@ pub fn tickCamera(world: *World, now_ms: i64) bool {
 }
 
 pub fn tickPanAxis(
-    a: *anim.Anim,
+    animation: *anim.Anim,
     dest: *f64,
     now_ms: i64,
     is_x: bool,
@@ -331,26 +331,26 @@ pub fn tickPanAxis(
     zoom: f64,
     constrain: bool,
 ) bool {
-    if (!a.active()) return false;
-    _ = a.sampleChanged(now_ms, anim.quantum_px);
+    if (!animation.active()) return false;
+    _ = animation.sampleChanged(now_ms, anim.quantum_px);
     const limits = camera_mod.offsetLimits(bounds, zoom);
-    const lo = if (is_x) limits.lo_x else limits.lo_y;
-    const hi = if (is_x) limits.hi_x else limits.hi_y;
-    var value: f64 = a.value(now_ms);
-    if (a.curve == .decay) {
-        if (value < lo) {
-            a.retargetWith(now_ms, @floatCast(lo), anim.curveFor(.camera_pan), a.velocity(now_ms));
-            value = a.value(now_ms);
-        } else if (value > hi) {
-            a.retargetWith(now_ms, @floatCast(hi), anim.curveFor(.camera_pan), a.velocity(now_ms));
-            value = a.value(now_ms);
+    const low = if (is_x) limits.lo_x else limits.lo_y;
+    const high = if (is_x) limits.hi_x else limits.hi_y;
+    var value: f64 = animation.value(now_ms);
+    if (animation.curve == .decay) {
+        if (value < low) {
+            animation.retargetWith(now_ms, @floatCast(low), anim.curveFor(.camera_pan), animation.velocity(now_ms));
+            value = animation.value(now_ms);
+        } else if (value > high) {
+            animation.retargetWith(now_ms, @floatCast(high), anim.curveFor(.camera_pan), animation.velocity(now_ms));
+            value = animation.value(now_ms);
         }
     }
     dest.* = value;
-    if (a.settled(now_ms)) {
-        const rest: f64 = a.to;
-        dest.* = if (!constrain) rest else if (rest < lo) lo else if (rest > hi) hi else rest;
-        a.cancel(@floatCast(dest.*));
+    if (animation.settled(now_ms)) {
+        const rest: f64 = animation.to;
+        dest.* = if (!constrain) rest else if (rest < low) low else if (rest > high) high else rest;
+        animation.cancel(@floatCast(dest.*));
         return false;
     }
     return true;

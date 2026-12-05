@@ -19,9 +19,9 @@ pub const Signals = struct {
         const fd: i32 = switch (builtin.os.tag) {
             .linux => blk: {
                 // libc reserves 1024 bits; the kernel consumes its first 64.
-                const rc = linux.signalfd(-1, @ptrCast(&mask), linux.SFD.CLOEXEC | linux.SFD.NONBLOCK);
-                if (linux.errno(rc) != .SUCCESS) return error.SignalWatchFailed;
-                break :blk @intCast(rc);
+                const result = linux.signalfd(-1, @ptrCast(&mask), linux.SFD.CLOEXEC | linux.SFD.NONBLOCK);
+                if (linux.errno(result) != .SUCCESS) return error.SignalWatchFailed;
+                break :blk @intCast(result);
             },
             .freebsd => blk: {
                 const fd: i32 = @intCast(try io.check(c.kqueue()));

@@ -9,15 +9,15 @@ pub fn quotePaths(allocator: std.mem.Allocator, paths: []const []const u8) ![]u8
     for (paths) |path| {
         if (!std.fs.path.isAbsolute(path)) return error.InvalidPath;
         var size: usize = 3;
-        for (path) |ch| {
-            if (ch < 32 or ch == 127) return error.ControlCharacter;
-            size += if (ch == '\'') @as(usize, 4) else 1;
+        for (path) |char| {
+            if (char < 32 or char == 127) return error.ControlCharacter;
+            size += if (char == '\'') @as(usize, 4) else 1;
             if (size > @import("../transfer.zig").limit) return error.TooLong;
         }
         if (bytes.items.len > @import("../transfer.zig").limit - size) return error.TooLong;
         try bytes.append(allocator, '\'');
-        for (path) |ch| {
-            if (ch == '\'') try bytes.appendSlice(allocator, "'\\''") else try bytes.append(allocator, ch);
+        for (path) |char| {
+            if (char == '\'') try bytes.appendSlice(allocator, "'\\''") else try bytes.append(allocator, char);
         }
         try bytes.appendSlice(allocator, "' ");
     }

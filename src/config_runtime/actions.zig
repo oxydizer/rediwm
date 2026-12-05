@@ -45,7 +45,7 @@ pub fn executeAction(server: *Server, action: Action) void {
             if (output.power_menu != null) output.closePowerMenu() else output.openPowerMenu();
         },
         .volume_up, .volume_down, .volume_mute, .mic_mute, .brightness_up, .brightness_down => @import("../hardware_keys.zig").execute(server, action),
-        .power_profile_cycle => if (server.power_profiles) |pp| pp.cycle(),
+        .power_profile_cycle => if (server.power_profiles) |power_profiles| power_profiles.cycle(),
         .input_source_next => if (server.input_sources) |sources| sources.cycle(true),
         .input_source_prev => if (server.input_sources) |sources| sources.cycle(false),
         .spawn => |cmd| launchPreferred(server, cmd),
@@ -58,9 +58,9 @@ pub fn executeAction(server: *Server, action: Action) void {
             };
             spawnArgv(server, args);
         },
-        .close_window => if (focusedToplevel(server)) |t| t.sendClose(),
-        .toggle_fullscreen => if (focusedToplevel(server)) |t| t.toggleFullscreen(),
-        .toggle_maximize => if (focusedToplevel(server)) |t| t.toggleMaximize(),
+        .close_window => if (focusedToplevel(server)) |toplevel| toplevel.sendClose(),
+        .toggle_fullscreen => if (focusedToplevel(server)) |toplevel| toplevel.toggleFullscreen(),
+        .toggle_maximize => if (focusedToplevel(server)) |toplevel| toplevel.toggleMaximize(),
         .tile_left => tileFocused(server, .left),
         .tile_right => tileFocused(server, .right),
         .tile_up => tileFocused(server, .up),
@@ -91,12 +91,12 @@ pub fn executeAction(server: *Server, action: Action) void {
         .focus_down => focusDirection(server, .down),
         .lock_screen => @import("../session/lock.zig").Lock.start(server),
         .quit => server.terminate(),
-        .poweroff => if (server.power) |pm| pm.requestPowerOff(),
-        .reboot => if (server.power) |pm| pm.requestReboot(),
-        .@"suspend" => if (server.power) |pm| pm.requestSuspend(),
-        .poweroff_auto => if (server.power) |pm| pm.requestPowerOffAuto(),
-        .reboot_auto => if (server.power) |pm| pm.requestRebootAuto(),
-        .suspend_auto => if (server.power) |pm| pm.requestSuspendAuto(),
+        .poweroff => if (server.power) |manager| manager.requestPowerOff(),
+        .reboot => if (server.power) |manager| manager.requestReboot(),
+        .@"suspend" => if (server.power) |manager| manager.requestSuspend(),
+        .poweroff_auto => if (server.power) |manager| manager.requestPowerOffAuto(),
+        .reboot_auto => if (server.power) |manager| manager.requestRebootAuto(),
+        .suspend_auto => if (server.power) |manager| manager.requestSuspendAuto(),
         .restart_shell => restartShell(server),
         .screenshot_region => screenshot(server, true),
         .screenshot_output => screenshot(server, false),
@@ -139,8 +139,8 @@ fn openSystemMonitor(server: *Server) void {
         output.closeBattery();
         output.closeCalendar();
     }
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (!top.in_world or !std.mem.eql(u8, top.appId(), "rediwm-monitor")) continue;
         top.restore();
         server.world.focus(top);
@@ -227,11 +227,11 @@ fn spawnTracked(server: *Server, cmd: []const u8, helper: bool, argv: []const []
     };
     if (child.id) |pid| {
         app_scope.place(server, pid, app_scope.commandId(cmd));
-        if (server.services) |s| {
-            if (helper) s.trackHelper(pid, cmd) catch |err| {
+        if (server.services) |services| {
+            if (helper) services.trackHelper(pid, cmd) catch |err| {
                 log.err("could not supervise helper '{s}': {}", .{ cmd, err });
                 std.posix.kill(-pid, std.posix.SIG.KILL) catch {};
-            } else s.trackChild(pid) catch {};
+            } else services.trackChild(pid) catch {};
         }
     }
     return child.id;
@@ -329,9 +329,9 @@ fn directionalCenter(top: *Toplevel) struct { x: i32, y: i32 } {
     const x = top.x + @divTrunc(top.chrome_width, 2);
     const y = top.y + @divTrunc(top.chrome_height, 2);
     const zones = @import("../hybrid_zones.zig");
-    if (zones.forWindow(top)) |v| {
-        const p = v.display(zones.f(x), zones.f(y));
-        return .{ .x = zones.round(p.x), .y = zones.round(p.y) };
+    if (zones.forWindow(top)) |zone| {
+        const point = zone.display(zones.f(x), zones.f(y));
+        return .{ .x = zones.round(point.x), .y = zones.round(point.y) };
     }
     return .{ .x = x, .y = y };
 }
@@ -352,10 +352,10 @@ fn focusDirection(server: *Server, dir: Dir) void {
     const fy = origin.y;
     var best: ?*Toplevel = null;
     var best_score: i64 = std.math.maxInt(i64);
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |t| {
-        if (!@import("../workspaces.zig").visible(t) or t == focused or t.minimized or t.tab_hidden) continue;
-        const center = directionalCenter(t);
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
+        if (!@import("../workspaces.zig").visible(toplevel) or toplevel == focused or toplevel.minimized or toplevel.tab_hidden) continue;
+        const center = directionalCenter(toplevel);
         const tx = center.x;
         const ty = center.y;
         const dx = tx - fx;
@@ -378,13 +378,13 @@ fn focusDirection(server: *Server, dir: Dir) void {
         const score = primary + secondary * 2;
         if (score < best_score) {
             best_score = score;
-            best = t;
+            best = toplevel;
         }
     }
-    if (best) |t| {
-        server.world.focus(t);
+    if (best) |toplevel| {
+        server.world.focus(toplevel);
         if (server.getDefaultOutput()) |output| {
-            server.world.navigateTo(t, output);
+            server.world.navigateTo(toplevel, output);
         }
     }
 }
@@ -440,12 +440,12 @@ fn writeLayout(server: *Server, path: []const u8, last_hash: ?*?u64) !void {
     if (server.world.workspaces.active) return @import("../workspace_persistence.zig").save(server, path, last_hash);
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(gpa);
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |t| {
-        if (t.tab_hidden) continue;
-        const app_id = t.appId();
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
+        if (toplevel.tab_hidden) continue;
+        const app_id = toplevel.appId();
         try buf.print(gpa, "[[window]]\napp_id = \"{s}\"\nx = {d}\ny = {d}\nwidth = {d}\nheight = {d}\nzoom_index = {d}\n\n", .{
-            app_id, t.x, t.y, t.chrome_width, t.chrome_height, t.zoom_index,
+            app_id, toplevel.x, toplevel.y, toplevel.chrome_width, toplevel.chrome_height, toplevel.zoom_index,
         });
     }
     // Zero toplevels right now doesn't mean there's nothing worth
@@ -495,19 +495,19 @@ pub fn restoreLayoutFromPath(server: *Server, path: []const u8) !void {
         if (server.world.workspaces.active) {
             var restore = try @import("../workspace_persistence.zig").Restore.fromBytes(bytes);
             defer restore.deinit();
-            var it = server.world.toplevels.iterator(.reverse);
-            while (it.next()) |top| restore.apply(server, top);
-            it = server.world.toplevels.iterator(.reverse);
-            while (it.next()) |top| restore.finish(server, top);
+            var iterator = server.world.toplevels.iterator(.reverse);
+            while (iterator.next()) |top| restore.apply(server, top);
+            iterator = server.world.toplevels.iterator(.reverse);
+            while (iterator.next()) |top| restore.finish(server, top);
             if (server.layout_autosave) |autosave| for (restore.parsed.value.workspaces) |workspace| autosave.touch(&.{workspace.id});
         } else {
             const saved = try @import("config").workspace_layout.parse(a, bytes);
             var used: std.AutoHashMapUnmanaged(u64, void) = .empty;
             for (saved.value.windows) |window| {
                 const top = matchSavedWindow(server, window.app_id, &used, a) orelse continue;
-                const c = window.canvas orelse continue;
-                top.restoreGeometryNow(.{ .x = c.geometry.x, .y = c.geometry.y, .width = c.geometry.width, .height = c.geometry.height });
-                top.setZoomOrigin(@min(c.zoom_index, camera_mod.zoom_levels.len - 1));
+                const canvas = window.canvas orelse continue;
+                top.restoreGeometryNow(.{ .x = canvas.geometry.x, .y = canvas.geometry.y, .width = canvas.geometry.width, .height = canvas.geometry.height });
+                top.setZoomOrigin(@min(canvas.zoom_index, camera_mod.zoom_levels.len - 1));
                 @import("../workspaces.zig").keepClassicWindowVisible(top);
             }
         }
@@ -577,16 +577,16 @@ pub const FlatRestore = struct {
         const applying = server.undo.applying;
         server.undo.applying = true;
         defer server.undo.applying = applying;
-        var it = server.world.toplevels.iterator(.reverse);
-        while (it.next()) |top| {
+        var iterator = server.world.toplevels.iterator(.reverse);
+        while (iterator.next()) |top| {
             if (top.tab_hidden or self.placed.contains(top.id)) continue;
             const row = self.layout.claim(top.appId()) orelse continue;
             self.placed.put(self.arena.allocator(), top.id, {}) catch continue;
             // Claimed even when skipped, so a later attempt cannot move it. A
             // window that is already full-screen or maximized keeps its own geometry.
             if (top.isFullscreen() or top.isMaximized()) continue;
-            if (row.geometry) |g| {
-                top.restoreGeometryNow(.{ .x = g.x, .y = g.y, .width = g.width, .height = g.height });
+            if (row.geometry) |geometry| {
+                top.restoreGeometryNow(.{ .x = geometry.x, .y = geometry.y, .width = geometry.width, .height = geometry.height });
                 top.setZoomOrigin(@min(row.zoom_index, camera_mod.zoom_levels.len - 1));
             } else {
                 top.setPosition(row.x, row.y);
@@ -598,8 +598,8 @@ pub const FlatRestore = struct {
 };
 
 fn matchSavedWindow(server: *Server, app_id: []const u8, used: *std.AutoHashMapUnmanaged(u64, void), a: std.mem.Allocator) ?*Toplevel {
-    var it = server.world.toplevels.iterator(.reverse);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.reverse);
+    while (iterator.next()) |top| {
         if (top.tab_hidden or used.contains(top.id) or !std.mem.eql(u8, top.appId(), app_id)) continue;
         used.put(a, top.id, {}) catch return null;
         return top;
@@ -620,16 +620,16 @@ fn executeUndo(server: *Server) void {
     if (server.undo.pending) |pending| {
         const live: @import("../undo.zig").Live = switch (pending.kind) {
             .move, .resize, .window_zoom => if (pending.window) |w| blk: {
-                if (server.findToplevelById(w.id)) |t| {
-                    const geom = t.clientGeometry();
+                if (server.findToplevelById(w.id)) |toplevel| {
+                    const geom = toplevel.clientGeometry();
                     break :blk .{ .window = .{
-                        .id = t.id,
-                        .x = t.x,
-                        .y = t.y,
+                        .id = toplevel.id,
+                        .x = toplevel.x,
+                        .y = toplevel.y,
                         .width = geom.width,
                         .height = geom.height,
-                        .zoom_index = t.zoom_index,
-                        .panorama_workspace = if (pending.kind == .move) @import("../world/panorama.zig").stackingWorkspace(t) else null,
+                        .zoom_index = toplevel.zoom_index,
+                        .panorama_workspace = if (pending.kind == .move) @import("../world/panorama.zig").stackingWorkspace(toplevel) else null,
                     } };
                 }
                 break :blk .none;

@@ -1,6 +1,6 @@
 const i18n = @import("i18n");
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const grid = @import("grid.zig");
 const text = @import("ui").text;
 const input = @import("ui").widgets.text_input;
@@ -30,7 +30,10 @@ pub const Geometry = struct {
     }
 };
 
+const interaction = @import("ui").button_interaction;
+
 pub const Editor = struct {
+    buttons: [2]interaction.Control = @splat(.{}),
     field: Widget = .{ .kind = .{ .text_input = .{ .placeholder = "", .value = &.{}, .on_change = changed } } },
     scroll: f64 = 0,
     raster_scale: f32 = 1,
@@ -72,8 +75,8 @@ pub const Editor = struct {
             },
         }
     }
-    pub fn point(self: *Editor, g: Geometry, x: f64, extend: bool) void {
-        const target = x - (textArea(g).x - self.scroll);
+    pub fn point(self: *Editor, geometry: Geometry, x: f64, extend: bool) void {
+        const target = x - (textArea(geometry).x - self.scroll);
         const pos = text.offsetAtX(self.value(), .manrope, font_size, self.raster_scale, @floatCast(target)) catch return;
         input.setCursor(&self.field, pos, extend);
     }
@@ -81,21 +84,29 @@ pub const Editor = struct {
         return text.measureWidthF(value_, .manrope, font_size, self.raster_scale) catch 0;
     }
 
+    pub fn stepButtons(self: *Editor, now: i64, g: Geometry, mx: f64, my: f64) interaction.Frame {
+        var frame = interaction.Frame.init(now, rectOf(g.panel), mx, my);
+        for ([_]grid.Rect{ g.confirm, g.cancel }, &self.buttons) |rect, *control| {
+            frame.update(control, local(rect, g.panel), .ghost, .{});
+        }
+        return frame;
+    }
+
     /// A popover card holding the shared field and ✓ / ✕ buttons.
-    pub fn draw(self: *Editor, cr: *c.cairo_t, g: Geometry, mx: f64, my: f64) void {
-        const t = ui_theme.shellPalette();
-        const p = g.panel;
-        if (shell_ui.Layer.begin(cr, rectOf(p))) |begun| {
+    pub fn draw(self: *Editor, cr: *c.cairo_t, g: Geometry) void {
+        const palette = ui_theme.shellPalette();
+        const panel = g.panel;
+        if (shell_ui.Layer.begin(cr, rectOf(panel))) |begun| {
             var layer = begun;
             const r = &layer.renderer;
-            r.fillRect(0, 0, @floatFromInt(p.w), @floatFromInt(p.h), .{ .color = .{ t.window_bg[0], t.window_bg[1], t.window_bg[2], 1 }, .radius = 12, .border_width = 1, .border_color = t.border_hover });
-            _ = ui_field.paintFrame(r, local(g.field, p), .{}, .{ .focused = true });
-            for ([_]grid.Rect{ g.confirm, g.cancel }, 0..) |b, i| ui_button.paint(r, local(b, p), .{
+            r.fillRect(0, 0, @floatFromInt(panel.w), @floatFromInt(panel.h), .{ .color = .{ palette.window_bg[0], palette.window_bg[1], palette.window_bg[2], 1 }, .radius = 12, .border_width = 1, .border_color = palette.border_hover });
+            _ = ui_field.paintFrame(r, local(g.field, panel), .{}, .{ .focused = true });
+            for ([_]grid.Rect{ g.confirm, g.cancel }, 0..) |b, i| ui_button.paint(r, local(b, panel), .{
                 .variant = .ghost,
                 .icon = if (i == 0) .checkmark else .close,
                 .icon_scale = 0.55,
                 .label = if (i == 0) i18n.tr("Rename") else i18n.tr("Cancel"),
-            }, .{ .pointer = if (b.contains(mx, my)) .hover else .idle });
+            }, self.buttons[i].state);
             layer.finish();
         }
         self.raster_scale = shell_ui.scaleOf(cr);
@@ -107,23 +118,23 @@ pub const Editor = struct {
         self.scroll = @min(self.scroll, @max(0, self.measure(data.value) - visible + 1));
         self.scroll = @round(self.scroll * self.raster_scale) / self.raster_scale;
         const origin = area.x - self.scroll;
-        const m = shell_ui.fontMetrics(cr, font_size);
-        const ink = m.ascent + m.descent;
+        const metrics = shell_ui.fontMetrics(cr, font_size);
+        const ink = metrics.ascent + metrics.descent;
         const top = area.y + (area.h - ink) / 2;
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
         c.cairo_rectangle(cr, area.x, area.y, area.w, area.h);
         c.cairo_clip(cr);
         if (data.selection()) |range| {
-            setSource(cr, t.selectionColor());
+            setSource(cr, palette.selectionColor());
             c.cairo_rectangle(cr, origin + self.measure(data.value[0..range.start]), top, self.measure(data.value[0..range.end]) - self.measure(data.value[0..range.start]), ink);
             c.cairo_fill(cr);
         }
-        setSource(cr, t.fg);
-        shell_ui.drawText(cr, data.value, origin, top + m.ascent, font_size, false);
+        setSource(cr, palette.fg);
+        shell_ui.drawText(cr, data.value, origin, top + metrics.ascent, font_size, false);
         if (data.selection() == null) {
-            setSource(cr, t.caretColor());
-            c.cairo_rectangle(cr, origin + caret, top, t.caret_width, ink);
+            setSource(cr, palette.caretColor());
+            c.cairo_rectangle(cr, origin + caret, top, palette.caret_width, ink);
             c.cairo_fill(cr);
         }
     }
@@ -132,16 +143,16 @@ pub const Editor = struct {
 const font_size = 13;
 
 /// Where the name runs inside the field, in desktop coordinates.
-fn textArea(g: Geometry) ui_field.Rect {
-    return ui_field.arrange(rectOf(g.field), .{}, ui_theme.shellPalette()).text;
+fn textArea(geometry: Geometry) ui_field.Rect {
+    return ui_field.arrange(rectOf(geometry.field), .{}, ui_theme.shellPalette()).text;
 }
 
-fn rectOf(r: grid.Rect) ui_field.Rect {
-    return .{ .x = @floatFromInt(r.x), .y = @floatFromInt(r.y), .w = @floatFromInt(r.w), .h = @floatFromInt(r.h) };
+fn rectOf(rect: grid.Rect) ui_field.Rect {
+    return .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .w = @floatFromInt(rect.w), .h = @floatFromInt(rect.h) };
 }
 
-fn local(r: grid.Rect, origin: grid.Rect) ui_field.Rect {
-    return .{ .x = @floatFromInt(r.x - origin.x), .y = @floatFromInt(r.y - origin.y), .w = @floatFromInt(r.w), .h = @floatFromInt(r.h) };
+fn local(rect: grid.Rect, origin: grid.Rect) ui_field.Rect {
+    return .{ .x = @floatFromInt(rect.x - origin.x), .y = @floatFromInt(rect.y - origin.y), .w = @floatFromInt(rect.w), .h = @floatFromInt(rect.h) };
 }
 
 fn setSource(cr: *c.cairo_t, color: [4]f32) void {

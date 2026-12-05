@@ -32,7 +32,7 @@ const power_profiles_mod = @import("power_profiles.zig");
 const services_mod = @import("session/services.zig");
 const layout_autosave_mod = @import("session/layout_autosave.zig");
 const notifications_mod = @import("notifications/mod.zig");
-const polkit_mod = @import("polkit/mod.zig");
+const polkit_mod = @import("polkit/agent.zig");
 const undo_mod = @import("undo.zig");
 
 const VirtualInput = @import("input/virtual.zig").VirtualInput;
@@ -102,6 +102,11 @@ pub const CompositorError = error{
 wl_server: *wl.Server,
 backend: *wlr.Backend,
 renderer: *wlr.Renderer,
+renderer_fallback: bool = false,
+renderer_hdr_cursor: bool = false,
+renderer_device_lost: bool = false,
+renderer_lost: wl.Listener(void) = .init(@import("server/renderer.zig").deviceLost),
+vulkan_available: ?bool = null,
 // GPU timestamps cost three context switches and a flush on every frame, so
 // the timer starts with the first performance-stats request and stops again
 // once requests stop (see ensureGpuTimer/expireGpuTimer).
@@ -204,6 +209,8 @@ startup_tasks: @import("startup_tasks.zig") = .{},
 reveal: @import("reveal.zig") = .{},
 /// The compositor-drawn desktop, while `[desktop] enabled`.
 desktop: ?*@import("desktop/embedded.zig").Desktop = null,
+/// Lives across Desktop disable/re-enable; drained only at final teardown.
+desktop_properties_reaper: ?*@import("files/reaper.zig").Reaper = null,
 io: std.Io,
 environ: std.process.Environ,
 /// Original argv, for `restart_shell`'s re-exec (see config/actions.zig).
@@ -293,8 +300,8 @@ session: ?*wlr.Session = null,
 session_active: wl.Listener(void) = .init(handleSessionActive),
 
 pub fn findToplevelById(server: *Server, id: u64) ?*@import("Toplevel.zig") {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (toplevel.id == id) return toplevel;
     }
     return null;
@@ -309,16 +316,16 @@ pub const undoNowMs = @import("platform").clock.monotonicMs;
 /// that published it (`capture/manager.zig`'s `new_request` handler needs
 /// this; the handle carries no back-pointer of its own).
 pub fn findToplevelByForeignHandle(server: *Server, handle: *wlr.ExtForeignToplevelHandleV1) ?*@import("Toplevel.zig") {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |toplevel| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |toplevel| {
         if (toplevel.foreign_handle == handle) return toplevel;
     }
     return null;
 }
 
 pub fn findOutputByName(server: *Server, name: []const u8) ?*Output {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         const out_name = std.mem.span(output.wlr_output.name);
         if (std.mem.eql(u8, out_name, name)) return output;
     }
@@ -350,8 +357,8 @@ pub fn getDefaultOutput(server: *Server) ?*Output {
 }
 
 pub fn preferredPrimaryOutput(server: *Server) ?*Output {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!output.isLogicallyEnabled()) continue;
         if (Output.configured(server, output.wlr_output)) |config| {
             if (config.primary) return output;
@@ -366,8 +373,8 @@ pub fn effectivePrimaryOutput(server: *Server) ?*Output {
 }
 
 pub fn firstAvailableOutput(server: *Server) ?*Output {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (output.isAvailable()) return output;
     }
     return null;
@@ -382,9 +389,9 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
 /// <sysconfdir>/rediwm/greeter.toml, else built-in defaults.
 pub fn loadGreeterConfig(io: std.Io, environ: std.process.Environ) !config_loader.Config {
     const allocator = @import("main.zig").gpa;
-    const path = if (environ.getPosix("REDIWM_CONFIG")) |p| (if (p.len > 0) p else null) else null;
+    const path = if (environ.getPosix("REDIWM_CONFIG")) |value| (if (value.len > 0) value else null) else null;
     const system = @import("install_paths").sysconfdir ++ "/rediwm/greeter.toml";
-    if (path) |p| return parseGreeterFile(p, allocator, io);
+    if (path) |value| return parseGreeterFile(value, allocator, io);
     std.Io.Dir.cwd().access(io, system, .{}) catch return config_loader.default(allocator);
     return parseGreeterFile(system, allocator, io);
 }
@@ -419,7 +426,7 @@ pub fn applyChildEnvWithToken(server: *Server, map: *child_env.Map, token: ?[]co
         .app_scopes = server.app_scopes != null,
         .wayland_display = server.wl_server_socket_name,
         .ipc_socket = server.ipc_socket_path,
-        .x11_display = if (server.xwayland) |xw| xw.displayName() else null,
+        .x11_display = if (server.xwayland) |xwayland| xwayland.displayName() else null,
         .activation_token = token,
         .cursor_theme = cursor_theme.managerTheme(server.config.input.cursor_theme),
         .cursor_size = server.config.input.cursor_size,
@@ -502,8 +509,8 @@ pub fn openAppearance(server: *Server) void {
 }
 
 pub fn scheduleFrames(server: *Server) void {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| output.wlr_output.scheduleFrame();
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| output.wlr_output.scheduleFrame();
 }
 
 // server/icons.zig
@@ -546,7 +553,7 @@ pub const IconNameCache = struct {
         if (!self.primed or self.generation != snap.generation) {
             self.generation = snap.generation;
             self.primed = true;
-            for (&self.entries) |*e| e.filled = false;
+            for (&self.entries) |*entry| entry.filled = false;
         }
         if (app_id.len == 0 or app_id.len > max_len) return iconNameForAppId(snap, app_id);
 
@@ -581,7 +588,6 @@ pub const gpu_timer_idle_ns: u64 = 5 * 60 * std.time.ns_per_s;
 
 // server/wallpaper.zig
 pub const themeColorArgb = server_wallpaper.themeColorArgb;
-pub const applyDecodedWallpaper = server_wallpaper.applyDecodedWallpaper;
 pub const handleCatalogWake = server_wallpaper.handleCatalogWake;
 pub const reloadWallpaper = server_wallpaper.reloadWallpaper;
 pub const saveLoginTheme = server_wallpaper.saveLoginTheme;

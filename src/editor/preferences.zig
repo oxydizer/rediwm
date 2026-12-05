@@ -1,6 +1,6 @@
 //! Editor-specific preferences, kept separate from compositor configuration.
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 
 pub const Preferences = struct {
     line_numbers: bool = false,

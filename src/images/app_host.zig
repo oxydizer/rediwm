@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const wl = @import("app_kit").wayland.client.wl;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const Region = @import("ui").repaint.Region;
 const App = @import("app.zig").App;
 
@@ -17,7 +17,7 @@ pub fn onLoop(self: *App, now: i64) void {
 pub fn pollFds(self: *App, fds: []c.struct_pollfd) usize {
     fds[0] = .{ .fd = self.loader.fds[0], .events = c.POLLIN, .revents = 0 };
     fds[1] = .{ .fd = self.thumbnail_loader.fds[0], .events = c.POLLIN, .revents = 0 };
-    fds[2] = .{ .fd = if (self.operation) |op| op.fds[0] else -1, .events = c.POLLIN, .revents = 0 };
+    fds[2] = .{ .fd = if (self.operation) |operation| operation.fds[0] else -1, .events = c.POLLIN, .revents = 0 };
     return 3;
 }
 
@@ -41,7 +41,7 @@ pub fn frameDamage(self: *App) Region {
     var damage: Region = .{};
     if (self.dirty) damage = .whole else {
         if (self.toolbar_dirty) damage.add(.{ .x = 0, .y = 0, .w = self.w, .h = @intFromFloat(@ceil(self.toolbarBottom())) });
-        for (self.pointer_damage.slice()) |r| damage.add(r);
+        for (self.pointer_damage.slice()) |area| damage.add(area);
     }
     self.toolbar_dirty = false;
     self.pointer_damage.clear();

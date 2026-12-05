@@ -12,67 +12,67 @@ const PanModifier = types.PanModifier;
 const InputConfig = @import("loader.zig").InputConfig;
 const OutputConfig = @import("loader.zig").OutputConfig;
 
-pub fn outputsLayoutEql(a: []const OutputConfig, b: []const OutputConfig) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| {
+pub fn outputsLayoutEql(first: []const OutputConfig, second: []const OutputConfig) bool {
+    if (first.len != second.len) return false;
+    for (first, second) |left, right| {
         if (!std.mem.eql(u8, left.name, right.name) or left.x != right.x or left.y != right.y or left.scale != right.scale or left.width != right.width or left.height != right.height or left.refresh_mhz != right.refresh_mhz or left.enabled != right.enabled or left.primary != right.primary or left.transform != right.transform) return false;
     }
     return true;
 }
 
-pub fn outputsAdaptiveSyncEql(a: []const OutputConfig, b: []const OutputConfig) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| {
+pub fn outputsAdaptiveSyncEql(first: []const OutputConfig, second: []const OutputConfig) bool {
+    if (first.len != second.len) return false;
+    for (first, second) |left, right| {
         if (!std.mem.eql(u8, left.name, right.name) or left.adaptive_sync != right.adaptive_sync) return false;
     }
     return true;
 }
 
-pub fn outputsHdrEql(a: []const OutputConfig, b: []const OutputConfig) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| {
+pub fn outputsHdrEql(first: []const OutputConfig, second: []const OutputConfig) bool {
+    if (first.len != second.len) return false;
+    for (first, second) |left, right| {
         if (!std.mem.eql(u8, left.name, right.name) or left.hdr != right.hdr or left.sdr_white != right.sdr_white) return false;
     }
     return true;
 }
 
-pub fn outputsColorEql(a: []const OutputConfig, b: []const OutputConfig) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |left, right| {
+pub fn outputsColorEql(first: []const OutputConfig, second: []const OutputConfig) bool {
+    if (first.len != second.len) return false;
+    for (first, second) |left, right| {
         if (!std.mem.eql(u8, left.name, right.name) or left.night_light != right.night_light or left.gamma != right.gamma) return false;
     }
     return true;
 }
 
-pub fn outputsEql(a: []const OutputConfig, b: []const OutputConfig) bool {
-    return outputsLayoutEql(a, b);
+pub fn outputsEql(first: []const OutputConfig, second: []const OutputConfig) bool {
+    return outputsLayoutEql(first, second);
 }
 
-pub fn nightLightEql(a: NightLightConfig, b: NightLightConfig) bool {
-    return a.enabled == b.enabled and
-        a.schedule == b.schedule and
-        a.temperature == b.temperature and
-        a.day_temperature == b.day_temperature and
-        a.start == b.start and
-        a.end == b.end and
-        a.transition_minutes == b.transition_minutes and
-        a.latitude == b.latitude and
-        a.longitude == b.longitude;
+pub fn nightLightEql(first: NightLightConfig, second: NightLightConfig) bool {
+    return first.enabled == second.enabled and
+        first.schedule == second.schedule and
+        first.temperature == second.temperature and
+        first.day_temperature == second.day_temperature and
+        first.start == second.start and
+        first.end == second.end and
+        first.transition_minutes == second.transition_minutes and
+        first.latitude == second.latitude and
+        first.longitude == second.longitude;
 }
 
 pub fn wheelAccel(cfg: InputConfig) ui_wheel.Accel {
     return .{ .gain = cfg.wheel_acceleration, .max = cfg.wheel_acceleration_max };
 }
 
-pub fn inputEql(a: InputConfig, b: InputConfig) bool {
+pub fn inputEql(first: InputConfig, second: InputConfig) bool {
     inline for (@typeInfo(InputConfig).@"struct".field_names) |field_name| {
-        const left = @field(a, field_name);
-        const right = @field(b, field_name);
+        const left = @field(first, field_name);
+        const right = @field(second, field_name);
         switch (@FieldType(InputConfig, field_name)) {
             []const u8 => if (!std.mem.eql(u8, left, right)) return false,
             []const []const u8 => {
                 if (left.len != right.len) return false;
-                for (left, right) |l, r| if (!std.mem.eql(u8, l, r)) return false;
+                for (left, right) |first_item, second_item| if (!std.mem.eql(u8, first_item, second_item)) return false;
             },
             bool, u32, f32 => if (left != right) return false,
             AccelProfile, PanModifier => if (left != right) return false,
@@ -83,10 +83,10 @@ pub fn inputEql(a: InputConfig, b: InputConfig) bool {
     return true;
 }
 
-pub fn themeEql(a: Theme, b: Theme) bool {
+pub fn themeEql(first: Theme, second: Theme) bool {
     inline for (@typeInfo(Theme).@"struct".field_names) |field_name| {
-        const left = @field(a, field_name);
-        const right = @field(b, field_name);
+        const left = @field(first, field_name);
+        const right = @field(second, field_name);
         if (@FieldType(Theme, field_name) == []const u8) {
             if (!std.mem.eql(u8, left, right)) return false;
         } else if (!std.meta.eql(left, right)) return false;

@@ -21,9 +21,9 @@ pub fn hidden(items: []const []const u8, name: []const u8) bool {
     return false;
 }
 
-pub fn shownIn(c: *const config.CompositorConfig, shortcut: Shortcut) bool {
-    if (shortcut == .trash) return c.dock_show_trash;
-    return !hidden(c.dock_hidden_shortcuts, @tagName(shortcut));
+pub fn shownIn(compositor_config: *const config.CompositorConfig, shortcut: Shortcut) bool {
+    if (shortcut == .trash) return compositor_config.dock_show_trash;
+    return !hidden(compositor_config.dock_hidden_shortcuts, @tagName(shortcut));
 }
 
 pub fn shortcutShown(self: *const Self, shortcut: Shortcut) bool {
@@ -100,8 +100,8 @@ pub fn openWindowPicker(self: *Self, index: usize) bool {
     const matches = self.shortcutApps(snapshot.entries, scratch.allocator());
     var ids: std.ArrayList(u64) = .empty;
     defer ids.deinit(gpa);
-    var it = output.server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = output.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (!self.showsWindow(top)) continue;
         const same = if (self.pin_of[index]) |pin|
             self.pinFor(top) == pin
@@ -136,8 +136,8 @@ pub fn metrics(self: *const Self) Metrics {
 
 /// Put the running indicator on the output-edge side of each upright icon.
 pub fn buttonCross(self: *const Self) i32 {
-    const m = self.metrics();
-    return if (self.position == .top or self.position == .left) m.height - m.length(8) - m.length(48) else m.length(8);
+    const sizes = self.metrics();
+    return if (self.position == .top or self.position == .left) sizes.height - sizes.length(8) - sizes.length(48) else sizes.length(8);
 }
 
 pub const AppMatch = struct {
@@ -196,8 +196,8 @@ pub fn rebuild(self: *Self, capacity: usize, area: wlr.Box) !void {
     const focused = @import("../ipc/handlers.zig").findFocusedToplevel(output.server);
     var tops: std.ArrayList(*Toplevel) = .empty;
     defer tops.deinit(gpa);
-    var it = output.server.world.toplevels.iterator(.forward);
-    windows: while (it.next()) |top| {
+    var iterator = output.server.world.toplevels.iterator(.forward);
+    windows: while (iterator.next()) |top| {
         if (!self.showsWindow(top)) continue;
         // Every running app shows: on its pin, on its shortcut, or as a window.
         if (self.pinFor(top)) |pin| {
@@ -223,8 +223,8 @@ pub fn rebuild(self: *Self, capacity: usize, area: wlr.Box) !void {
         }
     }
     std.mem.sort(*Toplevel, tops.items, {}, struct {
-        fn less(_: void, a: *Toplevel, b: *Toplevel) bool {
-            return a.id < b.id;
+        fn less(_: void, left: *Toplevel, right: *Toplevel) bool {
+            return left.id < right.id;
         }
     }.less);
     self.windows = tops.items.len;
@@ -232,10 +232,10 @@ pub fn rebuild(self: *Self, capacity: usize, area: wlr.Box) !void {
     const window_count = @min(capacity, self.windows);
     self.count = window_count + self.fixedCount();
     self.position = output.server.config.compositor.dock_position;
-    const m: Metrics = .{ .height = @intCast(output.server.config.compositor.dock_height) };
-    const length = @as(i32, @intCast(self.count)) * m.itemStep() + m.padding() * 2;
-    self.box.width = if (self.position.vertical()) m.height else length;
-    self.box.height = if (self.position.vertical()) length else m.height;
+    const sizes: Metrics = .{ .height = @intCast(output.server.config.compositor.dock_height) };
+    const length = @as(i32, @intCast(self.count)) * sizes.itemStep() + sizes.padding() * 2;
+    self.box.width = if (self.position.vertical()) sizes.height else length;
+    self.box.height = if (self.position.vertical()) length else sizes.height;
     self.scale = output.wlr_output.scale;
     const hovered = self.dispatcher.hovered != null;
     self.dispatcher.reset();
@@ -274,7 +274,7 @@ pub fn rebuild(self: *Self, capacity: usize, area: wlr.Box) !void {
     for (self.animations[0..self.count], 0..) |*pill, i| {
         const shortcut = self.shortcuts[i];
         const id = self.ids[i];
-        const pin: u64 = if (self.pin_of[i]) |p| self.pins[p].hash else 0;
+        const pin: u64 = if (self.pin_of[i]) |pin_of| self.pins[pin_of].hash else 0;
         pill.* = .{ .shortcut = shortcut, .pin = pin, .id = id };
         // Widget indexes move as windows open or items are removed. A
         // shortcut or pin keeps its animation when its representative window changes.
@@ -298,36 +298,36 @@ pub fn rebuild(self: *Self, capacity: usize, area: wlr.Box) !void {
 }
 
 pub fn setButton(self: *Self, index: usize, shortcut: ?Shortcut, id: u64) void {
-    const m = self.metrics();
+    const sizes = self.metrics();
     self.ids[index] = id;
     self.shortcuts[index] = shortcut;
     self.buttons[index] = .{
-        .name = if (shortcut) |s| @tagName(s) else if (self.pin_of[index]) |p|
-            std.fmt.allocPrint(self.arena.allocator(), "pin_{s}", .{self.pins[p].id}) catch "pin"
+        .name = if (shortcut) |kind| @tagName(kind) else if (self.pin_of[index]) |pin_of|
+            std.fmt.allocPrint(self.arena.allocator(), "pin_{s}", .{self.pins[pin_of].id}) catch "pin"
         else
             std.fmt.allocPrint(self.arena.allocator(), "window_{d}", .{id}) catch "window",
         .kind = .{ .button = .{ .label = self.arena.allocator().dupe(u8, self.label(index)) catch "Application", .variant = .ghost, .owner = self, .id = index, .on_click = clicked } },
-        .computed_x = @floatFromInt(if (self.position.vertical()) self.buttonCross() else @as(i32, @intCast(index)) * m.itemStep() + m.padding()),
-        .computed_y = @floatFromInt(if (self.position.vertical()) @as(i32, @intCast(index)) * m.itemStep() + m.padding() else self.buttonCross()),
-        .computed_width = @floatFromInt(m.length(48)),
-        .computed_height = @floatFromInt(m.length(48)),
+        .computed_x = @floatFromInt(if (self.position.vertical()) self.buttonCross() else @as(i32, @intCast(index)) * sizes.itemStep() + sizes.padding()),
+        .computed_y = @floatFromInt(if (self.position.vertical()) @as(i32, @intCast(index)) * sizes.itemStep() + sizes.padding() else self.buttonCross()),
+        .computed_width = @floatFromInt(sizes.length(48)),
+        .computed_height = @floatFromInt(sizes.length(48)),
     };
 }
 
 pub fn topAt(self: *Self, index: usize) ?*Toplevel {
     const id = self.ids[index];
     if (id == 0) return null;
-    var it = self.output.?.server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (top.id == id and top.in_world and !top.backend_gone and !top.closing) return top;
+    var iterator = self.output.?.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (top.id == id and top.in_world and !top.backend_gone and !top.closing) return top;
     return null;
 }
 
 pub fn setButtonZoom(self: *Self, index: usize, zoom: f32) void {
-    const m = self.metrics();
-    const base: f32 = @floatFromInt(m.length(48));
+    const sizes = self.metrics();
+    const base: f32 = @floatFromInt(sizes.length(48));
     const icon = self.iconBox(index, zoom, 36);
     const button = &self.buttons[index];
-    const along: f32 = @floatFromInt(@as(i32, @intCast(index)) * m.itemStep() + m.padding());
+    const along: f32 = @floatFromInt(@as(i32, @intCast(index)) * sizes.itemStep() + sizes.padding());
     const cross: f32 = @floatFromInt(self.buttonCross());
     const x = if (self.position.vertical()) cross else along;
     const y = if (self.position.vertical()) along else cross;
@@ -348,22 +348,22 @@ pub fn zoomRange(self: *const Self) struct { min: f32, max: f32 } {
 
 /// Keep the icon's screen-edge side fixed as it grows toward the desktop.
 pub fn iconBox(self: *const Self, index: usize, zoom: f32, reference: f32) ui.layout.Widget.PaintBounds {
-    const m = self.metrics();
-    const base: f32 = @floatFromInt(m.length(reference));
+    const sizes = self.metrics();
+    const base: f32 = @floatFromInt(sizes.length(reference));
     const side = base * zoom;
-    const along = @as(f32, @floatFromInt(@as(i32, @intCast(index)) * m.itemStep() + m.padding())) + @as(f32, @floatFromInt(m.length(48))) / 2;
+    const along = @as(f32, @floatFromInt(@as(i32, @intCast(index)) * sizes.itemStep() + sizes.padding())) + @as(f32, @floatFromInt(sizes.length(48))) / 2;
     const inward: f32 = if (self.position == .bottom or self.position == .right) -1 else 1;
-    const cross = @as(f32, @floatFromInt(self.buttonCross())) + @as(f32, @floatFromInt(m.length(48))) / 2 + inward * (side - base) / 2;
+    const cross = @as(f32, @floatFromInt(self.buttonCross())) + @as(f32, @floatFromInt(sizes.length(48))) / 2 + inward * (side - base) / 2;
     return .{ .x = (if (self.position.vertical()) cross else along) - side / 2, .y = (if (self.position.vertical()) along else cross) - side / 2, .w = side, .h = side };
 }
 
 /// Only the foreground raster extends beyond the background at large zooms.
 pub fn rasterBox(self: *const Self) wlr.Box {
     const icon = self.iconBox(0, self.zoomRange().max, 36);
-    const m = self.metrics();
+    const sizes = self.metrics();
     const cross = if (self.position.vertical()) icon.x else icon.y;
     const before: i32 = @intFromFloat(@ceil(@max(0, -cross)));
-    const after: i32 = @intFromFloat(@ceil(@max(0, cross + icon.w - @as(f32, @floatFromInt(m.height)))));
+    const after: i32 = @intFromFloat(@ceil(@max(0, cross + icon.w - @as(f32, @floatFromInt(sizes.height)))));
     return if (self.position.vertical())
         .{ .x = -before, .y = 0, .width = self.box.width + before + after, .height = self.box.height }
     else
@@ -378,6 +378,6 @@ pub fn label(self: *Self, index: usize) []const u8 {
         .settings => @import("i18n").tr("Settings"),
         .trash => @import("i18n").tr("Trash"),
     };
-    if (self.pin_of[index]) |p| return self.pins[p].name;
+    if (self.pin_of[index]) |pin_of| return self.pins[pin_of].name;
     return if (self.topAt(index)) |top| top.title() else @import("i18n").tr("Application");
 }

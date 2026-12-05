@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const ui_profile = @import("ui_profile.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const header = @import("header.zig");
 const shell_ui = @import("ui").cairo;
@@ -86,11 +86,10 @@ fn filenameTooltipSignature(
     signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&self.scale));
     signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&titlebar_height));
     signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&index));
-    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.app_toolbar));
-    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.app_divider));
+    const style = @import("app_items.zig").filenameTipLook();
+    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&style));
     const text_size = shell_ui.textSize();
-    signature = std.hash.Wyhash.hash(signature, std.mem.asBytes(&text_size));
-    return std.hash.Wyhash.hash(signature, std.mem.asBytes(&ui_theme.global.window_fg));
+    return std.hash.Wyhash.hash(signature, std.mem.asBytes(&text_size));
 }
 
 fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
@@ -179,11 +178,9 @@ fn syncFilenameTooltip(self: *Client, titlebar_height: i32) !bool {
         if (self.compositor.?.createRegion()) |region| {
             defer region.destroy();
             // Region coordinates are surface-local logical pixels.
-            region.add(4, 0, logical_w - 8, 2);
-            region.add(2, 2, logical_w - 4, 2);
-            region.add(0, 4, logical_w, logical_h - 8);
-            region.add(2, logical_h - 2, logical_w - 4, 2);
-            region.add(4, logical_h - 4, logical_w - 8, 2);
+            for (@import("ui").widgets.tooltip.blurRects(logical_w, logical_h)) |part| {
+                region.add(part.x, part.y, part.w, part.h);
+            }
             effect.setBlurRegion(region);
         } else |_| {
             // Blur is an enhancement: region allocation failure must not
@@ -234,14 +231,14 @@ pub fn render(self: *Client) !void {
     var band: RowBand = .{ .y1 = 0, .y2 = bh };
     var cols: RowBand = .{ .y1 = 0, .y2 = bw }; // the same, for columns
     if (multi_partial) {
-        const s: f64 = @floatFromInt(self.scale);
+        const density: f64 = @floatFromInt(self.scale);
         band = .{ .y1 = bh, .y2 = 0 };
 
         for (self.app.progress_damage_regions[0..self.app.progress_damage_count]) |rect| {
-            const top = (rect.y + @as(f64, @floatFromInt(tbh))) * s;
-            const left = rect.x * s;
-            const bottom = top + rect.h * s;
-            const right = left + rect.w * s;
+            const top = (rect.y + @as(f64, @floatFromInt(tbh))) * density;
+            const left = rect.x * density;
+            const bottom = top + rect.h * density;
+            const right = left + rect.w * density;
             const pixel = PixelRect{
                 .x1 = @intFromFloat(std.math.clamp(@floor(left), 0, @as(f64, @floatFromInt(bw)))),
                 .y1 = @intFromFloat(std.math.clamp(@floor(top), 0, @as(f64, @floatFromInt(bh)))),
@@ -263,16 +260,16 @@ pub fn render(self: *Client) !void {
         c.cairo_surface_mark_dirty(buffer.image);
     } else if (partial) {
         const damage = self.app.paint_damage.?;
-        const s: f64 = @floatFromInt(self.scale);
-        const top = (damage.y + @as(f64, @floatFromInt(tbh))) * s;
-        const left = damage.x * s;
+        const density: f64 = @floatFromInt(self.scale);
+        const top = (damage.y + @as(f64, @floatFromInt(tbh))) * density;
+        const left = damage.x * density;
         band = .{
             .y1 = @intFromFloat(std.math.clamp(@floor(top), 0, @as(f64, @floatFromInt(bh)))),
-            .y2 = @intFromFloat(std.math.clamp(@ceil(top + damage.h * s), 0, @as(f64, @floatFromInt(bh)))),
+            .y2 = @intFromFloat(std.math.clamp(@ceil(top + damage.h * density), 0, @as(f64, @floatFromInt(bh)))),
         };
         cols = .{
             .y1 = @intFromFloat(std.math.clamp(@floor(left), 0, @as(f64, @floatFromInt(bw)))),
-            .y2 = @intFromFloat(std.math.clamp(@ceil(left + damage.w * s), 0, @as(f64, @floatFromInt(bw)))),
+            .y2 = @intFromFloat(std.math.clamp(@ceil(left + damage.w * density), 0, @as(f64, @floatFromInt(bw)))),
         };
         refreshBuffer(self, buffer, bw, bh);
         c.cairo_surface_mark_dirty(buffer.image);
@@ -471,8 +468,8 @@ pub fn renderTitlebar(self: *Client, cr: *c.cairo_t, w: i32, h: i32) void {
 
     const title = std.mem.span(self.app.getTitle());
     shell_ui.setSource(cr, ui_theme.global.window_fg);
-    const tw = app_mod.measureText(cr, title, 12, true);
-    app_mod.drawText(cr, title, (w_f - tw) / 2.0, h_f / 2.0 + 4, 12, true);
+    const text_width = app_mod.measureText(cr, title, 12, true);
+    app_mod.drawText(cr, title, (w_f - text_width) / 2.0, h_f / 2.0 + 4, 12, true);
 
     const close_w: f64 = @min(h_f, 32);
     const hovered = self.inside and self.pointer_y < h_f and self.pointer_x >= w_f - close_w;

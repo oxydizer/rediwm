@@ -14,26 +14,26 @@ pub fn owner(id: u8) u8 {
     return if (id > WS.count) id - WS.count else id;
 }
 
-pub fn active(ws: *const WS, id: u8) u8 {
+pub fn active(workspaces: *const WS, id: u8) u8 {
     if (id == 0 or id > WS.count) return id;
-    const pair = ws.slots[id - 1].zones orelse return id;
+    const pair = workspaces.slots[id - 1].zones orelse return id;
     return if (pair.first_active) id + WS.count else id;
 }
 
-pub fn activate(ws: *WS, id: u8) void {
+pub fn activate(workspaces: *WS, id: u8) void {
     if (id == 0) return;
-    if (ws.slots[owner(id) - 1].zones) |*pair| pair.first_active = id > WS.count;
+    if (workspaces.slots[owner(id) - 1].zones) |*pair| pair.first_active = id > WS.count;
 }
 
-pub fn settings(ws: *const WS, id: u8) ?format.Zone {
-    if (id == 0 or id > WS.slot_count or !ws.active) return null;
-    const pair = ws.slots[owner(id) - 1].zones orelse return null;
+pub fn settings(workspaces: *const WS, id: u8) ?format.Zone {
+    if (id == 0 or id > WS.slot_count or !workspaces.active) return null;
+    const pair = workspaces.slots[owner(id) - 1].zones orelse return null;
     return if (id > WS.count) pair.first else pair.second;
 }
 
-pub fn edit(ws: *WS, id: u8) ?*format.Zone {
+pub fn edit(workspaces: *WS, id: u8) ?*format.Zone {
     if (id == 0 or id > WS.slot_count) return null;
-    const pair = &(ws.slots[owner(id) - 1].zones orelse return null);
+    const pair = &(workspaces.slots[owner(id) - 1].zones orelse return null);
     return if (id > WS.count) &pair.first else &pair.second;
 }
 
@@ -99,15 +99,15 @@ pub fn forWindow(top: *const Top) ?View {
     if (settings(&top.server.world.workspaces, top.workspace_id) == null) return null;
     var parent = @constCast(top).parentWindow();
     for (0..32) |_| {
-        const p = parent orelse break;
-        if (p.fullscreen) return null;
-        parent = p.parentWindow();
+        const ancestor = parent orelse break;
+        if (ancestor.fullscreen) return null;
+        parent = ancestor.parentWindow();
     }
     return view(WS.outputFor(top) orelse return null, top.workspace_id);
 }
 
 pub fn scaleFor(top: *const Top) f64 {
-    return if (forWindow(top)) |v| v.scale else 1;
+    return if (forWindow(top)) |zone_view| zone_view.scale else 1;
 }
 
 pub fn contains(box: Box, x: f64, y: f64) bool {
@@ -126,21 +126,21 @@ pub fn at(out: *Output, x: f64, y: f64) ?u8 {
 pub fn setArrangement(server: *Server, selected: u8, choice: usize) void {
     if (selected == 0 or selected > WS.count or choice > 2) return;
     var id = selected;
-    const ws = &server.world.workspaces;
-    if (choice == 0 and ws.slots[id - 1].zones == null) return;
-    if (!ws.active) {
+    const workspaces = &server.world.workspaces;
+    if (choice == 0 and workspaces.slots[id - 1].zones == null) return;
+    if (!workspaces.active) {
         const display = server.getDefaultOutput() orelse return;
         @import("config_runtime/workspace_controls.zig").chooseMode(server, .tiling);
         id = display.workspace_id;
         if (id == 0) return;
     }
-    const slot = &ws.slots[id - 1];
+    const slot = &workspaces.slots[id - 1];
     const out = slot.output orelse server.getDefaultOutput() orelse return;
     if (server.world.panorama.output == out) @import("world/panorama.zig").close(server);
-    if (server.layout_autosave) |a| a.touch(&.{ id, id + WS.count });
+    if (server.layout_autosave) |autosave| autosave.touch(&.{ id, id + WS.count });
     WS.cancelGestures(server);
     WS.finishTransitions(server);
-    const peer = &ws.slots[id + WS.count - 1];
+    const peer = &workspaces.slots[id + WS.count - 1];
     if (choice == 0) {
         merge(server, id);
     } else {
@@ -159,22 +159,22 @@ pub fn setArrangement(server: *Server, selected: u8, choice: usize) void {
 /// Merge live memberships before discarding the companion layout. This also
 /// handles loading a single-zone snapshot over a split workspace.
 pub fn merge(server: *Server, id: u8) void {
-    const ws = &server.world.workspaces;
+    const workspaces = &server.world.workspaces;
     const companion = id + WS.count;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (top.workspace_id == companion) {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (top.workspace_id == companion) {
         top.workspace_id = id;
         top.auto_seen = null;
         top.auto_anchor = null;
         top.auto_reinsert = null;
-        if (top.activated) ws.slots[id - 1].focus = top.id;
+        if (top.activated) workspaces.slots[id - 1].focus = top.id;
     };
-    ws.slots[companion - 1] = .{};
-    ws.tiler.trees[companion - 1].deinit(gpa);
-    ws.tiler.strips[companion - 1].deinit(gpa);
-    ws.tiler.motions[companion - 1] = .{};
-    if (ws.slots[id - 1].zones) |pair| pair.deinit(gpa);
-    ws.slots[id - 1].zones = null;
+    workspaces.slots[companion - 1] = .{};
+    workspaces.tiler.trees[companion - 1].deinit(gpa);
+    workspaces.tiler.strips[companion - 1].deinit(gpa);
+    workspaces.tiler.motions[companion - 1] = .{};
+    if (workspaces.slots[id - 1].zones) |pair| pair.deinit(gpa);
+    workspaces.slots[id - 1].zones = null;
     if (server.input.open_control_center) |cc| @import("control_center/sections/zone_wallpaper.zig").workspaceMerged(cc, id);
 }
 
@@ -182,10 +182,10 @@ pub fn merge(server: *Server, id: u8) void {
 /// would otherwise be outside its fixed view. Canvas positions stay free.
 pub fn fitWindow(top: *Top, initial: bool) void {
     if (top.fullscreen or top.maximized or top.tile != null or top.auto_target != null) return;
-    const v = forWindow(top) orelse return;
-    const z = settings(&top.server.world.workspaces, top.workspace_id).?;
-    if (z.mode != .classic and !initial) return;
-    const box = v.logical;
+    const zone_view = forWindow(top) orelse return;
+    const zone = settings(&top.server.world.workspaces, top.workspace_id).?;
+    if (zone.mode != .classic and !initial) return;
+    const box = zone_view.logical;
     const grip = @min(32, @max(1, top.chrome_width));
     const x = std.math.clamp(top.x, box.x - @max(0, top.chrome_width - grip), box.x + @max(0, box.width - grip));
     const y = std.math.clamp(top.y, box.y, box.y + @max(0, box.height - @max(24, top.titlebarHeight())));
@@ -193,33 +193,33 @@ pub fn fitWindow(top: *Top, initial: bool) void {
 }
 
 pub fn cameraAction(server: *Server, action: @import("config").keybinds.Action) bool {
-    const ws = &server.world.workspaces;
-    if (!ws.active) return false;
+    const workspaces = &server.world.workspaces;
+    if (!workspaces.active) return false;
     const focused = @import("ipc/handlers.zig").findFocusedToplevel(server);
     const out = (if (focused) |top| WS.outputFor(top) else null) orelse server.getDefaultOutput() orelse return false;
-    const id = active(ws, out.workspace_id);
-    const z = edit(ws, id) orelse return false;
+    const id = active(workspaces, out.workspace_id);
+    const zone = edit(workspaces, id) orelse return false;
     switch (action) {
         .camera_zoom_in, .camera_zoom_out, .camera_zoom_reset => {
-            z.zoom = switch (action) {
-                .camera_zoom_in => @min(150, z.zoom + 5),
-                .camera_zoom_out => @max(50, z.zoom - 5),
+            zone.zoom = switch (action) {
+                .camera_zoom_in => @min(150, zone.zoom + 5),
+                .camera_zoom_out => @max(50, zone.zoom - 5),
                 else => 100,
             };
             changed(server, id);
         },
         .pan_left, .pan_right, .pan_up, .pan_down => {
-            if (z.mode != .canvas) return false;
-            const v = view(out, id) orelse return false;
+            if (zone.mode != .canvas) return false;
+            const zone_view = view(out, id) orelse return false;
             switch (action) {
-                .pan_left => z.pan_x -= v.logical.width,
-                .pan_right => z.pan_x += v.logical.width,
-                .pan_up => z.pan_y -= v.logical.height,
-                .pan_down => z.pan_y += v.logical.height,
+                .pan_left => zone.pan_x -= zone_view.logical.width,
+                .pan_right => zone.pan_x += zone_view.logical.width,
+                .pan_up => zone.pan_y -= zone_view.logical.height,
+                .pan_down => zone.pan_y += zone_view.logical.height,
                 else => unreachable,
             }
-            z.pan_x = std.math.clamp(z.pan_x, -(1 << 20), 1 << 20);
-            z.pan_y = std.math.clamp(z.pan_y, -(1 << 20), 1 << 20);
+            zone.pan_x = std.math.clamp(zone.pan_x, -(1 << 20), 1 << 20);
+            zone.pan_y = std.math.clamp(zone.pan_y, -(1 << 20), 1 << 20);
             panChanged(server, id);
         },
         else => return false,
@@ -228,28 +228,28 @@ pub fn cameraAction(server: *Server, action: @import("config").keybinds.Action) 
 }
 
 pub fn reveal(top: *Top) void {
-    const z = edit(&top.server.world.workspaces, top.workspace_id) orelse return;
-    if (z.mode != .canvas or !top.in_world or top.minimized) return;
-    const v = forWindow(top) orelse return;
+    const zone = edit(&top.server.world.workspaces, top.workspace_id) orelse return;
+    if (zone.mode != .canvas or !top.in_world or top.minimized) return;
+    const zone_view = forWindow(top) orelse return;
     // Keep the titlebar accessible, even for a window larger than the zone.
-    const width = @min(top.chrome_width, v.logical.width);
-    const height = @min(top.chrome_height, v.logical.height);
-    const x = std.math.clamp(v.logical.x, top.x + width - v.logical.width, top.x);
-    const y = std.math.clamp(v.logical.y, top.y + height - v.logical.height, top.y);
-    if (x == v.logical.x and y == v.logical.y) return;
-    z.pan_x = std.math.clamp(z.pan_x + (x - v.logical.x), -(1 << 20), 1 << 20);
-    z.pan_y = std.math.clamp(z.pan_y + (y - v.logical.y), -(1 << 20), 1 << 20);
+    const width = @min(top.chrome_width, zone_view.logical.width);
+    const height = @min(top.chrome_height, zone_view.logical.height);
+    const x = std.math.clamp(zone_view.logical.x, top.x + width - zone_view.logical.width, top.x);
+    const y = std.math.clamp(zone_view.logical.y, top.y + height - zone_view.logical.height, top.y);
+    if (x == zone_view.logical.x and y == zone_view.logical.y) return;
+    zone.pan_x = std.math.clamp(zone.pan_x + (x - zone_view.logical.x), -(1 << 20), 1 << 20);
+    zone.pan_y = std.math.clamp(zone.pan_y + (y - zone_view.logical.y), -(1 << 20), 1 << 20);
     panChanged(top.server, top.workspace_id);
 }
 
 pub fn changed(server: *Server, id: u8) void {
-    const ws = &server.world.workspaces;
-    const out = ws.slots[owner(id) - 1].output orelse return;
-    ws.tiler.quiet = true;
-    ws.tiler.schedule(server);
+    const workspaces = &server.world.workspaces;
+    const out = workspaces.slots[owner(id) - 1].output orelse return;
+    workspaces.tiler.quiet = true;
+    workspaces.tiler.schedule(server);
     server.world.presented = null;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (owner(top.workspace_id) != owner(id)) continue;
         if (top.maximized and !top.fullscreen) top.setMaximizedOn(out) else if (top.tile) |tile| top.setTiledOn(out, tile) else fitWindow(top, false);
         top.applyVisualTransform(Top.nowMs());
@@ -261,11 +261,11 @@ pub fn changed(server: *Server, id: u8) void {
 }
 
 pub fn panChanged(server: *Server, id: u8) void {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| if (top.workspace_id == id) top.applyVisualTransform(Top.nowMs());
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| if (top.workspace_id == id) top.applyVisualTransform(Top.nowMs());
     server.world.presented = null;
     syncUnmanaged(server);
-    if (server.layout_autosave) |a| a.changed();
+    if (server.layout_autosave) |autosave| autosave.changed();
     server.scheduleFrames();
 }
 
@@ -279,10 +279,10 @@ fn syncUnmanaged(server: *Server) void {
 }
 
 pub fn changeMode(server: *Server, id: u8, mode: format.ZoneMode) void {
-    const z = edit(&server.world.workspaces, id) orelse return;
-    if (z.mode == mode) return;
-    z.mode = mode;
-    if (server.layout_autosave) |a| a.touch(&.{id});
+    const zone = edit(&server.world.workspaces, id) orelse return;
+    if (zone.mode == mode) return;
+    zone.mode = mode;
+    if (server.layout_autosave) |autosave| autosave.touch(&.{id});
     if (mode == .scrolling) @import("scroll_tiling.zig").arrangeSnapped(server, id);
     changed(server, id);
 }
@@ -296,20 +296,20 @@ pub fn destination(top: *const Top) ?u8 {
 
 pub fn preview(top: *Top) bool {
     const id = destination(top) orelse return false;
-    const v = view(WS.outputFor(top).?, id) orelse return false;
-    top.server.input.move_snap.preview.show(top.server.overlay_tree, v.content);
+    const zone_view = view(WS.outputFor(top).?, id) orelse return false;
+    top.server.input.move_snap.preview.show(top.server.overlay_tree, zone_view.content);
     return true;
 }
 
 pub fn drop(top: *Top, offset: ?Vec) bool {
     const id = destination(top) orelse return false;
     const out = WS.outputFor(top) orelse return false;
-    const v = view(out, id) orelse return false;
-    const pos = v.source(top.server.input.cursor.x, top.server.input.cursor.y);
-    const ws = &top.server.world.workspaces;
+    const zone_view = view(out, id) orelse return false;
+    const pos = zone_view.source(top.server.input.cursor.x, top.server.input.cursor.y);
+    const workspaces = &top.server.world.workspaces;
     @import("layout_undo.zig").includeDestination(top.server, id);
-    ws.moveBetweenPanes(top, id, false);
-    if (!ws.tiles(id)) {
+    workspaces.moveBetweenPanes(top, id, false);
+    if (!workspaces.tiles(id)) {
         top.clearAutoTile(true);
         const grab = offset orelse Vec{ .x = f(top.chrome_width) / 2, .y = f(top.titlebarHeight()) / 2 };
         top.setPosition(round(pos.x - grab.x), round(pos.y - grab.y));
@@ -317,9 +317,9 @@ pub fn drop(top: *Top, offset: ?Vec) bool {
     return true;
 }
 
-pub fn round(v: f64) i32 {
-    return @intFromFloat(@round(v));
+pub fn round(value: f64) i32 {
+    return @intFromFloat(@round(value));
 }
-pub fn f(v: anytype) f64 {
-    return @floatFromInt(v);
+pub fn f(value: anytype) f64 {
+    return @floatFromInt(value);
 }

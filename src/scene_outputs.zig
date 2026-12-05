@@ -1,7 +1,17 @@
 //! Per-output state besides the output itself (scene_outputs.h).
 const wlr = @import("wlroots");
 
+pub const WallpaperFog = extern struct {
+    phase: f32 = 0,
+    center: [2]f32 = .{ 0, 0 },
+    displacement: [2]f32 = .{ 0, 0 },
+};
+
 pub const SceneOutput = opaque {
+    extern fn rediwm_scene_output_set_wallpaper_fog(output: *SceneOutput, node: ?*const @import("node.zig").Node, fog: ?*const WallpaperFog) void;
+    pub const setWallpaperFog = rediwm_scene_output_set_wallpaper_fog;
+    extern fn rediwm_scene_output_wallpaper_fog_visible(output: *const SceneOutput) bool;
+    pub const wallpaperFogVisible = rediwm_scene_output_wallpaper_fog_visible;
     extern fn rediwm_scene_output_destroy(output: *SceneOutput) void;
     pub const destroy = rediwm_scene_output_destroy;
     extern fn rediwm_scene_output_needs_frame(output: *const SceneOutput) bool;

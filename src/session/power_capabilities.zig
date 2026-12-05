@@ -98,10 +98,10 @@ pub fn onProbeCapability(owner: ?*anyopaque, _: *dbus.Connection, result: dbus.C
     const cap = msg.body.string() catch return;
     ctx.mgr.setCapability(ctx.kind, Capability.parse(cap));
 
-    var it = ctx.mgr.server.outputs.iterator(.forward);
-    while (it.next()) |out| {
-        if (out.power_menu) |pm| {
-            pm.refreshCapabilities();
+    var iterator = ctx.mgr.server.outputs.iterator(.forward);
+    while (iterator.next()) |out| {
+        if (out.power_menu) |power_menu| {
+            power_menu.refreshCapabilities();
         }
     }
 }

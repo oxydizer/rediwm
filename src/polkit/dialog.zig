@@ -62,7 +62,7 @@ pub const Dialog = struct {
         };
         server.polkit_dialog = dialog;
         server.input.start_key = null;
-        if (server.xwayland) |xw| xw.pointer_queue.reset(xw);
+        if (server.xwayland) |xwayland| xwayland.pointer_queue.reset(xwayland);
         @import("../extra_protocols.zig").rediwm_protocols_revoke(server.extra_protocols);
         // End active capture before any authentication pixels are presented.
         if (server.capture_mgr) |manager| manager.stopAll();
@@ -133,14 +133,14 @@ pub const Dialog = struct {
         if (server.polkit) |agent| agent.cancel();
         if (server.polkit_dialog) |dialog| dialog.destroy();
     }
-    pub fn event(owner: ?*anyopaque, agent: *Agent, e: Event) void {
+    pub fn event(owner: ?*anyopaque, agent: *Agent, happened: Event) void {
         const server: *Server = @ptrCast(@alignCast(owner.?));
         const self = server.polkit_dialog orelse return;
         if (agent.restart) {
             self.input.clear();
             self.waiting = true;
         }
-        switch (e) {
+        switch (happened) {
             .success, .cancelled => {
                 self.destroy();
                 return;
@@ -150,11 +150,11 @@ pub const Dialog = struct {
                 self.waiting = true;
                 self.ended = true;
                 self.focus = .cancel;
-                set(&self.status, if (e == .failure) i18n.tr("Authentication failed.") else i18n.tr("Authentication service unavailable."));
+                set(&self.status, if (happened == .failure) i18n.tr("Authentication failed.") else i18n.tr("Authentication service unavailable."));
             },
             .prompt_hidden, .prompt_visible => |prompt| {
                 self.input.clear();
-                self.hidden = e == .prompt_hidden;
+                self.hidden = happened == .prompt_hidden;
                 self.waiting = false;
                 self.focus = .input;
                 set(&self.prompt, prompt);
@@ -167,7 +167,7 @@ pub const Dialog = struct {
             .info, .error_message => |message| {
                 set(&self.status, message);
                 self.message_pending = true;
-                self.status_error = e == .error_message;
+                self.status_error = happened == .error_message;
             },
         }
         self.paint();
@@ -248,7 +248,7 @@ pub const Dialog = struct {
         const hit_focus = self.hit(lx, ly);
         if (down) {
             self.pressed = hit_focus;
-            if (hit_focus) |f| self.focus = f;
+            if (hit_focus) |target| self.focus = target;
             self.paint();
         } else {
             const pressed = self.pressed;
@@ -260,52 +260,52 @@ pub const Dialog = struct {
             };
         }
     }
-    fn label(r: *ui.paint.Renderer, value: []const u8, x: f32, y: f32, w: f32, h: f32, size: f32, color: [4]f32) void {
-        r.drawText(x, y, w, h, .{ .content = value, .font_size = size, .color = color });
+    fn label(renderer: *ui.paint.Renderer, value: []const u8, x: f32, y: f32, w: f32, h: f32, size: f32, color: [4]f32) void {
+        renderer.drawText(x, y, w, h, .{ .content = value, .font_size = size, .color = color });
     }
     pub fn paint(self: *Dialog) void {
         const scale = self.output.scale * self.fit;
         const buf = PanelBuffer.create(560, 480, scale) catch return;
         // Echo-on prompts can rasterize a sensitive response; never pool pixels.
         buf.sensitive = true;
-        var r = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
-        const t = ui.theme.shellPalette();
-        r.palette = t;
+        var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
+        const palette = ui.theme.shellPalette();
+        renderer.palette = palette;
         const dialog = ui.widgets.dialog;
         // Pair shell text and controls with the shell background, kept opaque.
-        var background = t.window_bg;
+        var background = palette.window_bg;
         background[3] = 1;
-        dialog.paintFrameWithBackground(&r, .{ .x = 0, .y = 0, .w = 560, .h = 480 }, background);
-        dialog.paintHeader(&r, 28, 28, 504, .{
+        dialog.paintFrameWithBackground(&renderer, .{ .x = 0, .y = 0, .w = 560, .h = 480 }, background);
+        dialog.paintHeader(&renderer, 28, 28, 504, .{
             .icon = .lock,
             .title = if (self.hidden) i18n.tr("Enter Password") else i18n.tr("Authentication"),
             .subtitle = i18n.tr("Authentication required"),
         });
-        label(&r, self.message, 28, 100, 504, 28, 15, t.fg);
-        if (self.focus == .action) r.fillRect(26, 129, 508, 24, .{ .color = .{ t.accent[0], t.accent[1], t.accent[2], 0.16 }, .radius = 4 });
-        label(&r, self.action, 28, 128, 504, 26, 12, t.dim);
-        dialog.paintInset(&r, .{ .x = 28, .y = 170, .w = 504, .h = 72 });
-        ui.widgets.avatar.paint(&r, 44, 185, 42, .{});
+        label(&renderer, self.message, 28, 100, 504, 28, 15, palette.fg);
+        if (self.focus == .action) renderer.fillRect(26, 129, 508, 24, .{ .color = .{ palette.accent[0], palette.accent[1], palette.accent[2], 0.16 }, .radius = 4 });
+        label(&renderer, self.action, 28, 128, 504, 26, 12, palette.dim);
+        dialog.paintInset(&renderer, .{ .x = 28, .y = 170, .w = 504, .h = 72 });
+        ui.widgets.avatar.paint(&renderer, 44, 185, 42, .{});
         const name = std.mem.sliceTo(&self.account.name, 0);
-        label(&r, if (name.len != 0) name else self.account.username(), 100, 181, 404, 28, 18, t.fg);
-        label(&r, self.account.username(), 100, 209, 404, 22, 13, t.dim);
-        label(&r, std.mem.sliceTo(&self.prompt, 0), 28, 252, 504, 24, 14, t.dim);
-        const field = ui.widgets.field.paintSecret(&r, field_box, .{ .size = .lg }, .{
+        label(&renderer, if (name.len != 0) name else self.account.username(), 100, 181, 404, 28, 18, palette.fg);
+        label(&renderer, self.account.username(), 100, 209, 404, 22, 13, palette.dim);
+        label(&renderer, std.mem.sliceTo(&self.prompt, 0), 28, 252, 504, 24, 14, palette.dim);
+        const field = ui.widgets.field.paintSecret(&renderer, field_box, .{ .size = .lg }, .{
             .focused = self.focus == .input,
             .disabled = self.waiting,
             .revealed = !self.hidden,
             .external_caret = true,
         }, &self.input, if (self.waiting) i18n.tr("Waiting…") else i18n.tr("Enter your response"));
-        label(&r, std.mem.sliceTo(&self.status, 0), 28, 350, 504, 28, 13, if (self.ended or self.status_error) t.danger else t.dim);
+        label(&renderer, std.mem.sliceTo(&self.status, 0), 28, 350, 504, 28, 13, if (self.ended or self.status_error) palette.danger else palette.dim);
         var attempt_text: [32]u8 = undefined;
         const attempt = i18n.fmt(&attempt_text, i18n.tr("Attempt {attempt} of 3"), .{ .attempt = self.attempt }) catch "";
-        label(&r, attempt, 28, 379, 504, 20, 11, t.dim);
+        label(&renderer, attempt, 28, 379, 504, 20, 11, palette.dim);
         const buttons = ui.widgets.button;
-        buttons.paint(&r, cancel_box, .{ .size = .lg, .label = if (self.ended) i18n.tr("Close") else i18n.tr("Cancel") }, .{
+        buttons.paint(&renderer, cancel_box, .{ .size = .lg, .label = if (self.ended) i18n.tr("Close") else i18n.tr("Cancel") }, .{
             .pointer = if (self.pressed == .cancel) .press else .idle,
             .focused = self.focus == .cancel,
         });
-        buttons.paint(&r, unlock_box, .{ .variant = .primary, .size = .lg, .label = i18n.tr("Authenticate") }, .{
+        buttons.paint(&renderer, unlock_box, .{ .variant = .primary, .size = .lg, .label = i18n.tr("Authenticate") }, .{
             .pointer = if (self.waiting) .disabled else if (self.pressed == .unlock) .press else .idle,
             .focused = self.focus == .unlock,
         });
@@ -318,7 +318,7 @@ pub const Dialog = struct {
             .origin_y = @floatFromInt(self.panel_box.y),
             .factor = self.fit,
             .scale = self.output.scale,
-            .color = t.caretColor(),
+            .color = palette.caretColor(),
         } else null, self.caret_edit_ms);
         self.output.scheduleFrame();
     }
@@ -330,10 +330,10 @@ pub const Dialog = struct {
 };
 fn set(out: []u8, value: []const u8) void {
     @memset(out, 0);
-    var n = @min(out.len - 1, value.len);
-    while (n > 0 and n < value.len and value[n] & 0xc0 == 0x80) n -= 1;
-    @memcpy(out[0..n], value[0..n]);
-    for (out[0..n]) |*byte| if (byte.* < 32 or byte.* == 127) {
+    var length = @min(out.len - 1, value.len);
+    while (length > 0 and length < value.len and value[length] & 0xc0 == 0x80) length -= 1;
+    @memcpy(out[0..length], value[0..length]);
+    for (out[0..length]) |*byte| if (byte.* < 32 or byte.* == 127) {
         byte.* = ' ';
     };
 }

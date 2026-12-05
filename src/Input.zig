@@ -329,8 +329,8 @@ pub const SurfaceAnchor = struct {
 
     pub fn local(anchor: SurfaceAnchor, input: *const Input, lx: f64, ly: f64) geometry.Vec2 {
         const point: geometry.Vec2 = if (anchor.world) blk: {
-            const p = @import("world/panorama.zig").sourcePoint(input.server, anchor.pane, lx, ly);
-            const w = input.server.world.toWorld(p.x, p.y);
+            const source = @import("world/panorama.zig").sourcePoint(input.server, anchor.pane, lx, ly);
+            const w = input.server.world.toWorld(source.x, source.y);
             break :blk .{ .x = w.x, .y = w.y };
         } else .{ .x = lx, .y = ly };
         return .{
@@ -567,7 +567,7 @@ pub fn detachOutput(input: *Input, output: *Output) void {
 }
 
 pub fn detachToplevel(input: *Input, toplevel: *Toplevel) void {
-    if (toplevel.backend == .xwayland) if (input.server.xwayland) |xw| xw.pointer_queue.forget(xw, toplevel.id);
+    if (toplevel.backend == .xwayland) if (input.server.xwayland) |xwayland| xwayland.pointer_queue.forget(xwayland, toplevel.id);
     if (input.window_menu.references(toplevel)) input.window_menu.close();
     if (input.tab_drag == toplevel) {
         @import("input/tab_drop.zig").clear(input);

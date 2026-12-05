@@ -104,8 +104,8 @@ fn itemAt(widget: *const Widget, view: View, x: f32, y: f32) ?usize {
     var i = items.len;
     while (i > 0) {
         i -= 1;
-        const r = tileIn(widget, view, items[i]);
-        if (x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h) return i;
+        const tile = tileIn(widget, view, items[i]);
+        if (x >= tile.x and x < tile.x + tile.w and y >= tile.y and y < tile.y + tile.h) return i;
     }
     return null;
 }
@@ -127,7 +127,7 @@ pub fn beginDrag(widget: *Widget, x: f32, y: f32) void {
 
 pub fn dragTo(widget: *Widget, x: f32, y: f32) void {
     const data = &widget.kind.arrangement;
-    const drag = if (data.drag) |*d| d else return;
+    const drag = if (data.drag) |*drag_value| drag_value else return;
     if (!drag.moved and @abs(x - drag.press_x) < drag_slop and @abs(y - drag.press_y) < drag_slop) return;
     drag.moved = true;
     // One screen has nothing to be arranged against.
@@ -214,57 +214,57 @@ fn overlapsAny(items: []const Item, index: usize, at: Point) bool {
     return false;
 }
 
-pub fn paint(widget: *const Widget, data: layout.ArrangementData, r: *Renderer) void {
-    const t = r.palette orelse theme.global;
+pub fn paint(widget: *const Widget, data: layout.ArrangementData, renderer: *Renderer) void {
+    const palette = renderer.palette orelse theme.global;
     const x = widget.computed_x;
     const y = widget.computed_y;
     const w = widget.computed_width;
     const h = widget.computed_height;
-    r.fillRect(x, y, w, h, .{ .color = t.app_bg, .radius = t.radius, .border_width = 1, .border_color = t.app_item_border });
-    const prev_clip = r.clip;
-    defer r.clip = prev_clip;
-    r.clip = paint_mod.intersectClip(prev_clip, .{ .x = x + 1, .y = y + 1, .w = @max(0, w - 2), .h = @max(0, h - 2) });
+    renderer.fillRect(x, y, w, h, .{ .color = palette.app_bg, .radius = palette.radius, .border_width = 1, .border_color = palette.app_item_border });
+    const prev_clip = renderer.clip;
+    defer renderer.clip = prev_clip;
+    renderer.clip = paint_mod.intersectClip(prev_clip, .{ .x = x + 1, .y = y + 1, .w = @max(0, w - 2), .h = @max(0, h - 2) });
     const view = currentView(widget, data);
     // The dragged screen last, over its neighbours.
     const lifted = if (data.drag) |drag| (if (drag.moved) drag.index else null) else null;
     for (data.items, 0..) |item, i| {
         if (lifted == i) continue;
-        paintTile(r, t, tileIn(widget, view, item), item, data.selected == i, false);
+        paintTile(renderer, palette, tileIn(widget, view, item), item, data.selected == i, false);
     }
-    if (lifted) |i| paintTile(r, t, tileIn(widget, view, data.items[i]), data.items[i], true, true);
+    if (lifted) |i| paintTile(renderer, palette, tileIn(widget, view, data.items[i]), data.items[i], true, true);
 }
 
-fn paintTile(r: *Renderer, t: theme.Theme, box: Rect, item: Item, selected: bool, lifted: bool) void {
+fn paintTile(renderer: *Renderer, tokens: theme.Theme, box: Rect, item: Item, selected: bool, lifted: bool) void {
     const radius: f32 = @min(6, @min(box.w, box.h) / 4);
-    r.fillRect(box.x, box.y, box.w, box.h, .{
-        .color = if (selected) t.app_item_selected else t.app_item_hover,
+    renderer.fillRect(box.x, box.y, box.w, box.h, .{
+        .color = if (selected) tokens.app_item_selected else tokens.app_item_hover,
         .radius = radius,
         .border_width = if (selected) 2 else 1,
-        .border_color = if (selected) t.accent else if (lifted) t.window_border_hover else t.display_tile_border,
+        .border_color = if (selected) tokens.accent else if (lifted) tokens.window_border_hover else tokens.display_tile_border,
     });
     if (item.primary and box.h > 24) {
         // A menu bar along the top marks the main display.
         const inset: f32 = if (selected) 5 else 4;
-        r.fillRect(box.x + inset, box.y + inset, @max(0, box.w - 2 * inset), 4, .{ .color = .{ t.fg[0], t.fg[1], t.fg[2], 0.55 }, .radius = 2 });
+        renderer.fillRect(box.x + inset, box.y + inset, @max(0, box.w - 2 * inset), 4, .{ .color = .{ tokens.fg[0], tokens.fg[1], tokens.fg[2], 0.55 }, .radius = 2 });
     }
     const text_w = @max(0, box.w - 8);
     // Step down before ellipsizing: a portrait screen's tile is narrow.
-    var name: layout.TextStyle = .{ .content = item.label, .font_size = 13, .weight = 600, .color = t.fg };
+    var name: layout.TextStyle = .{ .content = item.label, .font_size = 13, .weight = 600, .color = tokens.fg };
     for ([_]f32{ 13, 11.5, 10 }) |size| {
         name.font_size = size;
-        if (r.textWidth(name) <= text_w) break;
+        if (renderer.textWidth(name) <= text_w) break;
     }
-    const detail: layout.TextStyle = .{ .content = item.detail, .font_size = 11.5, .color = t.dim };
+    const detail: layout.TextStyle = .{ .content = item.detail, .font_size = 11.5, .color = tokens.dim };
     const line_h: f32 = 18;
     const show_detail = item.detail.len > 0 and box.h >= 2 * line_h + 12 and
-        r.textWidth(detail) <= text_w;
+        renderer.textWidth(detail) <= text_w;
     const block_h = if (show_detail) 2 * line_h else line_h;
     const top = box.y + (box.h - block_h) / 2;
-    const prev_clip = r.clip;
-    defer r.clip = prev_clip;
-    r.clip = paint_mod.intersectClip(prev_clip, .{ .x = box.x + 4, .y = box.y, .w = text_w, .h = box.h });
-    r.drawTextCentered(box.x + 4, top, text_w, line_h, name);
-    if (show_detail) r.drawTextCentered(box.x + 4, top + line_h, text_w, line_h, detail);
+    const prev_clip = renderer.clip;
+    defer renderer.clip = prev_clip;
+    renderer.clip = paint_mod.intersectClip(prev_clip, .{ .x = box.x + 4, .y = box.y, .w = text_w, .h = box.h });
+    renderer.drawTextCentered(box.x + 4, top, text_w, line_h, name);
+    if (show_detail) renderer.drawTextCentered(box.x + 4, top + line_h, text_w, line_h, detail);
 }
 
 fn testItems() [2]Item {

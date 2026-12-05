@@ -20,9 +20,9 @@ pub const Selection = struct {
             .{ self.end, self.anchor };
     }
     pub fn contains(self: Selection, line: i64, col: i32) bool {
-        const p = self.ordered();
-        return (line > p[0].line or (line == p[0].line and col >= p[0].col)) and
-            (line < p[1].line or (line == p[1].line and col < p[1].col));
+        const span = self.ordered();
+        return (line > span[0].line or (line == span[0].line and col >= span[0].col)) and
+            (line < span[1].line or (line == span[1].line and col < span[1].col));
     }
 };
 pub const Drawer = struct {

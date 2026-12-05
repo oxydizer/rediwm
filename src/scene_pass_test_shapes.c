@@ -27,23 +27,13 @@ struct image { int w, h; uint8_t *p; };
 static uint8_t *at(const struct image *img, int x, int y) { return img->p + 4 * (y * img->w + x); }
 static int diff(int a, int b) { return abs(a - b); }
 static void read_image(struct rediwm_scene_renderer *r, struct wlr_buffer *b, struct image *img) {
-    struct gl_state state;
-    assert(scene_pass_enter(r, &state));
     img->w = b->width;
     img->h = b->height;
     img->p = realloc(img->p, 4 * (size_t)img->w * img->h);
-    glBindFramebuffer(GL_FRAMEBUFFER, wlr_gles2_renderer_get_buffer_fbo(r->renderer, b));
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, img->w, img->h, GL_RGBA, GL_UNSIGNED_BYTE, img->p);
-    assert(glGetError() == GL_NO_ERROR);
-    scene_pass_leave(r, &state);
+    read_pixels(r, b, img->p);
 }
 static struct wlr_buffer *target_sized(struct wlr_allocator *allocator, int w, int h) {
-    uint64_t modifier = DRM_FORMAT_MOD_INVALID;
-    struct wlr_drm_format format = {
-        .format = DRM_FORMAT_ARGB8888, .len = 1, .capacity = 1, .modifiers = &modifier,
-    };
-    struct wlr_buffer *b = wlr_allocator_create_buffer(allocator, w, h, &format);
+    struct wlr_buffer *b = rediwm_scene_allocate_buffer(fixture_renderer, allocator, DRM_FORMAT_ARGB8888, w, h);
     assert(b);
     return b;
 }

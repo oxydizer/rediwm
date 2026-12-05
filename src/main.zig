@@ -72,9 +72,9 @@ pub fn main(init: std.process.Init) void {
         if (!restart) return;
         // start's defers have released the seat and removed the IPC/Wayland sockets.
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, true);
-        const rc = std.c.execve(executable.ptr, argv.ptr, init.minimal.environ.block.slice.ptr);
+        const result = std.c.execve(executable.ptr, argv.ptr, init.minimal.environ.block.slice.ptr);
         @import("session/activation.zig").setSessionFdInheritance(init.minimal.environ, false);
-        log.err("restart execve failed ({t}); restoring the current compositor", .{std.posix.errno(rc)});
+        log.err("restart execve failed ({t}); restoring the current compositor", .{std.posix.errno(result)});
     }
 }
 
@@ -142,13 +142,16 @@ fn start(init: std.process.Init) !bool {
         };
         log.info("restarted after a crash while locked; the session stays locked", .{});
     }
+    if (!server.greeter_mode and @import("session/activation.zig").takeRequest(init.minimal.environ, "renderer-fallback"))
+        server.renderer_fallback = true;
     server.reveal.arm(&server);
     try server.startup_tasks.start(&server);
     try server.session_startup.start(&server);
     if (server.session_startup.failure) |err| return err;
 
     log.info("Running compositor on WAYLAND_DISPLAY={s}", .{socket});
-    server.wl_server.run();
+    if (!server.renderer_device_lost) server.wl_server.run();
+    if (server.renderer_device_lost) return error.RendererDeviceLost;
     if (server.startup_tasks.failure) |err| return err;
     if (server.session_startup.failure) |err| return err;
     return server.restart_requested;

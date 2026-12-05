@@ -101,7 +101,7 @@ pub const Menu = struct {
     pub fn sourcesChanged(self: *Menu) void {
         if (self.tray_menu != .sources or self.node == null) return;
         const bar = self.bar orelse return;
-        const count = if (bar.server.input_sources) |s| s.sources().len else 0;
+        const count = if (bar.server.input_sources) |sources| sources.sources().len else 0;
         if (count != self.tray_menu.sources) {
             // A new height; open again in place, keeping the keyboard selection.
             const selected = self.selected;
@@ -154,9 +154,9 @@ pub const Menu = struct {
             @memcpy(self.pin_bytes[0..self.pin_len], id[0..self.pin_len]);
             self.pinned = true;
         }
-        const available_height = if (dock) |d| switch (d.position) {
-            .top => bounds.y + bounds.height - d.box.y - d.box.height - 4,
-            .bottom => d.box.y - bounds.y - 4,
+        const available_height = if (dock) |owner| switch (owner.position) {
+            .top => bounds.y + bounds.height - owner.box.y - owner.box.height - 4,
+            .bottom => owner.box.y - bounds.y - 4,
             .left, .right => bounds.height,
         } else bounds.height;
         const capacity: usize = @intCast(@max(1, @divTrunc(available_height - 2 * padding + self.rowGap(), self.rowHeight() + self.rowGap())));
@@ -165,15 +165,15 @@ pub const Menu = struct {
         const height = padding * 2 + self.rowHeight() * count + self.rowGap() * (count - 1);
         var menu_x = if (ids.len > 0 or tray_menu != .none) x - @divTrunc(width, 2) else x;
         var y = output.taskbarPopupY(height, 4);
-        if (dock) |d| switch (d.position) {
-            .top => y = d.box.y + d.box.height + 4,
-            .bottom => y = d.box.y - height - 4,
+        if (dock) |owner| switch (owner.position) {
+            .top => y = owner.box.y + owner.box.height + 4,
+            .bottom => y = owner.box.y - height - 4,
             .left => {
-                menu_x = d.box.x + d.box.width + 4;
+                menu_x = owner.box.x + owner.box.width + 4;
                 y = pointer_y;
             },
             .right => {
-                menu_x = d.box.x - width - 4;
+                menu_x = owner.box.x - width - 4;
                 y = pointer_y;
             },
         };
@@ -183,8 +183,8 @@ pub const Menu = struct {
             .width = width,
             .height = height,
         };
-        if (bar) |b| b.pointerLeave();
-        if (dock) |d| d.leave();
+        if (bar) |taskbar| taskbar.pointerLeave();
+        if (dock) |owner| owner.leave();
         input.hovered_taskbar = null;
         input.seat.pointerClearFocus();
         input.setDefaultCursor();
@@ -199,10 +199,10 @@ pub const Menu = struct {
         gpa.free(self.window_ids);
         self.picker_arena.deinit();
         self.* = .{};
-        if (was_sources) if (bar) |b| {
-            b.tray_dirty[@backingInt(Taskbar.TrayKind.input_source)] = true;
-            b.markDirty(Taskbar.paint_tray);
-            b.wlr_output.scheduleFrame();
+        if (was_sources) if (bar) |taskbar| {
+            taskbar.tray_dirty[@backingInt(Taskbar.TrayKind.input_source)] = true;
+            taskbar.markDirty(Taskbar.paint_tray);
+            taskbar.wlr_output.scheduleFrame();
         };
     }
 
@@ -262,7 +262,7 @@ pub const Menu = struct {
         const top = self.findWindow(self.window_ids[index]);
         // Shell windows can destroy themselves synchronously when closed.
         self.close();
-        if (top) |t| t.sendClose();
+        if (top) |window| window.sendClose();
     }
 
     pub fn press(self: *Menu, x: f64, y: f64, button: u32) void {
@@ -309,8 +309,8 @@ pub const Menu = struct {
 
     fn findWindow(self: *const Menu, id: u64) ?*Toplevel {
         const output = self.output orelse return null;
-        var it = output.server.world.toplevels.iterator(.forward);
-        while (it.next()) |top| if (top.id == id and top.in_world and !top.backend_gone and !top.closing) return top;
+        var iterator = output.server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |top| if (top.id == id and top.in_world and !top.backend_gone and !top.closing) return top;
         return null;
     }
 
@@ -330,9 +330,9 @@ pub const Menu = struct {
             const output = self.output.?;
             // Closing the menu precedes focus callbacks and any dock rebuild.
             self.close();
-            if (top) |t| {
-                if (t.minimized) t.restore() else output.server.world.focus(t);
-                output.server.world.navigateTo(t, output);
+            if (top) |window| {
+                if (window.minimized) window.restore() else output.server.world.focus(window);
+                output.server.world.navigateTo(window, output);
             }
             return;
         }
@@ -346,10 +346,10 @@ pub const Menu = struct {
         // Shell windows can destroy themselves synchronously when closed.
         self.close();
         switch (action) {
-            .close => if (target) |t| t.sendClose(),
-            .force_close => if (target) |t| t.forceClose(),
-            .remove => if (dock) |d| if (shortcut) |s| d.removeShortcut(s),
-            .unpin => if (dock) |d| d.unpinApp(pin),
+            .close => if (target) |window| window.sendClose(),
+            .force_close => if (target) |window| window.forceClose(),
+            .remove => if (dock) |owner| if (shortcut) |entry| owner.removeShortcut(entry),
+            .unpin => if (dock) |owner| owner.unpinApp(pin),
             .desktop_mode => |mode| @import("../config_runtime/workspace_controls.zig").chooseMode(server, mode),
         }
     }
@@ -362,14 +362,14 @@ pub const Menu = struct {
         defer buf.base.drop();
         var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, scale);
         const picker = self.window_ids.len > 0 or self.tray_menu == .desktop_mode;
-        const t = if (picker) ui.theme.shellPalette() else ui.theme.global;
-        renderer.palette = t;
+        const palette = if (picker) ui.theme.shellPalette() else ui.theme.global;
+        renderer.palette = palette;
         const width: f32 = @floatFromInt(self.box.width);
-        renderer.fillRect(0, 0, width, @floatFromInt(self.box.height), .{ .color = if (picker) t.start_menu_bg else t.window_bg, .radius = 12, .border_width = 1, .border_color = t.border });
+        renderer.fillRect(0, 0, width, @floatFromInt(self.box.height), .{ .color = if (picker) palette.start_menu_bg else palette.window_bg, .radius = 12, .border_width = 1, .border_color = palette.border });
         if (self.tray_menu == .sources) self.paintSources(&renderer) else if (self.window_ids.len > 0) self.paintWindows(&renderer) else for (self.actions(), 0..) |action, i| {
             const y: f32 = @floatFromInt(self.rowY(i));
             const checked = action == .desktop_mode and action.desktop_mode == output.server.world.workspaces.mode;
-            if (i > 0 and self.tray_menu == .none) renderer.fillRect(12, y - 4, @max(0, width - 24), 1, .{ .color = t.border_soft });
+            if (i > 0 and self.tray_menu == .none) renderer.fillRect(12, y - 4, @max(0, width - 24), 1, .{ .color = palette.border_soft });
             const row: ui.layout.Widget = .{
                 .kind = .{ .row = .{ .state = if (self.selected == i) .hover else .idle, .selected = checked } },
                 .computed_x = padding,
@@ -379,8 +379,8 @@ pub const Menu = struct {
             };
             ui.paint.paint(&row, &renderer);
             const label_insets: f32 = if (action == .desktop_mode) 58 else 36;
-            renderer.drawText(18, y, @max(0, width - label_insets), row_height, .{ .content = action.label(), .font_size = t.font_size, .color = if (action == .force_close) t.danger else t.window_fg });
-            if (checked) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = t.accent });
+            renderer.drawText(18, y, @max(0, width - label_insets), row_height, .{ .content = action.label(), .font_size = palette.font_size, .color = if (action == .force_close) palette.danger else palette.window_fg });
+            if (checked) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = palette.accent });
         }
         node.setBuffer(&buf.base);
         node.setDestSize(self.box.width, self.box.height);
@@ -401,7 +401,7 @@ pub const Menu = struct {
         const list = manager.sources();
         const count = @min(list.len, self.tray_menu.sources);
         const active = manager.activeIndex();
-        const t = ui.theme.global;
+        const tokens = ui.theme.global;
         const width: f32 = @floatFromInt(self.box.width);
         const rows = a.alloc(ui.layout.Widget, count + 1) catch return;
         for (rows, 0..) |*row, index| {
@@ -415,20 +415,20 @@ pub const Menu = struct {
                 .computed_width = @max(0, width - 2 * padding),
                 .computed_height = row_height,
             };
-            if (index == count and count > 0) renderer.fillRect(12, y - 1, @max(0, width - 24), 1, .{ .color = t.border_soft });
+            if (index == count and count > 0) renderer.fillRect(12, y - 1, @max(0, width - 24), 1, .{ .color = tokens.border_soft });
             ui.paint.paint(row, renderer);
             if (!is_source) {
-                renderer.drawIcon(18, y + 8, 16, 16, .{ .id = .settings, .color = t.window_fg });
-                renderer.drawText(44, y, @max(0, width - 60), row_height, .{ .content = i18n.tr("Input settings…"), .font_size = t.font_size, .color = t.window_fg });
+                renderer.drawIcon(18, y + 8, 16, 16, .{ .id = .settings, .color = tokens.window_fg });
+                renderer.drawText(44, y, @max(0, width - 60), row_height, .{ .content = i18n.tr("Input settings…"), .font_size = tokens.font_size, .color = tokens.window_fg });
                 continue;
             }
             const source = list[index];
-            renderer.fillRect(16, y + 6, 36, row_height - 12, .{ .color = t.surface_hover, .radius = 5 });
-            const label_w: f32 = @floatFromInt(ui.text.measureWidth(source.label, .manrope_heavy, t.font_size - 1, output.wlr_output.scale) catch 0);
-            renderer.drawText(16 + @max(0, (36 - label_w) / 2), y, 36, row_height, .{ .content = source.label, .font_size = t.font_size - 1, .weight = 700, .color = t.window_fg });
+            renderer.fillRect(16, y + 6, 36, row_height - 12, .{ .color = tokens.surface_hover, .radius = 5 });
+            const label_w: f32 = @floatFromInt(ui.text.measureWidth(source.label, .manrope_heavy, tokens.font_size - 1, output.wlr_output.scale) catch 0);
+            renderer.drawText(16 + @max(0, (36 - label_w) / 2), y, 36, row_height, .{ .content = source.label, .font_size = tokens.font_size - 1, .weight = 700, .color = tokens.window_fg });
             const dim = source.kind == .fcitx and !manager.fcitxRunning();
-            renderer.drawText(62, y, @max(0, width - 100), row_height, .{ .content = source.name, .font_size = t.font_size, .color = if (dim) t.dim else t.window_fg });
-            if (active == index) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = t.accent });
+            renderer.drawText(62, y, @max(0, width - 100), row_height, .{ .content = source.name, .font_size = tokens.font_size, .color = if (dim) tokens.dim else tokens.window_fg });
+            if (active == index) renderer.drawIcon(width - 34, y + 8, 16, 16, .{ .id = .checkmark, .color = tokens.accent });
         }
         self.picker_root = .{ .kind = .container, .computed_width = width, .computed_height = @floatFromInt(self.box.height), .children = rows };
     }
@@ -439,7 +439,7 @@ pub const Menu = struct {
         const a = self.picker_arena.allocator();
         const rows = a.alloc(ui.layout.Widget, self.visible_rows) catch return;
         const output = self.output.?;
-        const t = ui.theme.shellPalette();
+        const palette = ui.theme.shellPalette();
         const width: f32 = @floatFromInt(self.box.width);
         const focused = @import("../ipc/handlers.zig").findFocusedToplevel(output.server);
         for (rows, self.first_row..) |*row, index| {
@@ -451,7 +451,7 @@ pub const Menu = struct {
             const children = a.alloc(ui.layout.Widget, 2) catch return;
             const close_x = @max(padding, width - padding - 32);
             children[0] = .{
-                .kind = .{ .text = .{ .content = a.dupe(u8, top.title()) catch return, .font_size = t.font_size, .weight = 600, .color = t.window_fg } },
+                .kind = .{ .text = .{ .content = a.dupe(u8, top.title()) catch return, .font_size = palette.font_size, .weight = 600, .color = palette.window_fg } },
                 .computed_x = 50,
                 .computed_y = y,
                 .computed_width = @max(0, close_x - 58),
@@ -493,10 +493,10 @@ pub const Menu = struct {
                 .terminal => .terminal,
                 .settings => .settings,
                 else => .document,
-            } else .document, .color = t.window_fg });
+            } else .document, .color = palette.window_fg });
         }
         self.picker_root = .{ .kind = .container, .computed_width = width, .computed_height = @floatFromInt(self.box.height), .children = rows };
-        if (self.first_row > 0) renderer.drawIcon(width / 2 - 5, 1, 10, 5, .{ .id = .chevron_up, .color = t.window_fg });
-        if (self.first_row + self.visible_rows < self.window_ids.len) renderer.drawIcon(width / 2 - 5, @floatFromInt(self.box.height - 6), 10, 5, .{ .id = .chevron_down, .color = t.window_fg });
+        if (self.first_row > 0) renderer.drawIcon(width / 2 - 5, 1, 10, 5, .{ .id = .chevron_up, .color = palette.window_fg });
+        if (self.first_row + self.visible_rows < self.window_ids.len) renderer.drawIcon(width / 2 - 5, @floatFromInt(self.box.height - 6), 10, 5, .{ .id = .chevron_down, .color = palette.window_fg });
     }
 };

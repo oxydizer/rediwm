@@ -39,8 +39,8 @@ pub fn commitFrameState(output: *Output, state: *wlr.Output.State) bool {
                 log.warn("output '{s}' rejected color transform", .{output.wlr_output.name});
             }
         }
-        if (copy.color_transform) |tr| {
-            wlr_color_transform_unref(tr);
+        if (copy.color_transform) |transform| {
+            wlr_color_transform_unref(transform);
         }
     }
 
@@ -255,20 +255,20 @@ pub fn runFrame(output: *Output) void {
     }
 
     var sm_animating = false;
-    if (output.start_menu) |sm| {
-        sm_animating = sm.tick(now_ms);
-        if (sm.finishedClosing(now_ms)) {
-            sm.destroy();
+    if (output.start_menu) |start_menu| {
+        sm_animating = start_menu.tick(now_ms);
+        if (start_menu.finishedClosing(now_ms)) {
+            start_menu.destroy();
             output.start_menu = null;
             if (output.server.ipc) |ipc| ipc.wait_mgr.checkAll();
         }
     }
 
     var pm_animating = false;
-    if (output.power_menu) |pm| {
-        pm_animating = pm.tick(now_ms);
-        if (pm.finishedClosing(now_ms)) {
-            pm.destroy();
+    if (output.power_menu) |power_menu| {
+        pm_animating = power_menu.tick(now_ms);
+        if (power_menu.finishedClosing(now_ms)) {
+            power_menu.destroy();
             output.power_menu = null;
             if (output.server.ipc) |ipc| ipc.wait_mgr.checkAll();
         }
@@ -305,6 +305,8 @@ pub fn runFrame(output: *Output) void {
     const projection_started = if (observing) stats.nowNs() else 0;
     output.server.world.refreshBounds();
     const osd_animating = output.osd.tick(output, now_ms);
+    const wallpaper = @import("wallpaper.zig");
+    wallpaper.tickFog(output, scene_output, now_ms);
     output.server.world.syncPresentation();
     if (panorama.refresh_pointer) output.server.input.refreshPointer();
     if (observing) stats.global_stats.projection_cpu.record(stats.nowNs() -% projection_started);
@@ -322,8 +324,8 @@ pub fn runFrame(output: *Output) void {
     glass.Engine.hold(output.server.glass_engine, output.server.input.heldGlass());
     scene_output.holdGlass(output.server.world.holdingGlass(output));
     var captured = false;
-    if (output.server.screenshot_mgr) |sm| {
-        captured = sm.handleOutputFrame(output);
+    if (output.server.screenshot_mgr) |screenshot_mgr| {
+        captured = screenshot_mgr.handleOutputFrame(output);
     }
     var deferred = false;
     var timing = trace.Frame{ .start = frame_started, .active = trace.enabled or late.enabled(output), .plan = late_plan };
@@ -347,7 +349,7 @@ pub fn runFrame(output: *Output) void {
         }
         var committed = true;
         if (should_commit) {
-            if (output.server.capture_mgr) |cm| cm.guardScreencopy(output.wlr_output);
+            if (output.server.capture_mgr) |capture_mgr| capture_mgr.guardScreencopy(output.wlr_output);
             scene_output.setTearingBuffers(tearing.buffersWanted(output));
             const built_ok = output.server.buildOutputState(scene_output, &state);
             timing.markBuilt();
@@ -405,6 +407,7 @@ pub fn runFrame(output: *Output) void {
         output.server.switcher.frameDone(output, &preview_time);
     }
     if (gpu_active) output.server.gpu_timer.?.end();
+    wallpaper.armFog(output, scene_output, now_ms);
     output.frame_seq +%= 1;
     if (output.server.ipc) |ipc| {
         ipc.wait_mgr.onOutputFrame(output);
@@ -439,7 +442,7 @@ pub fn setDisplayMode(output: *Output, mode: @import("../output_modes.zig").Choi
     late.reset(output);
     syncLayout(output.server);
     @import("gamma.zig").refresh(output);
-    if (output.server.idle) |im| im.recheckInhibitors();
+    if (output.server.idle) |idle| idle.recheckInhibitors();
     output.wlr_output.scheduleFrame();
     return true;
 }
@@ -473,7 +476,7 @@ pub fn handleRequestState(
     output.applyConfig();
     syncLayout(output.server);
     @import("gamma.zig").refresh(output);
-    if (output.server.idle) |im| im.recheckInhibitors();
+    if (output.server.idle) |idle| idle.recheckInhibitors();
 }
 
 pub fn handlePresent(listener: *wl.Listener(*wlr.Output.event.Present), event: *wlr.Output.event.Present) void {

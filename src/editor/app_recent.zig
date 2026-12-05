@@ -5,7 +5,7 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const ui = @import("ui").cairo;
 const theme = @import("ui").theme;
 const menu = @import("ui").context_menu;
@@ -50,8 +50,8 @@ pub fn refreshRecent(self: *App) void {
         if (self.recent.items.len >= shown or scanned >= scan_limit) break;
         scanned += 1;
         if (!formats.candidate(entry.path)) continue;
-        var st: c.struct_stat = undefined;
-        if (c.stat(entry.path.ptr, &st) != 0 or st.st_mode & c.S_IFMT != c.S_IFREG) continue;
+        var stat: c.struct_stat = undefined;
+        if (c.stat(entry.path.ptr, &stat) != 0 or stat.st_mode & c.S_IFMT != c.S_IFREG) continue;
         const owned = a.dupeSentinel(u8, entry.path, 0) catch return;
         self.recent.append(a, owned) catch {
             a.free(owned);
@@ -128,12 +128,12 @@ pub fn box(self: *const App) menu.Rect {
 }
 
 pub fn rowBox(self: *const App, i: usize) menu.Rect {
-    const b = box(self);
+    const bounds = box(self);
     const separator: f64 = if (i >= self.recent.items.len) menu.separator_space else 0;
     return .{
-        .x = b.x + menu.padding,
-        .y = b.y + @as(f64, @floatFromInt(menu.padding + i * menu.row_height)) + separator,
-        .w = b.w - 2 * menu.padding,
+        .x = bounds.x + menu.padding,
+        .y = bounds.y + @as(f64, @floatFromInt(menu.padding + i * menu.row_height)) + separator,
+        .w = bounds.w - 2 * menu.padding,
         .h = menu.row_height,
     };
 }
@@ -191,32 +191,32 @@ fn homeRelative(buffer: []u8, home: ?[]const u8, dir: []const u8) []const u8 {
 }
 
 pub fn paint(self: *App, cr: *c.cairo_t) void {
-    const b = box(self);
-    menu.frame(cr, b, true);
-    const fg = theme.global.app_fg orelse theme.global.window_fg;
+    const bounds = box(self);
+    menu.frame(cr, bounds, true);
+    const foreground = theme.global.app_fg orelse theme.global.window_fg;
     const text_size = ui.textSize();
     const metrics = ui.fontMetrics(cr, text_size);
     var scratch: [std.fs.max_path_bytes]u8 = undefined;
     for (self.recent.items, 0..) |path, i| {
-        const r = rowBox(self, i);
-        menu.row(cr, r, .{ .label = "", .icon = .edit, .selected = self.sub_selected == i }, true);
+        const row = rowBox(self, i);
+        menu.row(cr, row, .{ .label = "", .icon = .edit, .selected = self.sub_selected == i }, true);
         const base = std.fs.path.basename(path);
         const name = if (std.unicode.utf8ValidateSlice(base)) base else tr("Text file");
-        const baseline = r.y + (r.h + metrics.ascent - metrics.descent) / 2;
-        const room = r.w - 36 - 12;
+        const baseline = row.y + (row.h + metrics.ascent - metrics.descent) / 2;
+        const room = row.w - 36 - 12;
         const dir = homeRelative(&scratch, self.environ.getPosix("HOME"), std.fs.path.dirname(path) orelse "");
         const dir_ok = std.unicode.utf8ValidateSlice(dir);
         const name_room = if (dir_ok and dir.len > 0) @min(ui.measureText(cr, name, text_size, false), room * 0.6) else room;
-        ui.setSource(cr, fg);
-        draw.drawEllipsis(cr, name, r.x + 36, baseline, name_room, text_size, false);
+        ui.setSource(cr, foreground);
+        draw.drawEllipsis(cr, name, row.x + 36, baseline, name_room, text_size, false);
         if (dir_ok and dir.len > 0) {
-            var dim = fg;
+            var dim = foreground;
             dim[3] *= 0.4;
             ui.setSource(cr, dim);
             const dir_room = room - name_room - 10;
             if (dir_room > 24) {
                 const w = @min(ui.measureText(cr, dir, ui.statusSize(), false), dir_room);
-                draw.drawEllipsis(cr, dir, r.x + r.w - 12 - w, r.y + (r.h + metrics.ascent - metrics.descent) / 2, dir_room, ui.statusSize(), false);
+                draw.drawEllipsis(cr, dir, row.x + row.w - 12 - w, row.y + (row.h + metrics.ascent - metrics.descent) / 2, dir_room, ui.statusSize(), false);
             }
         }
     }

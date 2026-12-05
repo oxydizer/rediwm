@@ -86,8 +86,8 @@ pub fn toolsForm(self: *Section, cc: *panel.ControlCenter, a: A, state: *const p
             try items.append(a, try entry(self, cc, a, .measured_height, i18n.tr("Measured rectangle height"), ""));
             try items.append(a, button(cc, "printers_calibrate", i18n.tr("Check measured scale"), 0, busy(self), calibrate));
             if (self.suggested) |suggestion| {
-                const r = resolution(suggestion).?;
-                try items.append(a, text(try i18n.allocPrint(a, i18n.tr("Suggested supported resolution: {x} × {y} dpi"), .{ .x = r.x_dpi, .y = r.y_dpi }), false));
+                const found = resolution(suggestion).?;
+                try items.append(a, text(try i18n.allocPrint(a, i18n.tr("Suggested supported resolution: {x} × {y} dpi"), .{ .x = found.x_dpi, .y = found.y_dpi }), false));
                 const selectable = resolutionChoice(state, suggestion) != null;
                 try items.append(a, button(cc, "printers_apply_resolution", i18n.tr("Use suggested resolution"), 0, busy(self) or !canAdmin(self) or !selectable, applyResolution));
                 if (!selectable) try items.append(a, text(i18n.tr("This driver does not expose the suggested resolution as a queue setting. Review its quality or driver choices."), true));
@@ -146,9 +146,9 @@ pub fn unitsChanged(raw: ?*anyopaque, _: usize, index: usize) void {
     const cc = owner(raw);
     if (index > 1 or cc.printers.inches == (index == 1)) return;
     for ([_]Field{ .loaded_width, .loaded_height, .measured_width, .measured_height }) |id| {
-        const mm = measurement(&cc.printers, id) orelse continue;
+        const measured = measurement(&cc.printers, id) orelse continue;
         var buffer: [64]u8 = undefined;
-        const converted = std.fmt.bufPrint(&buffer, "{d:.3}", .{mm / @as(f64, if (index == 1) 25.4 else 1)}) catch continue;
+        const converted = std.fmt.bufPrint(&buffer, "{d:.3}", .{measured / @as(f64, if (index == 1) 25.4 else 1)}) catch continue;
         setField(&cc.printers, id, converted) catch {};
     }
     cc.printers.inches = index == 1;
@@ -228,7 +228,7 @@ pub fn calibrate(raw: ?*anyopaque, _: usize) void {
     var supported: std.ArrayList(cups.ipp.Resolution) = .empty;
     const a = cc.printers.arena.allocator();
     for (printer.attributes) |attr| if (std.mem.eql(u8, attr.name, "printer-resolution-supported")) {
-        if (attr.resolution()) |r| supported.append(a, r) catch return;
+        if (attr.resolution()) |found| supported.append(a, found) catch return;
     };
     if (supported.items.len == 0) supported.appendSlice(a, options_module.resolutionChoices(a, state.groups) catch &.{}) catch return;
     cc.printers.suggested = tools.suggestResolution(current, supported.items, measurement(&cc.printers, .measured_width) orelse 0, measurement(&cc.printers, .measured_height) orelse 0);
@@ -245,20 +245,20 @@ pub fn queueResolution(printer: cups.Printer, state: *const printing.State) ?cup
 
 pub fn applyResolution(raw: ?*anyopaque, _: usize) void {
     const cc = owner(raw);
-    const r = cc.printers.suggested orelse return;
+    const suggested = cc.printers.suggested orelse return;
     const state = cc.printers.client.?.current orelse return;
-    const match = resolutionChoice(state, r) orelse return;
+    const match = resolutionChoice(state, suggested) orelse return;
     changeOption(cc, match.option, match.value);
 }
 
 pub const ResolutionChoice = struct { option: driver_options.Option, value: []const u8 };
 
-pub fn resolutionChoice(state: *const printing.State, r: cups.ipp.Resolution) ?ResolutionChoice {
+pub fn resolutionChoice(state: *const printing.State, wanted: cups.ipp.Resolution) ?ResolutionChoice {
     for (state.groups) |option_group| for (option_group.options) |option| {
         if (option.source != .ppd or !driver_options.resolutionOption(option)) continue;
         for (option.choices) |choice| {
             const parsed = driver_options.parseResolution(choice.value) orelse continue;
-            if (parsed.x == r.x and parsed.y == r.y and parsed.units == r.units) {
+            if (parsed.x == wanted.x and parsed.y == wanted.y and parsed.units == wanted.units) {
                 return .{ .option = option, .value = choice.value };
             }
         }

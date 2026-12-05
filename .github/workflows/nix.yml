@@ -17,6 +17,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: nixbuild/nix-quick-install-action@v35
+      - name: Check committed shaders with the pinned compiler
+        id: shaders
+        run: nix develop .#shaders -c scripts/shaders.sh check
+      - if: failure() && steps.shaders.outcome == 'failure'
+        run: nix develop .#shaders -c scripts/shaders.sh regen "$RUNNER_TEMP/spirv"
+      - if: failure() && steps.shaders.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pinned-spirv
+          path: ${{ runner.temp }}/spirv
       - run: nix flake check --print-build-logs
       - run: nix build --print-build-logs
       - run: ./result/bin/rediwm-msg --help

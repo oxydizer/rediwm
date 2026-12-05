@@ -25,28 +25,28 @@ pub const State = struct {
     memo: ?Memo = null,
 };
 
-pub fn syncInnerBorder(t: *Toplevel) !void {
-    const state = &t.inner_border;
+pub fn syncInnerBorder(toplevel: *Toplevel) !void {
+    const state = &toplevel.inner_border;
     const color = ui.theme.global.window_inner_border;
-    if (!chrome.shapes or !t.hasServerDecorations() or chrome.innerBorder() == 0 or color[3] <= 0) {
-        for (state.nodes) |node| if (node) |n| n.node.setEnabled(false);
+    if (!chrome.shapes or !toplevel.hasServerDecorations() or chrome.innerBorder() == 0 or color[3] <= 0) {
+        for (state.nodes) |node| if (node) |item| item.node.setEnabled(false);
         state.memo = null;
         return;
     }
     const memo: Memo = .{
-        .width = t.chrome_width,
-        .height = t.chrome_height,
-        .scale = t.render_scale,
-        .radius = t.cornerRadius(),
-        .shape = t.shapeKey(),
-        .maximized = t.isMaximized(),
+        .width = toplevel.chrome_width,
+        .height = toplevel.chrome_height,
+        .scale = toplevel.render_scale,
+        .radius = toplevel.cornerRadius(),
+        .shape = toplevel.shapeKey(),
+        .maximized = toplevel.isMaximized(),
         .outer = chrome.outerBorder(),
         .inner = chrome.innerBorder(),
         .color = color,
     };
     const repaint = if (state.memo) |previous| !std.meta.eql(previous, memo) else true;
     if (repaint) {
-        const polygon = t.shapePolygon(memo.width, memo.height);
+        const polygon = toplevel.shapePolygon(memo.width, memo.height);
         const boxes = strips(memo, polygon);
         for (&state.nodes, boxes) |*slot, box| {
             if (box.w <= 0 or box.h <= 0) {
@@ -54,7 +54,7 @@ pub fn syncInnerBorder(t: *Toplevel) !void {
                 continue;
             }
             if (slot.* == null) {
-                const node = try t.frame_tree.createSceneBuffer(null);
+                const node = try toplevel.frame_tree.createSceneBuffer(null);
                 node.point_accepts_input = struct {
                     fn accepts(_: *sn.Buffer, _: *f64, _: *f64) callconv(.c) bool {
                         return false;
@@ -63,7 +63,7 @@ pub fn syncInnerBorder(t: *Toplevel) !void {
                 node.setFilterMode(.bilinear);
                 // Even when enabled after the accents, the continuous band
                 // belongs below their yellow ink and above the client's edge.
-                node.node.placeAbove(&t.content_tree.node);
+                node.node.placeAbove(&toplevel.content_tree.node);
                 slot.* = node;
             }
             const node = slot.*.?;
@@ -77,20 +77,20 @@ pub fn syncInnerBorder(t: *Toplevel) !void {
         }
         state.memo = memo;
     }
-    for (state.nodes) |node| if (node) |n| n.setOpacity(t.shape_opacity);
+    for (state.nodes) |node| if (node) |item| item.setOpacity(toplevel.shape_opacity);
 }
 
 fn strips(memo: Memo, polygon: ?ui.window_shape.Resolved) [4]Rect {
     const w: f64 = @floatFromInt(memo.width);
     const h: f64 = @floatFromInt(memo.height);
     var reach: f64 = @min(memo.radius, @min(w, h) / 2);
-    if (polygon) |p| {
+    if (polygon) |shape| {
         reach = 0;
-        for (p.points[0..p.count], 0..) |a, i| {
-            const b = p.points[(i + 1) % p.count];
+        for (shape.points[0..shape.count], 0..) |from, i| {
+            const to = shape.points[(i + 1) % shape.count];
             // Every edge is wholly in at least one strip, even a concave
             // title step. Grow that strip by the ring width and AA fringe.
-            const edge_reach = @min(@max(a[0], b[0]), @max(w - a[0], w - b[0]), @max(a[1], b[1]), @max(h - a[1], h - b[1]));
+            const edge_reach = @min(@max(from[0], to[0]), @max(w - from[0], w - to[0]), @max(from[1], to[1]), @max(h - from[1], h - to[1]));
             reach = @max(reach, edge_reach);
         }
     }
@@ -117,7 +117,7 @@ fn paint(buffer: *PanelBuffer, memo: Memo, polygon: ?ui.window_shape.Resolved, b
         var dx: usize = 0;
         while (dx < stride) : (dx += 1) {
             const px = (@as(f32, @floatFromInt(dx)) + 0.5) / memo.scale + @as(f32, @floatFromInt(box.x));
-            const distance: f32 = if (polygon) |p| @floatCast(ui.window_shape.sdPolygon(p, px, py)) else ui.sdf.sdRoundedBox(px, py, 0, 0, @floatFromInt(memo.width), @floatFromInt(memo.height), memo.radius);
+            const distance: f32 = if (polygon) |shape| @floatCast(ui.window_shape.sdPolygon(shape, px, py)) else ui.sdf.sdRoundedBox(px, py, 0, 0, @floatFromInt(memo.width), @floatFromInt(memo.height), memo.radius);
             const band_distance = (@abs(distance + outer + inner / 2) - inner / 2) * memo.scale;
             const run = @min(ui.window_shape.saturatedRun(band_distance), stride - dx - 1);
             const coverage = ui.sdf.coverage(band_distance);

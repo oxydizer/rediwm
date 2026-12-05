@@ -51,8 +51,8 @@ pub const Metrics = struct {
         return .{
             .size = size,
             .cell_w = @max(1, ui.text.measureWidthF("M", .mono, size, scale) catch 9),
-            .ascent = if (vertical) |m| m.ascent else size,
-            .cell_h = @ceil(if (vertical) |m| m.ascent + m.descent + 2 else size + 5),
+            .ascent = if (vertical) |measured| measured.ascent else size,
+            .cell_h = @ceil(if (vertical) |measured| measured.ascent + measured.descent + 2 else size + 5),
         };
     }
 
@@ -106,8 +106,8 @@ pub const Cursor = struct {
 };
 
 pub fn applyPalette(session: *tc.FT) void {
-    const t = theme.global;
-    setColor(session, tc.FT_DEFAULT_FG, t.terminal_fg orelse t.window_fg);
+    const tokens = theme.global;
+    setColor(session, tc.FT_DEFAULT_FG, tokens.terminal_fg orelse tokens.window_fg);
     setColor(session, tc.FT_DEFAULT_BG, background());
     setColor(session, tc.FT_CURSOR_COLOR, cursorColor());
     const names = .{ "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "bright_black", "bright_red", "bright_green", "bright_yellow", "bright_blue", "bright_magenta", "bright_cyan", "bright_white" };
@@ -118,7 +118,7 @@ pub fn applyPalette(session: *tc.FT) void {
         .{ 59, 142, 234 },  .{ 214, 112, 214 }, .{ 41, 184, 219 }, .{ 255, 255, 255 },
     };
     inline for (names, 0..) |name, i| {
-        if (@field(t, "terminal_" ++ name)) |color| setColor(session, i, color) else {
+        if (@field(tokens, "terminal_" ++ name)) |color| setColor(session, i, color) else {
             const color = defaults[i];
             tc.ft_palette(session, i, color[0], color[1], color[2]);
         }
@@ -142,13 +142,13 @@ fn rgb(color: [3]u8) [4]f32 {
 }
 fn cellBytes(cell: tc.FT_Cell, buffer: []u8) []const u8 {
     var len: usize = 0;
-    for (cell.chars) |ch| {
-        if (ch == 0 or ch > 0x10ffff) break;
+    for (cell.chars) |char| {
+        if (char == 0 or char > 0x10ffff) break;
         var bytes: [4]u8 = undefined;
-        const n = std.unicode.utf8Encode(@intCast(ch), &bytes) catch continue;
-        if (len + n > buffer.len) break;
-        @memcpy(buffer[len..][0..n], bytes[0..n]);
-        len += n;
+        const length = std.unicode.utf8Encode(@intCast(char), &bytes) catch continue;
+        if (len + length > buffer.len) break;
+        @memcpy(buffer[len..][0..length], bytes[0..length]);
+        len += length;
     }
     if (len == 0 and buffer.len > 0) {
         buffer[0] = ' ';
@@ -199,8 +199,8 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             }
             const selected = if (view.selection) |selection| selection.contains(tc.ft_line(session) - tc.ft_offset(session) + row, col) else false;
             const reverse = cell.attrs & tc.FT_REVERSE != 0;
-            const fg = if (reverse) cell.bg else cell.fg;
-            const bg = if (reverse) cell.fg else cell.bg;
+            const foreground = if (reverse) cell.bg else cell.fg;
+            const fill = if (reverse) cell.fg else cell.bg;
             const first_col = col;
             const mark = rowMark(row_marks[0..col_count], first_col);
             var bytes: [16384]u8 = undefined;
@@ -239,7 +239,7 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             const width = right - x;
             if (!clip.touches(x, y, width, bottom - top)) continue;
             if (!view.transparent_default_bg or reverse or cell.attrs & tc.FT_BG_DEFAULT == 0) {
-                shell.setSource(cr, rgb(bg));
+                shell.setSource(cr, rgb(fill));
                 shell.pixelRect(cr, x, top, right, bottom);
                 c.cairo_fill(cr);
             }
@@ -259,10 +259,10 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
             // Unicode placeholders contribute a tile without painting a glyph.
             const placeholder = pictured != null and cell.chars[0] == 0x10eeee;
             if (!placeholder and cell.attrs & tc.FT_CONCEAL == 0) {
-                shell.setSource(cr, rgb(fg));
+                shell.setSource(cr, rgb(foreground));
                 const shape = cell.width == 1 and cell.chars[1] == 0 and glyphs.handles(cell.chars[0]);
                 if (shape) {
-                    _ = glyphs.draw(cr, cell.chars[0], x, top, right, bottom, rgb(fg));
+                    _ = glyphs.draw(cr, cell.chars[0], x, top, right, bottom, rgb(foreground));
                 } else if (!blank) {
                     c.cairo_save(cr);
                     shell.pixelRect(cr, x, top, right, bottom);
@@ -271,7 +271,7 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
                     c.cairo_restore(cr);
                 }
                 if (cell.attrs & tc.FT_UNDERLINE != 0) {
-                    paintUnderline(cr, view, cell.attrs, if (cell.attrs & tc.FT_UNDERLINE_COLOR != 0) rgb(cell.ul) else rgb(fg), x, right, top, bottom);
+                    paintUnderline(cr, view, cell.attrs, if (cell.attrs & tc.FT_UNDERLINE_COLOR != 0) rgb(cell.ul) else rgb(foreground), x, right, top, bottom);
                 }
                 if (cell.attrs & tc.FT_STRIKE != 0) {
                     c.cairo_rectangle(cr, x, y + ascent * 0.6, width, 1);
@@ -290,7 +290,7 @@ pub fn paintCells(cr: *c.cairo_t, session: *tc.FT, view: View) void {
 /// one wave per cell. Curls, dots and dashes take their phase from the grid
 /// so neighbouring runs and partial repaints join without a seam.
 fn paintUnderline(cr: *c.cairo_t, view: View, attrs: u16, color: [4]f32, x: f64, right: f64, top: f64, bottom: f64) void {
-    const s: f64 = shell.scaleOf(cr);
+    const factor: f64 = shell.scaleOf(cr);
     var left = x;
     var upper = top;
     var end = right;
@@ -306,14 +306,14 @@ fn paintUnderline(cr: *c.cairo_t, view: View, attrs: u16, color: [4]f32, x: f64,
     lower = @round(lower);
     if (end <= left or lower <= upper) return;
     const size: f64 = view.metrics.fontSize();
-    const thickness = @max(1, @round(s * @max(1, size / 14)));
+    const thickness = @max(1, @round(factor * @max(1, size / 14)));
     const curly = attrs & tc.FT_UNDERLINE_CURLY != 0;
-    const period = view.metrics.cell_w * s;
+    const period = view.metrics.cell_w * factor;
     // Peak to peak of the curl's centre line.
     const wave = @max(2 * thickness, @round(period / 3));
     const height = if (curly) wave + thickness else if (attrs & tc.FT_UNDERLINE_DOUBLE != 0) 3 * thickness else thickness;
     // One logical pixel under the baseline, raised where the cell is too short.
-    const y = @max(upper, @min(@round(baseline) + @max(1, @round(s)), lower - height));
+    const y = @max(upper, @min(@round(baseline) + @max(1, @round(factor)), lower - height));
 
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
@@ -527,7 +527,7 @@ fn paintCursor(cr: *c.cairo_t, session: *tc.FT, view: View, cursor: Cursor) void
 /// out through the bottom during the second. An outline marks the cell while
 /// it is empty; a bar cursor keeps its width over a faint track instead.
 fn paintBusyCursor(cr: *c.cairo_t, session: *tc.FT, view: View, shape: c_int, position: CursorPosition, phase: f32) void {
-    const ch = view.metrics.cell_h;
+    const cell_h = view.metrics.cell_h;
     const bar = shape == 3;
     const width = if (bar) 2 else view.metrics.cell_w;
     const x = view.x + position.x;
@@ -535,16 +535,16 @@ fn paintBusyCursor(cr: *c.cairo_t, session: *tc.FT, view: View, shape: c_int, po
     const color = cursorColor();
     if (bar) {
         shell.setSource(cr, .{ color[0], color[1], color[2], color[3] * 0.35 });
-        shell.pixelRect(cr, x, y, x + width, y + ch);
+        shell.pixelRect(cr, x, y, x + width, y + cell_h);
         c.cairo_fill(cr);
         shell.setSource(cr, color);
     } else {
         c.cairo_set_line_width(cr, 1);
-        c.cairo_rectangle(cr, x + 0.5, y + 0.5, width - 1, ch - 1);
+        c.cairo_rectangle(cr, x + 0.5, y + 0.5, width - 1, cell_h - 1);
         c.cairo_stroke(cr);
     }
-    const top = y + ch * @max(0, 2 * @as(f64, phase) - 1);
-    const bottom = y + ch * @min(1, 2 * @as(f64, phase));
+    const top = y + cell_h * @max(0, 2 * @as(f64, phase) - 1);
+    const bottom = y + cell_h * @min(1, 2 * @as(f64, phase));
     if (bottom <= top) return;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
@@ -608,10 +608,10 @@ pub fn selectionText(allocator: std.mem.Allocator, session: *tc.FT, selection: m
             if (cell.chars[0] == 0) {
                 try bytes.append(allocator, ' ');
             } else {
-                for (cell.chars) |ch| {
-                    if (ch == 0 or ch == std.math.maxInt(u32)) break;
+                for (cell.chars) |char| {
+                    if (char == 0 or char == std.math.maxInt(u32)) break;
                     var encoded: [4]u8 = undefined;
-                    const len = std.unicode.utf8Encode(@intCast(ch), &encoded) catch continue;
+                    const len = std.unicode.utf8Encode(@intCast(char), &encoded) catch continue;
                     try bytes.appendSlice(allocator, encoded[0..len]);
                 }
                 text_end = bytes.items.len;

@@ -3,12 +3,13 @@ const std = @import("std");
 const platform = @import("platform");
 const ClientCursor = @import("ui").client_cursor;
 const Outputs = @import("app_kit").Outputs;
+const BufferPool = @import("app_kit").window_buffer.Pool;
 const ClientTabs = @import("ui").client_tabs;
 const client_tabs = @import("client_tabs.zig");
 const wl = @import("wayland").client.wl;
 const xdg = @import("wayland").client.xdg;
 const zxdg = @import("wayland").client.zxdg;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const key_repeat = @import("ui").key_repeat;
 const shell_ui = @import("ui").cairo;
@@ -54,8 +55,7 @@ pub const Client = struct {
     fullscreen: bool = false,
     last_title_click: i64 = 0,
     running: bool = true,
-    outstanding: usize = 0,
-    buffers: [2]?*Buffer = @splat(null),
+    buffers: BufferPool = .{ .name = "rediwm-editor" },
     applied_scale: i32 = 0,
     /// Pending `wl_surface.frame` callback of the last commit. Glow-only
     /// frames wait for it, so they follow the display, not the pointer rate.
@@ -99,73 +99,8 @@ pub const Client = struct {
     pub const keyboardEvent = client_input.keyboardEvent;
     pub const setCursor = client_input.setCursor;
 
-    pub const acquireBuffer = client_render.acquireBuffer;
     pub const render = client_render.render;
     pub const renderTitlebar = client_render.renderTitlebar;
-};
-
-pub const Buffer = struct {
-    client: *Client,
-    wl_buffer: *wl.Buffer,
-    image: *c.cairo_surface_t,
-    memory: *anyopaque,
-    len: usize,
-    w: i32,
-    h: i32,
-    busy: bool = false,
-
-    pub fn create(client: *Client, w: i32, h: i32) !*Buffer {
-        if (w <= 0 or h <= 0 or w > 16384 or h > 16384) return error.InvalidSize;
-        const len: usize = @intCast(w * h * 4);
-        const fd = c.memfd_create("rediwm-editor", c.MFD_CLOEXEC);
-        if (fd < 0) return error.ShmFailed;
-        defer _ = c.close(fd);
-
-        if (c.ftruncate(fd, @intCast(len)) != 0) return error.ShmFailed;
-        const memory = c.mmap(null, len, c.PROT_READ | c.PROT_WRITE, c.MAP_SHARED, fd, 0);
-        if (memory == c.MAP_FAILED) return error.ShmFailed;
-        errdefer _ = c.munmap(memory, len);
-
-        const pool = try client.shm.?.createPool(fd, @intCast(len));
-        defer pool.destroy();
-
-        const buffer = try pool.createBuffer(0, w, h, w * 4, .argb8888);
-        errdefer buffer.destroy();
-
-        const image = c.cairo_image_surface_create_for_data(
-            @ptrCast(memory),
-            c.CAIRO_FORMAT_ARGB32,
-            w,
-            h,
-            w * 4,
-        ) orelse return error.CairoFailed;
-        errdefer c.cairo_surface_destroy(image);
-        if (c.cairo_surface_status(image) != c.CAIRO_STATUS_SUCCESS) return error.CairoFailed;
-
-        const self = try a.create(Buffer);
-        self.* = .{
-            .client = client,
-            .wl_buffer = buffer,
-            .image = image,
-            .memory = memory.?,
-            .len = len,
-            .w = w,
-            .h = h,
-        };
-        buffer.setListener(*Buffer, released, self);
-        return self;
-    }
-
-    fn released(_: *wl.Buffer, _: wl.Buffer.Event, self: *Buffer) void {
-        self.busy = false;
-        self.client.outstanding -= 1;
-    }
-    pub fn destroy(self: *Buffer) void {
-        self.wl_buffer.destroy();
-        c.cairo_surface_destroy(self.image);
-        _ = c.munmap(self.memory, self.len);
-        a.destroy(self);
-    }
 };
 
 /// What every window of the process shares when it is created.

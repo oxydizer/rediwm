@@ -1,13 +1,13 @@
 //! Each decoder is owned by one worker. Flush on a seek, drain on EOF and
 //! keep the last pre-target picture for a seek beyond the last video PTS.
 const c = @import("c_av");
-const p = @import("pipeline.zig");
+const pipeline = @import("pipeline.zig");
 const media = @import("media.zig");
 const hw = @import("hw.zig");
 const Picture = @import("queue.zig").Picture;
 const Converter = @import("audio.zig").Converter;
 
-pub fn run(pipe: *p.Pipeline, kind: p.Kind) void {
+pub fn run(pipe: *pipeline.Pipeline, kind: pipeline.Kind) void {
     var worker: Worker = .{ .pipe = pipe, .kind = kind, .stream = if (kind == .video) pipe.media.video else pipe.audio.? };
     defer c.avcodec_free_context(&worker.codec);
     defer worker.converter.deinit();
@@ -34,14 +34,14 @@ pub fn run(pipe: *p.Pipeline, kind: p.Kind) void {
 }
 
 const Worker = struct {
-    pipe: *p.Pipeline,
-    kind: p.Kind,
+    pipe: *pipeline.Pipeline,
+    kind: pipeline.Kind,
     stream: media.Stream,
     codec: ?*c.AVCodecContext = null,
     hardware: bool = false,
     gen: u64 = 0,
     target: i64 = 0,
-    mode: p.SeekMode = .exact,
+    mode: pipeline.SeekMode = .exact,
     predicted: i64 = 0,
     before: ?Picture = null,
     converter: Converter = .{},
@@ -67,9 +67,9 @@ const Worker = struct {
             pipe.unlock();
             defer c.av_packet_free(&pkt);
             // receive() below runs to EAGAIN after every successful send.
-            const rc = c.avcodec_send_packet(self.codec, pkt);
-            if (rc == c.AVERROR_INVALIDDATA and !self.hardware and pkt != null) continue;
-            if (rc < 0 and rc != c.AVERROR_EOF) return error.DecodeFailed;
+            const result = c.avcodec_send_packet(self.codec, pkt);
+            if (result == c.AVERROR_INVALIDDATA and !self.hardware and pkt != null) continue;
+            if (result < 0 and result != c.AVERROR_EOF) return error.DecodeFailed;
             self.receive(device) catch |err| {
                 if (err == error.DamagedPacket and !self.hardware and pkt != null) continue;
                 return err;
@@ -90,7 +90,7 @@ const Worker = struct {
             pipe.audio_eof = true;
             pipe.output.?.rv_audio_eof();
         }
-        p.signal(pipe.main_fd);
+        pipeline.signal(pipe.main_fd);
     }
 
     fn clearBefore(self: *Worker) void {
@@ -102,29 +102,29 @@ const Worker = struct {
         while (true) {
             var raw: ?*c.AVFrame = c.av_frame_alloc() orelse return error.OutOfMemory;
             defer c.av_frame_free(&raw);
-            const f = raw.?;
-            const rc = c.avcodec_receive_frame(self.codec, f);
-            if (rc == c.AVERROR_EOF or rc == c.AVERROR(c.EAGAIN)) return;
-            if (rc == c.AVERROR_INVALIDDATA) return error.DamagedPacket;
-            if (rc < 0) return error.DecodeFailed;
-            const pts = if (f.best_effort_timestamp == c.AV_NOPTS_VALUE) self.predicted else c.av_rescale_q(f.best_effort_timestamp, self.stream.base, media.ns_base) -| self.pipe.media.origin;
-            const duration = if (self.kind == .audio and f.sample_rate > 0)
-                c.av_rescale(f.nb_samples, media.ns_base.den, f.sample_rate)
-            else if (f.duration > 0) c.av_rescale_q(f.duration, self.stream.base, media.ns_base) else self.stream.interval;
+            const target = raw.?;
+            const result = c.avcodec_receive_frame(self.codec, target);
+            if (result == c.AVERROR_EOF or result == c.AVERROR(c.EAGAIN)) return;
+            if (result == c.AVERROR_INVALIDDATA) return error.DamagedPacket;
+            if (result < 0) return error.DecodeFailed;
+            const pts = if (target.best_effort_timestamp == c.AV_NOPTS_VALUE) self.predicted else c.av_rescale_q(target.best_effort_timestamp, self.stream.base, media.ns_base) -| self.pipe.media.origin;
+            const duration = if (self.kind == .audio and target.sample_rate > 0)
+                c.av_rescale(target.nb_samples, media.ns_base.den, target.sample_rate)
+            else if (target.duration > 0) c.av_rescale_q(target.duration, self.stream.base, media.ns_base) else self.stream.interval;
             self.predicted = pts +| duration;
             if (self.kind == .audio) {
-                try self.converter.convert(self.pipe, self.gen, self.target, f, pts);
+                try self.converter.convert(self.pipe, self.gen, self.target, target, pts);
             } else {
                 // FFmpeg may negotiate a software pixel format on a VAAPI
                 // context. Reopen the preferred software decoder permanently.
-                if (device) |d| {
-                    if (f.format != c.AV_PIX_FMT_VAAPI) return error.UnsupportedProfile;
+                if (device) |found| {
+                    if (target.format != c.AV_PIX_FMT_VAAPI) return error.UnsupportedProfile;
                     // Complete the exportable surface before decoding ahead.
                     // On nvidia-vaapi-driver a later VP9 submission can
                     // otherwise leave the presenter's vaSyncSurface waiting.
-                    if (!hw.sync(d.display, hw.surfaceOf(f))) return error.SurfaceSyncFailed;
+                    if (!hw.sync(found.display, hw.surfaceOf(target))) return error.SurfaceSyncFailed;
                 }
-                const pic: Picture = .{ .frame = f, .pts = pts };
+                const pic: Picture = .{ .frame = target, .pts = pts };
                 raw = null;
                 if (self.mode == .previous and pts >= self.target) {
                     if (self.before) |before| self.pipe.picture(self.gen, before);

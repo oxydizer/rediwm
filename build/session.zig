@@ -66,7 +66,7 @@ pub fn add(ctx: Context) Session {
     ws_mod.addImport("c", ctx.c.libc);
     ws_mod.addImport("install_paths", ctx.layout.options);
 
-    const dm = b.addExecutable(.{
+    const daemon = b.addExecutable(.{
         .name = "rediwm-dm",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/dm/main.zig"),
@@ -77,15 +77,15 @@ pub fn add(ctx: Context) Session {
         .use_llvm = use_llvm,
         .use_lld = use_llvm,
     });
-    dm.root_module.addImport("install_paths", ctx.layout.options);
-    dm.root_module.addImport("c", ctx.c.libc);
-    dm.root_module.addImport("platform", ctx.platform_mod);
-    dm.root_module.addImport("dm_ipc", dm_ipc_mod);
-    dm.root_module.addImport("wayland_sessions", ws_mod);
-    dm.root_module.linkSystemLibrary("pam", .{});
-    dm.root_module.addCSourceFile(.{ .file = b.path("src/dm/pam.c"), .flags = &.{"-std=c11"} });
-    if (ctx.display_manager and ctx.login_session) b.installArtifact(dm);
-    b.step("rediwm-dm", "Build the display manager").dependOn(&dm.step);
+    daemon.root_module.addImport("install_paths", ctx.layout.options);
+    daemon.root_module.addImport("c", ctx.c.libc);
+    daemon.root_module.addImport("platform", ctx.platform_mod);
+    daemon.root_module.addImport("dm_ipc", dm_ipc_mod);
+    daemon.root_module.addImport("wayland_sessions", ws_mod);
+    daemon.root_module.linkSystemLibrary("pam", .{});
+    daemon.root_module.addCSourceFile(.{ .file = b.path("src/dm/pam.c"), .flags = &.{"-std=c11"} });
+    if (ctx.display_manager and ctx.login_session) b.installArtifact(daemon);
+    b.step("rediwm-dm", "Build the display manager").dependOn(&daemon.step);
 
     const accounts_helper = b.addExecutable(.{
         .name = "rediwm-accounts-helper",

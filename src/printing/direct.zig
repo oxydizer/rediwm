@@ -216,7 +216,7 @@ pub const Worker = struct {
     /// without being copied, and the helper receives it into a locked page.
     pub fn credentials(self: *Worker, user: []const u8, password: []const u8) !void {
         if (user.len == 0 or user.len > proto.max_user or password.len > proto.max_password) return error.InvalidCredentials;
-        for (user) |ch| if (ch < 0x21 or ch == 0x7f) return error.InvalidCredentials;
+        for (user) |char| if (char < 0x21 or char == 0x7f) return error.InvalidCredentials;
         if (std.mem.indexOfScalar(u8, password, 0) != null) return error.InvalidCredentials;
         if (self.state_value != 1 or self.sock < 0) return;
         const nul = [_]u8{0};

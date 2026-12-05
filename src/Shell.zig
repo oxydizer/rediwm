@@ -77,8 +77,8 @@ fn newXdgDecoration(
     const tree = scene_data.xdgSceneTree(decoration.toplevel.base) orelse return;
     const data = scene_data.SceneData.fromNodeOrParents(&tree.node) orelse return;
     const toplevel = switch (data.role) {
-        .toplevel => |t| t,
-        .chrome => |t| t,
+        .toplevel => |window| window,
+        .chrome => |value| value,
         .wifi_popup, .transfers_popup, .battery_popup, .calendar, .taskbar, .dock, .control_center, .start_menu, .power_menu, .layer, .xwayland_unmanaged, .toast, .desktop, .mini_map, .zone_control => return,
     };
     Decoration.create(decoration, toplevel) catch |err| {

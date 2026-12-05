@@ -2,7 +2,7 @@
 const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
 const Allocator = std.mem.Allocator;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const tree = @import("io_tree.zig");
 
 pub const Record = struct {

@@ -51,20 +51,20 @@ pub const Parsed = ParsedResponse;
 pub fn parseResponse(allocator: std.mem.Allocator, payload: []const u8) !ParsedResponse {
     var wire = try std.json.parseFromSlice(ResponseWire, allocator, payload, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
     errdefer wire.deinit();
-    const v = wire.value;
-    const response: Response = if (std.mem.eql(u8, v.type, "ok"))
+    const reply = wire.value;
+    const response: Response = if (std.mem.eql(u8, reply.type, "ok"))
         .ok
-    else if (std.mem.eql(u8, v.type, "ready"))
+    else if (std.mem.eql(u8, reply.type, "ready"))
         .ready
-    else if (std.mem.eql(u8, v.type, "question"))
+    else if (std.mem.eql(u8, reply.type, "question"))
         .{ .question = .{
-            .kind = std.meta.stringToEnum(MessageKind, v.kind orelse "") orelse return error.InvalidResponse,
-            .text = v.text orelse "",
+            .kind = std.meta.stringToEnum(MessageKind, reply.kind orelse "") orelse return error.InvalidResponse,
+            .text = reply.text orelse "",
         } }
-    else if (std.mem.eql(u8, v.type, "denied"))
-        .{ .denied = v.text orelse "" }
-    else if (std.mem.eql(u8, v.type, "failed"))
-        .{ .failed = v.text orelse "" }
+    else if (std.mem.eql(u8, reply.type, "denied"))
+        .{ .denied = reply.text orelse "" }
+    else if (std.mem.eql(u8, reply.type, "failed"))
+        .{ .failed = reply.text orelse "" }
     else
         return error.InvalidResponse;
     return .{ .arena = wire, .response = response };
@@ -83,9 +83,9 @@ pub fn encodeRequest(out: []u8, request: Request) ![]u8 {
         .start => |session| try std.json.Stringify.value(.{ .type = "start", .session = session }, .{}, &w),
         .cancel => try std.json.Stringify.value(.{ .type = "cancel" }, .{}, &w),
     }
-    const n = w.end;
-    std.mem.writeInt(u32, out[0..4], @intCast(n), @import("builtin").cpu.arch.endian());
-    return out[0 .. n + 4];
+    const length = w.end;
+    std.mem.writeInt(u32, out[0..4], @intCast(length), @import("builtin").cpu.arch.endian());
+    return out[0 .. length + 4];
 }
 
 pub const encode = encodeRequest;
@@ -109,16 +109,16 @@ pub const ParsedRequest = struct {
 pub fn parseRequest(allocator: std.mem.Allocator, payload: []const u8) !ParsedRequest {
     var wire = try std.json.parseFromSlice(RequestWire, allocator, payload, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
     errdefer wire.deinit();
-    const v = wire.value;
-    const request: Request = if (std.mem.eql(u8, v.type, "ready"))
+    const reply = wire.value;
+    const request: Request = if (std.mem.eql(u8, reply.type, "ready"))
         .ready
-    else if (std.mem.eql(u8, v.type, "login"))
-        .{ .login = v.user orelse return error.InvalidRequest }
-    else if (std.mem.eql(u8, v.type, "answer"))
-        .{ .answer = v.response }
-    else if (std.mem.eql(u8, v.type, "start"))
-        .{ .start = v.session orelse return error.InvalidRequest }
-    else if (std.mem.eql(u8, v.type, "cancel"))
+    else if (std.mem.eql(u8, reply.type, "login"))
+        .{ .login = reply.user orelse return error.InvalidRequest }
+    else if (std.mem.eql(u8, reply.type, "answer"))
+        .{ .answer = reply.response }
+    else if (std.mem.eql(u8, reply.type, "start"))
+        .{ .start = reply.session orelse return error.InvalidRequest }
+    else if (std.mem.eql(u8, reply.type, "cancel"))
         .cancel
     else
         return error.InvalidRequest;
@@ -132,13 +132,13 @@ pub fn encodeResponse(out: []u8, response: Response) ![]u8 {
     switch (response) {
         .ready => try std.json.Stringify.value(.{ .type = "ready" }, .{}, &w),
         .ok => try std.json.Stringify.value(.{ .type = "ok" }, .{}, &w),
-        .question => |q| try std.json.Stringify.value(.{ .type = "question", .kind = @tagName(q.kind), .text = q.text }, .{}, &w),
+        .question => |question| try std.json.Stringify.value(.{ .type = "question", .kind = @tagName(question.kind), .text = question.text }, .{}, &w),
         .denied => |text| try std.json.Stringify.value(.{ .type = "denied", .text = text }, .{}, &w),
         .failed => |text| try std.json.Stringify.value(.{ .type = "failed", .text = text }, .{}, &w),
     }
-    const n = w.end;
-    std.mem.writeInt(u32, out[0..4], @intCast(n), @import("builtin").cpu.arch.endian());
-    return out[0 .. n + 4];
+    const length = w.end;
+    std.mem.writeInt(u32, out[0..4], @intCast(length), @import("builtin").cpu.arch.endian());
+    return out[0 .. length + 4];
 }
 
 pub const Client = struct {
@@ -166,12 +166,12 @@ pub const Client = struct {
         const bytes = try encodeRequest(&out, request);
         var sent: usize = 0;
         while (sent < bytes.len) {
-            const n = c.send(self.fd, bytes[sent..].ptr, bytes.len - sent, c.MSG_NOSIGNAL);
-            if (n < 0) {
+            const wrote = c.send(self.fd, bytes[sent..].ptr, bytes.len - sent, c.MSG_NOSIGNAL);
+            if (wrote < 0) {
                 if (std.c._errno().* == c.EINTR) continue;
                 return error.WriteFailed;
             }
-            sent += @intCast(n);
+            sent += @intCast(wrote);
         }
     }
 
@@ -179,26 +179,26 @@ pub const Client = struct {
     /// error.Disconnected at end of stream.
     pub fn fill(self: *Client) !void {
         while (self.len < self.buf.len) {
-            const n = c.recv(self.fd, self.buf[self.len..].ptr, self.buf.len - self.len, c.MSG_DONTWAIT);
-            if (n == 0) return error.Disconnected;
-            if (n < 0) {
+            const got = c.recv(self.fd, self.buf[self.len..].ptr, self.buf.len - self.len, c.MSG_DONTWAIT);
+            if (got == 0) return error.Disconnected;
+            if (got < 0) {
                 const err = std.c._errno().*;
                 if (err == c.EINTR) continue;
                 if (err == c.EAGAIN or err == c.EWOULDBLOCK) return;
                 if (err == c.ECONNRESET) return error.Disconnected;
                 return error.ReadFailed;
             }
-            self.len += @intCast(n);
+            self.len += @intCast(got);
         }
     }
 
     /// The next complete frame's payload, valid until `consume`.
     pub fn frame(self: *Client) !?[]const u8 {
         if (self.len < 4) return null;
-        const n = std.mem.readInt(u32, self.buf[0..4], @import("builtin").cpu.arch.endian());
-        if (n > max_frame) return error.FrameTooLarge;
-        if (self.len < 4 + n) return null;
-        return self.buf[4..][0..n];
+        const length = std.mem.readInt(u32, self.buf[0..4], @import("builtin").cpu.arch.endian());
+        if (length > max_frame) return error.FrameTooLarge;
+        if (self.len < 4 + length) return null;
+        return self.buf[4..][0..length];
     }
 
     /// Drops the frame `frame` returned. The vacated bytes are wiped: in the

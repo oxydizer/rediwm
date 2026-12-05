@@ -56,13 +56,13 @@ fn write(path: []const u8, bytes: []const u8) !void {
 fn quoted(bytes: []const u8) ![]const u8 {
     var w = std.Io.Writer.Allocating.init(A);
     try w.writer.writeByte('"');
-    for (bytes) |ch| switch (ch) {
+    for (bytes) |byte| switch (byte) {
         '\\' => try w.writer.writeAll("\\\\"),
         '"' => try w.writer.writeAll("\\\""),
         '\n' => try w.writer.writeAll("\\n"),
         '\r' => try w.writer.writeAll("\\r"),
         '\t' => try w.writer.writeAll("\\t"),
-        else => try w.writer.writeByte(ch),
+        else => try w.writer.writeByte(byte),
     };
     try w.writer.writeByte('"');
     return w.toOwnedSlice();
@@ -73,12 +73,12 @@ fn unquote(value: []const u8) ![]const u8 {
     // PO and Zig have the same escapes for the strings accepted here.
     return std.zig.string_literal.parseAlloc(A, trimmed);
 }
-fn same(a: Entry, b: Entry) bool {
-    return std.mem.eql(u8, a.id, b.id) and std.mem.eql(u8, a.context, b.context);
+fn same(first: Entry, second: Entry) bool {
+    return std.mem.eql(u8, first.id, second.id) and std.mem.eql(u8, first.context, second.context);
 }
-fn less(_: void, a: Entry, b: Entry) bool {
-    const order = std.mem.order(u8, a.context, b.context);
-    return if (order == .eq) std.mem.lessThan(u8, a.id, b.id) else order == .lt;
+fn less(_: void, first: Entry, second: Entry) bool {
+    const order = std.mem.order(u8, first.context, second.context);
+    return if (order == .eq) std.mem.lessThan(u8, first.id, second.id) else order == .lt;
 }
 fn add(list: *List, entry: Entry) !void {
     if (entry.id.len == 0) return;
@@ -93,8 +93,8 @@ fn scan(path: []const u8, list: *List) anyerror!void {
     var dir = try std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
     defer dir.close(io);
     var names: std.ArrayList(struct { name: []const u8, directory: bool }) = .empty;
-    var it = dir.iterate();
-    while (try it.next(io)) |entry| {
+    var entries = dir.iterate();
+    while (try entries.next(io)) |entry| {
         if (entry.kind == .directory or (entry.kind == .file and std.mem.endsWith(u8, entry.name, ".zig") and !std.mem.endsWith(u8, entry.name, "tests.zig"))) try names.append(A, .{ .name = try A.dupe(u8, entry.name), .directory = entry.kind == .directory });
     }
     std.mem.sort(@TypeOf(names.items[0]), names.items, {}, struct {
@@ -136,43 +136,43 @@ fn extract(path: []const u8, list: *List) !void {
             std.debug.print("{s}: {s} requires an extractable string literal\n", .{ path, name });
             return error.ExpectedLiteral;
         }
-        var e: Entry = .{ .note = path };
+        var entry: Entry = .{ .note = path };
         var token = i + 2;
         if (context) {
-            e.context = try unquote(tree.tokenSlice(token));
+            entry.context = try unquote(tree.tokenSlice(token));
             token += 2;
             if (token >= tags.len or tags[token] != .string_literal) return error.ExpectedLiteral;
         }
-        e.id = try unquote(tree.tokenSlice(token));
+        entry.id = try unquote(tree.tokenSlice(token));
         if (plural) {
             token += 2;
             if (token >= tags.len or tags[token] != .string_literal) return error.ExpectedLiteral;
-            e.plural = try unquote(tree.tokenSlice(token));
+            entry.plural = try unquote(tree.tokenSlice(token));
         }
         // Nearby translator comments travel with the template.
         const start = tree.tokens.items(.start)[i];
         const before = source[start -| 350..start];
         if (std.mem.lastIndexOf(u8, before, "// i18n:")) |note| {
             const text = before[note + 8 ..];
-            e.note = try std.fmt.allocPrint(A, "{s}\n#. {s}", .{ path, text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len] });
+            entry.note = try std.fmt.allocPrint(A, "{s}\n#. {s}", .{ path, text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len] });
         }
-        try add(list, e);
+        try add(list, entry);
     }
 }
 
 fn dataEntries(list: *List) !void {
     var dir = try std.Io.Dir.cwd().openDir(io, "data", .{ .iterate = true });
     defer dir.close(io);
-    var it = dir.iterate();
-    while (try it.next(io)) |file| {
+    var entries = dir.iterate();
+    while (try entries.next(io)) |file| {
         if (file.kind != .file or !std.mem.endsWith(u8, file.name, ".desktop")) continue;
         const path = try std.fmt.allocPrint(A, "data/{s}", .{file.name});
         var lines = std.mem.splitScalar(u8, try read(path), '\n');
         while (lines.next()) |line| {
-            const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-            const key = line[0..eq];
+            const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const key = line[0..equals];
             for ([_][]const u8{ "Name", "GenericName", "Comment", "Keywords" }) |field| if (std.mem.eql(u8, key, field)) {
-                try add(list, .{ .context = try std.fmt.allocPrint(A, "desktop:{s}", .{key}), .id = line[eq + 1 ..], .note = path });
+                try add(list, .{ .context = try std.fmt.allocPrint(A, "desktop:{s}", .{key}), .id = line[equals + 1 ..], .note = path });
             };
         }
     }
@@ -188,11 +188,11 @@ fn dataEntries(list: *List) !void {
 fn writePot(entries: []const Entry) !void {
     var w = std.Io.Writer.Allocating.init(A);
     try w.writer.writeAll("# RediWM UI messages. Generated by zig build i18n-extract.\nmsgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n\n");
-    for (entries) |e| {
-        try w.writer.print("#: {s}\n", .{e.note});
-        if (e.context.len != 0) try w.writer.print("msgctxt {s}\n", .{try quoted(e.context)});
-        try w.writer.print("msgid {s}\n", .{try quoted(e.id)});
-        if (e.plural.len != 0) try w.writer.print("msgid_plural {s}\nmsgstr[0] \"\"\nmsgstr[1] \"\"\n\n", .{try quoted(e.plural)}) else try w.writer.writeAll("msgstr \"\"\n\n");
+    for (entries) |entry| {
+        try w.writer.print("#: {s}\n", .{entry.note});
+        if (entry.context.len != 0) try w.writer.print("msgctxt {s}\n", .{try quoted(entry.context)});
+        try w.writer.print("msgid {s}\n", .{try quoted(entry.id)});
+        if (entry.plural.len != 0) try w.writer.print("msgid_plural {s}\nmsgstr[0] \"\"\nmsgstr[1] \"\"\n\n", .{try quoted(entry.plural)}) else try w.writer.writeAll("msgstr \"\"\n\n");
     }
     try write("po/rediwm.pot", w.written());
 }
@@ -202,56 +202,56 @@ fn readPo(path: []const u8) !List {
 }
 fn parsePo(bytes: []const u8) !List {
     var entries: List = .empty;
-    var e: Entry = .{};
+    var entry: Entry = .{};
     var field: ?*[]const u8 = null;
     var started = false;
     var lines = std.mem.splitScalar(u8, bytes, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
         if (line.len == 0) {
-            if (started) try entries.append(A, e);
-            e = .{};
+            if (started) try entries.append(A, entry);
+            entry = .{};
             field = null;
             started = false;
             continue;
         }
         if (std.mem.startsWith(u8, line, "#~")) return error.ObsoletePoEntry;
         if (line[0] == '#') {
-            if (std.mem.startsWith(u8, line, "#,") and std.mem.indexOf(u8, line, "fuzzy") != null) e.fuzzy = true;
+            if (std.mem.startsWith(u8, line, "#,") and std.mem.indexOf(u8, line, "fuzzy") != null) entry.fuzzy = true;
             continue;
         }
         if (std.mem.startsWith(u8, line, "msgctxt ")) {
-            field = &e.context;
+            field = &entry.context;
             field.?.* = try unquote(line[8..]);
             started = true;
         } else if (std.mem.startsWith(u8, line, "msgid_plural ")) {
-            field = &e.plural;
+            field = &entry.plural;
             field.?.* = try unquote(line[13..]);
         } else if (std.mem.startsWith(u8, line, "msgid ")) {
-            field = &e.id;
+            field = &entry.id;
             field.?.* = try unquote(line[6..]);
             started = true;
         } else if (std.mem.startsWith(u8, line, "msgstr[")) {
             if (line.len < 11 or line[8] != ']') return error.InvalidPoPlural;
             const index = std.fmt.parseInt(usize, line[7..8], 10) catch return error.InvalidPoPlural;
-            if (index >= e.forms.len) return error.InvalidPoPlural;
-            if (e.seen_forms & (@as(u8, 1) << @intCast(index)) != 0) return error.DuplicatePoForm;
-            e.seen_forms |= @as(u8, 1) << @intCast(index);
-            e.count = @max(e.count, index + 1);
-            field = &e.forms[index];
+            if (index >= entry.forms.len) return error.InvalidPoPlural;
+            if (entry.seen_forms & (@as(u8, 1) << @intCast(index)) != 0) return error.DuplicatePoForm;
+            entry.seen_forms |= @as(u8, 1) << @intCast(index);
+            entry.count = @max(entry.count, index + 1);
+            field = &entry.forms[index];
             field.?.* = try unquote(line[10..]);
         } else if (std.mem.startsWith(u8, line, "msgstr ")) {
-            if (e.seen_forms != 0) return error.DuplicatePoForm;
-            e.seen_forms = 1;
-            e.count = 1;
-            field = &e.forms[0];
+            if (entry.seen_forms != 0) return error.DuplicatePoForm;
+            entry.seen_forms = 1;
+            entry.count = 1;
+            field = &entry.forms[0];
             field.?.* = try unquote(line[7..]);
         } else if (line[0] == '"') {
             const target = field orelse return error.InvalidPoContinuation;
             target.* = try std.mem.concat(A, u8, &.{ target.*, try unquote(line) });
         } else return error.InvalidPoLine;
     }
-    if (started) try entries.append(A, e);
+    if (started) try entries.append(A, entry);
     for (entries.items, 0..) |item, i| for (entries.items[0..i]) |other| if (same(item, other)) return error.DuplicatePoEntry;
     return entries;
 }
@@ -285,7 +285,7 @@ fn placeholders(text: []const u8) ![]const []const u8 {
             const end = std.mem.indexOfScalarPos(u8, text, i + 1, '}') orelse return error.InvalidPlaceholder;
             const name = text[i + 1 .. end];
             if (name.len == 0) return error.InvalidPlaceholder;
-            for (name) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '_') return error.InvalidPlaceholder;
+            for (name) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '_') return error.InvalidPlaceholder;
             var found = false;
             for (out.items) |old| if (std.mem.eql(u8, old, name)) {
                 found = true;
@@ -297,9 +297,9 @@ fn placeholders(text: []const u8) ![]const []const u8 {
     }
     return out.toOwnedSlice(A);
 }
-fn samePlaceholders(a: []const u8, b: []const u8) !bool {
-    const left = try placeholders(a);
-    const right = try placeholders(b);
+fn samePlaceholders(first: []const u8, second: []const u8) !bool {
+    const left = try placeholders(first);
+    const right = try placeholders(second);
     if (left.len != right.len) return false;
     for (left) |name| {
         var found = false;
@@ -327,27 +327,27 @@ fn sameDateFields(original: []const u8, translated_text: []const u8) bool {
 }
 
 fn validate(tag: []const u8, entries: []const Entry, source: []const Entry) !void {
-    for (entries) |e| {
-        if (e.id.len == 0) continue;
+    for (entries) |entry| {
+        if (entry.id.len == 0) continue;
         var found = false;
-        for (source) |s| if (same(e, s) and std.mem.eql(u8, e.plural, s.plural)) {
+        for (source) |other| if (same(entry, other) and std.mem.eql(u8, entry.plural, other.plural)) {
             found = true;
             break;
         };
         if (!found) {
-            std.debug.print("{s}: stale message: {s}\n", .{ tag, e.id });
+            std.debug.print("{s}: stale message: {s}\n", .{ tag, entry.id });
             return error.StaleTranslation;
         }
-        if (e.seen_forms != 0 and e.seen_forms != (@as(u8, 1) << @intCast(e.count)) - 1) return error.WrongPluralCount;
-        if (e.plural.len != 0 and e.count != countPlural(tag)) return error.WrongPluralCount;
-        if (e.plural.len == 0 and e.count != 1) return error.WrongPluralCount;
-        for (e.forms[0..e.count]) |form| {
+        if (entry.seen_forms != 0 and entry.seen_forms != (@as(u8, 1) << @intCast(entry.count)) - 1) return error.WrongPluralCount;
+        if (entry.plural.len != 0 and entry.count != countPlural(tag)) return error.WrongPluralCount;
+        if (entry.plural.len == 0 and entry.count != 1) return error.WrongPluralCount;
+        for (entry.forms[0..entry.count]) |form| {
             if (form.len == 0) continue;
             if (!std.unicode.utf8ValidateSlice(form)) return error.InvalidUtf8;
             if (std.mem.indexOfScalar(u8, form, 0) != null) return error.InvalidNull;
-            if (std.mem.eql(u8, e.context, "date") and !sameDateFields(e.id, form)) return error.DateFieldMismatch;
-            if (!try samePlaceholders(e.id, form)) {
-                std.debug.print("{s}: placeholders: {s}\n", .{ tag, e.id });
+            if (std.mem.eql(u8, entry.context, "date") and !sameDateFields(entry.id, form)) return error.DateFieldMismatch;
+            if (!try samePlaceholders(entry.id, form)) {
+                std.debug.print("{s}: placeholders: {s}\n", .{ tag, entry.id });
                 return error.PlaceholderMismatch;
             }
             if (std.mem.eql(u8, tag, "fr") and std.mem.indexOf(u8, form, "\xe2\x80\xaf") != null) return error.UseNoBreakSpaceU00A0;
@@ -358,23 +358,23 @@ fn catalogs() ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     var dir = try std.Io.Dir.cwd().openDir(io, "po", .{ .iterate = true });
     defer dir.close(io);
-    var it = dir.iterate();
-    while (try it.next(io)) |file| if (file.kind == .file and std.mem.endsWith(u8, file.name, ".po")) try out.append(A, try A.dupe(u8, file.name[0 .. file.name.len - 3]));
+    var entries = dir.iterate();
+    while (try entries.next(io)) |file| if (file.kind == .file and std.mem.endsWith(u8, file.name, ".po")) try out.append(A, try A.dupe(u8, file.name[0 .. file.name.len - 3]));
     std.mem.sort([]const u8, out.items, {}, struct {
-        fn lt(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
+        fn lt(_: void, first: []const u8, second: []const u8) bool {
+            return std.mem.lessThan(u8, first, second);
         }
     }.lt);
     return out.toOwnedSlice(A);
 }
 fn checkCatalogs(source: []const Entry) !void {
     for (try catalogs()) |tag| {
-        const po = try readPo(try std.fmt.allocPrint(A, "po/{s}.po", .{tag}));
-        try validate(tag, po.items, source);
+        const catalog = try readPo(try std.fmt.allocPrint(A, "po/{s}.po", .{tag}));
+        try validate(tag, catalog.items, source);
         var translated_count: usize = 0;
         var fuzzy: usize = 0;
-        for (po.items) |e| if (e.id.len != 0) {
-            if (e.fuzzy) fuzzy += 1 else if (e.forms[0].len != 0) {
+        for (catalog.items) |entry| if (entry.id.len != 0) {
+            if (entry.fuzzy) fuzzy += 1 else if (entry.forms[0].len != 0) {
                 translated_count += 1;
             }
         };
@@ -383,9 +383,9 @@ fn checkCatalogs(source: []const Entry) !void {
 }
 fn hash(context: []const u8, id: []const u8) u64 {
     var h: u64 = 14695981039346656037;
-    for (context) |ch| h = (h ^ ch) *% 1099511628211;
+    for (context) |byte| h = (h ^ byte) *% 1099511628211;
     h = (h ^ 4) *% 1099511628211;
-    for (id) |ch| h = (h ^ ch) *% 1099511628211;
+    for (id) |byte| h = (h ^ byte) *% 1099511628211;
     return h;
 }
 fn pseudo(text: []const u8) ![]const u8 {
@@ -433,7 +433,7 @@ fn metadataDefault(tag: []const u8, native: bool) []const u8 {
     const tags = [_][]const u8{ "es", "pt_BR", "de", "fr", "ru" };
     const names = [_][]const u8{ "Español", "Português (Brasil)", "Deutsch", "Français", "Русский" };
     const locales = [_][]const u8{ "es_ES.UTF-8", "pt_BR.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8", "ru_RU.UTF-8" };
-    for (tags, 0..) |t, i| if (std.mem.eql(u8, tag, t)) return if (native) names[i] else locales[i];
+    for (tags, 0..) |known, i| if (std.mem.eql(u8, tag, known)) return if (native) names[i] else locales[i];
     return tag;
 }
 
@@ -445,37 +445,37 @@ fn compile(path: []const u8) !void {
     var w = std.Io.Writer.Allocating.init(A);
     try w.writer.writeAll("// Generated by tools/i18n.zig; do not edit.\npub const Entry = struct { hash: u64, context: []const u8, msgid: []const u8, forms: []const [:0]const u8 };\npub const Catalog = struct { tag: []const u8, slots: []const ?Entry };\npub const catalogs = [_]Catalog{\n");
     for (tags.items) |tag| {
-        const po = if (std.mem.eql(u8, tag, "qps")) pot else try readPo(try std.fmt.allocPrint(A, "po/{s}.po", .{tag}));
+        const catalog = if (std.mem.eql(u8, tag, "qps")) pot else try readPo(try std.fmt.allocPrint(A, "po/{s}.po", .{tag}));
         const qps = std.mem.eql(u8, tag, "qps");
-        if (!qps) try validate(tag, po.items, pot.items);
+        if (!qps) try validate(tag, catalog.items, pot.items);
         var kept: List = .empty;
-        for (po.items) |entry| {
-            var e = entry;
-            if (e.id.len == 0 or e.fuzzy or (!qps and e.forms[0].len == 0)) continue;
+        for (catalog.items) |entry| {
+            var copy = entry;
+            if (copy.id.len == 0 or copy.fuzzy or (!qps and copy.forms[0].len == 0)) continue;
             if (qps) {
-                e.count = if (e.plural.len == 0) 1 else 2;
-                e.forms[0] = try pseudo(e.id);
-                if (e.count == 2) e.forms[1] = try pseudo(e.plural);
+                copy.count = if (copy.plural.len == 0) 1 else 2;
+                copy.forms[0] = try pseudo(copy.id);
+                if (copy.count == 2) copy.forms[1] = try pseudo(copy.plural);
             }
             var complete = true;
-            for (e.forms[0..e.count]) |form| if (form.len == 0) {
+            for (copy.forms[0..copy.count]) |form| if (form.len == 0) {
                 complete = false;
             };
-            if (complete) try kept.append(A, e);
+            if (complete) try kept.append(A, copy);
         }
-        const n = kept.items.len * 2 + 1;
-        const slots = try A.alloc(?Entry, n);
+        const slot_count = kept.items.len * 2 + 1;
+        const slots = try A.alloc(?Entry, slot_count);
         @memset(slots, null);
-        for (kept.items) |e| {
-            var index: usize = @intCast(hash(e.context, e.id) % n);
-            while (slots[index] != null) index = (index + 1) % n;
-            slots[index] = e;
+        for (kept.items) |entry| {
+            var index: usize = @intCast(hash(entry.context, entry.id) % slot_count);
+            while (slots[index] != null) index = (index + 1) % slot_count;
+            slots[index] = entry;
         }
         try w.writer.print(".{{ .tag = {s}, .slots = &.{{\n", .{try quoted(tag)});
         for (slots) |maybe| {
-            if (maybe) |e| {
-                try w.writer.print(".{{ .hash = {d}, .context = {s}, .msgid = {s}, .forms = &.{{", .{ hash(e.context, e.id), try quoted(e.context), try quoted(e.id) });
-                for (e.forms[0..e.count]) |form| try w.writer.print("{s},", .{try quoted(form)});
+            if (maybe) |entry| {
+                try w.writer.print(".{{ .hash = {d}, .context = {s}, .msgid = {s}, .forms = &.{{", .{ hash(entry.context, entry.id), try quoted(entry.context), try quoted(entry.id) });
+                for (entry.forms[0..entry.count]) |form| try w.writer.print("{s},", .{try quoted(form)});
                 try w.writer.writeAll("} },\n");
             } else try w.writer.writeAll("null,\n");
         }
@@ -484,14 +484,14 @@ fn compile(path: []const u8) !void {
     try w.writer.writeAll("};\npub const Language = struct { tag: []const u8, native_name: []const u8, locale: []const u8, translated: usize, total: usize, reviewed: bool };\npub const languages = [_]Language{\n");
     for (tags.items) |tag| {
         if (std.mem.eql(u8, tag, "qps")) continue;
-        const po = try readPo(try std.fmt.allocPrint(A, "po/{s}.po", .{tag}));
-        const native = header(po.items, "X-RediWM-Native-Name");
-        const locale = header(po.items, "X-RediWM-Locale");
+        const catalog = try readPo(try std.fmt.allocPrint(A, "po/{s}.po", .{tag}));
+        const native = header(catalog.items, "X-RediWM-Native-Name");
+        const locale = header(catalog.items, "X-RediWM-Locale");
         var reviewed_count: usize = 0;
-        for (po.items) |e| {
-            if (e.id.len == 0 or e.fuzzy or e.forms[0].len == 0) continue;
+        for (catalog.items) |entry| {
+            if (entry.id.len == 0 or entry.fuzzy or entry.forms[0].len == 0) continue;
             var complete = true;
-            for (e.forms[0..e.count]) |form| if (form.len == 0) {
+            for (entry.forms[0..entry.count]) |form| if (form.len == 0) {
                 complete = false;
             };
             if (complete) reviewed_count += 1;
@@ -499,7 +499,7 @@ fn compile(path: []const u8) !void {
         try w.writer.print(".{{ .tag = {s}, .native_name = {s}, .locale = {s}, .translated = {d}, .total = {d}, .reviewed = {} }},\n", .{
             try quoted(tag),                                                         try quoted(if (native.len > 0) native else metadataDefault(tag, true)),
             try quoted(if (locale.len > 0) locale else metadataDefault(tag, false)), reviewed_count,
-            pot.items.len - 1,                                                       std.mem.eql(u8, header(po.items, "X-RediWM-Reviewed"), "yes"),
+            pot.items.len - 1,                                                       std.mem.eql(u8, header(catalog.items, "X-RediWM-Reviewed"), "yes"),
         });
     }
     try w.writer.writeAll("};\n");
@@ -507,18 +507,18 @@ fn compile(path: []const u8) !void {
 }
 
 fn translated(tag: []const u8, context: []const u8, id: []const u8) !?[]const u8 {
-    const po = try readPo(try std.fmt.allocPrint(A, "po/{s}.po", .{tag}));
-    for (po.items) |e| if (!e.fuzzy and std.mem.eql(u8, e.context, context) and std.mem.eql(u8, e.id, id) and e.forms[0].len != 0) return e.forms[0];
+    const catalog = try readPo(try std.fmt.allocPrint(A, "po/{s}.po", .{tag}));
+    for (catalog.items) |entry| if (!entry.fuzzy and std.mem.eql(u8, entry.context, context) and std.mem.eql(u8, entry.id, id) and entry.forms[0].len != 0) return entry.forms[0];
     return null;
 }
 fn xmlEscaped(text: []const u8) ![]const u8 {
     var out = std.Io.Writer.Allocating.init(A);
-    for (text) |ch| switch (ch) {
+    for (text) |byte| switch (byte) {
         '&' => try out.writer.writeAll("&amp;"),
         '<' => try out.writer.writeAll("&lt;"),
         '>' => try out.writer.writeAll("&gt;"),
         '"' => try out.writer.writeAll("&quot;"),
-        else => try out.writer.writeByte(ch),
+        else => try out.writer.writeByte(byte),
     };
     return out.toOwnedSlice();
 }
@@ -530,11 +530,11 @@ fn generateData(tags: []const []const u8, source: []const u8, output: []const u8
         try out.writer.writeAll(line);
         if (lines.index != null) try out.writer.writeByte('\n');
         if (std.mem.endsWith(u8, source, ".desktop")) {
-            const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-            const key = line[0..eq];
+            const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const key = line[0..equals];
             for ([_][]const u8{ "Name", "GenericName", "Comment", "Keywords" }) |field| if (std.mem.eql(u8, key, field)) {
                 const context = try std.fmt.allocPrint(A, "desktop:{s}", .{key});
-                for (tags) |tag| if (try translated(tag, context, line[eq + 1 ..])) |value| {
+                for (tags) |tag| if (try translated(tag, context, line[equals + 1 ..])) |value| {
                     if (std.mem.indexOfAny(u8, value, "\r\n") != null) return error.InvalidDesktopValue;
                     try out.writer.print("{s}[{s}]={s}\n", .{ key, tag, value });
                 };

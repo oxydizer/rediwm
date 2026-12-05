@@ -76,6 +76,7 @@ const nl_temp_min: f32 = 1700;
 const nl_temp_max: f32 = 10000;
 
 pub const Section = struct {
+    rendering: @import("display_rendering.zig").Section = .{},
     cc: *panel.ControlCenter = undefined,
     root: Widget = undefined,
     arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
@@ -159,16 +160,16 @@ fn transformIndex(transform: output_transform.Transform) usize {
 }
 
 pub fn labelWidget(text: []const u8) Widget {
-    const t = panel.palette();
+    const palette = panel.palette();
     return .{
-        .kind = .{ .text = .{ .content = text, .font_size = 13, .weight = 600, .color = t.fg } },
+        .kind = .{ .text = .{ .content = text, .font_size = 13, .weight = 600, .color = palette.fg } },
         .width = .{ .flex = 1 },
     };
 }
 
 pub fn valueWidget(text: []const u8) Widget {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = text, .font_size = 13, .color = t.dim } } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = text, .font_size = 13, .color = palette.dim } } };
 }
 
 fn setRow(out: *Section, index: usize, label: []const u8, comptime fmt: []const u8, args: anytype) void {
@@ -253,6 +254,7 @@ pub fn build(out: *Section, cc: *panel.ControlCenter, wlr_output: *wlr.Output) v
     out.root = .{ .kind = .container, .direction = .column, .gap = 8, .children = &out.top_children };
     buildNightLight(out);
     buildTearing(out);
+    out.rendering.build(out.cc);
     buildLid(out);
     buildArrangement(out, name);
 }
@@ -293,15 +295,15 @@ pub fn pendingLidAction(out: *Section) ?LidAction {
 fn buildMonitors(out: *Section, selected_name: []const u8) void {
     const server = out.cc.server;
     var count: usize = 0;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |_| count += 1;
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |_| count += 1;
     if (count == 0) return;
     const allocator = out.arena.allocator();
     out.monitor_labels = allocator.alloc([]const u8, count) catch return;
     out.monitor_names = allocator.alloc([]const u8, count) catch return;
-    it = server.outputs.iterator(.forward);
+    iterator = server.outputs.iterator(.forward);
     var index: usize = 0;
-    while (it.next()) |output| {
+    while (iterator.next()) |output| {
         const output_name = std.mem.span(output.wlr_output.name);
         const copy = allocator.dupe(u8, output_name) catch return;
         out.monitor_names[index] = copy;
@@ -520,11 +522,11 @@ pub fn pendingXwaylandScale(out: *Section) ?f64 {
 }
 
 fn buildNightLight(out: *Section) void {
-    const t = panel.palette();
+    const palette = panel.palette();
     const nl_cfg: @import("config").loader.NightLightConfig = out.cc.server.config.night_light;
     out.nl_label_children = .{
-        .{ .kind = .{ .text = .{ .content = i18n.tr("Night light"), .font_size = 13, .weight = 600, .color = t.fg } } },
-        .{ .kind = .{ .text = .{ .content = i18n.tr("Reduce blue light with a warm tint"), .font_size = 12, .color = t.dim } } },
+        .{ .kind = .{ .text = .{ .content = i18n.tr("Night light"), .font_size = 13, .weight = 600, .color = palette.fg } } },
+        .{ .kind = .{ .text = .{ .content = i18n.tr("Reduce blue light with a warm tint"), .font_size = 12, .color = palette.dim } } },
     };
     out.nl_toggle_row_children = .{
         .{ .kind = .container, .direction = .column, .gap = 2, .width = .{ .flex = 1 }, .children = &out.nl_label_children },
@@ -542,10 +544,10 @@ fn buildNightLight(out: *Section) void {
 }
 
 fn buildTearing(out: *Section) void {
-    const t = panel.palette();
+    const palette = panel.palette();
     out.tearing_label_children = .{
-        .{ .kind = .{ .text = .{ .content = i18n.tr("Allow tearing in games"), .font_size = 13, .weight = 600, .color = t.fg } } },
-        .{ .kind = .{ .text = .{ .content = i18n.tr("Fullscreen games with VSync off show new frames at once; the picture may tear"), .font_size = 12, .color = t.dim } } },
+        .{ .kind = .{ .text = .{ .content = i18n.tr("Allow tearing in games"), .font_size = 13, .weight = 600, .color = palette.fg } } },
+        .{ .kind = .{ .text = .{ .content = i18n.tr("Fullscreen games with VSync off show new frames at once; the picture may tear"), .font_size = 12, .color = palette.dim } } },
     };
     out.tearing_group_children = .{
         .{ .kind = .container, .direction = .column, .gap = 2, .width = .{ .flex = 1 }, .children = &out.tearing_label_children },
@@ -586,9 +588,9 @@ fn onNightLightTemperatureChanged(owner: ?*anyopaque, _: usize, value: f32) void
             std.log.warn("could not save night_light temperature: {}", .{err});
         };
     }
-    const s: *Section = @ptrCast(@alignCast(owner orelse return));
-    s.nl_temp_header_children[1].kind.text.content = std.fmt.bufPrint(&s.nl_temp_value_buf, "{d} K", .{temp}) catch "";
-    s.nl_temp_header_children[1].markDirty();
+    const self: *Section = @ptrCast(@alignCast(owner orelse return));
+    self.nl_temp_header_children[1].kind.text.content = std.fmt.bufPrint(&self.nl_temp_value_buf, "{d} K", .{temp}) catch "";
+    self.nl_temp_header_children[1].markDirty();
     if (server.input.open_control_center) |cc| cc.requestRepaint();
 }
 
@@ -596,8 +598,8 @@ fn onNightLightTemperatureChanged(owner: ?*anyopaque, _: usize, value: f32) void
 fn buildChoices(out: *Section, output: *wlr.Output) !void {
     const allocator = out.arena.allocator();
     var choices: std.ArrayList(modes.Choice) = .empty;
-    var it = output.modes.iterator(.forward);
-    while (it.next()) |mode| try choices.append(allocator, modes.Choice.fromMode(mode));
+    var iterator = output.modes.iterator(.forward);
+    while (iterator.next()) |mode| try choices.append(allocator, modes.Choice.fromMode(mode));
     try modes.appendCustom(allocator, &choices, output);
     const sorted = choices.items;
     const count = sorted.len;
@@ -605,50 +607,50 @@ fn buildChoices(out: *Section, output: *wlr.Output) !void {
     const rates = try allocator.alloc(modes.Choice, count);
     const resolution_labels = try allocator.alloc([]const u8, count);
     const rate_labels = try allocator.alloc([]const u8, count);
-    var nr: usize = 0;
-    var nf: usize = 0;
+    var resolution_count: usize = 0;
+    var rate_count: usize = 0;
     std.mem.sort(modes.Choice, sorted, {}, struct {
-        fn less(_: void, a: modes.Choice, b: modes.Choice) bool {
-            if (a.width != b.width) return a.width > b.width;
-            if (a.height != b.height) return a.height > b.height;
-            return a.refresh > b.refresh;
+        fn less(_: void, left: modes.Choice, right: modes.Choice) bool {
+            if (left.width != right.width) return left.width > right.width;
+            if (left.height != right.height) return left.height > right.height;
+            return left.refresh > right.refresh;
         }
     }.less);
     for (sorted) |mode| {
         var found = false;
-        for (resolutions[0..nr]) |existing| {
+        for (resolutions[0..resolution_count]) |existing| {
             if (existing.width == mode.width and existing.height == mode.height) {
                 found = true;
                 break;
             }
         }
         if (!found) {
-            resolutions[nr] = mode;
-            resolution_labels[nr] = try std.fmt.allocPrint(allocator, "{d} × {d}", .{ mode.width, mode.height });
-            if (mode.width == output.width and mode.height == output.height) out.initial_resolution = nr;
-            nr += 1;
+            resolutions[resolution_count] = mode;
+            resolution_labels[resolution_count] = try std.fmt.allocPrint(allocator, "{d} × {d}", .{ mode.width, mode.height });
+            if (mode.width == output.width and mode.height == output.height) out.initial_resolution = resolution_count;
+            resolution_count += 1;
         }
         if (mode.width != output.width or mode.height != output.height) continue;
         found = false;
-        for (rates[0..nf]) |existing| {
+        for (rates[0..rate_count]) |existing| {
             if (existing.refresh == mode.refresh) {
                 found = true;
                 break;
             }
         }
         if (!found) {
-            rates[nf] = mode;
-            rate_labels[nf] = try std.fmt.allocPrint(allocator, "{d:.3} Hz", .{@as(f64, @floatFromInt(mode.refresh)) / 1000});
-            if (mode.refresh == output.refresh) out.initial_rate = nf;
-            nf += 1;
+            rates[rate_count] = mode;
+            rate_labels[rate_count] = try std.fmt.allocPrint(allocator, "{d:.3} Hz", .{@as(f64, @floatFromInt(mode.refresh)) / 1000});
+            if (mode.refresh == output.refresh) out.initial_rate = rate_count;
+            rate_count += 1;
         }
     }
-    out.resolutions = resolutions[0..nr];
-    out.rates = rates[0..nf];
+    out.resolutions = resolutions[0..resolution_count];
+    out.rates = rates[0..rate_count];
     const current_resolution = out.row_children[row_resolution][1].kind.text.content;
     const current_rate = out.row_children[row_refresh][1].kind.text.content;
-    out.row_children[row_resolution][1] = .{ .name = "resolution", .kind = .{ .select = .{ .labels = resolution_labels[0..nr], .selected = out.initial_resolution, .placeholder = current_resolution, .disabled = nr == 0 } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
-    out.row_children[row_refresh][1] = .{ .name = "refresh_rate", .kind = .{ .select = .{ .labels = rate_labels[0..nf], .selected = out.initial_rate, .placeholder = current_rate, .disabled = nf == 0 } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
+    out.row_children[row_resolution][1] = .{ .name = "resolution", .kind = .{ .select = .{ .labels = resolution_labels[0..resolution_count], .selected = out.initial_resolution, .placeholder = current_resolution, .disabled = resolution_count == 0 } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
+    out.row_children[row_refresh][1] = .{ .name = "refresh_rate", .kind = .{ .select = .{ .labels = rate_labels[0..rate_count], .selected = out.initial_rate, .placeholder = current_rate, .disabled = rate_count == 0 } }, .width = .{ .fixed = 190 }, .height = .{ .fixed = row_height } };
 }
 
 /// Called after dispatch, so committing a mode can safely rebuild this tree.
@@ -660,8 +662,8 @@ pub fn pendingMode(out: *Section, output: *wlr.Output) ?modes.Choice {
         // Preserve the current refresh if possible; otherwise use the closest
         // supported rate, preferring the higher rate on a tie.
         var best = chosen;
-        var it = output.modes.iterator(.forward);
-        while (it.next()) |mode| {
+        var iterator = output.modes.iterator(.forward);
+        while (iterator.next()) |mode| {
             if (mode.width != chosen.width or mode.height != chosen.height) continue;
             const distance = @abs(@as(i64, mode.refresh) - output.refresh);
             const best_distance = @abs(@as(i64, best.refresh) - output.refresh);

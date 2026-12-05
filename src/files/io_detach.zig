@@ -6,7 +6,7 @@
 //! when their identity and content-relevant metadata still match the snapshot.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const executor = @import("io_executor.zig");
 const io_tree = @import("io_tree.zig");
 

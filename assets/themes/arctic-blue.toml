@@ -97,6 +97,7 @@ taskbar_bg = "rgba(233,237,242,0.970)"
 taskbar_surface = "rgba(255,255,255,0.550)"
 taskbar_hover = "rgba(255,255,255,0.820)"
 taskbar_border = "rgba(137,157,181,0.200)"
+start_button_logo_color = "rgba(57,139,223,1.000)"
 
 # Inputs and controls
 field_bg = "rgba(224,231,240,1.000)"
@@ -122,3 +123,6 @@ start_menu_selected_marker = "rgba(57,139,223,1.000)"
 settings_card_bg = "rgba(255,255,255,0.480)"
 window_top_band = "rgba(0,0,0,0.000)"
 window_top_band_height = 0
+
+[assets]
+wallpaper = "arctic-mountains.webp"

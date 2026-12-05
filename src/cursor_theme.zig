@@ -26,7 +26,7 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io) void {
     const icons = std.fs.path.resolve(allocator, &.{ exe_dir, "..", "share", "icons" }) catch return;
     if (bundled_dir) |old| allocator.free(old);
     bundled_dir = icons;
-    const inherited = if (std.c.getenv("XCURSOR_PATH")) |p| std.mem.span(p) else default_path;
+    const inherited = if (std.c.getenv("XCURSOR_PATH")) |value| std.mem.span(value) else default_path;
     const user_icons = if (std.c.getenv("XDG_DATA_HOME")) |data| std.fmt.allocPrint(allocator, "{s}/icons", .{std.mem.span(data)}) catch return else allocator.dupe(u8, "~/.local/share/icons") catch return;
     defer allocator.free(user_icons);
     const value = std.fmt.allocPrintSentinel(allocator, "{s}:{s}:{s}", .{ icons, user_icons, inherited }, 0) catch return;
@@ -38,9 +38,9 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io) void {
 }
 
 pub fn deinit(allocator: std.mem.Allocator) void {
-    if (search_path) |p| allocator.free(p);
+    if (search_path) |path| allocator.free(path);
     search_path = null;
-    if (bundled_dir) |d| allocator.free(d);
+    if (bundled_dir) |dir| allocator.free(dir);
     bundled_dir = null;
 }
 
@@ -72,17 +72,17 @@ pub const Theme = struct {
 pub fn list(arena: std.mem.Allocator, io: std.Io) ![]Theme {
     var themes: std.ArrayList(Theme) = .empty;
     try themes.append(arena, .{ .id = system_theme, .label = i18n.tr("System default") });
-    const path = if (std.c.getenv("XCURSOR_PATH")) |p| std.mem.span(p) else default_path;
+    const path = if (std.c.getenv("XCURSOR_PATH")) |value| std.mem.span(value) else default_path;
     const home = if (std.c.getenv("HOME")) |h| std.mem.span(h) else "";
     var dirs = std.mem.splitScalar(u8, path, ':');
     while (dirs.next()) |raw| {
         if (raw.len == 0) continue;
         const base = if (raw[0] == '~') try std.fmt.allocPrint(arena, "{s}{s}", .{ home, raw[1..] }) else raw;
-        const bundled = if (bundled_dir) |d| std.mem.eql(u8, std.mem.trimEnd(u8, base, "/"), d) else false;
+        const bundled = if (bundled_dir) |dir| std.mem.eql(u8, std.mem.trimEnd(u8, base, "/"), dir) else false;
         var dir = std.Io.Dir.cwd().openDir(io, base, .{ .iterate = true }) catch continue;
         defer dir.close(io);
-        var it = dir.iterate();
-        while (it.next(io) catch null) |entry| {
+        var entries = dir.iterate();
+        while (entries.next(io) catch null) |entry| {
             // "default" is the system alias that the first entry already covers.
             if (std.mem.eql(u8, entry.name, system_theme) or entry.name[0] == '.') continue;
             if (std.mem.indexOfAny(u8, entry.name, "\"\\") != null) continue;
@@ -97,9 +97,9 @@ pub fn list(arena: std.mem.Allocator, io: std.Io) ![]Theme {
         }
     }
     std.mem.sort(Theme, themes.items[1..], {}, struct {
-        fn lessThan(_: void, a: Theme, b: Theme) bool {
-            if (a.bundled != b.bundled) return a.bundled;
-            return std.ascii.lessThanIgnoreCase(a.label, b.label);
+        fn lessThan(_: void, left: Theme, right: Theme) bool {
+            if (left.bundled != right.bundled) return left.bundled;
+            return std.ascii.lessThanIgnoreCase(left.label, right.label);
         }
     }.lessThan);
     return themes.items;
@@ -132,8 +132,8 @@ fn themeName(index: []const u8) ?[]const u8 {
 }
 
 fn containsDir(path: []const u8, dir: []const u8) bool {
-    var it = std.mem.splitScalar(u8, path, ':');
-    while (it.next()) |entry| {
+    var parts = std.mem.splitScalar(u8, path, ':');
+    while (parts.next()) |entry| {
         if (std.mem.eql(u8, std.mem.trimEnd(u8, entry, "/"), dir)) return true;
     }
     return false;

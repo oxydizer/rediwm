@@ -49,8 +49,8 @@ pub const CaretOverlay = struct {
         scale: f32,
         color: [4]f32,
 
-        fn eql(a: Raster, b: Raster) bool {
-            return std.meta.eql(a, b);
+        fn eql(first: Raster, second: Raster) bool {
+            return std.meta.eql(first, second);
         }
     };
 
@@ -98,32 +98,32 @@ pub const CaretOverlay = struct {
     /// Positions and blinks the caret for `now_ms`. Returns whether it still
     /// wants frames (mid-glide, or blinking before the blink timeout).
     pub fn frame(self: *CaretOverlay, now_ms: i64) bool {
-        const p = self.placed orelse return false;
+        const placed = self.placed orelse return false;
         const visible = self.caret.visible(now_ms);
         if (visible != self.node.node.enabled) {
             self.node.node.setEnabled(visible);
             anim.observeNoteChanged();
         }
-        if (visible) self.present(p, now_ms);
+        if (visible) self.present(placed, now_ms);
         const animating = self.caret.animating(now_ms);
         if (animating) anim.observeNoteActive(self.caret.last_edit_ms, now_ms);
         return animating;
     }
 
-    fn present(self: *CaretOverlay, p: Placed, now_ms: i64) void {
-        const x = p.origin_x + (p.caret.origin_x + self.caret.offset(now_ms)) * p.factor;
-        const y = p.origin_y + p.caret.y * p.factor;
+    fn present(self: *CaretOverlay, placed: Placed, now_ms: i64) void {
+        const x = placed.origin_x + (placed.caret.origin_x + self.caret.offset(now_ms)) * placed.factor;
+        const y = placed.origin_y + placed.caret.y * placed.factor;
         const node_x = @floor(x);
         const node_y = @floor(y);
         const want = Raster{
             .x = @intFromFloat(node_x),
             .y = @intFromFloat(node_y),
-            .phase_x = @intFromFloat(@round((x - node_x) * p.scale * 8)),
-            .phase_y = @intFromFloat(@round((y - node_y) * p.scale * 8)),
-            .w = p.caret.w * p.factor,
-            .h = p.caret.h * p.factor,
-            .scale = p.scale,
-            .color = p.color,
+            .phase_x = @intFromFloat(@round((x - node_x) * placed.scale * 8)),
+            .phase_y = @intFromFloat(@round((y - node_y) * placed.scale * 8)),
+            .w = placed.caret.w * placed.factor,
+            .h = placed.caret.h * placed.factor,
+            .scale = placed.scale,
+            .color = placed.color,
         };
         if (self.shown) |have| if (have.eql(want)) return;
         const raster = rasterize(want) orelse return;
@@ -143,11 +143,11 @@ pub const CaretOverlay = struct {
         const w: i32 = @intFromFloat(@ceil(1 + want.w));
         const h: i32 = @intFromFloat(@ceil(1 + want.h));
         const buf = PanelBuffer.createUnpooled(w, h, want.scale) catch return null;
-        var r = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, want.scale);
-        r.clean = true;
+        var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, want.scale);
+        renderer.clean = true;
         const px = @as(f32, @floatFromInt(want.phase_x)) / (8 * want.scale);
         const py = @as(f32, @floatFromInt(want.phase_y)) / (8 * want.scale);
-        r.fillRect(px, py, want.w, want.h, .{ .color = want.color });
+        renderer.fillRect(px, py, want.w, want.h, .{ .color = want.color });
         return buf;
     }
 };

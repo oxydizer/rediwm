@@ -3,7 +3,7 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const view = @import("view.zig");
 const Rect = view.Rect;
 const edit = @import("edit.zig");
@@ -39,14 +39,14 @@ pub fn openSave(self: *App) void {
     var buf: [4096]u8 = undefined;
     var name_buf: [1024]u8 = undefined;
     var suggested = false;
-    for (0..10000) |n| {
-        const name = if (n == 0) std.fmt.bufPrint(&name_buf, "{s}-edited.png", .{base}) catch "edited.png" else std.fmt.bufPrint(&name_buf, "{s}-edited-{d}.png", .{ base, n }) catch "edited.png";
+    for (0..10000) |number| {
+        const name = if (number == 0) std.fmt.bufPrint(&name_buf, "{s}-edited.png", .{base}) catch "edited.png" else std.fmt.bufPrint(&name_buf, "{s}-edited-{d}.png", .{ base, number }) catch "edited.png";
         const dest = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, name }, 0) catch {
             self.message(tr("The filename is too long."));
             return;
         };
-        var st: c.struct_stat = undefined;
-        if (c.lstat(dest, &st) == 0) continue;
+        var stat: c.struct_stat = undefined;
+        if (c.lstat(dest, &stat) == 0) continue;
         self.filename.set(a, name) catch {
             self.message(tr("Not enough memory."));
             return;
@@ -121,13 +121,13 @@ pub fn confirmDialog(self: *App) void {
 }
 
 pub fn syncOperation(self: *App) void {
-    const op = self.operation orelse return;
-    if (!op.done.load(.acquire)) return;
-    defer op.deinit();
+    const operation = self.operation orelse return;
+    if (!operation.done.load(.acquire)) return;
+    defer operation.deinit();
     self.operation = null;
     self.dirty = true;
-    if (op.err) |err| {
-        if (err == error.FileChanged and op.kind != .save) {
+    if (operation.err) |err| {
+        if (err == error.FileChanged and operation.kind != .save) {
             self.dialog = .none;
             self.deletion.deinit();
         }
@@ -135,30 +135,30 @@ pub fn syncOperation(self: *App) void {
             error.PathAlreadyExists => tr("That file already exists. Choose another name."),
             error.FileChanged => tr("The file changed. Please try again."),
             error.GioNotAvailable => tr("Trash is unavailable: install gio to use it."),
-            else => if (op.kind == .save) tr("Could not save. Check the folder and permissions.") else if (op.kind == .delete) tr("Could not delete. The file was kept.") else tr("Could not move to Trash. The file was kept."),
+            else => if (operation.kind == .save) tr("Could not save. Check the folder and permissions.") else if (operation.kind == .delete) tr("Could not delete. The file was kept.") else tr("Could not move to Trash. The file was kept."),
         });
         return;
     }
     self.dialog = .none;
-    if (op.kind != .save) self.deletion.deinit();
-    if (op.kind == .save) {
+    if (operation.kind != .save) self.deletion.deinit();
+    if (operation.kind == .save) {
         self.modified = false;
         self.setTitle();
-        if (i18n.fmt(&self.notice, tr("Saved {name}"), .{ .name = std.fs.path.basename(op.path) })) |saved_message| {
+        if (i18n.fmt(&self.notice, tr("Saved {name}"), .{ .name = std.fs.path.basename(operation.path) })) |saved_message| {
             self.notice_len = saved_message.len;
         } else |_| self.message(tr("Saved PNG copy."));
         self.finishPending();
     } else {
         var pos = self.position();
-        if (self.image) |im| im.deinit();
+        if (self.image) |image| image.deinit();
         self.image = null;
-        if (self.original) |im| im.deinit();
+        if (self.original) |image| image.deinit();
         self.original = null;
         self.modified = false;
         // Command-line lists may contain the same pathname more than once.
         var i: usize = 0;
         while (i < self.order.items.len) {
-            if (std.mem.eql(u8, self.paths[self.order.items[i]], op.path)) {
+            if (std.mem.eql(u8, self.paths[self.order.items[i]], operation.path)) {
                 _ = self.order.orderedRemove(i);
                 if (i < pos) pos -= 1;
             } else i += 1;
@@ -179,15 +179,15 @@ pub fn dialogRect(self: *const App) Rect {
 }
 
 pub fn dialogButton(self: *const App, index: usize) Rect {
-    const r = self.dialogRect();
-    const n: f64 = if (self.dialog == .discard) 3 else 2;
-    const w = (r.w - 40 - (n - 1) * 8) / n;
-    return .{ .x = r.x + 20 + @as(f64, @floatFromInt(index)) * (w + 8), .y = r.y + r.h - 52, .w = w, .h = 32 };
+    const box = self.dialogRect();
+    const count: f64 = if (self.dialog == .discard) 3 else 2;
+    const w = (box.w - 40 - (count - 1) * 8) / count;
+    return .{ .x = box.x + 20 + @as(f64, @floatFromInt(index)) * (w + 8), .y = box.y + box.h - 52, .w = w, .h = 32 };
 }
 
 pub fn filenameRect(self: *const App) Rect {
-    const r = self.dialogRect();
-    return .{ .x = r.x + 20, .y = r.y + 76, .w = r.w - 40, .h = 34 };
+    const box = self.dialogRect();
+    return .{ .x = box.x + 20, .y = box.y + 76, .w = box.w - 40, .h = 34 };
 }
 
 pub fn placeCaret(self: *App, extend: bool) void {
@@ -213,7 +213,7 @@ pub fn filenameText(self: *const App) shell_ui.Rect {
 
 pub fn drawDialog(self: *App, cr: *c.cairo_t) void {
     if (self.dialog == .trash) {
-        self.deletion.draw(cr, self.w, self.h, self.px, self.py, null);
+        self.deletion.draw(cr, self.w, self.h, null);
         const note = if (self.operation != null) tr("Working…") else self.notice[0..self.notice_len];
         if (note.len > 0) {
             setSource(cr, ui_theme.global.window_fg);
@@ -223,32 +223,32 @@ pub fn drawDialog(self: *App, cr: *c.cairo_t) void {
     }
     setSource(cr, ui_theme.global.image_dialog_backdrop);
     c.cairo_paint(cr);
-    const r = self.dialogRect();
-    const t = ui_theme.shellPalette();
+    const box = self.dialogRect();
+    const palette = ui_theme.shellPalette();
     // Frame, field and buttons are shell UI; the text goes on top.
-    if (shell_ui.Layer.begin(cr, shellRect(r))) |begun| {
+    if (shell_ui.Layer.begin(cr, shellRect(box))) |begun| {
         var layer = begun;
-        const lr = &layer.renderer;
-        ui_dialog.paintFrame(lr, layer.local());
+        const renderer = &layer.renderer;
+        ui_dialog.paintFrame(renderer, layer.local());
         if (self.dialog == .save) {
-            const f = self.filenameRect();
-            _ = ui_field.paintFrame(lr, .{ .x = @floatCast(f.x - r.x), .y = @floatCast(f.y - r.y), .w = @floatCast(f.w), .h = @floatCast(f.h) }, .{}, .{ .focused = true });
+            const field = self.filenameRect();
+            _ = ui_field.paintFrame(renderer, .{ .x = @floatCast(field.x - box.x), .y = @floatCast(field.y - box.y), .w = @floatCast(field.w), .h = @floatCast(field.h) }, .{}, .{ .focused = true });
         }
-        const n: usize = if (self.dialog == .discard) 3 else 2;
-        for (0..n) |i| {
-            const b = self.dialogButton(i);
+        const count: usize = if (self.dialog == .discard) 3 else 2;
+        for (0..count) |i| {
+            const button = self.dialogButton(i);
             const label = if (i == 0) tr("Cancel") else if (self.dialog == .save or i == 2) tr("Save as…") else if (self.dialog == .trash) tr("Move to Trash") else tr("Discard");
             const proximity = ui_button.sampleProximity(
-                .{ .x = @floatCast(b.x), .y = @floatCast(b.y), .w = @floatCast(b.w), .h = @floatCast(b.h) },
+                .{ .x = @floatCast(button.x), .y = @floatCast(button.y), .w = @floatCast(button.w), .h = @floatCast(button.h) },
                 @floatCast(self.px),
                 @floatCast(self.py),
-                .{ .x = @floatCast(r.x), .y = @floatCast(r.y), .w = @floatCast(r.w), .h = @floatCast(r.h) },
+                .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) },
             );
-            ui_button.paint(lr, .{ .x = @floatCast(b.x - r.x), .y = @floatCast(b.y - r.y), .w = @floatCast(b.w), .h = @floatCast(b.h) }, .{
+            ui_button.paint(renderer, .{ .x = @floatCast(button.x - box.x), .y = @floatCast(button.y - box.y), .w = @floatCast(button.w), .h = @floatCast(button.h) }, .{
                 .variant = if (i == 0) .secondary else .primary,
                 .label = label,
             }, .{
-                .pointer = if (b.contains(self.px, self.py)) .hover else .idle,
+                .pointer = if (button.contains(self.px, self.py)) .hover else .idle,
                 .proximity_distance = proximity.distance,
                 .proximity_x = proximity.x,
                 .proximity_y = proximity.y,
@@ -257,31 +257,31 @@ pub fn drawDialog(self: *App, cr: *c.cairo_t) void {
         layer.finish();
     }
     if (self.dialog == .save) {
-        const f = self.filenameRect();
+        const field = self.filenameRect();
         shell_ui.drawProximityGlow(
             cr,
-            shellRect(f),
+            shellRect(field),
             7,
             .{ .x = self.px, .y = self.py },
-            shellRect(r),
+            shellRect(box),
         );
     }
-    setSource(cr, t.fg);
+    setSource(cr, palette.fg);
     const title = switch (self.dialog) {
         .save => tr("Save a PNG copy"),
         .trash => tr("Move this image to Trash?"),
         .discard => tr("Save your edits?"),
         .none => "",
     };
-    drawText(cr, title, r.x + 20, r.y + 30, shell_ui.textSize(), true);
-    setSource(cr, t.fg);
+    drawText(cr, title, box.x + 20, box.y + 30, shell_ui.textSize(), true);
+    setSource(cr, palette.fg);
     const description = switch (self.dialog) {
         .save => tr("Same folder, or enter an absolute path."),
         .trash => if (self.modified or self.hasCropSelection()) tr("Unsaved edits will be discarded.") else tr("You can restore the file from Trash."),
         .discard => tr("This image has unsaved changes."),
         .none => "",
     };
-    clippedText(cr, description, .{ .x = r.x + 20, .y = r.y + 42, .w = r.w - 40, .h = 25 }, shell_ui.textSize(), false);
+    clippedText(cr, description, .{ .x = box.x + 20, .y = box.y + 42, .w = box.w - 40, .h = 25 }, shell_ui.textSize(), false);
     if (self.dialog == .save) {
         const area = self.filenameText();
         const field = self.filenameRect();
@@ -292,28 +292,28 @@ pub fn drawDialog(self: *App, cr: *c.cairo_t) void {
         const caret = measureText(cr, bytes[0..self.filename.cursor], shell_ui.textSize(), false);
         self.filename.scroll = @max(0, @max(caret - area.w + 16, @min(self.filename.scroll, caret)));
         const x = area.x - self.filename.scroll;
-        const m = shell_ui.fontMetrics(cr, shell_ui.textSize());
-        const ink = m.ascent + m.descent;
+        const metrics = shell_ui.fontMetrics(cr, shell_ui.textSize());
+        const ink = metrics.ascent + metrics.descent;
         const top = field.y + (field.h - ink) / 2;
         const sel = self.filename.selection();
         if (sel[0] != sel[1]) {
             const start = measureText(cr, bytes[0..sel[0]], shell_ui.textSize(), false);
             const end = measureText(cr, bytes[0..sel[1]], shell_ui.textSize(), false);
-            setSource(cr, t.selectionColor());
+            setSource(cr, palette.selectionColor());
             c.cairo_rectangle(cr, x + start, top, end - start, ink);
             c.cairo_fill(cr);
         }
-        setSource(cr, t.fg);
-        drawText(cr, bytes, x, top + m.ascent, shell_ui.textSize(), false);
-        setSource(cr, t.caretColor());
-        c.cairo_rectangle(cr, x + caret, top, t.caret_width, ink);
+        setSource(cr, palette.fg);
+        drawText(cr, bytes, x, top + metrics.ascent, shell_ui.textSize(), false);
+        setSource(cr, palette.caretColor());
+        c.cairo_rectangle(cr, x + caret, top, palette.caret_width, ink);
         c.cairo_fill(cr);
         c.cairo_restore(cr);
     } else {
-        setSource(cr, t.fg);
-        clippedText(cr, std.fs.path.basename(self.paths[self.selected]), .{ .x = r.x + 20, .y = r.y + 76, .w = r.w - 40, .h = 30 }, shell_ui.textSize(), true);
+        setSource(cr, palette.fg);
+        clippedText(cr, std.fs.path.basename(self.paths[self.selected]), .{ .x = box.x + 20, .y = box.y + 76, .w = box.w - 40, .h = 30 }, shell_ui.textSize(), true);
     }
     const note = if (self.operation != null) tr("Working…") else self.notice[0..self.notice_len];
-    setSource(cr, t.danger);
-    clippedText(cr, note, .{ .x = r.x + 20, .y = r.y + 118, .w = r.w - 40, .h = 26 }, shell_ui.textSize(), false);
+    setSource(cr, palette.danger);
+    clippedText(cr, note, .{ .x = box.x + 20, .y = box.y + 118, .w = box.w - 40, .h = 26 }, shell_ui.textSize(), false);
 }

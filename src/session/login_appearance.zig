@@ -29,8 +29,8 @@ pub fn writableDirectory(a: std.mem.Allocator) ?[]u8 {
 
 fn openDirectory(path: []const u8, uid: u32) !c_int {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const z = try std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0);
-    const fd = c.open(z, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
+    const path_z = try std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0);
+    const fd = c.open(path_z, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
     if (fd < 0) return error.OpenDirectoryFailed;
     errdefer _ = c.close(fd);
     var stat: c.struct_stat = undefined;
@@ -77,10 +77,10 @@ fn writeAtomic(path: []const u8, name: [:0]const u8, parts: []const []const u8) 
     for (parts) |bytes| {
         var offset: usize = 0;
         while (offset < bytes.len) {
-            const n = c.write(fd, bytes.ptr + offset, bytes.len - offset);
-            if (n < 0 and std.posix.errno(n) == .INTR) continue;
-            if (n <= 0) return error.WriteFailed;
-            offset += @intCast(n);
+            const wrote = c.write(fd, bytes.ptr + offset, bytes.len - offset);
+            if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
+            if (wrote <= 0) return error.WriteFailed;
+            offset += @intCast(wrote);
         }
     }
     // The snapshot is deliberately readable by the greeter regardless of umask.
@@ -100,10 +100,10 @@ fn readFile(a: std.mem.Allocator, dir: c_int, uid: u32, name: [:0]const u8, limi
     errdefer a.free(bytes);
     var offset: usize = 0;
     while (offset < bytes.len) {
-        const n = c.read(fd, bytes.ptr + offset, bytes.len - offset);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) return error.ReadFailed;
-        offset += @intCast(n);
+        const got = c.read(fd, bytes.ptr + offset, bytes.len - offset);
+        if (got < 0 and std.posix.errno(got) == .INTR) continue;
+        if (got <= 0) return error.ReadFailed;
+        offset += @intCast(got);
     }
     return bytes;
 }
@@ -122,13 +122,13 @@ pub const Saved = struct {
 pub fn load(a: std.mem.Allocator, base: []const u8, uid: u32) !Saved {
     var arena = std.heap.ArenaAllocator.init(a);
     errdefer arena.deinit();
-    const aa = arena.allocator();
-    const path = try directory(aa, base, uid);
+    const temporary = arena.allocator();
+    const path = try directory(temporary, base, uid);
     const dir = try openDirectory(path, uid);
     defer _ = c.close(dir);
-    const bytes = try readFile(aa, dir, uid, "theme.toml", max_theme_bytes);
+    const bytes = try readFile(temporary, dir, uid, "theme.toml", max_theme_bytes);
     if (!std.mem.startsWith(u8, bytes, "[theme]\n")) return error.InvalidTheme;
-    var tokens = try theme.parse(aa, bytes);
+    var tokens = try theme.parse(temporary, bytes);
     tokens.start_button_icon = "";
     // A bad image cannot prevent the colours or the login screen from loading.
     const image = blk: {
@@ -147,10 +147,10 @@ fn decodeWallpaper(a: std.mem.Allocator, bytes: []const u8) !png.Image {
     if (bytes.len != 12 + @as(usize, w) * h * 4) return error.InvalidWallpaper;
     const pixels = try a.alloc(u32, @as(usize, w) * h);
     for (pixels, 0..) |*pixel, i| {
-        const p = std.mem.readInt(u32, bytes[12 + i * 4 ..][0..4], .little);
-        const alpha = p >> 24;
+        const argb = std.mem.readInt(u32, bytes[12 + i * 4 ..][0..4], .little);
+        const alpha = argb >> 24;
         // Keep untrusted rasters premultiplied, even if hand-written.
-        pixel.* = (alpha << 24) | (@min(alpha, (p >> 16) & 255) << 16) | (@min(alpha, (p >> 8) & 255) << 8) | @min(alpha, p & 255);
+        pixel.* = (alpha << 24) | (@min(alpha, (argb >> 16) & 255) << 16) | (@min(alpha, (argb >> 8) & 255) << 8) | @min(alpha, argb & 255);
     }
     return .{ .width = @intCast(w), .height = @intCast(h), .pixels = pixels, .has_alpha = true };
 }

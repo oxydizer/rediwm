@@ -51,12 +51,12 @@ pub const DropTarget = struct {
 };
 
 pub fn dropAction(target: ?DropTarget, ctrl: bool) DropAction {
-    const t = target orelse return if (ctrl) .duplicate else .reposition;
-    if (t.dragged) return .reposition;
-    return switch (t.builtin) {
+    const found = target orelse return if (ctrl) .duplicate else .reposition;
+    if (found.dragged) return .reposition;
+    return switch (found.builtin) {
         .trash => .trash,
         .home => if (ctrl) .copy_into else .move_into,
-        .none => if (!t.folder) .reposition else if (ctrl) .copy_into else .move_into,
+        .none => if (!found.folder) .reposition else if (ctrl) .copy_into else .move_into,
     };
 }
 
@@ -81,14 +81,14 @@ pub fn localPath(a: std.mem.Allocator, uri: []const u8) ![]const u8 {
     errdefer result.deinit(a);
     var i: usize = 0;
     while (i < raw.len) : (i += 1) {
-        var ch = raw[i];
-        if (ch == '%') {
+        var char = raw[i];
+        if (char == '%') {
             if (i + 2 >= raw.len) return error.InvalidEscape;
-            ch = try std.fmt.parseInt(u8, raw[i + 1 .. i + 3], 16);
+            char = try std.fmt.parseInt(u8, raw[i + 1 .. i + 3], 16);
             i += 2;
         }
-        if (ch == 0) return error.InvalidPath;
-        try result.append(a, ch);
+        if (char == 0) return error.InvalidPath;
+        try result.append(a, char);
     }
     return result.toOwnedSlice(a);
 }
@@ -107,8 +107,8 @@ pub fn uriList(a: std.mem.Allocator, paths: []const []const u8) ![]const u8 {
     const hex = "0123456789ABCDEF";
     for (paths) |path| {
         try out.appendSlice(a, "file://");
-        for (path) |ch| {
-            if (std.ascii.isAlphanumeric(ch) or ch == '/' or ch == '-' or ch == '_' or ch == '.' or ch == '~') try out.append(a, ch) else try out.appendSlice(a, &.{ '%', hex[ch >> 4], hex[ch & 15] });
+        for (path) |char| {
+            if (std.ascii.isAlphanumeric(char) or char == '/' or char == '-' or char == '_' or char == '.' or char == '~') try out.append(a, char) else try out.appendSlice(a, &.{ '%', hex[char >> 4], hex[char & 15] });
         }
         try out.appendSlice(a, "\r\n");
     }

@@ -29,13 +29,13 @@ pub fn syncXwaylandStack(toplevel: *Toplevel) void {
     // Within each workspace, use the nearest managed sibling above us in
     // scene order. A window on another workspace stays below the entire
     // pointer workspace, even if it has just opened or taken keyboard focus.
-    const preferred = if (toplevel.server.xwayland) |xw| xw.pointer_workspace else 0;
+    const preferred = if (toplevel.server.xwayland) |xwayland| xwayland.pointer_workspace else 0;
     const local = preferred != 0 and @import("../Xwayland.zig").pointerGroup(toplevel) == preferred;
     var first_preferred: ?*@import("wlroots").XwaylandSurface = null;
     if (toplevel.frame_tree.node.parent) |parent| {
         var found_self = false;
-        var it = parent.children.iterator(.forward);
-        while (it.next()) |node| {
+        var iterator = parent.children.iterator(.forward);
+        while (iterator.next()) |node| {
             if (node == &toplevel.frame_tree.node) {
                 found_self = true;
                 continue;
@@ -82,7 +82,7 @@ pub fn setActivated(toplevel: *Toplevel, activated: bool) void {
             }
         },
         .placeholder => {},
-        .shell => |*sw| if (sw.control_center) |cc| cc.setActivated(activated),
+        .shell => |*shell| if (shell.control_center) |cc| cc.setActivated(activated),
     }
     if (changed and toplevel.in_world) toplevel.syncChrome(false, nowMs()) catch |err| {
         log.warn("activation: could not repaint title: {}", .{err});
@@ -100,8 +100,8 @@ pub fn sendClose(toplevel: *Toplevel) void {
     switch (toplevel.backend) {
         .xdg => |*adapter| adapter.xdg_toplevel.sendClose(),
         .xwayland => |*adapter| adapter.xsurface.close(),
-        .placeholder => |*ph| ph.cancel(toplevel),
-        .shell => |*sw| if (sw.control_center) |cc| cc.close(),
+        .placeholder => |*placeholder| placeholder.cancel(toplevel),
+        .shell => |*shell| if (shell.control_center) |cc| cc.close(),
     }
 }
 
@@ -115,11 +115,11 @@ pub fn forceClose(toplevel: *Toplevel) void {
             client.destroy();
         },
         .xwayland => |*adapter| if (toplevel.server.xwayland) |xwayland| xwayland.forceClose(adapter.xsurface.window_id),
-        .placeholder => |*ph| {
-            if (ph.pid) |pid| {
+        .placeholder => |*placeholder| {
+            if (placeholder.pid) |pid| {
                 if (pid > 1 and pid != std.c.getpid()) std.posix.kill(pid, std.posix.SIG.KILL) catch {};
             }
-            ph.cancel(toplevel);
+            placeholder.cancel(toplevel);
         },
         .shell => toplevel.sendClose(),
     }

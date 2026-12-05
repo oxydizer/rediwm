@@ -6,7 +6,7 @@ const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
 const scrollbar = @import("ui").widgets.scrollbar;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const recent = @import("recent.zig");
 const icons = @import("../icon_cache.zig");
 const shell_ui = @import("ui").cairo;
@@ -420,7 +420,7 @@ pub fn renderSidebar(self: *App, cr: *c.cairo_t) void {
             const path = self.placePath(i, &buf) orelse continue;
             const pin: ?pins_mod.Pin = if (self.pinIndex(i)) |j| self.pins.items.items[j] else null;
             const label = switch (self.rowKind(i)) {
-                .builtin => |b| App.place_labels[b].get(),
+                .builtin => |builtin| App.place_labels[builtin].get(),
                 .pin => bookmarkLabel(pin.?),
                 .device => unreachable,
             };

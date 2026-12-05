@@ -86,11 +86,11 @@ fn targetFromHit(hit: ?Hit) ?Target {
     return .{ .id = value.id, .rect = visible };
 }
 
-fn sameTargetId(a: ?Target, b: ?Target) bool {
-    if (a) |left| {
-        if (b) |right| return left.id == right.id;
+fn sameTargetId(first: ?Target, second: ?Target) bool {
+    if (first) |left| {
+        if (second) |right| return left.id == right.id;
     }
-    return a == null and b == null;
+    return first == null and second == null;
 }
 
 /// Samples a button using the shared widget geometry, suppressing changes

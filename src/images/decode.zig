@@ -2,7 +2,7 @@
 //! Pure functions over a path: no globals beyond the allocator, so any thread
 //! may call them (each call owns its own pixbuf loader).
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const png = @import("../png.zig");
 const a = std.heap.c_allocator;
 const Pixbuf = opaque {};
@@ -96,10 +96,10 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
     const fd = c.open(path, c.O_RDONLY | c.O_CLOEXEC | c.O_NONBLOCK);
     if (fd < 0) return error.UnsupportedImage;
     defer _ = c.close(fd);
-    var st: c.struct_stat = undefined;
-    if (c.fstat(fd, &st) != 0 or (st.st_mode & c.S_IFMT) != c.S_IFREG) return error.UnsupportedImage;
-    if (st.st_size <= 0) return error.UnsupportedImage;
-    const file_size: usize = @intCast(st.st_size);
+    var stat: c.struct_stat = undefined;
+    if (c.fstat(fd, &stat) != 0 or (stat.st_mode & c.S_IFMT) != c.S_IFREG) return error.UnsupportedImage;
+    if (stat.st_size <= 0) return error.UnsupportedImage;
+    const file_size: usize = @intCast(stat.st_size);
     const map = c.mmap(null, file_size, c.PROT_READ, c.MAP_PRIVATE, fd, 0);
     if (map == c.MAP_FAILED) return error.UnsupportedImage;
     defer _ = c.munmap(map, file_size);
@@ -130,7 +130,7 @@ pub fn loadWith(path: [:0]const u8, options: Options) !Image {
     var state = SizeState{ .box = options.box, .limit = if (jpeg) options.max_pixels_jpeg else options.max_pixels };
     _ = g_signal_connect_data(loader, "size-prepared", sizePrepared, &state, null, 0);
     var err: ?*GError = null;
-    defer if (err) |e| g_error_free(e);
+    defer if (err) |failure| g_error_free(failure);
 
     const head_len = @min(bytes.len, 4096);
     var ok = gdk_pixbuf_loader_write(loader, bytes.ptr, head_len, &err);
@@ -254,12 +254,12 @@ pub fn makeThumbnail(image: Image) !Image {
     }
     return .{ .pixels = pixels, .w = w, .h = h };
 }
-fn lerpPixel(p0: u32, p1: u32, w: u32) u32 {
+fn lerpPixel(first: u32, second: u32, w: u32) u32 {
     const inv_w = 256 - w;
-    const a_val = (((p0 >> 24) & 0xff) * inv_w + ((p1 >> 24) & 0xff) * w + 128) >> 8;
-    const r = (((p0 >> 16) & 0xff) * inv_w + ((p1 >> 16) & 0xff) * w + 128) >> 8;
-    const g = (((p0 >> 8) & 0xff) * inv_w + ((p1 >> 8) & 0xff) * w + 128) >> 8;
-    const b = ((p0 & 0xff) * inv_w + (p1 & 0xff) * w + 128) >> 8;
+    const a_val = (((first >> 24) & 0xff) * inv_w + ((second >> 24) & 0xff) * w + 128) >> 8;
+    const r = (((first >> 16) & 0xff) * inv_w + ((second >> 16) & 0xff) * w + 128) >> 8;
+    const g = (((first >> 8) & 0xff) * inv_w + ((second >> 8) & 0xff) * w + 128) >> 8;
+    const b = ((first & 0xff) * inv_w + (second & 0xff) * w + 128) >> 8;
     return (@as(u32, @intCast(a_val)) << 24) | (@as(u32, @intCast(r)) << 16) | (@as(u32, @intCast(g)) << 8) | @as(u32, @intCast(b));
 }
 

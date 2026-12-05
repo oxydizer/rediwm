@@ -3,7 +3,7 @@
 const std = @import("std");
 const io_thread_guard = @import("io_thread_guard.zig");
 const wl = @import("wayland").client.wl;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const transfer = @import("transfer.zig");
 const clipboard_mod = @import("clipboard.zig");
@@ -27,8 +27,8 @@ pub fn offerEvent(_: *wl.DataOffer, event: wl.DataOffer.Event, offer: *Offer) vo
 }
 
 pub fn discardOffer(self: *Client, offer: *Offer) void {
-    for (self.offers.items, 0..) |o, i| {
-        if (o == offer) {
+    for (self.offers.items, 0..) |candidate, i| {
+        if (candidate == offer) {
             _ = self.offers.swapRemove(i);
             break;
         }
@@ -170,7 +170,7 @@ pub fn startDropReceive(self: *Client, offer: *Offer, slot: ?usize, target: []co
 }
 
 pub fn receiveDrop(self: *Client) void {
-    const receive = if (self.drop_receiving) |*r| r else return;
+    const receive = if (self.drop_receiving) |*receiving| receiving else return;
     if (app_mod.nowMs() - receive.started > transfer.timeout_ms) {
         self.app.setStatusNotice(@import("i18n").tr("The drop timed out"), true);
         self.finishDrop();

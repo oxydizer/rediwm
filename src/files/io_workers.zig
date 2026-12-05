@@ -4,7 +4,7 @@
 //! about Jobs, Operations, windows, or filesystem semantics.
 const std = @import("std");
 const platform = @import("platform");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const Allocator = std.mem.Allocator;
 
 /// A task a worker is running: its `stallKey` (0 when the Task type has
@@ -278,21 +278,21 @@ pub fn WorkerPool(comptime Task: type, comptime Result: type) type {
             var count: u64 = 0;
             var drained: u64 = 0;
             while (true) {
-                const rc = std.posix.system.read(
+                const result = std.posix.system.read(
                     self.event_fd,
                     std.mem.asBytes(&count),
                     @sizeOf(u64),
                 );
-                switch (std.posix.errno(rc)) {
+                switch (std.posix.errno(result)) {
                     .SUCCESS => {
-                        std.debug.assert(rc == @sizeOf(u64));
+                        std.debug.assert(result == @sizeOf(u64));
                         drained +|= count;
                     },
                     .INTR => continue,
                     .AGAIN => return drained,
                     else => std.debug.panic(
                         "I/O worker eventfd read failed: {s}",
-                        .{@tagName(std.posix.errno(rc))},
+                        .{@tagName(std.posix.errno(result))},
                     ),
                 }
             }
@@ -306,7 +306,7 @@ pub fn WorkerPool(comptime Task: type, comptime Result: type) type {
             _ = c.pthread_cond_broadcast(&self.condition);
             self.unlock();
 
-            for (self.threads) |thread| if (thread) |t| t.join();
+            for (self.threads) |thread| if (thread) |running| running.join();
 
             while (self.result_count > 0) {
                 const result = self.results[self.result_head];
@@ -406,14 +406,14 @@ pub fn WorkerPool(comptime Task: type, comptime Result: type) type {
         fn signalWake(self: *Self) void {
             const one: u64 = 1;
             while (true) {
-                const rc = std.posix.system.write(
+                const result = std.posix.system.write(
                     self.event_fd,
                     std.mem.asBytes(&one),
                     @sizeOf(u64),
                 );
-                switch (std.posix.errno(rc)) {
+                switch (std.posix.errno(result)) {
                     .SUCCESS => {
-                        std.debug.assert(rc == @sizeOf(u64));
+                        std.debug.assert(result == @sizeOf(u64));
                         return;
                     },
                     .INTR => continue,
@@ -421,7 +421,7 @@ pub fn WorkerPool(comptime Task: type, comptime Result: type) type {
                     .AGAIN => return,
                     else => std.debug.panic(
                         "I/O worker eventfd write failed: {s}",
-                        .{@tagName(std.posix.errno(rc))},
+                        .{@tagName(std.posix.errno(result))},
                     ),
                 }
             }

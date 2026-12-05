@@ -100,13 +100,13 @@ pub fn writeAtomic(ctx: Ctx, path: []const u8, data: []const u8, mode: c.mode_t)
     if (fd < 0) return error.WriteFailed;
     var done: usize = 0;
     while (done < data.len) {
-        const n = c.write(fd, data.ptr + done, data.len - done);
-        if (n < 0 and std.posix.errno(n) == .INTR) continue;
-        if (n <= 0) {
+        const wrote = c.write(fd, data.ptr + done, data.len - done);
+        if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
+        if (wrote <= 0) {
             _ = c.close(fd);
             return error.WriteFailed;
         }
-        done += @intCast(n);
+        done += @intCast(wrote);
     }
     _ = c.fchmod(fd, @intCast(mode));
     if (c.fsync(fd) != 0) {
@@ -129,8 +129,8 @@ pub fn remove(ctx: Ctx, path: []const u8) void {
 /// Entries of a directory (names only), or empty.
 pub fn list(ctx: Ctx, path: []const u8) []const []const u8 {
     var names: std.ArrayList([]const u8) = .empty;
-    const z = ctx.a.dupeSentinel(u8, path, 0) catch return &.{};
-    const dir = c.opendir(z.ptr) orelse return &.{};
+    const path_z = ctx.a.dupeSentinel(u8, path, 0) catch return &.{};
+    const dir = c.opendir(path_z.ptr) orelse return &.{};
     defer _ = c.closedir(dir);
     while (c.readdir(dir)) |entry| {
         const name = std.mem.sliceTo(entry.*.d_name[0..], 0);
@@ -141,7 +141,7 @@ pub fn list(ctx: Ctx, path: []const u8) []const []const u8 {
 }
 
 pub fn nowSeconds() i64 {
-    var ts: c.struct_timespec = undefined;
-    _ = c.clock_gettime(c.CLOCK_REALTIME, &ts);
-    return @intCast(ts.tv_sec);
+    var timespec: c.struct_timespec = undefined;
+    _ = c.clock_gettime(c.CLOCK_REALTIME, &timespec);
+    return @intCast(timespec.tv_sec);
 }

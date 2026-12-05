@@ -1,6 +1,6 @@
 //! What more than one Files I/O executor needs.
 const std = @import("std");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const JobId = @import("io_manager.zig").JobId;
 
 /// `fsync`, tried again when a signal interrupts it.

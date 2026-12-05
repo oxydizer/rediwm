@@ -134,8 +134,8 @@ pub const Section = struct {
 };
 
 pub fn text(value: []const u8, dim: bool) W {
-    const t = panel.palette();
-    return .{ .kind = .{ .text = .{ .content = value, .font_size = t.app_text_size, .weight = if (dim) 400 else 600, .color = if (dim) t.dim else t.fg } }, .width = .{ .percent = 1 } };
+    const palette = panel.palette();
+    return .{ .kind = .{ .text = .{ .content = value, .font_size = palette.app_text_size, .weight = if (dim) 400 else 600, .color = if (dim) palette.dim else palette.fg } }, .width = .{ .percent = 1 } };
 }
 fn findNamed(root: *W, name: []const u8) ?*W {
     if (root.name) |value| if (std.mem.eql(u8, value, name)) return root;
@@ -152,8 +152,8 @@ pub fn group(a: A, items: []const W) !W {
 }
 pub fn card(a: A, items: []const W) !W {
     var result = try group(a, items);
-    const t = panel.palette();
-    result.kind = .{ .rect = .{ .color = t.app_item, .radius = t.settings_card_radius, .border_width = 1, .border_color = t.app_item_border, .relief = t.settings_card_relief } };
+    const palette = panel.palette();
+    result.kind = .{ .rect = .{ .color = palette.app_item, .radius = palette.settings_card_radius, .border_width = 1, .border_color = palette.app_item_border, .relief = palette.settings_card_relief } };
     result.padding = ui.layout.Edges.all(14);
     return result;
 }
@@ -251,8 +251,8 @@ pub fn build(self: *Section, cc: *panel.ControlCenter) void {
 /// text widgets so long diagnostic reasons remain readable at narrow widths.
 fn wrapLabels(a: A, widget: *W, available: f32) !void {
     const width = switch (widget.width) {
-        .fixed => |v| v,
-        .percent => |v| available * v,
+        .fixed => |value| value,
+        .percent => |value| available * value,
         else => available,
     };
     const inner = @max(40, width - widget.padding.left - widget.padding.right);
@@ -263,8 +263,8 @@ fn wrapLabels(a: A, widget: *W, available: f32) !void {
         var lines: std.ArrayList(W) = .empty;
         var start: usize = 0;
         var last_space: ?usize = null;
-        for (style.content, 0..) |ch, i| {
-            if (ch != ' ') continue;
+        for (style.content, 0..) |char, i| {
+            if (char != ' ') continue;
             if ((ui.text.measureWidthF(style.content[start..i], font, style.font_size, 1) catch 0) > inner) {
                 const end = last_space orelse i;
                 var line = style;
@@ -298,7 +298,7 @@ fn wrapLabels(a: A, widget: *W, available: f32) !void {
     var flex: usize = 0;
     if (widget.direction == .row) for (widget.children) |child| {
         switch (child.width) {
-            .fixed => |v| fixed += v,
+            .fixed => |value| fixed += value,
             else => flex += 1,
         }
     };

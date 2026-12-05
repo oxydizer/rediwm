@@ -40,8 +40,8 @@ fn logRate(level: model.Logging) []const u8 {
     };
 }
 
-fn policyWord(p: model.Policy) []const u8 {
-    return if (p == .accept) "accept" else "drop";
+fn policyWord(policy: model.Policy) []const u8 {
+    return if (policy == .accept) "accept" else "drop";
 }
 
 /// A rule's ports as concrete (proto, port) pairs: its own, or its service's.
@@ -50,22 +50,22 @@ pub fn expand(rule: model.Rule, out: []services.Port) []const services.Port {
         out[0] = .{ .proto = rule.proto, .port = rule.port };
         return out[0..1];
     }
-    const s = services.find(rule.service) orelse {
+    const service = services.find(rule.service) orelse {
         out[0] = .{ .proto = rule.proto, .port = "" };
         return out[0..1];
     };
-    const n = @min(s.ports.len, out.len);
-    @memcpy(out[0..n], s.ports[0..n]);
-    return out[0..n];
+    const count = @min(service.ports.len, out.len);
+    @memcpy(out[0..count], service.ports[0..count]);
+    return out[0..count];
 }
 
 fn nftPort(w: *Writer, port: []const u8) !void {
-    for (port) |ch| try w.writeByte(if (ch == ':') '-' else ch);
+    for (port) |char| try w.writeByte(if (char == ':') '-' else char);
 }
 
 const LanFamily = enum { v4, v6 };
 
-fn nftMatch(w: *Writer, rule: model.Rule, p: services.Port, lan_family: ?LanFamily) !void {
+fn nftMatch(w: *Writer, rule: model.Rule, port: services.Port, lan_family: ?LanFamily) !void {
     const in = rule.direction == .in;
     if (rule.family == .v4 and lan_family == null and rule.source.len == 0) try w.writeAll(" meta nfproto ipv4");
     if (rule.family == .v6 and lan_family == null and rule.source.len == 0) try w.writeAll(" meta nfproto ipv6");
@@ -78,17 +78,17 @@ fn nftMatch(w: *Writer, rule: model.Rule, p: services.Port, lan_family: ?LanFami
         const v6 = std.mem.indexOfScalar(u8, rule.source, ':') != null;
         try w.print(" {s} {s} {s}", .{ if (v6) "ip6" else "ip", field, rule.source });
     }
-    switch (p.proto) {
+    switch (port.proto) {
         .tcp, .udp => {
-            const name = if (p.proto == .tcp) "tcp" else "udp";
-            if (p.port.len != 0) {
+            const name = if (port.proto == .tcp) "tcp" else "udp";
+            if (port.port.len != 0) {
                 try w.print(" {s} dport ", .{name});
-                try nftPort(w, p.port);
+                try nftPort(w, port.port);
             } else try w.print(" meta l4proto {s}", .{name});
         },
-        .both => if (p.port.len != 0) {
+        .both => if (port.port.len != 0) {
             try w.writeAll(" meta l4proto { tcp, udp } th dport ");
-            try nftPort(w, p.port);
+            try nftPort(w, port.port);
         },
     }
 }
@@ -97,7 +97,7 @@ fn nftRule(w: *Writer, rule: model.Rule) !void {
     var buffer: [8]services.Port = undefined;
     const ports = expand(rule, &buffer);
     const lan = std.mem.eql(u8, rule.source, "lan");
-    for (ports) |p| {
+    for (ports) |port| {
         const passes: []const ?LanFamily = if (!lan) &.{null} else switch (rule.family) {
             .both => &.{ .v4, .v6 },
             .v4 => &.{.v4},
@@ -106,11 +106,11 @@ fn nftRule(w: *Writer, rule: model.Rule) !void {
         for (passes) |fam| {
             if (rule.action == .limit) {
                 try w.writeAll("\t\t");
-                try nftMatch(w, rule, p, fam);
+                try nftMatch(w, rule, port, fam);
                 try w.writeAll(" ct state new limit rate over 6/minute burst 6 packets drop\n");
             }
             try w.writeAll("\t\t");
-            try nftMatch(w, rule, p, fam);
+            try nftMatch(w, rule, port, fam);
             try w.writeAll(switch (rule.action) {
                 .allow, .limit => " accept",
                 .deny => " drop",
@@ -181,20 +181,20 @@ pub fn renderLockdownNft(w: *Writer, on: bool) !void {
     if (!on) return;
     try w.print("table inet {s} {{\n", .{lockdown_table});
     inline for (.{ "input", "output", "forward" }) |hook| {
-        const lo = if (comptime std.mem.eql(u8, hook, "input")) "\t\tiif \"lo\" accept\n" else if (comptime std.mem.eql(u8, hook, "output")) "\t\toif \"lo\" accept\n" else "";
-        try w.print("\tchain {s} {{\n\t\ttype filter hook {s} priority -200; policy drop;\n{s}\t}}\n", .{ hook, hook, lo });
+        const low = if (comptime std.mem.eql(u8, hook, "input")) "\t\tiif \"lo\" accept\n" else if (comptime std.mem.eql(u8, hook, "output")) "\t\toif \"lo\" accept\n" else "";
+        try w.print("\tchain {s} {{\n\t\ttype filter hook {s} priority -200; policy drop;\n{s}\t}}\n", .{ hook, hook, low });
     }
     try w.writeAll("}\n");
 }
 
 fn pfPort(w: *Writer, port: []const u8) !void {
-    for (port) |ch| try w.writeByte(if (ch == '-') ':' else ch);
+    for (port) |char| try w.writeByte(if (char == '-') ':' else char);
 }
 
 fn pfRule(w: *Writer, rule: model.Rule, home: []const []const u8) !void {
     if (rule.scope == .home and home.len == 0 and rule.iface.len == 0) return;
     var buffer: [8]services.Port = undefined;
-    for (expand(rule, &buffer)) |p| {
+    for (expand(rule, &buffer)) |expanded| {
         const verb = switch (rule.action) {
             .allow, .limit => "pass",
             .deny => "block drop",
@@ -211,16 +211,16 @@ fn pfRule(w: *Writer, rule: model.Rule, home: []const []const u8) !void {
         const v6_source = rule.source.len != 0 and std.mem.indexOfScalar(u8, rule.source, ':') != null;
         if (rule.family == .v4 or (rule.source.len != 0 and !v6_source and !std.mem.eql(u8, rule.source, "lan"))) try w.writeAll(" inet");
         if (rule.family == .v6 or v6_source) try w.writeAll(" inet6");
-        switch (p.proto) {
+        switch (expanded.proto) {
             .tcp => try w.writeAll(" proto tcp"),
             .udp => try w.writeAll(" proto udp"),
-            .both => if (p.port.len != 0) try w.writeAll(" proto { tcp udp }"),
+            .both => if (expanded.port.len != 0) try w.writeAll(" proto { tcp udp }"),
         }
         const remote = if (std.mem.eql(u8, rule.source, "lan")) "<rediwm_lan>" else if (rule.source.len != 0) rule.source else "any";
         if (rule.direction == .in) try w.print(" from {s} to any", .{remote}) else try w.print(" from any to {s}", .{remote});
-        if (p.port.len != 0) {
+        if (expanded.port.len != 0) {
             try w.writeAll(" port ");
-            try pfPort(w, p.port);
+            try pfPort(w, expanded.port);
         }
         if (rule.action == .allow or rule.action == .limit) {
             try w.writeAll(" keep state");

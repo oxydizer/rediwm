@@ -75,8 +75,8 @@ pub fn active(self: *const Self) bool {
 }
 
 pub fn triggerHeld(self: *const Self, server: *Server) bool {
-    var it = server.input.keyboards.iterator(.forward);
-    while (it.next()) |keyboard| {
+    var iterator = server.input.keyboards.iterator(.forward);
+    while (iterator.next()) |keyboard| {
         // The input method's own virtual keyboard echoes what the compositor
         // forwarded to it; while the switcher owns input that echo can lag or
         // go stale, so counting it could leave a released trigger looking
@@ -120,8 +120,8 @@ pub fn step(self: *Self, server: *Server, reverse: bool, trigger: Trigger) void 
         self.output.?.wlr_output.scheduleFrame();
         return;
     }
-    const n = self.cards.items.len;
-    self.selected = if (reverse) (self.selected + n - 1) % n else (self.selected + 1) % n;
+    const count = self.cards.items.len;
+    self.selected = if (reverse) (self.selected + count - 1) % count else (self.selected + 1) % count;
     const target: f32 = @floatFromInt(self.selected * stride);
     if (opening) {
         // The gesture's first card lands already selected: no slide-in on
@@ -202,34 +202,34 @@ fn open(self: *Self, server: *Server) !void {
         if (self.cards.items.len == 0) self.cancel();
         return;
     }
-    const bg = try PanelBuffer.create(self.width, height, self.scale);
-    defer bg.base.drop();
-    var r = Renderer.init(bg.pixels, bg.width, bg.height, self.scale);
-    r.fillRect(0, 0, @floatFromInt(self.width), height, .{ .color = theme.global.switcher_bg, .radius = theme.global.switcher_radius, .border_width = 1, .border_color = theme.global.switcher_border });
-    self.background = try self.makeNode(&bg.base, self.width, height);
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |tl| {
-        if (!tl.isMapped() or tl.tab_hidden or !@import("workspaces.zig").visible(tl)) continue;
+    const panel = try PanelBuffer.create(self.width, height, self.scale);
+    defer panel.base.drop();
+    var renderer = Renderer.init(panel.pixels, panel.width, panel.height, self.scale);
+    renderer.fillRect(0, 0, @floatFromInt(self.width), height, .{ .color = theme.global.switcher_bg, .radius = theme.global.switcher_radius, .border_width = 1, .border_color = theme.global.switcher_border });
+    self.background = try self.makeNode(&panel.base, self.width, height);
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |window| {
+        if (!window.isMapped() or window.tab_hidden or !@import("workspaces.zig").visible(window)) continue;
         const image = try PanelBuffer.create(card_w, card_h, self.scale);
         defer image.base.drop();
-        r = Renderer.init(image.pixels, image.width, image.height, self.scale);
-        r.fillRect(0, 0, card_w, 156, .{ .color = theme.global.switcher_item_bg, .radius = theme.global.switcher_item_radius, .border_width = 1, .border_color = theme.global.switcher_item_border });
-        r.drawIcon(92, 54, 40, 40, .{ .id = .generic, .color = theme.global.switcher_fg });
-        r.drawText(8, 174, card_w - 16, 24, .{ .content = tl.title(), .font_size = theme.global.switcher_title_size, .color = theme.global.switcher_fg });
-        r.drawText(8, 200, card_w - 16, 20, .{ .content = tl.appId(), .font_size = theme.global.switcher_app_size, .color = theme.global.switcher_dim });
+        renderer = Renderer.init(image.pixels, image.width, image.height, self.scale);
+        renderer.fillRect(0, 0, card_w, 156, .{ .color = theme.global.switcher_item_bg, .radius = theme.global.switcher_item_radius, .border_width = 1, .border_color = theme.global.switcher_item_border });
+        renderer.drawIcon(92, 54, 40, 40, .{ .id = .generic, .color = theme.global.switcher_fg });
+        renderer.drawText(8, 174, card_w - 16, 24, .{ .content = window.title(), .font_size = theme.global.switcher_title_size, .color = theme.global.switcher_fg });
+        renderer.drawText(8, 200, card_w - 16, 20, .{ .content = window.appId(), .font_size = theme.global.switcher_app_size, .color = theme.global.switcher_dim });
         const label = try self.makeNode(&image.base, card_w, card_h);
         const icon_image = try PanelBuffer.create(40, 40, self.scale);
         defer icon_image.base.drop();
-        var ir = Renderer.init(icon_image.pixels, icon_image.width, icon_image.height, self.scale);
-        ir.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcher_icon_bg, .radius = theme.global.switcher_icon_radius });
-        ir.drawIcon(5, 5, 30, 30, .{ .id = .generic, .color = theme.global.switcher_fg });
+        var icon_renderer = Renderer.init(icon_image.pixels, icon_image.width, icon_image.height, self.scale);
+        icon_renderer.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcher_icon_bg, .radius = theme.global.switcher_icon_radius });
+        icon_renderer.drawIcon(5, 5, 30, 30, .{ .id = .generic, .color = theme.global.switcher_fg });
         const icon = try self.makeNode(&icon_image.base, 40, 40);
-        const card: Card = .{ .icon = icon, .icon_buffer = &icon_image.base, .icon_source = .{ .x = 0, .y = 0, .width = @floatFromInt(icon_image.width), .height = @floatFromInt(icon_image.height) }, .id = tl.id, .label = label, .label_source = .{ .x = 0, .y = 0, .width = @floatFromInt(image.width), .height = @floatFromInt(image.height) } };
+        const card: Card = .{ .icon = icon, .icon_buffer = &icon_image.base, .icon_source = .{ .x = 0, .y = 0, .width = @floatFromInt(icon_image.width), .height = @floatFromInt(icon_image.height) }, .id = window.id, .label = label, .label_source = .{ .x = 0, .y = 0, .width = @floatFromInt(image.width), .height = @floatFromInt(image.height) } };
         // Stored first: `cancel` then owns the card's content on any error.
         try self.cards.append(gpa, card);
         const stored = &self.cards.items[self.cards.items.len - 1];
         _ = try stored.content.addNode(self.tree.?, ignoreInput);
-        updatePreview(stored, tl);
+        updatePreview(stored, window);
         icon.node.raiseToTop();
     }
     if (self.cards.items.len == 0) {
@@ -239,16 +239,16 @@ fn open(self: *Self, server: *Server) !void {
     // The selection outline never moves. Only the row beneath it scrolls.
     const outline = try PanelBuffer.create(card_w + 8, 164, self.scale);
     defer outline.base.drop();
-    r = Renderer.init(outline.pixels, outline.width, outline.height, self.scale);
-    r.fillRect(1, 1, card_w + 6, 162, .{ .color = .{ 0, 0, 0, 0 }, .radius = theme.global.switcher_selection_radius, .border_width = 2, .border_color = theme.global.switcher_selected_border });
+    renderer = Renderer.init(outline.pixels, outline.width, outline.height, self.scale);
+    renderer.fillRect(1, 1, card_w + 6, 162, .{ .color = .{ 0, 0, 0, 0 }, .radius = theme.global.switcher_selection_radius, .border_width = 2, .border_color = theme.global.switcher_selected_border });
     const node = try self.makeNode(&outline.base, card_w + 8, 164);
     node.node.setPosition(@divTrunc(self.width - card_w, 2) - 4, 24);
     // A second, subtler ring reused across frames and just repositioned over
     // whichever card the pointer sits on; unlike `outline` it isn't fixed.
     const hover = try PanelBuffer.create(card_w + 8, 164, self.scale);
     defer hover.base.drop();
-    r = Renderer.init(hover.pixels, hover.width, hover.height, self.scale);
-    r.fillRect(1, 1, card_w + 6, 162, .{ .color = .{ 0, 0, 0, 0 }, .radius = theme.global.switcher_selection_radius, .border_width = 2, .border_color = theme.global.border_hover });
+    renderer = Renderer.init(hover.pixels, hover.width, hover.height, self.scale);
+    renderer.fillRect(1, 1, card_w + 6, 162, .{ .color = .{ 0, 0, 0, 0 }, .radius = theme.global.switcher_selection_radius, .border_width = 2, .border_color = theme.global.border_hover });
     self.hover_outline = try self.makeNode(&hover.base, card_w + 8, 164);
     self.hover_outline.?.node.setEnabled(false);
     _ = self.tick(output, @import("Taskbar.zig").nowMs());
@@ -329,14 +329,14 @@ pub fn tick(self: *Self, output: *Output, now: i64) bool {
     }
     // Never leave dead client pointers or a stale selectable preview behind.
     for (self.cards.items) |*card| {
-        const tl = output.server.findToplevelById(card.id) orelse {
+        const window = output.server.findToplevelById(card.id) orelse {
             self.close(output.server);
             return false;
         };
         // A subsurface maps, moves or resizes on commits its toplevel never
         // makes: what the window is made of is read again every frame. A
         // `.shell` body is shared again only when it is presented (`committed`).
-        if (tl.backend != .shell) updatePreview(card, tl);
+        if (window.backend != .shell) updatePreview(card, window);
     }
     // Recomputed every frame (not just on pointer motion) so Tab reflowing
     // the layout under a stationary mouse still tracks the right card.
@@ -369,15 +369,15 @@ pub fn tick(self: *Self, output: *Output, now: i64) bool {
 
 pub fn refreshIcon(self: *Self, card: *Card) void {
     const output = self.output orelse return;
-    if (!card.icon_ready) if (output.server.findToplevelById(card.id)) |tl| {
-        switch (output.server.iconLookup(tl.appId(), @intFromFloat(card.icon_source.width))) {
+    if (!card.icon_ready) if (output.server.findToplevelById(card.id)) |window| {
+        switch (output.server.iconLookup(window.appId(), @intFromFloat(card.icon_source.width))) {
             .ready => |entry| {
                 if (PanelBuffer.create(40, 40, self.scale)) |image| {
                     defer image.base.drop();
-                    var r = Renderer.init(image.pixels, image.width, image.height, self.scale);
-                    r.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcher_icon_bg, .radius = theme.global.switcher_icon_radius });
+                    var renderer = Renderer.init(image.pixels, image.width, image.height, self.scale);
+                    renderer.fillRect(0, 0, 40, 40, .{ .color = theme.global.switcher_icon_bg, .radius = theme.global.switcher_icon_radius });
                     const widget: @import("ui").layout.Widget = .{ .kind = .{ .image = .{ .pixels = entry.pixels, .width = entry.size, .height = entry.size } }, .computed_x = 3, .computed_y = 3, .computed_width = 34, .computed_height = 34 };
-                    @import("ui").paint.paint(&widget, &r);
+                    @import("ui").paint.paint(&widget, &renderer);
                     self.buffers.append(gpa, &image.base) catch return;
                     _ = image.base.lock();
                     card.icon.setBuffer(&image.base);
@@ -395,12 +395,12 @@ pub fn refreshIcon(self: *Self, card: *Card) void {
 /// nodes follow their surfaces' commits themselves (old client buffers are
 /// released at once, so a gesture never accumulates video frames); this keeps
 /// which surfaces there are, where they sit and the thumbnail's size.
-pub fn updatePreview(card: *Card, tl: *@import("Toplevel.zig")) void {
+pub fn updatePreview(card: *Card, window: *@import("Toplevel.zig")) void {
     const stack = &card.content;
     card.pw = 0;
-    if (tl.backend == .shell) {
+    if (window.backend == .shell) {
         // Settings has no wl_surface: share the body it presents instead.
-        const cc = tl.backend.shell.control_center orelse return stack.clear();
+        const cc = window.backend.shell.control_center orelse return stack.clear();
         const body = cc.buffer_node;
         if (stack.layers.items.len == 0 or body.buffer_width <= 0 or body.buffer_height <= 0 or cc.panel_box.width <= 0 or cc.panel_box.height <= 0) return stack.clear();
         const layer = &stack.layers.items[0];
@@ -412,7 +412,7 @@ pub fn updatePreview(card: *Card, tl: *@import("Toplevel.zig")) void {
         fit(card, @floatFromInt(cc.panel_box.width), @floatFromInt(cc.panel_box.height));
         return;
     }
-    const surface = tl.surface() orelse return stack.clear();
+    const surface = window.surface() orelse return stack.clear();
     if (stack.follow(surface)) fit(card, @floatFromInt(stack.width), @floatFromInt(stack.height));
 }
 
@@ -424,11 +424,11 @@ fn fit(card: *Card, sw: f32, sh: f32) void {
     card.ph = @max(1, @as(i32, @intFromFloat(@round(sh * factor))));
 }
 
-pub fn committed(self: *Self, tl: *@import("Toplevel.zig")) void {
+pub fn committed(self: *Self, window: *@import("Toplevel.zig")) void {
     if (!self.active()) return;
     for (self.cards.items) |*card| {
-        if (card.id != tl.id) continue;
-        updatePreview(card, tl);
+        if (card.id != window.id) continue;
+        updatePreview(card, window);
         self.output.?.wlr_output.scheduleFrame();
         return;
     }
@@ -493,9 +493,9 @@ fn hit(self: *Self, output: *Output, now: i64, x: f64, y: f64) ?usize {
     if (ly < 28 or ly >= 28 + card_h) return null;
     const offset: f64 = self.scroll.value(now);
     for (0..self.cards.items.len) |i| {
-        const cx: f64 = @floatFromInt(@divTrunc(self.width - card_w, 2) + @as(i32, @intCast(i * stride)));
-        const left = @max(cx - offset, 16);
-        const right = @min(cx - offset + card_w, @as(f64, @floatFromInt(self.width - 16)));
+        const card_x: f64 = @floatFromInt(@divTrunc(self.width - card_w, 2) + @as(i32, @intCast(i * stride)));
+        const left = @max(card_x - offset, 16);
+        const right = @min(card_x - offset + card_w, @as(f64, @floatFromInt(self.width - 16)));
         if (lx >= left and lx < right) return i;
     }
     return null;
@@ -506,9 +506,9 @@ pub fn accept(self: *Self, server: *Server) void {
     const id = self.cards.items[self.selected].id;
     const output = self.output;
     self.dismiss();
-    if (server.findToplevelById(id)) |tl| {
-        if (tl.minimized) tl.restore() else server.world.focus(tl);
-        if (output) |out| server.world.navigateTo(tl, out);
+    if (server.findToplevelById(id)) |window| {
+        if (window.minimized) window.restore() else server.world.focus(window);
+        if (output) |out| server.world.navigateTo(window, out);
     }
     // The chosen window may now be the one under the pointer. An animated
     // close does this when it settles (`circular.tick`).

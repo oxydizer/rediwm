@@ -297,9 +297,9 @@ pub fn failedMsg(self: *Manager, kind: Kind, why: []const u8, msg: wire.Message)
 }
 
 pub fn report(self: *Manager, kind: Kind, why: []const u8) void {
-    if (self.server.notifications) |nm| {
+    if (self.server.notifications) |notifications| {
         var buf: [64]u8 = undefined;
         const title = i18n.fmt(&buf, i18n.tr("{action} failed"), .{ .action = kind.label() }) catch i18n.tr("Power action failed");
-        _ = nm.postNotification(i18n.tr("Power"), 0, "", title, why, &.{}, 1, false, true, 4000, "", null) catch {};
+        _ = notifications.postNotification(i18n.tr("Power"), 0, "", title, why, &.{}, 1, false, true, 4000, "", null) catch {};
     }
 }

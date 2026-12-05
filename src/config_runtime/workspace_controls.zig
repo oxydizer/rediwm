@@ -38,8 +38,8 @@ pub fn floatingApps(server: *Server, values: []const []const u8, persist: bool) 
     for (values, owned) |value, *dest| dest.* = try a.dupe(u8, value);
     if (persist) try config.setting_save.saveCompositor(gpa, server.io, server.config.path, "floating_apps", values);
     server.config.compositor.floating_apps = owned;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| @import("../auto_tiling.zig").observe(top);
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| @import("../auto_tiling.zig").observe(top);
     server.world.workspaces.tiler.schedule(server);
     if (server.input.open_control_center) |cc| cc.refresh();
 }

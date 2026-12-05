@@ -185,7 +185,7 @@ pub const Worker = struct {
         var last_network: ?proc.Network = null;
         var observed: u64 = std.math.maxInt(u64);
         var deadline: u64 = 0;
-        const hz = proc.ticksPerSecond();
+        const ticks_per_second = proc.ticksPerSecond();
         while (!self.stopping.load(.acquire)) {
             const generation = self.generation.load(.acquire);
             if (generation != observed) {
@@ -224,7 +224,7 @@ pub const Worker = struct {
                 };
                 for (snap.processes) |*row| {
                     if (previous.get(row.identity.pid)) |before| {
-                        row.cpu_percent = proc.processPercent(.{ .name = "", .state = 0, .cpu = before.cpu, .start = before.start, .rss = 0 }, .{ .name = "", .state = 0, .cpu = row.cpu_ticks, .start = row.identity.start, .rss = 0 }, hz, snap.at_ns -| last_at);
+                        row.cpu_percent = proc.processPercent(.{ .name = "", .state = 0, .cpu = before.cpu, .start = before.start, .rss = 0 }, .{ .name = "", .state = 0, .cpu = row.cpu_ticks, .start = row.identity.start, .rss = 0 }, ticks_per_second, snap.at_ns -| last_at);
                     }
                 }
                 previous.clearRetainingCapacity();

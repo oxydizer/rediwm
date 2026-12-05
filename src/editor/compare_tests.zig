@@ -4,7 +4,7 @@
 //! once it has loaded.
 
 const std = @import("std");
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const App = @import("app.zig").App;
 
 const io = std.testing.io;

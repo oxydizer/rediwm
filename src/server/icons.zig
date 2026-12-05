@@ -45,10 +45,10 @@ pub fn iconNameForAppId(snap: *applications.Snapshot, app_id: []const u8) []cons
     if (std.mem.eql(u8, app_id, @import("../Toplevel.zig").settings_app_id)) return @import("ui").shell_icons.settings_icon_name;
 
     // Pass 1: exact StartupWMClass match → use the desktop file's Icon= name.
-    for (snap.entries) |e| {
-        if (e.startup_wm_class) |wmc| {
+    for (snap.entries) |entry| {
+        if (entry.startup_wm_class) |wmc| {
             if (std.mem.eql(u8, wmc, app_id)) {
-                return e.icon orelse app_id;
+                return entry.icon orelse app_id;
             }
         }
     }
@@ -67,8 +67,8 @@ pub fn iconNameForAppId(snap: *applications.Snapshot, app_id: []const u8) []cons
         const last = app_id[dot + 1 ..];
         if (std.mem.indexOfScalar(u8, app_id[0..dot], '.') != null and last.len > 0) {
             // Try matching the last component against catalog icon names.
-            for (snap.entries) |e| {
-                const icon = e.icon orelse continue;
+            for (snap.entries) |entry| {
+                const icon = entry.icon orelse continue;
                 if (std.mem.eql(u8, icon, last)) return icon;
             }
             // Return the last component so the theme lookup at least tries it

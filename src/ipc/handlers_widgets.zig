@@ -8,233 +8,9 @@ const Taskbar = @import("../Taskbar.zig");
 const chrome = @import("../chrome.zig");
 const ui = @import("ui");
 const taskbar_items = @import("config").taskbar_items;
-const ClipRect = @import("handlers_panels.zig").ClipRect;
 const panel_registry = @import("handlers_panels.zig").panel_registry;
 const findToplevelById = @import("handlers_data.zig").findToplevelById;
 const findFocusedToplevel = @import("handlers_data.zig").findFocusedToplevel;
-
-fn widgetTextWidth(w: *const ui.layout.Widget, label: []const u8) f64 {
-    return switch (w.kind) {
-        .text => |style| if (style.sensitive) 0 else ui.measure.textNaturalAtScale(label, style.family, style.weight, style.font_size, w.measured_scale).w,
-        .button => |data| if (data.icon != null) 0 else ui.measure.textNaturalAtScale(label, .sans, 600, ui.widgets.button.metrics(ui.widgets.button.optionsOf(data).size, ui.theme.global).font_size, w.measured_scale).w,
-        .select, .segmented => ui.measure.textNaturalAtScale(label, .sans, 600, ui.theme.global.font_size, w.measured_scale).w,
-        else => ui.measure.textNaturalAtScale(label, .sans, 400, ui.theme.global.font_size, w.measured_scale).w,
-    };
-}
-
-pub fn walkWidgetTree(
-    w: *ui.layout.Widget,
-    list: *std.ArrayList(protocol.WidgetNodeData),
-    allocator: std.mem.Allocator,
-    ancestor_path: []const u8,
-    parent_index: ?usize,
-    panel_x: i32,
-    panel_y: i32,
-    scroll_clip: ?ClipRect,
-) !void {
-    var label: ?[]const u8 = null;
-    var semantic_id: ?[]const u8 = null;
-    var is_focused = false;
-    var is_disabled = false;
-    var checked: ?bool = null;
-    var on: ?bool = null;
-    var value: ?f64 = null;
-    var min: ?f64 = null;
-    var max: ?f64 = null;
-    var step: ?f64 = null;
-    var selected_index: ?usize = null;
-    var open: ?bool = null;
-    var selected: ?bool = null;
-    var text_length: ?usize = null;
-    var scroll_offset: ?f64 = null;
-    var content_size: ?f64 = null;
-
-    switch (w.kind) {
-        .button => |b| {
-            label = b.label;
-            semantic_id = try std.fmt.allocPrint(allocator, "btn_{s}", .{b.label});
-            is_disabled = b.state == .disabled;
-        },
-        .text => |t| {
-            label = t.content;
-        },
-        .row => |r| {
-            semantic_id = try std.fmt.allocPrint(allocator, "row_{d}", .{r.id});
-            is_focused = r.selected;
-            is_disabled = r.state == .disabled;
-            selected = r.selected;
-        },
-        .checkbox => |cb| {
-            is_focused = ui.input.isFocused(w);
-            is_disabled = cb.disabled;
-            label = cb.label;
-            semantic_id = try std.fmt.allocPrint(allocator, "cb_{s}", .{cb.label});
-            checked = cb.checked;
-            on = cb.checked;
-        },
-        .toggle => |tg| {
-            is_disabled = tg.disabled;
-            checked = tg.on;
-            on = tg.on;
-        },
-        .slider => |s| {
-            value = s.value;
-            min = s.min;
-            max = s.max;
-            step = s.step;
-        },
-        .stepper => |st| {
-            value = st.value;
-            min = st.min;
-            max = st.max;
-            step = st.step;
-        },
-        .select => |s| {
-            is_disabled = s.disabled;
-            selected_index = s.selected;
-            open = s.open;
-        },
-        .segmented => |seg| {
-            selected_index = seg.selected;
-        },
-        .swatch => |sw| {
-            selected = sw.selected;
-        },
-        .text_input => |ti| {
-            is_focused = ui.input.isFocused(w);
-            label = ti.placeholder;
-            semantic_id = "text_input";
-            text_length = ti.value.len;
-        },
-        // Expose focus for automation, never a secret's value or length.
-        .secret_input => is_focused = ui.input.isFocused(w),
-        .scroll_container => |sc| {
-            scroll_offset = sc.scroll_offset;
-            content_size = sc.content_size;
-        },
-        .arrangement => |a| {
-            selected_index = a.selected;
-        },
-        else => {},
-    }
-
-    var path: ?[]const u8 = null;
-    var child_ancestor_path = ancestor_path;
-    if (w.name) |n| {
-        if (ancestor_path.len > 0) {
-            path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ ancestor_path, n });
-        } else {
-            path = try allocator.dupe(u8, n);
-        }
-        child_ancestor_path = path.?;
-    }
-
-    const current_index = list.items.len;
-
-    var visible = true;
-    var clipped = false;
-    if (scroll_clip) |clip| {
-        const left = @max(w.computed_x, clip.x);
-        const right = @min(w.computed_x + w.computed_width, clip.x + clip.width);
-        const top = @max(w.computed_y, clip.y);
-        const bottom = @min(w.computed_y + w.computed_height, clip.y + clip.height);
-        const intersects = (right > left and bottom > top);
-        if (!intersects) {
-            visible = false;
-            clipped = true;
-        } else {
-            visible = true;
-            const fully_inside = (w.computed_x >= clip.x and
-                w.computed_x + w.computed_width <= clip.x + clip.width and
-                w.computed_y >= clip.y and
-                w.computed_y + w.computed_height <= clip.y + clip.height);
-            clipped = !fully_inside;
-        }
-    } else {
-        visible = (w.computed_width > 0 and w.computed_height > 0);
-        clipped = false;
-    }
-
-    try list.append(allocator, .{
-        .id = @intFromPtr(w),
-        .role = @tagName(w.kind),
-        .name = w.name,
-        .path = path,
-        .parent_index = parent_index,
-        .semantic_id = semantic_id,
-        .label = label,
-        .box = .{
-            .x = @intFromFloat(w.computed_x),
-            .y = @intFromFloat(w.computed_y),
-            .width = @intFromFloat(w.computed_width),
-            .height = @intFromFloat(w.computed_height),
-        },
-        .global_box = .{
-            .x = panel_x + @as(i32, @intFromFloat(w.computed_x)),
-            .y = panel_y + @as(i32, @intFromFloat(w.computed_y)),
-            .width = @intFromFloat(w.computed_width),
-            .height = @intFromFloat(w.computed_height),
-        },
-        .is_focused = is_focused,
-        .is_disabled = is_disabled,
-        .visible = visible,
-        .clipped = clipped,
-        .checked = checked,
-        .on = on,
-        .value = value,
-        .min = min,
-        .max = max,
-        .step = step,
-        .selected_index = selected_index,
-        .open = open,
-        .selected = selected,
-        .text_length = text_length,
-        .text_width = if (label) |value_text| widgetTextWidth(w, value_text) else null,
-        .scroll_offset = scroll_offset,
-        .content_size = content_size,
-    });
-
-    // Screens in an arrangement are painted, not child widgets: report each
-    // as its own node so tests can find and drag them.
-    if (w.kind == .arrangement) {
-        for (w.kind.arrangement.items, 0..) |*item, i| {
-            const tile = ui.widgets.arrangement.tileRect(w, i);
-            const tile_box: protocol.RectData = .{
-                .x = @intFromFloat(@round(tile.x)),
-                .y = @intFromFloat(@round(tile.y)),
-                .width = @intFromFloat(@round(tile.w)),
-                .height = @intFromFloat(@round(tile.h)),
-            };
-            try list.append(allocator, .{
-                .id = @intFromPtr(item),
-                .role = "arrangement_item",
-                .name = item.label,
-                .path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ child_ancestor_path, item.label }),
-                .parent_index = current_index,
-                .label = item.label,
-                .box = tile_box,
-                .global_box = .{ .x = panel_x + tile_box.x, .y = panel_y + tile_box.y, .width = tile_box.width, .height = tile_box.height },
-                .visible = visible,
-                .clipped = clipped,
-                .selected = w.kind.arrangement.selected == i,
-            });
-        }
-    }
-
-    const child_clip: ?ClipRect = if (w.kind == .scroll_container) blk: {
-        const my_clip = ClipRect{
-            .x = w.computed_x,
-            .y = w.computed_y,
-            .width = w.computed_width,
-            .height = w.computed_height,
-        };
-        break :blk if (scroll_clip) |sc| sc.intersect(my_clip) else my_clip;
-    } else scroll_clip;
-
-    for (w.children) |*child| {
-        try walkWidgetTree(child, list, allocator, child_ancestor_path, current_index, panel_x, panel_y, child_clip);
-    }
-}
 
 pub fn computeTargetPoint(gbox: protocol.RectData, at: protocol.FractionCoord) protocol.PointData {
     const at_x = std.math.clamp(at.x, 0.0, 1.0);
@@ -258,26 +34,26 @@ pub fn findWidgetInNodes(
 ) ?protocol.WidgetNodeData {
     // 1. Try matching full path first
     for (nodes) |node| {
-        if (node.path) |p| {
-            if (std.mem.eql(u8, p, target_path)) return node;
+        if (node.path) |path| {
+            if (std.mem.eql(u8, path, target_path)) return node;
         }
     }
     // 2. Try matching widget name (either target_path or subpath)
     for (nodes) |node| {
-        if (node.name) |n| {
-            if (std.mem.eql(u8, n, target_path) or std.mem.eql(u8, n, subpath)) return node;
+        if (node.name) |name| {
+            if (std.mem.eql(u8, name, target_path) or std.mem.eql(u8, name, subpath)) return node;
         }
     }
     // 3. Try matching semantic_id (either target_path or subpath)
     for (nodes) |node| {
-        if (node.semantic_id) |s| {
-            if (std.mem.eql(u8, s, target_path) or std.mem.eql(u8, s, subpath)) return node;
+        if (node.semantic_id) |semantic_id| {
+            if (std.mem.eql(u8, semantic_id, target_path) or std.mem.eql(u8, semantic_id, subpath)) return node;
         }
     }
     // 4. Try matching label (either target_path or subpath)
     for (nodes) |node| {
-        if (node.label) |l| {
-            if (std.mem.eql(u8, l, target_path) or std.mem.eql(u8, l, subpath)) return node;
+        if (node.label) |label| {
+            if (std.mem.eql(u8, label, target_path) or std.mem.eql(u8, label, subpath)) return node;
         }
     }
     return null;
@@ -520,7 +296,7 @@ pub fn buildWindowWidgetTree(
     widgets: *std.ArrayList(protocol.WidgetNodeData),
     allocator: std.mem.Allocator,
 ) !void {
-    const pt = toplevel.frameWorld(0, 0);
+    const origin = toplevel.frameWorld(0, 0);
     const ww = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.chrome_width)) * toplevel.worldScale())));
     const wh = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(toplevel.chrome_height)) * toplevel.worldScale())));
     const is_visible = @import("../window_tabs.zig").visible(toplevel) and toplevel.in_world;
@@ -537,7 +313,7 @@ pub fn buildWindowWidgetTree(
         .path = win_path,
         .label = title_str,
         .box = .{ .x = 0, .y = 0, .width = toplevel.chrome_width, .height = toplevel.chrome_height },
-        .global_box = .{ .x = @as(i32, @intFromFloat(@round(pt.x))), .y = @as(i32, @intFromFloat(@round(pt.y))), .width = ww, .height = wh },
+        .global_box = .{ .x = @as(i32, @intFromFloat(@round(origin.x))), .y = @as(i32, @intFromFloat(@round(origin.y))), .width = ww, .height = wh },
         .visible = is_visible,
         .is_focused = is_focused,
         .is_disabled = false,
@@ -556,7 +332,7 @@ pub fn buildWindowWidgetTree(
         .path = tb_path,
         .label = try allocator.dupe(u8, toplevel.title()),
         .box = .{ .x = 0, .y = 0, .width = toplevel.chrome_width, .height = toplevel.titlebarHeight() },
-        .global_box = .{ .x = @as(i32, @intFromFloat(@round(pt.x))), .y = @as(i32, @intFromFloat(@round(pt.y))), .width = ww, .height = tbh },
+        .global_box = .{ .x = @as(i32, @intFromFloat(@round(origin.x))), .y = @as(i32, @intFromFloat(@round(origin.y))), .width = ww, .height = tbh },
         .visible = is_visible,
         .is_focused = is_focused,
         .is_disabled = false,
@@ -569,23 +345,23 @@ pub fn buildWindowWidgetTree(
         .{ .name = "minimize", .kind = .minimize },
     };
 
-    for (controls) |c| {
-        const crect = chrome.controlRectFor(toplevel.chrome_width - toplevel.controlInsets().right, c.kind, toplevel.chromeMetrics());
+    for (controls) |control| {
+        const crect = chrome.controlRectFor(toplevel.chrome_width - toplevel.controlInsets().right, control.kind, toplevel.chromeMetrics());
         const cpt = toplevel.frameWorld(@floatFromInt(crect.x), @floatFromInt(crect.y));
         const cw = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(crect.w)) * toplevel.worldScale())));
         const ch = @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(crect.h)) * toplevel.worldScale())));
 
-        const c_path = try std.fmt.allocPrint(allocator, "window/{d}/{s}", .{ toplevel.id, c.name });
-        const c_sem = try std.fmt.allocPrint(allocator, "btn_{s}", .{c.name});
+        const c_path = try std.fmt.allocPrint(allocator, "window/{d}/{s}", .{ toplevel.id, control.name });
+        const c_sem = try std.fmt.allocPrint(allocator, "btn_{s}", .{control.name});
 
         try widgets.append(allocator, .{
             .id = widgets.items.len + 1,
             .parent_index = 0,
             .role = "button",
-            .name = c.name,
+            .name = control.name,
             .path = c_path,
             .semantic_id = c_sem,
-            .label = c.name,
+            .label = control.name,
             .box = .{ .x = crect.x, .y = crect.y, .width = crect.w, .height = crect.h },
             .global_box = .{ .x = @as(i32, @intFromFloat(@round(cpt.x))), .y = @as(i32, @intFromFloat(@round(cpt.y))), .width = cw, .height = ch },
             .visible = is_visible,
@@ -632,17 +408,17 @@ pub fn findVirtualWidgetNode(
     const is_tb = std.mem.eql(u8, path, "taskbar") or std.mem.startsWith(u8, path, "taskbar/") or
         std.mem.startsWith(u8, path, "tray/") or std.mem.eql(u8, path, "start");
     if (is_tb) {
-        var tb: ?*Taskbar = if (server.getDefaultOutput()) |out| out.taskbar else null;
-        if (tb == null) {
-            var it = server.outputs.iterator(.forward);
-            while (it.next()) |out| {
-                if (out.taskbar) |t| {
-                    tb = t;
+        var taskbar: ?*Taskbar = if (server.getDefaultOutput()) |out| out.taskbar else null;
+        if (taskbar == null) {
+            var iterator = server.outputs.iterator(.forward);
+            while (iterator.next()) |out| {
+                if (out.taskbar) |taskbar_value| {
+                    taskbar = taskbar_value;
                     break;
                 }
             }
         }
-        const bar = tb orelse return null;
+        const bar = taskbar orelse return null;
         var widgets = std.ArrayList(protocol.WidgetNodeData).empty;
         defer widgets.deinit(allocator);
         try buildTaskbarWidgetTree(server, bar, &widgets, allocator);
@@ -653,11 +429,11 @@ pub fn findVirtualWidgetNode(
         else
             path;
         for (widgets.items) |w| {
-            if (w.path) |wp| {
-                if (std.mem.eql(u8, wp, path)) return w;
+            if (w.path) |widget_path| {
+                if (std.mem.eql(u8, widget_path, path)) return w;
             }
-            if (w.name) |wn| {
-                if (std.mem.eql(u8, wn, subpath)) return w;
+            if (w.name) |widget_name| {
+                if (std.mem.eql(u8, widget_name, subpath)) return w;
             }
         }
         // Aliases
@@ -709,8 +485,8 @@ pub fn findVirtualWidgetNode(
 
         if (control_str) |cname| {
             for (widgets.items) |w| {
-                if (w.name) |wn| {
-                    if (std.mem.eql(u8, wn, cname)) return w;
+                if (w.name) |widget_name| {
+                    if (std.mem.eql(u8, widget_name, cname)) return w;
                 }
             }
             return null;

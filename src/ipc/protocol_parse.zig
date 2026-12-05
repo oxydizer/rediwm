@@ -19,6 +19,14 @@ pub const ParseError = error{
     OutOfMemory,
 };
 
+pub fn parseOptionalOutputName(allocator: std.mem.Allocator, params: ?std.json.ObjectMap) ParseError!?[]const u8 {
+    const fields = params orelse return null;
+    const value = fields.get("output") orelse return null;
+    if (value == .null) return null;
+    if (value != .string or value.string.len > 256) return error.InvalidRequest;
+    return try allocator.dupe(u8, value.string);
+}
+
 pub fn parseU64(val: std.json.Value) ParseError!u64 {
     return switch (val) {
         .integer => |i| if (i < 0) return error.InvalidRequest else @as(u64, @intCast(i)),
@@ -70,20 +78,20 @@ pub fn parseGesturePhase(val: std.json.Value) ParseError!GesturePhase {
 }
 
 pub fn parseF64(val: std.json.Value) ParseError!f64 {
-    const f: f64 = switch (val) {
-        .float => |fl| fl,
+    const number: f64 = switch (val) {
+        .float => |number| number,
         .integer => |i| @floatFromInt(i),
         else => return error.InvalidRequest,
     };
-    if (!std.math.isFinite(f)) return error.InvalidRequest;
-    return f;
+    if (!std.math.isFinite(number)) return error.InvalidRequest;
+    return number;
 }
 
 pub fn parseFractionCoord(val: std.json.Value) ParseError!FractionCoord {
     switch (val) {
         .float, .integer => {
-            const f = try parseF64(val);
-            return .{ .x = f, .y = 0.5 };
+            const number = try parseF64(val);
+            return .{ .x = number, .y = 0.5 };
         },
         .array => |arr| {
             if (arr.items.len != 2) return error.InvalidRequest;
@@ -104,7 +112,7 @@ pub fn parseFractionCoord(val: std.json.Value) ParseError!FractionCoord {
 
 pub fn parseVolume(val: std.json.Value) ParseError!f32 {
     const volume: f32 = switch (val) {
-        .float => |f| @floatCast(f),
+        .float => |number| @floatCast(number),
         .integer => |i| @floatFromInt(i),
         else => return error.InvalidRequest,
     };
@@ -161,7 +169,7 @@ pub fn parseEnvelopeValue(allocator: std.mem.Allocator, val: std.json.Value) Par
     var id: ?RequestId = null;
     if (obj.get("id")) |value| {
         id = switch (value) {
-            .integer => |n| if (n >= 0) .{ .integer = n } else return error.InvalidRequestId,
+            .integer => |integer| if (integer >= 0) .{ .integer = integer } else return error.InvalidRequestId,
             .string => |str| if (str.len <= 256)
                 .{ .string = allocator.dupe(u8, str) catch return error.OutOfMemory }
             else

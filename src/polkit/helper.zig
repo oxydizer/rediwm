@@ -155,15 +155,15 @@ pub const Helper = struct {
         const initial = self.initial_offset < self.initial_len;
         const data = if (initial) self.initial[self.initial_offset..self.initial_len] else self.secret[self.response_offset..self.response_len];
         if (data.len > 0) {
-            const n = c.send(self.fd, data.ptr, data.len, c.MSG_NOSIGNAL);
-            if (n < 0) {
-                const err = std.posix.errno(n);
+            const sent = c.send(self.fd, data.ptr, data.len, c.MSG_NOSIGNAL);
+            if (sent < 0) {
+                const err = std.posix.errno(sent);
                 if (err == .AGAIN or err == .INTR) return;
                 return error.WriteFailed;
             }
-            if (n == 0) return error.HelperClosed;
+            if (sent == 0) return error.HelperClosed;
             if (initial) {
-                self.initial_offset += @intCast(n);
+                self.initial_offset += @intCast(sent);
                 if (self.initial_offset == self.initial_len) {
                     rediwm_polkit_clear(&self.initial, self.initial.len);
                     self.initial_len = 0;
@@ -171,8 +171,8 @@ pub const Helper = struct {
                 }
             } else {
                 // Erase even partially transmitted responses immediately.
-                rediwm_polkit_clear(self.secret[self.response_offset..].ptr, @intCast(n));
-                self.response_offset += @intCast(n);
+                rediwm_polkit_clear(self.secret[self.response_offset..].ptr, @intCast(sent));
+                self.response_offset += @intCast(sent);
                 if (self.response_offset == self.response_len) self.clearResponse();
             }
         }
@@ -198,12 +198,12 @@ pub const Helper = struct {
             // EOF as failure (SUCCESS and HUP commonly arrive together).
             var bytes: [4096]u8 = undefined;
             defer rediwm_polkit_clear(&bytes, bytes.len);
-            const n = c.read(self.fd, &bytes, bytes.len);
-            if (n == 0) return error.HelperClosed;
-            if (n < 0) {
-                const err = std.posix.errno(n);
+            const got = c.read(self.fd, &bytes, bytes.len);
+            if (got == 0) return error.HelperClosed;
+            if (got < 0) {
+                const err = std.posix.errno(got);
                 if (err != .AGAIN and err != .INTR) return error.ReadFailed;
-            } else try self.feed(bytes[0..@intCast(n)]);
+            } else try self.feed(bytes[0..@intCast(got)]);
         }
         if (!self.finished and mask.@"error") return error.ReadFailed;
     }
@@ -251,7 +251,7 @@ fn validateLine(bytes: []const u8) !void {
 }
 pub fn unescape(input: []const u8, output: []u8) ![]const u8 {
     var i: usize = 0;
-    var n: usize = 0;
+    var count: usize = 0;
     while (i < input.len) {
         var byte = input[i];
         i += 1;
@@ -281,12 +281,12 @@ pub fn unescape(input: []const u8, output: []u8) ![]const u8 {
             };
         }
         if (byte == 0) return error.InvalidEscape;
-        if (n == output.len) return error.LineTooLong;
-        output[n] = byte;
-        n += 1;
+        if (count == output.len) return error.LineTooLong;
+        output[count] = byte;
+        count += 1;
     }
-    if (!std.unicode.utf8ValidateSlice(output[0..n])) return error.InvalidText;
-    return output[0..n];
+    if (!std.unicode.utf8ValidateSlice(output[0..count])) return error.InvalidText;
+    return output[0..count];
 }
 
 test "helper unescapes GLib controls, octal UTF-8 and rejects malformed escapes" {

@@ -70,6 +70,7 @@ greeter_unveiled: bool = true,
 server: *Server,
 wlr_output: *wlr.Output,
 wallpaper: ?*sn.Buffer = null,
+wallpaper_fog: output_wallpaper.Fog = .{},
 taskbar: ?*Taskbar = null,
 dock: @import("Dock.zig") = .{},
 zone_headers: @import("zone_headers.zig") = .{},
@@ -169,8 +170,8 @@ pub fn isBuiltinPanel(name: []const u8) bool {
 
 /// Whether a display other than the built-in panel is on.
 pub fn otherDisplayOn(server: *Server) bool {
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!isBuiltinPanel(std.mem.span(output.wlr_output.name)) and output.isLogicallyEnabled()) return true;
     }
     return false;
@@ -186,8 +187,8 @@ pub fn lidHides(output: *const Output) bool {
 /// Re-applies the lid policy after the lid, the outputs or the setting change.
 pub fn applyLid(server: *Server) void {
     var changed = false;
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!isBuiltinPanel(std.mem.span(output.wlr_output.name))) continue;
         const lid_blank = server.power_policy.enabled() and server.input.lid.closed and server.power_policy.lidAction() != .ignore and !otherDisplayOn(server);
         const blank_changed = output.lid_blanked != lid_blank;
@@ -338,7 +339,7 @@ pub fn create(server: *Server, wlr_output: *wlr.Output) !void {
     applyLid(server);
     output.server.night_light.retargetOutput(output);
 
-    if (server.idle) |im| im.recheckInhibitors();
+    if (server.idle) |idle| idle.recheckInhibitors();
 
     if (server.ipc) |ipc| {
         events.onOutputAdded(ipc, output);
@@ -356,8 +357,8 @@ pub fn atLayout(server: *Server, lx: f64, ly: f64) ?*Output {
     if (server.output_layout.outputAt(lx, ly)) |wlr_output| {
         if (fromWlr(wlr_output)) |output| if (output.isLogicallyEnabled()) return output;
     }
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!output.isLogicallyEnabled()) continue;
         const box = output.cached_box;
         const x: i32 = @intFromFloat(lx);
@@ -374,9 +375,9 @@ pub fn atLayout(server: *Server, lx: f64, ly: f64) ?*Output {
 /// the taskbar's popups open against it: neither is placed around the dock.
 pub fn dockAreaBox(output: *Output) wlr.Box {
     var box: wlr.Box = if (output.idle_blanked) output.cached_box else blk: {
-        var b: wlr.Box = undefined;
-        output.server.output_layout.getBox(output.wlr_output, &b);
-        break :blk b;
+        var bounds: wlr.Box = undefined;
+        output.server.output_layout.getBox(output.wlr_output, &bounds);
+        break :blk bounds;
     };
     if (output.taskbar) |bar| {
         // An auto-hiding bar floats over the strip: windows (and the dock) use the whole edge.
@@ -421,13 +422,13 @@ pub fn setIdleBlanked(output: *Output, requested: bool) bool {
         if (!ok) {
             output.idle_blanked = false;
             log.err("setIdleBlanked: disabling commit failed for {s}", .{output.wlr_output.name});
-        } else if (output.server.capture_mgr) |cm| {
+        } else if (output.server.capture_mgr) |capture_mgr| {
             // A disabled output stops getting frame commits, so any capture
             // session on it would otherwise hang waiting for a frame that
             // never completes (docs/screen-sharing.md's failure contract:
             // "Output idle blanking -> Initially close affected monitor
             // streams").
-            cm.stopForOutput(output.wlr_output, @import("capture/manager.zig").failure_output_idle);
+            capture_mgr.stopForOutput(output.wlr_output, @import("capture/manager.zig").failure_output_idle);
         }
         return ok;
     } else {
@@ -522,16 +523,16 @@ pub const CursorState = struct {
     visible: bool = false,
 
     pub fn of(wlr_output: *wlr.Output) CursorState {
-        const hw = wlr_output.hardware_cursor orelse return .{ .buffer = wlr_output.cursor_front_buffer };
+        const hardware_cursor = wlr_output.hardware_cursor orelse return .{ .buffer = wlr_output.cursor_front_buffer };
         return .{
-            .cursor = hw,
+            .cursor = hardware_cursor,
             .buffer = wlr_output.cursor_front_buffer,
-            .x = hw.x,
-            .y = hw.y,
-            .hotspot_x = hw.hotspot_x,
-            .hotspot_y = hw.hotspot_y,
-            .enabled = hw.enabled,
-            .visible = hw.visible,
+            .x = hardware_cursor.x,
+            .y = hardware_cursor.y,
+            .hotspot_x = hardware_cursor.hotspot_x,
+            .hotspot_y = hardware_cursor.hotspot_y,
+            .enabled = hardware_cursor.enabled,
+            .visible = hardware_cursor.visible,
         };
     }
 };
@@ -575,7 +576,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     // and destroying those surfaces' scene nodes while `dying`'s scene
     // output link still existed is exactly the hazard that exclusion avoids
     // (confirmed by output_destroy_hook.c's assertion during test-writing).
-    if (server.capture_mgr) |cm| cm.stopForOutput(output.wlr_output, @import("capture/manager.zig").failure_output_destroyed);
+    if (server.capture_mgr) |capture_mgr| capture_mgr.stopForOutput(output.wlr_output, @import("capture/manager.zig").failure_output_destroyed);
 
     var tops = server.world.toplevels.iterator(.forward);
     while (tops.next()) |toplevel| {
@@ -601,6 +602,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     output.osd.deinit();
     output.lock_view.tree.node.destroy();
 
+    output_wallpaper.stopFog(output);
     if (output.wallpaper) |node| node.node.destroy();
     output.dock.deinit();
     if (output.taskbar) |bar| {
@@ -624,8 +626,8 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
         } else null;
         if (next) |other| cc.adoptOutput(other.wlr_output) else cc.close();
     };
-    if (output.start_menu) |sm| sm.destroy();
-    if (output.power_menu) |pm| pm.destroy();
+    if (output.start_menu) |start_menu| start_menu.destroy();
+    if (output.power_menu) |power_menu| power_menu.destroy();
     output.color.replaceTransform(null);
     if (output.vblank_timer) |timer| timer.remove();
     if (output.late_timer) |timer| timer.remove();
@@ -648,7 +650,7 @@ pub fn handleDestroy(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
     syncLayout(server);
     // Unplugging the last external display brings back a closed laptop's panel.
     applyLid(server);
-    if (server.idle) |im| im.recheckInhibitors();
+    if (server.idle) |idle| idle.recheckInhibitors();
 }
 
 // Logical pixels to device pixels, never rounding down to nothing.
@@ -664,13 +666,13 @@ pub fn recomputeWorldBounds(server: *Server) void {
     var max_y: i32 = 0;
     var first = true;
 
-    var it = server.outputs.iterator(.forward);
-    while (it.next()) |output| {
+    var iterator = server.outputs.iterator(.forward);
+    while (iterator.next()) |output| {
         if (!output.isLogicallyEnabled()) continue;
         const box = if (output.idle_blanked) output.cached_box else blk: {
-            var b: wlr.Box = undefined;
-            server.output_layout.getBox(output.wlr_output, &b);
-            break :blk b;
+            var bounds: wlr.Box = undefined;
+            server.output_layout.getBox(output.wlr_output, &bounds);
+            break :blk bounds;
         };
         if (box.width <= 0 or box.height <= 0) continue;
         if (first) {

@@ -77,11 +77,9 @@ static void pq_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *allo
     rediwm_scene_pass_encode(pass, whole, &(struct rediwm_pass_encode){.pq = true, .sdr_white = 0});
     assert(!wlr_render_pass_submit(pass));
     // Test both channel orders offered to HDR outputs.
-    uint64_t modifier = DRM_FORMAT_MOD_INVALID;
     const uint32_t formats[] = {DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010};
     for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
-        const struct wlr_drm_format format = {.format = formats[i], .len = 1, .capacity = 1, .modifiers = &modifier};
-        struct wlr_buffer *deep = wlr_allocator_create_buffer(allocator, WIDTH, HEIGHT, &format);
+        struct wlr_buffer *deep = rediwm_scene_allocate_buffer(r, allocator, formats[i], WIDTH, HEIGHT);
         if (!deep) {
             printf("SKIP: PQ output format %#x unavailable\n", formats[i]);
             continue;
@@ -308,7 +306,7 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
         &(struct rediwm_pass_backdrop){.backdrop = lin_blur, .saturation = 1, .opacity = 1});
     rediwm_scene_pass_encode(pass, &whole, NULL);
     assert(wlr_render_pass_submit(pass));
-    assert(lin_blur && lin_blur->linear);
+    assert(lin_blur && lin_blur->image.linear);
     // Left of the effect's centre the blur is the white half, right of it the blue.
     pixel_at(r, a, 24, 35, px);
     assert(px[0] > 200 && px[1] > 200 && px[2] > 200);
@@ -323,7 +321,7 @@ static void linear_gates(struct rediwm_scene_renderer *r, struct wlr_allocator *
     solid(pass, (struct wlr_box){0, 0, WIDTH, HEIGHT}, 1, 1, 1, 1);
     rediwm_scene_pass_end_backdrop(pass, &plain_blur, 8);
     assert(wlr_render_pass_submit(pass));
-    assert(plain_blur && !plain_blur->linear);
+    assert(plain_blur && !plain_blur->image.linear);
     pass = linear_pass(r, a, t);
     rediwm_scene_pass_add_backdrop(pass, &(struct rediwm_pass_shape){.box = box}, box,
         &(struct rediwm_pass_backdrop){.backdrop = plain_blur, .saturation = 1, .opacity = 1});

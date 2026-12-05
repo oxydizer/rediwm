@@ -68,7 +68,7 @@ pub const Loader = struct {
         const paths = try allocator.alloc([]const u8, candidates.len);
         var owned: usize = 0;
         errdefer {
-            for (paths[0..owned]) |p| allocator.free(p);
+            for (paths[0..owned]) |path| allocator.free(path);
             allocator.free(paths);
         }
         for (candidates) |path| {
@@ -99,10 +99,10 @@ pub const Loader = struct {
     /// Joins the worker: a decode in progress finishes first.
     pub fn deinit(self: *Loader) void {
         self.running.store(false, .seq_cst);
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
         if (self.result) |result| freeResult(self.allocator, result);
         if (self.eventfd >= 0) _ = c.close(self.eventfd);
-        for (self.paths) |p| self.allocator.free(p);
+        for (self.paths) |path| self.allocator.free(path);
         self.allocator.free(self.paths);
         self.allocator.destroy(self);
     }
@@ -128,7 +128,7 @@ pub const Loader = struct {
         startup.interruptibleSleep(&self.running, self.delay_ns);
         if (!self.running.load(.seq_cst)) return;
 
-        const t0 = stats.nowNs();
+        const started = stats.nowNs();
         var decoded: ?Result = null;
         for (self.paths, 0..) |path, path_index| {
             if (!self.running.load(.seq_cst)) break;
@@ -143,7 +143,7 @@ pub const Loader = struct {
             decoded = .{ .image = image, .thumb = thumb, .path_index = path_index };
             break;
         }
-        const decode_ns = stats.nowNs() -% t0;
+        const decode_ns = stats.nowNs() -% started;
 
         if (self.running.load(.seq_cst)) if (self.login_appearance_dir) |dir| {
             if (decoded) |result| @import("session/login_appearance.zig").saveWallpaper(self.allocator, dir, result.image) catch |err| {

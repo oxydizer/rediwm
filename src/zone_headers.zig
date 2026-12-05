@@ -58,9 +58,9 @@ pub fn deinit(self: *Self) void {
 }
 
 pub fn sync(self: *Self, out: *Output) void {
-    const ws = &out.server.world.workspaces;
+    const workspaces = &out.server.world.workspaces;
     const id = out.workspace_id;
-    if (id == 0 or !ws.active or ws.slots[id - 1].zones == null or out.server.world.panorama.output == out or out.server.world.overview.active()) {
+    if (id == 0 or !workspaces.active or workspaces.slots[id - 1].zones == null or out.server.world.panorama.output == out or out.server.world.overview.active()) {
         if (out.server.input.zone_divider == out) out.server.input.zone_divider = null;
         if (self.tree != null) self.deinit();
         return;
@@ -77,21 +77,21 @@ pub fn sync(self: *Self, out: *Output) void {
         self.tree = tree;
         break :blk tree;
     };
-    const pair = ws.slots[id - 1].zones.?;
+    const pair = workspaces.slots[id - 1].zones.?;
     const area = out.usableBox();
     const palette = ui.theme.shellPalette();
     for (&self.headers, 0..) |*h, i| {
         const first = i == 0;
         const slot: u8 = if (first) id + format.workspace_count else id;
-        const z = if (first) pair.first else pair.second;
-        const v = zones.View.geometry(area, pair, first);
-        self.wallpapers.sync(out, slot, z.wallpaper, v.content);
-        if (v.header.width <= 0 or v.header.height <= 0) {
-            if (h.node) |n| n.node.setEnabled(false);
+        const zone = if (first) pair.first else pair.second;
+        const view = zones.View.geometry(area, pair, first);
+        self.wallpapers.sync(out, slot, zone.wallpaper, view.content);
+        if (view.header.width <= 0 or view.header.height <= 0) {
+            if (h.node) |node| node.node.setEnabled(false);
             h.key = null;
             continue;
         }
-        const key: Key = .{ .box = v.header, .scale = out.wlr_output.scale, .mode = z.mode, .percent = z.zoom, .active = pair.first_active == first, .id = slot };
+        const key: Key = .{ .box = view.header, .scale = out.wlr_output.scale, .mode = zone.mode, .percent = zone.zoom, .active = pair.first_active == first, .id = slot };
         if (h.key) |old| if (std.meta.eql(old, key)) continue;
         const node = h.node orelse blk: {
             const node = tree.createSceneBuffer(null) catch continue;
@@ -100,34 +100,34 @@ pub fn sync(self: *Self, out: *Output) void {
             h.node = node;
             break :blk node;
         };
-        const buf = PanelBuffer.create(v.header.width, v.header.height, key.scale) catch continue;
+        const buf = PanelBuffer.create(view.header.width, view.header.height, key.scale) catch continue;
         defer buf.base.drop();
-        const w: f32 = @floatFromInt(v.header.width);
-        const height: f32 = @floatFromInt(v.header.height);
-        var r = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, key.scale);
-        r.palette = palette;
+        const w: f32 = @floatFromInt(view.header.width);
+        const height: f32 = @floatFromInt(view.header.height);
+        var renderer = ui.paint.Renderer.init(buf.pixels, buf.width, buf.height, key.scale);
+        renderer.palette = palette;
         @memset(buf.pixels, 0);
-        r.fillRect(0, 0, w, height, .{ .color = palette.surface });
-        const zw = @min(122, w / 2);
-        const cog_width = @min(32, @max(0, w - zw - 26));
-        const cog_x = w - zw - 6 - cog_width;
+        renderer.fillRect(0, 0, w, height, .{ .color = palette.surface });
+        const zone_width = @min(122, w / 2);
+        const cog_width = @min(32, @max(0, w - zone_width - 26));
+        const cog_x = w - zone_width - 6 - cog_width;
         // On a narrow split the zone letter doubles as the mode button.
         const compact = cog_x < 88;
         const mode_x: f32 = if (compact) 2 else 28;
-        const mw = @min(410, @max(0, cog_x - mode_x - 2));
+        const mode_width = @min(410, @max(0, cog_x - mode_x - 2));
         const letter: []const u8 = if (first) "A" else "B";
-        if (!compact) r.drawTextCentered(0, 0, 28, height, .{ .content = letter, .font_size = 14, .color = if (key.active) palette.accent else palette.fg });
-        h.mode = .{ .kind = .{ .button = .{ .label = if (compact) letter else labels[@backingInt(z.mode)].get(), .selected = key.active, .owner = out, .id = slot, .on_click = cycleMode } }, .computed_x = mode_x, .computed_y = 2, .computed_width = mw, .computed_height = height - 4 };
-        if (mw >= 350) h.mode.kind = .{ .segmented = .{ .labels = @import("control_center/panel.zig").translatedLabels(&labels), .selected = @backingInt(z.mode), .owner = out, .id = slot, .on_change = selectMode } };
+        if (!compact) renderer.drawTextCentered(0, 0, 28, height, .{ .content = letter, .font_size = 14, .color = if (key.active) palette.accent else palette.fg });
+        h.mode = .{ .kind = .{ .button = .{ .label = if (compact) letter else labels[@backingInt(zone.mode)].get(), .selected = key.active, .owner = out, .id = slot, .on_click = cycleMode } }, .computed_x = mode_x, .computed_y = 2, .computed_width = mode_width, .computed_height = height - 4 };
+        if (mode_width >= 350) h.mode.kind = .{ .segmented = .{ .labels = @import("control_center/panel.zig").translatedLabels(&labels), .selected = @backingInt(zone.mode), .owner = out, .id = slot, .on_change = selectMode } };
         h.settings = .{ .kind = .{ .button = .{ .variant = .ghost, .icon = .settings, .icon_scale = 0.56, .label = i18n.tr("Zone settings"), .owner = out, .id = slot, .on_click = openSettings } }, .computed_x = cog_x, .computed_y = 2, .computed_width = cog_width, .computed_height = height - 4 };
-        h.zoom = .{ .kind = .{ .stepper = .{ .min = 50, .max = 150, .step = 5, .unit = "%", .value = @floatFromInt(z.zoom), .owner = out, .id = slot, .on_change = zoomChanged } }, .computed_x = w - zw - 4, .computed_y = 2, .computed_width = zw, .computed_height = height - 4 };
-        ui.paint.paint(&h.mode, &r);
-        ui.paint.paint(&h.settings, &r);
-        ui.paint.paint(&h.zoom, &r);
-        if (key.active) r.fillRect(0, height - 1, w, 1, .{ .color = palette.accent });
-        node.setDestSize(v.header.width, v.header.height);
+        h.zoom = .{ .kind = .{ .stepper = .{ .min = 50, .max = 150, .step = 5, .unit = "%", .value = @floatFromInt(zone.zoom), .owner = out, .id = slot, .on_change = zoomChanged } }, .computed_x = w - zone_width - 4, .computed_y = 2, .computed_width = zone_width, .computed_height = height - 4 };
+        ui.paint.paint(&h.mode, &renderer);
+        ui.paint.paint(&h.settings, &renderer);
+        ui.paint.paint(&h.zoom, &renderer);
+        if (key.active) renderer.fillRect(0, height - 1, w, 1, .{ .color = palette.accent });
+        node.setDestSize(view.header.width, view.header.height);
         buf.publish(node, key.scale, null);
-        node.node.setPosition(v.header.x, v.header.y);
+        node.node.setPosition(view.header.x, view.header.y);
         node.node.setEnabled(true);
         h.key = key;
     }
@@ -156,8 +156,8 @@ fn openSettings(raw: ?*anyopaque, id: usize) void {
 
 fn cycleMode(raw: ?*anyopaque, id: usize) void {
     const out: *Output = @ptrCast(@alignCast(raw orelse return));
-    const z = zones.settings(&out.server.world.workspaces, @intCast(id)) orelse return;
-    zones.changeMode(out.server, @intCast(id), @fromBackingInt(@intCast((@backingInt(z.mode) + 1) % labels.len)));
+    const zone = zones.settings(&out.server.world.workspaces, @intCast(id)) orelse return;
+    zones.changeMode(out.server, @intCast(id), @fromBackingInt(@intCast((@backingInt(zone.mode) + 1) % labels.len)));
 }
 
 fn selectMode(raw: ?*anyopaque, id: usize, index: usize) void {
@@ -171,24 +171,24 @@ pub fn invalidate(self: *Self) void {
 
 fn zoomChanged(raw: ?*anyopaque, id: usize, pct: f32) void {
     const out: *Output = @ptrCast(@alignCast(raw orelse return));
-    const z = zones.edit(&out.server.world.workspaces, @intCast(id)) orelse return;
-    z.zoom = @intFromFloat(pct);
+    const zone = zones.edit(&out.server.world.workspaces, @intCast(id)) orelse return;
+    zone.zoom = @intFromFloat(pct);
     zones.changed(out.server, @intCast(id));
 }
 
 fn splitter(out: *Output, pair: format.Zones) ui.widgets.splitter.Geometry {
-    const a = out.usableBox();
-    const b = zones.View.geometry(a, pair, false).header;
-    return .{ .axis = if (pair.orientation == .rows) .horizontal else .vertical, .x = zones.f(if (pair.orientation == .columns) b.x - 4 else b.x), .y = zones.f(if (pair.orientation == .rows) b.y - 4 else b.y), .w = zones.f(a.width), .h = zones.f(a.height) };
+    const usable = out.usableBox();
+    const header = zones.View.geometry(usable, pair, false).header;
+    return .{ .axis = if (pair.orientation == .rows) .horizontal else .vertical, .x = zones.f(if (pair.orientation == .columns) header.x - 4 else header.x), .y = zones.f(if (pair.orientation == .rows) header.y - 4 else header.y), .w = zones.f(usable.width), .h = zones.f(usable.height) };
 }
 
 pub fn press(target: Target, x: f64, y: f64) void {
     const out = target.output;
     const self = &out.zone_headers;
-    const ws = &out.server.world.workspaces;
+    const workspaces = &out.server.world.workspaces;
     const id = out.workspace_id;
-    if (id == 0 or !ws.active) return;
-    const pair = ws.slots[id - 1].zones orelse return;
+    if (id == 0 or !workspaces.active) return;
+    const pair = workspaces.slots[id - 1].zones orelse return;
     if (target.resizeCursor()) |cursor| {
         self.grab = .{ .id = id, .initial = pair.first_percent };
         out.server.input.zone_divider = out;
@@ -198,7 +198,7 @@ pub fn press(target: Target, x: f64, y: f64) void {
     }
     const h = &self.headers[if (target.part == .first) @as(usize, 0) else 1];
     const key = h.key orelse return;
-    zones.activate(ws, key.id);
+    zones.activate(workspaces, key.id);
     @import("workspaces.zig").focusFallback(out.server, key.id);
     const lx: f32 = @floatCast(x - zones.f(key.box.x));
     const ly: f32 = @floatCast(y - zones.f(key.box.y));
@@ -216,20 +216,20 @@ pub fn press(target: Target, x: f64, y: f64) void {
 pub fn drag(server: *@import("Server.zig"), release: bool, cancel: bool) bool {
     const out = server.input.zone_divider orelse return false;
     const self = &out.zone_headers;
-    const g = self.grab orelse return false;
-    if (release or cancel or out.workspace_id != g.id) {
+    const grab = self.grab orelse return false;
+    if (release or cancel or out.workspace_id != grab.id) {
         self.grab = null;
         server.input.zone_divider = null;
         out.wlr_output.scheduleFrame();
     }
-    if (out.workspace_id != g.id) return true;
-    const pair = &(server.world.workspaces.slots[g.id - 1].zones orelse return true);
+    if (out.workspace_id != grab.id) return true;
+    const pair = &(server.world.workspaces.slots[grab.id - 1].zones orelse return true);
     const area = out.usableBox();
     const ratio = if (pair.orientation == .rows) (server.input.cursor.y - zones.f(area.y)) / zones.f(@max(1, area.height)) else (server.input.cursor.x - zones.f(area.x)) / zones.f(@max(1, area.width));
-    const percent: u8 = if (cancel) g.initial else @intFromFloat(@round(std.math.clamp(ratio, 0.15, 0.85) * 100));
+    const percent: u8 = if (cancel) grab.initial else @intFromFloat(@round(std.math.clamp(ratio, 0.15, 0.85) * 100));
     if (percent != pair.first_percent) {
         pair.first_percent = percent;
-        zones.changed(server, g.id);
+        zones.changed(server, grab.id);
     }
     return true;
 }

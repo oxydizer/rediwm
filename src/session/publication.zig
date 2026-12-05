@@ -106,13 +106,13 @@ pub fn Publication(comptime Bus: type) type {
             const previous = try self.bus.environment(arena.allocator());
 
             _ = self.record_arena.reset(.retain_capacity);
-            const ra = self.record_arena.allocator();
+            const record_allocator = self.record_arena.allocator();
             var journal: Journal = .{ .published = .{}, .previous = .{} };
-            for (values) |pair| try journal.published.map.put(ra, try ra.dupe(u8, pair.key), try ra.dupe(u8, pair.value));
-            try journal.published.map.put(ra, owner_key, try ownerToken(ra));
+            for (values) |pair| try journal.published.map.put(record_allocator, try record_allocator.dupe(u8, pair.key), try record_allocator.dupe(u8, pair.value));
+            try journal.published.map.put(record_allocator, owner_key, try ownerToken(record_allocator));
             for (journal.published.map.keys()) |key| {
-                const prior: ?[]const u8 = if (previous.get(key)) |v| try ra.dupe(u8, v) else null;
-                try journal.previous.map.put(ra, key, prior);
+                const prior: ?[]const u8 = if (previous.get(key)) |value| try record_allocator.dupe(u8, value) else null;
+                try journal.previous.map.put(record_allocator, key, prior);
             }
             self.record = journal;
             try self.writeJournal(arena.allocator(), journal);
@@ -139,13 +139,13 @@ pub fn Publication(comptime Bus: type) type {
             const current = try self.bus.environment(a);
             const published = record.published.map;
             const token = published.get(owner_key) orelse "";
-            const owns = if (current.get(owner_key)) |v| std.mem.eql(u8, v, token) else false;
+            const owns = if (current.get(owner_key)) |value| std.mem.eql(u8, value, token) else false;
             if (owns and try self.bus.conflict(a, self.session) == null) {
                 var activation: std.ArrayList(Pair) = .empty;
                 var set: std.ArrayList(Pair) = .empty;
                 var absent: std.ArrayList([]const u8) = .empty;
-                var it = published.iterator();
-                while (it.next()) |entry| {
+                var iterator = published.iterator();
+                while (iterator.next()) |entry| {
                     const now = current.get(entry.key_ptr.*) orelse continue;
                     if (!std.mem.eql(u8, now, entry.value_ptr.*)) continue;
                     const prior = record.previous.map.get(entry.key_ptr.*) orelse null;
@@ -222,8 +222,8 @@ const FakeBus = struct {
     }
     pub fn environment(self: *FakeBus, arena: std.mem.Allocator) !Env {
         var copy: Env = .empty;
-        var it = self.env.iterator();
-        while (it.next()) |e| try copy.put(arena, e.key_ptr.*, e.value_ptr.*);
+        var iterator = self.env.iterator();
+        while (iterator.next()) |item| try copy.put(arena, item.key_ptr.*, item.value_ptr.*);
         return copy;
     }
     pub fn conflict(self: *FakeBus, _: std.mem.Allocator, _: []const u8) !?[]const u8 {
@@ -231,7 +231,7 @@ const FakeBus = struct {
     }
     pub fn systemd(self: *FakeBus, values: []const Pair, absent: []const []const u8) !void {
         const a = self.arena.allocator();
-        for (values) |p| try self.env.put(a, try a.dupe(u8, p.key), try a.dupe(u8, p.value));
+        for (values) |pair| try self.env.put(a, try a.dupe(u8, pair.key), try a.dupe(u8, pair.value));
         for (absent) |key| _ = self.env.orderedRemove(key);
     }
     pub fn activation(self: *FakeBus, values: []const Pair) !void {
@@ -240,11 +240,11 @@ const FakeBus = struct {
             return error.InjectedBusRefusal;
         }
         const a = self.arena.allocator();
-        for (values) |p| try self.activated.put(a, try a.dupe(u8, p.key), try a.dupe(u8, p.value));
+        for (values) |pair| try self.activated.put(a, try a.dupe(u8, pair.key), try a.dupe(u8, pair.value));
     }
     fn expectEnv(self: *FakeBus, expected: []const Pair) !void {
         try testing.expectEqual(expected.len, self.env.count());
-        for (expected) |p| try testing.expectEqualStrings(p.value, self.env.get(p.key) orelse return error.TestExpectedEqual);
+        for (expected) |pair| try testing.expectEqualStrings(pair.value, self.env.get(pair.key) orelse return error.TestExpectedEqual);
     }
 };
 

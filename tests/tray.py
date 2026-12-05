@@ -130,9 +130,11 @@ def test(scale):
                 def click_icon(button=0x110):
                     b = icons()[0]['box']
                     ipc.click_at(b['x'] + b['width']//2, b['y'] + b['height']//2, button)
-                def menu_row(n):
+                def menu_row(n, separators=0):
+                    # Context-menu geometry: 6 px padding, 32 px rows, and 7 px
+                    # for each separator above the row.
                     b = wait(menu, 'menu is visible')
-                    ipc.click_at(b['x'] + 90, b['y'] + 8 + n * 30 + 15)
+                    ipc.click_at(b['x'] + 90, b['y'] + 6 + n * 32 + separators * 7 + 16)
                 wait(lambda: len(icons()) == 1, 'application registered in taskbar')
                 b = icons()[0]['box']
                 assert b['x'] + b['width'] <= min(i['box']['x'] for i in bar()['right_items'] if i['box'])
@@ -145,7 +147,7 @@ def test(scale):
                 wait(lambda: has_event('Scroll '), 'scroll forwarded')
                 click_icon(0x111)
                 wait(menu, 'right click opens exported context menu')
-                assert menu()['height'] == 166, 'hidden entries excluded'
+                assert menu()['height'] == 147, 'hidden entries excluded'
                 if os.environ.get('REDIWM_TRAY_PREVIEW'):
                     ipc.screenshot(os.environ['REDIWM_TRAY_PREVIEW'] + '-' + scale + '.png')
                 menu_row(1)
@@ -155,7 +157,7 @@ def test(scale):
                 wait(lambda: has_event("Event (4, 'clicked'"), 'checked action delivered')
                 assert menu() is None
                 click_icon(0x111)
-                menu_row(4)
+                menu_row(3, separators=1)
                 wait(lambda: has_event('AboutToShow 5'), 'submenu about-to-show')
                 wait(lambda: menu() and menu()['height'] == 76, 'submenu layout')
                 menu_row(1)

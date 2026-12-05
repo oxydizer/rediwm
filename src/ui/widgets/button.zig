@@ -22,11 +22,11 @@ pub const ProximitySample = struct {
 };
 
 /// Intersects two logical-pixel rectangles.
-pub fn intersectRect(a: Rect, b: Rect) Rect {
-    const x0 = @max(a.x, b.x);
-    const y0 = @max(a.y, b.y);
-    const x1 = @min(a.x + a.w, b.x + b.w);
-    const y1 = @min(a.y + a.h, b.y + b.h);
+pub fn intersectRect(first: Rect, second: Rect) Rect {
+    const x0 = @max(first.x, second.x);
+    const y0 = @max(first.y, second.y);
+    const x1 = @min(first.x + first.w, second.x + second.w);
+    const y1 = @min(first.y + first.h, second.y + second.h);
     return .{
         .x = x0,
         .y = y0,
@@ -209,14 +209,14 @@ pub const State = struct {
 
 /// `a` to `b` by `t`, landing exactly on each end so a host that eases hover
 /// and one that switches it paint the same bytes at rest.
-fn mix(a: f32, b: f32, t: f32) f32 {
-    if (t <= 0) return a;
-    if (t >= 1) return b;
-    return a + (b - a) * t;
+fn mix(from: f32, to: f32, amount: f32) f32 {
+    if (amount <= 0) return from;
+    if (amount >= 1) return to;
+    return from + (to - from) * amount;
 }
 
-fn mixColor(a: [4]f32, b: [4]f32, t: f32) [4]f32 {
-    return .{ mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t), mix(a[3], b[3], t) };
+fn mixColor(from: [4]f32, to: [4]f32, amount: f32) [4]f32 {
+    return .{ mix(from[0], to[0], amount), mix(from[1], to[1], amount), mix(from[2], to[2], amount), mix(from[3], to[3], amount) };
 }
 
 /// Hover progress `paintBackground` shades with.
@@ -233,27 +233,27 @@ pub const Metrics = struct {
     radius: f32,
 };
 
-pub fn metrics(size: Size, t: theme.Theme) Metrics {
+pub fn metrics(size: Size, tokens: theme.Theme) Metrics {
     return switch (size) {
-        .sm => .{ .height = 28, .font_size = t.button_font_size, .pad_x = 10, .icon = 14, .radius = t.radius },
-        .md => .{ .height = 34, .font_size = t.button_font_size, .pad_x = 13, .icon = 16, .radius = t.radius },
+        .sm => .{ .height = 28, .font_size = tokens.button_font_size, .pad_x = 10, .icon = 14, .radius = tokens.radius },
+        .md => .{ .height = 34, .font_size = tokens.button_font_size, .pad_x = 13, .icon = 16, .radius = tokens.radius },
         // Matches the large text field it usually sits under.
-        .lg => .{ .height = 52, .font_size = t.button_font_size + 5.5, .pad_x = 20, .icon = 20, .radius = t.field_radius + 2 },
+        .lg => .{ .height = 52, .font_size = tokens.button_font_size + 5.5, .pad_x = 20, .icon = 20, .radius = tokens.field_radius + 2 },
     };
 }
 
 /// Natural size for a label `label_w` wide, for measure.zig.
-pub fn naturalSize(opts: Options, t: theme.Theme, label_w: f32) struct { w: f32, h: f32 } {
-    const m = metrics(opts.size, t);
-    const pad = opts.horizontal_padding orelse m.pad_x;
-    if (opts.icon != null) return .{ .w = m.height, .h = m.height };
+pub fn naturalSize(opts: Options, tokens: theme.Theme, label_w: f32) struct { w: f32, h: f32 } {
+    const sizes = metrics(opts.size, tokens);
+    const pad = opts.horizontal_padding orelse sizes.pad_x;
+    if (opts.icon != null) return .{ .w = sizes.height, .h = sizes.height };
     var scratch: [256]u8 = undefined;
     var fixed = std.heap.FixedBufferAllocator.init(&scratch);
     var heap_allocated = false;
     const parsed = parseMnemonic(fixed.allocator(), opts.label) catch blk: {
         heap_allocated = true;
         break :blk parseMnemonic(std.heap.page_allocator, opts.label) catch {
-            return .{ .w = label_w + m.pad_x * 2 + 2, .h = m.height };
+            return .{ .w = label_w + sizes.pad_x * 2 + 2, .h = sizes.height };
         };
     };
     defer {
@@ -262,26 +262,26 @@ pub fn naturalSize(opts: Options, t: theme.Theme, label_w: f32) struct { w: f32,
         }
     }
     const measured_label_w = if (parsed.storage != null)
-        paint_mod.labelWidth(parsed.label, opts.font_size orelse m.font_size)
+        paint_mod.labelWidth(parsed.label, opts.font_size orelse sizes.font_size)
     else
         label_w;
     if (opts.stacked) {
-        const icon = stackedIcon(m);
-        return .{ .w = @max(measured_label_w, icon) + pad * 2, .h = icon + stack_gap + (opts.font_size orelse m.font_size) * 1.4 + pad };
+        const icon = stackedIcon(sizes);
+        return .{ .w = @max(measured_label_w, icon) + pad * 2, .h = icon + stack_gap + (opts.font_size orelse sizes.font_size) * 1.4 + pad };
     }
-    const leading: f32 = if (opts.leading_icon != null) m.icon + (opts.icon_gap orelse iconGap(m)) else 0;
-    const trailing: f32 = if (opts.trailing_icon != null) m.icon + pad / 2 else 0;
-    return .{ .w = measured_label_w + pad * 2 + 2 + leading + trailing, .h = m.height };
+    const leading: f32 = if (opts.leading_icon != null) sizes.icon + (opts.icon_gap orelse iconGap(sizes)) else 0;
+    const trailing: f32 = if (opts.trailing_icon != null) sizes.icon + pad / 2 else 0;
+    return .{ .w = measured_label_w + pad * 2 + 2 + leading + trailing, .h = sizes.height };
 }
 
 const stack_gap: f32 = 6;
 
-fn stackedIcon(m: Metrics) f32 {
-    return m.icon * 1.5;
+fn stackedIcon(sizes: Metrics) f32 {
+    return sizes.icon * 1.5;
 }
 
-fn iconGap(m: Metrics) f32 {
-    return m.icon / 2;
+fn iconGap(sizes: Metrics) f32 {
+    return sizes.icon / 2;
 }
 
 pub fn optionsOf(data: layout.ButtonData) Options {
@@ -300,79 +300,86 @@ pub fn optionsOf(data: layout.ButtonData) Options {
     };
 }
 
-pub fn paint(r: *Renderer, box: Rect, opts: Options, state: State) void {
-    paintBackground(r, box, opts, state);
-    paintContent(r, box, opts, state);
+pub fn adaptiveReliefEligible(variant: Variant, state: State) bool {
+    return variant == .secondary and !state.selected and !state.focused and
+        state.pointer != .disabled and state.pointer != .press;
+}
+
+pub fn hoverDepthFactor(amount: f32) f32 {
+    return 1 + 0.18 * amount;
+}
+
+pub fn paint(renderer: *Renderer, box: Rect, opts: Options, state: State) void {
+    paintBackground(renderer, box, opts, state);
+    paintContent(renderer, box, opts, state);
 }
 
 /// Separate passes let toolbars place a moving hover chip beneath the ink.
-pub fn paintBackground(r: *Renderer, box: Rect, opts: Options, state: State) void {
-    const t = r.palette orelse theme.global;
-    const m = metrics(opts.size, t);
+pub fn paintBackground(renderer: *Renderer, box: Rect, opts: Options, state: State) void {
+    const palette = renderer.palette orelse theme.global;
+    const sizes = metrics(opts.size, palette);
     const disabled = state.pointer == .disabled;
     const hovered = state.pointer == .hover or state.pointer == .press;
     const hover = hoverAmount(state);
-    const adaptive_hover = opts.variant == .secondary and
-        !state.selected and !disabled and !state.focused and
-        state.pointer != .press and r.reliefActive(t.button_relief) and
+    const adaptive_hover = adaptiveReliefEligible(opts.variant, state) and renderer.reliefActive(palette.button_relief) and
         (state.pointer == .hover or state.hover_elevation > 0);
     const clear: [4]f32 = .{ 0, 0, 0, 0 };
-    var bg: [4]f32 = switch (opts.variant) {
-        .primary => t.accent,
-        .secondary => if (adaptive_hover) t.surface else mixColor(t.surface, t.surface_hover, hover),
-        .ghost => if (hovered) t.surface_hover else clear,
-        .chrome => if (hovered) t.window_close_hover else clear,
+    var background: [4]f32 = switch (opts.variant) {
+        .primary => palette.accent,
+        .secondary => if (adaptive_hover) palette.surface else mixColor(palette.surface, palette.surface_hover, hover),
+        .ghost => if (hovered) palette.surface_hover else clear,
+        .chrome => if (hovered) palette.window_close_hover else clear,
     };
-    if (opts.variant == .chrome) bg[3] *= t.window_close_hover_alpha;
-    if (opts.destructive and opts.variant == .secondary) bg = .{ t.danger[0], t.danger[1], t.danger[2], t.danger[3] * @as(f32, if (hovered) 0.16 else 0.06) };
+    if (opts.variant == .chrome) background[3] *= palette.window_close_hover_alpha;
+    if (opts.destructive and opts.variant == .secondary) background = .{ palette.danger[0], palette.danger[1], palette.danger[2], palette.danger[3] * @as(f32, if (hovered) 0.16 else 0.06) };
     if (opts.variant == .primary and hovered) for (0..3) |i| {
-        bg[i] = @min(1, bg[i] * t.button_hover_brightness);
+        background[i] = @min(1, background[i] * palette.button_hover_brightness);
     };
-    if (state.selected and opts.variant != .primary) bg = .{ t.accent[0], t.accent[1], t.accent[2], t.accent[3] * mix(t.button_selected_alpha, t.button_selected_hover_alpha, hover) };
-    if (disabled) bg[3] *= t.button_disabled_alpha;
+    if (state.selected and opts.variant != .primary) background = .{ palette.accent[0], palette.accent[1], palette.accent[2], palette.accent[3] * mix(palette.button_selected_alpha, palette.button_selected_hover_alpha, hover) };
+    if (disabled) background[3] *= palette.button_disabled_alpha;
     const ring = state.focused and !disabled;
     const border_w: f32 = if (ring) 2 else if (opts.variant == .secondary) 1 else 0;
-    const relief: layout.Relief = if (disabled or (opts.variant != .primary and opts.variant != .secondary)) .flat else if (state.pointer == .press or state.selected) t.button_pressed_relief else t.button_relief;
-    const radius = opts.radius orelse if (opts.variant == .chrome) chrome.cornerRadius(t.chrome_round_buttons, box.w, box.h, chrome.control_radius) else m.radius;
-    if (bg[3] > 0 or border_w > 0) {
-        r.fillRect(box.x, box.y, box.w, box.h, .{
+    const relief: layout.Relief = if (disabled or (opts.variant != .primary and opts.variant != .secondary)) .flat else if (state.pointer == .press or state.selected) palette.button_pressed_relief else palette.button_relief;
+    const radius = opts.radius orelse if (opts.variant == .chrome) chrome.cornerRadius(palette.chrome_round_buttons, box.w, box.h, chrome.control_radius) else sizes.radius;
+    if (background[3] > 0 or border_w > 0) {
+        renderer.fillRect(box.x, box.y, box.w, box.h, .{
             .relief = if (adaptive_hover) .flat else relief,
-            .color = bg,
+            .color = background,
             .radius = radius,
             .border_width = border_w,
-            .border_color = if (ring) t.controlFocusColor() else if (opts.destructive and !disabled) t.danger else mixColor(t.border_soft, t.border, hover),
+            .border_color = if (ring) palette.controlFocusColor() else if (opts.destructive and !disabled) palette.danger else mixColor(palette.border_soft, palette.border, hover),
         });
         if (adaptive_hover) {
-            paintAdaptiveRelief(r, box, radius, t.button_relief, state.hover_elevation, t);
+            paintAdaptiveRelief(renderer, box, radius, palette.button_relief, state.hover_elevation, palette);
         }
     }
 
     // Directional lighting gives quiet graphite buttons a subtle raised feel.
     // Preserve selected, disabled, primary, ghost, and chrome treatments.
-    if (opts.variant == .secondary and !state.selected and !disabled and !state.focused and !r.reliefActive(relief) and box.w > 0 and box.h >= 6) {
-        const inset = @min(m.radius, @min(box.w, box.h) / 3);
+    if (opts.variant == .secondary and !state.selected and !disabled and !state.focused and !renderer.reliefActive(relief) and box.w > 0 and box.h >= 6) {
+        const inset = @min(sizes.radius, @min(box.w, box.h) / 3);
         const strip_w = box.w - inset * 2;
         if (strip_w > 0) {
             const highlight_alpha = mix(0.085, 0.055, hover);
-            r.fillRect(box.x + inset, box.y + 1.5, strip_w, 1, .{
-                .color = .{ t.fg[0], t.fg[1], t.fg[2], highlight_alpha },
+            renderer.fillRect(box.x + inset, box.y + 1.5, strip_w, 1, .{
+                .color = .{ palette.fg[0], palette.fg[1], palette.fg[2], highlight_alpha },
                 .radius = 0.5,
             });
-            r.fillRect(box.x + inset, box.y + box.h - 2.5, strip_w, 1, .{
+            renderer.fillRect(box.x + inset, box.y + box.h - 2.5, strip_w, 1, .{
                 .color = .{ 0, 0, 0, mix(0.18, 0.12, hover) },
                 .radius = 0.5,
             });
         }
     }
 
-    paintProximityGlow(r, box, radius, state);
+    paintProximityGlow(renderer, box, radius, state);
 }
 
 /// Crossfades an inset groove into raised relief, or gives an already-raised
 /// button a little more lift. The temporary renderer palettes keep the
 /// transition local to this button and leave the shared theme untouched.
 fn paintAdaptiveRelief(
-    r: *Renderer,
+    renderer: *Renderer,
     box: Rect,
     radius: f32,
     base: layout.Relief,
@@ -393,22 +400,22 @@ fn paintAdaptiveRelief(
             var inset_palette = palette;
             inset_palette.relief_dark[3] *= 1 - amount;
             inset_palette.relief_light[3] *= 1 - amount;
-            var inset_renderer = r.*;
+            var inset_renderer = renderer.*;
             inset_renderer.palette = inset_palette;
             inset_renderer.paintShapeRelief(.inset, shape, .{});
 
             var raised_palette = palette;
             raised_palette.relief_dark[3] *= amount;
             raised_palette.relief_light[3] *= amount;
-            raised_palette.relief_depth *= 1 + 0.18 * amount;
-            var raised_renderer = r.*;
+            raised_palette.relief_depth *= hoverDepthFactor(amount);
+            var raised_renderer = renderer.*;
             raised_renderer.palette = raised_palette;
             raised_renderer.paintShapeRelief(.raised, shape, .{});
         },
         .raised => {
             var raised_palette = palette;
-            raised_palette.relief_depth *= 1 + 0.18 * amount;
-            var raised_renderer = r.*;
+            raised_palette.relief_depth *= hoverDepthFactor(amount);
+            var raised_renderer = renderer.*;
             raised_renderer.palette = raised_palette;
             raised_renderer.paintShapeRelief(.raised, shape, .{});
         },
@@ -416,20 +423,17 @@ fn paintAdaptiveRelief(
     }
 }
 
-/// Smoothly fades an edge contribution by pointer distance.
-fn glowNear(px: f32, py: f32, edge_x: f32, edge_y: f32, reach: f32) f32 {
-    const distance = std.math.hypot(px - edge_x, py - edge_y);
-    if (!(distance < reach)) return 0;
-    const n = 1 - distance / reach;
-    return n * n * (3 - 2 * n);
-}
+const glow = @import("button_glow.zig");
+pub const proximityGlowVisible = glow.proximityGlowVisible;
+pub const proximityGlowLit = glow.proximityGlowLit;
+pub const paintProximityGlowAt = glow.paintProximityGlowAt;
 
 /// Paints independent pointer-facing highlights on every nearby button edge.
 /// Overlapping edge contributions use their maximum, keeping corners controlled.
-fn paintProximityGlow(r: *Renderer, box: Rect, radius: f32, state: State) void {
+fn paintProximityGlow(renderer: *Renderer, box: Rect, radius: f32, state: State) void {
     if (state.pointer == .disabled) return;
     paintProximityGlowAt(
-        r,
+        renderer,
         box,
         radius,
         state.proximity_distance,
@@ -438,244 +442,18 @@ fn paintProximityGlow(r: *Renderer, box: Rect, radius: f32, state: State) void {
     );
 }
 
-/// Whether `paintProximityGlowAt` can draw anything with theme `t`. Hosts
-/// skip proximity sampling (and the repaints it causes) when it cannot.
-pub fn proximityGlowVisible(t: theme.Theme) bool {
-    return t.button_hover_glow_enabled and t.border_glow[3] > 0 and
-        t.border_glow_reach > 0 and t.border_glow_length > 0 and t.border_glow_depth > 0;
-}
-
-/// Whether `paintProximityGlowAt` lights any edge of a `w`×`h` box for a
-/// box-local pointer (the same edge anchors and falloff). Callers that paint
-/// through an offscreen layer test this first and skip the layer otherwise.
-pub fn proximityGlowLit(w: f32, h: f32, radius: f32, pointer_x: f32, pointer_y: f32, reach: f32) bool {
-    if (w <= 0 or h <= 0) return false;
-    const corner_radius = std.math.clamp(radius, 0, 0.5 * @min(w, h));
-    const ax = std.math.clamp(pointer_x, corner_radius, w - corner_radius);
-    const ay = std.math.clamp(pointer_y, corner_radius, h - corner_radius);
-    return glowNear(pointer_x, pointer_y, ax, 0, reach) > 0 or
-        glowNear(pointer_x, pointer_y, w, ay, reach) > 0 or
-        glowNear(pointer_x, pointer_y, ax, h, reach) > 0 or
-        glowNear(pointer_x, pointer_y, 0, ay, reach) > 0;
-}
-
-/// Shared edge-light painter for buttons and other interactive surfaces.
-/// Pointer coordinates are local to `box`.
-pub fn paintProximityGlowAt(
-    r: *Renderer,
-    box: Rect,
-    radius: f32,
-    proximity_distance: f32,
-    proximity_x: f32,
-    proximity_y: f32,
-) void {
-    const t = r.palette orelse theme.global;
-    if (!proximityGlowVisible(t) or proximity_distance >= std.math.inf(f32) or
-        box.w <= 0 or box.h <= 0)
-        return;
-
-    const corner_radius = std.math.clamp(radius, 0, 0.5 * @min(box.w, box.h));
-    const reach = t.border_glow_reach;
-    const pointer_x = proximity_x;
-    const pointer_y = proximity_y;
-
-    const Edge = struct {
-        x: f32,
-        y: f32,
-        near: f32,
-        /// The edge runs vertically, so its falloff is measured along y.
-        vertical: bool,
-        /// The edge is the left or top edge.
-        negative: bool,
-    };
-
-    const edges = [_]Edge{
-        .{
-            .x = std.math.clamp(pointer_x, corner_radius, box.w - corner_radius),
-            .y = 0,
-            .near = glowNear(
-                pointer_x, pointer_y,
-                std.math.clamp(pointer_x, corner_radius, box.w - corner_radius), 0, reach,
-            ),
-            .vertical = false,
-            .negative = true,
-        },
-        .{
-            .x = box.w,
-            .y = std.math.clamp(pointer_y, corner_radius, box.h - corner_radius),
-            .near = glowNear(
-                pointer_x, pointer_y, box.w,
-                std.math.clamp(pointer_y, corner_radius, box.h - corner_radius), reach,
-            ),
-            .vertical = true,
-            .negative = false,
-        },
-        .{
-            .x = std.math.clamp(pointer_x, corner_radius, box.w - corner_radius),
-            .y = box.h,
-            .near = glowNear(
-                pointer_x, pointer_y,
-                std.math.clamp(pointer_x, corner_radius, box.w - corner_radius), box.h, reach,
-            ),
-            .vertical = false,
-            .negative = false,
-        },
-        .{
-            .x = 0,
-            .y = std.math.clamp(pointer_y, corner_radius, box.h - corner_radius),
-            .near = glowNear(
-                pointer_x, pointer_y, 0,
-                std.math.clamp(pointer_y, corner_radius, box.h - corner_radius), reach,
-            ),
-            .vertical = true,
-            .negative = true,
-        },
-    };
-
-    var active = false;
-    for (edges) |edge| {
-        if (edge.near > 0) {
-            active = true;
-            break;
-        }
-    }
-    if (!active) return;
-
-    const s = r.scale;
-    var dx0 = box.x * s;
-    var dy0 = box.y * s;
-    var dx1 = (box.x + box.w) * s;
-    var dy1 = (box.y + box.h) * s;
-    if (r.effectiveClip()) |clip| {
-        dx0 = @max(dx0, clip.x * s);
-        dy0 = @max(dy0, clip.y * s);
-        dx1 = @min(dx1, (clip.x + clip.w) * s);
-        dy1 = @min(dy1, (clip.y + clip.h) * s);
-    }
-
-    const x0: i32 = @intFromFloat(@floor(@max(0, dx0)));
-    const y0: i32 = @intFromFloat(@floor(@max(0, dy0)));
-    const x1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.width)), dx1)));
-    const y1: i32 = @intFromFloat(@ceil(@min(@as(f32, @floatFromInt(r.height)), dy1)));
-    if (x0 >= x1 or y0 >= y1) return;
-
-    const length = t.border_glow_length;
-    const depth = t.border_glow_depth;
-    const red = paint_mod.toColor(t.border_glow);
-    const dark = paint_mod.toColor(.{ 0, 0, 0, t.border_glow[3] * 0.35 });
-    const shape = .{
-        .x = box.x * s,
-        .y = box.y * s,
-        .w = box.w * s,
-        .h = box.h * s,
-        .radius = radius * s,
-    };
-
-    // Every edge term is (falloff along the edge) * (falloff by depth), each
-    // a function of one axis only. The top and bottom edges share their
-    // along-x falloff, left and right their along-y one, so a column needs
-    // three exponentials and a row three, instead of eight per pixel. The
-    // products keep the per-pixel order (near * along * depth * coverage),
-    // so the result is bit-identical; an unlit edge contributes 0.
-    const top = edges[0].near;
-    const right = edges[1].near;
-    const bottom = edges[2].near;
-    const left = edges[3].near;
-    const anchor_x = edges[0].x;
-    const anchor_y = edges[1].y;
-    const chunk = 256;
-    var top_along: [chunk]f32 = undefined;
-    var bottom_along: [chunk]f32 = undefined;
-    var from_left: [chunk]f32 = undefined;
-    var from_right: [chunk]f32 = undefined;
-
-    // `blendPixel` moves a channel by at most alpha * a * max(channel, 1),
-    // and rounds to bytes: below a quarter of a byte step nothing changes, so
-    // skipping such faint blends (most of a large surface) is exact. Scaling
-    // by coverage <= 1 is monotonic, so it is applied after the test.
-    const near_min = 0.25 / (255 * red.a * @max(1, @max(red.r, @max(red.g, red.b))));
-    const far_min = 0.25 / (255 * dark.a);
-
-    r.clean = false;
-    var cx0 = x0;
-    while (cx0 < x1) : (cx0 += chunk) {
-        const cx1 = @min(x1, cx0 + chunk);
-        var max_top: f32 = 0;
-        var max_bottom: f32 = 0;
-        var max_left: f32 = 0;
-        var max_right: f32 = 0;
-        for (0..@intCast(cx1 - cx0)) |i| {
-            const sx = @as(f32, @floatFromInt(cx0 + @as(i32, @intCast(i)))) + 0.5;
-            const logical_x = sx / s;
-            const along_ratio = (logical_x - box.x - anchor_x) / length;
-            const along_falloff = @exp(-2 * along_ratio * along_ratio);
-            top_along[i] = top * along_falloff;
-            bottom_along[i] = bottom * along_falloff;
-            from_left[i] = @exp(-@max(0, logical_x - box.x) / depth);
-            from_right[i] = @exp(-@max(0, box.x + box.w - logical_x) / depth);
-            max_top = @max(max_top, top_along[i]);
-            max_bottom = @max(max_bottom, bottom_along[i]);
-            max_left = @max(max_left, from_left[i]);
-            max_right = @max(max_right, from_right[i]);
-        }
-
-        var py = y0;
-        while (py < y1) : (py += 1) {
-            const sy = @as(f32, @floatFromInt(py)) + 0.5;
-            const logical_y = sy / s;
-            const along_ratio = (logical_y - box.y - anchor_y) / length;
-            const along_falloff = @exp(-2 * along_ratio * along_ratio);
-            const right_along = right * along_falloff;
-            const left_along = left * along_falloff;
-            const from_top = @exp(-@max(0, logical_y - box.y) / depth);
-            const from_bottom = @exp(-@max(0, box.y + box.h - logical_y) / depth);
-            // Upper bounds of this row's alphas: skip it when both are faint.
-            const row_near = @max(@max(max_top * from_top, right_along * max_right), @max(max_bottom * from_bottom, left_along * max_left));
-            const row_far = @max(@max(max_top * from_bottom, right_along * max_left), @max(max_bottom * from_top, left_along * max_right));
-            if (row_near < near_min and row_far < far_min) continue;
-            const row: usize = @intCast(py * r.width);
-
-            var px = cx0;
-            while (px < cx1) : (px += 1) {
-                const i: usize = @intCast(px - cx0);
-                const near_raw = @max(
-                    @max(top_along[i] * from_top, right_along * from_right[i]),
-                    @max(bottom_along[i] * from_bottom, left_along * from_left[i]),
-                );
-                const far_raw = @max(
-                    @max(top_along[i] * from_bottom, right_along * from_left[i]),
-                    @max(bottom_along[i] * from_top, left_along * from_right[i]),
-                );
-                if (near_raw < near_min and far_raw < far_min) continue;
-
-                const sx = @as(f32, @floatFromInt(px)) + 0.5;
-                const coverage = paint_mod.sdf.coverage(paint_mod.sdf.sdRoundedBox(
-                    sx, sy, shape.x, shape.y, shape.w, shape.h, shape.radius,
-                ));
-                if (coverage <= 0) continue;
-                const near_alpha = near_raw * coverage;
-                const far_alpha = far_raw * coverage;
-
-                const index = row + @as(usize, @intCast(px));
-                if (near_alpha >= near_min) paint_mod.blendPixel(&r.pixels[index], red, near_alpha);
-                if (far_alpha >= far_min) paint_mod.blendPixel(&r.pixels[index], dark, far_alpha);
-            }
-        }
-    }
-}
-
-pub fn paintContent(r: *Renderer, box: Rect, opts: Options, state: State) void {
-    const t = r.palette orelse theme.global;
-    const m = metrics(opts.size, t);
+pub fn paintContent(renderer: *Renderer, box: Rect, opts: Options, state: State) void {
+    const palette = renderer.palette orelse theme.global;
+    const sizes = metrics(opts.size, palette);
     const disabled = state.pointer == .disabled;
-    const fg = if (disabled) t.faint else if (opts.variant == .primary) t.on_accent else if (opts.destructive) t.danger else t.fg;
+    const foreground = if (disabled) palette.faint else if (opts.variant == .primary) palette.on_accent else if (opts.destructive) palette.danger else palette.fg;
     if (opts.icon) |id| {
         if (opts.variant == .chrome and id == .close) {
-            paintClose(r, box, opts, state);
+            paintClose(renderer, box, opts, state);
             return;
         }
         const side = @min(box.w, box.h) * opts.icon_scale;
-        r.drawIcon(box.x + (box.w - side) / 2, box.y + (box.h - side) / 2, side, side, .{ .id = id, .color = fg });
+        renderer.drawIcon(box.x + (box.w - side) / 2, box.y + (box.h - side) / 2, side, side, .{ .id = id, .color = foreground });
         return;
     }
     var scratch: [256]u8 = undefined;
@@ -696,68 +474,68 @@ pub fn paintContent(r: *Renderer, box: Rect, opts: Options, state: State) void {
     }
     const label_style: layout.TextStyle = .{
         .content = parsed.label,
-        .font_size = opts.font_size orelse m.font_size,
+        .font_size = opts.font_size orelse sizes.font_size,
         .weight = 600,
-        .color = fg,
+        .color = foreground,
         .mnemonic_offset = parsed.byte_offset,
     };
     // A left-aligned label starts at the edge, so a long one would otherwise
     // run under the trailing glyph.
-    const trailing_room: f32 = if (opts.alignment == .left and opts.trailing_icon != null) m.icon + m.pad_x + iconGap(m) else 0;
+    const trailing_room: f32 = if (opts.alignment == .left and opts.trailing_icon != null) sizes.icon + sizes.pad_x + iconGap(sizes) else 0;
     if (opts.stacked) {
-        const icon = stackedIcon(m);
+        const icon = stackedIcon(sizes);
         const line = label_style.font_size * 1.4;
         const top = box.y + (box.h - (icon + stack_gap + line)) / 2;
-        if (opts.leading_icon) |id| r.drawIcon(box.x + (box.w - icon) / 2, top, icon, icon, .{ .id = id, .color = fg });
-        r.drawTextCentered(box.x, top + icon + stack_gap, box.w, line, label_style);
+        if (opts.leading_icon) |id| renderer.drawIcon(box.x + (box.w - icon) / 2, top, icon, icon, .{ .id = id, .color = foreground });
+        renderer.drawTextCentered(box.x, top + icon + stack_gap, box.w, line, label_style);
         return;
     }
     if (opts.leading_icon) |id| {
         // Icon and label share a line.
-        const label_w = r.textWidth(label_style);
-        const gap = opts.icon_gap orelse iconGap(m);
-        const group = m.icon + gap + label_w;
-        const left = box.x + (if (opts.alignment == .left) opts.horizontal_padding orelse m.pad_x else @max(0, (box.w - group) / 2));
-        r.drawIcon(left, box.y + (box.h - m.icon) / 2, m.icon, m.icon, .{ .id = id, .color = fg });
-        const tx = left + m.icon + gap;
+        const label_w = renderer.textWidth(label_style);
+        const gap = opts.icon_gap orelse iconGap(sizes);
+        const group = sizes.icon + gap + label_w;
+        const left = box.x + (if (opts.alignment == .left) opts.horizontal_padding orelse sizes.pad_x else @max(0, (box.w - group) / 2));
+        renderer.drawIcon(left, box.y + (box.h - sizes.icon) / 2, sizes.icon, sizes.icon, .{ .id = id, .color = foreground });
+        const text_x = left + sizes.icon + gap;
         const right_pad = @max(trailing_room, opts.horizontal_padding orelse 0);
-        r.drawText(tx, box.y, @max(0, box.x + box.w - tx - right_pad), box.h, label_style);
+        renderer.drawText(text_x, box.y, @max(0, box.x + box.w - text_x - right_pad), box.h, label_style);
     } else if (opts.alignment == .left) {
-        r.drawText(box.x + m.pad_x, box.y, @max(0, box.w - m.pad_x - trailing_room), box.h, label_style);
+        renderer.drawText(box.x + sizes.pad_x, box.y, @max(0, box.w - sizes.pad_x - trailing_room), box.h, label_style);
     } else {
-        r.drawTextCentered(box.x, box.y, box.w, box.h, label_style);
+        renderer.drawTextCentered(box.x, box.y, box.w, box.h, label_style);
     }
     if (opts.trailing_icon) |id| {
-        r.drawIcon(box.x + box.w - m.pad_x - m.icon, box.y + (box.h - m.icon) / 2, m.icon, m.icon, .{ .id = id, .color = fg });
+        renderer.drawIcon(box.x + box.w - sizes.pad_x - sizes.icon, box.y + (box.h - sizes.icon) / 2, sizes.icon, sizes.icon, .{ .id = id, .color = foreground });
     }
 }
 
 // The same SDF cross and neutral resting ink as server-side decorations.
-fn paintClose(r: *Renderer, box: Rect, opts: Options, state: State) void {
-    const t = r.palette orelse theme.global;
+fn paintClose(renderer: *Renderer, box: Rect, opts: Options, state: State) void {
+    const palette = renderer.palette orelse theme.global;
     const hovered = state.pointer == .hover or state.pointer == .press;
-    const dim = t.window_dim;
+    const dim = palette.window_dim;
     const luma = dim[0] * 0.2126 + dim[1] * 0.7152 + dim[2] * 0.0722;
-    const ink = if (hovered) @import("../text.zig").Color{ .r = t.window_close_fg[0], .g = t.window_close_fg[1], .b = t.window_close_fg[2], .a = t.window_close_fg[3] } else @import("../text.zig").Color{ .r = luma, .g = luma, .b = luma, .a = dim[3] * @as(f32, if (state.pointer == .disabled) 0.5 else 1) };
+    const ink = if (hovered) @import("../text.zig").Color{ .r = palette.window_close_fg[0], .g = palette.window_close_fg[1], .b = palette.window_close_fg[2], .a = palette.window_close_fg[3] } else @import("../text.zig").Color{ .r = luma, .g = luma, .b = luma, .a = dim[3] * @as(f32, if (state.pointer == .disabled) 0.5 else 1) };
     const cx = box.x + box.w / 2;
     const cy = box.y + box.h / 2;
     const glyph_scale = chrome.button_glyph_scale * opts.icon_scale / 0.5;
     if (glyph_scale <= 0) return;
-    const clip = r.effectiveClip();
-    const left: i32 = @intFromFloat(@max(0, @floor(box.x * r.scale)));
-    const top: i32 = @intFromFloat(@max(0, @floor(box.y * r.scale)));
-    const right: i32 = @intFromFloat(@min(@as(f32, @floatFromInt(r.width)), @ceil((box.x + box.w) * r.scale)));
-    const bottom: i32 = @intFromFloat(@min(@as(f32, @floatFromInt(r.height)), @ceil((box.y + box.h) * r.scale)));
-    r.clean = false;
+    const clip = renderer.effectiveClip();
+    const left: i32 = @intFromFloat(@max(0, @floor(box.x * renderer.scale)));
+    const top: i32 = @intFromFloat(@max(0, @floor(box.y * renderer.scale)));
+    const right: i32 = @intFromFloat(@min(@as(f32, @floatFromInt(renderer.width)), @ceil((box.x + box.w) * renderer.scale)));
+    const bottom: i32 = @intFromFloat(@min(@as(f32, @floatFromInt(renderer.height)), @ceil((box.y + box.h) * renderer.scale)));
+    renderer.clean = false;
     var y = top;
     while (y < bottom) : (y += 1) {
         var x = left;
         while (x < right) : (x += 1) {
-            const px = (@as(f32, @floatFromInt(x)) + 0.5) / r.scale;
-            const py = (@as(f32, @floatFromInt(y)) + 0.5) / r.scale;
-            if (clip) |c| if (px < c.x or py < c.y or px >= c.x + c.w or py >= c.y + c.h) continue;
-            const cov = chrome.closeIconCoverage((px - cx) / glyph_scale, (py - cy) / glyph_scale, .{ .x = -1, .y = -1, .w = 2, .h = 2 }, @sqrt(@as(f32, 0.5)), r.scale * glyph_scale);
-            paint_mod.blendPixel(&r.pixels[@intCast(y * r.width + x)], ink, cov);
+            const px = (@as(f32, @floatFromInt(x)) + 0.5) / renderer.scale;
+            const py = (@as(f32, @floatFromInt(y)) + 0.5) / renderer.scale;
+            if (clip) |bounds| if (px < bounds.x or py < bounds.y or px >= bounds.x + bounds.w or py >= bounds.y + bounds.h) continue;
+            const cov = chrome.closeIconCoverage((px - cx) / glyph_scale, (py - cy) / glyph_scale, .{ .x = -1, .y = -1, .w = 2, .h = 2 }, @sqrt(@as(f32, 0.5)), renderer.scale * glyph_scale);
+            paint_mod.blendPixel(&renderer.pixels[@intCast(y * renderer.width + x)], ink, cov);
         }
     }
 }
@@ -777,7 +555,7 @@ pub fn setState(widget: *Widget, state: ButtonState) void {
 pub fn press(widget: *Widget) void {
     switch (widget.kind) {
         .button => |data| if (data.state != .disabled) {
-            if (data.on_click) |cb| cb(data.owner, data.id);
+            if (data.on_click) |callback| callback(data.owner, data.id);
         },
         else => {},
     }

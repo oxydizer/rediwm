@@ -1,6 +1,6 @@
 const std = @import("std");
 const service_mod = @import("io_service.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 test "ZIP create command owns every input independently" {
     const allocator = std.testing.allocator;

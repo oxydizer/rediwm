@@ -85,8 +85,8 @@ pub fn scrolling(server: *const Server, id: u8) bool {
 /// layout override was already in effect when switching between tiled modes.
 pub fn arrangeExisting(server: *Server, from_canvas: bool) void {
     const manager = &server.world.workspaces;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         const id = top.workspace_id;
         if (!scrolling(server, id)) continue;
         const override = manager.slots[id - 1].layout;
@@ -101,8 +101,8 @@ pub fn arrangeExisting(server: *Server, from_canvas: bool) void {
 /// Release manual snaps when changing one workspace to scrolling. Floating
 /// choices and covering windows already have a placement on that workspace.
 pub fn arrangeSnapped(server: *Server, id: u8) void {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top.workspace_id != id or top.tile == null or top.fullscreen or top.maximized) continue;
         prepareExisting(top, false);
     }
@@ -170,7 +170,7 @@ pub fn sync(server: *Server, id: u8, members: []const scroll.Member) !bool {
     // With no known display size, defer placement until syncOutputs. A zero
     // cross extent would expel every stacked member and lose the saved view.
     if (box.width <= 0 or box.height <= 0) return false;
-    strip.width_scale = if (@import("hybrid_zones.zig").settings(&server.world.workspaces, id)) |z| @as(f64, @floatFromInt(z.zoom)) / 100 else 1;
+    strip.width_scale = if (@import("hybrid_zones.zig").settings(&server.world.workspaces, id)) |zone| @as(f64, @floatFromInt(zone.zoom)) / 100 else 1;
     try strip.sync(gpa, members, box, server.config.compositor.windowGap(), options(server, id));
     if (focusKey(server, id)) |key| {
         _ = showColumn(server, id, key);
@@ -292,8 +292,8 @@ pub fn jumpTo(top: *Top) void {
 /// Moves every member of workspace `id` to its strip rectangle, and dialogs
 /// with their owners. A move that keeps the size configures nobody.
 pub fn place(server: *Server, id: u8, animate: bool) void {
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top.workspace_id == id and isMember(top) and !top.tab_hidden) _ = placeWindow(top, animate);
     }
 }
@@ -320,8 +320,8 @@ pub fn placeWindow(top: *Top, animate: bool) bool {
 /// the strip member it belongs to, so it never ends up over another column.
 pub fn carryDialogs(owner: *Top, dx: i32, dy: i32, animate: bool) void {
     if (dx == 0 and dy == 0) return;
-    var it = owner.server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = owner.server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top == owner or isMember(top) or top.fullscreen or top.maximized) continue;
         if (memberOf(top) != owner) continue;
         if (animate and workspaces.visible(top)) top.setPositionAnimated(top.x + dx, top.y + dy) else top.setPosition(top.x + dx, top.y + dy);
@@ -334,7 +334,7 @@ pub fn culled(top: *Top, x: i32, y: i32) bool {
     if (!scrolling(top.server, top.workspace_id)) return false;
     const member = memberOf(top) orelse return false;
     const output = workspaces.outputFor(member) orelse return false;
-    const box = if (@import("hybrid_zones.zig").forWindow(top)) |v| v.logical else output.cached_box;
+    const box = if (@import("hybrid_zones.zig").forWindow(top)) |zone_view| zone_view.logical else output.cached_box;
     return x + top.chrome_width <= box.x or x >= box.x + box.width or
         y + top.chrome_height <= box.y or y >= box.y + box.height;
 }
@@ -343,8 +343,8 @@ pub fn culled(top: *Top, x: i32, y: i32) bool {
 pub fn moving(server: *Server, id: u8) bool {
     if (!scrolling(server, id)) return false;
     if (scroll_motion.active(server, id)) return true;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top.workspace_id == id and isMember(top) and
             (top.move_x.active() or top.move_y.active()) and workspaces.visible(top)) return true;
     }
@@ -389,8 +389,8 @@ pub fn raiseFloor(top: *Top) ?*Top {
     const own_layer = layer(top, foreground);
     if (own_layer == .foreground) return null;
     const parent = top.frame_tree.node.parent orelse return null;
-    var it = parent.children.iterator(.forward);
-    while (it.next()) |node| {
+    var iterator = parent.children.iterator(.forward);
+    while (iterator.next()) |node| {
         const other = stackedWindow(node, top.workspace_id) orelse continue;
         if (@backingInt(layer(other, foreground)) > @backingInt(own_layer)) return other;
     }
@@ -402,8 +402,8 @@ pub fn raiseFloor(top: *Top) ?*Top {
 pub fn restack(server: *Server, id: u8) void {
     const foreground = focusedCover(server, server.world.workspaces.slots[id - 1].focus);
     var first: [std.enums.values(Layer).len]?*Node = @splat(null);
-    var it = server.world.tree.children.iterator(.forward);
-    while (it.next()) |node| {
+    var iterator = server.world.tree.children.iterator(.forward);
+    while (iterator.next()) |node| {
         const top = stackedWindow(node, id) orelse continue;
         const index: usize = @backingInt(layer(top, foreground));
         if (first[index] == null) first[index] = node;
@@ -480,8 +480,8 @@ fn focusFrom(server: *Server, from: *Top, arrow: Arrow) void {
 pub fn stepColumns(server: *Server, id: u8, steps: i32) void {
     const strip = &server.world.workspaces.tiler.strips[id - 1];
     const focused = focusedSlot(server, id);
-    const start = if (focused) |slot| tiling.key(slot) else for (strip.columns.items, 0..) |_, c| {
-        if (strip.memberNear(c, null)) |first| break first;
+    const start = if (focused) |slot| tiling.key(slot) else for (strip.columns.items, 0..) |_, index| {
+        if (strip.memberNear(index, null)) |first| break first;
     } else return;
     var key = start;
     var remaining = @abs(steps);
@@ -497,8 +497,8 @@ pub fn stepColumns(server: *Server, id: u8, steps: i32) void {
 /// selected tab.
 pub fn windowFor(server: *Server, id: u8, key: scroll.Key) ?*Top {
     var fallback: ?*Top = null;
-    var it = server.world.toplevels.iterator(.forward);
-    while (it.next()) |top| {
+    var iterator = server.world.toplevels.iterator(.forward);
+    while (iterator.next()) |top| {
         if (top.workspace_id != id or !std.meta.eql(tiling.key(top), key)) continue;
         if (!top.tab_hidden) return top;
         fallback = top;

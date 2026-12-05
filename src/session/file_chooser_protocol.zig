@@ -4,11 +4,11 @@ const model = @import("../files/chooser.zig");
 const uri = @import("../files/clipboard.zig");
 const Allocator = std.mem.Allocator;
 
-fn filter(a: Allocator, r: *wire.Reader) !model.Filter {
-    try r.alignTo(8);
-    const name = try a.dupe(u8, try r.string());
+fn filter(a: Allocator, reader: *wire.Reader) !model.Filter {
+    try reader.alignTo(8);
+    const name = try a.dupe(u8, try reader.string());
     var rules: std.ArrayList(model.Rule) = .empty;
-    var array = try r.array(8);
+    var array = try reader.array(8);
     while (array.offset < array.bytes.len) {
         if (rules.items.len >= 128) return error.TooLarge;
         try array.alignTo(8);
@@ -18,8 +18,8 @@ fn filter(a: Allocator, r: *wire.Reader) !model.Filter {
     }
     return .{ .name = name, .rules = try rules.toOwnedSlice(a) };
 }
-fn bytestring(a: Allocator, r: *wire.Reader) ![]const u8 {
-    const array = try r.array(1);
+fn bytestring(a: Allocator, reader: *wire.Reader) ![]const u8 {
+    const array = try reader.array(1);
     const bytes = array.bytes[array.offset..];
     if (bytes.len == 0 or bytes[bytes.len - 1] != 0 or std.mem.indexOfScalar(u8, bytes[0 .. bytes.len - 1], 0) != null) return error.InvalidPath;
     return a.dupe(u8, bytes[0 .. bytes.len - 1]);
@@ -46,8 +46,8 @@ pub fn options(a: Allocator, reader: *wire.Reader, save: bool, save_files: bool)
         } else if (std.mem.eql(u8, key, "accept_label") and std.mem.eql(u8, sig, "s")) {
             const label = try dict.string();
             var plain: std.ArrayList(u8) = .empty;
-            for (label) |ch| if (ch != '_') {
-                try plain.append(a, ch);
+            for (label) |char| if (char != '_') {
+                try plain.append(a, char);
             };
             opts.accept_label = try plain.toOwnedSlice(a);
         } else if (std.mem.eql(u8, key, "current_name") and std.mem.eql(u8, sig, "s")) {
@@ -107,10 +107,10 @@ pub fn options(a: Allocator, reader: *wire.Reader, save: bool, save_files: bool)
             const filters = try a.alloc(model.Filter, 1);
             filters[0] = selected;
             opts.filters = filters;
-        } else for (opts.filters, 0..) |f, i| {
-            if (!std.mem.eql(u8, f.name, selected.name) or f.rules.len != selected.rules.len) continue;
+        } else for (opts.filters, 0..) |filter_item, i| {
+            if (!std.mem.eql(u8, filter_item.name, selected.name) or filter_item.rules.len != selected.rules.len) continue;
             var same = true;
-            for (f.rules, selected.rules) |x, y| if (x.kind != y.kind or !std.mem.eql(u8, x.value, y.value)) {
+            for (filter_item.rules, selected.rules) |x, y| if (x.kind != y.kind or !std.mem.eql(u8, x.value, y.value)) {
                 same = false;
             };
             if (same) {
@@ -139,14 +139,14 @@ pub fn response(body: *wire.Writer, opts: model.Options, result: ?model.Result, 
         try body.endArray(uris);
         if (opts.filters.len > 0) {
             if (selected.filter_index >= opts.filters.len) return error.InvalidFilter;
-            const f = opts.filters[selected.filter_index];
+            const filters = opts.filters[selected.filter_index];
             try body.alignTo(8);
             try body.string("current_filter");
             try body.variant("(sa(us))");
             try body.alignTo(8);
-            try body.string(f.name);
+            try body.string(filters.name);
             const rules = try body.beginArray(8);
-            for (f.rules) |rule| {
+            for (filters.rules) |rule| {
                 try body.alignTo(8);
                 try body.uint32(rule.kind);
                 try body.string(rule.value);

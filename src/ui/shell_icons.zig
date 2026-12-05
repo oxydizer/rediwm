@@ -231,8 +231,8 @@ pub fn getOwned(id: IconId, size: i32) ?Mask {
 pub fn get(id: IconId, requested_size: i32) ?Mask {
     const svg = source(id) orelse return null;
     const size = std.math.clamp(requested_size, 1, 256);
-    for (cache) |entry| if (entry) |e| {
-        if (e.id == id and e.mask.size == size) return e.mask;
+    for (cache) |entry| if (entry) |entry_value| {
+        if (entry_value.id == id and entry_value.mask.size == size) return entry_value.mask;
     };
     const mask = rasterize(svg, size) orelse rasterize(builtinSource(id) orelse return null, size) orelse return null;
     if (cache[next]) |old| std.heap.c_allocator.free(old.mask.alpha);
@@ -243,7 +243,7 @@ pub fn get(id: IconId, requested_size: i32) ?Mask {
 
 pub fn deinit() void {
     for (&cache) |*entry| {
-        if (entry.*) |e| std.heap.c_allocator.free(e.mask.alpha);
+        if (entry.*) |entry_value| std.heap.c_allocator.free(entry_value.mask.alpha);
         entry.* = null;
     }
     next = 0;
@@ -251,7 +251,7 @@ pub fn deinit() void {
 
 fn rasterize(svg: []const u8, size: i32) ?Mask {
     var err: ?*GError = null;
-    defer if (err) |e| g_error_free(e);
+    defer if (err) |failure| g_error_free(failure);
     const handle = rsvg_handle_new_from_data(svg.ptr, svg.len, &err) orelse return null;
     defer g_object_unref(handle);
     const surface = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, size, size);

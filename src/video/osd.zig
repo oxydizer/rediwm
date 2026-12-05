@@ -120,7 +120,7 @@ pub const Osd = struct {
 
     pub fn deinit(self: *Osd) void {
         self.dispatch.reset();
-        if (self.callback) |cb| cb.destroy();
+        if (self.callback) |callback| callback.destroy();
         if (self.fractional) |scale| scale.destroy();
         self.pool.deinit();
         self.viewport.destroy();
@@ -416,13 +416,13 @@ pub const Osd = struct {
         } else if (self.video_press) {
             self.video_press = false;
             if (!over) {
-                const t = now();
-                if (self.click_at != null and t <= self.click_at.? and @abs(self.mouse_x - self.click_x) <= 5 and @abs(self.mouse_y - self.click_y) <= 5) {
+                const now_ms = now();
+                if (self.click_at != null and now_ms <= self.click_at.? and @abs(self.mouse_x - self.click_x) <= 5 and @abs(self.mouse_y - self.click_y) <= 5) {
                     self.fullscreen = true;
                     self.click_at = null;
                 } else {
                     if (self.click_at != null) self.toggle = !self.toggle;
-                    self.click_at = t + 300 * std.time.ns_per_ms;
+                    self.click_at = now_ms + 300 * std.time.ns_per_ms;
                     self.click_x = self.mouse_x;
                     self.click_y = self.mouse_y;
                 }
@@ -444,17 +444,17 @@ pub const Osd = struct {
         if (seek) self.relative += @as(i64, steps) * 5 else self.setVolume(self.volume + steps * 5);
     }
 
-    pub fn tick(self: *Osd, t: i64) ?i64 {
-        if (self.click_at) |due| if (t >= due) {
+    pub fn tick(self: *Osd, now_ms: i64) ?i64 {
+        if (self.click_at) |due| if (now_ms >= due) {
             self.toggle = !self.toggle;
             self.click_at = null;
         };
         var deadline = self.click_at;
         if (self.notice_until) |end| {
-            if (t >= end) self.clearNotice() else deadline = @min(deadline orelse end, end);
+            if (now_ms >= end) self.clearNotice() else deadline = @min(deadline orelse end, end);
         }
         if (self.visible and !self.empty and !self.bar_press and !self.menu.open) {
-            if (t >= self.hide_at) {
+            if (now_ms >= self.hide_at) {
                 self.visible = false;
                 self.clearNotice();
                 self.dispatch.pointerLeave(&self.root);
@@ -463,8 +463,8 @@ pub const Osd = struct {
         return deadline;
     }
 
-    fn frame(cb: *wl.Callback, _: wl.Callback.Event, self: *Osd) void {
-        cb.destroy();
+    fn frame(callback: *wl.Callback, _: wl.Callback.Event, self: *Osd) void {
+        callback.destroy();
         self.callback = null;
     }
 
@@ -472,7 +472,7 @@ pub const Osd = struct {
         const surface = self.surface.?;
         if (!self.visible) {
             if (self.attached) {
-                if (self.callback) |cb| cb.destroy();
+                if (self.callback) |callback| callback.destroy();
                 self.callback = null;
                 surface.attach(null, 0, 0);
                 surface.commit();
@@ -481,14 +481,14 @@ pub const Osd = struct {
             return null;
         }
         if (self.width <= 0 or self.callback != null) return null;
-        const t = @divTrunc(now(), std.time.ns_per_ms);
+        const now_ms = @divTrunc(now(), std.time.ns_per_ms);
         const seek = &self.get(.seek).kind.slider;
         if (!seek.dragging) seek.value = if (duration > 0) std.math.clamp(@as(f32, @floatFromInt(pos)) / @as(f32, @floatFromInt(duration)), 0, 1) else 0;
         const display_pos = if (seek.dragging) @as(i64, @intFromFloat(@as(f64, @floatFromInt(duration)) * seek.value)) else pos;
         const sec = @divTrunc(@max(0, display_pos), ns);
         self.get(.volume).kind.slider.value = @floatFromInt(if (self.muted) @as(i32, 0) else self.volume);
         const revision = ui.layout.paint_revision;
-        const anim = ui.widgets.scroll_container.stepBars(&self.root, t);
+        const anim = ui.widgets.scroll_container.stepBars(&self.root, now_ms);
         const next = if (anim.deadline) |ms| ms * std.time.ns_per_ms else null;
         if (!self.dirty and revision == ui.layout.paint_revision and !anim.active and self.second == sec and self.fraction == seek.value and self.was_paused == paused) return next;
         const px: i32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(self.width)) * self.density));
@@ -502,10 +502,10 @@ pub const Osd = struct {
         self.setLabel(.remaining, timestamp(&self.remaining_text, @divTrunc(@max(0, duration - display_pos), ns), true));
         self.setLabel(.percent, std.fmt.bufPrint(&self.volume_text, "{d}%", .{if (self.muted) @as(i32, 0) else self.volume}) catch "");
         const pixels: [*]u32 = @ptrCast(@alignCast(buf.memory));
-        var r = ui.paint.Renderer.init(pixels[0..@intCast(px * py)], px, py, self.density);
-        @memset(r.pixels, 0);
-        r.palette = ui.theme.shellPalette();
-        r.fillRect(0, self.root.computed_y, self.root.computed_width, self.root.computed_height, .{
+        var renderer = ui.paint.Renderer.init(pixels[0..@intCast(px * py)], px, py, self.density);
+        @memset(renderer.pixels, 0);
+        renderer.palette = ui.theme.shellPalette();
+        renderer.fillRect(0, self.root.computed_y, self.root.computed_width, self.root.computed_height, .{
             .color = ui.theme.global.app_toolbar,
             .radius = 8,
             .border_width = 1,
@@ -513,8 +513,8 @@ pub const Osd = struct {
         });
         ui.input.active_dispatcher = &self.dispatch;
         defer ui.input.active_dispatcher = null;
-        ui.paint.paint(&self.root, &r);
-        if (self.menu.open) ui.paint.paint(&self.menu.root, &r);
+        ui.paint.paint(&self.root, &renderer);
+        if (self.menu.open) ui.paint.paint(&self.menu.root, &renderer);
         self.callback = try surface.frame();
         self.callback.?.setListener(*Osd, frame, self);
         self.pool.submit(buf);

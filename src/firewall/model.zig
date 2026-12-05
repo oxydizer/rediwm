@@ -141,9 +141,9 @@ pub fn portCovers(port: []const u8, number: u16) bool {
         const trimmed = std.mem.trim(u8, part, " ");
         const sep = std.mem.indexOfAny(u8, trimmed, "-:");
         if (sep) |i| {
-            const lo = std.fmt.parseInt(u16, trimmed[0..i], 10) catch continue;
-            const hi = std.fmt.parseInt(u16, trimmed[i + 1 ..], 10) catch continue;
-            if (number >= lo and number <= hi) return true;
+            const low = std.fmt.parseInt(u16, trimmed[0..i], 10) catch continue;
+            const high = std.fmt.parseInt(u16, trimmed[i + 1 ..], 10) catch continue;
+            if (number >= low and number <= high) return true;
         } else {
             const one = std.fmt.parseInt(u16, trimmed, 10) catch continue;
             if (one == number) return true;
@@ -157,8 +157,8 @@ pub fn portCovers(port: []const u8, number: u16) bool {
 pub fn about(rule: Rule, listener: Listener) bool {
     if (rule.direction != .in) return false;
     if (rule.port.len == 0 and rule.service.len != 0) {
-        const s = @import("services.zig").find(rule.service) orelse return false;
-        for (s.ports) |p| if (protoMatches(p.proto, listener.proto) and portCovers(p.port, listener.port)) return true;
+        const service = @import("services.zig").find(rule.service) orelse return false;
+        for (service.ports) |port| if (protoMatches(port.proto, listener.proto) and portCovers(port.port, listener.port)) return true;
         return false;
     }
     return protoMatches(rule.proto, listener.proto) and portCovers(rule.port, listener.port);

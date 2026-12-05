@@ -2,7 +2,7 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const tr = i18n.tr;
-const c = @import("../files/c.zig").api;
+const c = @import("c_gfx");
 const ui = @import("ui").cairo;
 const theme = @import("ui").theme;
 const field = @import("ui").widgets.field;
@@ -176,30 +176,30 @@ pub fn searchHit(self: *App, x: f64, y: f64) ?Control {
 }
 
 pub fn findNext(self: *App, backwards: bool) void {
-    const q = self.query.text.items;
-    if (q.len == 0) return;
-    const d = self.document();
-    const sel = d.selection();
-    const found = if (backwards) std.mem.lastIndexOf(u8, d.text.items[0..sel[0]], q) orelse std.mem.lastIndexOf(u8, d.text.items, q) else std.mem.indexOfPos(u8, d.text.items, sel[1], q) orelse std.mem.indexOf(u8, d.text.items, q);
+    const needle = self.query.text.items;
+    if (needle.len == 0) return;
+    const doc = self.document();
+    const sel = doc.selection();
+    const found = if (backwards) std.mem.lastIndexOf(u8, doc.text.items[0..sel[0]], needle) orelse std.mem.lastIndexOf(u8, doc.text.items, needle) else std.mem.indexOfPos(u8, doc.text.items, sel[1], needle) orelse std.mem.indexOf(u8, doc.text.items, needle);
     if (found) |pos| {
-        d.anchor = pos;
-        d.cursor = pos + q.len;
+        doc.anchor = pos;
+        doc.cursor = pos + needle.len;
         self.notice_len = 0;
         self.reveal();
     } else self.message(tr("Text not found"));
 }
 
 fn replaceOne(self: *App) void {
-    const q = self.query.text.items;
-    if (q.len == 0) return;
-    const d = self.document();
-    var sel = d.selection();
-    if (!std.mem.eql(u8, d.text.items[sel[0]..sel[1]], q)) {
+    const needle = self.query.text.items;
+    if (needle.len == 0) return;
+    const doc = self.document();
+    var sel = doc.selection();
+    if (!std.mem.eql(u8, doc.text.items[sel[0]..sel[1]], needle)) {
         self.findNext(false);
-        sel = d.selection();
-        if (!std.mem.eql(u8, d.text.items[sel[0]..sel[1]], q)) return;
+        sel = doc.selection();
+        if (!std.mem.eql(u8, doc.text.items[sel[0]..sel[1]], needle)) return;
     }
-    d.insert(self.replacement.text.items) catch |err| {
+    doc.insert(self.replacement.text.items) catch |err| {
         self.failure(err);
         return;
     };
@@ -322,8 +322,8 @@ fn paintField(self: *App, cr: *c.cairo_t, resolved: layout.Layout, control: Cont
         );
     }
 
-    if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) })) |l| {
-        var layer = l;
+    if (ui.Layer.begin(cr, .{ .x = @floatCast(box.x), .y = @floatCast(box.y), .w = @floatCast(box.w), .h = @floatCast(box.h) })) |layer_value| {
+        var layer = layer_value;
         _ = field.paintFrame(&layer.renderer, layer.local(), .{}, .{ .focused = focused });
         layer.finish();
     }

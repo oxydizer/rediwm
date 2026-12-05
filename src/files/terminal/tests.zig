@@ -4,7 +4,7 @@ test {
     _ = @import("graphics_tests.zig");
 }
 const tc = @import("model.zig").c;
-const c = @import("../c.zig").api;
+const c = @import("c_gfx");
 
 fn feed(t: *tc.FT, bytes: []const u8) void {
     tc.ft_feed(t, bytes.ptr, bytes.len);

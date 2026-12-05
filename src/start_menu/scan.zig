@@ -15,46 +15,46 @@ const checkDesktopVisibility = applications.checkDesktopVisibility;
 pub fn copyFiltered(arena: Allocator, entries: []const AppEntry, environ: std.process.Environ) ![]AppEntry {
     var out: std.ArrayList(AppEntry) = .empty;
     errdefer out.deinit(arena);
-    for (entries) |e| {
-        if (e.try_exec) |try_exec| {
+    for (entries) |entry| {
+        if (entry.try_exec) |try_exec| {
             if (!checkTryExec(try_exec, environ)) continue;
         }
-        try out.append(arena, try dupeEntry(arena, e));
+        try out.append(arena, try dupeEntry(arena, entry));
     }
     return out.toOwnedSlice(arena);
 }
 
-pub fn dupeEntry(arena: Allocator, e: AppEntry) !AppEntry {
+pub fn dupeEntry(arena: Allocator, entry: AppEntry) !AppEntry {
     return .{
-        .id = try arena.dupe(u8, e.id),
-        .desktop_file_path = try arena.dupe(u8, e.desktop_file_path),
-        .name = try arena.dupe(u8, e.name),
-        .generic_name = if (e.generic_name) |s| try arena.dupe(u8, s) else null,
-        .comment = if (e.comment) |s| try arena.dupe(u8, s) else null,
-        .icon = if (e.icon) |s| try arena.dupe(u8, s) else null,
-        .startup_wm_class = if (e.startup_wm_class) |s| try arena.dupe(u8, s) else null,
-        .exec = try arena.dupe(u8, e.exec),
-        .path = if (e.path) |s| try arena.dupe(u8, s) else null,
-        .try_exec = if (e.try_exec) |s| try arena.dupe(u8, s) else null,
-        .terminal = e.terminal,
-        .keywords = try arena.dupe(u8, e.keywords),
-        .categories = try arena.dupe(u8, e.categories),
-        .dbus_activatable = e.dbus_activatable,
+        .id = try arena.dupe(u8, entry.id),
+        .desktop_file_path = try arena.dupe(u8, entry.desktop_file_path),
+        .name = try arena.dupe(u8, entry.name),
+        .generic_name = if (entry.generic_name) |generic_name| try arena.dupe(u8, generic_name) else null,
+        .comment = if (entry.comment) |comment| try arena.dupe(u8, comment) else null,
+        .icon = if (entry.icon) |icon| try arena.dupe(u8, icon) else null,
+        .startup_wm_class = if (entry.startup_wm_class) |startup_wm_class| try arena.dupe(u8, startup_wm_class) else null,
+        .exec = try arena.dupe(u8, entry.exec),
+        .path = if (entry.path) |path| try arena.dupe(u8, path) else null,
+        .try_exec = if (entry.try_exec) |try_exec| try arena.dupe(u8, try_exec) else null,
+        .terminal = entry.terminal,
+        .keywords = try arena.dupe(u8, entry.keywords),
+        .categories = try arena.dupe(u8, entry.categories),
+        .dbus_activatable = entry.dbus_activatable,
     };
 }
 
 pub fn resolveApplicationDirs(arena: Allocator, environ: std.process.Environ) ![]const []const u8 {
     var dirs: std.ArrayList([]const u8) = .empty;
 
-    if (environ.getPosix("XDG_DATA_HOME")) |dh| {
-        try dirs.append(arena, try std.fmt.allocPrint(arena, "{s}/applications", .{dh}));
+    if (environ.getPosix("XDG_DATA_HOME")) |data_home| {
+        try dirs.append(arena, try std.fmt.allocPrint(arena, "{s}/applications", .{data_home}));
     } else if (environ.getPosix("HOME")) |home| {
         try dirs.append(arena, try std.fmt.allocPrint(arena, "{s}/.local/share/applications", .{home}));
     }
 
     const data_dirs = environ.getPosix("XDG_DATA_DIRS") orelse "/usr/local/share:/usr/share";
-    var it = std.mem.splitScalar(u8, data_dirs, ':');
-    while (it.next()) |dir| {
+    var parts = std.mem.splitScalar(u8, data_dirs, ':');
+    while (parts.next()) |dir| {
         if (dir.len == 0) continue;
         try dirs.append(arena, try std.fmt.allocPrint(arena, "{s}/applications", .{dir}));
     }
@@ -112,8 +112,8 @@ pub fn walkSources(
 ) !void {
     var iter = Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return;
     defer iter.close(io);
-    var it = iter.iterate();
-    while (try it.next(io)) |entry| {
+    var entries = iter.iterate();
+    while (try entries.next(io)) |entry| {
         if (entry.kind == .directory) {
             const child = try std.fmt.allocPrint(arena, "{s}/{s}", .{ dir, entry.name });
             walkSources(arena, io, child, sources, seen) catch continue;
@@ -155,8 +155,8 @@ pub fn scanDirectory(
     var iter = Io.Dir.cwd().openDir(io, full_dir, .{ .iterate = true }) catch return;
     defer iter.close(io);
 
-    var it = iter.iterate();
-    while (try it.next(io)) |entry| {
+    var entries = iter.iterate();
+    while (try entries.next(io)) |entry| {
         if (entry.kind == .directory) {
             var sub_buf: [256]u8 = undefined;
             const next_sub = if (rel_sub.len == 0)

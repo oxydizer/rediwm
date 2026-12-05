@@ -48,14 +48,14 @@ pub fn scaleBgra(src: []const u8, src_w: i32, src_h: i32, dst_w: i32, dst_h: i32
             const x1: usize = @min(x0 + 1, sw - 1);
             const fx = sx - @as(f32, @floatFromInt(x0));
             const dst_i = (y * dw + x) * 4;
-            var ch: usize = 0;
-            while (ch < 4) : (ch += 1) {
-                const s00 = @as(f32, @floatFromInt(src[(y0 * sw + x0) * 4 + ch]));
-                const s10 = @as(f32, @floatFromInt(src[(y0 * sw + x1) * 4 + ch]));
-                const s01 = @as(f32, @floatFromInt(src[(y1 * sw + x0) * 4 + ch]));
-                const s11 = @as(f32, @floatFromInt(src[(y1 * sw + x1) * 4 + ch]));
-                const v = s00 * (1 - fx) * (1 - fy) + s10 * fx * (1 - fy) + s01 * (1 - fx) * fy + s11 * fx * fy;
-                dst[dst_i + ch] = @intFromFloat(@max(0, @min(v + 0.5, 255)));
+            var channel: usize = 0;
+            while (channel < 4) : (channel += 1) {
+                const s00 = @as(f32, @floatFromInt(src[(y0 * sw + x0) * 4 + channel]));
+                const s10 = @as(f32, @floatFromInt(src[(y0 * sw + x1) * 4 + channel]));
+                const s01 = @as(f32, @floatFromInt(src[(y1 * sw + x0) * 4 + channel]));
+                const s11 = @as(f32, @floatFromInt(src[(y1 * sw + x1) * 4 + channel]));
+                const value = s00 * (1 - fx) * (1 - fy) + s10 * fx * (1 - fy) + s01 * (1 - fx) * fy + s11 * fx * fy;
+                dst[dst_i + channel] = @intFromFloat(@max(0, @min(value + 0.5, 255)));
             }
         }
     }

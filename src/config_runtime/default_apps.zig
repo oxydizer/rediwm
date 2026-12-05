@@ -45,11 +45,11 @@ pub fn load(a: std.mem.Allocator, io: std.Io, env: std.process.Environ) Preferen
             continue;
         }
         if (!section) continue;
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
+        const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = std.mem.trim(u8, line[0..equals], " \t");
         inline for (.{ "file_manager", "terminal" }) |name| {
             if (std.mem.eql(u8, key, "default_" ++ name)) {
-                const value = theme.unquote(std.mem.trim(u8, line[eq + 1 ..], " \t")) catch continue :line_loop;
+                const value = theme.unquote(std.mem.trim(u8, line[equals + 1 ..], " \t")) catch continue :line_loop;
                 @field(result, name) = a.dupe(u8, value) catch "";
             }
         }
@@ -59,7 +59,7 @@ pub fn load(a: std.mem.Allocator, io: std.Io, env: std.process.Environ) Preferen
 
 /// Terminal desktop Exec may include flags (and quoted paths). Keep its argv.
 pub fn terminalArgv(a: std.mem.Allocator, entry: ?*const apps.AppEntry, env: std.process.Environ) ![]const []const u8 {
-    if (entry) |e| return launch.parseExec(a, e.exec, e);
+    if (entry) |found| return launch.parseExec(a, found.exec, found);
     if (terminalOverride(env)) |command| return launch.parseExec(a, command, null);
     var buf: [@import("platform").exe.max_path]u8 = undefined;
     const argv = try a.alloc([]const u8, 1);
@@ -77,7 +77,7 @@ pub fn terminalPrefix(a: std.mem.Allocator, entry: ?*const apps.AppEntry, env: s
     }
     if (argv.len == 0) return error.EmptyCommand;
     const exe = std.fs.path.basename(argv[0]);
-    const id = if (entry) |e| e.id else "";
+    const id = if (entry) |found| found.id else "";
     const flag = if (std.mem.eql(u8, exe, "gnome-terminal") or std.mem.eql(u8, exe, "kgx") or
         std.mem.eql(u8, id, "org.gnome.Terminal.desktop") or std.mem.eql(u8, id, "org.gnome.Console.desktop"))
         "--"

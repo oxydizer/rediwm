@@ -1,5 +1,5 @@
 const std = @import("std");
-const c = @import("files/c.zig").api;
+const c = @import("c_gfx");
 const loader = @import("images/loader.zig");
 test {
     _ = @import("images/view.zig");

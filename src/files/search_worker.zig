@@ -8,7 +8,7 @@ const discovery = @import("io_discovery.zig");
 const sessions = @import("search_sessions.zig");
 const workers = @import("io_workers.zig");
 const Allocator = std.mem.Allocator;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 pub const batch_size: usize = 128;
 
@@ -397,7 +397,7 @@ test "search worker returns a bounded directory batch and continuation" {
 }
 
 test "search worker rejects a replaced search root" {
-    const c_api = @import("c.zig").api;
+    const c_api = @import("c_gfx");
     const allocator = std.testing.allocator;
 
     var temp: [256]u8 = undefined;

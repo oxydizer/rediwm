@@ -10,7 +10,7 @@ const schedule = @import("sizetree_schedule.zig");
 const eviction = @import("sizetree_eviction.zig");
 const path_cache = @import("sizetree_path_cache.zig");
 const storage_reclaim = @import("sizetree_reclaim.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 
 const Record = struct {
     automatic: ?Level = null,
@@ -87,8 +87,8 @@ pub const Owner = struct {
         const svc = self.service;
         svc.lockAt(@src());
         defer svc.unlock();
-        var it = storage.records.iterator();
-        while (it.next()) |item| {
+        var iterator = storage.records.iterator();
+        while (iterator.next()) |item| {
             if (keep_stopped and item.value_ptr.stopped) continue;
             const entry = item.key_ptr.*;
             update(svc, entry, item.value_ptr.*, .{});
@@ -153,8 +153,8 @@ pub fn best(levels: [2]usize) ?Level {
     return null;
 }
 
-pub fn higher(a: ?Level, b: ?Level) ?Level {
-    return if (a == .visible or b == .visible) .visible else a orelse b;
+pub fn higher(first: ?Level, second: ?Level) ?Level {
+    return if (first == .visible or second == .visible) .visible else first orelse second;
 }
 
 pub fn pathLevel(entry: *const Entry) ?Level {
@@ -166,9 +166,9 @@ pub fn resolutionLevel(entry: *const Entry) ?Level {
 }
 
 fn count(counts: *[2]usize, level: ?Level, add: bool) void {
-    const l = level orelse return;
-    const n = &counts[@backingInt(l)];
-    if (add) n.* += 1 else n.* -= 1;
+    const wanted = level orelse return;
+    const tally = &counts[@backingInt(wanted)];
+    if (add) tally.* += 1 else tally.* -= 1;
 }
 
 fn explicitLevel(record: Record) ?Level {

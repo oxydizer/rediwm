@@ -60,43 +60,43 @@ pub fn rowCount(spec: Spec) usize {
 }
 
 /// The children of the body's scroll container.
-pub fn build(a: Allocator, owner: ?*anyopaque, spec: Spec, t: Theme) ![]Widget {
+pub fn build(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme) ![]Widget {
     var kids: std.ArrayList(Widget) = .empty;
-    try kids.append(a, try backRow(a, owner, spec, t));
-    try kids.append(a, try heading(a, i18n.tr("Open Windows"), t));
-    for (spec.windows, 0..) |window, i| try kids.append(a, try windowRow(a, owner, spec, window, i, t));
+    try kids.append(a, try backRow(a, owner, spec, theme));
+    try kids.append(a, try heading(a, i18n.tr("Open Windows"), theme));
+    for (spec.windows, 0..) |window, i| try kids.append(a, try windowRow(a, owner, spec, window, i, theme));
     if (spec.actions.len > 0) {
         try kids.append(a, .{ .kind = .container, .height = .{ .fixed = 6 } });
-        try kids.append(a, try heading(a, i18n.tr("Window Manager"), t));
+        try kids.append(a, try heading(a, i18n.tr("Window Manager"), theme));
         if (spec.action_columns > 1) {
             var start: usize = 0;
             while (start < spec.actions.len) : (start += spec.action_columns) {
                 const line = try a.alloc(Widget, @min(spec.action_columns, spec.actions.len - start));
                 for (line, 0..) |*cell, i| {
-                    cell.* = try actionRow(a, owner, spec, spec.actions[start + i], start + i, t);
+                    cell.* = try actionRow(a, owner, spec, spec.actions[start + i], start + i, theme);
                     cell.width = .{ .flex = 1 };
                 }
                 try kids.append(a, .{ .name = "action_line", .kind = .container, .direction = .row, .gap = 6, .width = .{ .percent = 1 }, .children = line });
             }
-        } else for (spec.actions, 0..) |action, i| try kids.append(a, try actionRow(a, owner, spec, action, i, t));
+        } else for (spec.actions, 0..) |action, i| try kids.append(a, try actionRow(a, owner, spec, action, i, theme));
     }
     return kids.toOwnedSlice(a);
 }
 
-fn rowStyles(t: Theme, selected: bool) struct { base: layout.RectStyle, hover: layout.RectStyle } {
+fn rowStyles(theme: Theme, selected: bool) struct { base: layout.RectStyle, hover: layout.RectStyle } {
     return .{
-        .base = .{ .color = .{ 0, 0, 0, 0 }, .radius = t.radius },
+        .base = .{ .color = .{ 0, 0, 0, 0 }, .radius = theme.radius },
         .hover = .{
-            .color = if (selected) t.start_menu_selected_bg else t.surface_hover,
-            .radius = t.radius,
+            .color = if (selected) theme.start_menu_selected_bg else theme.surface_hover,
+            .radius = theme.radius,
             .border_width = 1,
-            .border_color = if (selected) withAlpha(t.accent, 0.55) else t.border_soft,
+            .border_color = if (selected) withAlpha(theme.accent, 0.55) else theme.border_soft,
         },
     };
 }
 
-fn backRow(a: Allocator, owner: ?*anyopaque, spec: Spec, t: Theme) !Widget {
-    const styles = rowStyles(t, false);
+fn backRow(a: Allocator, owner: ?*anyopaque, spec: Spec, theme: Theme) !Widget {
+    const styles = rowStyles(theme, false);
     const count = try i18n.allocPrint(a, i18n.trn("{count} window", "{count} windows", spec.windows.len), .{ .count = spec.windows.len });
     return .{
         .name = "drill_back",
@@ -114,15 +114,15 @@ fn backRow(a: Allocator, owner: ?*anyopaque, spec: Spec, t: Theme) !Widget {
         .width = .{ .percent = 1 },
         .height = .{ .fixed = 48 },
         .children = try a.dupe(Widget, &.{
-            .{ .kind = .{ .icon = .{ .id = .chevron_left, .color = t.dim } }, .width = .{ .fixed = 14 }, .height = .{ .fixed = 14 } },
+            .{ .kind = .{ .icon = .{ .id = .chevron_left, .color = theme.dim } }, .width = .{ .fixed = 14 }, .height = .{ .fixed = 14 } },
             .{ .kind = .{ .image = .{ .radius = 7, .fallback_icon = spec.fallback_icon } }, .width = .{ .fixed = 32 }, .height = .{ .fixed = 32 } },
-            .{ .kind = .{ .text = .{ .content = spec.app_name, .font_size = 14, .weight = 600, .color = t.fg } }, .width = .{ .flex = 1 } },
-            .{ .kind = .{ .text = .{ .content = count, .font_size = 10.5, .family = .mono, .color = t.accent } } },
+            .{ .kind = .{ .text = .{ .content = spec.app_name, .font_size = 14, .weight = 600, .color = theme.fg } }, .width = .{ .flex = 1 } },
+            .{ .kind = .{ .text = .{ .content = count, .font_size = 10.5, .family = .mono, .color = theme.accent } } },
         }),
     };
 }
 
-fn heading(a: Allocator, label: []const u8, t: Theme) !Widget {
+fn heading(a: Allocator, label: []const u8, theme: Theme) !Widget {
     return .{
         .name = "section_heading",
         .kind = .container,
@@ -131,15 +131,15 @@ fn heading(a: Allocator, label: []const u8, t: Theme) !Widget {
         .padding = .{ .left = 6, .right = 6 },
         .width = .{ .percent = 1 },
         .height = .{ .fixed = 26 },
-        .children = try a.dupe(Widget, &.{.{ .kind = .{ .text = .{ .content = label, .font_size = 11.5, .weight = 600, .color = t.dim } } }}),
+        .children = try a.dupe(Widget, &.{.{ .kind = .{ .text = .{ .content = label, .font_size = 11.5, .weight = 600, .color = theme.dim } } }}),
     };
 }
 
-fn windowRow(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, index: usize, t: Theme) !Widget {
+fn windowRow(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, index: usize, theme: Theme) !Widget {
     const selected = spec.selected == index;
-    const styles = rowStyles(t, selected);
+    const styles = rowStyles(theme, selected);
     var kids: std.ArrayList(Widget) = .empty;
-    try kids.append(a, try leadingIcon(a, .maximize, if (window.focused) t.accent else t.dim, 12));
+    try kids.append(a, try leadingIcon(a, .maximize, if (window.focused) theme.accent else theme.dim, 12));
     try kids.append(a, .{
         .kind = .container,
         .direction = .column,
@@ -147,8 +147,8 @@ fn windowRow(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, index
         .@"align" = .stretch,
         .width = .{ .flex = 1 },
         .children = try a.dupe(Widget, &.{
-            .{ .kind = .{ .text = .{ .content = window.title, .font_size = 13, .color = t.fg } } },
-            .{ .kind = .{ .text = .{ .content = window.detail, .font_size = 10.5, .family = .mono, .color = if (window.focused) t.accent else t.dim } } },
+            .{ .kind = .{ .text = .{ .content = window.title, .font_size = 13, .color = theme.fg } } },
+            .{ .kind = .{ .text = .{ .content = window.detail, .font_size = 10.5, .family = .mono, .color = if (window.focused) theme.accent else theme.dim } } },
         }),
     });
     if (window.floating) |floating| try kids.append(a, iconButton(
@@ -180,9 +180,9 @@ fn windowRow(a: Allocator, owner: ?*anyopaque, spec: Spec, window: Window, index
     };
 }
 
-fn actionRow(a: Allocator, owner: ?*anyopaque, spec: Spec, row: ActionRow, index: usize, t: Theme) !Widget {
+fn actionRow(a: Allocator, owner: ?*anyopaque, spec: Spec, row: ActionRow, index: usize, theme: Theme) !Widget {
     const selected = spec.selected == spec.windows.len + index;
-    const styles = rowStyles(t, selected);
+    const styles = rowStyles(theme, selected);
     const danger = row.action == .close_all;
     const icon: layout.IconId = switch (row.action) {
         .new_window => .plus,
@@ -191,9 +191,9 @@ fn actionRow(a: Allocator, owner: ?*anyopaque, spec: Spec, row: ActionRow, index
         .close_all => .close,
     };
     var kids: std.ArrayList(Widget) = .empty;
-    try kids.append(a, try leadingIcon(a, icon, if (danger) t.danger else t.dim, 14));
-    try kids.append(a, .{ .kind = .{ .text = .{ .content = row.label, .font_size = 13, .color = if (danger) t.danger else t.fg } }, .width = .{ .flex = 1 } });
-    if (row.hint.len > 0) try kids.append(a, .{ .kind = .{ .text = .{ .content = row.hint, .font_size = 10.5, .family = .mono, .color = t.faint } } });
+    try kids.append(a, try leadingIcon(a, icon, if (danger) theme.danger else theme.dim, 14));
+    try kids.append(a, .{ .kind = .{ .text = .{ .content = row.label, .font_size = 13, .color = if (danger) theme.danger else theme.fg } }, .width = .{ .flex = 1 } });
+    if (row.hint.len > 0) try kids.append(a, .{ .kind = .{ .text = .{ .content = row.hint, .font_size = 10.5, .family = .mono, .color = theme.faint } } });
     return .{
         .name = "drill_action",
         .kind = .{ .row = .{
@@ -245,8 +245,8 @@ fn iconButton(name: []const u8, icon: layout.IconId, label: []const u8, owner: ?
     };
 }
 
-fn withAlpha(c: [4]f32, alpha: f32) [4]f32 {
-    return .{ c[0], c[1], c[2], alpha };
+fn withAlpha(color: [4]f32, alpha: f32) [4]f32 {
+    return .{ color[0], color[1], color[2], alpha };
 }
 
 /// "WS 2 · Tiled · Focused": where a window is and how it is placed.
@@ -255,7 +255,7 @@ pub fn detail(buf: []u8, workspace: ?u8, floating: ?bool, minimized: bool, focus
     var first = true;
     const parts = [_]?[]const u8{
         if (workspace) |_| "" else null,
-        if (minimized) i18n.tr("Minimized") else if (floating) |f| (if (f) i18n.tr("Floating") else i18n.tr("Tiled")) else null,
+        if (minimized) i18n.tr("Minimized") else if (floating) |state| (if (state) i18n.tr("Floating") else i18n.tr("Tiled")) else null,
         if (focused) i18n.tr("Focused") else null,
     };
     for (parts, 0..) |part, i| {
@@ -281,8 +281,8 @@ test "window details join what is known" {
 
 /// Up and down through the windows, then the actions.
 pub fn moveSelection(spec: Spec, delta: isize) ?usize {
-    const n = rowCount(spec);
-    if (n == 0) return null;
+    const count = rowCount(spec);
+    if (count == 0) return null;
     const cur: isize = @intCast(spec.selected orelse return 0);
-    return @intCast(std.math.clamp(cur + delta, 0, @as(isize, @intCast(n - 1))));
+    return @intCast(std.math.clamp(cur + delta, 0, @as(isize, @intCast(count - 1))));
 }

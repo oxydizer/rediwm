@@ -44,16 +44,16 @@ const x32_abi = switch (builtin.abi) {
 /// The kernel's `AUDIT_ARCH_*` for this build: the machine, plus the 64-bit
 /// and little-endian flags. (`linux.AUDIT.ARCH` does not compile in Zig 0.17.)
 pub const audit_arch: u32 = blk: {
-    const em = std.elf.EM;
+    const Machine = std.elf.EM;
     const bits64: u32 = 0x80000000;
-    const le: u32 = 0x40000000;
+    const little_endian: u32 = 0x40000000;
     break :blk switch (builtin.cpu.arch) {
-        .x86_64 => @as(u32, @backingInt(em.X86_64)) | bits64 | le,
-        .aarch64 => @as(u32, @backingInt(em.AARCH64)) | bits64 | le,
-        .riscv64 => @as(u32, @backingInt(em.RISCV)) | bits64 | le,
-        .loongarch64 => @as(u32, @backingInt(em.LOONGARCH)) | bits64 | le,
-        .powerpc64le => @as(u32, @backingInt(em.PPC64)) | bits64 | le,
-        .s390x => @as(u32, @backingInt(em.S390)) | bits64,
+        .x86_64 => @as(u32, @backingInt(Machine.X86_64)) | bits64 | little_endian,
+        .aarch64 => @as(u32, @backingInt(Machine.AARCH64)) | bits64 | little_endian,
+        .riscv64 => @as(u32, @backingInt(Machine.RISCV)) | bits64 | little_endian,
+        .loongarch64 => @as(u32, @backingInt(Machine.LOONGARCH)) | bits64 | little_endian,
+        .powerpc64le => @as(u32, @backingInt(Machine.PPC64)) | bits64 | little_endian,
+        .s390x => @as(u32, @backingInt(Machine.S390)) | bits64,
         else => @compileError("no seccomp audit arch for this target"),
     };
 };
@@ -112,18 +112,18 @@ pub const Builder = struct {
     }
 
     /// Calls to syscall `nr` get `action`.
-    pub fn rule(self: *Builder, nr: u32, action: u32) Error!void {
-        try self.push(.{ .code = jeq_k, .jt = 0, .jf = 1, .k = nr });
+    pub fn rule(self: *Builder, syscall_number: u32, action: u32) Error!void {
+        try self.push(.{ .code = jeq_k, .jt = 0, .jf = 1, .k = syscall_number });
         try self.push(.{ .code = ret_k, .jt = 0, .jf = 0, .k = action });
     }
 
     /// Calls to syscall `nr` whose argument matches `arg` get `action`; any
     /// other call to it falls through to the next rule, so several of these
     /// for one syscall are alternatives.
-    pub fn ruleArg(self: *Builder, nr: u32, action: u32, arg: Arg) Error!void {
+    pub fn ruleArg(self: *Builder, syscall_number: u32, action: u32, arg: Arg) Error!void {
         std.debug.assert(arg.index < 6);
         const skip = self.len;
-        try self.push(.{ .code = jeq_k, .jt = 0, .jf = 0, .k = nr });
+        try self.push(.{ .code = jeq_k, .jt = 0, .jf = 0, .k = syscall_number });
         var mismatch: [2]usize = undefined;
         const offsets = [2]u32{ argOffset(arg.index, false), argOffset(arg.index, true) };
         const values = [2]u64{ arg.value, arg.value >> 32 };
@@ -165,14 +165,14 @@ pub const Builder = struct {
 pub fn evaluate(program: []const Insn, call: SECCOMP.data) u32 {
     const bytes = std.mem.asBytes(&call);
     var acc: u32 = 0;
-    var pc: usize = 0;
-    while (true) : (pc += 1) {
-        const insn = program[pc];
+    var index: usize = 0;
+    while (true) : (index += 1) {
+        const insn = program[index];
         switch (insn.code) {
             ld_abs => acc = std.mem.readInt(u32, bytes[insn.k..][0..4], builtin.cpu.arch.endian()),
             and_k => acc &= insn.k,
-            jeq_k => pc += if (acc == insn.k) insn.jt else insn.jf,
-            jge_k => pc += if (acc >= insn.k) insn.jt else insn.jf,
+            jeq_k => index += if (acc == insn.k) insn.jt else insn.jf,
+            jge_k => index += if (acc >= insn.k) insn.jt else insn.jf,
             ret_k => return insn.k,
             else => unreachable,
         }
@@ -187,6 +187,6 @@ extern "c" fn syscall(number: c_long, ...) c_long;
 /// escapes the filter by already running elsewhere.
 pub fn install(program: []const Insn) error{InstallFailed}!void {
     const prog = SockFprog{ .len = @intCast(program.len), .filter = program.ptr };
-    const rc = syscall(@backingInt(linux.SYS.seccomp), @as(c_long, SECCOMP.SET_MODE_FILTER), @as(c_long, SECCOMP.FILTER_FLAG.TSYNC), @intFromPtr(&prog));
-    if (rc != 0) return error.InstallFailed;
+    const result = syscall(@backingInt(linux.SYS.seccomp), @as(c_long, SECCOMP.SET_MODE_FILTER), @as(c_long, SECCOMP.FILTER_FLAG.TSYNC), @intFromPtr(&prog));
+    if (result != 0) return error.InstallFailed;
 }

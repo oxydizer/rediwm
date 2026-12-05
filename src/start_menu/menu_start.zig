@@ -130,7 +130,7 @@ pub fn itemFor(menu: *StartMenu, windows: *const Windows, index: usize, in_list:
             result.description,
         .pinned = menu.server.launcher_history.pinned(result.id),
         .pinnable = entry != null,
-        .running = if (entry) |e| windows.of(e.id, e.startup_wm_class) else .{},
+        .running = if (entry) |found| windows.of(found.id, found.startup_wm_class) else .{},
         .fallback_icon = if (result.is_settings) .settings else .generic,
     };
 }
@@ -150,8 +150,8 @@ pub const Windows = struct {
     fn collect(menu: *StartMenu, a: std.mem.Allocator) Windows {
         var ids: std.ArrayList([]const u8) = .empty;
         var workspaces: std.ArrayList(u8) = .empty;
-        var it = menu.server.world.toplevels.iterator(.forward);
-        while (it.next()) |top| {
+        var iterator = menu.server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |top| {
             if (!top.in_world or top.closing or top.backend_gone or top.tab_hidden) continue;
             if (top.live_rules.skip_taskbar orelse false) continue;
             const id = window_tabs.identity(top.appId());
@@ -166,12 +166,12 @@ pub const Windows = struct {
         var running: view.Running = .{};
         var workspace: ?u8 = null;
         var shared = true;
-        for (self.ids, self.workspaces) |id, ws| {
+        for (self.ids, self.workspaces) |id, shown_on| {
             if (!placeholder_match.matchesAppId(id, wm_class, desktop_id)) continue;
             running.windows += 1;
             if (workspace) |w| {
-                if (w != ws) shared = false;
-            } else workspace = ws;
+                if (w != shown_on) shared = false;
+            } else workspace = shown_on;
         }
         if (self.use_workspaces and shared) if (workspace) |w| {
             if (w != 0) running.workspace = w;

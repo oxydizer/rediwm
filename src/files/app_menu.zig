@@ -5,7 +5,7 @@ const i18n = @import("i18n");
 const tr = i18n.tr;
 const App = @import("app.zig").App;
 const archive = @import("archive.zig");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const header = @import("header.zig");
 const context_menu = @import("ui").context_menu;
 const IconId = @import("ui").layout.IconId;
@@ -19,7 +19,7 @@ const Sort = @import("app_model.zig").Sort;
 const nowMs = @import("app_draw.zig").nowMs;
 const placePinnable = App.placePinnable;
 
-const AppAction = enum { new_tab, new_window, show_hidden, folders_first, auto_sizes, terminal };
+const AppAction = enum { new_tab, new_window, select_all, invert_selection, show_hidden, folders_first, auto_sizes, terminal };
 
 /// Rows of the New menu. New Branch appears inside a repository.
 const NewAction = enum { folder, file, torrent, branch };
@@ -45,17 +45,17 @@ pub fn detailsActions(self: *App) []const DetailsAction {
 
 /// Opens the View menu under the Details button.
 pub fn openDetailsMenu(self: *App) void {
-    const r = header.rect(self.w, .list);
+    const area = header.rect(self.w, .list);
     self.focus = .file_view;
-    self.openMenu(.details, r.x, r.y + r.h + 4);
+    self.openMenu(.details, area.x, area.y + area.h + 4);
     self.invalidate();
 }
 
 /// Opens the scope menu from the Search split button.
 pub fn openSearchScopeMenu(self: *App) void {
-    const r = header.rect(self.w, .search);
+    const area = header.rect(self.w, .search);
     self.focus = .file_view;
-    self.openMenu(.search_scope, r.x, r.y + r.h + 4);
+    self.openMenu(.search_scope, area.x, area.y + area.h + 4);
     self.invalidate();
 }
 
@@ -107,12 +107,12 @@ pub fn runHeader(self: *App, action: header.Action) void {
             if (self.focused_index) |idx| self.revealIndex(idx);
         },
         .new, .sort, .filter => {
-            const r = header.rect(self.w, action);
+            const area = header.rect(self.w, action);
             self.openMenu(switch (action) {
                 .new => .new,
                 .sort => .sort,
                 else => .filter,
-            }, r.x, r.y + r.h + 4);
+            }, area.x, area.y + area.h + 4);
         },
         .search => {
             self.search_visible = !self.search_visible;
@@ -177,7 +177,7 @@ pub fn menuSeparatorBefore(self: *App, row: usize) bool {
         .sort => row == 2 or row == 4 or row == 6 or row == sort_options.len,
         .new => newActions(self)[row] == .branch,
         .details => detailsActions(self)[row] == .init_repository,
-        .app => row == @backingInt(AppAction.show_hidden) or row == @backingInt(AppAction.terminal),
+        .app => row == @backingInt(AppAction.select_all) or row == @backingInt(AppAction.show_hidden) or row == @backingInt(AppAction.terminal),
         else => false,
     };
 }
@@ -248,13 +248,22 @@ pub fn menuDisabled(self: *App, row: usize) bool {
         .sort => row == sort_options.len and self.folderViewIsDefault(),
         // One Git operation at a time.
         .details => detailsActions(self)[row] == .init_repository and @import("app_requests.zig").waiting(self, .git),
-        .app => row == @backingInt(AppAction.auto_sizes) and self.auto_sizes_save_pending,
+        .app => switch (@as(AppAction, @fromBackingInt(@intCast(row)))) {
+            .select_all, .invert_selection => self.items.items.len == 0 or !self.canBulkSelect(),
+            .auto_sizes => self.auto_sizes_save_pending,
+            else => false,
+        },
         else => false,
     };
 }
 
-// Faint shortcut text shown on the right of a context-menu row.
+// Faint shortcut text shown on the right of a menu row.
 pub fn menuHint(self: *App, row: usize) ?[]const u8 {
+    if (self.menu == .app) return switch (@as(AppAction, @fromBackingInt(@intCast(row)))) {
+        .select_all => "CTRL+A",
+        .invert_selection => "CTRL+SHIFT+I",
+        else => null,
+    };
     const label = self.menuLabels()[row];
     if (std.mem.eql(u8, label, tr("Properties"))) return "ALT+ENTER";
     if (self.menu != .file and self.menu != .background) return null;
@@ -551,7 +560,16 @@ pub fn menuLabels(self: *App) []const []const u8 {
             .normal => &.{ i18n.msg("New Folder"), i18n.msg("New File"), i18n.msg("Paste"), i18n.msg("Refresh") },
         },
         .chooser_filter => return if (self.chooser != null) self.chooser_filter_labels.items else &.{},
-        .app => &.{ i18n.msg("New Tab"), i18n.msg("New Window"), i18n.msg("Show hidden files"), i18n.msg("Folders first"), i18n.msg("Automatic folder sizes"), i18n.msg("Terminal") },
+        .app => &.{
+            i18n.msg("New Tab"),
+            i18n.msg("New Window"),
+            i18n.msg("Select All"),
+            i18n.msg("Invert Selection"),
+            i18n.msg("Show hidden files"),
+            i18n.msg("Folders first"),
+            i18n.msg("Automatic folder sizes"),
+            i18n.msg("Terminal"),
+        },
     };
     for (messages, 0..) |message, i| self.menu_label_text[i] = message.get();
     return self.menu_label_text[0..messages.len];
@@ -688,6 +706,8 @@ pub fn runMenu(self: *App, row: usize) void {
         .app => switch (@as(AppAction, @fromBackingInt(@intCast(row)))) {
             .new_tab => self.newTab(),
             .new_window => self.openWindowAt(self.tabStart(self.tab_selected)),
+            .select_all => self.applyBulkSelection(.all),
+            .invert_selection => self.applyBulkSelection(.invert),
             .show_hidden => self.toggleHidden(),
             .folders_first => {
                 self.folders_first = !self.folders_first;
@@ -828,7 +848,7 @@ pub fn renderMenu(self: *App, cr: *c.cairo_t) void {
         context_menu.row(cr, .{ .x = row.x, .y = row.y, .w = row.w, .h = row.h }, .{
             .label = label,
             .icon = self.menuIcon(i) orelse if (checked) @as(?IconId, .checkmark) else null,
-            .hint = if (context) self.menuHint(i) else null,
+            .hint = if (context or self.menu == .app) self.menuHint(i) else null,
             .selected = self.menu_selected == i,
             .separator = self.menuSeparatorBefore(i),
             .disabled = self.menuDisabled(i),

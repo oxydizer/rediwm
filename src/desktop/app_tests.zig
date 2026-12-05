@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const text = @import("ui").text;
 const damage_mod = @import("damage.zig");
 const Damage = damage_mod.Damage;
@@ -17,6 +17,127 @@ const nowMs = @import("app_draw.zig").nowMs;
 const NameCache = @import("app_draw.zig").NameCache;
 const drawName = @import("app_draw.zig").drawName;
 const label = @import("app_draw.zig").label;
+
+test "Open With accepts only current outstanding discovery and launch" {
+    var app = App{
+        .worker = undefined,
+        .edit = .open_with,
+        .open_with_token = 23,
+        .open_with_pending = true,
+    };
+    try std.testing.expect(app.acceptsOpenWithDiscovery(23));
+    try std.testing.expect(!app.acceptsOpenWithDiscovery(22));
+    try std.testing.expect(!app.acceptsOpenWithLaunch(23));
+
+    app.open_with_pending = false;
+    app.open_with_launch_pending = true;
+    try std.testing.expect(!app.acceptsOpenWithDiscovery(23));
+    try std.testing.expect(app.acceptsOpenWithLaunch(23));
+    try std.testing.expect(!app.acceptsOpenWithLaunch(24));
+
+    // Dismissing the picker invalidates both kinds of outstanding result.
+    app.closePicker();
+    try std.testing.expectEqual(@as(u64, 24), app.open_with_token);
+    try std.testing.expect(!app.open_with_pending);
+    try std.testing.expect(!app.open_with_launch_pending);
+    try std.testing.expect(!app.acceptsOpenWithDiscovery(23));
+    try std.testing.expect(!app.acceptsOpenWithLaunch(23));
+
+    app.edit = .none;
+    app.open_with_pending = true;
+    try std.testing.expect(!app.acceptsOpenWithDiscovery(24));
+}
+
+test "Desktop launches share a nonzero monotonically advancing token sequence" {
+    var app = App{ .worker = undefined, .launch_token = 40 };
+    try std.testing.expectEqual(@as(u64, 41), app.nextLaunchToken());
+    // Open With reserves from the same counter instead of reusing discovery IDs.
+    app.open_with_token = app.nextLaunchToken();
+    try std.testing.expectEqual(@as(u64, 42), app.open_with_token);
+    try std.testing.expectEqual(@as(u64, 43), app.nextLaunchToken());
+
+    app.launch_token = std.math.maxInt(u64);
+    try std.testing.expectEqual(@as(u64, 1), app.nextLaunchToken());
+}
+
+test "Open With distinguishes failed launch from failed default persistence" {
+    const Result = @import("watcher.zig").OpenWithLaunchResult;
+    try std.testing.expect(!(@as(Result, .{ .token = 1 }).opened()));
+    try std.testing.expect((@as(Result, .{ .token = 1, .succeeded = true }).opened()));
+    try std.testing.expect((@as(Result, .{ .token = 1, .default_failed = true }).opened()));
+}
+
+test "desktop Open With search supports keyboard focus and pointer selection" {
+    const picker = @import("../files/open_with.zig");
+    var app = App{
+        .worker = undefined,
+        .edit = .open_with,
+        .geometry = .{ .w = 360, .h = picker.minimumContentHeight(), .bottom = 0 },
+        .picker_scale = 1.5,
+        .applications = picker.State.fromApplications(.{ .arena = std.heap.ArenaAllocator.init(a) }),
+    };
+    defer app.closePicker();
+    const state = &app.applications.?;
+    app.key(c.XKB_KEY_a, "a");
+    app.key(c.XKB_KEY_b, "b");
+    try std.testing.expectEqualStrings("ab", state.search_edit.text.items);
+    app.key(c.XKB_KEY_Down, "");
+    try std.testing.expectEqual(.list, state.focus);
+    app.shift = true;
+    app.key(c.XKB_KEY_ISO_Left_Tab, "");
+    app.shift = false;
+    try std.testing.expectEqual(.search, state.focus);
+    app.key(c.XKB_KEY_Down, "");
+
+    const rect = state.searchRect(app.geometry.w, app.geometry.h);
+    app.motion(rect.x + 1, rect.y + rect.h / 2);
+    try std.testing.expectEqual(.text, app.cursor);
+    app.button(272, true);
+    try std.testing.expectEqual(.search, state.focus);
+    try std.testing.expectEqual(@as(usize, 0), state.search_edit.cursor);
+    app.motion(rect.x + rect.w - 1, rect.y + rect.h / 2);
+    try std.testing.expectEqual([2]usize{ 0, 2 }, state.search_edit.selection());
+    app.button(272, false);
+    app.motion(rect.x + 1, rect.y + rect.h / 2);
+    try std.testing.expectEqual([2]usize{ 0, 2 }, state.search_edit.selection());
+    app.key(c.XKB_KEY_c, "c");
+    try std.testing.expectEqualStrings("c", state.search_edit.text.items);
+    app.key(c.XKB_KEY_Return, "");
+    try std.testing.expectEqual(.open_with, app.edit);
+}
+
+test "desktop picker damages buttons on approach and clears their glow on leave" {
+    const picker = @import("../files/open_with.zig");
+    const theme = @import("ui").theme;
+    const saved_theme = theme.global;
+    defer theme.global = saved_theme;
+    theme.global = .{ .button_relief = .flat, .border_glow_reach = 16, .border_glow = .{ 1, 0, 0, 1 } };
+    var app = App{
+        .worker = undefined,
+        .geometry = .{ .w = 940, .h = 540, .bottom = 0 },
+        .edit = .add_app,
+        .applications = picker.State.initShortcuts(a, &.{}),
+    };
+    defer app.closePicker();
+    const geo = app.applications.?.geometry(940, 540);
+    const x = geo.box.x + geo.cancel.x + geo.cancel.w / 2;
+    const y = geo.box.y + geo.cancel.y + geo.cancel.h + 2;
+    app.motion(10, 10);
+    app.presented();
+    app.motion(x, y);
+    const cancel = &app.applications.?.cancel_button;
+    try std.testing.expectEqual(.idle, cancel.state.pointer);
+    try std.testing.expectEqual(@as(f32, 2), cancel.state.proximity_distance);
+    try std.testing.expect(app.dirty and !app.damage.full);
+    app.presented();
+    app.motion(x, y);
+    try std.testing.expect(!app.dirty);
+    app.leave();
+    try std.testing.expect(app.dirty and std.math.isInf(cancel.state.proximity_distance));
+    app.presented();
+    app.leave();
+    try std.testing.expect(!app.dirty);
+}
 
 test "button release does not cancel the launch triggered by its press" {
     var app = App{ .worker = undefined, .launching_until = 30000 };
@@ -182,8 +303,10 @@ test "desktop motion keeps menu highlights and moving selections live" {
     };
     app.icons.items = &builtin_icons;
     app.menu_icon = 0;
-    try std.testing.expectEqual(@as(usize, 1), app.menuLabels().len);
+    try std.testing.expectEqual(@as(usize, 2), app.menuLabels().len);
     try std.testing.expectEqualStrings("Open", app.menuLabels()[0]);
+    try std.testing.expectEqualStrings("Properties", app.menuLabels()[1]);
+    try std.testing.expectEqual(@import("ui").layout.IconId.view_list, app.menuIcon(1));
     app.menu_icon = 1;
     try std.testing.expectEqual(@as(usize, 3), app.menuLabels().len);
     try std.testing.expectEqualStrings("Open", app.menuLabels()[0]);

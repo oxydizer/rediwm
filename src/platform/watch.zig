@@ -43,24 +43,24 @@ const InotifyEvent = extern struct {
 const sys = switch (builtin.os.tag) {
     .linux => struct {
         fn init() ?i32 {
-            const rc = linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC);
-            return if (linux.errno(rc) == .SUCCESS) @intCast(rc) else null;
+            const result = linux.inotify_init1(linux.IN.NONBLOCK | linux.IN.CLOEXEC);
+            return if (linux.errno(result) == .SUCCESS) @intCast(result) else null;
         }
         fn close(fd: i32) void {
             _ = linux.close(fd);
         }
-        fn add(fd: i32, path: [*:0]const u8, m: u32) ?i32 {
-            const rc = linux.inotify_add_watch(fd, path, m);
-            return if (linux.errno(rc) == .SUCCESS) @intCast(rc) else null;
+        fn add(fd: i32, path: [*:0]const u8, bits: u32) ?i32 {
+            const result = linux.inotify_add_watch(fd, path, bits);
+            return if (linux.errno(result) == .SUCCESS) @intCast(result) else null;
         }
         fn remove(fd: i32, watch: i32) void {
             _ = linux.inotify_rm_watch(fd, watch);
         }
         /// Bytes read, or why not.
         fn read(fd: i32, buf: []u8) union(enum) { bytes: usize, interrupted, empty, broken } {
-            const rc = linux.read(fd, buf.ptr, buf.len);
-            return switch (linux.errno(rc)) {
-                .SUCCESS => .{ .bytes = rc },
+            const result = linux.read(fd, buf.ptr, buf.len);
+            return switch (linux.errno(result)) {
+                .SUCCESS => .{ .bytes = result },
                 .INTR => .interrupted,
                 .AGAIN => .empty,
                 else => .broken,
@@ -76,17 +76,17 @@ const sys = switch (builtin.os.tag) {
         fn close(fd: i32) void {
             _ = std.c.close(fd);
         }
-        fn add(fd: i32, path: [*:0]const u8, m: u32) ?i32 {
-            const wd = std.c.inotify_add_watch(fd, path, m);
-            return if (wd < 0) null else wd;
+        fn add(fd: i32, path: [*:0]const u8, bits: u32) ?i32 {
+            const watch = std.c.inotify_add_watch(fd, path, bits);
+            return if (watch < 0) null else watch;
         }
         fn remove(fd: i32, watch: i32) void {
             _ = std.c.inotify_rm_watch(fd, watch);
         }
         fn read(fd: i32, buf: []u8) union(enum) { bytes: usize, interrupted, empty, broken } {
-            const rc = std.c.read(fd, buf.ptr, buf.len);
-            if (rc >= 0) return .{ .bytes = @intCast(rc) };
-            return switch (std.posix.errno(rc)) {
+            const result = std.c.read(fd, buf.ptr, buf.len);
+            if (result >= 0) return .{ .bytes = @intCast(result) };
+            return switch (std.posix.errno(result)) {
                 .INTR => .interrupted,
                 .AGAIN => .empty,
                 else => .broken,
@@ -169,8 +169,8 @@ pub const Watcher = struct {
     /// events, so a set of watches can be refreshed before the old ones go.
     pub fn add(self: Watcher, path: []const u8, interest: Flags) ?Watch {
         var buf: [std.posix.PATH_MAX]u8 = undefined;
-        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return null;
-        return sys.add(self.fd, z.ptr, mask(interest));
+        const path_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return null;
+        return sys.add(self.fd, path_z.ptr, mask(interest));
     }
 
     /// `add`, falling back to the nearest existing parent directory, for
@@ -200,19 +200,19 @@ pub const Watcher = struct {
         var buf: [8192]u8 align(@alignOf(InotifyEvent)) = undefined;
         var batches: usize = 0;
         while (batches < max_batches) : (batches += 1) {
-            const rc = switch (sys.read(self.fd, &buf)) {
-                .bytes => |n| n,
+            const result = switch (sys.read(self.fd, &buf)) {
+                .bytes => |count| count,
                 .interrupted => continue,
                 .empty => return,
                 .broken => return error.Broken,
             };
-            if (rc == 0) return error.Broken;
+            if (result == 0) return error.Broken;
             var off: usize = 0;
-            while (off < rc) {
+            while (off < result) {
                 const body = off + @sizeOf(InotifyEvent);
-                if (body > rc) return error.Broken;
+                if (body > result) return error.Broken;
                 const raw: *const InotifyEvent = @ptrCast(@alignCast(&buf[off]));
-                if (raw.len > rc - body) return error.Broken;
+                if (raw.len > result - body) return error.Broken;
                 onEvent(ctx, .{
                     .watch = raw.wd,
                     .name = std.mem.sliceTo(buf[body..][0..raw.len], 0),
@@ -227,8 +227,8 @@ pub const Watcher = struct {
     pub fn flush(self: Watcher) bool {
         var seen = false;
         self.drain(&seen, struct {
-            fn event(s: *bool, _: Event) void {
-                s.* = true;
+            fn event(flag: *bool, _: Event) void {
+                flag.* = true;
             }
         }.event) catch return true;
         return seen;
@@ -236,30 +236,30 @@ pub const Watcher = struct {
 };
 
 fn mask(interest: Flags) u32 {
-    var m: u32 = IN.DELETE_SELF | IN.MOVE_SELF;
-    if (interest.created) m |= IN.CREATE;
-    if (interest.deleted) m |= IN.DELETE;
-    if (interest.modified) m |= IN.MODIFY;
-    if (interest.moved_from) m |= IN.MOVED_FROM;
-    if (interest.moved_to) m |= IN.MOVED_TO;
-    if (interest.written) m |= IN.CLOSE_WRITE;
-    if (interest.attrib) m |= IN.ATTRIB;
-    return m;
+    var bits: u32 = IN.DELETE_SELF | IN.MOVE_SELF;
+    if (interest.created) bits |= IN.CREATE;
+    if (interest.deleted) bits |= IN.DELETE;
+    if (interest.modified) bits |= IN.MODIFY;
+    if (interest.moved_from) bits |= IN.MOVED_FROM;
+    if (interest.moved_to) bits |= IN.MOVED_TO;
+    if (interest.written) bits |= IN.CLOSE_WRITE;
+    if (interest.attrib) bits |= IN.ATTRIB;
+    return bits;
 }
 
-fn flags(m: u32) Flags {
+fn flags(bits: u32) Flags {
     return .{
-        .created = m & IN.CREATE != 0,
-        .deleted = m & IN.DELETE != 0,
-        .modified = m & IN.MODIFY != 0,
-        .moved_from = m & IN.MOVED_FROM != 0,
-        .moved_to = m & IN.MOVED_TO != 0,
-        .written = m & IN.CLOSE_WRITE != 0,
-        .attrib = m & IN.ATTRIB != 0,
-        .self_gone = m & (IN.DELETE_SELF | IN.MOVE_SELF | IN.UNMOUNT) != 0,
-        .dropped = m & IN.IGNORED != 0,
-        .overflow = m & IN.Q_OVERFLOW != 0,
-        .is_dir = m & IN.ISDIR != 0,
+        .created = bits & IN.CREATE != 0,
+        .deleted = bits & IN.DELETE != 0,
+        .modified = bits & IN.MODIFY != 0,
+        .moved_from = bits & IN.MOVED_FROM != 0,
+        .moved_to = bits & IN.MOVED_TO != 0,
+        .written = bits & IN.CLOSE_WRITE != 0,
+        .attrib = bits & IN.ATTRIB != 0,
+        .self_gone = bits & (IN.DELETE_SELF | IN.MOVE_SELF | IN.UNMOUNT) != 0,
+        .dropped = bits & IN.IGNORED != 0,
+        .overflow = bits & IN.Q_OVERFLOW != 0,
+        .is_dir = bits & IN.ISDIR != 0,
     };
 }
 

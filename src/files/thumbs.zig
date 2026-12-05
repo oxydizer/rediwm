@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const platform = @import("platform");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const decode = @import("thumb_decode.zig");
 
 const a = std.heap.c_allocator;
@@ -179,7 +179,7 @@ pub const Service = struct {
     fn stopWorkers(self: *Service) void {
         self.requestStop();
         for (&self.threads) |*thread| {
-            if (thread.*) |t| t.join();
+            if (thread.*) |thread_value| thread_value.join();
             thread.* = null;
         }
     }

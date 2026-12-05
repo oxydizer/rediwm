@@ -38,13 +38,13 @@ pub const RequestId = union(enum) {
     pub fn clone(self: RequestId, allocator: std.mem.Allocator) !RequestId {
         return switch (self) {
             .integer => self,
-            .string => |s| .{ .string = try allocator.dupe(u8, s) },
+            .string => |string| .{ .string = try allocator.dupe(u8, string) },
         };
     }
 
     pub fn free(self: RequestId, allocator: std.mem.Allocator) void {
         switch (self) {
-            .string => |s| allocator.free(s),
+            .string => |string| allocator.free(string),
             .integer => {},
         }
     }
@@ -52,7 +52,7 @@ pub const RequestId = union(enum) {
     pub fn stringify(self: RequestId, writer: anytype) !void {
         switch (self) {
             .integer => |i| try writer.print("{d}", .{i}),
-            .string => |s| try writer.print("{f}", .{std.json.fmt(s, .{})}),
+            .string => |string| try writer.print("{f}", .{std.json.fmt(string, .{})}),
         }
     }
 };
@@ -137,9 +137,9 @@ pub const WindowData = struct {
         try jws.write(self.floating_override);
         try jws.objectField("workspace_id");
         try jws.write(self.workspace_id);
-        if (self.zone) |z| {
+        if (self.zone) |zone| {
             try jws.objectField("zone");
-            try jws.write(z);
+            try jws.write(zone);
         }
         try jws.objectField("x");
         try jws.write(self.x);
@@ -173,8 +173,8 @@ pub const WindowData = struct {
             try jws.objectField("tab_active");
             try jws.write(self.tab_active);
         }
-        if (self.placeholder) |ph| {
-            if (ph) {
+        if (self.placeholder) |placeholder| {
+            if (placeholder) {
                 try jws.objectField("placeholder");
                 try jws.write(true);
             }
@@ -620,6 +620,8 @@ pub const RuntimeInfoResult = struct {
     wlroots_version: []const u8 = "0.20",
     backend: []const u8,
     renderer: []const u8,
+    renderer_setting: []const u8 = "auto",
+    renderer_fallback: bool = false,
     outputs_count: usize,
     audio_available: bool,
     session_id: []const u8,
@@ -645,6 +647,8 @@ pub const DescribeIPCResult = struct {
     build_version: []const u8 = "0.1.0",
     backend: []const u8,
     renderer: []const u8,
+    renderer_setting: []const u8 = "auto",
+    renderer_fallback: bool = false,
     commands: []const CommandDesc,
     unavailable_reasons: []const []const u8,
 };

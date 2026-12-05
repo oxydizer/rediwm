@@ -1,5 +1,5 @@
 //! Allocation-free scan scheduling under the service mutex.
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const tree = @import("sizetree.zig");
 const Service = tree.Service;
 const Id = tree.Id;
@@ -39,7 +39,7 @@ pub fn enqueue(self: *Service, id: Id, level: Level) void {
         if (@backingInt(level) < @backingInt(node.level)) node.level = level;
         return;
     }
-    if (node.queued) |q| if (@backingInt(q) <= @backingInt(level)) return;
+    if (node.queued) |queued| if (@backingInt(queued) <= @backingInt(level)) return;
     self.unqueue(id);
     const queue = &self.queues[@backingInt(level)];
     node.queue_prev = queue.last;

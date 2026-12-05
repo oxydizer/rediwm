@@ -12,6 +12,16 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
     if (@import("app_audio_playlist.zig").button(self, button, pressed)) return;
     if (button == 0x110 and !pressed and @import("app_audio_bar.zig").release(self)) return;
     if (self.terminalButton(button, pressed)) return;
+    if (button == 0x112 and pressed and self.tabs_visible and self.chooser == null and
+        self.dialog == null and self.menu == null and !self.search_visible and self.focus != .location_bar)
+    {
+        const field = header.field(self.w);
+        const x = self.mouse_x;
+        const y = self.mouse_y;
+        if (field.contains(x, y) and y >= field.y + header.field_pad_y and y < field.y + field.h - header.field_pad_y) {
+            if (self.breadcrumbs(null, x)) |hit| return @import("app_tabs.zig").openBreadcrumbTab(self, hit.path);
+        }
+    }
     if (pressed and self.dialog == null and self.menu == null and self.focus == .terminal) {
         self.focus = .file_view;
         self.terminalDamage();
@@ -138,7 +148,7 @@ fn releaseButton(self: *App, button: u32) void {
         if (self.endBookmarkPress()) return;
         const open_index = self.open_on_release;
         if (self.collapse_on_release) |idx| {
-            for (self.items.items, 0..) |*it, i| it.selected = i == idx;
+            for (self.items.items, 0..) |*item, i| item.selected = i == idx;
             self.invalidate();
         }
         if (self.deselect_on_release) |idx| {
@@ -213,75 +223,35 @@ fn dialogClick(self: *App, dlg: Dialog, x: f64, y: f64) void {
         }
         return;
     }
-    const dw: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
-    const dh = self.smallDialogHeight();
-    const dx = (@as(f64, @floatFromInt(self.w)) - dw) / 2.0;
-    const dy = (@as(f64, @floatFromInt(self.h)) - dh) / 2.0;
+    const footer = @import("app_dialog_buttons.zig").Footer.init(self);
+    const dx = footer.panel.x;
+    const dy = footer.panel.y;
+    const dw = footer.panel.w;
+    const dh = footer.panel.h;
 
-    if (dlg.kind == .quit_jobs) {
-        const button_w = (dw - 48) / 3;
-        const choices = [_]@import("app_quit.zig").Choice{ .keep, .stop, .cancel };
-        for (choices, 0..) |choice, i| {
-            const left = dx + 16 + @as(f64, @floatFromInt(i)) * (button_w + 8);
-            if (x >= left and x <= left + button_w and y >= dy + 84 and y <= dy + 112) {
-                @import("app_quit.zig").choose(self, choice);
-                return;
-            }
-        }
-        if (x < dx or x > dx + dw or y < dy or y > dy + dh) @import("app_quit.zig").choose(self, .cancel);
+    if (dlg.kind == .conflict and dlg.service_conflict and self.applyAllRect().contains(x, y)) {
+        self.toggleApplyAll();
         return;
     }
-    if (dlg.kind == .conflict) {
-        if (dlg.service_conflict and self.applyAllRect().contains(x, y)) {
-            self.toggleApplyAll();
-            return;
+    if (footer.hit(x, y)) |index| {
+        switch (dlg.kind) {
+            .quit_jobs => {
+                const choices = [_]@import("app_quit.zig").Choice{ .keep, .stop, .cancel };
+                @import("app_quit.zig").choose(self, choices[index]);
+            },
+            .conflict => {
+                const Action = @import("app_dialogs.zig").ConflictAction;
+                const actions: []const Action = if (footer.count == 4) &.{ .skip, .merge, .rename, .cancel } else &.{ .skip, .rename, .cancel };
+                self.resolveConflictDialog(actions[index]);
+            },
+            else => if (index == 0) self.confirmDialog() else self.closeDialog(),
         }
-        if (self.managerConflictCanMerge()) {
-            const button_width = (dw - 56) / 4;
-            if (x >= dx + 16 and x <= dx + 16 + button_width and y >= dy + 84 and y <= dy + 112) {
-                self.resolveConflictDialog(.skip);
-                return;
-            }
-            if (x >= dx + 24 + button_width and x <= dx + 24 + 2 * button_width and y >= dy + 84 and y <= dy + 112) {
-                self.resolveConflictDialog(.merge);
-                return;
-            }
-            if (x >= dx + 32 + 2 * button_width and x <= dx + 32 + 3 * button_width and y >= dy + 84 and y <= dy + 112) {
-                self.resolveConflictDialog(.rename);
-                return;
-            }
-            if (x >= dx + 40 + 3 * button_width and x <= dx + dw - 16 and y >= dy + 84 and y <= dy + 112) {
-                self.resolveConflictDialog(.cancel);
-                return;
-            }
-        } else {
-            // Skip [dx + 16 .. dx + 16 + (dw - 48) / 3]
-            if (x >= dx + 16 and x <= dx + 16 + (dw - 48) / 3 and y >= dy + 84 and y <= dy + 112) {
-                self.resolveConflictDialog(.skip);
-                return;
-            }
-            // Rename [dx + 24 + (dw - 48) / 3 .. dx + 24 + 2 * (dw - 48) / 3]
-            if (x >= dx + 24 + (dw - 48) / 3 and x <= dx + 24 + 2 * (dw - 48) / 3 and y >= dy + 84 and y <= dy + 112) {
-                self.resolveConflictDialog(.rename);
-                return;
-            }
-            // Cancel [dx + 32 + 2 * (dw - 48) / 3 .. dx + dw - 16]
-            if (x >= dx + 32 + 2 * (dw - 48) / 3 and x <= dx + dw - 16 and y >= dy + 84 and y <= dy + 112) {
-                self.resolveConflictDialog(.cancel);
-                return;
-            }
-        }
-    } else {
-        // OK [dx + dw - 184 .. dx + dw - 104]
-        if (x >= dx + dw - 184 and x <= dx + dw - 104 and y >= dy + 84 and y <= dy + 112) {
-            self.confirmDialog();
-            return;
-        }
-        // Cancel [dx + dw - 96 .. dx + dw - 16]
-        if (x >= dx + dw - 96 and x <= dx + dw - 16 and y >= dy + 84 and y <= dy + 112) {
-            self.closeDialog();
-            return;
-        }
+        return;
+    }
+
+    if (dlg.kind == .quit_jobs) {
+        if (x < dx or x > dx + dw or y < dy or y > dy + dh) @import("app_quit.zig").choose(self, .cancel);
+        return;
     }
 
     if (self.activeEditor() != null and x >= dx + 16 and x < dx + dw - 16 and y >= dy + 42 and y < dy + 72) {
@@ -309,12 +279,12 @@ fn secondaryClick(self: *App, x: f64, y: f64) void {
         const hit = self.itemAt(x, y);
         if (hit) |idx| {
             if (!self.items.items[idx].selected) {
-                for (self.items.items, 0..) |*it, i| it.selected = i == idx;
+                for (self.items.items, 0..) |*item, i| item.selected = i == idx;
             }
             self.focused_index = idx;
             self.selection_anchor = idx;
         } else {
-            for (self.items.items) |*it| it.selected = false;
+            for (self.items.items) |*item| item.selected = false;
             self.focused_index = null;
             self.selection_anchor = null;
         }
@@ -474,8 +444,8 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
         if (self.shift and self.selection_anchor != null and (self.chooser == null or self.chooser.?.multiple)) {
             const start = @min(self.selection_anchor.?, idx);
             const end = @max(self.selection_anchor.?, idx);
-            for (self.items.items, 0..) |*it, i| {
-                it.selected = (i >= start and i <= end);
+            for (self.items.items, 0..) |*item, i| {
+                item.selected = (i >= start and i <= end);
             }
         } else if (self.ctrl and (self.chooser == null or self.chooser.?.multiple)) {
             if (button == 0x110 and self.chooser == null and self.items.items[idx].selected) {
@@ -488,7 +458,7 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
             if (button == 0x110 and self.items.items[idx].selected) {
                 self.collapse_on_release = idx;
             } else {
-                for (self.items.items, 0..) |*it, i| it.selected = i == idx;
+                for (self.items.items, 0..) |*item, i| item.selected = i == idx;
             }
             self.selection_anchor = idx;
         }
@@ -499,12 +469,12 @@ fn contentPress(self: *App, button: u32, x: f64, y: f64, now: i64) void {
         // A background press starts a rubber-band selection; pressing
         // an item still starts an outgoing file drag.
         if (button == 0x110 and (self.chooser == null or self.chooser.?.multiple)) {
-            for (self.items.items) |*it| it.selected_before_band = it.selected;
+            for (self.items.items) |*item| item.selected_before_band = item.selected;
             self.selection_band = .{ .x = x, .y = y + @as(f64, @floatFromInt(self.scroll_y)), .toggle = self.ctrl, .extend = self.shift, .last_ms = now };
             self.last_click_index = null;
         }
         if (!self.ctrl and !self.shift) {
-            for (self.items.items) |*it| it.selected = false;
+            for (self.items.items) |*item| item.selected = false;
             self.selection_anchor = null;
             self.focused_index = null;
         }

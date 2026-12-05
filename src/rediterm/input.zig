@@ -168,12 +168,12 @@ pub fn handleKey(self: *App, sym: u32, text: []const u8) void {
         action = null;
     }
     // The echo (or anything else the key changes in the engine) asks for a frame.
-    if (action) |a| switch (a) {
+    if (action) |wanted| switch (wanted) {
         .copy => self.copySelection(),
         .paste => self.requestPaste(),
         .page_up, .page_down => {
             const page: c_int = @max(1, tc.ft_rows(session) - 1);
-            tc.ft_scroll(session, if (a == .page_up) page else -page);
+            tc.ft_scroll(session, if (wanted == .page_up) page else -page);
             self.dirty = true;
         },
         .previous_prompt, .next_prompt, .new_window, .new_tab, .close_tab, .zoom_in, .zoom_out, .zoom_reset, .find, .hints => unreachable,
@@ -217,12 +217,12 @@ pub fn keyRepeats(self: *App, sym: u32, text: []const u8) bool {
     const session = tab.session orelse return false;
     const action = shortcutOf(self, sym);
     if (jumpsPrompts(action, session)) return true;
-    if (action) |a| if (a != .previous_prompt and a != .next_prompt) return a == .page_up or a == .page_down;
+    if (action) |wanted| if (wanted != .previous_prompt and wanted != .next_prompt) return wanted == .page_up or wanted == .page_down;
     return tc.ft_running(session);
 }
 
-fn row(session: *tc.FT, p: model.Point) c_int {
-    return @intCast(p.line - tc.ft_line(session) + tc.ft_offset(session));
+fn row(session: *tc.FT, point: model.Point) c_int {
+    return @intCast(point.line - tc.ft_line(session) + tc.ft_offset(session));
 }
 
 fn reportsMouse(self: *const App, session: *tc.FT) bool {
@@ -247,8 +247,8 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
         tab.selection = self.selection_drag.move(session, self.selectionGrid(), x, y, nowMs());
         self.dirty = true;
     } else if (self.mouse_buttons != 0 or (!self.overScrollbar() and y >= controls.inset(self) and reportsMouse(self, session))) {
-        const p = self.pointAt(session, x, y);
-        tc.ft_mouse(session, row(session, p), p.col, 0, false, modifiers(self));
+        const point = self.pointAt(session, x, y);
+        tc.ft_mouse(session, row(session, point), point.col, 0, false, modifiers(self));
     }
 }
 
@@ -271,14 +271,14 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         else => 0,
     };
     const bit: u8 = if (mouse_button > 0) @as(u8, 1) << @intCast(mouse_button - 1) else 0;
-    const p = self.pointAt(session, self.mouse_x, self.mouse_y);
+    const point = self.pointAt(session, self.mouse_x, self.mouse_y);
     if (!pressed) {
         if (button == 0x110 and self.scrollbar_drag.active) {
             self.scrollbar_drag.end();
             return;
         }
         if (self.mouse_buttons & bit != 0) {
-            tc.ft_mouse(session, row(session, p), p.col, mouse_button, false, modifiers(self));
+            tc.ft_mouse(session, row(session, point), point.col, mouse_button, false, modifiers(self));
             self.mouse_buttons &= ~bit;
         } else if (button == 0x110 and self.selection_drag.active) {
             self.selection_drag.finish();
@@ -306,11 +306,11 @@ pub fn handleButton(self: *App, button: u32, pressed: bool) void {
         }
     }
     if (mouse_button != 0 and reportsMouse(self, session)) {
-        tc.ft_mouse(session, row(session, p), p.col, mouse_button, true, modifiers(self));
+        tc.ft_mouse(session, row(session, point), point.col, mouse_button, true, modifiers(self));
         self.mouse_buttons |= bit;
     } else if (self.mouse_y >= controls.inset(self) and self.mouse_y < @as(f64, @floatFromInt(self.h))) {
         if (button == 0x110) {
-            tab.selection = self.selection_drag.begin(session, tab.selection, p, self.mouse_x, self.mouse_y, self.shift, nowMs());
+            tab.selection = self.selection_drag.begin(session, tab.selection, point, self.mouse_x, self.mouse_y, self.shift, nowMs());
             self.dirty = true;
         } else if (button == 0x112) {
             self.primary_paste_tab = tab.id;
@@ -326,10 +326,10 @@ pub fn cancelDrag(self: *App) void {
     self.selection_drag.cancel();
     self.scrollbar_drag.end();
     if (self.mouse_buttons != 0) if (self.current()) |tab| if (tab.session) |session| {
-        const p = self.pointAt(session, self.mouse_x, self.mouse_y);
+        const point = self.pointAt(session, self.mouse_x, self.mouse_y);
         for (0..3) |index| {
             if (self.mouse_buttons & (@as(u8, 1) << @intCast(index)) != 0)
-                tc.ft_mouse(session, row(session, p), p.col, @intCast(index + 1), false, modifiers(self));
+                tc.ft_mouse(session, row(session, point), point.col, @intCast(index + 1), false, modifiers(self));
         }
     };
     self.mouse_buttons = 0;
@@ -360,8 +360,8 @@ pub fn handleAxis(self: *App, _: f64, dy: f64) void {
     self.wheel -= @as(f64, @floatFromInt(lines)) * @import("app.zig").wheel_step;
     const count: usize = @intCast(@min(@abs(lines), 16));
     if (reportsMouse(self, session) and !self.overScrollbar()) {
-        const p = self.pointAt(session, self.mouse_x, self.mouse_y);
-        for (0..count) |_| tc.ft_mouse(session, row(session, p), p.col, if (lines < 0) 4 else 5, true, modifiers(self));
+        const point = self.pointAt(session, self.mouse_x, self.mouse_y);
+        for (0..count) |_| tc.ft_mouse(session, row(session, point), point.col, if (lines < 0) 4 else 5, true, modifiers(self));
     } else if (tc.ft_alternate(session)) {
         if (!tc.ft_running(session)) return;
         const sym: u32 = if (lines < 0) c.XKB_KEY_Up else c.XKB_KEY_Down;

@@ -24,21 +24,21 @@ pub const Window = struct {
     }
 
     pub fn summary(self: *const Window) Summary {
-        const n: usize = @intCast(@min(self.count, capacity));
-        if (n == 0) return .{};
+        const count: usize = @intCast(@min(self.count, capacity));
+        if (count == 0) return .{};
         var sorted: [capacity]u64 = undefined;
-        @memcpy(sorted[0..n], self.values[0..n]);
-        std.mem.sort(u64, sorted[0..n], {}, std.sort.asc(u64));
+        @memcpy(sorted[0..count], self.values[0..count]);
+        std.mem.sort(u64, sorted[0..count], {}, std.sort.asc(u64));
         var total: f64 = 0;
-        for (sorted[0..n]) |ns| total += @floatFromInt(ns);
+        for (sorted[0..count]) |ns| total += @floatFromInt(ns);
         return .{
-            .samples = n,
+            .samples = count,
             .total_samples = self.count,
-            .avg_ms = total / @as(f64, @floatFromInt(n)) / 1e6,
-            .p50_ms = ms(sorted[(n * 50 + 99) / 100 - 1]),
-            .p95_ms = ms(sorted[(n * 95 + 99) / 100 - 1]),
-            .p99_ms = ms(sorted[(n * 99 + 99) / 100 - 1]),
-            .max_ms = ms(sorted[n - 1]),
+            .avg_ms = total / @as(f64, @floatFromInt(count)) / 1e6,
+            .p50_ms = ms(sorted[(count * 50 + 99) / 100 - 1]),
+            .p95_ms = ms(sorted[(count * 95 + 99) / 100 - 1]),
+            .p99_ms = ms(sorted[(count * 99 + 99) / 100 - 1]),
+            .max_ms = ms(sorted[count - 1]),
         };
     }
 };

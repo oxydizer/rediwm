@@ -166,11 +166,11 @@ pub const Client = struct {
             return @import("../config_runtime/actions.zig").spawnArgv(self.server, argv);
         }
         const token = self.server.activation.createToken();
-        if (token) |t| t.data = @ptrCast(&self.server.activation);
+        if (token) |activation| activation.data = @ptrCast(&self.server.activation);
         const params = std.json.Stringify.valueAlloc(gpa, .{
             .path = path,
             .job_id = job_id,
-            .activation_token = if (token) |t| std.mem.span(t.name()) else null,
+            .activation_token = if (token) |activation| std.mem.span(activation.name()) else null,
         }, .{ .emit_null_optional_fields = false }) catch return;
         defer gpa.free(params);
         self.request("OpenWindow", params);
@@ -186,14 +186,14 @@ pub const Client = struct {
 
     fn flush(self: *Client) void {
         while (self.outbox.items.len > 0) {
-            const n = c.send(self.fd, self.outbox.items.ptr, self.outbox.items.len, c.MSG_NOSIGNAL);
-            if (n < 0) {
-                const err = std.posix.errno(n);
+            const wrote = c.send(self.fd, self.outbox.items.ptr, self.outbox.items.len, c.MSG_NOSIGNAL);
+            if (wrote < 0) {
+                const err = std.posix.errno(wrote);
                 if (err == .INTR) continue;
                 if (err != .AGAIN) return self.disconnect();
                 break;
             }
-            const sent: usize = @intCast(n);
+            const sent: usize = @intCast(wrote);
             std.mem.copyForwards(u8, self.outbox.items[0 .. self.outbox.items.len - sent], self.outbox.items[sent..]);
             self.outbox.shrinkRetainingCapacity(self.outbox.items.len - sent);
         }
@@ -213,15 +213,15 @@ pub const Client = struct {
         for (0..16) |_| {
             self.inbox.ensureUnusedCapacity(gpa, 64 * 1024) catch return self.disconnect();
             const room = self.inbox.unusedCapacitySlice();
-            const n = c.read(self.fd, room.ptr, room.len);
-            if (n == 0) return self.disconnect();
-            if (n < 0) {
-                const err = std.posix.errno(n);
+            const got = c.read(self.fd, room.ptr, room.len);
+            if (got == 0) return self.disconnect();
+            if (got < 0) {
+                const err = std.posix.errno(got);
                 if (err == .INTR) continue;
                 if (err == .AGAIN) break;
                 return self.disconnect();
             }
-            self.inbox.items.len += @intCast(n);
+            self.inbox.items.len += @intCast(got);
             any = self.takeLines() or any;
             if (self.fd < 0) return;
         }

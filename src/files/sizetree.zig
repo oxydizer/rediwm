@@ -27,7 +27,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const platform = @import("platform");
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const Allocator = std.mem.Allocator;
 const worker = @import("sizetree_worker.zig");
 const schedule = @import("sizetree_schedule.zig");
@@ -248,7 +248,7 @@ pub const Service = struct {
         var spawned: std.ArrayList(std.Thread) = .empty;
         errdefer {
             self.requestStop();
-            for (spawned.items) |t| t.join();
+            for (spawned.items) |thread| thread.join();
             spawned.deinit(allocator);
         }
         // No threads: nothing is ever measured (tests).
@@ -259,8 +259,8 @@ pub const Service = struct {
 
     /// A sensible worker count: metadata reads gain little past a few.
     pub fn defaultThreads() usize {
-        const n = c.sysconf(c._SC_NPROCESSORS_ONLN);
-        const count: usize = if (n > 0) @intCast(n) else 1;
+        const online = c.sysconf(c._SC_NPROCESSORS_ONLN);
+        const count: usize = if (online > 0) @intCast(online) else 1;
         return std.math.clamp(count / 2, 2, 6);
     }
 
@@ -275,7 +275,7 @@ pub const Service = struct {
     /// everything. Safe from a reaper thread.
     pub fn destroy(self: *Service) void {
         self.requestStop();
-        for (self.threads) |t| t.join();
+        for (self.threads) |thread| thread.join();
         const a = self.allocator;
         a.free(self.threads);
         for (self.nodes.items) |*node| if (node.live) {
@@ -286,8 +286,8 @@ pub const Service = struct {
         self.inactive_roots.deinit(a);
         self.inactive_paths.deinit(a);
         self.by_key.deinit(a);
-        var it = self.paths.valueIterator();
-        while (it.next()) |entry| {
+        var iterator = self.paths.valueIterator();
+        while (iterator.next()) |entry| {
             std.debug.assert(entry.*.owners == 0);
             entry.*.release(a);
         }
@@ -346,14 +346,14 @@ pub const Service = struct {
     }
 
     pub fn reportLockSample(sample: ?LockSample) void {
-        const s = sample orelse return;
+        const taken = sample orelse return;
         std.log.warn("size-lock: {s}:{d} {s} wait_us={d} hold_us={d} nodes={d}", .{
-            s.caller.file,
-            s.caller.line,
-            s.caller.fn_name,
-            @divTrunc(s.wait, 1000),
-            @divTrunc(s.hold, 1000),
-            s.nodes,
+            taken.caller.file,
+            taken.caller.line,
+            taken.caller.fn_name,
+            @divTrunc(taken.wait, 1000),
+            @divTrunc(taken.hold, 1000),
+            taken.nodes,
         });
     }
 
@@ -669,9 +669,9 @@ pub const Service = struct {
                 self.prefer_scan = true;
                 return .{ .work = .{ .resolve = job }, .path = null };
             };
-            for (&self.queues) |*q| {
-                while (q.first != no_id) {
-                    const id = q.first;
+            for (&self.queues) |*queue| {
+                while (queue.first != no_id) {
+                    const id = queue.first;
                     const node = &self.nodes.items[id];
                     const ref = self.refOf(id);
                     self.unqueue(id);
@@ -789,8 +789,8 @@ pub const Service = struct {
 
     pub const finishScan = reconcile.finishScan;
 
-    pub fn isAncestor(self: *Service, maybe: Id, of: Id) bool {
-        var at = self.nodes.items[of].parent;
+    pub fn isAncestor(self: *Service, maybe: Id, ancestor: Id) bool {
+        var at = self.nodes.items[ancestor].parent;
         while (at != no_id) : (at = self.nodes.items[at].parent) if (at == maybe) return true;
         return false;
     }

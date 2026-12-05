@@ -53,8 +53,8 @@ pub fn sandboxed(server: *const Server, client: *const wl.Client) bool {
 pub fn clientAllowedGroups(server: *const Server, client: *const wl.Client) GroupSet {
     const mgr = server.security_context orelse return GroupSet.empty;
     const state = mgr.lookupClient(client) orelse return GroupSet.empty;
-    const app_id = if (state.app_id) |s| std.mem.span(s) else return GroupSet.empty;
-    const engine = if (state.sandbox_engine) |s| std.mem.span(s) else null;
+    const app_id = if (state.app_id) |app_id_value| std.mem.span(app_id_value) else return GroupSet.empty;
+    const engine = if (state.sandbox_engine) |sandbox_engine| std.mem.span(sandbox_engine) else null;
     return server.config.sandboxAllowGroups(app_id, engine);
 }
 
@@ -64,7 +64,7 @@ pub fn pureFilterDecision(
     allowed: GroupSet,
     global_name: []const u8,
 ) bool {
-    if (is_xwayland_decision) |v| return v;
+    if (is_xwayland_decision) |decided| return decided;
     if (is_sandboxed) {
         if (privileged(global_name)) |priv| {
             const group = priv.group orelse return false;
@@ -79,8 +79,8 @@ pub fn isGlobalVisible(
     client: *const wl.Client,
     global: *const wl.Global,
 ) bool {
-    if (server.xwayland) |xw| {
-        if (xw.globalVisible(client, global)) |v| return v;
+    if (server.xwayland) |xwayland| {
+        if (xwayland.globalVisible(client, global)) |decided| return decided;
     }
     if (sandboxed(server, client)) {
         const name = std.mem.span(global.getInterface().name);

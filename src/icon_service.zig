@@ -160,7 +160,7 @@ pub const IconService = struct {
         self.dropQueuedLocked(&self.job_queue_speculative);
         self.broadcast();
         self.unlock();
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
 
         if (self.eventfd >= 0) _ = c.close(self.eventfd);
 
@@ -246,10 +246,10 @@ pub const IconService = struct {
         var buf: [512]u8 = undefined;
         const key = formatKey(&buf, size_px, name) orelse return .missing;
 
-        if (self.published.getPtr(key)) |p| {
-            p.last_used = self.nextTouch();
+        if (self.published.getPtr(key)) |entry| {
+            entry.last_used = self.nextTouch();
             stats.recordIconCacheHit();
-            return if (p.entry) |e| .{ .ready = e } else .missing;
+            return if (entry.entry) |entry_value| .{ .ready = entry_value } else .missing;
         }
         stats.recordIconCacheMiss();
         self.enqueue(key, .essential);
@@ -289,7 +289,7 @@ pub const IconService = struct {
     // `self.mutex`.
     fn dropQueuedLocked(self: *IconService, queue: *std.ArrayList(Job)) void {
         for (queue.items) |job| {
-            if (self.in_flight.fetchRemove(job.key)) |kv| self.allocator.free(kv.key);
+            if (self.in_flight.fetchRemove(job.key)) |removed| self.allocator.free(removed.key);
         }
         queue.clearRetainingCapacity();
     }
@@ -308,7 +308,7 @@ pub const IconService = struct {
         self.dropQueuedLocked(&self.job_queue_speculative);
         self.broadcast();
         self.unlock();
-        if (self.thread) |t| t.join();
+        if (self.thread) |thread| thread.join();
         self.thread = null;
         self.drainCompletions();
         self.invalidateAll();
@@ -332,8 +332,8 @@ pub const IconService = struct {
     /// Forget published names and reclaim unpinned rasters. Reuse the ID
     /// records for pinned rasters so this transition needs no allocation.
     pub fn invalidateAll(self: *IconService) void {
-        var it = self.published.iterator();
-        while (it.next()) |record| {
+        var iterator = self.published.iterator();
+        while (iterator.next()) |record| {
             const published = record.value_ptr.*;
             if (published.entry) |entry| {
                 if (published.refcount == 0) {
@@ -361,9 +361,9 @@ pub const IconService = struct {
         self.installed_epoch += 1;
         var misses: std.ArrayList([]const u8) = .empty;
         defer misses.deinit(self.allocator);
-        var it = self.published.iterator();
-        while (it.next()) |e| {
-            if (e.value_ptr.entry == null) misses.append(self.allocator, e.key_ptr.*) catch break;
+        var iterator = self.published.iterator();
+        while (iterator.next()) |item| {
+            if (item.value_ptr.entry == null) misses.append(self.allocator, item.key_ptr.*) catch break;
         }
         for (misses.items) |key| self.evictKey(key);
     }
@@ -374,9 +374,9 @@ pub const IconService = struct {
         const record = self.ids.getPtr(id) orelse return;
         switch (record.*) {
             .published => |key| {
-                const p = self.published.getPtr(key).?;
-                if (p.refcount == 0) self.unpinned_bytes -= p.bytes;
-                p.refcount +|= 1;
+                const entry = self.published.getPtr(key).?;
+                if (entry.refcount == 0) self.unpinned_bytes -= entry.bytes;
+                entry.refcount +|= 1;
             },
             .retired => |*raster| raster.refcount +|= 1,
         }
@@ -388,12 +388,12 @@ pub const IconService = struct {
         const record = self.ids.getPtr(id) orelse return;
         switch (record.*) {
             .published => |key| {
-                const p = self.published.getPtr(key).?;
-                if (p.refcount == 0) return;
-                p.refcount -= 1;
-                if (p.refcount == 0) {
-                    p.last_used = self.nextTouch();
-                    self.unpinned_bytes += p.bytes;
+                const entry = self.published.getPtr(key).?;
+                if (entry.refcount == 0) return;
+                entry.refcount -= 1;
+                if (entry.refcount == 0) {
+                    entry.last_used = self.nextTouch();
+                    self.unpinned_bytes += entry.bytes;
                     self.evictOverBudget();
                 }
             },
@@ -485,9 +485,9 @@ pub const IconService = struct {
                 self.insertPublished(owned_key, null, 0);
                 stats.recordIconDecode(decode_ns, 0);
             },
-            .ready => |d| {
-                const bytes = d.pixels.len * @sizeOf(u32);
-                self.insertPublished(owned_key, d, bytes);
+            .ready => |done| {
+                const bytes = done.pixels.len * @sizeOf(u32);
+                self.insertPublished(owned_key, done, bytes);
                 stats.recordIconDecode(decode_ns, bytes);
             },
         }
@@ -531,12 +531,12 @@ pub const IconService = struct {
         while (self.unpinned_bytes > speculative_budget_bytes) {
             var victim: ?[]const u8 = null;
             var victim_last_used: u64 = std.math.maxInt(u64);
-            var it = self.published.iterator();
-            while (it.next()) |e| {
-                if (e.value_ptr.refcount != 0 or e.value_ptr.bytes == 0) continue;
-                if (e.value_ptr.last_used < victim_last_used) {
-                    victim_last_used = e.value_ptr.last_used;
-                    victim = e.key_ptr.*;
+            var iterator = self.published.iterator();
+            while (iterator.next()) |item| {
+                if (item.value_ptr.refcount != 0 or item.value_ptr.bytes == 0) continue;
+                if (item.value_ptr.last_used < victim_last_used) {
+                    victim_last_used = item.value_ptr.last_used;
+                    victim = item.key_ptr.*;
                 }
             }
             const key = victim orelse return; // nothing left that's safe to evict
@@ -545,13 +545,13 @@ pub const IconService = struct {
     }
 
     fn evictKey(self: *IconService, key: []const u8) void {
-        const kv = self.published.fetchRemove(key) orelse return;
-        if (kv.value.entry) |e| {
-            self.pixel_allocator.free(e.pixels);
-            _ = self.ids.remove(e.id);
+        const removed = self.published.fetchRemove(key) orelse return;
+        if (removed.value.entry) |entry| {
+            self.pixel_allocator.free(entry.pixels);
+            _ = self.ids.remove(entry.id);
         }
-        self.unpinned_bytes -= kv.value.bytes;
-        self.allocator.free(kv.key);
+        self.unpinned_bytes -= removed.value.bytes;
+        self.allocator.free(removed.key);
     }
 
     fn resolveOne(cfg: icon_theme.Config, io: Io, key: []const u8) Decoded {
@@ -562,7 +562,7 @@ pub const IconService = struct {
             log.warn("resolveOne: transient icon lookup failure for '{s}': {}", .{ name, err });
             return .failed;
         };
-        return if (result) |e| .{ .ready = e } else .missing;
+        return if (result) |entry| .{ .ready = entry } else .missing;
     }
 
     fn run(self: *IconService) void {
@@ -583,9 +583,9 @@ pub const IconService = struct {
                 self.job_queue_speculative.orderedRemove(0);
             self.unlock();
 
-            const t0 = stats.nowNs();
+            const started = stats.nowNs();
             const decoded = resolveOne(self.cfg, self.io, job.key);
-            const decode_ns = stats.nowNs() -% t0;
+            const decode_ns = stats.nowNs() -% started;
 
             self.lock();
             self.result_queue.append(self.allocator, .{ .key = job.key, .decoded = decoded, .decode_ns = decode_ns, .epoch = job.epoch }) catch |err| {

@@ -125,7 +125,7 @@ pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
         break :blk &manager.strips[id - 1];
     } else null;
     const top = bar.server.findToplevelById(dragged_id) orelse return false;
-    const strip_drag = if (strip) |s| s.contains(tiling.key(top)) else false;
+    const strip_drag = if (strip) |found| found.contains(tiling.key(top)) else false;
 
     const now_ms = nowMs();
     var slots: std.ArrayList(ChipSlot) = .empty;
@@ -133,7 +133,7 @@ pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
     var strip_order: std.ArrayList(u64) = .empty;
     defer strip_order.deinit(gpa);
     for (bar.chips.items) |chip| {
-        const on_strip = if (strip) |s| s.contains(tiling.key(chip.toplevel)) else false;
+        const on_strip = if (strip) |found| found.contains(tiling.key(chip.toplevel)) else false;
         if (on_strip != strip_drag) continue;
         if (strip_drag) strip_order.append(gpa, chip.toplevel.id) catch return false;
         slots.append(gpa, .{
@@ -158,23 +158,23 @@ pub fn dragMove(bar: *Taskbar, dragged_id: u64, x: f64) bool {
 }
 
 pub fn hitTest(bar: *Taskbar, sx: f64, sy: f64) Target {
-    const bh = bar.box.height;
-    if (sy < 0 or sy >= @as(f64, @floatFromInt(bh))) return .none;
+    const height = bar.box.height;
+    if (sy < 0 or sy >= @as(f64, @floatFromInt(height))) return .none;
     if (bar.itemShown(.clock) and sx >= bar.clockX() and sx < bar.clockX() + bar.clockColumnWidth()) return .clock;
     if (bar.itemShown(.battery) and sx >= bar.batteryX() and sx < bar.batteryX() + battery_width) return .battery;
-    if (bar.itemShown(.start) and start_button.hitTest(sx, sy, bh, bar.startX(), buttonSize())) return .start_button;
+    if (bar.itemShown(.start) and start_button.hitTest(sx, sy, height, bar.startX(), buttonSize())) return .start_button;
     const now_ms = nowMs();
     for (bar.chips.items) |chip| {
         const x = chip.renderX(now_ms);
         if (sx >= x and sx < x + @as(f64, chip.width)) return .{ .chip = chip.toplevel };
     }
     const positions = bar.trayPositions();
-    const ty: f64 = @floatFromInt(@divTrunc(bh - trayHit(), 2));
+    const ty: f64 = @floatFromInt(@divTrunc(height - trayHit(), 2));
     if (sy >= ty and sy < ty + @as(f64, @floatFromInt(trayHit()))) {
         if (bar.capturing()) {
-            const cx = bar.captureX();
-            const cw: f64 = @floatFromInt(bar.captureWidth());
-            if (sx >= cx and sx < cx + cw) return .capture_indicator;
+            const capture_x = bar.captureX();
+            const capture_width: f64 = @floatFromInt(bar.captureWidth());
+            if (sx >= capture_x and sx < capture_x + capture_width) return .capture_indicator;
         }
         for (positions, 0..) |tx, i| {
             if (!bar.itemShown(trayItem(i))) continue;
@@ -216,18 +216,18 @@ pub fn pointerMotion(bar: *Taskbar, sx: f64, sy: f64) void {
 /// so motion that cannot move the glow repaints nothing, and chips out of the
 /// glow's reach keep the same inactive sample.
 pub fn syncProximity(bar: *Taskbar, now_ms: i64) bool {
-    const t = @import("ui").theme.global;
+    const tokens = @import("ui").theme.global;
     const scale = bar.wlr_output.scale;
     const chip_y: f32 = @floatFromInt(@divTrunc(bar.box.height - Taskbar.chipSize(), 2));
     const bar_box: ButtonRect = .{ .x = 0, .y = 0, .w = @floatFromInt(bar.box.width), .h = @floatFromInt(bar.box.height) };
     var changed = false;
     for (bar.chips.items) |*chip| {
-        const sample: chip_button.Proximity = if (bar.pointer) |p| chip_button.sampleProximity(.{
+        const sample: chip_button.Proximity = if (bar.pointer) |pointer| chip_button.sampleProximity(.{
             .x = chip.renderX(now_ms),
             .y = chip_y,
             .w = chip.width,
             .h = @floatFromInt(Taskbar.chipSize()),
-        }, bar_box, p[0], p[1], scale, t) else .none;
+        }, bar_box, pointer[0], pointer[1], scale, tokens) else .none;
         if (std.meta.eql(sample, chip.proximity)) continue;
         chip.proximity = sample;
         chip.dirty = true;
@@ -354,7 +354,7 @@ pub fn pointerPress(bar: *Taskbar, sx: f64, sy: f64) void {
             bar.capture_dirty = true;
             did_mutate = true;
             bar.capture_press.pulseTo(now_ms, press_scale, 1, anim.curveFor(.taskbar_press));
-            if (bar.server.capture_mgr) |cm| cm.stopAll();
+            if (bar.server.capture_mgr) |capture_mgr| capture_mgr.stopAll();
         },
     }
     if (did_mutate) bar.wlr_output.scheduleFrame();

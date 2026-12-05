@@ -56,19 +56,19 @@ const LinuxReader = struct {
     pub fn next(self: *LinuxReader) ReadError!?[*:0]const u8 {
         while (true) {
             if (self.pos >= self.len) {
-                const rc = linux.getdents64(self.fd, self.buf.ptr, @intCast(self.buf.len));
-                switch (linux.errno(rc)) {
+                const result = linux.getdents64(self.fd, self.buf.ptr, @intCast(self.buf.len));
+                switch (linux.errno(result)) {
                     .SUCCESS => {},
                     .NOENT, .BADF => return error.Gone,
                     else => return error.Failed,
                 }
-                if (rc == 0) return null;
+                if (result == 0) return null;
                 self.pos = 0;
-                self.len = rc;
+                self.len = result;
             }
-            const d: *const linux.dirent64 = @ptrCast(@alignCast(&self.buf[self.pos]));
-            self.pos += d.reclen;
-            const name: [*:0]const u8 = @ptrCast(&d.name);
+            const entry: *const linux.dirent64 = @ptrCast(@alignCast(&self.buf[self.pos]));
+            self.pos += entry.reclen;
+            const name: [*:0]const u8 = @ptrCast(&entry.name);
             if (!isDot(name)) return name;
         }
     }
@@ -137,8 +137,8 @@ const statx_attr_mount_root: u64 = 0x2000;
 
 fn linuxStat(dir_fd: c_int, name: [*:0]const u8, flags: u32) ?Entry {
     var stx: linux.Statx = undefined;
-    const rc = linux.statx(dir_fd, name, flags | linux.AT.STATX_DONT_SYNC, linux.STATX{ .SIZE = true, .BLOCKS = true, .NLINK = true, .INO = true, .TYPE = true }, &stx);
-    if (linux.errno(rc) != .SUCCESS) return null;
+    const result = linux.statx(dir_fd, name, flags | linux.AT.STATX_DONT_SYNC, linux.STATX{ .SIZE = true, .BLOCKS = true, .NLINK = true, .INO = true, .TYPE = true }, &stx);
+    if (linux.errno(result) != .SUCCESS) return null;
     const type_bits = stx.mode & linux.S.IFMT;
     return .{
         .size = stx.size,

@@ -86,23 +86,23 @@ pub const XwaylandOutputManager = struct {
             return;
         };
 
-        const r = gpa.create(OutputResource) catch {
+        const output_resource = gpa.create(OutputResource) catch {
             xdg_output.postNoMemory();
             return;
         };
-        r.* = .{
+        output_resource.* = .{
             .output = out,
             .resource = xdg_output,
         };
-        out.resources.append(r);
-        xdg_output.setHandler(*OutputResource, handleOutputRequest, handleOutputResourceDestroy, r);
+        out.resources.append(output_resource);
+        xdg_output.setHandler(*OutputResource, handleOutputRequest, handleOutputResourceDestroy, output_resource);
 
-        out.sendState(r);
+        out.sendState(output_resource);
     }
 
     fn findOrCreateOutput(self: *XwaylandOutputManager, wlr_out: *wlr.Output) !*XwaylandOutput {
-        var it = self.outputs.iterator(.forward);
-        while (it.next()) |out| {
+        var iterator = self.outputs.iterator(.forward);
+        while (iterator.next()) |out| {
             if (out.wlr_output == wlr_out) return out;
         }
 
@@ -129,8 +129,8 @@ pub const XwaylandOutputManager = struct {
     /// for ordinary layout changes and when `Xwayland.refreshScale` corrects
     /// the scale factor itself after real hardware settles.
     pub fn refreshAll(self: *XwaylandOutputManager) void {
-        var it = self.outputs.iterator(.forward);
-        while (it.next()) |out| {
+        var iterator = self.outputs.iterator(.forward);
+        while (iterator.next()) |out| {
             out.syncGeometry();
         }
     }
@@ -163,10 +163,10 @@ const XwaylandOutput = struct {
         // destroying them here would free `r` via handleOutputResourceDestroy
         // (then again below), and Xwayland may still send `destroy` for them.
         // A self-linked node keeps that handler's later remove() valid.
-        while (self.resources.first()) |r| {
-            r.link.remove();
-            r.link.init();
-            r.output = null;
+        while (self.resources.first()) |output_resource| {
+            output_resource.link.remove();
+            output_resource.link.init();
+            output_resource.output = null;
         }
         gpa.destroy(self);
     }
@@ -179,12 +179,12 @@ const XwaylandOutput = struct {
     fn handleOutputDescription(listener: *wl.Listener(*wlr.Output), _: *wlr.Output) void {
         const out: *XwaylandOutput = @fieldParentPtr("on_output_description", listener);
         if (out.wlr_output.description) |desc| {
-            var it = out.resources.iterator(.forward);
-            while (it.next()) |r| {
-                if (r.resource.getVersion() >= 2) {
-                    r.resource.sendDescription(std.mem.span(desc));
-                    if (r.resource.getVersion() < 3) {
-                        r.resource.sendDone();
+            var iterator = out.resources.iterator(.forward);
+            while (iterator.next()) |output_resource| {
+                if (output_resource.resource.getVersion() >= 2) {
+                    output_resource.resource.sendDescription(std.mem.span(desc));
+                    if (output_resource.resource.getVersion() < 3) {
+                        output_resource.resource.sendDone();
                     }
                 }
             }
@@ -195,9 +195,9 @@ const XwaylandOutput = struct {
     fn geometry(self: *XwaylandOutput) wlr.Box {
         var box: wlr.Box = undefined;
         self.manager.server.output_layout.getBox(self.wlr_output, &box);
-        const n = self.manager.server.xwaylandScale();
+        const scale = self.manager.server.xwaylandScale();
         const world = &self.manager.server.world;
-        const factor = n / world.camera.zoom();
+        const factor = scale / world.camera.zoom();
         const lx: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.x)) - world.bounds.origin_x) * factor));
         const ly: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.y)) - world.bounds.origin_y) * factor));
         const right: i32 = @intFromFloat(@round((@as(f64, @floatFromInt(box.x + box.width)) - world.bounds.origin_x) * factor));
@@ -205,7 +205,7 @@ const XwaylandOutput = struct {
         return .{ .x = lx, .y = ly, .width = right - lx, .height = bottom - ly };
     }
 
-    fn sendState(self: *XwaylandOutput, r: *OutputResource) void {
+    fn sendState(self: *XwaylandOutput, output_resource: *OutputResource) void {
         const box = self.geometry();
         const lx = box.x;
         const ly = box.y;
@@ -217,19 +217,19 @@ const XwaylandOutput = struct {
         self.last_width = lw;
         self.last_height = lh;
 
-        const ver = r.resource.getVersion();
+        const ver = output_resource.resource.getVersion();
         if (ver >= 2) {
-            r.resource.sendName(std.mem.span(self.wlr_output.name));
+            output_resource.resource.sendName(std.mem.span(self.wlr_output.name));
             if (self.wlr_output.description) |desc| {
-                r.resource.sendDescription(std.mem.span(desc));
+                output_resource.resource.sendDescription(std.mem.span(desc));
             } else {
-                r.resource.sendDescription("");
+                output_resource.resource.sendDescription("");
             }
         }
-        r.resource.sendLogicalPosition(lx, ly);
-        r.resource.sendLogicalSize(lw, lh);
+        output_resource.resource.sendLogicalPosition(lx, ly);
+        output_resource.resource.sendLogicalSize(lw, lh);
         if (ver < 3) {
-            r.resource.sendDone();
+            output_resource.resource.sendDone();
         }
         self.wlr_output.scheduleDone();
     }
@@ -249,27 +249,27 @@ const XwaylandOutput = struct {
         self.last_width = lw;
         self.last_height = lh;
 
-        var it = self.resources.iterator(.forward);
-        while (it.next()) |r| {
-            r.resource.sendLogicalPosition(lx, ly);
-            r.resource.sendLogicalSize(lw, lh);
-            if (r.resource.getVersion() < 3) {
-                r.resource.sendDone();
+        var iterator = self.resources.iterator(.forward);
+        while (iterator.next()) |output_resource| {
+            output_resource.resource.sendLogicalPosition(lx, ly);
+            output_resource.resource.sendLogicalSize(lw, lh);
+            if (output_resource.resource.getVersion() < 3) {
+                output_resource.resource.sendDone();
             }
         }
         self.wlr_output.scheduleDone();
     }
 };
 
-fn handleOutputRequest(output_res: *zxdg.OutputV1, request: zxdg.OutputV1.Request, r: *OutputResource) void {
-    _ = r;
+fn handleOutputRequest(output_res: *zxdg.OutputV1, request: zxdg.OutputV1.Request, output_resource: *OutputResource) void {
+    _ = output_resource;
     switch (request) {
         .destroy => output_res.destroy(),
     }
 }
 
-fn handleOutputResourceDestroy(output_res: *zxdg.OutputV1, r: *OutputResource) void {
+fn handleOutputResourceDestroy(output_res: *zxdg.OutputV1, output_resource: *OutputResource) void {
     _ = output_res;
-    r.link.remove();
-    gpa.destroy(r);
+    output_resource.link.remove();
+    gpa.destroy(output_resource);
 }

@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const App = @import("app.zig").App;
-const c = @import("c.zig").api;
+const c = @import("c_gfx");
 const recent = @import("recent.zig");
 const volumes_mod = @import("volumes.zig");
 const deletion = @import("../delete_dialog.zig");

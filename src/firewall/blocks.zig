@@ -61,10 +61,10 @@ pub fn parsePflog(line: []const u8) ?model.Block {
     const iface_end = std.mem.indexOfScalarPos(u8, rest, on + 4, ':') orelse return null;
     const iface = rest[on + 4 .. iface_end];
     rest = std.mem.trimStart(u8, rest[iface_end + 1 ..], " ");
-    const gt = std.mem.indexOf(u8, rest, " > ") orelse return null;
-    const src = splitHostPort(rest[0..gt]);
-    const dst_end = std.mem.indexOfScalarPos(u8, rest, gt + 3, ' ') orelse rest.len;
-    const dst = splitHostPort(rest[gt + 3 .. dst_end]);
+    const arrow = std.mem.indexOf(u8, rest, " > ") orelse return null;
+    const src = splitHostPort(rest[0..arrow]);
+    const dst_end = std.mem.indexOfScalarPos(u8, rest, arrow + 3, ' ') orelse rest.len;
+    const dst = splitHostPort(rest[arrow + 3 .. dst_end]);
     const tail = rest[dst_end..];
     const proto: []const u8 = if (std.mem.indexOf(u8, tail, "Flags [") != null) "TCP" else if (std.mem.indexOf(u8, tail, "UDP") != null) "UDP" else if (std.mem.indexOf(u8, tail, "ICMP") != null) "ICMP" else "";
     return .{

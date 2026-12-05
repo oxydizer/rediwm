@@ -65,15 +65,15 @@ pub const Manager = struct {
 
         global_signal_fd.store(signal_fd, .release);
 
-        const sa: std.posix.Sigaction = .{
+        const sigaction: std.posix.Sigaction = .{
             .handler = .{ .handler = handlePosixSignal },
             .mask = std.posix.sigemptyset(),
             .flags = std.posix.SA.RESTART,
         };
         var old_term: std.posix.Sigaction = undefined;
         var old_int: std.posix.Sigaction = undefined;
-        std.posix.sigaction(.TERM, &sa, &old_term);
-        std.posix.sigaction(.INT, &sa, &old_int);
+        std.posix.sigaction(.TERM, &sigaction, &old_term);
+        std.posix.sigaction(.INT, &sigaction, &old_int);
 
         mgr.prev_sigterm = old_term;
         mgr.prev_sigint = old_int;
@@ -102,7 +102,7 @@ pub const Manager = struct {
     pub fn deinit(self: *Manager) void {
         self.server = null;
         self.stopOwnedHelpers(1000);
-        if (self.signal_source) |s| s.remove();
+        if (self.signal_source) |signal_source| signal_source.remove();
         if (self.signal_fd >= 0) {
             global_signal_fd.store(-1, .release);
             _ = std.posix.system.close(self.signal_fd);
@@ -157,9 +157,9 @@ pub const Manager = struct {
 
     pub fn untrackChild(self: *Manager, pid: std.posix.pid_t) void {
         self.forgetHelper(pid);
-        for (self.children.items, 0..) |p, i| {
-            if (p.pid == pid) {
-                p.detach();
+        for (self.children.items, 0..) |child, i| {
+            if (child.pid == pid) {
+                child.detach();
                 _ = self.children.swapRemove(i);
                 log.debug("untracked session helper pid {d}", .{pid});
                 return;
@@ -168,8 +168,8 @@ pub const Manager = struct {
     }
 
     pub fn isTracked(self: *Manager, pid: std.posix.pid_t) bool {
-        for (self.children.items) |p| {
-            if (p.pid == pid) return true;
+        for (self.children.items) |child| {
+            if (child.pid == pid) return true;
         }
         return false;
     }
