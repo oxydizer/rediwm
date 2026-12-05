@@ -635,3 +635,74 @@ test "capacity observer queues only one idle, cancels safely, and disarms before
     conn.unregisterCapacityObserver();
     try std.testing.expect(conn.capacity_observer == null);
 }
+
+
+test "pending reply releases observer capacity without synchronous callback" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const Owner = struct {
+        calls: usize = 0,
+        fn notified(owner: ?*anyopaque, _: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.calls += 1;
+        }
+        fn finished(_: ?*anyopaque, _: *Connection, _: Connection.Failure!wire.Message) void {}
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = -1, .event_loop = loop };
+    defer conn.pending.deinit(std.testing.allocator);
+    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notified });
+    for (0..connection.pending_limit) |i| {
+        try conn.pending.append(std.testing.allocator, .{ .serial = @intCast(i + 1), .deadline = 12345678, .owner = null, .callback = Owner.finished });
+    }
+    try conn.armCapacityInterest(.{ .pending_slot = true });
+    try std.testing.expect(conn.capacity_idle == null);
+    var body: wire.Writer = .{ .allocator = std.testing.allocator };
+    defer body.deinit();
+    var encoded = try wire.encode(std.testing.allocator, .method_return, 0, 400, .{
+        .reply_serial = 1,
+    }, &body);
+    defer encoded.deinit();
+    try conn.dispatch(try wire.decode(encoded.bytes.items));
+    try std.testing.expectEqual(@as(usize, 0), owner.calls);
+    try std.testing.expect(conn.capacity_idle != null);
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+    try std.testing.expect(conn.capacity_interest == null);
+    conn.unregisterCapacityObserver();
+}
+
+test "socket write releases outbound capacity without flush callbacks" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var fds: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.socketpair(
+        std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0, &fds,
+    ));
+    defer _ = c.close(fds[1]);
+    const Owner = struct {
+        calls: usize = 0,
+        fn notified(owner: ?*anyopaque, _: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.calls += 1;
+        }
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = fds[0], .event_loop = loop };
+    defer {
+        conn.unregisterCapacityObserver();
+        _ = c.close(fds[0]);
+        conn.write_buf.deinit(std.testing.allocator);
+    }
+    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notified });
+    try conn.write_buf.appendSlice(std.testing.allocator, "abc");
+    try conn.armCapacityInterest(.{ .outbound_bytes = connection.queue_limit });
+    try std.testing.expect(conn.capacity_idle == null);
+    try conn.flush();
+    try std.testing.expectEqual(@as(usize, 0), owner.calls);
+    try std.testing.expect(conn.capacity_idle != null);
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+}
