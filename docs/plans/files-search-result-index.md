@@ -34,3 +34,8 @@ Expected amortized O(1) hash lookup/insertion per entry (plus O(path length) has
 Test repeated batches and same-path rediscovery, metadata refresh, identity replacement, hard links, sibling prefixes, removal followed by reinsert, stable order, exact accounting, allocation failure at each reserve point, query reset, pause/completion, teardown and independent windows. Assert array/index agreement after each mutation. Use operation-count instrumentation on large repeated batches and bulk removals to detect quadratic regressions, not timing alone. Test budget exhaustion and retained capacity, and ensure duplicate batches still consume scan budgets. Run Debug and ReleaseSafe Files suites at the agreed batch checkpoint.
 
 No live mutation integration or test execution is claimed by this design.
+
+
+## Implementation note — incarnation checks
+
+The live-search result index stores device ID, inode ID, and ctime (seconds and nanoseconds), in addition to the borrowed path and result position. Device/inode alone is insufficient because inode numbers can be reused. ctime is an additional incarnation discriminator, not a universal filesystem generation number; if identity evidence is incomplete or inconsistent, reconciliation must remain conservative rather than transferring selection or cache state.
