@@ -24,13 +24,16 @@ pub const max_tabs = window_tabs.max_tabs;
 pub const max_title = 256;
 pub const flag_modified: u32 = 1;
 pub const flag_attention: u32 = 2;
+pub const flag_attention_success: u32 = 4;
+pub const flag_attention_failure: u32 = 8;
 
 const Item = struct {
     id: u32,
     /// What the strip shows: the title, behind a bullet when modified.
     title: []u8,
     attention: bool,
-    progress: chrome_tabs.Progress = .{},
+    attention_kind: @import("ui").widgets.title_tabs.Attention = .none,
+    progress: chrome_tabs.Progress = .{}, 
 };
 
 resource: *Resource,
@@ -163,7 +166,7 @@ pub fn fill(self: *const TitlebarTabs, storage: *[window_tabs.max_tabs]chrome_ta
     var current: usize = 0;
     for (self.items.items, 0..) |item, i| {
         const is_selected = item.id == self.selected;
-        storage[i] = .{ .id = item.id, .title = item.title, .active = is_selected, .attention = item.attention, .progress = item.progress };
+        storage[i] = .{ .id = item.id, .title = item.title, .active = is_selected, .attention = item.attention, .attention_kind = item.attention_kind, .progress = item.progress };
         if (is_selected) current = i;
     }
     strip.tabs = storage[0..self.items.items.len];
@@ -266,7 +269,15 @@ fn addTab(self: *TitlebarTabs, id: u32, raw: []const u8, flags: u32) void {
         self.resource.getClient().postNoMemory();
         return;
     };
-    self.pending.append(gpa, .{ .id = id, .title = title, .attention = flags & flag_attention != 0 }) catch {
+    const attention_kind: @import("ui").widgets.title_tabs.Attention = if (flags & flag_attention_success != 0)
+        .success
+    else if (flags & flag_attention_failure != 0)
+        .failure
+    else if (flags & flag_attention != 0)
+        .neutral
+    else
+        .none;
+    self.pending.append(gpa, .{ .id = id, .title = title, .attention = flags & flag_attention != 0, .attention_kind = attention_kind }) catch {
         gpa.free(title);
         self.resource.getClient().postNoMemory();
     };
