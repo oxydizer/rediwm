@@ -1,5 +1,5 @@
 //! Registration and helper conversation. A consumer supplies prompt handling;
-//! without one requests are cancelled.
+//! without one requests are cancelled. No connection is opened merely by importing.
 const std = @import("std");
 const wl = @import("wayland").server.wl;
 const dbus = @import("dbus");

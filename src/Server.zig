@@ -32,7 +32,7 @@ const power_profiles_mod = @import("power_profiles.zig");
 const services_mod = @import("session/services.zig");
 const layout_autosave_mod = @import("session/layout_autosave.zig");
 const notifications_mod = @import("notifications/mod.zig");
-const polkit_mod = @import("polkit/mod.zig");
+const polkit_mod = @import("polkit/agent.zig");
 const undo_mod = @import("undo.zig");
 
 const VirtualInput = @import("input/virtual.zig").VirtualInput;
