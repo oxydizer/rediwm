@@ -180,9 +180,13 @@ fn callInternalWithCapacity(self: *Connection, destination: []const u8, path: []
         };
         // A failed send has not queued bytes. Remove its pending reservation
         // and recalculate the timer; keep the original submission error.
+        // Rollback must never synchronously complete unrelated pending calls.
         self.sendWithRequiredBytes(.method_call, flags, serial, .{ .destination = destination, .path = path, .interface = interface, .member = member, .signature = signature }, body, required_bytes) catch |err| {
             _ = self.pending.pop();
-            self.armTimer() catch self.close();
+            // If timerUpdate fails, preserve the remaining pending calls and
+            // return the timer failure. Closing here would invoke callbacks
+            // from inside a failed submission.
+            try self.armTimer();
             return err;
         };
     } else {
