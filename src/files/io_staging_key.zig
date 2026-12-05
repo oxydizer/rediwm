@@ -221,6 +221,13 @@ test "state directory is created through no-follow component walking" {
     defer _ = c.rmdir(raw);
     const path = try std.fmt.allocPrint(std.testing.allocator, "{s}/rediwm/files-staging", .{std.mem.span(raw)});
     defer std.testing.allocator.free(path);
+    const parent = try std.fmt.allocPrint(std.testing.allocator, "{s}/rediwm", .{std.mem.span(raw)});
+    defer std.testing.allocator.free(parent);
+    const key_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/namespace.key", .{path});
+    defer std.testing.allocator.free(key_path);
+    defer _ = c.unlink(key_path);
+    defer _ = c.rmdir(path);
+    defer _ = c.rmdir(parent);
 
     const dir = try openAbsoluteDirectory(std.testing.allocator, path);
     defer _ = c.close(dir);
@@ -236,6 +243,7 @@ test "state directory rejects symlink and writable path components" {
     const root = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
     if (root < 0) return error.OpenFailed;
     defer _ = c.close(root);
+    defer _ = c.unlinkat(root, "linked", 0);
 
     if (c.symlinkat("/tmp", root, "linked") != 0) return error.SymlinkFailed;
     const symlink_path = try std.fmt.allocPrint(std.testing.allocator, "{s}/linked/state", .{std.mem.span(raw)});
