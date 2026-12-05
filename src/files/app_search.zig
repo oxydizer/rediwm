@@ -477,11 +477,13 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
                 return;
             },
             .parent => {
-                const observed = replacement.observed orelse {
-                    self.recursive_search_failed = true;
-                    return;
-                };
-                reconcileReplacedParent(self, owned.parent_path, observed);
+                if (replacement.observed) |observed| {
+                    reconcileReplacedParent(self, owned.parent_path, observed);
+                } else {
+                    // ENOTDIR means the old parent no longer resolves as a
+                    // directory. Retire its subtree and recover from above.
+                    reconcileAbsentParent(self, owned.parent_path);
+                }
                 return;
             },
             .entry => {},
