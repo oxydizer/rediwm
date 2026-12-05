@@ -708,8 +708,11 @@ test "owner discovery requests complete through event loop transport" {
     client.reconcile();
     try std.testing.expect(!client.listing);
     Client.ownerReply(&client.pending_owners[0], &connection, error.Timeout);
-    try std.testing.expect(client.listing);
-    try std.testing.expect(!client.reconcile_needed);
+    // The synthetic connection is deliberately not registered with the
+    // transport. Enumeration therefore fails immediately; reconciliation
+    // demand must remain set so a later real transport can retry.
+    try std.testing.expect(!client.listing);
+    try std.testing.expect(client.reconcile_needed);
 
     // Fill the real pending-call table, not merely the media slot arrays.
     // The already outstanding snapshot and enumeration remain live.
