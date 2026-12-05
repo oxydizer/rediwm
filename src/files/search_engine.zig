@@ -481,6 +481,21 @@ pub const Engine = struct {
                 index += 1;
             }
         }
+
+        index = 0;
+        while (index < self.pending_validations.items.len) {
+            const task = self.pending_validations.items[index];
+            const path = task.path orelse {
+                index += 1;
+                continue;
+            };
+            if (task.lease.id == session_id and pathWithin(root, path)) {
+                var stale = self.pending_validations.orderedRemove(index);
+                stale.deinit(self.allocator);
+            } else {
+                index += 1;
+            }
+        }
     }
 
     /// Stops dispatching new work for a session without discarding queued
@@ -747,7 +762,10 @@ pub const Engine = struct {
             self.scheduler.queuedCount() == 0 and
             self.pending_directory == null and
             self.pending_continuations.items.len == 0 and
-            self.pool.isIdle();
+            self.pool.isIdle() and
+            self.validation_inflight == 0 and
+            self.pending_validations.items.len == 0 and
+            self.validation_pool.isIdle();
     }
 
     pub fn wakeFd(self: *const Engine) std.posix.fd_t {
@@ -767,7 +785,9 @@ pub const Engine = struct {
         return inflight == 0 and
             self.scheduler.sessionQueuedCount(session_id) == 0 and
             (self.pending_directory == null or self.pending_directory.?.session_id != session_id) and
-            !hasPendingContinuation(self, session_id);
+            !hasPendingContinuation(self, session_id) and
+            (self.validation_inflight_by_session.get(session_id) orelse 0) == 0 and
+            !hasPendingValidation(self, session_id);
     }
 
     fn markSubmitted(self: *Engine, session_id: u64) void {
@@ -785,6 +805,13 @@ fn pathWithin(root: []const u8, path: []const u8) bool {
 
 fn hasPendingContinuation(self: *const Engine, session_id: u64) bool {
     for (self.pending_continuations.items) |task| {
+        if (task.lease.id == session_id) return true;
+    }
+    return false;
+}
+
+fn hasPendingValidation(self: *const Engine, session_id: u64) bool {
+    for (self.pending_validations.items) |task| {
         if (task.lease.id == session_id) return true;
     }
     return false;
