@@ -7,6 +7,8 @@ const c = @import("c_gfx");
 const io_thread_guard = @import("io_thread_guard.zig");
 const Allocator = std.mem.Allocator;
 
+pub const max_validation_path_bytes: usize = 4096;
+
 pub const Identity = struct {
     device: u64,
     inode: u64,
@@ -78,6 +80,7 @@ pub const Task = struct {
         parent_revision: u64,
     ) !Task {
         if (path.len == 0 or path[0] != '/') return error.InvalidValidationPath;
+        if (path.len > max_validation_path_bytes) return error.ValidationPathTooLong;
         const separator = std.mem.lastIndexOfScalar(u8, path, '/') orelse return error.InvalidValidationPath;
         const parent = if (separator == 0) "/" else path[0..separator];
         const owned_path = try std.heap.c_allocator.dupeSentinel(u8, path, 0);
