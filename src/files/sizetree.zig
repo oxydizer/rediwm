@@ -721,7 +721,7 @@ pub const Service = struct {
 
     const Work = union(enum) {
         resolve: Resolution,
-        scan: struct { ref: Ref, revision: u64 },
+        scan: struct { ref: Ref, revision: u64, hub_epoch: u64 },
     };
 
     pub fn take(self: *Service, path_buf: []u8) ?struct { work: Work, path: ?[:0]const u8 } {
@@ -743,7 +743,12 @@ pub const Service = struct {
                     };
                     node.scanning = true;
                     self.prefer_scan = false;
-                    return .{ .work = .{ .scan = .{ .ref = ref, .revision = node.mutation_revision } }, .path = path };
+                    const hub_epoch = if (self.mutation_hub) |hub| hub.currentEpoch() else 0;
+                    return .{ .work = .{ .scan = .{
+                        .ref = ref,
+                        .revision = node.mutation_revision,
+                        .hub_epoch = hub_epoch,
+                    } }, .path = path };
                 }
             }
             // No eligible scan remains. Allow resolution to proceed
