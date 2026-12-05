@@ -262,9 +262,9 @@ fn runTask(input: Task) Result {
         };
 
         // Open the selected root without following symlinks in any ancestor
-        // component. The first worker pins its device/inode identity in the
-        // generation lease; every later directory task must reopen that same
-        // root before resolving its relative path beneath the root FD.
+        // component. The first worker pins its device/inode and available
+        // birth-time incarnation in the generation lease; every later task
+        // verifies that same root before resolving a descendant beneath it.
         var root_cursor = discovery.Cursor.openRelativeCancellable(
             "/",
             root_path[1..],
