@@ -23,6 +23,67 @@ pub fn directoryPath(a: std.mem.Allocator, env: std.process.Environ) ![]u8 {
     return std.fs.path.join(a, &.{ home, ".local/state/rediwm/files-staging" });
 }
 
+/// Open an absolute directory by walking from a pinned root descriptor.
+/// Every component is opened with O_NOFOLLOW; missing components are created
+/// one at a time only after validating their parent. The returned descriptor
+/// pins the final directory and is owned by the caller.
+fn openAbsoluteDirectory(allocator: std.mem.Allocator, path: []const u8) !c_int {
+    if (!std.fs.path.isAbsolute(path)) return error.InvalidStatePath;
+    var current = c.open("/", c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (current < 0) return error.StateDirectoryOpenFailed;
+    errdefer _ = c.close(current);
+
+    var components = std.mem.tokenizeScalar(u8, path, '/');
+    while (components.next()) |component| {
+        if (std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, ".."))
+            return error.InvalidStatePath;
+        const name = try allocator.dupeZ(u8, component);
+        defer allocator.free(name);
+
+        var next = c.openat(current, name, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+        if (next < 0 and std.posix.errno(next) == .NOENT) {
+            if (c.mkdirat(current, name, @as(c_uint, 0o700)) != 0 and
+                std.posix.errno(@as(c_int, -1)) != .EXIST)
+                return error.StateDirectoryCreateFailed;
+            if (c.fsync(current) != 0) return error.StateDirectorySyncFailed;
+            next = c.openat(current, name, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+        }
+        if (next < 0) return error.StateDirectoryOpenFailed;
+
+        var st: c.struct_stat = undefined;
+        if (c.fstat(next, &st) != 0) {
+            _ = c.close(next);
+            return error.StatFailed;
+        }
+        const uid = c.getuid();
+        if (st.st_mode & c.S_IFMT != c.S_IFDIR or
+            (st.st_uid != uid and st.st_uid != 0)) {
+            _ = c.close(next);
+            return error.UnsafeStatePathComponent;
+        }
+        const shared_writable = st.st_mode & 0o0022 != 0;
+        const trusted_sticky_tmp = st.st_uid == 0 and st.st_mode & 0o1000 != 0;
+        if (shared_writable and !trusted_sticky_tmp) {
+            _ = c.close(next);
+            return error.UnsafeStatePathComponent;
+        }
+
+        _ = c.close(current);
+        current = next;
+    }
+
+    try validateDirectory(current);
+    return current;
+}
+
+/// Resolve and securely create the persistent key directory. No service
+/// mutex may be held by the caller while this performs filesystem I/O.
+pub fn openStateDirectory(allocator: std.mem.Allocator, env: std.process.Environ) !c_int {
+    const path = try directoryPath(allocator, env);
+    defer allocator.free(path);
+    return openAbsoluteDirectory(allocator, path);
+}
+
 fn validateDirectory(dir: c_int) !void {
     var st: c.struct_stat = undefined;
     if (c.fstat(dir, &st) != 0) return error.StatFailed;
