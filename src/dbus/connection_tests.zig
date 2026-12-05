@@ -477,3 +477,73 @@ test "received FDs are frame scoped, cloexec, validated and closed after dispatc
         try std.testing.expectEqual(std.posix.E.BADF, std.posix.errno(@as(c_int, -1)));
     }
 }
+
+test "capacity-aware calls report exact queue requirements and restore rejected reservations" {
+    const a = std.testing.allocator;
+    var conn: Connection = .{ .allocator = a, .fd = -1, .unique_name = ":1.42" };
+    defer {
+        conn.pending.deinit(a);
+        conn.write_buf.deinit(a);
+    }
+    const body: wire.Writer = .{ .allocator = a };
+    const dest = "org.example.Service";
+    const path = "/org/example/Service";
+    const iface = "org.example.Service";
+    const member = "Ping";
+    var encoded = try wire.encode(a, .method_call, 0, 1, .{
+        .destination = dest, .path = path, .interface = iface, .member = member,
+    }, &body);
+    defer encoded.deinit();
+    const needed = encoded.bytes.items.len;
+    try conn.write_buf.resize(a, connection.queue_limit - needed + 1);
+    const before = conn.write_buf.items.len;
+    var required: usize = 0;
+    try std.testing.expectError(error.QueueFull, conn.callWithCapacity(
+        dest, path, iface, member, "", &body, null, TestResult.callback, 5000, 0, &required,
+    ));
+    try std.testing.expectEqual(needed, required);
+    try std.testing.expectEqual(before, conn.write_buf.items.len);
+    try std.testing.expectEqual(@as(usize, 0), conn.pending.items.len);
+
+    conn.write_buf.items.len -= 1;
+    required = 777;
+    _ = try conn.callWithCapacity(dest, path, iface, member, "", &body, null, TestResult.callback, 5000, 0, &required);
+    try std.testing.expectEqual(@as(usize, 777), required);
+    try std.testing.expectEqual(@as(usize, 1), conn.pending.items.len);
+    try std.testing.expectEqual(connection.queue_limit, conn.write_buf.items.len);
+}
+
+test "capacity-aware calls distinguish permanently oversized messages and pending saturation" {
+    const a = std.testing.allocator;
+    var conn: Connection = .{ .allocator = a, .fd = -1, .unique_name = ":1.42" };
+    defer {
+        conn.pending.deinit(a);
+        conn.write_buf.deinit(a);
+    }
+    const empty: wire.Writer = .{ .allocator = a };
+    var huge: wire.Writer = .{ .allocator = a };
+    defer huge.deinit();
+    const payload = try a.alloc(u8, connection.queue_limit);
+    defer a.free(payload);
+    @memset(payload, 'x');
+    try huge.string(payload);
+
+    var required: usize = 123;
+    try std.testing.expectError(error.MessageTooLarge, conn.callWithCapacity(
+        "org.example.Service", "/org/example/Service", "org.example.Service",
+        "Ping", "s", &huge, null, null, 5000, 0, &required,
+    ));
+    try std.testing.expectEqual(@as(usize, 123), required);
+    try std.testing.expectEqual(@as(usize, 0), conn.write_buf.items.len);
+
+    for (0..connection.pending_limit) |i| {
+        try conn.pending.append(a, .{ .serial = @intCast(i + 1), .deadline = 0, .owner = null, .callback = TestResult.callback });
+    }
+    try std.testing.expectError(error.TooManyPendingCalls, conn.callWithCapacity(
+        "org.example.Service", "/org/example/Service", "org.example.Service",
+        "Ping", "", &empty, null, TestResult.callback, 5000, 0, &required,
+    ));
+    try std.testing.expectEqual(@as(usize, 123), required);
+    try std.testing.expectEqual(connection.pending_limit, conn.pending.items.len);
+    try std.testing.expectEqual(@as(usize, 0), conn.write_buf.items.len);
+}
