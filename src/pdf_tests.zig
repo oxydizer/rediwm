@@ -344,6 +344,37 @@ test "cache: page cache bounds, LRU eviction, and best-fit scale fallback" {
     try testing.expect(pc.get(cache.PageKey.init(1, 1, 1.0, .deg0, null)) == null);
 }
 
+test "cache: a raster is freed when its entry cannot be stored" {
+    // `put` owns the raster even when it fails: testing.allocator reports a leak.
+    var failing = testing.FailingAllocator.init(a, .{ .fail_index = 0 });
+    var pc = cache.PageCache.init(failing.allocator(), 64 * 1024);
+    defer pc.deinit();
+    var tc = cache.ThumbCache.init(failing.allocator(), 64 * 1024);
+    defer tc.deinit();
+
+    try testing.expectError(error.OutOfMemory, pc.put(.{
+        .key = cache.PageKey.init(1, 0, 1.0, .deg0, null),
+        .pixels = try a.alloc(u32, 4 * 4),
+        .width = 4,
+        .height = 4,
+        .stride = 4 * 4,
+        .bytes = 4 * 4 * 4,
+        .last_used = 0,
+        .allocator = a,
+    }));
+    try testing.expectError(error.OutOfMemory, tc.put(.{
+        .key = .{ .generation = 1, .page_index = 0, .rotation = .deg0, .card_w = 4, .card_h = 4 },
+        .pixels = try a.alloc(u32, 4 * 4),
+        .width = 4,
+        .height = 4,
+        .stride = 4 * 4,
+        .bytes = 4 * 4 * 4,
+        .last_used = 0,
+        .allocator = a,
+    }));
+    try testing.expectEqual(@as(usize, 0), pc.bytes + tc.bytes);
+}
+
 test "layout: sidebar card layout and binary search virtualization" {
     const page_sizes = [_]layout.PageSize{
         .{ .width = 200.0, .height = 300.0 },
