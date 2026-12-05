@@ -157,8 +157,8 @@ pub fn publish(self: *Self, tabs: []const Tab, selected: u32, leading: bool) voi
         if (tab.modified) flags |= flag_modified;
         if (tab.attention) flags |= flag_attention;
         switch (tab.attention_kind) {
-            .success => flags |= 4,
-            .failure => flags |= 8,
+            .success => flags |= flag_attention_success,
+            .failure => flags |= flag_attention_failure,
             .none, .neutral => {},
         }
         strip.addTab(tab.id, title, null, flags);
