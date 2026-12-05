@@ -61,7 +61,7 @@ Stage 1 primitives and the initial Stage 2 scheduler/result-index work are commi
 
 The implementation deliberately keeps filesystem identity separate from pathname equality. A replacement is never treated as continuity merely because it occupies the same path. Descendants are retired when a directory identity changes, and the replacement directory is scheduled as new work.
 
-**Verification status:** the commits and tests above have not yet been compiled or executed. Stage 3 still needs integration with the shared mutation mailbox, overlapping active-operation scopes, and a final publication gate; the current validator is a bounded worker/API foundation, not a completed mutation consumer. Do not treat this list as passing qualification. The agreed batch-testing checkpoint remains after Stage 2 and Stage 3 are ready.
+**Debug verification (2026-12-05, user-run on the feature worktree):** `git pull --ff-only`, `git status --short` (clean), and `git diff --check` passed. `zig build test-files --summary all` passed: 936 tests, 5 skipped, 0 failed; 20/20 build steps succeeded. `zig build test --summary all` passed: 103/103 build steps succeeded, including the Files suite; `zig build` passed. The warnings shown were nonfatal in the passing suites. No ReleaseSafe run or interactive mutation qualification was performed at this checkpoint. Stage 3 remains a bounded validation worker/API foundation: shared mutation mailbox integration, overlapping active-operation scopes and final publication authorization are pending. These Debug passes do not establish that live mutations are correctly delivered to the consumer or that stale results are blocked by the shared publication gate.
 
 ## Qualification matrix
 
