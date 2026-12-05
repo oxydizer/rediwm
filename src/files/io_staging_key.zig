@@ -1,5 +1,5 @@
-//! Persistent namespace key, separate from the pure codec.
-//! Caller supplies a pinned, private state directory. No service mutex held.
+//! Persistent namespace key and secure state-directory opening, separate from
+//! the pure codec. Callers must not hold service mutexes during these operations.
 const std = @import("std");
 const ns = @import("io_staging_namespace.zig");
 const c = @import("c.zig").api;
@@ -134,8 +134,7 @@ fn load(dir: c_int) !ns.Key {
 
 /// Serialize cooperating initializers on a separately opened directory fd.
 /// A missing key is created only with explicit caller permission. Invalid
-/// existing keys are never replaced. Directory creation/path walking is
-/// deliberately left to the service startup integration.
+/// existing keys are never replaced.
 const temporary_name = ".namespace-init.tmp";
 
 /// Remove only our exact temporary basename after proving it is a private,
@@ -186,6 +185,14 @@ fn recoverTemporary(dir: c_int) !void {
 }
 
 pub fn loadOrCreate(dir: c_int, allow_create: bool) !ns.Key {
+    return loadOrCreateWithEntropy(dir, allow_create, entropy);
+}
+
+fn loadOrCreateWithEntropy(
+    dir: c_int,
+    allow_create: bool,
+    fill: *const fn ([]u8) anyerror!void,
+) !ns.Key {
     try validateDirectory(dir);
     while (libc.flock(dir, lock_ex) != 0) {
         if (std.posix.errno(@as(c_int, -1)) != .INTR) return error.KeyLockFailed;
@@ -196,13 +203,13 @@ pub fn loadOrCreate(dir: c_int, allow_create: bool) !ns.Key {
     try recoverTemporary(dir);
     return load(dir) catch |err| {
         if (err != error.KeyMissing or !allow_create) return err;
-        return create(dir);
+        return create(dir, fill);
     };
 }
 
-fn create(dir: c_int) !ns.Key {
+fn create(dir: c_int, fill: *const fn ([]u8) anyerror!void) !ns.Key {
     var key: ns.Key = undefined;
-    try entropy(&key);
+    try fill(&key);
     defer @memset(&key, 0);
 
     const fd = c.openat(dir, temporary_name, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
@@ -225,6 +232,26 @@ fn create(dir: c_int) !ns.Key {
     if (c.unlinkat(dir, temporary_name, 0) != 0) return error.KeyPublishFailed;
     if (c.fsync(dir) != 0) return error.KeySyncFailed;
     return load(dir);
+}
+
+test "key entropy failure leaves no key or temporary entry" {
+    const Fake = struct {
+        fn fail(_: []u8) anyerror!void {
+            return error.InjectedEntropyFailure;
+        }
+    };
+    var template = "/tmp/rediwm-staging-key-XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(raw);
+    const dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (dir < 0) return error.OpenFailed;
+    defer _ = c.close(dir);
+
+    try std.testing.expectError(error.InjectedEntropyFailure, loadOrCreateWithEntropy(dir, true, Fake.fail));
+    const key_fd = c.openat(dir, "namespace.key", c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    try std.testing.expect(key_fd < 0);
+    const temp_fd = c.openat(dir, temporary_name, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    try std.testing.expect(temp_fd < 0);
 }
 
 test "state directory is created through no-follow component walking" {
