@@ -12,8 +12,6 @@ const Cancellation = struct {
     root_path: ?[:0]u8 = null,
     root_device: std.atomic.Value(u64) = .init(0),
     root_inode: std.atomic.Value(u64) = .init(0),
-    root_ctime_sec: i64 = 0,
-    root_ctime_nsec: i64 = 0,
     root_identity_state: std.atomic.Value(u8) = .init(0),
 
     fn create() !*Cancellation {
@@ -94,8 +92,6 @@ pub const SessionLease = struct {
         self: SessionLease,
         device: u64,
         inode: u64,
-        ctime_sec: i64,
-        ctime_nsec: i64,
     ) bool {
         if (self.token.root_identity_state.cmpxchgStrong(
             0,
@@ -105,17 +101,13 @@ pub const SessionLease = struct {
         ) == null) {
             self.token.root_device.store(device, .monotonic);
             self.token.root_inode.store(inode, .monotonic);
-            self.token.root_ctime_sec = ctime_sec;
-            self.token.root_ctime_nsec = ctime_nsec;
             self.token.root_identity_state.store(2, .release);
             return true;
         }
 
         if (self.token.root_identity_state.load(.acquire) != 2) return false;
         return self.token.root_device.load(.monotonic) == device and
-            self.token.root_inode.load(.monotonic) == inode and
-            self.token.root_ctime_sec == ctime_sec and
-            self.token.root_ctime_nsec == ctime_nsec;
+            self.token.root_inode.load(.monotonic) == inode;
     }
 };
 
