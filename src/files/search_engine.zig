@@ -476,6 +476,7 @@ pub const Engine = struct {
             };
         };
         const parent_revision = self.scheduler.revisionForPath(lease, parent_path) orelse return error.UnknownParentDirectory;
+        const target_revision = self.scheduler.revisionForPath(lease, path) orelse return error.UnknownDirectoryRevision;
         try self.validatePath(
             session_id,
             path,
@@ -493,6 +494,7 @@ pub const Engine = struct {
             parent.ctime_sec,
             parent.ctime_nsec,
             parent_revision,
+            target_revision,
         );
     }
 
