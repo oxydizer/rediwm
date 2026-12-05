@@ -221,7 +221,10 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                     self.recursive_search_failed = true;
                     continue;
                 };
-                const child_depth = owned.depth + 1;
+                const child_depth = std.math.add(usize, owned.depth, 1) catch {
+                    self.recursive_search_failed = true;
+                    continue;
+                };
                 if (old_directory) {
                     if (new_directory) {
                         engine.replaceDirectory(self.search_session_id, item_mut.path, child_depth) catch {
