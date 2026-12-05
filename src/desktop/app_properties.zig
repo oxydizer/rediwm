@@ -187,7 +187,6 @@ test "protected Home metadata disables permission preparation" {
     try std.testing.expect(!dialog.state.?.permission_pending);
 }
 
-
 test "retired Properties executor hands off while a running request is stalled" {
     var reaper: reaping.Reaper = undefined;
     try reaper.start();
