@@ -489,6 +489,7 @@ test "unique owner loss invalidates unresolved owner lookups before stale replie
     Client.ownerReply(slot, &connection, try wire.decode(reply.bytes.items));
     try std.testing.expect(slot.client == null);
     try std.testing.expectEqual(@as(usize, 0), client.registry.count);
+    try std.testing.expect(client.reconcile_needed);
 }
 
 test "owner callback releases failed and invalidated request slots" {
