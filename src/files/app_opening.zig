@@ -170,8 +170,8 @@ pub fn launchPreview(self: *App, selected: usize) !void {
         current += 1;
         size += item.path.len + 1;
         if (size > 16 * 1024 * 1024) return error.ListTooLarge;
-        try writePreviewBytes(fd, item.path);
-        try writePreviewBytes(fd, "\x00");
+        try platform.fs.writeAll(fd, item.path);
+        try platform.fs.writeAll(fd, "\x00");
     }
     if (c.lseek(fd, 0, c.SEEK_SET) < 0) return error.SeekFailed;
     try self.launchImageList(fd, index);
@@ -196,16 +196,6 @@ pub fn launchImageList(self: *App, fd: c_int, index: usize) !void {
         child.kill(self.io);
         return err;
     };
-}
-
-pub fn writePreviewBytes(fd: c_int, bytes: []const u8) !void {
-    var offset: usize = 0;
-    while (offset < bytes.len) {
-        const wrote = c.write(fd, bytes.ptr + offset, bytes.len - offset);
-        if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
-        if (wrote <= 0) return error.WriteFailed;
-        offset += @intCast(wrote);
-    }
 }
 
 pub fn isPdf(path: []const u8) bool {
@@ -314,8 +304,8 @@ pub fn previewExtracted(self: *App, path: []const u8) !void {
     const fd = c.memfd_create("rediwm-archive-preview", c.MFD_CLOEXEC);
     if (fd < 0) return error.CreateListFailed;
     defer _ = c.close(fd);
-    try writePreviewBytes(fd, path);
-    try writePreviewBytes(fd, "\x00");
+    try platform.fs.writeAll(fd, path);
+    try platform.fs.writeAll(fd, "\x00");
     if (c.lseek(fd, 0, c.SEEK_SET) < 0) return error.SeekFailed;
     try self.launchImageList(fd, 0);
 }

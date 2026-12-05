@@ -238,16 +238,8 @@ pub const Color = struct {
         return textColor(fromRgba(ui_theme.taskbar(.window_dim)));
     }
 
-    pub fn over(source: Color, destination: Color) Color {
-        const alpha = source.a + destination.a * (1 - source.a);
-        if (alpha == 0) return .{ .r = 0, .g = 0, .b = 0, .a = 0 };
-        return .{
-            .r = (source.r * source.a + destination.r * destination.a * (1 - source.a)) / alpha,
-            .g = (source.g * source.a + destination.g * destination.a * (1 - source.a)) / alpha,
-            .b = (source.b * source.a + destination.b * destination.a * (1 - source.a)) / alpha,
-            .a = alpha,
-        };
-    }
+    pub const fromPremultiplied = @import("ui").blend.fromPremultiplied(Color);
+    pub const over = @import("ui").blend.sourceOver(Color);
 
     pub fn lerp(from: Color, to: Color, amount: f32) Color {
         const clamped = clamp01(amount);
@@ -261,18 +253,6 @@ pub const Color = struct {
 
     pub fn scaled(color: Color, alpha: f32) Color {
         return .{ .r = color.r, .g = color.g, .b = color.b, .a = clamp01(color.a * alpha) };
-    }
-
-    // Unpacks a premultiplied 0xAARRGGBB sample (icon_cache.Entry.pixels'
-    // format) back to this struct's straight alpha, so it can go through the
-    // existing `.over()` blend unchanged.
-    pub fn fromPremultiplied(sample: u32) Color {
-        const alpha: f32 = @as(f32, @floatFromInt((sample >> 24) & 0xff)) / 255.0;
-        if (alpha == 0) return .{ .r = 0, .g = 0, .b = 0, .a = 0 };
-        const r: f32 = @as(f32, @floatFromInt((sample >> 16) & 0xff)) / 255.0;
-        const g: f32 = @as(f32, @floatFromInt((sample >> 8) & 0xff)) / 255.0;
-        const b: f32 = @as(f32, @floatFromInt(sample & 0xff)) / 255.0;
-        return .{ .r = r / alpha, .g = g / alpha, .b = b / alpha, .a = alpha };
     }
 
     pub fn argb(color: Color) u32 {

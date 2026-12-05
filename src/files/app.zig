@@ -1107,7 +1107,6 @@ pub const App = struct {
     pub const launchEditor = app_opening.launchEditor;
     pub const launchPreview = app_opening.launchPreview;
     pub const launchImageList = app_opening.launchImageList;
-    pub const writePreviewBytes = app_opening.writePreviewBytes;
     pub const isPdf = app_opening.isPdf;
     pub const openFile = app_opening.openFile;
     pub const browseArchive = app_opening.browseArchive;

@@ -37,6 +37,7 @@ pub const widgets = struct {
     pub const title_tabs = @import("widgets/title_tabs.zig");
 };
 pub const anim = @import("anim.zig");
+pub const blend = @import("blend.zig");
 pub const cairo = @import("cairo.zig");
 pub const repaint = @import("repaint.zig");
 pub const client_cursor = @import("client_cursor.zig");
