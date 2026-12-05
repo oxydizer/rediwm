@@ -4,6 +4,7 @@ const dirwalk = @import("platform").dirwalk;
 const c = @import("c_gfx");
 const tree = @import("sizetree.zig");
 const reclaim = @import("sizetree_reclaim.zig");
+const reconcile = @import("sizetree_reconcile.zig");
 const Service = tree.Service;
 const Key = tree.Key;
 const Allocator = std.mem.Allocator;
@@ -62,6 +63,28 @@ pub fn workerLoop(self: *Service) void {
                     if (result) |read| {
                         if (!read.opened) {
                             if (read.missing) self.lostScan(id, job.path.?) else self.failScan(id);
+                        } else if (self.mutation_hub) |hub| {
+                            // Prepare all allocating reconciliation work before
+                            // reserving the publication interval. The service
+                            // mutex keeps the tree and local revision stable.
+                            var plan: reconcile.Plan = .{};
+                            defer plan.deinit(self.allocator);
+                            plan.prepare(self, id, scratch.found.items) catch {
+                                self.retryScan(id);
+                                retry = true;
+                            };
+                            if (!retry) {
+                                if (hub.beginPublication(scan.hub_epoch, job.path.?)) {
+                                    defer hub.endPublication();
+                                    plan.commit(self, id, read.own, read.unreadable);
+                                    self.mutation_applied_epoch = scan.hub_epoch;
+                                } else {
+                                    // A mutation began or completed after this
+                                    // scan was dispatched. Discard its plan.
+                                    self.retryScan(id);
+                                    retry = true;
+                                }
+                            }
                         } else {
                             self.finishScan(id, read.own, scratch.found.items, read.unreadable) catch {
                                 self.retryScan(id);
