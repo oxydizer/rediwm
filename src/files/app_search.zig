@@ -141,6 +141,14 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             self.recursive_search_failed = true;
             continue;
         }
+        const device_id = entry.metadata.device_id orelse {
+            self.recursive_search_failed = true;
+            continue;
+        };
+        const inode_id = entry.metadata.inode_id orelse {
+            self.recursive_search_failed = true;
+            continue;
+        };
         const relative_dir = if (std.mem.eql(u8, directory, root))
             ""
         else if (std.mem.eql(u8, root, "/"))
@@ -179,7 +187,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 self.recursive_search_failed = true;
                 continue;
             }
-            if (existing.device == entry.metadata.device_id and existing.inode == entry.metadata.inode_id) {
+            if (existing.device == device_id and existing.inode == inode_id) {
                 const next_bytes: i64 = @intCast(@min(
                     entry.metadata.size,
                     @as(u64, @intCast(std.math.maxInt(i64))),
@@ -243,8 +251,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                     continue;
                 }
                 const replacement_item = &self.recursive_results.items[replacement.position];
-                replacement_item.device_id = entry.metadata.device_id;
-                replacement_item.inode_id = entry.metadata.inode_id;
+                replacement_item.device_id = device_id;
+                replacement_item.inode_id = inode_id;
                 replacement_item.bytes = @intCast(@min(
                     entry.metadata.size,
                     @as(u64, @intCast(std.math.maxInt(i64))),
@@ -255,8 +263,8 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 replacement_item.is_symlink = entry.is_symlink;
                 replacement_item.is_broken = false;
                 if (self.recursive_result_index.getPtr(result_path)) |indexed| {
-                    indexed.device = entry.metadata.device_id;
-                    indexed.inode = entry.metadata.inode_id;
+                    indexed.device = device_id;
+                    indexed.inode = inode_id;
                 } else {
                     // The result/index pair was already inconsistent. Do not
                     // publish further assumptions about this result.
@@ -287,7 +295,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
             continue;
         };
 
-        admitResult(self, entry, name, label, path) catch |err| {
+        admitResult(self, entry, device_id, inode_id, name, label, path) catch |err| {
             self.allocator.free(name);
             self.allocator.free(label);
             freeSentinel(self.allocator, path);
@@ -389,6 +397,8 @@ fn resultCharge(name_len: usize, label_len: usize, path_len: usize) usize {
 fn admitResult(
     self: *App,
     entry: @import("io_discovery.zig").SearchEntry,
+    device_id: u64,
+    inode_id: u64,
     name: []u8,
     label: []u8,
     path: [:0]u8,
@@ -419,13 +429,13 @@ fn admitResult(
         .mtime = entry.metadata.mtime_sec,
         .mode = @intCast(entry.metadata.mode),
         .icon_name = "",
-        .device_id = entry.metadata.device_id,
-        .inode_id = entry.metadata.inode_id,
+        .device_id = device_id,
+        .inode_id = inode_id,
     });
     self.recursive_result_index.putAssumeCapacity(path, .{
         .position = position,
-        .device = entry.metadata.device_id,
-        .inode = entry.metadata.inode_id,
+        .device = device_id,
+        .inode = inode_id,
     });
     self.recursive_result_bytes += result_bytes + index_bytes;
 }
