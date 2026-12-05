@@ -99,6 +99,10 @@ pub const Task = struct {
         };
     }
 
+    pub fn stallKey(self: Task) u64 {
+        return self.lease.id;
+    }
+
     pub fn deinit(self: *Task, _: Allocator) void {
         if (self.path) |path| std.heap.c_allocator.free(path);
         if (self.parent_path) |path| std.heap.c_allocator.free(path);
