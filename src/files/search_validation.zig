@@ -641,3 +641,65 @@ test "validation distinguishes permission failures from transient errors" {
     try std.testing.expect(std.meta.activeTag(classifyFailure(c.EIO)) == .transient_failure);
     try std.testing.expect(std.meta.activeTag(classifyFailure(c.ENOMEM)) == .transient_failure);
 }
+
+test "validation reports verified parent-directory absence separately from target absence" {
+    const allocator = std.testing.allocator;
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_validation_parent_absent_XXXXXX\x00";
+    @memcpy(buffer[0..template.len], template);
+    const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse return error.MkdtempFailed;
+    const root = try allocator.dupeSentinel(u8, std.mem.span(root_ptr), 0);
+    defer allocator.free(root);
+    defer _ = c.rmdir(root);
+
+    const parent_path = try std.fmt.allocPrintSentinel(allocator, "{s}/parent", .{root}, 0);
+    defer allocator.free(parent_path);
+    const file_path = try std.fmt.allocPrintSentinel(allocator, "{s}/parent/file", .{root}, 0);
+    defer allocator.free(file_path);
+    if (c.mkdir(parent_path, 0o700) != 0) return error.DirectoryCreateFailed;
+    const fd = c.open(file_path, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.FileCreateFailed;
+    _ = c.close(fd);
+
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+    try lease.setRootPath(root);
+
+    var parent_cursor = try discovery.Cursor.open(parent_path);
+    defer parent_cursor.deinit();
+    var parent_stat: c.struct_stat = undefined;
+    if (c.fstat(parent_cursor.fd, &parent_stat) != 0) return error.StatFailed;
+    var file_stat: c.struct_stat = undefined;
+    if (c.fstatat(parent_cursor.fd, "file", &file_stat, c.AT_SYMLINK_NOFOLLOW) != 0)
+        return error.StatFailed;
+    const expected = identityFromStat(file_stat, birthTimeAt(parent_cursor.fd, "file"));
+    const expected_parent = identityFromStat(parent_stat, birthTimeFd(parent_cursor.fd));
+
+    var task = try Task.init(
+        lease,
+        file_path,
+        expected,
+        expected_parent,
+        false,
+        expected_parent.ctime_sec,
+        expected_parent.ctime_nsec,
+        1,
+    );
+    _ = c.unlink(file_path);
+    parent_cursor.deinit();
+    parent_cursor = undefined;
+    if (c.rmdir(parent_path) != 0) return error.DirectoryRemoveFailed;
+
+    var result = validate(task);
+    task = undefined;
+    defer result.deinit();
+    switch (result.outcome) {
+        .absent => |evidence| {
+            try std.testing.expect(evidence.parent == null);
+        },
+        else => return error.ExpectedAbsentParent,
+    }
+}
