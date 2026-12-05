@@ -1003,3 +1003,79 @@ test "recursive result candidate string allocation failures leave admission empt
         if (path) |owned| allocator.free(owned);
     }
 }
+
+
+test "replayed parent batches update indexed results without duplicating them" {
+    const allocator = std.testing.allocator;
+    var service = @import("search_sessions.zig").Service.init(allocator);
+    defer service.deinit();
+    const session_id = try service.createSession();
+    var lease = try service.begin(session_id);
+    defer lease.release();
+
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/" },
+        .home_dir = "/",
+        .items_arena = std.heap.ArenaAllocator.init(allocator),
+        .search_session_id = session_id,
+        .recursive_generation = lease.generation,
+        .recursive_search_active = true,
+        .recursive_root = try allocator.dupe(u8, "/root"),
+        .recursive_query = try allocator.dupe(u8, "needle"),
+    };
+    defer app.items_arena.deinit();
+    defer app.recursive_results.deinit(allocator);
+    defer clearResults(&app);
+    defer app.search.text.deinit(allocator);
+    defer allocator.free(app.recursive_root.?);
+    defer allocator.free(app.recursive_query.?);
+
+    const name = try allocator.dupe(u8, "needle.txt");
+    const label = try allocator.dupe(u8, "needle.txt");
+    const path = try allocator.dupeSentinel(u8, "/root/needle.txt", 0);
+    try app.recursive_results.append(allocator, .{
+        .name = name,
+        .label = label,
+        .path = path,
+        .is_dir = false,
+        .is_symlink = false,
+        .is_broken = false,
+        .bytes = 1,
+        .mtime = 1,
+        .icon_name = "",
+        .device_id = 4,
+        .inode_id = 9,
+    });
+    try app.recursive_result_index.put(allocator, path, .{
+        .position = 0,
+        .device = 4,
+        .inode = 9,
+    });
+    app.recursive_result_bytes = resultCharge(name.len, label.len, path.len) + result_index_charge;
+
+    for (0..2) |_| {
+        var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
+        try batch.entries.append(allocator, .{
+            .name = try allocator.dupe(u8, "needle.txt"),
+            .kind = .other,
+            .metadata = .{ .size = 12, .mode = 0o100644, .device_id = 4, .inode_id = 9, .mtime_sec = 8 },
+        });
+        acceptResult(&app, .{
+            .allocator = allocator,
+            .lease = lease.retain(),
+            .batch = batch,
+            .directory_path = try allocator.dupeSentinel(u8, "/root", 0),
+            .complete = true,
+        });
+    }
+
+    try std.testing.expectEqual(@as(usize, 1), app.recursive_results.items.len);
+    try std.testing.expectEqual(@as(i64, 12), app.recursive_results.items[0].bytes);
+    try std.testing.expectEqual(@as(i64, 8), app.recursive_results.items[0].mtime);
+    try std.testing.expect(resultIndexConsistent(&app));
+}
