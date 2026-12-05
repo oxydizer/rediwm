@@ -207,12 +207,14 @@ test "mutation scope lifetimes overlap and reject stale tokens" {
     const b = try hub.begin("/root/a/sub");
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/root/ab"));
     try hub.end(a);
+    _ = try hub.completeDelivery(a);
     const replacement = try hub.begin("/other");
     try std.testing.expectError(error.InvalidToken, hub.end(a));
     try hub.end(b);
+    _ = try hub.completeDelivery(b);
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/other"));
     try hub.end(replacement);
-    hub.notifyApplied(hub.currentEpoch());
+    _ = try hub.completeDelivery(replacement);
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/root/a"));
     hub.unlock();
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/other"));
@@ -229,7 +231,7 @@ test "mutation epoch rejects delayed delivery even after scope ends" {
     try hub.end(token);
     try std.testing.expect(!hub.authorize(old, "/b"));
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
-    hub.notifyApplied(hub.currentEpoch());
+    _ = try hub.completeDelivery(token);
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/b"));
     hub.unlock();
 }
@@ -249,7 +251,7 @@ test "publication lease rejects stale epochs and overlapping mutations" {
     try std.testing.expect(!hub.beginPublication(captured, "/unrelated"));
     const fresh = hub.currentEpoch();
     try std.testing.expect(!hub.beginPublication(fresh, "/unrelated"));
-    hub.notifyApplied(fresh);
+    _ = try hub.completeDelivery(token);
     try std.testing.expect(hub.beginPublication(fresh, "/unrelated"));
     hub.endPublication();
 }
@@ -280,7 +282,7 @@ test "parked consumers resume only after mutation delivery acknowledgement" {
     while (!waiter.started.load(.acquire)) std.atomic.spinLoopHint();
     try std.testing.expect(!waiter.finished.load(.acquire));
 
-    hub.notifyApplied(hub.currentEpoch());
+    _ = try hub.completeDelivery(token);
     thread.join();
     try std.testing.expect(waiter.finished.load(.acquire));
 }
@@ -294,10 +296,15 @@ test "mutation capacity degrades globally without losing token lifetimes" {
     for (&tokens) |*token| token.* = try hub.begin("/a");
     try std.testing.expectError(error.ScopeCapacity, hub.begin("/b"));
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
-    for (tokens[Hub.precise_capacity..]) |token| try hub.end(token);
+    for (tokens[Hub.precise_capacity..]) |token| {
+        try hub.end(token);
+        _ = try hub.completeDelivery(token);
+    }
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
-    for (tokens[0..Hub.precise_capacity]) |token| try hub.end(token);
-    hub.notifyApplied(hub.currentEpoch());
+    for (tokens[0..Hub.precise_capacity]) |token| {
+        try hub.end(token);
+        _ = try hub.completeDelivery(token);
+    }
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/b"));
     hub.unlock();
     hub.close();
@@ -313,10 +320,11 @@ test "mutation multi-path fallback owns one independent lifetime" {
     const other = try hub.begin("/c");
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/unrelated"));
     try hub.end(move);
+    _ = try hub.completeDelivery(move);
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/c"));
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/unrelated"));
     try hub.end(other);
-    hub.notifyApplied(hub.currentEpoch());
+    _ = try hub.completeDelivery(other);
     try std.testing.expect(hub.authorize(hub.currentEpoch(), "/unrelated"));
     hub.unlock();
 }
@@ -333,6 +341,7 @@ test "mutation epoch exhaustion reserves completion after shutdown" {
     try std.testing.expectError(error.Closed, hub.begin("/b"));
     try std.testing.expect(!hub.authorize(hub.currentEpoch(), "/b"));
     try hub.end(token);
+    _ = try hub.completeDelivery(token);
     try std.testing.expectEqual(std.math.maxInt(u64) - Hub.capacity - 1, hub.currentEpoch());
 }
 
@@ -365,7 +374,10 @@ test "mutation producer cannot pass an authorized publication" {
     const premature = race.finished.load(.acquire);
     hub.unlock();
     thread.join();
-    defer hub.end(race.token.?) catch unreachable;
+    defer {
+        hub.end(race.token.?) catch unreachable;
+        _ = hub.completeDelivery(race.token.?) catch unreachable;
+    }
     try std.testing.expect(!premature);
     try std.testing.expect(race.finished.load(.acquire));
     try std.testing.expect(!hub.authorize(epoch, "/a"));
