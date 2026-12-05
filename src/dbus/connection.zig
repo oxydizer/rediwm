@@ -157,6 +157,7 @@ pub const Connection = struct {
     pub const requestName = connection_calls.requestName;
     pub const call = connection_calls.call;
     pub const callWithFlags = connection_calls.callWithFlags;
+    pub const callWithCapacity = connection_calls.callWithCapacity;
     pub const callInternal = connection_calls.callInternal;
     pub const reply = connection_calls.reply;
     pub const deferReply = connection_calls.deferReply;
@@ -169,6 +170,7 @@ pub const Connection = struct {
 
     pub const allocateSerial = connection_io.allocateSerial;
     pub const send = connection_io.send;
+    pub const sendWithRequiredBytes = connection_io.sendWithRequiredBytes;
     pub const compactWrites = connection_io.compactWrites;
     pub const interest = connection_io.interest;
     pub const dispatch = connection_io.dispatch;
