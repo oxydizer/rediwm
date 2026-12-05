@@ -9,9 +9,9 @@ const search_validation = @import("search_validation.zig");
 pub const initial_result_limit: usize = 512;
 pub const additional_result_limit: usize = 512;
 pub const max_result_memory_bytes: usize = 64 * 1024 * 1024;
-/// Conservative charge per live hash entry, covering up to 2x slot capacity
-/// and transient old/new table overlap during growth.
-pub const result_index_charge: usize = 128;
+/// Conservative charge per live hash entry, covering slot over-allocation,
+/// transient old/new table overlap during growth, and control storage.
+pub const result_index_charge: usize = 512;
 
 pub fn sync(self: *App) void {
     const recursive_scope = if (self.search_scope) |store|
@@ -600,7 +600,9 @@ const Item = @import("worker.zig").Item;
 /// Preserve the existing logical memory charge, including its three-byte
 /// string overhead. Insertion and removal must use the same calculation.
 fn resultCharge(name_len: usize, label_len: usize, path_len: usize) usize {
-    return @sizeOf(Item) + name_len + label_len + path_len + 3;
+    // ArrayList growth can temporarily retain old and new allocations; charge
+    // three Item slots per live result to cover both capacities at peak.
+    return 3 * @sizeOf(Item) + name_len + label_len + path_len + 3;
 }
 
 /// Transactionally admits a fully allocated candidate. On error, ownership
