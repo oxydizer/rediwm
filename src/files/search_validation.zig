@@ -725,3 +725,67 @@ test "validation reports verified parent-directory absence separately from targe
         else => return error.ExpectedAbsentParent,
     }
 }
+
+test "validation reports changed directory contents without replacing directory identity" {
+    const allocator = std.testing.allocator;
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_validation_dir_change_XXXXXX\x00";
+    @memcpy(buffer[0..template.len], template);
+    const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse return error.MkdtempFailed;
+    const root = try allocator.dupeSentinel(u8, std.mem.span(root_ptr), 0);
+    defer allocator.free(root);
+    defer _ = c.rmdir(root);
+
+    const directory_path = try std.fmt.allocPrintSentinel(allocator, "{s}/dir", .{root}, 0);
+    defer allocator.free(directory_path);
+    if (c.mkdir(directory_path, 0o700) != 0) return error.DirectoryCreateFailed;
+
+    var root_cursor = try discovery.Cursor.open(root);
+    defer root_cursor.deinit();
+    var root_stat: c.struct_stat = undefined;
+    if (c.fstat(root_cursor.fd, &root_stat) != 0) return error.StatFailed;
+    var directory_stat: c.struct_stat = undefined;
+    if (c.fstatat(root_cursor.fd, "dir", &directory_stat, c.AT_SYMLINK_NOFOLLOW) != 0)
+        return error.StatFailed;
+    const expected = identityFromStat(directory_stat, birthTimeAt(root_cursor.fd, "dir"));
+    const expected_parent = identityFromStat(root_stat, birthTimeFd(root_cursor.fd));
+    if (!expected.birthtime_valid or !expected_parent.birthtime_valid)
+        return error.SkipZigTest;
+
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+    try lease.setRootPath(root);
+
+    const child_path = try std.fmt.allocPrintSentinel(allocator, "{s}/dir/child", .{root}, 0);
+    defer allocator.free(child_path);
+    const fd = c.open(child_path, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.FileCreateFailed;
+    _ = c.close(fd);
+    defer _ = c.unlink(child_path);
+
+    var task = try Task.init(
+        lease,
+        directory_path,
+        expected,
+        expected_parent,
+        true,
+        expected_parent.ctime_sec,
+        expected_parent.ctime_nsec,
+        1,
+        1,
+    );
+    var result = validate(task);
+    task = undefined;
+    defer result.deinit();
+    switch (result.outcome) {
+        .present => |observation| {
+            try std.testing.expect(observation.target_changed);
+            try std.testing.expect(!observation.parent_changed);
+            try std.testing.expect(observation.identity.eql(expected));
+        },
+        else => return error.ExpectedPresentDirectory,
+    }
+}
