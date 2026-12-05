@@ -401,6 +401,8 @@ pub fn acceptValidationResult(self: *App, result: search_validation.Result) void
         !indexed.parent_identity_valid or
         indexed.parent_device_id != owned.expected_parent.device or
         indexed.parent_inode_id != owned.expected_parent.inode or
+        indexed.parent_ctime_sec != owned.expected_parent.ctime_sec or
+        indexed.parent_ctime_nsec != owned.expected_parent.ctime_nsec or
         indexed.parent_revision != owned.parent_revision or
         indexed.position >= self.recursive_results.items.len)
         return;
