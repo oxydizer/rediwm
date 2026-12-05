@@ -2146,3 +2146,53 @@ test "nonmatching replaced directories still prune their matching descendants" {
     try std.testing.expectEqual(3 * @sizeOf(Item) + result_index_charge, app.recursive_result_bytes);
     try std.testing.expect(app.recursive_search_dirty);
 }
+
+test "validated recursive root replacement starts a fresh generation" {
+    const allocator = std.testing.allocator;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const root = try temp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(root);
+
+    var engine = try @import("search_engine.zig").Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    const old_generation = try engine.start(session_id, root);
+
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = root },
+        .home_dir = "/",
+        .items_arena = std.heap.ArenaAllocator.init(allocator),
+        .search_engine = &engine,
+        .search_session_id = session_id,
+        .recursive_generation = old_generation,
+        .recursive_search_active = true,
+        .recursive_search_running = true,
+        .loading = true,
+        .recursive_root = try allocator.dupe(u8, root),
+        .recursive_query = try allocator.dupe(u8, "needle"),
+    };
+    defer app.items_arena.deinit();
+    defer app.items.deinit(allocator);
+    defer app.recursive_results.deinit(allocator);
+    defer clearResults(&app);
+    defer app.search.text.deinit(allocator);
+    defer allocator.free(app.recursive_root.?);
+    defer allocator.free(app.recursive_query.?);
+
+    restartRecursiveRoot(&app);
+
+    try std.testing.expect(app.recursive_search_active);
+    try std.testing.expect(app.recursive_search_running);
+    try std.testing.expect(app.loading);
+    try std.testing.expect(app.recursive_generation > old_generation);
+    try std.testing.expectEqualStrings("needle", app.recursive_query.?);
+    try std.testing.expectEqualStrings(root, app.recursive_root.?);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_index.count());
+}
