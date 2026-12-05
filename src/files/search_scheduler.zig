@@ -148,6 +148,9 @@ pub const DirectoryIdentity = struct {
     inode: u64,
     ctime_sec: i64,
     ctime_nsec: i64,
+    birthtime_sec: i64 = 0,
+    birthtime_nsec: i64 = 0,
+    birthtime_valid: bool = false,
 };
 
 const SeenDirectory = struct {
@@ -688,6 +691,9 @@ pub const Scheduler = struct {
             .inode = seen.inode_id,
             .ctime_sec = seen.ctime_sec,
             .ctime_nsec = seen.ctime_nsec,
+            .birthtime_sec = seen.birthtime_sec,
+            .birthtime_nsec = seen.birthtime_nsec,
+            .birthtime_valid = seen.birthtime_valid,
         };
     }
 
