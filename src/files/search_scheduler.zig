@@ -310,6 +310,17 @@ pub const Scheduler = struct {
         );
     }
 
+    /// Queues a newly discovered or replacement directory at its actual
+    /// traversal depth, preserving the session's depth budget.
+    pub fn enqueueDirectoryAtDepth(
+        self: *Scheduler,
+        lease: sessions.SessionLease,
+        path: []const u8,
+        depth: usize,
+    ) !EnqueueResult {
+        return self.enqueuePath(lease.id, lease.generation, path, .background_bfs, depth);
+    }
+
     /// Adds discovered child directories at background BFS priority.
     pub fn enqueueChildren(
         self: *Scheduler,
