@@ -25,7 +25,7 @@ fn waitAndRequeueScan(self: *Service, hub: *mutation_hub.Hub, ref: anytype, path
     if (!open) return;
     const id = self.liveId(ref) orelse return;
     const node = &self.nodes.items[id];
-    if (node.self_pending and !node.scanning and node.queued == null)
+    if (node.self_pending and !node.scanning and !node.waiting_for_parent and node.queued == null)
         self.enqueue(id, node.level);
 }
 
@@ -336,7 +336,7 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
 
     const svc = try Service.create(a, 0, testPolicy);
     defer svc.destroy();
-    svc.attachMutationHub(&hub);
+    try svc.attachMutationHub(&hub);
     var path_buf: [4096]u8 = undefined;
     var root_id: tree.Id = undefined;
     const first = blk: {
@@ -408,4 +408,28 @@ test "sizetree scan publication rejects a read dispatched before mutation" {
     try std.testing.expectEqual(@as(i64, 3), svc.nodes.items[root_id].own);
     try std.testing.expectEqual(@as(u32, 2), svc.by_key.count());
     try std.testing.expectEqual(hub.currentEpoch(), svc.mutation_applied_epoch);
+}
+
+test "sizetree parked scan preserves parent recovery dependency" {
+    var hub: mutation_hub.Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const svc = try Service.create(std.testing.allocator, 0, testPolicy);
+    defer svc.destroy();
+    try svc.attachMutationHub(&hub);
+    svc.lock();
+    defer svc.unlock();
+    const id = try svc.newNode(.{ .dev = 1, .ino = 2 }, "/root", .visible);
+    svc.nodes.items[id].paused = false;
+    svc.nodes.items[id].scanning = true;
+    svc.nodes.items[id].waiting_for_parent = true;
+    waitAndRequeueScan(svc, &hub, svc.refOf(id), "/root");
+    try std.testing.expect(!svc.nodes.items[id].scanning);
+    try std.testing.expect(svc.nodes.items[id].self_pending);
+    try std.testing.expect(svc.nodes.items[id].waiting_for_parent);
+    try std.testing.expect(svc.nodes.items[id].queued == null);
+    svc.nodes.items[id].waiting_for_parent = false;
+    waitAndRequeueScan(svc, &hub, svc.refOf(id), "/root");
+    try std.testing.expectEqual(@as(?tree.Level, .visible), svc.nodes.items[id].queued);
 }
