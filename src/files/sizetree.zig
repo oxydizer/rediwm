@@ -395,6 +395,16 @@ pub const Service = struct {
 
     // ---- UI side ----
 
+    /// Attach the process-owned mutation hub. If no mutation is active,
+    /// synchronize the initial cache watermark before exposing the association.
+    pub fn attachMutationHub(self: *Service, hub: *@import("mutation_hub.zig").Hub) void {
+        self.lockAt(@src());
+        defer self.unlock();
+        std.debug.assert(self.mutation_hub == null or self.mutation_hub.? == hub);
+        self.mutation_hub = hub;
+        self.advanceMutationWatermarkLocked();
+    }
+
     /// The caller owns this registration and releases it before the service.
     pub fn registerOwner(self: *Service) Owner {
         return .{ .service = self };
