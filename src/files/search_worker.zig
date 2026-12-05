@@ -11,6 +11,28 @@ const Allocator = std.mem.Allocator;
 const c = @import("c_gfx");
 
 pub const batch_size: usize = 128;
+const BirthTime = struct {
+    sec: i64 = 0,
+    nsec: i64 = 0,
+    valid: bool = false,
+};
+
+fn birthTimeFd(fd: c_int) BirthTime {
+    if (comptime @hasDecl(c, "struct_statx")) {
+        var extended: c.struct_statx = undefined;
+        if (c.statx(fd, "", c.AT_EMPTY_PATH | c.AT_SYMLINK_NOFOLLOW, c.STATX_BTIME, &extended) == 0 and
+            extended.stx_mask & c.STATX_BTIME != 0)
+        {
+            return .{
+                .sec = @intCast(extended.stx_btime.tv_sec),
+                .nsec = @intCast(extended.stx_btime.tv_nsec),
+                .valid = true,
+            };
+        }
+    }
+    return .{};
+}
+
 
 pub const Task = struct {
     lease: sessions.SessionLease,
@@ -65,6 +87,9 @@ pub const Result = struct {
     directory_inode_id: u64 = 0,
     directory_ctime_sec: i64 = 0,
     directory_ctime_nsec: i64 = 0,
+    directory_birthtime_sec: i64 = 0,
+    directory_birthtime_nsec: i64 = 0,
+    directory_birthtime_valid: bool = false,
     directory_identity_valid: bool = false,
     complete: bool = false,
     failed: bool = false,
@@ -315,6 +340,10 @@ fn runTask(input: Task) Result {
     result.directory_inode_id = @intCast(directory_stat.st_ino);
     result.directory_ctime_sec = @intCast(directory_stat.st_ctim.tv_sec);
     result.directory_ctime_nsec = @intCast(directory_stat.st_ctim.tv_nsec);
+    const directory_birthtime = birthTimeFd(result.cursor.?.fd);
+    result.directory_birthtime_sec = directory_birthtime.sec;
+    result.directory_birthtime_nsec = directory_birthtime.nsec;
+    result.directory_birthtime_valid = directory_birthtime.valid;
     result.directory_identity_valid = true;
 
     result.batch = result.cursor.?.nextSearchBatch(
