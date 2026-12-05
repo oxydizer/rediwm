@@ -949,6 +949,21 @@ fn sessionCanDispatch(raw: ?*anyopaque, session_id: u64) bool {
 
 const monotonicNs = @import("platform").clock.monotonicNs;
 
+const RecoveryTestContext = struct {
+    new_child_seen: bool = false,
+    existing_child_count: usize = 0,
+};
+
+fn collectRecoveryTestResult(raw: ?*anyopaque, result: worker.Result) void {
+    const context: *RecoveryTestContext = @ptrCast(@alignCast(raw.?));
+    for (result.batch.entries.items) |entry| {
+        if (std.mem.eql(u8, entry.name, "new-child.txt")) context.new_child_seen = true;
+        if (std.mem.eql(u8, entry.name, "child.txt")) context.existing_child_count += 1;
+    }
+    var owned = result;
+    owned.deinit();
+}
+
 const ValidationTestContext = struct {
     results: usize = 0,
     superseded: usize = 0,
@@ -1668,5 +1683,43 @@ test "validation workers reject results after the parent traversal revision chan
 
     var recovered: TestContext = .{};
     try drainUntilIdle(&engine, &recovered);
+    try std.testing.expect(engine.sessionIsIdle(session_id));
+}
+
+
+test "reopening a parent discovers new children without losing existing traversal" {
+    const allocator = std.testing.allocator;
+    const root = try createTestTree(allocator);
+    defer destroyTestTree(allocator, root);
+    const nested = try std.fmt.allocPrintSentinel(allocator, "{s}/nested", .{root}, 0);
+    defer allocator.free(nested);
+    const new_path = try std.fmt.allocPrintSentinel(allocator, "{s}/new-child.txt", .{nested}, 0);
+    defer allocator.free(new_path);
+
+    var engine = try Engine.init(allocator);
+    defer engine.deinit();
+    const session_id = try engine.createSession();
+    _ = try engine.start(session_id, root);
+    var initial: TestContext = .{};
+    try drainUntilIdle(&engine, &initial);
+
+    const fd = c_api.open(new_path, c_api.O_WRONLY | c_api.O_CREAT | c_api.O_EXCL | c_api.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.FileCreateFailed;
+    _ = c_api.close(fd);
+    defer _ = c_api.unlink(new_path);
+
+    try std.testing.expect(try engine.reopenDirectory(session_id, nested));
+    var recovered: RecoveryTestContext = .{};
+    const started = monotonicNs();
+    while (!engine.sessionIsIdle(session_id)) {
+        _ = engine.drainResults(16, @ptrCast(&recovered), collectRecoveryTestResult);
+        try engine.pump();
+        if (monotonicNs() - started > 10 * std.time.ns_per_s) return error.SearchTimedOut;
+        var delay: c_api.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+        _ = c_api.nanosleep(&delay, null);
+    }
+    _ = engine.drainResults(16, @ptrCast(&recovered), collectRecoveryTestResult);
+    try std.testing.expect(recovered.new_child_seen);
+    try std.testing.expectEqual(@as(usize, 1), recovered.existing_child_count);
     try std.testing.expect(engine.sessionIsIdle(session_id));
 }
