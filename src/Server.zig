@@ -586,7 +586,6 @@ pub const gpu_timer_idle_ns: u64 = 5 * 60 * std.time.ns_per_s;
 
 // server/wallpaper.zig
 pub const themeColorArgb = server_wallpaper.themeColorArgb;
-pub const applyDecodedWallpaper = server_wallpaper.applyDecodedWallpaper;
 pub const handleCatalogWake = server_wallpaper.handleCatalogWake;
 pub const reloadWallpaper = server_wallpaper.reloadWallpaper;
 pub const saveLoginTheme = server_wallpaper.saveLoginTheme;

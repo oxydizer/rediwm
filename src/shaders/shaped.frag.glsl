@@ -98,6 +98,8 @@ vec3 grade(vec3 c) {
     float l = dot(c, LUMA);
     return mix(vec3(l), c, 1. - dim.y) * DIMMED(dim.x);
 }
+#include "wallpaper_fog.glsl"
+
 void main() {
     // 3: a backdrop composite (stage 5b). `tex` is the kept blur; the alpha is
     // chosen against the surface drawn over it, so the pair has the coverage.
@@ -146,6 +148,7 @@ void main() {
         c = texture2D(tex, at);
         if (opaque > .5)
             c.a = 1.;
+        if (mode < -.5) c.rgb = arctic_fog(c.rgb, at);
         c = SAMPLE(c);
         c *= alpha * content;
     }
