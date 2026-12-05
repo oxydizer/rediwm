@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Editor caret timing, selection highlighting and title glyphs across resizes."""
+"""Editor caret geometry and timing, selection highlighting and title glyphs."""
 import os
 from pathlib import Path
 import subprocess
