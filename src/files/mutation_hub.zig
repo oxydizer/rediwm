@@ -22,6 +22,7 @@ pub const Hub = struct {
     applied_epoch: u64 = 0,
     pending_deliveries: usize = 0,
     active_publications: usize = 0,
+    waiting_producers: usize = 0,
     closed: bool = false,
 
     // Initialize in final storage; never copy an initialized hub.
@@ -69,6 +70,11 @@ pub const Hub = struct {
         const path = if (paths.len == 1) paths[0] else "";
         self.lock();
         defer self.unlock();
+        self.waiting_producers += 1;
+        defer {
+            self.waiting_producers -= 1;
+            if (self.waiting_producers == 0) _ = c.pthread_cond_broadcast(&self.cond);
+        }
         while (self.active_publications != 0 and !self.closed)
             _ = c.pthread_cond_wait(&self.cond, &self.mutex);
         if (self.closed) return error.Closed;
@@ -165,7 +171,7 @@ pub const Hub = struct {
     pub fn waitForPublicationReady(self: *Hub, path: []const u8, stop: *const std.atomic.Value(bool)) bool {
         self.lock();
         while (!self.closed and !stop.load(.acquire) and
-            (self.applied_epoch != self.epoch or self.blocked(path)))
+            (self.waiting_producers != 0 or self.applied_epoch != self.epoch or self.blocked(path)))
             _ = c.pthread_cond_wait(&self.cond, &self.mutex);
         const open = !self.closed and !stop.load(.acquire);
         self.unlock();
@@ -183,7 +189,7 @@ pub const Hub = struct {
     pub fn beginPublication(self: *Hub, captured_epoch: u64, path: []const u8) bool {
         self.lock();
         defer self.unlock();
-        if (self.closed or captured_epoch != self.epoch or self.applied_epoch != self.epoch or self.blocked(path)) return false;
+        if (self.closed or self.waiting_producers != 0 or captured_epoch != self.epoch or self.applied_epoch != self.epoch or self.blocked(path)) return false;
         self.active_publications += 1;
         return true;
     }
@@ -200,7 +206,7 @@ pub const Hub = struct {
     /// that cannot safely execute while holding the hub mutex.
     pub fn authorize(self: *Hub, applied_epoch: u64, path: []const u8) bool {
         self.lock();
-        if (self.closed or applied_epoch != self.epoch or self.applied_epoch != self.epoch or self.blocked(path)) {
+        if (self.closed or self.waiting_producers != 0 or applied_epoch != self.epoch or self.applied_epoch != self.epoch or self.blocked(path)) {
             self.unlock();
             return false;
         }
@@ -436,4 +442,34 @@ test "mutation producer waits for publication lease without holding hub mutex" {
     }
     try std.testing.expect(race.finished.load(.acquire));
     try std.testing.expect(!hub.beginPublication(epoch, "/a"));
+}
+
+test "waiting mutation producer prevents publication lease barging" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const epoch = hub.currentEpoch();
+    try std.testing.expect(hub.beginPublication(epoch, "/a"));
+    var race: LeaseRace = .{ .hub = &hub };
+    const thread = std.Thread.spawn(.{}, LeaseRace.producer, .{&race}) catch |err| {
+        hub.endPublication();
+        return err;
+    };
+    while (true) {
+        hub.lock();
+        const waiting = hub.waiting_producers != 0;
+        hub.unlock();
+        if (waiting) break;
+        std.atomic.spinLoopHint();
+    }
+    const barged = hub.beginPublication(epoch, "/b");
+    if (barged) hub.endPublication();
+    hub.endPublication();
+    thread.join();
+    try hub.end(race.token.?);
+    _ = try hub.completeDelivery(race.token.?);
+    try std.testing.expect(!barged);
+    try std.testing.expect(hub.beginPublication(hub.currentEpoch(), "/b"));
+    hub.endPublication();
 }
