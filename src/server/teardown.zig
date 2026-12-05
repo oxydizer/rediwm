@@ -8,6 +8,7 @@ const log = std.log.scoped(.compositor);
 const Server = @import("../Server.zig");
 
 pub fn deinit(server: *Server) void {
+    if (!server.renderer.isGles2()) server.renderer_lost.link.remove();
     @import("../effects/window_move.zig").cancel(server);
     @import("../effects/window_minimize.zig").cancelAll(server);
     if (server.theme_job) |job| job.deinit();

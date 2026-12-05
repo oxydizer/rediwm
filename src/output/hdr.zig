@@ -182,10 +182,6 @@ pub fn committed(output: *Output, state: *const wlr.Output.State, success: bool)
     } else if (!asked and !now) {
         log.info("output '{s}': HDR10 off", .{name});
     }
-    if (now != output.hdr.cursor_locked) {
-        output.wlr_output.lockSoftwareCursors(now);
-        output.hdr.cursor_locked = now;
-    }
     // A switch that did not take hands the gamma table back.
     if (now != asked) handOverGamma(output);
     sync(output);
@@ -196,6 +192,15 @@ pub fn committed(output: *Output, state: *const wlr.Output.State, success: bool)
 pub fn sync(output: *Output) void {
     const server = output.server;
     const scene_output = server.scene_outputs.get(output.wlr_output) orelse return;
+    // wlroots converts a hardware cursor using the transfer function's
+    // reference luminance. Our custom white level and night-light matrix
+    // require drawing it into the same linear image as the desktop.
+    const software = active(output) and (!server.renderer_hdr_cursor or
+        sdrWhiteSent(output) != output_config.sdr_white_default or server.night_light.outputTemperature(output) != 6500);
+    if (software != output.hdr.cursor_locked) {
+        output.wlr_output.lockSoftwareCursors(software);
+        output.hdr.cursor_locked = software;
+    }
     _ = server.output_renderer.setLinear(scene_output, linearWanted(output));
     _ = server.output_renderer.setEncode(scene_output, &encodeFor(output));
 }

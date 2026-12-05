@@ -34,6 +34,13 @@ pub fn printOut(comptime fmt: []const u8, args: anytype) void {
     }
 }
 
+fn printRendererSetting(info: std.json.Value) void {
+    const setting = info.object.get("renderer_setting") orelse return;
+    if (setting != .string) return;
+    const fallback = info.object.get("renderer_fallback");
+    printOut("  Renderer setting: {s}{s}\n", .{ setting.string, if (fallback != null and fallback.? == .bool and fallback.?.bool) " (using GLES2 after Vulkan fallback)" else "" });
+}
+
 pub fn printTextReply(val: std.json.Value) void {
     switch (val) {
         .string => |string| printOut("{s}\n", .{string}),
@@ -154,6 +161,7 @@ pub fn printTextReply(val: std.json.Value) void {
                     const backend = if (describe_ipc.object.get("backend")) |b| if (b == .string) b.string else "?" else "?";
                     const renderer = if (describe_ipc.object.get("renderer")) |r| if (r == .string) r.string else "?" else "?";
                     printOut("Compositor backend: {s}, renderer: {s}\n", .{ backend, renderer });
+                    printRendererSetting(describe_ipc);
                     if (describe_ipc.object.get("commands")) |cmds| {
                         if (cmds == .array) {
                             printOut("Available commands ({d}):\n", .{cmds.array.items.len});
@@ -348,6 +356,7 @@ pub fn printTextReply(val: std.json.Value) void {
                     const renderer = if (runtime_info.object.get("renderer")) |r| if (r == .string) r.string else "?" else "?";
                     const session = if (runtime_info.object.get("session_id")) |session_id| if (session_id == .string) session_id.string else "" else "";
                     printOut("{s} {s} (wlroots {s}, backend: {s}, renderer: {s}, session: {s})\n", .{ comp, ver, wlv, backend, renderer, session });
+                    printRendererSetting(runtime_info);
                 }
             } else if (obj.get("PerformanceStats")) |performance_stats| {
                 if (performance_stats == .object) {

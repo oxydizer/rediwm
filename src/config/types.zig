@@ -1,4 +1,5 @@
 const std = @import("std");
+pub const RenderingBackend = enum { auto, vulkan, gles2 };
 pub const PanModifier = enum { super, super_alt };
 pub const TaskbarPosition = enum { top, bottom };
 pub const TaskbarAlignment = enum { left, center, right };

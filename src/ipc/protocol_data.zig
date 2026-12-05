@@ -620,6 +620,8 @@ pub const RuntimeInfoResult = struct {
     wlroots_version: []const u8 = "0.20",
     backend: []const u8,
     renderer: []const u8,
+    renderer_setting: []const u8 = "auto",
+    renderer_fallback: bool = false,
     outputs_count: usize,
     audio_available: bool,
     session_id: []const u8,
@@ -645,6 +647,8 @@ pub const DescribeIPCResult = struct {
     build_version: []const u8 = "0.1.0",
     backend: []const u8,
     renderer: []const u8,
+    renderer_setting: []const u8 = "auto",
+    renderer_fallback: bool = false,
     commands: []const CommandDesc,
     unavailable_reasons: []const []const u8,
 };

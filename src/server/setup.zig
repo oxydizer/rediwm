@@ -46,30 +46,25 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     // a growth limit, not an allocation per client; keep it bounded at 1 MiB.
     wl_display_set_default_max_buffer_size(wl_server, 1024 * 1024);
 
+    var config_load_error: ?[]const u8 = null;
+    var loaded = (if (greeter) loadGreeterConfig(io, environ) else config_loader.loadDefault(@import("../main.zig").gpa, io, environ)) catch |err| blk: {
+        config_load_error = @errorName(err);
+        log.warn("config load failed: {}, using defaults", .{err});
+        break :blk config_loader.default(@import("../main.zig").gpa) catch return error.ServerCreateFailed;
+    };
+    errdefer loaded.deinit();
+
     var session: ?*wlr.Session = null;
     const backend = wlr.Backend.autocreate(wl_server.getEventLoop(), &session) catch return error.BackendCreateFailed;
     errdefer backend.destroy();
 
-    // glvnd loads its EGL vendors at the renderer's first EGL call.
-    const egl_limit = @import("../gl_vendor.zig").limitForRenderer(io, backend.getDrmFd(), session != null);
-    const renderer = wlr.Renderer.autocreate(backend) catch {
-        egl_limit.end();
-        log.err("init: no renderer (GLES2 is required; with several GPUs pick one with WLR_RENDER_DRM_DEVICE=/dev/dri/renderD*)", .{});
+    const selection = @import("renderer.zig").select(loaded.compositor.renderer, greeter, backend, wl_server.getEventLoop(), io, environ, session != null) catch |err| {
+        log.err("init: could not create renderer and output pass: {}", .{err});
         return error.RendererInitFailed;
     };
-    egl_limit.end();
-    errdefer renderer.destroy();
-    // The output pass is GLES2 only (docs/plans/scene-graph.md, renderer policy).
-    // A machine without a GPU runs Mesa's llvmpipe: WLR_RENDERER_ALLOW_SOFTWARE=1.
-    if (!renderer.isGles2()) {
-        log.err("init: RediWM needs the GLES2 renderer (set WLR_RENDERER=gles2; without a GPU also WLR_RENDERER_ALLOW_SOFTWARE=1)", .{});
-        return error.RendererInitFailed;
-    }
-    const renderer_name: []const u8 = if (renderer.isGles2()) "gles2" else if (renderer.isPixman()) "pixman" else "unknown";
-    startup.markRendererReady(renderer_name, scale orelse 1);
-
-    const wlr_allocator = wlr.Allocator.autocreate(backend, renderer) catch return error.AllocatorCreateFailed;
-    errdefer wlr_allocator.destroy();
+    errdefer selection.deinit();
+    const renderer = selection.renderer;
+    startup.markRendererReady(@import("renderer.zig").name(renderer), scale orelse 1);
 
     const output_layout = wlr.OutputLayout.create(wl_server) catch return error.OutputLayoutCreateFailed;
     errdefer output_layout.destroy();
@@ -92,13 +87,6 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
     const ime_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
     const lock_tree = nodes.tree.createSceneTree() catch return error.SceneCreateFailed;
 
-    var config_load_error: ?[]const u8 = null;
-    var loaded = (if (greeter) loadGreeterConfig(io, environ) else config_loader.loadDefault(@import("../main.zig").gpa, io, environ)) catch |err| blk: {
-        config_load_error = @errorName(err);
-        log.warn("config load failed: {}, using defaults", .{err});
-        break :blk config_loader.default(@import("../main.zig").gpa) catch return error.ServerCreateFailed;
-    };
-    errdefer loaded.deinit();
     const locale_tag = @import("i18n").resolve(if (greeter) "" else loaded.region.language, environ);
     _ = @import("i18n").setLanguage(locale_tag);
     const catalog = applications.Catalog.init(@import("../main.zig").gpa, io, environ, !greeter, locale_tag) catch return error.ServerCreateFailed;
@@ -130,7 +118,11 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
         .wl_server = wl_server,
         .backend = backend,
         .renderer = renderer,
-        .allocator = wlr_allocator,
+        .allocator = selection.allocator,
+        .output_renderer = selection.output,
+        .renderer_fallback = selection.fallback,
+        .renderer_hdr_cursor = selection.hdr_cursor,
+        .vulkan_available = if (!renderer.isGles2()) true else if (selection.fallback) false else null,
         .scene_outputs = scene_outputs,
         .nodes = nodes,
         .background_tree = background_tree,
@@ -158,6 +150,8 @@ pub fn init(server: *Server, scale: ?f32, icon_theme_cfg: icon_theme.Config, io:
         .greeter_mode = greeter,
     };
 
+    if (!renderer.isGles2()) renderer.events.lost.add(&server.renderer_lost);
+    errdefer if (!renderer.isGles2()) server.renderer_lost.link.remove();
     try initSession(server, world_tree);
     @import("../config_runtime/app_colors.zig").sync(server);
 }
@@ -204,11 +198,9 @@ fn initSession(server: *Server, world_tree: *sn.Tree) CompositorError!void {
     // has no glass and no clients, and each program it skips is a compile the
     // login screen would wait for (no shader cache there: main.zig).
     const want_glass = !greeter and environ.getPosix("REDIWM_NO_GLASS") == null;
-    server.output_renderer = scene_output_mod.Renderer.create(renderer, server.allocator, wl_server.getEventLoop()) orelse return error.RendererInitFailed;
-    errdefer scene_output_mod.Renderer.destroy(server.output_renderer);
     @import("../effects/window_move.zig").configure(server);
     if (!greeter and !server.output_renderer.enableExternal()) return error.RendererInitFailed;
-    log.info("scene renderer: owned GLES2 output pass", .{});
+    log.info("scene renderer: owned {s} output pass", .{@import("renderer.zig").name(renderer)});
     // The window shapes: rounded clip, ring and shadow. Built here, before any
     // window exists. Without them windows are square, with no ring or shadow.
     if (server.output_renderer.enableShapes()) {

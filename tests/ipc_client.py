@@ -234,6 +234,12 @@ class IPCClient:
     def get_runtime(self) -> Dict[str, Any]:
         return self.query('get_runtime_info')
 
+    def require_renderer(self, requested=None):
+        requested = requested or os.environ.get("REDIWM_TEST_RENDERER")
+        if requested:
+            active = self.get_runtime()["renderer"]
+            assert active == requested, f"requested {requested} but compositor uses {active}"
+
     def get_perf(self) -> Dict[str, Any]:
         return self.query('get_performance_stats')
 
@@ -543,6 +549,9 @@ def spawn_compositor(
         # host's state (the autosave restore would also move test windows).
         XDG_STATE_HOME=str(tmp_dir / "state"),
     )
+    # An explicitly empty value exercises compositor config precedence.
+    if renderer == "":
+        env.pop("WLR_RENDERER", None)
     config_path = tmp_dir / "rediwm-config.toml"
     config_path.write_text(config_content)
     env["REDIWM_CONFIG"] = str(config_path)

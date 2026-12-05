@@ -136,6 +136,8 @@ pub fn handleRequest(
                 .build_version = "0.1.0",
                 .backend = getBackendName(server.backend),
                 .renderer = getRendererName(server.renderer),
+                .renderer_setting = @tagName(server.config.compositor.renderer),
+                .renderer_fallback = server.renderer_fallback,
                 .commands = commands,
                 .unavailable_reasons = try unavailable.toOwnedSlice(allocator),
             } } };
