@@ -291,6 +291,38 @@ pub const Engine = struct {
         try self.pump();
     }
 
+    /// Enqueue a directory beneath a currently known parent while retaining
+    /// the original traversal depth and safety budget.
+    pub fn enqueueDirectoryUnderParent(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        parent_path: []const u8,
+    ) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const parent_depth = self.scheduler.depthForPath(lease, parent_path) orelse return error.UnknownParentDirectory;
+        const depth = std.math.add(usize, parent_depth, 1) catch return error.SearchDepthLimit;
+        _ = try self.scheduler.enqueueDirectoryAtDepth(lease, path, depth);
+        try self.pump();
+    }
+
+    /// Retire a replaced directory subtree and queue its new incarnation at
+    /// the depth implied by its still-current parent.
+    pub fn replaceDirectoryUnderParent(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        parent_path: []const u8,
+    ) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        const parent_depth = self.scheduler.depthForPath(lease, parent_path) orelse return error.UnknownParentDirectory;
+        const depth = std.math.add(usize, parent_depth, 1) catch return error.SearchDepthLimit;
+        _ = try self.scheduler.invalidateSubtree(lease, path);
+        self.discardPendingSubtree(session_id, path);
+        _ = try self.scheduler.enqueueDirectoryAtDepth(lease, path, depth);
+        try self.pump();
+    }
+
     /// Reopens one previously dispatched directory. Descendant deduplication
     /// records are retained, so the parent can rediscover children without
     /// duplicating already-known descendant work.
