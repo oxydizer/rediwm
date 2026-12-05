@@ -72,7 +72,7 @@ pub fn caretState(self: *App) CaretState {
 pub fn stepCaret(self: *App, now: i64, active: bool, restart: bool, snap: bool) void {
     const caret_area = self.caretRect();
     var target: caret_mod.Rect = .{
-        .x = @floatCast(@as(f64, @floatFromInt(caret_area.x)) / 1024 + 16 - self.current().scroll_x),
+        .x = @floatCast(@as(f64, @floatFromInt(caret_area.x)) / 1024 + self.textOriginX() - self.current().scroll_x),
         .y = @floatCast(@as(f64, @floatFromInt(caret_area.y)) / 1024 + self.viewTop()),
         .h = @as(f32, @floatFromInt(caret_area.height)) / 1024,
     };
