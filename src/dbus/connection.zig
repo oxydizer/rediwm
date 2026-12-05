@@ -201,7 +201,7 @@ pub const Connection = struct {
 
     /// Transport-progress hook; never invokes the observer synchronously.
     pub fn checkCapacityInterest(self: *Connection) !void {
-        if (self.closed or self.capacity_idle != null) return;
+        if (self.closed or self.capacity_idle != null or self.capacity_callback_active) return;
         const interest = self.capacity_interest orelse return;
         if (!self.capacityReady(interest)) return;
         const loop = self.event_loop orelse return error.NoEventLoop;
