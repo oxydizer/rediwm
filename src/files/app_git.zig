@@ -345,8 +345,7 @@ pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
         renderer.palette = palette;
         ui_dialog.paintWindowFrame(renderer, layer.local(), ui_theme.global.app_toolbar);
         ui_dialog.paintWindowTitle(renderer, layer.local(), tr("Commit changes"), .git_branch, null);
-        const close_hovered = !dialog_state.busy and geometry.close.contains(self.mouse_x, self.mouse_y);
-        ui.widgets.button.paint(renderer, ui_dialog.closeBox(@floatCast(geometry.panel.w)), .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .pointer = if (dialog_state.busy) .disabled else if (close_hovered) .hover else .idle });
+        ui.widgets.button.paint(renderer, ui_dialog.closeBox(@floatCast(geometry.panel.w)), .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, self.dialog.?.buttons.close.state);
         layer.finish();
     }
     const x = geometry.list.x;
@@ -435,8 +434,8 @@ pub fn renderCommitDialog(self: *App, cr: *c.cairo_t) void {
         const note = if (dialog_state.busy) tr("Committing…") else tr("Files are committed as they are on disk. Hooks are not run.");
         app_draw.drawEllipsis(cr, note, x, geometry.note_y, geometry.cancel.x - x - 12, shell_ui.statusSize(), false);
     }
-    self.renderButton(cr, geometry.cancel.x, geometry.cancel.y, geometry.cancel.w, geometry.cancel.h, tr("Cancel"), !dialog_state.busy, 2);
-    self.renderButton(cr, geometry.commit.x, geometry.commit.y, geometry.commit.w, geometry.commit.h, tr("Commit"), dialog_state.canCommit(), 1);
+    self.renderButton(cr, geometry.cancel, tr("Cancel"), 2);
+    self.renderButton(cr, geometry.commit, tr("Commit"), 1);
 }
 
 /// The message caret in window coordinates, for the input method.
@@ -456,16 +455,6 @@ fn rule(cr: *c.cairo_t, x0: f64, x1: f64, y: f64, foreground: [4]f32) void {
     app_draw.setSource(cr, app_draw.withAlpha(foreground, 0.12));
     c.cairo_rectangle(cr, x0, y, x1 - x0, 1);
     c.cairo_fill(cr);
-}
-
-/// The commit dialog's buttons for hover: 1 Commit, 2 Cancel, 3 Close.
-pub fn commitButtonAt(self: *App, x: f64, y: f64) ?struct { id: usize, rect: header.Rect } {
-    const dialog_state = state(self) orelse return null;
-    const geometry = commit_dialog.geometry(self.w, self.h, dialog_state.files.len, dialog_state.placement);
-    if (geometry.commit.contains(x, y) and dialog_state.canCommit()) return .{ .id = 1, .rect = geometry.commit };
-    if (geometry.cancel.contains(x, y) and !dialog_state.busy) return .{ .id = 2, .rect = geometry.cancel };
-    if (geometry.close.contains(x, y) and !dialog_state.busy) return .{ .id = 3, .rect = geometry.close };
-    return null;
 }
 
 pub fn commitDialogClick(self: *App, x: f64, y: f64) void {

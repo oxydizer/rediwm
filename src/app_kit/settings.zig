@@ -63,6 +63,7 @@ pub const ThemeUpdate = struct {
         @import("ui").shell_icons.configure(self.io, self.pack_root);
         theme.global = self.value.forApp();
         region = self.region;
+        @import("ui").value_format.time_format = region.timeFormat();
         text.setFontPreferences(self.value.font, self.value.mono_font, self.value.font_rendering);
         if (applied_theme) |old| old.deinit();
         applied_theme = self;
@@ -82,6 +83,7 @@ pub fn deinitTheme() void {
     @import("ui").shell_icons.deinitPack();
     theme.global = .{};
     region = .{};
+    @import("ui").value_format.time_format = region.timeFormat();
     if (applied_theme) |applied| applied.deinit();
     applied_theme = null;
 }
@@ -226,18 +228,7 @@ pub fn dateTime(timestamp: i64, buf: []u8) []const u8 {
 }
 
 fn formatDateTime(timestamp: i64, buf: []u8, prefs: config.RegionConfig) []const u8 {
-    var seconds: c.time_t = @intCast(timestamp);
-    var local_time: c.struct_tm = undefined;
-    if (c.localtime_r(&seconds, &local_time) == null) return @import("i18n").tr("Unavailable");
-    const date_len = c.strftime(buf.ptr, buf.len, "%Y-%m-%d ", &local_time);
-    if (date_len == 0) return @import("i18n").tr("Unavailable");
-    var time_buf: [64]u8 = undefined;
-    const time_len = c.strftime(&time_buf, time_buf.len, prefs.timeFormat(), &local_time);
-    if (time_len == 0) return @import("i18n").tr("Unavailable");
-    const time = std.mem.trimStart(u8, time_buf[0..time_len], " ");
-    if (date_len + time.len > buf.len) return @import("i18n").tr("Unavailable");
-    @memcpy(buf[date_len..][0..time.len], time);
-    return buf[0 .. date_len + time.len];
+    return @import("ui").value_format.dateTime(timestamp, buf, prefs.timeFormat());
 }
 
 test "Files follows config edits, theme overrides and file removal" {
@@ -336,17 +327,25 @@ test "Files keeps theme colours and font names alive after parsing" {
 }
 
 // Reuse the shell's value parsers, without importing compositor dependencies
-// into the standalone client. Only the global and wheel animation tables apply.
+// into the standalone client. Buttons share the shell hover curve.
 fn parseAnimations(bytes: []const u8) anim.Settings {
     var settings: anim.Settings = .{};
-    var flags: anim_config.TargetFlags = .{};
-    var section: enum { other, global, wheel } = .other;
+    var wheel_flags: anim_config.TargetFlags = .{};
+    var hover_flags: anim_config.TargetFlags = .{};
+    var section: enum { other, global, wheel, hover } = .other;
     var lines = std.mem.splitScalar(u8, bytes, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw[0 .. std.mem.indexOfScalar(u8, raw, '#') orelse raw.len], " \t\r");
         if (line.len == 0) continue;
         if (line[0] == '[') {
-            section = if (std.mem.eql(u8, line, "[animations]")) .global else if (std.mem.eql(u8, line, "[animations.wheel_scroll]")) .wheel else .other;
+            section = if (std.mem.eql(u8, line, "[animations]"))
+                .global
+            else if (std.mem.eql(u8, line, "[animations.wheel_scroll]"))
+                .wheel
+            else if (std.mem.eql(u8, line, "[animations.taskbar_hover]"))
+                .hover
+            else
+                .other;
             continue;
         }
         const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
@@ -354,19 +353,21 @@ fn parseAnimations(bytes: []const u8) anim.Settings {
         const value = std.mem.trim(u8, line[equals + 1 ..], " \t");
         switch (section) {
             .global => anim_config.applyGlobalKey(&settings, key, value) catch {},
-            .wheel => anim_config.applyTargetKey(&settings, .wheel_scroll, &flags, key, value) catch {},
+            .wheel => anim_config.applyTargetKey(&settings, .wheel_scroll, &wheel_flags, key, value) catch {},
+            .hover => anim_config.applyTargetKey(&settings, .taskbar_hover, &hover_flags, key, value) catch {},
             .other => {},
         }
     }
     return settings;
 }
 
-test "Files reads the shell wheel animation and reduced motion settings" {
-    const settings = parseAnimations("[animations]\nenabled = false\nspeed = 1.5\nreduced_motion = \"on\"\n[animations.wheel_scroll]\noff = true\n");
+test "Files reads independent wheel and button hover curves and reduced motion" {
+    const settings = parseAnimations("[animations]\nenabled = false\nspeed = 1.5\nreduced_motion = \"on\"\n[animations.wheel_scroll]\noff = true\n[animations.taskbar_hover]\nduration_ms = 850\n");
     try std.testing.expect(!settings.enabled);
     try std.testing.expectEqual(@as(f32, 1.5), settings.speed);
     try std.testing.expectEqual(anim.ReducedMotion.on, settings.reduced_motion);
-    try std.testing.expect(settings.targets[@intFromEnum(anim.Target.wheel_scroll)].curve == .off);
+    try std.testing.expect(settings.targets[@backingInt(anim.Target.wheel_scroll)].curve == .off);
+    try std.testing.expectEqual(@as(i64, 850), settings.targets[@backingInt(anim.Target.taskbar_hover)].curve.duration.ms);
 }
 
 pub fn iconRoot() []const u8 {

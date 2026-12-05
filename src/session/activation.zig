@@ -77,9 +77,12 @@ pub fn setSessionFdInheritance(environ: std.process.Environ, inherit: bool) void
 /// compositor crashed while locked. Taken before the readiness exchange; any
 /// other packet is left for it.
 pub fn takeLockRequest(environ: std.process.Environ) bool {
+    return takeRequest(environ, "lock");
+}
+
+pub fn takeRequest(environ: std.process.Environ, request: []const u8) bool {
     const fd = sessionFd(environ) orelse return false;
-    const request = "lock";
-    var packet: [8]u8 = undefined;
+    var packet: [32]u8 = undefined;
     const peeked = std.posix.system.recv(fd, &packet, packet.len, std.posix.MSG.PEEK | std.posix.MSG.DONTWAIT);
     if (peeked != request.len or !std.mem.eql(u8, packet[0..request.len], request)) return false;
     _ = std.posix.system.recv(fd, &packet, packet.len, std.posix.MSG.DONTWAIT);
@@ -93,6 +96,19 @@ pub fn reportLocked(environ: std.process.Environ, locked: bool) void {
     const report: []const u8 = if (locked) "locked" else "unlocked";
     const sent = std.posix.system.send(fd, report.ptr, report.len, std.posix.MSG.NOSIGNAL | std.posix.MSG.DONTWAIT);
     if (sent != report.len) log.warn("could not report the lock state to rediwm-session", .{});
+}
+
+pub fn reportRenderer(environ: std.process.Environ, vulkan: bool) void {
+    reportRendererState(environ, if (vulkan) "renderer-vulkan" else "renderer-gles2");
+}
+
+pub fn reportRendererLost(environ: std.process.Environ) void {
+    reportRendererState(environ, "renderer-lost");
+}
+
+fn reportRendererState(environ: std.process.Environ, packet: []const u8) void {
+    const fd = sessionFd(environ) orelse return;
+    _ = std.posix.system.send(fd, packet.ptr, packet.len, std.posix.MSG.NOSIGNAL);
 }
 
 /// The supervisor must acknowledge environment publication before autostart,

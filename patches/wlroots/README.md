@@ -18,6 +18,12 @@ commit, so RediWM cannot avoid it itself. RediOS builds the same patch into
 its system wlroots (the redi overlay's `gui-libs/wlroots`); keep the copies
 identical.
 
+`0003-synchronize-vulkan-attachment-loads.patch` includes colour attachment
+loads and writes in the subpass dependencies of wlroots 0.20.2. The Khronos
+synchronization validator reports a read-after-write hazard on the attachment
+layout transition in wlroots' own pass when preparing textures for the Vulkan
+scene pass. The blending subpass also reads its input as an input attachment.
+
 `scripts/build-wlroots.sh` applies these patches to the checksummed wlroots
 release. Its build cache includes the patch contents. To enable the policy,
 including on systems that already package wlroots:

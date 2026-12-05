@@ -585,7 +585,7 @@ test "toolbar proximity uses shared button geometry and damages in-button motion
     try std.testing.expect(app.paint_damage.?.contains(x, y));
 }
 
-test "dialog surface owns generic modal button hover targets" {
+test "generic modal button feedback follows the painted footer" {
     var app = try testApp();
     defer app.deinit();
 
@@ -605,13 +605,13 @@ test "dialog surface owns generic modal button hover targets" {
 
         app.mouse_x = dx + dw - 144;
         app.mouse_y = dy + 98;
-        app.updateDialogSurface();
-        try std.testing.expectEqual(@as(u64, 1), app.dialog_surface.hovered.?.id);
+        _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+        try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[0].state.pointer);
         try std.testing.expectEqual(@as(usize, 1), app.hoverKey());
 
         app.mouse_x = dx + dw - 56;
-        app.updateDialogSurface();
-        try std.testing.expectEqual(@as(u64, 2), app.dialog_surface.hovered.?.id);
+        _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+        try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[1].state.pointer);
         try std.testing.expectEqual(@as(usize, 2), app.hoverKey());
     }
 
@@ -624,27 +624,24 @@ test "dialog surface owns generic modal button hover targets" {
     for (0..3) |i| {
         app.mouse_x = dx + 16 + @as(f64, @floatFromInt(i)) * (button_w + 8) + button_w / 2;
         app.mouse_y = dy + 98;
-        app.updateDialogSurface();
-        try std.testing.expectEqual(@as(u64, @intCast(i + 1)), app.dialog_surface.hovered.?.id);
+        _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+        try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[i].state.pointer);
         try std.testing.expectEqual(i + 1, app.hoverKey());
     }
 
-    // A specialized dialog keeps its own interaction path.
-    app.dialog = .{ .kind = .properties, .title = "Properties" };
-    app.updateDialogSurface();
-    try std.testing.expect(app.dialog_surface.hovered == null);
-
-    // Closing a dialog clears any retained dialog target.
-    app.dialog = .{ .kind = .terminal_close, .title = "Close terminal?" };
-    app.mouse_x = dx + dw - 144;
-    app.mouse_y = dy + 98;
-    app.updateDialogSurface();
-    try std.testing.expect(app.dialog_surface.hovered != null);
+    // The extra service checkbox moves the footer up by 16px. The
+    // top of the actual button is outside the old 130px dialog layout.
+    app.dialog.?.service_conflict = true;
+    const footer = @import("app_dialog_buttons.zig").Footer.init(&app);
+    const first = footer.box(0);
+    app.handleMotion(first.x + 10, first.y + 1);
+    try std.testing.expectEqual(@as(?usize, 0), footer.hit(app.mouse_x, app.mouse_y));
+    try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[0].state.pointer);
     app.closeDialog();
-    try std.testing.expect(app.dialog_surface.hovered == null);
+    try std.testing.expect(app.dialog == null);
 }
 
-test "dialog surface owns inline rename buttons and clears departed targets" {
+test "inline rename feedback clears departed targets" {
     var app = try testApp();
     defer app.deinit();
 
@@ -653,17 +650,17 @@ test "dialog surface owns inline rename buttons and clears departed targets" {
 
     app.mouse_x = card.confirm.x + card.confirm.w / 2;
     app.mouse_y = card.confirm.y + card.confirm.h / 2;
-    app.updateDialogSurface();
-    try std.testing.expectEqual(@as(u64, 1), app.dialog_surface.hovered.?.id);
+    _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+    try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[0].state.pointer);
     try std.testing.expectEqual(@as(usize, 1), app.hoverKey());
 
     app.mouse_x = card.cancel.x + card.cancel.w / 2;
     app.mouse_y = card.cancel.y + card.cancel.h / 2;
-    app.updateDialogSurface();
-    try std.testing.expectEqual(@as(u64, 2), app.dialog_surface.hovered.?.id);
+    _ = @import("app_dialog_buttons.zig").step(&app, 1000);
+    try std.testing.expectEqual(.hover, app.dialog.?.buttons.footer[1].state.pointer);
     try std.testing.expectEqual(@as(usize, 2), app.hoverKey());
 
     app.handleMotion(-1, -1);
-    try std.testing.expect(app.dialog_surface.hovered == null);
+    try std.testing.expectEqual(.idle, app.dialog.?.buttons.footer[1].state.pointer);
     try std.testing.expectEqual(@as(usize, 0), app.hoverKey());
 }

@@ -1,5 +1,6 @@
 test {
     _ = @import("editor/caret.zig");
+    _ = @import("editor/caret_geometry.zig");
     _ = @import("editor/formats.zig");
     _ = @import("editor/compare.zig");
     _ = @import("editor/compare_tests.zig");

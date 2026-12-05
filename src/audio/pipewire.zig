@@ -104,6 +104,7 @@ pub const AudioManager = struct {
         volume_mute,
         mic_mute,
         set_volume: f32,
+        set_slider_volume: f32,
         set_balance: f32,
     };
     bass: ?*Bass = null,
@@ -469,6 +470,12 @@ pub const AudioManager = struct {
         self.enqueueAction(.{ .set_balance = std.math.clamp(balance, -1, 1) });
     }
 
+    /// A mixer gesture at any positive level also asks to unmute the output.
+    pub fn setMasterVolumeFromSlider(self: *AudioManager, volume: f32) void {
+        if (!std.math.isFinite(volume)) return;
+        self.enqueueAction(.{ .set_slider_volume = std.math.clamp(volume, 0, 1) });
+    }
+
     // An all-zero channel vector cannot encode balance. Keep the last
     // balance for this device/map until output volume is raised again.
     fn balanceForSink(self: *AudioManager, sink: *const pa.pa_sink_info) f32 {
@@ -694,10 +701,10 @@ fn actionSink(_: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, use
                     }
                 }
             },
-            .volume_up, .volume_down, .set_volume => {
+            .volume_up, .volume_down, .set_volume, .set_slider_volume => {
                 const current = @as(f32, @floatFromInt(pa.pa_cvolume_max(&sink.volume))) / pa_volume_norm;
                 const target = switch (action) {
-                    .set_volume => |value| value,
+                    .set_volume, .set_slider_volume => |value| value,
                     .volume_up => current + 0.05,
                     .volume_down => current - 0.05,
                     else => unreachable,
@@ -708,6 +715,7 @@ fn actionSink(_: ?*pa.pa_context, info: ?*const pa.pa_sink_info, eol: c_int, use
                 const raising = switch (action) {
                     .volume_up => true,
                     .set_volume => volumeToPa(target) > pa.pa_cvolume_max(&sink.volume),
+                    .set_slider_volume => target > 0,
                     else => false,
                 };
                 if (raising and (sink.mute != 0 or self.mute_timer != null)) {

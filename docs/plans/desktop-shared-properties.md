@@ -1,0 +1,106 @@
+# Shared Desktop Properties
+
+Status: executor and reserved retirement validated at 9d597bfe (683 compositor/UI tests passed; 913 Files tests passed, 5 skipped; Debug and ReleaseSafe builds passed). Shared state adapter committed at 6d29e55 and tests at b8e9fb6; not yet compiled or wired. Phase 3 integration pending.
+Base: upstream master 9dd74c655bcdba3aa29d6f02b25301cfcd0de3c0, integrated by 69b088bedc88f6006545efda66e57805c1793a66.
+Reference: fix/desktop-inbound-dnd:docs/plans/desktop-files-integration.md.
+
+## Scope and invariants
+
+Desktop hosts Files' actual properties.State and properties_card rendering. Preserve Trash Properties, existing opening policy, DnD, deletion and Open With. Do not merge the feature into master. Coordinate shared dialog lifecycle changes with the Open With workstream.
+
+## Phase 1 — dependency audit
+
+Read root, Desktop and Files AGENTS.md. Trace Files app_dialogs, app_requests, folder-size scheduling, service request ownership, properties.State and permission targets. Trace Desktop worker, wake fd, prompt geometry, paint, pointer, keyboard, dismissal and destruction. Verify build module dependencies. Record the precise host contract before wiring it.
+
+## Phase 2 — asynchronous host adapter
+
+Introduce a dedicated desktop/app_properties.zig adapter. Snapshot selected ordinary paths independently of icon refresh; exclude virtual Home/Trash from ordinary selection unless existing semantics explicitly support them. Use State.init or initSelection off the compositor thread. Reuse existing metadata and permission helpers, including pinned inode identity, no-follow semantics, mixed permission bits and result reporting. Audit existing worker/request infrastructure before choosing transport; do not introduce another Files service. Reuse folder-size machinery with matching partial/exact semantics. Own request paths, descriptors, preview pixels and result allocations independently of dialog lifetime. Correlate replies with generation and operation identity; discard and release stale replies. Cancellation and destruction must not join a scanning thread on the compositor. Wake main only through a valid lifetime-managed endpoint. Add regression tests for stale replies, replacement inodes, pending permission requests and shutdown.
+
+## Phase 2a — executor ownership and retirement (approved 2026-12-04)
+
+### Audit and decision
+
+The external Files socket endpoint exposes transfer jobs, not internal Properties requests. Desktop Transfers is not a metadata executor. Reuse files/io_requests.zig create, execute and Reply.destroy for metadata and permission work; retain only Desktop-specific generation, preview and presentation ownership in app_properties.zig. Replace redundant ownership code from the initial adapter. Preserve existing pinned-inode permission semantics and result reporting. Do not add a second Files service or expand IPC.
+
+### Ownership and dispatch
+
+- Introduce desktop/properties_executor.zig: one lazily started, heap-allocated executor per Desktop instance, independent of the watcher and dialog. It owns its thread, bounded request/reply storage, synchronization and eventfd. It must not borrow App, Desktop, Worker, icon arrays or dialog state. Verify allocator and std.Io lifetime and thread safety before use.
+- App owns the visible properties.State and generation/operation IDs. Requests own paths and duplicated permission descriptors via shared request machinery. Preview pixels are independently owned. Transfer successful reply state exactly once; destroy stale or abandoned replies.
+- Metadata and permission work runs off the compositor thread. Reuse dirsize.Pool for asynchronous totals, with independently owned jobs and nonblocking retirement. Preserve partial/exact totals and cancellation. Never hold queue locks during filesystem calls or joins.
+- Bound outstanding requests and replies; supersede obsolete queued metadata, cancel obsolete size jobs, allow one outstanding permission operation per dialog, and reject overload visibly without waiting. Reserve completion capacity before accepting mutations; accepted permission work must not be silently discarded. A running syscall may not be cancellable. Report failures even if the originating dialog is closed; never apply a stale reply to a newer dialog.
+- Give the executor its own eventfd. Register a compositor event source only while the host is alive; remove it before retirement. Keep the fd valid until all producers have stopped. Drain completions on the main thread, and arrange size-progress repaint without borrowing the watcher wake fd.
+
+### Retirement contract
+
+- Close dialog: invalidate generation, release visible state and cancel size demand. Do not stop or join the executor.
+- Reopen: new generation; stale results are freed. Accepted permission changes finish safely against the original identity.
+- Desktop destruction: remove event source, stop accepting requests, discard obsolete read work, preserve accepted mutations, request stop and hand executor and size helpers to a process-level reaper. No compositor-thread join. Re-enable creates independent state.
+- Reuse files/reaper.zig with a narrow guaranteed nonblocking handoff extension. Existing Reaper.hand may synchronously finish on allocation failure or stopping; that path is forbidden for these helpers on the compositor thread. Reserve retirement capacity before starting each helper (including size pool), or use an equivalent allocation-free reserved handoff. Verify reservation ownership, release on failed initialization and shutdown ordering. Never fall back to synchronous cleanup on the live compositor.
+- The reaper owns retired helpers until joins and resource cleanup finish. Existing FIFO retirement can be delayed by a stuck helper; document and test resource retention/backpressure. Do not claim that cooperative stop interrupts a hung syscall.
+- Final process shutdown policy: drain the Server-owned reaper after display teardown and before the std.Io provider is destroyed. This deliberately permits an indefinite wait for a hung syscall at final exit; Desktop disable/re-enable never joins Properties helpers. Revisit bounded exit separately if required.
+
+### Implementation gates
+
+1. Verify build dependencies, shared request executor compatibility and process-level reaper integration; coordinate any shared lifecycle edits with Open With.
+2. Implement reserved retirement and test allocation failure, stopping, and startup failure paths.
+3. Implement bounded executor, stale-result disposal, wake ownership, accepted permission completion and nonblocking destruction; use deterministic blocked-worker tests.
+4. Integrate directory sizes and shared widget; remove legacy ordinary Properties only after parity.
+5. Validate close/reopen, repeated Desktop destruction/recreation, late replies, fd lifetime, queue saturation, inode replacement, partial permission failures, size cancellation and compositor responsiveness while a worker is deliberately stalled. Run existing Files and Trash regression suites and builds.
+
+No DnD, deletion, MIME/opening policy, Open With or broad compositor lifecycle changes are in scope.
+
+## Phase 3 — widget integration (approved)
+
+### 3.1 — Executor lifecycle
+
+Establish compositor-level retirement ownership, with a lifetime above Desktop. Lazily start the executor, register its eventfd with the Wayland event loop, drain completions on the main thread, and remove the event source before retirement. Test destruction and recreation with outstanding requests. Final shutdown drains after display teardown; a blocked syscall can delay process exit. Do not confuse cooperative cancellation with interruption of a blocked syscall.
+
+Gate: no new synchronous joins during Desktop destruction, dangling callbacks or use-after-free. Existing unrelated watcher teardown is outside scope.
+
+Headless lifecycle harness (2026-12-04, **committed but not yet run**):
+`python3 tests/desktop_properties_lifecycle.py` toggles real Desktop creation/destruction
+12 times in each of two isolated compositor sessions, then terminates with a
+Desktop still active. The explicit `REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE`
+hook submits a harmless metadata request for `/` at Desktop creation:
+`active` tests Wayland completion dispatch and `paused` leaves a queued read
+for destruction to cancel. The harness checks one server-owned reaper per
+process, balanced Wayland event-source registration/removal, bounded FD/thread
+counts, callbacks in active mode, zero completed reads in paused mode and
+normal final shutdown. This does **not** simulate a thread blocked inside a
+filesystem syscall, so the in-flight blocked-worker gate remains pending.
+Remove the temporary test hook or keep it explicitly isolated before release.
+
+### 3.2 — Shared widget rendering
+
+Snapshot selected ordinary paths and icon previews. Submit asynchronous metadata requests and adopt the returned Files properties.State exactly once. Reuse shared widget geometry, rendering and theme styling, including Desktop's separate overlay layer. Handle loading, failures and stale responses. Preserve Trash Properties independently.
+
+Gate: first visual comparison of Desktop and Files Properties, including theme and scale. Do not claim interaction parity yet.
+
+### 3.3 — Input and interaction
+
+Route pointer motion, clicks, scrolling, keyboard navigation, window dragging, Escape and dismissal through shared widget methods. Preserve focus, outside-click and damage semantics. Open uses the snapshot path and existing Desktop launch interface, without changing application resolution. All dismissal paths invalidate generations and release visible state.
+
+Gate: widget interaction parity with Files, including keyboard and pointer behavior.
+
+### 3.4 — Permissions and directory sizes
+
+Reuse Files permission requests, pinned-inode protection, mixed-selection handling and dirsize.Pool. Accepted mutations survive dismissal safely; stale failures are reported without changing newer dialogs. Cancel obsolete size demand and retire helpers without blocking the compositor. Preserve partial and exact totals.
+
+Gate: correct behavior for regular files, directories, symlinks, broken links and multiple selections, including denied permissions and inode replacement.
+
+### 3.5 — Cleanup and release hardening
+
+Remove legacy ordinary Properties paint/input and redundant adapter code only after parity. Expand lifecycle tests for stalled in-flight work, queue saturation, descriptor lifetime and destruction. Verify Files and Trash regressions. Run the Phase 4 release gate and complete live testing before opening the PR.
+
+Architectural boundaries: Desktop owns presentation and input; Files owns widget behavior and filesystem semantics; the executor owns asynchronous requests; the reaper owns retired resources. No duplicate widgets, second Files service, IPC expansion or unrelated refactoring.
+
+## Phase 4 — verification
+
+Automated fixtures: regular files, directories, symlinks, broken symlinks, multi-selection, mixed permissions, denied permissions, inode replacement, asynchronous totals, stale replies, dismissal and destruction during pending work. Check existing Files and Trash Properties regressions. Run zig build test, zig build test-files, zig build, zig build -Doptimize=ReleaseSafe, zig fmt --check on changed Zig files and git diff --check. Record actual results; do not claim unrun tests. Live compare Desktop and Files on disposable fixtures, including scaling, scrolling, Tab/Shift-Tab, Escape and Open. Update Desktop AGENTS.md with verified architecture. Commit on feature branch and provide pull instructions; no merge.
+
+## Checkpoints
+
+- Plan committed before implementation.
+- Adapter and ownership tests before UI migration.
+- UI migration and legacy removal.
+- Build and live validation pending until executed.

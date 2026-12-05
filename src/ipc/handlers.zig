@@ -39,7 +39,7 @@ pub const controlCenterState = handlers_panels.controlCenterState;
 pub const resolvePowerMenu = handlers_panels.resolvePowerMenu;
 pub const resolveDock = handlers_panels.resolveDock;
 pub const panel_registry = handlers_panels.panel_registry;
-pub const walkWidgetTree = handlers_widgets.walkWidgetTree;
+pub const walkWidgetTree = @import("widget_tree.zig").walkWidgetTree;
 pub const computeTargetPoint = handlers_widgets.computeTargetPoint;
 pub const findWidgetInNodes = handlers_widgets.findWidgetInNodes;
 pub const ResolveWidgetOutcome = handlers_widgets.ResolveWidgetOutcome;
@@ -136,6 +136,8 @@ pub fn handleRequest(
                 .build_version = "0.1.0",
                 .backend = getBackendName(server.backend),
                 .renderer = getRendererName(server.renderer),
+                .renderer_setting = @tagName(server.config.compositor.renderer),
+                .renderer_fallback = server.renderer_fallback,
                 .commands = commands,
                 .unavailable_reasons = try unavailable.toOwnedSlice(allocator),
             } } };

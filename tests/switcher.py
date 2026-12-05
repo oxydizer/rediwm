@@ -22,6 +22,7 @@ def run(scale, modifier=56, style='linear'):
         clients = []
         try:
             with IPCClient(tmp) as ipc:
+                ipc.require_renderer()
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
                 for i in range(7):
@@ -214,6 +215,7 @@ def run_group_cycle(scale):
         clients = []
         try:
             with IPCClient(tmp) as ipc:
+                ipc.require_renderer()
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
                 # alpha1..alpha4 share one app; Beta and Gamma are each alone.
@@ -325,6 +327,7 @@ def run_pagination(scale):
         clients = []
         try:
             with IPCClient(tmp) as ipc:
+                ipc.require_renderer()
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
                 ids = []
@@ -378,6 +381,7 @@ def run_content_and_pointer(scale, style):
         clients = []
         try:
             with IPCClient(tmp) as ipc:
+                ipc.require_renderer()
                 ipc.wait_for('wallpaper_presented', timeout_ms=10000)
                 display = next(p.name for p in tmp.glob('wayland-*') if not p.name.endswith('.lock'))
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)

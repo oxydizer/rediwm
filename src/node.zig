@@ -190,6 +190,7 @@ pub const Buffer = extern struct {
     own_buffer: bool,
     buffer_release: wl.Listener(void),
     texture: ?*wlr.Texture,
+    uploaded: ?*anyopaque,
     renderer_destroy: wl.Listener(void),
     wait_timeline: ?*wlr.DrmSyncobjTimeline,
     wait_point: u64,

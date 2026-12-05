@@ -121,6 +121,12 @@ pub fn handleInspectRequest(
                     result.local_x = popup.sx;
                     result.local_y = popup.sy;
                 },
+                .volume_popup => |popup| {
+                    result.target_type = "volume_popup";
+                    result.widget = popup.popup.widgetAt(popup.sx, popup.sy);
+                    result.local_x = popup.sx;
+                    result.local_y = popup.sy;
+                },
                 .battery_popup => |popup| {
                     result.target_type = "battery_popup";
                     result.local_x = popup.sx;
@@ -296,6 +302,8 @@ pub fn handleInspectRequest(
                 .wlroots_version = "0.20",
                 .backend = getBackendName(server.backend),
                 .renderer = getRendererName(server.renderer),
+                .renderer_setting = @tagName(server.config.compositor.renderer),
+                .renderer_fallback = server.renderer_fallback,
                 .outputs_count = server.outputs.length(),
                 .audio_available = server.audio != null,
                 .session_id = if (server.ipc) |ipc| ipc.session_id else "",

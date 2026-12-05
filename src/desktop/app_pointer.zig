@@ -64,7 +64,35 @@ pub fn motion(self: *App, x: f64, y: f64) void {
     self.syncCursor();
 }
 
+pub fn stepPromptButtons(self: *App, now: i64) bool {
+    const w = self.geometry.w;
+    const h = self.geometry.h - self.geometry.bottom;
+    const x = if (self.pointer_present) self.x else -1;
+    const y = if (self.pointer_present) self.y else -1;
+    const frame = switch (self.edit) {
+        .open_with, .add_app => if (self.applications) |*picker| picker.stepButtons(now, w, h, x, y) else return false,
+        .rename => if (self.renameGeometry()) |geo| self.rename_editor.stepButtons(now, geo, x, y) else return false,
+        .trash => self.deletion.stepButtons(now, w, h, x, y),
+        .properties => if (self.properties_dialog.state) |*card| card.stepButtons(now, w, h, x, y) else return false,
+        .trash_properties => if (self.trash_card) |*card| card.stepButtons(now, w, h, x, y) else return false,
+        else => return false,
+    };
+    for (frame.damage.slice()) |rect| self.damageRect(.{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h });
+    return frame.active;
+}
+
 pub fn pointerMotion(self: *App, x: f64, y: f64) void {
+    if (self.edit == .properties) {
+        if (self.properties_dialog.state) |*card| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            const old_hit = card.hit(w, h, self.x, self.y);
+            if (card.motion(w, h, x, y) or !std.meta.eql(old_hit, card.hit(w, h, x, y))) self.invalidate();
+        }
+        updateProximityPointer(self, x, y);
+        _ = stepPromptButtons(self, nowMs());
+        return;
+    }
     if (self.edit == .add_app or self.edit == .open_with) {
         if (self.applications) |*picker| {
             const w = self.geometry.w;
@@ -77,6 +105,7 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
             }
         }
         updateProximityPointer(self, x, y);
+        _ = stepPromptButtons(self, nowMs());
         return;
     }
     if (self.edit == .trash_properties) {
@@ -87,6 +116,7 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
             if (card.motion(w, h, x, y) or old_hit != card.hit(w, h, x, y)) self.invalidate();
         }
         updateProximityPointer(self, x, y);
+        _ = stepPromptButtons(self, nowMs());
         return;
     }
     if (self.edit == .trash) {
@@ -94,6 +124,7 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
         const geo = self.deletion.geometry(self.geometry.w, self.geometry.h - self.geometry.bottom);
         const changed = geo.target(self.x, self.y) != geo.target(x, y);
         updateProximityPointer(self, x, y);
+        _ = stepPromptButtons(self, nowMs());
         if (changed) self.invalidate();
         return;
     }
@@ -108,7 +139,8 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
     }
     if (self.renameGeometry()) |geo| {
         if (self.rename_editor.selecting) self.rename_editor.point(geo, x, true);
-        if (moved) self.damageRect(damage_mod.expand(geo.panel, 2));
+        _ = stepPromptButtons(self, nowMs());
+        if (moved and self.rename_editor.selecting) self.damageRect(damage_mod.expand(geo.panel, 2));
         return;
     }
     if (self.menu) {
@@ -140,7 +172,12 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
 
 pub fn leave(self: *App) void {
     if (self.pointer_present) damageProximityAt(self, self.x, self.y);
+    if (self.applications) |*picker| {
+        const hit = picker.hit(self.geometry.w, self.geometry.h - self.geometry.bottom, self.x, self.y);
+        if (hit == .row) if (self.promptRect()) |rect| self.damageRect(rect);
+    }
     self.pointer_present = false;
+    _ = stepPromptButtons(self, nowMs());
     self.deletion.placement.grab = null;
     if (self.trash_card) |*card| card.placement.grab = null;
     if (self.applications) |*picker| {
@@ -177,6 +214,21 @@ pub fn button(self: *App, button_code: u32, pressed: bool) void {
 
 pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     self.invalidate();
+    if (self.edit == .properties) {
+        if (button_code != 272) return;
+        if (self.properties_dialog.state) |*card| {
+            const w = self.geometry.w;
+            const h = self.geometry.h - self.geometry.bottom;
+            if (card.pointerButton(w, h, self.x, self.y, pressed)) return;
+            if (pressed) self.propertiesAction(card.click(w, h, self.x, self.y));
+        }
+        if (pressed and self.edit == .properties) {
+            if (self.promptRect()) |r| {
+                if (!r.contains(self.x, self.y)) self.propertiesAction(.close);
+            }
+        }
+        return;
+    }
     if (self.edit == .add_app or self.edit == .open_with) {
         if (button_code == 272) {
             const w = self.geometry.w;

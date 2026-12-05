@@ -32,11 +32,11 @@ pub const State = struct {
     }
 
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
-        return self.placement.button(toUi(centeredPanel(w, h)), w, h, x, y, pressed);
+        return self.placement.button(centeredPanel(w, h).ui(), w, h, x, y, pressed);
     }
 
     pub fn motion(self: *State, w: i32, h: i32, x: f64, y: f64) bool {
-        return self.placement.motion(toUi(centeredPanel(w, h)), w, h, x, y);
+        return self.placement.motion(centeredPanel(w, h).ui(), w, h, x, y);
     }
 };
 
@@ -69,10 +69,6 @@ fn titlebarHeight() f64 {
     return @floatFromInt((chrome.Metrics{}).titlebarHeight());
 }
 
-fn toUi(rect: header.Rect) @import("ui").widgets.field.Rect {
-    return .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) };
-}
-
 pub fn centeredPanel(w: i32, h: i32) header.Rect {
     const window_width: f64 = @floatFromInt(w);
     const window_height: f64 = @floatFromInt(h);
@@ -88,7 +84,7 @@ pub fn centeredPanel(w: i32, h: i32) header.Rect {
 
 pub fn geometry(w: i32, h: i32, placement: ui_dialog.Placement) Geometry {
     const centered = centeredPanel(w, h);
-    const placed = placement.box(toUi(centered), w, h);
+    const placed = placement.box(centered.ui(), w, h);
     const panel = header.Rect{
         .x = placed.x,
         .y = placed.y,
@@ -189,11 +185,11 @@ test "Create Archive window title bar moves the whole window" {
     const start = geometry(960, 540, placement);
     const x = start.panel.x + 40;
     const y = start.panel.y + start.titlebar / 2;
-    try std.testing.expect(placement.button(toUi(start.centered), 960, 540, x, y, true));
-    try std.testing.expect(placement.motion(toUi(start.centered), 960, 540, x + 50, y + 30));
+    try std.testing.expect(placement.button(start.centered.ui(), 960, 540, x, y, true));
+    try std.testing.expect(placement.motion(start.centered.ui(), 960, 540, x + 50, y + 30));
     const moved = geometry(960, 540, placement);
     try std.testing.expectEqual(start.panel.x + 50, moved.panel.x);
     try std.testing.expectEqual(start.panel.y + 30, moved.panel.y);
     try std.testing.expectEqual(start.name.y + 30, moved.name.y);
-    try std.testing.expect(placement.button(toUi(start.centered), 960, 540, 0, 0, false));
+    try std.testing.expect(placement.button(start.centered.ui(), 960, 540, 0, 0, false));
 }

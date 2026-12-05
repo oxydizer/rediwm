@@ -44,7 +44,9 @@ pub fn paintRow(widget: *const Widget, data: RowData, renderer: *Renderer) void 
         .y = widget.computed_y,
         .w = widget.computed_width,
         .h = widget.computed_height,
-    }, .{ .selected = data.selected, .hover = data.state == .hover or data.state == .press }, widget.computed_height);
+    }, .{ .selected = data.selected, .hover = data.state == .hover or data.state == .press,
+        .focused = data.radio and ui_input.isFocused(widget), .marker = !data.radio }, widget.computed_height);
+    if (data.radio) @import("widgets/radio_list.zig").indicator(widget, renderer);
 }
 
 pub fn paintButton(widget: *const Widget, data: ButtonData, renderer: *Renderer) void {

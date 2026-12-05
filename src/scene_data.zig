@@ -27,6 +27,7 @@ pub const SceneData = struct {
         taskbar: *Taskbar,
         dock: *@import("Dock.zig"),
         calendar: *@import("calendar.zig").Calendar,
+        volume_popup: *@import("volume_popup.zig").Popup,
         battery_popup: *@import("battery_popup.zig").Popup,
         wifi_popup: *@import("network/popup.zig").Popup,
         transfers_popup: *@import("transfers/popup.zig").Popup,
@@ -75,6 +76,7 @@ pub const Hit = union(enum) {
     dock: struct { dock: *@import("Dock.zig"), sx: f64, sy: f64 },
     wifi_popup: struct { popup: *@import("network/popup.zig").Popup, sx: f64, sy: f64 },
     transfers_popup: struct { popup: *@import("transfers/popup.zig").Popup, sx: f64, sy: f64 },
+    volume_popup: struct { popup: *@import("volume_popup.zig").Popup, sx: f64, sy: f64 },
     battery_popup: struct { popup: *@import("battery_popup.zig").Popup, sx: f64, sy: f64 },
     calendar: struct { calendar: *@import("calendar.zig").Calendar, sx: f64, sy: f64 },
     control_center: ControlCenterHit,
@@ -157,6 +159,10 @@ fn shellHit(data: *SceneData, lx: f64, ly: f64) Hit {
             .transfers_popup => |popup| blk: {
                 const local = toNodeLocal(&popup.buffer_node.node, lx, ly);
                 break :blk .{ .transfers_popup = .{ .popup = popup, .sx = local.x, .sy = local.y } };
+            },
+            .volume_popup => |popup| blk: {
+                const local = toNodeLocal(&popup.buffer_node.node, lx, ly);
+                break :blk .{ .volume_popup = .{ .popup = popup, .sx = local.x, .sy = local.y } };
             },
             .battery_popup => |popup| blk: {
                 const local = toNodeLocal(&popup.buffer_node.node, lx, ly);

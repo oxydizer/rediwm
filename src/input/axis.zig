@@ -131,6 +131,11 @@ pub fn processAxis(
         return;
     }
     const scroll_hit = scene_data.hitTest(input.server, input.cursor.x, input.cursor.y);
+    if (scroll_hit == .volume_popup) {
+        const hit = scroll_hit.volume_popup;
+        if (orientation == .vertical_scroll) hit.popup.scroll(hit.sx, hit.sy, delta, delta_discrete, input.isShiftHeld());
+        return;
+    }
     if (scroll_hit == .taskbar) {
         const hit = scroll_hit.taskbar;
         if (hit.bar.appTrayAt(hit.sx, hit.sy)) |index| {

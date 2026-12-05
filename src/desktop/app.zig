@@ -89,6 +89,7 @@ pub const App = struct {
     deletion: deletion.State = .{},
     /// The Trash's Properties window, the one Files shows too.
     trash_card: ?trash_properties.State = null,
+    properties_dialog: @import("app_properties.zig").Dialog = .{},
     catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
     applications: ?@import("../files/open_with.zig").State = null,
     open_with_token: u64 = 0,
@@ -181,6 +182,7 @@ pub const App = struct {
         self.damageRect(damage_mod.expand(self.geometry.rect(self.geometry.snap(self.x, self.y)), 1));
     }
     pub fn deinit(self: *App) void {
+        self.properties_dialog.close();
         app_transfer.deinitPlacements(self);
         self.closePicker();
         self.closeTrashCard();
@@ -384,6 +386,7 @@ pub const App = struct {
     pub const beginEdit = app_actions.beginEdit;
     pub const deleteAction = app_actions.deleteAction;
     pub const beginTrashProperties = app_actions.beginTrashProperties;
+    pub const propertiesAction = app_actions.propertiesAction;
     pub const trashPropertiesAction = app_actions.trashPropertiesAction;
     pub const closeTrashCard = app_actions.closeTrashCard;
     pub const finishEdit = app_actions.finishEdit;
@@ -425,7 +428,7 @@ pub const App = struct {
             self.notice_until = 0;
             self.invalidate();
         }
-        var active = now < self.launching_until;
+        var active = app_pointer.stepPromptButtons(self, now) or now < self.launching_until;
         if (self.pressed != null and !self.dragging and now - self.down_at >= 150 and (@abs(self.x - self.down_x) > 4 or @abs(self.y - self.down_y) > 4)) {
             self.damageIcon(self.pressed.?);
             self.dragging = true;

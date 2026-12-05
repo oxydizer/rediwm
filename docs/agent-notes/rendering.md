@@ -4,6 +4,16 @@ Read when changing projection, the output pass, glass, window shapes,
 chrome, capture, or retained panel painting. General rules remain in
 [AGENTS.md](../../AGENTS.md); test commands are in [TESTING.md](../../TESTING.md).
 
+* **Shader and renderer changes.** Edit the GLSL and per-program uniform lists
+  in `src/shaders/`, run `scripts/shaders.sh regen` and include the resulting
+  SPIR-V and manifest. The normal Zig build assembles the GLES text and embeds
+  the Vulkan binaries. Keep per-draw calculations in the shared scene pass.
+  GLES saves and restores state. Vulkan retains images, buffers, views and
+  uploaded data until its queue fence completes, including when a node drops
+  its texture during a frame. wlroots 0.20 submits shm uploads from its own
+  pass and reports the wrong layout for these images. Its Vulkan importer
+  retains the source of dma-buf textures. Re-run the interop and pixel tests
+  on every wlroots update. [Renderer plan](../plans/rendering-backend.md)
 * **Colours are premultiplied** in wlroots rects; theme colours are
   `col.Straight`. Create/recolour rects only via `col.createRect`/`setRect`,
   pack pixels with `Straight.argb()`/`Premul.argb()`. Symptom of a mix-up:
@@ -154,8 +164,8 @@ chrome, capture, or retained panel painting. General rules remain in
   at idle unless a frame is coming anyway. Keep it that way: a setter or listener
   that reports a change on every commit brings back a whole frame per commit.
   Build output state through `Server.buildOutputState`, including capture: the
-  owned GLES2 pass is the only presenter (the session requires GLES2) and keeps
-  one swapchain damage history. It reads graph geometry and the buffers,
+  owned scene pass presents through GLES2 or Vulkan and keeps one swapchain
+  damage history. It reads graph geometry and the buffers,
   textures and wait points of the source nodes
   (`docs/plans/scene-graph-stage3.md`, `scene-graph-stage6.md`).
 * **Latches are not frame callbacks.** `Output.latch_seq` counts latching
@@ -305,6 +315,11 @@ chrome, capture, or retained panel painting. General rules remain in
   the SDR buffer in the commit event and leaves damage tracking and frame
   cleanup to wlroots. `tests/hdr_linear.py --ten-bit-capture` checks both
   capture protocols and the screencopy buffer release.
+* **Arctic Blue's wallpaper fog** samples the same image UVs as the wallpaper,
+  including its output crop and transform. `output/wallpaper.zig` advances it
+  on a 67 ms deadline while the background is visible, and reports damage to
+  the wallpaper leaf so glass can refresh. Keep the start of moving fog in
+  `wallpaper_fog.glsl` aligned with that source-space damage bound.
 * **The veil** (`rediwm_scene_output_set_veil`, driven by `reveal.zig`) is
   black drawn over every entry and under the software cursor: the session's
   fade in from black and the greeter's fade out. It exists only on DRM and

@@ -74,6 +74,9 @@ pub const Desktop = struct {
     wallpaper_views: std.ArrayList(WallpaperView) = .empty,
     wake: ?*wl.EventSource = null,
     timer: ?*wl.EventSource = null,
+    properties_executor: ?*@import("properties_executor.zig").Executor = null,
+    properties_sizes: ?*@import("../files/dirsize.zig").Pool = null,
+    properties_wake: ?*wl.EventSource = null,
     /// Something happened since the last tick: a worker result, a deadline,
     /// input, or a layout change. Otherwise only animation needs frames.
     pending: bool = true,
@@ -165,11 +168,29 @@ pub const Desktop = struct {
         self.wake = try loop.addFd(*Desktop, worker.wake_main, .{ .readable = true }, workerWake, self);
         errdefer self.wake.?.remove();
         self.timer = try loop.addTimer(*Desktop, deadline, self);
+        errdefer self.timer.?.remove();
+        // Explicit headless-test hook until the Properties menu submits requests.
+        // Use the real event-loop registration and retirement paths. "paused"
+        // leaves a queued metadata read for Desktop.destroy to cancel.
+        if (server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE")) |mode| {
+            if (std.mem.eql(u8, mode, "active") or std.mem.eql(u8, mode, "paused")) {
+                const executor = try self.ensurePropertiesExecutor();
+                errdefer self.retireProperties();
+                if (std.mem.eql(u8, mode, "paused")) {
+                    _ = c.pthread_mutex_lock(&executor.mutex);
+                    executor.paused = true;
+                    _ = c.pthread_mutex_unlock(&executor.mutex);
+                }
+                const fixture = server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") orelse "/";
+                try self.app.properties_dialog.open(executor, &.{fixture}, null);
+            }
+        }
         self.syncLayout();
         return self;
     }
 
     pub fn destroy(self: *Desktop) void {
+        self.retireProperties();
         embedded_drag.cancelOwn(self);
         if (self.wake) |source| source.remove();
         if (self.timer) |source| source.remove();
@@ -193,6 +214,7 @@ pub const Desktop = struct {
     /// Follows the primary output's box and scale. A change rebuilds the
     /// canvas and tiles and repaints everything.
     pub fn syncLayout(self: *Desktop) void {
+        @import("ui").value_format.time_format = self.server.config.region.timeFormat();
         self.syncPrimary();
         self.syncWallpaperViews();
     }
@@ -352,6 +374,9 @@ pub const Desktop = struct {
         self.app.sync();
         self.paintWallpapers();
         self.animating = self.app.tick();
+        if (self.app.properties_dialog.state) |*state| {
+            if (state.pollSizes()) self.app.invalidate();
+        }
         if (self.app.dirty) self.paint();
         self.armDeadline();
         return self.animating;
@@ -361,6 +386,12 @@ pub const Desktop = struct {
         const timer = self.timer orelse return;
         const now = app_mod.nowMs();
         var next = self.app.nextDeadline(now);
+        if (self.app.properties_dialog.state) |*state| {
+            if (state.sizesRunning() or (state.sizes != null and !state.sizes_shown)) {
+                const at = now + 100;
+                if (next == null or at < next.?) next = at;
+            }
+        }
         self.timer_for_canvas = false;
         if (self.canvas_release_at) |at| if (next == null or at < next.?) {
             next = at;
@@ -470,6 +501,14 @@ pub const Desktop = struct {
     }
 
     pub fn scroll(self: *Desktop, delta: f64) void {
+        if (self.app.edit == .properties) {
+            if (self.app.properties_dialog.state) |*card| {
+                card.wheel(delta, self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom);
+                self.app.invalidate();
+                self.schedule();
+            }
+            return;
+        }
         if (self.app.edit != .add_app and self.app.edit != .open_with) return;
         if (self.app.applications) |*picker| {
             picker.wheel(delta, self.app.geometry.w, self.app.geometry.h - self.app.geometry.bottom);
@@ -614,6 +653,96 @@ pub const Desktop = struct {
         }
     }
 
+    /// Lazy initialization: no Properties threads until the first request.
+    pub fn ensurePropertiesExecutor(self: *Desktop) !*@import("properties_executor.zig").Executor {
+        if (self.properties_executor) |executor| return executor;
+        const reaper = self.server.desktop_properties_reaper orelse blk: {
+            const owner = try a.create(@import("../files/reaper.zig").Reaper);
+            errdefer a.destroy(owner);
+            try owner.start();
+            self.server.desktop_properties_reaper = owner;
+            if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+                log.info("properties lifecycle: reaper created", .{});
+            }
+            break :blk owner;
+        };
+        const executor = try @import("properties_executor.zig").Executor.start(self.server.io, reaper);
+        errdefer executor.retire();
+        self.properties_wake = try self.server.wl_server.getEventLoop().addFd(*Desktop, executor.wake, .{ .readable = true }, propertiesWake, self);
+        self.properties_executor = executor;
+        if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+            log.info("properties lifecycle: event source registered", .{});
+        }
+        return executor;
+    }
+
+    fn retireProperties(self: *Desktop) void {
+        const had_executor = self.properties_executor != null;
+        if (self.properties_wake) |source| source.remove();
+        self.properties_wake = null;
+        self.app.properties_dialog.close();
+        if (self.properties_sizes) |pool| {
+            pool.requestStop();
+            self.server.desktop_properties_reaper.?.handReserved(@import("../files/reaper.zig").Item.of(pool, @import("../files/dirsize.zig").Pool.deinit));
+            self.properties_sizes = null;
+        }
+        if (self.properties_executor) |executor| executor.retire();
+        self.properties_executor = null;
+        if (had_executor and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+            log.info("properties lifecycle: event source removed and executor retired", .{});
+        }
+    }
+
+    fn startPropertiesSizes(self: *Desktop) void {
+        const state = if (self.app.properties_dialog.state) |*state| state else return;
+        if (state.selection.len == 0 and !state.isDirectory()) return;
+        const pool = self.properties_sizes orelse blk: {
+            const reaper = self.server.desktop_properties_reaper orelse return;
+            reaper.reserve() catch return;
+            const pool = @import("../files/dirsize.zig").Pool.init(a) catch {
+                reaper.releaseReservation();
+                return;
+            };
+            if (self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") != null) {
+                pool.holdWorkerForLifecycleTest();
+            }
+            self.properties_sizes = pool;
+            break :blk pool;
+        };
+        state.startSizes(pool);
+    }
+
+    fn propertiesWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
+        Worker.drain(fd);
+        const executor = self.properties_executor orelse return 0;
+        while (executor.take()) |completion| {
+            defer completion.deinit();
+            const outcome = self.app.properties_dialog.accept(completion);
+            if (outcome == .ready and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null) {
+                log.info("properties lifecycle: metadata ready", .{});
+            }
+            switch (outcome) {
+                .stale => {},
+                .permission_updated => self.app.invalidate(),
+                .ready => {
+                    const test_scan = self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_FIXTURE") != null and self.server.environ.getPosix("REDIWM_TEST_DESKTOP_PROPERTIES_LIFECYCLE") != null;
+                    if (self.app.edit == .properties or test_scan) self.startPropertiesSizes();
+                    if (test_scan and self.app.properties_dialog.state.?.sizes != null) {
+                        log.info("properties lifecycle: scanner started", .{});
+                    }
+                    self.app.invalidate();
+                },
+                .failed => {
+                    self.app.properties_dialog.close();
+                    if (self.app.edit == .properties) self.app.edit = .none;
+                    self.app.notify("{s}", .{@import("i18n").tr("Could not read file properties")});
+                },
+            }
+        }
+        self.schedule();
+        return 0;
+    }
+
     fn workerWake(fd: c_int, _: wl.EventMask, self: *Desktop) c_int {
         Worker.drain(fd);
         self.takeChildren();
@@ -644,6 +773,11 @@ pub const Desktop = struct {
     }
 
     const vtable: host_mod.Host.VTable = .{
+        .propertiesExecutor = struct {
+            fn f(ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
+                return from(ctx).ensurePropertiesExecutor();
+            }
+        }.f,
         .keyboard = struct {
             fn f(ctx: ?*anyopaque, wanted: bool) void {
                 from(ctx).setKeyboardFocus(wanted);

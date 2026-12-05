@@ -27,11 +27,7 @@ pub fn getBackendName(backend: *wlr.Backend) []const u8 {
     return "unknown";
 }
 
-pub fn getRendererName(renderer: *wlr.Renderer) []const u8 {
-    if (renderer.isGles2()) return "gles2";
-    if (renderer.isPixman()) return "pixman";
-    return "unknown";
-}
+pub const getRendererName = @import("../server/renderer.zig").name;
 
 pub fn startupStats() protocol.StartupStats {
     const startup = @import("../startup.zig");

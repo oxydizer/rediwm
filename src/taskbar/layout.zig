@@ -145,6 +145,9 @@ pub fn relayout(bar: *Taskbar, output_box: wlr.Box) void {
     if (Output.fromWlr(bar.wlr_output)) |output| if (output.transfers_popup) |popup| {
         if (bar.itemBox(.transfers) == null) output.closeTransfers() else popup.refresh();
     };
+    if (Output.fromWlr(bar.wlr_output)) |output| if (output.volume_popup) |popup| {
+        if (bar.itemBox(.volume) == null) popup.close() else popup.requestPaint();
+    };
     if (Output.fromWlr(bar.wlr_output)) |output| if (output.battery_popup) |popup| {
         if (bar.itemBox(.battery) == null) output.closeBattery() else popup.refresh();
     };

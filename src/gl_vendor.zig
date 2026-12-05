@@ -94,29 +94,45 @@ fn vendorsWithoutNvidia(io: Io, list: []u8) ?[:0]const u8 {
 /// NVIDIA GPU is never opened and woken.
 pub const Limit = struct {
     active: bool = false,
+    variable: [*:0]const u8 = filenames_env,
 
     pub fn end(limit: Limit) void {
-        if (limit.active) _ = unsetenv(filenames_env);
+        if (limit.active) _ = unsetenv(limit.variable);
     }
 };
 
 pub fn limitForRenderer(io: Io, render_fd: c_int, kms: bool) Limit {
     if (builtin.os.tag != .linux) return .{};
     if (std.c.getenv(filenames_env) != null or std.c.getenv(dirs_env) != null) return .{};
-    if (std.c.getenv("WLR_RENDER_DRM_DEVICE")) |path| {
-        if (!pathIsNotNvidia(io, std.mem.span(path))) return .{};
-    } else if (render_fd < 0 or !rdevIsNotNvidia(io, fdRdev(render_fd) orelse return .{})) return .{};
-    if (kms) {
-        if (std.c.getenv("WLR_DRM_DEVICES")) |devices| {
-            var words = std.mem.tokenizeScalar(u8, std.mem.span(devices), ':');
-            while (words.next()) |path| if (!pathIsNotNvidia(io, path)) return .{};
-        } else if (anyNvidiaCard(io)) return .{};
-    }
+    if (!selectedWithoutNvidia(io, render_fd, kms)) return .{};
     var list: [max_vendors * 128]u8 = undefined;
     const joined = vendorsWithoutNvidia(io, &list) orelse return .{};
     if (setenv(filenames_env, joined.ptr, 1) != 0) return .{};
     log.info("rendering without NVIDIA: renderer EGL vendors limited to {s}", .{joined});
     return .{ .active = true };
+}
+
+fn selectedWithoutNvidia(io: Io, render_fd: c_int, kms: bool) bool {
+    if (std.c.getenv("WLR_RENDER_DRM_DEVICE")) |path| {
+        if (!pathIsNotNvidia(io, std.mem.span(path))) return false;
+    } else if (render_fd < 0 or !rdevIsNotNvidia(io, fdRdev(render_fd) orelse return false)) return false;
+    if (kms) {
+        if (std.c.getenv("WLR_DRM_DEVICES")) |devices| {
+            var words = std.mem.tokenizeScalar(u8, std.mem.span(devices), ':');
+            while (words.next()) |path| if (!pathIsNotNvidia(io, path)) return false;
+        } else if (anyNvidiaCard(io)) return false;
+    }
+    return true;
+}
+
+pub fn limitForVulkan(io: Io, render_fd: c_int, kms: bool) Limit {
+    if (builtin.os.tag != .linux) return .{};
+    const key = "VK_LOADER_DRIVERS_DISABLE";
+    inline for (.{ key, "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_ENABLE", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES" }) |name|
+        if (std.c.getenv(name) != null) return .{};
+    if (nvidiaMayBePresent(io) and !selectedWithoutNvidia(io, render_fd, kms)) return .{};
+    if (setenv(key, "*nvidia*", 0) != 0) return .{};
+    return .{ .active = true, .variable = key };
 }
 
 fn fdRdev(fd: c_int) ?u64 {
