@@ -10,6 +10,10 @@ const Service = tree.Service;
 const Key = tree.Key;
 const Allocator = std.mem.Allocator;
 
+fn testPolicy(_: u32, _: u32, _: ?u64) ?bool {
+    return true;
+}
+
 pub const Scratch = struct {
     found: std.ArrayList(Service.Child) = .empty,
     names: std.ArrayList(u8) = .empty,
