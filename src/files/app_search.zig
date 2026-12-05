@@ -142,6 +142,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
     const parent_ctime_nsec = owned.directory_ctime_nsec;
     const parent_revision = owned.revision;
 
+    pruneBatchReplacements(self, directory, owned.batch.entries.items);
     var added = false;
     for (owned.batch.entries.items) |entry| {
         if (entry.kind == .unavailable) {
@@ -187,7 +188,6 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
         // The scheduler detects directory identity changes for every
         // traversed directory, including names that do not match the query.
         // Descendant matches are therefore pruned before query filtering.
-        if (entry.identity_replaced) _ = pruneDescendants(self, path);
         if (!matches_query) {
             freeSentinel(self.allocator, path);
             continue;
@@ -1213,6 +1213,81 @@ fn resultIndexConsistent(self: *const App) bool {
             return false;
     }
     return true;
+}
+
+/// Return the direct child component only for strict descendants of that
+/// child. A replacement row itself is not retired.
+fn descendantChild(parent: []const u8, path: []const u8) ?[]const u8 {
+    if (!removalMatches(parent, true, path) or std.mem.eql(u8, parent, path)) return null;
+    const trimmed = std.mem.trimEnd(u8, parent, "/");
+    const offset = trimmed.len + 1;
+    if (offset >= path.len) return null;
+    const relative = path[offset..];
+    const slash = std.mem.indexOfScalar(u8, relative, '/') orelse return null;
+    if (slash == 0) return null;
+    return relative[0..slash];
+}
+
+/// All replacement entries in a worker batch share the same parent.
+/// Borrow names for this callback only; compact the result array once.
+fn pruneBatchReplacements(self: *App, parent: []const u8, entries: []const @import("io_discovery.zig").SearchEntry) void {
+    var names: std.StringHashMapUnmanaged(void) = .empty;
+    defer names.deinit(self.allocator);
+    for (entries) |entry| {
+        if (!entry.identity_replaced or entry.kind == .unavailable or
+            entry.metadata.device_id == null or entry.metadata.inode_id == null) continue;
+        names.put(self.allocator, entry.name, {}) catch {
+            // Preserve correctness on allocation failure using the existing
+            // bounded-batch fallback; never silently omit a replacement.
+            for (entries) |fallback| {
+                if (!fallback.identity_replaced or fallback.kind == .unavailable or
+                    fallback.metadata.device_id == null or fallback.metadata.inode_id == null) continue;
+                pruneReplacementChild(self, parent, fallback.name);
+            }
+            return;
+        };
+    }
+    if (names.count() == 0) return;
+    compactReplacementChildren(self, parent, &names, null);
+}
+
+fn pruneReplacementChild(self: *App, parent: []const u8, name: []const u8) void {
+    compactReplacementChildren(self, parent, null, name);
+}
+
+fn compactReplacementChildren(self: *App, parent: []const u8, names: ?*const std.StringHashMapUnmanaged(void), single: ?[]const u8) void {
+    var kept: usize = 0;
+    const items = self.recursive_results.items;
+    for (items) |item| {
+        const child = descendantChild(parent, item.path);
+        const remove = if (child) |name|
+            if (names) |map| map.contains(name) else std.mem.eql(u8, name, single.?)
+        else false;
+        if (remove) {
+            self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
+            if (self.recursive_result_index.fetchRemove(item.path) == null) self.recursive_search_failed = true;
+            freeResult(self.allocator, item);
+        } else {
+            items[kept] = item;
+            if (self.recursive_result_index.getPtr(item.path)) |indexed| {
+                indexed.position = kept;
+            } else {
+                self.recursive_search_failed = true;
+            }
+            kept += 1;
+        }
+    }
+    if (kept != items.len) self.recursive_search_dirty = true;
+    self.recursive_results.items.len = kept;
+}
+
+test "replacement batch child matching preserves rows and sibling boundaries" {
+    try std.testing.expectEqualStrings("a", descendantChild("/root", "/root/a/needle").?);
+    try std.testing.expectEqualStrings("ab", descendantChild("/root", "/root/ab/needle").?);
+    try std.testing.expectEqualStrings("a", descendantChild("/", "/a/needle").?);
+    try std.testing.expectEqualStrings("a", descendantChild("/root/", "/root/a/needle").?);
+    try std.testing.expect(descendantChild("/root", "/root/a") == null);
+    try std.testing.expect(descendantChild("/root", "/rooted/a/needle") == null);
 }
 
 /// Remove only descendants of a replaced directory, retaining the
