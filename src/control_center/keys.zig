@@ -234,13 +234,40 @@ pub fn selectKey(cc: *ControlCenter, key: ui.input.Key, shift: bool) bool {
             if (widget.kind != .select) return false;
         } else return false;
     }
+    if (cc.page == .displays) {
+        if (dispatcher.focused) |focused| {
+            if (focused.kind == .row and focused.kind.row.radio) {
+                const list = &cc.display.rendering.list;
+                const next = switch (key) {
+                    .up, .left => list.adjacent(focused, false),
+                    .down, .right => list.adjacent(focused, true),
+                    .enter => focused,
+                    .char => |chars| if (std.mem.eql(u8, chars, " ")) focused else null,
+                    else => null,
+                };
+                if (next) |row| {
+                    dispatcher.focus(&cc.root, row);
+                    ui.input.fireRowClick(row);
+                    cc.requestWidgetRepaint();
+                    return true;
+                }
+            }
+        }
+    }
     if (key == .tab and cc.page == .displays) {
-        var index: usize = if (shift) 0 else 4;
+        var index: usize = if (shift) 0 else 5;
+        if (dispatcher.focused) |focused| if (focused.kind == .row and focused.kind.row.radio) {
+            index = 5;
+        };
         for (0..5) |i| {
             if (dispatcher.focused == &cc.display.row_children[i][1]) index = i;
         }
-        for (0..5) |_| {
-            index = if (shift) (index + 4) % 5 else (index + 1) % 5;
+        for (0..6) |_| {
+            index = if (shift) (index + 5) % 6 else (index + 1) % 6;
+            if (index == 5) {
+                dispatcher.focus(&cc.root, cc.display.rendering.list.tabStop());
+                break;
+            }
             const next = &cc.display.row_children[index][1];
             if (next.kind == .select and !next.kind.select.disabled) {
                 dispatcher.focus(&cc.root, next);

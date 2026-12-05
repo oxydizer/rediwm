@@ -296,6 +296,8 @@ pub fn handleInspectRequest(
                 .wlroots_version = "0.20",
                 .backend = getBackendName(server.backend),
                 .renderer = getRendererName(server.renderer),
+                .renderer_setting = @tagName(server.config.compositor.renderer),
+                .renderer_fallback = server.renderer_fallback,
                 .outputs_count = server.outputs.length(),
                 .audio_available = server.audio != null,
                 .session_id = if (server.ipc) |ipc| ipc.session_id else "",

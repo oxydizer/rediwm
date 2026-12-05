@@ -206,11 +206,18 @@ fn printScreenshot(screenshot: std.json.Value) void {
     printOut("Screenshot {d}x{d} (output {s}, mode {s}, frame {d})\n", .{ w, h, output_name, capture_mode, frame_seq });
 }
 
+fn printRendererSetting(info: std.json.Value) void {
+    const setting = field(info, "renderer_setting", .string) orelse return;
+    const fallback = field(info, "renderer_fallback", .bool) orelse false;
+    printOut("  Renderer setting: {s}{s}\n", .{ setting, if (fallback) " (using GLES2 after Vulkan fallback)" else "" });
+}
+
 fn printDescribeIPC(describe_ipc: std.json.Value) void {
     if (describe_ipc != .object) return;
     const backend = field(describe_ipc, "backend", .string) orelse "?";
     const renderer = field(describe_ipc, "renderer", .string) orelse "?";
     printOut("Compositor backend: {s}, renderer: {s}\n", .{ backend, renderer });
+    printRendererSetting(describe_ipc);
     if (field(describe_ipc, "commands", .array)) |commands| {
         printOut("Available commands ({d}):\n", .{commands.items.len});
         for (commands.items) |command| {
@@ -383,6 +390,7 @@ fn printRuntimeInfo(runtime_info: std.json.Value) void {
     const renderer = field(runtime_info, "renderer", .string) orelse "?";
     const session = field(runtime_info, "session_id", .string) orelse "";
     printOut("{s} {s} (wlroots {s}, backend: {s}, renderer: {s}, session: {s})\n", .{ compositor, version, wlroots_version, backend, renderer, session });
+    printRendererSetting(runtime_info);
 }
 
 fn printPerformanceStats(performance_stats: std.json.Value) void {

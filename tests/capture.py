@@ -13,6 +13,7 @@ import tempfile
 from PIL import Image
 
 from desktop_zoom import ROOT, wait_for
+from capture_fixture import build_client
 from ipc_client import IPCClient, spawn_compositor, stop_process
 
 # wl_shm's legacy codes; every other format shares its number with the DRM
@@ -41,31 +42,6 @@ def rgba(fmt, b0, b1, b2, b3):
     return int(b2), int(b1), int(b0), int(b3)
 
 
-def build_client(tmp):
-    protocols = Path(subprocess.check_output(
-        ["pkg-config", "--variable=pkgdatadir", "wayland-protocols"], text=True).strip())
-    sources = []
-    for name, path in (
-        ("xdg-shell", "stable/xdg-shell/xdg-shell.xml"),
-        ("viewporter", "stable/viewporter/viewporter.xml"),
-        ("single-pixel-buffer", "staging/single-pixel-buffer/single-pixel-buffer-v1.xml"),
-        ("linux-dmabuf-v1", "stable/linux-dmabuf/linux-dmabuf-v1.xml"),
-        ("ext-image-copy-capture-v1", "staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml"),
-        ("ext-image-capture-source-v1", "staging/ext-image-capture-source/ext-image-capture-source-v1.xml"),
-        # Stage 3: the client binds this directly to discover its own
-        # toplevel handle and request a per-window capture source through
-        # ext-image-capture-source-v1's foreign-toplevel manager.
-        ("ext-foreign-toplevel-list-v1", "staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml"),
-        ("xdg-decoration", "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"),
-    ):
-        for mode, suffix in (("client-header", "client-protocol.h"), ("private-code", "protocol.c")):
-            subprocess.run(["wayland-scanner", mode, str(protocols / path),
-                            str(tmp / f"{name}-{suffix}")], check=True)
-        sources.append(str(tmp / f"{name}-protocol.c"))
-    subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f"-I{tmp}",
-                    str(ROOT / "tests/capture_client.c"), *sources,
-                    "-lwayland-client", "-lgbm", "-o", str(tmp / "client")], check=True)
-
 
 def run_case(client_binary, renderer, command, valid_formats, argb_format, label):
     """Present a known solid-color window, capture the output through
@@ -88,6 +64,7 @@ def run_case(client_binary, renderer, command, valid_formats, argb_format, label
                                           stdout=output, stderr=output, text=True, env=env)
 
             with IPCClient(socket_path) as ipc:
+                ipc.require_renderer(renderer)
                 win = wait_for(lambda: next((w for w in ipc.get_windows()
                                              if w["app_id"] == "rediwm.capture-fixture"), None),
                                "capture-fixture toplevel did not map")
@@ -1277,7 +1254,7 @@ def run():
         run_screenshot_coexistence_case(client_binary)
 
         if any(Path("/dev/dri").glob("renderD*")):
-            run_case(client_binary, "gles2", "capture_dmabuf",
+            run_case(client_binary, os.environ.get("REDIWM_TEST_RENDERER", "gles2"), "capture_dmabuf",
                      (DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888, DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888),
                      DRM_FORMAT_ARGB8888, "ext-image-copy-capture-v1 dmabuf")
         else:

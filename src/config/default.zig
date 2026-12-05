@@ -161,6 +161,7 @@ pub const source =
     \\floating_apps = []          # app ID glob patterns that float in workspaces
     \\# Let a fullscreen or borderless game that asks for it (VSync off) show
     \\# frames at once instead of at the next refresh. The picture may tear.
+    \\renderer = "auto" # auto, vulkan or gles2; applies at sign-in
     \\allow_tearing = false
     \\# Render as late as the display allows, so input made just before a refresh
     \\# still reaches it. Only displays that report presentation times qualify

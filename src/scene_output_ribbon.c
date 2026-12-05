@@ -18,6 +18,8 @@ void scene_output_render_ribbon(struct entry *e, struct wlr_render_pass *pass,
             mesh.vertices[j][i] = ex[i] * x + ey[i] * y + (ex[i] < 0 ? w : 0) + (ey[i] < 0 ? h : 0);
     }
     struct rediwm_buffer *buffer = rediwm_buffer_from_node(e->transport);
+    if (mesh.edge == 2) rediwm_scene_pass_set_source(pass, buffer);
     rediwm_scene_pass_add_ribbon(pass, dst, &mesh, clip, e->item.content.opacity,
         mesh.edge == 2 ? buffer->texture : NULL);
+    if (mesh.edge == 2) rediwm_scene_pass_set_source(pass, NULL);
 }

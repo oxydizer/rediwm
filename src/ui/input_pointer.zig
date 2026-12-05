@@ -134,7 +134,10 @@ pub fn pointerButtonDown(self: *Dispatcher, root: *Widget, x: f32, y: f32) void 
         return;
     };
     switch (widget.kind) {
-        .button, .row => setButtonOrRowState(widget, .press),
+        .button, .row => {
+            setButtonOrRowState(widget, .press);
+            if (widget.kind == .row and widget.kind.row.radio and widget.kind.row.state != .disabled) self.setFocused(widget);
+        },
         .checkbox => if (!widget.kind.checkbox.disabled) {
             self.setFocused(widget);
         },

@@ -137,7 +137,7 @@ nix build github:oxydizer/rediwm
 <a name="building-from-source"></a>
 ### Build it yourself
 
-Requires **Zig 0.17**, **wlroots 0.20**, and the development dependencies below.
+Requires **Zig 0.17**, **wlroots 0.20**, Python 3, and the development dependencies below. The optional Vulkan backend uses Vulkan headers, the loader, and a Vulkan-enabled wlroots. The normal build embeds the checked-in SPIR-V.
 
 <details>
 <summary><b>📦 Full dependency list</b></summary>
@@ -193,6 +193,8 @@ $XDG_CONFIG_HOME/rediwm/config.toml
 ```
 
 RediWM writes commented defaults on first run and **reloads on save**. A parse error keeps the previous configuration active. Set `REDIWM_CONFIG` to override the path.
+
+Choose the compositor renderer in **Settings → Displays → Graphics & Rendering**. The experimental Vulkan backend starts at the next sign-in. The equivalent setting is `renderer = "vulkan"` in `[compositor]`. Automatic currently selects OpenGL ES 2.0. See the [renderer measurements and qualification status](docs/plans/rendering-backend.md).
 
 <details>
 <summary><b>🗂️ Configuration sections</b></summary>

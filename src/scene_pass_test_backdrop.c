@@ -4,9 +4,7 @@
 
 // ---- Stage 5b: backdrops ------------------------------------------------------------
 static struct wlr_buffer *target_format(struct wlr_allocator *allocator, int w, int h, uint32_t fmt) {
-    uint64_t modifier = DRM_FORMAT_MOD_INVALID;
-    struct wlr_drm_format format = {.format = fmt, .len = 1, .capacity = 1, .modifiers = &modifier};
-    struct wlr_buffer *b = wlr_allocator_create_buffer(allocator, w, h, &format);
+    struct wlr_buffer *b = rediwm_scene_allocate_buffer(fixture_renderer, allocator, fmt, w, h);
     assert(b);
     return b;
 }
@@ -84,6 +82,20 @@ static void card_edges(struct rediwm_scene_renderer *r, struct wlr_buffer *buf) 
     const int mirrored = AT(12, 21);
     assert(mirrored > 20 && mirrored < 200);
 #undef AT
+    // A smaller card in the upper-left of reused storage must sample the
+    // same texels as the same card in an exactly-sized allocation.
+    pass = rediwm_scene_pass_begin(r, buf, NULL);
+    assert(pass && rediwm_scene_pass_begin_card(pass, 128, 128));
+    fill(pass, (float[4]){1, 0, 1, 1});
+    rediwm_scene_pass_end_card(pass, &card, NULL);
+    fill(pass, (float[4]){0, 0, 0, 1});
+    assert(rediwm_scene_pass_begin_card(pass, 64, 64));
+    fill(pass, (float[4]){1, 1, 1, 1});
+    rediwm_scene_pass_end_card(pass, &card, NULL);
+    assert(wlr_render_pass_submit(pass));
+    uint8_t reused[sizeof(pixels)];
+    read_pixels(r, buf, reused);
+    assert(memcmp(pixels, reused, sizeof(pixels)) == 0);
     rediwm_scene_renderer_release_cards(r);
     puts("PASS: cover-flow cards have antialiased edges and a fading reflection");
 }

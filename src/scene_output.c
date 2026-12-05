@@ -7,10 +7,10 @@
 // scene_output_draw.c draws entries and effects. This file keeps the
 // per-output state, direct scanout, the damage audit and the frame build.
 
-struct rediwm_output_renderer *rediwm_output_renderer_create(struct wlr_renderer *renderer) {
+struct rediwm_output_renderer *rediwm_output_renderer_create(struct wlr_renderer *renderer, struct wlr_allocator *allocator, struct wl_event_loop *loop) {
     struct rediwm_output_renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
-    r->pass = rediwm_scene_renderer_create(renderer);
+    r->pass = rediwm_scene_renderer_create_for_output(renderer, allocator, loop);
     if (!r->pass) { free(r); return NULL; }
     wl_array_init(&r->entries);
     wl_list_init(&r->outputs);
@@ -179,9 +179,7 @@ struct wlr_buffer *rediwm_scene_output_sdr_for_shm(struct rediwm_output_renderer
     }
     if (buffer && os->sdr[deep].current) return buffer;
     if (!buffer) {
-        uint64_t modifier = DRM_FORMAT_MOD_INVALID;
-        const struct wlr_drm_format format = {.format = fourcc, .len = 1, .capacity = 1, .modifiers = &modifier};
-        os->sdr[deep].buffer = buffer = wlr_allocator_create_buffer(out->output->allocator, w, h, &format);
+        os->sdr[deep].buffer = buffer = rediwm_scene_allocate_buffer(r->pass, out->output->allocator, fourcc, w, h);
         if (!buffer) return NULL;
         os->sdr[deep].format = fourcc;
         os->sdr[deep].current = false;

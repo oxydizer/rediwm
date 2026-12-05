@@ -4,6 +4,16 @@ Read when changing projection, the output pass, glass, window shapes,
 chrome, capture, or retained panel painting. General rules remain in
 [AGENTS.md](../../AGENTS.md); test commands are in [TESTING.md](../../TESTING.md).
 
+* **Shader and renderer changes.** Edit the GLSL and per-program uniform lists
+  in `src/shaders/`, run `scripts/shaders.sh regen` and include the resulting
+  SPIR-V and manifest. The normal Zig build assembles the GLES text and embeds
+  the Vulkan binaries. Keep per-draw calculations in the shared scene pass.
+  GLES saves and restores state. Vulkan retains images, buffers, views and
+  uploaded data until its queue fence completes, including when a node drops
+  its texture during a frame. wlroots 0.20 submits shm uploads from its own
+  pass and reports the wrong layout for these images. Its Vulkan importer
+  retains the source of dma-buf textures. Re-run the interop and pixel tests
+  on every wlroots update. [Renderer plan](../plans/rendering-backend.md)
 * **Colours are premultiplied** in wlroots rects; theme colours are
   `col.Straight`. Create/recolour rects only via `col.createRect`/`setRect`,
   pack pixels with `Straight.argb()`/`Premul.argb()`. Symptom of a mix-up:
@@ -154,8 +164,8 @@ chrome, capture, or retained panel painting. General rules remain in
   at idle unless a frame is coming anyway. Keep it that way: a setter or listener
   that reports a change on every commit brings back a whole frame per commit.
   Build output state through `Server.buildOutputState`, including capture: the
-  owned GLES2 pass is the only presenter (the session requires GLES2) and keeps
-  one swapchain damage history. It reads graph geometry and the buffers,
+  owned scene pass presents through GLES2 or Vulkan and keeps one swapchain
+  damage history. It reads graph geometry and the buffers,
   textures and wait points of the source nodes
   (`docs/plans/scene-graph-stage3.md`, `scene-graph-stage6.md`).
 * **Latches are not frame callbacks.** `Output.latch_seq` counts latching
