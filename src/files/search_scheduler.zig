@@ -374,21 +374,21 @@ pub const Scheduler = struct {
                 .{ parent_path, separator, entry.name },
             );
             defer self.allocator.free(path);
-            if (path.len > self.path_limit) return error.SearchPathTooLong;
-
             const session_index = self.find(lease.id) orelse return error.UnknownSession;
             const previous = self.sessions.items[session_index].seen.get(path);
 
-            // A path that was previously a traversed directory but is now a
-            // file or symlink has lost its old subtree, regardless of whether
-            // its own name matches the search query.
+            if (entry.kind == .unavailable) continue;
             if (entry.kind != .directory) {
+                // A successfully inspected non-directory at a previously
+                // traversed directory path proves that the old subtree no
+                // longer belongs to this namespace entry.
                 if (previous != null) {
                     _ = try self.invalidateSubtree(lease, path);
                     entry.identity_replaced = true;
                 }
                 continue;
             }
+            if (path.len > self.path_limit) return error.SearchPathTooLong;
 
             const device_id = entry.metadata.device_id;
             const inode_id = entry.metadata.inode_id;
@@ -417,15 +417,15 @@ pub const Scheduler = struct {
             );
             if (outcome == .added) added += 1;
 
-            if (device_id) |device| if (inode_id) |inode| {
+            if (device_id != null and inode_id != null) {
                 const refreshed_index = self.find(lease.id) orelse return error.UnknownSession;
                 const current = self.sessions.items[refreshed_index].seen.getPtr(path) orelse return error.SchedulerQueueCorrupt;
                 current.identity_valid = true;
-                current.device_id = device;
-                current.inode_id = inode;
+                current.device_id = device_id.?;
+                current.inode_id = inode_id.?;
                 current.ctime_sec = entry.metadata.ctime_sec;
                 current.ctime_nsec = entry.metadata.ctime_nsec;
-            };
+            }
         }
         return added;
     }
