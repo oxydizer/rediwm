@@ -1172,4 +1172,8 @@ test "replayed parent batches update indexed results without duplicating them" {
     try std.testing.expectEqual(@as(i64, 8), app.recursive_results.items[0].mtime);
     try std.testing.expectEqual(@as(i64, 3), app.recursive_results.items[0].ctime_sec);
     try std.testing.expect(resultIndexConsistent(&app));
+    const indexed = app.recursive_result_index.get("/root/needle.txt").?;
+    try std.testing.expect(indexed.parent_identity_valid);
+    try std.testing.expectEqual(@as(u64, 11), indexed.parent_device_id);
+    try std.testing.expectEqual(@as(u64, 12), indexed.parent_inode_id);
 }
