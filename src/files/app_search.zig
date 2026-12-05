@@ -216,40 +216,43 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 // identity and metadata in place: the path allocation and
                 // index key remain valid, and result ordering is unchanged.
                 //
-                // A different device/inode pair is a replacement, never
-                // continuity. Clear the projected row's identity-dependent
+                // A different device/inode/change-time tuple is a replacement,
+                // never continuity. Change-time reduces false continuity
+                // when the filesystem reuses an inode number. Clear the projected row's identity-dependent
                 // UI state before rebuilding so selection/focus cannot follow
                 // the old object to the new one.
                 const item_mut = &self.recursive_results.items[existing.position];
                 const result_path = item_mut.path;
                 const old_directory = item_mut.is_dir and !item_mut.is_symlink;
                 const new_directory = entry.kind == .directory and !entry.is_symlink;
-                const engine = self.search_engine orelse {
-                    self.recursive_search_failed = true;
-                    continue;
-                };
-                const child_depth = std.math.add(usize, owned.depth, 1) catch {
-                    self.recursive_search_failed = true;
-                    continue;
-                };
-                if (old_directory) {
-                    if (new_directory) {
-                        engine.replaceDirectory(self.search_session_id, item_mut.path, child_depth) catch {
-                            self.recursive_search_failed = true;
-                            continue;
-                        };
+                if (old_directory or new_directory) {
+                    const engine = self.search_engine orelse {
+                        self.recursive_search_failed = true;
+                        continue;
+                    };
+                    const child_depth = std.math.add(usize, owned.depth, 1) catch {
+                        self.recursive_search_failed = true;
+                        continue;
+                    };
+                    if (old_directory) {
+                        if (new_directory) {
+                            engine.replaceDirectory(self.search_session_id, item_mut.path, child_depth) catch {
+                                self.recursive_search_failed = true;
+                                continue;
+                            };
+                        } else {
+                            _ = engine.invalidateSubtree(self.search_session_id, item_mut.path) catch {
+                                self.recursive_search_failed = true;
+                                continue;
+                            };
+                        }
+                        _ = pruneDescendants(self, item_mut.path);
                     } else {
-                        _ = engine.invalidateSubtree(self.search_session_id, item_mut.path) catch {
+                        engine.enqueueDirectory(self.search_session_id, item_mut.path, child_depth) catch {
                             self.recursive_search_failed = true;
                             continue;
                         };
                     }
-                    _ = pruneDescendants(self, item_mut.path);
-                } else if (new_directory) {
-                    engine.enqueueDirectory(self.search_session_id, item_mut.path, child_depth) catch {
-                        self.recursive_search_failed = true;
-                        continue;
-                    };
                 }
                 clearProjectedIdentity(self, result_path);
                 const replacement = self.recursive_result_index.get(result_path) orelse {
