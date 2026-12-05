@@ -688,7 +688,7 @@ pub const Engine = struct {
             };
             if (task.lease.id == session_id and pathWithin(root, path)) {
                 var stale = self.pending_validations.orderedRemove(index);
-                self.removeActiveValidation(stale.lease.id, stale.lease.generation, path, stale.parent_revision, stale.expected, stale.expected_parent);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, path, stale.parent_revision, stale.target_revision, stale.expected, stale.expected_parent);
                 stale.deinit(self.allocator);
             } else {
                 index += 1;
