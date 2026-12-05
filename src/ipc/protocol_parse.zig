@@ -19,6 +19,14 @@ pub const ParseError = error{
     OutOfMemory,
 };
 
+pub fn parseOptionalOutputName(allocator: std.mem.Allocator, params: ?std.json.ObjectMap) ParseError!?[]const u8 {
+    const fields = params orelse return null;
+    const value = fields.get("output") orelse return null;
+    if (value == .null) return null;
+    if (value != .string or value.string.len > 256) return error.InvalidRequest;
+    return try allocator.dupe(u8, value.string);
+}
+
 pub fn parseU64(val: std.json.Value) ParseError!u64 {
     return switch (val) {
         .integer => |i| if (i < 0) return error.InvalidRequest else @as(u64, @intCast(i)),
