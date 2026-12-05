@@ -105,3 +105,16 @@ Search-specific requirements for API review:
 - Test sibling disjointness, direct-parent entry changes, ancestor replacement, multi-path rename, active/pending scopes, history expiry, and a mutation between staged preparation and final publication.
 
 No production wiring or cross-branch merge is authorized by this agreement.
+
+## Stage 4 independent audit — publication cost and projection
+
+Source inspection of app_search.zig, search_engine.zig and app_listing.zig identified the following pre-integration work:
+
+1. acceptResult calls pruneDescendants per replacement; each pass scans retained results, repairs index positions and frees strings. clearProjectedIdentity also scans projected rows per replacement. Worst case O(N*K) for K replacements in a bounded worker batch. Coalesce replacement scopes, compact once per batch, and use a bounded component-aware membership structure or exploit the common parent of sibling replacement entries. Test operation counts, not elapsed time alone.
+2. rebuildView allocates strings and selection maps, generates collation keys, sorts O(N log N), mutates UI state and reclaims old storage. Never wrap this routine in a hub lease. Prepare detached projection storage, validate generation/content revision and mutation coverage before a short authoritative swap, then reclaim old storage outside the lease. Allocation failure must not publish a partial projection as complete.
+3. Recursive projection selection restoration compares entry_key, but recursive row construction does not explicitly assign entry_key. Audit the actual identity type and all gesture/menu/action paths; add same-path replacement and surviving-selection tests. A dirty scope must fence obsolete action targets even while projection rebuild is deferred.
+4. Engine.drainResults schedules children before callback, then submits the continuation after callback. These are separate authoritative transitions. Preserve the original observation epoch and independently authorize each transition against relevant coverage; if later authorization fails, retire/reconcile earlier admitted work via directory revisions and dirty state. Never hold a lease across the existing UI callback.
+5. finish currently clears running/paused/loading and marks projection dirty based on engine completion; mutation dirty scopes, pending validation and staged projection must also participate in completion authority. Engine idle alone is insufficient.
+6. discardPendingSubtree repeatedly orderedRemoves pending continuations and validations. Audit bounds and replace with stable bulk compaction where necessary, preserving active-validation bookkeeping and ownership.
+
+Recommended independent order: batched result retirement and deterministic complexity tests; projected identity audit and action fencing design; detached projection preparation/commit design; completion and cursor lifecycle audit. Shared API wiring remains blocked. No production edits or new test results at this audit checkpoint.
