@@ -36,6 +36,7 @@ pub fn selectedExecutable(self: *App) ?[]const u8 {
 }
 
 pub fn runSelected(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     const path = self.selectedExecutable() orelse {
         self.setStatusNotice(tr("Could not run file"), true);
         return;
@@ -78,6 +79,7 @@ pub fn addApplication(self: *App) void {
 }
 
 pub fn previewSelected(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (self.chooser != null) return;
     const formats = @import("../images/formats.zig");
     const selected = self.focused_index orelse return;
@@ -483,6 +485,7 @@ pub fn activateItem(self: *App, idx: usize) void {
 }
 
 pub fn activateSelected(self: *App) void {
+    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
     if (self.focused_index) |idx| {
         self.activateItem(idx);
         return;
