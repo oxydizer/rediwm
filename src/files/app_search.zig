@@ -260,11 +260,11 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 // identity and metadata in place: the path allocation and
                 // index key remain valid, and result ordering is unchanged.
                 //
-                // A different device/inode/change-time tuple is a replacement,
-                // never continuity. Change-time reduces false continuity
-                // when the filesystem reuses an inode number. Clear the projected row's identity-dependent
-                // UI state before rebuilding so selection/focus cannot follow
-                // the old object to the new one.
+                // Device/inode plus birth time identify an incarnation when
+                // STATX_BTIME is available. ctime is the conservative fallback
+                // on filesystems without birth-time support. Clear the
+                // projected row's identity-dependent UI state before rebuilding
+                // so selection/focus cannot follow the old object to the new one.
                 const item_mut = &self.recursive_results.items[existing.position];
                 const result_path = item_mut.path;
                 const old_directory = item_mut.is_dir and !item_mut.is_symlink;
