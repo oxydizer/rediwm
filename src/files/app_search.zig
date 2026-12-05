@@ -1124,9 +1124,9 @@ test "recursive result descendant pruning preserves index positions and accounti
     try std.testing.expect(app.recursive_result_index.get("/root/dir2/child.txt") != null);
     try std.testing.expect(app.recursive_result_index.get("/root/dir/child.txt") == null);
 
-    var expected_bytes: usize = 0;
+    var expected_bytes: usize = 4 * (3 * @sizeOf(Item) + result_index_charge);
     for (app.recursive_results.items) |item| {
-        expected_bytes += resultCharge(item.name.len, item.label.len, item.path.len) + result_index_charge;
+        expected_bytes += resultPayloadCharge(item.name.len, item.label.len, item.path.len);
     }
     try std.testing.expectEqual(expected_bytes, app.recursive_result_bytes);
     try std.testing.expect(resultIndexConsistent(&app));
@@ -1135,6 +1135,11 @@ test "recursive result descendant pruning preserves index positions and accounti
     try std.testing.expect(resultIndexConsistent(&app));
     try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
     try std.testing.expectEqual(@as(usize, 2), app.recursive_result_index.count());
+    expected_bytes = 4 * (3 * @sizeOf(Item) + result_index_charge);
+    for (app.recursive_results.items) |item| {
+        expected_bytes += resultPayloadCharge(item.name.len, item.label.len, item.path.len);
+    }
+    try std.testing.expectEqual(expected_bytes, app.recursive_result_bytes);
 }
 
 
