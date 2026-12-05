@@ -27,10 +27,20 @@ pub fn allocateSerial(self: *Connection) u32 {
 }
 
 pub fn send(self: *Connection, kind: wire.Kind, flags: u8, value: u32, h: wire.Headers, body: *const wire.Writer) !void {
+    return sendWithRequiredBytes(self, kind, flags, value, h, body, null);
+}
+
+/// Report the encoded size only when queue saturation is retryable.
+/// The output belongs to the caller; no encoded message is retained.
+pub fn sendWithRequiredBytes(self: *Connection, kind: wire.Kind, flags: u8, value: u32, h: wire.Headers, body: *const wire.Writer, required_bytes: ?*usize) !void {
     if (self.closed) return error.Disconnected;
     var message = try wire.encode(self.allocator, kind, flags, value, h, body);
     defer message.deinit();
-    if (message.bytes.items.len > queue_limit - (self.write_buf.items.len - self.write_offset)) return error.QueueFull;
+    if (message.bytes.items.len > queue_limit) return error.MessageTooLarge;
+    if (message.bytes.items.len > queue_limit - (self.write_buf.items.len - self.write_offset)) {
+        if (required_bytes) |out| out.* = message.bytes.items.len;
+        return error.QueueFull;
+    }
     self.compactWrites();
     const old_len = self.write_buf.items.len;
     try self.write_buf.appendSlice(self.allocator, message.bytes.items);
