@@ -809,7 +809,7 @@ pub const Engine = struct {
     }
 
     pub fn grow(self: *Engine, stuck_after_ms: i64) usize {
-        return self.pool.grow(stuck_after_ms);
+        return self.pool.grow(stuck_after_ms) + self.validation_pool.grow(stuck_after_ms);
     }
 
     pub fn sessionIsIdle(self: *const Engine, session_id: u64) bool {
