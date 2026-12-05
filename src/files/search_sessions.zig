@@ -12,6 +12,9 @@ const Cancellation = struct {
     root_path: ?[:0]u8 = null,
     root_device: std.atomic.Value(u64) = .init(0),
     root_inode: std.atomic.Value(u64) = .init(0),
+    root_birthtime_sec: std.atomic.Value(i64) = .init(0),
+    root_birthtime_nsec: std.atomic.Value(i64) = .init(0),
+    root_birthtime_valid: std.atomic.Value(bool) = .init(false),
     root_identity_state: std.atomic.Value(u8) = .init(0),
 
     fn create() !*Cancellation {
@@ -84,14 +87,17 @@ pub const SessionLease = struct {
         return path;
     }
 
-    /// The first root task publishes the root's device/inode identity.
-    /// Later tasks must match it before resolving any descendant beneath it.
-    /// A concurrent initializer fails closed; the engine submits only one
-    /// root task before any child work can be scheduled.
+    /// The first root task publishes the root's device/inode and, when
+    /// available, birth-time incarnation identity. Later tasks must match it
+    /// before resolving descendants. ctime is deliberately excluded because
+    /// root directory contents change it during ordinary search activity.
     pub fn setOrCheckRootIdentity(
         self: SessionLease,
         device: u64,
         inode: u64,
+        birthtime_sec: i64,
+        birthtime_nsec: i64,
+        birthtime_valid: bool,
     ) bool {
         if (self.token.root_identity_state.cmpxchgStrong(
             0,
@@ -101,13 +107,20 @@ pub const SessionLease = struct {
         ) == null) {
             self.token.root_device.store(device, .monotonic);
             self.token.root_inode.store(inode, .monotonic);
+            self.token.root_birthtime_sec.store(birthtime_sec, .monotonic);
+            self.token.root_birthtime_nsec.store(birthtime_nsec, .monotonic);
+            self.token.root_birthtime_valid.store(birthtime_valid, .monotonic);
             self.token.root_identity_state.store(2, .release);
             return true;
         }
 
         if (self.token.root_identity_state.load(.acquire) != 2) return false;
-        return self.token.root_device.load(.monotonic) == device and
-            self.token.root_inode.load(.monotonic) == inode;
+        if (self.token.root_device.load(.monotonic) != device or
+            self.token.root_inode.load(.monotonic) != inode)
+            return false;
+        return !(self.token.root_birthtime_valid.load(.monotonic) and birthtime_valid) or
+            (self.token.root_birthtime_sec.load(.monotonic) == birthtime_sec and
+            self.token.root_birthtime_nsec.load(.monotonic) == birthtime_nsec);
     }
 };
 
