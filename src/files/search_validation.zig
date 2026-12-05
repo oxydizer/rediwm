@@ -351,3 +351,73 @@ test "validation path matching respects component boundaries" {
     try std.testing.expect(relativeToRoot("/root", "/rooted/file") == null);
     try std.testing.expectEqualStrings("child", relativeToRoot("/", "/child").?);
 }
+
+
+test "validation distinguishes present entries from verified absence" {
+    const allocator = std.testing.allocator;
+    var buffer: [256]u8 = undefined;
+    const template = "/tmp/rediwm_search_validation_XXXXXX\\x00";
+    @memcpy(buffer[0..template.len], template);
+    const root_ptr = c.mkdtemp(@ptrCast(&buffer)) orelse return error.MkdtempFailed;
+    const root = try allocator.dupeSentinel(u8, std.mem.span(root_ptr), 0);
+    defer allocator.free(root);
+    defer _ = c.unlink(root ++ "/present.txt");
+    defer _ = c.rmdir(root);
+
+    const file_path = try std.fmt.allocPrintSentinel(allocator, "{s}/present.txt", .{root}, 0);
+    defer allocator.free(file_path);
+    const fd = c.open(file_path, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.FileCreateFailed;
+    _ = c.close(fd);
+
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+    try lease.setRootPath(root);
+
+    var root_cursor = try discovery.Cursor.open(root);
+    defer root_cursor.deinit();
+    var root_stat: c.struct_stat = undefined;
+    if (c.fstat(root_cursor.fd, &root_stat) != 0) return error.StatFailed;
+    const root_identity = identityFromStat(root_stat);
+    try std.testing.expect(lease.setOrCheckRootIdentity(root_identity.device, root_identity.inode));
+
+    var file_stat: c.struct_stat = undefined;
+    if (c.fstatat(root_cursor.fd, "present.txt", &file_stat, c.AT_SYMLINK_NOFOLLOW) != 0)
+        return error.StatFailed;
+    const file_identity = identityFromStat(file_stat);
+
+    var present_task = try Task.init(
+        lease,
+        file_path,
+        file_identity,
+        root_identity,
+        false,
+        root_identity.ctime_sec,
+        root_identity.ctime_nsec,
+        1,
+    );
+    var present_result = validate(present_task);
+    present_task = undefined;
+    defer present_result.deinit();
+    try std.testing.expect(present_result.outcome == .present);
+
+    const missing_path = try std.fmt.allocPrintSentinel(allocator, "{s}/missing.txt", .{root}, 0);
+    defer allocator.free(missing_path);
+    var missing_task = try Task.init(
+        lease,
+        missing_path,
+        file_identity,
+        root_identity,
+        false,
+        root_identity.ctime_sec,
+        root_identity.ctime_nsec,
+        1,
+    );
+    var missing_result = validate(missing_task);
+    missing_task = undefined;
+    defer missing_result.deinit();
+    try std.testing.expect(missing_result.outcome == .absent);
+}
