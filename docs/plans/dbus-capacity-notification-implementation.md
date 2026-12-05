@@ -34,7 +34,7 @@ Clear the idle source handle and disarm satisfied interest before invoking the o
 ## Checkpoints
 
 - [x] 2.1 Submission accounting (Debug qualified through `a2996d55`; pre-PR ReleaseSafe pending): connection_calls.zig and connection_io.zig. Distinguish retryable queue exhaustion from impossible message size, expose required bytes, preserve rollback and correct timer accounting.
-- [ ] 2.2 Observer foundation: connection.zig. Registration, arming, readiness, cancellation and constant-size observer state.
+- [x] 2.2 Observer foundation (source checkpoint, Debug qualification pending): connection.zig. Registration, arming, readiness, cancellation and constant-size observer state.
 - [ ] 2.3 Event-loop integration: connection_io.zig. Pending-slot release and socket write progress trigger one-shot delivery, including explicit flush without synchronous callbacks.
 - [ ] 2.4 Lifecycle hardening: connection.zig and connection_tests.zig. Reentrancy, cancellation, callback-triggered closure, allocation failure and destruction ordering.
 - [ ] 2.5 Batched qualification: transport and private-bus tests, public contract documentation, existing consumer compatibility.
@@ -78,3 +78,8 @@ The user pulled `a9de8f68` and ran all six tests successfully:
 - `git diff --check` passed. Local `src/media/selection.zig` remained modified and untouched.
 
 Follow-up code review identified that timer rollback failure after a rejected send could previously invoke unrelated callbacks by closing the connection. This was corrected in subsequent branch commits: retain existing timer and pending ownership, preserve the original send error, and never synchronously close during rollback. A targeted regression now checks rejection does not invoke or remove unrelated pending work. **The user pulled through `a2996d55` and reran `zig build test-dbus --summary all`: 37/37 tests passed. `git diff --check` also passed.**
+
+
+## Observer foundation source checkpoint
+
+Committed opt-in connection-local observer state (`7313dec5`), readiness checks with combined AND semantics, cancellable one-shot Wayland idle notifications, and regression cases for thresholds, cancellation, duplicate registration, callback depth and disarming (`80fe14d3`, `4441f542`). These commits have not been locally compiled or tested. Source re-arms only upon new consumer demand; transport progress events will be wired in 2.3. The capacity observer does not reserve queue space or invoke callbacks from flush. Preserve local modified media selection files.
