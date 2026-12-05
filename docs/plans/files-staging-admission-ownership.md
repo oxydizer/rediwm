@@ -161,6 +161,28 @@ Implementation checkpoints:
 
 Do not advance to production integration until the namespace recognition policy is resolved and tested. No implementation or runtime validation claimed.
 
+#### 2.3.3b — Key-storage hardening checkpoint
+
+Implementation checkpoint on `feat/files-staging-job-holds`; latest commit: `7a4a55edbf53615aa0b220cb696ad086fc8b06f7`.
+
+Implemented in source (not yet compiled or runtime-qualified):
+- Secure absolute state-directory walking from a pinned root descriptor, component-by-component with `openat(O_DIRECTORY|O_NOFOLLOW)`; missing components are created individually, synchronized and set to 0700.
+- Existing path components must be root-owned or current-user-owned and not group/other writable, except root-owned sticky shared temporary ancestors. The final directory must be current-user-owned and exactly 0700.
+- Pinned final directory descriptor is returned by `openStateDirectory`; filesystem operations are explicitly outside service-mutex scope.
+- Exclusive initialization uses the reserved `.namespace-init.tmp` name under an exclusive flock on the pinned directory descriptor.
+- Startup recovery handles abandoned single-link temporary files and the hard-link publication crash window. A published key sharing the verified temporary inode is retained, the temporary link is removed and the directory synchronized before loading.
+- A valid existing key remains authoritative even if an unverified temporary-name collision exists; that entry is preserved. With no valid published key, unverified temporary evidence fails closed.
+- Entropy injection covers initialization failure without leaving a key or temporary file.
+- Tests are imported into the Files unit-test root and cover concurrent initialization through independent directory descriptors, interrupted publication, abandoned temporary cleanup, suspicious temporary collisions, symlink/writable path components, dot traversal, entropy failure, and malformed/truncated/oversized/hard-linked key files.
+
+Still outstanding in 2.3.3b:
+- Compile and run all new tests with the repository's Zig 0.17 toolchain in Debug and ReleaseSafe; fix any actual API/ABI/compiler issues.
+- Add remaining adversarial cases and exercise filesystem failure paths where injectable.
+- Integrate persistent key and fresh per-service epoch into service startup, then qualify repeated service lifetimes.
+- Verify no service mutex is held during directory creation, key I/O or entropy acquisition.
+
+No production staging behavior is integrated, and no implementation guarantee in this checkpoint is yet compiled, tested or qualified. Do not proceed to 2.3.3c until the key-storage tests pass.
+
 #### 2.3.3a — Approved namespace format and authentication policy
 
 Approved by the user; implementation and qualification pending.
