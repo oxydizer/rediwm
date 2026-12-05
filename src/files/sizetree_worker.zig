@@ -62,7 +62,18 @@ pub fn workerLoop(self: *Service) void {
                 if (self.acceptScan(scan.ref, scan.revision)) |id| {
                     if (result) |read| {
                         if (!read.opened) {
-                            if (read.missing) self.lostScan(id, job.path.?) else self.failScan(id);
+                            if (self.mutation_hub) |hub| {
+                                if (hub.beginPublication(scan.hub_epoch, job.path.?)) {
+                                    defer hub.endPublication();
+                                    if (read.missing) self.lostScan(id, job.path.?) else self.failScan(id);
+                                    self.mutation_applied_epoch = scan.hub_epoch;
+                                } else {
+                                    self.retryScan(id);
+                                    retry = true;
+                                }
+                            } else {
+                                if (read.missing) self.lostScan(id, job.path.?) else self.failScan(id);
+                            }
                         } else if (self.mutation_hub) |hub| {
                             // Prepare all allocating reconciliation work before
                             // reserving the publication interval. The service
