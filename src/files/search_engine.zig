@@ -346,6 +346,14 @@ pub const Engine = struct {
         return reopened;
     }
 
+    /// Returns the active traversal revision for a queued or dispatched path.
+    /// Callers use this after reopening a parent so future validation tasks do
+    /// not carry the retired revision token.
+    pub fn revisionForPath(self: *const Engine, session_id: u64, path: []const u8) ?u64 {
+        const lease = self.leases.get(session_id) orelse return null;
+        return self.scheduler.revisionForPath(lease, path);
+    }
+
     /// Submit a no-follow namespace validation against the current parent
     /// traversal revision. Validation is bounded by queue, per-session and
     /// cumulative-work limits; filesystem calls run only in validation workers.
