@@ -402,10 +402,8 @@ pub const Service = struct {
         defer self.unlock();
         std.debug.assert(self.mutation_hub == null or self.mutation_hub.? == hub);
         self.mutation_hub = hub;
-        if (hub.synchronizedEpoch()) |epoch| {
-            self.mutation_applied_epoch = epoch;
-            self.bump();
-        }
+        if (hub.synchronizedEpoch()) |epoch| self.mutation_applied_epoch = epoch;
+        self.bump();
     }
 
     /// The caller owns this registration and releases it before the service.
