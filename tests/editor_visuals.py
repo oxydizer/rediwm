@@ -209,9 +209,9 @@ def run():
                 debug=ipc.get_window_debug(win['id'])
                 box=debug['client_box']
                 text_top=box['y']+40+(46 if csd else 0)
+                factor=capture().width/ipc.get_outputs()[0]['logical_width']
 
                 def rendered_caret_x():
-                    factor=capture().width/ipc.get_outputs()[0]['logical_width']
                     left=round((box['x']+8)*factor)
                     top=round(text_top*factor)
                     right=round((box['x']+box['width']-8)*factor)
