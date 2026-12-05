@@ -40,7 +40,7 @@ fn openAbsoluteDirectory(allocator: std.mem.Allocator, path: []const u8) !c_int 
     while (components.next()) |component| {
         if (std.mem.eql(u8, component, ".") or std.mem.eql(u8, component, ".."))
             return error.InvalidStatePath;
-        const name = try allocator.dupeZ(u8, component);
+        const name = try allocator.dupeSentinel(u8, component, 0);
         defer allocator.free(name);
 
         var created = false;
@@ -272,6 +272,7 @@ test "independent concurrent initializers converge on one persistent key" {
     const first_dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
     if (first_dir < 0) return error.OpenFailed;
     defer _ = c.close(first_dir);
+    defer _ = c.unlinkat(first_dir, temporary_name, 0);
     const second_dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
     if (second_dir < 0) return error.OpenFailed;
     defer _ = c.close(second_dir);
@@ -433,6 +434,38 @@ test "persistent key creation and reload preserve identity" {
     try std.testing.expectError(error.InvalidKey, loadOrCreate(dir, true));
     if (c.fchmod(fd, 0o600) != 0) return error.ChmodFailed;
     try std.testing.expectEqual(first, try loadOrCreate(dir, false));
+}
+
+test "truncated, oversized and hard-linked keys are rejected without replacement" {
+    var template = "/tmp/rediwm-staging-key-XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(raw);
+    const dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (dir < 0) return error.OpenFailed;
+    defer _ = c.close(dir);
+    defer _ = c.unlinkat(dir, "namespace.key", 0);
+    defer _ = c.unlinkat(dir, "namespace.key.link", 0);
+
+    const short_fd = c.openat(dir, "namespace.key", c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
+    if (short_fd < 0) return error.OpenFailed;
+    const short_bytes: [31]u8 = @splat(0x31);
+    if (c.write(short_fd, &short_bytes, short_bytes.len) != short_bytes.len) return error.WriteFailed;
+    _ = c.close(short_fd);
+    try std.testing.expectError(error.InvalidKey, loadOrCreate(dir, true));
+    if (c.unlinkat(dir, "namespace.key", 0) != 0) return error.UnlinkFailed;
+
+    const long_fd = c.openat(dir, "namespace.key", c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
+    if (long_fd < 0) return error.OpenFailed;
+    const long_bytes: [33]u8 = @splat(0x33);
+    if (c.write(long_fd, &long_bytes, long_bytes.len) != long_bytes.len) return error.WriteFailed;
+    _ = c.close(long_fd);
+    try std.testing.expectError(error.InvalidKey, loadOrCreate(dir, true));
+    if (c.unlinkat(dir, "namespace.key", 0) != 0) return error.UnlinkFailed;
+
+    const valid = try loadOrCreate(dir, true);
+    if (c.linkat(dir, "namespace.key", dir, "namespace.key.link", 0) != 0) return error.LinkFailed;
+    try std.testing.expectError(error.InvalidKey, loadOrCreate(dir, true));
+    try std.testing.expectEqual(@as(usize, 32), valid.len);
 }
 
 test "invalid key is never replaced and symlink is rejected" {
