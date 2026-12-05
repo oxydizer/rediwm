@@ -87,8 +87,7 @@ pub fn workerLoop(self: *Service) void {
                                     if (read.missing) self.lostScan(id, job.path.?) else self.failScan(id);
                                     self.mutation_applied_epoch = scan.hub_epoch;
                                 } else {
-                                    self.retryScan(id);
-                                    retry = true;
+                                    waitAndRequeueScan(self, hub, scan.ref, job.path.?);
                                 }
                             } else {
                                 if (read.missing) self.lostScan(id, job.path.?) else self.failScan(id);
