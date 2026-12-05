@@ -117,13 +117,6 @@ fn muteButton(out: *Section, icon_child: *[1]Widget, icon_id: layout.IconId, mut
     };
 }
 
-fn volumeIconFor(volume: f32, muted: bool) layout.IconId {
-    if (muted) return .volume_muted;
-    if (volume <= 0) return .volume_muted;
-    if (volume < 0.5) return .volume_low;
-    return .volume;
-}
-
 fn formatPercent(buf: []u8, volume: f32) []const u8 {
     const pct: i32 = @intFromFloat(@round(std.math.clamp(volume, 0, 1) * 100));
     return std.fmt.bufPrint(buf, "{d}%", .{pct}) catch "?";
@@ -264,7 +257,7 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
         &out.master_children,
         &out.master_icon_child,
         &out.master_percent_buf,
-        volumeIconFor(master_volume, master_muted),
+        layout.volumeIcon(master_volume, master_muted),
         master_muted,
         master_volume,
         0,
@@ -294,7 +287,7 @@ pub fn build(out: *Section, audio_mgr: ?*audio.AudioManager) void {
         };
         out.app_row_children[i][2] = pillWidget(formatPercent(&out.app_percent_bufs[i], out.app_volumes[i]), 12);
         out.app_row_children[i][2].width = .{ .fixed = 48 };
-        out.app_row_children[i][3] = muteButton(out, &out.app_mute_icon_child[i], .volume, out.app_muted[i], 2 + i);
+        out.app_row_children[i][3] = muteButton(out, &out.app_mute_icon_child[i], layout.volumeIcon(out.app_volumes[i], out.app_muted[i]), out.app_muted[i], 2 + i);
         out.apps_list[i] = .{
             .kind = .container,
             .direction = .row,
@@ -330,6 +323,8 @@ fn onAppVolumeChanged(owner: ?*anyopaque, index: usize, value: f32) void {
     if (index >= section.app_count) return;
     mgr.setSinkInputVolume(section.app_indices[index], value);
     section.app_volumes[index] = value;
+    section.app_mute_icon_child[index][0].kind.icon.id = layout.volumeIcon(value, section.app_muted[index]);
+    section.app_mute_icon_child[index][0].markDirty();
     section.app_row_children[index][2].kind.text.content = formatPercent(&section.app_percent_bufs[index], value);
     section.app_row_children[index][2].markDirty();
 }
@@ -389,7 +384,7 @@ fn onMasterVolumeChanged(owner: ?*anyopaque, _: usize, value: f32) void {
     section.master_children[2].kind.text.content = formatPercent(&section.master_percent_buf, value);
     section.master_children[2].markDirty();
     const muted = mgr.isMasterMuted();
-    section.master_icon_child[0].kind.icon.id = volumeIconFor(value, muted);
+    section.master_icon_child[0].kind.icon.id = layout.volumeIcon(value, muted);
     section.master_icon_child[0].markDirty();
 }
 
@@ -408,7 +403,7 @@ fn onMuteRowClick(owner: ?*anyopaque, id: usize) void {
     if (id == 0) {
         mgr.toggleMasterMute();
         const muted = mgr.isMasterMuted();
-        section.master_icon_child[0].kind.icon.id = volumeIconFor(mgr.getMasterVolume(), muted);
+        section.master_icon_child[0].kind.icon.id = layout.volumeIcon(mgr.getMasterVolume(), muted);
         section.master_icon_child[0].kind.icon.color = if (muted) theme.global.danger else pal.fg;
         section.master_icon_child[0].markDirty();
         return;
@@ -426,6 +421,7 @@ fn onMuteRowClick(owner: ?*anyopaque, id: usize) void {
     const new_muted = !section.app_muted[index];
     mgr.setSinkInputMute(section.app_indices[index], new_muted);
     section.app_muted[index] = new_muted;
+    section.app_mute_icon_child[index][0].kind.icon.id = layout.volumeIcon(section.app_volumes[index], new_muted);
     section.app_mute_icon_child[index][0].kind.icon.color = if (new_muted) theme.global.danger else pal.fg;
     section.app_mute_icon_child[index][0].markDirty();
 }
