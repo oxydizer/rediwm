@@ -533,6 +533,7 @@ pub const Scheduler = struct {
             const live = queue.items.items[queue.head..];
             var kept: usize = 0;
             for (live) |path| {
+                self.reconciliation_scan_steps +|= 1;
                 if (subtreeContains(root, path)) {
                     const entry = session.seen.fetchRemove(path) orelse unreachable;
                     const bytes = path.len + 1;
@@ -570,6 +571,7 @@ pub const Scheduler = struct {
         defer keys.deinit(self.allocator);
         var iterator = session.seen.iterator();
         while (iterator.next()) |entry| {
+            self.reconciliation_scan_steps +|= 1;
             if (entry.value_ptr.priority == null and subtreeContains(root, entry.key_ptr.*)) {
                 // Bound temporary pointer storage independently of path bytes.
                 if (keys.items.len >= max_session_queued_directories) return error.ReconciliationScopeLimit;
@@ -1646,4 +1648,35 @@ test "scheduler detects traversed directory incarnation changes and type replace
     try std.testing.expect(type_change.entries.items[0].identity_replaced);
     try std.testing.expect(!scheduler.acceptsRevision(id, lease.generation, new_child.path, new_child.revision));
     try std.testing.expectEqual(@as(usize, 0), scheduler.queuedCount());
+}
+
+
+test "subtree invalidation scans queued and dispatched records linearly" {
+    const allocator = std.testing.allocator;
+    var service = sessions.Service.init(allocator);
+    defer service.deinit();
+    const id = try service.createSession();
+    var lease = try service.begin(id);
+    defer lease.release();
+
+    var scheduler = Scheduler.init(allocator);
+    defer scheduler.deinit();
+    try scheduler.begin(lease);
+
+    const total: usize = 2_000;
+    for (0..total) |index| {
+        const path = try std.fmt.allocPrint(allocator, "/root/subtree/dir-{d}", .{index});
+        defer allocator.free(path);
+        _ = try scheduler.enqueueRoot(lease, path);
+    }
+    for (0..total / 2) |_| {
+        var dispatched = scheduler.takeNext().?;
+        dispatched.deinit(allocator);
+    }
+
+    scheduler.reconciliation_scan_steps = 0;
+    try std.testing.expectEqual(total, try scheduler.invalidateSubtree(lease, "/root/subtree"));
+    try std.testing.expectEqual(@as(usize, 0), scheduler.queuedCount());
+    try std.testing.expectEqual(@as(usize, 0), scheduler.seen_directories);
+    try std.testing.expect(scheduler.reconciliation_scan_steps <= 2 * total);
 }
