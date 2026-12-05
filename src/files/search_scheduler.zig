@@ -333,7 +333,7 @@ pub const Scheduler = struct {
         lease: sessions.SessionLease,
         parent_path: []const u8,
         parent_depth: usize,
-        batch: *const discovery.SearchBatch,
+        batch: *discovery.SearchBatch,
     ) !usize {
         return self.enqueueChildrenAtPriority(
             lease,
@@ -362,8 +362,6 @@ pub const Scheduler = struct {
             if (!isValidChildName(entry.name))
                 return error.InvalidDirectoryName;
             if (parent_depth >= self.depth_limit) return error.SearchDepthLimit;
-            if (entry.metadata.device_id == null or entry.metadata.inode_id == null)
-                return error.MissingDirectoryIdentity;
         }
 
         var added: usize = 0;
@@ -380,8 +378,16 @@ pub const Scheduler = struct {
             defer self.allocator.free(path);
             if (path.len > self.path_limit) return error.SearchPathTooLong;
 
-            const device_id = entry.metadata.device_id.?;
-            const inode_id = entry.metadata.inode_id.?;
+            const device_id = entry.metadata.device_id orelse {
+                const outcome = try self.enqueuePath(lease.id, lease.generation, path, priority, parent_depth + 1);
+                if (outcome == .added) added += 1;
+                continue;
+            };
+            const inode_id = entry.metadata.inode_id orelse {
+                const outcome = try self.enqueuePath(lease.id, lease.generation, path, priority, parent_depth + 1);
+                if (outcome == .added) added += 1;
+                continue;
+            };
             const session_index = self.find(lease.id) orelse return error.UnknownSession;
             const previous = self.sessions.items[session_index].seen.get(path);
             const replaced = if (previous) |seen|
