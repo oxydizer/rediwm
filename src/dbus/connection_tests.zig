@@ -636,6 +636,33 @@ test "capacity observer queues only one idle, cancels safely, and disarms before
     try std.testing.expect(conn.capacity_observer == null);
 }
 
+test "capacity observer can rearm inside callback without spinning idle dispatch" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const Owner = struct {
+        calls: usize = 0,
+        fn notified(owner: ?*anyopaque, conn: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.calls += 1;
+            std.debug.assert(conn.capacity_callback_active);
+            if (self.calls == 1) conn.armCapacityInterest(.{}) catch unreachable;
+        }
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = -1, .event_loop = loop };
+    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notified });
+    defer conn.unregisterCapacityObserver();
+    try conn.armCapacityInterest(.{});
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+    try std.testing.expect(conn.capacity_idle == null);
+    try std.testing.expect(conn.capacity_interest != null);
+    try conn.checkCapacityInterest();
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 2), owner.calls);
+}
+
 
 test "pending reply releases observer capacity without synchronous callback" {
     const display = try wl.Server.create();
