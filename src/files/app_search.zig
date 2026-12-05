@@ -13,6 +13,21 @@ pub const max_result_memory_bytes: usize = 64 * 1024 * 1024;
 /// transient old/new table overlap during growth, and control storage.
 pub const result_index_charge: usize = 512;
 
+/// Validate a projected row against the current authoritative search state.
+pub fn projectedRowCurrent(self: *const App, row: *const @import("app_model.zig").ViewItem) bool {
+    const expected = row.search_incarnation orelse return !self.recursive_search_active;
+    if (!self.recursive_search_active or row.search_session != self.search_session_id or
+        row.search_generation != self.recursive_generation) return false;
+    const indexed = self.recursive_result_index.get(row.path) orelse return false;
+    if (indexed.position >= self.recursive_results.items.len or !indexed.parent_identity_valid) return false;
+    const item = self.recursive_results.items[indexed.position];
+    if (!std.mem.eql(u8, row.path, item.path) or indexed.device != item.device_id or
+        indexed.inode != item.inode_id or indexed.ctime_sec != item.ctime_sec or
+        indexed.ctime_nsec != item.ctime_nsec or indexed.birthtime_valid != item.birthtime_valid or
+        indexed.birthtime_sec != item.birthtime_sec or indexed.birthtime_nsec != item.birthtime_nsec) return false;
+    return std.meta.eql(expected, @import("app_model.zig").SearchIncarnation.fromResult(item));
+}
+
 pub fn sync(self: *App) void {
     const recursive_scope = if (self.search_scope) |store|
         store.get() == .recursive
@@ -142,6 +157,10 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
     const parent_ctime_nsec = owned.directory_ctime_nsec;
     const parent_revision = owned.revision;
 
+    if (!std.mem.eql(u8, directory, root) and !removalMatches(root, true, directory)) {
+        self.recursive_search_failed = true;
+        return;
+    }
     pruneBatchReplacements(self, directory, owned.batch.entries.items);
     // Locally detected replacements require successful scheduler repair
     // before retiring descendants. Collect only those successful repairs.
