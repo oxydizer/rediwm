@@ -162,8 +162,8 @@ fn waitSnapshots(loop: *wl.EventLoop, client: *Client, expected: usize) !void {
         for (&client.pending_snapshots) |*slot| {
             if (slot.client != null) settled = false;
         }
-        for (&client.deferred_snapshots) |token| {
-            if (token.* != 0) settled = false;
+        for (client.deferred_snapshots) |token| {
+            if (token != 0) settled = false;
         }
         if (settled) return;
         try loop.dispatch(50);
@@ -177,7 +177,7 @@ fn waitSnapshots(loop: *wl.EventLoop, client: *Client, expected: usize) !void {
     for (&client.pending_owners) |*slot| if (slot.client != null) {
         pending_owners += 1;
     };
-    for (&client.deferred_snapshots) |token| if (token.* != 0) {
+    for (client.deferred_snapshots) |token| if (token != 0) {
         deferred += 1;
     };
     std.debug.print(
