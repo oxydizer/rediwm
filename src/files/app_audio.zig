@@ -195,6 +195,7 @@ pub fn audioButtonHit(self: *App, x: f64, y: f64) ?usize {
 /// A click on a button: pause or resume this row's track, or play it.
 pub fn audioButtonClick(self: *App, x: f64, y: f64) bool {
     const index = audioButtonHit(self, x, y) orelse return false;
+    if (!@import("app_search.zig").projectedRowCurrent(self, &self.items.items[index])) return true;
     self.last_click_index = null;
     self.last_click_time = 0;
     const path = self.items.items[index].path;
