@@ -605,6 +605,10 @@ fn resultCharge(name_len: usize, label_len: usize, path_len: usize) usize {
     return 3 * @sizeOf(Item) + name_len + label_len + path_len + 3;
 }
 
+fn resultPayloadCharge(name_len: usize, label_len: usize, path_len: usize) usize {
+    return name_len + label_len + path_len + 3;
+}
+
 /// Transactionally admits a fully allocated candidate. On error, ownership
 /// remains with the caller and neither the result array nor index gains an
 /// entry. Capacity changes are harmless; logical state and accounting do not
@@ -697,10 +701,8 @@ pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usi
     const items = self.recursive_results.items;
     for (items) |item| {
         if (removalMatches(scope, recursive, item.path)) {
-            self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
-            if (self.recursive_result_index.fetchRemove(item.path) != null) {
-                self.recursive_result_bytes -= result_index_charge;
-            } else {
+            self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
+            if (self.recursive_result_index.fetchRemove(item.path) == null) {
                 self.recursive_search_failed = true;
             }
             freeResult(self.allocator, item);
@@ -758,9 +760,7 @@ fn pruneDescendants(self: *App, directory: []const u8) usize {
             removalMatches(directory, true, item.path);
         if (descendant) {
             self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
-            if (self.recursive_result_index.fetchRemove(item.path) != null) {
-                self.recursive_result_bytes -= result_index_charge;
-            } else {
+            if (self.recursive_result_index.fetchRemove(item.path) == null) {
                 self.recursive_search_failed = true;
             }
             freeResult(self.allocator, item);
