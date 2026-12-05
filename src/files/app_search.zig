@@ -783,3 +783,73 @@ test "confirmed removal compacts owned results and preserves exact accounting" {
     try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
     try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
 }
+
+
+test "recursive result descendant pruning preserves index positions and accounting" {
+    const allocator = std.testing.allocator;
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/" },
+        .home_dir = "/",
+        .items_arena = std.heap.ArenaAllocator.init(allocator),
+        .recursive_search_active = true,
+    };
+    defer app.items_arena.deinit();
+    defer clearResults(&app);
+    defer app.recursive_results.deinit(allocator);
+    defer app.search.text.deinit(allocator);
+
+    const paths = [_][]const u8{
+        "/root/dir",
+        "/root/dir/child.txt",
+        "/root/sibling.txt",
+        "/root/dir2/child.txt",
+    };
+    for (paths, 0..) |path, position| {
+        const name = try allocator.dupe(u8, std.fs.path.basename(path));
+        const label = try allocator.dupe(u8, std.fs.path.basename(path));
+        const owned_path = try allocator.dupeSentinel(u8, path, 0);
+        try app.recursive_results.append(allocator, .{
+            .name = name,
+            .label = label,
+            .path = owned_path,
+            .is_dir = position == 0,
+            .is_symlink = false,
+            .is_broken = false,
+            .bytes = 0,
+            .mtime = 0,
+            .icon_name = "",
+            .device_id = 1,
+            .inode_id = position + 1,
+        });
+        try app.recursive_result_index.put(allocator, owned_path, .{
+            .position = position,
+            .device = 1,
+            .inode = position + 1,
+        });
+        app.recursive_result_bytes += resultCharge(name.len, label.len, owned_path.len) + result_index_charge;
+    }
+
+    try std.testing.expectEqual(@as(usize, 1), pruneDescendants(&app, "/root/dir"));
+    try std.testing.expectEqual(@as(usize, 3), app.recursive_results.items.len);
+    try std.testing.expectEqual(@as(usize, 3), app.recursive_result_index.count());
+
+    for (app.recursive_results.items, 0..) |item, position| {
+        const indexed = app.recursive_result_index.get(item.path) orelse return error.MissingIndexEntry;
+        try std.testing.expectEqual(position, indexed.position);
+    }
+    try std.testing.expect(app.recursive_result_index.get("/root/dir") != null);
+    try std.testing.expect(app.recursive_result_index.get("/root/sibling.txt") != null);
+    try std.testing.expect(app.recursive_result_index.get("/root/dir2/child.txt") != null);
+    try std.testing.expect(app.recursive_result_index.get("/root/dir/child.txt") == null);
+
+    var expected_bytes: usize = 0;
+    for (app.recursive_results.items) |item| {
+        expected_bytes += resultCharge(item.name.len, item.label.len, item.path.len) + result_index_charge;
+    }
+    try std.testing.expectEqual(expected_bytes, app.recursive_result_bytes);
+}
