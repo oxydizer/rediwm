@@ -154,6 +154,59 @@ fn create(dir: c_int) !ns.Key {
     return load(dir);
 }
 
+test "interrupted publication recovers the linked key without replacement" {
+    var template = "/tmp/rediwm-staging-key-XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(raw);
+    const dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (dir < 0) return error.OpenFailed;
+    defer _ = c.close(dir);
+    defer _ = c.unlinkat(dir, "namespace.key", 0);
+    defer _ = c.unlinkat(dir, temporary_name, 0);
+
+    const expected: ns.Key = @splat(0x6d);
+    const fd = c.openat(dir, temporary_name, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
+    if (fd < 0) return error.OpenFailed;
+    var offset: usize = 0;
+    while (offset < expected.len) {
+        const n = c.write(fd, expected[offset..].ptr, expected.len - offset);
+        if (n <= 0) return error.WriteFailed;
+        offset += @intCast(n);
+    }
+    if (c.fsync(fd) != 0) return error.SyncFailed;
+    _ = c.close(fd);
+    if (c.linkat(dir, temporary_name, dir, "namespace.key", 0) != 0) return error.LinkFailed;
+
+    try std.testing.expectEqual(expected, try loadOrCreate(dir, false));
+    const leftover = c.openat(dir, temporary_name, c.O_RDONLY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    try std.testing.expect(leftover < 0);
+    try std.testing.expectEqual(expected, try loadOrCreate(dir, true));
+}
+
+test "abandoned temporary key is removed but an unverified collision is preserved" {
+    var template = "/tmp/rediwm-staging-key-XXXXXX".*;
+    const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(raw);
+    const dir = c.open(raw, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC | c.O_NOFOLLOW);
+    if (dir < 0) return error.OpenFailed;
+    defer _ = c.close(dir);
+    defer _ = c.unlinkat(dir, "namespace.key", 0);
+    defer _ = c.unlinkat(dir, temporary_name, 0);
+
+    const fd = c.openat(dir, temporary_name, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC | c.O_NOFOLLOW, @as(c_uint, 0o600));
+    if (fd < 0) return error.OpenFailed;
+    _ = c.close(fd);
+    const created = try loadOrCreate(dir, true);
+    try std.testing.expectEqual(created, try loadOrCreate(dir, false));
+
+    if (c.unlinkat(dir, "namespace.key", 0) != 0) return error.UnlinkFailed;
+    if (c.symlinkat("/dev/null", dir, temporary_name) != 0) return error.SymlinkFailed;
+    try std.testing.expectError(error.UnsafeTemporaryKey, loadOrCreate(dir, true));
+    const link = c.openat(dir, temporary_name, c.O_PATH | c.O_CLOEXEC | c.O_NOFOLLOW);
+    try std.testing.expect(link >= 0);
+    _ = c.close(link);
+}
+
 test "persistent key creation and reload preserve identity" {
     var template = "/tmp/rediwm-staging-key-XXXXXX".*;
     const raw = c.mkdtemp(&template) orelse return error.MkdtempFailed;
