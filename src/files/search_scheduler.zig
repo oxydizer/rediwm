@@ -143,6 +143,13 @@ const PathQueue = struct {
     }
 };
 
+pub const DirectoryIdentity = struct {
+    device: u64,
+    inode: u64,
+    ctime_sec: i64,
+    ctime_nsec: i64,
+};
+
 const SeenDirectory = struct {
     priority: ?Priority,
     depth: usize,
@@ -662,6 +669,26 @@ pub const Scheduler = struct {
         if (trimmed.len == 0) return true;
         return std.mem.eql(u8, trimmed, path) or
             (path.len > trimmed.len and std.mem.startsWith(u8, path, trimmed) and path[trimmed.len] == '/');
+    }
+
+    /// Returns the latest no-follow identity recorded for a traversed
+    /// directory. Unknown identities are never promoted to continuity.
+    pub fn identityForPath(
+        self: *const Scheduler,
+        lease: sessions.SessionLease,
+        path: []const u8,
+    ) ?DirectoryIdentity {
+        const index = self.find(lease.id) orelse return null;
+        const session = &self.sessions.items[index];
+        if (session.generation != lease.generation) return null;
+        const seen = session.seen.get(path) orelse return null;
+        if (!seen.identity_valid) return null;
+        return .{
+            .device = seen.device_id,
+            .inode = seen.inode_id,
+            .ctime_sec = seen.ctime_sec,
+            .ctime_nsec = seen.ctime_nsec,
+        };
     }
 
     /// Returns the current revision token for a queued or dispatched
