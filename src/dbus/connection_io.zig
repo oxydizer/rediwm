@@ -65,6 +65,11 @@ pub fn dispatch(self: *Connection, message: wire.Message) !void {
         for (self.pending.items, 0..) |call, i| {
             if (call.serial != message.headers.reply_serial.?) continue;
             _ = self.pending.orderedRemove(i);
+            // A reply releases a pending slot. Defer observer delivery until
+            // an idle boundary rather than reentering from reply dispatch.
+            self.checkCapacityInterest() catch |err| {
+                log.warn("capacity notification scheduling failed: {}", .{err});
+            };
             if (call.hello) {
                 if (message.kind != .method_return or !eq(message.headers.signature, "s")) {
                     self.complete(call, error.InvalidReply);
@@ -233,6 +238,9 @@ pub fn write(self: *Connection) !void {
     if (sent == 0) return error.Disconnected;
     self.write_offset += @intCast(sent);
     self.compactWrites();
+    // Socket progress may now admit a previously rejected whole message.
+    // flush() remains callback-free: this only schedules an idle.
+    try self.checkCapacityInterest();
 }
 
 pub fn onFd(_: c_int, mask: wl.EventMask, self: *Connection) c_int {
@@ -256,6 +264,9 @@ pub fn onTimer(self: *Connection) c_int {
     while (!self.closed and i < self.pending.items.len) {
         if (self.pending.items[i].deadline <= now) {
             const call = self.pending.orderedRemove(i);
+            self.checkCapacityInterest() catch |err| {
+                log.warn("capacity notification scheduling failed: {}", .{err});
+            };
             self.complete(call, error.Timeout);
             if (call.hello) self.close();
         } else i += 1;
