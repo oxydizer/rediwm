@@ -200,6 +200,32 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                 // UI state before rebuilding so selection/focus cannot follow
                 // the old object to the new one.
                 const item_mut = &self.recursive_results.items[existing.position];
+                const old_directory = item_mut.is_dir and !item_mut.is_symlink;
+                const new_directory = entry.kind == .directory and !entry.is_symlink;
+                const engine = self.search_engine orelse {
+                    self.recursive_search_failed = true;
+                    continue;
+                };
+                const child_depth = owned.depth + 1;
+                if (old_directory) {
+                    if (new_directory) {
+                        engine.replaceDirectory(self.search_session_id, item_mut.path, child_depth) catch {
+                            self.recursive_search_failed = true;
+                            continue;
+                        };
+                    } else {
+                        _ = engine.invalidateSubtree(self.search_session_id, item_mut.path) catch {
+                            self.recursive_search_failed = true;
+                            continue;
+                        };
+                    }
+                    _ = pruneDescendants(self, item_mut.path);
+                } else if (new_directory) {
+                    engine.enqueueDirectory(self.search_session_id, item_mut.path, child_depth) catch {
+                        self.recursive_search_failed = true;
+                        continue;
+                    };
+                }
                 clearProjectedIdentity(self, item_mut.path);
                 item_mut.device_id = entry.metadata.device_id;
                 item_mut.inode_id = entry.metadata.inode_id;
@@ -434,6 +460,39 @@ pub const ResultIndexEntry = struct {
     device: u64,
     inode: u64,
 };
+
+/// Remove only descendants of a replaced directory, retaining the
+/// replacement row itself. Stable compaction keeps the persistent index
+/// positions synchronized without rebuilding the hash map.
+fn pruneDescendants(self: *App, directory: []const u8) usize {
+    var kept: usize = 0;
+    const items = self.recursive_results.items;
+    for (items) |item| {
+        const descendant = !std.mem.eql(u8, directory, item.path) and
+            removalMatches(directory, true, item.path);
+        if (descendant) {
+            self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
+            if (self.recursive_result_index.fetchRemove(item.path) != null) {
+                self.recursive_result_bytes -= result_index_charge;
+            } else {
+                self.recursive_search_failed = true;
+            }
+            freeResult(self.allocator, item);
+        } else {
+            items[kept] = item;
+            if (self.recursive_result_index.getPtr(item.path)) |indexed| {
+                indexed.position = kept;
+            } else {
+                self.recursive_search_failed = true;
+            }
+            kept += 1;
+        }
+    }
+    const removed = items.len - kept;
+    self.recursive_results.items.len = kept;
+    if (removed != 0) self.recursive_search_dirty = true;
+    return removed;
+}
 
 /// Drop UI state associated with a path before its filesystem identity is
 /// replaced. The next projection rebuild must not carry selection, focus,
