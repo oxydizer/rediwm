@@ -33,7 +33,7 @@ const Item = struct {
     title: []u8,
     attention: bool,
     attention_kind: @import("ui").widgets.title_tabs.Attention = .none,
-    progress: chrome_tabs.Progress = .{}, 
+    progress: chrome_tabs.Progress = .{},
 };
 
 resource: *Resource,
