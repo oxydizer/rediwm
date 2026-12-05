@@ -565,3 +565,75 @@ test "capacity-aware calls distinguish permanently oversized messages and pendin
     try std.testing.expectEqual(connection.pending_limit, conn.pending.items.len);
     try std.testing.expectEqual(@as(usize, 0), conn.write_buf.items.len);
 }
+
+
+test "capacity observer readiness combines pending and outbound requirements" {
+    const a = std.testing.allocator;
+    var conn: Connection = .{ .allocator = a, .fd = -1 };
+    defer {
+        conn.pending.deinit(a);
+        conn.write_buf.deinit(a);
+    }
+    try std.testing.expect(conn.capacityReady(.{}));
+    try std.testing.expect(conn.capacityReady(.{ .pending_slot = true, .outbound_bytes = connection.queue_limit }));
+    try conn.write_buf.append(a, 0);
+    try std.testing.expect(!conn.capacityReady(.{ .outbound_bytes = connection.queue_limit }));
+    try std.testing.expect(conn.capacityReady(.{ .outbound_bytes = connection.queue_limit - 1 }));
+    try std.testing.expect(conn.capacityReady(.{ .outbound_bytes = 1 }));
+    try std.testing.expect(!conn.capacityReady(.{ .outbound_bytes = connection.queue_limit + 1 }));
+    for (0..connection.pending_limit) |i| {
+        try conn.pending.append(a, .{ .serial = @intCast(i + 1), .deadline = 0, .owner = null, .callback = TestResult.callback });
+    }
+    try std.testing.expect(!conn.capacityReady(.{ .pending_slot = true }));
+    try std.testing.expect(conn.capacityReady(.{ .outbound_bytes = 1 }));
+    _ = conn.pending.pop();
+    try std.testing.expect(conn.capacityReady(.{ .pending_slot = true, .outbound_bytes = 1 }));
+    conn.closed = true;
+    try std.testing.expect(!conn.capacityReady(.{}));
+}
+
+test "capacity observer queues only one idle, cancels safely, and disarms before callback" {
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    const Owner = struct {
+        calls: usize = 0,
+        armed_inside: bool = false,
+        fn notify(owner: ?*anyopaque, conn: *Connection) void {
+            const self: *@This() = @ptrCast(@alignCast(owner.?));
+            self.calls += 1;
+            std.debug.assert(conn.callback_depth > 0);
+            std.debug.assert(conn.capacity_interest == null);
+            if (self.armed_inside) {
+                // Re-arm only after introducing a resource dependency which is
+                // not yet satisfied, to avoid another immediate idle callback.
+                conn.armCapacityInterest(.{ .pending_slot = true }) catch unreachable;
+            }
+        }
+    };
+    var owner: Owner = .{};
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = -1, .event_loop = loop };
+    try std.testing.expectError(error.NoCapacityObserver, conn.armCapacityInterest(.{}));
+    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notify });
+    try std.testing.expectError(error.AlreadyRegistered, conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notify }));
+    try conn.armCapacityInterest(.{ .outbound_bytes = 1 });
+    try std.testing.expect(conn.capacity_idle != null);
+    try conn.checkCapacityInterest();
+    const previous = conn.capacity_idle;
+    try std.testing.expectEqual(previous, conn.capacity_idle);
+    conn.cancelCapacityInterest();
+    try std.testing.expect(conn.capacity_idle == null);
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 0), owner.calls);
+    try conn.armCapacityInterest(.{});
+    loop.dispatchIdle();
+    try std.testing.expectEqual(@as(usize, 1), owner.calls);
+    try std.testing.expect(conn.capacity_interest == null);
+    try std.testing.expect(conn.capacity_idle == null);
+    try conn.armCapacityInterest(.{ .outbound_bytes = connection.queue_limit + 1 }) catch |err| {
+        try std.testing.expectEqual(error.MessageTooLarge, err);
+    };
+    try std.testing.expect(conn.capacity_interest == null);
+    conn.unregisterCapacityObserver();
+    try std.testing.expect(conn.capacity_observer == null);
+}
