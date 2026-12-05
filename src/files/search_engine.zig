@@ -36,6 +36,13 @@ pub const max_session_validation_inflight = 8;
 pub const ResultCallback = *const fn (?*anyopaque, worker.Result) void;
 pub const ValidationCallback = *const fn (?*anyopaque, validation.Result) void;
 
+const ActiveValidation = struct {
+    session_id: u64,
+    generation: u64,
+    parent_revision: u64,
+    path: []u8,
+};
+
 pub const Engine = struct {
     allocator: Allocator,
     sessions: sessions.Service,
@@ -43,6 +50,7 @@ pub const Engine = struct {
     pool: worker.Pool,
     validation_pool: validation.Pool,
     pending_validations: std.ArrayListUnmanaged(validation.Task) = .empty,
+    active_validations: std.ArrayListUnmanaged(ActiveValidation) = .empty,
     validation_inflight: usize = 0,
     validation_inflight_by_session: std.AutoHashMapUnmanaged(u64, usize) = .empty,
     session_validation_work: std.AutoHashMapUnmanaged(u64, usize) = .empty,
@@ -98,6 +106,8 @@ pub const Engine = struct {
         self.pending_continuations.deinit(self.allocator);
         for (self.pending_validations.items) |*task| task.deinit(self.allocator);
         self.pending_validations.deinit(self.allocator);
+        for (self.active_validations.items) |active| self.allocator.free(active.path);
+        self.active_validations.deinit(self.allocator);
 
         // Outstanding workers retain their own cancellation leases.
         // Joining here is safe: this is process shutdown, not window teardown.
@@ -372,6 +382,24 @@ pub const Engine = struct {
             parent_ctime_nsec,
             parent_revision,
         );
+        if (self.hasActiveValidation(session_id, lease.generation, path, parent_revision)) {
+            task.deinit(self.allocator);
+            return;
+        }
+        const active_path = self.allocator.dupe(u8, path) catch {
+            task.deinit(self.allocator);
+            return error.OutOfMemory;
+        };
+        self.active_validations.append(self.allocator, .{
+            .session_id = session_id,
+            .generation = lease.generation,
+            .parent_revision = parent_revision,
+            .path = active_path,
+        }) catch {
+            self.allocator.free(active_path);
+            task.deinit(self.allocator);
+            return error.OutOfMemory;
+        };
         const parent_path = task.parent_path orelse unreachable;
         if (!self.scheduler.acceptsRevision(
             session_id,
@@ -380,6 +408,7 @@ pub const Engine = struct {
             parent_revision,
         )) {
             task.deinit(self.allocator);
+            self.removeActiveValidation(session_id, lease.generation, path, parent_revision);
             return error.SupersededValidation;
         }
 
@@ -388,6 +417,7 @@ pub const Engine = struct {
         } else {
             self.pending_validations.append(self.allocator, task) catch {
                 task.deinit(self.allocator);
+                self.removeActiveValidation(session_id, lease.generation, path, parent_revision);
                 return error.OutOfMemory;
             };
         }
@@ -408,6 +438,12 @@ pub const Engine = struct {
         while (processed < limit) {
             var result = self.validation_pool.tryPopResult() orelse break;
             self.validation_inflight -= 1;
+            self.removeActiveValidation(
+                result.lease.id,
+                result.lease.generation,
+                result.path,
+                result.parent_revision,
+            );
             if (self.validation_inflight_by_session.getPtr(result.lease.id)) |count| {
                 std.debug.assert(count.* > 0);
                 count.* -= 1;
@@ -444,6 +480,7 @@ pub const Engine = struct {
             const task = self.pending_validations.items[index];
             const path = task.path orelse {
                 var invalid = self.pending_validations.orderedRemove(index);
+                self.removeActiveValidation(invalid.lease.id, invalid.lease.generation, invalid.path orelse "", invalid.parent_revision);
                 invalid.deinit(self.allocator);
                 continue;
             };
@@ -461,6 +498,7 @@ pub const Engine = struct {
                 ))
             {
                 var stale = self.pending_validations.orderedRemove(index);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision);
                 stale.deinit(self.allocator);
                 continue;
             }
@@ -479,11 +517,44 @@ pub const Engine = struct {
         if (self.validation_inflight_by_session.getPtr(session_id)) |count| count.* += 1;
     }
 
+    fn hasActiveValidation(
+        self: *const Engine,
+        session_id: u64,
+        generation: u64,
+        path: []const u8,
+        parent_revision: u64,
+    ) bool {
+        for (self.active_validations.items) |active| {
+            if (active.session_id == session_id and active.generation == generation and
+                active.parent_revision == parent_revision and std.mem.eql(u8, active.path, path))
+                return true;
+        }
+        return false;
+    }
+
+    fn removeActiveValidation(
+        self: *Engine,
+        session_id: u64,
+        generation: u64,
+        path: []const u8,
+        parent_revision: u64,
+    ) void {
+        for (self.active_validations.items, 0..) |active, index| {
+            if (active.session_id != session_id or active.generation != generation or
+                active.parent_revision != parent_revision or !std.mem.eql(u8, active.path, path))
+                continue;
+            self.allocator.free(active.path);
+            _ = self.active_validations.orderedRemove(index);
+            return;
+        }
+    }
+
     fn discardPendingValidations(self: *Engine, session_id: u64) void {
         var index: usize = 0;
         while (index < self.pending_validations.items.len) {
             if (self.pending_validations.items[index].lease.id == session_id) {
                 var stale = self.pending_validations.orderedRemove(index);
+                self.removeActiveValidation(stale.lease.id, stale.lease.generation, stale.path orelse "", stale.parent_revision);
                 stale.deinit(self.allocator);
             } else {
                 index += 1;
