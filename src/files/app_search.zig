@@ -145,8 +145,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
     pruneBatchReplacements(self, directory, owned.batch.entries.items);
     // Locally detected replacements require successful scheduler repair
     // before retiring descendants. Collect only those successful repairs.
-    var local_replacements: std.StringHashMapUnmanaged(void) = .empty;
-    defer local_replacements.deinit(self.allocator);
+    var local_replacements: ReplacementNames = .{};
     var added = false;
     for (owned.batch.entries.items) |entry| {
         if (entry.kind == .unavailable) {
@@ -294,11 +293,11 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
                                 continue;
                             };
                         }
-                        local_replacements.put(self.allocator, entry.name, {}) catch {
+                        if (!local_replacements.insert(entry.name)) {
                             // The scheduler repair already succeeded. Retire
                             // this scope immediately if recording it fails.
                             pruneReplacementChild(self, directory, entry.name);
-                        };
+                        }
                     } else {
                         engine.enqueueDirectory(self.search_session_id, item_mut.path, child_depth) catch {
                             self.recursive_search_failed = true;
@@ -399,7 +398,7 @@ pub fn acceptResult(self: *App, result: search_worker.Result) void {
 
     // Run even when admission stopped at a safety limit. Successful
     // scheduler repairs must not leave descendants of retired incarnations.
-    if (local_replacements.count() != 0)
+    if (local_replacements.count != 0)
         compactReplacementChildren(self, directory, &local_replacements, null);
 
     if (added) {
@@ -1241,26 +1240,52 @@ fn descendantChild(parent: []const u8, path: []const u8) ?[]const u8 {
     return relative[0..slash];
 }
 
+/// Fixed open-addressed set of borrowed names. Normal worker batches
+/// occupy at most half the slots; no heap allocation or rehash is needed.
+const ReplacementNames = struct {
+    const capacity = std.math.ceilPowerOfTwo(usize, search_worker.batch_size * 2) catch unreachable;
+    slots: [capacity]?[]const u8 = @splat(null),
+    count: usize = 0,
+
+    fn insert(self: *ReplacementNames, name: []const u8) bool {
+        var index: usize = @intCast(std.hash.Wyhash.hash(0, name) & (capacity - 1));
+        for (0..capacity) |_| {
+            if (self.slots[index]) |existing| {
+                if (std.mem.eql(u8, existing, name)) return true;
+            } else {
+                self.slots[index] = name;
+                self.count += 1;
+                return true;
+            }
+            index = (index + 1) & (capacity - 1);
+        }
+        return false;
+    }
+
+    fn contains(self: *const ReplacementNames, name: []const u8) bool {
+        var index: usize = @intCast(std.hash.Wyhash.hash(0, name) & (capacity - 1));
+        for (0..capacity) |_| {
+            const existing = self.slots[index] orelse return false;
+            if (std.mem.eql(u8, existing, name)) return true;
+            index = (index + 1) & (capacity - 1);
+        }
+        return false;
+    }
+};
+
 /// All replacement entries in a worker batch share the same parent.
 /// Borrow names for this callback only; compact the result array once.
 fn pruneBatchReplacements(self: *App, parent: []const u8, entries: []const @import("io_discovery.zig").SearchEntry) void {
-    var names: std.StringHashMapUnmanaged(void) = .empty;
-    defer names.deinit(self.allocator);
+    var names: ReplacementNames = .{};
     for (entries) |entry| {
         if (!entry.identity_replaced or entry.kind == .unavailable or
             entry.metadata.device_id == null or entry.metadata.inode_id == null) continue;
-        names.put(self.allocator, entry.name, {}) catch {
-            // Preserve correctness on allocation failure using the existing
-            // bounded-batch fallback; never silently omit a replacement.
-            for (entries) |fallback| {
-                if (!fallback.identity_replaced or fallback.kind == .unavailable or
-                    fallback.metadata.device_id == null or fallback.metadata.inode_id == null) continue;
-                pruneReplacementChild(self, parent, fallback.name);
-            }
-            return;
-        };
+        if (!names.insert(entry.name)) {
+            // Defensive fallback for oversized synthetic batches.
+            pruneReplacementChild(self, parent, entry.name);
+        }
     }
-    if (names.count() == 0) return;
+    if (names.count == 0) return;
     compactReplacementChildren(self, parent, &names, null);
 }
 
@@ -1268,7 +1293,7 @@ fn pruneReplacementChild(self: *App, parent: []const u8, name: []const u8) void 
     compactReplacementChildren(self, parent, null, name);
 }
 
-fn compactReplacementChildren(self: *App, parent: []const u8, names: ?*const std.StringHashMapUnmanaged(void), single: ?[]const u8) void {
+fn compactReplacementChildren(self: *App, parent: []const u8, names: ?*const ReplacementNames, single: ?[]const u8) void {
     var kept: usize = 0;
     const items = self.recursive_results.items;
     for (items) |item| {
@@ -2284,4 +2309,21 @@ test "validated recursive root replacement starts a fresh generation" {
     try std.testing.expectEqualStrings(root, app.recursive_root.?);
     try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
     try std.testing.expectEqual(@as(usize, 0), app.recursive_result_index.count());
+}
+
+test "replacement names fit a full worker batch without allocation" {
+    var names: ReplacementNames = .{};
+    var storage: [search_worker.batch_size][32]u8 = undefined;
+    for (&storage, 0..) |*buffer, i| {
+        const name = try std.fmt.bufPrint(buffer, "child-{d}", .{i});
+        try std.testing.expect(names.insert(name));
+        try std.testing.expect(names.insert(name));
+    }
+    try std.testing.expectEqual(search_worker.batch_size, names.count);
+    for (0..search_worker.batch_size) |i| {
+        var buffer: [32]u8 = undefined;
+        const name = try std.fmt.bufPrint(&buffer, "child-{d}", .{i});
+        try std.testing.expect(names.contains(name));
+    }
+    try std.testing.expect(!names.contains("child-absent"));
 }
