@@ -33,7 +33,7 @@ Clear the idle source handle and disarm satisfied interest before invoking the o
 
 ## Checkpoints
 
-- [ ] 2.1 Submission accounting: connection_calls.zig and connection_io.zig. Distinguish retryable queue exhaustion from impossible message size, expose required bytes, preserve rollback and correct timer accounting.
+- [x] 2.1 Submission accounting (code checkpoint; awaiting qualification): connection_calls.zig and connection_io.zig. Distinguish retryable queue exhaustion from impossible message size, expose required bytes, preserve rollback and correct timer accounting.
 - [ ] 2.2 Observer foundation: connection.zig. Registration, arming, readiness, cancellation and constant-size observer state.
 - [ ] 2.3 Event-loop integration: connection_io.zig. Pending-slot release and socket write progress trigger one-shot delivery, including explicit flush without synchronous callbacks.
 - [ ] 2.4 Lifecycle hardening: connection.zig and connection_tests.zig. Reentrancy, cancellation, callback-triggered closure, allocation failure and destruction ordering.
@@ -67,4 +67,6 @@ No media dispatcher changes, metadata or command expansion, unrelated consumer m
 
 ## Next action
 
-Verify Wayland idle-source ownership, cancellation and failure semantics against the actual dependency, then begin 2.1. The combined capacity structure and unified idle-delivery approach are proposed refinements; exact implementation remains subject to that verification. No production changes or new runtime tests at this documentation checkpoint.
+Pinned dependency verification completed against ifreund/zig-wayland v0.7.0, `src/wayland_server_core.zig`: `EventLoop.addIdle(T, callback, data)` returns `error.OutOfMemory` on failed source allocation and an `*EventSource` on success. `EventSource.remove()` wraps `wl_event_source_remove`. The libwayland server event-loop source documents and implements one-shot idle callbacks, automatic source destruction after callback return, and undefined behavior for removing an idle source from or after its callback. Thus, clear the stored handle on entry and never remove the currently executing idle source. Cancellation is valid only before callback entry. This finding applies to 2.2–2.4.
+
+Checkpoint 2.1 source and regression changes were committed on the GitHub feature branch (commits `e2f805d1`, `9646680e`, `0c2b76ac`, `451a2f62`). They are not compiled or runtime-qualified in this context. Opt-in `callWithCapacity` reports encoded bytes on retryable `QueueFull`; `MessageTooLarge` is permanent and `TooManyPendingCalls` remains distinct. On failed send, pending state is removed and timer state recalculated without replacing the original submission error. The following phase is observer foundation and event-loop integration. Local uncommitted files were not accessed.
