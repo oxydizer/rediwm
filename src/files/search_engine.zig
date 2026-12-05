@@ -301,6 +301,164 @@ pub const Engine = struct {
         return reopened;
     }
 
+    /// Submit a no-follow namespace validation against the current parent
+    /// traversal revision. Validation is bounded by queue, per-session and
+    /// cumulative-work limits; filesystem calls run only in validation workers.
+    pub fn validatePath(
+        self: *Engine,
+        session_id: u64,
+        path: []const u8,
+        expected: validation.Identity,
+        expected_is_directory: bool,
+        expected_parent: validation.Identity,
+        parent_ctime_sec: i64,
+        parent_ctime_nsec: i64,
+        parent_revision: u64,
+    ) !void {
+        const lease = self.leases.get(session_id) orelse return error.UnknownSession;
+        if (!self.sessions.accepts(lease)) return error.CancelledSession;
+        const work = self.session_validation_work.get(session_id) orelse return error.UnknownSession;
+        if (work >= max_session_validations) return error.ValidationWorkLimit;
+        const inflight = self.validation_inflight_by_session.get(session_id) orelse return error.UnknownSession;
+        var pending_for_session: usize = 0;
+        for (self.pending_validations.items) |task| {
+            if (task.lease.id == session_id) pending_for_session += 1;
+        }
+        if (inflight + pending_for_session >= max_session_validation_inflight)
+            return error.ValidationQueueFull;
+        if (self.validation_inflight + self.pending_validations.items.len >=
+            validation_capacity + max_pending_validations)
+            return error.ValidationQueueFull;
+
+        var task = try validation.Task.init(
+            lease,
+            path,
+            expected,
+            expected_parent,
+            expected_is_directory,
+            parent_ctime_sec,
+            parent_ctime_nsec,
+            parent_revision,
+        );
+        const parent_path = task.parent_path orelse unreachable;
+        if (!self.scheduler.acceptsRevision(
+            session_id,
+            lease.generation,
+            parent_path,
+            parent_revision,
+        )) {
+            task.deinit(self.allocator);
+            return error.SupersededValidation;
+        }
+
+        if (self.validation_pool.trySubmit(task)) {
+            self.markValidationSubmitted(session_id);
+        } else {
+            self.pending_validations.append(self.allocator, task) catch {
+                task.deinit(self.allocator);
+                return error.OutOfMemory;
+            };
+        }
+        self.session_validation_work.getPtr(session_id).?.* += 1;
+        self.pumpValidations();
+    }
+
+    /// Collects validation outcomes and rejects work whose parent traversal
+    /// revision or session generation has since been superseded.
+    pub fn drainValidationResults(
+        self: *Engine,
+        max_results: usize,
+        context: ?*anyopaque,
+        callback: ValidationCallback,
+    ) usize {
+        const limit = @min(max_results, validation_capacity);
+        var processed: usize = 0;
+        while (processed < limit) {
+            var result = self.validation_pool.tryPopResult() orelse break;
+            self.validation_inflight -= 1;
+            if (self.validation_inflight_by_session.getPtr(result.lease.id)) |count| {
+                std.debug.assert(count.* > 0);
+                count.* -= 1;
+            }
+            if (!self.sessions.accepts(result.lease) or
+                !self.scheduler.acceptsRevision(
+                    result.lease.id,
+                    result.lease.generation,
+                    result.parent_path,
+                    result.parent_revision,
+                ))
+            {
+                result.outcome = if (result.lease.isCancelled()) .cancelled else .superseded;
+            }
+            processed += 1;
+            callback(context, result);
+            self.pumpValidations();
+        }
+        self.pumpValidations();
+        return processed;
+    }
+
+    pub fn validationWakeFd(self: *const Engine) std.posix.fd_t {
+        return self.validation_pool.wakeFd();
+    }
+
+    pub fn drainValidationWake(self: *Engine) u64 {
+        return self.validation_pool.drainWake();
+    }
+
+    fn pumpValidations(self: *Engine) void {
+        var index: usize = 0;
+        while (index < self.pending_validations.items.len) {
+            const task = self.pending_validations.items[index];
+            const path = task.path orelse {
+                var invalid = self.pending_validations.orderedRemove(index);
+                invalid.deinit(self.allocator);
+                continue;
+            };
+            const parent_path = task.parent_path orelse {
+                var invalid = self.pending_validations.orderedRemove(index);
+                invalid.deinit(self.allocator);
+                continue;
+            };
+            if (!self.sessions.accepts(task.lease) or
+                !self.scheduler.acceptsRevision(
+                    task.lease.id,
+                    task.lease.generation,
+                    parent_path,
+                    task.parent_revision,
+                ))
+            {
+                var stale = self.pending_validations.orderedRemove(index);
+                stale.deinit(self.allocator);
+                continue;
+            }
+            _ = path;
+            if (!self.validation_pool.trySubmit(task)) {
+                index += 1;
+                continue;
+            }
+            _ = self.pending_validations.orderedRemove(index);
+            self.markValidationSubmitted(task.lease.id);
+        }
+    }
+
+    fn markValidationSubmitted(self: *Engine, session_id: u64) void {
+        self.validation_inflight += 1;
+        if (self.validation_inflight_by_session.getPtr(session_id)) |count| count.* += 1;
+    }
+
+    fn discardPendingValidations(self: *Engine, session_id: u64) void {
+        var index: usize = 0;
+        while (index < self.pending_validations.items.len) {
+            if (self.pending_validations.items[index].lease.id == session_id) {
+                var stale = self.pending_validations.orderedRemove(index);
+                stale.deinit(self.allocator);
+            } else {
+                index += 1;
+            }
+        }
+    }
+
     fn discardPendingSubtree(self: *Engine, session_id: u64, root: []const u8) void {
         if (self.pending_directory) |*directory| {
             if (directory.session_id == session_id and pathWithin(root, directory.path)) {
