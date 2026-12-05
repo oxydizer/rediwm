@@ -1,12 +1,12 @@
 # Shared Desktop Properties
 
-Status: executor and reserved retirement validated at 9d597bfe (683 compositor/UI tests passed; 913 Files tests passed, 5 skipped; Debug and ReleaseSafe builds passed). Shared state adapter committed at 6d29e55 and tests at b8e9fb6; not yet compiled or wired. Phase 3 integration pending.
-Base: upstream master 9dd74c655bcdba3aa29d6f02b25301cfcd0de3c0, integrated by 69b088bedc88f6006545efda66e57805c1793a66.
+Status: Desktop Properties implementation merged in PR #186 at 5010e08f3c79d43385164d48a9b50ef2810e9d5f. Phases 3.1–3.4 are integrated; Phase 3.5 hardening and the full Phase 4 release qualification remain in progress on `hardening/desktop-properties`.
+Base: master at 5010e08f3c79d43385164d48a9b50ef2810e9d5f.
 Reference: fix/desktop-inbound-dnd:docs/plans/desktop-files-integration.md.
 
 ## Scope and invariants
 
-Desktop hosts Files' actual properties.State and properties_card rendering. Preserve Trash Properties, existing opening policy, DnD, deletion and Open With. Do not merge the feature into master. Coordinate shared dialog lifecycle changes with the Open With workstream.
+Desktop hosts Files' actual properties.State and properties_card rendering. Preserve separate Trash Properties, existing opening policy, DnD, deletion and Open With. Keep hardening scoped to shared Properties lifecycle, ownership, tests and documentation.
 
 ## Phase 1 — dependency audit
 
@@ -66,9 +66,14 @@ hook submits a harmless metadata request for `/` at Desktop creation:
 for destruction to cancel. The harness checks one server-owned reaper per
 process, balanced Wayland event-source registration/removal, bounded FD/thread
 counts, callbacks in active mode, zero completed reads in paused mode and
-normal final shutdown. This does **not** simulate a thread blocked inside a
-filesystem syscall, so the in-flight blocked-worker gate remains pending.
-Remove the temporary test hook or keep it explicitly isolated before release.
+normal final shutdown. The lifecycle harness itself uses a cooperative barrier.
+A separate deterministic non-cooperative scanner barrier now verifies that a
+reserved reaper handoff returns while the reaper is blocked joining the worker.
+Neither test simulates a kernel thread blocked inside a real filesystem syscall;
+a FUSE/hung-mount qualification remains pending. The temporary hook is gated by
+explicit `REDIWM_TEST_DESKTOP_PROPERTIES_*` environment variables and must
+remain isolated from normal runtime behavior until removed or explicitly
+retained for release testing.
 
 ### 3.2 — Shared widget rendering
 
