@@ -141,6 +141,23 @@ pub const Engine = struct {
             self.sessions.closeSession(id);
             return err;
         };
+        self.validation_inflight_by_session.put(self.allocator, id, 0) catch |err| {
+            _ = self.session_paused_total_ns.fetchRemove(id);
+            _ = self.session_started_ns.fetchRemove(id);
+            _ = self.session_scanned_entries.fetchRemove(id);
+            _ = self.session_inflight.fetchRemove(id);
+            self.sessions.closeSession(id);
+            return err;
+        };
+        self.session_validation_work.put(self.allocator, id, 0) catch |err| {
+            _ = self.validation_inflight_by_session.fetchRemove(id);
+            _ = self.session_paused_total_ns.fetchRemove(id);
+            _ = self.session_started_ns.fetchRemove(id);
+            _ = self.session_scanned_entries.fetchRemove(id);
+            _ = self.session_inflight.fetchRemove(id);
+            self.sessions.closeSession(id);
+            return err;
+        };
         return id;
     }
 
@@ -167,8 +184,10 @@ pub const Engine = struct {
         try lease.setRootPath(normalized_root);
 
         _ = self.session_paused_started_ns.fetchRemove(session_id);
+        self.discardPendingValidations(session_id);
         try self.scheduler.begin(lease);
         try self.session_scanned_entries.put(self.allocator, session_id, 0);
+        try self.session_validation_work.put(self.allocator, session_id, 0);
         try self.session_paused_total_ns.put(self.allocator, session_id, 0);
         try self.session_started_ns.put(
             self.allocator,
@@ -330,6 +349,8 @@ pub const Engine = struct {
         _ = self.session_started_ns.fetchRemove(session_id);
         _ = self.session_paused_total_ns.fetchRemove(session_id);
         _ = self.session_paused_started_ns.fetchRemove(session_id);
+        _ = self.validation_inflight_by_session.fetchRemove(session_id);
+        _ = self.session_validation_work.fetchRemove(session_id);
     }
 
     /// Dispatches queued directories while bounded worker capacity remains.
