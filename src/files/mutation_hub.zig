@@ -144,6 +144,16 @@ pub const Hub = struct {
         }
         return false;
     }
+    /// Current epoch is safe to publish only after every mutation delivery
+    /// has been acknowledged.
+    pub fn synchronizedEpoch(self: *Hub) ?u64 {
+        self.lock();
+        defer self.unlock();
+        if (self.pending_deliveries != 0) return null;
+        for (&self.slots) |*slot| if (slot.active or slot.pending_delivery) return null;
+        return self.epoch;
+    }
+
     /// Park until all mutation lifetimes have ended, their cache deliveries
     /// have been acknowledged, and the requested path is unblocked.
     pub fn wakeWaiters(self: *Hub) void {
