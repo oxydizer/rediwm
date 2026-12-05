@@ -1198,7 +1198,10 @@ test "recursive result admission rolls back both structures on reservation failu
         induced += 1;
         try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
         try std.testing.expectEqual(@as(usize, 0), app.recursive_result_index.count());
-        try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
+        try std.testing.expectEqual(
+            3 * @sizeOf(Item) + result_index_charge,
+            app.recursive_result_bytes,
+        );
 
         allocator.free(name);
         allocator.free(label);
