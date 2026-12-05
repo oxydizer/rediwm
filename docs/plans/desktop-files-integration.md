@@ -1,6 +1,6 @@
 # Desktop–Files integration design
 
-Status: proposed; implementation and live validation pending.
+Status: Phase 1 partially implemented; staging-job holds design accepted; live validation pending.
 Baseline: upstream master e81089aae22858d1236931066fc78b2a83768de7 (PR #175).
 This document coordinates two independently reviewable changes. Do not merge the widget work into the critical DnD hotfix.
 
@@ -10,9 +10,9 @@ Desktop is a file-management frontend, not an independent file manager. Desktop 
 
 ## Phase 1 — inbound DnD correctness (fix/desktop-inbound-dnd)
 
-Reported live failure: dragging from Files onto Desktop left symlinks and original files disappeared. The implicit symlink path is confirmed; the exact original-file deletion mechanism is not. Do not claim recovery or data integrity until reproduced with disposable fixtures.
+Reported live failure: dragging from Files onto Desktop created unintended symlinks. The user subsequently confirmed the originals were not deleted. No observed data loss; live integrity validation with disposable fixtures remains required.
 
-Current code:
+Baseline code (before Phase 1 changes):
 - desktop/embedded.zig dropAt, dragHover and drop classify empty space as link, ignore Ctrl, and discard negotiated move for non-folder targets.
 - desktop/watcher.zig .drop infers operation from folder flag, string commands and clipboard cut header; otherwise creates symlinks.
 - desktop_drop.zig Target negotiates URI-list actions and finishes the source.
@@ -37,13 +37,34 @@ Read Ctrl from the seat at hover and release; update feedback on modifier change
 
 ### Implementation
 
-1. Audit the exact source deletion path using disposable regular files, source/destination lstat and content checks, Wayland action traces, Files I/O job history and relevant logs. Preserve evidence; no real data tests.
+1. Validate source preservation and expected move deletion using disposable regular files, source/destination lstat and content checks, Wayland action traces, Files I/O job history and relevant logs. Preserve evidence; no real data tests.
 2. Separate destination classification from operation selection. Explicit typed copy/move/trash request for DnD; clipboard paste alone may interpret cut metadata. Remove implicit link branch and obsolete commands only after checking all callers, including parallel deletion follow-up.
 3. Identify native source marker; make negotiation, cursor feedback and dispatched operation agree. Audit archive staging exports, Trash sources, unsupported actions and cancellation.
 4. Submit a single owned batch through existing Files I/O API. No direct filesystem mutation or source-side deletion for native moves. Reuse conflict policy and job ownership. Reject invalid/empty payloads; no partial dispatch on malformed URI lists.
 5. Correlate pending drop with request and terminal job result. Keep source/staging lifetime until safe completion. Handle queue failure, service startup failure, disconnect, cancellation, partial results and shutdown; report failure accurately. Do not block compositor or worker waiting for user conflict resolution. Audit service lifetime and source destruction; prevent stale completions from finishing another drag.
 6. Audit Files receiver finish-on-error and archive staging lifetime as related issues; include necessary fixes or document separate blockers. Do not expand into unrelated UI changes.
 7. Update desktop AGENTS.md and desktop-dnd.md with verified behaviour, not presumed live results.
+
+### Accepted dependency — service-owned staging job holds
+
+Decision (2026-12-04): use independent receiving-job holds in the existing Files I/O resource ledger, not extra staging copies or Wayland completion alone. Implement independently on `feat/files-staging-job-holds` from current upstream master, worktree `~/Projects/rediwm-staging-job-holds`. Integrate into Phase 1 after validation. No merge of Phase 1 until this dependency and live integrity checks pass.
+
+Evidence: `files/client_clipboard.zig` releases its staging lease on source termination; `files/io_coordinator_resources.zig` disposes window-owned resources on release or window closure. `files/io_endpoint.zig` explicitly leaves accepted jobs running after disconnect. `files/io_coordinator.zig` prepares transfers asynchronously without an independent staging hold. Delaying Desktop's Wayland acknowledgement protects the normal path but cannot protect against source closure or endpoint disconnect.
+
+Contract:
+- Extend the existing resource ledger to represent job-scoped staging holds separately from window ownership and window borrows. Record disposal intent separately from cleanup execution.
+- Acquire all required holds atomically with transfer admission, before acknowledging acceptance or dispatching asynchronous preparation. Serialize admission against disposal and window closure; if cleanup has already begun, reject rather than admit an unsafe transfer. Roll back every acquired hold on admission failure.
+- Resolve sources against authoritative registered staging roots with component-aware containment. Audit normalization, symlink aliases and overlapping roots; do not trust a client-supplied resource ID or raw string prefix as proof of containment. Define how stale exports are rejected rather than silently treated as ordinary paths.
+- Keep holds across planning, copying, conflict waits, cancellation requests, source destruction and endpoint disconnect. Release only when the receiving job and all workers have ceased accessing the staging resource. Cleanup is scheduled exactly once after disposal is requested and the final hold is released; preserve existing retryable cleanup semantics.
+- Archive drag exports advertise copy-only, including native targets. Ordinary native file drags retain move/copy policy. Desktop needs no staging-specific filesystem mutation.
+- Apply the ownership guarantee to internal Files and endpoint transfer submissions. Audit clipboard exports and shutdown paths against the same lifetime contract; do not claim protection for external applications outside the service.
+- Before implementation, audit service admission locks, command ordering, coordinator ownership and job retirement. The exact synchronization mechanism is intentionally undecided; a coordinator-only hold acquired after admission is insufficient.
+
+Regression gate: source closes during preparation, copying and conflict wait; endpoint disconnect after acceptance; disposal wins admission race; admission wins disposal race; multiple jobs sharing one staging root; multi-root rollback on allocation/admission failure; cancellation/failure/shutdown; worker quiescence before release; exactly-once cleanup scheduling and retry; copy-only archive action masks; containment boundary and alias cases. Verify actual disposable staged file contents and eventual cleanup. Keep this branch independent of widget work.
+
+### Phase 1 checkpoint
+
+At `4847be4`, inbound drops use explicit typed operations rather than implicit symlinks, and Desktop waits for terminal job records and successful per-item results. User verified `zig build && zig build test`: 651 compositor tests passed, 911 Files tests passed, 5 skipped, no failures. Stationary Ctrl feedback, staging job holds, and live disposable-fixture validation remain outstanding.
 
 ## Phase 2 — shared file actions and widgets (feat/desktop-files-integration)
 
@@ -78,4 +99,4 @@ Run zig build test and zig build only for build validation, per user preference;
 
 ## Non-goals and open questions
 
-No unrelated visual redesign, new file manager, or I/O service rewrite. Hover highlighting is deferred until correctness. Exact source disappearance, Firefox association selection, external move ownership, archive lease lifetime and widget host extraction details remain open until audited. This design is not evidence that any bug has been fixed.
+No unrelated visual redesign, new file manager, or I/O service rewrite. Hover highlighting is deferred until correctness. Firefox association selection, external move ownership, staging admission synchronization and widget host extraction details remain open until audited. The staging ownership architecture is decided; implementation and validation remain pending. This design is not evidence that any bug has been fixed.
