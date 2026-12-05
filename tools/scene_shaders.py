@@ -83,8 +83,10 @@ def declarations(program, stage, api):
 
 
 def body(program, stage, api):
-    return (expand(f"{api}.{stage}.glsl") + declarations(program, stage, api)
-            + expand("matrices.glsl") + expand(f"{program}.{stage}.glsl"))
+    # GLES vertex shaders use the native attribute and varying declarations.
+    preamble = "" if (api, stage) == ("gles", "vert") else expand(f"{api}.{stage}.glsl")
+    return (preamble + declarations(program, stage, api) + expand("matrices.glsl")
+            + expand(f"{program}.{stage}.glsl"))
 
 
 def sources(program, flags, api):

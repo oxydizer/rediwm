@@ -79,7 +79,7 @@ test "the window counts the Trash and draws a pack's trash artwork" {
     const cr = c.cairo_create(surface).?;
     defer c.cairo_destroy(cr);
     const cfg: icon_theme.Config = .{ .theme_name = "", .override_root = std.mem.span(root), .base_dirs = &.{} };
-    state.draw(cr, w, h, 0, 0, null, cfg, std.testing.io);
+    state.draw(cr, w, h, null, cfg, std.testing.io);
     c.cairo_surface_flush(surface);
 
     // Centre of the icon tile: the pack's artwork, not the built-in glyph.

@@ -30,7 +30,10 @@ pub const Geometry = struct {
     }
 };
 
+const interaction = @import("ui").button_interaction;
+
 pub const Editor = struct {
+    buttons: [2]interaction.Control = @splat(.{}),
     field: Widget = .{ .kind = .{ .text_input = .{ .placeholder = "", .value = &.{}, .on_change = changed } } },
     scroll: f64 = 0,
     raster_scale: f32 = 1,
@@ -81,8 +84,16 @@ pub const Editor = struct {
         return text.measureWidthF(value_, .manrope, font_size, self.raster_scale) catch 0;
     }
 
+    pub fn stepButtons(self: *Editor, now: i64, g: Geometry, mx: f64, my: f64) interaction.Frame {
+        var frame = interaction.Frame.init(now, rectOf(g.panel), mx, my);
+        for ([_]grid.Rect{ g.confirm, g.cancel }, &self.buttons) |rect, *control| {
+            frame.update(control, local(rect, g.panel), .ghost, .{});
+        }
+        return frame;
+    }
+
     /// A popover card holding the shared field and ✓ / ✕ buttons.
-    pub fn draw(self: *Editor, cr: *c.cairo_t, g: Geometry, mx: f64, my: f64) void {
+    pub fn draw(self: *Editor, cr: *c.cairo_t, g: Geometry) void {
         const palette = ui_theme.shellPalette();
         const panel = g.panel;
         if (shell_ui.Layer.begin(cr, rectOf(panel))) |begun| {
@@ -95,7 +106,7 @@ pub const Editor = struct {
                 .icon = if (i == 0) .checkmark else .close,
                 .icon_scale = 0.55,
                 .label = if (i == 0) i18n.tr("Rename") else i18n.tr("Cancel"),
-            }, .{ .pointer = if (b.contains(mx, my)) .hover else .idle });
+            }, self.buttons[i].state);
             layer.finish();
         }
         self.raster_scale = shell_ui.scaleOf(cr);

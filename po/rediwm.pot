@@ -27,6 +27,10 @@ msgstr ""
 msgid " · System default"
 msgstr ""
 
+#: src/control_center/sections/display_rendering.zig
+msgid "(in use)"
+msgstr ""
+
 #: src/control_center/sections/desktop.zig
 msgid "1 second"
 msgstr ""

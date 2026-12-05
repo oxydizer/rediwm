@@ -18,7 +18,12 @@ fn inside(box: Rect, x: f32, y: f32) bool {
 
 pub const Action = enum { none, cancel, toggle, confirm };
 pub const Target = enum { none, close, cancel, toggle, confirm };
+const interaction = @import("ui").button_interaction;
+
 pub const State = struct {
+    close_button: interaction.Control = .{},
+    cancel_button: interaction.Control = .{},
+    confirm_button: interaction.Control = .{},
     placement: dialog.Placement = .{},
     paths: std.ArrayList([]const u8) = .empty,
     name: []const u8 = "",
@@ -98,17 +103,26 @@ pub const State = struct {
         return .none;
     }
 
-    pub fn draw(self: *const State, ctx: anytype, w: i32, h: i32, mx: f64, my: f64, background: ?[4]f32) void {
+    pub fn stepButtons(self: *State, now: i64, w: i32, h: i32, x: f64, y: f64) interaction.Frame {
+        const geo = self.geometry(w, h);
+        var frame = interaction.Frame.init(now, geo.box(), x, y);
+        frame.update(&self.close_button, geo.close, .chrome, .{});
+        frame.update(&self.cancel_button, geo.cancel, .secondary, .{ .focused = self.keyboard_focus and self.focus == .cancel });
+        frame.update(&self.confirm_button, geo.confirm, .primary, .{ .focused = self.keyboard_focus and self.focus == .confirm });
+        return frame;
+    }
+
+    pub fn draw(self: *const State, ctx: anytype, w: i32, h: i32, background: ?[4]f32) void {
         const cr: *c.cairo_t = @ptrCast(ctx);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
         @import("ui").cairo.setSource(cr, dialog.backdropColor());
         c.cairo_paint(cr);
-        self.drawWindow(ctx, w, h, mx, my, background);
+        self.drawWindow(ctx, w, h, background);
     }
 
     /// Floating compositor prompts have no app-sized backdrop to dim.
-    pub fn drawWindow(self: *const State, ctx: anytype, w: i32, h: i32, mx: f64, my: f64, background: ?[4]f32) void {
+    pub fn drawWindow(self: *const State, ctx: anytype, w: i32, h: i32, background: ?[4]f32) void {
         const cr: *c.cairo_t = @ptrCast(ctx);
         c.cairo_save(cr);
         defer c.cairo_restore(cr);
@@ -123,8 +137,7 @@ pub const State = struct {
         renderer.palette = palette;
         dialog.paintWindowFrame(renderer, layer.local(), background);
         dialog.paintWindowTitle(renderer, layer.local(), if (self.empty_trash) i18n.tr("Empty Trash?") else if (self.paths.items.len > 1) i18n.tr("Delete items?") else if (self.folder) i18n.tr("Delete folder?") else i18n.tr("Delete file?"), .trash, null);
-        const hover = geo.target(mx, my);
-        button.paint(renderer, geo.close, .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Close") }, .{ .pointer = if (hover == .close) .hover else .idle });
+        button.paint(renderer, geo.close, .{ .variant = .chrome, .icon = .close, .label = i18n.tr("Close") }, self.close_button.state);
         // The body is the app surface: it takes the app's foreground, not the dark chrome's.
         const app = theme.global.forApp();
         palette.fg = app.window_fg;
@@ -156,8 +169,8 @@ pub const State = struct {
         if (inset_h >= 48) renderer.drawText(76, inset_y + (inset_h - 48) / 2 + 28, geo.width - 108, 20, .{ .content = detail, .font_size = shell_ui.textSize(), .color = palette.fg });
         const focus = if (self.keyboard_focus) self.focus else null;
         if (!self.fixedChoice()) checkbox.paint(renderer, geo.toggle, i18n.tr("Delete permanently"), .{ .checked = self.permanent, .focused = focus == .toggle });
-        button.paint(renderer, geo.cancel, .{ .size = .sm, .label = i18n.tr("Cancel") }, .{ .focused = focus == .cancel, .pointer = if (hover == .cancel) .hover else .idle });
-        button.paint(renderer, geo.confirm, .{ .variant = .primary, .size = .sm, .leading_icon = .trash, .label = if (self.empty_trash) i18n.tr("Empty Trash") else if (self.permanent) i18n.tr("Delete permanently") else i18n.tr("Move to Trash") }, .{ .focused = focus == .confirm, .pointer = if (hover == .confirm) .hover else .idle });
+        button.paint(renderer, geo.cancel, .{ .size = .sm, .label = i18n.tr("Cancel") }, self.cancel_button.state);
+        button.paint(renderer, geo.confirm, .{ .variant = .primary, .size = .sm, .leading_icon = .trash, .label = if (self.empty_trash) i18n.tr("Empty Trash") else if (self.permanent) i18n.tr("Delete permanently") else i18n.tr("Move to Trash") }, self.confirm_button.state);
     }
 };
 

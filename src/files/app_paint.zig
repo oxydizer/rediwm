@@ -52,7 +52,7 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
             // Keep the moving chip below the button bevels and exterior shadows.
             renderToolbarChip(self, cr);
             if (!relief_enabled) continue;
-            relief_layer = shell_ui.Layer.beginVisible(cr, buttonBox(app_hover.toolbarReliefBounds(self))) orelse continue;
+            relief_layer = shell_ui.Layer.beginVisible(cr, app_hover.toolbarReliefBounds(self).ui()) orelse continue;
         }
         defer if (relief_layer) |*layer| layer.finish();
         if (pass == .content) self.renderToolbarHover(cr);
@@ -60,7 +60,7 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
             if (!self.toolbarButtonVisible(action)) continue;
             const relieved = relief_enabled and app_hover.toolbarReliefAction(action);
             if (pass != .content and relieved != (pass == .relief)) continue;
-            const bounds = buttonBox(header.rect(self.w, action));
+            const bounds = header.rect(self.w, action).ui();
             var button_layer: ?shell_ui.Layer = null;
             const layer = if (relief_layer) |*shared| shared else blk: {
                 button_layer = shell_ui.Layer.beginVisible(cr, bounds) orelse continue;
@@ -122,10 +122,6 @@ pub fn renderHeader(self: *App, cr: *c.cairo_t) void {
     @import("app_audio_bar.zig").paint(self, cr);
 }
 
-fn buttonBox(rect: header.Rect) ui_button.Rect {
-    return .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) };
-}
-
 fn renderToolbarChip(self: *App, cr: *c.cairo_t) void {
     const hover = self.toolbar_hover;
     if (hover.opacity > 0) {
@@ -150,7 +146,7 @@ pub fn renderToolbarHover(self: *App, cr: *c.cairo_t) void {
         const sample = self.toolbarButtonProximity(action, self.mouse_x, self.mouse_y);
         if (sample.distance >= std.math.inf(f32)) continue;
 
-        var layer = shell_ui.Layer.beginVisible(cr, buttonBox(action_rect)) orelse continue;
+        var layer = shell_ui.Layer.beginVisible(cr, action_rect.ui()) orelse continue;
         ui_button.paintBackground(&layer.renderer, layer.local(), .{ .variant = .ghost }, .{
             .proximity_distance = sample.distance,
             .proximity_x = sample.x,
@@ -273,14 +269,10 @@ pub fn renderPermissionTip(self: *App, cr: *c.cairo_t) void {
     shell_ui.drawTooltip(cr, .{ .x = @floatCast(x), .y = @floatCast(y), .w = @floatCast(width), .h = @floatCast(height) }, &.{label}, style);
 }
 
-pub fn renderButton(self: *App, cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, label_text: []const u8, enabled: bool, target_id: usize) void {
-    const hovered = enabled and if (self.dialog_surface.hovered) |target|
-        target.id == target_id
-    else
-        false;
-    var layer = shell_ui.Layer.begin(cr, .{ .x = @floatCast(x), .y = @floatCast(y), .w = @floatCast(w), .h = @floatCast(h) }) orelse return;
+pub fn renderButton(self: *App, cr: *c.cairo_t, rect: header.Rect, label_text: []const u8, target_id: usize) void {
+    var layer = shell_ui.Layer.begin(cr, rect.ui()) orelse return;
     layer.renderer.alt_pressed = self.alt;
-    ui_button.paint(&layer.renderer, layer.local(), .{ .label = label_text }, .{ .pointer = if (!enabled) .disabled else if (hovered) .hover else .idle });
+    ui_button.paint(&layer.renderer, layer.local(), .{ .label = label_text }, self.dialog.?.buttons.footer[target_id - 1].state);
     layer.finish();
 }
 
@@ -305,15 +297,15 @@ fn addMnemonicMarker(label: []const u8, accelerator: u8, buffer: []u8) []const u
     return buffer[0..output_index];
 }
 
-pub fn renderConflictButton(self: *App, cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, label_text: []const u8, accelerator: u8, target_id: usize) void {
+pub fn renderConflictButton(self: *App, cr: *c.cairo_t, rect: header.Rect, label_text: []const u8, accelerator: u8, target_id: usize) void {
     const doubled = @mulWithOverflow(label_text.len, 2);
     if (doubled[1] != 0) {
-        self.renderButton(cr, x, y, w, h, label_text, true, target_id);
+        self.renderButton(cr, rect, label_text, target_id);
         return;
     }
     const capacity = @addWithOverflow(doubled[0], 1);
     if (capacity[1] != 0) {
-        self.renderButton(cr, x, y, w, h, label_text, true, target_id);
+        self.renderButton(cr, rect, label_text, target_id);
         return;
     }
     var stack_buffer: [512]u8 = undefined;
@@ -322,14 +314,14 @@ pub fn renderConflictButton(self: *App, cr: *c.cairo_t, x: f64, y: f64, w: f64, 
         stack_buffer[0..capacity[0]]
     else
         std.heap.page_allocator.alloc(u8, capacity[0]) catch {
-            self.renderButton(cr, x, y, w, h, label_text, true, target_id);
+            self.renderButton(cr, rect, label_text, target_id);
             return;
         };
     defer {
         if (heap_allocated) std.heap.page_allocator.free(marked_label);
     }
     const label = addMnemonicMarker(label_text, accelerator, marked_label);
-    self.renderButton(cr, x, y, w, h, label, true, target_id);
+    self.renderButton(cr, rect, label, target_id);
 }
 
 // The field's text size. Everything positioned against the text — the
@@ -451,10 +443,7 @@ pub fn renderRenameCard(self: *App, cr: *c.cairo_t, card: RenameCard) void {
             .icon = if (i == 0) .checkmark else .close,
             .icon_scale = 0.55,
             .label = if (i == 0) tr("Rename") else tr("Cancel"),
-        }, .{ .pointer = if (self.dialog_surface.hovered) |target|
-            if (target.id == i + 1) .hover else .idle
-        else
-            .idle });
+        }, self.dialog.?.buttons.footer[i].state);
         layer.finish();
     }
 }
@@ -573,13 +562,13 @@ pub fn renderStatusBar(self: *App, cr: *c.cairo_t, h_f: f64) void {
 }
 
 pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
-    const dlg = self.dialog orelse return;
+    const dlg = if (self.dialog) |*active_dialog| active_dialog else return;
     if (dlg.kind == .properties) {
         self.dialog.?.properties.?.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, self.theme_cfg, self.io);
         return;
     }
     if (dlg.kind == .trash_properties) {
-        self.dialog.?.trash_properties.?.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, ui_theme.global.app_toolbar, self.theme_cfg, self.io);
+        self.dialog.?.trash_properties.?.draw(cr, self.w, self.h, ui_theme.global.app_toolbar, self.theme_cfg, self.io);
         return;
     }
     if (dlg.kind == .open_with) {
@@ -589,7 +578,7 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
         return;
     }
     if (dlg.kind == .trash_confirm) {
-        dlg.deletion.draw(cr, self.w, self.h, self.mouse_x, self.mouse_y, ui_theme.global.app_toolbar);
+        dlg.deletion.draw(cr, self.w, self.h, ui_theme.global.app_toolbar);
         return;
     }
     if (dlg.kind == .git_commit) {
@@ -608,21 +597,17 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
         self.renderRenameCard(cr, card);
         return;
     }
-    const w_f = @as(f64, @floatFromInt(self.w));
-    const h_f = @as(f64, @floatFromInt(self.h));
+    const footer = @import("app_dialog_buttons.zig").Footer.init(self);
+    const dx = footer.panel.x;
+    const dy = footer.panel.y;
+    const dw = footer.panel.w;
 
     // Dim backdrop
     @import("ui").cairo.setSource(cr, ui_dialog.backdropColor());
-    c.cairo_rectangle(cr, 0, 0, w_f, h_f);
+    c.cairo_rectangle(cr, 0, 0, @floatFromInt(self.w), @floatFromInt(self.h));
     c.cairo_fill(cr);
 
-    // Modal box
-    const dw: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
-    const dh = self.smallDialogHeight();
-    const dx = (w_f - dw) / 2.0;
-    const dy = (h_f - dh) / 2.0;
-
-    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(dx), .y = @floatCast(dy), .w = @floatCast(dw), .h = @floatCast(dh) })) |begun| {
+    if (shell_ui.Layer.begin(cr, footer.panel.ui())) |begun| {
         var layer = begun;
         ui_dialog.paintFrameWithBackground(&layer.renderer, layer.local(), ui_theme.global.app_toolbar);
         layer.finish();
@@ -637,18 +622,17 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
 
     if (dlg.kind == .terminal_close) {
         drawEllipsis(cr, tr("Closing ends this shell and its running jobs."), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
-        self.renderButton(cr, dx + dw - 184, dy + 84, 80, 28, tr("Close"), true, 1);
-        self.renderButton(cr, dx + dw - 96, dy + 84, 80, 28, tr("Cancel"), true, 2);
+        self.renderButton(cr, footer.box(0), tr("Close"), 1);
+        self.renderButton(cr, footer.box(1), tr("Cancel"), 2);
     } else if (dlg.kind == .git_switch) {
         drawEllipsis(cr, @import("app_git.zig").switchMessage(self, &buf), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
-        self.renderButton(cr, dx + dw - 184, dy + 84, 80, 28, tr("Switch"), true, 1);
-        self.renderButton(cr, dx + dw - 96, dy + 84, 80, 28, tr("Cancel"), true, 2);
+        self.renderButton(cr, footer.box(0), tr("Switch"), 1);
+        self.renderButton(cr, footer.box(1), tr("Cancel"), 2);
     } else if (dlg.kind == .quit_jobs) {
         drawEllipsis(cr, @import("app_quit.zig").message(self, &buf), dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
-        const button_w = (dw - 48) / 3;
-        self.renderButton(cr, dx + 16, dy + 84, button_w, 28, tr("Keep running"), true, 1);
-        self.renderButton(cr, dx + 24 + button_w, dy + 84, button_w, 28, tr("Stop them"), true, 2);
-        self.renderButton(cr, dx + 32 + 2 * button_w, dy + 84, button_w, 28, tr("Cancel"), true, 3);
+        self.renderButton(cr, footer.box(0), tr("Keep running"), 1);
+        self.renderButton(cr, footer.box(1), tr("Stop them"), 2);
+        self.renderButton(cr, footer.box(2), tr("Cancel"), 3);
     } else if (dlg.kind == .conflict) {
         const conflict_str = dlg.conflict_name orelse "";
         const conflict_msg = i18n.fmt(&buf, tr("File '{value}' already exists in destination."), .{ .value = conflict_str }) catch tr("Conflict");
@@ -656,15 +640,14 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
         drawEllipsis(cr, conflict_msg, dx + 16, dy + 56, dw - 32, shell_ui.textSize(), false);
 
         if (self.managerConflictCanMerge()) {
-            const button_width = (dw - 56) / 4;
-            self.renderConflictButton(cr, dx + 16, dy + 84, button_width, 28, tr("Skip"), 'S', 1);
-            self.renderConflictButton(cr, dx + 24 + button_width, dy + 84, button_width, 28, tr("Merge"), 'M', 2);
-            self.renderConflictButton(cr, dx + 32 + 2 * button_width, dy + 84, button_width, 28, tr("Rename"), 'R', 3);
-            self.renderConflictButton(cr, dx + 40 + 3 * button_width, dy + 84, button_width, 28, tr("Cancel"), 'C', 4);
+            self.renderConflictButton(cr, footer.box(0), tr("Skip"), 'S', 1);
+            self.renderConflictButton(cr, footer.box(1), tr("Merge"), 'M', 2);
+            self.renderConflictButton(cr, footer.box(2), tr("Rename"), 'R', 3);
+            self.renderConflictButton(cr, footer.box(3), tr("Cancel"), 'C', 4);
         } else {
-            self.renderConflictButton(cr, dx + 16, dy + 84, (dw - 48) / 3, 28, tr("Skip"), 'S', 1);
-            self.renderConflictButton(cr, dx + 24 + (dw - 48) / 3, dy + 84, (dw - 48) / 3, 28, tr("Rename"), 'R', 2);
-            self.renderConflictButton(cr, dx + 32 + 2 * (dw - 48) / 3, dy + 84, (dw - 48) / 3, 28, tr("Cancel"), 'C', 3);
+            self.renderConflictButton(cr, footer.box(0), tr("Skip"), 'S', 1);
+            self.renderConflictButton(cr, footer.box(1), tr("Rename"), 'R', 2);
+            self.renderConflictButton(cr, footer.box(2), tr("Cancel"), 'C', 3);
         }
         if (dlg.service_conflict) {
             const apply_rect = self.applyAllRect();
@@ -683,7 +666,7 @@ pub fn renderDialog(self: *App, cr: *c.cairo_t) void {
         setSource(cr, palette.fg);
         if (dw >= 420) drawText(cr, tr("Enter confirms · Esc cancels"), dx + 16, dy + 102, shell_ui.textSize(), false);
 
-        self.renderButton(cr, dx + dw - 184, dy + 84, 80, 28, if (dlg.kind == .new_folder_from_selection) tr("Create") else tr("OK"), true, 1);
-        self.renderButton(cr, dx + dw - 96, dy + 84, 80, 28, tr("Cancel"), true, 2);
+        self.renderButton(cr, footer.box(0), if (dlg.kind == .new_folder_from_selection) tr("Create") else tr("OK"), 1);
+        self.renderButton(cr, footer.box(1), tr("Cancel"), 2);
     }
 }

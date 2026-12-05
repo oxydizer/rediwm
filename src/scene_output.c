@@ -391,6 +391,14 @@ bool rediwm_scene_output_build_state(struct rediwm_output_renderer *r,
     }
     struct entry *entries = r->entries.data;
     size_t len = r->entries.size / sizeof(*entries);
+    out->fog_visible = false;
+    if (out->fog_wallpaper) {
+        for (size_t i = 0; i < len; i++) {
+            if (entries[i].transport != out->fog_wallpaper) continue;
+            out->fog_visible = pixman_region32_not_empty(&entries[i].visible);
+            break;
+        }
+    }
     // Effects decide before the damage is handed on: a re-blur changes the
     // effect's pixels (reported and kept in the ring for the other buffers) and
     // repaints the whole region it reads (this buffer only).

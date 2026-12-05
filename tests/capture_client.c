@@ -69,6 +69,7 @@ static bool session_done_flag, session_stopped_flag;
 static void *pixels;
 static uint32_t pixels_size;
 static uint32_t active_stride;
+static struct wl_buffer *shm_capture_buffer;
 
 static uint8_t dmabuf_device_bytes[32];
 static size_t dmabuf_device_len;
@@ -306,6 +307,30 @@ static const struct ext_image_copy_capture_frame_v1_listener frame_listener_v = 
   .failed = frame_failed,
 };
 
+static void capture_shm_frame(bool announce) {
+  assert(session && shm_capture_buffer && !session_stopped_flag);
+  frame_ready_flag = frame_failed_flag = false;
+  frame = ext_image_copy_capture_session_v1_create_frame(session);
+  ext_image_copy_capture_frame_v1_add_listener(frame, &frame_listener_v, NULL);
+  ext_image_copy_capture_frame_v1_attach_buffer(frame, shm_capture_buffer);
+  ext_image_copy_capture_frame_v1_damage_buffer(frame, 0, 0, (int32_t)buf_width, (int32_t)buf_height);
+  ext_image_copy_capture_frame_v1_capture(frame);
+
+  if (announce) {
+    assert(wl_display_flush(display) >= 0);
+    puts("requested frame");
+  }
+
+  while (!frame_ready_flag && !frame_failed_flag) assert(wl_display_dispatch(display) >= 0);
+  ext_image_copy_capture_frame_v1_destroy(frame);
+  frame = NULL;
+  if (frame_failed_flag) {
+    printf("failed %u\n", frame_failed_reason);
+  } else {
+    printf("ready %u %u %u\n", buf_width, buf_height, shm_format);
+  }
+}
+
 // Shared by begin_capture (output source) and begin_window_capture (foreign-
 // toplevel source): create a session on whichever source was just obtained,
 // wait for real buffer_size/shm_format events, then capture one shm frame.
@@ -332,22 +357,10 @@ static void capture_via_source(void) {
   pixels = mmap(NULL, pixels_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   assert(pixels != MAP_FAILED);
   struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)pixels_size);
-  struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, (int32_t)buf_width, (int32_t)buf_height, (int32_t)stride, shm_format);
+  shm_capture_buffer = wl_shm_pool_create_buffer(pool, 0, (int32_t)buf_width, (int32_t)buf_height, (int32_t)stride, shm_format);
   wl_shm_pool_destroy(pool);
   close(fd);
-
-  frame = ext_image_copy_capture_session_v1_create_frame(session);
-  ext_image_copy_capture_frame_v1_add_listener(frame, &frame_listener_v, NULL);
-  ext_image_copy_capture_frame_v1_attach_buffer(frame, buffer);
-  ext_image_copy_capture_frame_v1_damage_buffer(frame, 0, 0, (int32_t)buf_width, (int32_t)buf_height);
-  ext_image_copy_capture_frame_v1_capture(frame);
-
-  while (!frame_ready_flag && !frame_failed_flag) assert(wl_display_dispatch(display) >= 0);
-  if (frame_failed_flag) {
-    printf("failed %u\n", frame_failed_reason);
-  } else {
-    printf("ready %u %u %u\n", buf_width, buf_height, shm_format);
-  }
+  capture_shm_frame(false);
 }
 
 static void begin_capture(void) {
@@ -475,6 +488,27 @@ static void begin_capture_dmabuf(void) {
   printf("ready %u %u %u\n", buf_width, buf_height, dmabuf_format_code);
 }
 
+// Report a color hash and the number of pixels distinct from the first
+// pixel. Ignore the unused X byte so changes track visible color only.
+static void summarize_region(unsigned x, unsigned y, unsigned w, unsigned h) {
+  assert(w && h && x < buf_width && y < buf_height && w <= buf_width - x && h <= buf_height - y);
+  const uint8_t *first = (uint8_t *)pixels + y * active_stride + x * 4;
+  const uint64_t fnv_offset = UINT64_C(14695981039346656037);
+  const uint64_t fnv_prime = UINT64_C(1099511628211);
+  uint64_t hash = fnv_offset;
+  unsigned different = 0;
+  for (unsigned row = 0; row < h; ++row) {
+    const uint8_t *pixel = first + row * active_stride;
+    for (unsigned column = 0; column < w; ++column, pixel += 4) {
+      different += memcmp(first, pixel, 3) != 0;
+      for (unsigned channel = 0; channel < 3; ++channel) {
+        hash = (hash ^ pixel[channel]) * fnv_prime;
+      }
+    }
+  }
+  printf("region %llu %u\n", (unsigned long long)hash, different);
+}
+
 int main(void) {
   setbuf(stdout, NULL);
   const char *app_id_override = getenv("CAPTURE_APP_ID");
@@ -529,6 +563,13 @@ int main(void) {
         resize_surface(w, h);
       } else if (!strncmp(line, "capture", 7)) {
         begin_capture();
+      } else if (!strncmp(line, "next_frame", 10)) {
+        // Acknowledge the queued request so the driver can overlap teardown.
+        capture_shm_frame(true);
+      } else if (!strncmp(line, "region", 6)) {
+        unsigned x, y, w, h;
+        assert(sscanf(line, "region %u %u %u %u", &x, &y, &w, &h) == 4);
+        summarize_region(x, y, w, h);
       } else if (!strncmp(line, "sample", 6)) {
         unsigned x, y;
         assert(sscanf(line, "sample %u %u", &x, &y) == 2);

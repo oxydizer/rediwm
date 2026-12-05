@@ -358,10 +358,19 @@ print(f'fixture,backlight,{value},{value}%,100')
                     radio = ui.scroll_into_view("renderer_gles2")
                     assert radio["role"] == "radio" and not radio["checked"]
                     active = ipc.get_runtime()["renderer"]
+
+                    def check_active_renderer_label():
+                        labels = [w for w in widgets() if w.get("name") == "active_label"]
+                        assert len(labels) == 1, labels
+                        assert labels[0]["label"] == "(in use)", labels
+                        assert labels[0]["path"].split("/")[-2:] == [f"renderer_{active}", "active_label"], labels
+
+                    check_active_renderer_label()
                     click(radio)
                     wait(lambda: ipc.get_runtime()["renderer_setting"] == "gles2", "renderer setting saved")
                     assert ipc.get_runtime()["renderer"] == active
                     assert ui.scroll_into_view("renderer_gles2")["checked"]
+                    check_active_renderer_label()
                     click(ui.scroll_into_view("renderer_auto"))
                     wait(lambda: ipc.get_runtime()["renderer_setting"] == "auto", "renderer reset")
                     # Tearing is off by default; the switch saves and applies it.

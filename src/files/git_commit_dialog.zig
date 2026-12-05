@@ -71,12 +71,12 @@ pub const State = struct {
     /// A press or release of the primary button: true when it grabbed or let
     /// go of the title bar.
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
-        return self.placement.button(toUi(centeredPanel(w, h, self.files.len)), w, h, x, y, pressed);
+        return self.placement.button(centeredPanel(w, h, self.files.len).ui(), w, h, x, y, pressed);
     }
 
     /// Pointer motion: true when a drag moved the window.
     pub fn motion(self: *State, w: i32, h: i32, x: f64, y: f64) bool {
-        return self.placement.motion(toUi(centeredPanel(w, h, self.files.len)), w, h, x, y);
+        return self.placement.motion(centeredPanel(w, h, self.files.len).ui(), w, h, x, y);
     }
 
     /// Commit is offered once the message has something besides spaces.
@@ -114,10 +114,6 @@ fn titlebarHeight() f64 {
     return @floatFromInt((chrome.Metrics{}).titlebarHeight());
 }
 
-fn toUi(rect: header.Rect) @import("ui").widgets.field.Rect {
-    return .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) };
-}
-
 /// The undragged panel, centred in the window.
 pub fn centeredPanel(w: i32, h: i32, file_count: usize) header.Rect {
     return panelAndRows(w, h, file_count).panel;
@@ -141,7 +137,7 @@ fn panelAndRows(w: i32, h: i32, file_count: usize) struct { panel: header.Rect, 
 
 pub fn geometry(w: i32, h: i32, file_count: usize, placement: ui_dialog.Placement) Geometry {
     const sized = panelAndRows(w, h, file_count);
-    const placed = placement.box(toUi(sized.panel), w, h);
+    const placed = placement.box(sized.panel.ui(), w, h);
     const x: f64 = placed.x;
     const y: f64 = placed.y;
     const panel_w = sized.panel.w;
@@ -198,8 +194,8 @@ test "the window moves with its title bar and stays inside the app" {
     // Grab the title bar left of Close and drag right and down.
     const gx = start.panel.x + 40;
     const gy = start.panel.y + start.titlebar / 2;
-    try std.testing.expect(placement.button(toUi(start.centered), 960, 540, gx, gy, true));
-    try std.testing.expect(placement.motion(toUi(start.centered), 960, 540, gx + 60, gy + 30));
+    try std.testing.expect(placement.button(start.centered.ui(), 960, 540, gx, gy, true));
+    try std.testing.expect(placement.motion(start.centered.ui(), 960, 540, gx + 60, gy + 30));
     const moved = geometry(960, 540, 3, placement);
     try std.testing.expectEqual(start.panel.x + 60, moved.panel.x);
     try std.testing.expectEqual(start.panel.y + 30, moved.panel.y);
@@ -207,14 +203,14 @@ test "the window moves with its title bar and stays inside the app" {
     try std.testing.expectEqual(start.commit.x + 60, moved.commit.x);
     try std.testing.expectEqual(start.field.y + 30, moved.field.y);
     try std.testing.expectEqual(start.close.x + 60, moved.close.x);
-    try std.testing.expect(placement.button(toUi(start.centered), 960, 540, 0, 0, false));
+    try std.testing.expect(placement.button(start.centered.ui(), 960, 540, 0, 0, false));
     // A drag far away is held inside the window.
-    try std.testing.expect(placement.button(toUi(start.centered), 960, 540, moved.panel.x + 40, gy + 30, true));
-    _ = placement.motion(toUi(start.centered), 960, 540, 5000, 5000);
+    try std.testing.expect(placement.button(start.centered.ui(), 960, 540, moved.panel.x + 40, gy + 30, true));
+    _ = placement.motion(start.centered.ui(), 960, 540, 5000, 5000);
     const clamped = geometry(960, 540, 3, placement);
     try std.testing.expect(clamped.panel.x + clamped.panel.w <= 960 and clamped.panel.y + clamped.panel.h <= 540);
     // A press in the body or on Close is not a grab.
     var fresh: ui_dialog.Placement = .{};
-    try std.testing.expect(!fresh.button(toUi(start.centered), 960, 540, start.field.x + 5, start.field.y + 5, true));
-    try std.testing.expect(!fresh.button(toUi(start.centered), 960, 540, start.close.x + 2, start.close.y + 2, true));
+    try std.testing.expect(!fresh.button(start.centered.ui(), 960, 540, start.field.x + 5, start.field.y + 5, true));
+    try std.testing.expect(!fresh.button(start.centered.ui(), 960, 540, start.close.x + 2, start.close.y + 2, true));
 }

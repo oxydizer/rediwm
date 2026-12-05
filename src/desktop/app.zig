@@ -425,7 +425,7 @@ pub const App = struct {
             self.notice_until = 0;
             self.invalidate();
         }
-        var active = now < self.launching_until;
+        var active = app_pointer.stepPromptButtons(self, now) or now < self.launching_until;
         if (self.pressed != null and !self.dragging and now - self.down_at >= 150 and (@abs(self.x - self.down_x) > 4 or @abs(self.y - self.down_y) > 4)) {
             self.damageIcon(self.pressed.?);
             self.dragging = true;

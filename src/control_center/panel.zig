@@ -158,6 +158,8 @@ pub fn card(children: []Widget) Widget {
 }
 
 pub fn restyle(widget: *Widget) void {
+    // The shared radio list already sets the row's text layout and colours.
+    if (widget.kind == .row and widget.kind.row.radio) return;
     const pal = palette();
     switch (widget.kind) {
         .slider => |*data| data.style = .settings,

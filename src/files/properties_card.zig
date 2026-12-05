@@ -42,12 +42,30 @@ pub fn paintIdentity(renderer: *Renderer, width: f32, shift: f32, id: Identity) 
     renderer.drawText(108, 99 - shift, width - 132, 24, .{ .content = id.kind, .font_size = palette.font_size, .color = palette.fg });
 }
 
-pub fn paintOpen(renderer: *Renderer, width: f32, shift: f32, label: []const u8, focused: bool, hovered: bool) void {
+pub fn bodyClip(box: Rect, shift: f32) Rect {
+    return .{ .x = 12, .y = 49 + shift, .w = box.w - 24, .h = box.h - 59 - shift };
+}
+
+const interaction = ui.button_interaction;
+pub const Buttons = struct {
+    close: interaction.Control = .{},
+    open: interaction.Control = .{},
+
+    pub fn step(self: *Buttons, now: i64, geo: anytype, x: f64, y: f64, shift: f32, show_open: bool, focus_close: bool, focus_open: bool) interaction.Frame {
+        var frame = interaction.Frame.init(now, geo.box, x, y);
+        frame.update(&self.close, geo.close, .chrome, .{ .focused = focus_close });
+        frame.clip = bodyClip(geo.box, shift);
+        frame.update(&self.open, if (show_open) geo.open else null, .secondary, .{ .focused = focus_open });
+        return frame;
+    }
+};
+
+pub fn paintOpen(renderer: *Renderer, box: Rect, label: []const u8, state: button.State) void {
     const body = renderer.palette orelse theme.global;
     var accent = body;
     accent.fg = body.accent;
     renderer.palette = accent;
-    button.paint(renderer, openBox(width, shift), .{ .icon = .open, .variant = .secondary, .label = label }, .{ .focused = focused, .pointer = if (hovered) .hover else .idle });
+    button.paint(renderer, box, .{ .icon = .open, .variant = .secondary, .label = label }, state);
     renderer.palette = body;
 }
 

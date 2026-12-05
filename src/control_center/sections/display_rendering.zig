@@ -15,10 +15,25 @@ pub const Section = struct {
         self.cc = cc;
         const server = cc.server;
         const available = selection.available(server);
+        const active = selection.name(server.renderer);
+        // TRANSLATORS: Shown beside the graphics renderer currently running.
+        const in_use = i18n.tr("(in use)");
         const choices = [3]ui.widgets.radio_list.Choice{
             .{ .name = "renderer_auto", .title = i18n.tr("Automatic"), .badge = i18n.tr("Recommended"), .description = i18n.tr("Select the best supported renderer.") },
-            .{ .name = "renderer_vulkan", .title = i18n.tr("Vulkan"), .badge = i18n.tr("Experimental"), .description = if (available) i18n.tr("Modern graphics interface for current hardware.") else i18n.tr("Not available on this system"), .enabled = available },
-            .{ .name = "renderer_gles2", .title = i18n.tr("OpenGL ES 2.0"), .description = i18n.tr("Compatibility with older graphics hardware.") },
+            .{
+                .name = "renderer_vulkan",
+                .title = i18n.tr("Vulkan"),
+                .badge = i18n.tr("Experimental"),
+                .description = if (available) i18n.tr("Modern graphics interface for current hardware.") else i18n.tr("Not available on this system"),
+                .active_label = if (std.mem.eql(u8, active, "vulkan")) in_use else "",
+                .enabled = available,
+            },
+            .{
+                .name = "renderer_gles2",
+                .title = i18n.tr("OpenGL ES 2.0"),
+                .description = i18n.tr("Compatibility with older graphics hardware."),
+                .active_label = if (std.mem.eql(u8, active, "gles2")) in_use else "",
+            },
         };
         self.children = .{
             panel.sectionTitle(i18n.tr("Graphics & Rendering")),
