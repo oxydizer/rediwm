@@ -43,7 +43,7 @@ fn strip(self: *Self, width: f64, tabs: []const Tab, selected: u32, storage: *St
     const count = @min(tabs.len, max_tabs);
     var index: usize = 0;
     for (tabs[0..count], 0..) |tab, i| {
-        storage[i] = .{ .id = tab.id, .title = tab.title, .active = tab.id == selected, .attention = tab.attention, .modified = tab.modified, .progress = tab.progress };
+        storage[i] = .{ .id = tab.id, .title = tab.title, .active = tab.id == selected, .attention = tab.attention, .attention_kind = tab.attention_kind, .modified = tab.modified, .progress = tab.progress };
         if (tab.id == selected) index = i;
     }
     var bar: title_tabs.Strip = .{ .tabs = storage[0..count], .controls = false, .leading = self.leading, .first = self.first, .hover = self.hover };
