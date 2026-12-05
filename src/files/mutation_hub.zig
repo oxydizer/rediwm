@@ -23,6 +23,7 @@ pub const Hub = struct {
     pending_deliveries: usize = 0,
     active_publications: usize = 0,
     waiting_producers: usize = 0,
+    waiting_consumers: usize = 0,
     closed: bool = false,
 
     // Initialize in final storage; never copy an initialized hub.
@@ -35,6 +36,8 @@ pub const Hub = struct {
     pub fn deinit(self: *Hub) void {
         std.debug.assert(self.closed);
         std.debug.assert(self.active_publications == 0);
+        std.debug.assert(self.waiting_producers == 0);
+        std.debug.assert(self.waiting_consumers == 0);
         std.debug.assert(self.pending_deliveries == 0);
         for (&self.slots) |*slot| {
             std.debug.assert(!slot.active);
@@ -49,11 +52,13 @@ pub const Hub = struct {
     pub fn unlock(self: *Hub) void {
         _ = c.pthread_mutex_unlock(&self.mutex);
     }
+    /// Drain registered waiters and leases. The owner must separately stop
+    /// and join all callers before deinit, and finish outstanding deliveries.
     pub fn close(self: *Hub) void {
         self.lock();
         self.closed = true;
         _ = c.pthread_cond_broadcast(&self.cond);
-        while (self.active_publications != 0)
+        while (self.active_publications != 0 or self.waiting_producers != 0 or self.waiting_consumers != 0)
             _ = c.pthread_cond_wait(&self.cond, &self.mutex);
         self.unlock();
     }
@@ -170,12 +175,16 @@ pub const Hub = struct {
 
     pub fn waitForPublicationReady(self: *Hub, path: []const u8, stop: *const std.atomic.Value(bool)) bool {
         self.lock();
+        self.waiting_consumers += 1;
+        defer {
+            self.waiting_consumers -= 1;
+            if (self.closed and self.waiting_consumers == 0) _ = c.pthread_cond_broadcast(&self.cond);
+            self.unlock();
+        }
         while (!self.closed and !stop.load(.acquire) and
             (self.waiting_producers != 0 or self.applied_epoch != self.epoch or self.blocked(path)))
             _ = c.pthread_cond_wait(&self.cond, &self.mutex);
-        const open = !self.closed and !stop.load(.acquire);
-        self.unlock();
-        return open;
+        return !self.closed and !stop.load(.acquire);
     }
 
     /// Reserve a publication interval without holding the hub mutex during
@@ -472,4 +481,33 @@ test "waiting mutation producer prevents publication lease barging" {
     try std.testing.expect(!barged);
     try std.testing.expect(hub.beginPublication(hub.currentEpoch(), "/b"));
     hub.endPublication();
+}
+
+test "hub close drains a parked consumer with outstanding delivery" {
+    var hub: Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const token = try hub.begin("/a");
+    try hub.end(token);
+    defer {
+        _ = hub.completeDelivery(token) catch unreachable;
+    }
+    var waiter: AppliedWait = .{ .hub = &hub };
+    const thread = try std.Thread.spawn(.{}, AppliedWait.wait, .{&waiter});
+    while (true) {
+        hub.lock();
+        const waiting = hub.waiting_consumers != 0;
+        hub.unlock();
+        if (waiting) break;
+        std.atomic.spinLoopHint();
+    }
+    hub.close();
+    hub.lock();
+    const remaining = hub.waiting_consumers;
+    hub.unlock();
+    thread.join();
+    try std.testing.expectEqual(@as(usize, 0), remaining);
+    try std.testing.expect(waiter.finished.load(.acquire));
+    try std.testing.expect(!hub.waitForPublicationReady("/a", &waiter.stop));
 }
