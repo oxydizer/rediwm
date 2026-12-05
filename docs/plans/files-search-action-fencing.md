@@ -1,0 +1,63 @@
+# Recursive search: projected identity and action fencing
+
+Status: audit and implementation plan; not release-qualified.
+Branch: feat/files-live-search-reconciliation.
+Companion: [Live search reconciliation](files-live-search-reconciliation.md).
+
+## Findings
+
+The authoritative recursive result index and the displayed projection have different lifetimes. app_listing.zig defers dirty projection rebuilds during selection-band interaction. A displayed row can therefore outlive its authoritative incarnation.
+
+Ordinary listing entry_key contains device and inode only. Recursive search now has a separate SearchIncarnation (device, inode, birth time when available, conservative ctime fallback otherwise), introduced in 62773e66 and wired into projection restoration in fe6c4b50. These commits await compilation and regression qualification. Incarnation equality is not a filesystem authorization guarantee.
+
+app_search.zig clearProjectedIdentity currently scans projected rows for each replacement and clears selection, fades, focus, anchor and last-click state. It does not cancel deferred operations. Repeated replacement scans can cost O(N*K). Keep this helper until its safety responsibilities have replacements.
+
+| Component | Observed entry points / exposure | Required follow-up |
+|---|---|---|
+| app_listing.zig | rebuildView, deferred dirty projection | Authoritative row identity fence |
+| app_pointer.zig | drag_ready, cancelDrag, selection band | Cancel stale gestures and validate drag sources and targets |
+| app_menu.zig | openMenu, runMenu, dismissMenu | Bind menu to intended selection; dismiss or reject stale actions |
+| app_keyboard.zig | selectIndex, bulk selection, keyboard dispatch | Validate selected targets before action |
+| app_dialogs.zig | openRenameDialog, openTrashConfirmDialogWithMode, openWithDialog, confirmDialog | Preserve expected identities with captured paths; reject stale confirmation |
+| app_fileops.zig | copySelected, cutSelected, executeDeletion, transfer submission | Validate at dispatch; audit clipboard lifetime and worker contracts |
+| app_opening.zig | activateSelected, previewSelected, runSelected | Fence activation, preview and execution |
+
+This is an entry-point audit, not a complete call-chain proof. Also inspect app_archive_create, app_archives, app_audio, app_requests, app_io, app_jobs, app_service, tab state and compositor/external drag integration for bypasses. Identify ownership and lifetime of every retained path, row index and operation payload before changing it.
+
+## Safety contract
+
+- A same-path replacement must never inherit selection, focus, a pending click, menu, gesture or deferred destructive action.
+- A surviving incarnation should retain selection where appropriate. Birth-time availability changes and ctime fallback changes conservatively invalidate continuity.
+- A stale or missing authoritative row fails closed. A multi-target action must not silently operate on a reduced or substituted selection; cancel and require explicit retry.
+- Generation and session identity must accompany deferred targets; path and incarnation alone do not authorize a new search session.
+- Index checks protect against known reconciliation changes, not unobserved external filesystem mutations or check/use races.
+- No synchronous filesystem I/O on the UI thread. No new independent mutation bus. Do not hold a publication lease over filesystem I/O, allocation-heavy work, callbacks or event-loop turns.
+- Ordinary listing, archive, Trash and chooser behavior must not regress.
+
+## Implementation sequence
+
+### 1. Authoritative projection fence
+
+Verify the existing projection identity patches and batch-retirement patches compile. Audit result index invariants and root containment. Implement a shared search-only helper comparing session/generation, path, index position, authoritative item and SearchIncarnation. Reject missing, inconsistent or stale rows. Use existing index; no persistent duplicate map. Average O(1) per row, O(K) for K selected targets. Establish a common action entry contract and audit callers before wiring. Do not interpret a failed check as evidence of filesystem absence.
+
+### 2. Pending interaction fencing
+
+Trace pointer press/motion/release, double-click, selection-band completion, context menu opening/dispatch, keyboard shortcuts and compositor drag handoff. Cancel or reject interactions when their intended identities retire; avoid retargeting by reused row index. Use existing cancellation and dismissal helpers with correct ownership cleanup. For multi-selection, validate the complete intended set before dispatch. Avoid unconditional cancellation on unrelated metadata updates where continuity is proven. Keep immediate clearing until all relevant paths are covered.
+
+### 3. Deferred-action ownership and authorization
+
+Trace rename, deletion confirmation, Open With, Properties, archive creation/export, clipboard and drag payloads from capture to execution. Where search owns a deferred target, retain owned path plus expected incarnation and session/generation, with bounded allocation and explicit cleanup on cancel, tab switch and shutdown. Reject stale confirmation atomically for the whole intended set. Audit operation-worker APIs and no-follow identity validation, including source and destination parent dependencies. Do not claim that UI index validation closes the filesystem check/use race. Coordinate worker-side validation and conflict-aware publication with the shared mutation infrastructure workstream; do not duplicate its hub or import unqualified APIs. External clipboard/drag consumers may have path-only protocols; document that boundary and avoid promising identity guarantees beyond RediWM's control.
+
+### 4. Remove repeated projection scans
+
+Once all action paths are fenced, replace per-replacement clearProjectedIdentity scans with bounded invalidation bookkeeping and one projection reconciliation pass. Preserve selection fades, focus, anchor and last-click semantics. Ensure removal, replacement, root restart, parent replacement and allocation failure all invalidate correctly. Keep authoritative transitions short and defer projection sorting/reclamation outside future publication leases. Check memory ceiling behavior: locally detected replacement retirement currently follows admission, which may temporarily retain retired payload and cause conservative truncation; resolve or explicitly qualify this before release.
+
+### 5. Batched qualification
+
+Run git diff --check, zig build test-files, zig build test and zig build in one Debug qualification batch. ReleaseSafe deferred until PR readiness. Dedicated complexity instrumentation is not required; review algorithmic bounds and retain functional regression coverage.
+
+Exercise same-path replacement (including inode reuse), metadata-only update, unavailable birth time, removed descendants, root/session change, selection-band deferred rebuild, stale context menu, pending drag, rename/delete confirmation, multi-target rejection, allocation failure and ordinary listing behavior. Verify no stale action reaches submission and no unintended filesystem mutation occurs using disposable fixtures. Worker-level race qualification remains dependent on the shared mutation contract.
+
+## Exit criteria
+
+All relevant call chains audited; authoritative and deferred fences implemented; no per-replacement projected-row scan on normal path; no UI-thread filesystem work; ownership and cancellation verified; batched tests and interactive safety scenarios pass. Document remaining external protocol limitations and shared-infrastructure dependencies. No merge to master or cross-workstream cherry-pick without explicit coordination.
