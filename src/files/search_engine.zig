@@ -1631,6 +1631,18 @@ test "validation workers reject results after the parent traversal revision chan
         parent.ctime_nsec,
         parent_revision,
     );
+    try engine.validatePath(
+        session_id,
+        file_path,
+        expected,
+        false,
+        parent,
+        parent.ctime_sec,
+        parent.ctime_nsec,
+        parent_revision,
+    );
+    try std.testing.expectEqual(@as(usize, 1), engine.active_validations.items.len);
+    try std.testing.expectEqual(@as(usize, 1), engine.session_validation_work.get(session_id).?);
 
     // This advances the parent revision after submission but before result
     // publication. Whether the worker has completed or not, the old result
