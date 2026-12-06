@@ -526,10 +526,11 @@ def spawn_compositor(
     renderer: Optional[str] = None,
     env_extra: Optional[Dict[str, str]] = None,
     binary: Optional[Union[str, Path]] = None,
+    base_env: Optional[Dict[str, str]] = None,
 ) -> Tuple[subprocess.Popen, Any]:
     """Spawn a headless rediwm compositor instance (`binary` defaults to zig-out/bin/rediwm)."""
     env = dict(
-        os.environ,
+        os.environ if base_env is None else base_env,
         XDG_RUNTIME_DIR=str(tmp_dir),
         WLR_BACKENDS="headless",
         WLR_HEADLESS_OUTPUTS=str(outputs),
