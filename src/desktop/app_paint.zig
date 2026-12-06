@@ -182,13 +182,13 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         c.cairo_paint_with_alpha(cr, opacity);
         c.cairo_pattern_destroy(group);
     }
-    if (self.edit == .file) {
+    if (self.edit == .file or self.edit == .folder) {
         const bounds = self.geometry.rect(self.newFileCell());
         if (damage.intersects(bounds)) {
             const x = bounds.x + @divTrunc(bounds.w - 56, 2);
             const y = bounds.y + 8;
             var painted = false;
-            if (self.new_file_icon) |icon| {
+            if (if (self.edit == .folder) self.new_folder_icon else self.new_file_icon) |icon| {
                 if (c.cairo_image_surface_create_for_data(@ptrCast(@constCast(icon.pixels.ptr)), c.CAIRO_FORMAT_ARGB32, icon.size, icon.size, icon.size * 4)) |surface| {
                     defer c.cairo_surface_destroy(surface);
                     if (c.cairo_surface_status(surface) == c.CAIRO_STATUS_SUCCESS) {
@@ -215,6 +215,17 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
                 c.cairo_save(cr);
                 c.cairo_set_source_rgba(cr, 0.85, 0.85, 0.85, 0.85);
                 c.cairo_set_line_width(cr, 2.5);
+                if (self.edit == .folder) {
+                    c.cairo_move_to(cr, left - 5, top + 12);
+                    c.cairo_line_to(cr, left - 5, top + 5);
+                    c.cairo_line_to(cr, left + 10, top + 5);
+                    c.cairo_line_to(cr, left + 17, top + 12);
+                    c.cairo_line_to(cr, left + 39, top + 12);
+                    c.cairo_line_to(cr, left + 39, top + 44);
+                    c.cairo_line_to(cr, left - 5, top + 44);
+                    c.cairo_close_path(cr);
+                    c.cairo_stroke(cr);
+                } else {
                 c.cairo_move_to(cr, left, top);
                 c.cairo_line_to(cr, left + 22, top);
                 c.cairo_line_to(cr, left + 34, top + 12);
@@ -226,6 +237,7 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
                 c.cairo_line_to(cr, left + 22, top + 12);
                 c.cairo_line_to(cr, left + 34, top + 12);
                 c.cairo_stroke(cr);
+                }
                 c.cairo_restore(cr);
             }
         }
@@ -303,7 +315,7 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
         c.cairo_rectangle(cr, @floatFromInt(bounds.x), @floatFromInt(bounds.y), @floatFromInt(bounds.w), @floatFromInt(bounds.h));
         c.cairo_clip(cr);
         c.cairo_push_group(cr);
-        self.rename_editor.draw(cr, placed, self.edit == .file);
+        self.rename_editor.draw(cr, placed, self.edit != .rename);
         const overlay = c.cairo_pop_group(cr);
         c.cairo_restore(cr);
         c.cairo_set_source(cr, overlay);
