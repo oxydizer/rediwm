@@ -76,7 +76,7 @@ static int remove_entry(int *fd, const char *name, rediwm_fs_cancel cancel,
         }
         if (errno != ENOENT) { err = errno; goto done; }
         if (fstatat(fd[2], meta, &after, AT_SYMLINK_NOFOLLOW) < 0) {
-            err = errno; goto done;
+            err = errno == ENOENT ? ESTALE : errno; goto done;
         }
         if (!same(&before, &after)) { err = ESTALE; goto done; }
         if (unlinkat(fd[2], meta, 0) < 0) err = errno;
