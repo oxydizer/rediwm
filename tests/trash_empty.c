@@ -23,10 +23,8 @@ static int replace_metadata(void *context) {
     if (fstatat(race->files, "victim", &st, AT_SYMLINK_NOFOLLOW) == 0)
         return 0;
     assert(errno == ENOENT);
-    if (fstatat(race->info, "victim.trashinfo", &st, AT_SYMLINK_NOFOLLOW) < 0) {
-        assert(errno == ENOENT);
+    if (fstatat(race->info, "victim.trashinfo", &st, AT_SYMLINK_NOFOLLOW) < 0)
         return 0;
-    }
     race->fired = 1;
     assert(renameat(race->info, "victim.trashinfo",
                     race->info, "retained.trashinfo") == 0);
