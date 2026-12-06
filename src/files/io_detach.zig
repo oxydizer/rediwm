@@ -134,6 +134,18 @@ pub fn execute(
         return item.completion(.failed, null);
     }
 
+    // The discovery snapshot can confirm a source identity, but a selected
+    // search result also carries an earlier, immutable authorization.
+    // Never substitute the newer snapshot for that original authorization.
+    if (item.input.expected_incarnation) |expected| {
+        const observed = @import("io_discovery.zig").inspectStatAt(
+            parent_fd,
+            name_z,
+        ) orelse return item.completion(.failed, null);
+        if (!@import("io_discovery.zig").matchesIncarnation(expected, observed))
+            return item.completion(.failed, null);
+    }
+
     // Directory timestamps naturally change as children are detached. For
     // files and symlinks, reject in-place modifications since the source
     // snapshot was taken, even when the inode and size remain unchanged.
