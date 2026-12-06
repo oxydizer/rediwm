@@ -56,15 +56,18 @@ test "sizetree reclaim cursor prevents node compaction between slices" {
     try equal(first_child, cursor.node);
     try equal(@as(usize, 1), svc.reclaim_cursors);
     const length_before = svc.nodes.items.len;
-    try expect(reclaim.oversized(svc.nodes.capacity, 1, 256));
-
+    // Reach the actual compaction threshold while the cursor still owns slots.
+    while (!reclaim.oversized(svc.nodes.capacity, svc.liveNodeCount(), 256)) {
+        try expect(!cursor.advance(svc, 1));
+    }
+    const suspended_node = cursor.node;
     for (0..3) |_| try reclaim.pass(svc);
     try equal(length_before, svc.nodes.items.len);
-    // One descent already moved the cursor to the first child.
-    try equal(first_child, cursor.node);
+    try equal(suspended_node, cursor.node);
     try equal(survivor, svc.findNode(key(peak + 1)).?);
 
     while (!cursor.advance(svc, 17)) {}
+    try expect(cursor.advance(svc, 17));
     try equal(@as(usize, 0), svc.reclaim_cursors);
     try equal(@as(usize, 1), svc.liveNodeCount());
     try reclaim.pass(svc);

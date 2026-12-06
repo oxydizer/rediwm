@@ -651,6 +651,7 @@ pub const Service = struct {
         /// Charge both descents and retirements, so a deep chain cannot use
         /// the whole turn reaching its first leaf.
         pub fn advance(self: *ReclaimCursor, svc: *Service, budget: usize) bool {
+            if (self.node == no_id) return true;
             var remaining = budget;
             while (remaining != 0 and self.node != no_id) : (remaining -= 1) {
                 const id = self.node;

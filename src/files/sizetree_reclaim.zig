@@ -50,7 +50,7 @@ pub fn shrinkMap(a: Allocator, map: anytype, floor: usize) !void {
 pub fn sharedOversized(svc: *const Service) bool {
     const live = svc.liveNodeCount();
     const paths = svc.paths.count();
-    return oversized(svc.nodes.capacity, live, shared_floor) or
+    return (svc.reclaim_cursors == 0 and oversized(svc.nodes.capacity, live, shared_floor)) or
         oversized(svc.by_key.capacity(), live, shared_floor) or
         oversized(svc.inactive_roots.capacity, svc.nodes.items.len, shared_floor) or
         oversized(svc.paths.capacity(), paths, shared_floor) or
