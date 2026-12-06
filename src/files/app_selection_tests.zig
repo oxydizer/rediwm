@@ -137,6 +137,8 @@ test "Invert Selection uses the hidden-file, filter and search projections" {
         app.recursive_result_index = .empty;
     }
     app.recursive_search_active = true;
+    app.search_session_id = 1;
+    app.recursive_generation = 1;
     app.rebuildView();
     invertKey(&app);
     try std.testing.expectEqual(@as(usize, 1), app.items.items.len);
