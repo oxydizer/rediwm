@@ -17,6 +17,9 @@ int rediwm_trash_stage_recover(int, int, const char *,
 int rediwm_trash_remove_recover(int, int, const char *,
     const struct rediwm_fs_identity *, rediwm_fs_cancel, void *, int *, uint64_t *);
 
+int rediwm_trash_remove_admitted(int, int, const char *,
+    const struct rediwm_fs_identity *, rediwm_fs_cancel, void *, int *, uint64_t *);
+
 static int cancel_after_stage(void *ctx) {
     unsigned *calls = ctx;
     return ++*calls >= 2;
@@ -121,11 +124,34 @@ int main(void) {
     assert(rediwm_fs_identity_at(info, "item.trashinfo", &check) == 0);
     assert(unlinkat(info, "item.trashinfo", 0) == 0);
     partial_test(files, staging, info);
+    /* The combined entrypoint must reject pre-existing staging data
+     * before it can rename a source entry. */
+    make_file(files, "admitted");
+    struct rediwm_fs_identity admitted_id;
+    assert(rediwm_fs_identity_at(files, "admitted", &admitted_id) == 0);
+    make_file(staging, "leftover");
+    assert(rediwm_trash_remove_admitted(root, files, "admitted", &admitted_id,
+        NULL, NULL, &recovery_error, &removed) == ENOTEMPTY);
+    assert(removed == 0 && recovery_error == 0);
+    assert(rediwm_fs_identity_at(files, "admitted", &check) == 0);
+    assert(check.inode == admitted_id.inode);
+    assert(unlinkat(staging, "leftover", 0) == 0);
+    assert(rediwm_trash_remove_admitted(root, files, "admitted", &admitted_id,
+        NULL, NULL, &recovery_error, &removed) == 0);
+    assert(removed == 1 && recovery_error == 0);
+    assert(rediwm_fs_identity_at(files, "admitted", &check) == ENOENT);
+    /* A second transaction must release the lock on every path. */
+    make_file(files, "second");
+    assert(rediwm_fs_identity_at(files, "second", &admitted_id) == 0);
+    assert(rediwm_trash_remove_admitted(root, files, "second", &admitted_id,
+        NULL, NULL, &recovery_error, &removed) == 0);
+    assert(removed == 1);
     close(info);
     close(staging);
     close(files);
     assert(unlinkat(root, "info", AT_REMOVEDIR) == 0);
     assert(unlinkat(root, "staging", AT_REMOVEDIR) == 0);
+    assert(unlinkat(root, ".rediwm-empty-staging", AT_REMOVEDIR) == 0);
     assert(unlinkat(root, "files", AT_REMOVEDIR) == 0);
     close(root);
     assert(rmdir(path) == 0);
