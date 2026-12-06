@@ -98,7 +98,13 @@ pub fn inspect(
         if (next < 0) {
             var target: [std.fs.max_path_bytes]u8 = undefined;
             const length = c.readlinkat(directory, name, &target, target.len);
-            if (length < 0) break;
+            if (length < 0) {
+                // Missing paths are valid for some new destinations, but an
+                // unreadable or non-directory ancestor is not evidence that
+                // a source is ordinary. Fail closed instead of skipping it.
+                if (std.posix.errno(length) == .NOENT) break;
+                return error.SourceInspectionFailed;
+            }
             if (candidate != null or symlinks == max_symlinks or length == 0 or length == target.len)
                 return error.StagingAlias;
             symlinks += 1;
@@ -166,6 +172,18 @@ test "source inspection recognizes directory aliases and preserves a selected sy
     try std.testing.expectError(error.StagingAlias, inspect(alias, &key, epoch, null, null, true));
     const indirect = try std.fmt.bufPrint(&source_buf, "{s}/missing", .{outer});
     try std.testing.expectError(error.StagingAlias, inspect(indirect, &key, epoch, null, null, false));
+
+    // An ordinary regular-file ancestor cannot be traversed. Earlier the
+    // failed readlink was treated like a missing path and returned ordinary.
+    var file_buf: [512]u8 = undefined;
+    const file = try std.fmt.bufPrintSentinel(&file_buf, "{s}/regular", .{std.mem.span(directory)}, 0);
+    const file_fd = c.open(file, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
+    try std.testing.expect(file_fd >= 0);
+    _ = c.close(file_fd);
+    defer _ = c.unlink(file);
+    var invalid_buf: [512]u8 = undefined;
+    const invalid = try std.fmt.bufPrint(&invalid_buf, "{s}/child", .{file});
+    try std.testing.expectError(error.SourceInspectionFailed, inspect(invalid, &key, epoch, null, null, false));
 
     try std.testing.expectEqual(@as(c_int, 0), c.rmdir(stage));
     try std.testing.expectError(error.StagingAlias, inspect(indirect, &key, epoch, null, null, false));
