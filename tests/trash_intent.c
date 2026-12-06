@@ -10,6 +10,7 @@
 
 int rediwm_trash_intent_write(int, const char *);
 int rediwm_trash_intent_read(int, char [256]);
+int rediwm_trash_intent_clear(int, const char *);
 
 static void malformed(int dir, const char *bytes, size_t len) {
     int fd = openat(dir, "intent", O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -34,12 +35,18 @@ int main(void) {
     assert(rediwm_trash_intent_write(dir, "replacement") == EEXIST);
     assert(rediwm_trash_intent_read(dir, out) == 0);
     assert(!strcmp(out, "item\nname"));
+    assert(rediwm_trash_intent_clear(dir, "replacement") == ESTALE);
+    assert(rediwm_trash_intent_read(dir, out) == 0);
     assert(linkat(dir, "intent", dir, "alias", 0) == 0);
     assert(rediwm_trash_intent_read(dir, out) == EINVAL);
+    assert(rediwm_trash_intent_clear(dir, "item\nname") == EINVAL);
     assert(unlinkat(dir, "alias", 0) == 0);
     assert(fchmodat(dir, "intent", 0644, 0) == 0);
     assert(rediwm_trash_intent_read(dir, out) == EINVAL);
     assert(unlinkat(dir, "intent", 0) == 0);
+    assert(rediwm_trash_intent_write(dir, "finished") == 0);
+    assert(rediwm_trash_intent_clear(dir, "finished") == 0);
+    assert(rediwm_trash_intent_read(dir, out) == ENOENT);
     malformed(dir, "missing terminator", 18);
     malformed(dir, "a\0b", 4);
     malformed(dir, "../escape", sizeof "../escape");
