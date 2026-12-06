@@ -558,3 +558,74 @@ test "sizetree shutdown joins workers with pending retirement" {
     }
     svc.requestStop();
 }
+
+
+test "sizetree pending retirement does not evict unrelated roots to pay for retired slots" {
+    const svc = try Service.createWithBudget(std.testing.allocator, 0, auto, 2);
+    defer svc.destroy();
+    const root = try svc.newNode(key(1), "/old", .background);
+    for (2..1024) |ino| {
+        const member = try svc.newNode(key(ino), "member", .background);
+        try svc.attach(root, member);
+    }
+    const survivor = try svc.newNode(key(1024), "/survivor", .background);
+    const survivor_ref = svc.refOf(survivor);
+    svc.queueRemoved(root);
+    while (svc.hasPendingRemoval()) {
+        svc.maintainBudget();
+        try equal(@as(?Id, survivor), svc.liveId(survivor_ref));
+        _ = svc.advanceRemoved(Service.removal_slice_budget);
+    }
+    svc.maintainBudget();
+    try equal(@as(usize, 1), svc.liveNodeCount());
+    try equal(@as(?Id, survivor), svc.liveId(survivor_ref));
+}
+
+test "sizetree live workers reclaim while viewport demand changes" {
+    const svc = try Service.createWithBudget(std.testing.allocator, 2, auto, 32);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    {
+        svc.lock();
+        defer svc.unlock();
+        const root = try svc.newNode(key(1), "/old", .background);
+        for (2..8192) |ino| {
+            const member = try svc.newNode(key(ino), "member", .background);
+            try svc.attach(root, member);
+        }
+        svc.queueRemoved(root);
+        try expect(!svc.advanceRemoved(Service.removal_slice_budget));
+        _ = c.pthread_cond_broadcast(&svc.cond);
+    }
+    // Use a temporary empty directory so requests exercise real resolution
+    // without scanning arbitrary host directories.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer std.testing.allocator.free(path);
+    for (0..256) |_| {
+        owner.beginViewport();
+        try expect(svc.requestOwned(&owner, path, .visible, .{}));
+        _ = svc.lookupOwned(&owner, path);
+        owner.endViewport();
+        svc.stopPath(&owner, path);
+        try expect(svc.requestOwned(&owner, path, .visible, .{ .force = true }));
+    }
+    const start = tree.nowMs();
+    while (tree.nowMs() - start < 5000) {
+        {
+            svc.lock();
+            defer svc.unlock();
+            if (!svc.hasPendingRemoval()) {
+                try equal(@as(usize, 0), svc.retired_roots);
+                try equal(@as(usize, 0), svc.reclaim_cursors);
+                try expect(svc.liveNodeCount() <= 32);
+                return;
+            }
+        }
+        const delay: c.struct_timespec = .{ .tv_sec = 0, .tv_nsec = std.time.ns_per_ms };
+        _ = c.nanosleep(&delay, null);
+    }
+    return error.RetirementTimedOut;
+}
