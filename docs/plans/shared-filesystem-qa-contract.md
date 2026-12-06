@@ -59,3 +59,11 @@ The current Python helpers are quiescent fixture controls, not a general product
 Before production adapters: strengthen evidence collection and containment, add explicit observation budgets, separate report and filesystem verdict, add post-injection baselines and negative controls for unintended descendants and missing parents. Unsupported mount namespace or kernel evidence is skip/inconclusive, never pass. Do not mount in the host namespace. No production hooks until Stage 1 review.
 
 Preserve all historical DnD assertions and evidence. Import reviewed QA commits with provenance. Production workstreams own implementation and implementation-specific tests; QA owns independent expectations and qualification. No critical integrity defect may be waived by weakening an assertion.
+
+## Increment 4 qualification API (2026-12-06)
+
+New independent `tests/shared_filesystem_verdict.py` separates `assess_filesystem` from `qualify`. The first uses only predeclared allowed snapshots and quiescent observed evidence. The second evaluates an explicit per-case outcome/report policy, separately observed terminal and retirement evidence, and yields PASS, FAIL or INCONCLUSIVE with filesystem outcome retained. Unknown observations never pass. A positive unauthorized mutation fails even if other evidence is unavailable. An explicit reporting mismatch fails even if the filesystem is safe. A permitted partial filesystem result is not a PASS unless the case explicitly permits its report and independently observes retirement.
+
+Fixture post-injection snapshots must be captured after adversarial changes and before production resumes. Adversarial changes are not automatically production violations. Qualification must preserve the original authorization separately: an authorized operation must not inherit permission to mutate a replacement. Tests cover the baseline distinction but cannot enforce this without an integrated adapter.
+
+The historical `classify` function and its DnD tests remain unchanged. The new module is opt-in; no consumer qualification is established by its self-tests. New self-tests are awaiting operator execution. Future adapters must define concrete semantics for report values, terminal state, and retirement rather than treating a transport acknowledgment as success.
