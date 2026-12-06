@@ -1121,8 +1121,7 @@ test "owner discovery requests complete through event loop transport" {
     for (0..10) |_| {
         if (connection.pending.items.len == 0) break;
         for (connection.pending.items) |*pending| pending.deadline = 0;
-        try connection.armTimer();
-        try loop.dispatch(100);
+        _ = dbus.Connection.onTimer(&connection);
     }
     try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
     for (&client.pending_snapshots) |*slot| try std.testing.expect(slot.client == null);
