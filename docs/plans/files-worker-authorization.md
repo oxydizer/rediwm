@@ -19,58 +19,34 @@ A deferred operation must not silently substitute a replacement object for the o
 - Linux renameat and unlinkat do not atomically compare an expected inode before mutating a directory entry. A pinned parent and a preceding identity check do not eliminate that race. Document residual races and require an explicit recovery or refusal policy before claiming safety.
 - External path-only clipboard and drag protocols cannot convey this authorization guarantee.
 
-## Stage 1 — Preserve authorization through dispatch
+## Scope and implementation rules
 
-Audit the transfer request, SourcePlan, job ownership, scheduling, worker task and execution call chain. Preserve the expected incarnation (device, inode, birth time where available, conservative ctime fallback otherwise). Do not replace the original expectation with newly observed metadata. Distinguish ordinary path-based requests from identity-bound requests; reject missing authorization for the latter. Check allocation failure, cancellation, retries and ownership cleanup.
+This work fixes stale search authorization, not the entire Files operation engine. Extend existing request, job and worker structures; prefer an optional expected incarnation and shared validation helper over a new authorization subsystem. Inspect existing execution primitives before changing them. Introduce a new primitive only when a concrete safety gap cannot be closed with existing mechanisms.
 
-Exit: No identity-bound worker task loses the original expected identity. Deterministic tests verify propagation and stale rejection.
+Do not retain descriptors for entire selections. Acquire, validate, operate and release within existing bounded worker concurrency. Do not introduce a generalized descriptor manager or filesystem transaction engine. Reuse existing atomic publication, conflict handling and cleanup mechanisms. Recoverable deletion staging belongs to the native Trash workstream. Coordinate with staging ownership and shared mutation infrastructure; do not duplicate their mechanisms or prematurely merge their branches.
 
-## Stage 2 — Pin filesystem objects
+## Stage 1 — Propagate
 
-Inspect and reuse existing filesystem safety primitives. Pin source and destination parents; open source objects without following unintended symlinks. Validate identities against opened descriptors. Bound concurrent descriptors independently of selection size; use bounded preflight or refuse admission when the required safety contract cannot be met. Release descriptors on failure, cancellation and shutdown. Do not silently reopen an unvalidated path.
+Audit transfer requests, SourcePlan, job ownership, scheduling, worker tasks and execution. Preserve the original expected incarnation (device, inode, birth time where available, conservative ctime fallback otherwise). Do not replace the expectation with newly observed metadata. Distinguish ordinary path-based requests from identity-bound requests; reject missing authorization for the latter. Check ownership, allocation failure, cancellation and retries.
 
-Exit: Ancestor replacement cannot redirect an authorized operation to an unrelated object. Descriptor lifetime and exhaustion tests pass.
+Exit: No identity-bound worker task loses the original expectation. Regression tests verify propagation and stale rejection.
 
-## Stage 3 — Safe execution and publication
+## Stage 2 — Enforce
 
-| Operation | Strategy |
-|---|---|
-| Copy | Read from validated descriptors; stage output before publication. |
-| Move | Validate source and destination; enforce atomic conflict policy. |
-| Rename | Use pinned parents and explicit identity checks; account for residual namespace races. |
-| Delete | Prefer recoverable staging where supported; validate before removal; preserve unrelated replacements. |
-| Archive creation | Read authorized sources through validated descriptors. |
-| Permissions | Use descriptor-based changes where supported. |
+Validate the expected identity at existing worker execution boundaries. Extend existing descriptor-based checks rather than adding parallel mechanisms. For copy and archive reads, validate the opened source and use that descriptor where supported. For permission changes, prefer existing descriptor-based operations. For move, rename and deletion, use pinned parents and explicit identity checks where applicable; reuse existing conflict and publication mechanisms. Audit destination authorization, symlink traversal, recursion and cross-device operations only where relevant to identity-bound actions.
 
-Audit symlinks, directory recursion, cross-device moves, conflict retries and cleanup. For destructive operations, distinguish detection from prevention. Never claim that a check followed by a namespace mutation is atomic. Multi-source preflight rejects stale sets before starting; do not promise transactional rollback after execution starts unless implemented and tested.
+Reject stale multi-source sets during existing preflight. Do not implement transactional rollback for multi-source execution. Do not claim that preflight prevents later races or that a check followed by renameat/unlinkat is atomic. Document residual namespace races and use existing recovery or refusal policies; escalate concrete gaps to the responsible workstream.
 
-Exit: No known stale identity authorizes an operation. Failure paths preserve unrelated data. Residual kernel limitations have explicit documented policies.
+Exit: Known stale identities cannot authorize execution. Existing safety mechanisms are reused, resource use remains bounded, and residual limitations are explicit. Any proposed new primitive has a documented concrete justification.
 
-## Stage 4 — Adversarial qualification
+## Stage 3 — Qualify
 
-Introduce deterministic barriers or test hooks at relevant execution boundaries. Test:
+Add deterministic regressions at changed authorization boundaries: source replacement after preparation, ancestor or symlink substitution where descriptor access changes, stale destination, conflict retries, cancellation and resource failure. Test inode reuse and unavailable birth time where supported. Assert object identities and filesystem contents, not only errors. Use disposable fixtures. Test ordinary non-search operations for regressions.
 
-- Source replacement after preparation.
-- Parent directory replacement and symlink substitution.
-- Destination replacement and conflict-resolution races.
-- Inode reuse and unavailable birth time.
-- Partial multi-source failure.
-- Cancellation during staging.
-- Allocation and descriptor exhaustion.
-- Cleanup encountering an unrelated replacement.
+Focus fault injection on changed ownership and safety paths; exhaustive fault injection across unchanged operations is outside scope. Run diff checks, Files Debug and ReleaseSafe tests, production builds and targeted interactive scenarios. Complete allocator peak qualification for recursive result capacity growth, including failure and reuse. Record results against exact commits. The unrelated CUPS fixture failure remains outside this workstream.
 
-Assert filesystem contents, object identities, recoverability and resource cleanup, not just error codes. Use disposable fixtures. Verify ordinary non-search operations do not regress.
-
-Exit: All applicable adversarial tests pass; remaining limitations are explicit and supported by evidence.
-
-## Stage 5 — Release qualification
-
-Run diff checks, Files Debug and ReleaseSafe tests, production builds, interactive safety scenarios and resource benchmarks. Complete actual allocator peak qualification for recursive result capacity growth, including allocation failure and reuse. Record results against exact commits. The unrelated CUPS fixture failure is outside this workstream.
-
-Coordinate with shared mutation infrastructure, native Trash and staging ownership workstreams. Reuse their safety mechanisms after explicit coordination; do not prematurely merge or cherry-pick their branches. Do not merge into master without authorization.
-
-Exit: All relevant call chains audited; worker authorization and ownership qualified; resource bounds measured; residual races and external protocol limitations documented; integration dependencies resolved or explicitly identified.
+Exit: Relevant authorization call chains audited, regression tests pass, resource bounds verified, residual races and external protocol limitations documented, integration dependencies identified. Do not merge into master without explicit authorization.
 
 ## Implementation order
 
-Complete Stage 1 independently before changing execution primitives. Commit meaningful increments with regression tests. Qualify each stage before advancing. Filesystem integrity takes precedence over convenience and performance.
+Propagate, enforce, qualify. Commit meaningful increments and qualify each stage before advancing. Filesystem integrity takes precedence over convenience and performance, but new infrastructure requires evidence of necessity.
