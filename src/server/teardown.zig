@@ -20,6 +20,10 @@ pub fn deinit(server: *Server) void {
     // here. In both cases save before tearing down Xwayland or native clients.
     const already_terminating = server.shutting_down;
     server.shutting_down = true;
+    if (server.media_lifecycle) |lifecycle| {
+        server.media_lifecycle = null;
+        lifecycle.destroy();
+    }
     server.world.overview.cancel(&server.world);
     @import("../world/panorama.zig").close(server);
     server.startup_tasks.deinit();
