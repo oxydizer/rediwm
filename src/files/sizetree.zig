@@ -506,7 +506,9 @@ pub const Service = struct {
         }
     }
 
-    fn degradeNotifications(self: *Service) void {
+    /// Called with the service mutex held after a real directory read
+    /// confirms its notification watch could not be installed.
+    pub fn degradeNotifications(self: *Service) void {
         if (!self.notification_degraded) {
             self.notification_degraded = true;
             self.notification_retry_ms = nowMs() + 5000;
