@@ -51,7 +51,8 @@ int rediwm_trash_metadata_matches(int info, int staging, const char *name) {
         if (count > sizeof left) count = sizeof left;
         ssize_t a = pread(live, left, count, pos);
         ssize_t b = pread(snapshot, right, count, pos);
-        if ((a < 0 || b < 0) && errno == EINTR) continue;
+        if (a < 0 && errno == EINTR) continue;
+        if (b < 0 && errno == EINTR) continue;
         if (a != (ssize_t)count || b != (ssize_t)count ||
             memcmp(left, right, count)) { err = ESTALE; break; }
         pos += (off_t)count;
