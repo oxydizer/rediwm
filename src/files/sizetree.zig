@@ -112,6 +112,7 @@ pub const Node = struct {
     gen: u64 = 0,
     /// Content revision, independent of node lifetime and demand.
     mutation_revision: u64 = 0,
+    watch: platform.watch.Watch = platform.watch.none,
     live: bool = false,
     retired_root: bool = false,
     key: Key = .{ .dev = 0, .ino = 0 },
@@ -185,6 +186,8 @@ pub const Service = struct {
     // Optional until the process-owned dispatcher is integrated.
     mutation_hub: ?*@import("mutation_hub.zig").Hub = null,
     mutation_applied_epoch: u64 = 0,
+    watcher: ?platform.watch.Watcher = null,
+    watched: std.AutoHashMapUnmanaged(platform.watch.Watch, Ref) = .empty,
     mutex: c.pthread_mutex_t = undefined,
     lock_debug: bool = false,
     lock_acquired_ns: i64 = 0,
@@ -294,6 +297,8 @@ pub const Service = struct {
         for (self.threads) |thread| thread.join();
         // Workers have joined. Drain service-owned retirement before freeing storage.
         while (!self.advanceRemoved(std.math.maxInt(usize))) {}
+        if (self.watcher) |*watcher| watcher.deinit();
+        self.watched.deinit(self.allocator);
         const a = self.allocator;
         a.free(self.threads);
         for (self.nodes.items) |*node| if (node.live) {
@@ -422,6 +427,82 @@ pub const Service = struct {
     }
 
     /// The caller owns this registration and releases it before the service.
+    pub fn enableNotifications(self: *Service) void {
+        self.lockAt(@src());
+        defer self.unlock();
+        if (self.watcher != null) return;
+        self.watcher = platform.watch.Watcher.init() catch return;
+        _ = c.pthread_cond_broadcast(&self.cond);
+    }
+
+    // Worker-only registration before reading the directory. The service
+    // lock serializes watch ownership, event delivery and node retirement.
+    pub fn watchDirectory(self: *Service, ref: Ref, path: []const u8) void {
+        const watcher = self.watcher orelse return;
+        const id = self.liveId(ref) orelse return;
+        if (self.nodes.items[id].watch != platform.watch.none) return;
+        self.watched.ensureUnusedCapacity(self.allocator, 1) catch return;
+        const wd = watcher.add(path, platform.watch.Flags.listing) orelse return;
+        if (self.watched.get(wd)) |old| {
+            if (self.liveId(old)) |previous| {
+                self.nodes.items[previous].watch = platform.watch.none;
+                self.invalidateDirectoryLocked(old.key, false);
+            }
+        }
+        self.watched.putAssumeCapacity(wd, ref);
+        self.nodes.items[id].watch = wd;
+    }
+
+    fn forgetWatch(self: *Service, id: Id) void {
+        const node = &self.nodes.items[id];
+        const wd = node.watch;
+        node.watch = platform.watch.none;
+        if (wd == platform.watch.none) return;
+        if (self.watched.get(wd)) |ref| {
+            if (ref.gen != node.gen) return;
+            _ = self.watched.remove(wd);
+            if (self.watcher) |watcher| watcher.remove(wd);
+        }
+    }
+
+    fn dirtyAllWatched(self: *Service) void {
+        for (self.nodes.items, 0..) |node, index| {
+            if (node.live and node.parent == no_id and self.isVisible(@intCast(index)))
+                self.invalidateDirectoryLocked(node.key, true);
+        }
+        resolution.invalidateScopeLocked(self, "/");
+    }
+
+    fn notification(self: *Service, event: platform.watch.Event) void {
+        if (event.flags.overflow) {
+            self.dirtyAllWatched();
+            return;
+        }
+        const ref = self.watched.get(event.watch) orelse return;
+        const id = self.liveId(ref) orelse return;
+        if (event.flags.lost()) {
+            var path_buf: [4096]u8 = undefined;
+            const parent = self.nodes.items[id].parent;
+            self.forgetWatch(id);
+            if (parent != no_id) self.invalidateDirectoryLocked(self.nodes.items[parent].key, false);
+            self.invalidateDirectoryLocked(ref.key, true);
+            if (self.pathOf(id, &path_buf)) |path| resolution.invalidateScopeLocked(self, path);
+        } else if (event.flags.isChange()) {
+            self.invalidateDirectoryLocked(ref.key, false);
+        }
+    }
+
+    pub fn drainNotifications(self: *Service) void {
+        const watcher = self.watcher orelse return;
+        watcher.drainBounded(self, notification, 4) catch {
+            self.watcher.?.deinit();
+            self.watcher = null;
+            self.watched.clearRetainingCapacity();
+            for (self.nodes.items) |*node| node.watch = platform.watch.none;
+            self.dirtyAllWatched();
+        };
+    }
+
     pub fn registerOwner(self: *Service) Owner {
         return .{ .service = self };
     }
@@ -740,6 +821,7 @@ pub const Service = struct {
     fn freeOne(self: *Service, id: Id) void {
         const node = &self.nodes.items[id];
         if (!node.live) return;
+        self.forgetWatch(id);
         self.unqueue(id);
         reclaim.unlinkChildren(self, id);
         std.debug.assert(node.paths == null);

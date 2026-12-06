@@ -95,13 +95,13 @@ pub fn run(svc: *Service) void {
 /// Called with the mutex held after finding no scans or resolutions to
 /// dispatch. Retry after OOM even if the service receives no more requests.
 pub fn wait(svc: *Service) void {
-    if (!hasWork(svc)) {
+    if (!hasWork(svc) and svc.watcher == null) {
         svc.beforeWait();
         _ = c.pthread_cond_wait(&svc.cond, &svc.mutex);
         svc.resumedAfterWait(@src());
         return;
     }
-    const delay = retryDelay(svc);
+    const delay = if (!hasWork(svc)) @as(i64, 250) else retryDelay(svc);
     if (delay == 0) {
         // Another bounded batch is ready. Give requesters a turn first.
         svc.unlock();

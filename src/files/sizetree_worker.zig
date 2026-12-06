@@ -57,6 +57,7 @@ pub fn workerLoop(self: *Service) void {
 
     self.lockAt(@src());
     while (!self.stop) {
+        self.drainNotifications();
         if (self.hasPendingRemoval()) {
             const done = self.advanceRemoved(Service.removal_slice_budget);
             if (done) self.maintainBudget();
@@ -86,12 +87,15 @@ pub fn workerLoop(self: *Service) void {
                 self.lockAt(@src());
             },
             .scan => |scan| {
+                // Install notification coverage before observing contents.
+                self.watchDirectory(scan.ref, job.path.?);
                 // The path is in this worker's `path_buf`: read it unlocked.
                 self.unlock();
                 scratch.found.clearRetainingCapacity();
                 scratch.names.clearRetainingCapacity();
                 const result = readDirectory(self.allocator, job.path.?, scan.ref.key, dir_buf, &scratch.found, &scratch.names);
                 self.lockAt(@src());
+                self.drainNotifications();
                 if (self.acceptScan(scan.ref, scan.revision)) |id| {
                     if (result) |read| {
                         if (!read.opened) {
