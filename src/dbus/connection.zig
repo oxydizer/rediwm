@@ -174,6 +174,10 @@ pub const Connection = struct {
     /// Opt in to a wake source allocated at registration. Capacity changes
     /// can then schedule delivery without allocating a Wayland idle source.
     pub fn registerCapacityObserverWithWake(self: *Connection, observer: CapacityObserver) !void {
+        return self.registerCapacityWake(observer, attachCapacityWake);
+    }
+
+    fn registerCapacityWake(self: *Connection, observer: CapacityObserver, comptime attach: anytype) !void {
         try self.registerCapacityObserver(observer);
         errdefer self.unregisterCapacityObserver();
         // Linux EFD_NONBLOCK and EFD_CLOEXEC use the same values as SOCK_*.
@@ -181,8 +185,12 @@ pub const Connection = struct {
         const fd = eventfd(0, @intCast(flags));
         if (fd < 0) return error.CapacityWakeOpenFailed;
         errdefer _ = c.close(fd);
-        const source = try self.event_loop.?.addFd(*Connection, fd, .{ .readable = true }, onCapacityWake, self);
+        const source = try attach(self, fd);
         self.capacity_wake = .{ .fd = fd, .source = source };
+    }
+
+    fn attachCapacityWake(self: *Connection, fd: c_int) !*wl.EventSource {
+        return self.event_loop.?.addFd(*Connection, fd, .{ .readable = true }, onCapacityWake, self);
     }
 
     /// Cancel outstanding demand without unregistering the observer.
@@ -452,4 +460,39 @@ fn connectAuth(addr: address.Address, receive_fds: bool) !c_int {
 
 test {
     _ = @import("connection_tests.zig");
+}
+
+test "failed capacity wake attachment closes its fd and permits a fresh registration" {
+    const Fixture = struct {
+        threadlocal var failed_fd: c_int = -1;
+
+        fn attach(_: *Connection, fd: c_int) !*wl.EventSource {
+            failed_fd = fd;
+            return error.InjectedCapacityAttachmentFailure;
+        }
+
+        fn notified(owner: ?*anyopaque, _: *Connection) void {
+            const count: *usize = @ptrCast(@alignCast(owner.?));
+            count.* += 1;
+        }
+    };
+    const display = try wl.Server.create();
+    defer display.destroy();
+    const loop = display.getEventLoop();
+    var conn: Connection = .{ .allocator = std.testing.allocator, .fd = -1, .event_loop = loop };
+    defer conn.close();
+    var notices: usize = 0;
+    const observer: Connection.CapacityObserver = .{ .owner = &notices, .callback = Fixture.notified };
+
+    try std.testing.expectError(error.InjectedCapacityAttachmentFailure, conn.registerCapacityWake(observer, Fixture.attach));
+    try std.testing.expect(conn.capacity_observer == null);
+    try std.testing.expect(conn.capacity_wake == null);
+    try std.testing.expect(Fixture.failed_fd >= 0);
+    var counter: u64 = undefined;
+    const read_result = c.read(Fixture.failed_fd, @ptrCast(&counter), @sizeOf(u64));
+    try std.testing.expect(std.posix.errno(read_result) == .BADF);
+    try conn.registerCapacityObserverWithWake(observer);
+    try conn.armCapacityInterest(.{});
+    try loop.dispatch(0);
+    try std.testing.expectEqual(@as(usize, 1), notices);
 }
