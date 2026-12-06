@@ -34,6 +34,23 @@ const Fixture = struct {
             try body.variant("b");
             try body.boolean(true);
         }
+        try body.alignTo(8);
+        try body.string("Metadata");
+        try body.variant("a{sv}");
+        const metadata = try body.beginArray(8);
+        try body.alignTo(8);
+        try body.string("xesam:title");
+        try body.variant("s");
+        try body.string("Fixture track");
+        try body.alignTo(8);
+        try body.string("mpris:trackid");
+        try body.variant("o");
+        try body.objectPath("/fixture/track");
+        try body.endArray(metadata);
+        try body.alignTo(8);
+        try body.string("Position");
+        try body.variant("x");
+        try body.int(i64, 100);
         try body.endArray(props);
     }
 
@@ -75,6 +92,13 @@ const Fixture = struct {
         if (invalidate) try body.string("CanPause");
         try body.endArray(invalid);
         try conn.signal(player_path, properties, "PropertiesChanged", "sa{sv}as", &body);
+    }
+
+    fn emitSeek(conn: *C, position: i64) !void {
+        var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
+        defer body.deinit();
+        try body.int(i64, position);
+        try conn.signal(player_path, player_iface, "Seeked", "x", &body);
     }
 
     fn hello(owner: ?*anyopaque, conn: *C, result: C.Failure!dbus.wire.Message) void {
@@ -153,7 +177,7 @@ fn waitSnapshots(loop: *wl.EventLoop, client: *Client, expected: usize) !void {
     for (0..budget) |_| {
         if (client.failed) return error.DiscoveryFailed;
         var settled = client.playerRegistry().count == expected;
-        for (client.playerRegistry().entries[0..client.playerRegistry().count]) |entry| {
+        for (client.playerRegistry().entries[0..client.playerRegistry().count]) |*entry| {
             if (entry.revision == 0) settled = false;
         }
         for (&client.pending_owners) |*slot| {
@@ -229,6 +253,14 @@ pub fn main(init: std.process.Init) !void {
     const old_token = client.playerRegistry().entries[0].state.token;
     if (!std.mem.eql(u8, client.playerRegistry().entries[0].destination(), first.unique_name.?)) return error.WrongOwner;
     try waitState(loop, client, .playing, true);
+    if (!std.mem.eql(u8, client.playerRegistry().entries[0].snapshot.metadata.title.slice(), "Fixture track")) return error.MissingMetadata;
+    if (client.playerRegistry().entries[0].snapshot.position_us != 100) return error.MissingPosition;
+    try Fixture.emitSeek(first, 500);
+    for (0..100) |_| {
+        if (client.playerRegistry().entries[0].snapshot.position_us == 500) break;
+        try loop.dispatch(50);
+    }
+    if (client.playerRegistry().entries[0].snapshot.position_us != 500) return error.SeekSignalMissing;
     fixture.status = "Paused";
     try fixture.emit(first, false);
     try waitState(loop, client, .paused, true);
