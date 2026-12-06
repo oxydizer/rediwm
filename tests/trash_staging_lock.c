@@ -10,6 +10,7 @@
 #include "../src/platform/safe_fs.h"
 
 int rediwm_trash_staging_acquire(int root, int *out);
+int rediwm_trash_staging_require_empty(int staging);
 
 int main(void) {
     char path[] = "/tmp/rediwm-trash-lock-XXXXXX";
@@ -17,6 +18,7 @@ int main(void) {
     int root, stage, other = -1;
     assert(rediwm_fs_open_root(path, &root) == 0);
     assert(rediwm_trash_staging_acquire(root, &stage) == 0);
+    assert(rediwm_trash_staging_require_empty(stage) == 0);
     int err = rediwm_trash_staging_acquire(root, &other);
     assert(err == EWOULDBLOCK || err == EAGAIN);
     assert(other == -1);
@@ -34,7 +36,15 @@ int main(void) {
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     assert(rediwm_trash_staging_acquire(root, &stage) == 0);
     assert(faccessat(stage, "retained", F_OK, 0) == 0);
+    assert(rediwm_trash_staging_require_empty(stage) == ENOTEMPTY);
+    assert(rediwm_trash_staging_require_empty(stage) == ENOTEMPTY);
     assert(unlinkat(stage, "retained", 0) == 0);
+    assert(rediwm_trash_staging_require_empty(stage) == 0);
+    assert(symlinkat("/nonexistent", stage, ".hidden") == 0);
+    assert(rediwm_trash_staging_require_empty(stage) == ENOTEMPTY);
+    assert(unlinkat(stage, ".hidden", 0) == 0);
+    assert(rediwm_trash_staging_require_empty(stage) == 0);
+    assert(rediwm_trash_staging_require_empty(-1) == EBADF);
     assert(fchmod(stage, 0755) == 0);
     close(stage);
     assert(rediwm_trash_staging_acquire(root, &other) == EACCES);
