@@ -48,6 +48,13 @@ const restart_after_ms = 15000;
 const write_timeout_ms = 2000;
 const submit_ack_timeout_ms = 5000;
 const max_reply_bytes = 4 * 1024 * 1024;
+const notice_capacity = 16;
+
+const Notice = struct {
+    bytes: [256]u8 = undefined,
+    len: usize = 0,
+    critical: bool = false,
+};
 
 /// A submitted request, until its job ends.
 const Job = struct {
@@ -105,8 +112,8 @@ pub const Transfers = struct {
     // Guarded by the mutex.
     queue: std.ArrayList(Request) = .empty,
     landed: std.ArrayList(Landed) = .empty,
-    notice_buf: [256]u8 = undefined,
-    notice_len: usize = 0,
+    notices: [notice_capacity]Notice = undefined,
+    notice_count: usize = 0,
     // The thread's own.
     fd: c_int = -1,
     input: std.ArrayList(u8) = .empty,
@@ -185,16 +192,43 @@ pub const Transfers = struct {
     pub fn takeNotice(self: *Transfers, out: []u8) usize {
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
-        const length = @min(out.len, self.notice_len);
-        @memcpy(out[0..length], self.notice_buf[0..length]);
-        self.notice_len = 0;
+        if (self.notice_count == 0) return 0;
+        const first = self.notices[0];
+        const length = @min(out.len, first.len);
+        @memcpy(out[0..length], first.bytes[0..length]);
+        if (self.notice_count > 1) {
+            std.mem.copyForwards(Notice, self.notices[0 .. self.notice_count - 1], self.notices[1..self.notice_count]);
+        }
+        self.notice_count -= 1;
         return length;
     }
 
-    fn setNoticeLocked(self: *Transfers, text: []const u8) void {
-        const length = @min(text.len, self.notice_buf.len);
-        @memcpy(self.notice_buf[0..length], text[0..length]);
-        self.notice_len = length;
+    fn setNoticeLocked(self: *Transfers, message: []const u8) void {
+        // The observation warning must survive subsequent errors, including
+        // bursts that fill the bounded queue before the main loop reads it.
+        const critical = std.mem.eql(u8, message, unknown_outcome_notice);
+        if (self.notice_count == notice_capacity) {
+            var evict: ?usize = null;
+            for (self.notices[0..self.notice_count], 0..) |notice_entry, i| {
+                if (!notice_entry.critical) {
+                    evict = i;
+                    break;
+                }
+            }
+            if (evict) |i| {
+                std.mem.copyForwards(Notice, self.notices[i .. self.notice_count - 1], self.notices[i + 1 .. self.notice_count]);
+                self.notice_count -= 1;
+            } else {
+                // All pending messages warn about uncertain filesystem state.
+                // Preserve them rather than replacing one with a later notice.
+                return;
+            }
+        }
+        const entry = &self.notices[self.notice_count];
+        entry.len = @min(message.len, entry.bytes.len);
+        @memcpy(entry.bytes[0..entry.len], message[0..entry.len]);
+        entry.critical = critical;
+        self.notice_count += 1;
         signal(self.worker.wake_main);
     }
 
@@ -780,4 +814,37 @@ test "desktop transfers: acknowledgment timeout retires only the expired request
     var notice_buffer: [256]u8 = undefined;
     const len = transfers.takeNotice(&notice_buffer);
     try std.testing.expectEqualStrings(unknown_outcome_notice, notice_buffer[0..len]);
+}
+
+
+test "desktop transfers: unknown outcome survives later notices" {
+    var worker: Worker = undefined;
+    worker.wake_main = -1;
+    var transfers: Transfers = undefined;
+    try transfers.init(&worker);
+    defer transfers.deinit();
+
+    transfers.notice("{s}", .{unknown_outcome_notice});
+    transfers.notice("Files operation refused", .{});
+    var out: [256]u8 = undefined;
+    var len = transfers.takeNotice(&out);
+    try std.testing.expectEqualStrings(unknown_outcome_notice, out[0..len]);
+    len = transfers.takeNotice(&out);
+    try std.testing.expectEqualStrings("Files operation refused", out[0..len]);
+    try std.testing.expectEqual(@as(usize, 0), transfers.takeNotice(&out));
+}
+
+test "desktop transfers: full notice queue retains unknown outcome" {
+    var worker: Worker = undefined;
+    worker.wake_main = -1;
+    var transfers: Transfers = undefined;
+    try transfers.init(&worker);
+    defer transfers.deinit();
+
+    transfers.notice("{s}", .{unknown_outcome_notice});
+    for (0..notice_capacity + 5) |_| transfers.notice("Later noncritical event", .{});
+    try std.testing.expectEqual(notice_capacity, transfers.notice_count);
+    var out: [256]u8 = undefined;
+    const len = transfers.takeNotice(&out);
+    try std.testing.expectEqualStrings(unknown_outcome_notice, out[0..len]);
 }
