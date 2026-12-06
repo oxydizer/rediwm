@@ -357,3 +357,25 @@ Pinned 3308bbece771a75bbd92e7cadf9b3728ac1704d5, not latest-master claim. This r
 - io_detach.zig:86–154 retains metadata comparison and final-component nofollow but unlinkat follows verification; no atomic conditional unlink. Full caller/authorization chain remains pending, do not count as new reproduction.
 
 QA: A08 native FreeBSD link success/source unlink failure and rollback replacement, directory fallback race for reachable callers, positive atomic exclusion and unsupported capability; simulations separate. A04 selected Trash payload/metadata substitution, FreeBSD orphan scan gap only on revision with that path. A09 suspend queued deletion before child launch, substitute root, verify A/B/sentinel; cancel after partial deletion and compare actual outcome to job report. Disposable fixtures only. No runtime tests. Proposed owners platform/transfer and Native Trash/deletion workstreams; no dates assigned. Next refresh master and branch delta, trace remaining callers and consolidate interim dispositions with owner and QA. No production changes.
+
+### Stage 1A — increment 4: initial triage consolidation and QA handoff
+
+Master ref rechecked: 3308bbece771a75bbd92e7cadf9b3728ac1704d5, compare identical. GIO paths remain in inspected master; reported removal not established at this ref. Recheck relevant branch/merge before mitigation.
+
+A07 external admission: io_service_external.zig:63–65 maps only pause/resume/cancel controls; :101 submitExternal requires submit_job and payload, valid consumer and bounded capacity. io_endpoint.zig:523 constructs submit_job. No arbitrary conflict resolution route established through these interfaces. A07 remains registered-window scope validation defect, not demonstrated external exploit.
+
+A10 R01/R02/R03 P0/E1: io_operation_executor.zig:501 constructs detach input from entry.kind and entry.metadata, :1053 dispatches detach_source to io_detach. io_detach requires device/inode, verifies current kind and identity, then unlinkat. Existing protection must remain. Original authorization versus discovery metadata provenance and ancestor/mount evidence require further audit; residual check/unlink race is source-confirmed, not a demonstrated substitution outcome. Proposed preserve original authorization and qualify containment, reject when required guarantee unavailable. QA separate pre-verification substitution (negative control should reject) from post-verification residual race. Do not weaken existing checks.
+
+Initial investigation coverage complete for planned seven areas; Stage 1A closure NOT achieved. Interim register (proposed, pending owner approval):
+- A01 staging path deletion: staging lead; restrict unverified cleanup, retain recovery obligation; QA A01.1/2.
+- A02 archive obligation loss: staging lead; separate job retirement and recovery ownership; QA A02.1.
+- A03/A04 Trash restore/delete/orphans: Native Trash consumer; audit current branch and mitigate reachable legacy paths; QA A03.1/A04.
+- A05/A06 Replace/Merge: Files transfer service with Live Search coordination; restrict missing original destination authorization; QA A05.1/A06.1/2.
+- A07 rename scope: Files transfer service; service-derived parent/validated leaf and visible rejection; QA A07.1/2/3.
+- A08 FreeBSD fallback: platform/transfer and affected consumers; require qualified atomic destination exclusion, explicit unsupported; native QA.
+- A09 permanent deletion: Files deletion/Native Trash consumer coordination; evidence-bound dispatch and actual progress; QA queued substitution/partial cancellation.
+- A10 detach: Files transfer/Live Search; preserve current evidence checks, audit provenance and qualify residual guarantees; QA pre/post verification.
+
+All proposed P0 dispositions hold qualification of affected paths until required guarantees established or owner-approved restriction/mitigation; no blanket release freeze or accepted residual risk. A02 P1 unless unauthorized mutation established; A07 potential P0 conditional on redirection. All E1, no new E2/E3/E4. Owners are proposed roles, not confirmed assignments; target dates unset pending owner coordination. Remaining non-Files rename caller inventory, exact detach provenance, current consumer branch reconciliation, endpoint completeness, staging completion and runtime/platform evidence remain explicit followups.
+
+QA handoff: prioritize A01/A05/A06/A09/A03/A04 for deterministic pre-mutation substitutions; A07 input validation separately; A02 failure ownership; A10 pre/post boundary distinction; A08 native FreeBSD when available. QA selects independent oracles, disposable fixtures, exact revision and build provenance; reuse existing harness and negative controls. No production hooks or edits authorized by this record. Ask QA for feasible test plan and blockers, consumers for actual current branch reachability and mitigation proposals, owner for release dispositions/owners/dates. Stage 1B recovery/threat model may proceed in parallel; Stage 2 remains gated.
