@@ -606,8 +606,9 @@ def run(new_file_only=False):
             close_files()
             real_files.unlink()
             files_marker.unlink()
-            click(48,60,273);key(108);key(28)
-            wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(home), 'Home menu should only offer Open')
+            # Home now offers Open and Properties; two Down presses wrap to Open.
+            click(48,60,273);key(108);key(108);key(28)
+            wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(home), 'Home menu should wrap from Properties to Open')
             files_marker.unlink()
             click(48,172,273);key(108);key(108);key(108);key(28)
             wait_for(lambda: files_marker.exists() and files_marker.read_text()==str(trash_dir), 'Trash menu should wrap from Properties to Open')
