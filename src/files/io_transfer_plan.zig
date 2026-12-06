@@ -136,7 +136,7 @@ pub fn prepare(
             defer allocator.free(planned_z);
             const observed = @import("io_discovery.zig").inspectStatAt(c.AT_FDCWD, planned_z) orelse
                 return error.StaleTransferSource;
-            if (!matchesIncarnation(expected, observed) or
+            if (!@import("io_discovery.zig").matchesIncarnation(expected, observed) or
                 observed.device_id != @as(u64, @intCast(source_stat.st_dev)) or
                 observed.inode_id != @as(u64, @intCast(source_stat.st_ino)) or
                 observed.ctime_sec != source_stat.st_ctim.tv_sec or
@@ -282,13 +282,6 @@ fn validAbsolutePath(path: []const u8) bool {
         std.mem.indexOfScalar(u8, path, 0) == null;
 }
 
-fn matchesIncarnation(expected: @import("app_model.zig").SearchIncarnation, observed: @import("io_discovery.zig").EntryStat) bool {
-    return expected.device == observed.device_id and
-        expected.inode == observed.inode_id and
-        expected.birthtime_valid == observed.birthtime_valid and
-        expected.seconds == (if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec) and
-        expected.nanoseconds == (if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec);
-}
 
 test "retained clipboard identity rejects entire transfer after source replacement" {
     const allocator = std.testing.allocator;
