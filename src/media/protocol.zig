@@ -15,6 +15,7 @@ pub const OwnerChange = struct {
 pub const PropertyUpdate = struct {
     player: Player,
     needs_refresh: bool = false,
+    observed: bool = false,
 };
 
 /// Decode org.freedesktop.DBus.NameOwnerChanged (sss).
@@ -46,7 +47,8 @@ pub fn propertiesChanged(message: wire.Message, current: Player) !PropertyUpdate
     const iface = try body.string();
     if (!std.mem.eql(u8, iface, "org.mpris.MediaPlayer2.Player")) return error.UnexpectedInterface;
 
-    var next = try decodeProperties(&body, current);
+    var decoded = try decodeProperties(&body, current);
+    const next = &decoded.player;
 
     var invalidated = try body.array(4);
     var needs_refresh = false;
@@ -57,7 +59,9 @@ pub fn propertiesChanged(message: wire.Message, current: Player) !PropertyUpdate
     }
     try invalidated.done();
     try body.done();
-    return .{ .player = next, .needs_refresh = needs_refresh };
+    decoded.needs_refresh = needs_refresh;
+    decoded.observed = decoded.observed or needs_refresh;
+    return decoded;
 }
 
 /// A complete snapshot starts from defaults: omitted capabilities are false.
@@ -66,17 +70,19 @@ pub fn getAll(message: wire.Message, token: u64) !Player {
     var body = message.body;
     const next = try decodeProperties(&body, .{ .token = token });
     try body.done();
-    return next;
+    return next.player;
 }
 
-fn decodeProperties(body: *wire.Reader, current: Player) !Player {
-    var next = current;
+fn decodeProperties(body: *wire.Reader, current: Player) !PropertyUpdate {
+    var decoded: PropertyUpdate = .{ .player = current };
+    const next = &decoded.player;
     var values = try body.array(8);
     while (values.offset < values.bytes.len) {
         try values.alignTo(8);
         const key = try values.string();
         const sig = try values.variant();
         if (std.mem.eql(u8, key, "PlaybackStatus")) {
+            decoded.observed = true;
             if (!std.mem.eql(u8, sig, "s")) return error.InvalidProperty;
             const status = try values.string();
             next.playback = if (std.mem.eql(u8, status, "Playing")) .playing else if (std.mem.eql(u8, status, "Paused")) .paused else if (std.mem.eql(u8, status, "Stopped")) .stopped else .unknown;
@@ -85,6 +91,7 @@ fn decodeProperties(body: *wire.Reader, current: Player) !Player {
             std.mem.eql(u8, key, "CanPause") or
             std.mem.eql(u8, key, "CanGoNext") or
             std.mem.eql(u8, key, "CanGoPrevious")) {
+            decoded.observed = true;
             if (!std.mem.eql(u8, sig, "b")) return error.InvalidProperty;
             const value = try values.boolean();
             if (std.mem.eql(u8, key, "CanControl")) next.can_control = value else if (std.mem.eql(u8, key, "CanPlay")) next.can_play = value else if (std.mem.eql(u8, key, "CanPause")) next.can_pause = value else if (std.mem.eql(u8, key, "CanGoNext")) next.can_next = value else next.can_previous = value;
@@ -94,7 +101,7 @@ fn decodeProperties(body: *wire.Reader, current: Player) !Player {
     }
     try values.done();
 
-    return next;
+    return decoded;
 }
 
 test "NameOwnerChanged validates envelope and decodes all three names" {
