@@ -99,8 +99,10 @@ class Headless:
         self.ipc = None
         try:
             self.ipc = IPCClient(root, timeout=15).__enter__()
-            self.ipc.wait_for("wallpaper_presented", timeout_ms=10000)
+            self.ipc.get_version()
+            self.ipc.wait_for_frame(timeout_ms=10000)
         except BaseException:
+            self.dump()
             self.close()
             raise
 
