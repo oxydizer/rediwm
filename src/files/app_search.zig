@@ -1812,6 +1812,7 @@ test "recursive result descendant pruning preserves index positions and accounti
             .parent_ctime_nsec = 5,
         });
         app.recursive_result_bytes += resultCharge(name.len, label.len, owned_path.len) + result_index_charge;
+        app.recursive_result_reserved_slots += 1;
     }
 
     try std.testing.expectEqual(@as(usize, 1), pruneDescendants(&app, "/root/dir"));
@@ -1851,6 +1852,48 @@ test "recursive result descendant pruning preserves index positions and accounti
     try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
 }
 
+
+test "recursive result storage reservation is reused across repeated pruning" {
+    const allocator = std.testing.allocator;
+    var app = App{
+        .allocator = allocator,
+        .io = undefined,
+        .environ = undefined,
+        .theme_cfg = undefined,
+        .worker = undefined,
+        .history = .{ .allocator = allocator, .current = "/" },
+        .home_dir = "/",
+        .items_arena = std.heap.ArenaAllocator.init(allocator),
+        .recursive_search_active = true,
+    };
+    defer app.items_arena.deinit();
+    defer clearResults(&app);
+    const retained = 3 * @sizeOf(Item) + result_index_charge;
+    const entry: @import("io_discovery.zig").SearchEntry = .{
+        .name = undefined,
+        .kind = .other,
+        .metadata = .{ .size = 12, .device_id = 4, .inode_id = 9 },
+    };
+    for (0..1024) |_| {
+        const name = try allocator.dupe(u8, "needle.txt");
+        const label = try allocator.dupe(u8, "needle.txt");
+        const path = try allocator.dupeSentinel(u8, "/root/needle.txt", 0);
+        admitResult(&app, entry, 4, 9, 11, 12, 13, 14, 0, 0, false, 0, name, label, path) catch |err| {
+            allocator.free(name);
+            allocator.free(label);
+            freeSentinel(allocator, path);
+            return err;
+        };
+        try std.testing.expectEqual(retained + resultPayloadCharge(name.len, label.len, path.len), app.recursive_result_bytes);
+        try std.testing.expectEqual(@as(usize, 1), pruneConfirmedRemoval(&app, "/root/needle.txt", false));
+        try std.testing.expectEqual(retained, app.recursive_result_bytes);
+        try std.testing.expectEqual(@as(usize, 1), app.recursive_result_reserved_slots);
+        try std.testing.expect(resultIndexConsistent(&app));
+    }
+    clearResults(&app);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_bytes);
+    try std.testing.expectEqual(@as(usize, 0), app.recursive_result_reserved_slots);
+}
 
 test "recursive result admission rolls back both structures on reservation failures" {
     var induced: usize = 0;
@@ -2026,6 +2069,7 @@ test "replayed parent batches update indexed results without duplicating them" {
         .parent_ctime_nsec = 14,
     });
     app.recursive_result_bytes = resultCharge(name.len, label.len, path.len) + result_index_charge;
+    app.recursive_result_reserved_slots = 1;
 
     for (0..2) |batch_index| {
         var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
@@ -2146,6 +2190,7 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
         .parent_revision = 17,
     });
     app.recursive_result_bytes += resultCharge(directory_name.len, directory_label.len, directory_path.len) + result_index_charge;
+    app.recursive_result_reserved_slots += 1;
 
     const child_name = try allocator.dupe(u8, "needle-child.txt");
     const child_label = try allocator.dupe(u8, "needle/needle-child.txt");
@@ -2179,6 +2224,7 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
         .parent_revision = 18,
     });
     app.recursive_result_bytes += resultCharge(child_name.len, child_label.len, child_path.len) + result_index_charge;
+    app.recursive_result_reserved_slots += 1;
 
     app.items.items[0].search_session = session_id;
     app.items.items[0].search_generation = lease.generation;
@@ -2314,6 +2360,7 @@ test "unavailable recursive root clears stale results but preserves the query" {
         .inode = 9,
     });
     app.recursive_result_bytes = resultCharge(name.len, label.len, path.len) + result_index_charge;
+    app.recursive_result_reserved_slots = 1;
 
     markRecursiveRootUnavailable(&app);
 
@@ -2392,6 +2439,7 @@ test "nonmatching replaced directories still prune their matching descendants" {
         .parent_ctime_nsec = 1,
     });
     app.recursive_result_bytes = resultCharge(name.len, label.len, path.len) + result_index_charge;
+    app.recursive_result_reserved_slots = 1;
 
     var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
     try batch.entries.append(allocator, .{
