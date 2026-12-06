@@ -205,6 +205,24 @@ fn removeContents(dir: c_int, device: u64, depth: usize) !void {
     }
 }
 
+test "staging cleanup removes captured tree and its private quarantine" {
+    if (!platform.fs.hasAtomicRenameNoReplace()) return error.SkipZigTest;
+    var template = "/tmp/rediwm-staging-empty-XXXXXX".*;
+    const parent = c.mkdtemp(&template) orelse return error.MkdtempFailed;
+    defer _ = c.rmdir(parent);
+    const stage = try createNamed(std.testing.allocator, std.mem.span(parent), "staging");
+    defer std.testing.allocator.free(stage.path);
+    defer stage.root.deinit();
+    const member = "member.txt";
+    const fd = c.openat(stage.root.dir_fd, member, c.O_CREAT | c.O_EXCL | c.O_WRONLY | c.O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd < 0) return error.StagingCreateFailed;
+    _ = c.close(fd);
+
+    try stage.root.remove("staging");
+    try std.testing.expect(dirwalk.statAt(stage.root.parent_fd, "staging") == null);
+    try std.testing.expect(dirwalk.statAt(stage.root.parent_fd, stage.root.quarantine.basename()) == null);
+}
+
 test "staging cleanup refuses a captured replacement and leaves a new public entry alone" {
     if (!platform.fs.hasAtomicRenameNoReplace()) return error.SkipZigTest;
     var template = "/tmp/rediwm-staging-cleanup-XXXXXX".*;
