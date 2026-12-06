@@ -3281,3 +3281,122 @@ test "authorized directory copy refuses a replacement before destination creatio
     try std.testing.expectEqual(@as(c_int, 0), c.lstat(source_z, &stat));
     try std.testing.expectEqual(@as(c_int, 0), c.lstat(original_z, &stat));
 }
+
+test "authorized source detach rejects a replacement even if discovery metadata names it" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const original = try join(allocator, temp, "original");
+    defer allocator.free(original);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    defer {
+        cleanup(source, false);
+        cleanup(original, false);
+        cleanup(destination_dir, true);
+        cleanup(temp, true);
+    }
+    try makeDirectory(destination_dir);
+    try writeFile(source, "original");
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const original_z = try allocZ(allocator, original);
+    defer allocator.free(original_z);
+    const observed = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    try std.testing.expectEqual(@as(c_int, 0), c.rename(source_z, original_z));
+    try writeFile(source, "replacement");
+
+    // Model a newer filesystem observation: metadata now names the replacement,
+    // but the selected result must retain its original authorization.
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "source",
+        .regular_file,
+        try metadataForPath(source),
+        null,
+    );
+    try manager.setRootSourcePath(job, root, source);
+    try manager.setRootExpectedIncarnation(job, root, expected);
+    try manager.setDestinationDirectory(job, destination_dir);
+    const operation = try manager.addEntryOperation(job, root, .detach_source);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    try std.testing.expectEqual(io_manager.OperationState.failed, manager.operationState(job, operation).?);
+
+    const replacement = try readFile(allocator, source);
+    defer allocator.free(replacement);
+    try std.testing.expectEqualStrings("replacement", replacement);
+    const preserved = try readFile(allocator, original);
+    defer allocator.free(preserved);
+    try std.testing.expectEqualStrings("original", preserved);
+}
+
+test "authorized source detach permits an unchanged regular file" {
+    const allocator = std.testing.allocator;
+    var temp_buffer: [256]u8 = undefined;
+    const temp = try makeTempDir(&temp_buffer);
+    const source = try join(allocator, temp, "source");
+    defer allocator.free(source);
+    const destination_dir = try join(allocator, temp, "destination");
+    defer allocator.free(destination_dir);
+    defer {
+        cleanup(source, false);
+        cleanup(destination_dir, true);
+        cleanup(temp, true);
+    }
+    try makeDirectory(destination_dir);
+    try writeFile(source, "unchanged");
+    const source_z = try allocZ(allocator, source);
+    defer allocator.free(source_z);
+    const observed = io_discovery.inspectStatAt(c.AT_FDCWD, source_z) orelse
+        return error.StatFailed;
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = observed.device_id,
+        .inode = observed.inode_id,
+        .birthtime_valid = observed.birthtime_valid,
+        .seconds = if (observed.birthtime_valid) observed.birthtime_sec else observed.ctime_sec,
+        .nanoseconds = if (observed.birthtime_valid) observed.birthtime_nsec else observed.ctime_nsec,
+    };
+    var manager = io_manager.Manager.init(allocator);
+    defer manager.deinit();
+    const job = try manager.createJob(null);
+    const root = try manager.addTreeRoot(
+        job,
+        "source",
+        .regular_file,
+        try metadataForPath(source),
+        null,
+    );
+    try manager.setRootSourcePath(job, root, source);
+    try manager.setRootExpectedIncarnation(job, root, expected);
+    try manager.setDestinationDirectory(job, destination_dir);
+    const operation = try manager.addEntryOperation(job, root, .detach_source);
+    try manager.queueJob(job);
+
+    var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
+    defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, operation).?);
+    var stat: c.struct_stat = undefined;
+    try std.testing.expect(c.lstat(source_z, &stat) != 0);
+}
