@@ -13,6 +13,7 @@ const name = "org.mpris.MediaPlayer2.rediwm_test";
 
 const Fixture = struct {
     command_count: usize = 0,
+    report_commands: bool = false,
     expected_method: ?[]const u8 = null,
     ready: bool = false,
     status: []const u8 = "Playing",
@@ -43,6 +44,7 @@ const Fixture = struct {
         }
         try reader.done();
         self.command_count += 1;
+        if (self.report_commands) std.debug.print("MEDIA: command {d} {s}\n", .{ self.command_count, method });
         var body: wire.Writer = .{ .allocator = std.heap.c_allocator };
         defer body.deinit();
         try conn.reply(request, "", &body);
@@ -401,6 +403,17 @@ pub fn main(init: std.process.Init) !void {
     defer display.destroy();
     const loop = display.getEventLoop();
     const environ = init.minimal.environ;
+    if (environ.getPosix("REDIWM_TEST_MEDIA_FIXTURE") != null) {
+        const conn = try C.openSession(allocator, loop, environ);
+        defer conn.destroy();
+        var fixture: Fixture = .{ .report_commands = true };
+        try fixture.install(conn);
+        _ = try conn.hello(&fixture, Fixture.hello);
+        try waitFixture(loop, &fixture);
+        std.debug.print("MEDIA: ready\n", .{});
+        while (!conn.closed) try loop.dispatch(-1);
+        return error.FixtureDisconnected;
+    }
     if (environ.getPosix("REDIWM_TEST_BUS_RESTART") != null) return testDaemonRestart(loop, environ);
     try testLifecycleAuthCancellation(loop);
     const first = try C.openSession(allocator, loop, environ);
