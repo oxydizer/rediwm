@@ -21,6 +21,8 @@ pub const SourcePlan = struct {
     destination_name_owned: ?[]u8 = null,
     kind: io_tree.EntryKind,
     metadata: io_tree.Metadata,
+    /// Original authorization, not metadata refreshed during preparation.
+    expected_incarnation: ?@import("app_model.zig").SearchIncarnation = null,
     symlink_target: ?[]u8 = null,
     same_device: bool,
 };
@@ -175,6 +177,7 @@ pub fn prepare(
             .path_owned = resolved_source != null,
             .destination_name = name,
             .kind = kind,
+            .expected_incarnation = source.expected_incarnation,
             .metadata = .{
                 .size = if (kind == .directory) 0 else @intCast(@max(source_stat.st_size, 0)),
                 .mode = @intCast(source_stat.st_mode),
