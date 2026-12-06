@@ -629,3 +629,75 @@ test "sizetree live workers reclaim while viewport demand changes" {
     }
     return error.RetirementTimedOut;
 }
+
+fn waitForLiveSize(svc: *Service, owner: *tree.Owner, path: []const u8, bytes: i64) !void {
+    const start = tree.nowMs();
+    while (tree.nowMs() - start < 5000) {
+        const info = svc.lookupOwned(owner, path);
+        if (info.status == .exact and info.bytes == bytes) return;
+        const delay: c.struct_timespec = .{ .tv_sec = 0, .tv_nsec = 10 * std.time.ns_per_ms };
+        _ = c.nanosleep(&delay, null);
+    }
+    const info = svc.lookupOwned(owner, path);
+    std.debug.print("live size timeout: {s}: expected {d}, got {d} ({s})\n", .{ path, bytes, info.bytes, @tagName(info.status) });
+    return error.LiveSizeTimedOut;
+}
+
+test "sizetree notifications update nested sizes without another request" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(std.testing.io, "nested", .default_dir);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "nested/file", .data = "abc" });
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
+    defer a.free(root);
+    const svc = try Service.create(a, 2, auto);
+    defer svc.destroy();
+    svc.enableNotifications();
+    if (svc.watcher == null) return error.SkipZigTest;
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    try expect(svc.requestOwned(&owner, root, .visible, .{}));
+    try waitForLiveSize(svc, &owner, root, 3);
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "nested/file", .data = "abcdef" });
+    try waitForLiveSize(svc, &owner, root, 6);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "nested/added", .data = "1234" });
+    try waitForLiveSize(svc, &owner, root, 10);
+    try tmp.dir.deleteFile(std.testing.io, "nested/file");
+    try waitForLiveSize(svc, &owner, root, 4);
+    try tmp.dir.rename("nested", tmp.dir, "renamed", std.testing.io);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "renamed/added", .data = "12345678" });
+    try waitForLiveSize(svc, &owner, root, 8);
+    try tmp.dir.deleteFile(std.testing.io, "renamed/added");
+    try tmp.dir.deleteDir(std.testing.io, "renamed");
+    try waitForLiveSize(svc, &owner, root, 0);
+}
+
+test "sizetree notifications update both measured folders after file move" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(std.testing.io, "left", .default_dir);
+    try tmp.dir.createDir(std.testing.io, "right", .default_dir);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "left/file", .data = "12345" });
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
+    defer a.free(root);
+    const left = try std.fs.path.join(a, &.{ root, "left" });
+    defer a.free(left);
+    const right = try std.fs.path.join(a, &.{ root, "right" });
+    defer a.free(right);
+    const svc = try Service.create(a, 2, auto);
+    defer svc.destroy();
+    svc.enableNotifications();
+    if (svc.watcher == null) return error.SkipZigTest;
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    try expect(svc.requestOwned(&owner, left, .visible, .{}));
+    try expect(svc.requestOwned(&owner, right, .visible, .{}));
+    try waitForLiveSize(svc, &owner, left, 5);
+    try waitForLiveSize(svc, &owner, right, 0);
+    try tmp.dir.rename("left/file", tmp.dir, "right/file", std.testing.io);
+    try waitForLiveSize(svc, &owner, left, 0);
+    try waitForLiveSize(svc, &owner, right, 5);
+}
