@@ -179,7 +179,22 @@ pub fn pasteLocal(self: *App) void {
     const sources = dupePaths(self.clipboard.items) orelse return;
     if (sources.len == 0) return a.free(sources);
     const destination = a.dupe(u8, self.worker.dir) catch return freePaths(sources);
-    self.worker.transfers.submit(.{ .operation = if (self.cut) .move else .copy, .sources = sources, .destination = destination });
+    const places = a.alloc(grid.Cell, sources.len) catch null;
+    if (places) |cells| {
+        const anchor = self.geometry.snap(self.x, self.y);
+        const first = iconOf(self, sources[0]);
+        for (cells, sources) |*cell, source| {
+            cell.* = anchor;
+            if (first) |origin| {
+                if (iconOf(self, source)) |index| {
+                    const from = self.icons.items[origin].cell;
+                    const to = self.icons.items[index].cell;
+                    cell.* = .{ .col = anchor.col + to.col - from.col, .row = anchor.row + to.row - from.row };
+                }
+            }
+        }
+    }
+    self.worker.transfers.submit(.{ .operation = if (self.cut) .move else .copy, .sources = sources, .destination = destination, .places = places });
 }
 
 fn dupePaths(paths: []const []const u8) ?[]const []const u8 {
