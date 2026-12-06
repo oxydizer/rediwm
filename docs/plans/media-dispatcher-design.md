@@ -62,7 +62,7 @@ The pump runs from bootstrap acknowledgement, media reply and relevant signal ha
 - `zig build test-media-bus --summary all` passed both private-bus scenarios. They covered registry capacity, excluded-player recovery, discovery, owner replacement, snapshots, signals, invalidation and refresh coalescing.
 - `git diff --check` passed. Local status showed the pre-existing edit to `src/media/selection.zig`.
 
-The command block passed 7/7. ReleaseSafe and full production builds remain deferred to PR preparation. 
+The command block passed 7/7. ReleaseSafe and full production builds remain deferred to PR preparation.
 ## Transport failure regressions qualified in Debug
 
 - `914aba31` injects failure after the eventfd opens and before it attaches to Wayland. It checks that the fd closes, observer state clears and registration can succeed on retry.
