@@ -3292,7 +3292,10 @@ test "authorized source detach rejects a replacement even if discovery metadata 
     defer allocator.free(original);
     const destination_dir = try join(allocator, temp, "destination");
     defer allocator.free(destination_dir);
+    const copied = try join(allocator, destination_dir, "source");
+    defer allocator.free(copied);
     defer {
+        cleanup(copied, false);
         cleanup(source, false);
         cleanup(original, false);
         cleanup(destination_dir, true);
@@ -3331,11 +3334,16 @@ test "authorized source detach rejects a replacement even if discovery metadata 
     try manager.setRootSourcePath(job, root, source);
     try manager.setRootExpectedIncarnation(job, root, expected);
     try manager.setDestinationDirectory(job, destination_dir);
+    const copy_operation = try manager.addEntryOperation(job, root, .copy_file);
     const operation = try manager.addEntryOperation(job, root, .detach_source);
     try manager.queueJob(job);
 
     var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
     defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, copy_operation).?);
     try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
     try waitForOne(&runtime);
     try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
@@ -3357,7 +3365,10 @@ test "authorized source detach permits an unchanged regular file" {
     defer allocator.free(source);
     const destination_dir = try join(allocator, temp, "destination");
     defer allocator.free(destination_dir);
+    const copied = try join(allocator, destination_dir, "source");
+    defer allocator.free(copied);
     defer {
+        cleanup(copied, false);
         cleanup(source, false);
         cleanup(destination_dir, true);
         cleanup(temp, true);
@@ -3388,11 +3399,16 @@ test "authorized source detach permits an unchanged regular file" {
     try manager.setRootSourcePath(job, root, source);
     try manager.setRootExpectedIncarnation(job, root, expected);
     try manager.setDestinationDirectory(job, destination_dir);
+    const copy_operation = try manager.addEntryOperation(job, root, .copy_file);
     const operation = try manager.addEntryOperation(job, root, .detach_source);
     try manager.queueJob(job);
 
     var runtime = try operation_executor.Runtime.init(allocator, &manager, 1, 2);
     defer runtime.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
+    try waitForOne(&runtime);
+    try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
+    try std.testing.expectEqual(io_manager.OperationState.completed, manager.operationState(job, copy_operation).?);
     try std.testing.expectEqual(@as(usize, 1), try runtime.dispatchReady());
     try waitForOne(&runtime);
     try std.testing.expectEqual(@as(usize, 1), try runtime.drainCompletions());
