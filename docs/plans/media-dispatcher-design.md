@@ -1,7 +1,7 @@
 # Bounded MPRIS dispatcher design and implementation plan
 
 Date: 2026-12-06. Branch: `feat/media-controller`. Source baseline: `da25ea89`.
-Status: design checkpoint. Implementation and runtime qualification are pending.
+Status: centralized admission committed. Runtime qualification is pending.
 
 Companions: [Discovery and lifecycle audit](media-discovery-lifecycle-audit.md), [Transport implementation and qualification](dbus-capacity-notification-implementation.md), [Transport contract](../../src/dbus/README.md).
 
@@ -43,10 +43,14 @@ During teardown, mark stopped, unregister capacity and remove its wake sources, 
 ## Implementation and acceptance
 
 - [x] 3.1 Review current source and record the design.
-- [ ] 3.2 Centralize admission and error handling. Move enumeration, queued owner lookups and snapshot submission to one pump. Preserve existing owner epoch tests.
+- [x] 3.2 Centralize admission and error handling. Enumeration, queued owner lookups and snapshots share one pump as of `92e61b65`. Existing owner epoch tests remain in place, and the transport saturation test also checks that a blocked owner lookup retains its copied name. Source reviewed, Debug qualification pending.
 - [ ] 3.3 Integrate opt-in capacity and next-turn delivery. Verify recovery from an unrelated reply or timeout on the media connection and from write progress across the exact byte threshold. Inject idle allocation failure with no subsequent bus traffic. Verify callback-free flush.
 - [ ] 3.4 Implement fair ordering, coalescing and bounded enumeration continuation. Test single-slot releases, continuous snapshot invalidation, differently sized messages and unavailable local pools. Verify discovery progress, no duplicate GetAll, and recovery past a truncated batch and after a registry vacancy.
 - [ ] 3.5 Harden lifecycle, parsing and failure paths. Test invalid Hello and owner names, stale replies after replacement, equal tracked observations with GetAll in flight, bounded timeout retry, allocation failures and destruction with pending work and a signaled wake.
 - [ ] 3.6 Batch local Debug qualification with `test-dbus`, `test-media`, `test-media-bus` and `git diff --check`. Extend the existing private-bus fixture for real discovery and ownership tests. Keep transport resource tests deterministic. Record observed results separately from static review.
 
 Retain the 256 pending calls, 8 MiB outbound queue, 128 players, 128 owner requests and 128 snapshot requests. Preserve one observer per connection, one queued idle at most, and a single opt-in fd wake source. No periodic wakeups, additional threads or external dependencies. Defer ReleaseSafe to PR preparation. Asynchronous startup, reconnect, metadata expansion, artwork, commands and UI work remain later checkpoints.
+
+### Checkpoint 3.2 scope
+
+The pump runs from bootstrap acknowledgement, media reply and relevant signal handlers. It retains demand on either transport capacity error. An owner slot holds a copied name before submission and stays allocated until the callback after submission. Locally exhausted snapshot storage leaves the token queued. The first pass uses fixed scan order. External capacity wakeups, fair ordering and enumeration continuation belong to checkpoints 3.3 and 3.4. In the interim, a transport block can wait until a media event runs the pump again.
