@@ -196,23 +196,30 @@ def main():
             compositor.close()
             compositor = None
 
-            # Verify precedence using an observable action, not merely lack of
-            # MPRIS delivery. Tiled mode uses [workspace_keybinds], whereas
-            # Canvas uses [keybinds]. Test the active binding table.
+            # Prove readiness before testing precedence. Quit is observable
+            # without depending on launcher initialization or panel state.
             compositor = Headless(
                 root / "shortcut", sys.argv[1], address,
-                '[workspace_keybinds]\n"XF86AudioPlay" = "toggle_start_menu"\n')
+                '[keybinds]\n"XF86AudioPlay" = "quit"\n'
+                '[workspace_keybinds]\n"XF86AudioPlay" = "quit"\n')
             ipc = compositor.ipc
-            assert ipc.get_shell_state()["start_menu"] is None
-            previous = reader.commands.copy()
-            ipc.key_down_up(PLAY_PAUSE)
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                if ipc.get_shell_state()["start_menu"] is not None:
+            before = len(reader.commands)
+            for _attempt in range(30):
+                ipc.key_down_up(NEXT)
+                if reader.wait_count(before + 1, timeout=0.25):
                     break
-                time.sleep(0.05)
-            else:
-                raise AssertionError("configured XF86AudioPlay shortcut did not open Start")
+            assert reader.wait_count(before + 1, timeout=0), "shortcut compositor media client not ready"
+            assert reader.commands[-1] == "Next"
+            previous = reader.commands.copy()
+            reader.expect(previous)
+            ipc.key(PLAY_PAUSE, True)
+            try:
+                status = compositor.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                reader.pump(0)
+                raise AssertionError(
+                    f"configured XF86AudioPlay did not quit; MPRIS commands: {reader.commands!r}")
+            assert status == 0, f"shortcut compositor exited with {status}"
             reader.expect(previous)
             print("PASS: configured shortcut executes instead of MPRIS", flush=True)
             print("PASS: headless native keyboard/MPRIS integration", flush=True)
