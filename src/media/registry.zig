@@ -30,6 +30,9 @@ pub const Entry = struct {
     owner: Name,
     state: selection.Player,
     revision: u64 = 0,
+    identity: snapshots.Text(512) = .{},
+    identity_revision: u64 = 0,
+    identity_needed: bool = false,
     snapshot: snapshots.Snapshot = .{},
 
     pub fn destination(self: *const Entry) []const u8 {
