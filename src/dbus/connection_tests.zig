@@ -787,6 +787,11 @@ test "capacity observer callback may close and unregister itself" {
 }
 
 test "capacity observer cancellation precedes pending callbacks on close" {
+    try checkCapacityClose(false);
+    try checkCapacityClose(true);
+}
+
+fn checkCapacityClose(preallocated: bool) !void {
     const display = try wl.Server.create();
     defer display.destroy();
     const loop = display.getEventLoop();
@@ -807,16 +812,22 @@ test "capacity observer cancellation precedes pending callbacks on close" {
             self.completions += 1;
             std.debug.assert(conn.capacity_observer == null);
             std.debug.assert(conn.capacity_idle == null);
+            std.debug.assert(conn.capacity_wake == null);
         }
     };
     var owner: Owner = .{};
     var conn: Connection = .{ .allocator = std.testing.allocator, .fd = sockets[0], .event_loop = loop };
     defer conn.pending.deinit(std.testing.allocator);
-    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notified });
+    const observer: Connection.CapacityObserver = .{ .owner = &owner, .callback = Owner.notified };
+    if (preallocated) {
+        try conn.registerCapacityObserverWithWake(observer);
+    } else {
+        try conn.registerCapacityObserver(observer);
+    }
     try conn.pending.append(std.testing.allocator, .{ .serial = 7, .deadline = 0, .owner = &owner, .callback = Owner.finished });
     try conn.armCapacityInterest(.{});
     conn.close();
-    loop.dispatchIdle();
+    try loop.dispatch(0);
     try std.testing.expectEqual(@as(usize, 1), owner.completions);
     try std.testing.expectEqual(@as(usize, 0), owner.notices);
 }
@@ -845,4 +856,27 @@ test "socket writes remain successful without armed capacity demand" {
     try conn.write();
     try std.testing.expectEqual(@as(usize, 0), conn.write_buf.items.len);
     try std.testing.expect(!conn.closed);
+}
+
+test "Hello malformed name and allocation failure complete exactly once" {
+    const allocator = std.testing.allocator;
+    for ([_][]const u8{ ":1..2", ":1.2" }, [_]Connection.Failure{ error.InvalidReply, error.OutOfMemory }) |name, failure| {
+        var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = 0 });
+        var conn: Connection = .{ .allocator = failing.allocator(), .fd = -1 };
+        defer conn.pending.deinit(allocator);
+        var result: TestResult = .{};
+        try conn.pending.append(allocator, .{ .serial = 1, .deadline = 0, .owner = &result, .callback = TestResult.callback, .hello = true });
+        var body: wire.Writer = .{ .allocator = allocator };
+        defer body.deinit();
+        try body.string(name);
+        var reply = try wire.encode(allocator, .method_return, 0, 2, .{ .reply_serial = 1, .signature = "s" }, &body);
+        defer reply.deinit();
+
+        try conn.dispatch(try wire.decode(reply.bytes.items));
+        try std.testing.expect(conn.closed);
+        try std.testing.expect(conn.unique_name == null);
+        try std.testing.expectEqual(failure, result.failure.?);
+        try std.testing.expectEqual(@as(usize, 1), result.count);
+        try std.testing.expectEqual(@as(usize, 0), conn.pending.items.len);
+    }
 }
