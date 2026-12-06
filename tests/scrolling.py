@@ -312,6 +312,68 @@ def workspace_entry():
     print("PASS: snapped windows join a scrolling workspace and undo restores their snaps", flush=True)
 
 
+def floating_snap():
+    """Half snaps make columns, and quarter snaps add members to them."""
+    with tempfile.TemporaryDirectory(prefix="rediwm-scroll-snap-") as directory:
+        tmp = Path(directory)
+        compile_fixture(tmp)
+        config = BASE.format(mode="scrolling") + '''floating_apps = ["snap-floating"]
+[keybinds.workspace]
+"Super+Shift+Right" = "tile_right"
+'''
+        s = Session(tmp, config)
+        try:
+            tiled = [s.launch("snap-" + name) for name in "abcde"]
+            floating = s.launch("snap-floating")
+            a, b, c, d, e = [s.window(window)["workspace_order"] for window in tiled]
+            f = s.window(floating)["workspace_order"]
+            original = [[a], [b], [c], [d], [e]]
+
+            def columns():
+                return [[m["id"] for m in column["members"]] for column in s.workspace(1)["columns"]]
+
+            def show_first_two():
+                s.ipc.focus_window(tiled[0])
+                s.settle_all()
+                assert s.shown(tiled[0]) and s.shown(tiled[1]) and not s.shown(tiled[2])
+
+            def drag_to(x, y):
+                fx, fy, fw, _ = s.frame(floating)
+                s.ipc.drag(fx + fw // 2, fy + 12, x, y)
+
+            out = s.ipc.get_outputs()[0]
+            left, top = out["x"], out["y"]
+            right = left + out["logical_width"] - 1
+            bottom = top + out["logical_height"] - 1
+            middle = top + out["logical_height"] // 2
+            show_first_two()
+            assert columns() == original
+            assert s.window(floating)["placement"] == "floating"
+
+            for x, y, expected, label in (
+                (left, middle, [[f], [a], [b], [c], [d], [e]], "left half inserts before A"),
+                (right, middle, [[a], [f], [b], [c], [d], [e]], "right half inserts after A"),
+                (left, top, [[f, a], [b], [c], [d], [e]], "upper-left quarter joins above A"),
+                (right, bottom, [[a], [b, f], [c], [d], [e]], "lower-right quarter joins below B"),
+            ):
+                drag_to(x, y)
+                wait_for(lambda: columns() == expected, label)
+                assert s.window(floating)["placement"] == "automatic"
+                s.ipc.action("tiling_action", {"action": "toggle_floating", "id": floating})
+                wait_for(lambda: columns() == original, "float restores the original column order")
+                show_first_two()
+
+            s.ipc.focus_window(floating)
+            s.chord("Right", shift=True)
+            wait_for(lambda: columns() == [[a], [f], [b], [c], [d], [e]], "keyboard right half inserts after A")
+        except Exception:
+            s.dump_log()
+            raise
+        finally:
+            s.stop()
+    print("PASS: floating snaps join and create scrolling columns", flush=True)
+
+
 def keyboard_strip():
     """Columns, the view following focus, strip-order keys and culling."""
     with tempfile.TemporaryDirectory(prefix="rediwm-scrolling-") as directory:
@@ -878,6 +940,7 @@ if __name__ == "__main__":
     if only in (None, "entry-keys"): entry_keys()
     if only in (None, "workspace-entry"): workspace_entry()
     if only in (None, "keyboard"): keyboard_strip()
+    if only in (None, "floating-snap"): floating_snap()
     if only in (None, "taskbar-reorder"): taskbar_reorder()
     if only in (None, "taskbar-wheel"): taskbar_wheel_order()
     if only in (None, "cover-flow"): cover_flow_order()
