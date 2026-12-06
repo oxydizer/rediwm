@@ -416,6 +416,7 @@ pub const App = struct {
     paste_requested: bool = false,
     clipboard_offer_files: bool = false,
     paste_folder_requested: ?[]u8 = null,
+    paste_search_destination: ?app_search.TargetStamp = null,
     paste_bookmark_requested: bool = false,
 
     // Mouse & input

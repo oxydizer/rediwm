@@ -378,24 +378,25 @@ fn selectedRecentPath(self: *App) ?[]const u8 {
     return selected;
 }
 
-fn queueFolderPaste(self: *App, path: []const u8, bookmark: bool) void {
+fn queueFolderPaste(self: *App, path: []const u8, bookmark: bool, target: ?@import("app_search.zig").TargetStamp) void {
     const destination = self.allocator.dupe(u8, path) catch return;
     if (self.paste_folder_requested) |old| self.allocator.free(old);
     self.paste_folder_requested = destination;
     self.paste_bookmark_requested = bookmark;
+    self.paste_search_destination = target;
 }
 
-fn pasteFolder(self: *App) ?[]const u8 {
+fn pasteFolder(self: *App) ?@import("app_model.zig").ViewItem {
     if (self.chooser != null or self.loading or self.transfer_browse_root != null or
         self.history.archive_len != 0 or self.history.torrent or self.isRecent() or self.trashReadOnly()) return null;
     if (!hasFileClipboard(self)) return null;
 
-    var directory: ?[]const u8 = null;
+    var directory: ?@import("app_model.zig").ViewItem = null;
     for (self.items.items) |item| {
         if (!item.selected) continue;
         if (directory != null or !item.is_dir or item.is_broken or item.missing or
             item.transfer_ghost or item.transfer_stub) return null;
-        directory = item.path;
+        directory = item;
     }
     return directory;
 }
@@ -700,7 +701,7 @@ pub fn runMenu(self: *App, row: usize) void {
             },
             .lock_bookmarks, .unlock_bookmarks => self.toggleBookmarksLocked(),
             .restore_default_bookmarks => _ = self.changeBookmarks(.restore_defaults),
-            .paste_folder => if (self.bookmarkDirectory(self.menu_place)) |path| queueFolderPaste(self, path, true),
+            .paste_folder => if (self.bookmarkDirectory(self.menu_place)) |path| queueFolderPaste(self, path, true, null),
             .properties => {
                 var buf: [4096]u8 = undefined;
                 // The Trash (built-in row 1) is not a folder with permissions: it has its own window.
@@ -791,8 +792,8 @@ pub fn runMenu(self: *App, row: usize) void {
             .cut => self.cutSelected(),
             .copy => self.copySelected(),
             .paste => self.paste_requested = true,
-            .paste_into_folder => if (pasteFolder(self)) |path| {
-                queueFolderPaste(self, path, false);
+            .paste_into_folder => if (pasteFolder(self)) |item| {
+                queueFolderPaste(self, item.path, false, @import("app_search.zig").TargetStamp.fromRow(self, item));
                 self.paste_requested = false;
             },
             .rename => self.openRenameDialog(),

@@ -5,6 +5,7 @@ const wl = @import("wayland").client.wl;
 const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const transfer = @import("transfer.zig");
+const search = @import("app_search.zig");
 const max_sends = @import("client_lifecycle.zig").max_sends;
 const clipboard_mod = @import("clipboard.zig");
 const a = std.heap.c_allocator;
@@ -129,6 +130,9 @@ pub fn receiveClipboard(self: *Client) void {
     if (receive.text) {
         if (receive.revision == self.app.edit_revision) self.app.pasteText(receive.bytes.items);
     } else {
+        if (receive.search_destination) |target| {
+            if (!target.current(&self.app, receive.directory)) return search.interactionChanged(&self.app);
+        }
         // A delayed reply must not paste into a folder navigated to meanwhile.
         if (receive.folder_navigation) |navigation| {
             if (navigation != self.app.navigation_count) return;
@@ -184,9 +188,11 @@ pub fn handleClipboard(self: *Client) !void {
         self.clipboard_revision = self.app.clipboard_revision;
     }
     const requested_folder = self.app.paste_folder_requested;
+    const search_destination = self.app.paste_search_destination;
     const bookmark = self.app.paste_bookmark_requested;
     if (!self.app.paste_requested and !self.app.text_paste_requested and requested_folder == null) return;
     self.app.paste_folder_requested = null;
+    self.app.paste_search_destination = null;
     self.app.paste_bookmark_requested = false;
     defer if (requested_folder) |path| self.app.allocator.free(path);
     const text = self.app.text_paste_requested;
@@ -194,6 +200,11 @@ pub fn handleClipboard(self: *Client) !void {
     self.app.paste_requested = false;
     self.app.text_paste_requested = false;
     self.cancelReceive();
+    if (folder) |directory| {
+        if (search_destination) |target| {
+            if (!target.current(&self.app, directory)) return search.interactionChanged(&self.app);
+        }
+    }
     if (self.clipboard_source) |clip| {
         if (text and clip.text) self.app.pasteText(clip.uris);
         if (!text and !clip.text) self.app.executePasteLocal(folder);
@@ -214,6 +225,7 @@ pub fn handleClipboard(self: *Client) !void {
         .directory = directory,
         .folder_paste = folder != null,
         .folder_navigation = if (folder != null and !bookmark) self.app.navigation_count else null,
+        .search_destination = if (folder != null) search_destination else null,
         .started = app_mod.nowMs(),
     };
     offer.proxy.receive(mime, fds[1]);

@@ -13,6 +13,28 @@ pub const max_result_memory_bytes: usize = 64 * 1024 * 1024;
 /// transient old/new table overlap during growth, and control storage.
 pub const result_index_charge: usize = 512;
 
+/// Identity for a deferred action whose owner already retains the path.
+pub const TargetStamp = struct {
+    session: u64,
+    generation: u64,
+    navigation: u32,
+    incarnation: @import("app_model.zig").SearchIncarnation,
+
+    pub fn fromRow(app: *const App, row: @import("app_model.zig").ViewItem) ?TargetStamp {
+        return .{
+            .session = row.search_session,
+            .generation = row.search_generation,
+            .navigation = app.navigation_count,
+            .incarnation = row.search_incarnation orelse return null,
+        };
+    }
+
+    pub fn current(self: TargetStamp, app: *const App, path: []const u8) bool {
+        return self.navigation == app.navigation_count and
+            targetCurrent(app, self.session, self.generation, path, self.incarnation);
+    }
+};
+
 /// Validate a projected row against the current authoritative search state.
 pub fn projectedRowCurrent(self: *const App, row: *const @import("app_model.zig").ViewItem) bool {
     const expected = row.search_incarnation orelse return !self.recursive_search_active;

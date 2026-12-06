@@ -7,6 +7,7 @@ const c = @import("c_gfx");
 const app_mod = @import("app.zig");
 const transfer = @import("transfer.zig");
 const clipboard_mod = @import("clipboard.zig");
+const search = @import("app_search.zig");
 const a = std.heap.c_allocator;
 const main = @import("main.zig");
 const Offer = main.Offer;
@@ -168,9 +169,18 @@ pub fn dragDropped(self: *Client) void {
     }
     self.drop_trash = trash;
     self.startDropReceive(offer, slot, directory, terminal) catch {
+        self.drop_trash = false;
         self.app.setStatusNotice(@import("i18n").tr("Could not read the dropped items"), true);
         self.discardOffer(offer);
+        return;
     };
+    if (!trash and slot == null and !terminal) {
+        if (self.search_drop_target) |target| {
+            if (target.row) |index| {
+                self.drop_receiving.?.search_destination = search.TargetStamp.fromRow(&self.app, self.app.items.items[index]);
+            }
+        }
+    }
 }
 
 pub fn startDropReceive(self: *Client, offer: *Offer, slot: ?usize, target: []const u8, terminal: bool) !void {
@@ -206,6 +216,16 @@ pub fn receiveDrop(self: *Client) void {
         return;
     };
     if (!done) return;
+    if (receive.search_destination) |target| {
+        if (!target.current(&self.app, receive.directory)) {
+            search.interactionChanged(&self.app);
+            const offer = self.drop_offer;
+            self.drop_offer = null;
+            self.finishDrop();
+            if (offer) |dropped| self.discardOffer(dropped);
+            return;
+        }
+    }
     defer self.finishDrop();
     const decoded = clipboard_mod.decodeUris(a, receive.bytes.items) catch {
         self.app.setStatusNotice(@import("i18n").tr("Invalid dropped list"), true);
@@ -233,7 +253,11 @@ pub fn receiveDrop(self: *Client) void {
             all[1 + count + i] = std.fs.path.dirname(path) orelse path;
         }
         const owned = @import("app_requests.zig").dupeAll(a, all) catch return;
-        _ = @import("app_requests.zig").send(&self.app, .{ .canonical = .{ .paths = all } }, .{ .drop = .{ .paths = owned, .move = self.drop_move } });
+        _ = @import("app_requests.zig").send(&self.app, .{ .canonical = .{ .paths = all } }, .{ .drop = .{
+            .paths = owned,
+            .move = self.drop_move,
+            .search_destination = receive.search_destination,
+        } });
     }
 }
 

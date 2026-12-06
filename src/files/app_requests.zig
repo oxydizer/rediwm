@@ -53,7 +53,7 @@ pub const Pending = union(enum) {
     terminal_directory: struct { navigation: u32 },
     /// A drop onto the listing: `[destination, sources..., parents...]` were
     /// canonicalised.
-    drop: struct { paths: [][]u8, move: bool },
+    drop: struct { paths: [][]u8, move: bool, search_destination: ?search.TargetStamp = null },
     chooser: struct { named: ?[]u8 },
     /// A transfer's conflict, to show in the dialog.
     conflict,
@@ -225,7 +225,7 @@ fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
         },
         .bookmarks => |edited| self.applyBookmarks(reply.data.bookmarks, edited),
         .terminal_directory => |args| finishTerminal(self, args.navigation, reply.data.canonical),
-        .drop => |args| finishDrop(self, args.paths, args.move, reply.data.canonical),
+        .drop => |args| finishDrop(self, args.paths, args.move, args.search_destination, reply.data.canonical),
         .chooser => |args| self.finishChooser(args.named, &reply.data.chooser),
         .conflict => app_transfers.showConflict(self, reply.data.conflict),
         .conflict_rename => |args| {
@@ -407,8 +407,11 @@ fn finishTerminal(self: *App, navigation: u32, entries: []io_requests.Canonical)
 
 /// `paths` is `[destination, sources..., parents...]` as dropped; `entries`
 /// their canonical forms, in the same order.
-fn finishDrop(self: *App, paths: [][]u8, move: bool, entries: []io_requests.Canonical) void {
+fn finishDrop(self: *App, paths: [][]u8, move: bool, search_destination: ?search.TargetStamp, entries: []io_requests.Canonical) void {
     if (entries.len != paths.len or paths.len < 1) return;
+    if (search_destination) |target| {
+        if (!target.current(self, paths[0])) return search.interactionChanged(self);
+    }
     const destination = (if (entries[0].is_dir) entries[0].path else null) orelse
         return self.setStatusNotice(tr("The destination folder is unavailable"), true);
     const count = (paths.len - 1) / 2;
@@ -426,4 +429,28 @@ fn finishDrop(self: *App, paths: [][]u8, move: bool, entries: []io_requests.Cano
     }
     if (kept.items.len == 0) return;
     _ = self.executeTransfer(if (move) .move else .copy, kept.items, destination, false);
+}
+
+test "drop rejects a search destination that retired during canonicalization" {
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    app.recursive_search_active = true;
+    app.search_session_id = 1;
+    app.recursive_generation = 1;
+    var destination = "/tmp/retired-folder".*;
+    var source = "/tmp/source".*;
+    var parent = "/tmp".*;
+    var paths = [_][]u8{ &destination, &source, &parent };
+    var entries = [_]io_requests.Canonical{
+        .{ .path = &destination, .is_dir = true },
+        .{ .path = &source },
+        .{ .path = &parent, .is_dir = true },
+    };
+    finishDrop(&app, &paths, true, .{
+        .session = 1,
+        .generation = 1,
+        .navigation = app.navigation_count,
+        .incarnation = .{ .device = 1, .inode = 2, .birthtime_valid = false, .seconds = 0, .nanoseconds = 0 },
+    }, &entries);
+    try std.testing.expectEqualStrings(tr("Search results changed. Select the items again and retry."), app.status_notice.?);
 }
