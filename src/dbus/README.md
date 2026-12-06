@@ -102,6 +102,12 @@ failure propagates from `armCapacityInterest()` or
 `checkCapacityInterest()`; demand stays armed for a later retry.
 Closure cancels demand and the queued idle before completing pending calls.
 
+`registerCapacityObserverWithWake` instead registers a nonblocking eventfd
+and its Wayland source at setup. Registration can fail. This mode uses
+coalesced fd delivery with no idle allocation after registration. Cancellation
+withdraws demand, and a queued wake rechecks any current interest before
+calling the observer. Unregistration removes the source and closes the fd.
+
 Notifications are advisory, not queue reservations: another submission may
 consume capacity before the callback retries. The transport stores no
 deferred messages and does not poll for capacity.
