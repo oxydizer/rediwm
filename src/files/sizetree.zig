@@ -187,6 +187,10 @@ pub const Service = struct {
     mutation_hub: ?*@import("mutation_hub.zig").Hub = null,
     mutation_applied_epoch: u64 = 0,
     watcher: ?platform.watch.Watcher = null,
+    notifications_enabled: bool = false,
+    notification_degraded: bool = false,
+    notification_reset: bool = false,
+    notification_retry_ms: i64 = 0,
     watched: std.AutoHashMapUnmanaged(platform.watch.Watch, Ref) = .empty,
     mutex: c.pthread_mutex_t = undefined,
     lock_debug: bool = false,
@@ -430,8 +434,12 @@ pub const Service = struct {
     pub fn enableNotifications(self: *Service) void {
         self.lockAt(@src());
         defer self.unlock();
-        if (self.watcher != null) return;
-        self.watcher = platform.watch.Watcher.init() catch return;
+        if (self.notifications_enabled) return;
+        self.notifications_enabled = true;
+        self.watcher = platform.watch.Watcher.init() catch blk: {
+            self.degradeNotifications();
+            break :blk null;
+        };
         _ = c.pthread_cond_broadcast(&self.cond);
     }
 
@@ -441,8 +449,14 @@ pub const Service = struct {
         const watcher = self.watcher orelse return;
         const id = self.liveId(ref) orelse return;
         if (self.nodes.items[id].watch != platform.watch.none) return;
-        self.watched.ensureUnusedCapacity(self.allocator, 1) catch return;
-        const wd = watcher.add(path, platform.watch.Flags.listing) orelse return;
+        self.watched.ensureUnusedCapacity(self.allocator, 1) catch {
+            self.degradeNotifications();
+            return;
+        };
+        const wd = watcher.add(path, platform.watch.Flags.listing) orelse {
+            self.degradeNotifications();
+            return;
+        };
         if (self.watched.get(wd)) |old| {
             if (self.liveId(old)) |previous| {
                 self.nodes.items[previous].watch = platform.watch.none;
@@ -459,7 +473,7 @@ pub const Service = struct {
         node.watch = platform.watch.none;
         if (wd == platform.watch.none) return;
         if (self.watched.get(wd)) |ref| {
-            if (ref.gen != node.gen) return;
+            if (ref.gen != node.gen or !std.meta.eql(ref.key, node.key)) return;
             _ = self.watched.remove(wd);
             if (self.watcher) |watcher| watcher.remove(wd);
         }
@@ -475,7 +489,7 @@ pub const Service = struct {
 
     fn notification(self: *Service, event: platform.watch.Event) void {
         if (event.flags.overflow) {
-            self.dirtyAllWatched();
+            self.notification_reset = true;
             return;
         }
         const ref = self.watched.get(event.watch) orelse return;
@@ -492,15 +506,42 @@ pub const Service = struct {
         }
     }
 
+    fn degradeNotifications(self: *Service) void {
+        if (!self.notification_degraded) {
+            self.notification_degraded = true;
+            self.notification_retry_ms = nowMs() + 5000;
+            self.bump();
+        }
+    }
+
+    fn resetNotifications(self: *Service) void {
+        if (self.watcher) |*watcher| watcher.deinit();
+        self.watcher = null;
+        self.watched.clearRetainingCapacity();
+        for (self.nodes.items) |*node| node.watch = platform.watch.none;
+        self.notification_reset = false;
+        self.degradeNotifications();
+        self.dirtyAllWatched();
+    }
+
     pub fn drainNotifications(self: *Service) void {
-        const watcher = self.watcher orelse return;
-        watcher.drainBounded(self, notification, 4) catch {
-            self.watcher.?.deinit();
-            self.watcher = null;
-            self.watched.clearRetainingCapacity();
-            for (self.nodes.items) |*node| node.watch = platform.watch.none;
+        if (!self.notifications_enabled) return;
+        if (self.notification_degraded and nowMs() >= self.notification_retry_ms) {
+            self.notification_degraded = false;
+            self.watcher = self.watcher orelse (platform.watch.Watcher.init() catch blk: {
+                self.degradeNotifications();
+                break :blk null;
+            });
+            // Retry missing registrations through the normal scan path.
             self.dirtyAllWatched();
-        };
+        }
+        if (self.watcher) |watcher| {
+            watcher.drainBounded(self, notification, 4) catch {
+                self.notification_reset = true;
+            };
+            // Do not close the descriptor from inside the drain callback.
+            if (self.notification_reset) self.resetNotifications();
+        }
     }
 
     pub fn registerOwner(self: *Service) Owner {
@@ -556,6 +597,8 @@ pub const Service = struct {
                 .measuring;
             return .{ .bytes = node.total, .status = status };
         }
+        if (self.notification_degraded)
+            return .{ .bytes = node.total, .status = .stale };
         // Exact/partial status is a publication too. Hold the hub gate
         // until the result is constructed, with the cache mutex held.
         if (self.mutation_hub) |hub| {
