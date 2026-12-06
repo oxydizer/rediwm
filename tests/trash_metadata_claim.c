@@ -77,6 +77,22 @@ int main(void) {
     assert(unlinkat(info, "item.trashinfo", 0) == 0);
     reset_stage(stage);
 
+    /* Changes to the original inode must not be erased because its
+     * pathname and inode number still match the initial snapshot. */
+    make(info, "item.trashinfo", record);
+    assert(rediwm_trash_metadata_snapshot_pinned(info, stage, "item", &pin) == 0);
+    int writer = openat(info, "item.trashinfo", O_WRONLY | O_TRUNC | O_CLOEXEC);
+    assert(writer >= 0);
+    assert(write(writer, "changed", 7) == 7);
+    assert(close(writer) == 0);
+    claimed = 99;
+    assert(rediwm_trash_metadata_claim(info, stage, "item", pin, &claimed) == ESTALE);
+    assert(!claimed);
+    assert(faccessat(info, "item.trashinfo", F_OK, 0) == 0);
+    assert(close(pin) == 0);
+    assert(unlinkat(info, "item.trashinfo", 0) == 0);
+    reset_stage(stage);
+
     /* A publisher racing between preflight and rename is detected after
      * the rename. The foreign metadata is retained for explicit recovery. */
     make(info, "item.trashinfo", record);
