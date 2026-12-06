@@ -17,6 +17,8 @@ int rediwm_trash_stage_recover(int, int, const char *,
 int rediwm_trash_remove_recover(int, int, const char *,
     const struct rediwm_fs_identity *, rediwm_fs_cancel, void *, int *, uint64_t *);
 
+int rediwm_trash_staging_acquire(int, int *);
+
 int rediwm_trash_remove_admitted(int, int, const char *,
     const struct rediwm_fs_identity *, rediwm_fs_cancel, void *, int *, uint64_t *);
 
@@ -129,13 +131,18 @@ int main(void) {
     make_file(files, "admitted");
     struct rediwm_fs_identity admitted_id;
     assert(rediwm_fs_identity_at(files, "admitted", &admitted_id) == 0);
-    make_file(staging, "leftover");
+    int admitted_stage;
+    assert(rediwm_trash_staging_acquire(root, &admitted_stage) == 0);
+    make_file(admitted_stage, "leftover");
+    close(admitted_stage);
     assert(rediwm_trash_remove_admitted(root, files, "admitted", &admitted_id,
         NULL, NULL, &recovery_error, &removed) == ENOTEMPTY);
     assert(removed == 0 && recovery_error == 0);
     assert(rediwm_fs_identity_at(files, "admitted", &check) == 0);
     assert(check.inode == admitted_id.inode);
-    assert(unlinkat(staging, "leftover", 0) == 0);
+    assert(rediwm_trash_staging_acquire(root, &admitted_stage) == 0);
+    assert(unlinkat(admitted_stage, "leftover", 0) == 0);
+    close(admitted_stage);
     assert(rediwm_trash_remove_admitted(root, files, "admitted", &admitted_id,
         NULL, NULL, &recovery_error, &removed) == 0);
     assert(removed == 1 && recovery_error == 0);
