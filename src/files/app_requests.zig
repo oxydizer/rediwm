@@ -16,6 +16,18 @@ const tc = @import("c_terminal");
 const app_trash = @import("app_trash.zig");
 const ops = @import("ops.zig");
 const app_transfers = @import("app_transfers.zig");
+const app_dialogs = @import("app_dialogs.zig");
+const search = @import("app_search.zig");
+
+const PropertiesRequest = struct {
+    preview: ?icons.Entry,
+    permissions_allowed: bool = true,
+    search: ?struct {
+        targets: @import("app_model.zig").SearchDialogTargets,
+        paths: [][]u8,
+        navigation: u32,
+    } = null,
+};
 
 /// What to do with a reply. Owned strings are freed when it is.
 pub const Pending = union(enum) {
@@ -25,7 +37,7 @@ pub const Pending = union(enum) {
     rename,
     /// Owned copy of the item's icon, independent of the borrowed cache
     /// raster. The pending request frees this copy when retired.
-    properties: struct { preview: ?icons.Entry, permissions_allowed: bool = true },
+    properties: PropertiesRequest,
     change_permissions: struct { revision: usize },
     toggle_permission: struct { path: []u8 },
     /// Opening the Trash place created its folder first.
@@ -62,7 +74,13 @@ pub const Pending = union(enum) {
             .drop => |args| freeAll(allocator, args.paths),
             .chooser => |args| if (args.named) |path| allocator.free(path),
             .conflict_rename => |args| allocator.free(args.dir),
-            .properties => |args| if (args.preview) |image| allocator.free(image.pixels),
+            .properties => |args| {
+                if (args.preview) |image| allocator.free(image.pixels);
+                if (args.search) |captured| {
+                    freeAll(allocator, captured.paths);
+                    allocator.free(captured.targets.incarnations);
+                }
+            },
             .git => |*args| args.deinit(allocator),
             else => {},
         }
@@ -178,7 +196,7 @@ fn finish(self: *App, pending: *Pending, reply: *io_service.Reply) void {
             self.refresh();
         },
         .create_folder, .create_file, .rename => finishMutation(self, pending.*, reply.data.done),
-        .properties => |args| finishProperties(self, args.preview, args.permissions_allowed, &reply.data.properties),
+        .properties => |*args| finishProperties(self, args, &reply.data.properties),
         .change_permissions => |args| finishPermissions(self, args.revision, reply.data.permissions),
         .toggle_permission => |args| finishToggle(self, args.path, reply.data.mode),
         .open_trash => |args| {
@@ -254,22 +272,62 @@ fn finishMutation(self: *App, kind: std.meta.Tag(Pending), result: ?anyerror) vo
     }, true);
 }
 
-fn finishProperties(self: *App, preview: ?icons.Entry, permissions_allowed: bool, result: *anyerror!properties.State) void {
+fn finishProperties(self: *App, args: *PropertiesRequest, result: *anyerror!properties.State) void {
+    if (args.search) |captured| {
+        if (captured.navigation != self.navigation_count) return;
+    }
     const state = if (result.*) |*state| state else |_| return self.setStatusNotice(tr("Could not read file properties"), true);
+    const targets = if (args.search) |captured| blk: {
+        if (!app_dialogs.propertiesTargetsCurrent(self, state, captured.targets, captured.paths))
+            return search.interactionChanged(self);
+        freeAll(self.allocator, captured.paths);
+        args.search = null;
+        break :blk captured.targets;
+    } else null;
     // The dialog takes the state; the reply must not free it.
     var taken = state.*;
     result.* = error.Taken;
-    taken.permissions_allowed = taken.selection.len == 0 or permissions_allowed;
+    taken.permissions_allowed = taken.selection.len == 0 or args.permissions_allowed;
     // The dialog frees its preview when it closes, so it gets its own copy:
     // the pending request keeps (and frees) the one it was sent with.
-    taken.preview = if (preview) |image|
+    taken.preview = if (args.preview) |image|
         if (taken.allocator.dupe(u32, image.pixels)) |pixels| .{ .pixels = pixels, .size = image.size } else |_| null
     else
         null;
     self.closeDialog();
-    self.dialog = .{ .kind = .properties, .title = tr("Properties"), .properties = taken };
+    self.dialog = .{ .kind = .properties, .title = tr("Properties"), .properties = taken, .search_targets = targets };
     self.startPropertiesSizes();
     self.invalidate();
+}
+
+test "search Properties rejects a reply reduced to one surviving path" {
+    var app = try @import("app_tests.zig").testApp();
+    defer app.deinit();
+    const incarnation = @import("app_model.zig").SearchIncarnation{
+        .device = 1,
+        .inode = 2,
+        .birthtime_valid = false,
+        .seconds = 0,
+        .nanoseconds = 0,
+    };
+    var incarnations = [_]@TypeOf(incarnation){ incarnation, incarnation };
+    var first = "/tmp/search-result".*;
+    var second = "/tmp/retired-result".*;
+    var paths = [_][]u8{ &first, &second };
+    var args: PropertiesRequest = .{
+        .preview = null,
+        .search = .{
+            .targets = .{ .session = 1, .generation = 1, .incarnations = &incarnations },
+            .paths = &paths,
+            .navigation = app.navigation_count,
+        },
+    };
+    var result: anyerror!properties.State = .{ .allocator = app.allocator, .path = "/tmp/search-result" };
+    finishProperties(&app, &args, &result);
+    try std.testing.expect(app.dialog == null);
+    try std.testing.expect(args.search != null);
+    try std.testing.expectEqualStrings("/tmp/search-result", (try result).path);
+    try std.testing.expect(app.status_is_error);
 }
 
 fn finishPermissions(self: *App, revision: usize, result: anyerror![]properties.PermissionResult) void {

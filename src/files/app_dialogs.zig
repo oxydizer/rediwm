@@ -114,11 +114,15 @@ fn dialogTargetsCurrent(self: *App, targets: ?SearchDialogTargets, paths: anytyp
 
 /// The dialog opens when the service has read the item (`app_requests`).
 pub fn openProperties(self: *App, path: []const u8, preview: ?icons.Entry) void {
-    requestProperties(self, &.{path}, preview, true);
+    if (app_requests.waiting(self, .properties)) return;
+    requestProperties(self, &.{path}, preview, true, null);
 }
 
-fn requestProperties(self: *App, paths: []const []const u8, preview: ?icons.Entry, permissions_allowed: bool) void {
-    if (app_requests.waiting(self, .properties)) return;
+fn requestProperties(self: *App, paths: []const []const u8, preview: ?icons.Entry, permissions_allowed: bool, targets: ?SearchDialogTargets) void {
+    const captured_paths = if (targets) |captured| app_requests.dupeAll(self.allocator, paths) catch {
+        self.allocator.free(captured.incarnations);
+        return self.setStatusNotice(tr("Could not read file properties"), true);
+    } else null;
     // `preview` is the icon cache's raster, borrowed: the request owns a copy.
     const owned: ?icons.Entry = if (preview) |image|
         if (self.allocator.dupe(u32, image.pixels)) |pixels| .{ .pixels = pixels, .size = image.size } else |_| null
@@ -127,11 +131,16 @@ fn requestProperties(self: *App, paths: []const []const u8, preview: ?icons.Entr
     _ = app_requests.send(self, .{ .properties = .{ .paths = paths } }, .{ .properties = .{
         .preview = owned,
         .permissions_allowed = permissions_allowed,
+        .search = if (targets) |captured| .{
+            .targets = captured,
+            .paths = captured_paths.?,
+            .navigation = self.navigation_count,
+        } else null,
     } });
 }
 
 pub fn openSelectedProperties(self: *App) void {
-    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
+    if (!search.selectedRowsCurrent(self)) return search.interactionChanged(self);
     if (self.history.archive_len > 0 or app_requests.waiting(self, .properties)) return;
     var paths: std.ArrayList([]const u8) = .empty;
     defer paths.deinit(self.allocator);
@@ -141,11 +150,44 @@ pub fn openSelectedProperties(self: *App) void {
         paths.append(self.allocator, item.path) catch return self.setStatusNotice(tr("Could not read file properties"), true);
         selected = item;
     }
-    switch (paths.items.len) {
-        0 => {},
-        1 => self.openProperties(paths.items[0], self.itemIcon(selected.?, 48 * self.scale)),
-        else => requestProperties(self, paths.items, null, !self.trashReadOnly()),
+    if (paths.items.len == 0) return;
+    const targets = allocSearchTargets(self, paths.items.len) catch return self.setStatusNotice(tr("Could not read file properties"), true);
+    if (targets) |captured| {
+        var index: usize = 0;
+        for (self.items.items) |item| {
+            if (!item.selected or item.missing or item.transfer_ghost or item.transfer_stub) continue;
+            captured.incarnations[index] = item.search_incarnation.?;
+            index += 1;
+        }
     }
+    const preview = if (paths.items.len == 1) self.itemIcon(selected.?, 48 * self.scale) else null;
+    requestProperties(self, paths.items, preview, !self.trashReadOnly(), targets);
+}
+
+/// Grouped reads can omit missing entries. Search actions require the
+/// original set and the device/inode observed by the Properties worker.
+pub fn propertiesTargetsCurrent(self: *const App, props: *const properties.State, targets: SearchDialogTargets, requested: ?[][]u8) bool {
+    const count = if (props.selection.len == 0) 1 else props.selection.len;
+    if (targets.incarnations.len != count) return false;
+    if (requested) |paths| if (paths.len != count) return false;
+    for (targets.incarnations, 0..) |expected, index| {
+        const target = if (props.selection.len == 0) props.singleTarget() else props.selection[index].target;
+        if (requested) |paths| if (!std.mem.eql(u8, target.path, paths[index])) return false;
+        const identity = target.identity orelse return false;
+        if (@as(u64, @intCast(identity.device)) != expected.device or
+            @as(u64, @intCast(identity.inode)) != expected.inode or
+            !search.targetCurrent(self, targets.session, targets.generation, target.path, expected)) return false;
+    }
+    return true;
+}
+
+fn checkPropertiesAction(self: *App) bool {
+    const dlg = &self.dialog.?;
+    const targets = dlg.search_targets orelse return true;
+    if (propertiesTargetsCurrent(self, &dlg.properties.?, targets, null)) return true;
+    self.closeDialog();
+    search.interactionChanged(self);
+    return false;
 }
 
 pub fn propertiesAction(self: *App, action: properties.Action) void {
@@ -153,18 +195,22 @@ pub fn propertiesAction(self: *App, action: properties.Action) void {
         .none => self.invalidate(),
         .close => self.closeDialog(),
         .open => {
+            if (!checkPropertiesAction(self)) return;
             const props = &self.dialog.?.properties.?;
+            if (props.selection.len != 0) return;
+            const incarnation = if (self.dialog.?.search_targets) |targets| targets.incarnations[0] else null;
             const path = self.allocator.dupe(u8, props.path) catch return;
             defer self.allocator.free(path);
             const folder = props.isDirectory();
             self.closeDialog();
-            if (folder) self.navigate(path) else _ = self.openFile(path);
+            if (folder) self.navigate(path) else _ = @import("app_opening.zig").openFileWithIncarnation(self, path, incarnation);
         },
         .permission => |bit| requestPermission(self, bit),
     }
 }
 
 fn requestPermission(self: *App, bit: usize) void {
+    if (!checkPropertiesAction(self)) return;
     const props = &self.dialog.?.properties.?;
     if (props.permission_pending) return;
     const single = [1]properties.PermissionTarget{props.singleTarget()};

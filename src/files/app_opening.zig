@@ -220,7 +220,7 @@ pub fn openFile(self: *App, path: []const u8) bool {
     return openFileWithIncarnation(self, path, null);
 }
 
-fn openFileWithIncarnation(self: *App, path: []const u8, incarnation: ?@import("app_model.zig").SearchIncarnation) bool {
+pub fn openFileWithIncarnation(self: *App, path: []const u8, incarnation: ?@import("app_model.zig").SearchIncarnation) bool {
     if (self.chooser != null) return false;
     if (@import("app_torrents.zig").enabled and std.ascii.endsWithIgnoreCase(path, ".torrent")) {
         self.torrentSource(path);
