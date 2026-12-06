@@ -1,0 +1,52 @@
+# Bounded MPRIS dispatcher design and implementation plan
+
+Date: 2026-12-06. Branch: `feat/media-controller`. Source baseline: `da25ea89`.
+Status: design checkpoint. Implementation and runtime qualification are pending.
+
+Companions: [Discovery and lifecycle audit](media-discovery-lifecycle-audit.md), [Transport implementation and qualification](dbus-capacity-notification-implementation.md), [Transport contract](../../src/dbus/README.md).
+
+## Scheduling and demand
+
+Use one dispatcher in the media client for initial ListNames, reconciliation, GetNameOwner and GetAll. Keep Hello and the two AddMatch calls as bootstrap. Enable enumeration only after both match acknowledgements. Keep processing subscribed owner signals during bootstrap, and preserve their snapshot demand until dispatch is enabled.
+
+Callbacks record demand and release completed slots before invoking the dispatcher. A running guard prevents nested pumping. Publish registry changes independently of request admission. Gate every dispatch on client and connection liveness.
+
+| Work | Pending demand | Eligibility |
+| --- | --- | --- |
+| Initial enumeration | One bit | Both matches acknowledged, no list in flight |
+| Reconciliation | One coalesced bit and scan continuation | Registry has room, no list or prior owner batch outstanding |
+| Owner lookup | Copied name in one of 128 owner slots | Slot queued, name still relevant, registry has room |
+| Snapshot | One dirty flag per live registry token, using the existing 128 deferred-token budget | Token still live, no request in flight for it, one of 128 snapshot slots free |
+
+Hold queued and in-flight owner requests in the same fixed pool. A slot passed to D-Bus stays at a stable address until completion, even after invalidation. Use counts and free-slot tracking so eligibility checks do not repeatedly scan request pools. Use FIFO order for ready owner work and snapshot tokens. On owner removal, unlink its queued snapshot before inserting a replacement; an old in-flight request releases only its own slot. An invalidation during GetAll sets one follow-up flag. On completion, append the follow-up at the tail. Capture the revision and unique destination at submission.
+
+ListNames returns borrowed data. Scan the validated reply once and copy only a bounded batch of eligible names. For a truncated reconciliation scan, retain a lexicographic name cursor and select the next bounded batch in name order on the next ListNames reply. Bus reply order may vary. Advance the cursor only after all candidates through that point have been assigned slots. A bounded heap can select the next batch in O(N log 128) time and fixed space; registry and owner membership checks are bounded by the existing 128-entry pools. Stop a scan when the registry fills. A vacancy or signal that invalidates discovery can request a fresh pass. Coalesce restart demand and finish the current bounded batch first. End at the last candidate. A timed-out lookup may retry its copied name once at the tail, after validating that its demand is still current. A second timeout or unexpected error is logged and retired. NameHasNoOwner is definitive for that lookup. Neither outcome alone restarts a full scan.
+
+## Fairness and backpressure
+
+Rotate between enumeration, owner lookup and snapshots. Skip locally ineligible classes and advance the rotation after each admission or retired item. Preserve the chosen candidate across transport blockage while it remains eligible. This gives an older large request first use of the capacity it needs and prevents a stream of smaller snapshots from taking every newly available slot. With one slot released at a time and all classes eligible, each class gets a turn within three admissions. New demand and snapshot refreshes join their respective tails.
+
+Bound each pump to one attempt per eligible queued item plus fixed discovery work. Count failures that retire demand as attempts. If the budget ends with eligible work and usable capacity, schedule one continuation at the next event-loop boundary. Schedule a continuation only after measurable progress. Local pool exhaustion waits for a corresponding completion or registry vacancy. It does not arm transport interest.
+
+Use callWithCapacity for each dispatched method. On TooManyPendingCalls, arm pending-slot interest and retain any exact byte requirement already measured for the same candidate. On QueueFull, arm both a pending slot and the exact reported byte requirement, since the failed call rolled back its pending reservation. Revalidate demand when woken. Clear obsolete interest when a candidate disappears. Treat MessageTooLarge, invalid arguments and other permanent submission errors as terminal for that item. Treat allocation failure as a distinct failure: retire and report an individual lookup or snapshot, preserve current registry state, and permit a later independent demand. An initial enumeration that cannot safely proceed fails discovery explicitly. Reconciliation failures wait for an independent discovery trigger. Disconnect stops all admission.
+
+## Wakeup guarantee and ownership
+
+The observer disarms before invoking media. A callback that drains until a real resource is unavailable may rearm for that resource and rely on subsequent reply, timeout or write progress. A callback that yields solely for its work budget must arrange a later turn. Rearming immediately ready interest inside a Wayland idle callback does not provide that turn.
+
+Use a pre-registered, nonblocking eventfd as the opt-in capacity observer's fallback and explicit next-turn wake source. Register it before accepting observer demand and fail setup explicitly if registration fails. Use the regular one-shot idle path when available. If scheduling a ready idle fails, signal the fallback from the transport scheduling path, including after write, timeout and reply progress. The fd callback drains the wake and rechecks interest and readiness before delivery. Keep idle and fd delivery coalesced, clear demand before either callback and permit no synchronous delivery from flush. A readiness loss before delivery leaves interest armed. A budget continuation may request a next-turn fd wake only after progress, so a permanently blocked request cannot wake itself. Retry interrupted eventfd operations and treat a saturated counter as already signaled. Cover event-source creation failure, idle allocation failure after readiness changes, and cancellation of a signaled fallback. This is a proposed opt-in transport extension and requires its own focused tests.
+
+On owner change, invalidate affected in-flight owner queries and drop obsolete queued work. On unique-owner disappearance, invalidate the unresolved in-flight batch and retain reconciliation demand as today. Validate unique names before admission using the wire grammar. Reject stale token, revision or sender before publishing a snapshot. For A14, distinguish untracked signals from observations of tracked values, including equal values and invalidations. A tracked observation must still protect against an older in-flight snapshot overwriting it.
+
+During teardown, mark stopped, unregister capacity and remove its wake sources, unregister signals and disable the disconnect hook. Destroy the connection while request slots remain alive. Every accepted request receives exactly one completion and releases its slot even when stopping. Free the client last. On disconnect, clear deferred demand and the registry once. Preserve callback-free flush and the transport prohibition on destruction or recursive dispatch during a callback.
+
+## Implementation and acceptance
+
+- [x] 3.1 Review current source and record the design.
+- [ ] 3.2 Centralize admission and error handling. Move enumeration, queued owner lookups and snapshot submission to one pump. Preserve existing owner epoch tests.
+- [ ] 3.3 Integrate opt-in capacity and next-turn delivery. Verify recovery from an unrelated reply or timeout on the media connection and from write progress across the exact byte threshold. Inject idle allocation failure with no subsequent bus traffic. Verify callback-free flush.
+- [ ] 3.4 Implement fair ordering, coalescing and bounded enumeration continuation. Test single-slot releases, continuous snapshot invalidation, differently sized messages and unavailable local pools. Verify discovery progress, no duplicate GetAll, and recovery past a truncated batch and after a registry vacancy.
+- [ ] 3.5 Harden lifecycle, parsing and failure paths. Test invalid Hello and owner names, stale replies after replacement, equal tracked observations with GetAll in flight, bounded timeout retry, allocation failures and destruction with pending work and a signaled wake.
+- [ ] 3.6 Batch local Debug qualification with `test-dbus`, `test-media`, `test-media-bus` and `git diff --check`. Extend the existing private-bus fixture for real discovery and ownership tests. Keep transport resource tests deterministic. Record observed results separately from static review.
+
+Retain the 256 pending calls, 8 MiB outbound queue, 128 players, 128 owner requests and 128 snapshot requests. Preserve one observer per connection, one queued idle at most, and a single opt-in fd wake source. No periodic wakeups, additional threads or external dependencies. Defer ReleaseSafe to PR preparation. Asynchronous startup, reconnect, metadata expansion, artwork, commands and UI work remain later checkpoints.
