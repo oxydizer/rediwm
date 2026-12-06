@@ -1,6 +1,6 @@
 # Shared filesystem safety
 
-Status: Stage 0 — audit and baseline qualification pending.
+Status: Stage 0 — initial source survey consolidated; targeted audit follow-ups and runtime qualification pending. Stage 1 specification ready to draft, subject to review.
 
 Master baseline: 4f056053e3f9c5fff859990f8ee75ffa547d774a
 Independent QA source: f0d0e1de6cffd0e2713609e5ac02f30a2c356fa5 (test/desktop-dnd-integrity).
@@ -175,3 +175,51 @@ Pinned baseline 70f38682aa48674b7a9e1c7179e565a2ecfb453f. Scope is merged native
 Preserve tests/trash_root.c and tests/trash_empty.c (root admission, cancellation, metadata replacement, symlink containment, repeated emptying); trash_tests.zig parsing, restore collisions/dangling links, parent creation/failure, metadata cleanup, batch and orphan behavior. Existing REDIWM_TRASH_TEST_HOOK standalone callback before metadata revalidation is a concrete deterministic fault boundary; preserve independent replacement oracle and do not extend hook to alter authorization.
 
 Stage 1 contract: separate shared evidence/acquisition/traversal/mutation/owned cleanup from Trash layout, naming, metadata pairing, restore policy, volume eligibility, cache and recovery. Sequential payload/metadata changes are not transactions. Report partial progress and preserve metadata when payload removal is uncertain. Test replacement during restore, orphan scan-to-cleanup, parent rollback, metadata acquisition/removal, cache publication and cancellation after partial deletion. Advanced native trash branch and current production caller mapping require follow-up review; no production changes or new runtime qualification.
+
+## Stage 0 — consolidated audit and Stage 1 entry criteria
+
+Consolidation of the nine preceding subsystem audits. This closes the planned initial source-survey increment, not all audit follow-ups or runtime qualification. Preserve the detailed ledger and pinned revisions as evidence. The baseline 70f38682 passed operator Debug tests/build and 12 independent oracle/action tests; ReleaseSafe and live DnD remain pending. Feature-branch observations are not master qualification.
+
+### Risk register
+
+| ID | Risk | Priority | Evidence and independent qualification |
+|---|---|---|---|
+| R01 | Original authorization lost across suspension/retry | P0 | Conflict Replace/Merge flags omit original destination identity; source authorization gaps in legacy move/detach/restore. Substitute original A with B while suspended, preserve both and unrelated sentinel. |
+| R02 | Namespace substitution and boundary escape | P0 | Final-component-only opens, mount evidence gaps, path/watch mismatch, legacy recursive resolution. Replace ancestor, symlink, bind mount, unavailable identity; independently verify fixture and actual targets. |
+| R03 | Unauthorized mutation or rollback | P0 | Check/unlink and check/exchange residual windows, path-only cleanup, orphan metadata sweep, FreeBSD fallbacks. Inject before mutation and rollback; inspect original/replacement/unrelated objects and partial outcomes. |
+| R04 | Premature staging cleanup | P0 | Historical QA concern, not newly reproduced; staging registry/ledger protections exist. Suspend consumer, disconnect producer, race admission/seal, cancel and retire; verify payload survives until authorized completion. |
+| R05 | Silent weaker platform guarantee | P0 | FreeBSD link/unlink and stat/rename fallbacks, capability detection limits, unavailable mount attributes. Native platform qualification and simulated unsupported/failure paths kept distinct. |
+| R06 | Lost ownership and recovery obligations | P1 | Staging mkdir/acquisition failure, archive lease cleanup failure, restore parent allocation failure, ignored cleanup errors. Inject after creation and during partial cleanup; require retained obligation or explicit unresolved recovery. |
+| R07 | Stale observation publication | P1 | Watch/acquisition mismatch, external notification uncertainty, namespace_verified Boolean without proof lifetime. Exercise overflow, backlog, alias changes, stale baseline and disjoint control. |
+| R08 | Resource exhaustion and liveness | P1 | Wide-directory scratch, recursive descriptor/stack growth, global publication admission fence, stalled sink and cleanup retries. Measure budgets, cancellation, producer latency, shutdown and backpressure. |
+
+Priority is impact-based: unauthorized mutation, data loss or premature destructive cleanup is P0 regardless of category. Source-confirmed unsafe patterns, historical reproduced defects, suspected risks and candidate runtime results remain distinct. Do not count these eight classes as eight reproduced defects.
+
+### Unified requirements matrix
+
+| Requirement | Reuse candidate | Acceptance evidence |
+|---|---|---|
+| S01 Original authorization remains immutable until explicit new authorization | io_transfer_plan, sparse io_tree root authorization | R01 replacement during conflict, dispatch and retry; unchanged positive control |
+| S02 Explicit object, incarnation, namespace, mount and freshness evidence | safe_fs, io_discovery, dirwalk, mounts | R01/R02 missing birthtime, inode reuse, device encoding, mount alias, evidence lifetime |
+| S03 Descriptor-relative acquisition with explicit containment policy | safe_fs openat2, io_discovery anchors | R02 ancestor/leaf replacement, dangling links, mount boundaries, unsupported capabilities |
+| S04 Bounded cancellable resumable traversal | dirwalk, discovery cursors, safe_fs removal | R02/R08 depth/width/fd/memory budgets, cancellation, resumed evidence checks |
+| S05 Guarded mutation and atomic publication with precise kernel guarantees | safe_fs rename, platform/fs, io_copy exchange | R03/R05 source/destination substitution, no-replace, partial mutation and rollback; no claim of atomic conditional identity |
+| S06 Owned creation and cleanup obligation | staging quarantine, coordinator retry, ledger | R03/R04/R06 creation failure, ownership transfer, consumer completion, partial cleanup and recovery |
+| S07 Structured outcomes and explicit capabilities | safe_fs errno and partial count as starting point | R03/R05/R06 distinguish rejection, authorized success, unauthorized mutation, partial mutation, unknown; unknown never passes |
+| S08 Descriptor-bound notification evidence and freshness integration | watch, mutation hub/history/coverage | R07 external events, registration mismatch, overflow, acknowledgement gaps, alias invalidation |
+| S09 Bounded concurrency and resource ownership | hub leases, bounded dispatch, sparse authorization | R08 no filesystem I/O under hub/service admission locks; measure existing global admission fence before finer granularity |
+| S10 Independent deterministic verification | QA harness, trash metadata hook, worker gates | All risks: suspend/mutate/resume without altering authorization or closing race; independent manifests, identity, content and negative controls |
+
+### Architecture and migration dependencies
+
+Shared consumer-neutral mechanisms under src/platform; consumer policy and job/resource lifecycle stay with consumers. Mutation infrastructure remains independent and complementary. Reuse existing backends and protections; no universal filesystem engine, language choice or API layout selected. Linux and FreeBSD expose qualified capabilities, not silently weaker equivalent semantics.
+
+Stage 1 specifies evidence lifetime, authorization continuity, ownership transfer, outcomes, resource budgets, capability contract, kernel guarantees versus residual races, and independent injection boundaries. QA and consumers review before production implementation. Stages 2–5 follow existing roadmap: identity/mount evidence, acquisition/traversal, guarded mutation/owned cleanup, notification/freshness integration. Stage 6 adversarial/performance/platform qualification; Stage 7 incremental consumer migration with repeat QA. Staging is first integration consumer; retain existing checks until equivalent or stronger replacements qualify. Migration order after staging is subject to dependency and risk review, not fixed here.
+
+### Qualification and unresolved decisions
+
+- Preserve exact imported QA blobs and all regression suites named in the ledger. Historical D1/D2/D3/L1 and C1 remain historical; revalidate against exact candidate. C1 external COPY semantics requires product decision; shared safety cannot resolve it. D3 completion semantics and UI Replace availability require consumer qualification.
+- Pending targeted audits: current production caller reachability (legacy ops, Trash and non-Files rename), discovery continuation/descendant authorization, staging admission-before-preflight/shutdown/recovery, mutation producer admission/dispatcher lifecycle, advanced Native Trash branch, recursive alias handling. Track as explicit Stage 1 inputs or pre-migration blockers, not silently closed.
+- Pending runtime evidence: baseline ReleaseSafe/live DnD, feature-branch latest increments, deterministic reproduction of source-confirmed gaps, native FreeBSD and privileged mount cases. Skips/inconclusive are not passes.
+- Stage 1 may be drafted from this source survey; production implementation requires reviewed specification, resolved safety-critical design uncertainties and agreed independent verification contract. No affected consumer is qualified for migration with unresolved critical integrity defects.
+- No production code changes in Stage 0 consolidation. Do not merge feature branches or remove existing safeguards on the basis of this audit.
