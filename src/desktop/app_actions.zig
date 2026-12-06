@@ -173,16 +173,6 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         self.invalidate();
         return;
     }
-    if (kind == .folder) {
-        const path = std.fmt.allocPrint(a, "{s}/{s}", .{ self.worker.dir, i18n.tr("New Folder") }) catch {
-            self.edit = .none;
-            return;
-        };
-        defer a.free(path);
-        self.folder_token +%= 1;
-        self.worker.enqueue(.{ .kind = .folder, .path = path, .token = self.folder_token });
-        return;
-    }
     if (kind == .trash) {
         for (self.icons.items) |icon| {
             if (!icon.selected or icon.removed != null or icon.item.builtin != .none) continue;
@@ -234,8 +224,8 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         };
         self.edit = .none;
     }
-    if (kind == .file) {
-        self.rename_editor.begin(i18n.tr("New file"), true) catch {
+    if (kind == .file or kind == .folder) {
+        self.rename_editor.begin(if (kind == .folder) i18n.tr("New folder") else i18n.tr("New file"), true) catch {
             self.edit = .none;
             return;
         };
@@ -333,7 +323,6 @@ pub fn deleteAction(self: *App, action: deletion.Action) void {
 }
 
 pub fn finishEdit(self: *App) void {
-    if (self.edit == .folder) return;
     if (self.editingName() and self.renameGeometry() == null) {
         self.edit = .none;
         return;
@@ -397,7 +386,7 @@ pub fn finishEdit(self: *App) void {
             break;
         };
     } else {
-        if (self.worker.enqueueFile(dest, self.newFileCell())) {
+        if (self.worker.enqueueCreation(dest, self.newFileCell(), self.edit == .folder)) {
             self.edit = .none;
         } else {
             self.notify("{s}", .{i18n.tr("File operation failed")});
