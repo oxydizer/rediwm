@@ -189,12 +189,22 @@ pub const ChildOutcome = enum { ok, failed, cancelled, missing, spawn_failed };
 /// Runs `argv` to completion, polling so a cancel can terminate it. Never
 /// blocks in a wait: the child is collected with WNOHANG.
 pub fn runChild(io: std.Io, argv: []const []const u8, control: *Control) ChildOutcome {
+    // Preserve GIO's own error text for Empty Trash failures. Without it,
+    // the user sees only the generic failure notice and cannot distinguish
+    // permission, mount, metadata and session errors.
+    const empty_trash_command = argv.len == 3 and
+        std.mem.eql(u8, argv[0], "gio") and
+        std.mem.eql(u8, argv[1], "trash") and
+        std.mem.eql(u8, argv[2], "--empty");
     var child = std.process.spawn(io, .{
         .argv = argv,
         .stdin = .ignore,
         .stdout = .ignore,
-        .stderr = .ignore,
-    }) catch |err| return if (err == error.FileNotFound) .missing else .spawn_failed;
+        .stderr = if (empty_trash_command) .inherit else .ignore,
+    }) catch |err| {
+        if (empty_trash_command) std.log.warn("Files Empty Trash could not spawn gio: {s}", .{@errorName(err)});
+        return if (err == error.FileNotFound) .missing else .spawn_failed;
+    };
     const pid = child.id.?;
     // Collected below; the Child must not wait or kill again.
     child.id = null;
@@ -202,6 +212,8 @@ pub fn runChild(io: std.Io, argv: []const []const u8, control: *Control) ChildOu
     while (true) {
         if (platform.child.reap(pid)) |status| {
             if (terminated) return .cancelled;
+            if (status != 0 and empty_trash_command)
+                std.log.warn("Files Empty Trash: gio exited with wait status 0x{x}", .{status});
             return if (status == 0) .ok else .failed;
         }
         if (!terminated and control.cancel.load(.acquire)) {
