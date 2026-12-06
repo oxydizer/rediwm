@@ -44,6 +44,8 @@ pub const Entry = struct {
     name: []u8,
     kind: EntryKind,
     metadata: Metadata = .{},
+    /// Original search authorization for an explicitly selected root.
+    expected_incarnation: ?@import("app_model.zig").SearchIncarnation = null,
     children: std.ArrayList(EntryId) = .empty,
     discovery: DiscoveryState = .not_applicable,
     /// Literal readlinkat() result. Never canonicalized or dereferenced.

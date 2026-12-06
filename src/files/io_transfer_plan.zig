@@ -327,6 +327,9 @@ test "retained clipboard identity rejects entire transfer after source replaceme
     var plan = try prepare(allocator, &payload.data.transfer);
     defer plan.deinit();
     try std.testing.expectEqual(@as(usize, 2), plan.sources.items.len);
+    for (plan.sources.items, payload.data.transfer.sources) |planned, requested| {
+        try std.testing.expectEqual(requested.expected_incarnation, planned.expected_incarnation);
+    }
     if (c.rename(second, old) != 0) return error.RenameFailed;
     const fd = c.open(second, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o600));
     if (fd < 0) return error.FileCreateFailed;
