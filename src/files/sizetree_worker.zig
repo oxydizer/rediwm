@@ -107,9 +107,12 @@ pub fn workerLoop(self: *Service) void {
                                 };
                                 if (!retry) {
                                     if (hub.beginPublication(scan.hub_epoch, job.path.?)) {
-                                        defer hub.endPublication();
-                                        plan.commit(self, id, read.own, read.unreadable);
+                                        plan.publish(self, id, read.own, read.unreadable);
                                         self.mutation_applied_epoch = scan.hub_epoch;
+                                        hub.endPublication();
+                                        // Keep detached identities private until
+                                        // cleanup completes under the same lock.
+                                        plan.reclaimRemoved(self);
                                     } else {
                                         park_for_mutation = true;
                                     }

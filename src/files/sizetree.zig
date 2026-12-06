@@ -595,10 +595,20 @@ pub const Service = struct {
     }
 
     pub fn detach(self: *Service, child: Id) void {
+        self.detachChild(child, true);
+    }
+
+    /// The caller must reclaim this subtree before releasing the service
+    /// mutex. It is never a reusable root, so omit LRU registration.
+    pub fn detachForRemoval(self: *Service, child: Id) void {
+        self.detachChild(child, false);
+    }
+
+    fn detachChild(self: *Service, child: Id, retain_root: bool) void {
         const node = &self.nodes.items[child];
         const parent = node.parent;
         if (parent == no_id) return;
-        node.recency = self.nodes.items[eviction.rootOf(self, parent)].recency;
+        if (retain_root) node.recency = self.nodes.items[eviction.rootOf(self, parent)].recency;
         const siblings = &self.nodes.items[parent].children;
         const index = node.child_index;
         std.debug.assert(siblings.items[index] == child);
@@ -608,7 +618,7 @@ pub const Service = struct {
         node.parent = no_id;
         self.propagate(parent, -node.total, -@as(i64, node.pending), -@as(i64, node.unreadable));
         demand.adjustAncestors(self, parent, node.subtree_demand, 0);
-        eviction.syncRoot(self, child);
+        if (retain_root) eviction.syncRoot(self, child);
     }
 
     pub const Removal = enum { removed, evicted };

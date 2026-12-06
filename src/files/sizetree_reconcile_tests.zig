@@ -317,6 +317,43 @@ const BenchProducer = struct {
     }
 };
 
+test "sizetree releases the publication lease before reclaiming detached identities" {
+    var hub: @import("mutation_hub.zig").Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const svc = try Service.create(std.testing.allocator, 0, auto);
+    defer svc.destroy();
+    svc.lockAt(@src());
+    defer svc.unlock();
+    const root = try svc.newNode(key(1), "/root", .visible);
+    const removed = try svc.newNode(key(2), "removed", .visible);
+    const moved = try svc.newNode(key(3), "moved", .visible);
+    try svc.attach(root, removed);
+    try svc.attach(removed, moved);
+    const removed_ref = svc.refOf(removed);
+    const moved_ref = svc.refOf(moved);
+    var plan: @import("sizetree_reconcile.zig").Plan = .{};
+    defer plan.deinit(svc.allocator);
+    try plan.prepare(svc, root, &.{.{ .key = key(3), .name = @constCast("moved") }});
+    try std.testing.expect(hub.beginPublication(hub.currentEpoch(), "/root"));
+    plan.publish(svc, root, 0, false);
+    hub.endPublication();
+
+    {
+        // A producer can begin while the service still owns the detached slots.
+        defer plan.reclaimRemoved(svc);
+        const token = try hub.begin("/root/removed");
+        try hub.end(token);
+        _ = try hub.completeDelivery(token);
+        try std.testing.expectEqual(removed, svc.by_key.get(key(2)).?);
+        try std.testing.expectEqualSlices(Id, &.{moved}, svc.nodes.items[root].children.items);
+    }
+    try std.testing.expectEqual(@as(?Id, null), svc.acceptScan(removed_ref, 0));
+    try std.testing.expectEqual(@as(?Id, moved), svc.liveId(moved_ref));
+    try checkTree(svc);
+}
+
 test "sizetree publication latency benchmark" {
     const c = @import("c_gfx");
     const enabled = c.getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
@@ -341,6 +378,9 @@ test "sizetree publication latency benchmark" {
                 }
                 var plan: @import("sizetree_reconcile.zig").Plan = .{};
                 defer plan.deinit(svc.allocator);
+                svc.lockAt(@src());
+                defer svc.unlock();
+                const lock_start = now();
                 const prep_start = now();
                 try plan.prepare(svc, root, &.{});
                 const prep_ns = now() - prep_start;
@@ -354,13 +394,17 @@ test "sizetree publication latency benchmark" {
                 // Synchronize with actual registration, not thread startup.
                 while (hub.waitingProducerCount() == 0) std.atomic.spinLoopHint();
                 const commit_start = now();
-                plan.commit(svc, root, 0, false);
+                plan.publish(svc, root, 0, false);
                 const commit_ns = now() - commit_start;
                 hub.endPublication();
+                const reclaim_start = now();
+                plan.reclaimRemoved(svc);
+                const reclaim_ns = now() - reclaim_start;
+                const lock_ns = now() - lock_start;
                 thread.join();
                 try std.testing.expectEqual(@as(usize, 1), svc.liveNodeCount());
                 try checkTree(svc);
-                std.debug.print("size-publication nodes={d} depth={d} sample={d} prep_ns={d} commit_ns={d} producer_ns={d}\n", .{ count, depth, sample, prep_ns, commit_ns, producer.elapsed_ns });
+                std.debug.print("size-publication nodes={d} depth={d} sample={d} prep_ns={d} commit_ns={d} reclaim_ns={d} lock_ns={d} producer_ns={d}\n", .{ count, depth, sample, prep_ns, commit_ns, reclaim_ns, lock_ns, producer.elapsed_ns });
             }
         }
     }

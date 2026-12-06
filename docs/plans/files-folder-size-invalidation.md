@@ -132,3 +132,18 @@ These are design acceptance criteria. No production wiring, cross-branch merge/c
 - The owner runs a bounded dispatch pass. Under the hub mutex it takes a list of ended token identities, then sorts them by end epoch outside the mutex. It copies one report at a time to owned scratch space and invokes consumers in registry slot order outside the mutex. Report path slices expire when the callback returns. A consumer returns success only after retaining the effects or an allocation-free dirty fallback under its own state lock. Dirty means re-observe. A retry leaves the obligation pending, while the pass still delivers to other consumers and processes its remaining snapshot. A subsequent pass skips acknowledged pairs. Effects are invalidation coverage and can be retained out of order or coalesced conservatively. They are not replayable filesystem operations.
 - One pass may run at a time, including during shutdown drain. Callbacks may enter consumer and hub APIs, but recursive dispatch returns busy. The owner stops and joins producers, closes admission, drains outstanding delivery with consumers still alive, then joins the dispatcher and deregisters consumers before hub destruction. The owner supplies scheduling and retries when production wiring is added.
 - Registered authorization validates canonical dependency paths and limits the combined dependency path bytes to 4 KiB before scanning history. Namespace comparability and the cost of a saturated history scan remain qualification items. Coordinator and consumer production entry points stay disconnected in this phase.
+
+### Move detached-subtree cleanup out of the publication lease
+
+A successful scan moves retained children first, detaches omitted roots, and commits the parent totals under the lease. Detached roots form an allocation-free list using their unused child indices. Roots headed for removal skip LRU registration. The worker releases the lease before removing descendants from the identity map, invalidating path bindings, removing work from queues and freeing storage. It drains the entire list under the same service mutex. No other service caller can see the partially reclaimed state or use a detached worker identity. The path delivery side still acquires the service mutex before updating consumer state.
+
+This change separates producer blocking from the cost of reclaiming descendants. The lease still visits immediate children and accounts for detached roots. A wide directory can therefore still have a long lease, and the reclamation walk can still hold the service mutex for a long time. The benchmark records lease commit, reclamation and service lock durations separately. The lock measurement also includes preparation and the fixture's wait for the producer to register. Qualify the new timings before deciding how much work must move out of the service mutex.
+
+Same-host Debug medians for 100,000 cached nodes, five samples per shape. The baseline is `4f9fa821`. The isolated benchmark uses the repository size-tree tests with translated libc headers.
+
+| Shape | Baseline lease commit | Updated lease commit | Updated reclaim | Updated service lock |
+| --- | ---: | ---: | ---: | ---: |
+| Wide | 59.12 ms | 12.82 ms | 41.66 ms | 55.36 ms |
+| Depth 32 | 59.45 ms | 1.32 ms | 67.38 ms | 68.87 ms |
+
+Median producer waits fell from 59.18 to 12.97 ms for the wide fixture and from 59.53 to 1.36 ms for depth 32. The service lock can still stall requesters during cleanup. These controlled timings do not establish interactive latency or short-lease qualification.

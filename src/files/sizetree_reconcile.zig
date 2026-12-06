@@ -16,8 +16,10 @@ const Change = struct {
 pub const Plan = struct {
     listed: std.AutoHashMapUnmanaged(Key, void) = .empty,
     changes: std.ArrayList(Change) = .empty,
+    removed: Id = no_id,
 
     pub fn deinit(self: *Plan, a: std.mem.Allocator) void {
+        std.debug.assert(self.removed == no_id);
         for (self.changes.items) |change| if (change.name) |name| a.free(name);
         self.changes.deinit(a);
         self.listed.deinit(a);
@@ -61,7 +63,7 @@ pub const Plan = struct {
         try svc.nodes.items[id].children.ensureUnusedCapacity(a, attachments);
     }
 
-    pub fn apply(self: *Plan, svc: *Service, id: Id) void {
+    fn apply(self: *Plan, svc: *Service, id: Id) void {
         const parent = &svc.nodes.items[id];
         // Move listed nodes before deleting omitted subtrees. A listed node
         // can still be linked below an omitted child in the cached tree.
@@ -86,14 +88,23 @@ pub const Plan = struct {
         }
 
         var i: usize = 0;
+        var last_removed: Id = no_id;
         while (i < parent.children.items.len) {
             const child = parent.children.items[i];
             if (self.listed.contains(svc.nodes.items[child].key)) {
                 i += 1;
                 continue;
             }
-            svc.detach(child);
-            svc.freeSubtree(child, .removed);
+            svc.detachForRemoval(child);
+            // A detached root has no child index. Reuse it to link the
+            // removal list until the service mutex is released.
+            svc.nodes.items[child].child_index = no_id;
+            if (last_removed == no_id) {
+                self.removed = child;
+            } else {
+                svc.nodes.items[last_removed].child_index = child;
+            }
+            last_removed = child;
         }
 
         for (self.changes.items) |change| {
@@ -104,7 +115,9 @@ pub const Plan = struct {
         }
     }
 
-    pub fn commit(self: *Plan, svc: *Service, id: Id, own: i64, unreadable: bool) void {
+    /// Keep the service mutex held through reclaimRemoved. Detached nodes
+    /// still have indexed identities, path bindings and scheduler entries.
+    pub fn publish(self: *Plan, svc: *Service, id: Id, own: i64, unreadable: bool) void {
         self.apply(svc, id);
         const node = &svc.nodes.items[id];
         const own_delta = own - node.own;
@@ -120,6 +133,19 @@ pub const Plan = struct {
         svc.propagate(id, own_delta, pending_delta, unread_delta);
         if (rescan) svc.enqueue(id, node.level);
         svc.bump();
+    }
+
+    pub fn reclaimRemoved(self: *Plan, svc: *Service) void {
+        while (self.removed != no_id) {
+            const root = self.removed;
+            self.removed = @intCast(svc.nodes.items[root].child_index);
+            svc.freeSubtree(root, .removed);
+        }
+    }
+
+    pub fn commit(self: *Plan, svc: *Service, id: Id, own: i64, unreadable: bool) void {
+        self.publish(svc, id, own, unreadable);
+        self.reclaimRemoved(svc);
     }
 };
 
