@@ -358,3 +358,61 @@ fn waitForMaintenance(svc: *Service, failed: bool) !void {
     }
     return error.MaintenanceTimedOut;
 }
+
+test "sizetree retired binding rejects stale resolution and preserves replacement identity" {
+    const svc = try Service.create(std.testing.allocator, 0, auto);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+
+    const root = try bind(svc, &owner, "/old", 1);
+    try finish(svc, root, 42, &.{child(2)});
+    const member = try bind(svc, &owner, "/old/member", 2);
+    const stale_ref = svc.refOf(member);
+    const entry = svc.paths.get("/old/member").?;
+    svc.queueResolution(entry);
+    const stale_job = resolution.take(svc).?;
+    defer stale_job.deinit(svc.allocator);
+
+    var cursor = Service.ReclaimCursor.init(svc, root, .removed);
+    try expect(!cursor.advance(svc, 1));
+    try equal(@as(?Id, null), svc.liveId(stale_ref));
+    try equal(tree.Status.unknown, svc.lookup("/old/member").status);
+    try expect(svc.resolved(stale_job, key(2), true));
+    try equal(tree.no_id, entry.node);
+
+    const replacement_job = resolution.take(svc).?;
+    defer replacement_job.deinit(svc.allocator);
+    try expect(replacement_job.id != stale_job.id);
+    try expect(!svc.resolved(replacement_job, key(2), true));
+    const replacement = entry.node;
+    try expect(replacement != member);
+    try equal(@as(?Id, replacement), svc.findNode(key(2)));
+    try equal(@as(?Id, null), svc.liveId(stale_ref));
+
+    while (!cursor.advance(svc, 1)) {}
+    try equal(@as(?Id, replacement), svc.findNode(key(2)));
+    try equal(replacement, entry.node);
+    try equal(@as(usize, 1), svc.nodes.items[replacement].subtree_demand);
+    try equal(@as(usize, 0), svc.retired_roots);
+}
+
+test "sizetree request detaches retired binding before changing demand" {
+    const svc = try Service.create(std.testing.allocator, 0, auto);
+    defer svc.destroy();
+    var owner = svc.registerOwner();
+    defer owner.deinit();
+    const root = try bind(svc, &owner, "/old", 1);
+    var cursor = Service.ReclaimCursor.init(svc, root, .removed);
+    try expect(svc.requestOwned(&owner, "/old", .background, .{}));
+    const entry = svc.paths.get("/old").?;
+    try equal(tree.no_id, entry.node);
+    const job = resolution.take(svc).?;
+    defer job.deinit(svc.allocator);
+    try expect(!svc.resolved(job, key(1), true));
+    const replacement = entry.node;
+    try expect(replacement != root);
+    try expect(cursor.advance(svc, 1));
+    try equal(@as(?Id, replacement), svc.findNode(key(1)));
+    try equal(@as(usize, 1), svc.nodes.items[replacement].subtree_demand);
+}
