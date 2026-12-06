@@ -90,10 +90,21 @@ pub const Client = struct {
         context: ?*anyopaque,
         on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void,
     ) !*Client {
+        const connection = try dbus.Connection.openSession(allocator, loop, environ);
+        return adopt(allocator, connection, context, on_change);
+    }
+
+    /// Consumes the authenticated connection on success or failure.
+    /// Registration and discovery remain asynchronous.
+    pub fn adopt(
+        allocator: std.mem.Allocator,
+        connection: *dbus.Connection,
+        context: ?*anyopaque,
+        on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void,
+    ) !*Client {
+        errdefer connection.destroy();
         const self = try allocator.create(Client);
         errdefer allocator.destroy(self);
-        const connection = try dbus.Connection.openSession(allocator, loop, environ);
-        errdefer connection.destroy();
         self.* = .{
             .allocator = allocator,
             .connection = connection,
@@ -120,6 +131,11 @@ pub const Client = struct {
         self.allocator.destroy(self);
     }
 
+    /// True only after Hello and all required match subscriptions succeed.
+    pub fn ready(self: *const Client) bool {
+        return !self.stopped and !self.failed and !self.connection.closed and self.matches_ready == required_matches;
+    }
+
     pub fn playerRegistry(self: *const Client) *const registry_mod.Registry {
         return &self.registry;
     }
@@ -142,7 +158,7 @@ pub const Client = struct {
     /// Null token selects an eligible player for hardware playback keys only.
     /// Completion context must remain valid until callback, including teardown.
     pub fn command(self: *Client, token: ?u64, action: Command, context: ?*anyopaque, callback: Completion) !void {
-        if (self.stopped or self.failed or self.connection.closed or self.matches_ready != required_matches) return error.NotReady;
+        if (!self.ready()) return error.NotReady;
         const entry = if (token) |t| self.registry.find(t) orelse return error.StaleOwner else switch (action) {
             .playback => |a| self.registry.target(a) orelse return error.NoEligiblePlayer,
             else => return error.NoEligiblePlayer,
