@@ -9,27 +9,21 @@
 #include "../src/platform/safe_fs.h"
 
 int rediwm_trash_empty(const char *, rediwm_fs_cancel, void *);
+void rediwm_trash_empty_test_hook(void (*)(void *), void *);
 static int cancel(void *context) { (void)context; return 1; }
 static void make(int fd, const char *name) {
     int f = openat(fd, name, O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(f >= 0);
     assert(close(f) == 0);
 }
-struct race { int info; int files; int fired; };
-static int replace_metadata(void *context) {
+struct race { int info; int fired; };
+static void replace_metadata(void *context) {
     struct race *race = context;
-    if (race->fired) return 0;
-    struct stat st;
-    if (fstatat(race->files, "victim", &st, AT_SYMLINK_NOFOLLOW) == 0)
-        return 0;
-    assert(errno == ENOENT);
-    if (fstatat(race->info, "victim.trashinfo", &st, AT_SYMLINK_NOFOLLOW) < 0)
-        return 0;
+    assert(race->fired == 0);
     race->fired = 1;
     assert(renameat(race->info, "victim.trashinfo",
                     race->info, "retained.trashinfo") == 0);
     make(race->info, "victim.trashinfo");
-    return 0;
 }
 struct stop_state { int files; int count; };
 static int stop_second(void *context) {
@@ -71,8 +65,11 @@ int main(void) {
     /* A new same-name metadata publication must survive payload deletion. */
     make(files, "victim");
     make(info, "victim.trashinfo");
-    struct race race = { .info = info, .files = files };
-    assert(rediwm_trash_empty(path, replace_metadata, &race) == ESTALE);
+    struct race race = { .info = info };
+    rediwm_trash_empty_test_hook(replace_metadata, &race);
+    int race_error = rediwm_trash_empty(path, NULL, NULL);
+    rediwm_trash_empty_test_hook(NULL, NULL);
+    assert(race_error == ESTALE);
     assert(race.fired >= 1);
     assert(faccessat(info, "victim.trashinfo", F_OK, 0) == 0);
     assert(faccessat(info, "retained.trashinfo", F_OK, 0) == 0);
