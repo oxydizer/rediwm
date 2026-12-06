@@ -1,6 +1,6 @@
 # Shared filesystem safety
 
-Status: Stage 0 — initial source survey consolidated; targeted audit follow-ups and runtime qualification pending. Stage 1 specification ready to draft, subject to review.
+Status: Stage 0 — initial source survey consolidated; targeted audit follow-ups and runtime qualification pending. Stage 1 normative draft awaiting consumer and independent QA review.
 
 Master baseline: 4f056053e3f9c5fff859990f8ee75ffa547d774a
 Independent QA source: f0d0e1de6cffd0e2713609e5ac02f30a2c356fa5 (test/desktop-dnd-integrity).
@@ -223,3 +223,62 @@ Stage 1 specifies evidence lifetime, authorization continuity, ownership transfe
 - Pending runtime evidence: baseline ReleaseSafe/live DnD, feature-branch latest increments, deterministic reproduction of source-confirmed gaps, native FreeBSD and privileged mount cases. Skips/inconclusive are not passes.
 - Stage 1 may be drafted from this source survey; production implementation requires reviewed specification, resolved safety-critical design uncertainties and agreed independent verification contract. No affected consumer is qualified for migration with unresolved critical integrity defects.
 - No production code changes in Stage 0 consolidation. Do not merge feature branches or remove existing safeguards on the basis of this audit.
+
+## Stage 1 — Normative architecture specification (draft for review)
+
+Basis: Stage 0 consolidation 3ad7a985d53584d98ec04203b56fd988555c6583. MUST is mandatory; SHOULD requires justification for exceptions; MAY is optional. This draft does not authorize production implementation or establish runtime qualification.
+
+### 1. Invariants and boundaries (S01–S10)
+
+I01 A pathname is not proof of object identity.
+I02 Object identity is not proof of freshness.
+I03 Missing evidence is not proof of safety.
+I04 Verification followed by mutation is not atomic conditional mutation.
+I05 Cancellation is not rollback.
+I06 Resource consumption MUST remain bounded.
+I07 Unsupported capabilities MUST NOT silently weaken guarantees.
+I08 Existing safeguards MUST remain until equivalent or stronger replacements qualify.
+
+Platform mechanisms under src/platform MUST be consumer-neutral. Consumers own intent, authorization policy, conflict choices, Trash pairing, staging admission, job completion, cache policy and recovery decisions. Mutation hub owns participating-producer freshness, not filesystem identity. No universal filesystem engine, language or ABI is selected.
+
+### 2. Evidence and lifetime (S01, S02)
+
+Evidence MUST distinguish object identity, incarnation, namespace relationship, mount attachment, observation freshness and descriptor ownership. Each field MUST distinguish observed value from unavailable/unsupported/error; absence of birth time or mount attributes MUST NOT become a negative fact. Device encodings MUST be comparable only after explicit normalization. ctime is change evidence, not stable incarnation. Mount IDs are scoped to the mount namespace and observation lifetime; reuse MUST be considered.
+
+A descriptor pins access to an object, not its original name, ancestor chain or current metadata. Namespace evidence MUST identify the relevant parent/name relationship and containment boundary; lexical canonicalization alone is insufficient. Evidence MUST carry provenance and validity conditions, not a universal timeout. Rename, replacement, mount changes, notification loss, release of a required pin, or relevant mutation invalidate affected claims. Revalidation MUST be specific to the claim and operation. Unknown comparison MUST NOT grant authorization.
+
+Original authorization MUST remain distinct from current observations and acquired descriptors. It MUST survive queues, conflict suspension, retries, continuation and worker handoff. Refreshing metadata MUST NOT refresh authorization. Replace/Merge decisions bind to the original destination evidence; a changed target requires rejection or explicit new conflict authorization. Standing policy MAY apply to a newly established conflict, not bypass evidence checks. Root authorization MUST NOT imply that every descendant was individually authorized; consumer MUST define descendant selection semantics. Preserve sparse evidence storage.
+
+### 3. Acquisition and traversal (S03, S04)
+
+Acquisition MUST declare whether leaf symlinks are objects or followed, permitted ancestor symlinks, mount transitions, required root/parent evidence and access mode. Destructive containment MUST NOT silently fall back to unrestricted path resolution. Return owned descriptors with explicit transfer/close responsibility; borrowed descriptors MUST NOT be closed by callees. Failure MUST NOT leak resources or lose a creation obligation.
+
+Traversal MUST support bounded batches, cancellation checkpoints, explicit depth/descriptor/memory limits, and continuation ownership. Resumption MUST revalidate claims required by the consumer. Enumeration is not a snapshot; unreadable, missing, replaced and incomplete entries MUST be distinguishable from empty directories. No mandatory descriptor per discovered entry. Reuse buffered enumeration and combined metadata calls where possible. Symlink metadata and target MUST refer to the same verified observation or be reported uncertain.
+
+### 4. Mutation and ownership (S05, S06)
+
+Mutation requests MUST identify intended source, destination policy, required evidence and containment. Atomic no-replace protects destination exclusion, not conditional source identity. Exchange protects atomic name exchange, not original authorization or durability. Cross-device move is a multi-step copy/publish/detach operation, not atomic rename. Detach MUST retain original source authorization and MUST NOT occur on uncertain publication. Verification-to-mutation race windows MUST be documented; if the consumer requires a guarantee the backend cannot enforce, reject or use a separately qualified isolation/capture protocol. Do not claim same-user isolation from mode 0700. Capture may itself move a replacement; report and retain recovery responsibility if restoration fails.
+
+Creation MUST establish an ownership obligation at the first successful mutation, including subsequent allocation/acquisition failure. Reserve tracking resources before creation where possible. Obligation transfers explicitly between owners and persists until verified removal, authorized publication/transfer, or explicit unresolved recovery disposition. Unverified replacement MUST NOT be deleted to satisfy cleanup. Staging seal MUST exclude new authorized holds; existing holds persist through consumer completion and retirement. Seal is not protection against external writers. Shutdown/restart MUST report unresolved obligations; stale names alone MUST NOT authorize recovery deletion.
+
+### 5. Outcomes and capabilities (S07)
+
+Report operation disposition separately from reason, progress and recovery obligation. Dispositions MUST distinguish authorized completion, rejection before mutation, partial mutation, cancellation with known progress, and unknown outcome. Unauthorized mutation is a QA classification and MUST be treated as integrity failure whenever detected. Reasons include missing, replaced, inaccessible, unverifiable, boundary violation, unsupported, resource limit, cancellation and ordinary I/O failure. Preserve native error detail where available. Report successful destructive progress and unresolved owned objects; failure MUST NOT imply zero mutation. Durability MUST be separate from visibility and logical completion. Trash metadata MUST survive uncertain payload removal; consumer owns pair recovery. DnD completion MUST reflect actual consumer contract, not merely submission or staging creation.
+
+Capabilities MUST distinguish API presence, kernel/filesystem operation support and achieved guarantee. Linux openat2/statx/renameat2 and FreeBSD alternatives require explicit qualification. Unsupported required guarantee MUST reject before mutation where detectable; runtime failure MUST preserve actual progress. No link/unlink or check/rename fallback advertised as atomic no-replace. No promise of universal support.
+
+### 6. Notification and concurrency (S08, S09)
+
+Watch registration MUST bind to acquired object evidence where supported; otherwise expose uncertainty. Watch loss, overflow, reuse, alias changes and backlog MUST invalidate relevant coverage or trigger conservative reconciliation. Hub namespace comparability MUST derive from evidence, not strings alone. Publication MUST validate observation baseline and relevant dependencies; external writers are outside hub leases. Consumer MUST define how notification uncertainty affects displayed results. Preserve per-consumer acknowledgement and bounded history; no silent loss of dirty reports.
+
+No blocking filesystem I/O under UI, hub or admission locks. Existing folder-size watch registration under service mutex is a migration gap. Prepare allocating reconciliation outside publication lease; lease MUST cover only prepared state publication. Retain existing global admission fence initially, measure before redesign. No new global filesystem execution lock. Budgets MUST specify max descriptors, traversal depth, batch size, memory, queued work, retained obligations and cancellation checkpoints; exhausted budgets MUST yield, reject or report incomplete work without dropping obligations. Numeric limits and latency targets require baseline measurement and consumer review before implementation. Blocking kernel calls may delay cancellation; do not promise hard deadlines without enforceable mechanism. Shutdown MUST define stop/admission/drain/join order and unresolved recovery handling.
+
+### 7. Independent verification contract (S10)
+
+QA owns expected outcomes and independent oracles. Production provides narrowly scoped deterministic suspension/failure boundaries at authorization capture, acquisition, verification, immediately before mutation, conflict suspension/resume, creation before ownership acquisition, publication, rollback, admission/seal, completion/retirement and cleanup failure. Hooks MUST NOT bypass checks, add protection, serialize competing operations beyond the requested test suspension, or determine expected outcomes. Test-only hooks MUST be excluded from normal production behavior. Reuse existing metadata hook and worker gates only after review of their semantics.
+
+Tests MUST verify original A, replacement B and unrelated sentinel independently using object kind, identity, namespace, content/link text and terminal outcomes. Include unchanged positive controls and negative oracle controls. Separate substitution before revalidation from residual check/mutation races. Classify authorized completion, safe rejection, unauthorized mutation, partial mutation and unknown; unknown/skip/inconclusive never pass. Record exact revisions, binaries, environment, fixtures, commands, manifests and logs. Preserve existing QA assertions and provenance. Native FreeBSD and privileged mount tests cannot be replaced by Linux simulation. Measure memory per million entries, peak fds, syscall counts, cancellation and publication/producer latency, throughput and unrelated progress.
+
+### 8. Review and entry gates
+
+Draft requires review by Live Search, Folder Size, Native Trash and independent QA; staging leads architecture. Reviewers MUST challenge guarantees, missing evidence, policy boundaries, resource budgets and testability. Stage 0 targeted follow-ups remain open: production reachability, discovery continuation, staging admission/shutdown/recovery, dispatcher lifecycle, advanced Trash, recursive aliases. Resolve safety-critical uncertainties before affected implementation; record owners and evidence. Baseline ReleaseSafe/live DnD and historical policy decisions remain pending. Stage 2 implementation requires approved specification, concrete capability/evidence design and agreed qualification plan. No production changes, no branch merges, no safeguard removal authorized by this draft.
