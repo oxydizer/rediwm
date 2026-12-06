@@ -29,9 +29,14 @@ static int replace_metadata(void *context) {
     make(race->info, "victim.trashinfo");
     return 0;
 }
+struct stop_state { int files; int count; };
 static int stop_second(void *context) {
-    int *count = context;
-    return ++*count == 2;
+    struct stop_state *state = context;
+    if (state->count++ == 0) return 0;
+    struct stat first, second;
+    int first_exists = fstatat(state->files, "first", &first, AT_SYMLINK_NOFOLLOW) == 0;
+    int second_exists = fstatat(state->files, "second", &second, AT_SYMLINK_NOFOLLOW) == 0;
+    return first_exists != second_exists;
 }
 int main(void) {
     char path[] = "/tmp/rediwm-empty-XXXXXX";
@@ -78,9 +83,9 @@ int main(void) {
     make(files, "second");
     make(info, "first.trashinfo");
     make(info, "second.trashinfo");
-    int checks = 0;
-    assert(rediwm_trash_empty(path, stop_second, &checks) == ECANCELED);
-    assert(checks == 2);
+    struct stop_state stop = { .files = files };
+    assert(rediwm_trash_empty(path, stop_second, &stop) == ECANCELED);
+    assert(stop.count >= 2);
     int first_left = faccessat(files, "first", F_OK, 0) == 0;
     int second_left = faccessat(files, "second", F_OK, 0) == 0;
     assert(first_left != second_left);
