@@ -86,15 +86,21 @@ int rediwm_trash_remove_recover(int files, int staging, const char *name,
     return err;
 }
 
-/* Obtain staging under Trash root, reject unresolved entries, snapshot
- * metadata, and delete while holding the exclusive lock. No other caller
- * may bypass admission. Live .trashinfo is deliberately left untouched.
+/* Obtain staging under Trash root, snapshot and pin the original
+ * metadata, then delete the payload. Claim the pinned metadata by atomic
+ * rename into private staging before disposal, never by unlinking its
+ * public name. A failed claim retains recovery evidence. This assumes
+ * the private staging namespace excludes untrusted concurrent writers.
  * Closing the staging descriptor releases the process's lock. */
 int rediwm_trash_staging_acquire(int root, int *out);
 int rediwm_trash_staging_require_empty(int staging);
 int rediwm_trash_intent_write(int staging, const char *name);
 int rediwm_trash_intent_clear(int staging, const char *name);
-int rediwm_trash_metadata_snapshot(int info, int staging, const char *name);
+int rediwm_trash_metadata_snapshot_pinned(int info, int staging,
+    const char *name, int *out_pin);
+int rediwm_trash_metadata_claim(int info, int staging, const char *name,
+    int pinned, int *claimed);
+int rediwm_trash_metadata_dispose(int staging, int pinned);
 int rediwm_trash_root_validate(int root, int files, int info);
 
 int rediwm_trash_remove_admitted(int root, int files, int info, const char *name,
@@ -111,7 +117,10 @@ int rediwm_trash_remove_admitted(int root, int files, int info, const char *name
     if (err) return err;
     err = rediwm_trash_staging_require_empty(staging);
     if (!err) err = rediwm_trash_intent_write(staging, name);
-    if (!err) err = rediwm_trash_metadata_snapshot(info, staging, name);
+    int metadata_pin = -1;
+    if (!err)
+        err = rediwm_trash_metadata_snapshot_pinned(info, staging, name,
+                                                     &metadata_pin);
     if (!err) {
         /* Separate transaction controls from user-controlled filenames.
          * Retain the directory and intent on any ambiguous outcome. */
@@ -134,10 +143,21 @@ int rediwm_trash_remove_admitted(int root, int files, int info, const char *name
         if (payload >= 0 && close(payload) < 0 && !err) err = errno;
         if (!err && unlinkat(staging, "payload", AT_REMOVEDIR) < 0) err = errno;
         if (!err && fsync(staging) < 0) err = errno;
-        /* The live metadata remains untouched until a separate ownership
-         * protocol can exclude concurrent publishers. Retain the snapshot
-         * too: a successful payload deletion cannot claim full cleanup. */
+        /* Claim exactly the original pinned metadata inode by moving it
+         * away from the public name. A GIO replacement cannot be unlinked
+         * through that name. If the move raced with another publisher,
+         * leave any displaced file for explicit recovery. */
+        int claimed = 0;
+        if (!err)
+            err = rediwm_trash_metadata_claim(info, staging, name,
+                                               metadata_pin, &claimed);
+        if (!err && !claimed) err = EIO;
+        if (!err) err = rediwm_trash_metadata_dispose(staging, metadata_pin);
+        if (!err && unlinkat(staging, "metadata", 0) < 0) err = errno;
+        if (!err && fsync(staging) < 0) err = errno;
+        if (!err) err = rediwm_trash_intent_clear(staging, name);
     }
+    if (metadata_pin >= 0 && close(metadata_pin) < 0 && !err) err = errno;
     if (close(staging) < 0 && !err) err = errno;
     return err;
 }
