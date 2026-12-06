@@ -176,6 +176,7 @@ fn explicitLevel(record: Record) ?Level {
 }
 
 fn update(svc: *Service, entry: *Entry, old: Record, new: Record) void {
+    _ = detachRetired(svc, entry);
     const before = pathLevel(entry);
     const resolution_before = resolutionLevel(entry);
     if (old.automatic_revalidate and old.automatic != null)
@@ -218,6 +219,7 @@ pub fn requestOwned(svc: *Service, owner: *Owner, path: []const u8, level: Level
         break :blk storage;
     };
     const entry = svc.getOrCreatePath(path) catch return false;
+    _ = detachRetired(svc, entry);
     const record = storage.records.getPtr(entry) orelse blk: {
         if (!options.force) storage.visible.ensureUnusedCapacity(svc.allocator, 1) catch return false;
         const new = storage.records.getOrPut(svc.allocator, entry) catch return false;
@@ -367,7 +369,7 @@ pub fn refresh(svc: *Service, root: Id) void {
 
 /// The binding lists let deletion invalidate only paths attached to the node.
 pub fn bind(svc: *Service, entry: *Entry, id: Id) void {
-    std.debug.assert(entry.node == no_id);
+    std.debug.assert(entry.node == no_id and svc.isVisible(id));
     const node = &svc.nodes.items[id];
     entry.node = id;
     entry.bound_next = node.paths;
@@ -378,6 +380,17 @@ pub fn bind(svc: *Service, entry: *Entry, id: Id) void {
         if (entry.bound_next) |previous| path_cache.sync(svc, previous);
     }
     adjustDirect(svc, id, null, pathLevel(entry));
+}
+
+/// Retired aggregates no longer contribute to surviving ancestors.
+/// Cancel observations of the old binding before allowing a fresh resolution.
+pub fn detachRetired(svc: *Service, entry: *Entry) bool {
+    if (entry.node == no_id or svc.isVisible(entry.node)) return false;
+    svc.cancelResolution(entry);
+    unbind(entry, svc);
+    entry.auto_allowed = true;
+    svc.queueResolution(entry);
+    return true;
 }
 
 pub fn unbind(entry: *Entry, svc: *Service) void {
@@ -401,9 +414,10 @@ pub fn unbind(entry: *Entry, svc: *Service) void {
 
 /// Used while freeing a detached subtree. Its aggregate has already been
 /// removed from surviving ancestors, and its nodes are about to be reset.
-pub fn invalidate(svc: *Service, id: Id, reason: Service.Removal) void {
-    while (svc.nodes.items[id].paths) |entry| {
+pub fn invalidateOne(svc: *Service, id: Id, reason: Service.Removal) void {
+    if (svc.nodes.items[id].paths) |entry| {
         std.debug.assert(reason != .evicted or pathLevel(entry) == null);
+        svc.cancelResolution(entry);
         unbind(entry, svc);
         // A filesystem removal retries active paths. After eviction, wait
         // for a fresh request so policy-denied paths remain idle.

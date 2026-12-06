@@ -257,3 +257,164 @@ test "sizetree promotion, cancellation and rescan scheduling need no allocation"
     try std.testing.expect(!failing.has_induced_failure);
     try checkTree(svc);
 }
+
+test "mutation rejects old scans in either relocation reconciliation order" {
+    for ([_]bool{ false, true }) |destination_first| {
+        const svc = try Service.create(std.testing.allocator, 0, auto);
+        defer svc.destroy();
+        const root = try svc.newNode(key(1), "/root", .visible);
+        const source = try svc.newNode(key(2), "a", .visible);
+        const dest = try svc.newNode(key(3), "b", .visible);
+        const moved = try svc.newNode(key(4), "sub", .visible);
+        try svc.attach(root, source);
+        try svc.attach(root, dest);
+        try svc.attach(source, moved);
+        try svc.finishScan(moved, 5, &.{}, false);
+        try svc.finishScan(source, 0, &.{.{ .key = key(4), .name = @constCast("sub") }}, false);
+        try svc.finishScan(dest, 2, &.{}, false);
+        try svc.finishScan(root, 0, &.{
+            .{ .key = key(2), .name = @constCast("a") },
+            .{ .key = key(3), .name = @constCast("b") },
+        }, false);
+        const old_ref = svc.refOf(moved);
+        const old_revision = svc.nodes.items[moved].mutation_revision;
+        svc.nodes.items[moved].scanning = true;
+        svc.invalidateMutation(&.{
+            .{ .key = key(2) },
+            .{ .key = key(3) },
+            .{ .key = key(4), .recursive = true },
+        }, &.{ "/root/a/sub", "/root/b/sub" });
+        try std.testing.expect(svc.acceptScan(old_ref, old_revision) == null);
+        const found = [_]Service.Child{.{ .key = key(4), .name = @constCast("sub") }};
+        if (destination_first) {
+            try svc.finishScan(dest, 2, &found, false);
+            try svc.finishScan(source, 0, &.{}, false);
+        } else {
+            try svc.finishScan(source, 0, &.{}, false);
+            try svc.finishScan(dest, 2, &found, false);
+        }
+        const current = svc.by_key.get(key(4)).?;
+        try std.testing.expectEqual(dest, svc.nodes.items[current].parent);
+        try std.testing.expect(svc.acceptScan(old_ref, old_revision) == null);
+        try svc.finishScan(current, 5, &.{}, false);
+        try checkTree(svc);
+        try std.testing.expectEqual(@as(i64, 7), svc.nodes.items[root].total);
+        try std.testing.expectEqual(@as(u32, 0), svc.nodes.items[root].pending);
+        try std.testing.expectEqual(@as(i64, 0), svc.nodes.items[source].total);
+        try std.testing.expectEqual(@as(i64, 7), svc.nodes.items[dest].total);
+    }
+}
+
+const BenchProducer = struct {
+    hub: *@import("mutation_hub.zig").Hub,
+    elapsed_ns: u64 = 0,
+    fn run(self: *BenchProducer) void {
+        const start = @import("platform").clock.monotonicNs();
+        const token = self.hub.begin("/unrelated") catch unreachable;
+        self.elapsed_ns = @intCast(@import("platform").clock.monotonicNs() - start);
+        self.hub.end(token) catch unreachable;
+        _ = self.hub.completeDelivery(token) catch unreachable;
+    }
+};
+
+test "sizetree releases the publication lease before reclaiming detached identities" {
+    var hub: @import("mutation_hub.zig").Hub = undefined;
+    try hub.init();
+    defer hub.deinit();
+    defer hub.close();
+    const svc = try Service.create(std.testing.allocator, 0, auto);
+    defer svc.destroy();
+    svc.lockAt(@src());
+    defer svc.unlock();
+    const root = try svc.newNode(key(1), "/root", .visible);
+    const removed = try svc.newNode(key(2), "removed", .visible);
+    const moved = try svc.newNode(key(3), "moved", .visible);
+    try svc.attach(root, removed);
+    try svc.attach(removed, moved);
+    const removed_ref = svc.refOf(removed);
+    const moved_ref = svc.refOf(moved);
+    var plan: @import("sizetree_reconcile.zig").Plan = .{};
+    defer plan.deinit(svc.allocator);
+    try plan.prepare(svc, root, &.{.{ .key = key(3), .name = @constCast("moved") }});
+    try std.testing.expect(hub.beginPublication(hub.currentEpoch(), "/root"));
+    plan.publish(svc, root, 0, false);
+    hub.endPublication();
+
+    {
+        // A producer can begin while the service still owns the detached slots.
+        defer plan.reclaimRemoved(svc);
+        const token = try hub.begin("/root/removed");
+        try hub.end(token);
+        _ = try hub.completeDelivery(token);
+        try std.testing.expectEqual(removed, svc.by_key.get(key(2)).?);
+        try std.testing.expectEqualSlices(Id, &.{moved}, svc.nodes.items[root].children.items);
+    }
+    try std.testing.expectEqual(@as(?Id, null), svc.acceptScan(removed_ref, 0));
+    try std.testing.expectEqual(@as(?Id, moved), svc.liveId(moved_ref));
+    try checkTree(svc);
+}
+
+test "sizetree publication latency benchmark" {
+    const c = @import("c_gfx");
+    const enabled = c.getenv("REDIWM_RUN_BENCHMARKS") orelse return error.SkipZigTest;
+    if (!std.mem.eql(u8, std.mem.span(enabled), "1")) return error.SkipZigTest;
+    const now = @import("platform").clock.monotonicNs;
+    for ([_]usize{ 1000, 10000, 100000 }) |count| {
+        for ([_]usize{ 1, 32 }) |depth| {
+            for (0..5) |sample| {
+                var hub: @import("mutation_hub.zig").Hub = undefined;
+                try hub.init();
+                defer hub.deinit();
+                defer hub.close();
+                const svc = try Service.create(std.heap.c_allocator, 0, auto);
+                defer svc.destroy();
+                const root = try svc.newNode(key(1), "/root", .visible);
+                var parent = root;
+                for (0..count) |i| {
+                    if (i % depth == 0) parent = root;
+                    const child = try svc.newNode(key(@intCast(i + 2)), "child", .visible);
+                    try svc.attach(parent, child);
+                    parent = child;
+                }
+                var plan: @import("sizetree_reconcile.zig").Plan = .{};
+                defer plan.deinit(svc.allocator);
+                svc.lockAt(@src());
+                defer svc.unlock();
+                const lock_start = now();
+                const prep_start = now();
+                try plan.prepare(svc, root, &.{});
+                const prep_ns = now() - prep_start;
+                const epoch = hub.currentEpoch();
+                try std.testing.expect(hub.beginPublication(epoch, "/root"));
+                var producer: BenchProducer = .{ .hub = &hub };
+                const thread = std.Thread.spawn(.{}, BenchProducer.run, .{&producer}) catch |err| {
+                    hub.endPublication();
+                    return err;
+                };
+                // Synchronize with actual registration, not thread startup.
+                while (hub.waitingProducerCount() == 0) std.atomic.spinLoopHint();
+                const commit_start = now();
+                plan.publish(svc, root, 0, false);
+                const commit_ns = now() - commit_start;
+                hub.endPublication();
+                const reclaim_start = now();
+                plan.transferRemoved(svc);
+                var lock_ns = now() - lock_start;
+                svc.unlock();
+                svc.lockAt(@src());
+                while (svc.hasPendingRemoval()) {
+                    const slice_start = now();
+                    _ = svc.advanceRemoved(Service.removal_slice_budget);
+                    lock_ns = @max(lock_ns, now() - slice_start);
+                    svc.unlock();
+                    svc.lockAt(@src());
+                }
+                const reclaim_ns = now() - reclaim_start;
+                thread.join();
+                try std.testing.expectEqual(@as(usize, 1), svc.liveNodeCount());
+                try checkTree(svc);
+                std.debug.print("size-publication nodes={d} depth={d} sample={d} prep_ns={d} commit_ns={d} reclaim_ns={d} lock_ns={d} producer_ns={d}\n", .{ count, depth, sample, prep_ns, commit_ns, reclaim_ns, lock_ns, producer.elapsed_ns });
+            }
+        }
+    }
+}

@@ -49,6 +49,7 @@ fn sizeService(self: *App) ?*sizetree.Service {
     if (@import("builtin").is_test) return null;
     if (shared_service) |svc| return svc;
     shared_service = sizetree.Service.create(std.heap.c_allocator, sizetree.Service.defaultThreads(), sizetree.defaultAutoPolicy) catch return null;
+    shared_service.?.enableNotifications();
     return shared_service;
 }
 
