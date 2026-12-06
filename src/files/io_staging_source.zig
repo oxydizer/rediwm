@@ -77,9 +77,9 @@ pub fn inspect(
 
     while (remaining.next()) |component| {
         const end = remaining.index;
-        // A signed candidate is identified by the original lexical path,
-        // not by indices into the buffer rewritten during symlink expansion.
-        const candidate_root = if (candidate) |managed| end == managed.root.len and symlinks == 0 else false;
+        // Signed candidates fail closed on symlinks before reaching their root.
+        // The root offset therefore still refers to the original path.
+        const candidate_root = if (candidate) |managed| end == managed.root.len else false;
         const leaf = end == remaining.buffer.len;
         var name_buffer: [std.fs.max_path_bytes]u8 = undefined;
         const name = try std.fmt.bufPrintSentinel(&name_buffer, "{s}", .{component}, 0);
