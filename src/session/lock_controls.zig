@@ -179,7 +179,7 @@ pub const Controls = struct {
             const value = if (kind == .volume) self.volume else self.brightness;
             const muted = kind == .volume and (self.muted or self.volume <= 0);
             const icon: ui.layout.IconId = switch (kind) {
-                .volume => if (muted) .volume_muted else if (value < 0.4) .volume_low else .volume,
+                .volume => ui.layout.volumeIcon(value, self.muted),
                 .brightness => .brightness,
             };
             renderer.drawIcon(0, top + (row_h - icon_size) / 2, icon_size, icon_size, .{ .id = icon, .color = if (muted) palette.accent else palette.window_fg });

@@ -101,42 +101,18 @@ pub fn iconDistance(id: IconId, px: f32, py: f32, cx: f32, cy: f32, half: f32, t
             const strike = sdSegment(px, py, cx - half, cy - half, cx + half, cy + half, half_width);
             break :blk @min(body, strike);
         },
-        .volume_low => blk: {
-            const body = sdf.sdQuad(
-                px,
-                py,
-                cx - half,
-                cy - half * 0.4,
-                cx + half * 0.3,
-                cy - half * 0.95,
-                cx + half * 0.3,
-                cy + half * 0.95,
-                cx - half,
-                cy + half * 0.4,
-            );
-            const far: f32 = 999;
-            const mouth = cx + half * 0.32;
-            const wave = if (px < mouth) far else @abs(sdCircle(px, py, cx + half * 0.14, cy, half * 0.54)) - half_width;
-            break :blk @min(body, wave);
-        },
-        .volume => blk: {
-            const body = sdf.sdQuad(
-                px,
-                py,
-                cx - half,
-                cy - half * 0.4,
-                cx + half * 0.3,
-                cy - half * 0.95,
-                cx + half * 0.3,
-                cy + half * 0.95,
-                cx - half,
-                cy + half * 0.4,
-            );
-            const far: f32 = 999;
-            const mouth = cx + half * 0.32;
-            const w1 = if (px < mouth) far else @abs(sdCircle(px, py, cx + half * 0.14, cy, half * 0.54)) - half_width;
-            const outer = if (px < mouth) far else @abs(sdCircle(px, py, cx + half * 0.14, cy, half * 0.88)) - half_width;
-            break :blk @min(body, @min(w1, outer));
+        .volume_zero, .volume_low, .volume_medium, .volume => blk: {
+            const body = sdf.sdQuad(px, py, cx - half, cy - half * 0.4, cx + half * 0.1, cy - half * 0.95, cx + half * 0.1, cy + half * 0.95, cx - half, cy + half * 0.4);
+            const inner_radius: f32 = if (id == .volume_zero) 0.43 else 0.60;
+            const inner_circle = sdCircle(px, py, cx, cy, half * inner_radius);
+            const inner = if (id == .volume_medium) inner_circle else @abs(inner_circle) - half_width * 0.7;
+            var distance = @min(body, @max(inner, cx + half * 0.30 - px));
+            if (id == .volume_medium or id == .volume) {
+                const outer_radius: f32 = if (id == .volume_medium) 0.76 else 0.88;
+                const outer = @abs(sdCircle(px, py, cx, cy, half * outer_radius)) - half_width * 0.7;
+                distance = @min(distance, @max(outer, cx + half * 0.30 - px));
+            }
+            break :blk distance;
         },
         // Shared outline microphone and mute slash for Settings and the OSD.
         .mic_muted => @min(iconDistance(.mic_outline, px, py, cx, cy, half, thickness), sdSegment(px, py, cx - half, cy - half, cx + half, cy + half, half_width)),

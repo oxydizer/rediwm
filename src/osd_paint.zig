@@ -62,7 +62,7 @@ pub fn paint(renderer: *ui.paint.Renderer, state: State) void {
         return;
     }
     const icon: ui.layout.IconId = switch (state.kind) {
-        .volume => if (state.active) .volume_muted else if (state.level < 0.4) .volume_low else .volume,
+        .volume => ui.layout.volumeIcon(state.level, state.active),
         .microphone => if (state.active) .mic_muted else .mic_outline,
         .brightness => .brightness,
         .keyboard_backlight => .keyboard,
