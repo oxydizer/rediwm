@@ -171,8 +171,14 @@ pub const Worker = struct {
     stop: std.atomic.Value(bool) = .init(false),
     refresh: std.atomic.Value(bool) = .init(true),
     thread: ?std.Thread = null,
-    drop_done: std.atomic.Value(bool) = .init(false),
-    drop_success: std.atomic.Value(bool) = .init(false),
+    /// The Desktop assigns a nonzero token before each drop or paste.
+    /// Completion is guarded by this mutex, not separate atomics that can
+    /// describe different transfers.
+    drop_mutex: std.Thread.Mutex = .{},
+    drop_active_token: u64 = 0,
+    drop_completed_token: u64 = 0,
+    drop_completed_success: bool = false,
+    drop_next_token: u64 = 1,
     catalog_arena: std.heap.ArenaAllocator = .init(a),
     catalog: []const applications.AppEntry = &.{},
     icon_size: std.atomic.Value(i32) = .init(56),
@@ -417,13 +423,48 @@ pub const Worker = struct {
         }
         return self.enqueueOwned(.{ .kind = .open_with_discover, .path = "", .paths = owned, .token = token });
     }
+    /// Main thread: install a fresh token before queueing. Zero is reserved.
+    pub fn beginDrop(self: *Worker) u64 {
+        self.drop_mutex.lock();
+        defer self.drop_mutex.unlock();
+        const token = self.drop_next_token;
+        self.drop_next_token +%= 1;
+        if (self.drop_next_token == 0) self.drop_next_token = 1;
+        self.drop_active_token = token;
+        self.drop_completed_token = 0;
+        self.drop_completed_success = false;
+        return token;
+    }
+
+    /// Transfers and worker thread: publish only for the current request.
+    pub fn completeDrop(self: *Worker, token: u64, success: bool) void {
+        if (token == 0) return;
+        self.drop_mutex.lock();
+        if (self.drop_active_token != token or self.drop_completed_token == token) {
+            self.drop_mutex.unlock();
+            return;
+        }
+        self.drop_completed_success = success;
+        self.drop_completed_token = token;
+        self.drop_mutex.unlock();
+        signal(self.wake_main);
+    }
+
+    /// Main thread: a completion cannot finish a different drag or paste.
+    pub fn takeDropCompletion(self: *Worker, token: u64) ?bool {
+        self.drop_mutex.lock();
+        defer self.drop_mutex.unlock();
+        if (token == 0 or self.drop_completed_token != token or self.drop_active_token != token) return null;
+        const success = self.drop_completed_success;
+        self.drop_active_token = 0;
+        self.drop_completed_token = 0;
+        return success;
+    }
+
     fn failedEnqueue(self: *Worker, cmd: Command) void {
         if (cmd.fd >= 0) _ = c.close(cmd.fd);
         cmd.releasePayload();
-        if (cmd.kind == .drop) {
-            self.drop_success.store(false, .release);
-            self.drop_done.store(true, .release);
-        }
+        if (cmd.kind == .drop) self.completeDrop(cmd.token, false);
     }
     /// Home and Trash, listed first. `REDIWM_DESKTOP_BUILTINS=0` omits them.
     fn appendBuiltins(self: *Worker, mem: std.mem.Allocator, list: *std.ArrayList(Item), saved: []const u8) !void {
@@ -759,12 +800,7 @@ pub const Worker = struct {
             },
             .drop => {
                 defer _ = c.close(cmd.fd);
-                errdefer {
-                    self.drop_success.store(false, .release);
-                    self.drop_done.store(true, .release);
-                    signal(self.wake_main);
-                }
-                self.drop_success.store(false, .release);
+                errdefer self.completeDrop(cmd.token, false);
                 var arena = std.heap.ArenaAllocator.init(a);
                 defer arena.deinit();
                 const mem = arena.allocator();
@@ -833,12 +869,11 @@ pub const Worker = struct {
                         .sources = list,
                         .destination = destination,
                         .tracked_drop = true,
+                        .drop_token = cmd.token,
                     });
                 } else {
                     if (!linked) return error.EmptyTransfer;
-                    self.drop_success.store(true, .release);
-                    self.drop_done.store(true, .release);
-                    signal(self.wake_main);
+                    self.completeDrop(cmd.token, true);
                 }
             },
             .save => {
@@ -1004,4 +1039,40 @@ fn mimeIcon(name: []const u8) []const u8 {
     if (std.ascii.eqlIgnoreCase(ext, ".mp4")) return "video-x-generic";
     if (std.ascii.eqlIgnoreCase(ext, ".zip") or std.ascii.eqlIgnoreCase(ext, ".gz")) return "package-x-generic";
     return "text-x-generic";
+}
+
+
+test "desktop worker: stale drop completion cannot finish a later transfer" {
+    var worker: Worker = undefined;
+    worker.drop_mutex = .{};
+    worker.drop_active_token = 0;
+    worker.drop_completed_token = 0;
+    worker.drop_completed_success = false;
+    worker.drop_next_token = 1;
+    worker.wake_main = -1;
+    const first = worker.beginDrop();
+    worker.completeDrop(first, true);
+    const second = worker.beginDrop();
+    try std.testing.expect(worker.takeDropCompletion(second) == null);
+    worker.completeDrop(first, true);
+    try std.testing.expect(worker.takeDropCompletion(second) == null);
+    worker.completeDrop(second, false);
+    try std.testing.expectEqual(false, worker.takeDropCompletion(second).?);
+    try std.testing.expect(worker.takeDropCompletion(second) == null);
+}
+
+test "desktop worker: failed enqueue completes only its own transfer" {
+    var worker: Worker = undefined;
+    worker.drop_mutex = .{};
+    worker.drop_active_token = 0;
+    worker.drop_completed_token = 0;
+    worker.drop_completed_success = false;
+    worker.drop_next_token = 1;
+    worker.wake_main = -1;
+    const old = worker.beginDrop();
+    const current = worker.beginDrop();
+    worker.failedEnqueue(.{ .kind = .drop, .path = "", .token = old });
+    try std.testing.expect(worker.takeDropCompletion(current) == null);
+    worker.failedEnqueue(.{ .kind = .drop, .path = "", .token = current });
+    try std.testing.expectEqual(false, worker.takeDropCompletion(current).?);
 }
