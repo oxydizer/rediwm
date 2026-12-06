@@ -197,7 +197,7 @@ const Instance = struct {
         self.endpoint.deinit();
         self.coordinator.deinit();
         var staging: [std.fs.max_path_bytes]u8 = undefined;
-        if (std.fmt.bufPrintSentinel(&staging, "{s}/staging", .{self.runtime})) |staging_path| {
+        if (std.fmt.bufPrintSentinel(&staging, "{s}/staging", .{self.runtime}, 0)) |staging_path| {
             _ = c.rmdir(staging_path);
         } else |_| {}
         self.service.deinit();
