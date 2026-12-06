@@ -50,3 +50,16 @@ int rediwm_trash_stage_remove(int files, int staging, const char *name,
     return rediwm_fs_remove_tree_at(staging, name, expected, 64,
                                    cancel, context, removed);
 }
+
+/* Recover a retained entry only when its identity still matches.
+ * A collision leaves the staged entry intact for explicit recovery.
+ * Caller must retain metadata and serialize both directories. */
+int rediwm_trash_stage_recover(int files, int staging, const char *name,
+    const struct rediwm_fs_identity *expected) {
+    if (!expected) return EINVAL;
+    struct rediwm_fs_identity actual;
+    int err = rediwm_fs_identity_at(staging, name, &actual);
+    if (err) return err;
+    if (!same(&actual, expected)) return ESTALE;
+    return rediwm_fs_rename_noreplace(staging, name, files, name);
+}
