@@ -549,7 +549,7 @@ def run(new_file_only=False):
             wait_for(lambda: icon_cell(destination) is not None, 'pasted icon has no saved position')
             before_col, before_row = icon_cell(destination)
             columns = (1280 - 32) // 96
-            start_x = ((columns - 1 - before_col) + .5) * 1280 / columns
+            start_x = (2 * (columns - 1 - before_col) + 1) * 1280 // (2 * columns)
             start_y = 12 + before_row * 112 + 56
             assert start_x > 600, 'crossing fixture must start outside the client window'
             assert 150 <= 240 < 410, 'crossing fixture must end inside the client window'
