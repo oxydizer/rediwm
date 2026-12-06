@@ -421,6 +421,44 @@ pub fn focusChanged(top: *Top, previous: ?u64) void {
     if (focusedCover(top.server, previous) != coveringWindow(top)) restack(top.server, top.workspace_id);
 }
 
+pub fn snapDrop(strip: *const scroll.Strip, tile: @import("snap.zig").Tile) struct { column: scroll.Drop, join: ?scroll.Drop } {
+    const left = tile == .left or tile == .top_left or tile == .bottom_left;
+    const top = tile == .top_left or tile == .top_right;
+    const quarter = tile != .left and tile != .right;
+    const horizontal = strip.direction == .horizontal;
+    const before = if (horizontal or !quarter) left else top;
+    const above = if (horizontal) top else left;
+    const box = strip.viewport;
+    const axes = scroll.Axes.of(strip.direction);
+    const along = @as(i64, axes.main(box)) * 4 + @as(i64, axes.mainLen(box)) * (if (before) @as(i64, 1) else 3);
+    const across = @as(i64, axes.cross(box)) * 4 + @as(i64, axes.crossLen(box)) *
+        (if (!quarter) @as(i64, 2) else if (above) 1 else 3);
+
+    var anchor: ?scroll.Key = null;
+    var best_main: u64 = std.math.maxInt(u64);
+    var best_cross: u64 = std.math.maxInt(u64);
+    for (strip.columns.items) |column| {
+        for (column.cells.items) |cell| {
+            if (!cell.member.active or cell.member.cover != .none) continue;
+            const rect = cell.rect orelse continue;
+            const main = @as(i64, axes.main(rect));
+            const end = main + axes.mainLen(rect);
+            const start_view = @as(i64, axes.main(box));
+            if (end <= start_view or main >= start_view + axes.mainLen(box)) continue;
+            const main_distance = @abs(main * 4 + @max(0, axes.mainLen(rect)) * @as(i64, 2) - along);
+            const cross_distance = @abs(@as(i64, axes.cross(rect)) * 4 + @as(i64, axes.crossLen(rect)) * 2 - across);
+            if (main_distance > best_main or (main_distance == best_main and cross_distance >= best_cross)) continue;
+            best_main = main_distance;
+            best_cross = cross_distance;
+            anchor = cell.member.key;
+        }
+    }
+    return .{
+        .column = .{ .column = .{ .anchor = anchor, .side = if (before) .before else .after } },
+        .join = if (quarter) if (anchor) |key| .{ .join = .{ .anchor = key, .side = if (above) .before else .after } } else null else null,
+    };
+}
+
 pub const Arrow = enum { left, right, up, down };
 
 /// An arrow as a strip step. On a vertical strip Up/Down move along it and
