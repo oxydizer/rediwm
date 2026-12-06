@@ -34,9 +34,9 @@ const Inspection = struct {
 
     fn checkMount(self: Inspection, fd: c_int) !void {
         const table = self.mounts orelse return;
-        const id = platform.mounts.idOfFd(fd) orelse return;
+        const id = platform.mounts.idOfFd(fd) orelse return error.StagingEvidenceUnavailable;
         var scratch: [std.fs.max_path_bytes]u8 = undefined;
-        const backing = table.rootForId(id, &scratch) orelse return;
+        const backing = table.rootForId(id, &scratch) orelse return error.StagingEvidenceUnavailable;
         if (ns.classifyPath(backing, self.key, self.epoch) != .ordinary)
             return error.StagingAlias;
     }
@@ -208,4 +208,21 @@ test "source inspection recognizes directory aliases and preserves a selected sy
     try std.testing.expectEqual(@as(c_int, 0), c.rmdir(stage));
     try std.testing.expectError(error.StagingAlias, inspect(indirect, &key, epoch, null, null, false));
     try std.testing.expectError(error.StagingUnavailable, inspect(stage, &key, epoch, null, null, false));
+}
+
+test "mount inspection rejects missing mount identity evidence" {
+    const allocator = std.testing.allocator;
+    const bytes = try allocator.dupe(u8, "");
+    var table: platform.mounts.Table = .{ .allocator = allocator, .bytes = bytes };
+    defer table.deinit();
+    const fd = c.open("/", directory_flags);
+    if (fd < 0) return error.SourceInspectionFailed;
+    defer _ = c.close(fd);
+    const check: Inspection = .{
+        .key = null,
+        .epoch = @splat(0),
+        .mounts = &table,
+        .objects = null,
+    };
+    try std.testing.expectError(error.StagingEvidenceUnavailable, check.checkMount(fd));
 }
