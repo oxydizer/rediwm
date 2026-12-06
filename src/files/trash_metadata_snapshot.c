@@ -21,7 +21,11 @@ static int equal_stat(const struct stat *a, const struct stat *b) {
            a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
 }
 
-int rediwm_trash_metadata_snapshot(int info, int staging, const char *name) {
+/* Successful result transfers ownership of the original, still-open
+ * metadata descriptor. Holding it prevents inode reuse until claim. */
+int rediwm_trash_metadata_snapshot_pinned(int info, int staging,
+    const char *name, int *out_pin) {
+    if (!out_pin) return EINVAL;
     if (!name || !*name || !strcmp(name, ".") || !strcmp(name, "..") ||
         strchr(name, '/')) return EINVAL;
     size_t len = strlen(name);
@@ -72,7 +76,20 @@ int rediwm_trash_metadata_snapshot(int info, int staging, const char *name) {
     if (!err && !equal_stat(&before, &named)) err = ESTALE;
     if (!err && fsync(output) < 0) err = errno;
     if (output >= 0 && close(output) < 0 && !err) err = errno;
-    if (close(input) < 0 && !err) err = errno;
     if (!err && fsync(staging) < 0) err = errno;
-    return err;
+    if (err) {
+        close(input);
+        return err;
+    }
+    *out_pin = input;
+    return 0;
+}
+
+/* Standalone snapshot callers do not need to retain the descriptor. */
+int rediwm_trash_metadata_snapshot(int info, int staging, const char *name) {
+    int pin;
+    int err = rediwm_trash_metadata_snapshot_pinned(info, staging, name, &pin);
+    if (err) return err;
+    if (close(pin) < 0) return errno;
+    return 0;
 }
