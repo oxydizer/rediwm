@@ -113,6 +113,10 @@ pub const Client = struct {
         };
         try self.observeCapacity();
         connection.on_disconnect = .{ .owner = self, .callback = disconnected };
+        errdefer {
+            connection.on_disconnect = null;
+            connection.unregisterCapacityObserver();
+        }
         _ = try connection.hello(self, helloReply);
         return self;
     }
@@ -1570,3 +1574,46 @@ test "Seeked updates aliases and fences an older snapshot even for equal positio
     try Client.seeked(&client, &connection, message);
     try std.testing.expect(!client.registry.updateSnapshot(a, revision, .{ .token = a }, .{}));
 }
+
+
+/// Owns only the authentication phase. Completion transfers a Client whose
+/// Hello is pending; callers must check ready() before submitting commands.
+/// Cancellation is silent. Keep this object at a stable address until done.
+pub const Startup = struct {
+    opener: dbus.Opener = .{},
+    allocator: std.mem.Allocator = undefined,
+    context: ?*anyopaque = null,
+    on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void = null,
+    callback: ?Completion = null,
+
+    pub const Completion = *const fn (?*anyopaque, anyerror!*Client) void;
+
+    pub fn start(self: *Startup, allocator: std.mem.Allocator, loop: *wl.EventLoop, environ: std.process.Environ, context: ?*anyopaque, on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void, callback: Completion) !void {
+        return self.startAddress(allocator, loop, environ.getPosix("DBUS_SESSION_BUS_ADDRESS") orelse return error.NoSessionBus, context, on_change, callback);
+    }
+
+    pub fn startAddress(self: *Startup, allocator: std.mem.Allocator, loop: *wl.EventLoop, addresses: []const u8, context: ?*anyopaque, on_change: ?*const fn (?*anyopaque, *const registry_mod.Registry) void, callback: Completion) !void {
+        if (self.callback != null) return error.AlreadyStarted;
+        self.* = .{ .allocator = allocator, .context = context, .on_change = on_change, .callback = callback };
+        errdefer self.cancel();
+        try self.opener.start(allocator, loop, addresses, false, self, opened);
+    }
+
+    pub fn cancel(self: *Startup) void {
+        self.opener.cancel();
+        self.callback = null;
+        self.context = null;
+        self.on_change = null;
+    }
+
+    fn opened(context: ?*anyopaque, result: anyerror!*dbus.Connection) void {
+        const self: *Startup = @ptrCast(@alignCast(context.?));
+        const callback = self.callback.?;
+        const owner = self.context;
+        const change = self.on_change;
+        const allocator = self.allocator;
+        self.cancel();
+        const client: anyerror!*Client = if (result) |connection| Client.adopt(allocator, connection, owner, change) else |err| err;
+        callback(owner, client);
+    }
+};
