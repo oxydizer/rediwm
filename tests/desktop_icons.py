@@ -476,19 +476,7 @@ def run(new_file_only=False):
             sender_log = tmp/'sender.log'
 
             # External sources copy by default.
-            try:
-                wait_for(
-                    lambda: destination.is_file(),
-                    'external file drop did not copy the source',
-                )
-            except AssertionError:
-                print('DND source exists:', original.exists(), flush=True)
-                print('DND destination exists:', destination.exists(), flush=True)
-                print('DND destination symlink:', destination.is_symlink(), flush=True)
-                print('DND desktop contents:', list(desktop.iterdir()), flush=True)
-                print('DND sender log:', sender_log.read_text(), flush=True)
-                capture('dnd-failure').save('/tmp/179-dnd-failure.png')
-                raise
+            wait_for(lambda: destination.is_file(), 'external file drop did not copy the source')
             assert not destination.is_symlink()
             assert destination.read_text() == 'transfer fixture'
             assert original.read_text() == 'transfer fixture'
@@ -563,6 +551,54 @@ def run(new_file_only=False):
                 lambda: icon_cell(destination) == (10, 2),
                 'drag crossing a window did not preserve desktop-local coordinates',
             )
+            # Restart the fixture with the native transfer MIME marker.
+            sender.terminate()
+            sender.wait(timeout=3)
+            processes.remove(sender)
+            wait_for(lambda: not any(w['id'] == window['id'] for w in action('windows')['Windows']),
+                     'external sender window did not close')
+            native_source = tmp/'Native transfer.txt'
+            native_destination = desktop/native_source.name
+            native_log = tmp/'native-sender.log'
+            native_source.write_text('native move fixture')
+            with native_log.open('w') as log:
+                native_sender = subprocess.Popen(
+                    [str(sender_bin)],
+                    env=dict(env, WAYLAND_DISPLAY=display,
+                             REDIWM_TEST_TRANSFER=native_source.as_uri()+'\r\n',
+                             REDIWM_TEST_NATIVE_TRANSFER='1'),
+                    stdout=log, stderr=log)
+            processes.append(native_sender)
+            def native_windows():
+                return [w for w in action('windows')['Windows']
+                        if w['app_id'] == 'rediwm.desktop-transfer']
+            wait_for(native_windows, 'native sender window absent')
+            action('move_window_to', {'id':native_windows()[0]['id'], 'x':200, 'y':150})
+            time.sleep(.3)
+            move(240,240);button(True);time.sleep(.15);move(1000,400);time.sleep(.15);button(False)
+            wait_for(lambda: native_destination.is_file() and not native_source.exists(),
+                     'native default drop did not move source')
+            wait_for(lambda: native_log.read_text().count('transfer-finished') >= 1,
+                     'native move offer was not finished')
+            assert not native_destination.is_symlink()
+            assert native_destination.read_text() == 'native move fixture'
+            native_destination.unlink()
+            native_source.write_text('native copy fixture')
+            time.sleep(.6)
+            move(240,240)
+            action('key', {'keycode':29,'pressed':True})
+            try:
+                button(True);time.sleep(.15);move(1000,400);time.sleep(.15);button(False)
+            finally:
+                action('key', {'keycode':29,'pressed':False})
+            wait_for(lambda: native_destination.is_file(), 'native Ctrl+drop did not copy source')
+            wait_for(lambda: native_log.read_text().count('transfer-finished') >= 2,
+                     'native copy offer was not finished')
+            assert not native_destination.is_symlink()
+            assert native_destination.read_text() == native_source.read_text() == 'native copy fixture'
+            native_destination.unlink()
+            native_source.unlink()
+            time.sleep(.6)
             # Wallpaper is decoded in the worker and painted behind icons.
             wallpaper=tmp/'wallpaper.jpg'
             Image.new('RGB',(8,8),(24,48,72)).save(wallpaper)
