@@ -10,6 +10,7 @@ const registry_mod = @import("registry.zig");
 const log = std.log.scoped(.media_dbus);
 const bus_name = "org.freedesktop.DBus";
 const bus_path = "/org/freedesktop/DBus";
+const required_matches: u8 = 3;
 const player_prefix = "org.mpris.MediaPlayer2.";
 
 pub const Client = struct {
@@ -175,6 +176,14 @@ pub const Client = struct {
             .owner = self,
             .callback = propertiesChanged,
         };
+        const seek_signal: dbus.Connection.SignalHandler = .{
+            .path = "/org/mpris/MediaPlayer2",
+            .interface = "org.mpris.MediaPlayer2.Player",
+            .member = "Seeked",
+            .owner = self,
+            .callback = seeked,
+        };
+        _ = try self.connection.subscribe(seek_signal, self, matchReply);
         _ = try self.connection.subscribe(owner_signal, self, matchReply);
         _ = try self.connection.subscribe(property_signal, self, matchReply);
     }
@@ -193,7 +202,7 @@ pub const Client = struct {
             return;
         }
         self.matches_ready += 1;
-        if (self.matches_ready == 2) {
+        if (self.matches_ready == required_matches) {
             self.initial_list_needed = true;
             self.pump();
         }
@@ -337,7 +346,7 @@ pub const Client = struct {
     }
 
     fn pump(self: *Client) void {
-        if (self.pumping or self.stopped or self.failed or self.connection.closed or self.matches_ready != 2) return;
+        if (self.pumping or self.stopped or self.failed or self.connection.closed or self.matches_ready != required_matches) return;
         self.pumping = true;
         defer self.pumping = false;
 
@@ -496,7 +505,7 @@ pub const Client = struct {
         if (!request.valid) return;
         const name = request.name[0..request.len];
         const message = result catch |err| {
-            if (err == error.Timeout and !request.retried and self.matches_ready == 2 and self.registry.index(name) == null) {
+            if (err == error.Timeout and !request.retried and self.matches_ready == required_matches and self.registry.index(name) == null) {
                 self.owner_ticket +%= 1;
                 slot.* = request;
                 slot.queued = true;
@@ -640,6 +649,33 @@ pub const Client = struct {
             if (slot.client != null and slot.token == token) return true;
         }
         return false;
+    }
+
+    fn seeked(context: ?*anyopaque, connection: *dbus.Connection, message: wire.Message) !void {
+        const self: *Client = @ptrCast(@alignCast(context.?));
+        if (self.stopped or self.failed or self.connection != connection) return;
+        if (message.kind != .signal or
+            !std.mem.eql(u8, message.headers.path orelse "", "/org/mpris/MediaPlayer2") or
+            !std.mem.eql(u8, message.headers.interface orelse "", "org.mpris.MediaPlayer2.Player") or
+            !std.mem.eql(u8, message.headers.member orelse "", "Seeked") or
+            !std.mem.eql(u8, message.headers.signature, "x")) return error.InvalidSignal;
+        const sender = message.headers.sender orelse return;
+        var body = message.body;
+        const position = try body.int(i64);
+        try body.done();
+        if (position < 0) return error.InvalidSignal;
+        var changed_any = false;
+        for (self.registry.entries[0..self.registry.count]) |*entry| {
+            if (!std.mem.eql(u8, sender, entry.destination())) continue;
+            const token = entry.state.token;
+            const changed_position = entry.snapshot.position_us != position;
+            if (!changed_position and !self.snapshotInFlight(token)) continue;
+            var snapshot = entry.snapshot;
+            snapshot.position_us = position;
+            if (self.registry.updateSnapshot(token, entry.revision, entry.state, snapshot) and changed_position)
+                changed_any = true;
+        }
+        if (changed_any) self.changed();
     }
 
     fn propertiesChanged(context: ?*anyopaque, _: *dbus.Connection, message: wire.Message) !void {
@@ -885,7 +921,7 @@ test "owner discovery requests complete through event loop transport" {
     connection.timer = try loop.addTimer(*dbus.Connection, dbus.Connection.onTimer, &connection);
 
     const name = player_prefix ++ "transport";
-    client.matches_ready = 2;
+    client.matches_ready = required_matches;
     try client.queueOwner(name);
     client.pump();
     try std.testing.expectEqual(@as(usize, 1), connection.pending.items.len);
@@ -949,7 +985,7 @@ test "owner discovery requests complete through event loop transport" {
 
     // A saturated owner pool requests reconciliation, but cannot enumerate
     // until the previous batch has completed.
-    client.matches_ready = 2;
+    client.matches_ready = required_matches;
     client.reconcile_needed = true;
     client.pending_owners[0] = .{ .client = &client };
     client.pump();
@@ -1021,7 +1057,7 @@ test "registry and owner pool capacity preserve reconciliation demand" {
     const allocator = std.testing.allocator;
     var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
     var client: Client = .{ .allocator = allocator, .connection = &connection };
-    client.matches_ready = 2;
+    client.matches_ready = required_matches;
     var name_buf: [255]u8 = undefined;
     for (0..registry_mod.max_players) |i| {
         const name = try std.fmt.bufPrint(&name_buf, player_prefix ++ "capacity_{d}", .{i});
@@ -1122,7 +1158,7 @@ test "tracked equal observation invalidates an in-flight snapshot but untracked 
 test "owner submission allocation failure retires the request without losing current players" {
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
     var connection: dbus.Connection = .{ .allocator = failing.allocator(), .fd = -1, .unique_name = ":1.42" };
-    var client: Client = .{ .allocator = failing.allocator(), .connection = &connection, .matches_ready = 2 };
+    var client: Client = .{ .allocator = failing.allocator(), .connection = &connection, .matches_ready = required_matches };
     const token = (try client.registry.observe(player_prefix ++ "existing", ":1.7")).?;
     try client.queueOwner(player_prefix ++ "unresolved");
     client.pump();
@@ -1130,4 +1166,33 @@ test "owner submission allocation failure retires the request without losing cur
     try std.testing.expectEqual(@as(usize, 0), connection.pending.items.len);
     try std.testing.expect(client.registry.find(token) != null);
     try std.testing.expect(!client.failed);
+}
+
+test "Seeked updates aliases and fences an older snapshot even for equal position" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const a = (try client.registry.observe(player_prefix ++ "seek_a", ":1.7")).?;
+    const b = (try client.registry.observe(player_prefix ++ "seek_b", ":1.7")).?;
+    const other = (try client.registry.observe(player_prefix ++ "seek_other", ":1.8")).?;
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    try body.int(i64, 42);
+    var signal = try wire.encode(allocator, .signal, 0, 1, .{
+        .path = "/org/mpris/MediaPlayer2",
+        .interface = "org.mpris.MediaPlayer2.Player",
+        .member = "Seeked",
+        .sender = ":1.7",
+        .signature = "x",
+    }, &body);
+    defer signal.deinit();
+    const message = try wire.decode(signal.bytes.items);
+    try Client.seeked(&client, &connection, message);
+    try std.testing.expectEqual(@as(?i64, 42), client.registry.find(a).?.snapshot.position_us);
+    try std.testing.expectEqual(@as(?i64, 42), client.registry.find(b).?.snapshot.position_us);
+    try std.testing.expect(client.registry.find(other).?.snapshot.position_us == null);
+    const revision = client.registry.find(a).?.revision;
+    client.pending_snapshots[0] = .{ .client = &client, .token = a, .revision = revision };
+    try Client.seeked(&client, &connection, message);
+    try std.testing.expect(!client.registry.updateSnapshot(a, revision, .{ .token = a }, .{}));
 }
