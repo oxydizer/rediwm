@@ -176,6 +176,10 @@ pub fn build(b: *std.Build) void {
     const run_media_bus = b.addSystemCommand(&.{ "dbus-run-session", "--" });
     run_media_bus.addArtifactArg(media_bus_test);
     b.step("test-media-bus", "Qualify media discovery on a private D-Bus session").dependOn(&run_media_bus.step);
+    const run_media_restart = b.addSystemCommand(&.{"python3"});
+    run_media_restart.addFileArg(b.path("tests/media_bus_restart.py"));
+    run_media_restart.addArtifactArg(media_bus_test);
+    b.step("test-media-restart", "Qualify media lifecycle across a private daemon restart").dependOn(&run_media_restart.step);
 
     const media_mod = b.createModule(.{ .root_source_file = b.path("src/media_module.zig"), .target = target, .optimize = optimize, .link_libc = true });
     media_mod.addImport("dbus", dbus_mod);
