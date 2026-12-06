@@ -27,6 +27,7 @@ pub const Snapshot = struct {
     icon_only: bool = false,
     created_folder: ?CreatedFolder = null,
     /// Worker-resolved preview; the icon cache owns the pixels.
+    new_folder_icon: ?icons.Entry = null,
     new_file_icon: ?icons.Entry = null,
     pub fn destroy(self: *Snapshot) void {
         if (self.created_folder) |created| a.free(created.path);
@@ -379,7 +380,11 @@ pub const Worker = struct {
     }
 
     pub fn enqueueFile(self: *Worker, path: []const u8, cell: grid.Cell) bool {
-        return self.enqueueOwned(.{ .kind = .file, .path = path, .file_cell = cell });
+        return self.enqueueCreation(path, cell, false);
+    }
+
+    pub fn enqueueCreation(self: *Worker, path: []const u8, cell: grid.Cell, folder: bool) bool {
+        return self.enqueueOwned(.{ .kind = if (folder) .folder else .file, .path = path, .file_cell = cell });
     }
 
     fn enqueueOwned(self: *Worker, cmd: Command) bool {
@@ -466,6 +471,7 @@ pub const Worker = struct {
         errdefer snap.destroy();
         snap.catalog = self.catalog;
         // Icon lookup and decoding belong to the worker, never the paint path.
+        snap.new_folder_icon = icons.get(self.theme_cfg, self.io, "folder", self.icon_size.load(.acquire));
         snap.new_file_icon = icons.get(self.theme_cfg, self.io, "text-x-generic", self.icon_size.load(.acquire));
         const mem = snap.arena.allocator();
         var list: std.ArrayList(Item) = .empty;
@@ -936,6 +942,13 @@ pub const Worker = struct {
                 signal(self.wake_main);
             },
             .folder => {
+                if (cmd.file_cell) |cell| {
+                    const path = try a.dupeSentinel(u8, cmd.path, 0);
+                    defer a.free(path);
+                    if (c.mkdir(path, 0o755) != 0) return error.CreateFailed;
+                    self.transfers.recordLanded(cmd.path, cell);
+                    return;
+                }
                 var suffix: usize = 1;
                 while (true) : (suffix += 1) {
                     const path = if (suffix == 1) try a.dupeSentinel(u8, cmd.path, 0) else try std.fmt.allocPrintSentinel(a, "{s} ({d})", .{ cmd.path, suffix }, 0);

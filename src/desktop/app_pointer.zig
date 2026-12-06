@@ -71,7 +71,7 @@ pub fn stepPromptButtons(self: *App, now: i64) bool {
     const y = if (self.pointer_present) self.y else -1;
     const frame = switch (self.edit) {
         .open_with, .add_app => if (self.applications) |*picker| picker.stepButtons(now, w, h, x, y) else return false,
-        .rename, .file => if (self.renameGeometry()) |geo| self.rename_editor.stepButtons(now, geo, x, y) else return false,
+        .rename, .file, .folder => if (self.renameGeometry()) |geo| self.rename_editor.stepButtons(now, geo, x, y) else return false,
         .trash => self.deletion.stepButtons(now, w, h, x, y),
         .properties => if (self.properties_dialog.state) |*card| card.stepButtons(now, w, h, x, y) else return false,
         .trash_properties => if (self.trash_card) |*card| card.stepButtons(now, w, h, x, y) else return false,
