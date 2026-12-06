@@ -6,7 +6,7 @@ const std = @import("std");
 const libc = @import("c");
 const c = @import("c_av");
 const wake = @import("platform").wake;
-const q = @import("queue.zig");
+const queue = @import("queue.zig");
 const audio = @import("audio.zig");
 const Media = @import("media.zig").Media;
 const Stream = @import("media.zig").Stream;
@@ -33,9 +33,9 @@ pub const Pipeline = struct {
     /// The audio stream being decoded; changes under the lock, and workers
     /// take it at the start of each generation (a seek always follows).
     audio: ?Stream,
-    video: q.Packets = .{},
-    audio_packets: q.Packets = .{},
-    pictures: q.Ring(q.Picture, 6) = .{},
+    video: queue.Packets = .{},
+    audio_packets: queue.Packets = .{},
+    pictures: queue.Ring(queue.Picture, 6) = .{},
     read_eof: bool = false,
     video_eof: bool = false,
     audio_eof: bool = false,
@@ -160,7 +160,7 @@ pub const Pipeline = struct {
     pub fn active(self: *const Pipeline, generation: u64) bool {
         return !self.stop and self.generation == generation;
     }
-    pub fn packets(self: *Pipeline, kind: Kind) *q.Packets {
+    pub fn packets(self: *Pipeline, kind: Kind) *queue.Packets {
         return if (kind == .audio) &self.audio_packets else &self.video;
     }
 
@@ -209,12 +209,12 @@ pub const Pipeline = struct {
             if (!video and (!with_audio or pkt.stream_index != audio_stream.?.index)) continue;
             const stream = if (video) self.media.video else audio_stream.?;
             const duration = @max(0, c.av_rescale_q(pkt.duration, stream.base, @import("media.zig").ns_base));
-            const queue = self.packets(if (video) .video else .audio);
+            const packet_queue = self.packets(if (video) .video else .audio);
             self.lock();
             defer self.unlock();
-            while (self.active(gen) and !queue.fits(@intCast(pkt.size), duration)) self.wait();
+            while (self.active(gen) and !packet_queue.fits(@intCast(pkt.size), duration)) self.wait();
             if (!self.active(gen)) return;
-            queue.push(pkt, duration);
+            packet_queue.push(pkt, duration);
             raw = null;
             self.broadcast();
         }
@@ -228,7 +228,7 @@ pub const Pipeline = struct {
         signal(self.main_fd);
     }
 
-    pub fn picture(self: *Pipeline, gen: u64, pic: q.Picture) void {
+    pub fn picture(self: *Pipeline, gen: u64, pic: queue.Picture) void {
         self.lock();
         defer self.unlock();
         while (self.active(gen) and self.pictures.full()) self.wait();

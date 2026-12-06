@@ -29,6 +29,7 @@ import time
 from PIL import Image, ImageChops
 
 from desktop_zoom import wait_for
+from capture_fixture import build_client
 from ipc_client import IPCClient, spawn_compositor, stop_process
 from ui_driver import UIDriver
 import capture as capture_test
@@ -82,6 +83,7 @@ def run():
         process, _ = spawn_compositor(tmp, scale=scale, renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"))
         try:
             with IPCClient(tmp, timeout=15) as ipc:
+                ipc.require_renderer()
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 ui = UIDriver(ipc)
                 ipc.move_cursor(5, 5, output=OUTPUT)
@@ -147,7 +149,7 @@ def captures(hdr, deep=False):
         tmp = Path(directory)
         (tmp / "ext").mkdir()
         (tmp / "sc").mkdir()
-        capture_test.build_client(tmp / "ext")
+        build_client(tmp / "ext")
         wlr_protocols.compile_fixture(tmp / "sc")
         private = {}
         if deep:
@@ -157,11 +159,12 @@ def captures(hdr, deep=False):
                             "-o", str(hook), *flags.split(), "-ldl"], check=True)
             private["LD_PRELOAD"] = str(hook)
         config = f'[compositor]\nxwayland = false\n[animations]\nenabled = false\n[[outputs]]\nname = "{OUTPUT}"\nhdr = "{hdr}"\n'
-        process, _ = spawn_compositor(tmp, scale="1", renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
+        process, compositor_log = spawn_compositor(tmp, scale="1", renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"),
                                       config_content=config, env_extra=private)
         client = None
         try:
             with IPCClient(tmp, timeout=15) as ipc:
+                ipc.require_renderer()
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 display = next(p.name for p in tmp.glob("wayland-*") if not p.name.endswith(".lock"))
                 env = dict(os.environ, XDG_RUNTIME_DIR=str(tmp), WAYLAND_DISPLAY=display)
@@ -200,8 +203,12 @@ def captures(hdr, deep=False):
                     settle(ipc)
                     client.stdin.write(command + "\n")
                     client.stdin.flush()
-                    ready = wait_for(lambda: next((l for l in log_path.read_text().splitlines() if l.startswith("ready")), None),
-                                     f"{command}: no frame")
+                    def frame_result():
+                        log_text = log_path.read_text()
+                        if client.poll() is not None or any(line.startswith("failed") for line in log_text.splitlines()):
+                            raise AssertionError(f"{command} failed: {log_text}\n{Path(compositor_log.name).read_text()[-1200:]}")
+                        return next((line for line in log_text.splitlines() if line.startswith("ready")), None)
+                    ready = wait_for(frame_result, f"{command}: no frame")
                     fmt = int(ready.split()[3])
                     if deep:
                         assert fmt in RGB10_FORMATS, f"{command} did not negotiate a 10-bit buffer: {fmt:#x}"
@@ -224,6 +231,7 @@ def captures(hdr, deep=False):
             if client and client.poll() is None:
                 stop_process(client)
             stop_process(process)
+            compositor_log.close()
         return screencopy_copies, total
 
 
@@ -243,6 +251,7 @@ def run_mixed():
         process, _ = spawn_compositor(tmp, scale="1", outputs="2", renderer=os.environ.get("REDIWM_TEST_RENDERER", "gles2"))
         try:
             with IPCClient(tmp, timeout=15) as ipc:
+                ipc.require_renderer()
                 ipc.wait_for("wallpaper_presented", timeout_ms=10000)
                 ipc.move_cursor(5, 5, output=OUTPUT)
                 for name in (OUTPUT, "HEADLESS-2"):

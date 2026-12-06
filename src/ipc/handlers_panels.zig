@@ -33,7 +33,7 @@ pub const PanelRoot = struct {
     toplevel: ?*@import("../Toplevel.zig") = null,
 
     pub fn walk(resolved: PanelRoot, widgets: *std.ArrayList(protocol.WidgetNodeData), allocator: std.mem.Allocator, name: []const u8) !void {
-        try @import("handlers_widgets.zig").walkWidgetTree(resolved.root, widgets, allocator, name, null, resolved.box.x, resolved.box.y, null);
+        try @import("widget_tree.zig").walkWidgetTree(resolved.root, widgets, allocator, name, null, resolved.box.x, resolved.box.y, null);
         const top = resolved.toplevel orelse return;
         const panorama = @import("../world/panorama.zig");
         if (panorama.membership(top) == .none and @import("../hybrid_zones.zig").forWindow(top) == null) return;

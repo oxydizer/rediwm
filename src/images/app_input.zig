@@ -81,28 +81,6 @@ fn toolbarProximityChanged(
     return false;
 }
 
-/// Adds `rect` to the glow damage when the pointer moving from old to new
-/// can change its glow (either position within reach).
-fn damageRectProximity(
-    self: *App,
-    rect: Rect,
-    old_x: f64,
-    old_y: f64,
-    new_x: f64,
-    new_y: f64,
-) void {
-    const box = button_widget.Rect{
-        .x = @floatCast(rect.x),
-        .y = @floatCast(rect.y),
-        .w = @floatCast(rect.w),
-        .h = @floatCast(rect.h),
-    };
-    const before = button_widget.sampleProximity(box, @floatCast(old_x), @floatCast(old_y), box);
-    const after = button_widget.sampleProximity(box, @floatCast(new_x), @floatCast(new_y), box);
-    if (@min(before.distance, after.distance) <= ui_theme.global.border_glow_reach)
-        self.pointer_damage.add(.around(rect.x, rect.y, rect.w, rect.h));
-}
-
 /// Records the content items (dialog controls, visible thumbnails, the strip
 /// scrollbar) whose glow the motion changes, so the client repaints only those.
 fn damageContentProximity(
@@ -115,20 +93,20 @@ fn damageContentProximity(
     if (old_x == new_x and old_y == new_y) return;
     if (!button_widget.proximityGlowVisible(ui_theme.global)) return;
 
-    if (self.dialog == .save) damageRectProximity(self, self.filenameRect(), old_x, old_y, new_x, new_y);
+    if (self.dialog == .save) self.pointer_damage.addProximity(self.filenameRect(), old_x, old_y, new_x, new_y);
     if (self.dialog != .none and self.dialog != .trash) {
         const button_count: usize = if (self.dialog == .discard) 3 else 2;
-        for (0..button_count) |index| damageRectProximity(self, self.dialogButton(index), old_x, old_y, new_x, new_y);
+        for (0..button_count) |index| self.pointer_damage.addProximity(self.dialogButton(index), old_x, old_y, new_x, new_y);
         return;
     }
     if (self.dialog != .none or self.operation != null) return;
 
     // Only thumbnails in the currently visible filmstrip participate.
-    for (0..self.thumbCount()) |slot| damageRectProximity(self, self.thumbRect(slot), old_x, old_y, new_x, new_y);
+    for (0..self.thumbCount()) |slot| self.pointer_damage.addProximity(self.thumbRect(slot), old_x, old_y, new_x, new_y);
 
     if (self.stripBar()) |bar| {
         const track = bar.track;
-        damageRectProximity(self, .{ .x = track.x, .y = track.y, .w = track.w, .h = track.h }, old_x, old_y, new_x, new_y);
+        self.pointer_damage.addProximity(track, old_x, old_y, new_x, new_y);
     }
 }
 

@@ -59,6 +59,7 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
     // A crash must never unlock the session: whoever is at the keyboard
     // would otherwise get the desktop back without a password.
     var locked = false;
+    var force_gles = false;
     var stopping = false;
     while (!stopping) {
         const now = sys.monotonicMs();
@@ -88,6 +89,18 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
             sys.diagnostic("cannot restart the compositor locked ({t}); ending the session", .{err});
             return 1;
         };
+        if (force_gles) {
+            const fallback = "renderer-fallback";
+            _ = sys.retry(c.sendto, .{ parent, fallback, fallback.len, std.posix.MSG.NOSIGNAL, null, 0 }) catch |err| {
+                sys.close(child);
+                return err;
+            };
+            options.env.put("WLR_RENDERER", "gles2") catch |err| {
+                sys.close(child);
+                return err;
+            };
+        }
+        var renderer_state: RendererState = .{};
         const pid = spawn(allocator, options.compositor, options.env, child, options.log_fd, &signals.old_mask) catch |err| {
             sys.close(child);
             return err;
@@ -104,10 +117,15 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
                 process.close();
                 if (options.publication) |publication_value| publication_value.restore() catch |err| sys.diagnostic("activation cleanup pending: {t}", .{err});
             }
-            stopping = try waitForExit(allocator, pid, parent, process, &signals, options.publication, &locked);
+            stopping = try waitForExit(allocator, pid, parent, process, &signals, options.publication, &locked, &renderer_state);
         }
         if (stopping) return 0;
         const raw = status orelse return 1;
+        const crashed = std.posix.W.IFSIGNALED(raw) and std.mem.indexOfScalar(std.posix.SIG, &crash_signals, std.posix.W.TERMSIG(raw)) != null;
+        if (renderer_state.vulkan and !force_gles and (!renderer_state.ready or renderer_state.lost or crashed)) {
+            force_gles = true;
+            continue;
+        }
         if (std.posix.W.IFSIGNALED(raw)) {
             const sig = std.posix.W.TERMSIG(raw);
             if (std.mem.indexOfScalar(std.posix.SIG, &crash_signals, sig) != null) continue;
@@ -118,9 +136,20 @@ pub fn supervise(comptime Publication: type, options: Options(Publication)) !u8 
     return 0;
 }
 
+const RendererState = struct {
+    vulkan: bool = false,
+    lost: bool = false,
+    ready: bool = false,
+
+    fn report(self: *RendererState, packet: []const u8) bool {
+        if (std.mem.eql(u8, packet, "renderer-vulkan")) self.vulkan = true else if (std.mem.eql(u8, packet, "renderer-lost")) self.lost = true else if (std.mem.eql(u8, packet, "renderer-gles2")) self.vulkan = false else return false;
+        return true;
+    }
+};
+
 /// Serves readiness handshakes and records lock reports until the compositor
 /// exits (false) or the supervisor is asked to stop (true).
-fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, process: Handle, signals: *login_process.Signals, maybe_publication: anytype, locked: *bool) !bool {
+fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, process: Handle, signals: *login_process.Signals, maybe_publication: anytype, locked: *bool, renderer_state: *RendererState) !bool {
     var deadline: ?i64 = sys.monotonicMs() + readiness_timeout_ms;
     var parent_open = true;
     var packet: [16384]u8 = undefined;
@@ -137,7 +166,7 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             return false;
         }
         if (fds[0].revents != 0) {
-            if (parent_open) drainLockReports(parent, locked);
+            if (parent_open) drainReports(parent, locked, renderer_state);
             return false;
         }
         if (fds[1].revents != 0) {
@@ -161,11 +190,13 @@ fn waitForExit(allocator: std.mem.Allocator, compositor: Pid, parent: i32, proce
             locked.* = state;
             continue;
         }
+        if (renderer_state.report(packet[0..got])) continue;
         if (maybe_publication) |target| publish(allocator, target, packet[0..got]);
         _ = sys.retry(c.sendto, .{ parent, "ready", 5, std.posix.MSG.NOSIGNAL, null, 0 }) catch |err| switch (err) {
             error.BrokenPipe, error.ConnectionReset => return false,
             else => return err,
         };
+        renderer_state.ready = true;
         deadline = null;
     }
 }
@@ -180,12 +211,14 @@ const reapAdopted = login_process.reapAdopted;
 
 /// A compositor that locked and then crashed may die before its report is
 /// read; what it left queued still decides how the next one starts.
-fn drainLockReports(parent: i32, locked: *bool) void {
+fn drainReports(parent: i32, locked: *bool, renderer_state: *RendererState) void {
     var packet: [16]u8 = undefined;
     while (true) {
         const got = sys.retry(c.recvfrom, .{ parent, &packet, packet.len, std.posix.MSG.DONTWAIT, null, null }) catch return;
         if (got == 0) return;
-        if (lockReport(packet[0..got])) |state| locked.* = state;
+        if (lockReport(packet[0..got])) |state| locked.* = state else {
+            _ = renderer_state.report(packet[0..got]);
+        }
     }
 }
 

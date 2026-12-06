@@ -2,6 +2,7 @@
 // scene traversal and output policy. A noninstalled, real-GPU fixture.
 #include "scene_pass.c"
 #include "scene_pass_draw.c"
+#include "scene_pass_target.c"
 #include "scene_pass_backdrop.c"
 #include "scene_pass_ribbon.c"
 #include "scene_pass_linear.c"
@@ -24,20 +25,31 @@
 #include <wlr/render/drm_format_set.h>
 
 enum { WIDTH = 127, HEIGHT = 93, TW = 23, TH = 17 };
+static struct rediwm_scene_renderer *fixture_renderer;
+static struct wl_event_loop *fixture_loop;
+static struct wlr_allocator *fixture_allocator;
+// The SDR pass blends electrically premultiplied channels. wlroots' Vulkan
+// renderer blends in linear light. Use the existing GLES reference for the
+// tests whose expected image comes from wlroots rather than a CPU model.
+static struct wlr_renderer *reference_renderer;
 static struct wlr_buffer *target(struct wlr_allocator *allocator) {
-    uint64_t modifier = DRM_FORMAT_MOD_INVALID;
-    struct wlr_drm_format format = {
-        .format = DRM_FORMAT_ARGB8888, .len = 1, .capacity = 1, .modifiers = &modifier,
-    };
-    struct wlr_buffer *b = wlr_allocator_create_buffer(allocator, WIDTH, HEIGHT, &format);
-    assert(b);
-    return b;
+    struct wlr_buffer *buffer = rediwm_scene_allocate_buffer(fixture_renderer, allocator, DRM_FORMAT_ARGB8888, WIDTH, HEIGHT);
+    assert(buffer);
+    return buffer;
 }
 static void read_pixels(struct rediwm_scene_renderer *r, struct wlr_buffer *b, uint8_t *pixels) {
+    if (r->vk) {
+        struct wlr_texture *texture = wlr_texture_from_buffer(r->renderer, b);
+        assert(texture && wlr_texture_read_pixels(texture, &(struct wlr_texture_read_pixels_options){
+            .data = pixels, .format = DRM_FORMAT_ABGR8888, .stride = (uint32_t)b->width * 4}));
+        wlr_texture_destroy(texture);
+        wl_event_loop_dispatch(fixture_loop, 0);
+        return;
+    }
     struct gl_state state;
     assert(scene_pass_enter(r, &state));
     glBindFramebuffer(GL_FRAMEBUFFER, wlr_gles2_renderer_get_buffer_fbo(r->renderer, b));
-    glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glReadPixels(0, 0, b->width, b->height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     assert(glGetError() == GL_NO_ERROR);
     scene_pass_leave(r, &state);
 }
@@ -83,14 +95,16 @@ static void paint(struct wlr_render_pass *pass, struct wlr_texture *texture,
     if (shape) rediwm_scene_pass_add_rect_shaped(pass, &rects[1], shape);
     else wlr_render_pass_add_rect(pass, &rects[1]);
 }
+static uint32_t fixture_texel(int x, int y, bool opaque) {
+    unsigned alpha = opaque ? (x * 47 + y * 19) % 256 : 80 + (x * 11 + y * 17) % 176;
+    unsigned limit = opaque ? 256 : alpha + 1;
+    return alpha << 24 | ((x * 13 + y * 3) % limit) << 16 |
+        ((x * 3 + y * 13) % limit) << 8 | ((x * 7 + y * 11) % limit);
+}
 static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool opaque) {
     uint32_t pixels[TW * TH];
-    for (int y = 0; y < TH; y++) for (int x = 0; x < TW; x++) {
-        unsigned a = opaque ? (x * 47 + y * 19) % 256 : 80 + (x * 11 + y * 17) % 176;
-        unsigned limit = opaque ? 256 : a + 1;
-        pixels[y * TW + x] = a << 24 | ((x * 13 + y * 3) % limit) << 16 |
-            ((x * 3 + y * 13) % limit) << 8 | ((x * 7 + y * 11) % limit);
-    }
+    for (int y = 0; y < TH; y++) for (int x = 0; x < TW; x++)
+        pixels[y * TW + x] = fixture_texel(x, y, opaque);
     struct wlr_texture *t = wlr_texture_from_pixels(renderer,
         opaque ? DRM_FORMAT_XRGB8888 : DRM_FORMAT_ARGB8888, TW * 4, TW, TH, pixels);
     assert(t);
@@ -100,6 +114,8 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 // the whole buffer and has no corners: it must still equal wlroots exactly.
 
 #include "scene_pass_test_color.c"
+#include "scene_pass_test_upload.c"
+#include "scene_pass_test_blend.c"
 #include "scene_pass_test_parity.c"
 #include "scene_pass_test_shapes.c"
 #include "scene_pass_test_sector.c"
@@ -110,20 +126,27 @@ static struct wlr_texture *texture_create(struct wlr_renderer *renderer, bool op
 
 int main(int argc, char **argv) {
     const bool hdr_only = argc == 2 && strcmp(argv[1], "--hdr") == 0;
+    const bool vulkan = argc == 2 && strcmp(argv[1], "--vulkan") == 0;
     wlr_log_init(WLR_ERROR, NULL);
     struct wl_display *display = wl_display_create();
     assert(display);
     struct wlr_backend *backend = wlr_headless_backend_create(wl_display_get_event_loop(display));
     assert(backend);
     struct wlr_renderer *renderer = wlr_renderer_autocreate(backend);
-    assert(renderer && wlr_renderer_is_gles2(renderer));
+    assert(renderer && (vulkan ? rediwm_renderer_is_vulkan(renderer) : wlr_renderer_is_gles2(renderer)));
     struct wlr_allocator *allocator = wlr_allocator_autocreate(backend, renderer);
     assert(allocator);
-    struct rediwm_scene_renderer *r = rediwm_scene_renderer_create(renderer);
+    fixture_loop = wl_display_get_event_loop(display);
+    struct rediwm_scene_renderer *r = rediwm_scene_renderer_create_for_output(renderer, allocator, fixture_loop);
+    fixture_renderer = r;
+    fixture_allocator = allocator;
+    reference_renderer = vulkan ? wlr_gles2_renderer_create_with_drm_fd(wlr_renderer_get_drm_fd(renderer)) : renderer;
+    assert(reference_renderer);
     assert(r);
     assert(rediwm_scene_renderer_enable_external(r));
     assert(rediwm_scene_renderer_enable_external(r)); // idempotent
     struct wlr_buffer *actual = target(allocator), *expected = target(allocator);
+    if (vulkan) uploaded_texture_lifetime(r, actual);
     if (hdr_only) {
         linear_gates(r, allocator);
         external_yuv(r, actual, expected, false);
@@ -141,14 +164,14 @@ int main(int argc, char **argv) {
     assert(rediwm_scene_renderer_enable_shapes(r)); // idempotent
     parity(r, actual, expected, true);
     damage(r, actual, expected);
-    state_restoration(r, actual);
+    if (!vulkan) state_restoration(r, actual);
     pane_strokes(r, actual);
     card_edges(r, actual);
     linear_gates(r, allocator);
     external_yuv(r, actual, expected, false);
     external_yuv(r, actual, expected, true);
     ribbon_gate(r, actual);
-    external_texture(r, allocator, actual, expected);
+    if (!vulkan) external_texture(r, allocator, actual, expected);
     synchronization(r, actual);
     shaped_gates(r, allocator);
     assert(rediwm_scene_renderer_enable_backdrops(r));
@@ -161,7 +184,7 @@ int main(int argc, char **argv) {
         r->has_vao = false;
         parity(r, actual, expected, false);
         parity(r, actual, expected, true);
-        state_restoration(r, actual);
+        if (!vulkan) state_restoration(r, actual);
         linear_gates(r, allocator);
         ribbon_gate(r, actual);
         r->has_vao = true;
@@ -171,6 +194,7 @@ done:
     wlr_buffer_drop(actual);
     wlr_buffer_drop(expected);
     wlr_allocator_destroy(allocator);
+    if (reference_renderer != renderer) wlr_renderer_destroy(reference_renderer);
     wlr_renderer_destroy(renderer);
     wlr_backend_destroy(backend);
     wl_display_destroy(display);

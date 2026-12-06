@@ -74,28 +74,6 @@ fn toolbarProximityChanged(
     return false;
 }
 
-/// Adds `rect` to the glow damage when the pointer moving from old to new
-/// can change its glow (either position within reach).
-fn damageRectProximity(
-    self: *App,
-    rect: Rect,
-    old_x: f64,
-    old_y: f64,
-    new_x: f64,
-    new_y: f64,
-) void {
-    const box = button_widget.Rect{
-        .x = @floatCast(rect.x),
-        .y = @floatCast(rect.y),
-        .w = @floatCast(rect.w),
-        .h = @floatCast(rect.h),
-    };
-    const before = button_widget.sampleProximity(box, @floatCast(old_x), @floatCast(old_y), box);
-    const after = button_widget.sampleProximity(box, @floatCast(new_x), @floatCast(new_y), box);
-    if (@min(before.distance, after.distance) <= ui_theme.global.border_glow_reach)
-        self.pointer_damage.add(.around(rect.x, rect.y, rect.w, rect.h));
-}
-
 /// Records the content items (dialog controls, sidebar tabs, cards and rows,
 /// the page field, the search bar, the scrollbar) whose glow the motion
 /// changes, so the client repaints only those.
@@ -118,22 +96,22 @@ fn damageContentProximity(
         const dh: f64 = 190;
         const dx = (@as(f64, @floatFromInt(self.w)) - dw) / 2.0;
         const dy = (@as(f64, @floatFromInt(self.h)) - dh) / 2.0;
-        if (self.dialog == .password) damageRectProximity(self, .{ .x = dx + 24, .y = dy + 80, .w = dw - 48, .h = 44 }, ox, oy, nx, ny);
-        damageRectProximity(self, .{ .x = dx + dw - 180, .y = dy + dh - 46, .w = 80, .h = 32 }, ox, oy, nx, ny);
-        damageRectProximity(self, .{ .x = dx + dw - 90, .y = dy + dh - 46, .w = 70, .h = 32 }, ox, oy, nx, ny);
+        if (self.dialog == .password) self.pointer_damage.addProximity(Rect{ .x = dx + 24, .y = dy + 80, .w = dw - 48, .h = 44 }, ox, oy, nx, ny);
+        self.pointer_damage.addProximity(Rect{ .x = dx + dw - 180, .y = dy + dh - 46, .w = 80, .h = 32 }, ox, oy, nx, ny);
+        self.pointer_damage.addProximity(Rect{ .x = dx + dw - 90, .y = dy + dh - 46, .w = 70, .h = 32 }, ox, oy, nx, ny);
         return;
     }
 
     if (self.sidebar_open) {
         const sidebar = self.sidebarRect();
         const tab_w = sidebar.w / 2.0;
-        damageRectProximity(self, .{ .x = sidebar.x + 4, .y = sidebar.y + 4, .w = tab_w - 6, .h = 24 }, ox, oy, nx, ny);
-        damageRectProximity(self, .{ .x = sidebar.x + tab_w + 2, .y = sidebar.y + 4, .w = tab_w - 6, .h = 24 }, ox, oy, nx, ny);
+        self.pointer_damage.addProximity(Rect{ .x = sidebar.x + 4, .y = sidebar.y + 4, .w = tab_w - 6, .h = 24 }, ox, oy, nx, ny);
+        self.pointer_damage.addProximity(Rect{ .x = sidebar.x + tab_w + 2, .y = sidebar.y + 4, .w = tab_w - 6, .h = 24 }, ox, oy, nx, ny);
 
         if (self.sidebar_tab == .pages and self.sidebar_layout != null) {
             const sbl = self.sidebar_layout.?;
             if (layout.findVisibleSidebarCards(sbl.cards, self.sidebar_scroll_y, sidebar.h - 36.0)) |range| {
-                for (sbl.cards[range.start_index .. range.end_index + 1]) |card| damageRectProximity(self, .{
+                for (sbl.cards[range.start_index .. range.end_index + 1]) |card| self.pointer_damage.addProximity(Rect{
                     .x = sidebar.x + 16,
                     .y = sidebar.y + 36 + card.y_offset - self.sidebar_scroll_y,
                     .w = self.sidebar_w - 32,
@@ -150,28 +128,28 @@ fn damageContentProximity(
                 const row_y = sidebar.y + 40.0 + @as(f64, @floatFromInt(idx)) * row_h - self.sidebar_scroll_y;
                 if (row_y > sidebar.y + sidebar.h) break;
                 if (row_y + row_h < sidebar.y + 36) continue;
-                damageRectProximity(self, .{ .x = sidebar.x + 4, .y = row_y, .w = sidebar.w - 8, .h = row_h }, ox, oy, nx, ny);
+                self.pointer_damage.addProximity(Rect{ .x = sidebar.x + 4, .y = row_y, .w = sidebar.w - 8, .h = row_h }, ox, oy, nx, ny);
             }
         }
     }
 
     // Page-number entry is a content redraw, not a toolbar-button redraw.
-    damageRectProximity(self, .{ .x = 126, .y = 8, .w = 48, .h = 28 }, ox, oy, nx, ny);
+    self.pointer_damage.addProximity(Rect{ .x = 126, .y = 8, .w = 48, .h = 28 }, ox, oy, nx, ny);
 
     if (self.search_open) {
         const search_bar = self.searchBarRect();
-        damageRectProximity(self, .{ .x = search_bar.x + 10, .y = search_bar.y, .w = search_bar.w - 110, .h = search_bar.h }, ox, oy, nx, ny);
+        self.pointer_damage.addProximity(Rect{ .x = search_bar.x + 10, .y = search_bar.y, .w = search_bar.w - 110, .h = search_bar.h }, ox, oy, nx, ny);
         const close_x = search_bar.x + search_bar.w - 28;
         const next_x = close_x - 28;
         const prev_x = next_x - 28;
         for ([_]f64{ prev_x, next_x, close_x }) |x| {
-            damageRectProximity(self, .{ .x = x, .y = search_bar.y, .w = 28, .h = search_bar.h }, ox, oy, nx, ny);
+            self.pointer_damage.addProximity(Rect{ .x = x, .y = search_bar.y, .w = 28, .h = search_bar.h }, ox, oy, nx, ny);
         }
     }
 
     if (self.hbar()) |bar| {
         const track = bar.track;
-        damageRectProximity(self, .{ .x = track.x, .y = track.y, .w = track.w, .h = track.h }, ox, oy, nx, ny);
+        self.pointer_damage.addProximity(track, ox, oy, nx, ny);
     }
 }
 

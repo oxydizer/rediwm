@@ -42,6 +42,18 @@ pub const Target = struct {
         return if (offersUriList(source)) source else null;
     }
 
+    pub fn nativeSource(_: *const Target, seat: *wlr.Seat) bool {
+        const source = dragSource(seat) orelse return false;
+        for (source.mime_types.slice([*:0]const u8)) |mime| {
+            if (std.mem.eql(u8, std.mem.span(mime), "application/x-rediwm-file-transfer")) return true;
+        }
+        return false;
+    }
+
+    pub fn preferredAction(self: *const Target, seat: *wlr.Seat, trash: bool, ctrl: bool) Action {
+        return if (trash or (!ctrl and self.nativeSource(seat))) .move else .copy;
+    }
+
     /// Tells a drag hovering the target what a drop would do, so its source
     /// can show the right cursor. Entering a client resets this.
     pub fn hover(self: *const Target, seat: *wlr.Seat, preferred: Action, allow_fallback: bool) void {
@@ -121,7 +133,7 @@ pub fn negotiateActions(actions: i32, preferred: Action, allow_fallback: bool) ?
     const move_bit: u32 = @intFromEnum(wl.DataDeviceManager.DndAction.Enum.move);
     const preferred_bit = if (preferred == .move) move_bit else copy_bit;
     if (mask & preferred_bit != 0) return preferred;
-    if (!allow_fallback) return null;
+    if (!allow_fallback or preferred == .copy) return null;
     const fallback_bit = if (preferred == .move) copy_bit else move_bit;
     if (mask & fallback_bit != 0) return if (preferred == .move) .copy else .move;
     return null;
@@ -134,5 +146,5 @@ test "move-only drop negotiation rejects copy-only and legacy sources" {
     try std.testing.expectEqual(@as(?Action, null), negotiateActions(-1, .move, false));
     try std.testing.expectEqual(@as(?Action, .move), negotiateActions(@intCast(move_bit), .move, false));
     try std.testing.expectEqual(@as(?Action, .copy), negotiateActions(@intCast(copy_bit), .move, true));
-    try std.testing.expectEqual(@as(?Action, .move), negotiateActions(@intCast(move_bit), .copy, true));
+    try std.testing.expectEqual(@as(?Action, null), negotiateActions(@intCast(move_bit), .copy, true));
 }

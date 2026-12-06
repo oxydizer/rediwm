@@ -7,6 +7,7 @@ const worker_mod = @import("worker.zig");
 const app_mod = @import("app.zig");
 const ops_mod = @import("ops.zig");
 const dirsize_mod = @import("dirsize.zig");
+const reaper_mod = @import("reaper.zig");
 const sizetree = @import("sizetree.zig");
 const FileAction = @import("app_model.zig").FileAction;
 const c = @import("c_gfx");
@@ -715,4 +716,62 @@ test "Files viewport, navigation and destruction release their own folder-size d
     try std.testing.expectEqual(@as(usize, 1), svc.paths.get("/root/one").?.owners);
     other.clear();
     try std.testing.expect(!svc.busy());
+}
+
+test "dirsize: a stalled in-flight worker is retired without blocking its owner" {
+    const a = std.testing.allocator;
+    var reaper: reaper_mod.Reaper = undefined;
+    try reaper.start();
+    var reaper_stopped = false;
+    defer if (!reaper_stopped) reaper.deinit();
+
+    try reaper.reserve();
+    const pool = dirsize_mod.Pool.init(a) catch |err| {
+        reaper.releaseReservation();
+        return err;
+    };
+    var handed_to_reaper = false;
+    var released_worker = false;
+    errdefer {
+        if (!released_worker) pool.releaseHeldWorkerForTest();
+        if (!handed_to_reaper) {
+            pool.requestStop();
+            pool.deinit();
+            reaper.releaseReservation();
+        }
+    }
+
+    pool.holdWorkerUntilTestRelease();
+    const job = try pool.startSelection(&.{"/"});
+    defer job.unref();
+
+    var waited: usize = 0;
+    while (!pool.testWorkerIsHeld() and waited < 5000) : (waited += 1) {
+        _ = c.usleep(1000);
+    }
+    try std.testing.expect(pool.testWorkerIsHeld());
+
+    // This is now in-flight work. Cancellation and stop cannot release the
+    // simulated syscall barrier; only the test's explicit release can.
+    job.cancel();
+    pool.requestStop();
+    reaper.handReserved(reaper_mod.Item.of(pool, dirsize_mod.Pool.deinit));
+    handed_to_reaper = true;
+
+    // The handoff must return while the reaper remains stuck joining the
+    // worker. This is the condition a compositor-thread retirement must meet.
+    try std.testing.expectEqual(@as(usize, 0), reaper.finishedCount());
+
+    pool.releaseHeldWorkerForTest();
+    released_worker = true;
+    waited = 0;
+    while (reaper.finishedCount() == 0 and waited < 5000) : (waited += 1) {
+        _ = c.usleep(1000);
+    }
+    try std.testing.expectEqual(@as(usize, 1), reaper.finishedCount());
+    try std.testing.expect(job.isDone());
+    try std.testing.expect(job.cancelled.load(.acquire));
+
+    reaper.deinit();
+    reaper_stopped = true;
 }

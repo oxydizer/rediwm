@@ -56,7 +56,16 @@ pub fn hit(self: *App, x: f64, y: f64) ?usize {
     return null;
 }
 
+/// Use the original menu cell even if the menu moved to fit the output.
+pub fn newFileCell(self: *App) grid.Cell {
+    return .{
+        .col = std.math.clamp(self.menu_cell.col, 0, self.geometry.cols() - 1),
+        .row = std.math.clamp(self.menu_cell.row, 0, self.geometry.rows() - 1),
+    };
+}
+
 pub fn renameGeometry(self: *App) ?rename.Geometry {
+    if (self.edit == .file or self.edit == .folder) return rename.Geometry.init(self.geometry.rect(self.newFileCell()), self.geometry);
     if (self.edit != .rename) return null;
     for (self.icons.items) |icon| {
         if (icon.selected and icon.removed == null) return rename.Geometry.init(self.geometry.rect(icon.cell), self.geometry);

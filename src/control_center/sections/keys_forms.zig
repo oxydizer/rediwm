@@ -2,18 +2,19 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const ui = @import("ui");
+const Widget = ui.layout.Widget;
 const panel = @import("../panel.zig");
 const protocol = @import("keys").protocol;
-const s = @import("keys.zig");
+const keys_page = @import("keys.zig");
 const gpa = @import("../../main.zig").gpa;
 const secure = @import("../../network/secure_allocator.zig").allocator;
 
 pub fn open(raw: ?*anyopaque, id: usize) void {
-    const cc = s.owner(raw);
+    const cc = keys_page.owner(raw);
     const self = &cc.key_settings;
-    if (s.busy(self)) return;
-    const form: s.Form = @fromBackingInt(@intCast(id));
-    const item = s.chosen(self);
+    if (keys_page.busy(self)) return;
+    const form: keys_page.Form = @fromBackingInt(@intCast(id));
+    const item = keys_page.chosen(self);
     if (form != .generate and item == null) return;
     self.clearSecrets();
     self.message = "";
@@ -30,23 +31,23 @@ pub fn open(raw: ?*anyopaque, id: usize) void {
     cc.refresh();
 }
 pub fn cancel(raw: ?*anyopaque, _: usize) void {
-    const cc = s.owner(raw);
+    const cc = keys_page.owner(raw);
     cc.key_settings.clearSecrets();
     cc.key_settings.form = .none;
     cc.key_settings.message = "";
     cc.refresh();
 }
-fn secret(input: *ui.widgets.secret_input.Input, name: []const u8, placeholder: []const u8) !s.W {
+fn secret(input: *ui.widgets.secret_input.Input, name: []const u8, placeholder: []const u8) !Widget {
     if (input.storage.len == 0) {
         input.storage = try secure.alloc(u8, 1024);
         @memset(input.storage, 0);
     }
     return .{ .name = name, .kind = .{ .secret_input = .{ .placeholder = placeholder, .input = input } }, .height = .{ .fixed = 36 }, .width = .{ .percent = 1 } };
 }
-pub fn build(self: *s.Section, cc: *panel.ControlCenter, a: s.A) !s.W {
-    var widgets: std.ArrayList(s.W) = .empty;
-    const item = s.chosen(self);
-    const encrypted = if (item) |key| s.location(self, key).encrypted else false;
+pub fn build(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Allocator) !Widget {
+    var widgets: std.ArrayList(Widget) = .empty;
+    const item = keys_page.chosen(self);
+    const encrypted = if (item) |key| keys_page.location(self, key).encrypted else false;
     switch (self.form) {
         .generate => {
             try widgets.append(a, panel.sectionTitle(i18n.tr("New Ed25519 key")));
@@ -57,37 +58,37 @@ pub fn build(self: *s.Section, cc: *panel.ControlCenter, a: s.A) !s.W {
         .comment => try widgets.append(a, try entry(self, cc, a, .comment, i18n.tr("Comment"))),
         .label => {
             try widgets.append(a, try entry(self, cc, a, .label, i18n.tr("Label")));
-            try widgets.append(a, s.text(i18n.tr("Labels apply to every copy of this public fingerprint."), true));
+            try widgets.append(a, keys_page.text(i18n.tr("Labels apply to every copy of this public fingerprint."), true));
         },
         .trash => {
             try widgets.append(a, panel.sectionTitle(i18n.tr("Move this key to Trash?")));
-            try widgets.append(a, s.text(item.?.fingerprint, false));
-            try widgets.append(a, try panel.paragraph(cc.toplevel.render_scale, a, s.location(self, item.?).path, 420, panel.palette().app_text_size, true));
+            try widgets.append(a, keys_page.text(item.?.fingerprint, false));
+            try widgets.append(a, try panel.paragraph(cc.toplevel.render_scale, a, keys_page.location(self, item.?).path, 420, panel.palette().app_text_size, true));
             try widgets.append(a, try panel.paragraph(cc.toplevel.render_scale, a, i18n.tr("This location and its matching .pub file will move to Trash. Other copies stay where they are. References in SSH configuration and servers may still need this key."), 420, panel.palette().app_text_size, true));
         },
         .none => {},
     }
     if ((self.form == .passphrase or self.form == .comment) and encrypted) {
-        try widgets.append(a, s.text(i18n.tr("Current passphrase"), true));
+        try widgets.append(a, keys_page.text(i18n.tr("Current passphrase"), true));
         try widgets.append(a, try secret(&self.old, "keys_old_passphrase", i18n.tr("Current passphrase")));
     }
     if (self.form == .generate or self.form == .passphrase) {
-        try widgets.append(a, s.text(i18n.tr("New passphrase (optional)"), true));
+        try widgets.append(a, keys_page.text(i18n.tr("New passphrase (optional)"), true));
         try widgets.append(a, try secret(&self.password, "keys_new_passphrase", i18n.tr("New passphrase")));
-        try widgets.append(a, s.text(i18n.tr("Confirm passphrase"), true));
+        try widgets.append(a, keys_page.text(i18n.tr("Confirm passphrase"), true));
         try widgets.append(a, try secret(&self.confirm, "keys_confirm_passphrase", i18n.tr("Confirm passphrase")));
-        try widgets.append(a, s.text(i18n.tr("An empty passphrase leaves the private key unencrypted."), true));
+        try widgets.append(a, keys_page.text(i18n.tr("An empty passphrase leaves the private key unencrypted."), true));
     }
-    try widgets.append(a, try s.actions(a, &.{
-        s.button(cc, "keys_submit", if (self.form == .generate) i18n.tr("Generate key") else if (self.form == .trash) i18n.tr("Move to Trash") else i18n.tr("Save"), 0, s.busy(self), submit),
-        s.button(cc, "keys_cancel", i18n.tr("Cancel"), 0, false, cancel),
+    try widgets.append(a, try keys_page.actions(a, &.{
+        keys_page.button(cc, "keys_submit", if (self.form == .generate) i18n.tr("Generate key") else if (self.form == .trash) i18n.tr("Move to Trash") else i18n.tr("Save"), 0, keys_page.busy(self), submit),
+        keys_page.button(cc, "keys_cancel", i18n.tr("Cancel"), 0, false, cancel),
     }));
-    return s.card(a, widgets.items);
+    return keys_page.card(a, widgets.items);
 }
 fn submit(raw: ?*anyopaque, _: usize) void {
-    const cc = s.owner(raw);
+    const cc = keys_page.owner(raw);
     const self = &cc.key_settings;
-    if (s.busy(self)) return;
+    if (keys_page.busy(self)) return;
     defer self.clearSecrets();
     if ((self.form == .generate or self.form == .passphrase) and !std.mem.eql(u8, self.password.value(), self.confirm.value())) {
         self.message = i18n.tr("The passphrases do not match. Enter them again.");
@@ -96,8 +97,8 @@ fn submit(raw: ?*anyopaque, _: usize) void {
     }
     var req: protocol.Request = .{ .old_passphrase = self.old.value(), .new_passphrase = self.password.value() };
     if (self.form != .generate) {
-        const item = s.chosen(self) orelse return;
-        req.path = s.location(self, item).path;
+        const item = keys_page.chosen(self) orelse return;
+        req.path = keys_page.location(self, item).path;
         req.fingerprint = item.fingerprint;
     }
     switch (self.form) {
@@ -132,11 +133,11 @@ pub fn submitRequest(cc: *panel.ControlCenter, req: protocol.Request) void {
     self.message = "";
     cc.refresh();
 }
-fn value(self: *const s.Section, id: s.Field) []const u8 {
+fn value(self: *const keys_page.Section, id: keys_page.Field) []const u8 {
     const field = self.fields[@backingInt(id)];
     return if (field.widget) |widget| widget.kind.text_input.value else if (field.data) |data| data.value else "";
 }
-fn setField(self: *s.Section, id: s.Field, content: []const u8) !void {
+fn setField(self: *keys_page.Section, id: keys_page.Field, content: []const u8) !void {
     const field = &self.fields[@backingInt(id)];
     const bytes = try gpa.dupe(u8, content);
     if (field.widget) |widget| field.data = widget.kind.text_input;
@@ -148,14 +149,14 @@ fn setField(self: *s.Section, id: s.Field, content: []const u8) !void {
         if (field.widget) |widget| widget.kind.text_input = data.*;
     } else field.data = .{ .owner = null, .id = @backingInt(id), .placeholder = "", .value = bytes, .cursor_pos = bytes.len, .on_change = edited };
 }
-fn entry(self: *s.Section, cc: *panel.ControlCenter, a: s.A, id: s.Field, label: []const u8) !s.W {
+fn entry(self: *keys_page.Section, cc: *panel.ControlCenter, a: std.mem.Allocator, id: keys_page.Field, label: []const u8) !Widget {
     const field = &self.fields[@backingInt(id)];
     if (field.data == null) try setField(self, id, "");
     var data = field.data.?;
     data.owner = cc;
     data.placeholder = label;
-    const widget: s.W = .{ .name = s.field_names[@backingInt(id)], .kind = .{ .text_input = data }, .height = .{ .fixed = 36 }, .width = .{ .percent = 1 } };
-    const row = try s.group(a, &.{ s.text(label, true), widget });
+    const widget: Widget = .{ .name = keys_page.field_names[@backingInt(id)], .kind = .{ .text_input = data }, .height = .{ .fixed = 36 }, .width = .{ .percent = 1 } };
+    const row = try keys_page.group(a, &.{ keys_page.text(label, true), widget });
     field.widget = &row.children[1];
     return row;
 }

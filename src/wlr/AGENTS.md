@@ -26,6 +26,9 @@ API is needed.
 
 ## Boundary and layouts
 
+* `ext.*`/`wp.*` Wayland types need their protocol in `build/protocols.zig`.
+  Nullable outputs/buffers are represented explicitly. Full layout checks
+  protect embedded input devices, so no extra Pointer padding is needed.
 * `c.h` lists every wlroots header; the build translates it once into
   `wlr_c`, which `c.zig` re-exports. Add headers there; separate
   translations create incompatible C type identities. `_FORTIFY_SOURCE` is

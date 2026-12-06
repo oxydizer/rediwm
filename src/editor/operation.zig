@@ -28,15 +28,6 @@ pub const Stamp = struct {
         return std.meta.eql(stamp, other);
     }
 };
-pub fn writeAll(fd: c_int, bytes: []const u8) !void {
-    var offset: usize = 0;
-    while (offset < bytes.len) {
-        const wrote = c.write(fd, bytes.ptr + offset, bytes.len - offset);
-        if (wrote < 0 and std.posix.errno(wrote) == .INTR) continue;
-        if (wrote <= 0) return error.WriteFailed;
-        offset += @intCast(wrote);
-    }
-}
 fn readAll(fd: c_int, limit: usize) ![]u8 {
     var bytes: std.ArrayList(u8) = .empty;
     errdefer bytes.deinit(a);
@@ -228,8 +219,8 @@ pub const Operation = struct {
             if (c.fstat(source, &source_stat) != 0 or !before.?.eql(Stamp.of(source_stat))) return error.FileChanged;
             try platform.fs.copyAttributes(a, source, fd);
         }
-        if (self.bom) try writeAll(fd, bom_bytes);
-        try writeAll(fd, self.bytes);
+        if (self.bom) try platform.fs.writeAll(fd, bom_bytes);
+        try platform.fs.writeAll(fd, self.bytes);
         if (c.fsync(fd) != 0) return error.WriteFailed;
         if (before) |stamp| {
             var current: c.struct_stat = undefined;
@@ -261,7 +252,7 @@ pub const Operation = struct {
         const output = c.memfd_create("editor-chooser-result", c.MFD_CLOEXEC);
         if (output < 0) return error.CreateFailed;
         defer _ = c.close(output);
-        try writeAll(input, json);
+        try platform.fs.writeAll(input, json);
         if (c.lseek(input, 0, c.SEEK_SET) < 0) return error.ReadFailed;
         var exe: [platform.exe.max_path]u8 = undefined;
         var child = try std.process.spawn(self.io, .{
@@ -351,7 +342,7 @@ test "loading reads one buffer, keeps the BOM aside and refuses binary data earl
     for (0..5000) |n| try body.print(a, "line {d}\r\n", .{n});
     const fd = c.open(path, c.O_WRONLY | c.O_CREAT | c.O_CLOEXEC, @as(c_uint, 0o600));
     try std.testing.expect(fd >= 0);
-    try writeAll(fd, body.items);
+    try platform.fs.writeAll(fd, body.items);
     _ = c.close(fd);
     var job: Operation = .{ .kind = .load, .tab_id = 1, .path = try a.dupeSentinel(u8, path, 0), .bytes = "", .owns_bytes = false, .expected = null, .io = undefined, .fd = -1 };
     defer a.free(job.path);
@@ -365,13 +356,13 @@ test "loading reads one buffer, keeps the BOM aside and refuses binary data earl
     job.document = null;
     try body.append(a, 0);
     const fd2 = c.open(path, c.O_WRONLY | c.O_TRUNC | c.O_CLOEXEC);
-    try writeAll(fd2, body.items);
+    try platform.fs.writeAll(fd2, body.items);
     _ = c.close(fd2);
     try std.testing.expectError(error.BinaryFile, job.work());
     // One inside it is refused before the rest of the file is read.
     body.items[1000] = 0;
     const fd3 = c.open(path, c.O_WRONLY | c.O_TRUNC | c.O_CLOEXEC);
-    try writeAll(fd3, body.items);
+    try platform.fs.writeAll(fd3, body.items);
     _ = c.close(fd3);
     try std.testing.expectError(error.BinaryFile, job.work());
 }

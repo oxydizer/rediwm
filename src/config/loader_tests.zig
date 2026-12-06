@@ -195,6 +195,7 @@ test "the desktop follows its section, then a legacy rediwm-desktop autostart" {
 test "documented default parses all sections" {
     var cfg = try parse(std.testing.allocator, default_file.source, "default");
     defer cfg.deinit();
+    try std.testing.expectEqual(@import("types.zig").RenderingBackend.auto, cfg.compositor.renderer);
     try std.testing.expectEqual(@as(u8, 5), cfg.compositor.zoom_step_count);
     try std.testing.expectEqual(@as(u8, 40), cfg.compositor.zoom_percents[4]);
     try std.testing.expectEqual(@as(usize, 0), cfg.autostart.len);

@@ -47,7 +47,7 @@ test "footer reserves the bottom pointer outside the controls" {
     try std.testing.expectEqual(footer, footerHeight(true, true));
 }
 
-pub const Focus = enum { pause_all, row, pause, cancel, resolve, choose, stop_seeding, destination, done_row, show, open_files, clear_done };
+pub const Focus = enum { pause_all, row, pause, cancel, resolve, choose, stop_seeding, destination, done_row, dismiss_done, show, open_files, clear_done };
 pub const Hit = struct { box: Rect, focus: Focus, id: u64 = 0 };
 
 pub const Popup = struct {
@@ -60,7 +60,7 @@ pub const Popup = struct {
     footer_height: f32 = footer,
     panel_box: wlr.Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     slide: anim.Anim = .{},
-    hits: [256]Hit = undefined,
+    hits: [288]Hit = undefined,
     hit_count: usize = 0,
     hover: ?usize = null,
     /// Keyboard focus, by kind and job.
@@ -254,6 +254,13 @@ pub const Popup = struct {
             .open_files => {
                 found.openWindow(home(), null);
                 return self.output.closeTransfers();
+            },
+            .dismiss_done => {
+                self.hover = null;
+                self.focus = null;
+                if (found.model.liveJobs().len == 0 and found.model.doneJobs().len == 1 and found.model.doneJobs()[0].id == h.id)
+                    self.output.closeTransfers();
+                return found.dismissDone(h.id);
             },
             .clear_done => {
                 if (found.model.liveJobs().len == 0)

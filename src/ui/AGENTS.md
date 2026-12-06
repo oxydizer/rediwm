@@ -25,8 +25,9 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   delay and the placement. There is no widget-tree kind: nothing puts one in a
   tree.
 * **Menus** over Cairo use `context_menu.zig` (Files, the desktop and the
-  tray): `Stack` places rows and separators, and a label that
-  would overrun its row is cut with an ellipsis.
+  tray): a label that would overrun its row is cut with an ellipsis. A menu
+  that pages (the tray) lays each page out once as a `Page` and takes its
+  height, row boxes and hit test from it; don't walk the rows again.
 * **The scrollbar** (`widgets/scrollbar.zig`, Files' look): a thumb (track-less
   unless painted track tokens or `scrollbar_track_relief` enable one; flat at `scrollbar_glow = 0`)
   centred in a `gutter(scrollbar_width)` strip, thin at rest, widening and
@@ -107,6 +108,16 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   or leave the damage bounds. `Renderer.reliefActive` tells it whether to drop
   the hand-made rim or cast shadow the relief replaces; flat keys must leave
   its pixels byte-identical.
+* Hand-laid dialog buttons keep one `ui.button_interaction.Control` per
+  button. Before painting, step them with `Frame` on the host's existing
+  animation clock. Supply panel-local boxes and the visible clip, pass null
+  for a hidden button, and use the returned window-space damage and active
+  flag. Layout and theme changes still invalidate the host. The button
+  painter owns the variant policy: secondary buttons can lift, focus,
+  selection and press keep their treatments, and primary, ghost and chrome
+  controls can glow without animated relief. Popup menu entries retain their
+  menu highlight. Files toolbar relief follows distance and taskbar chips
+  use their existing hover curve.
 * **Pointer effects in Cairo app clients repaint only what they change.**
   `cairo.drawProximityGlow` returns before allocating a layer when the glow is
   off, unlit, or outside the context's clip, and sizes its layer to the visible
@@ -128,3 +139,27 @@ text and colours, secrets) are in the root `AGENTS.md` ("Shared UI").
   paints it in `chrome_tabs.zig`. Tab ids are non-zero (0 means none in
   `Strip.hover` and `Drag.id`). `Drag` reorders nothing itself; `release` returns
   the final index for the owner to apply. Plan: `docs/plans/titlebar-tabs.md`.
+* **Client tabs:** `ui.client_tabs.handlerFor` maps the strip's actions to
+  plain functions. The fallback `ui.tab_strip` has the compositor strip's
+  geometry, hit testing and painter (`widgets/title_tabs*.zig`).
+
+## Text entry
+
+For any code that turns key presses into text, here or in an app client.
+
+* **Dead keys:** `xkb_state_key_get_utf8` returns nothing for them, so any
+  code turning xkb presses into text feeds `ui.compose.Compose` first (shared
+  lazy table from the user's language: ´+c is ç in `pt_BR`, ć elsewhere):
+  `Keyboard.composeShell` for compositor fields, `deliverKey` in app clients.
+  Reset on focus loss or Ctrl/Alt, no repeat for a consumed key
+  (`willConsume`/`consumed`), `compose.preload` before a sandbox closes the
+  filesystem (PDF). `tests/dead_keys.py`.
+* **text-input-v3 (IMEs):** an app-side text-input client must send
+  `disable` + `commit` in its `leave` handler. The `enable` belongs to the
+  surface from `enter`; left enabled, the compositor sees no change when the
+  surface is entered again, no enable event reaches `input/text_input.zig`,
+  and the input method is never activated again — composition silently stops
+  after a window switch. `tests/editor.py`. A second `enable` is not a reset:
+  a new field or tab disables + commits first. app_kit's
+  `window_text_input.zig` does all of this for an App with `composition`
+  (RediTerm, `tests/terminal_ime.py`).

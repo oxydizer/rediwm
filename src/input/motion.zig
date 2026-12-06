@@ -323,6 +323,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
         return;
     }
     if (input.dock_drag.motion(input)) return;
+    if (@import("../volume_popup.zig").routeMotion(input)) return;
     // Shell controls keep receiving motion until release, just like a client's
     // implicit grab. A scrollbar drag may leave the whole window or panel.
     if (input.open_control_center) |cc| {
@@ -535,7 +536,7 @@ fn passthroughMotion(input: *Input, time_msec: u32, focus_follows_mouse: bool) v
             res.popup.motion(res.sx, res.sy);
             input.seat.pointerClearFocus();
         },
-        .calendar, .battery_popup => {
+        .calendar, .battery_popup, .volume_popup => {
             input.hovered_resize_edges = null;
             input.clearTaskbarHover();
             input.setHover(null, null);

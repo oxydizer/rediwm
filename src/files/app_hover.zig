@@ -191,93 +191,6 @@ pub fn updateColumnSurface(self: *App) void {
     _ = self.column_surface.pointerMotion(null);
 }
 
-fn dialogSurfaceHit(id: usize, rect: header.Rect) interaction_surface.Hit {
-    return .{
-        .id = @intCast(id),
-        .rect = .{
-            .x = @floatCast(rect.x),
-            .y = @floatCast(rect.y),
-            .w = @floatCast(rect.w),
-            .h = @floatCast(rect.h),
-        },
-        .clip = .{
-            .x = @floatCast(rect.x),
-            .y = @floatCast(rect.y),
-            .w = @floatCast(rect.w),
-            .h = @floatCast(rect.h),
-        },
-        .role = .button,
-    };
-}
-
-/// The pointer's generic modal or inline rename button.
-pub fn updateDialogSurface(self: *App) void {
-    const dlg = self.dialog orelse {
-        _ = self.dialog_surface.pointerMotion(null);
-        return;
-    };
-
-    // These dialogs retain their own interaction and hit-testing paths.
-    if (dlg.kind == .properties or
-        dlg.kind == .open_with or dlg.kind == .trash_confirm)
-    {
-        _ = self.dialog_surface.pointerMotion(null);
-        return;
-    }
-
-    var hit: ?interaction_surface.Hit = null;
-
-    if (dlg.kind == .git_commit) {
-        if (@import("app_git.zig").commitButtonAt(self, self.mouse_x, self.mouse_y)) |button| hit = dialogSurfaceHit(button.id, button.rect);
-    } else if (self.renameCard()) |card| {
-        if (card.confirm.contains(self.mouse_x, self.mouse_y)) {
-            hit = dialogSurfaceHit(1, card.confirm);
-        } else if (card.cancel.contains(self.mouse_x, self.mouse_y)) {
-            hit = dialogSurfaceHit(2, card.cancel);
-        }
-    } else {
-        const dialog_width: f64 = @min(440, @as(f64, @floatFromInt(self.w)) - 24);
-        const dx = (@as(f64, @floatFromInt(self.w)) - dialog_width) / 2;
-        const dy = (@as(f64, @floatFromInt(self.h)) - 130) / 2;
-
-        if (dlg.kind == .conflict or dlg.kind == .quit_jobs) {
-            // Merge makes the conflict dialog four buttons wide.
-            const buttons: usize = if (dlg.kind == .conflict and self.managerConflictCanMerge()) 4 else 3;
-            const gaps: f64 = @floatFromInt(8 * (buttons - 1) + 32);
-            const button_w = (dialog_width - gaps) / @as(f64, @floatFromInt(buttons));
-            for (0..buttons) |i| {
-                const rect: header.Rect = .{
-                    .x = dx + 16 + @as(f64, @floatFromInt(i)) * (button_w + 8),
-                    .y = dy + 84,
-                    .w = button_w,
-                    .h = 28,
-                };
-                if (self.mouse_x >= rect.x and self.mouse_x <= rect.x + rect.w and
-                    self.mouse_y >= rect.y and self.mouse_y <= rect.y + rect.h)
-                {
-                    hit = dialogSurfaceHit(i + 1, rect);
-                    break;
-                }
-            }
-        } else {
-            const rects = [_]header.Rect{
-                .{ .x = dx + dialog_width - 184, .y = dy + 84, .w = 80, .h = 28 },
-                .{ .x = dx + dialog_width - 96, .y = dy + 84, .w = 80, .h = 28 },
-            };
-            for (rects, 0..) |rect, i| {
-                if (self.mouse_x >= rect.x and self.mouse_x <= rect.x + rect.w and
-                    self.mouse_y >= rect.y and self.mouse_y <= rect.y + rect.h)
-                {
-                    hit = dialogSurfaceHit(i + 1, rect);
-                    break;
-                }
-            }
-        }
-    }
-
-    _ = self.dialog_surface.pointerMotion(hit);
-}
-
 /// The pointer's sidebar row, unless that is the current place, which
 /// paints its own fill.
 pub fn updateSidebarSurface(self: *App) void {
@@ -701,7 +614,6 @@ pub fn stepHover(self: *App, now: i64) void {
     self.updateItemSurface();
     self.updateSidebarSurface();
     self.updateColumnSurface();
-    self.updateDialogSurface();
     const tip_index: ?usize = if (self.dialog == null and self.menu == null and !self.audio_bar.playlist_open and self.selection_band == null and self.drag_origin == null and !self.drag_ready and !self.scroll_drag.active and !self.sidebar_scroll_drag.active) blk: {
         if (self.item_surface.hovered) |target| {
             const index: usize = @intCast(target.id);
@@ -756,7 +668,8 @@ pub fn stepHover(self: *App, now: i64) void {
     if (self.toolbar_hover.step(now, self.hoveredToolbarButton(), pixel)) {
         self.addDamage(.{ .x = 0, .y = 0, .w = @floatFromInt(self.w), .h = @floatFromInt(self.contentTop()) });
     }
-    self.hover_active = self.nav_hover.animating(now) or self.item_hover.animating(now) or self.toolbar_hover.active(now);
+    const dialog_active = @import("app_dialog_buttons.zig").step(self, now);
+    self.hover_active = dialog_active or self.nav_hover.animating(now) or self.item_hover.animating(now) or self.toolbar_hover.active(now);
     if (self.sort_feedback.step(now, false) and self.list_view) {
         // Full rows avoid cutting neighbouring rounded selection outlines.
         self.addDamage(.{ .x = @floatFromInt(self.sidebarWidth()), .y = @floatFromInt(self.contentTop()), .w = @floatFromInt(self.w - self.sidebarWidth()), .h = @floatFromInt(@max(0, self.h - self.contentTop() - self.footerHeight())) });

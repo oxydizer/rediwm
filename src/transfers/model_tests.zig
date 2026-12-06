@@ -117,3 +117,23 @@ test "downloads: seeding is apart from the active count, and choosing asks for a
     try std.testing.expectEqual(@as(u64, 310), m.upload.values()[2]);
     try std.testing.expectEqual(@as(u64, 50), m.total.values()[2]);
 }
+
+test "dismiss one finished transfer preserves order and live jobs" {
+    var m: Model = .{};
+    _ = try m.applyLine(a,
+        \\{"event":"snapshot","sequence":1,"jobs":[{"id":4,"state":"running"}]}
+    );
+    _ = try m.applyLine(a,
+        \\{"event":"jobs","sequence":2,"jobs":[{"id":1,"state":"completed","removed":true},{"id":2,"state":"failed","removed":true},{"id":3,"state":"completed","removed":true}]}
+    );
+    try std.testing.expectEqual(@as(usize, 3), m.doneJobs().len);
+    const revision = m.revision;
+    try std.testing.expect(m.dismissDone(2));
+    try std.testing.expectEqual(revision +% 1, m.revision);
+    try std.testing.expectEqual(@as(usize, 2), m.doneJobs().len);
+    try std.testing.expectEqual(@as(u64, 3), m.doneJobs()[0].id);
+    try std.testing.expectEqual(@as(u64, 1), m.doneJobs()[1].id);
+    try std.testing.expect(!m.dismissDone(2));
+    try std.testing.expect(!m.dismissDone(4));
+    try std.testing.expectEqual(@as(u64, 4), m.liveJobs()[0].id);
+}

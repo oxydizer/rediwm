@@ -72,6 +72,10 @@ pub fn configure(io: std.Io, root: []const u8) void {
         .{ IconId.battery, "battery" },
         .{ IconId.notification, "notification-bell" },
         .{ IconId.volume_low, "speaker" },
+        .{ IconId.volume_zero, "speaker-zero" },
+        .{ IconId.volume_low, "speaker-low" },
+        .{ IconId.volume_medium, "speaker-medium" },
+        .{ IconId.volume, "speaker-high" },
         .{ IconId.volume_muted, "speaker-xmark" },
         .{ IconId.clock, "clock" },
         .{ IconId.cpu, "cpu" },
@@ -129,7 +133,9 @@ fn loadOverride(io: std.Io, root: []const u8, id: IconId, name: []const u8) void
     };
     const stat = std.Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch return;
     if (stat.kind != .file) return;
-    overrides[@backingInt(id)] = std.Io.Dir.cwd().readFileAlloc(io, path, std.heap.c_allocator, .limited(64 * 1024)) catch null;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, std.heap.c_allocator, .limited(64 * 1024)) catch return;
+    if (overrides[@backingInt(id)]) |old| std.heap.c_allocator.free(old);
+    overrides[@backingInt(id)] = bytes;
 }
 
 pub fn deinitPack() void {
@@ -174,7 +180,10 @@ fn builtinSource(id: IconId) ?[]const u8 {
         .bluetooth => @embedFile("shell-icon-bluetooth"),
         .battery => @embedFile("shell-icon-battery"),
         .notification => @embedFile("shell-icon-notification-bell"),
-        .volume, .volume_low => @embedFile("shell-icon-speaker"),
+        .volume => @embedFile("shell-icon-speaker-high"),
+        .volume_zero => @embedFile("shell-icon-speaker-zero"),
+        .volume_low => @embedFile("shell-icon-speaker-low"),
+        .volume_medium => @embedFile("shell-icon-speaker-medium"),
         .volume_muted => @embedFile("shell-icon-speaker-xmark"),
         .clock => @embedFile("shell-icon-clock"),
         .cpu => @embedFile("shell-icon-cpu"),
@@ -287,6 +296,21 @@ test "bundled shell SVGs render nonempty transparent masks at fractional scales"
             }
             try std.testing.expect(visible and transparent);
             try std.testing.expectEqual(mask.alpha.ptr, get(id, size).?.alpha.ptr);
+        }
+    }
+}
+
+
+test "speaker states have distinct raster masks at tray sizes" {
+    defer deinit();
+    const ids = [_]IconId{ .volume_zero, .volume_low, .volume_medium, .volume, .volume_muted };
+    for ([_]i32{ 16, 20, 24, 36, 48 }) |size| {
+        for (ids, 0..) |id, i| {
+            const a = get(id, size) orelse return error.InvalidShellIcon;
+            for (ids[0..i]) |other| {
+                const b = get(other, size) orelse return error.InvalidShellIcon;
+                try std.testing.expect(!std.mem.eql(u8, a.alpha, b.alpha));
+            }
         }
     }
 }

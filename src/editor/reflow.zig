@@ -12,7 +12,7 @@
 //! keeps its start, a row after it starts `new_len - old_len` bytes later.
 const std = @import("std");
 const anim = @import("ui").anim;
-const p = @import("pango.zig");
+const pango = @import("pango.zig");
 const view = @import("view.zig");
 const Change = @import("document.zig").Change;
 const a = std.heap.c_allocator;
@@ -161,8 +161,8 @@ pub const Reflow = struct {
                     // The rest of a line that was split starts where the
                     // text before the break now ends.
                     const above = rows[i - 1];
-                    var end: p.Rectangle = undefined;
-                    p.pango_layout_get_cursor_pos(above.line.layout, @intCast(above.line.textLen()), &end, null);
+                    var end: pango.Rectangle = undefined;
+                    pango.pango_layout_get_cursor_pos(above.line.layout, @intCast(above.line.textLen()), &end, null);
                     here = .{
                         .dx = before.dx + @as(f32, @floatFromInt(end.x)) / 1024,
                         .dy = @floatCast(above.y + before.dy + @as(f64, @floatFromInt(end.y)) / 1024 - row.y),

@@ -1,4 +1,4 @@
-//! File operations that differ between systems.
+//! File operations for Linux and FreeBSD.
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
@@ -6,6 +6,11 @@ const linux = std.os.linux;
 comptime {
     if (builtin.os.tag != .linux and builtin.os.tag != .freebsd)
         @compileError("platform.fs is not ported to this OS yet (docs/plans/freebsd.md, phase 1)");
+}
+
+/// Writes the entire slice, retrying short writes and interruptions.
+pub fn writeAll(fd: c_int, bytes: []const u8) error{WriteFailed}!void {
+    @import("login_io.zig").writeAll(fd, bytes) catch return error.WriteFailed;
 }
 
 /// What a path names, for the callers that compare identities or check an owner.

@@ -30,7 +30,10 @@ pub const Geometry = struct {
     }
 };
 
+const interaction = @import("ui").button_interaction;
+
 pub const Editor = struct {
+    buttons: [2]interaction.Control = @splat(.{}),
     field: Widget = .{ .kind = .{ .text_input = .{ .placeholder = "", .value = &.{}, .on_change = changed } } },
     scroll: f64 = 0,
     raster_scale: f32 = 1,
@@ -41,11 +44,11 @@ pub const Editor = struct {
         a.free(self.field.kind.text_input.value);
         self.* = .{};
     }
-    pub fn begin(self: *Editor, name: []const u8, folder: bool) !void {
+    pub fn begin(self: *Editor, name: []const u8, whole_name: bool) !void {
         const owned = try a.dupe(u8, name);
         self.deinit();
         const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse name.len;
-        const end = if (!folder and dot > 0) dot else name.len;
+        const end = if (!whole_name and dot > 0) dot else name.len;
         self.field.kind.text_input.value = owned;
         self.field.kind.text_input.cursor_pos = end;
         self.field.kind.text_input.selection_anchor = 0;
@@ -81,8 +84,16 @@ pub const Editor = struct {
         return text.measureWidthF(value_, .manrope, font_size, self.raster_scale) catch 0;
     }
 
+    pub fn stepButtons(self: *Editor, now: i64, g: Geometry, mx: f64, my: f64) interaction.Frame {
+        var frame = interaction.Frame.init(now, rectOf(g.panel), mx, my);
+        for ([_]grid.Rect{ g.confirm, g.cancel }, &self.buttons) |rect, *control| {
+            frame.update(control, local(rect, g.panel), .ghost, .{});
+        }
+        return frame;
+    }
+
     /// A popover card holding the shared field and ✓ / ✕ buttons.
-    pub fn draw(self: *Editor, cr: *c.cairo_t, g: Geometry, mx: f64, my: f64) void {
+    pub fn draw(self: *Editor, cr: *c.cairo_t, g: Geometry, creating: bool) void {
         const palette = ui_theme.shellPalette();
         const panel = g.panel;
         if (shell_ui.Layer.begin(cr, rectOf(panel))) |begun| {
@@ -94,8 +105,8 @@ pub const Editor = struct {
                 .variant = .ghost,
                 .icon = if (i == 0) .checkmark else .close,
                 .icon_scale = 0.55,
-                .label = if (i == 0) i18n.tr("Rename") else i18n.tr("Cancel"),
-            }, .{ .pointer = if (b.contains(mx, my)) .hover else .idle });
+                .label = if (i == 0) (if (creating) i18n.tr("Create") else i18n.tr("Rename")) else i18n.tr("Cancel"),
+            }, self.buttons[i].state);
             layer.finish();
         }
         self.raster_scale = shell_ui.scaleOf(cr);

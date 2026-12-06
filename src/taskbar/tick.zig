@@ -100,7 +100,17 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
             animating = true;
         }
         if (chip.buffer_node) |node| {
-            node.node.setPosition(@as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - Taskbar.chipRasterPad(), 0);
+            const left = @as(i32, @intFromFloat(@round(chip.renderX(now_ms)))) - Taskbar.chipRasterPad();
+            node.node.setPosition(left, 0);
+            // Slide the existing buffer. Once at rest, snap its raster to the
+            // destination if the move could have changed its device width.
+            const scale = bar.wlr_output.scale;
+            if (!flip_live and scale != @floor(scale)) {
+                if (chip.raster_key) |key| if (key.left != left) {
+                    chip.dirty = true;
+                    causes |= paint_chips;
+                };
+            }
         }
     }
     // Chips that slid under a resting pointer (FLIP, a new window) light up

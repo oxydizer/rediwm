@@ -11,7 +11,7 @@ const c = @import("c_gfx");
 const ui = @import("ui").cairo;
 const theme = @import("ui").theme;
 const field = @import("ui").widgets.field;
-const p = @import("pango.zig");
+const pango = @import("pango.zig");
 const view = @import("view.zig");
 const lines = @import("lines.zig");
 const diff = @import("../diff/mod.zig");
@@ -146,30 +146,30 @@ fn tint(kind: Tint) [4]f32 {
 /// selection is drawn.
 fn fillRanges(cr: *c.cairo_t, text_line: view.Line, x: f64, y: f64, low: usize, high: usize, color: [4]f32) void {
     if (low >= high) return;
-    const iter = p.pango_layout_get_iter(text_line.layout) orelse return;
-    defer p.pango_layout_iter_free(iter);
+    const iter = pango.pango_layout_get_iter(text_line.layout) orelse return;
+    defer pango.pango_layout_iter_free(iter);
     const text_len = text_line.textLen();
     var line_index: c_int = 0;
     while (true) : (line_index += 1) {
-        var rect: p.Rectangle = undefined;
-        p.pango_layout_iter_get_line_extents(iter, null, &rect);
-        const line = p.pango_layout_iter_get_line_readonly(iter);
-        const first: usize = @intCast(p.pango_layout_line_get_start_index(line));
-        const next = p.pango_layout_get_line_readonly(text_line.layout, line_index + 1);
-        const end: usize = if (next) |following| @intCast(p.pango_layout_line_get_start_index(following)) else text_len;
+        var rect: pango.Rectangle = undefined;
+        pango.pango_layout_iter_get_line_extents(iter, null, &rect);
+        const line = pango.pango_layout_iter_get_line_readonly(iter);
+        const first: usize = @intCast(pango.pango_layout_line_get_start_index(line));
+        const next = pango.pango_layout_get_line_readonly(text_line.layout, line_index + 1);
+        const end: usize = if (next) |following| @intCast(pango.pango_layout_line_get_start_index(following)) else text_len;
         if (low < end and high > first) {
             var ranges: ?[*]c_int = null;
             var count: c_int = 0;
-            p.pango_layout_line_get_x_ranges(line, @intCast(@max(low, first)), @intCast(@min(high, end)), &ranges, &count);
+            pango.pango_layout_line_get_x_ranges(line, @intCast(@max(low, first)), @intCast(@min(high, end)), &ranges, &count);
             if (ranges) |found_ranges| {
-                defer p.g_free(found_ranges);
+                defer pango.g_free(found_ranges);
                 var index: usize = 0;
                 while (index < @as(usize, @intCast(count))) : (index += 1) {
                     fill(cr, x + @as(f64, @floatFromInt(found_ranges[index * 2])) / 1024, y + @as(f64, @floatFromInt(rect.y)) / 1024, @as(f64, @floatFromInt(found_ranges[index * 2 + 1] - found_ranges[index * 2])) / 1024, @as(f64, @floatFromInt(rect.height)) / 1024, color);
                 }
             }
         }
-        if (p.pango_layout_iter_next_line(iter) == 0) break;
+        if (pango.pango_layout_iter_next_line(iter) == 0) break;
     }
 }
 
@@ -213,14 +213,14 @@ fn fill(cr: *c.cairo_t, x: f64, y: f64, w: f64, h: f64, color: [4]f32) void {
 /// Draws one laid-out segment's text at `y` (its row's top) in a pane.
 fn drawText(cr: *c.cairo_t, line: view.Line, x: f64, y: f64) void {
     ui.setSource(cr, theme.global.window_fg);
-    const iter = p.pango_layout_get_iter(line.layout) orelse return;
-    defer p.pango_layout_iter_free(iter);
+    const iter = pango.pango_layout_get_iter(line.layout) orelse return;
+    defer pango.pango_layout_iter_free(iter);
     while (true) {
-        var rect: p.Rectangle = undefined;
-        p.pango_layout_iter_get_line_extents(iter, null, &rect);
-        c.cairo_move_to(cr, x + @as(f64, @floatFromInt(rect.x)) / 1024, y + @as(f64, @floatFromInt(p.pango_layout_iter_get_baseline(iter))) / 1024);
-        p.pango_cairo_show_layout_line(cr, p.pango_layout_iter_get_line_readonly(iter));
-        if (p.pango_layout_iter_next_line(iter) == 0) break;
+        var rect: pango.Rectangle = undefined;
+        pango.pango_layout_iter_get_line_extents(iter, null, &rect);
+        c.cairo_move_to(cr, x + @as(f64, @floatFromInt(rect.x)) / 1024, y + @as(f64, @floatFromInt(pango.pango_layout_iter_get_baseline(iter))) / 1024);
+        pango.pango_cairo_show_layout_line(cr, pango.pango_layout_iter_get_line_readonly(iter));
+        if (pango.pango_layout_iter_next_line(iter) == 0) break;
     }
 }
 
@@ -346,9 +346,9 @@ fn paintNumber(self: *App, cr: *c.cairo_t, line: view.Line, number: usize, y: f6
     if (!self.line_numbers) return;
     const gutter = self.editorLayout().old_gutter;
     if (gutter.w <= 0) return;
-    const iter = p.pango_layout_get_iter(line.layout) orelse return;
-    defer p.pango_layout_iter_free(iter);
-    const baseline = @as(f64, @floatFromInt(p.pango_layout_iter_get_baseline(iter))) / 1024;
+    const iter = pango.pango_layout_get_iter(line.layout) orelse return;
+    defer pango.pango_layout_iter_free(iter);
+    const baseline = @as(f64, @floatFromInt(pango.pango_layout_iter_get_baseline(iter))) / 1024;
     var buf: [32]u8 = undefined;
     const label = std.fmt.bufPrint(&buf, "{d}", .{number}) catch return;
     const width = @import("ui").text.measureWidthF(label, .mono, ui.textSize(), @floatFromInt(@max(self.scale, 1))) catch 0;
@@ -390,7 +390,7 @@ pub fn oldIndexAt(self: *App, x: f64, y: f64) ?usize {
     const local_y = std.math.clamp(y - best.y, 0, @max(0, best.line.textHeight() - 0.01));
     var idx: c_int = 0;
     var trailing: c_int = 0;
-    _ = p.pango_layout_xy_to_index(best.line.layout, @intFromFloat(std.math.clamp(local_x * 1024, -1e9, 1e9)), @intFromFloat(local_y * 1024), &idx, &trailing);
+    _ = pango.pango_layout_xy_to_index(best.line.layout, @intFromFloat(std.math.clamp(local_x * 1024, -1e9, 1e9)), @intFromFloat(local_y * 1024), &idx, &trailing);
     var offset = best.seg.start + @as(usize, @intCast(@max(0, idx)));
     const old = cmp.old;
     while (trailing > 0 and offset < best.seg.text_end) : (trailing -= 1) offset += std.unicode.utf8ByteSequenceLength(old[offset]) catch 1;

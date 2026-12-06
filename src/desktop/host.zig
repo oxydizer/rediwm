@@ -24,6 +24,11 @@ pub const Host = struct {
     vtable: *const VTable = &none_vtable,
 
     pub const VTable = struct {
+        propertiesExecutor: *const fn (ctx: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor = struct {
+            fn f(_: ?*anyopaque) anyerror!*@import("properties_executor.zig").Executor {
+                return error.Unsupported;
+            }
+        }.f,
         /// Keyboard focus follows interaction: on while a menu, dialog, edit
         /// or selected icon needs keys, off otherwise.
         keyboard: *const fn (ctx: ?*anyopaque, wanted: bool) void,

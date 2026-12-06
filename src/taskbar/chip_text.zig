@@ -129,8 +129,8 @@ pub fn repaintChipTitle(bar: *Taskbar, now_ms: i64, chip: *ChipState, memo: Chip
 
     const started = stats.nowNs();
     const scale = bar.wlr_output.scale;
-    const buf = BarBuffer.create(key.width, bar_h, scale) catch return false;
-    if (buf.pixels.len != previous.pixels.len) {
+    const buf = BarBuffer.forPart(bar, key.left, 0, key.width, bar_h) catch return false;
+    if (buf.width != previous.width or buf.height != previous.height) {
         buf.base.drop();
         return false;
     }

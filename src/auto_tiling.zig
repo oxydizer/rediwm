@@ -48,6 +48,36 @@ fn state(top: *Top) State {
     };
 }
 
+fn layoutMember(top: *Top, tile_state: State, active: bool, cover: layout.Cover) layout.Member {
+    const limits = tile_state.constraints;
+    const min_width = if (limits.control_min_width > limits.min_width and
+        (limits.max_width == 0 or limits.control_min_width <= limits.max_width))
+        limits.control_min_width
+    else
+        limits.min_width;
+    return .{
+        .key = key(top),
+        .order = top.workspace_order,
+        .active = active,
+        .cover = cover,
+        .min_width = @max(1, min_width) +| tile_state.horizontal,
+        .min_height = @max(1, limits.min_height) +| tile_state.vertical,
+        .max_width = if (limits.max_width > 0) limits.max_width +| tile_state.horizontal else 0,
+        .max_height = if (limits.max_height > 0) limits.max_height +| tile_state.vertical else 0,
+        .anchor = anchorOf(top),
+    };
+}
+
+fn mergeMember(existing: *layout.Member, member: layout.Member) void {
+    existing.active = existing.active or member.active;
+    if (member.cover != .none) existing.cover = member.cover;
+    existing.order = @min(existing.order, member.order);
+    existing.min_width = @max(existing.min_width, member.min_width);
+    existing.min_height = @max(existing.min_height, member.min_height);
+    existing.max_width = boundedMin(existing.max_width, member.max_width);
+    existing.max_height = boundedMin(existing.max_height, member.max_height);
+}
+
 fn floatsBySize(top: *const Top, constraints: @import("resize.zig").SizeConstraints) bool {
     // A strip has room for fixed-size windows and respects both size limits.
     if (scrolling.scrolling(top.server, top.workspace_id)) return false;
@@ -179,32 +209,14 @@ pub const Manager = struct {
                 const k = key(top);
                 const active = server.world.workspaces.tiles(id) and !tile_state.excluded and !tile_state.hidden and
                     (if (is_scrolling) !top.minimized else !tile_state.suspended);
-                var member: layout.Member = .{
-                    .key = k,
-                    .order = top.workspace_order,
-                    .active = active,
-                    .cover = if (is_scrolling and active) tile_state.cover else .none,
-                    .min_width = @max(1, tile_state.constraints.min_width) +| tile_state.horizontal,
-                    .min_height = @max(1, tile_state.constraints.min_height) +| tile_state.vertical,
-                    .max_width = if (tile_state.constraints.max_width > 0) tile_state.constraints.max_width +| tile_state.horizontal else 0,
-                    .max_height = if (tile_state.constraints.max_height > 0) tile_state.constraints.max_height +| tile_state.vertical else 0,
-                    .anchor = anchorOf(top),
-                };
-                if (tile_state.constraints.control_min_width > tile_state.constraints.min_width and
-                    (tile_state.constraints.max_width == 0 or tile_state.constraints.control_min_width <= tile_state.constraints.max_width))
-                    member.min_width = tile_state.constraints.control_min_width +| tile_state.horizontal;
+                const cover = if (is_scrolling and active) tile_state.cover else .none;
+                const member = layoutMember(top, tile_state, active, cover);
                 // A group occupies one leaf. Inactive tabs contribute constraints
                 // so selecting a tab cannot shuffle neighbouring tiles.
                 var found = false;
                 for (members.items) |*existing| {
                     if (!std.meta.eql(existing.key, k)) continue;
-                    existing.active = existing.active or member.active;
-                    if (member.cover != .none) existing.cover = member.cover;
-                    existing.order = @min(existing.order, member.order);
-                    existing.min_width = @max(existing.min_width, member.min_width);
-                    existing.min_height = @max(existing.min_height, member.min_height);
-                    existing.max_width = boundedMin(existing.max_width, member.max_width);
-                    existing.max_height = boundedMin(existing.max_height, member.max_height);
+                    mergeMember(existing, member);
                     found = true;
                     break;
                 }
@@ -441,6 +453,56 @@ pub fn prepareDrop(top: *Top, drop: Drop) !?PreparedDrop {
     }
     keep = true;
     return .{ .tree = copy, .rect = .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height } };
+}
+
+/// Whether a manual snap should enter the strip instead of using screen geometry.
+pub fn snapsIntoStrip(top: *Top, workspace: u8) bool {
+    return scrolling.scrolling(top.server, workspace) and top.layout() == .floating and
+        top.in_world and !top.minimized and !top.fullscreen and !top.tab_hidden and
+        top.parentWindow() == null and !top.currentIdentity().dialog and
+        !(top.backend == .shell and top.backend.shell.welcome);
+}
+
+pub fn prepareStripSnap(top: *Top, workspace: u8, tile: @import("snap.zig").Tile) !?PreparedDrop {
+    const server = top.server;
+    const strip = &server.world.workspaces.tiler.strips[workspace - 1];
+    if (strip.viewport.width <= 0 or strip.viewport.height <= 0) return null;
+    var member = layoutMember(top, state(top), true, .none);
+    if (top.tab_group != 0) {
+        var iterator = server.world.toplevels.iterator(.forward);
+        while (iterator.next()) |tab| {
+            if (tab != top and tab.tab_group == top.tab_group and tab.workspace_id == top.workspace_id)
+                mergeMember(&member, layoutMember(tab, state(tab), false, .none));
+        }
+    }
+    if ((member.max_width > 0 and member.min_width > member.max_width) or
+        (member.max_height > 0 and member.min_height > member.max_height)) return null;
+
+    const target = scrolling.snapDrop(strip, tile);
+    if (target.join) |join| {
+        if (try prepareStripDrop(top, workspace, member, join)) |drop| {
+            var prepared = drop;
+            const original = strip.locate(join.join.anchor).?;
+            const candidate = &prepared.strip.?;
+            const column = candidate.locate(member.key).?.column;
+            // A corner snap can add a member, but cannot evict a neighbour.
+            for (strip.columns.items[original.column].cells.items) |cell| {
+                if ((candidate.locate(cell.member.key) orelse break).column != column) break;
+            } else return prepared;
+            prepared.deinit();
+        }
+    }
+    return prepareStripDrop(top, workspace, member, target.column);
+}
+
+pub fn commitStripSnap(top: *Top, prepared: *PreparedDrop, origin: ?Top.RestoreGeometry) void {
+    const target = &top.server.world.workspaces.tiler.strips[top.workspace_id - 1];
+    target.deinit(gpa);
+    target.* = prepared.strip.?;
+    prepared.strip = null;
+    top.auto_restore = origin;
+    setFloating(top, false);
+    top.server.world.workspaces.tiler.flushNow(top.server);
 }
 
 /// A strip with `value` moved where `place` says, or null when that leaves

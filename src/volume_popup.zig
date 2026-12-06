@@ -1,0 +1,734 @@
+//! Native taskbar mixer over the AudioManager's published state.
+const std = @import("std");
+const i18n = @import("i18n");
+const ui = @import("ui");
+const wl = @import("wayland").server.wl;
+const wlr = @import("wlroots");
+const xkb = @import("xkbcommon");
+const Input = @import("Input.zig");
+const Output = @import("Output.zig");
+const Taskbar = @import("Taskbar.zig");
+const sn = @import("node.zig");
+const scene = @import("scene_data.zig");
+const gpa = @import("main.zig").gpa;
+const glass = @import("glass.zig");
+const PanelBuffer = @import("panel_buffer.zig").PanelBuffer;
+const panel_present = @import("panel_present.zig");
+const popup_style = @import("popup_style.zig");
+const audio = @import("volume_snapshot.zig");
+const Widget = ui.layout.Widget;
+const Theme = ui.theme.Theme;
+const widgets = ui.widgets;
+const anim = ui.anim;
+
+const width: f32 = 388;
+const height: f32 = 460;
+const caret_height: f32 = 12;
+const gap: i32 = 8;
+const margin: i32 = 12;
+const slide_distance: f32 = 20;
+
+const Placement = struct {
+    box: wlr.Box,
+    tip: f32,
+    factor: f32,
+    scale: f32,
+    top: bool,
+
+    fn get(output: *Output) ?Placement {
+        const bar = output.taskbar orelse return null;
+        if (bar.fullscreen_hidden or bar.parked or output.idle_blanked or output.user_disabled) return null;
+        const anchor = bar.itemBox(.volume) orelse return null;
+        const bounds = output.cached_box;
+        const top = output.server.config.compositor.taskbar_position == .top;
+        const available_h = if (top) bounds.y + bounds.height - (anchor.y + anchor.height) else anchor.y - bounds.y;
+        if (available_h <= gap + margin or bounds.width <= 2 * margin) return null;
+        const factor = @min(1, @min(asFloat(bounds.width - 2 * margin) / width, asFloat(available_h - gap - margin) / height));
+        const panel_width: i32 = @intFromFloat(@max(1, @floor(width * factor)));
+        const panel_height: i32 = @intFromFloat(@max(1, @floor(height * factor)));
+        const center = anchor.x + @divTrunc(anchor.width, 2);
+        const left = std.math.clamp(center - @divTrunc(panel_width, 2), bounds.x + margin, bounds.x + bounds.width - panel_width - margin);
+        const inset_y = output.taskbarPopupY(panel_height, gap);
+        const y = if (top) @max(inset_y, anchor.y + anchor.height + gap) else @min(inset_y, anchor.y - panel_height - gap);
+        return .{
+            .box = .{ .x = left, .y = y, .width = panel_width, .height = panel_height },
+            .tip = std.math.clamp(asFloat(center - left) / factor, 24, width - 24),
+            .factor = factor,
+            .scale = output.wlr_output.scale,
+            .top = top,
+        };
+    }
+
+    fn slideAway(self: Placement) f32 {
+        return if (self.top) -slide_distance else slide_distance;
+    }
+};
+
+fn asFloat(value: i32) f32 {
+    return @floatFromInt(value);
+}
+
+pub const Popup = struct {
+    output: *Output,
+    buffer_node: *sn.Buffer,
+    node_data: scene.SceneData = undefined,
+    effect: ?*glass.Effect = null,
+    placement: Placement,
+    slide: anim.Anim = .{},
+    dispatcher: ui.input.Dispatcher = .{},
+    snapshot: audio.Snapshot = .{},
+    tree: Tree = .{},
+    dirty: bool = true,
+    layout_dirty: bool = true,
+    settings_pending: bool = false,
+    pointer_down: bool = false,
+
+    fn create(output: *Output, placement: Placement) !*Popup {
+        const self = try gpa.create(Popup);
+        errdefer gpa.destroy(self);
+        const node = try output.server.overlay_tree.createSceneBuffer(null);
+        self.* = .{ .output = output, .buffer_node = node, .placement = placement };
+        self.node_data = .{ .role = .{ .volume_popup = self } };
+        scene.SceneData.attach(&self.node_data, &node.node);
+        node.setFilterMode(.bilinear);
+        self.slide.retargetTo(anim.nowMs(), 1, anim.curveFor(.panel_slide));
+        self.syncAudio();
+        if (self.tree.root.children.len == 0) self.rebuild(null);
+        return self;
+    }
+
+    pub fn close(self: *Popup) void {
+        const output = self.output;
+        output.volume_popup = null;
+        output.server.input.open_volume = null;
+        glass.Effect.detach(self.effect);
+        self.buffer_node.node.destroy();
+        gpa.destroy(self);
+        output.wlr_output.scheduleFrame();
+    }
+
+    pub fn requestPaint(self: *Popup) void {
+        self.dirty = true;
+        self.output.wlr_output.scheduleFrame();
+    }
+
+    pub fn themeChanged(self: *Popup) void {
+        self.rebuild(null);
+        self.requestPaint();
+    }
+
+    fn rebuild(self: *Popup, next: ?*const audio.Snapshot) void {
+        var select_state: widgets.select.Saved = .{};
+        widgets.select.capture(&self.tree.root, &select_state, self.dispatcher.focused);
+        self.dispatcher.reset();
+        if (next) |snapshot| self.snapshot = snapshot.*;
+        self.tree.rebuild(self);
+        self.tree.sync(self);
+        if (widgets.select.restore(&self.tree.root, &select_state)) |focused| {
+            // Bind before setting focus so the next pointer event preserves it.
+            self.dispatcher.bindTree(&self.tree.root);
+            self.dispatcher.setFocused(focused);
+        }
+        self.layout_dirty = true;
+    }
+
+    fn syncAudio(self: *Popup) void {
+        const manager = self.output.server.audio orelse return;
+        var next: audio.Snapshot = .{ .generation = self.snapshot.generation };
+        if (!next.refresh(manager)) return;
+        const rebuild_tree = !self.snapshot.sameTopology(&next) or
+            audio.defaultDevice(self.snapshot.outputs()) != audio.defaultDevice(next.outputs()) or
+            audio.defaultDevice(self.snapshot.inputs()) != audio.defaultDevice(next.inputs());
+        if (rebuild_tree) self.rebuild(&next) else {
+            self.snapshot = next;
+            self.tree.sync(self);
+        }
+        self.dirty = true;
+    }
+
+    pub fn tick(self: *Popup, now_ms: i64) bool {
+        const placement = Placement.get(self.output) orelse {
+            self.close();
+            return false;
+        };
+        if (!std.meta.eql(placement, self.placement)) {
+            self.placement = placement;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+        self.syncAudio();
+        const revision = ui.layout.paint_revision;
+        const feedback = widgets.scroll_container.stepBars(&self.tree.root, now_ms);
+        if (self.dirty or revision != ui.layout.paint_revision) self.render();
+        _ = self.slide.sampleChanged(now_ms, anim.quantum_alpha);
+        panel_present.applySlide(self.buffer_node, self.placement.box, self.slide.value(now_ms), self.placement.slideAway());
+        popup_style.configureGlass(&self.effect, self.output.server.glass_engine, self.buffer_node, self.placement.factor);
+        return !anim.clockOverridden() and (!self.slide.settled(now_ms) or feedback.pending());
+    }
+
+    fn render(self: *Popup) void {
+        self.dirty = false;
+        const placement = self.placement;
+        const scale = placement.factor * placement.scale;
+        const palette = ui.theme.shellPalette();
+        const tail = if (palette.popup_blur) 0 else caret_height;
+        if (self.layout_dirty) {
+            ui.measure.measureAtScale(&self.tree.root, width, height - tail, scale);
+            ui.arrange.arrange(&self.tree.root, 0, if (placement.top) tail else 0, width, height - tail);
+            self.layout_dirty = false;
+        }
+        const buffer = PanelBuffer.create(placement.box.width, placement.box.height, placement.scale) catch return;
+        defer buffer.base.drop();
+        var renderer: ui.paint.Renderer = .{
+            .pixels = buffer.pixels,
+            .width = buffer.width,
+            .height = buffer.height,
+            .scale = scale,
+            .palette = palette,
+        };
+        popup_style.background(&renderer, buffer, width, height, caret_height, placement.tip, placement.top);
+        const previous_dispatcher = ui.input.active_dispatcher;
+        ui.input.active_dispatcher = &self.dispatcher;
+        defer ui.input.active_dispatcher = previous_dispatcher;
+        ui.paint.paint(&self.tree.root, &renderer);
+        self.buffer_node.setBuffer(&buffer.base);
+        self.buffer_node.setDestSize(placement.box.width, placement.box.height);
+    }
+
+    pub fn widgetAt(self: *Popup, sx: f64, sy: f64) ?[]const u8 {
+        return if (ui.input.hitTest(&self.tree.root, self.coordinate(sx), self.coordinate(sy))) |widget| widget.name else null;
+    }
+
+    fn coordinate(self: *Popup, position: f64) f32 {
+        return @as(f32, @floatCast(position)) / self.placement.factor;
+    }
+
+    fn closeDropdown(self: *Popup) bool {
+        const menu = ui.input.openSelect(&self.tree.root) orelse return false;
+        widgets.select.close(menu);
+        self.requestPaint();
+        return true;
+    }
+
+    fn applySettings(self: *Popup) void {
+        if (!self.settings_pending) return;
+        const output = self.output;
+        self.close();
+        output.toggleControlCenter();
+        if (output.server.input.open_control_center) |cc| cc.selectPage(.audio);
+    }
+
+    fn mouseButton(self: *Popup, sx: f64, sy: f64, pressed: bool) void {
+        self.pointer_down = pressed;
+        const x = self.coordinate(sx);
+        const y = self.coordinate(sy);
+        if (pressed) {
+            const old_output = self.tree.level_rows[0][1].kind == .slider;
+            const old_value = if (old_output) self.tree.level_rows[0][1].kind.slider.value else 0;
+            self.dispatcher.pointerButtonDown(&self.tree.root, x, y);
+            if (self.dispatcher.slider_drag) |target| {
+                self.dispatcher.setFocused(target);
+                // A click at the current position also unmutes above zero.
+                if (target.kind.slider.id == output_id and target.kind.slider.value == old_value and old_value > 0 and
+                    self.tree.level_rows[0][0].kind.button.selected) volumeChanged(self, output_id, old_value);
+            }
+        } else self.dispatcher.pointerButtonUp(&self.tree.root, x, y);
+        self.requestPaint();
+        self.applySettings();
+    }
+
+    pub fn key(self: *Popup, sym: xkb.Keysym, shift: bool) void {
+        const key_event: ui.input.Key = switch (sym) {
+            xkb.Keysym.Escape => {
+                if (self.closeDropdown()) return;
+                const input = &self.output.server.input;
+                self.close();
+                input.refreshPointer();
+                return;
+            },
+            xkb.Keysym.Tab, xkb.Keysym.ISO_Left_Tab => {
+                _ = self.closeDropdown();
+                _ = self.dispatcher.focusNext(&self.tree.root, shift or sym == xkb.Keysym.ISO_Left_Tab);
+                self.requestPaint();
+                return;
+            },
+            xkb.Keysym.Left => .left,
+            xkb.Keysym.Right => .right,
+            xkb.Keysym.Up => .up,
+            xkb.Keysym.Down => .down,
+            xkb.Keysym.Home => .home,
+            xkb.Keysym.End => .end,
+            xkb.Keysym.Page_Up => .page_up,
+            xkb.Keysym.Page_Down => .page_down,
+            xkb.Keysym.Return, xkb.Keysym.KP_Enter => .enter,
+            xkb.Keysym.space => .{ .char = " " },
+            else => return,
+        };
+        const target = self.dispatcher.focused orelse return;
+        switch (target.kind) {
+            .select => _ = self.dispatcher.keyEvent(gpa, key_event, .{ .shift = shift }) catch return,
+            .button => if (key_event == .enter or key_event == .char) widgets.button.press(target),
+            .slider => |level| {
+                const step: f32 = if (shift) 0.01 else 0.05;
+                const value = switch (key_event) {
+                    .left, .down => level.value - step,
+                    .right, .up => level.value + step,
+                    .home => 0,
+                    .end => 1,
+                    else => return,
+                };
+                setLevel(target, value);
+            },
+            else => return,
+        }
+        self.requestPaint();
+        self.applySettings();
+    }
+
+    pub fn scroll(self: *Popup, sx: f64, sy: f64, delta: f64, discrete: i32, shift: bool) void {
+        const amount = widgets.scroll_container.axisDeltaPx(delta, discrete);
+        if (amount == 0 or self.pointer_down) return;
+        const x = self.coordinate(sx);
+        const y = self.coordinate(sy);
+        if ((discrete != 0 or shift) and ui.input.openSelect(&self.tree.root) == null) {
+            if (ui.input.hitTest(&self.tree.root, x, y)) |target| {
+                if (target.kind == .slider) {
+                    const step: f32 = if (shift) 0.01 else 0.05;
+                    setLevel(target, target.kind.slider.value + if (amount < 0) step else -step);
+                    self.requestPaint();
+                    return;
+                }
+            }
+        }
+        _ = self.dispatcher.scrollWheel(&self.tree.root, x, y, amount, null);
+        self.requestPaint();
+    }
+};
+
+pub fn toggle(output: *Output) void {
+    const input = &output.server.input;
+    if (input.open_volume) |other| {
+        const same = other.output == output;
+        other.close();
+        if (same) return;
+    }
+    const placement = Placement.get(output) orelse return;
+    input.window_menu.close();
+    if (input.open_wifi) |popup| popup.output.closeWifi();
+    if (input.open_transfers) |popup| popup.output.closeTransfers();
+    if (input.open_battery) |popup| popup.output.closeBattery();
+    if (input.open_calendar) |calendar| calendar.output.closeCalendar();
+    if (input.open_start_menu) |menu| if (Output.fromWlr(menu.wlr_output)) |owner| owner.closeStartMenu();
+    if (input.open_power_menu) |menu| if (Output.fromWlr(menu.wlr_output)) |owner| owner.closePowerMenu();
+    if (output.server.tray) |tray| tray.closeMenu();
+    const popup = Popup.create(output, placement) catch return;
+    output.volume_popup = popup;
+    input.open_volume = popup;
+    popup.requestPaint();
+}
+
+pub fn routeButton(input: *Input, code: u32, state: wl.Pointer.ButtonState) bool {
+    const mask: u32 = if (code >= 272 and code < 304) @as(u32, 1) << @as(u5, @intCast(code - 272)) else 0;
+    if (state == .released) {
+        if (input.volume_buttons & mask == 0) return false;
+        input.volume_buttons &= ~mask;
+        if (code == Input.btn_left) if (input.open_volume) |popup| {
+            if (popup.pointer_down) {
+                const local = scene.toNodeLocal(&popup.buffer_node.node, input.cursor.x, input.cursor.y);
+                popup.mouseButton(local.x, local.y, false);
+            }
+        };
+        input.refreshPointer();
+        return true;
+    }
+    const popup = input.open_volume orelse return false;
+    const hit = scene.hitTest(input.server, input.cursor.x, input.cursor.y);
+    if (hit == .volume_popup) {
+        input.volume_buttons |= mask;
+        if (code == Input.btn_left) popup.mouseButton(hit.volume_popup.sx, hit.volume_popup.sy, true);
+        return true;
+    }
+    if (popup.pointer_down) {
+        input.volume_buttons |= mask;
+        return true;
+    }
+    if (hit == .taskbar and code == Input.btn_left) {
+        const target = hit.taskbar;
+        const item = target.bar.hitTest(target.sx, target.sy);
+        if (item == .tray and item.tray == @backingInt(Taskbar.TrayKind.volume)) return false;
+    }
+    if (!popup.closeDropdown()) {
+        popup.close();
+        if (hit == .taskbar) return false;
+        input.refreshPointer();
+    }
+    input.volume_buttons |= mask;
+    return true;
+}
+
+pub fn routeMotion(input: *Input) bool {
+    const popup = input.open_volume orelse return false;
+    const hit = scene.hitTest(input.server, input.cursor.x, input.cursor.y);
+    const revision = ui.layout.paint_revision;
+    if (!popup.pointer_down and hit != .volume_popup) {
+        popup.dispatcher.pointerLeave(&popup.tree.root);
+        if (revision != ui.layout.paint_revision) popup.requestPaint();
+        return false;
+    }
+    const local = scene.toNodeLocal(&popup.buffer_node.node, input.cursor.x, input.cursor.y);
+    popup.dispatcher.pointerMotion(&popup.tree.root, popup.coordinate(local.x), popup.coordinate(local.y));
+    if (revision != ui.layout.paint_revision) popup.requestPaint();
+    input.hovered_resize_edges = null;
+    input.clearTaskbarHover();
+    input.setHover(null, null);
+    input.setDefaultCursor();
+    input.seat.pointerClearFocus();
+    return true;
+}
+
+const output_id = 0;
+const input_id = 1;
+
+const Part = enum {
+    header,
+    top_rule,
+    output_label,
+    output_select,
+    output_level,
+    input_label,
+    input_select,
+    input_level,
+    middle_rule,
+    apps_label,
+    apps,
+    footer_rule,
+    footer,
+};
+
+const Tree = struct {
+    root: Widget = .{ .kind = .container },
+    parts: [@typeInfo(Part).@"enum".field_names.len]Widget = undefined,
+    header: [2]Widget = undefined,
+    footer: [2]Widget = undefined,
+    level_rows: [2][3]Widget = undefined,
+    options: [2][audio.device_limit][]const u8 = undefined,
+    stream_rows: [audio.stream_limit]Widget = undefined,
+    stream_children: [audio.stream_limit][2]Widget = undefined,
+    stream_controls: [audio.stream_limit][2]Widget = undefined,
+    stream_levels: [audio.stream_limit][3]Widget = undefined,
+    stream_icons: [audio.stream_limit]StreamIcon = undefined,
+    numbers: [2 + audio.stream_limit][5]u8 = undefined,
+    status: [64]u8 = undefined,
+    empty: [1]Widget = undefined,
+
+    fn part(self: *Tree, index: Part) *Widget {
+        return &self.parts[@backingInt(index)];
+    }
+
+    fn rebuild(self: *Tree, popup: *Popup) void {
+        const palette = ui.theme.shellPalette();
+        const font = palette.font_size;
+        const snapshot = &popup.snapshot;
+        const offset = if (self.root.children.len != 0)
+            self.part(.apps).kind.scroll_container.scroll_offset
+        else
+            0;
+        self.header = .{
+            label(i18n.tr("Volume"), font + 6, palette.window_fg, 700, .{ .flex = 1 }, 28),
+            label("", font - 1, palette.window_dim, 400, .auto, 28),
+        };
+        self.part(.header).* = row(&self.header, 28);
+        self.part(.top_rule).* = divider(palette);
+        self.part(.middle_rule).* = divider(palette);
+        self.part(.footer_rule).* = divider(palette);
+        self.part(.output_label).* = label(i18n.tr("Output"), font, palette.window_fg, 700, .{ .percent = 1 }, 19);
+        self.part(.input_label).* = label(i18n.tr("Input"), font, palette.window_fg, 700, .{ .percent = 1 }, 19);
+        self.part(.apps_label).* = label(i18n.tr("Applications"), font, palette.window_fg, 700, .{ .percent = 1 }, 22);
+        self.buildDevice(popup, .output_select, .output_level, output_id, snapshot.outputs(), palette);
+        self.buildDevice(popup, .input_select, .input_level, input_id, snapshot.inputs(), palette);
+        const streams = snapshot.applications();
+        for (streams, 0..) |*stream, index| self.buildStream(popup, stream, index, palette);
+        self.empty[0] = label(if (snapshot.connected) i18n.tr("No active playback streams") else i18n.tr("Audio server unavailable"), font, palette.window_dim, 400, .{ .percent = 1 }, 40);
+        self.part(.apps).* = .{
+            .kind = .{ .scroll_container = .{ .scroll_offset = offset } },
+            .direction = .column,
+            .width = .{ .percent = 1 },
+            .height = .{ .flex = 1 },
+            .gap = 3,
+            .children = if (streams.len == 0) &self.empty else self.stream_rows[0..streams.len],
+        };
+        self.footer = .{
+            button(popup, "audio_settings", i18n.tr("Audio Settings"), .settings, .{ .flex = 1 }, 0, openSettings),
+            button(popup, "master_mute", "", null, .{ .flex = 1 }, output_id, muteDevice),
+        };
+        self.part(.footer).* = row(&self.footer, 34);
+        self.root = .{
+            .kind = .container,
+            .direction = .column,
+            .gap = 5,
+            .padding = ui.layout.Edges.xy(16, 12),
+            .width = .{ .percent = 1 },
+            .height = .{ .percent = 1 },
+            .children = &self.parts,
+        };
+        self.root.linkParents();
+    }
+
+    fn buildDevice(self: *Tree, popup: *Popup, select_part: Part, level_part: Part, id: usize, devices: []const audio.Device, palette: Theme) void {
+        for (devices, 0..) |*device, index| self.options[id][index] = device.label();
+        const input = id == input_id;
+        self.part(select_part).* = .{
+            .name = if (input) "input_device" else "output_device",
+            .kind = .{ .select = .{
+                .owner = popup,
+                .id = id,
+                .labels = self.options[id][0..devices.len],
+                .selected = audio.defaultDevice(devices),
+                .placeholder = if (devices.len != 0) i18n.tr("Select a device") else if (input) i18n.tr("No input device") else i18n.tr("No output device"),
+                .disabled = devices.len == 0,
+                .on_change = deviceChanged,
+            } },
+            .width = .{ .percent = 1 },
+            .height = .{ .fixed = 34 },
+        };
+        const control = &self.level_rows[id];
+        control.* = .{
+            button(popup, if (input) "input_mute" else "output_mute", "", null, .{ .fixed = 34 }, id, muteDevice),
+            if (audio.defaultDevice(devices) != null)
+                slider(popup, if (input) "input_volume" else "output_volume", id, volumeChanged)
+            else
+                .{ .kind = .container, .width = .{ .flex = 1 } },
+            widgets.slider.valuePill("", palette.font_size - 1, palette.window_dim),
+        };
+        self.part(level_part).* = row(control, 32);
+    }
+
+    fn buildStream(self: *Tree, popup: *Popup, stream: *const audio.Stream, index: usize, palette: Theme) void {
+        const font = palette.font_size;
+        self.stream_icons[index] = .{ .output = popup.output, .app_id = stream.appId() };
+        self.stream_levels[index] = .{
+            button(popup, "stream_mute", "", null, .{ .fixed = 34 }, stream.index, muteStream),
+            slider(popup, "stream_volume", stream.index, streamVolumeChanged),
+            widgets.slider.valuePill("", font - 1, palette.window_dim),
+        };
+        self.stream_controls[index] = .{
+            label(if (stream.label().len != 0) stream.label() else i18n.tr("Playback stream"), font, palette.window_fg, 600, .{ .percent = 1 }, 20),
+            row(&self.stream_levels[index], 28),
+        };
+        self.stream_children[index] = .{
+            .{
+                .kind = .container,
+                .width = .{ .fixed = 24 },
+                .height = .{ .fixed = 24 },
+                .underlay = .{ .owner = &self.stream_icons[index], .paint = paintStreamIcon },
+            },
+            .{
+                .kind = .container,
+                .direction = .column,
+                .width = .{ .flex = 1 },
+                .height = .{ .fixed = 48 },
+                .children = &self.stream_controls[index],
+            },
+        };
+        self.stream_rows[index] = row(&self.stream_children[index], 52);
+    }
+
+    fn sync(self: *Tree, popup: *Popup) void {
+        const snapshot = &popup.snapshot;
+        self.header[1].kind.text.content = if (snapshot.connected)
+            i18n.fmt(&self.status, i18n.tr("{count} playing"), .{ .count = snapshot.stream_count }) catch ""
+        else
+            i18n.tr("Audio unavailable");
+        self.syncDevice(popup, output_id, snapshot.outputs());
+        self.syncDevice(popup, input_id, snapshot.inputs());
+        for (snapshot.applications(), 0..) |stream, index| {
+            const controls = &self.stream_levels[index];
+            controls[0].kind.button.icon = ui.layout.volumeIcon(stream.volume, stream.muted);
+            controls[0].kind.button.selected = stream.muted;
+            if (popup.dispatcher.slider_drag != &controls[1]) controls[1].kind.slider.value = clampLevel(stream.volume);
+            self.updatePercent(controls, index + 2);
+        }
+        // A changing stream count can change the intrinsic width of the status.
+        popup.layout_dirty = true;
+    }
+
+    fn syncDevice(self: *Tree, popup: *Popup, id: usize, devices: []const audio.Device) void {
+        const selected = audio.defaultDevice(devices);
+        const control = &self.level_rows[id];
+        const mute = &control[0].kind.button;
+        const active = selected != null;
+        const muted = if (selected) |index| devices[index].muted else false;
+        if (active and mute.state == .disabled) mute.state = .idle;
+        if (!active) mute.state = .disabled;
+        mute.selected = muted;
+        mute.icon = if (id == input_id)
+            (if (muted) .mic_muted else .mic)
+        else ui.layout.volumeIcon(if (selected) |index| devices[index].volume else 0, muted);
+        if (selected) |index| {
+            if (popup.dispatcher.slider_drag != &control[1]) control[1].kind.slider.value = clampLevel(devices[index].volume);
+            self.updatePercent(control, id);
+        } else control[2].kind.text.content = "—";
+        if (id == output_id) {
+            const footer = &self.footer[1].kind.button;
+            footer.label = if (muted) i18n.tr("Unmute output") else i18n.tr("Mute output");
+            if (active and footer.state == .disabled) footer.state = .idle;
+            if (!active) footer.state = .disabled;
+        }
+    }
+
+    fn updatePercent(self: *Tree, controls: *[3]Widget, index: usize) void {
+        const percent: u8 = @intFromFloat(@round(controls[1].kind.slider.value * 100));
+        controls[2].kind.text.content = std.fmt.bufPrint(&self.numbers[index], "{d}%", .{percent}) catch unreachable;
+    }
+};
+
+const StreamIcon = struct { output: *Output, app_id: []const u8 };
+
+fn paintStreamIcon(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
+    const icon: *const StreamIcon = @ptrCast(@alignCast(owner.?));
+    const size: i32 = @max(1, @as(i32, @intFromFloat(@ceil(widget.computed_width * renderer.scale))));
+    if (icon.app_id.len != 0) switch (icon.output.server.iconLookup(icon.app_id, size)) {
+        .ready => |entry| {
+            // No other requests can evict the entry during this synchronous paint.
+            var image = widget.*;
+            image.underlay = null;
+            image.kind = .{ .image = .{ .pixels = entry.pixels, .width = entry.size, .height = entry.size } };
+            ui.paint.paintTree(&image, renderer);
+            return;
+        },
+        else => {},
+    };
+    renderer.drawIcon(widget.computed_x, widget.computed_y, widget.computed_width, widget.computed_height, .{
+        .id = .music,
+        .color = renderer.palette.?.window_dim,
+    });
+}
+
+fn label(content: []const u8, size: f32, color: [4]f32, weight: u32, constraint: ui.layout.SizeConstraint, line_height: f32) Widget {
+    return .{
+        .kind = .{ .text = .{ .content = content, .font_size = size, .color = color, .weight = weight } },
+        .width = constraint,
+        .height = .{ .fixed = line_height },
+    };
+}
+
+fn divider(palette: Theme) Widget {
+    return .{ .kind = .{ .rect = .{ .color = palette.border } }, .width = .{ .percent = 1 }, .height = .{ .fixed = 1 } };
+}
+
+fn row(children: []Widget, row_height: f32) Widget {
+    return .{
+        .kind = .container,
+        .direction = .row,
+        .@"align" = .center,
+        .gap = 8,
+        .width = .{ .percent = 1 },
+        .height = .{ .fixed = row_height },
+        .children = children,
+    };
+}
+
+fn button(popup: *Popup, name: []const u8, text: []const u8, icon: ?ui.layout.IconId, constraint: ui.layout.SizeConstraint, id: usize, on_click: *const fn (?*anyopaque, usize) void) Widget {
+    return .{
+        .name = name,
+        .kind = .{ .button = .{ .label = text, .leading_icon = icon, .owner = popup, .id = id, .on_click = on_click } },
+        .width = constraint,
+        .height = .{ .percent = 1 },
+    };
+}
+
+fn slider(popup: *Popup, name: []const u8, id: usize, on_change: *const fn (?*anyopaque, usize, f32) void) Widget {
+    return .{
+        .name = name,
+        .kind = .{ .slider = .{ .owner = popup, .id = id, .min = 0, .max = 1, .step = 0.01, .value = 0, .style = .settings, .on_change = on_change } },
+        .width = .{ .flex = 1 },
+        .height = .{ .fixed = 24 },
+        .underlay = .{ .owner = popup, .paint = paintSliderFocus },
+    };
+}
+
+fn paintSliderFocus(owner: ?*anyopaque, widget: *const Widget, renderer: *ui.paint.Renderer) void {
+    const popup = fromOwner(owner);
+    if (popup.dispatcher.focused != widget) return;
+    const palette = renderer.palette.?;
+    var clear = palette.accent;
+    clear[3] = 0;
+    renderer.fillRect(widget.computed_x - 3, widget.computed_y, widget.computed_width + 6, widget.computed_height, .{
+        .color = clear,
+        .radius = palette.radius,
+        .border_width = 1,
+        .border_color = palette.accent,
+    });
+}
+
+fn fromOwner(owner: ?*anyopaque) *Popup {
+    return @ptrCast(@alignCast(owner.?));
+}
+
+fn clampLevel(value: f32) f32 {
+    return std.math.clamp(value, 0, 1);
+}
+
+fn setLevel(target: *Widget, value: f32) void {
+    const control = &target.kind.slider;
+    const level = clampLevel(@round(value * 100) * 0.01);
+    if (level == control.value) {
+        if (control.on_change != volumeChanged or control.id != output_id or level == 0) return;
+        if (!fromOwner(control.owner).tree.level_rows[output_id][0].kind.button.selected) return;
+    }
+    control.value = level;
+    control.on_change(control.owner, control.id, level);
+}
+
+fn volumeChanged(owner: ?*anyopaque, id: usize, value: f32) void {
+    const popup = fromOwner(owner);
+    popup.tree.updatePercent(&popup.tree.level_rows[id], id);
+    if (id == output_id) {
+        const mute_button = &popup.tree.level_rows[id][0].kind.button;
+        mute_button.icon = ui.layout.volumeIcon(value, mute_button.selected);
+    }
+    const manager = popup.output.server.audio orelse return;
+    if (id == output_id) manager.setMasterVolumeFromSlider(value) else manager.setInputVolume(value);
+}
+
+fn muteDevice(owner: ?*anyopaque, id: usize) void {
+    const popup = fromOwner(owner);
+    const manager = popup.output.server.audio orelse return;
+    manager.hardwareAction(if (id == output_id) .volume_mute else .mic_mute);
+}
+
+fn deviceChanged(owner: ?*anyopaque, id: usize, choice: usize) void {
+    const popup = fromOwner(owner);
+    const manager = popup.output.server.audio orelse return;
+    const devices = if (id == output_id) popup.snapshot.outputs() else popup.snapshot.inputs();
+    if (choice >= devices.len) return;
+    // The highlight follows the published default, including a rejected request.
+    popup.tree.part(if (id == output_id) .output_select else .input_select).kind.select.selected = audio.defaultDevice(devices);
+    if (id == output_id) manager.setDefaultSink(devices[choice].name()) else manager.setDefaultSource(devices[choice].name());
+}
+
+fn streamVolumeChanged(owner: ?*anyopaque, id: usize, value: f32) void {
+    const popup = fromOwner(owner);
+    const manager = popup.output.server.audio orelse return;
+    for (popup.snapshot.applications(), 0..) |stream, index| {
+        if (stream.index != id) continue;
+        popup.tree.updatePercent(&popup.tree.stream_levels[index], index + 2);
+        popup.tree.stream_levels[index][0].kind.button.icon = ui.layout.volumeIcon(value, stream.muted);
+        manager.setSinkInputVolume(stream.index, value);
+        return;
+    }
+}
+
+fn muteStream(owner: ?*anyopaque, id: usize) void {
+    const popup = fromOwner(owner);
+    const manager = popup.output.server.audio orelse return;
+    for (popup.snapshot.applications()) |stream| {
+        if (stream.index != id) continue;
+        manager.setSinkInputMute(stream.index, !stream.muted);
+        return;
+    }
+}
+
+fn openSettings(owner: ?*anyopaque, _: usize) void {
+    fromOwner(owner).settings_pending = true;
+}

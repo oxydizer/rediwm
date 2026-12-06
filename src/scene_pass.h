@@ -1,4 +1,4 @@
-// GLES2 drawing for the owned scene output pass. The caller owns output policy
+// Drawing for the owned GLES2 or Vulkan scene output pass. The caller owns output policy
 // (damage, culling, feedback, swapchain and commit). Using the wlroots pass
 // interface also lets software cursors use the same pass.
 #pragma once
@@ -7,11 +7,20 @@
 #include <wlr/util/box.h>
 
 struct rediwm_scene_renderer;
+struct wl_event_loop;
+struct wlr_allocator;
+struct rediwm_buffer;
+bool rediwm_renderer_is_vulkan(struct wlr_renderer *);
+struct rediwm_scene_renderer *rediwm_scene_renderer_create_for_output(struct wlr_renderer *,
+    struct wlr_allocator *, struct wl_event_loop *);
+struct wlr_buffer *rediwm_scene_allocate_buffer(struct rediwm_scene_renderer *, struct wlr_allocator *,
+    uint32_t fourcc, int width, int height);
 struct rediwm_ribbon;
 bool rediwm_scene_renderer_set_ribbons(struct rediwm_scene_renderer *, bool);
 void rediwm_scene_pass_add_ribbon(struct wlr_render_pass *, struct wlr_box,
     const struct rediwm_ribbon *, const pixman_region32_t *, float, struct wlr_texture *);
-// The renderer must be GLES2 and outlive this object and all its passes.
+// Construct the GLES2 pass without an allocator. Vulkan also needs the allocator
+// and the display loop for asynchronous buffer retirement (create_for_output).
 struct rediwm_scene_renderer *rediwm_scene_renderer_create(struct wlr_renderer *);
 void rediwm_scene_renderer_destroy(struct rediwm_scene_renderer *);
 // Exactly one pass at a time. Submit even after a draw fails: submit reports
@@ -115,6 +124,12 @@ void rediwm_scene_pass_add_rect_shaped(struct wlr_render_pass *,
     const struct wlr_render_rect_options *, const struct rediwm_pass_shape *);
 void rediwm_scene_pass_add_texture_shaped(struct wlr_render_pass *,
     const struct wlr_render_texture_options *, const struct rediwm_pass_shape *);
+struct rediwm_wallpaper_fog {
+    float phase; // one full drift cycle, from 0 to 1
+    float center[2], displacement[2]; // in wallpaper texture coordinates
+};
+void rediwm_scene_pass_add_wallpaper_fog(struct wlr_render_pass *,
+    const struct wlr_render_texture_options *, const struct rediwm_wallpaper_fog *);
 // The shape's shadow. The quad reaches the softness and the offset past the box.
 void rediwm_scene_pass_add_shadow(struct wlr_render_pass *, const struct rediwm_pass_shape *,
     const struct rediwm_pass_shadow *);
@@ -159,6 +174,7 @@ struct rediwm_pass_backdrop {
   // coverage (its alpha a: the effect draws (coverage - a) / (1 - a)), so the pair
   // is exactly as opaque as the shape and a curved edge is not covered twice.
   // NULL when nothing is drawn over it.
+  const struct rediwm_buffer *front_source;
   struct wlr_texture *front;
   struct wlr_box front_box; // where `front` is drawn, whole texture, untransformed
   float front_opacity;

@@ -9,10 +9,12 @@ const theme = @import("ui").theme;
 const scrollbar = @import("ui").widgets.scrollbar;
 const chrome = @import("ui").window_chrome;
 const frame = @import("ui").widgets.dialog;
+const interaction = @import("ui").button_interaction;
 const button = @import("ui").widgets.button;
 const checkbox = @import("ui").widgets.checkbox;
 const fold = @import("ui").fold;
 const Editor = @import("editor.zig").Editor;
+const editor_field = @import("editor_field.zig");
 const HeaderRect = @import("header.zig").Rect;
 const icons = @import("../icon_cache.zig");
 const icon_theme = @import("../icon_theme.zig");
@@ -20,6 +22,8 @@ const Rect = ui.Rect;
 const AppEntry = @import("../start_menu/applications.zig").AppEntry;
 
 pub const Action = enum { none, cancel, open };
+/// The control under the pointer. `row` indexes the filtered list.
+pub const Target = union(enum) { none, close, cancel, open, more, remember, row: usize };
 const Focus = enum { search, list, more, remember, cancel, open };
 const row_height: f32 = 34;
 const vertical_margin: f32 = 16;
@@ -78,7 +82,7 @@ pub const Geometry = struct {
         const button_h: f32 = if (compact) 32 else 34;
         return .{
             .box = box,
-            .search = .{ .x = 16, .y = search_y, .w = width - 32, .h = 28 },
+            .search = if (shortcut) .{ .x = 0, .y = 0, .w = 0, .h = 0 } else .{ .x = 16, .y = search_y, .w = width - 32, .h = 28 },
             .list = .{ .x = 16, .y = list_y, .w = width - 32, .h = @as(f32, @floatFromInt(rows)) * row_height },
             .more = .{ .x = 16, .y = more_y, .w = width - 32, .h = small },
             .remember = .{ .x = 16, .y = height - @as(f32, if (tight) 64 else if (compact) 72 else 102), .w = width - 32, .h = small },
@@ -88,6 +92,10 @@ pub const Geometry = struct {
             .divider = divider,
             .rows = rows,
         };
+    }
+
+    fn searchRect(self: Geometry) HeaderRect {
+        return .{ .x = self.box.x + self.search.x, .y = self.box.y + self.search.y, .w = self.search.w, .h = self.search.h };
     }
 
     fn tooShort(available: Rect) Geometry {
@@ -104,12 +112,17 @@ pub const Geometry = struct {
 };
 
 pub const State = struct {
+    cancel_button: interaction.Control = .{},
+    open_button: interaction.Control = .{},
+    more_button: interaction.Control = .{},
+    close_button: interaction.Control = .{},
     placement: frame.Placement = .{},
     apps: associations.Applications,
     /// Borrowed from the desktop worker, whose catalogue outlives the picker.
     shortcut_catalog: ?[]const AppEntry = null,
     query: []const u8 = "",
     search_edit: Editor = .{},
+    search_dragging: bool = false,
     selected: usize = 0,
     offset: usize = 0,
     all: bool = false,
@@ -119,7 +132,8 @@ pub const State = struct {
 
     fn baseGeometry(self: *const State, w: i32, h: i32) Geometry {
         // Filtering keeps the card still while the user types.
-        const layout_count = if (self.shortcut_catalog) |catalog| catalog.len else self.available();
+        // Reserve five normal-layout list rows in both hosts when space permits.
+        const layout_count = if (self.shortcut_catalog) |catalog| catalog.len else @max(self.available(), 6);
         return Geometry.initMode(w, h, layout_count, self.shortcut_catalog != null);
     }
 
@@ -156,9 +170,30 @@ pub const State = struct {
         return geo;
     }
 
-    pub fn searchRect(self: *const State, w: i32, h: i32) HeaderRect {
+    pub fn stepButtons(self: *State, now: i64, w: i32, h: i32, x: f64, y: f64) interaction.Frame {
         const geo = self.geometry(w, h);
-        return .{ .x = geo.box.x + geo.search.x, .y = geo.box.y + geo.search.y, .w = geo.search.w, .h = geo.search.h };
+        var feedback = interaction.Frame.init(now, geo.box, x, y);
+        const normal = geo.rows != 0;
+        feedback.update(&self.cancel_button, geo.cancel, .secondary, .{ .focused = !normal or self.focus == .cancel });
+        feedback.update(&self.close_button, if (normal) geo.close else null, .chrome, .{});
+        feedback.update(&self.more_button, if (normal and self.shortcut_catalog == null) geo.more else null, .secondary, .{ .focused = self.focus == .more });
+        const empty = if (self.shortcut_catalog != null) self.shortcutAt(0) == null else self.appIndex(0) == null;
+        feedback.update(&self.open_button, if (normal) geo.open else null, .primary, .{
+            .focused = self.focus == .open,
+            .pointer = if (empty) .disabled else .idle,
+        });
+        return feedback;
+    }
+
+    pub fn searchRect(self: *const State, w: i32, h: i32) HeaderRect {
+        return self.geometry(w, h).searchRect();
+    }
+
+    pub fn placeSearchCaret(self: *State, w: i32, h: i32, scale: f32, x: f64, extend: bool) void {
+        const rect = self.searchRect(w, h);
+        if (rect.w <= 0 or rect.h <= 0) return;
+        const area = editor_field.textArea(rect, true, false);
+        editor_field.placeCaret(&self.search_edit, area, ui.textSize(), scale, x, extend, self.search_dragging);
     }
 
     pub fn pointerButton(self: *State, w: i32, h: i32, x: f64, y: f64, pressed: bool) bool {
@@ -177,8 +212,13 @@ pub const State = struct {
         return self.placement.motion(self.baseGeometry(w, h).box, w, h, x, y);
     }
 
-    pub fn init(a: std.mem.Allocator, paths: []const []const u8) !State {
-        const apps = try associations.Applications.init(a, paths);
+    pub fn init(a: std.mem.Allocator, paths: []const []const u8, locale_name: []const u8) !State {
+        return fromApplications(try associations.Applications.init(a, paths, locale_name));
+    }
+
+    /// Takes ownership of a prepared application list. Hosts may discover
+    /// associations on a worker before transferring them to the UI thread.
+    pub fn fromApplications(apps: associations.Applications) State {
         return .{ .apps = apps, .all = apps.recommended == 0, .focus = .search };
     }
 
@@ -304,36 +344,36 @@ pub const State = struct {
         return .none;
     }
 
-    pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) usize {
+    pub fn hit(self: *const State, w: i32, h: i32, x: f64, y: f64) Target {
         const geo = self.geometry(w, h);
         const px: f32 = @floatCast(x - geo.box.x);
         const py: f32 = @floatCast(y - geo.box.y);
-        if (contains(geo.close, px, py)) return 1;
-        if (contains(geo.cancel, px, py)) return 2;
-        if (contains(geo.open, px, py)) return 3;
-        if (self.shortcut_catalog == null and contains(geo.more, px, py)) return 4;
-        if (self.shortcut_catalog == null and contains(geo.remember, px, py)) return 5;
+        if (contains(geo.close, px, py)) return .close;
+        if (contains(geo.cancel, px, py)) return .cancel;
+        if (contains(geo.open, px, py)) return .open;
+        if (self.shortcut_catalog == null and contains(geo.more, px, py)) return .more;
+        if (self.shortcut_catalog == null and contains(geo.remember, px, py)) return .remember;
         if (contains(geo.list, px, py)) {
             const result_count = self.count();
             const offset = if (self.shortcut_catalog == null) @min(self.offset, result_count -| geo.rows) else self.offset;
             const row = @as(usize, @intFromFloat((py - geo.list.y) / row_height)) + offset;
-            if (row < result_count) return 10 + row;
+            if (row < result_count) return .{ .row = row };
         }
-        return 0;
+        return .none;
     }
 
     pub fn click(self: *State, w: i32, h: i32, x: f64, y: f64) Action {
-        const target = self.hit(w, h, x, y);
-        switch (target) {
-            1, 2 => return .cancel,
-            3 => if (self.count() > 0) return .open,
-            4 => self.more(self.geometry(w, h).rows),
-            5 => {
+        switch (self.hit(w, h, x, y)) {
+            .none => {},
+            .close, .cancel => return .cancel,
+            .open => if (self.count() > 0) return .open,
+            .more => self.more(self.geometry(w, h).rows),
+            .remember => {
                 self.focus = .remember;
                 if (self.apps.same_type and self.count() > 0) self.remember = !self.remember;
             },
-            else => if (target >= 10) {
-                self.selected = target - 10;
+            .row => |row| {
+                self.selected = row;
                 self.focus = .list;
             },
         }
@@ -346,32 +386,70 @@ pub const State = struct {
         if (delta > 0) self.offset = @min(self.offset + 1, self.count() -| rows) else if (delta < 0) self.offset -|= 1;
     }
 
+    /// Returns an owned request for the current selection. Hosts may submit
+    /// it to a worker; it remains valid if this picker is dismissed immediately.
+    pub fn prepareLaunch(self: *const State) !?associations.LaunchIntent {
+        if (self.shortcut_catalog != null) return null;
+        const index = self.appIndex(self.selected) orelse return null;
+        return try self.apps.launchIntent(index, self.remember);
+    }
+
+    /// Files' existing host path. Desktop uses prepareLaunch and executes the
+    /// same request on its worker instead of launching on the compositor thread.
     pub fn open(self: *State) bool {
-        if (self.shortcut_catalog != null) return false;
-        const index = self.appIndex(self.selected) orelse return false;
-        self.apps.launch(index, self.remember) catch |err| {
+        var intent = self.prepareLaunch() catch {
+            self.message = tr("Could not prepare this application launch.");
+            return false;
+        } orelse return false;
+        defer intent.deinit();
+        var why: associations.Why = .{};
+        intent.execute(&why) catch |err| {
             self.message = if (err == error.DefaultFailed) tr("Opened, but could not save the default app") else tr("Could not open with this app. Choose another.");
             return err == error.DefaultFailed;
         };
         return true;
     }
 
-    pub fn draw(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        self.drawImpl(cr, w, h, mx, my, cfg, io, true);
+    pub fn draw(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, preedit: []const u8) void {
+        self.drawImpl(cr, w, h, mx, my, cfg, io, true, preedit);
     }
 
     pub fn drawWindow(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io) void {
-        self.drawImpl(cr, w, h, mx, my, cfg, io, false);
+        self.drawImpl(cr, w, h, mx, my, cfg, io, false, "");
     }
 
-    fn drawImpl(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, backdrop: bool) void {
+    fn subtitle(self: *const State, buffer: []u8) []const u8 {
+        if (self.message.len > 0) return self.message;
+        if (self.shortcut_catalog != null) {
+            if (self.query.len == 0) return tr("Choose an application to add to the desktop");
+            return i18n.fmt(buffer, tr("Search: {query}"), .{ .query = self.query }) catch self.query;
+        }
+
+        const file_count = self.apps.paths.len;
+        if (file_count == 1) return std.fs.path.basename(self.apps.paths[0]);
+        const format = i18n.trn("{count} selected file", "{count} selected files", file_count);
+        return i18n.fmt(buffer, format, .{ .count = file_count }) catch tr("Selected files");
+    }
+
+    fn drawImpl(self: *State, cr: *c.cairo_t, w: i32, h: i32, mx: f64, my: f64, cfg: icon_theme.Config, io: std.Io, backdrop: bool, preedit: []const u8) void {
         const geo = self.geometry(w, h);
         if (backdrop) {
             ui.setSource(cr, frame.backdropColor());
             c.cairo_paint(cr);
         }
         var layer = ui.Layer.begin(cr, geo.box) orelse return;
-        defer layer.finish();
+        defer {
+            layer.finish();
+            if (geo.search.w > 0 and geo.search.h > 0) {
+                editor_field.draw(cr, &self.search_edit, geo.searchRect(), .{
+                    .font_size = ui.textSize(),
+                    .focused = self.focus == .search,
+                    .search = true,
+                    .hint = tr("Search applications…"),
+                    .preedit = preedit,
+                });
+            }
+        }
         const renderer = &layer.renderer;
         var palette = theme.shellPalette();
         palette.fg = theme.global.window_fg;
@@ -384,7 +462,7 @@ pub const State = struct {
             if (geo.box.h >= 64)
                 renderer.drawText(16, 4, geo.box.w - 32, 24, .{ .content = tr("Enlarge the window to choose an app"), .font_size = ui.textSize(), .color = palette.fg });
             if (geo.cancel.h > 0)
-                button.paint(renderer, geo.cancel, .{ .size = .sm, .label = tr("Cancel") }, .{ .focused = true, .pointer = if (self.hit(w, h, mx, my) == 2) .hover else .idle });
+                button.paint(renderer, geo.cancel, .{ .size = .sm, .label = tr("Cancel") }, self.cancel_button.state);
             return;
         }
         const result_count = self.count();
@@ -392,12 +470,12 @@ pub const State = struct {
         frame.paintWindowFrame(renderer, layer.local(), theme.global.app_toolbar);
         frame.paintWindowTitle(renderer, layer.local(), if (self.shortcut_catalog != null) tr("Add Application Shortcut") else tr("Open With"), .grid, null);
         var buffer: [256]u8 = undefined;
-        const subtitle = if (self.message.len > 0) self.message else if (self.shortcut_catalog != null) (if (self.query.len > 0) i18n.fmt(&buffer, tr("Search: {query}"), .{ .query = self.query }) catch self.query else tr("Choose an application to add to the desktop")) else if (self.apps.paths.len == 1) std.fs.path.basename(self.apps.paths[0]) else i18n.fmt(&buffer, i18n.trn("{count} selected file", "{count} selected files", self.apps.paths.len), .{ .count = self.apps.paths.len }) catch tr("Selected files");
+        const subtitle_text = self.subtitle(&buffer);
         const header: f32 = @floatFromInt((chrome.Metrics{}).titlebarHeight());
         const shortcut_mode = self.shortcut_catalog != null;
         if (shortcut_mode and geo.list.y - header > 50 or !shortcut_mode and geo.search.y - header > 24) {
             const y = if (shortcut_mode) geo.list.y - 50 else header + 8;
-            renderer.drawText(16, y, geo.box.w - 32, 20, .{ .content = subtitle, .font_size = ui.textSize(), .color = palette.fg });
+            renderer.drawText(16, y, geo.box.w - 32, 20, .{ .content = subtitle_text, .font_size = ui.textSize(), .color = palette.fg });
         }
         if (shortcut_mode or geo.list.y - geo.search.y >= 60)
             renderer.drawText(16, geo.list.y - 26, geo.box.w - 32, 20, .{ .content = if (self.all) tr("All Applications") else tr("Recommended Apps"), .font_size = ui.headingSize(), .weight = 600, .color = palette.fg });
@@ -415,7 +493,7 @@ pub const State = struct {
                 break :blk .{ .name = app.name, .icons = app.icons, .is_default = app.is_default };
             };
             const y = geo.list.y + @as(f32, @floatFromInt(i - self.offset)) * row_height;
-            if (i == self.selected or hovered == 10 + i) renderer.fillRect(geo.list.x, y, geo.list.w, row_height - 2, .{
+            if (i == self.selected or std.meta.eql(hovered, .{ .row = i })) renderer.fillRect(geo.list.x, y, geo.list.w, row_height - 2, .{
                 .color = if (i == self.selected) theme.global.app_nav_selected else theme.global.app_item_hover,
                 .radius = palette.radius,
                 .border_width = if (i == self.selected) 1 else 0,
@@ -435,7 +513,7 @@ pub const State = struct {
             scrollbar.paint(renderer, scrollbar.look(bar, .{}, theme.global.scrollbar_width, palette));
         if (self.shortcut_catalog == null) {
             renderer.fillRect(16, geo.divider, geo.box.w - 32, 1, .{ .color = theme.global.app_divider });
-            button.paint(renderer, geo.more, .{ .size = .sm, .variant = .secondary, .alignment = .left, .leading_icon = .plus, .label = if (self.all) tr("Back to recommended apps") else tr("Choose another app…") }, .{ .focused = self.focus == .more, .pointer = if (hovered == 4) .hover else .idle });
+            button.paint(renderer, geo.more, .{ .size = .sm, .variant = .secondary, .alignment = .left, .leading_icon = .plus, .label = if (self.all) tr("Back to recommended apps") else tr("Choose another app…") }, self.more_button.state);
             const extension = std.fs.path.extension(self.apps.paths[0]);
             const remember_label = if (extension.len > 0 and self.apps.paths.len == 1)
                 i18n.fmt(&buffer, tr("Always use this app for {value} files"), .{ .value = extension }) catch tr("Always use this app for this file type")
@@ -443,9 +521,9 @@ pub const State = struct {
                 tr("Always use this app for this file type");
             checkbox.paint(renderer, geo.remember, remember_label, .{ .checked = self.remember, .focused = self.focus == .remember, .disabled = !self.apps.same_type or result_count == 0 });
         }
-        button.paint(renderer, geo.cancel, .{ .size = .sm, .label = tr("Cancel") }, .{ .focused = self.focus == .cancel, .pointer = if (hovered == 2) .hover else .idle });
-        button.paint(renderer, geo.open, .{ .size = .sm, .label = if (self.shortcut_catalog != null) tr("Add Shortcut") else tr("Open"), .variant = .primary }, .{ .focused = self.focus == .open, .pointer = if (result_count == 0) .disabled else if (hovered == 3) .hover else .idle });
-        button.paint(renderer, geo.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, .{ .pointer = if (hovered == 1) .hover else .idle });
+        button.paint(renderer, geo.cancel, .{ .size = .sm, .label = tr("Cancel") }, self.cancel_button.state);
+        button.paint(renderer, geo.open, .{ .size = .sm, .label = if (self.shortcut_catalog != null) tr("Add Shortcut") else tr("Open"), .variant = .primary }, self.open_button.state);
+        button.paint(renderer, geo.close, .{ .icon = .close, .variant = .chrome, .label = tr("Close") }, self.close_button.state);
     }
 };
 

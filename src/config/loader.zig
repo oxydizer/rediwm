@@ -286,6 +286,7 @@ pub const CompositorConfig = struct {
     /// chrome's own opacity and darkness settings.
     switcher_circle_bg: bool = false,
     border_radius: u32 = 10,
+    renderer: types.RenderingBackend = .auto,
     allow_tearing: bool = false,
     /// Start frames as late as the display allows instead of right after
     /// each vblank (`output/late_render.zig`).

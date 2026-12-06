@@ -61,6 +61,9 @@ pub const App = struct {
     /// `bottom_exclusion` from the desktop config, which beats the host's.
     bottom_config: ?i32 = null,
     icons: std.ArrayList(Icon) = .empty,
+    /// Borrowed from the icon cache and refreshed with the worker snapshot.
+    new_folder_icon: ?@import("../icon_cache.zig").Entry = null,
+    new_file_icon: ?@import("../icon_cache.zig").Entry = null,
     geometry: grid.Grid = .{ .w = 1280, .h = 720 },
     x: f64 = 0,
     y: f64 = 0,
@@ -82,18 +85,24 @@ pub const App = struct {
     menu_selected: usize = 0,
     menu_layout: Menu = .{},
     menu_icon: ?usize = null,
+    menu_cell: grid.Cell = .{},
     menu_x: i32 = 0,
     menu_y: i32 = 0,
     edit: enum { none, rename, folder, file, trash, trash_properties, properties, add_app, open_with } = .none,
-    folder_token: u64 = 0,
     deletion: deletion.State = .{},
     /// The Trash's Properties window, the one Files shows too.
     trash_card: ?trash_properties.State = null,
+    properties_dialog: @import("app_properties.zig").Dialog = .{},
     catalog: []const @import("../start_menu/applications.zig").AppEntry = &.{},
     applications: ?@import("../files/open_with.zig").State = null,
+    open_with_token: u64 = 0,
+    open_with_pending: bool = false,
+    open_with_launch_pending: bool = false,
+    open_with_error: [256]u8 = undefined,
+    open_with_error_len: usize = 0,
     picker_theme: @import("../icon_theme.zig").Config = .{ .theme_name = "", .base_dirs = &.{} },
+    picker_scale: f32 = 1,
     menu_labels: [8][]const u8 = undefined,
-    choice: usize = 0,
     last_tick: i64 = 0,
     last_tick_active: bool = false,
     edit_text: std.ArrayList(u8) = .empty,
@@ -176,6 +185,7 @@ pub const App = struct {
         self.damageRect(damage_mod.expand(self.geometry.rect(self.geometry.snap(self.x, self.y)), 1));
     }
     pub fn deinit(self: *App) void {
+        self.properties_dialog.close();
         app_transfer.deinitPlacements(self);
         self.closePicker();
         self.closeTrashCard();
@@ -192,7 +202,58 @@ pub const App = struct {
         for (self.clipboard.items) |item| a.free(item);
         self.clipboard.deinit(a);
     }
+    /// Result acceptance is tied to the current picker request, not merely its
+    /// numeric token. A dismissed picker must never consume late work.
+    pub fn acceptsOpenWithDiscovery(self: *const App, token: u64) bool {
+        return self.edit == .open_with and self.open_with_pending and token == self.open_with_token;
+    }
+
+    pub fn acceptsOpenWithLaunch(self: *const App, token: u64) bool {
+        return self.edit == .open_with and self.open_with_launch_pending and token == self.open_with_token;
+    }
+
+    /// Both ordinary desktop opens and Open With use this single sequence.
+    /// Zero is reserved for untracked launches.
+    pub fn nextLaunchToken(self: *App) u64 {
+        self.launch_token +%= 1;
+        if (self.launch_token == 0) self.launch_token = 1;
+        return self.launch_token;
+    }
+
     pub fn sync(self: *App) void {
+        if (self.worker.takeOpenWithResult()) |result_value| {
+            var result = result_value;
+            defer result.deinit();
+            if (self.acceptsOpenWithDiscovery(result.token)) {
+                self.open_with_pending = false;
+                if (result.apps) |apps| {
+                    self.applications = @import("../files/open_with.zig").State.fromApplications(apps);
+                    result.apps = null;
+                    self.open_with_error_len = 0;
+                } else {
+                    self.notify("Could not load applications: {s}", .{result.errorText()});
+                    self.edit = .none;
+                }
+                self.invalidate();
+            }
+        }
+        if (self.worker.takeOpenWithLaunchResult()) |result| {
+            if (self.acceptsOpenWithLaunch(result.token)) {
+                self.open_with_launch_pending = false;
+                if (result.opened()) {
+                    if (result.default_failed) self.notify("Opened, but could not save the default app", .{});
+                    self.closePicker();
+                    self.edit = .none;
+                } else {
+                    if (self.launch_token == result.token) self.endLaunch();
+                    const message = result.errorText();
+                    self.open_with_error_len = @min(message.len, self.open_with_error.len);
+                    @memcpy(self.open_with_error[0..self.open_with_error_len], message[0..self.open_with_error_len]);
+                    if (self.applications) |*picker| picker.message = self.open_with_error[0..self.open_with_error_len];
+                }
+                self.invalidate();
+            }
+        }
         const snap = self.worker.take() orelse return;
         defer snap.destroy();
         const now = nowMs();
@@ -211,8 +272,12 @@ pub const App = struct {
         self.bottom_config = snap.bottom;
         self.refreshBottom();
         self.icon_only = snap.icon_only;
+        self.new_file_icon = snap.new_file_icon;
+        self.new_folder_icon = snap.new_folder_icon;
         self.catalog = snap.catalog;
-        if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
+        if (self.edit == .add_app) {
+            if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;
+        }
         for (self.icons.items) |*icon| {
             var found = false;
             for (snap.items) |item| if (std.mem.eql(u8, item.path, icon.item.path)) {
@@ -245,19 +310,6 @@ pub const App = struct {
             };
             layout_changed = true;
         }
-        if (snap.created_folder) |created| {
-            if (self.edit == .folder and created.token == self.folder_token) {
-                self.edit = .none;
-                for (self.icons.items, 0..) |icon, i| {
-                    if (icon.removed == null and std.mem.eql(u8, icon.item.path, created.path)) {
-                        self.deselect();
-                        self.icons.items[i].selected = true;
-                        self.beginEdit(.rename);
-                        break;
-                    }
-                }
-            }
-        }
         self.invalidate();
         if (layout_changed) self.persist();
     }
@@ -270,6 +322,11 @@ pub const App = struct {
     pub const resize = app_layout.resize;
     pub const hit = app_layout.hit;
     pub const renameGeometry = app_layout.renameGeometry;
+    pub const newFileCell = app_layout.newFileCell;
+
+    pub fn editingName(self: *const App) bool {
+        return self.edit == .rename or self.edit == .file or self.edit == .folder;
+    }
 
     // app_pointer.zig
     pub const motion = app_pointer.motion;
@@ -326,10 +383,10 @@ pub const App = struct {
     pub const beginEdit = app_actions.beginEdit;
     pub const deleteAction = app_actions.deleteAction;
     pub const beginTrashProperties = app_actions.beginTrashProperties;
+    pub const propertiesAction = app_actions.propertiesAction;
     pub const trashPropertiesAction = app_actions.trashPropertiesAction;
     pub const closeTrashCard = app_actions.closeTrashCard;
     pub const finishEdit = app_actions.finishEdit;
-    pub const choiceEntry = app_actions.choiceEntry;
 
     // app_paint.zig
     pub const rasterBand = app_paint.rasterBand;
@@ -357,7 +414,6 @@ pub const App = struct {
         if (self.trash_card) |*card| if (card.poll()) self.invalidate();
         const error_len = self.worker.takeError(&self.notice);
         if (error_len > 0) {
-            if (self.edit == .folder) self.edit = .none;
             self.notice_len = error_len;
             self.notice_until = now + 5000;
             self.invalidate();
@@ -368,7 +424,7 @@ pub const App = struct {
             self.notice_until = 0;
             self.invalidate();
         }
-        var active = now < self.launching_until;
+        var active = app_pointer.stepPromptButtons(self, now) or now < self.launching_until;
         if (self.pressed != null and !self.dragging and now - self.down_at >= 150 and (@abs(self.x - self.down_x) > 4 or @abs(self.y - self.down_y) > 4)) {
             self.damageIcon(self.pressed.?);
             self.dragging = true;

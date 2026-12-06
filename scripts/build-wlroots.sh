@@ -37,6 +37,9 @@ for tool in meson ninja pkg-config curl sha256sum readelf patchelf ldd patch; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is required to build wlroots"
 done
 
+command -v glslang >/dev/null 2>&1 || command -v glslangValidator >/dev/null 2>&1 ||
+    die "glslang is required to build wlroots' Vulkan renderer"
+
 patch_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../patches/wlroots" && pwd)
 recipe=$({ cat "$0" "$patch_dir"/*.patch; printf '%s\n' "${REDIWM_BUNDLE_WAYLAND:-0}"; } | sha256sum | cut -d' ' -f1)
 if [ -f "$prefix/.rediwm-recipe" ] && [ "$(cat "$prefix/.rediwm-recipe")" = "$recipe" ]; then
@@ -94,8 +97,8 @@ wrap libdisplay-info libdisplay-info-0.3.0 \
     https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.3.0/downloads/libdisplay-info-0.3.0.tar.xz \
     6ae77cd937f9cf7d1321d35c116062c4911e8447010a6a713ac4286f7a9d5987
 
-# The Vulkan renderer is unused by rediwm and would only add build
-# dependencies; the x11 backend stays because rediwm links wlr_backend_is_x11. A bundled xkbcommon must still read the system's keymap
+# Include both scene backends. Keep X11 for wlr_backend_is_x11.
+# A bundled xkbcommon must still read the system's keymap
 # data, not an empty copy under PREFIX. wlroots' werror default reaches the
 # subprojects too, where newer compilers' warnings aren't ours to fix.
 # nopromote keeps libdisplay-info's optional test-only v4l-utils wrap from
@@ -110,7 +113,7 @@ fi
 log "Configuring wlroots (bundling required dependencies)"
 meson setup "$work/build" "$src" $force_fallback \
     --prefix "$prefix" --libdir lib --buildtype release --wrap-mode nopromote -Dwerror=false \
-    -Dexamples=false -Dbackends=drm,libinput,x11 -Drenderers=gles2 \
+    -Dexamples=false -Dbackends=drm,libinput,x11 -Drenderers=gles2,vulkan \
     -Dxwayland=enabled -Dsession=enabled -Dcolor-management=enabled -Dlibliftoff=disabled \
     -Dwayland:tests=false -Dwayland:documentation=false -Dwayland:dtd_validation=false \
     -Dlibdrm:intel=disabled -Dlibdrm:radeon=disabled -Dlibdrm:amdgpu=disabled \

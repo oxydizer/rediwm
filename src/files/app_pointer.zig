@@ -85,9 +85,22 @@ pub fn hoverKey(self: *App) usize {
     const x = self.mouse_x;
     const y = self.mouse_y;
     if (self.dialog) |dlg| {
-        if (dlg.kind == .properties) return dlg.properties.?.hit(self.w, self.h, x, y);
+        if (dlg.kind == .properties) return switch (dlg.properties.?.hit(self.w, self.h, x, y)) {
+            .none => 0,
+            .close => 1,
+            .open => 2,
+            .permission => |cell| 3 + cell,
+        };
         if (dlg.kind == .trash_properties) return @backingInt(dlg.trash_properties.?.hit(self.w, self.h, x, y));
-        if (dlg.kind == .open_with) return dlg.applications.?.hit(self.w, self.h, x, y);
+        if (dlg.kind == .open_with) return switch (dlg.applications.?.hit(self.w, self.h, x, y)) {
+            .none => 0,
+            .close => 1,
+            .cancel => 2,
+            .open => 3,
+            .more => 4,
+            .remember => 5,
+            .row => |row| 10 + row,
+        };
         if (dlg.kind == .trash_confirm) return @backingInt(dlg.deletion.geometry(self.w, self.h).target(x, y));
         if (dlg.kind == .create_archive) {
             const state = dlg.archive_create.?;
@@ -113,8 +126,7 @@ pub fn hoverKey(self: *App) usize {
                 }
             }
         }
-        if (self.dialog_surface.hovered) |target| return @intCast(target.id);
-        return 0;
+        return dlg.buttons.hoverKey();
     }
     if (self.menu != null) return 100 + (self.menuHit(x, y) orelse 99);
     if (self.terminalHit(x, y)) |index| return 900 + index;
@@ -311,7 +323,7 @@ pub fn handleMotion(self: *App, x: f64, y: f64) void {
     self.updateToolbarSurface();
     self.updateSidebarSurface();
     self.updateColumnSurface();
-    self.updateDialogSurface();
+    _ = @import("app_dialog_buttons.zig").step(self, nowMs());
     self.updateItemSurface();
     self.damageToolbarProximity(old_x, old_y, x, y);
     self.damageSidebarProximity(old_x, old_y, x, y);

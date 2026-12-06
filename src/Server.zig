@@ -32,7 +32,7 @@ const power_profiles_mod = @import("power_profiles.zig");
 const services_mod = @import("session/services.zig");
 const layout_autosave_mod = @import("session/layout_autosave.zig");
 const notifications_mod = @import("notifications/mod.zig");
-const polkit_mod = @import("polkit/mod.zig");
+const polkit_mod = @import("polkit/agent.zig");
 const undo_mod = @import("undo.zig");
 
 const VirtualInput = @import("input/virtual.zig").VirtualInput;
@@ -102,6 +102,11 @@ pub const CompositorError = error{
 wl_server: *wl.Server,
 backend: *wlr.Backend,
 renderer: *wlr.Renderer,
+renderer_fallback: bool = false,
+renderer_hdr_cursor: bool = false,
+renderer_device_lost: bool = false,
+renderer_lost: wl.Listener(void) = .init(@import("server/renderer.zig").deviceLost),
+vulkan_available: ?bool = null,
 // GPU timestamps cost three context switches and a flush on every frame, so
 // the timer starts with the first performance-stats request and stops again
 // once requests stop (see ensureGpuTimer/expireGpuTimer).
@@ -204,6 +209,8 @@ startup_tasks: @import("startup_tasks.zig") = .{},
 reveal: @import("reveal.zig") = .{},
 /// The compositor-drawn desktop, while `[desktop] enabled`.
 desktop: ?*@import("desktop/embedded.zig").Desktop = null,
+/// Lives across Desktop disable/re-enable; drained only at final teardown.
+desktop_properties_reaper: ?*@import("files/reaper.zig").Reaper = null,
 io: std.Io,
 environ: std.process.Environ,
 /// Original argv, for `restart_shell`'s re-exec (see config/actions.zig).
@@ -581,7 +588,6 @@ pub const gpu_timer_idle_ns: u64 = 5 * 60 * std.time.ns_per_s;
 
 // server/wallpaper.zig
 pub const themeColorArgb = server_wallpaper.themeColorArgb;
-pub const applyDecodedWallpaper = server_wallpaper.applyDecodedWallpaper;
 pub const handleCatalogWake = server_wallpaper.handleCatalogWake;
 pub const reloadWallpaper = server_wallpaper.reloadWallpaper;
 pub const saveLoginTheme = server_wallpaper.saveLoginTheme;

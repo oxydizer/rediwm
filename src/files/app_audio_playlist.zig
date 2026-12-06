@@ -185,27 +185,27 @@ pub fn cursor(self: *App) ?[:0]const u8 {
 
 pub fn paint(self: *App, cr: *c.cairo_t) void {
     if (!active(self)) return;
-    const b = box(self);
-    menu.frame(cr, b, true);
+    const popup = box(self);
+    menu.frame(cr, popup, true);
     draw.setSource(cr, ui.theme.global.window_fg);
-    draw.drawText(cr, tr("Playlist"), b.x + 12, b.y + 18, ui.cairo.textSize(), true);
+    draw.drawText(cr, tr("Playlist"), popup.x + 12, popup.y + 18, ui.cairo.textSize(), true);
     const list = self.audio_bar.playlist;
     const origin = if (list != null and list.?.count() > 0) std.fs.path.dirname(list.?.path(0)) orelse "" else "";
-    draw.drawEllipsis(cr, origin, b.x + 12, b.y + 36, b.w - 24, ui.cairo.statusSize(), false);
+    draw.drawEllipsis(cr, origin, popup.x + 12, popup.y + 36, popup.w - 24, ui.cairo.statusSize(), false);
     const gutter: f64 = if (count(self) > rows(self)) scrollbar.gutter(self.scrollbar_width) else 0;
     for (0..rows(self)) |row| {
         const index = self.audio_bar.playlist_first + row;
         if (index >= count(self)) break;
         const path = list.?.path(index);
-        const r: menu.Rect = .{ .x = b.x + 6, .y = b.y + heading + @as(f64, @floatFromInt(row * row_height)), .w = b.w - 12 - gutter, .h = row_height };
+        const row_box: menu.Rect = .{ .x = popup.x + 6, .y = popup.y + heading + @as(f64, @floatFromInt(row * row_height)), .w = popup.w - 12 - gutter, .h = row_height };
         c.cairo_save(cr);
-        c.cairo_rectangle(cr, r.x, r.y, r.w, r.h);
+        c.cairo_rectangle(cr, row_box.x, row_box.y, row_box.w, row_box.h);
         c.cairo_clip(cr);
-        menu.row(cr, r, .{ .label = "", .icon = if (self.audio_state.isTrack(path)) .music else .play, .selected = index == self.audio_bar.playlist_selected }, true);
+        menu.row(cr, row_box, .{ .label = "", .icon = if (self.audio_state.isTrack(path)) .music else .play, .selected = index == self.audio_bar.playlist_selected }, true);
         draw.setSource(cr, ui.theme.global.window_fg);
-        draw.drawEllipsis(cr, std.fs.path.basename(path), r.x + 36, r.y + 21, r.w - 44, ui.cairo.textSize(), false);
+        draw.drawEllipsis(cr, std.fs.path.basename(path), row_box.x + 36, row_box.y + 21, row_box.w - 44, ui.cairo.textSize(), false);
         c.cairo_restore(cr);
     }
-    if (count(self) == 0) draw.drawText(cr, tr("No audio files"), b.x + 12, b.y + heading + 21, ui.cairo.textSize(), false);
+    if (count(self) == 0) draw.drawText(cr, tr("No audio files"), popup.x + 12, popup.y + heading + 21, ui.cairo.textSize(), false);
     if (scrollGeometry(self)) |g| ui.cairo.drawScrollbar(cr, scrollbar.look(g, .{}, self.scrollbar_width, ui.theme.shellPalette()));
 }

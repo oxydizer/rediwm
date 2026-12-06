@@ -180,6 +180,7 @@ pub const Lock = struct {
         while (iterator.next()) |out| {
             out.closeStartMenu();
             out.closePowerMenu();
+            if (out.volume_popup) |popup| popup.close();
             out.closeBattery();
             out.closeWifi();
             out.closeTransfers();

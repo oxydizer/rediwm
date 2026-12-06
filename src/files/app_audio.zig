@@ -15,13 +15,10 @@ const theme = @import("ui").theme;
 const button = @import("ui").widgets.button;
 const header = @import("header.zig");
 const draw = @import("app_draw.zig");
-const associations = @import("associations.zig");
 const formats = @import("../player/formats.zig");
 const player_link = @import("player_link.zig");
 const volumes_mod = @import("volumes.zig");
 
-/// The desktop entry that stands for the built-in player in the MIME defaults.
-const bundled_id = "rediwm-player.desktop";
 /// The progress ring repaints this often while it moves.
 const tick_ms = 250;
 
@@ -75,8 +72,7 @@ pub fn stopAudio(self: *App) void {
 /// Whether activating this file plays it here: the built-in player is on, can
 /// decode it, and the user has not chosen another default application.
 pub fn playsBuiltin(self: *App, path: []const u8) bool {
-    if (!self.audio_player or self.chooser != null or self.history.archive_len > 0 or !formats.candidate(path)) return false;
-    return !associations.hasExplicitDefault(path, bundled_id);
+    return @import("opening_policy.zig").prefersAudio(path, self.audio_player and self.chooser == null and self.history.archive_len == 0);
 }
 
 /// Whether the built-in player can preview this file, independently of the

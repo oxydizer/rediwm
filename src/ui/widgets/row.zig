@@ -13,7 +13,7 @@ const roundedPath = cairo.roundedPath;
 const ItemBox = cairo.ItemBox;
 const Rect = cairo.Rect;
 
-pub const State = struct { hover: bool = false, selected: bool = false, focused: bool = false };
+pub const State = struct { hover: bool = false, selected: bool = false, focused: bool = false, marker: bool = true };
 
 /// A shell list row. Selected is a filled, outlined card with its marker; hover
 /// a quieter fill; keyboard focus takes the focus border over either. Nothing is
@@ -30,7 +30,7 @@ pub fn paint(renderer: *paint_mod.Renderer, box: paint_mod.ClipRect, state: Stat
         .border_color = if (state.focused) palette.border_focus else resting_border,
         .relief = if (state.selected) palette.row_selected_relief else palette.row_hover_relief,
     });
-    if (state.selected) paintMarker(renderer, .{ .x = box.x, .y = box.y, .w = box.w, .h = head }, palette.start_menu_selected_marker);
+    if (state.selected and state.marker) paintMarker(renderer, .{ .x = box.x, .y = box.y, .w = box.w, .h = head }, palette.start_menu_selected_marker);
 }
 
 /// The accent bar on a selected row's leading edge.

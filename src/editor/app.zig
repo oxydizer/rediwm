@@ -9,7 +9,6 @@ const button = @import("ui").widgets.button;
 const field = @import("ui").widgets.field;
 const dialog = @import("ui").widgets.dialog;
 const menu = @import("ui").context_menu;
-const p = @import("pango.zig");
 const caret_mod = @import("caret.zig");
 const reflow_mod = @import("reflow.zig");
 const input = @import("ui").input;

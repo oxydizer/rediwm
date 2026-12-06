@@ -7,6 +7,9 @@ pub const Rect = struct {
     y: f64,
     w: f64,
     h: f64,
+    pub fn ui(area: Rect) @import("ui").cairo.Rect {
+        return .{ .x = @floatCast(area.x), .y = @floatCast(area.y), .w = @floatCast(area.w), .h = @floatCast(area.h) };
+    }
     pub fn contains(area: Rect, x: f64, y: f64) bool {
         return x >= area.x and x < area.x + area.w and y >= area.y and y < area.y + area.h;
     }

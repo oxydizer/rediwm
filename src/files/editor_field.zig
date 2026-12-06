@@ -1,0 +1,135 @@
+//! Cairo rendering and caret hit testing for the single-line editor.
+
+const std = @import("std");
+const c = @import("c_gfx");
+const header = @import("header.zig");
+const shell_ui = @import("ui").cairo;
+const ui_field = @import("ui").widgets.field;
+const ui_theme = @import("ui").theme;
+const Editor = @import("editor.zig").Editor;
+const withAlpha = @import("app_draw.zig").withAlpha;
+const drawText = shell_ui.drawText;
+const measureText = shell_ui.measureText;
+const fontMetrics = shell_ui.fontMetrics;
+const setSource = shell_ui.setSource;
+
+pub const Paint = struct {
+    font_size: f64,
+    focused: bool,
+    search: bool = false,
+    compact: bool = false,
+    hint: ?[]const u8 = null,
+    preedit: []const u8 = "",
+};
+
+/// Header fields reserve the trailing slot for the search split button.
+pub fn fieldOptions(search: bool, compact: bool) ui_field.Options {
+    return .{
+        // Dialog search fields keep their leading icon; the header's search
+        // control is now the button embedded at the right end of the bar.
+        .leading_icon = if (search and !compact) .search else null,
+        .trailing = if (compact) .accessory else .none,
+        .horizontal_padding = if (compact) header.field_pad_x else null,
+    };
+}
+
+/// Where an editor's text runs inside its field.
+pub fn textArea(rect: header.Rect, search: bool, compact: bool) header.Rect {
+    const area = ui_field.arrange(.{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) }, fieldOptions(search, compact), ui_theme.shellPalette()).text;
+    // The widget's accessory slot is 30 px wide; the split button is 48 px.
+    // Keep a 4 px gap between the text and the embedded button.
+    const extra: f32 = if (compact) @floatFromInt(header.search_w_split - header.field_height) else 0;
+    return .{ .x = area.x, .y = area.y, .w = @max(0, area.w - extra), .h = area.h };
+}
+
+/// A whole text field: the shared frame (ui/widgets/field.zig), then the
+/// editor's text, selection, any input-method preedit and the caret in the
+/// theme's colours.
+pub fn draw(cr: *c.cairo_t, edit: *Editor, rect: header.Rect, options: Paint) void {
+    const compact = options.compact;
+    const font_size = options.font_size;
+    const focused = options.focused;
+    // Preserve the original Files editor palette for both hosts.
+    const palette = ui_theme.shellPalette();
+    if (shell_ui.Layer.begin(cr, .{ .x = @floatCast(rect.x), .y = @floatCast(rect.y), .w = @floatCast(rect.w), .h = @floatCast(rect.h) })) |begun| {
+        var layer = begun;
+        _ = ui_field.paintFrame(&layer.renderer, layer.local(), fieldOptions(options.search, compact), .{ .focused = focused });
+        layer.finish();
+    }
+    const area = textArea(rect, options.search, compact);
+    const text = edit.text.items;
+    const sel = edit.selection();
+    const metrics = fontMetrics(cr, font_size);
+    const ink_h = metrics.ascent + metrics.descent;
+    const top = area.y + (area.h - ink_h) / 2;
+    const view_w = area.w;
+    const preedit: []const u8 = if (focused) options.preedit else "";
+    const caret = @min(edit.cursor, text.len);
+    const pen = measureText(cr, text[0..caret], font_size, false);
+    const preedit_w = if (preedit.len > 0) measureText(cr, preedit, font_size, false) else 0;
+    const text_w = measureText(cr, text, font_size, false) + preedit_w;
+    if (focused) {
+        const margin = @min(view_w / 4, 12);
+        const end = pen + preedit_w;
+        if (end - edit.scroll > view_w - margin) edit.scroll = end - view_w + margin;
+        if (pen - edit.scroll < margin) edit.scroll = pen - margin;
+        edit.scroll = @round(std.math.clamp(edit.scroll, 0, @max(0, text_w - view_w + margin)));
+    }
+    const x = area.x - if (focused) edit.scroll else 0;
+    c.cairo_save(cr);
+    defer c.cairo_restore(cr);
+    const pad_y: f64 = if (compact) header.field_pad_y else 2;
+    c.cairo_rectangle(cr, area.x, area.y + pad_y, view_w, area.h - 2 * pad_y);
+    c.cairo_clip(cr);
+    if (focused and sel[0] != sel[1]) {
+        const left = measureText(cr, text[0..sel[0]], font_size, false);
+        const right = measureText(cr, text[0..sel[1]], font_size, false);
+        setSource(cr, palette.selectionColor());
+        c.cairo_rectangle(cr, x + left, top, right - left, ink_h);
+        c.cairo_fill(cr);
+    }
+    const hint = options.hint;
+    const placeholder = hint != null and text.len == 0 and preedit.len == 0;
+    setSource(cr, if (placeholder) withAlpha(palette.fg, 0.5) else palette.fg);
+    if (preedit.len == 0) {
+        drawText(cr, if (placeholder) hint.? else text, x, top + metrics.ascent, font_size, false);
+    } else {
+        // Compose at the caret: the preedit is not part of the text yet, so
+        // the suffix is drawn after it and the composition is underlined.
+        drawText(cr, text[0..caret], x, top + metrics.ascent, font_size, false);
+        setSource(cr, palette.accent);
+        drawText(cr, preedit, x + pen, top + metrics.ascent, font_size, false);
+        c.cairo_rectangle(cr, x + pen, top + ink_h - 1, preedit_w, 1);
+        c.cairo_fill(cr);
+        setSource(cr, palette.fg);
+        drawText(cr, text[caret..], x + pen + preedit_w, top + metrics.ascent, font_size, false);
+    }
+    if (focused) {
+        setSource(cr, palette.caretColor());
+        c.cairo_rectangle(cr, x + pen, top, palette.caret_width, ink_h);
+        c.cairo_fill(cr);
+    }
+}
+
+/// Positions the caret using the same pixel-scale advances as drawing.
+pub fn placeCaret(edit: *Editor, area: header.Rect, font_size: f64, scale: f64, x: f64, extend: bool, dragging: bool) void {
+    const surf = c.cairo_image_surface_create(c.CAIRO_FORMAT_ARGB32, 1, 1) orelse return;
+    defer c.cairo_surface_destroy(surf);
+    const cr = c.cairo_create(surf) orelse return;
+    defer c.cairo_destroy(cr);
+    // Measure at the buffer scale, as renderEditor does: hinting moves
+    // advances per ppem.
+    c.cairo_scale(cr, scale, scale);
+    if (dragging) edit.scroll = @max(0, edit.scroll + if (x < area.x) @as(f64, -24) else if (x > area.x + area.w) @as(f64, 24) else @as(f64, 0));
+    const target = x - area.x + edit.scroll;
+    var offset: usize = 0;
+    var previous: f64 = 0;
+    while (offset < edit.text.items.len) {
+        const next_offset = Editor.next(edit.text.items, offset);
+        const pen = measureText(cr, edit.text.items[0..next_offset], font_size, false);
+        if (target < (previous + pen) / 2) break;
+        previous = pen;
+        offset = next_offset;
+    }
+    edit.move(offset, extend);
+}

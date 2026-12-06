@@ -276,6 +276,7 @@ pub fn runFrame(output: *Output) void {
 
     var taskbar_popup_animating = false;
     if (output.wifi_popup) |popup| taskbar_popup_animating = popup.tick(now_ms);
+    if (output.volume_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
     if (output.battery_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
     if (output.transfers_popup) |popup| taskbar_popup_animating = popup.tick(now_ms) or taskbar_popup_animating;
     if (output.calendar) |calendar| taskbar_popup_animating = calendar.tick(now_ms) or taskbar_popup_animating;
@@ -305,6 +306,8 @@ pub fn runFrame(output: *Output) void {
     const projection_started = if (observing) stats.nowNs() else 0;
     output.server.world.refreshBounds();
     const osd_animating = output.osd.tick(output, now_ms);
+    const wallpaper = @import("wallpaper.zig");
+    wallpaper.tickFog(output, scene_output, now_ms);
     output.server.world.syncPresentation();
     if (panorama.refresh_pointer) output.server.input.refreshPointer();
     if (observing) stats.global_stats.projection_cpu.record(stats.nowNs() -% projection_started);
@@ -405,6 +408,7 @@ pub fn runFrame(output: *Output) void {
         output.server.switcher.frameDone(output, &preview_time);
     }
     if (gpu_active) output.server.gpu_timer.?.end();
+    wallpaper.armFog(output, scene_output, now_ms);
     output.frame_seq +%= 1;
     if (output.server.ipc) |ipc| {
         ipc.wait_mgr.onOutputFrame(output);

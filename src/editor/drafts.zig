@@ -222,7 +222,7 @@ fn replace(dir: c_int, name: [:0]const u8, bytes: []const u8) !void {
     {
         defer _ = c.close(fd);
         errdefer _ = c.unlinkat(dir, temp, 0);
-        try op.writeAll(fd, bytes);
+        try platform.fs.writeAll(fd, bytes);
         if (c.fsync(fd) != 0) return error.WriteFailed;
     }
     if (c.renameat(dir, temp, dir, name) != 0) {

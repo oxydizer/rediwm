@@ -3,7 +3,6 @@
 const std = @import("std");
 const i18n = @import("i18n");
 const App = @import("app.zig").App;
-const grid = @import("grid.zig");
 const watcher = @import("watcher.zig");
 const rename = @import("rename.zig");
 const deletion = @import("../delete_dialog.zig");
@@ -32,9 +31,10 @@ pub fn menuBuiltin(self: *const App) watcher.Builtin {
 pub fn menuLabels(self: *App) []const []const u8 {
     const icon_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Open With…"), i18n.msg("Cut"), i18n.msg("Copy"), i18n.msg("Rename"), i18n.msg("Move to Trash"), i18n.msg("Properties"), i18n.msg("Allow Launching") };
     const desktop_labels = [_]i18n.Message{ i18n.msg("New Folder"), i18n.msg("New File"), i18n.msg("Add Application…"), i18n.msg("Paste"), i18n.msg("Refresh"), i18n.msg("Change Wallpaper"), i18n.msg("Desktop Settings") };
+    const home_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Properties") };
     const trash_labels = [_]i18n.Message{ i18n.msg("Open"), i18n.msg("Empty Trash…"), i18n.msg("Properties") };
     const messages: []const i18n.Message = switch (self.menuBuiltin()) {
-        .home => icon_labels[0..1],
+        .home => &home_labels,
         .trash => &trash_labels,
         .none => if (self.menu_icon) |index| (if (self.untrustedLauncher(index)) &icon_labels else icon_labels[0 .. icon_labels.len - 1]) else &desktop_labels,
     };
@@ -44,6 +44,7 @@ pub fn menuLabels(self: *App) []const []const u8 {
 
 pub fn menuIcon(self: *App, row: usize) @import("ui").layout.IconId {
     const IconId = @import("ui").layout.IconId;
+    if (self.menuBuiltin() == .home) return ([_]IconId{ .chevron_right, .view_list })[row];
     if (self.menuBuiltin() != .none) return ([_]IconId{ .chevron_right, .trash, .view_list })[row];
     return if (self.menu_icon != null)
         ([_]IconId{ .chevron_right, .grid, .cut, .copy, .edit, .trash, .view_list, .checkmark })[row]
@@ -69,7 +70,7 @@ pub fn menuAction(self: *App, row: usize) void {
             self.deletion.deinit();
             self.deletion = .{ .permanent = true, .empty_trash = true };
             self.edit = .trash;
-        } else if (builtin == .trash and row == 2) self.beginTrashProperties();
+        } else if (builtin == .trash and row == 2) self.beginTrashProperties() else if (builtin == .home and row == 1) self.beginEdit(.properties);
         return;
     }
     if (self.menu_icon != null) {
@@ -117,6 +118,10 @@ pub fn menuAction(self: *App, row: usize) void {
 pub fn closePicker(self: *App) void {
     if (self.applications) |*picker| picker.deinit();
     self.applications = null;
+    // Dismissal invalidates UI results, not an already submitted launch.
+    self.open_with_token +%= 1;
+    self.open_with_pending = false;
+    self.open_with_launch_pending = false;
 }
 
 pub fn pickerAction(self: *App, action: @import("../files/open_with.zig").Action) void {
@@ -135,15 +140,37 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
     self.deletion.deinit();
     self.closePicker();
     self.closeTrashCard();
+    self.properties_dialog.close();
     self.edit = kind;
-    if (kind == .folder) {
-        const path = std.fmt.allocPrint(a, "{s}/{s}", .{ self.worker.dir, i18n.tr("New Folder") }) catch {
+    if (kind == .properties) {
+        var paths: std.ArrayList([]const u8) = .empty;
+        defer paths.deinit(a);
+        var preview: ?@import("../icon_cache.zig").Entry = null;
+        var protected_home = false;
+        for (self.icons.items) |ic| {
+            if (!ic.selected or ic.removed != null or ic.item.builtin == .trash) continue;
+            protected_home = protected_home or ic.item.builtin == .home;
+            paths.append(a, ic.item.path) catch {
+                self.edit = .none;
+                return;
+            };
+            if (paths.items.len == 1) preview = ic.item.icon;
+        }
+        if (paths.items.len == 0) {
             self.edit = .none;
             return;
+        }
+        const executor = self.host.vtable.propertiesExecutor(self.host.ctx) catch {
+            self.edit = .none;
+            self.notify("{s}", .{i18n.tr("Could not read file properties")});
+            return;
         };
-        defer a.free(path);
-        self.folder_token +%= 1;
-        self.worker.enqueue(.{ .kind = .folder, .path = path, .token = self.folder_token });
+        self.properties_dialog.open(executor, paths.items, if (paths.items.len == 1) preview else null) catch {
+            self.edit = .none;
+            self.notify("{s}", .{i18n.tr("Could not read file properties")});
+        };
+        self.properties_dialog.protected_home = protected_home;
+        self.invalidate();
         return;
     }
     if (kind == .trash) {
@@ -159,8 +186,27 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         return;
     }
     if (kind == .add_app) self.applications = @import("../files/open_with.zig").State.initShortcuts(a, self.catalog);
-    self.choice = 0;
-    if (kind == .add_app or kind == .open_with) self.worker.enqueue(.{ .kind = .catalog, .path = "" });
+    if (kind == .open_with) {
+        var paths: std.ArrayList([]const u8) = .empty;
+        defer paths.deinit(a);
+        for (self.icons.items) |ic| {
+            if (ic.selected and ic.removed == null) paths.append(a, ic.item.path) catch {
+                self.edit = .none;
+                return;
+            };
+        }
+        if (paths.items.len == 0) {
+            self.edit = .none;
+            return;
+        }
+        self.open_with_token +%= 1;
+        self.open_with_pending = self.worker.requestOpenWith(paths.items, self.open_with_token);
+        if (!self.open_with_pending) {
+            self.notify("{s}", .{i18n.tr("Could not prepare the application list")});
+            self.edit = .none;
+        }
+    }
+    if (kind == .add_app) self.worker.enqueue(.{ .kind = .catalog, .path = "" });
     self.edit_text.clearRetainingCapacity();
     if (kind == .rename) {
         for (self.icons.items, 0..) |icon, i| if (icon.selected and icon.removed == null and icon.item.builtin == .none) {
@@ -178,7 +224,15 @@ pub fn beginEdit(self: *App, kind: @FieldType(App, "edit")) void {
         };
         self.edit = .none;
     }
-    if (kind == .file) self.edit_text.appendSlice(a, i18n.tr("New File")) catch {};
+    if (kind == .file or kind == .folder) {
+        self.rename_editor.begin(if (kind == .folder) i18n.tr("New folder") else i18n.tr("New file"), true) catch {
+            self.edit = .none;
+            return;
+        };
+        const preferred = self.newFileCell();
+        self.menu_cell = @import("app_transfer.zig").nearestFree(self, preferred, null) orelse preferred;
+        self.invalidate();
+    }
 }
 
 /// Opens the Trash's Properties window for the Trash icon the menu belongs to.
@@ -199,6 +253,39 @@ pub fn beginTrashProperties(self: *App) void {
 pub fn closeTrashCard(self: *App) void {
     if (self.trash_card) |*card| card.deinit();
     self.trash_card = null;
+}
+
+pub fn propertiesAction(self: *App, action: @import("../files/properties.zig").Action) void {
+    switch (action) {
+        .none => {},
+        .close => {
+            self.properties_dialog.close();
+            self.edit = .none;
+        },
+        .open => {
+            const card = if (self.properties_dialog.state) |*state| state else return;
+            // Resolve the snapshot against the current desktop item, preserving
+            // launcher trust and the existing desktop opening policy.
+            for (self.icons.items) |ic| {
+                if (ic.removed == null and std.mem.eql(u8, ic.item.path, card.path)) {
+                    for (self.icons.items) |*item| item.selected = item.removed == null and std.mem.eql(u8, item.item.path, card.path);
+                    self.properties_dialog.close();
+                    self.edit = .none;
+                    self.openSelected();
+                    break;
+                }
+            }
+        },
+        .permission => |bit| {
+            const executor = self.host.vtable.propertiesExecutor(self.host.ctx) catch {
+                if (self.properties_dialog.state) |*state| state.permissionFailed();
+                self.invalidate();
+                return;
+            };
+            self.properties_dialog.requestPermission(executor, bit);
+        },
+    }
+    self.invalidate();
 }
 
 pub fn trashPropertiesAction(self: *App, action: trash_properties.Action) void {
@@ -236,14 +323,9 @@ pub fn deleteAction(self: *App, action: deletion.Action) void {
 }
 
 pub fn finishEdit(self: *App) void {
-    if (self.edit == .folder) return;
-    if (self.edit == .rename) {
-        if (self.renameGeometry() == null) {
-            self.edit = .none;
-            return;
-        }
-        self.edit_text.clearRetainingCapacity();
-        self.edit_text.appendSlice(a, self.rename_editor.value()) catch return;
+    if (self.editingName() and self.renameGeometry() == null) {
+        self.edit = .none;
+        return;
     }
     if (self.edit == .add_app) {
         const entry = if (self.applications) |*picker| picker.shortcut() orelse return else return;
@@ -254,13 +336,28 @@ pub fn finishEdit(self: *App) void {
         self.edit = .none;
         return;
     }
-    if (self.edit == .open_with and self.choiceEntry(self.choice) == null) return;
-    if (self.edit == .file or self.edit == .rename) {
-        const name = self.edit_text.items;
-        if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return;
+    if (self.edit == .open_with) {
+        if (self.open_with_pending or self.open_with_launch_pending) return;
+        if (self.applications) |*picker| {
+            const intent = picker.prepareLaunch() catch {
+                picker.message = "Could not prepare this application launch.";
+                return;
+            } orelse return;
+            self.open_with_token = self.nextLaunchToken();
+            self.launch_after_id = self.host.newestWindow();
+            self.launched = null;
+            self.launching_until = @import("app_draw.zig").nowMs() + 30000;
+            self.syncCursor();
+            self.open_with_launch_pending = self.worker.enqueueLaunchIntent(intent, self.open_with_token);
+            if (!self.open_with_launch_pending) {
+                self.endLaunch();
+                picker.message = "Could not queue the application launch.";
+            }
+        }
+        return;
     }
-    defer self.edit = .none;
     if (self.edit == .trash) {
+        defer self.edit = .none;
         if (self.deletion.empty_trash) {
             self.worker.enqueue(.{ .kind = .empty_trash, .path = "" });
         } else {
@@ -271,35 +368,28 @@ pub fn finishEdit(self: *App) void {
         self.deletion.deinit();
         return;
     }
-    if (self.edit == .open_with) {
-        const entry = self.choiceEntry(self.choice) orelse return;
-        for (self.icons.items) |icon| {
-            if (icon.selected) self.worker.enqueue(.{ .kind = .launch, .path = icon.item.path, .value = entry.exec, .terminal = entry.terminal, .launch_file = true });
-        }
+    if (self.edit == .properties) {
+        self.properties_dialog.close();
+        self.edit = .none;
         return;
     }
-    if (self.edit == .properties) return;
-    const name = self.edit_text.items;
-    if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return;
+    if (!self.editingName()) return;
+    const name = self.rename_editor.value();
+    if (name.len == 0 or std.mem.indexOfAny(u8, name, "/\x00") != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return;
     const dest = std.fmt.allocPrint(a, "{s}/{s}", .{ self.worker.dir, name }) catch return;
     defer a.free(dest);
     if (self.edit == .rename) {
-        for (self.icons.items) |icon| if (icon.selected) {
+        defer self.edit = .none;
+        for (self.icons.items) |icon| if (icon.selected and icon.removed == null) {
             if (std.mem.eql(u8, icon.item.path, dest)) return;
             self.worker.enqueue(.{ .kind = .rename, .path = icon.item.path, .value = dest });
             break;
         };
     } else {
-        self.worker.enqueue(.{ .kind = .file, .path = dest });
+        if (self.worker.enqueueCreation(dest, self.newFileCell(), self.edit == .folder)) {
+            self.edit = .none;
+        } else {
+            self.notify("{s}", .{i18n.tr("File operation failed")});
+        }
     }
-}
-
-pub fn choiceEntry(self: *App, index: usize) ?@import("../start_menu/applications.zig").AppEntry {
-    var count: usize = 0;
-    for (self.catalog) |entry| {
-        if (self.edit_text.items.len > 0 and std.ascii.findIgnoreCase(entry.name, self.edit_text.items) == null) continue;
-        if (count == index) return entry;
-        count += 1;
-    }
-    return null;
 }
