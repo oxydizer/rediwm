@@ -824,6 +824,46 @@ pub const Client = struct {
     }
 };
 
+test "root identity reply rejects stale generation and preserves refresh demand" {
+    const allocator = std.testing.allocator;
+    var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
+    var client: Client = .{ .allocator = allocator, .connection = &connection };
+    const token = (try client.registry.observe(player_prefix ++ "identity", ":1.7")).?;
+    const entry = client.registry.find(token).?;
+    try std.testing.expect(entry.identity.set("newer signal"));
+    entry.identity_revision = 1;
+
+    const slot = &client.pending_snapshots[0];
+    slot.* = .{ .client = &client, .token = token, .revision = 0, .identity = true };
+    var body: wire.Writer = .{ .allocator = allocator };
+    defer body.deinit();
+    const values = try body.beginArray(8);
+    try body.alignTo(8);
+    try body.string("Identity");
+    try body.variant("s");
+    try body.string("stale reply");
+    try body.endArray(values);
+    var reply = try wire.encode(allocator, .method_return, 0, 1, .{
+        .sender = ":1.7",
+        .reply_serial = 1,
+        .signature = "a{sv}",
+    }, &body);
+    defer reply.deinit();
+    Client.identityReply(slot, &connection, try wire.decode(reply.bytes.items));
+    try std.testing.expectEqualStrings("newer signal", entry.identity.slice());
+    try std.testing.expectEqual(@as(u64, 1), entry.identity_revision);
+    try std.testing.expect(entry.identity_needed);
+    try std.testing.expect(slot.client == null);
+
+    // An owner replacement also makes the old token ineligible.
+    entry.identity_needed = false;
+    slot.* = .{ .client = &client, .token = token, .revision = 1, .identity = true };
+    const replacement = (try client.registry.observe(player_prefix ++ "identity", ":1.8")).?;
+    Client.identityReply(slot, &connection, try wire.decode(reply.bytes.items));
+    try std.testing.expectEqual(@as(u64, 0), client.registry.find(replacement).?.identity_revision);
+    try std.testing.expectEqualStrings("", client.registry.find(replacement).?.identity.slice());
+}
+
 test "unique owner disappearance clears all aliases without per-name loss signals" {
     const allocator = std.testing.allocator;
     var connection: dbus.Connection = .{ .allocator = allocator, .fd = -1 };
