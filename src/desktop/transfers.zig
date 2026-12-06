@@ -43,7 +43,7 @@ pub const Landed = struct { path: []u8, place: grid.Cell };
 
 /// How long a started Files gets to serve before its requests fail.
 const start_timeout_ms = 5000;
-/// Not started twice in this window: a Files that failed once fails again.
+/// Throttle repeated startup attempts until a connection succeeds.
 const restart_after_ms = 15000;
 
 /// A submitted request, until its job ends.
@@ -107,7 +107,7 @@ pub const Transfers = struct {
     input: std.ArrayList(u8) = .empty,
     jobs: std.ArrayList(Job) = .empty,
     next_request_id: u64 = 1,
-    started_at: i64 = -restart_after_ms,
+    started_at: ?i64 = null,
     /// While a started Files gets ready: when to give up.
     starting_until: i64 = 0,
 
@@ -236,6 +236,9 @@ pub const Transfers = struct {
         if (connectSocket(path)) |fd| {
             self.fd = fd;
             self.starting_until = 0;
+            // A successful connection ends startup failure throttling.
+            // Files may exit normally after the last job.
+            self.started_at = null;
             self.write("{\"version\":1,\"id\":\"s\",\"command\":\"Subscribe\",\"params\":{\"scope\":\"own\"}}\n");
             return;
         }
@@ -247,7 +250,9 @@ pub const Transfers = struct {
             }
             return;
         }
-        if (now - self.started_at < restart_after_ms) return self.failQueued("Files is not available; nothing was changed");
+        if (self.started_at) |started| {
+            if (now - started < restart_after_ms) return self.failQueued("Files is not available; nothing was changed");
+        }
         self.started_at = now;
         self.startFiles(&env) catch return self.failQueued("Could not start Files; nothing was changed");
         self.starting_until = now + start_timeout_ms;
