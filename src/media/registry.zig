@@ -4,6 +4,8 @@ const std = @import("std");
 const wire = @import("dbus").wire;
 const selection = @import("selection.zig");
 
+const snapshots = @import("snapshot.zig");
+
 pub const max_players = 128;
 const prefix = "org.mpris.MediaPlayer2.";
 const Name = struct {
@@ -28,6 +30,7 @@ pub const Entry = struct {
     owner: Name,
     state: selection.Player,
     revision: u64 = 0,
+    snapshot: snapshots.Snapshot = .{},
 
     pub fn destination(self: *const Entry) []const u8 {
         return self.owner.slice();
@@ -112,6 +115,11 @@ pub const Registry = struct {
     /// A newer signal or replacement makes an older reply inapplicable.
     pub fn update(self: *Registry, token: u64, revision: u64, state: selection.Player) bool {
         const entry = self.find(token) orelse return false;
+        return self.updateSnapshot(token, revision, state, entry.snapshot);
+    }
+
+    pub fn updateSnapshot(self: *Registry, token: u64, revision: u64, state: selection.Player, snapshot: snapshots.Snapshot) bool {
+        const entry = self.find(token) orelse return false;
         if (entry.revision != revision) return false;
         entry.revision += 1;
         var next = state;
@@ -122,6 +130,7 @@ pub const Registry = struct {
             next.activity = self.activity;
         }
         entry.state = next;
+        entry.snapshot = snapshot;
         return true;
     }
 
@@ -133,7 +142,7 @@ pub const Registry = struct {
 
     pub fn target(self: *Registry, action: selection.Action) ?*Entry {
         var states: [max_players]selection.Player = undefined;
-        for (self.entries[0..self.count], 0..) |entry, i| states[i] = entry.state;
+        for (self.entries[0..self.count], 0..) |*entry, i| states[i] = entry.state;
         return self.find(selection.select(states[0..self.count], self.selected, action) orelse return null);
     }
 };
@@ -208,4 +217,18 @@ test "malformed unique owner cannot replace a live entry" {
     try std.testing.expectError(error.InvalidName, registry.observe(name, ":1..3"));
     try std.testing.expectError(error.InvalidName, registry.observe(name, ":1.3?"));
     try std.testing.expectEqualStrings(":1.2", registry.find(token).?.destination());
+}
+
+test "snapshot publication shares owner and revision fences" {
+    var registry: Registry = .{};
+    const token = (try registry.observe(prefix ++ "snapshot", ":1.2")).?;
+    var snapshot: snapshots.Snapshot = .{ .position_us = 42, .can_seek = true };
+    try std.testing.expect(snapshot.metadata.title.set("track"));
+    try std.testing.expect(registry.updateSnapshot(token, 0, .{ .token = token }, snapshot));
+    try std.testing.expect(!registry.updateSnapshot(token, 0, .{ .token = token }, .{}));
+    try std.testing.expectEqualStrings("track", registry.find(token).?.snapshot.metadata.title.slice());
+    const replacement = (try registry.observe(prefix ++ "snapshot", ":1.3")).?;
+    try std.testing.expect(!registry.updateSnapshot(token, 1, .{ .token = token }, snapshot));
+    try std.testing.expect(registry.find(replacement).?.snapshot.position_us == null);
+    try std.testing.expect(!registry.find(replacement).?.snapshot.can_seek);
 }
