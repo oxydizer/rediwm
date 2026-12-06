@@ -114,6 +114,8 @@ pub const Client = struct {
         self.connection.unregisterCapacityObserver();
         self.connection.on_disconnect = null;
         self.connection.unregisterSignalsByOwner(self);
+        // Connection.close completes pending commands before storage is freed.
+        // The callbacks see stopped=true and report transport failure.
         self.connection.destroy();
         self.allocator.destroy(self);
     }
@@ -189,16 +191,19 @@ pub const Client = struct {
         slot.* = .{};
         const self = request.client orelse return;
         const callback = request.callback.?;
-        const message = result catch {
-            callback(request.context, .transport_failure);
-            return;
-        };
-        if (self.stopped or self.failed or self.connection != connection) {
+        // Ownership changes take precedence over a late success or error.
+        // Closing the transport is the only exception: its completion means
+        // that no reliable result can be reported.
+        if (self.stopped or self.failed or self.connection != connection or connection.closed) {
             callback(request.context, .transport_failure);
             return;
         }
         const entry = self.registry.find(request.token) orelse {
             callback(request.context, .stale_owner);
+            return;
+        };
+        const message = result catch {
+            callback(request.context, .transport_failure);
             return;
         };
         if (message.kind != .method_return or message.headers.signature.len != 0 or
