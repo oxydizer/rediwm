@@ -77,8 +77,12 @@ pub fn dispatch(self: *Connection, message: wire.Message) !void {
                     return;
                 }
                 var body = message.body;
-                const name = try body.string();
-                if (name.len < 3 or name[0] != ':') {
+                const name = body.string() catch {
+                    self.complete(call, error.InvalidReply);
+                    self.close();
+                    return;
+                };
+                if (!wire.validUniqueName(name) or body.offset != body.bytes.len) {
                     self.complete(call, error.InvalidReply);
                     self.close();
                     return;
