@@ -198,8 +198,13 @@ fn dupePaths(paths: []const []const u8) ?[]const []const u8 {
 /// created.
 pub fn stepTransfers(self: *App, now: i64) void {
     var notice: [256]u8 = undefined;
-    const length = self.worker.transfers.takeNotice(&notice);
-    if (length > 0) self.notify("{s}", .{notice[0..length]});
+    // Drain the bounded queue, so later transfer activity cannot overwrite
+    // warnings about a result that Files could not confirm.
+    while (true) {
+        const length = self.worker.transfers.takeNotice(&notice);
+        if (length == 0) break;
+        self.notify("{s}", .{notice[0..length]});
+    }
 
     var landed: [16]transfers.Landed = undefined;
     const count = self.worker.transfers.takeLanded(&landed);
