@@ -11,6 +11,9 @@
 int rediwm_trash_stage_remove(int, int, const char *,
     const struct rediwm_fs_identity *, rediwm_fs_cancel, void *, int *, uint64_t *);
 
+int rediwm_trash_stage_recover(int, int, const char *,
+    const struct rediwm_fs_identity *);
+
 static int cancel_after_stage(void *ctx) {
     unsigned *calls = ctx;
     return ++*calls >= 2;
@@ -54,7 +57,16 @@ int main(void) {
     assert(rediwm_fs_identity_at(staging, "item", &check) == 0);
     assert(check.inode == id.inode);
     assert(rediwm_fs_identity_at(info, "item.trashinfo", &check) == 0);
-    assert(rediwm_fs_rename_noreplace(staging, "item", files, "item") == 0);
+    make_file(files, "item");
+    assert(rediwm_fs_identity_at(files, "item", &check) == 0);
+    assert(rediwm_trash_stage_recover(files, staging, "item", &check) == ESTALE);
+    assert(rediwm_trash_stage_recover(files, staging, "item", &id) == EEXIST);
+    assert(rediwm_fs_identity_at(staging, "item", &check) == 0);
+    assert(check.inode == id.inode);
+    assert(unlinkat(files, "item", 0) == 0);
+    assert(rediwm_trash_stage_recover(files, staging, "item", &id) == 0);
+    assert(rediwm_fs_identity_at(files, "item", &check) == 0);
+    assert(check.inode == id.inode);
     assert(rediwm_trash_stage_remove(files, staging, "item", &id,
         NULL, NULL, &staged, &removed) == 0);
     assert(staged && removed == 1);
