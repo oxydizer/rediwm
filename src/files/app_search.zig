@@ -1211,7 +1211,7 @@ pub fn pruneConfirmedRemoval(self: *App, scope: []const u8, recursive: bool) usi
     const items = self.recursive_results.items;
     for (items) |item| {
         if (removalMatches(scope, recursive, item.path)) {
-            self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
+            self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
             if (self.recursive_result_index.fetchRemove(item.path) == null) {
                 self.recursive_search_failed = true;
             }
@@ -1379,7 +1379,7 @@ fn compactReplacementChildren(self: *App, parent: []const u8, names: ?*const Rep
             if (names) |map| map.contains(name) else std.mem.eql(u8, name, single.?)
         else false;
         if (remove) {
-            self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
+            self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
             if (self.recursive_result_index.fetchRemove(item.path) == null) self.recursive_search_failed = true;
             freeResult(self.allocator, item);
         } else {
@@ -1415,7 +1415,7 @@ fn pruneDescendants(self: *App, directory: []const u8) usize {
         const descendant = !std.mem.eql(u8, directory, item.path) and
             removalMatches(directory, true, item.path);
         if (descendant) {
-            self.recursive_result_bytes -= resultPayloadCharge(item.name.len, item.label.len, item.path.len);
+            self.recursive_result_bytes -= resultCharge(item.name.len, item.label.len, item.path.len);
             if (self.recursive_result_index.fetchRemove(item.path) == null) {
                 self.recursive_search_failed = true;
             }
@@ -2313,7 +2313,8 @@ test "unavailable recursive root clears stale results but preserves the query" {
     try std.testing.expect(!app.recursive_search_running);
     try std.testing.expect(app.recursive_search_failed);
     try std.testing.expect(!app.loading);
-    try std.testing.expect(app.recursive_search_dirty);
+    // Without an active drag or selection, the empty projection is rebuilt immediately.
+    try std.testing.expect(!app.recursive_search_dirty);
     try std.testing.expectEqualStrings("needle", app.recursive_query.?);
     try std.testing.expectEqualStrings("/root", app.recursive_root.?);
 }

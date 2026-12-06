@@ -119,12 +119,23 @@ test "Invert Selection uses the hidden-file, filter and search projections" {
     try std.testing.expectEqual(@as(usize, 1), app.clipboard_paths.items.len);
     try std.testing.expectEqualStrings("needle.txt", std.fs.path.basename(app.clipboard_paths.items[0]));
 
+    // A recursive projection requires matching authoritative result identities.
     const results = [_]worker.Item{
-        .{ .name = "needle.md", .path = "/nested/needle.md", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "" },
-        .{ .name = "unmatched.txt", .path = "/nested/unmatched.txt", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "" },
+        .{ .name = "needle.md", .path = "/nested/needle.md", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "", .device_id = 1, .inode_id = 2 },
+        .{ .name = "unmatched.txt", .path = "/nested/unmatched.txt", .is_dir = false, .is_symlink = false, .is_broken = false, .bytes = 0, .mtime = 0, .icon_name = "", .device_id = 1, .inode_id = 3 },
     };
     defer app.recursive_results.clearRetainingCapacity(); // Results borrow strings in this fixture.
     try app.recursive_results.appendSlice(app.allocator, &results);
+    try app.recursive_result_index.put(app.allocator, results[0].path, .{
+        .position = 0, .device = 1, .inode = 2, .parent_identity_valid = true,
+    });
+    try app.recursive_result_index.put(app.allocator, results[1].path, .{
+        .position = 1, .device = 1, .inode = 3, .parent_identity_valid = true,
+    });
+    defer {
+        app.recursive_result_index.deinit(app.allocator);
+        app.recursive_result_index = .empty;
+    }
     app.recursive_search_active = true;
     app.rebuildView();
     invertKey(&app);
