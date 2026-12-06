@@ -2,7 +2,8 @@
 const std = @import("std");
 const wl = @import("wayland").server.wl;
 const dbus = @import("dbus");
-const Client = @import("media/client.zig").Client;
+const media = @import("media/client.zig");
+const Client = media.Client;
 const C = dbus.Connection;
 const wire = dbus.wire;
 const player_path = "/org/mpris/MediaPlayer2";
@@ -313,9 +314,34 @@ pub fn main(init: std.process.Init) !void {
     _ = try first.hello(&fixture, Fixture.hello);
     try waitFixture(loop, &fixture);
 
-    const client = try Client.create(allocator, loop, environ, null, null);
+    const StartupResult = struct {
+        count: usize = 0,
+        result: ?anyerror!*Client = null,
+        fn complete(context: ?*anyopaque, result: anyerror!*Client) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.count += 1;
+            self.result = result;
+        }
+    };
+    var startup: media.Startup = .{};
+    defer startup.cancel();
+    var started: StartupResult = .{};
+    try startup.start(allocator, loop, environ, &started, null, StartupResult.complete);
+    startup.cancel();
+    try loop.dispatch(0);
+    if (started.count != 0) return error.CancelledStartupCompleted;
+    try startup.start(allocator, loop, environ, &started, null, StartupResult.complete);
+    if (started.count != 0) return error.SynchronousStartup;
+    for (0..100) |_| {
+        if (started.count != 0) break;
+        try loop.dispatch(50);
+    }
+    const client = try (started.result orelse return error.StartupTimeout);
     defer client.destroy();
+    if (started.count != 1 or client.ready()) return error.PrematureReadiness;
     try waitCount(loop, client, 1);
+    if (!client.ready() or started.count != 1) return error.StartupNotReady;
+    std.debug.print("PASS: asynchronous media startup, cancellation and readiness\n", .{});
     const old_token = client.playerRegistry().entries[0].state.token;
     if (!std.mem.eql(u8, client.playerRegistry().entries[0].destination(), first.unique_name.?)) return error.WrongOwner;
     try waitState(loop, client, .playing, true);
