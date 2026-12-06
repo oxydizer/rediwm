@@ -113,6 +113,7 @@ pub const Node = struct {
     /// Content revision, independent of node lifetime and demand.
     mutation_revision: u64 = 0,
     live: bool = false,
+    retired_root: bool = false,
     key: Key = .{ .dev = 0, .ino = 0 },
     /// Parent of a live node, or the next free slot after deletion.
     parent: Id = no_id,
@@ -221,6 +222,7 @@ pub const Service = struct {
     /// Active reclaim cursors retain physical slot IDs. Compaction must
     /// wait until the final cursor completes.
     reclaim_cursors: usize = 0,
+    retired_roots: usize = 0,
     /// Changes whenever a total or status may have changed.
     generation: std.atomic.Value(u64) = .init(0),
 
@@ -448,6 +450,7 @@ pub const Service = struct {
         self.lockAt(@src());
         defer self.unlock();
         const entry = self.paths.get(path) orelse return .{};
+        if (entry.node != no_id and !self.isVisible(entry.node)) return .{};
         if (expected) |key| {
             if (entry.node != no_id and !std.meta.eql(self.nodes.items[entry.node].key, key))
                 return .{};
@@ -506,16 +509,37 @@ pub const Service = struct {
 
     // ---- the tree ----
 
+    /// Logical visibility is independent of physical slot ownership.
+    pub fn isVisible(self: *const Service, id: Id) bool {
+        if (!self.nodes.items[id].live) return false;
+        if (self.retired_roots == 0) return true;
+        var current = id;
+        while (current != no_id) {
+            const node = &self.nodes.items[current];
+            if (node.retired_root) return false;
+            current = node.parent;
+        }
+        return true;
+    }
+
+    pub fn retireRoot(self: *Service, id: Id) void {
+        const node = &self.nodes.items[id];
+        std.debug.assert(node.live and node.parent == no_id);
+        if (node.retired_root) return;
+        node.retired_root = true;
+        self.retired_roots += 1;
+    }
+
     pub fn findNode(self: *const Service, key: Key) ?Id {
         const id = self.by_key.get(key) orelse return null;
         std.debug.assert(self.nodes.items[id].live);
-        return id;
+        return if (self.isVisible(id)) id else null;
     }
 
     pub fn liveId(self: *Service, ref: Ref) ?Id {
         if (ref.id < self.nodes.items.len) {
             const node = &self.nodes.items[ref.id];
-            if (node.live and node.gen == ref.gen) return ref.id;
+            if (node.live and node.gen == ref.gen and self.isVisible(ref.id)) return ref.id;
         }
         // A worker can finish after compaction moved its node. The inode
         // index finds its new slot and the generation rejects reincarnation.
@@ -644,6 +668,7 @@ pub const Service = struct {
         pub fn init(svc: *Service, root: Id, reason: Removal) ReclaimCursor {
             std.debug.assert(svc.nodes.items[root].parent == no_id);
             eviction.remove(svc, root);
+            svc.retireRoot(root);
             svc.reclaim_cursors += 1;
             return .{ .node = root, .reason = reason };
         }
@@ -688,6 +713,7 @@ pub const Service = struct {
         }
         self.allocator.free(node.name);
         node.children.deinit(self.allocator);
+        if (node.retired_root) self.retired_roots -= 1;
         node.* = .{ .parent = self.free_head };
         self.free_head = id;
         self.live_nodes -= 1;

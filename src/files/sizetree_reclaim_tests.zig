@@ -52,6 +52,10 @@ test "sizetree reclaim cursor prevents node compaction between slices" {
     var cursor = Service.ReclaimCursor.init(svc, root, .removed);
 
     const first_child = svc.nodes.items[root].children.items[0];
+    const stale = svc.refOf(first_child);
+    try equal(@as(?Id, null), svc.findNode(key(2)));
+    try equal(@as(?Id, null), svc.liveId(stale));
+    try expect(svc.isVisible(survivor));
     try expect(!cursor.advance(svc, 1));
     try equal(first_child, cursor.node);
     try equal(@as(usize, 1), svc.reclaim_cursors);
@@ -69,6 +73,7 @@ test "sizetree reclaim cursor prevents node compaction between slices" {
     while (!cursor.advance(svc, 17)) {}
     try expect(cursor.advance(svc, 17));
     try equal(@as(usize, 0), svc.reclaim_cursors);
+    try equal(@as(usize, 0), svc.retired_roots);
     try equal(@as(usize, 1), svc.liveNodeCount());
     try reclaim.pass(svc);
     try equal(@as(usize, 1), svc.nodes.items.len);

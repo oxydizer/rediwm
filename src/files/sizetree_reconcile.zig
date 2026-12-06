@@ -107,6 +107,7 @@ pub const Plan = struct {
             removed_unreadable += node.unreadable;
             removed_demand += node.subtree_demand;
             svc.unlinkChild(id, child);
+            svc.retireRoot(child);
             // A detached root has no child index. Reuse it to link the
             // removal list until the service mutex is released.
             node.child_index = no_id;
