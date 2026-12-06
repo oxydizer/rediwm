@@ -49,6 +49,7 @@ int main(void) {
     assert(rediwm_trash_metadata_matches(info, stage, "item") == 0);
     assert(unlinkat(info, "item.trashinfo", 0) == 0);
     assert(renameat(info, "old.trashinfo", info, "item.trashinfo") == 0);
+    assert(rediwm_trash_metadata_matches(info, stage, "item") == 0);
     assert(unlinkat(stage, "metadata", 0) == 0);
     assert(linkat(info, "item.trashinfo", info, "alias", 0) == 0);
     assert(rediwm_trash_metadata_snapshot(info, stage, "item") == EINVAL);
@@ -65,6 +66,10 @@ int main(void) {
     assert(unlinkat(info, "item.trashinfo", 0) == 0);
     write_file(info, "item.trashinfo", data);
     assert(rediwm_trash_metadata_snapshot(info, stage, "item") == 0);
+    assert(rediwm_trash_metadata_matches(info, stage, "item") == 0);
+    assert(unlinkat(info, "item.trashinfo", 0) == 0);
+    write_file(info, "item.trashinfo", "changed");
+    assert(rediwm_trash_metadata_matches(info, stage, "item") == ESTALE);
     assert(unlinkat(stage, "metadata", 0) == 0);
     assert(unlinkat(info, "item.trashinfo", 0) == 0);
     assert(close(info) == 0);
