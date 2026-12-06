@@ -104,6 +104,17 @@ pub fn execute(
         return item.completion(.failed, null);
     }
 
+    if (item.input.expected_incarnation) |expected| {
+        // Reject a selected search result that no longer names its authorized
+        // source. Path-based rename still has a residual check-to-use race.
+        const observed = @import("io_discovery.zig").inspectStatAt(
+            c.AT_FDCWD,
+            paths.source,
+        ) orelse return item.completion(.failed, null);
+        if (!@import("io_discovery.zig").matchesIncarnation(expected, observed))
+            return item.completion(.failed, null);
+    }
+
     if (paths.rename_only) {
         platform_fs.renameNoReplaceAtomic(paths.source, paths.destination) catch
             return item.completion(.failed, null);
