@@ -174,7 +174,7 @@ pub const Worker = struct {
     /// The Desktop assigns a nonzero token before each drop or paste.
     /// Completion is guarded by this mutex, not separate atomics that can
     /// describe different transfers.
-    drop_mutex: std.Thread.Mutex = .{},
+    drop_mutex: c.pthread_mutex_t = undefined,
     drop_active_token: u64 = 0,
     drop_completed_token: u64 = 0,
     drop_completed_success: bool = false,
@@ -205,6 +205,9 @@ pub const Worker = struct {
         defer if (env.getPosix("XDG_CONFIG_HOME") == null) a.free(config_home);
         self.* = .{ .io = io, .environ = env, .child_env = child_env, .dir = dir, .layout = try std.fmt.allocPrint(a, "{s}/rediwm-desktop/layout.toml", .{config_home}), .theme_cfg = try theme.resolveConfig(a, env) };
         if (c.pthread_mutex_init(&self.mutex, null) != 0) return error.MutexFailed;
+        errdefer _ = c.pthread_mutex_destroy(&self.mutex);
+        if (c.pthread_mutex_init(&self.drop_mutex, null) != 0) return error.MutexFailed;
+        errdefer _ = c.pthread_mutex_destroy(&self.drop_mutex);
         self.wake_worker = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         self.wake_main = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
         if (self.wake_worker < 0 or self.wake_main < 0) return error.EventFdFailed;
@@ -255,6 +258,7 @@ pub const Worker = struct {
         a.free(self.theme_cfg.base_dirs);
         a.free(self.dir);
         a.free(self.layout);
+        _ = c.pthread_mutex_destroy(&self.drop_mutex);
         _ = c.pthread_mutex_destroy(&self.mutex);
         a.destroy(self);
     }
@@ -425,8 +429,8 @@ pub const Worker = struct {
     }
     /// Main thread: install a fresh token before queueing. Zero is reserved.
     pub fn beginDrop(self: *Worker) u64 {
-        self.drop_mutex.lock();
-        defer self.drop_mutex.unlock();
+        _ = c.pthread_mutex_lock(&self.drop_mutex);
+        defer _ = c.pthread_mutex_unlock(&self.drop_mutex);
         const token = self.drop_next_token;
         self.drop_next_token +%= 1;
         if (self.drop_next_token == 0) self.drop_next_token = 1;
@@ -439,21 +443,21 @@ pub const Worker = struct {
     /// Transfers and worker thread: publish only for the current request.
     pub fn completeDrop(self: *Worker, token: u64, success: bool) void {
         if (token == 0) return;
-        self.drop_mutex.lock();
+        _ = c.pthread_mutex_lock(&self.drop_mutex);
         if (self.drop_active_token != token or self.drop_completed_token == token) {
-            self.drop_mutex.unlock();
+            _ = c.pthread_mutex_unlock(&self.drop_mutex);
             return;
         }
         self.drop_completed_success = success;
         self.drop_completed_token = token;
-        self.drop_mutex.unlock();
+        _ = c.pthread_mutex_unlock(&self.drop_mutex);
         signal(self.wake_main);
     }
 
     /// Main thread: a completion cannot finish a different drag or paste.
     pub fn takeDropCompletion(self: *Worker, token: u64) ?bool {
-        self.drop_mutex.lock();
-        defer self.drop_mutex.unlock();
+        _ = c.pthread_mutex_lock(&self.drop_mutex);
+        defer _ = c.pthread_mutex_unlock(&self.drop_mutex);
         if (token == 0 or self.drop_completed_token != token or self.drop_active_token != token) return null;
         const success = self.drop_completed_success;
         self.drop_active_token = 0;
@@ -1044,7 +1048,8 @@ fn mimeIcon(name: []const u8) []const u8 {
 
 test "desktop worker: stale drop completion cannot finish a later transfer" {
     var worker: Worker = undefined;
-    worker.drop_mutex = .{};
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.drop_mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.drop_mutex);
     worker.drop_active_token = 0;
     worker.drop_completed_token = 0;
     worker.drop_completed_success = false;
@@ -1063,7 +1068,8 @@ test "desktop worker: stale drop completion cannot finish a later transfer" {
 
 test "desktop worker: failed enqueue completes only its own transfer" {
     var worker: Worker = undefined;
-    worker.drop_mutex = .{};
+    try std.testing.expectEqual(@as(c_int, 0), c.pthread_mutex_init(&worker.drop_mutex, null));
+    defer _ = c.pthread_mutex_destroy(&worker.drop_mutex);
     worker.drop_active_token = 0;
     worker.drop_completed_token = 0;
     worker.drop_completed_success = false;
