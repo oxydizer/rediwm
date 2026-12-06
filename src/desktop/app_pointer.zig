@@ -200,6 +200,7 @@ pub fn deselect(self: *App) void {
 }
 
 pub fn button(self: *App, button_code: u32, pressed: bool) void {
+    const completing_lasso = !pressed and button_code == 272 and self.rubber;
     const was_menu = self.menu;
     const was_delete_dialog = self.edit == .trash or self.edit == .trash_properties;
     const was_editing_name = self.editingName();
@@ -209,6 +210,13 @@ pub fn button(self: *App, button_code: u32, pressed: bool) void {
     self.syncCursor();
     if (pressed) {
         self.host.keyboard(self.hit(self.x, self.y) != null or self.menu or self.edit != .none or menu_hit or was_delete_dialog or was_editing_name);
+    } else if (completing_lasso and !self.rubber) {
+        for (self.icons.items) |item| {
+            if (item.selected and item.removed == null) {
+                self.host.keyboard(true);
+                break;
+            }
+        }
     }
 }
 
