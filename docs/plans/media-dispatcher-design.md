@@ -1,7 +1,7 @@
 # Bounded MPRIS dispatcher design and implementation plan
 
 Date: 2026-12-06. Branch: `feat/media-controller`. Source baseline: `da25ea89`.
-Status: centralized admission, capacity wakeups and fair scheduling committed. Runtime qualification is pending.
+Status: dispatcher and lifecycle hardening committed. Batched Debug qualification is pending.
 
 Companions: [Discovery and lifecycle audit](media-discovery-lifecycle-audit.md), [Transport implementation and qualification](dbus-capacity-notification-implementation.md), [Transport contract](../../src/dbus/README.md).
 
@@ -46,7 +46,7 @@ During teardown, mark stopped, unregister capacity and remove its wake sources, 
 - [x] 3.2 Centralize admission and error handling. Enumeration, queued owner lookups and snapshots share one pump as of `92e61b65`. Existing owner epoch tests remain in place, and the transport saturation test also checks that a blocked owner lookup retains its copied name. Source reviewed, Debug qualification pending.
 - [x] 3.3 Integrate opt-in capacity delivery. Source commits \`48b760d5\`, \`9906734b\` and \`847e1265\` cover transport integration, an unrelated timeout, and write progress with readiness loss and cancellation. Media bypasses idle allocation entirely after setup. Runtime and setup fault injection remain pending.
 - [x] 3.4 Implement fair ordering, next-turn continuation, coalescing and bounded enumeration continuation. Source commits `f5c4a535` and `a9c68d23` add rotating admission, a stable blocked candidate, a FIFO for snapshots, and lexicographic batching. Test single-slot releases, continuous snapshot invalidation, differently sized messages and unavailable local pools. Verify discovery progress, no duplicate GetAll, and recovery past a truncated batch and after a registry vacancy.
-- [ ] 3.5 Harden lifecycle, parsing and failure paths. Test invalid Hello and owner names, stale replies after replacement, equal tracked observations with GetAll in flight, bounded timeout retry, allocation failures and destruction with pending work and a signaled wake.
+- [x] 3.5 Harden lifecycle, parsing and failure paths. Reuse wire name validation for Hello and registry admission. Bound owner timeouts to one retry, preserve snapshot freshness on tracked observations, and keep a later reconciliation failure from clearing a live registry. Regression source covers malformed Hello and owner names, Hello and owner submission allocation failure, the owner retry limit, equal tracked observations during GetAll, and close with pending work and a signaled wake. Runtime verification remains pending.
 - [ ] 3.6 Batch local Debug qualification with `test-dbus`, `test-media`, `test-media-bus` and `git diff --check`. Extend the existing private-bus fixture for real discovery and ownership tests. Keep transport resource tests deterministic. Record observed results separately from static review.
 
 Retain the 256 pending calls, 8 MiB outbound queue, 128 players, 128 owner requests and 128 snapshot requests. Preserve one observer per connection, one queued idle at most, and a single opt-in fd wake source. No periodic wakeups, additional threads or external dependencies. Defer ReleaseSafe to PR preparation. Asynchronous startup, reconnect, metadata expansion, artwork, commands and UI work remain later checkpoints.
