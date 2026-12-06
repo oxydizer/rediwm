@@ -173,8 +173,8 @@ test "asynchronous authentication rejection falls back and completes once" {
     };
     const Listener = struct {
         fd: c_int,
-        name: []const u8,
         socket: std.posix.sockaddr.un,
+        len: std.posix.socklen_t,
         fn init() !@This() {
             const fd = c.socket(std.posix.AF.UNIX, std.posix.SOCK.STREAM | std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC, 0);
             if (fd < 0) return error.SocketFailed;
@@ -184,11 +184,10 @@ test "asynchronous authentication rejection falls back and completes once" {
             var len: std.posix.socklen_t = @sizeOf(@TypeOf(socket));
             if (c.getsockname(fd, @ptrCast(&socket), &len) != 0) return error.AddressFailed;
             if (c.listen(fd, 4) != 0) return error.ListenFailed;
-            return .{ .fd = fd, .socket = socket, .name = "" };
+            return .{ .fd = fd, .socket = socket, .len = len };
         }
         fn address(self: *@This()) []const u8 {
-            // getsockname returns the autobind abstract name in path[1..6].
-            return self.socket.path[1..6];
+            return self.socket.path[1 .. self.len - @offsetOf(std.posix.sockaddr.un, "path")];
         }
     };
     var first = try Listener.init();
