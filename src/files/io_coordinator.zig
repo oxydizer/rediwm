@@ -304,6 +304,10 @@ pub const Coordinator = struct {
 
             const now = monotonicMs();
             var deadline = self.publishRecords(now);
+            // Retirement releases Service admission reservations. Do it
+            // before disposal and scheduling, so newly eligible cleanup
+            // reaches a worker before the coordinator can sleep.
+            self.retireReadyJobs();
             self.pumpPendingWindowDisposals();
             if (self.pumpStagingCleanups(now)) |at| deadline = earliest(deadline, at);
             if (staging_cleanup_deadline) |at|
@@ -311,7 +315,6 @@ pub const Coordinator = struct {
             if (self.publishDeletions(now)) |at| deadline = earliest(deadline, at);
             if (self.publishViews(now)) |at| deadline = earliest(deadline, at);
             if (self.watchStalls(now)) |at| deadline = earliest(deadline, at);
-            self.retireReadyJobs();
             self.service.setWorkIdle(self.isIdle());
             // A hold set or lifted: dispatch again before sleeping.
             if (self.stalls.changed) {
