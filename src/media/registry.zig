@@ -1,6 +1,7 @@
 //! Bounded, allocation-free owner registry. Tokens identify an ownership
 //! epoch, not a reusable bus name. All access is on the consumer event loop.
 const std = @import("std");
+const wire = @import("dbus").wire;
 const selection = @import("selection.zig");
 
 pub const max_players = 128;
@@ -68,7 +69,7 @@ pub const Registry = struct {
     /// the connection invalidates every alias in the same ownership epoch,
     /// without waiting for potentially hundreds of per-name signals.
     pub fn forgetOwner(self: *Registry, owner: []const u8) usize {
-        if (owner.len < 2 or owner[0] != ':') return 0;
+        if (!wire.validUniqueName(owner)) return 0;
         var removed: usize = 0;
         var i: usize = 0;
         while (i < self.count) {
@@ -87,7 +88,7 @@ pub const Registry = struct {
     pub fn observe(self: *Registry, name: []const u8, owner: []const u8) !?u64 {
         if (!std.mem.startsWith(u8, name, prefix) or name.len == prefix.len or
             std.mem.eql(u8, name, prefix ++ "playerctld")) return null;
-        if (name.len > 255 or owner.len > 255 or (owner.len != 0 and (owner.len < 2 or owner[0] != ':'))) return error.InvalidName;
+        if (name.len > 255 or (owner.len != 0 and !wire.validUniqueName(owner))) return error.InvalidName;
         const stored_name = try Name.init(name);
         const stored_owner = if (owner.len != 0) try Name.init(owner) else null;
         if (owner.len != 0 and self.serial == std.math.maxInt(u64)) return error.Overflow;
@@ -198,4 +199,13 @@ test "unique owner loss removes every alias and preserves unrelated ownership" {
     const new_token = (try registry.observe(prefix ++ "alias_a", ":1.10")).?;
     try std.testing.expect(new_token > remaining);
     try std.testing.expect(!registry.update(a, 0, .{ .token = a }));
+}
+
+test "malformed unique owner cannot replace a live entry" {
+    var registry: Registry = .{};
+    const name = prefix ++ "owner_validation";
+    const token = (try registry.observe(name, ":1.2")).?;
+    try std.testing.expectError(error.InvalidName, registry.observe(name, ":1..3"));
+    try std.testing.expectError(error.InvalidName, registry.observe(name, ":1.3?"));
+    try std.testing.expectEqualStrings(":1.2", registry.find(token).?.destination());
 }
