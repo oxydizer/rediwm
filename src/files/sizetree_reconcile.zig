@@ -1,6 +1,8 @@
 //! Prepare a directory's changes before publishing them under the service mutex.
 const std = @import("std");
 const tree = @import("sizetree.zig");
+const demand = @import("sizetree_demand.zig");
+const reclaim = @import("sizetree_reclaim.zig");
 const Service = tree.Service;
 const Id = tree.Id;
 const no_id = tree.no_id;
@@ -89,22 +91,36 @@ pub const Plan = struct {
 
         var i: usize = 0;
         var last_removed: Id = no_id;
+        var removed_total: i64 = 0;
+        var removed_pending: i64 = 0;
+        var removed_unreadable: i64 = 0;
+        var removed_demand: usize = 0;
         while (i < parent.children.items.len) {
             const child = parent.children.items[i];
-            if (self.listed.contains(svc.nodes.items[child].key)) {
+            const node = &svc.nodes.items[child];
+            if (self.listed.contains(node.key)) {
                 i += 1;
                 continue;
             }
-            svc.detachForRemoval(child);
+            removed_total += node.total;
+            removed_pending += node.pending;
+            removed_unreadable += node.unreadable;
+            removed_demand += node.subtree_demand;
+            svc.unlinkChild(id, child);
             // A detached root has no child index. Reuse it to link the
             // removal list until the service mutex is released.
-            svc.nodes.items[child].child_index = no_id;
+            node.child_index = no_id;
             if (last_removed == no_id) {
                 self.removed = child;
             } else {
                 svc.nodes.items[last_removed].child_index = child;
             }
             last_removed = child;
+        }
+        if (last_removed != no_id) {
+            reclaim.childrenRemoved(svc, id);
+            svc.propagate(id, -removed_total, -removed_pending, -removed_unreadable);
+            demand.adjustAncestors(svc, id, removed_demand, 0);
         }
 
         for (self.changes.items) |change| {

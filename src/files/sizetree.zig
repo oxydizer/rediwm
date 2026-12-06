@@ -595,30 +595,28 @@ pub const Service = struct {
     }
 
     pub fn detach(self: *Service, child: Id) void {
-        self.detachChild(child, true);
-    }
-
-    /// The caller must reclaim this subtree before releasing the service
-    /// mutex. It is never a reusable root, so omit LRU registration.
-    pub fn detachForRemoval(self: *Service, child: Id) void {
-        self.detachChild(child, false);
-    }
-
-    fn detachChild(self: *Service, child: Id, retain_root: bool) void {
         const node = &self.nodes.items[child];
         const parent = node.parent;
         if (parent == no_id) return;
-        if (retain_root) node.recency = self.nodes.items[eviction.rootOf(self, parent)].recency;
+        node.recency = self.nodes.items[eviction.rootOf(self, parent)].recency;
+        self.unlinkChild(parent, child);
+        reclaim.childrenRemoved(self, parent);
+        self.propagate(parent, -node.total, -@as(i64, node.pending), -@as(i64, node.unreadable));
+        demand.adjustAncestors(self, parent, node.subtree_demand, 0);
+        eviction.syncRoot(self, child);
+    }
+
+    /// Change only the child links. The caller must account for the subtree
+    /// and either register or reclaim the detached root before unlocking.
+    pub fn unlinkChild(self: *Service, parent: Id, child: Id) void {
+        const node = &self.nodes.items[child];
+        std.debug.assert(node.parent == parent);
         const siblings = &self.nodes.items[parent].children;
         const index = node.child_index;
         std.debug.assert(siblings.items[index] == child);
         _ = siblings.swapRemove(index);
         if (index < siblings.items.len) self.nodes.items[siblings.items[index]].child_index = index;
-        reclaim.childrenRemoved(self, parent);
         node.parent = no_id;
-        self.propagate(parent, -node.total, -@as(i64, node.pending), -@as(i64, node.unreadable));
-        demand.adjustAncestors(self, parent, node.subtree_demand, 0);
-        if (retain_root) eviction.syncRoot(self, child);
     }
 
     pub const Removal = enum { removed, evicted };

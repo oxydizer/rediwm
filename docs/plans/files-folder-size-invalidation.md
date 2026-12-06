@@ -147,3 +147,9 @@ Same-host Debug medians for 100,000 cached nodes, five samples per shape. The ba
 | Depth 32 | 59.45 ms | 1.32 ms | 67.38 ms | 68.87 ms |
 
 Median producer waits fell from 59.18 to 12.97 ms for the wide fixture and from 59.53 to 1.36 ms for depth 32. The service lock can still stall requesters during cleanup. These controlled timings do not establish interactive latency or short-lease qualification.
+
+Batch the accounting for immediate children removed in one publication. After moving retained children, unlink the omitted roots and accumulate their totals, pending counts, unreadable counts and demand. Apply the combined delta once up the ancestor chain and check child-list shrinkage once. The scan still visits each immediate child. The detached roots stay private until all descendant identities, path bindings and queue entries are removed.
+
+A follow-up isolated Debug run at 100,000 nodes reported median lease commits of 6.62 ms (wide) and 0.55 ms (depth 32). Median producer waits were 6.70 ms and 0.66 ms. Median service mutex holds were 48.20 ms and 57.39 ms. All 93 isolated tests passed with the benchmark enabled.
+
+Do not yield during the current subtree walk. Until each node is retired, path bindings, worker references, the identity index and scan queues can still reach it. Before a future sliced walk can yield, all those access paths need a common visibility check, and compaction and slot reuse must preserve the outstanding retirement state. Measure lookup and scheduling overhead as well as reclaim hold time if adding that check.
