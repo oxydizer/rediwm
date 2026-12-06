@@ -695,6 +695,11 @@ test "pending reply releases observer capacity without synchronous callback" {
 }
 
 test "socket write releases outbound capacity without flush callbacks" {
+    try checkWriteCapacityWake(false);
+    try checkWriteCapacityWake(true);
+}
+
+fn checkWriteCapacityWake(preallocated: bool) !void {
     const display = try wl.Server.create();
     defer display.destroy();
     const loop = display.getEventLoop();
@@ -717,14 +722,34 @@ test "socket write releases outbound capacity without flush callbacks" {
         _ = c.close(fds[0]);
         conn.write_buf.deinit(std.testing.allocator);
     }
-    try conn.registerCapacityObserver(.{ .owner = &owner, .callback = Owner.notified });
+    const observer: Connection.CapacityObserver = .{ .owner = &owner, .callback = Owner.notified };
+    if (preallocated) {
+        try conn.registerCapacityObserverWithWake(observer);
+    } else {
+        try conn.registerCapacityObserver(observer);
+    }
     try conn.write_buf.appendSlice(std.testing.allocator, "abc");
     try conn.armCapacityInterest(.{ .outbound_bytes = connection.queue_limit });
     try std.testing.expect(conn.capacity_idle == null);
     try conn.flush();
     try std.testing.expectEqual(@as(usize, 0), owner.calls);
-    try std.testing.expect(conn.capacity_idle != null);
-    loop.dispatchIdle();
+    if (preallocated) {
+        try std.testing.expect(conn.capacity_idle == null);
+        // Take away readiness between the write and the queued wake.
+        try conn.write_buf.appendSlice(std.testing.allocator, "x");
+        try loop.dispatch(0);
+        try std.testing.expectEqual(@as(usize, 0), owner.calls);
+        try std.testing.expect(conn.capacity_interest != null);
+        try conn.flush();
+        conn.cancelCapacityInterest();
+        try loop.dispatch(0);
+        try std.testing.expectEqual(@as(usize, 0), owner.calls);
+        try conn.armCapacityInterest(.{ .outbound_bytes = connection.queue_limit });
+        try loop.dispatch(0);
+    } else {
+        try std.testing.expect(conn.capacity_idle != null);
+        loop.dispatchIdle();
+    }
     try std.testing.expectEqual(@as(usize, 1), owner.calls);
 }
 
