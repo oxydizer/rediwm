@@ -16,15 +16,16 @@
 int rediwm_trash_metadata_matches(int info, int staging, const char *name);
 int rediwm_fs_rename_noreplace(int, const char *, int, const char *);
 
+/* rename updates ctime on Linux, even if the inode is unchanged.
+ * Compare pinned inode identity and stable attributes; check contents
+ * against the durable snapshot before the claim. */
 static int equal(const struct stat *a, const struct stat *b) {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
            a->st_mode == b->st_mode && a->st_uid == b->st_uid &&
            a->st_nlink == b->st_nlink &&
            a->st_size == b->st_size &&
            a->st_mtim.tv_sec == b->st_mtim.tv_sec &&
-           a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
-           a->st_ctim.tv_sec == b->st_ctim.tv_sec &&
-           a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+           a->st_mtim.tv_nsec == b->st_mtim.tv_nsec;
 }
 
 static int name_for(const char *name, char target[NAME_MAX + 1]) {
