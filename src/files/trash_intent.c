@@ -63,3 +63,27 @@ int rediwm_trash_intent_read(int staging, char out[256]) {
     if (!err) memcpy(out, buf, used);
     return err;
 }
+
+/* Clear only a record that is still the same inode and contains the
+ * expected name. This is a success-path operation, never crash replay.
+ * The caller must hold the staging lock; unrecognized contents stay. */
+int rediwm_trash_intent_clear(int staging, const char *name) {
+    if (!valid(name)) return EINVAL;
+    int fd = openat(staging, "intent", O_RDONLY | O_NONBLOCK |
+                    O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return errno;
+    struct stat before, after;
+    int err = fstat(fd, &before) < 0 ? errno : 0;
+    char current[256];
+    if (!err) err = rediwm_trash_intent_read(staging, current);
+    if (!err && strcmp(current, name)) err = ESTALE;
+    if (!err && fstatat(staging, "intent", &after, AT_SYMLINK_NOFOLLOW) < 0)
+        err = errno;
+    if (!err && (before.st_dev != after.st_dev ||
+                 before.st_ino != after.st_ino ||
+                 before.st_mode != after.st_mode)) err = ESTALE;
+    if (!err && unlinkat(staging, "intent", 0) < 0) err = errno;
+    if (!err && fsync(staging) < 0) err = errno;
+    if (close(fd) < 0 && !err) err = errno;
+    return err;
+}
