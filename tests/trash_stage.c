@@ -28,6 +28,42 @@ static void make_file(int fd, const char *name) {
     assert(close(file) == 0);
 }
 
+struct partial_context { int directory; };
+static int cancel_after_unlink(void *opaque) {
+    struct partial_context *ctx = opaque;
+    return faccessat(ctx->directory, "first", F_OK, 0) != 0 ||
+           faccessat(ctx->directory, "second", F_OK, 0) != 0;
+}
+
+static void partial_test(int files, int staging, int info) {
+    assert(mkdirat(files, "partial", 0700) == 0);
+    int directory;
+    assert(rediwm_fs_open_child(files, "partial", &directory) == 0);
+    make_file(directory, "first");
+    make_file(directory, "second");
+    make_file(info, "partial.trashinfo");
+    struct rediwm_fs_identity id, check;
+    assert(rediwm_fs_identity_fd(directory, &id) == 0);
+    struct partial_context ctx = { .directory = directory };
+    int recovery_error;
+    uint64_t removed;
+    assert(rediwm_trash_remove_recover(files, staging, "partial", &id,
+        cancel_after_unlink, &ctx, &recovery_error, &removed) == ECANCELED);
+    assert(recovery_error == 0 && removed == 1);
+    assert(rediwm_fs_identity_at(files, "partial", &check) == 0);
+    assert(check.inode == id.inode);
+    assert(rediwm_fs_identity_at(staging, "partial", &check) == ENOENT);
+    assert(rediwm_fs_identity_at(info, "partial.trashinfo", &check) == 0);
+    int first = faccessat(directory, "first", F_OK, 0) == 0;
+    int second = faccessat(directory, "second", F_OK, 0) == 0;
+    assert(first + second == 1);
+    assert(unlinkat(directory, first ? "first" : "second", 0) == 0);
+    close(directory);
+    assert(unlinkat(files, "partial", AT_REMOVEDIR) == 0);
+    assert(unlinkat(info, "partial.trashinfo", 0) == 0);
+    puts("PASS: partial deletion recovery preserves surviving data and metadata");
+}
+
 int main(void) {
     char path[] = "/tmp/rediwm-trash-stage-XXXXXX";
     assert(mkdtemp(path));
@@ -84,6 +120,7 @@ int main(void) {
     assert(rediwm_fs_identity_at(staging, "item", &check) == ENOENT);
     assert(rediwm_fs_identity_at(info, "item.trashinfo", &check) == 0);
     assert(unlinkat(info, "item.trashinfo", 0) == 0);
+    partial_test(files, staging, info);
     close(info);
     close(staging);
     close(files);
