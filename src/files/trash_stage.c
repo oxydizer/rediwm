@@ -86,16 +86,17 @@ int rediwm_trash_remove_recover(int files, int staging, const char *name,
     return err;
 }
 
-/* Obtain staging under Trash root, reject unresolved entries, and perform
- * one deletion while holding the exclusive lock. No other caller may bypass
- * this admission path. The primitive deliberately leaves metadata alone.
+/* Obtain staging under Trash root, reject unresolved entries, snapshot
+ * metadata, and delete while holding the exclusive lock. No other caller
+ * may bypass admission. Live .trashinfo is deliberately left untouched.
  * Closing the staging descriptor releases the process's lock. */
 int rediwm_trash_staging_acquire(int root, int *out);
 int rediwm_trash_staging_require_empty(int staging);
 int rediwm_trash_intent_write(int staging, const char *name);
 int rediwm_trash_intent_clear(int staging, const char *name);
+int rediwm_trash_metadata_snapshot(int info, int staging, const char *name);
 
-int rediwm_trash_remove_admitted(int root, int files, const char *name,
+int rediwm_trash_remove_admitted(int root, int files, int info, const char *name,
     const struct rediwm_fs_identity *expected, rediwm_fs_cancel cancel,
     void *context, int *recovery_error, uint64_t *removed) {
     if (!recovery_error || !removed) return EINVAL;
@@ -107,6 +108,7 @@ int rediwm_trash_remove_admitted(int root, int files, const char *name,
     if (err) return err;
     err = rediwm_trash_staging_require_empty(staging);
     if (!err) err = rediwm_trash_intent_write(staging, name);
+    if (!err) err = rediwm_trash_metadata_snapshot(info, staging, name);
     if (!err) {
         /* Separate transaction controls from user-controlled filenames.
          * Retain the directory and intent on any ambiguous outcome. */
@@ -128,6 +130,8 @@ int rediwm_trash_remove_admitted(int root, int files, const char *name,
         }
         if (payload >= 0 && close(payload) < 0 && !err) err = errno;
         if (!err && unlinkat(staging, "payload", AT_REMOVEDIR) < 0) err = errno;
+        if (!err && fsync(staging) < 0) err = errno;
+        if (!err && unlinkat(staging, "metadata", 0) < 0) err = errno;
         if (!err && fsync(staging) < 0) err = errno;
         if (!err) err = rediwm_trash_intent_clear(staging, name);
     }
