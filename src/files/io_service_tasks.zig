@@ -251,6 +251,7 @@ fn stagingInspector(service: *io_service.Service, mounts: ?*const MountTable) st
         .objects = .{ .context = service, .contains = io_service.Service.isStagingObject },
         .protected_path = service.staging_parent,
         .protected_object = service.staging_parent_identity,
+        .require_mount_evidence = service.preflight_enabled,
     };
 }
 

@@ -46,12 +46,17 @@ pub const Inspector = struct {
     objects: ?source.ObjectLookup = null,
     protected_path: ?[]const u8 = null,
     protected_object: ?admission.ObjectIdentity = null,
+    /// A live service must not silently ignore bind-mount alias evidence
+    /// when reading the mount table failed. Unit-only inspectors can opt out.
+    require_mount_evidence: bool = false,
 
     fn check(self: Inspector, path: []const u8, follow_leaf: bool) !source.Evidence {
+        if (self.require_mount_evidence and self.mounts == null) return error.StagingEvidenceUnavailable;
         return source.inspect(path, self.key, self.epoch, self.mounts, self.objects, follow_leaf);
     }
 
     pub fn forbidMutation(self: Inspector, path: []const u8, follow_leaf: bool, recursive: bool) !void {
+        if (self.require_mount_evidence and self.mounts == null) return error.StagingEvidenceUnavailable;
         var scope = self;
         const checked = try source.inspect(path, self.key, self.epoch, self.mounts, .{
             .context = &scope,
@@ -161,4 +166,25 @@ test "unmanaged copy move and Trash need no staging claims" {
     var plan = try inspect(allocator, payload, inspector);
     defer plan.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 0), plan.claims.count());
+}
+
+test "production preflight fails closed if mount evidence cannot be loaded" {
+    const allocator = std.testing.allocator;
+    const inspector: Inspector = .{
+        .key = null,
+        .epoch = @splat(0),
+        .require_mount_evidence = true,
+    };
+    try std.testing.expectError(
+        error.StagingEvidenceUnavailable,
+        inspector.forbidMutation("/tmp/ordinary-destination", true, false),
+    );
+    const payload = try commands.OwnedPayload.createTransfer(
+        allocator, .copy, "/tmp", &.{"/tmp/ordinary-source"},
+    );
+    defer payload.deinit();
+    try std.testing.expectError(
+        error.StagingEvidenceUnavailable,
+        inspect(allocator, payload, inspector),
+    );
 }
