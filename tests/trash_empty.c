@@ -15,6 +15,19 @@ static void make(int fd, const char *name) {
     assert(f >= 0);
     assert(close(f) == 0);
 }
+struct race { int info; int fired; };
+static int replace_metadata(void *context) {
+    struct race *race = context;
+    if (race->fired++) return 0;
+    assert(renameat(race->info, "victim.trashinfo",
+                    race->info, "retained.trashinfo") == 0);
+    make(race->info, "victim.trashinfo");
+    return 0;
+}
+static int stop_second(void *context) {
+    int *count = context;
+    return ++*count == 2;
+}
 int main(void) {
     char path[] = "/tmp/rediwm-empty-XXXXXX";
     assert(mkdtemp(path));
@@ -43,6 +56,33 @@ int main(void) {
     assert(faccessat(root, "outside", F_OK, 0) == 0);
     assert(faccessat(info, "unrelated.trashinfo", F_OK, 0) == 0);
     assert(rediwm_trash_empty(path, NULL, NULL) == 0);
+    /* A new same-name metadata publication must survive payload deletion. */
+    make(files, "victim");
+    make(info, "victim.trashinfo");
+    struct race race = { .info = info };
+    assert(rediwm_trash_empty(path, replace_metadata, &race) == ESTALE);
+    assert(race.fired >= 1);
+    assert(faccessat(info, "victim.trashinfo", F_OK, 0) == 0);
+    assert(faccessat(info, "retained.trashinfo", F_OK, 0) == 0);
+    assert(faccessat(files, "victim", F_OK, 0) < 0 && errno == ENOENT);
+    assert(unlinkat(info, "victim.trashinfo", 0) == 0);
+    assert(unlinkat(info, "retained.trashinfo", 0) == 0);
+
+    /* Cancellation after one entry preserves the remaining payload and info. */
+    make(files, "first");
+    make(files, "second");
+    make(info, "first.trashinfo");
+    make(info, "second.trashinfo");
+    int checks = 0;
+    assert(rediwm_trash_empty(path, stop_second, &checks) == ECANCELED);
+    assert(checks == 2);
+    int first_left = faccessat(files, "first", F_OK, 0) == 0;
+    int second_left = faccessat(files, "second", F_OK, 0) == 0;
+    assert(first_left != second_left);
+    assert((faccessat(info, "first.trashinfo", F_OK, 0) == 0) == first_left);
+    assert((faccessat(info, "second.trashinfo", F_OK, 0) == 0) == second_left);
+    assert(rediwm_trash_empty(path, NULL, NULL) == 0);
+
     assert(unlinkat(info, "unrelated.trashinfo", 0) == 0);
     assert(unlinkat(root, "outside", 0) == 0);
     close(files); close(info);
@@ -50,6 +90,6 @@ int main(void) {
     assert(unlinkat(root, "info", AT_REMOVEDIR) == 0);
     close(root);
     assert(rmdir(path) == 0);
-    puts("PASS: native Empty Trash, cancellation, symlink containment and repeated emptying");
+    puts("PASS: native Empty Trash, cancellation, metadata replacement, symlink containment and repeated emptying");
     return 0;
 }
