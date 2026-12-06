@@ -107,7 +107,7 @@ fn parsePaths(input: *const executor.OwnedPayload) !Paths {
             return error.InvalidInput;
         const source_start = marker_index + 1;
         if (source_start >= bytes.len - 3 or bytes[source_start] != '/' or
-            std.mem.indexOfScalar(u8, bytes[source_start .. bytes.len - 2], 0) != null)
+            std.mem.indexOfScalar(u8, bytes[source_start .. bytes.len - 3], 0) != null)
             return error.InvalidInput;
         source = @ptrCast(bytes[source_start..].ptr);
     }
