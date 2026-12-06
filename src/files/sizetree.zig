@@ -502,11 +502,20 @@ pub const Service = struct {
 
     // ---- the tree ----
 
+    pub fn findNode(self: *const Service, key: Key) ?Id {
+        const id = self.by_key.get(key) orelse return null;
+        std.debug.assert(self.nodes.items[id].live);
+        return id;
+    }
+
     pub fn liveId(self: *Service, ref: Ref) ?Id {
-        if (ref.id < self.nodes.items.len and self.nodes.items[ref.id].gen == ref.gen) return ref.id;
+        if (ref.id < self.nodes.items.len) {
+            const node = &self.nodes.items[ref.id];
+            if (node.live and node.gen == ref.gen) return ref.id;
+        }
         // A worker can finish after compaction moved its node. The inode
         // index finds its new slot and the generation rejects reincarnation.
-        const id = self.by_key.get(ref.key) orelse return null;
+        const id = self.findNode(ref.key) orelse return null;
         return if (self.nodes.items[id].gen == ref.gen) id else null;
     }
 
@@ -668,7 +677,7 @@ pub const Service = struct {
     }
 
     fn invalidateDirectoryLocked(self: *Service, key: Key, recursive: bool) void {
-        const root = self.by_key.get(key) orelse return;
+        const root = self.findNode(key) orelse return;
         var id = root;
         while (id != no_id) : (id = schedule.next(self, root, id, true)) {
             const node = &self.nodes.items[id];

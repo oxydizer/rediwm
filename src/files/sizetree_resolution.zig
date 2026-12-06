@@ -233,7 +233,7 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
     var prepared_name: ?[]u8 = null;
     defer if (prepared_name) |name| svc.allocator.free(name);
 
-    if (k != null and svc.by_key.get(k.?) == null) {
+    if (k != null and svc.findNode(k.?) == null) {
         if (level == null) return false;
         prepared_name = svc.allocator.dupe(u8, job.path) catch {
             entry.resolution = null;
@@ -283,7 +283,7 @@ pub fn resolved(svc: *Service, job: Job, key: ?Key, auto: bool) bool {
         return false;
     };
     const wanted_level = level orelse return false;
-    const id = svc.by_key.get(resolved_key) orelse blk: {
+    const id = svc.findNode(resolved_key) orelse blk: {
         const owned = prepared_name orelse unreachable;
         prepared_name = null;
         const created = svc.newNodePrepared(resolved_key, owned, wanted_level);

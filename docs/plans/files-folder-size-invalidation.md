@@ -153,3 +153,19 @@ Batch the accounting for immediate children removed in one publication. After mo
 A follow-up isolated Debug run at 100,000 nodes reported median lease commits of 6.62 ms (wide) and 0.55 ms (depth 32). Median producer waits were 6.70 ms and 0.66 ms. Median service mutex holds were 48.20 ms and 57.39 ms. All 93 isolated tests passed with the benchmark enabled.
 
 Do not yield during the current subtree walk. Until each node is retired, path bindings, worker references, the identity index and scan queues can still reach it. Before a future sliced walk can yield, all those access paths need a common visibility check, and compaction and slot reuse must preserve the outstanding retirement state. Measure lookup and scheduling overhead as well as reclaim hold time if adding that check.
+
+### Visibility requirements before yielding during reclamation
+
+Production inode lookups now go through `Service.findNode`. Worker references use that lookup after compaction moves a slot. Their direct-slot fast path also checks that the slot is live. A future retirement check must cover both paths. The identity map can retain an old record across a slice only if new insertion can supersede it and old cleanup removes the record conditionally by slot. Otherwise old cleanup can erase a replacement measurement for the same inode.
+
+The identity check alone is insufficient. The following accesses bypass the inode map:
+
+| Access | Required before a reclaim slice may release the mutex |
+| --- | --- |
+| Cached lookup and demand changes | Treat a retired binding as unresolved. Remove its old demand and links before rebinding the same path. Keep owner and resolution generation checks. |
+| Scan dequeue and in-flight results | Skip retired entries before path construction or state updates. Charge stale queue entries to the dispatch budget. Check visibility before accepting any worker result. |
+| Eviction and path cache | Keep retired roots out of the reusable root heap. Path eviction and access recency must not follow retired bindings. |
+| Node compaction | Keep retirement cursors and links valid across slot remapping, or defer compaction until retirement finishes. A deferred pass must still honor memory limits. |
+| Reuse and shutdown | Count pending reclamation against retained storage. Reuse a slot only after all links and owned storage are cleared. Drain remaining ownership when workers stop. |
+
+Keep move-before-remove ordering so a listed node moved out of the omitted tree stays visible. A root-based retirement check needs a measured depth bound or an index with bounded updates. A raw ancestor walk on every identity lookup could trade a periodic reclaim stall for repeated work on deep trees. The current walk still drains under the service mutex. An isolated trial that skipped resetting freed slot fields gave mixed timing results, so the full slot reset remains in place.

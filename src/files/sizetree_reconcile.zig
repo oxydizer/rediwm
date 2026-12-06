@@ -37,7 +37,7 @@ pub const Plan = struct {
         for (found) |child| {
             const entry = self.listed.getOrPutAssumeCapacity(child.key);
             if (entry.found_existing) continue; // Use the first name for a key.
-            const existing = svc.by_key.get(child.key);
+            const existing = svc.findNode(child.key);
             const attach = if (existing) |old| svc.nodes.items[old].parent != id else true;
             if (attach) if (existing) |old| {
                 if (old == id or svc.isAncestor(old, id)) continue;
