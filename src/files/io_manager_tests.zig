@@ -1302,6 +1302,14 @@ fn expectMoveFallback(
         .{},
         symlink_target,
     );
+    const expected: @import("app_model.zig").SearchIncarnation = .{
+        .device = 1,
+        .inode = 2,
+        .birthtime_valid = true,
+        .seconds = 3,
+        .nanoseconds = 4,
+    };
+    try manager.setRootExpectedIncarnation(job, root, expected);
     try manager.setRootSourcePath(job, root, "/source/payload");
     try manager.setDestinationDirectory(job, "/destination");
     const move_operation = try manager.addEntryOperation(job, root, .move_entry);
@@ -1319,6 +1327,7 @@ fn expectMoveFallback(
     );
 
     const detach_operation = try manager.fallbackMoveToCopy(move_token);
+    try std.testing.expectEqual(expected, manager.treeIndex(job).?.getConst(root).?.expected_incarnation.?);
     const copy_token = manager.dispatchNext().?;
     try std.testing.expectEqual(move_operation, copy_token.operation_id);
     try std.testing.expectEqual(
@@ -1336,6 +1345,7 @@ fn expectMoveFallback(
     try std.testing.expect(copy_retry.generation > copy_token.generation);
     try std.testing.expect(manager.completeWork(copy_retry, .completed));
 
+    try std.testing.expectEqual(expected, manager.treeIndex(job).?.getConst(root).?.expected_incarnation.?);
     const detach_token = manager.dispatchNext().?;
     try std.testing.expectEqual(detach_operation, detach_token.operation_id);
     try std.testing.expectEqual(
