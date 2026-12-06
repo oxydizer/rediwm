@@ -632,7 +632,7 @@ pub const Desktop = struct {
         // wlr_data_source_send closes the write end itself.
         source.send(mime, fds[1]);
         self.worker.drop_done.store(false, .release);
-        self.worker.enqueue(.{ .kind = .drop, .path = dir, .value = "paste", .fd = fds[0] });
+        self.worker.enqueue(.{ .kind = .drop, .path = dir, .value = "paste", .fd = fds[0], .file_cell = self.app.geometry.snap(self.app.x, self.app.y) });
         self.transfer = .paste;
         return .transfer;
     }
