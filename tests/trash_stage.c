@@ -180,10 +180,22 @@ int main(void) {
     assert(removed == 0);
     assert(rediwm_fs_identity_at(files, "blocked", &check) == 0);
     assert(rediwm_trash_staging_acquire(root, &admitted_stage) == 0);
+    assert(unlinkat(admitted_stage, "payload", AT_REMOVEDIR) == 0);
     assert(unlinkat(admitted_stage, "intent", 0) == 0);
     close(admitted_stage);
     assert(unlinkat(files, "cancelled", 0) == 0);
     assert(unlinkat(files, "blocked", 0) == 0);
+    /* A user's own filename may be identical to a control filename. */
+    make_file(files, "intent");
+    assert(rediwm_fs_identity_at(files, "intent", &admitted_id) == 0);
+    assert(rediwm_trash_remove_admitted(root, files, "intent", &admitted_id,
+        NULL, NULL, &recovery_error, &removed) == 0);
+    assert(removed == 1);
+    make_file(files, "payload");
+    assert(rediwm_fs_identity_at(files, "payload", &admitted_id) == 0);
+    assert(rediwm_trash_remove_admitted(root, files, "payload", &admitted_id,
+        NULL, NULL, &recovery_error, &removed) == 0);
+    assert(removed == 1);
     close(info);
     close(staging);
     close(files);
