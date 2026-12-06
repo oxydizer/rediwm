@@ -324,6 +324,7 @@ pub const Client = struct {
         if (self.matches_ready == required_matches) {
             self.initial_list_needed = true;
             self.pump();
+            if (self.ready()) self.changed();
         }
     }
 
