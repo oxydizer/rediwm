@@ -82,6 +82,7 @@ pub const App = struct {
     menu_selected: usize = 0,
     menu_layout: Menu = .{},
     menu_icon: ?usize = null,
+    menu_cell: grid.Cell = .{},
     menu_x: i32 = 0,
     menu_y: i32 = 0,
     edit: enum { none, rename, folder, file, trash, trash_properties, properties, add_app, open_with } = .none,
@@ -330,6 +331,11 @@ pub const App = struct {
     pub const resize = app_layout.resize;
     pub const hit = app_layout.hit;
     pub const renameGeometry = app_layout.renameGeometry;
+    pub const newFileCell = app_layout.newFileCell;
+
+    pub fn editingName(self: *const App) bool {
+        return self.edit == .rename or self.edit == .file;
+    }
 
     // app_pointer.zig
     pub const motion = app_pointer.motion;

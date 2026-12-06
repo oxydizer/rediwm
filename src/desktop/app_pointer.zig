@@ -71,7 +71,7 @@ pub fn stepPromptButtons(self: *App, now: i64) bool {
     const y = if (self.pointer_present) self.y else -1;
     const frame = switch (self.edit) {
         .open_with, .add_app => if (self.applications) |*picker| picker.stepButtons(now, w, h, x, y) else return false,
-        .rename => if (self.renameGeometry()) |geo| self.rename_editor.stepButtons(now, geo, x, y) else return false,
+        .rename, .file => if (self.renameGeometry()) |geo| self.rename_editor.stepButtons(now, geo, x, y) else return false,
         .trash => self.deletion.stepButtons(now, w, h, x, y),
         .properties => if (self.properties_dialog.state) |*card| card.stepButtons(now, w, h, x, y) else return false,
         .trash_properties => if (self.trash_card) |*card| card.stepButtons(now, w, h, x, y) else return false,
@@ -131,7 +131,7 @@ pub fn pointerMotion(self: *App, x: f64, y: f64) void {
     const moved = self.x != x or self.y != y;
     if (moved) self.damageDrag();
     updateProximityPointer(self, x, y);
-    const hover = if (self.edit == .rename) null else self.hit(x, y);
+    const hover = if (self.editingName()) null else self.hit(x, y);
     if (self.hover != hover) {
         if (self.hover) |i| self.damageIcon(i);
         self.hover = hover;
@@ -202,13 +202,13 @@ pub fn deselect(self: *App) void {
 pub fn button(self: *App, button_code: u32, pressed: bool) void {
     const was_menu = self.menu;
     const was_delete_dialog = self.edit == .trash or self.edit == .trash_properties;
-    const was_renaming = self.edit == .rename;
+    const was_editing_name = self.editingName();
     const menu_hit = was_menu and self.menu_layout.hit(self.x, self.y) != null;
     if (pressed) self.endLaunch();
     self.pointerButton(button_code, pressed);
     self.syncCursor();
     if (pressed) {
-        self.host.keyboard(self.hit(self.x, self.y) != null or self.menu or self.edit != .none or menu_hit or was_delete_dialog or was_renaming);
+        self.host.keyboard(self.hit(self.x, self.y) != null or self.menu or self.edit != .none or menu_hit or was_delete_dialog or was_editing_name);
     }
 }
 
@@ -342,6 +342,7 @@ pub fn pointerButton(self: *App, button_code: u32, pressed: bool) void {
     const hit_icon = self.hit(self.x, self.y);
     if (button_code == 273) {
         self.menu_icon = hit_icon;
+        self.menu_cell = self.geometry.snap(self.x, self.y);
         self.menu = true;
         self.menu_selected = 0;
         if (hit_icon) |i| {

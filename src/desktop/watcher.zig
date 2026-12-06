@@ -87,6 +87,7 @@ pub const Command = struct {
     fd: i32 = -1,
     launch_file: bool = false,
     token: u64 = 0,
+    file_cell: ?grid.Cell = null,
     /// Explicit operation negotiated by an inbound desktop drop.
     drop_operation: ?@import("transfers.zig").Operation = null,
     /// Ownership transfers to the worker when this command is enqueued.
@@ -373,6 +374,10 @@ pub const Worker = struct {
     }
     pub fn enqueue(self: *Worker, cmd: Command) void {
         _ = self.enqueueOwned(cmd);
+    }
+
+    pub fn enqueueFile(self: *Worker, path: []const u8, cell: grid.Cell) bool {
+        return self.enqueueOwned(.{ .kind = .file, .path = path, .file_cell = cell });
     }
 
     fn enqueueOwned(self: *Worker, cmd: Command) bool {
@@ -954,6 +959,7 @@ pub const Worker = struct {
                 const fd = c.open(path_z, c.O_WRONLY | c.O_CREAT | c.O_EXCL | c.O_CLOEXEC, @as(c_uint, 0o644));
                 if (fd < 0) return error.CreateFailed;
                 _ = c.close(fd);
+                if (cmd.file_cell) |cell| self.transfers.recordLanded(cmd.path, cell);
             },
             .rename, .move => { // No overwriting another desktop item.
                 const from = try a.dupeSentinel(u8, cmd.path, 0);

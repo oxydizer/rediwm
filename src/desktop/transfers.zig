@@ -392,15 +392,17 @@ pub const Transfers = struct {
             // Each copy at its own cell; the desktop moves it to the nearest
             // free one if that is taken.
             const place = entry.placeFor(source, i) orelse continue;
-            const owned = a.dupe(u8, path.string) catch continue;
-            _ = c.pthread_mutex_lock(&self.mutex);
-            defer _ = c.pthread_mutex_unlock(&self.mutex);
-            self.landed.append(a, .{ .path = owned, .place = place }) catch {
-                a.free(owned);
-                continue;
-            };
+            self.recordLanded(path.string, place);
         }
         signal(self.worker.wake_main);
+    }
+
+    /// Publish placement only after a filesystem operation succeeds.
+    pub fn recordLanded(self: *Transfers, path: []const u8, place: grid.Cell) void {
+        const owned = a.dupe(u8, path) catch return;
+        _ = c.pthread_mutex_lock(&self.mutex);
+        defer _ = c.pthread_mutex_unlock(&self.mutex);
+        self.landed.append(a, .{ .path = owned, .place = place }) catch a.free(owned);
     }
 
     fn jobIndex(self: *Transfers, by: enum { request, job }, id: u64) ?usize {

@@ -202,11 +202,32 @@ def run():
             click(600,300,273)
             key(108)  # New File, using keyboard navigation in the menu.
             key(28)
-            action('key',{'keycode':29,'pressed':True});key(30);action('key',{'keycode':29,'pressed':False})
+            before_create = set(desktop.iterdir())
+            ghost = capture('new-file-ghost')
+            assert difference(restored, ghost).crop((611,244,667,300)).getbbox(), 'new-file ghost absent from the menu cell'
             action('type_text', {'text':'Menu Keyboard.txt'})
+            assert set(desktop.iterdir()) == before_create, 'new file was created before confirmation'
             key(28)
-            wait_for(lambda: (desktop/'Menu Keyboard.txt').is_file(), 'context-menu keyboard action failed')
-            (desktop/'Menu Keyboard.txt').unlink()
+            created = desktop/'Menu Keyboard.txt'
+            wait_for(created.is_file, 'typing did not replace the default name')
+            assert created.stat().st_size == 0
+            position = f'path = {json.dumps(str(created))}\ncell_col = 6\ncell_row = 2'
+            wait_for(lambda: position in layout.read_text(), 'new file did not keep its preview cell')
+            created.unlink()
+
+            click(600,300,273);click(750,345)
+            action('type_text', {'text':'Escape Cancel.txt'})
+            key(1)
+            assert set(desktop.iterdir()) == before_create, 'Escape created a file'
+            click(600,300,273);click(750,345)
+            action('type_text', {'text':'Click Cancel.txt'})
+            click(737,327)
+            assert set(desktop.iterdir()) == before_create, 'X created a file'
+            click(600,300,273);click(750,345)
+            click(709,327)
+            default_file = desktop/'New file'
+            wait_for(default_file.is_file, 'checkmark did not create the default file')
+            default_file.unlink()
             time.sleep(.4)
             key(1)
             # Reacquiring focus after Escape must allow keyboard activation.

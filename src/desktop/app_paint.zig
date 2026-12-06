@@ -182,6 +182,24 @@ pub fn render(self: *App, cr: *c.cairo_t, damage: *const Damage, now: i64, conte
         c.cairo_paint_with_alpha(cr, opacity);
         c.cairo_pattern_destroy(group);
     }
+    if (self.edit == .file) {
+        const bounds = self.geometry.rect(self.newFileCell());
+        if (damage.intersects(bounds)) {
+            const glyph = @import("ui").widgets.field.Rect{
+                .x = @floatFromInt(bounds.x + @divTrunc(bounds.w - 56, 2)),
+                .y = @floatFromInt(bounds.y + 8),
+                .w = 56,
+                .h = 56,
+            };
+            if (shell_cairo.Layer.beginVisible(cr, glyph)) |begun| {
+                var layer = begun;
+                var color = appearance_theme.shellPalette().fg;
+                color[3] *= 0.45;
+                layer.renderer.drawIcon(0, 0, 56, 56, .{ .id = .document, .color = color });
+                layer.finish();
+            }
+        }
+    }
     if (self.dragging) {
         const bounds = self.geometry.rect(self.geometry.snap(self.x, self.y));
         rounded(cr, bounds.x, bounds.y, bounds.w, bounds.h, 8);
@@ -227,7 +245,6 @@ pub fn promptRect(self: *App) ?grid.Rect {
         }
     }
     if (self.edit == .open_with) return .{ .x = @divTrunc(self.geometry.w - 420, 2), .y = @divTrunc(self.geometry.h - 120, 2), .w = 420, .h = 120 };
-    if (self.edit != .none and self.edit != .folder) return .{ .x = @divTrunc(self.geometry.w - 420, 2), .y = @divTrunc(self.geometry.h - 120, 2), .w = 420, .h = 120 };
     if (self.menu) return .{ .x = self.menu_x, .y = self.menu_y, .w = context_menu.width, .h = Menu.height(self.menuLabels().len, self.menu_icon != null) };
     return null;
 }
@@ -256,7 +273,7 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
         c.cairo_rectangle(cr, @floatFromInt(bounds.x), @floatFromInt(bounds.y), @floatFromInt(bounds.w), @floatFromInt(bounds.h));
         c.cairo_clip(cr);
         c.cairo_push_group(cr);
-        self.rename_editor.draw(cr, placed);
+        self.rename_editor.draw(cr, placed, self.edit == .file);
         const overlay = c.cairo_pop_group(cr);
         c.cairo_restore(cr);
         c.cairo_set_source(cr, overlay);
@@ -318,19 +335,6 @@ pub fn paintOverlay(self: *App, cr: *c.cairo_t, now: i64) void {
             else
                 card.draw(cr, w, h, null, self.picker_theme, self.worker.io);
         }
-    } else if (self.edit != .none and self.edit != .rename and self.edit != .folder) {
-        const x = @divTrunc(self.geometry.w - 420, 2);
-        const y = @divTrunc(self.geometry.h - 120, 2);
-        rounded(cr, x, y, 420, 120, 10);
-        shell_cairo.setSource(cr, appearance_theme.global.desktop_dialog_bg);
-        c.cairo_fill(cr);
-        const title: []const u8 = switch (self.edit) {
-            .rename => i18n.tr("Rename — Enter saves, Escape cancels"),
-            .file => i18n.tr("New File — Enter creates"),
-            else => "",
-        };
-        label(cr, title, x + 12, y + 12, 396, 32, false);
-        label(cr, self.edit_text.items, x + 12, y + 44, 396, 32, false);
     }
     if (self.notice_until > now) {
         const w = @min(500, self.geometry.w - 48);
