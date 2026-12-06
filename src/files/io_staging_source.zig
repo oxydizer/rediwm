@@ -92,9 +92,10 @@ pub fn inspect(
                     defer _ = c.close(fd);
                     try check.checkMount(fd);
                 }
-                // Only symlinks need further resolution at the leaf.
-                // Regular files are valid archive inputs and destinations.
-                if (entry.kind != .symlink) break;
+                // A non-link leaf does not need directory traversal.
+                // dirwalk groups symlinks with other special file types,
+                // so test the two known non-link kinds here.
+                if (entry.kind == .regular or entry.kind == .directory) break;
             }
             if (!follow_leaf) break;
         }
