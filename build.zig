@@ -295,6 +295,13 @@ pub fn build(b: *std.Build) void {
     b.step("rediwm", "Build the compositor").dependOn(&compositor.step);
 
     b.installArtifact(compositor);
+    // Real compositor input path + private native MPRIS fixture.
+    const run_media_input = b.addSystemCommand(&.{"python3"});
+    run_media_input.addFileArg(b.path("tests/media_keyboard.py"));
+    run_media_input.addArtifactArg(compositor);
+    run_media_input.addArtifactArg(media_bus_test);
+    b.step("test-media-input", "Qualify headless native media keys and MPRIS delivery").dependOn(&run_media_input.step);
+
 
     const msg_cli = b.addExecutable(.{
         .name = "rediwm-msg",
