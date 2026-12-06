@@ -103,19 +103,14 @@ pub fn iconDistance(id: IconId, px: f32, py: f32, cx: f32, cy: f32, half: f32, t
         },
         .volume_zero, .volume_low, .volume_medium, .volume => blk: {
             const body = sdf.sdQuad(px, py, cx - half, cy - half * 0.4, cx + half * 0.1, cy - half * 0.95, cx + half * 0.1, cy + half * 0.95, cx - half, cy + half * 0.4);
-            const waves: usize = switch (id) {
-                .volume_zero => 0,
-                .volume_low => 1,
-                .volume_medium => 2,
-                .volume => 3,
-                else => unreachable,
-            };
-            var distance = body;
-            if (px >= cx + half * 0.18) {
-                for ([_]f32{ 0.32, 0.60, 0.88 }, 0..) |radius, index| {
-                    if (index >= waves) break;
-                    distance = @min(distance, @abs(sdCircle(px, py, cx, cy, half * radius)) - half_width * 0.7);
-                }
+            const inner_radius: f32 = if (id == .volume_zero) 0.43 else 0.60;
+            const inner_circle = sdCircle(px, py, cx, cy, half * inner_radius);
+            const inner = if (id == .volume_medium) inner_circle else @abs(inner_circle) - half_width * 0.7;
+            var distance = @min(body, @max(inner, cx + half * 0.30 - px));
+            if (id == .volume_medium or id == .volume) {
+                const outer_radius: f32 = if (id == .volume_medium) 0.76 else 0.88;
+                const outer = @abs(sdCircle(px, py, cx, cy, half * outer_radius)) - half_width * 0.7;
+                distance = @min(distance, @max(outer, cx + half * 0.30 - px));
             }
             break :blk distance;
         },
