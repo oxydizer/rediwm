@@ -842,12 +842,18 @@ pub const Worker = struct {
                         a.free(list);
                         return err;
                     };
+                    const places: ?[]grid.Cell = if (cmd.file_cell) |cell| blk: {
+                        const cells = a.alloc(grid.Cell, list.len) catch break :blk null;
+                        @memset(cells, cell);
+                        break :blk cells;
+                    } else null;
                     // Submitted: the transfer thread owns them now.
                     self.transfers.submit(.{
                         .operation = current,
                         .sources = list,
                         .destination = destination,
                         .tracked_drop = true,
+                        .places = places,
                     });
                 } else {
                     if (!linked) return error.EmptyTransfer;
