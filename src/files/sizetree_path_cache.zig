@@ -41,7 +41,7 @@ pub fn sync(svc: *Service, entry: *Entry) void {
 pub fn touch(svc: *Service, entry: *Entry) void {
     entry.access_stamp = eviction.nextAccess(svc);
     Heap.refreshed(svc.inactive_paths.items, {}, entry);
-    if (entry.node != tree.no_id) eviction.touch(svc, entry.node, entry.access_stamp);
+    if (entry.node != tree.no_id and svc.isVisible(entry.node)) eviction.touch(svc, entry.node, entry.access_stamp);
 }
 
 /// Called after owner records and node bindings are consistent. A cancelled

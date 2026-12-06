@@ -149,7 +149,31 @@ fn runBatches(context: *Context, request: *const io_service.DeletionRequest, con
     return null;
 }
 
+extern "c" fn rediwm_trash_empty(root: [*:0]const u8, cancel: ?*const fn (?*anyopaque) callconv(.c) c_int, context: ?*anyopaque) c_int;
+
+fn trashCancelled(raw: ?*anyopaque) callconv(.c) c_int {
+    const control: *Control = @ptrCast(@alignCast(raw.?));
+    return @intFromBool(control.cancel.load(.acquire));
+}
+
+pub fn emptyNative(allocator: Allocator, files_dir: []const u8, control: *Control) !void {
+    if (builtin.os.tag != .linux) return error.UnsupportedPlatform;
+    if (!std.fs.path.isAbsolute(files_dir) or !std.mem.eql(u8, std.fs.path.basename(files_dir), "files"))
+        return error.MissingTrashDirectory;
+    const root = std.fs.path.dirname(files_dir) orelse return error.MissingTrashDirectory;
+    const root_z = try allocator.dupeSentinel(u8, root, 0);
+    defer allocator.free(root_z);
+    if (rediwm_trash_empty(root_z, trashCancelled, control) != 0) return error.TrashFailed;
+}
+
 fn emptyTrash(context: *Context, request: *const io_service.DeletionRequest, control: *Control, tally: *Tally) ?anyerror {
+    if (builtin.os.tag == .linux) {
+        const dir = request.trash_dir orelse return error.MissingTrashDirectory;
+        emptyNative(context.allocator, dir, control) catch |err| return err;
+        tally.done = 1;
+        control.done_items.store(1, .release);
+        return null;
+    }
     switch (runChild(context.io, &.{ "gio", "trash", "--empty" }, control)) {
         .ok => {},
         .cancelled => return null,

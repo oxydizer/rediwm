@@ -144,7 +144,10 @@ pub fn key(self: *App, sym: u32, utf8: []const u8) void {
     switch (sym) {
         c.XKB_KEY_Return => self.openSelected(),
         c.XKB_KEY_F2 => self.beginEdit(.rename),
-        c.XKB_KEY_Delete => self.beginEdit(.trash),
+        c.XKB_KEY_Delete, c.XKB_KEY_KP_Delete => {
+            self.beginEdit(.trash);
+            if (self.edit == .trash) self.deletion.permanent = self.shift;
+        },
         c.XKB_KEY_Left, c.XKB_KEY_Right, c.XKB_KEY_Up, c.XKB_KEY_Down => {
             var selected: ?usize = null;
             for (self.icons.items, 0..) |icon, i| if (icon.selected) {

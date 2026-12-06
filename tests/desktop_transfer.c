@@ -24,6 +24,9 @@ static void transfer_button(void *d, struct wl_pointer *p, uint32_t serial, uint
     wl_data_source_add_listener(source,&source_listener,NULL);
     wl_data_source_offer(source,"text/uri-list");
     if(b==272){
+        const char *native=getenv("REDIWM_TEST_NATIVE_TRANSFER");
+        if(native && !strcmp(native,"1"))
+            wl_data_source_offer(source,"application/x-rediwm-file-transfer");
         wl_data_source_set_actions(source,WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY|WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
         wl_data_device_start_drag(data_device,source,surface,NULL,serial);
     }else wl_data_device_set_selection(data_device,source,serial);
