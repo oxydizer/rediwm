@@ -241,8 +241,11 @@ test "signal handler registration, duplicate prevention, and unregistration" {
     const dummy_fn = struct {
         fn cb(_: ?*anyopaque, _: *Connection, _: wire.Message) !void {}
     }.cb;
+    // Different results keep the optimizer from merging the two callbacks.
     const dummy_fn2 = struct {
-        fn cb(_: ?*anyopaque, _: *Connection, _: wire.Message) !void {}
+        fn cb(_: ?*anyopaque, _: *Connection, _: wire.Message) !void {
+            return error.UnexpectedSignal;
+        }
     }.cb;
 
     var owner1: u32 = 1;
