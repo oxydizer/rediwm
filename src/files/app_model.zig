@@ -350,11 +350,19 @@ pub const ArchivePasswordState = struct {
     }
 };
 
+/// Incarnations in the same order as the dialog's owned paths.
+pub const SearchDialogTargets = struct {
+    session: u64,
+    generation: u64,
+    incarnations: []SearchIncarnation,
+};
+
 pub const Dialog = struct {
     kind: DialogKind,
     edit: Editor = .{},
     title: []const u8,
     target_path: ?[]u8 = null,
+    search_targets: ?SearchDialogTargets = null,
     folder_selection: ?@import("app_folder_selection.zig").Selection = null,
     conflict_name: ?[]u8 = null,
     manager_conflict_id: ?u64 = null,

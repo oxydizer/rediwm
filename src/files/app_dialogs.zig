@@ -17,6 +17,8 @@ const properties = @import("properties.zig");
 const trash_properties = @import("trash_properties.zig");
 const ViewItem = @import("app_model.zig").ViewItem;
 const Dialog = @import("app_model.zig").Dialog;
+const SearchDialogTargets = @import("app_model.zig").SearchDialogTargets;
+const search = @import("app_search.zig");
 
 pub const ConflictAction = enum { skip, merge, rename, cancel };
 
@@ -68,6 +70,7 @@ pub fn closeDialog(self: *App) void {
         dlg.edit.text.deinit(self.allocator);
         if (dlg.folder_selection) |selection| selection.deinit(self.allocator);
         if (dlg.target_path) |target_path| self.allocator.free(target_path);
+        if (dlg.search_targets) |targets| self.allocator.free(targets.incarnations);
         if (dlg.conflict_name) |conflict_name| self.allocator.free(conflict_name);
         if (dlg.conflict_destination) |path| self.allocator.free(path);
         if (dlg.git_commit) |*commit| {
@@ -83,6 +86,29 @@ pub fn closeDialog(self: *App) void {
         self.open_with_archive_paths = false;
         self.invalidate();
     }
+}
+
+fn allocSearchTargets(self: *App, count: usize) !?SearchDialogTargets {
+    if (!self.recursive_search_active) return null;
+    // Each captured row was charged at least one index slot at admission.
+    if (count > search.max_result_memory_bytes / search.result_index_charge) return error.OutOfMemory;
+    return .{
+        .session = self.search_session_id,
+        .generation = self.recursive_generation,
+        .incarnations = try self.allocator.alloc(@import("app_model.zig").SearchIncarnation, count),
+    };
+}
+
+fn dialogTargetsCurrent(self: *App, targets: ?SearchDialogTargets, paths: []const []const u8) bool {
+    const captured = targets orelse return true;
+    if (captured.incarnations.len == paths.len) {
+        for (paths, captured.incarnations) |path, incarnation| {
+            if (!search.targetCurrent(self, captured.session, captured.generation, path, incarnation)) break;
+        } else return true;
+    }
+    self.closeDialog();
+    search.interactionChanged(self);
+    return false;
 }
 
 /// The dialog opens when the service has read the item (`app_requests`).
@@ -303,7 +329,7 @@ pub fn openNewFileDialog(self: *App) void {
 }
 
 pub fn openRenameDialog(self: *App) void {
-    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
+    if (!search.selectedRowsCurrent(self)) return search.interactionChanged(self);
     if (self.history.archive_len > 0 or self.trashReadOnly()) return;
     const idx = self.focused_index orelse blk: {
         for (self.items.items, 0..) |item, i| {
@@ -314,6 +340,7 @@ pub fn openRenameDialog(self: *App) void {
     if (idx >= self.items.items.len) return;
     const item = self.items.items[idx];
     if (item.missing) return;
+    if (!search.projectedRowCurrent(self, &item)) return search.interactionChanged(self);
 
     self.closeDialog();
     const target_path = self.allocator.dupe(u8, item.path) catch return;
@@ -332,6 +359,12 @@ pub fn openRenameDialog(self: *App) void {
     const end = if (!item.is_dir and dot > 0) dot else item.name.len;
     dlg.edit.cursor = end;
     dlg.edit.anchor = 0;
+    dlg.search_targets = allocSearchTargets(self, 1) catch {
+        dlg.edit.text.deinit(self.allocator);
+        self.allocator.free(target_path);
+        return self.setStatusNotice(tr("Unable to prepare rename"), true);
+    };
+    if (dlg.search_targets) |targets| targets.incarnations[0] = item.search_incarnation.?;
     self.dialog = dlg;
     self.invalidate();
 }
@@ -365,7 +398,7 @@ pub fn openTrashConfirmDialog(self: *App) void {
 }
 
 pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) void {
-    if (!@import("app_search.zig").selectedRowsCurrent(self)) return;
+    if (!search.selectedRowsCurrent(self)) return search.interactionChanged(self);
     if (self.history.archive_len > 0) return;
     // Entries already in Trash can only be deleted for good; the ones inside
     // a trashed folder belong to it and go with it.
@@ -385,6 +418,7 @@ pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) voi
     if (count == 0) {
         if (self.focused_index) |idx| {
             if (idx < self.items.items.len and !self.items.items[idx].missing) {
+                if (!search.projectedRowCurrent(self, &self.items.items[idx])) return search.interactionChanged(self);
                 self.items.items[idx].selected = true;
                 count = 1;
             }
@@ -393,19 +427,23 @@ pub fn openTrashConfirmDialogWithMode(self: *App, permanent_requested: bool) voi
     if (count == 0) return;
 
     self.closeDialog();
+    const targets = allocSearchTargets(self, count) catch return self.setStatusNotice(tr("Unable to prepare deletion"), true);
     self.dialog = Dialog{
         .kind = .trash_confirm,
         .title = if (in_trash) tr("Delete permanently?") else tr("Move to Trash?"),
         .deletion = .{ .permanent = permanent, .in_trash = in_trash },
+        .search_targets = targets,
     };
     for (self.items.items) |item| {
         if (!item.selected or item.missing) continue;
+        const index = self.dialog.?.deletion.paths.items.len;
         const preview = if (self.dialog.?.deletion.paths.items.len == 0) self.itemIcon(item, 64 * self.scale) else null;
         self.dialog.?.deletion.add(item.path, item.name, item.is_dir and !item.is_symlink, item.bytes, preview) catch {
             self.closeDialog();
             self.setStatusNotice(tr("Unable to prepare deletion"), true);
             return;
         };
+        if (targets) |captured| captured.incarnations[index] = item.search_incarnation.?;
     }
     self.invalidate();
 }
@@ -496,10 +534,12 @@ pub fn confirmDialog(self: *App) void {
         .rename => {
             const name = std.mem.trim(u8, dlg.edit.text.items, " \t\r\n");
             const target = dlg.target_path orelse "";
+            if (!dialogTargetsCurrent(self, dlg.search_targets, &.{target})) return;
             _ = app_requests.send(self, .{ .rename = .{ .target = target, .name = name } }, .rename);
             self.closeDialog();
         },
         .trash_confirm => {
+            if (!dialogTargetsCurrent(self, dlg.search_targets, dlg.deletion.paths.items)) return;
             self.executeDeletion();
             self.closeDialog();
         },

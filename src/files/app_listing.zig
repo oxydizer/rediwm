@@ -139,6 +139,9 @@ pub fn listingAllocator(self: *const App) std.mem.Allocator {
 }
 
 pub fn applyHistoryNav(self: *App, path: []const u8) void {
+    if (self.dialog) |dlg| {
+        if (dlg.search_targets != null) self.closeDialog();
+    }
     // Keep browsing virtually while the target remains inside the original
     // missing directory. This also makes Back/Forward work for nested ghosts.
     var transfer_browse = false;

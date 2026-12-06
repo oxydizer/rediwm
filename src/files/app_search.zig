@@ -16,12 +16,16 @@ pub const result_index_charge: usize = 512;
 /// Validate a projected row against the current authoritative search state.
 pub fn projectedRowCurrent(self: *const App, row: *const @import("app_model.zig").ViewItem) bool {
     const expected = row.search_incarnation orelse return !self.recursive_search_active;
-    if (!self.recursive_search_active or row.search_session != self.search_session_id or
-        row.search_generation != self.recursive_generation) return false;
-    const indexed = self.recursive_result_index.get(row.path) orelse return false;
+    return targetCurrent(self, row.search_session, row.search_generation, row.path, expected);
+}
+
+pub fn targetCurrent(self: *const App, session: u64, generation: u64, path: []const u8, expected: @import("app_model.zig").SearchIncarnation) bool {
+    if (!self.recursive_search_active or session != self.search_session_id or
+        generation != self.recursive_generation) return false;
+    const indexed = self.recursive_result_index.get(path) orelse return false;
     if (indexed.position >= self.recursive_results.items.len or !indexed.parent_identity_valid) return false;
     const item = self.recursive_results.items[indexed.position];
-    if (!std.mem.eql(u8, row.path, item.path) or indexed.device != item.device_id or
+    if (!std.mem.eql(u8, path, item.path) or indexed.device != item.device_id or
         indexed.inode != item.inode_id or indexed.ctime_sec != item.ctime_sec or
         indexed.ctime_nsec != item.ctime_nsec or indexed.birthtime_valid != item.birthtime_valid or
         indexed.birthtime_sec != item.birthtime_sec or indexed.birthtime_nsec != item.birthtime_nsec) return false;
@@ -2131,6 +2135,13 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
     });
     app.recursive_result_bytes += resultCharge(child_name.len, child_label.len, child_path.len) + result_index_charge;
 
+    app.items.items[0].search_session = session_id;
+    app.items.items[0].search_generation = lease.generation;
+    app.items.items[0].search_incarnation = @import("app_model.zig").SearchIncarnation.fromResult(app.recursive_results.items[0]);
+    app.openRenameDialog();
+    defer app.closeDialog();
+    try std.testing.expect(app.dialog.?.search_targets != null);
+
     var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
     try batch.entries.append(allocator, .{
         .name = try allocator.dupe(u8, "needle"),
@@ -2187,6 +2198,28 @@ test "directory-to-file identity replacement prunes descendants and repairs the 
         resultCharge(replacement.name.len, replacement.label.len, replacement.path.len) + result_index_charge,
         app.recursive_result_bytes,
     );
+
+    app.confirmDialog();
+    try std.testing.expect(app.dialog == null);
+    try std.testing.expectEqualStrings(tr("Search results changed. Select the items again and retry."), app.status_notice.?);
+
+    // The first target survives. Losing the second must reject the entire
+    // confirmation before it can reach the deletion service.
+    app.dialog = .{ .kind = .trash_confirm, .title = "Delete" };
+    try app.dialog.?.deletion.add(replacement.path, replacement.name, false, 23, null);
+    try app.dialog.?.deletion.add("/root/needle/needle-child.txt", "needle-child.txt", false, 7, null);
+    app.dialog.?.search_targets = .{
+        .session = session_id,
+        .generation = lease.generation,
+        .incarnations = try allocator.dupe(@import("app_model.zig").SearchIncarnation, &.{
+            @import("app_model.zig").SearchIncarnation.fromResult(replacement),
+            .{ .device = 4, .inode = 10, .seconds = 3, .nanoseconds = 4, .birthtime_valid = false },
+        }),
+    };
+    try std.testing.expect(targetCurrent(&app, session_id, lease.generation, replacement.path, app.dialog.?.search_targets.?.incarnations[0]));
+    app.confirmDialog();
+    try std.testing.expect(app.dialog == null);
+    try std.testing.expectEqualStrings(tr("Search results changed. Select the items again and retry."), app.status_notice.?);
 }
 
 test "unavailable recursive root clears stale results but preserves the query" {
