@@ -61,6 +61,8 @@ pub const App = struct {
     /// `bottom_exclusion` from the desktop config, which beats the host's.
     bottom_config: ?i32 = null,
     icons: std.ArrayList(Icon) = .empty,
+    /// Borrowed from the icon cache and refreshed with the worker snapshot.
+    new_file_icon: ?@import("../icon_cache.zig").Entry = null,
     geometry: grid.Grid = .{ .w = 1280, .h = 720 },
     x: f64 = 0,
     y: f64 = 0,
@@ -270,6 +272,7 @@ pub const App = struct {
         self.bottom_config = snap.bottom;
         self.refreshBottom();
         self.icon_only = snap.icon_only;
+        self.new_file_icon = snap.new_file_icon;
         self.catalog = snap.catalog;
         if (self.edit == .add_app) {
             if (self.applications) |*picker| picker.shortcut_catalog = self.catalog;

@@ -26,6 +26,8 @@ pub const Snapshot = struct {
     bottom: ?i32 = null,
     icon_only: bool = false,
     created_folder: ?CreatedFolder = null,
+    /// Worker-resolved preview; the icon cache owns the pixels.
+    new_file_icon: ?icons.Entry = null,
     pub fn destroy(self: *Snapshot) void {
         if (self.created_folder) |created| a.free(created.path);
         self.arena.deinit();
@@ -463,6 +465,8 @@ pub const Worker = struct {
         snap.* = .{ .arena = std.heap.ArenaAllocator.init(a), .items = &.{} };
         errdefer snap.destroy();
         snap.catalog = self.catalog;
+        // Icon lookup and decoding belong to the worker, never the paint path.
+        snap.new_file_icon = icons.get(self.theme_cfg, self.io, "text-x-generic", self.icon_size.load(.acquire));
         const mem = snap.arena.allocator();
         var list: std.ArrayList(Item) = .empty;
         const settings_path = try std.fmt.allocPrint(mem, "{s}/config.toml", .{std.fs.path.dirname(self.layout).?});
