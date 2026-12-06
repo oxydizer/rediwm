@@ -164,7 +164,8 @@ int main(void) {
     assert(!strcmp(intent_name, "admitted"));
     assert(faccessat(admitted_stage, "metadata", F_OK, 0) == 0);
     close(admitted_stage);
-    /* A second transaction must release the lock on every path. */
+    /* A completed payload deletion retains recovery evidence. The lock is
+     * released, but admission blocks the next transaction. */
     make_file(files, "second");
     make_info(info, "second.trashinfo");
     assert(rediwm_fs_identity_at(files, "second", &admitted_id) == 0);
