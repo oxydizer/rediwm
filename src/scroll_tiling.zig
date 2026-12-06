@@ -445,6 +445,11 @@ pub fn snapDrop(strip: *const scroll.Strip, tile: @import("snap.zig").Tile) stru
             const end = main + axes.mainLen(rect);
             const start_view = @as(i64, axes.main(box));
             if (end <= start_view or main >= start_view + axes.mainLen(box)) continue;
+            // Both halves use the first visible column. The right half inserts after it.
+            if (!quarter) return .{
+                .column = .{ .column = .{ .anchor = cell.member.key, .side = if (left) .before else .after } },
+                .join = null,
+            };
             const main_distance = @abs(main * 4 + @max(0, axes.mainLen(rect)) * @as(i64, 2) - along);
             const cross_distance = @abs(@as(i64, axes.cross(rect)) * 4 + @as(i64, axes.crossLen(rect)) * 2 - across);
             if (main_distance > best_main or (main_distance == best_main and cross_distance >= best_cross)) continue;

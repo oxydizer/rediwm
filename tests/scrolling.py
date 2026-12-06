@@ -323,39 +323,49 @@ def floating_snap():
 '''
         s = Session(tmp, config)
         try:
-            anchor = s.launch("snap-anchor")
+            tiled = [s.launch("snap-" + name) for name in "abcde"]
             floating = s.launch("snap-floating")
-            s.settle_all()
-            anchor_order = s.window(anchor)["workspace_order"]
-            floating_order = s.window(floating)["workspace_order"]
+            a, b, c, d, e = [s.window(window)["workspace_order"] for window in tiled]
+            f = s.window(floating)["workspace_order"]
+            original = [[a], [b], [c], [d], [e]]
 
             def columns():
-                return [[m["id"] for m in c["members"]] for c in s.workspace(1)["columns"]]
+                return [[m["id"] for m in column["members"]] for column in s.workspace(1)["columns"]]
+
+            def show_first_two():
+                s.ipc.focus_window(tiled[0])
+                s.settle_all()
+                assert s.shown(tiled[0]) and s.shown(tiled[1]) and not s.shown(tiled[2])
 
             def drag_to(x, y):
-                s.settle_all()
                 fx, fy, fw, _ = s.frame(floating)
                 s.ipc.drag(fx + fw // 2, fy + 12, x, y)
 
             out = s.ipc.get_outputs()[0]
             left, top = out["x"], out["y"]
-            assert columns() == [[anchor_order]]
+            right = left + out["logical_width"] - 1
+            bottom = top + out["logical_height"] - 1
+            middle = top + out["logical_height"] // 2
+            show_first_two()
+            assert columns() == original
             assert s.window(floating)["placement"] == "floating"
 
-            drag_to(left, top)
-            wait_for(lambda: columns() == [[floating_order, anchor_order]], "top-left snap joins above anchor")
-            assert s.window(floating)["placement"] == "automatic"
+            for x, y, expected, label in (
+                (left, middle, [[f], [a], [b], [c], [d], [e]], "left half inserts before A"),
+                (right, middle, [[a], [f], [b], [c], [d], [e]], "right half inserts after A"),
+                (left, top, [[f, a], [b], [c], [d], [e]], "upper-left quarter joins above A"),
+                (right, bottom, [[a], [b, f], [c], [d], [e]], "lower-right quarter joins below B"),
+            ):
+                drag_to(x, y)
+                wait_for(lambda: columns() == expected, label)
+                assert s.window(floating)["placement"] == "automatic"
+                s.ipc.action("tiling_action", {"action": "toggle_floating", "id": floating})
+                wait_for(lambda: columns() == original, "float restores the original column order")
+                show_first_two()
 
-            s.ipc.action("tiling_action", {"action": "toggle_floating", "id": floating})
-            wait_for(lambda: columns() == [[anchor_order]], "float restores one-member column")
-            drag_to(left, top + out["logical_height"] // 2)
-            wait_for(lambda: columns() == [[floating_order], [anchor_order]], "left half snap creates its own column")
-
-            s.ipc.action("tiling_action", {"action": "toggle_floating", "id": floating})
-            wait_for(lambda: columns() == [[anchor_order]], "float restores one-member column again")
             s.ipc.focus_window(floating)
             s.chord("Right", shift=True)
-            wait_for(lambda: columns() == [[anchor_order], [floating_order]], "keyboard half snap creates its own column")
+            wait_for(lambda: columns() == [[a], [f], [b], [c], [d], [e]], "keyboard right half inserts after A")
         except Exception:
             s.dump_log()
             raise
