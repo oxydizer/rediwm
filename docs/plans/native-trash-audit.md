@@ -33,3 +33,17 @@ Platform rename and mount APIs, root discovery, restore destination containment,
 - Keep OS-specific primitives in src/platform per AGENTS.md. Preserve Linux/FreeBSD build support. Bound traversal depth, descriptors and memory; check cancellation between filesystem calls (cannot guarantee interrupting a hung syscall).
 
 Next: inspect restore destination handling, service ownership and mutation publication. No production changes or runtime qualification.
+
+## Comparative upstream audit (GLib main, GVfs master)
+
+References (independent implementation; no upstream code copied):
+- https://github.com/GNOME/glib/blob/main/gio/glocalfile.c
+- https://github.com/GNOME/gvfs/blob/master/daemon/trashlib/trashitem.c
+- https://github.com/GNOME/gvfs/blob/master/daemon/trashlib/trashexpunge.c
+- https://github.com/GNOME/gvfs/blob/master/daemon/trashlib/trashwatcher.c
+
+GLib's generic Unix topdir discovery walks parents comparing st_dev. It acknowledges same-device multiple mounts and bind mounts through EXDEV handling at rename. It refuses cross-filesystem trash moves rather than copying/deleting. Retain refusal, improve mount identity validation. Shared .Trash requires a directory with sticky bit; private user directory requires ownership. Metadata names are reserved exclusively, full metadata written before item rename; home paths absolute, volume paths relative where possible. Ordinary rename does not independently protect an existing data entry from replacement. Require atomic no-replace. Metadata-first publication confirms absence of data is not proof of orphan metadata.
+
+GVfs stages deletion by moving items into expunged and queues recursive background cleanup. Its recursive cleanup requests no-follow enumeration but has no explicit mount boundary guard, discards errors, changes directory mode and has no cancellation. Success at staging does not prove physical deletion. Consider staging only with explicit recovery and completion semantics; do not inherit this behavior by default. Watcher enumerates mount entries and filters mounts; this is discovery, not proof of safe traversal.
+
+FreeBSD conclusion: upstream generic device-based discovery is not a sufficient destructive containment guarantee. Investigate fstatfs/getfsstat and nullfs/ZFS semantics independently. FreeBSD port patches and actual runtime guarantees not yet audited. No production code changed.
