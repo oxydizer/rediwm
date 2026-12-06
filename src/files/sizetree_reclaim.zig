@@ -95,7 +95,7 @@ pub fn run(svc: *Service) void {
 /// Called with the mutex held after finding no scans or resolutions to
 /// dispatch. Retry after OOM even if the service receives no more requests.
 pub fn wait(svc: *Service) void {
-    if (!hasWork(svc) and svc.watcher == null) {
+    if (!hasWork(svc) and !svc.notifications_enabled) {
         svc.beforeWait();
         _ = c.pthread_cond_wait(&svc.cond, &svc.mutex);
         svc.resumedAfterWait(@src());
