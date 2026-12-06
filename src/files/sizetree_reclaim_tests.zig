@@ -37,6 +37,39 @@ fn finish(svc: *Service, id: Id, bytes: i64, found: []const Service.Child) !void
     try svc.finishScan(id, bytes, found, false);
 }
 
+test "sizetree reclaim cursor prevents node compaction between slices" {
+    const svc = try Service.create(std.testing.allocator, 0, auto);
+    defer svc.destroy();
+
+    const root = try svc.newNode(key(1), "/root", .background);
+    var parent = root;
+    for (2..peak) |ino| {
+        const id = try svc.newNode(key(ino), "member", .background);
+        try svc.attach(parent, id);
+        parent = id;
+    }
+    const survivor = try svc.newNode(key(peak + 1), "/survivor", .background);
+    var cursor = Service.ReclaimCursor.init(svc, root, .removed);
+
+    try expect(!cursor.advance(svc, 1));
+    try equal(@as(usize, 1), svc.reclaim_cursors);
+    const length_before = svc.nodes.items.len;
+    try expect(reclaim.oversized(svc.nodes.capacity, 1, 256));
+
+    for (0..3) |_| try reclaim.pass(svc);
+    try equal(length_before, svc.nodes.items.len);
+    try equal(root, cursor.node);
+    try equal(survivor, svc.findNode(key(peak + 1)).?);
+
+    while (!cursor.advance(svc, 17)) {}
+    try equal(@as(usize, 0), svc.reclaim_cursors);
+    try equal(@as(usize, 1), svc.liveNodeCount());
+    try reclaim.pass(svc);
+    try equal(@as(usize, 1), svc.nodes.items.len);
+    try equal(@as(?Id, null), svc.findNode(key(1)));
+    try equal(@as(Id, 0), svc.findNode(key(peak + 1)).?);
+}
+
 test "sizetree reclaims scattered slots and shared containers while preserving work and LRU order" {
     const svc = try Service.createWithBudgets(std.testing.allocator, 0, auto, .{ .path_entries = 6 });
     defer svc.destroy();

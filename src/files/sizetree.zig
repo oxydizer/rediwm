@@ -218,6 +218,9 @@ pub const Service = struct {
     working: usize = 0,
     /// Nodes whose `queued` is set.
     queued_count: usize = 0,
+    /// Active reclaim cursors retain physical slot IDs. Compaction must
+    /// wait until the final cursor completes.
+    reclaim_cursors: usize = 0,
     /// Changes whenever a total or status may have changed.
     generation: std.atomic.Value(u64) = .init(0),
 
@@ -641,6 +644,7 @@ pub const Service = struct {
         pub fn init(svc: *Service, root: Id, reason: Removal) ReclaimCursor {
             std.debug.assert(svc.nodes.items[root].parent == no_id);
             eviction.remove(svc, root);
+            svc.reclaim_cursors += 1;
             return .{ .node = root, .reason = reason };
         }
 
@@ -658,7 +662,12 @@ pub const Service = struct {
                     svc.freeOne(id, self.reason);
                 }
             }
-            return self.node == no_id;
+            if (self.node == no_id) {
+                std.debug.assert(svc.reclaim_cursors != 0);
+                svc.reclaim_cursors -= 1;
+                return true;
+            }
+            return false;
         }
     };
 
