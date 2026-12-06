@@ -144,7 +144,10 @@ pub const Transfers = struct {
         self.* = .{ .worker = worker };
         if (c.pthread_mutex_init(&self.mutex, null) != 0) return error.MutexFailed;
         self.wake = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK);
-        if (self.wake < 0) return error.EventFdFailed;
+        if (self.wake < 0) {
+            _ = c.pthread_mutex_destroy(&self.mutex);
+            return error.EventFdFailed;
+        }
     }
 
     pub fn deinit(self: *Transfers) void {
@@ -176,6 +179,10 @@ pub const Transfers = struct {
         }
         _ = c.pthread_mutex_lock(&self.mutex);
         defer _ = c.pthread_mutex_unlock(&self.mutex);
+        if (self.stop.load(.acquire)) {
+            self.completeDrop(request.drop_token, false);
+            return request.deinit();
+        }
         if (self.thread == null) {
             self.thread = std.Thread.spawn(.{}, run, .{self}) catch {
                 self.completeDrop(request.drop_token, false);
@@ -265,8 +272,10 @@ pub const Transfers = struct {
             if (self.stop.load(.acquire)) return;
             drain(self.wake);
             if (self.fd >= 0 and fds[1].revents & (c.POLLIN | c.POLLHUP | c.POLLERR) != 0) self.receive();
+            if (self.stop.load(.acquire)) return;
             self.expireAcknowledgments(nowMs());
             if (self.fd < 0 and self.hasQueued()) self.connect();
+            if (self.stop.load(.acquire)) return;
             if (self.fd >= 0) self.sendOne();
             // Give replies and expired acknowledgments a turn between writes.
             if (self.starting_until == 0 and self.hasQueued()) signal(self.wake);
@@ -399,7 +408,8 @@ pub const Transfers = struct {
                     const remaining = deadline - nowMs();
                     if (remaining <= 0) return false;
                     var poll_fd = c.struct_pollfd{ .fd = self.fd, .events = c.POLLOUT, .revents = 0 };
-                    const ready = c.poll(&poll_fd, 1, @intCast(remaining));
+                    const ready = c.poll(&poll_fd, 1, @intCast(@min(remaining, 100)));
+                    if (ready == 0) continue;
                     if (ready > 0 or (ready < 0 and std.c._errno().* == c.EINTR)) continue;
                 }
                 return false;
