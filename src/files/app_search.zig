@@ -1538,10 +1538,12 @@ test "recursive search includes hidden entries and reports unavailable metadata"
     try batch.entries.append(allocator, .{
         .name = try allocator.dupe(u8, ".needle-file"),
         .kind = .other,
+        .metadata = .{ .device_id = 1, .inode_id = 2 },
     });
     try batch.entries.append(allocator, .{
         .name = try allocator.dupe(u8, "needle-child"),
         .kind = .other,
+        .metadata = .{ .device_id = 1, .inode_id = 3 },
     });
     try batch.entries.append(allocator, .{
         .name = try allocator.dupe(u8, "needle-unavailable"),
@@ -1553,6 +1555,9 @@ test "recursive search includes hidden entries and reports unavailable metadata"
         .lease = lease.retain(),
         .batch = batch,
         .directory_path = try allocator.dupeSentinel(u8, "/root/.hidden", 0),
+        .directory_device_id = 1,
+        .directory_inode_id = 1,
+        .directory_identity_valid = true,
     });
 
     try std.testing.expectEqual(@as(usize, 2), app.recursive_results.items.len);
@@ -1599,6 +1604,7 @@ test "recursive search matches entry names, not containing directory names" {
     try batch.entries.append(allocator, .{
         .name = try allocator.dupe(u8, "ordinary-file.txt"),
         .kind = .other,
+        .metadata = .{ .device_id = 1, .inode_id = 2 },
     });
 
     acceptResult(&app, .{
@@ -1606,6 +1612,9 @@ test "recursive search matches entry names, not containing directory names" {
         .lease = lease.retain(),
         .batch = batch,
         .directory_path = try allocator.dupeSentinel(u8, "/root/needle-folder", 0),
+        .directory_device_id = 1,
+        .directory_inode_id = 1,
+        .directory_identity_valid = true,
     });
 
     try std.testing.expectEqual(@as(usize, 0), app.recursive_results.items.len);
@@ -1648,12 +1657,13 @@ test "recursive search retains more than five thousand matches within its memory
     }
 
     var batch: @import("io_discovery.zig").SearchBatch = .{ .allocator = allocator };
-    errdefer batch.deinit();
+    // Ownership moves into acceptResult, including on admission failure.
     for (0..5001) |index| {
         const name = try std.fmt.allocPrint(allocator, "needle-{d}.txt", .{index});
         batch.entries.append(allocator, .{
             .name = name,
             .kind = .other,
+            .metadata = .{ .device_id = 1, .inode_id = @as(u64, @intCast(index + 1)) },
         }) catch |err| {
             allocator.free(name);
             return err;
@@ -1665,6 +1675,9 @@ test "recursive search retains more than five thousand matches within its memory
         .lease = lease.retain(),
         .batch = batch,
         .directory_path = try allocator.dupeSentinel(u8, "/root", 0),
+        .directory_device_id = 1,
+        .directory_inode_id = 1,
+        .directory_identity_valid = true,
     });
 
     try std.testing.expectEqual(@as(usize, 5001), app.recursive_results.items.len);
