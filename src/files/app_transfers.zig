@@ -273,6 +273,9 @@ fn dropClipboardPaths(self: *App, moved: []const []const u8) void {
         } else false;
         if (gone) {
             self.allocator.free(self.clipboard_paths.orderedRemove(index));
+            if (self.clipboard_incarnations.items.len != 0) {
+                _ = self.clipboard_incarnations.orderedRemove(index);
+            }
             changed = true;
         } else index += 1;
     }

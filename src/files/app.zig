@@ -410,6 +410,8 @@ pub const App = struct {
 
     // Clipboard
     clipboard_paths: std.ArrayList([]const u8) = .empty,
+    // Empty for ordinary clipboard sources; otherwise paired with clipboard_paths.
+    clipboard_incarnations: std.ArrayList(@import("app_model.zig").SearchIncarnation) = .empty,
     clipboard_staging_lease: ?clipboard_mod.StagingLease = null,
     clipboard_cut: bool = false,
     clipboard_revision: usize = 0,
@@ -567,6 +569,8 @@ pub const App = struct {
     pub fn clearClipboard(self: *App) void {
         for (self.clipboard_paths.items) |path| self.allocator.free(path);
         self.clipboard_paths.clearRetainingCapacity();
+        self.clipboard_incarnations.deinit(self.allocator);
+        self.clipboard_incarnations = .empty;
         if (self.clipboard_staging_lease) |*lease| lease.deinit();
         self.clipboard_staging_lease = null;
     }

@@ -27,13 +27,22 @@ pub fn startArchiveOpenWith(self: *App) !void {
 /// Allocate the complete selection before replacing the previous clipboard.
 fn captureClipboardPaths(self: *App) bool {
     var paths: std.ArrayList([]const u8) = .empty;
+    var incarnations: std.ArrayList(@import("app_model.zig").SearchIncarnation) = .empty;
     var committed = false;
     defer if (!committed) {
         for (paths.items) |path| self.allocator.free(path);
         paths.deinit(self.allocator);
+        incarnations.deinit(self.allocator);
     };
     for (self.items.items) |item| {
-        if (!item.selected or item.missing) continue;
+        if (!item.selected) continue;
+        if (item.missing) {
+            if (self.recursive_search_active) return false;
+            continue;
+        }
+        if (self.recursive_search_active) {
+            incarnations.append(self.allocator, item.search_incarnation orelse return false) catch return false;
+        }
         const owned = self.allocator.dupe(u8, item.path) catch return false;
         paths.append(self.allocator, owned) catch {
             self.allocator.free(owned);
@@ -44,6 +53,7 @@ fn captureClipboardPaths(self: *App) bool {
     self.clearClipboard();
     self.clipboard_paths.deinit(self.allocator);
     self.clipboard_paths = paths;
+    self.clipboard_incarnations = incarnations;
     self.clipboard_is_text = false;
     committed = true;
     return true;
