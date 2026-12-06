@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import tomllib
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -535,16 +536,28 @@ def run(new_file_only=False):
             assert (desktop/original.name).read_text()=='clipboard fixture'
             assert original.read_text()=='clipboard fixture'
             # Crossing a normal window must not change desktop-local drag coordinates.
-            time.sleep(.4)
-            print('Layout before crossing:\n', layout.read_text(), flush=True)
-            capture('before-crossing').save('/tmp/179-before-crossing.png')
-            move(1200,60);button(True);time.sleep(.18);move(240,240);time.sleep(.1);button(False)
-            try:
-                wait_for(lambda: 'cell_col = 10' in layout.read_text() and 'cell_row = 1' in layout.read_text(),'drag coordinates changed over a window')
-            except AssertionError:
-                print('Layout after crossing:\n', layout.read_text(), flush=True)
-                capture('after-crossing').save('/tmp/179-after-crossing.png')
-                raise
+            # Clipboard paste places its icon near the paste point, not at the
+            # original top-right fixture cell. Use that icon's saved position.
+            def icon_cell(path):
+                if not layout.exists():
+                    return None
+                for icon in tomllib.loads(layout.read_text()).get('icons', []):
+                    if icon['path'] == str(path):
+                        return icon['cell_col'], icon['cell_row']
+                return None
+
+            wait_for(lambda: icon_cell(destination) is not None, 'pasted icon has no saved position')
+            before_col, before_row = icon_cell(destination)
+            columns = (1280 - 32) // 96
+            start_x = ((columns - 1 - before_col) + .5) * 1280 / columns
+            start_y = 12 + before_row * 112 + 56
+            assert start_x > 600, 'crossing fixture must start outside the client window'
+            assert 150 <= 240 < 410, 'crossing fixture must end inside the client window'
+            move(start_x,start_y);button(True);time.sleep(.18);move(240,240);time.sleep(.1);button(False)
+            wait_for(
+                lambda: icon_cell(destination) == (10, 2),
+                'drag crossing a window did not preserve desktop-local coordinates',
+            )
             # Wallpaper is decoded in the worker and painted behind icons.
             wallpaper=tmp/'wallpaper.jpg'
             Image.new('RGB',(8,8),(24,48,72)).save(wallpaper)
