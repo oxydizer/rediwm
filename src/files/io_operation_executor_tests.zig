@@ -986,7 +986,9 @@ test "stale archive completion transfers staging without coordinator filesystem 
 
     const detached = runtime.detachArchiveStaging(job, operation) orelse
         return error.MissingStaleArchiveStaging;
-    try ops.deleteRecursive(allocator, detached.path);
+    const pinned = runtime.context.ledger.stagingRoot(detached.handle) orelse
+        return error.MissingStagingIdentity;
+    try pinned.removePath(detached.path);
     allocator.free(detached.path);
     try runtime.context.ledger.release(
         detached.handle,
