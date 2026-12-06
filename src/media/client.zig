@@ -728,7 +728,9 @@ pub const Client = struct {
         var changed_any = false;
         for (self.registry.entries[0..self.registry.count]) |*entry| {
             if (!std.mem.eql(u8, sender, entry.destination())) continue;
-            changed_any = changed_any or !std.meta.eql(entry.identity, update.value);
+            const identity_changed = !std.meta.eql(entry.identity, update.value);
+            if (identity_changed) changed_any = true;
+            // Equal-value signals still fence an older GetAll reply.
             entry.identity = update.value;
             entry.identity_revision += 1;
             entry.identity_needed = refresh or entry.identity_needed;
