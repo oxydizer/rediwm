@@ -430,9 +430,10 @@ pub fn snapDrop(strip: *const scroll.Strip, tile: @import("snap.zig").Tile) stru
     const above = if (horizontal) top else left;
     const box = strip.viewport;
     const axes = scroll.Axes.of(strip.direction);
-    const target_main = @as(i64, axes.main(box)) * 4 + @as(i64, axes.mainLen(box)) * (if (before) @as(i64, 1) else 3);
-    const across = @as(i64, axes.cross(box)) * 4 + @as(i64, axes.crossLen(box)) *
-        (if (!quarter) @as(i64, 2) else if (above) 1 else 3);
+    const main_quarter: i64 = if (before) 1 else 3;
+    const cross_quarter: i64 = if (above) 1 else 3;
+    const target_main = @as(i64, axes.main(box)) * 4 + @as(i64, axes.mainLen(box)) * main_quarter;
+    const across = @as(i64, axes.cross(box)) * 4 + @as(i64, axes.crossLen(box)) * cross_quarter;
 
     var anchor: ?scroll.Key = null;
     var best_main: u64 = std.math.maxInt(u64);
