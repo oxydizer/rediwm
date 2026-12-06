@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 int rediwm_trash_intent_read(int, char [256]);
@@ -45,6 +46,12 @@ int rediwm_trash_recovery_inspect(int staging, int files, int info,
     int fd = openat(staging, "metadata", O_RDONLY | O_NOFOLLOW |
                     O_NONBLOCK | O_CLOEXEC);
     if (fd >= 0) {
+        struct stat st;
+        if (fstat(fd, &st) < 0) { err = errno; close(fd); return err; }
+        if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+            st.st_nlink != 1 || (st.st_mode & 07777) != 0600) {
+            close(fd); return EINVAL;
+        }
         result.has_snapshot = 1;
         close(fd);
         err = rediwm_trash_metadata_matches(info, staging, result.name);
