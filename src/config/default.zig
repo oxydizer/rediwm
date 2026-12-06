@@ -492,6 +492,7 @@ pub const source =
     \\
     \\# Screenshots
     \\"ctrl+shift+s"      = "screenshot_region"
+    \\"ctrl+shift+r"      = "record_screen"
     \\"super+print"       = "screenshot_output"
     \\"print"             = "screenshot_output"
     \\

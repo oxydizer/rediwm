@@ -8,6 +8,10 @@ zig build test
 python3 tests/<name>.py
 ```
 
+Run `python3 tests/recording.py` to verify the recorder's picker, fractional-scale
+crop, per-recording stop and lock behavior. It uses FFmpeg and ffprobe to
+inspect the MP4s produced by a private headless session.
+
 For a scene pass change, pin `WLR_RENDER_DRM_DEVICE` to the same render node
 and run `zig build test-scene-pass test-hdr test-vulkan`. Vulkan tests verify
 the active backend, render into buffers with negotiated explicit modifiers,

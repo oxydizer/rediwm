@@ -55,12 +55,21 @@ pub fn tick(bar: *Taskbar, now_ms: i64) bool {
     }
 
     const sessions = if (bar.server.capture_mgr) |capture_mgr| capture_mgr.activeCount() else 0;
-    if (sessions != bar.capture_sessions) {
+    const recording = bar.server.recording.elapsed_seconds;
+    const saving = bar.server.recording.saving();
+    const recording_changed = recording != bar.recording_seconds or saving != bar.recording_saving;
+    if (sessions != bar.capture_sessions or recording_changed) {
+        const layout_changed = sessions != bar.capture_sessions or (recording == null) != (bar.recording_seconds == null);
         bar.capture_sessions = sessions;
+        bar.recording_seconds = recording;
+        bar.recording_saving = saving;
         bar.capture_dirty = true;
-        causes |= paint_capture | paint_chips;
+        causes |= paint_capture;
         bar.dirty = true;
-        _ = bar.reconcile(now_ms);
+        if (layout_changed) {
+            causes |= paint_chips;
+            _ = bar.reconcile(now_ms);
+        }
     }
 
     var animating = false;

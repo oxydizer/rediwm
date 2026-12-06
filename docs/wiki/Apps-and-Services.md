@@ -144,10 +144,17 @@ IPC: `notifications`, `set_dnd`, `dismiss_notification`,
 
 ## Screen capture and sharing
 
+Press **Ctrl+Shift+S** and select **Video**, or press **Ctrl+Shift+R** to open
+the picker in Video mode. Drag a region or select **Record Screen** to record
+that monitor. Select **Stop recording** in the taskbar or press **Ctrl+Shift+R**
+again to save a silent MP4 in `~/Videos`. The taskbar shows elapsed time
+while recording. RediWM uses its bundled `rediwm-recorder` with the system
+FFmpeg libraries.
+
 `wlr-screencopy` and `ext-image-copy-capture` work (grim, wf-recorder, OBS,
-the portal). Any capture lights the taskbar **Stop sharing** indicator. It's
-refused while locked or during a polkit prompt. `stop_all_capture` over IPC
-ends everything. See `docs/screen-sharing.md`.
+the portal). Other streams use the taskbar **Stop sharing** indicator. Capture
+is refused while locked or during a polkit prompt. `stop_all_capture` over IPC
+ends every recording and share.
 
 ## App scopes
 

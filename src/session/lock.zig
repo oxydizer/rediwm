@@ -142,6 +142,7 @@ pub const Lock = struct {
         server.switcher.cancel();
         server.screenshot_selector.cancel();
         server.locker = self;
+        server.recording.stop();
         @import("../world/panorama.zig").close(server);
         server.input.start_key = null;
         if (server.xwayland) |xwayland| xwayland.pointer_queue.reset(xwayland);
