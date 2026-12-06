@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <string.h>
 
 int rediwm_trash_stage_remove(int, int, const char *,
     const struct rediwm_fs_identity *, rediwm_fs_cancel, void *, int *, uint64_t *);
@@ -18,6 +19,7 @@ int rediwm_trash_remove_recover(int, int, const char *,
     const struct rediwm_fs_identity *, rediwm_fs_cancel, void *, int *, uint64_t *);
 
 int rediwm_trash_staging_acquire(int, int *);
+int rediwm_trash_intent_read(int, char [256]);
 
 int rediwm_trash_remove_admitted(int, int, const char *,
     const struct rediwm_fs_identity *, rediwm_fs_cancel, void *, int *, uint64_t *);
@@ -147,12 +149,41 @@ int main(void) {
         NULL, NULL, &recovery_error, &removed) == 0);
     assert(removed == 1 && recovery_error == 0);
     assert(rediwm_fs_identity_at(files, "admitted", &check) == ENOENT);
+    assert(rediwm_trash_staging_acquire(root, &admitted_stage) == 0);
+    char intent_name[256];
+    assert(rediwm_trash_intent_read(admitted_stage, intent_name) == ENOENT);
+    close(admitted_stage);
     /* A second transaction must release the lock on every path. */
     make_file(files, "second");
     assert(rediwm_fs_identity_at(files, "second", &admitted_id) == 0);
     assert(rediwm_trash_remove_admitted(root, files, "second", &admitted_id,
         NULL, NULL, &recovery_error, &removed) == 0);
     assert(removed == 1);
+    /* Cancellation after durable intent keeps that record, even when
+     * payload recovery returned the original object to files/. */
+    make_file(files, "cancelled");
+    assert(rediwm_fs_identity_at(files, "cancelled", &admitted_id) == 0);
+    calls = 0;
+    assert(rediwm_trash_remove_admitted(root, files, "cancelled", &admitted_id,
+        cancel_after_stage, &calls, &recovery_error, &removed) == ECANCELED);
+    assert(recovery_error == 0 && removed == 0);
+    assert(rediwm_fs_identity_at(files, "cancelled", &check) == 0);
+    assert(check.inode == admitted_id.inode);
+    assert(rediwm_trash_staging_acquire(root, &admitted_stage) == 0);
+    assert(rediwm_trash_intent_read(admitted_stage, intent_name) == 0);
+    assert(!strcmp(intent_name, "cancelled"));
+    close(admitted_stage);
+    make_file(files, "blocked");
+    assert(rediwm_fs_identity_at(files, "blocked", &admitted_id) == 0);
+    assert(rediwm_trash_remove_admitted(root, files, "blocked", &admitted_id,
+        NULL, NULL, &recovery_error, &removed) == ENOTEMPTY);
+    assert(removed == 0);
+    assert(rediwm_fs_identity_at(files, "blocked", &check) == 0);
+    assert(rediwm_trash_staging_acquire(root, &admitted_stage) == 0);
+    assert(unlinkat(admitted_stage, "intent", 0) == 0);
+    close(admitted_stage);
+    assert(unlinkat(files, "cancelled", 0) == 0);
+    assert(unlinkat(files, "blocked", 0) == 0);
     close(info);
     close(staging);
     close(files);
